@@ -1761,14 +1761,31 @@ let sort_of = (skel: Skel.t, seg: t): Sort.t =>
 let root_id = (skel: Skel.t, seg: t): Id.t =>
   skel |> Skel.root |> Util.Aba.first_a |> List.nth_exn(seg) |> Piece.id;
 
-let rec deep_tile_complete = (seg: t): bool =>
-  List.for_all(
-    ~f=
-      t =>
-        Tile.is_complete(t)
-        && List.for_all(~f=deep_tile_complete, t.children),
-    tiles(seg),
-  );
+/* Whether `f` holds of a piece, in the tiles' children too. */
+let exists_deep = (~f: Piece.t => bool) => {
+  let rec search = (pieces: t) =>
+    switch (pieces) {
+    | [] => false
+    | [p, ...rest] =>
+      f(p)
+      || (
+        switch (p) {
+        | Tile({children: [child], _}) => search(child)
+        | Tile(t) => List.exists(t.children, ~f=search)
+        | Grout(_)
+        | Projector(_)
+        | Secondary(_) => false
+        }
+      )
+      || search(rest)
+    };
+  search;
+};
+
+let deep_tile_complete = {
+  let has_incomplete = exists_deep(~f=p => !Piece.is_complete(p));
+  seg => !has_incomplete(seg);
+};
 
 let mk_duo = (sort: Sort.t, seg: t): Piece.t =>
   Piece.mk_tile(Form.parens_form(sort), [seg]);

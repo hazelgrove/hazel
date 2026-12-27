@@ -5077,7 +5077,7 @@ let append_spaced =
 let rec drop_crossed_parens =
         (~secondary: Settings.secondary_handling, ~written: Id.Set.t, seg)
         : Segment.t => {
-  let rec is_open = (p: Piece.t) =>
+  let is_open = (p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
       !Tile.has_end(Left, t)
@@ -5086,7 +5086,6 @@ let rec drop_crossed_parens =
          cannot take the closing paren. */
       || !Tile.has_end(Right, t)
       && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1)
-      || List.exists(t.children, ~f=List.exists(~f=is_open))
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
@@ -5098,7 +5097,7 @@ let rec drop_crossed_parens =
         List.map(t.children, ~f=drop_crossed_parens(~secondary, ~written));
       switch (t.form, children) {
       | (Compound(Parens), [child])
-          when !Id.Set.mem(written, t.id) && List.exists(child, ~f=is_open) => (
+          when !Id.Set.mem(written, t.id) && Segment.exists_deep(child, ~f=is_open) => (
           append_spaced(~secondary, before, child),
           true,
         )
@@ -5151,17 +5150,8 @@ let heeding_grout =
     | Some(g) => Grout(g)
     | None => p
     };
-  let rec has_grout = (seg: Segment.t): bool =>
-    List.exists(seg, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Grout(_) => true
-      | Tile(t) => List.exists(t.children, ~f=has_grout)
-      | Secondary(_)
-      | Projector(_) => false
-      }
-    );
   /* Most texts have none, and nothing to stand in for. */
-  has_grout(seg)
+  Segment.exists_deep(~f=Piece.is_grout, seg)
     ? seg
       |> Segment.map_deep(List.map(~f=stand_in))
       |> remold

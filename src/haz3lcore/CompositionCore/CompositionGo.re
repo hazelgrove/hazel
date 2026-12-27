@@ -774,22 +774,18 @@ module Local = {
       switch (find_reserved_binder(code)) {
       | None => None
       | Some(w) =>
-        let rec has_opener = (sg: Segment.t): bool =>
-          sg
-          |> List.exists(~f=(p: Piece.t) =>
-               switch (p) {
-               | Tile(t) =>
-                 (
-                   switch (Tile.label(t), t.shards) {
-                   | ([tok, ..._], [0, ..._]) => tok == w
-                   | _ => false
-                   }
-                 )
-                 || List.exists(~f=has_opener, t.children)
-               | _ => false
-               }
-             );
-        has_opener(segment) ? Some(w) : None;
+        let is_opener = (p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            switch (Tile.label(t), t.shards) {
+            | ([tok, ..._], [0, ..._]) => tok == w
+            | _ => false
+            }
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false
+          };
+        Segment.exists_deep(segment, ~f=is_opener) ? Some(w) : None;
       };
 
     /* Settled here and not by Perform, as the statics of the program are asked
