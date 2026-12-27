@@ -12,7 +12,7 @@
    nothing of a term, as statics does, so nothing can be read into it.
 
    NOT LOOKED AT, where [type_of] has no answer: what a builtin gives that has
-   statics of its own (labels of tuples), tuple extension, names and
+   statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
    theorems and proofs, a partial application that a labeled argument is still to
    come for. Modules are only in the programs of the documentation, and type
@@ -339,6 +339,14 @@ let rec type_of =
       | Unknown(_) => Some(unknown)
       | _ => None
       };
+    | TupleExtension(left, right) =>
+      let* left = go(left);
+      let* right = go(right);
+      switch (head(left), head(right)) {
+      | (Prod(xs), Prod(ys)) => Typ.product_extension(xs, ys)
+      /* Neither operand can supply entries of any other type. */
+      | _ => None
+      };
     | Dot(e, l) =>
       let* ty = go(e);
       switch (head(ty), l.term) {
@@ -396,7 +404,6 @@ let rec type_of =
     | TyAlias(_)
     | Use(_)
     | BuiltinFun(_)
-    | TupleExtension(_)
     | Module(_)
     | ModuleExp(_) => None
     };
