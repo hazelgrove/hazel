@@ -2940,7 +2940,7 @@ let tests = (
     ),
   ]
   @ costly_law(
-      ~quick=3,
+      ~quick=2,
       "A program without labels shows none",
       ~count=160,
       ~enough=160,

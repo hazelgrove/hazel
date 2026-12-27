@@ -31,14 +31,12 @@ let tests = (
            but unpersist short programs instead of two entire lessons. */
         let prefix = QuickAndSlow.is_quick_run ? "hydration" : "doc";
         if (QuickAndSlow.is_quick_run) {
-          List.iter(
-            [0, 5],
-            ~f=i =>
-              TestStore.save_code_slide(
-                prefix,
-                List.nth_exn(names, i),
-                "let a = 1 in a + 2 + 3",
-              ),
+          List.iter([0, 5], ~f=i =>
+            TestStore.save_code_slide(
+              prefix,
+              List.nth_exn(names, i),
+              "let a = 1 in a + 2 + 3",
+            )
           );
         };
         let m =
