@@ -5,7 +5,8 @@ from pathlib import Path
 
 origin = 'http://127.0.0.1:8123'
 init = """
-window.__capacity=CAP;
+window.__paired=(CAP===-3 || CAP===-1);
+window.__capacity=CAP===3 ? -3 : CAP;
 window.__fast=window.__capacity<0;
 window.__fastRestore=()=>stamp('fast');
 window.__trace=[];
@@ -131,10 +132,9 @@ with sync_playwright() as pw:
             opts.append(f'--js-flags=--stack-size={stack_kib}')
         b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=opts)
         try:
-            variant=-3
-            for trial in range(4):
+            for trial,order in enumerate([[0,3,-3],[-3,3,0],[3,0,-3],[-3,0,3]]):
                 previous=None
-                for cap in ([0,variant] if trial%2==0 else [variant,0]):
+                for cap in order:
                     keys=['1',undo,redo,undo,'2','3',undo,undo,redo,redo,undo,undo,'4',undo]
                     run=trace(b,cap,n,trial,keys)
                     run['stack']=stack_kib
@@ -162,7 +162,9 @@ with sync_playwright() as pw:
     for line in Path('rows.jsonl').read_text().splitlines():
         run=json.loads(line)
         for r in run['rows']:
-            expected=run['cap']<0 and r['key'] in [undo,redo]
+            expected=run['cap']!=0 and r['key'] in [undo,redo]
             assert r['fast']==expected and bool(r['hit'])==expected, r
+            outcomes=[x['args'][0] for x in r['events'] if x['name']=='stat']
+            assert outcomes==([3 if run['cap']==-3 else 0,2] if expected else [0,0]),(run['n'],run['cap'],r)
             assert r['count']==2 and (r['stat']<225 if expected else r['stat']>=225), r
-    assert Path('rows.jsonl').exists() and len(Path('rows.jsonl').read_text().splitlines())==24
+    assert Path('rows.jsonl').exists() and len(Path('rows.jsonl').read_text().splitlines())==36

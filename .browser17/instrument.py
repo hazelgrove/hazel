@@ -108,3 +108,77 @@ change('src/web/Main.re', [
       Js_of_ocaml.Js.string(source);
     }));
   };""")])
+
+# A tutorial lesson checks two different programs. Only reuse a hidden answer
+# belonging to the restored history cell and the exact two input snapshots.
+change('src/haz3lcore/derived/CachedStatics.rei', [
+    ('let history_hit:', '''let restoring: ref(bool);
+let hidden_answer: t => t;
+let can_restore_tests: (Language.CoreSettings.t, Zipper.t, Zipper.t, bool, t) => bool;
+let remember_tests: (Language.CoreSettings.t, Zipper.t, Zipper.t, bool, t) => unit;
+let history_hit:''')])
+change('src/haz3lcore/derived/CachedStatics.re', [
+    ('let history_hit =', '''let restoring = ref(false);
+let hidden_answer = st => observed(3, st);
+let paired: ref(list((cache_entry, cache_entry, bool))) = ref([]);
+let paired_enabled = (): bool =>
+  Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__paired ? 1 : 0");
+let can_restore_tests = (settings, user, tests, wrapper, st: t) =>
+  restoring^ && paired_enabled() && Option.is_none(st.catch_up)
+  && List.exists(paired^, ~f=((a, b, w)) =>
+    phys_equal(b.statics.info_map, st.info_map)
+    && phys_equal(b.statics.term, st.term)
+    && Bool.equal(w, wrapper)
+    && matches(~settings, tests, b)
+    && matches(~settings, user, a));
+let remember_tests = (settings, user, tests, wrapper, st: t) =>
+  if (paired_enabled() && workload(st) && Option.is_none(st.catch_up)) {
+    /* Both keys certify the same combined result. Bound to three snapshots. */
+    let a = entry(~settings, user, st);
+    let b = entry(~settings, tests, st);
+    let rest = List.filter(paired^, ~f=((_, prev, _)) =>
+      !phys_equal(prev.statics.info_map, st.info_map));
+    paired := [(a, b, wrapper), ...List.take(rest, 2)];
+  };
+let history_hit =''')])
+
+change('src/web/Main.re', [
+    ('  restart_caret_animation();', '''  Haz3lcore.CachedStatics.restoring := false;
+  restart_caret_animation();''')])
+change('src/web/app/History.re', [
+    ('CodeWithStatics.StaticsDebounce.force_on_next := true;',
+     '''Haz3lcore.CachedStatics.restoring := true;
+        CodeWithStatics.StaticsDebounce.force_on_next := true;''')])
+
+for path in ['code/CodeEditable', 'code/CodeWithStatics', 'cell/CellEditor']:
+    change('src/web/app/editors/' + path + '.rei', [
+        ('~statics_mode: StaticsMode.t=?,', '''~statics_mode: StaticsMode.t=?,
+      ~reuse_tests: bool=?,''')])
+change('src/web/app/editors/cell/CellEditor.re', [
+    ('~statics_mode=StaticsMode.Normal,', '''~statics_mode=StaticsMode.Normal,
+        ~reuse_tests=false,'''),
+    ('        ~statics_mode,', '''        ~statics_mode,
+        ~reuse_tests,''')])
+change('src/web/app/editors/code/CodeWithStatics.re', [
+    ('~statics_mode: StaticsMode.t=Normal,', '''~statics_mode: StaticsMode.t=Normal,
+        ~reuse_tests=false,'''),
+    ('        ? do_init(editor)\n', '''        ? (reuse_tests && !probes_differ(editor.state.zipper, statics)
+            ? CachedStatics.hidden_answer(statics) : do_init(editor))\n''')])
+
+change('src/web/view/TutorialMode.re', [
+    ('    let stitched_elabs = Tutorial.stitch_term(model.editors);',
+     '''    let user = model.editors.your_impl.state.zipper;
+    let tests = model.editors.hidden_tests.tests.state.zipper;
+    let wrapper = model.editors.wrapper;
+    let reuse =
+      statics_mode == StaticsMode.Force
+      && CachedStatics.can_restore_tests(
+           settings, user, tests, wrapper, model.cells.hidden_tests.editor.statics);
+    let stitched_elabs = Tutorial.stitch_term(model.editors);'''),
+    ('               ~statics_mode,', '''               ~statics_mode,
+               ~reuse_tests=(pos == Tutorial.HiddenTests && reuse),'''),
+    ('    EvalRequest.request(', '''    if (statics_mode == StaticsMode.Force) {
+      CachedStatics.remember_tests(
+        settings, user, tests, wrapper, cells.hidden_tests.editor.statics);
+    };
+    EvalRequest.request(''')])
