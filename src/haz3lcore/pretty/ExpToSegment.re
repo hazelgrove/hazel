@@ -400,11 +400,9 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Arrow(_, _) => Precedence.type_arrow
   /* Empty sum prints as the atomic token Void. */
   | Sum([]) => Precedence.max
-  /* Loosest, deliberately: a bare sum reparses differently in most
-     operator slots (Arrow(Sum(..), t) printed bare comes back as the
-     sum swallowing the arrow — caught by the Menhir fuzz property), so
-     Defensive mode always parenthesizes sums in operand position. Only
-     delimiters on both sides, as in `[A + B]`, leave them bare. */
+  /* Deliberately looser than any operator, so that a sum is in parentheses
+     wherever it is an operand: `+ A -> B` is a sum of an arrow, and `A + B -> C`
+     is no better to read. Between delimiters, as in `[A + B]`, it is bare. */
   | Sum(_) => Precedence.mod_seq
   | Rec(_, _)
   | Poly(_, _)

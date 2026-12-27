@@ -185,17 +185,17 @@ module Exceptions = {
   };
 
   /* `fun f:(Int -> Int) -> f` needs them, and the printer does not know which
-     binder a pattern belongs to. In a signature it does: there only a type with
-     another after it (`{ let f:(A -> B):C }`) keeps them. */
+     binder a pattern belongs to. At the end of a signature's item it does:
+     `{ let f:Int -> Int }`. */
   let annotation = {
     name: "the type of a pattern",
     example: "let f:(Int -> Int) = g in f",
-    excuses: ({ left, right, first, _ }) =>
-      Option.exists(left, ~f=is([TypeAsc], [Pat]))
-      && (
-        !Option.exists(first, ~f=is([SigLet], [Sig]))
-        || Option.exists(right, ~f=is([TypeAsc], [Pat]))
-      ),
+    excuses: ({ left, right, first, _ }) => {
+      let ends_item =
+        Option.exists(first, ~f=is([SigLet], [Sig]))
+        && Option.for_all(right, ~f=is([CellJoin], [Sig]));
+      Option.exists(left, ~f=is([TypeAsc], [Pat])) && !ends_item;
+    },
   };
 
   /* `A + B -> C` reads as `(A + B) -> C`, which few people would guess. */

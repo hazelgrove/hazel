@@ -41,9 +41,6 @@ let type_arrow = 13 |> right_associative;
 // Int -> _____
 // String , _____ , String
 let type_prod = 14;
-let type_binder = 15;
-// poly t -> _____
-// rec t -> _____
 
 // ======== PATTERNS =========
 // ======= EXPRESSIONS =======
