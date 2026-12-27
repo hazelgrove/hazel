@@ -19,11 +19,11 @@ let view_segment:
   ) =>
   Util.WebUtil.Node.t;
 /* View a type where [~ctx] is in scope, among the types shown with it
-   ([~together]), and near it ([~beside], as the rows of a list): a type variable whose written name would mean another
-   binding there is tagged (Typ.show_vars_in), and one that the program binds
-   gets the attributes that [~link] gives for its site. [~left_out]: the
-   variables of a `poly` that is left out of the type: one that is tagged has a
-   tooltip that says so. */
+   ([~together]), and near it ([~beside], as the rows of a list): a type
+   variable whose written name would mean another binding there is tagged
+   (Typ.show_vars_in), and one that the program binds gets the attributes that
+   [~link] gives for its site. [~left_out]: the variables of a `poly` that is
+   left out of the type: one that is tagged has a tooltip that says so. */
 let view_typ_shown:
   (
     ~globals: Globals.t,
