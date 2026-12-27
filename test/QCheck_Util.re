@@ -16,7 +16,8 @@ let editable_segment = exp =>
        _,
      );
 
-let show_core_exp = exp => editable_segment(exp) |> Printer.of_segment(~holes="?", _);
+let show_core_exp = exp =>
+  editable_segment(exp) |> Printer.of_segment(~holes="?", _);
 
 /* Types with each `proof_of` erased to `?`, for properties that compare
    types. A theorem's binder has a `proof_of` type quoting its proposition,
@@ -102,10 +103,14 @@ let with_loose_rules = (exp: Exp.t): Exp.t => {
 
 /* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
  * size and fuel. With `loose_rules`, over every sort of term: for properties
- * that neither print nor parse. */
+ * that neither print nor parse. With `items`, start at a module or signature
+ * item in a program of its own. */
 let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ~items=false, ()) => {
   let arb = AST.arb_exp_full(~size?, ~fuel?, ());
-  let exps = core_exps(items ? set_gen(AST.gen_item_exp_full(~size?, ~fuel?, ()), arb) : arb);
+  let exps =
+    core_exps(
+      items ? set_gen(AST.gen_item_exp_full(~size?, ~fuel?, ()), arb) : arb,
+    );
   loose_rules
     ? map(with_loose_rules, exps) |> set_print(show_core_exp) : exps;
 };

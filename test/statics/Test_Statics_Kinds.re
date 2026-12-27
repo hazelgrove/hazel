@@ -16,7 +16,10 @@ open Test_Statics_Prelude;
    records, extensions of tuple types and signatures. Not generated: the types
    of proofs. */
 
-type member = ValueMember | TypeMember | Submodule;
+type member =
+  | ValueMember
+  | TypeMember
+  | Submodule;
 
 type ty =
   | Int
@@ -106,12 +109,19 @@ let parts = (t: ty): list((bool, ty, ty => ty)) => {
          ),
     ]
   | Extend(a, b) => [
-      (true, a, a => Extend(a, b)),
-      (true, b, b => Extend(a, b)),
+      (true, a, (a => Extend(a, b))),
+      (true, b, (b => Extend(a, b))),
     ]
   | Signature(member, t) => [
-      (switch (member) { | TypeMember => false | ValueMember | Submodule => true },
-       t, t => Signature(member, t)),
+      (
+        switch (member) {
+        | TypeMember => false
+        | ValueMember
+        | Submodule => true
+        },
+        t,
+        (t => Signature(member, t)),
+      ),
     ]
   | Entry(Record(ts), l) => entries(ts, ts => Entry(Record(ts), l))
   /* What a module exports is no type of its own. */
@@ -151,12 +161,14 @@ module Print = {
       ++ ")"
     | Extend(a, b) => "(" ++ typ(a) ++ " ... " ++ typ(b) ++ ")"
     | Signature(member, t) => {
-      let head = switch (member) {
-      | ValueMember => "let x : "
-      | TypeMember => "type Z = "
-      | Submodule => "module M : "
-      };
-      "{ " ++ head ++ typ(t) ++ " }"}
+        let head =
+          switch (member) {
+          | ValueMember => "let x : "
+          | TypeMember => "type Z = "
+          | Submodule => "module M : "
+          };
+        "{ " ++ head ++ typ(t) ++ " }";
+      }
     | Entry(t, l) => typ(t) ++ "." ++ l;
 
   let decl = ({ name, params, def, _ }) =>
@@ -321,8 +333,20 @@ module Gen = {
             }
           ),
           entry,
-          (rs => Extend(Record([("x", part(env, rs))]), Record([("y", part(env, rs))]))),
-          (rs => Signature(oneof_list([ValueMember, TypeMember, Submodule], rs), part(env, rs))),
+          (
+            rs =>
+              Extend(
+                Record([("x", part(env, rs))]),
+                Record([("y", part(env, rs))]),
+              )
+          ),
+          (
+            rs =>
+              Signature(
+                oneof_list([ValueMember, TypeMember, Submodule], rs),
+                part(env, rs),
+              )
+          ),
         ]
       };
     let common = [
@@ -421,12 +445,12 @@ module Gen = {
     };
 
   let empty = wild => {
-      wild,
-      counter: ref(0),
-      types: [],
-      own: [],
-      entries: [],
-    };
+    wild,
+    counter: ref(0),
+    types: [],
+    own: [],
+    entries: [],
+  };
 
   let program = (~wild, rs): list(item) => {
     let env = empty(wild);
@@ -590,6 +614,9 @@ let qcheck_well_kinded =
     },
   );
 
+let apply_nonfunction = t => Ap(t, [Some(Int)]);
+let too_many = (fn, slots) => Ap(fn, slots @ [Some(Int)]);
+
 /* [t] with one thing in it that breaks a kind, each way there is: an argument too
    many or too few, a type applied that is none, and a type function where a
    type is expected. */
@@ -597,14 +624,14 @@ let rec broken = (~is_proper, t: ty): list(ty) => {
   let here =
     switch (t) {
     | Ap(fn, slots) => [
-        Ap(fn, slots @ [Some(Int)]),
+        too_many(fn, slots),
         ...List.length(slots) > 1
              ? [Ap(fn, List.drop_last_exn(slots))] : [],
       ]
     /* No other form takes a number of types. */
     | _ => []
     };
-  let of_proper = is_proper ? [Ap(t, [Some(Int)]), Abs(["z"], t)] : [];
+  let of_proper = is_proper ? [apply_nonfunction(t), Abs(["z"], t)] : [];
   of_proper
   @ here
   @ List.concat_map(parts(t), ~f=((is_proper, t, put)) =>
@@ -773,14 +800,18 @@ let qcheck_recorded =
           let whole =
             switch (info.ancestors) {
             | [parent, ..._] =>
-              Option.value_map(Statics.Map.lookup_typ(parent, m), ~default=true,
-                ~f=parent => Typ.is_sig(parent.user_term))
+              Option.value_map(
+                Statics.Map.lookup_typ(parent, m), ~default=true, ~f=parent =>
+                Typ.is_sig(parent.user_term)
+              )
             | [] => true
             };
           let within = marked =>
             TypWalk.somewhere(
-              part => List.exists(marked, ~f=(info: Info.typ) =>
-                Id.equal(Typ.rep_id(part), Typ.rep_id(info.user_term))),
+              part =>
+                List.exists(marked, ~f=(info: Info.typ) =>
+                  Id.equal(Typ.rep_id(part), Typ.rep_id(info.user_term))
+                ),
               Typ.desugar_sig(info.ctx, ty),
             );
           if (whole && has_hole(erased) && !within(marked)) {
@@ -916,9 +947,7 @@ let through_a_type_function =
 /* A wrong application or a broken type keeps its own error. */
 let from_a_wrong_type =
   Alcotest.test_case(
-    "A type that entries are taken from keeps its own error",
-    `Quick,
-    () =>
+    "A type that entries are taken from keeps its own error", `Quick, () =>
     List.iter(
       [
         (
@@ -931,7 +960,10 @@ let from_a_wrong_type =
         ),
         (
           "1 : (Int Int).a",
-          ["Broken type: TypParseFailure", "Parenthesized type: TypParseFailure"],
+          [
+            "Broken type: TypParseFailure",
+            "Parenthesized type: TypParseFailure",
+          ],
         ),
         ("1 : ?.a", []),
         ("1 : ?(Int).a", []),
