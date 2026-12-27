@@ -4,7 +4,8 @@
    its form belongs in `forms`. */
 
 let random_law = (~quick, ~count, name, programs) => {
-  let changed = QuickAndSlow.aim("elaborated to another expression");
+  let changed =
+    QuickAndSlow.aim(~minimum=5, "elaborated to another expression");
   let left_out = QuickAndSlow.aim("with a quantifier left out");
   let no_rules = QuickAndSlow.aim("with a case without rules");
   QuickAndSlow.law(
@@ -40,14 +41,18 @@ let random_laws =
       ...Programs.running,
       shadows: true,
       module_types: false,
+      size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
     }),
   )
   /* Mostly ill typed */
   @ random_law(
-      ~quick=100,
+      ~quick=60,
       ~count=1000,
       "random expressions",
-      QCheck_Util.arb_exp(~minimal_idents=true, 30),
+      QCheck_Util.arb_exp(
+        ~minimal_idents=true,
+        QuickAndSlow.is_quick_run ? 12 : 30,
+      ),
     );
 
 /* The module is elaborated with an ascription around it, which its entry has

@@ -5,10 +5,10 @@ open Language;
    compare less. Without the types of modules for the fault below, and without
    members that have the name of a label (see Test_Evaluator_Properties). */
 let promise_law = {
-  let long = QuickAndSlow.aim("took more than 20 steps");
-  let left_out = QuickAndSlow.aim("with a quantifier left out");
+  let long = QuickAndSlow.aim(~minimum=250, "took more than 20 steps");
+  let left_out = QuickAndSlow.aim(~minimum=10, "with a quantifier left out");
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=2,
     ~count=500,
     ~aims=[long, left_out],
     "Random programs are well typed and end",
