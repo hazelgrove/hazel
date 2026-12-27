@@ -429,12 +429,20 @@ let differing =
         | LivelitEntry(_) => None,
     );
   ignore(type_of(~at, builtins, elab): found);
-  /* A lifted entry keeps its own elaboration but can display an
-     implicit typfun's type. The typfun has its own Info above it. */
+  /* Only an implicit typfun displays the wrapper's type on a lifted
+     entry. Compare the map's own record for every other expression. */
+  let for_elaboration = info =>
+    switch (info) {
+    | Info.InfoExp({ elab_syn_ty: { term: Poly(tp, _), _ }, _ })
+        when ImplicitQuantification.is_implicit_tpat(tp) =>
+      Info.pre_labeled_info(info)
+    /* No other record has the implicit wrapper's type. */
+    | _ => info
+    };
   Id.Map.iter(
     ~f=
       info =>
-        switch (Info.pre_labeled_info(info)) {
+        switch (for_elaboration(info)) {
         | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) =>
           switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
           | None => ()
@@ -1390,6 +1398,7 @@ let label_from_the_type =
     test_case("a label that the tuple does not have", `Quick, () =>
       List.iter(
         [
+          "1 : (x=Int)",
           "1 : poly p -> (x=Int)",
           "1 : poly p -> (x=Bool)",
           "let t : (z=Int, x=Int) = (1, ?=2) in t",
