@@ -284,10 +284,10 @@ No new law. The generator of running programs (`test/Programs.re`) now also make
 ### Types mean what they name
 
 #### Types that shadow each other are resolved to the bindings they name (test/statics/Test_Statics_TypeBinders.re:229); Statics resolves every type to the bindings it names, and ", more" (test/statics/Test_Statics_Properties.re:292)
-**Statement.** For every program: each name of a type, in every type that the checker records, has been tied to a definition that is in scope where the type stands.
+**Statement.** For every program: each name of a type, in every type that the checker records, has been tied to a definition that is in scope where the type stands, and tying it again changes nothing.
 **Inputs.** Programs in which few names are bound again and again (100 and 2,000); any expressions (60 and 3,000).
 **Exceptions.** Names that the program itself uses unbound, and names of modules. Of "any expressions", those on which the checker raises an error are skipped.
-**For us.** readable now: yes, if the helper were `every_name_has_a_binding_in_scope` | claims more: yes, "the bindings it names": a name tied to the *wrong* definition that is also in scope passes | weak: the same: a checker that takes the outer of two definitions of a name. (By reading; not tried whether another test finds it.)
+**For us.** readable now: yes, if the helper `unresolved_types` were `types_without_their_binding` | claims more: no | weak: no. **Tried** (at the head of #3649): a checker that takes the outer of two definitions of a name fails it after 6 cases.
 *One law with two generators: the one in Statics_Properties could go into the other as a second input.*
 
 ### Elaboration
@@ -395,7 +395,7 @@ The text of the law stays as in #2888. But the fast parser now refuses operators
 
 ## #2894 to #2903: what is printed reads back as the same program
 
-One subject, ten pull requests, 16 laws. #2894, #2896 and #2898 bring examples and no law. The general laws come late (#2901, #2903); the small ones before them each came with one repair. 14 readable, 2 not.
+One subject, ten pull requests, 16 laws and 2 more whose inputs change. #2894 and #2898 bring examples and no law, #2896 changes "equal exactly when the prints read back are" (see #3649). The general laws come late (#2901, #2903); the small ones before them each came with one repair. 14 readable, 2 not.
 Lines are those at the head of #2901, #2902 or #2903. *Words.* The *careful* print adds the parentheses that are needed; the *exact* one gives the text as it was written.
 
 ### The exact print
@@ -462,6 +462,13 @@ Lines are those at the head of #2901, #2902 or #2903. *Words.* The *careful* pri
 **Inputs.** 5 and 100; 20 and 1,000 cases. **Exceptions.** Those two; the error mark of a field that is no name is taken off first.
 **For us.** readable now: yes, `may_give_up` is a good name | claims more: "are equivalent", but for what it gives up | weak: no share is set for giving up, but the exception is narrow.
 
+### Which text the fast reader keeps
+
+#### what is read at once is the text, each written hole too (#2901, test/Test_FastParse.re:207)
+**Statement.** For every printed program with any spaces, line breaks and now comments: what the fast reader makes of it prints as that very text. **Inputs.** Random programs; 60 and 2,000. **Exceptions.** Texts on which it gives up are assumed away.
+**For us.** readable now: yes | claims more: no | weak: no.
+"Menhir and MakeTerm agree on whitespace-fuzzed text" (#2884) gets quoted labels in the same way.
+
 ### The colours of a type found at run time
 
 Four laws of #2901 in `test/Test_TypToSegment.re`, now over every form of type; 20 and 300 cases (the last 30 and 500). All readable, none claims more, none weak.
@@ -474,3 +481,174 @@ Four laws of #2901 in `test/Test_TypToSegment.re`, now over every form of type; 
 **Statement.** If both types are the same, nothing is marked. **Exceptions.** none. The name has lost its verb.
 #### a prepared type carries every id printing it consumes (674)
 **Statement.** For every type made ready for printing: the printer makes no new id. **Exceptions.** none.
+
+## #3577 What the stepper and the results show reads back as the same program
+
+2 new laws and 2 changed ones. 3 readable, 1 not.
+
+#### a displayed elaboration reads back (test/Test_ReadBack.re:1265)
+**Statement.** For every program without a type error, shown as the stepper shows it, with or without casts, fixpoints and filled-in type arguments: the text is read by the editor, and by both fast readers where they do not give up, as the program that is shown, and printing it again gives the same text.
+**Inputs.** Random well-typed programs of several generators; 16 and 200. Of 200 prints at most 15 % may be declined by each fast reader.
+**Exceptions.** Programs with an error are assumed away. A minus on a float is taken for one on an integer, a capitalized name for a constructor, and a module's definition for a `let`, as the reader cannot know better.
+**For us.** readable now: yes, but the 60 lines of `elaboration_reads_back` want names for the three normalisations together, "as the reader sees it" | claims more: no | weak: no.
+
+#### deleting a semicolon preserves every module definition (test/Test_ReadBack.re:1322)
+**Statement.** For every module of two to five definitions: with one `;` taken out it reads as the same module.
+**Inputs.** Types, nested modules and `let`s with a number, a sum or two numbers side by side; the next definition on the same or on a new line; 4 and 150. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no; expressions between the definitions, which cannot be told apart without `;`, are not drawn | weak: no.
+
+#### No step of a well-typed program is marked; ", unrestricted"; ", more" (test/evaluator/Test_Stepper_TypeNames.re:483, 488, 495)
+**Statement.** For every well-typed program: no state that the stepper goes through, taking the first offered step, is shown with an error, and every offered step can be taken.
+**Inputs.** Programs with many type functions, now also with floats and lists put together: 4 short ones in the quick tests, 4 and 200 in the full ones. **Exceptions.** none.
+**For us.** readable now: yes, but three names for one law at three sizes | claims more: no | weak: no.
+
+#### ReadBack: typed invalid input prints stably and reads back (test/Test_ReadBack.re:118), as changed
+**Statement.** As in #2903. The exception for a line break after an open `(` is now the exact one: a difference is excused only if the program is read differently when its line breaks become spaces. How many are excused is printed, no limit is set.
+**For us.** readable now: no | claims more: yes, see #3649, where it was counted | weak: see there.
+
+## #3585 Long programs load quickly also when the fast parser cannot read them
+
+3 new laws and the 6 of #2888 on reading in pieces, all in `test/Test_ParserPieces.re`. All readable.
+
+#### definitions, as typed key by key; mistyped definitions, as typed key by key (758, 759)
+**Statement.** For every program of many short definitions, right or mistyped, read from nothing or put into another program: the reader that sets finished pieces aside ends in exactly the state of the editor that one gets by typing every key with nothing set aside, with the caret, the spaces that holes stand for, and ids shared in the same way.
+**Inputs.** 4 to 5 lines (1 case) or 4 to 20 (50 cases), in ten surroundings. **Exceptions.** none.
+**For us.** readable now: yes; the best stated of the stack: one function `same_zipper` | claims more: no | weak: no.
+
+#### accepted edits fit the measured work of the unrestricted reader (466)
+**Statement.** For every text, and every limit that is too small for the work of reading it: the limited reader refuses the text.
+**Inputs.** 2 to 14 random tokens; 12 and 200; at least 80 must be accepted at the exact limit. **Exceptions.** none.
+**For us.** readable now: yes, but the name is a riddle: "a text that needs more than the limit is refused" | claims more: no | weak: **yes**, the work is counted as squares of the numbers of keys between cuts, and time does not follow that for all shapes: `(+ ` 999 times gets past the limit and takes 50 seconds, as the pull request says itself. The law cannot see it.
+
+#### any tokens…, Exp programs…, module bodies…, long texts… (761–823), as changed
+**Statement.** As in #2888, and besides, the reader that is used for typing ends in the exact state, as in the first law here.
+**For us.** readable now: yes | claims more: "gives what typing it whole gives, up to ids" is now true of that reader and not of `to_segment`, which pasting uses and which is still compared without the spaces that holes stand for | weak: **yes, planted at the head of #3649**: with these spaces lost at every cut in `read_in_pieces`, all 50 tests of the file pass, slow ones too. `same_zipper` is in the same file; comparing the pieces by it would close this.
+
+## #3587 Probes and tables ask the printer how wide a value is
+
+10 laws in `test/Test_Abbreviate.re`. 8 readable, 2 not.
+*Cut* means: shown in a given number of columns, with `…` for what is left out.
+
+### It fits, and nothing is cut without need
+
+#### printed width agrees and never exceeds the limit (2373)
+**Statement.** For every value, pattern or type and every width: what is shown is as wide as it says, and not wider than it may be.
+**Inputs.** Random data, 1 to 32 columns; 6 and 500 cases. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no, though alone a program that shows nothing passes; the next law has that.
+#### the exact width keeps everything (2378)
+**Statement.** Every term is shown whole in the columns that it takes. **Inputs.** The same. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+#### a fitting list prefix is shown whole (1885)
+**Statement.** For every list and number n: in the columns that the first n items with a count of the rest take, at least these n items are shown whole.
+**Inputs.** Lists of 2 to 30 unequal items; 5 and 160. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+#### room for a field keeps the first record visible (1917)
+**Statement.** For every list of records: in the columns that one cut field of the first record takes, a field is shown and not only the count; the same if the record comes from a running program.
+**Inputs.** 2 to 30 records; 5 and 100. **Exceptions.** none.
+**For us.** readable now: no, the two marks and the example width need a word; `narrowest_open_record(xs)` | claims more: no | weak: a field is seen by a `=` in the text; no value drawn has one.
+#### equal fields share space, left first (2301)
+**Statement.** Two fields of equal need get equal room, and an odd column goes to the left one.
+**Inputs.** Records of two texts, 160 in all; 4 and 64. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+### Making it wider
+
+#### stepping wider reaches the full probe value (2041)
+**Statement.** For every value of a running program, twice in a list and one column too narrow: one step wider shows more; and a wrapper that is not printed changes nothing.
+**Inputs.** Functions, errors, closures, folds; 5 and 100. **Exceptions.** none.
+**For us.** readable now: yes, but these are two laws | claims more: yes, one step from one column below the full width is tried; it does not have to reach the full value | weak: no.
+#### resizing crosses from fitting to wider (2386)
+**Statement.** For every value and width: the budget that is found for the width gives a text that fits, and one more gives one that does not, unless all is shown.
+**Inputs.** 4 and 500. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+### What is shown is right
+
+#### the display reads back with holes for cuts (2402)
+**Statement.** For every cut value, pattern or type: with a hole for each `…` its text reads as the value with holes at the cut places.
+**Inputs.** Data as one can write it, no negative numbers; 6 and 500. **Exceptions.** none beyond the inputs.
+**For us.** readable now: no, 110 lines in `reads`; `text_with_holes(shown)` and `term_with_holes(shown)` | claims more: no | weak: yes, what was cut is taken from the shown term and not from the value, so a wrong item shown whole passes here; for lists the prefix law has it, for records and pairs nothing here does. (By reading.)
+#### hidden element types are never display slots (1834)
+**Statement.** For every list in 12 columns: the type of its elements, which is not printed, is forgotten.
+**Inputs.** Lists, `::` and `@`; 6 and 80. **Exceptions.** none.
+**For us.** readable now: yes, not from the name | claims more: no | weak: no.
+#### inline data agrees with the full printer, even after cutting (2356)
+**Statement.** For all plain data, whole or cut: the short way through the printer gives the text and the sorts of the full way.
+**Inputs.** 8 and 200. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+## #3605 Formatting never changes how an unfinished program is read
+
+2 laws in `test/Test_FormatReading.re`. Both readable.
+
+#### pretty keeps the reading, adds no blank lines and settles in one pass (302)
+**Statement.** For every program, finished or not: formatting keeps the term, with its parentheses, and every token and comment; it adds no blank line; and formatting twice is the same as once.
+**Inputs.** Broken, mistyped, cut off and whole programs, at the usual width and at 6 to 32 columns; 4 and 400 cases.
+**Exceptions.** If the command refuses to format, the program is left as it is and passes. **Counted here at the head of #3649: 106 of 812 calls, 13 %**; no limit is set.
+**For us.** readable now: yes, `check_format` is four named lines | claims more: no | weak: a formatter that refuses more and more would pass; the next law needs some success for a few forms only.
+
+#### extra spaces disappear even with an unfinished tile (93)
+**Statement.** For every unfinished form followed by a sum with too many spaces: formatting takes the spaces out and keeps a blank line.
+**Inputs.** Seven surroundings and the openings of forms; 7 and 200; one in five a long line that must wrap. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+## #3634 Reading a program from scratch takes a fifth less work
+
+No new law; 2 change. Both readable.
+
+#### editor-action fuzz: completion is regrouted and parsing reuses the right skeletons (test/Test_MakeTerm.re:157)
+**Statement.** As in #2888, and besides: after the missing delimiters are filled in, putting in all missing holes once more changes nothing.
+**Inputs.** 23 or so written programs, 1 to 8 edits; 5 (before 40) and 800. **Exceptions.** As before: programs for which filling in fails an assertion, a known open fault (line 169 at #3649).
+**For us.** readable now: yes, but the name lost "a parse repeats itself", which is still checked | claims more: no | weak: no.
+
+#### random texts (10), (20000) (test/Test_ParserAgreement.re)
+**Statement.** As in #2884, and besides: the fast parser gives the same tree, or the same error at the same place, from the tokens as from the text. **Exceptions.** Texts that cannot be split into tokens.
+**For us.** as in #2884.
+
+## #3649 The random programs contain every form of the syntax
+
+4 new laws and 6 changed. 9 readable, 1 not. The laws on typing order of #2888 now also draw the names of modules, also missing and wrong ones; their texts stay.
+
+### Printing and reading
+
+#### ReadBack: typed invalid input prints stably and reads back (test/Test_ReadBack.re:161)
+**Statement.** As in #2903 and #3577; 6 and 200 cases.
+**Exceptions.** Those of #2903, and a new one: in a signature in which a `;` is missing and one of five patterns of leftover pieces stands after it, only "the print can be read" is asked. The pull request says so: "Not repaired".
+**For us.** readable now: no | claims more: yes. **Counted here over the suite (the quick and the full cases and a few examples): 101 of 224 programs, 45 %, are asked only not to fail in the one-line print, 99 of them because a delimiter is missing.** For these there is the print over several lines, once, unless line breaks matter | weak: that a second print of an unfinished program holds still is checked nowhere; a law of its own, "an unfinished program prints the same twice", would say so openly.
+
+#### A signature keeps its members' types through conversion (test/Test_Menhir.re:3347)
+**Statement.** For every type: converted from the fast parser's form and back as the type of a value, a type or a module in a signature, it is as when converted alone.
+**Inputs.** Every form of type; 20 and 200. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+### When two printed programs are equal (test/Test_Printed.re)
+
+#### equal exactly when the prints read back are (710), changed by #2896
+**Statement.** For every two programs: they count as equal in the tests exactly if their prints, read back, are the same program but for parentheses.
+**Inputs.** Programs and small changes of them, some in forms that only evaluation makes; 2 and 500. **Exceptions.** none now: the order of a sum's entries, overlooked before, counts.
+**For us.** readable now: yes | claims more: no | weak: no. *Most laws on printing rest on this one.*
+
+#### the form of a term is a normal form (92); the forms of patterns and types are normal (101, new)
+**Statement.** For every term: the form into which it is brought to be compared stays the same when it is made again; also with type names that shadow each other.
+**Inputs.** 200 and 300; 200 and 500. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no. *One law; the second is there because expressions seldom have large patterns.*
+
+#### a type with shadowing equals its print read back (148)
+**Statement.** For every type in which names shadow each other: it is equal to its print read back. **Inputs.** 140 (before 300) and 300. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+### Modules and evaluation
+
+#### Module and let bindings report the same mismatch in an expected type (test/statics/Test_Statics_Modules.re:1705, new)
+**Statement.** For every type T: `module B = {type T = Int} in 1`, expected to be of an outer `B.T = T`, has the same errors as with `let` for `module`.
+**Inputs.** 8 and 100 types; the rest is one fixed program. **Exceptions.** none.
+**For us.** readable now: yes | claims more: yes, one program with one type drawn; the name sounds as if any bindings were meant | weak: it compares the two, so if both lose the error it passes; the example "A lowered module binding retains its type mismatch" has that.
+
+#### Remembering comparisons does not change an answer; "… for module and signature items" (test/evaluator/Test_Evaluator_Incremental.re:2572, second new)
+**Statement.** For every program and small change of it: comparing with remembered answers says "equal" of the same parts as comparing without.
+**Inputs.** 50 (before 200) and 2,000; members 50 and 200. **Exceptions.** none.
+**For us.** readable now: yes | claims more: no | weak: no.
+
+#### An entry is of the program's expression: "random programs", "random expressions" (test/evaluator/Test_Evaluator_ProgramEntries.re:46, 57)
+**Statement.** As in #3655. **Inputs.** 2 and 500 running programs, now with types of modules, for which the known fault is repaired; 60 and 1,000 any expressions. At least 5 must have a changed expression. **Exceptions.** none now.
+**For us.** readable now: yes | claims more: no | weak: no.
