@@ -38,6 +38,9 @@ module Print = {
     let settings = {
       ...settings,
       show_ascriptions: true,
+      show_filters: true,
+      hide_fixpoints: false,
+      fold_fn_bodies: `NoFold,
       parenthesization: Structural,
     };
     term |> ExpToSegment.any_to_segment(~settings) |> seg(~holes="");

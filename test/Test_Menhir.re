@@ -121,7 +121,7 @@ let check_printed_term = e => {
   menhir_matches(e, text);
 };
 
-let menhir_roundtrip_test = (name: string, source: string) =>
+let menhir_roundtrip_test = (~verbatim=false, name: string, source: string) =>
   test_case(
     name,
     `Quick,
@@ -129,6 +129,9 @@ let menhir_roundtrip_test = (name: string, source: string) =>
       let parse = s =>
         Conversion.Exp.of_menhir_ast(Interface.parse_program(s));
       let once = print_exp(parse(source));
+      if (verbatim) {
+        Alcotest.check(Alcotest.string, "first print", source, once);
+      };
       Alcotest.check(
         Alcotest.string,
         "reprints identically",
@@ -138,8 +141,9 @@ let menhir_roundtrip_test = (name: string, source: string) =>
     },
   );
 
-let menhir_maketerm_equivalent_test = (name: string, actual: string) =>
-  test_case(name, `Slow, () => {
+let menhir_maketerm_equivalent_test =
+    (~speed_level=`Quick, name: string, actual: string) =>
+  test_case(name, speed_level, () => {
     alco_check(
       "Menhir parse matches MakeTerm parse",
       make_term_parse(actual),
@@ -1109,6 +1113,28 @@ let (parse_cases, agreement_cases, read_back_cases) =
           if_(bool(true), int(8), int(6)),
           "if true then 8 else 6",
         ),
+        test_case(
+          "A marked type slot keeps its deferral",
+          `Quick,
+          () => {
+            let slot = arg => {
+              let text = "type t = T(" ++ arg ++ ") in x";
+              let ast = Interface.parse_program(text);
+              switch (Conversion.Exp.of_menhir_ast(ast).term) {
+              | TyAlias(_, { term: TypParamAp(_, arg), _ }, _) => arg
+              | _ => fail(text)
+              };
+            };
+            switch (slot("{{{_}}}")) {
+            | { term: Deferral, annotation: true } => ()
+            | _ => fail("T({{{_}}}) should mark a deferral")
+            };
+            switch (slot("(_)").term) {
+            | Parens({ term: Unknown(Hole(Invalid("_"))), _ }) => ()
+            | _ => fail("T((_)) should keep an invalid type in parentheses")
+            };
+          },
+        ),
         test_case("A marked deferral keeps its indication", `Quick, () =>
           List.iter(["f({{{_}}})", "f(1, {{{_}}})"], ~f=text =>
             switch (
@@ -1552,6 +1578,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           ],
         ),
         gives_up_on_each_test(
+          "a later hole still sees an earlier ascription",
+          [
+            "x : A ⧖ y ⧖ (x)",
+            "let x : ^o^ ⧖ 1 ⧖ y = 1 in x",
+            "fun x : ^o^ ⧖ 1 ⧖ y -> x",
+          ],
+        ),
+        gives_up_on_each_test(
           "a hole after an invalid token in a type",
           [
             "let x : ^o^ ⧖ C = 1 in 2",
@@ -1965,6 +1999,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
           {|type i = () in 0|},
         ),
         menhir_maketerm_equivalent_test(
+          ~speed_level=`Slow,
           "Altered Documentation Buffer: Basic Reference",
           {|
 let empty_hole = ? in
@@ -2068,6 +2103,7 @@ test 2 + 2 == 5 end;
     |},
         ),
         menhir_maketerm_equivalent_test(
+          ~speed_level=`Slow,
           "Altered Documentation Buffer: Projectors",
           {|
 let fold = (((((((((((()))))))))))) in
@@ -2087,6 +2123,7 @@ if true && (23 < int_of_float(51.00))
 then ______ else "its: " ++ box    |},
         ),
         menhir_maketerm_equivalent_test(
+          ~speed_level=`Slow,
           "Altered Documentation Buffer: Types & Static Errors",
           {|
 let _ = unbound in
@@ -2135,6 +2172,7 @@ let _: [Int] = 1::[2.0] in
 |},
         ),
         menhir_maketerm_equivalent_test(
+          ~speed_level=`Slow,
           "Altered Documentation Buffer: adt dynamics",
           {|
 type Exp =
@@ -2204,6 +2242,7 @@ Ok(Lam("bro", Var("bro")))) end
         ),
         menhir_maketerm_equivalent_test(
           // Variable names are renamed due to lexing overtaking e, t, p, and tp
+          ~speed_level=`Slow,
           "Altered Documentation Buffer: Polymorphism",
           {|let id = typfun A -> (fun (x : A) -> x) in
 let ex1 = id@<Int>(1) in
@@ -2636,16 +2675,19 @@ let ex5 = list_of_mylist(x) in
           "type S = R(String, _) in type T = F(_)(Int) in 1",
         ),
         menhir_roundtrip_test(
+          ~verbatim=true,
           "Accented name round-trips",
           "let caf\xc3\xa9 = 5 in caf\xc3\xa9 + 1",
         ),
         /* © is a symbol, not a letter. It used to be an operator, so this
          * split into three tokens; the ocamllex alphabet has to agree. */
         menhir_roundtrip_test(
+          ~verbatim=true,
           "Symbol inside a name round-trips",
           "let a\xc2\xa9b = 5 in a\xc2\xa9b + 1",
         ),
         menhir_roundtrip_test(
+          ~verbatim=true,
           "CJK name round-trips",
           "let \xe6\x97\xa5\xe6\x9c\xac = 5 in \xe6\x97\xa5\xe6\x9c\xac + 1",
         ),
@@ -2661,6 +2703,38 @@ let concave_marker_group = (
   "MenhirParser.ConcaveMarker",
   concave_marker_tests,
 );
+
+/* A single entry means the same with or without its tuple in a field or slot. */
+let singleton_entry = ((e, t)) => {
+  open AST;
+  let convert = e =>
+    Conversion.Exp.of_menhir_ast(e)
+    |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp());
+  let same = (place, entry, wrapped) =>
+    same_reading(convert(place(entry)), convert(place(wrapped)));
+  let x = Var("x");
+  let a = TypVar("A");
+  same(e => Dot(x, e), e, TupleExp([e]))
+  && same(t => TypAp(x, ProdProjection(a, t)), t, TupleType([t]))
+  && same(t => TypAp(x, TypParamAp(a, t)), t, TupleType([t]))
+  && same(
+       t => TypAp(x, TypParamAp(a, TypTuple([IntType, t]))),
+       t,
+       TupleType([t]),
+     );
+};
+
+let singleton_tests =
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=1000,
+    "A single tuple entry keeps its meaning as a field or argument",
+    QCheck.pair(
+      AST.arb_exp_full(~fuel=2, ()),
+      AST.arb_typ_full(~fuel=2, ()),
+    ),
+    singleton_entry,
+  );
 
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
@@ -3336,6 +3410,36 @@ let found_parse = [
       );
     },
   ),
+  test_case("A tilde takes a sum in expressions and patterns", `Quick, () => {
+    AST.(
+      List.iter(
+        [
+          ("A~A + B", [Variant("A", None), Variant("B", None)]),
+          ("A~ + A", [Variant("A", None)]),
+        ],
+        ~f=((constructor, entries)) => {
+          let typ = SumTyp(entries);
+          check(
+            testable(pp_exp, equal_exp),
+            constructor,
+            Constructor("A", Some(Some(typ))),
+            Interface.parse_program(constructor),
+          );
+          let text = "let " ++ constructor ++ " = x in y";
+          check(
+            testable(pp_exp, equal_exp),
+            text,
+            Let(
+              AscPat(ConstructorPat("A", None), typ),
+              Var("x"),
+              Var("y"),
+            ),
+            Interface.parse_program(text),
+          );
+        },
+      )
+    )
+  }),
   /* The lexer spells out the face set itself, so check it agrees. */
   test_case("Every invalid token example lexes as one token", `Quick, () =>
     List.iter(
@@ -3415,12 +3519,24 @@ let found_parse = [
     `Quick,
     () => {
       open AST;
-      let indicated = e =>
-        Conversion.Exp.(get_indicated_ids(of_menhir_ast(e)))
-        |> snd
-        |> List.length;
       List.iter(
-        ~f=e => check(int, show_exp(e), 1, indicated(e)),
+        ~f=
+          e => {
+            let (term, indicated) =
+              Conversion.Exp.(get_indicated_ids(of_menhir_ast(e)));
+            let field =
+              switch (term.term) {
+              | Dot(_, field)
+              | TypAp(_, { term: ProdProjection(_, field), _ }) => field
+              | _ => fail(show_exp(e))
+              };
+            check(
+              list(testable(Id.pp, Id.equal)),
+              show_exp(e),
+              field.annotation.ids,
+              indicated,
+            );
+          },
         [
           Dot(Var("x"), IndicationExp(Var("y"))),
           Dot(Var("x"), IndicationExp(EmptyHole)),
@@ -3498,6 +3614,7 @@ let found_parse = [
       AST.[
         InvalidExp("^o^"),
         Fun(InvalidPat("o^o"), Undefined, None),
+        TyAlias(InvalidTPat("o^o"), IntType, Var("x")),
         Module([ModItemExp(InvalidExp("^w^"))]),
       ],
     )
@@ -3505,35 +3622,31 @@ let found_parse = [
   /* Shrinking maps a term to the Menhir AST and back, so that must keep a
      one-argument partial application and a tuple extension. */
   test_case(
-    "Conversion.Exp.of_core round trip keeps f(_) and a ... b",
-    `Quick,
-    () => {
-      open IdTagged.FreshGrammar;
-      let round_trip = core =>
-        Conversion.Exp.of_menhir_ast(
-          Conversion.Exp.of_core(
-            Grammar.map_exp_annotation(_ => false, core),
-          ),
-        );
-      switch (
-        round_trip(Exp.deferred_ap(Exp.var("f"), [Exp.deferral(InAp)])).
-          term
-      ) {
-      | DeferredAp(_, [_]) => ()
-      | _ =>
-        Alcotest.fail(
-          "f(_) is not a partial application after the round trip",
-        )
-      };
-      switch (
-        round_trip(Exp.tuple_extension(Exp.var("a"), Exp.var("b"))).term
-      ) {
-      | TupleExtension(_) => ()
-      | _ =>
-        Alcotest.fail("a ... b is not a tuple extension after the round trip")
-      };
-    },
-  ),
+    "Conversion.Exp.of_core round trip keeps f(_) and a ... b", `Quick, () => {
+    IdTagged.FreshGrammar.(
+      List.iter(
+        ~f=
+          core => {
+            let ast =
+              Conversion.Exp.of_core(
+                Grammar.map_exp_annotation(_ => false, core),
+              );
+            alco_check(
+              "of_menhir_ast undoes of_core",
+              core,
+              Grammar.map_exp_annotation(
+                _ => IdTagged.IdTag.temp(),
+                Conversion.Exp.of_menhir_ast(ast),
+              ),
+            );
+          },
+        Exp.[
+          deferred_ap(var("f"), [deferral(InAp)]),
+          tuple_extension(var("a"), var("b")),
+        ],
+      )
+    )
+  }),
 ];
 
 let found_agreement = [
@@ -4081,6 +4194,7 @@ let found_read_back = [
 ];
 
 let tests = [
+  ("MenhirParser.Singleton", singleton_tests),
   /* Menhir reads the text as the term given (for full_parser_test, MakeTerm
      too), and its lexer and Conversion on their own. */
   ("MenhirParser", parse_cases @ found_parse),
