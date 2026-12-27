@@ -50,7 +50,12 @@ let insert_shard =
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
-    Zipper.put_down_seg(d, [Tile(target)], z);
+    /* A probed operand may have briefly been filled by the prefix
+       of a delimiter (the i in in). It is empty again now. */
+    let pieces: Segment.t =
+      Zipper.has_manual(z, id) && d == Left && Tile.l_shard(target) > 0
+        ? [Grout(Grout.mk(~id, Convex)), Tile(target)] : [Tile(target)];
+    Zipper.put_down_seg(d, pieces, z);
   } else {
     insert_shard_core(
       ~put_down=Zipper.put_down_seg(d),
@@ -234,7 +239,10 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
   let owed = g => List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
   let protected = (g: Grout.t) =>
     Zipper.has_manual(z, g.id)
-    && Option.is_some(Zipper.find_missing_shard(char, z));
+    && (
+      Token.is_potential_operator(char)
+      || Option.is_some(Zipper.find_missing_shard(char, z))
+    );
   switch (Siblings.neighbors(z.relatives.siblings)) {
   | _ when Token.is_comment_delim(char) || Token.is_secondary(char) => (
       Id.mk(),
