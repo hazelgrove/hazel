@@ -101,12 +101,15 @@ let elaboration_law = (~quick, ~count, name, programs) => {
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
-      if (check_elaboration_preserves_type(exp)) {
-        QuickAndSlow.reach(compared);
-        let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
-        if (Test_ImplicitQuantificationLaws.inserts(elab)) {
-          QuickAndSlow.reach(left_out);
-        };
+      if (!check_elaboration_preserves_type(exp)) {
+        Alcotest.fail(
+          "missing root information for the program or its elaboration",
+        );
+      };
+      QuickAndSlow.reach(compared);
+      let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+      if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+        QuickAndSlow.reach(left_out);
       };
       true;
     },
