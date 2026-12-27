@@ -7,12 +7,12 @@ bs='Backspace'
 # Source file, cursor motion from the end, initial replacement, correction,
 # and subsequent text for the slow changes.
 gap=int(os.environ['GAP'])
-cases={name:(path,0,list('response'),[bs]*8+list('true'),'abcxyz') for name,path in {
-    'adts':'hazel-programs/docs/reference/adts.hz',
-    'poly':'hazel-programs/docs/reference/polymorphism.hz',
-    'probes':'hazel-programs/docs/reference/probes.hz',
-    'colors':'hazel-programs/config/colors.hz',
-}.items()}
+cases={
+ 'eval': ('bench/eval-bench.hz',1,[bs,*'12345'],[bs,bs,*'67'],'891234'),
+ 'dot': ('hazel-programs/docs/b2t2/example-programs-dot-product.hz',0,list('value'),[bs]*5,'abcxyz'),
+ 'group': ('hazel-programs/docs/b2t2/example-programs-groupbyretentive.hz',2,[bs]*4+list('age'),[bs]*3+list('quiz1'),'234567'),
+ 'adts': ('hazel-programs/docs/reference/adts.hz',0,list('response'),[bs]*8+list('true'),'abcxyz'),
+}
 def load_case(p,name):
     path,left,_,_,_=cases[name]
     data=Path(path).read_text().strip()
