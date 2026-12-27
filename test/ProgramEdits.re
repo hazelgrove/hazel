@@ -104,6 +104,9 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
     | Unlabeled(_) => false
     };
   switch (change, t.term) {
+  /* The type that a list carries, which nobody wrote (see ListLit in
+     Grammar.re). A `?` that is written is a hole. */
+  | (_, Unknown(SynSwitch)) => None
   | (Write(text), _) =>
     switch (parse("? : " ++ text).term) {
     | Asc(_, { term, _ }) => with_term(term)
@@ -196,28 +199,6 @@ type place =
   /* of a type application */
   | Type_argument;
 
-/* List nodes carry a type that was never written. Visit just the operands
-   there, including any annotations they contain. */
-let rec operands = (~f_typ=?, ~f_label=?, continue, e: Exp.t): Exp.t => {
-  let go = e =>
-    Exp.map_term(~f_exp=operands(~f_typ?, ~f_label?), ~f_typ?, ~f_label?, e);
-  switch (e.term) {
-  | ListLit((es, t)) => {
-      ...e,
-      term: ListLit((List.map(es, ~f=go), t)),
-    }
-  | Cons(a, b, t) => {
-      ...e,
-      term: Cons(go(a), go(b), t),
-    }
-  | ListConcat(a, b, t) => {
-      ...e,
-      term: ListConcat(go(a), go(b), t),
-    }
-  | _ => continue(e)
-  };
-};
-
 let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
   at_place(
     index,
@@ -232,7 +213,7 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
               term:
                 Sum(
                   ConstructorMap.map_preserving(
-                    TermBase.Typ.map_term(~f_exp=operands(~f_typ), ~f_typ),
+                    TermBase.Typ.map_term(~f_typ),
                     entries,
                   ),
                 ),
@@ -241,7 +222,6 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
           };
         change_if(is_here, apply_change(change), parts, t);
       };
-      let f_exp = operands(~f_typ);
       let rec definitions = (e: Exp.t): Exp.t => {
         let with_term = (term: Exp.term): Exp.t => {
           ...e,
@@ -250,16 +230,12 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
         switch (e.term) {
         | Let(p, def, body) =>
           with_term(
-            Let(
-              TermBase.Pat.map_term(~f_exp, ~f_typ, p),
-              def,
-              definitions(body),
-            ),
+            Let(TermBase.Pat.map_term(~f_typ, p), def, definitions(body)),
           )
         | TyAlias(p, t, body) =>
           with_term(TyAlias(p, t, definitions(body)))
         | ModuleExp(p, def, body) =>
-          let p = TermBase.MPat.map_term(~f_exp, ~f_typ, p);
+          let p = TermBase.MPat.map_term(~f_typ, p);
           with_term(ModuleExp(p, def, definitions(body)));
         | Seq(test, body) => with_term(Seq(test, definitions(body)))
         | Use(t, body) => with_term(Use(t, definitions(body)))
@@ -275,14 +251,14 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
         switch (e.term) {
         | TypAp(f, t) => {
             ...e,
-            term: TypAp(f, TermBase.Typ.map_term(~f_exp, ~f_typ, t)),
+            term: TypAp(f, TermBase.Typ.map_term(~f_typ, t)),
           }
         /* No other form applies a type function. */
         | _ => e
         };
       };
       switch (place) {
-      | Any_type => Exp.map_term(~f_exp, ~f_typ, exp)
+      | Any_type => Exp.map_term(~f_typ, exp)
       | Annotation => definitions(exp)
       | Type_argument => Exp.map_term(~f_exp=type_argument, exp)
       };
@@ -325,7 +301,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
     index,
     is_here => {
       let f_typ = change_if(is_here, meant);
-      Exp.map_term(~f_exp=operands(~f_typ), ~f_typ, exp);
+      Exp.map_term(~f_typ, exp);
     },
   );
 };
@@ -404,7 +380,7 @@ let edit_label = (index, label: Label.term, exp: Exp.t): option(Exp.t) =>
               term: label,
             });
       let f_label = change_if(is_here, change);
-      Exp.map_term(~f_exp=operands(~f_label), ~f_label, exp);
+      Exp.map_term(~f_label, exp);
     },
   );
 
