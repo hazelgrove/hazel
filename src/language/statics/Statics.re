@@ -6297,10 +6297,15 @@ and mpat_to_info_map =
       MPat.to_pat(mp_term),
       m,
     );
-  let rec show_as_name = (mp: MPat.t, m) => {
+  let rec show_as_name = (~ancestors, mp: MPat.t, m) => {
     let m =
       switch (mp.term) {
-      | Asc(inner, _) => show_as_name(inner, m)
+      | Asc(inner, _) =>
+        show_as_name(
+          ~ancestors=[IdTagged.rep_id(mp), ...ancestors],
+          inner,
+          m,
+        )
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
@@ -6322,7 +6327,7 @@ and mpat_to_info_map =
       m,
     );
   };
-  (CoCtx.empty, MPat(mp_term), show_as_name(mp_term, m));
+  (CoCtx.empty, MPat(mp_term), show_as_name(~ancestors, mp_term, m));
 }
 /* ~marks are the errors only the label's context can see, like a label
    the analyzed type doesn't have */

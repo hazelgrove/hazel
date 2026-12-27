@@ -983,6 +983,30 @@ let two_types =
     )
   );
 
+let name_is_in_its_ascription =
+  Alcotest.test_case(
+    "A declared module's name is in its ascription, as its type is",
+    `Quick,
+    () => {
+      let infos =
+        Test_Statics_Prelude.statics(
+          read("type S = { module M : Int } in 1"),
+        )
+        |> Id.Map.data;
+      let ancestors_at = term =>
+        List.find_exn(infos, ~f=info =>
+          String.equal(Haz3lcore.ErrorPrint.term_string_of(info), term)
+        )
+        |> Info.ancestors_of
+        |> List.map(~f=Id.to_string);
+      Alcotest.(check(list(string)))(
+        "ancestors",
+        ancestors_at("Int"),
+        ancestors_at("M"),
+      );
+    },
+  );
+
 let two_wrong_members =
   line(
     "two members ascribed with the wrong type",
@@ -1607,7 +1631,7 @@ let tests = (
   @ module_for_a_value
   @ nameless_module
   @ two_types
-  @ [two_wrong_members, missing_of_two_types]
+  @ [name_is_in_its_ascription, two_wrong_members, missing_of_two_types]
   @ [
     nested_in_modules("a module with a type", inner =>
       "{ type T = Int; let v : T; let w : T } = { type T = Int; let v = "
