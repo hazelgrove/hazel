@@ -121,7 +121,8 @@ let segment_of_text = (text: string): Segment.t =>
    Avoid adding a terminal hole or an `in` while reconstructing the preview. */
 let segment_of_diff_text = (text: string): Segment.t => {
   let parse = root =>
-    FastParse.of_text(~materialize=Triggers.invoked_projector, ~root, text);
+    FastParse.of_text(~materialize=Triggers.invoked_projector, ~root, text)
+    |> Option.map(~f=segment => Segment.settle(~was=[], segment, root));
   switch (parse(Sort.Exp)) {
   | Some(segment) => segment
   | None =>
