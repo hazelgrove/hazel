@@ -1,8 +1,9 @@
 # Reading of the tests: #2903
 
 Base `origin/pbt-split/A7` at `1e9c50bc8bda`, against `origin/pbt-split/A6b`.
-"Tried" means I ran it, "read" means I only read the code. Planting is still to
-come (first version).
+"Tried" means I ran it, "read" means I only read the code. The planting was cut
+short (the coordinator ended the runs for the round of repairs); see "Planted
+mistakes" and "Not tried".
 
 ## For the maintainer, worst first
 
@@ -36,10 +37,13 @@ come (first version).
    side are both read". The random law passes without the repair. It draws two
    adjacent strings in 0.1 to 0.5 % of cases and never draws a comment.
 5. **Half of the law's own failures are the law's fault** (tried). Every failure
-   of a complete program (23 of 23 in 3,538 compared cases) is
+   of a complete program (23 of 23 in 3,535 compared cases) is
    `typed_text_survives` counting `¿` and `⧖`, the text of holes, as lost. For
    example `?:: `x` @ ¿ ^_^`.
-6. **Verdicts on the exceptions**: not justified or too wide: unfinished forms
+6. **A half repair goes unnoticed by the law** (tried). If only strings start a
+   new quote, and `#` and a backquote are still swallowed after a closed comment
+   or label, the law passes at seeds 42, 13 and 18; only the one example fails.
+7. **Verdicts on the exceptions**: not justified or too wide: unfinished forms
    (E1), unclosed paren before a line break (E5), `?`/`¿`/`⧖` and additions in
    `typed_text_survives` (E6), the second-reprint excuse (E4, never used).
 
@@ -125,7 +129,7 @@ cases more. The reasons given cover the term comparison, not stability.
 tolerable and a print that keeps changing wrong.
 
 **E4. Second reprint excused** ("unless the second read is itself of a kind
-whose reprints don't yet"). Used in 0 of 3,538 compared cases. **Not justified:**
+whose reprints don't yet"). Used in 0 of 3,535 compared cases. **Not justified:**
 delete it.
 
 **E5. Unclosed paren before a line break** (`open_paren_before_newline`). "can
@@ -156,6 +160,62 @@ assert the fault. `{ let x = 9 : w SInt }` reprints so that `SInt` is a
 constructor. Both are stated as limits (the first also in the description).
 Tolerable for mistyped code. **Justified** as notes; the repair belongs in
 MakeTerm/printer in a PR of its own.
+
+**E9. Tests moved to `Slow`** (the examples, `found` in ParserAgreement) and
+quick counts lowered from 3 to 2 (`Test_Printed`, `changed_word`). Read. This
+follows the rule that quick tests stay quick, but the moved tests now run only
+in the Full tests job. **Justified.**
+
+## The main property at seeds 42, 1, 2, 3
+
+Unmodified code at `1e9c50bc8b` (tried). It passes at 42 and fails at the
+others. `⏎` is not used here: `\n` is a line break.
+
+| Seed | Law | Smallest program the run reported | What fails |
+|---|---|---|---|
+| 1 | full | `(\n  _\n= `x`, w\n  x = [ w],\n  - (x +. ^_^),\n  test ^x end ),\n  fun\n? -> _,\n  $_$,\n  undefined,\n  x\n=\n(),\n  x\n= `x` && undefined,\n  undefined\n)` | unfinished print reads as another term; printed `(_=`x`, w  x=[w], - (x +. ^_^), test ^x end), fun ? ->\n_, $_$, undefined, x=(), x=`x` && undefined, undefined)` |
+| 2 | full | `( )\n  let `x` =\n    use\nx in\n    () in\n  _\n@ _\n)@<(x = x -> x)>` | unfinished print reads as another term; printed `(?)  let `x` = use x in\n() in\n_ @ _) @< (x=x -> x) >` |
+| 3 | quick | `(if `x` then f\nelse ) !!!\n_ ¿ \|> ()` | law's fault: only `¿` is "lost" |
+| 3 | full | `undefined .module ⧖ x = theorem _ = () ** in o^o\nin\n_` | law's fault: only `⧖` is "lost" |
+
+**On dev:** I did not run the programs of seeds 1 and 2 on dev, and dev has no
+such law. For the last row I ran the same program on one line without `⧖`: dev
+prints `undefined .module x = theorem _ = () ** ? in o^o in _`, as this branch
+does, and holds it still. The seed 1 and 2 programs are not reduced and their
+causes are not known.
+
+## Planted mistakes
+
+One at a time, in a scratch copy, then taken out (tried). Seeds 42, 13 and 18,
+where the unplanted law passes.
+
+| Mistake | Noticed by the law | Noticed by |
+|---|---|---|
+| the PR's repair taken out | not at 42 (other seeds are red anyway) | the example "Two strings side by side" only (quick suite, seed 42) |
+| only strings start a new quote; comments and labels still swallowed | **no**, at all three seeds | the same example only, in `ReadBack`; the quick suite run ended without a summary, so it is not counted |
+| a quoted label's closing backquote typed inside it no longer closes it | yes, at all three | also the example; 54 failures in the quick suite |
+| the caret is not set outside after a closing quote | yes, at all three | also "Hint stays put" (`ReadBack` only; the quick suite was stopped) |
+
+**The hole and the change for it (not tried):** the second row. A law over two
+to four of `"s"`, `""`, `` `a` ``, `#c#` and a space, typed with
+`Parser.to_zipper`, asking that `Printer.of_zipper` keeps every character but
+spaces. It draws the case the random law almost never draws. I wrote it in a
+scratch copy but never built it, so it is not committed.
+
+## Not tried
+
+- Six further mistakes were built and not run: `"` typed before a string no
+  longer steps over it; comments no longer count as closing; the printer encloses
+  a hole's operand on one side only; does not enclose a piece ending in a type;
+  `flatten_mod` drops an unreadable token; `flatten_sig` splits an operator's
+  hole. A tenth: no parens for terms in a type hole.
+- No stricter law was built, so this branch holds the report only. The two small
+  ones to try: `typed_text_survives` removes `¿` and `⧖` first; the excused
+  branch of `print_reads_back` requires `reprint(second) == second` (by the
+  probe, that fails in a few cases per thousand: the programs under 2).
+- How many texts Menhir still reads with ParserAgreement's changed generator.
+- The last quick suite, `make fmt`, `ci-check`, `ci-test-perf`: nothing but this
+  report is changed.
 
 ## Commands
 
