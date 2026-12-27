@@ -102,7 +102,8 @@ let term_of: Haz3lcore.Editor.t => Language.Exp.t;
 /* The editors, each from the cell at its own position.
    Raises if one has no cell. */
 let unstitch: (p('a), stitched('a)) => p('a);
-let stitch_term: Core.Memo.fn(p(Haz3lcore.Editor.t), stitched(TermItem.t));
+/* Reused only for the same editors. */
+let stitch_term: eds => stitched(TermItem.t);
 let key_for_statics: pos => string;
 let pos_of_key: string => pos;
 let export_module: state => string;
