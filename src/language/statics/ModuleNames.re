@@ -69,6 +69,9 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
     /* One with a label twice has fewer fields than entries. */
     | (Some(_) | None, _) => Nothing
     }
+  /* Only an item's continuation can pass on a name here. Exp.item_rest
+     matches every expression form explicitly, so adding a form already
+     requires deciding there whether it has such a continuation. */
   | _ =>
     switch (Exp.item_rest(e)) {
     | Some(body) => named_by(m, body)
