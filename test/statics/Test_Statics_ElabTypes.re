@@ -170,6 +170,26 @@ let builtin_type = name =>
     List.Assoc.find(Lazy.force(builtins), name, ~equal=String.equal),
   );
 
+/* Evaluating a library fixpoint gives its body with the recursive name
+   and other library names filled in. The function name narrows the search,
+   but is not unique. A cast can have reached the parameter and result. */
+let library_function = (e, tag) =>
+  List.find_map(
+    Builtins.hazel_fns, ~f=({ name, imp, _ }: BuiltinsUtil.hazel_fn) =>
+    switch (imp.body.term) {
+    | Fun(_, _, _, named)
+        when
+          Option.equal(String.equal, named, tag)
+          && Equality.ignoring_ascriptions.exp(
+               e,
+               Substitution.in_exp(Builtins.env_init, imp.body),
+             ) =>
+      builtin_type(name)
+    /* No other definition yields this function. */
+    | _ => None
+    }
+  );
+
 /* A name in a quotation must supply a term of the sort in which it
    occurs. Failed substitution leaves an abbreviation error in its place. */
 let check_quotes = (~quoted=(_, _) => (), drv) => {
@@ -237,6 +257,30 @@ let rec type_of =
     | Undefined => Some(unknown)
     | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
     | BuiltinFun(name) => builtin_type(name)
+    | Fun(p, body, None, tag) =>
+      let* own = library_function(e, tag);
+      /* A cast can specialize a library type such as map's. The evaluator
+         pushes the two sides of the arrow onto the parameter and body. */
+      switch (head(own)) {
+      | Arrow(input, output) =>
+        let input =
+          switch (p.term) {
+          | Asc(_, ty) => ty
+          | _ => input
+          };
+        let output =
+          switch (body.term) {
+          | Asc(_, ty) => ty
+          | _ => output
+          };
+        let ty = Arrow(input, output) |> temp;
+        if (!Typ.fast_equal(own, ty)) {
+          at(e, Cast(own, ty));
+        };
+        Some(ty);
+      /* Only a function can be one of these definitions. */
+      | _ => None
+      };
     | FixF({ term: Var(name), _ }, _, _)
         when is_library_definition(name, e) =>
       builtin_type(name)
@@ -472,7 +516,6 @@ let rec type_of =
     | Filter(_, e) => go(e)
     /* See NOT LOOKED AT, above. */
     | Constructor(_, None | Some(None))
-    | Fun(_, _, None, _)
     | Invalid(_)
     | MultiHole(_)
     | DynamicErrorHole(_)

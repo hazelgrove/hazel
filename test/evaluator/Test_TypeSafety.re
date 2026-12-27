@@ -773,6 +773,9 @@ let tests = (
       )
     ),
     holds_of("let f = string_length in (f, 1)"),
+    holds_of("let f = range in (f, 1)"),
+    holds_of("range(1, _)"),
+    holds_of("(map : ([Int], (Int -> Int)) -> [Int])"),
     Alcotest.test_case(
       "holes in binders, signatures and quotations", `Quick, () =>
       List.iter(
