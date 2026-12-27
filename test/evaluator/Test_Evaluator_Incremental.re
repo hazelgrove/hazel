@@ -2486,14 +2486,37 @@ let qcheck_dependencies = {
       let clean = env(~clean=true, a);
       let current = context(aligned ? xs : ys);
       let now = env(b);
-      let expected =
-        equal_reuse_map(
-          ~same_typ=same.typ,
-          restrict_to_co_ctx(clean, previous),
-          restrict_to_co_ctx(now, current),
+      let agrees_on = (before, now, current, cache) =>
+        Bool.equal(
+          Option.is_some(hit(cache, now, current)),
+          equal_reuse_map(
+            ~same_typ=same.typ,
+            restrict_to_co_ctx(before, previous),
+            restrict_to_co_ctx(now, current),
+          ),
         );
-      let agrees = cache =>
-        Bool.equal(Option.is_some(hit(cache, now, current)), expected);
+      let agrees = agrees_on(clean, now, current);
+      /* Independent environments rarely differ in just one ascription.
+         Keep the source and every other binding fixed. */
+      let agrees_on_types =
+        Util.Maps.StringMap.for_alli(
+          clean,
+          ~f=(~key, ~data) => {
+            let ascribed = t =>
+              Util.Maps.StringMap.set(
+                clean,
+                ~key,
+                ~data={
+                  ...data,
+                  path: [Ascribed(Typ.fresh(Atom(t)))],
+                },
+              );
+            let before = ascribed(Int);
+            let prev = cache(before, previous);
+            agrees_on(before, before, previous, prev)
+            && agrees_on(before, ascribed(String), previous, prev);
+          },
+        );
       let carried =
         copy_descendant_entries(
           ~root_id=Exp.rep_id(root),
@@ -2511,6 +2534,7 @@ let qcheck_dependencies = {
         && agrees(prev)
         && agrees(carried)
         && agrees(add_reused(id, entry, empty))
+        && agrees_on_types
       };
     },
   );
