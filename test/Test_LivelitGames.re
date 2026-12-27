@@ -248,6 +248,22 @@ let probes =
     test_case("P pinball errors", `Slow, () => ignore(stamp("errors", () => errors(read("pinball-aside.hz"), ~name="pinball")))),
     test_case("P dig statics", `Slow, probe_statics("gnome-dig-aside.hz", ~name="dig")),
   ]
+  @ [
+    test_case(
+      "P pinball play",
+      `Slow,
+      probe_play(
+        ~file="pinball-aside.hz",
+        ~name="pinball",
+        ~upto=5,
+        ~actions=[
+          ("Tick(1000.)", action("Tick", Some(F.float(1000.)))),
+          ("Frames(10.)", action("Frames", Some(F.float(10.)))),
+          ("KeyDown", action("KeyDown", Some(F.string("ArrowLeft")))),
+        ],
+      ),
+    ),
+  ]
   @ List.map([0, 1, 2, 3, 4, 5], ~f=upto =>
       test_case(
         "P dig play " ++ Int.to_string(upto),

@@ -33,7 +33,7 @@ module F = IdTagged.FreshGrammar;
    it stops much sooner than a program's run would (grading allows a
    million steps), and the use's box says so. Running it in the evaluation
    worker instead would make drawing a use wait on a reply. */
-let step_limit = 100000;
+let step_limit = 100000000; /* BISECT */
 
 /* e run within the steps left in [budget], which loses the steps it took.
    A member's run and the walk of its command share one budget (run), so a

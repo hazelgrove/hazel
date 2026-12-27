@@ -14,7 +14,7 @@ jobs:
       - name: Probes
         run: |
           set +e
-          for i in $(seq 0 13); do
+          for i in $(seq 8 9); do
             echo "=== case $i"
             timeout 240 node --max-old-space-size=2500 --stack-size=8192 --require ./test/idb_stub.js _build/default/test/haz3ltest.bc.js test LivelitGames $i -e -v > out.txt 2>&1; echo "=== exit $?"; grep -v -E "SKIP|SLOW PARSE" out.txt | tail -40
           done
