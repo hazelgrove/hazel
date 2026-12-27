@@ -965,15 +965,32 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   );
 };
 
-/* Programs whose term does not say all of their text, or whose print takes
-   parentheses that make it another program:
-   - a signature's items beside other code, `1 : ({ let x = 1; x } && x)`, are a
-     hole that does not print the `{` and the `;`;
-   - the space in a sum's `A (Int)`;
-   - an `=` after an ascription that is not in parentheses takes all before it
-     for a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses,
-     which `==` gives its operand, the ascription ends before the `=`. */
-let rec is_exception = (seg: Segment.t): bool => {
+/* An entry of a sum with a space before its argument, `A (Int)`. The term does
+   not say that the space was there, so an exact print lacks it. */
+let rec has_spaced_entry = (seg: Segment.t): bool => {
+  let rec has_spaced_argument = (seg: Segment.t) =>
+    switch (seg) {
+    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
+      true
+    | [_, ...rest] => has_spaced_argument(rest)
+    | [] => false
+    };
+  has_spaced_argument(seg)
+  || List.exists(seg, ~f=(p: Piece.t) =>
+       switch (p) {
+       | Tile(t) => List.exists(t.children, ~f=has_spaced_entry)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => false
+       }
+     );
+};
+
+/* An `=` after an ascription that is not in parentheses takes all before it for
+   a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses, which
+   `==` gives its operand, the ascription ends before the `=`. So this matters
+   only where the print adds parentheses. */
+let rec has_label_after_ascription = (seg: Segment.t): bool => {
   let has = (family, sort) =>
     List.exists(seg, ~f=(p: Piece.t) =>
       switch (p) {
@@ -985,20 +1002,11 @@ let rec is_exception = (seg: Segment.t): bool => {
       | Projector(_) => false
       }
     );
-  let rec has_spaced_argument = (seg: Segment.t) =>
-    switch (seg) {
-    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
-      true
-    | [_, ...rest] => has_spaced_argument(rest)
-    | [] => false
-    };
-  has(ModBody, Typ)
-  || has(TypeAsc, Exp)
+  has(TypeAsc, Exp)
   && has(TupleLabeled, Typ)
-  || has_spaced_argument(seg)
   || List.exists(seg, ~f=(p: Piece.t) =>
        switch (p) {
-       | Tile(t) => List.exists(t.children, ~f=is_exception)
+       | Tile(t) => List.exists(t.children, ~f=has_label_after_ascription)
        | Grout(_)
        | Secondary(_)
        | Projector(_) => false
@@ -1085,9 +1093,7 @@ let printed_programs =
       let seg = read(Written.text(program));
       /* A dropped operand leaves a hole that prints as an explicit one. */
       QCheck.assume(
-        Segment.deep_tile_complete(seg)
-        && !has_implied_operand(seg)
-        && !is_exception(seg),
+        Segment.deep_tile_complete(seg) && !has_implied_operand(seg),
       );
       let e = term(seg);
       let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
@@ -1099,14 +1105,15 @@ let printed_programs =
           );
         let printed = print(e);
         let direct = term(printed);
+        let parens = seg => String.count(print_g(seg), ~f=Char.equal('('));
+        let adds_parens =
+          parens(printed)
+          > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e));
         let reads =
           same(e, direct)
           || {
-            let parens = seg =>
-              String.count(print_g(seg), ~f=Char.equal('('));
             has_stray_piece(e)
-            && parens(printed)
-            > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e))
+            && adds_parens
             && same(
                  PrintedHoles.holes_as_text(e),
                  PrintedHoles.holes_as_text(direct),
@@ -1123,15 +1130,20 @@ let printed_programs =
                 )
               : read(text(~concave_holes=" ", printed)),
           );
-        reads
+        adds_parens
+        && has_label_after_ascription(seg)
+        || reads
         && {
           let again = again();
           same(direct, again)
           && String.equal(print_g(printed), print_g(print(again)));
         };
       };
-      String.equal(print_g(seg), print_g(exact))
-      && Segment.equiv_mod_grout(~mold_sorts=false, seg, exact)
+      (
+        has_spaced_entry(seg)
+        || String.equal(print_g(seg), print_g(exact))
+        && Segment.equiv_mod_grout(~mold_sorts=false, seg, exact)
+      )
       && List.for_all([true, false], ~f=inline =>
            List.for_all(
              [e, without_parens(seg, e)],
