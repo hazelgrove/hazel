@@ -8,7 +8,7 @@ open Language;
 module Touched = {
   module IdTbl = Stdlib.Hashtbl.Make(Id);
   type lookup =
-    | Scan(list(Id.t), int)
+    | Scan(list(Id.t), int, int)
     | Indexed(IdTbl.t(unit));
   type index = {
     slices: Id.Map.t(list(Segment.t)),
@@ -21,19 +21,19 @@ module Touched = {
     let lookup = Lazy.force(t.hidden);
     switch (lookup^) {
     | Indexed(ids) => IdTbl.mem(ids, id)
-    | Scan(all, left) =>
+    | Scan(all, size, left) =>
       let rec search = (xs, remaining) =>
         switch (xs) {
         | [] =>
-          lookup := Scan(all, remaining);
+          lookup := Scan(all, size, remaining);
           false;
         | _ when Int.equal(remaining, 0) =>
-          let ids = IdTbl.create(List.length(all));
-          List.iter(all, ~f=id => IdTbl.add(ids, id, ()));
+          let ids = IdTbl.create(size);
+          List.iter(all, ~f=id => IdTbl.replace(ids, id, ()));
           lookup := Indexed(ids);
           IdTbl.mem(ids, id);
         | [x, ..._] when Id.equal(x, id) =>
-          lookup := Scan(all, remaining - 1);
+          lookup := Scan(all, size, remaining - 1);
           true;
         | [_, ...xs] => search(xs, remaining - 1)
         };
@@ -54,7 +54,10 @@ module Touched = {
               )
             }
           );
-        ref(Scan(all, 2 * List.length(all)));
+        /* Keep the length used for the scan budget. If we need the table
+           later, sizing it should not take another pass over the ids. */
+        let size = List.length(all);
+        ref(Scan(all, size, 2 * size));
       }),
   };
   let add = (t, id, seg) => {
