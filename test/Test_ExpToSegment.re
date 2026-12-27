@@ -996,6 +996,35 @@ let tests = (
         check(string, "Float negation text", "- 3.14", serialized);
       },
     ),
+    test_case("Float negation in a module's members (#2554)", `Quick, () =>
+      List.iter(
+        [("1.0", "- 1.0"), ("y", "(-0.0 -. y)")],
+        ~f=((operand, negated)) => {
+          open IdTagged.FreshGrammar;
+          let operand =
+            String.equal(operand, "y") ? Exp.var("y") : Exp.float(1.0);
+          let e =
+            Exp.(
+              bin_op(Float(Plus), var("x"), un_op(Float(Minus), operand))
+            );
+          let text = "x +. " ++ negated;
+          let prints = (expected, e) =>
+            check(string, expected, expected, print_seg(exp_to_segment(e)));
+          prints(
+            "{ let f = " ++ text ++ "; " ++ text ++ " }",
+            Exp.module_([Mod.mod_let(Pat.var("f"), e), Mod.mod_exp(e)]),
+          );
+          prints(
+            "{ module N = " ++ text ++ " }",
+            Exp.module_([Mod.module_mod(MPat.var("N"), e)]),
+          );
+          prints(
+            "module M = " ++ text ++ " in " ++ text,
+            Exp.module_exp(MPat.var("M"), e, e),
+          );
+        },
+      )
+    ),
     test_case("Dot operator on float", `Quick, () => {
       check(
         string,
