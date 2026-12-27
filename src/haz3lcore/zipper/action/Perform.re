@@ -479,7 +479,8 @@ let act =
       CaretPreserving.transform(
         z,
         SpaceNormalize.go_with_comments(~canonicalize=true),
-      ),
+      )
+      |> LocalReformat.keep_inner_caret(~before=z),
     )
     |> return(CantReparse);
   | Format(Pretty) =>

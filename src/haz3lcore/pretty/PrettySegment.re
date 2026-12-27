@@ -325,22 +325,34 @@ let classify_breaks = (seg: Segment.t) => {
 
 /* Keep two breaks at a blank line even where layout chose a space.
    Also keep a standalone comment on its own line. Otherwise it becomes
-   a trailing comment that the next format can absorb. */
+   a trailing comment that the next format can absorb. A trailing comment
+   stays on the line of its code, and the break goes after it. */
 let restore_breaks =
     (blank_ids, trailing, blank_end, formatted: Segment.t): Segment.t => {
+  let after_break = acc =>
+    switch (List.drop_while(acc, ~f=Piece.is_space)) {
+    | [p, ..._] => Piece.is_linebreak(p)
+    | [] => false
+    };
   /* n breaks before the next piece. If layout broke here, its indentation
      stays: a line without it can end an unfinished part. */
   let breaks = (n, acc) => {
-    let (spaces, rest) = List.split_while(acc, ~f=Piece.is_space);
-    let indent = List.exists(List.take(rest, 1), ~f=Piece.is_linebreak);
-    (indent ? spaces : [])
+    (after_break(acc) ? List.take_while(acc, ~f=Piece.is_space) : [])
     @ List.init(n, ~f=_ => Piece.secondary(Secondary.mk_newline(Id.mk())))
-    @ List.drop_while(rest, ~f=Piece.is_whitespace);
+    @ List.drop_while(acc, ~f=Piece.is_whitespace);
   };
   let rec go = (acc, formatted) =>
     switch (formatted) {
     | [] => List.rev(blank_end ? breaks(2, acc) : acc)
     | [p, ...rest] when Piece.is_whitespace(p) => go([p, ...acc], rest)
+    | [p, ...rest]
+        when Id.Map.mem(trailing, Piece.id(p)) && after_break(acc) =>
+      let (break, acc) = List.split_while(acc, ~f=Piece.is_whitespace);
+      let (gap, rest) = List.split_while(rest, ~f=Piece.is_whitespace);
+      let gap =
+        List.exists(gap, ~f=Piece.is_linebreak) ? gap : List.rev(break);
+      let space = Piece.secondary(Secondary.mk_space(Id.mk()));
+      go([p, space, ...acc], List.is_empty(rest) ? [] : gap @ rest);
     | [p, ...rest] =>
       let pid = Piece.id(p);
       let acc =
@@ -542,6 +554,15 @@ let split_at_next_rule =
   go([], pieces);
 };
 
+/* What follows such a tile may still belong to it. */
+let is_unclosed = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(t) => !List.is_empty(Tile.right_missing_shards(t))
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => false
+  };
+
 /* Split pieces at the first comma. Returns None if no comma found.
    Commas bind more loosely than compound prefixes (fun, if, let),
    so we scan ahead to ensure commas split the segment before
@@ -554,7 +575,7 @@ let split_at_comma =
     | [] => None
     /* A comma beyond an unfinished opener may still belong to it.
        Leave it with the operand so its continuation nests there. */
-    | [p, ..._] when !Piece.is_complete(p) => None
+    | [p, ..._] when is_unclosed(p) => None
     | [p, ...rest] when Piece.is_comma(p) =>
       Some((List.rev(before_rev), p, rest))
     | [p, ...rest] => go([p, ...before_rev], rest)
@@ -1128,7 +1149,7 @@ and split_at_semi_multi =
     | [] => None
     /* As in split_at_comma: what follows the semicolon may still belong to
        the unfinished opener, and has to stay deeper than it. */
-    | [p, ..._] when !Piece.is_complete(p) => None
+    | [p, ..._] when is_unclosed(p) => None
     | [p, ...rest] when Piece.is_semi(p) =>
       List.length(acc) >= 2 ? Some((List.rev(acc), p, rest)) : None
     | [p, ...rest] => go([p, ...acc], rest)
