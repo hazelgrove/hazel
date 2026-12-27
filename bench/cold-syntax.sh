@@ -53,10 +53,42 @@ src = src.replace('  let t1 = now();', '''
     exit(0);
   };
   let t1 = now();''')
+src = src.replace('  let t1 = now();', """
+  let trace = Sys.getenv("TRACE") == "yes";
+  if (trace) {Printf.eprintf("BEGIN_SYNTAX\\n%!");};
+  let t1 = now();""").replace("  let t2 = now();", """
+  let t2 = now();
+  if (trace) {Printf.eprintf("END_SYNTAX %.3f\\n%!", t2 -. t1);};""")
 path.write_text(src)
 PY
     dune build --root "$dir" --profile release bench/hazel_bench.bc.js
     cp "$dir/$bundle" "$out/$rev.js"
   done
   ;;
+count|warm|trace)
+  mode=$1
+  shift
+  export COUNT=no TRACE=no WARM=0
+  options=(--expose-gc --stack-size=8192)
+  args=(--filter let500/cold --reps 1)
+  case "$mode" in
+    count) COUNT=yes ;;
+    warm) WARM=5; args=(--filter let500/cold --reps 5) ;;
+    trace) TRACE=yes; options+=(--trace-gc); WARM=5 ;;
+  esac
+  for ((i=1; i<=${ROUNDS:-1}; ++i)); do
+    for rev in "$@"; do
+      file="$out/$mode-$i-$rev"
+      node "${options[@]}" "$out/$rev.js" "${args[@]}" --out "$file.json" > "$file.log" 2>&1
+      case "$mode" in
+        count) cat "$file.log" ;;
+        warm) grep 'let500/cold/syntax' "$file.json" ;;
+        trace) awk '/BEGIN_SYNTAX/{active=1;n=0}
+          active && /Scavenge|Mark-Compact|Mark-sweep|Minor Mark/{n++}
+          /END_SYNTAX/{print FILENAME,$2,n;active=0}' "$file.log" ;;
+      esac
+    done
+  done
+  ;;
+*) exit 2 ;;
 esac
