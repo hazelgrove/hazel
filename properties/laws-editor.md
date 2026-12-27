@@ -155,26 +155,26 @@ All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs 
 
 ### Random programs are well typed and end (Test_Programs.re:10)
 
-**Statement.** Each program must have zero representative static error IDs and evaluation must complete within a budget of 100,000. In the slow sample at least half must exceed 20 counted steps and at least 2% must have an implicit type pattern in the elaboration.
+**Statement.** Each program must have no reported static errors at representative IDs and evaluation must finish within 100,000 steps. In the slow sample at least half must exceed 20 counted steps and at least 2% must contain a type binder inserted by the checker.
 **Inputs.** 2/500 Programs.arb programs, size 5, shadowing, quotations and quantifiers enabled, stuck alternatives, own labels and module types disabled (Programs.re:13–21, 1355–81, 1525 onward, 1656).
 **Exceptions.** Lines 3–6 document exclusions. The result is discarded at 38. The step limit tests one slice (src/language/dynamics/Evaluator.re:635–657), and Test_ImplicitQuantificationLaws.re:1328 detects any implicit binder.
-**For us.** Readable yes | Claims more at 14 about random programs generally, and exceeding the budget does not prove nontermination as 43 says | Weak against completion with an incorrect or stuck result after the same work.
+**For us.** Readable yes | Claims more only in the failure message at 43, since a timeout does not prove divergence | Weak against a generator producing a well-typed division by zero if evaluation returns an error term within budget. Line 38 ignores that term.
 
 ## Elaboration
 
 ### Elaboration does not crash (Test_Elaboration.re:1221) and Elaboration does not crash on any form (Test_Elaboration.re:1226)
 
-**Statement.** For each generated expression, statics with core settings on and the integer builtins context must return normally.
+**Statement.** Static checking and translation to the internal language must finish without an exception for every sampled expression.
 **Inputs.** 10,000 curated small-name expressions with size parameter 50, then a separate law on 1000 derived Menhir expressions (QCheck_Util.re:47–67, 105–109).
 **Exceptions.** Neither catches exceptions. The derived generator uses default fuel 5, three levels (src/menhirParser/AST.re:645–658), without the loose-rule extension.
-**For us.** Readable yes for both | Claims more at 1219 and 1227 about every form, since the second samples a bounded grammar and omits loose rules | Weak because `does_not_crash` (487–499) discards the elaboration and `dhexp_of_uexp` (24–28) discards diagnostics. A constant hole passes both. One predicate already serves both, and dropping either input family loses depth or forms.
+**For us.** Readable yes for both | Claims more at 1219 and 1227 about every form, since loose rules require the separate option at QCheck_Util.re:105–109 | Weak against silently losing a label during translation. The example at 509 checks label preservation. One predicate at 487–499 serves both, and dropping either input family loses depth or forms.
 
 ### No type in an elaborated term names an alias (Test_Elaboration.re:1795) and No type in an elaborated term names an alias, of every form (Test_Elaboration.re:1801)
 
-**Statement.** After rewriting integer and boolean types to Number and Choice, constructors to Yes, and wrapping with aliases for Int and a Yes/No sum, the elaboration's visited types must have no free type variables outside enclosing type-function binders, including stored constructor types.
+**Statement.** After introducing aliases for integers and a two-constructor choice and rewriting the input to use them, every type name found in the translated expression must be bound, including names in stored constructor types.
 **Inputs.** 50 quick curated small-name expressions with size parameter 20 and 500 slow derived expressions, same generator distinction as above, rewritten at 1744–1785.
 **Exceptions.** The check at 1679–1715 uses TypWalk.re:129–181 and TermBase.re:97–131 under `src/language/term`. Proof propositions, signatures and most unknown payloads are leaves, but a single type in a multi-hole is traversed. Neither case rechecks the elaboration.
-**For us.** Readable no for both, scope handling crosses two traversals | Claims more at 1740, 1798 and 1804, since “the same” omits the earlier recheck and idempotence, and quoted types can hide names | Weak against deleting annotations wholesale. Keep both generators under the shared `names_none` predicate, as either alone loses cases.
+**For us.** Readable no for both, scope handling crosses two traversals | Claims more at 1742 about checking the same things as 1721–1740, since neither random law checks for errors or stability on a second translation | Weak against expanding an alias to the wrong closed type under shadowing. Keep both generators under the shared `names_none` predicate for depth and form coverage.
 
 ## Match coverage
 
