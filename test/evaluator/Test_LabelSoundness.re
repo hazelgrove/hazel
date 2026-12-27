@@ -2019,10 +2019,42 @@ let errors_beside_labels = (map: Statics.Map.t): list(string) => {
   |> List.sort(~compare=String.compare);
 };
 
+/* What the cursor inspector says of the labels that tuples are given, each
+   once, as the map has a node by each of its ids */
+let label_inferences = (map: Statics.Map.t): list(string) => {
+  let of_: 'a. option(Info.label_inference('a)) => list(string) =
+    fun
+    | Some(MultiLabelInference({ reordered, introduced_labels })) => [
+        Printf.sprintf(
+          "adds (%s)%s",
+          String.concat(~sep=", ", introduced_labels),
+          reordered ? " and reorders" : "",
+        ),
+      ]
+    | Some(SingletonLabelInference(_))
+    | None => [];
+  Id.Map.data(map)
+  |> List.concat_map(~f=(info: Info.t) =>
+       switch (info) {
+       | InfoExp({ label_inference, _ }) => of_(label_inference)
+       | InfoPat({ label_inference, _ }) => of_(label_inference)
+       | InfoTyp(_)
+       | InfoTPat(_)
+       | InfoMod(_)
+       | InfoSig(_)
+       | InfoMPat(_)
+       | InfoLabel(_)
+       | InfoDrv(_)
+       | Secondary(_) => []
+       }
+     )
+  |> List.dedup_and_sort(~compare=String.compare);
+};
+
 /* A repeated label tells its entries apart no better than no label: with the
-   repeated labels taken away a program has the same type and errors, and the
-   same elaboration, so it gives the same. What it gives has its type, if it has
-   no errors without them. */
+   repeated labels taken away a program has the same type and errors, the same
+   labels are said to be added, and it has the same elaboration, so it gives the
+   same. What it gives has its type, if it has no errors without them. */
 let repeated_say_nothing = (marked: string): verdict => {
   let (src, src') = (with_repeated(marked), without_repeated(marked));
   let look = src => {
@@ -2035,11 +2067,12 @@ let repeated_say_nothing = (marked: string): verdict => {
         ~f=Typ.pretty_print,
       ),
       errors_beside_labels(map),
+      label_inferences(map),
       elab,
     );
   };
-  let (ty, errs, elab) = look(src);
-  let (ty', errs', elab') = look(src');
+  let (ty, errs, inferred, elab) = look(src);
+  let (ty', errs', inferred', elab') = look(src');
   let differ = (what, it, it') =>
     Fails(
       Printf.sprintf(
@@ -2055,6 +2088,12 @@ let repeated_say_nothing = (marked: string): verdict => {
     differ("Types", ty, ty');
   } else if (!List.equal(String.equal, errs, errs')) {
     differ("Errors", String.concat(errs), String.concat(errs'));
+  } else if (!List.equal(String.equal, inferred, inferred')) {
+    differ(
+      "Inferred labels",
+      String.concat(~sep="; ", inferred),
+      String.concat(~sep="; ", inferred'),
+    );
   } else if (!String.equal(show(elab), show(elab'))) {
     differ("Results", show(evaluate(elab)), show(evaluate(elab')));
   } else {
@@ -2726,6 +2765,8 @@ let tests = (
     List.map(
       [
         "(x=1, @y=2, @y=3) : (Int, ?, Int)",
+        "(@y=1, @y=2) : (a=Int, b=Int)",
+        "let (@y=a, @y=b) : (a=Int, b=Int) = (1, 2) in (a, b)",
         "(@y=1, @y=true, 3) : (Int, Bool, ?)",
         "(fix (x=a, @y=b, @y=c) -> (1, 2, 3)) : (Int, ?, Int)",
         "let (a, b, c) = (@y=1, 2, @y=3) : (?, ?, Int) in (a, b, c)",

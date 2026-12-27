@@ -1658,7 +1658,7 @@ and uexp_to_info_map_core =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, taken);
       let expected_as_written =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, es);
-      let original_labels = List.map(~f=TupleEntry.known_label_name, es);
+      let original_labels = List.map(~f=TupleEntry.known_label_name, taken);
       /* A label hole could still be filled with a label inferred for another
          entry, which then has it only in its type. */
       let labels_known = !List.exists(es, ~f=TupleEntry.label_unknown);
@@ -1672,11 +1672,7 @@ and uexp_to_info_map_core =
         );
       let new_labels =
         List.map(inferred_es, ~f=((inferred, e)) =>
-          switch (TupleEntry.value(e)) {
-          | (Some((_, l)), _) => Label.name(l)
-          | (None, _) =>
-            Option.first_some(TupleEntry.known_label_name(e), inferred)
-          }
+          Option.first_some(TupleEntry.known_label_name(e), inferred)
         );
       /* Each entry's type in the tuple's elab syn type and in its syn type:
          the same label on its value's elab syn type and syn type. */
@@ -4567,7 +4563,7 @@ and upat_to_info_map =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, taken);
       let expected_as_written =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, ps);
-      let original_labels = List.map(~f=TupleEntry.known_label_name, ps);
+      let original_labels = List.map(~f=TupleEntry.known_label_name, taken);
       /* As for expressions */
       let labels_known = !List.exists(ps, ~f=TupleEntry.label_unknown);
       let first_labels = LabeledTupleStaticsHelpers.first_labels(ps);
@@ -4580,11 +4576,7 @@ and upat_to_info_map =
         );
       let new_labels =
         List.map(inferred_ps, ~f=((inferred, p)) =>
-          switch (TupleEntry.value(p)) {
-          | (Some((_, l)), _) => Label.name(l)
-          | (None, _) =>
-            Option.first_some(TupleEntry.known_label_name(p), inferred)
-          }
+          Option.first_some(TupleEntry.known_label_name(p), inferred)
         );
       /* Each entry's type in the tuple's type and in its syn type */
       let (ctx, tys, cons, m, info_pats, ps_elabs) =
