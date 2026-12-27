@@ -1264,6 +1264,9 @@ let invalid_input_tests = (
           "type T\nInt, Bool\nin 1",
           "let f\n1, 2\nin 3",
           "(theorem x = x y, x",
+          "{module ? \"a\" \"b\"",
+          "{module x \"a\" \"b\"",
+          "(x zz@<Int>\n==. x",
         ],
         ~f=text =>
         check(

@@ -5197,6 +5197,13 @@ let drop_crossed_parens =
       | Some(Tile(t)) => missing(t, Tile.r_shard(t))
       | Some(Grout(_) | Secondary(_) | Projector(_)) => false
       };
+    /* After a juxtaposition a paren reads as an argument list too. */
+    let follows_juxtaposed = before =>
+      switch (List.find(before, ~f=p => !Piece.is_secondary(p))) {
+      | Some(Grout({ shape: Concave, _ })) => true
+      | None
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) => false
+      };
     List.fold_left(
       seg, ~init=([], false), ~f=((before, dropped), p: Piece.t) =>
       switch (p) {
@@ -5212,12 +5219,14 @@ let drop_crossed_parens =
               && (
                 List.exists(child, ~f=is_open)
                 || crosses(child)
+                || follows_juxtaposed(before)
                 || follows_missing(before)
                 && List.exists(
                      child,
                      ~f=
                        fun
                        | Tile(t) => Tile.is_comma(t)
+                       | Grout({ shape: Concave, _ }) => true
                        | Grout(_)
                        | Secondary(_)
                        | Projector(_) => false,
