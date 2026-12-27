@@ -5296,6 +5296,17 @@ let rec strip_synthesized_shards =
     [Piece.Secondary(mk_newline(Id.mk())), hole, ...acc],
     List.drop_while(rest, ~f=Piece.is_secondary),
   );
+  /* Whether a form lacks its last delimiter. What would be inside of it stands
+     after it. */
+  let is_unfinished = (seg: Segment.t): bool =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) => !Tile.has_end(Right, t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      }
+    );
   /* What follows a form that is read as ending here only for the line break:
      the next piece of a hole keeps it. */
   let after_unclear_end = (acc: Segment.t, rest: Segment.t) =>
@@ -5492,13 +5503,22 @@ let rec strip_synthesized_shards =
           present(i) && present(i + 1) ? c : stays ? trim(c) : operand(c);
         };
         let join = List.fold_left(~f=spaced, ~init=[]);
+        /* `let (`, a line break and `y in 1`: without the `=` only the break
+           keeps the `y` out of the pattern's open parenthesis. */
+        let after_child = i =>
+          switch (tok(i + 1)) {
+          | [] when !is_exact && is_unfinished(child(i)) => [
+              Piece.Secondary(mk_newline(Id.mk())),
+            ]
+          | prefix => prefix
+          };
         /* children a..b-1 with prefix tokens at interior dropped-
            shard boundaries; ~end_tok also emits the token for
            shard b (used past the last kept shard) */
         let span = (~end_tok, a: int, b: int): list(Piece.t) =>
           List.range(a, b)
           |> List.concat_map(~f=i =>
-               [child(i), i + 1 < b || end_tok ? tok(i + 1) : []]
+               [child(i), i + 1 < b || end_tok ? after_child(i) : []]
              )
           |> join;
         /* spaced from the delimiters on both sides, as mk_form does */
@@ -5552,16 +5572,7 @@ let rec strip_synthesized_shards =
           };
         /* Where the missing opening delimiter of `use a b)` belongs, before
            or after the `use`, shows only in whether a new line follows. */
-        let closes_unfinished =
-          first > 0
-          && List.exists(before, ~f=(p: Piece.t) =>
-               switch (p) {
-               | Tile(t) => !Tile.has_end(Right, t)
-               | Grout(_)
-               | Secondary(_)
-               | Projector(_) => false
-               }
-             );
+        let closes_unfinished = first > 0 && is_unfinished(before);
         let (acc, rest) =
           present(last_shard)
             ? closes_unfinished ? after_unclear_end(acc, rest) : (acc, rest)
