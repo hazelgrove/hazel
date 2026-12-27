@@ -211,29 +211,6 @@ let no_name = "";
 let nowhere: claim =
   Written(IdTagged.IdTag.temp(), Label.temp(Label(no_name)));
 
-/* The claims of the entries of one tuple that have no counterpart by name. A
-   name that several of the tuple's own claims (`all`) make tells none of these
-   apart from the others, so they stand where they are written, as if they had
-   no label. */
-let without_repeated =
-    (~all: list(claim), claims: list(claim)): list(claim) => {
-  let repeated =
-    lazy(
-      List.filter_map(all, ~f=claimed_name)
-      |> List.filter(~f=name => !LabeledTuple.equal_label(name, no_name))
-      |> List.find_all_dups(~compare=String.compare)
-    );
-  List.map(claims, ~f=c =>
-    switch (claimed_name(c)) {
-    | Some(name)
-        when List.mem(Lazy.force(repeated), name, ~equal=String.equal) =>
-      Open
-    | Some(_)
-    | None => c
-    }
-  );
-};
-
 /* Some of a tuple's labels: its known names, and whether there is a label
    hole among them */
 type some_labels = {
@@ -246,6 +223,23 @@ type some_labels = {
 let is_one_of = (names: unit => list(LabeledTuple.label)) => {
   let set = lazy(String.Set.of_list(names()));
   (name: LabeledTuple.label) => Set.mem(Lazy.force(set), name);
+};
+
+/* The claims of the entries of one tuple that have no counterpart by name. A
+   name that several of the tuple's own claims (`all`) make tells none of these
+   apart from the others, so they stand where they are written, as if they had
+   no label. */
+let without_repeated =
+    (~all: list(claim), claims: list(claim)): list(claim) => {
+  let is_repeated =
+    is_one_of(() =>
+      List.filter_map(all, ~f=claimed_name)
+      |> List.filter(~f=name => !LabeledTuple.equal_label(name, no_name))
+      |> LabeledTuple.get_duplicate_labels_base
+    );
+  List.map(claims, ~f=c =>
+    Option.exists(claimed_name(c), ~f=is_repeated) ? Open : c
+  );
 };
 
 /* Whether some valid fill of the label holes makes one of the first tuple's
