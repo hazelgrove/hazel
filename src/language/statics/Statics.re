@@ -3901,6 +3901,11 @@ and upat_to_info_map =
          beside this pattern. Only a variable takes the value for what ana says,
          so it casts it, whatever stands around it. */
       ~cast_variables: bool=false,
+      /* Whether this pattern stands for the name of a signature's `let` and is
+         none. No value is matched with it, so its annotation says nothing of
+         it, and an application in it needs no constructor. Its parts are
+         checked as those of any pattern. */
+      ~not_a_name: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
       /* Whether a list's elements are analyzed again at what they all say of
@@ -4032,6 +4037,7 @@ and upat_to_info_map =
         ~under_ascription=false,
         ~is_ap_head=false,
         ~cast_variables=cast_variables,
+        ~not_a_name=false,
         ~refine_lists=refine_lists,
         upat: Pat.t,
         m: Map.t,
@@ -4047,6 +4053,7 @@ and upat_to_info_map =
       ~under_ascription,
       ~is_ap_head,
       ~cast_variables,
+      ~not_a_name,
       ~probe_ids,
       ~warn_unused,
       ~refine_lists,
@@ -4674,7 +4681,7 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, p, m);
+      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~not_a_name, p, m);
       add(
         ~elab_term=Parens(p_elab) |> rewrap,
         ~rule_ty=p.ty,
@@ -4687,7 +4694,7 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, p, m);
+      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~not_a_name, p, m);
       add(
         ~elab_term=Projector(data, p_elab) |> rewrap,
         ~rule_ty=p.ty,
@@ -4738,6 +4745,7 @@ and upat_to_info_map =
           | Some((ty_in, ty_out)) => Arrow(ty_in, ty_out) |> Typ.temp
           | None => Arrow(syn, syn) |> Typ.temp
           }
+        | None when not_a_name => ana
         | None => Arrow(syn, ana) |> Typ.temp
         };
       /* The head binds nothing, so a variable there repeats none. */
@@ -4753,7 +4761,8 @@ and upat_to_info_map =
       let m = {
         switch (ctr) {
         | Some(_) => m
-        | _ =>
+        | None when not_a_name => m
+        | None =>
           let info = prepend_pat_mark(fn', Mark.ExpectedConstructor, ());
           add_info(Pat.info_ids(fn), InfoPat(info), m);
         };
@@ -4829,7 +4838,8 @@ and upat_to_info_map =
           ~under_ascription=true,
           /* The value is cast here. */
           ~cast_variables=false,
-          ~ana=ann_ty,
+          ~not_a_name,
+          ~ana=not_a_name ? ana : ann_ty,
           p,
           m,
         );
@@ -6312,10 +6322,33 @@ and sig_to_info_map =
         IdTagged.rep_id(s_term),
         Unknown(Internal) |> Typ.temp,
       );
+    /* A signature needs a single name where a value binding could use any
+       pattern. What is no pattern yet has its own error, or is a hole. */
+    let name = Pat.unannotated(p);
+    let not_a_name =
+      switch (name.term) {
+      | Var(_)
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_) => false
+      | Wild
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Ap(_)
+      /* Not reached: unannotated has gone through them. */
+      | Parens(_)
+      | Projector(_)
+      | Asc(_) => true
+      };
     let (_, _, m) =
       upat_to_info_map(
         ~only_type,
         ~is_synswitch=false,
+        ~not_a_name,
         ~co_ctx=hole_co_ctx,
         ~ancestors,
         ~ctx,
@@ -6323,18 +6356,8 @@ and sig_to_info_map =
         p,
         m,
       );
-    /* Keep errors in annotations and subpatterns. A signature needs
-       a single name where a value binding could use any pattern. */
-    let name = Pat.unannotated(p);
-    let m =
-      switch (name.term) {
-      | Ap(fn, _) when Option.is_none(Pat.ctr_name(fn)) => m /* ExpectedConstructor */
-      | Var(_)
-      | EmptyHole
-      | Invalid(_)
-      | MultiHole(_) => m
-      | _ => append_mark_any(m, Pat(name), [ExpectedSignatureName])
-      };
+    /* This is its one error, beside those of its parts and its annotation. */
+    let m = not_a_name ? set_marks_pat(m, name, [ExpectedSignatureName]) : m;
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   | SigType(tp, t) =>
     let m = type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);
@@ -6492,6 +6515,7 @@ let upat_to_info_map =
     ~under_ascription=false,
     ~is_ap_head=false,
     ~cast_variables=false,
+    ~not_a_name=false,
     ~probe_ids=Id.Map.empty,
     ~warn_unused=true,
     ~refine_lists=true,

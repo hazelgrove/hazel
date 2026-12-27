@@ -371,6 +371,20 @@ let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
     m,
   );
 
+let set_marks_pat = (m: Map.t, p: Pat.t, marks: list(Mark.t)): Map.t =>
+  switch (Map.lookup_pat(Pat.rep_id(p), m)) {
+  | Some(info) =>
+    Map.add_info(
+      Pat.info_ids(info.user_term),
+      InfoPat({
+        ...info,
+        marks,
+      }),
+      m,
+    )
+  | None => m
+  };
+
 let set_marks_label = (m: Map.t, l: Label.t, marks: list(Mark.t)): Map.t =>
   switch (Map.lookup(Label.rep_id(l), m)) {
   | Some(Info.InfoLabel(info)) =>

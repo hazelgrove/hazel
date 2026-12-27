@@ -155,9 +155,14 @@ let wrong = (~proper, rs) => {
     )
   | 5 => ("duplicate", read(Record([("a", x), ("a", Int)])))
   | 10 =>
-    /* The wildcard is a valid pattern in a value binding but names
-       no member of a signature. Its annotation can be any proper type. */
-    let item = G.Sig.sig_let(G.Pat.asc(G.Pat.wild(), read(x)));
+    /* A valid pattern in a value binding that names no member of a
+       signature, whatever its annotation says */
+    let name =
+      QCheck.Gen.oneof_list(
+        [G.Pat.wild(), G.Pat.int(1), G.Pat.list_lit([G.Pat.var("x")])],
+        rs,
+      );
+    let item = G.Sig.sig_let(G.Pat.asc(name, read(x)));
     ("missing name", Typ.fresh(Sig([item])));
   | 9 =>
     let (params, def) = own_entry(rs);
@@ -441,4 +446,84 @@ let token_marks = {
   );
 };
 
-let tests = ("Statics.Marks", type_marks @ token_marks);
+/* `? : { let p }` */
+let signature_let = (p: Pat.t): Exp.t =>
+  G.Exp.asc(G.Exp.empty_hole(), Typ.fresh(Sig([G.Sig.sig_let(p)])));
+/* The ids of the pattern as written, without those of statics' own copies */
+let ids = (p: Pat.t): Id.Set.t => {
+  let found = ref(Id.Set.empty);
+  Exp.each_tag(
+    ({ ids, _ }) => found := List.fold(ids, ~init=found^, ~f=Id.Set.add),
+    signature_let(p),
+  );
+  found^;
+};
+
+/* The error of a signature's `let` that names no variable does not depend on its
+   annotation. */
+let a_signature_name_error_ignores_the_type = (p: Pat.t, t: Typ.t) => {
+  let errors = p => collect_errors(statics_unchecked(signature_let(p)));
+  let in_pattern = Id.Map.filter_keys(~f=Id.Set.mem(ids(p)));
+  let alone = in_pattern(errors(p));
+  let annotated = in_pattern(errors(G.Pat.asc(p, t)));
+  let its_own = Id.Map.find(alone, Pat.rep_id(p));
+  let same_marks = List.equal(equal_mark);
+  Option.equal(same_marks, its_own, Some([ExpectedSignatureName]))
+  && Id.Map.equal(same_marks, alone, annotated);
+};
+
+/* A pattern that names no variable and is no hole, and any type. It has no
+   annotation yet: of two, `_ : a : t`, the first does not bind its `a`. AST
+   draws no application of anything but a constructor. */
+let no_name_case = {
+  open QCheck.Gen;
+  let pat =
+    map(
+      p =>
+        MenhirParser.Conversion.Pat.of_menhir_ast(p)
+        |> Grammar.map_pat_annotation(_ => IdTagged.IdTag.fresh()),
+      MenhirParser.AST.gen_pat_sized(~minimal_idents=true, 6),
+    );
+  let ap = map2((f, x) => G.Pat.ap(f, x), pat, pat);
+  let names_none = (p: Pat.t) =>
+    switch (p.term) {
+    | Var(_)
+    | EmptyHole
+    | Invalid(_)
+    | MultiHole(_) => false
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Ap(_)
+    | Parens(_)
+    | Projector(_)
+    | Asc(_) => true
+    };
+  let rec no_name = rs => {
+    let p = Pat.unannotated(oneof_weighted([(5, pat), (1, ap)], rs));
+    names_none(p) ? p : no_name(rs);
+  };
+  pair(no_name, QCheck_Util.arb_typ_full(~size=2, ~fuel=2, ()).gen);
+};
+
+let signature_name_marks = {
+  let print = ((p, t)) =>
+    QCheck_Util.show_core_exp(signature_let(G.Pat.asc(p, t)));
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=1500,
+    "a_signature_name_error_ignores_the_type",
+    QCheck.make(~print, no_name_case),
+    ((p, t)) =>
+    a_signature_name_error_ignores_the_type(p, t)
+  );
+};
+
+let tests = (
+  "Statics.Marks",
+  type_marks @ token_marks @ signature_name_marks,
+);
