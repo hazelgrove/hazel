@@ -132,7 +132,6 @@ let not_html = (html: Exp.t): string =>
   | None => "This is not HTML, so it cannot be drawn"
   };
 
-
 /* The HTML the projector holds. Its syntax always makes a term, since an
    edit that breaks it takes the projector off; None only if a
    non-expression got here. */
