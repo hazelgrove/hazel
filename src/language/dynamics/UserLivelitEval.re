@@ -644,7 +644,7 @@ let update_step =
       | None => Error("foreign_set expects (ForeignRef, a value)")
       | Some((r, v)) =>
         switch (of_foreign_ref(r)) {
-        | None => Error("foreign_set expects a ForeignRef")
+        | None => Error("foreign_set expects a ForeignRef BISECT " ++ Exp.show(r))
         | Some((id, _)) =>
           Stdlib.Hashtbl.replace(foreign_now, id, v);
           Ok((F.Exp.tuple([]), []));

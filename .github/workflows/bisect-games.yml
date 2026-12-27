@@ -14,9 +14,9 @@ jobs:
       - name: Probes
         run: |
           set +e
-          for i in $(seq 8 9); do
+          for i in $(seq 2 2); do
             echo "=== case $i"
-            timeout 240 node --max-old-space-size=2500 --stack-size=8192 --require ./test/idb_stub.js _build/default/test/haz3ltest.bc.js test LivelitGames $i -e -v > out.txt 2>&1; echo "=== exit $?"; grep -v -E "SKIP|SLOW PARSE" out.txt | tail -40
+            timeout 240 node --max-old-space-size=2500 --stack-size=8192 --require ./test/idb_stub.js _build/default/test/haz3ltest.bc.js test LivelitGames $i -e -v > out.txt 2>&1; echo "=== exit $?"; grep -v -E "SKIP|SLOW PARSE" out.txt | grep -v "BISECT eval" | tail -60 | cut -c1-3000
           done
           echo "=== all"
           timeout 600 node --stack-size=8192 --require ./test/idb_stub.js _build/default/test/haz3ltest.bc.js test LivelitGames -q > out.txt 2>&1; echo "=== exit $?"; grep -v -E "SKIP|SLOW PARSE|BISECT eval" out.txt | tail -30
