@@ -452,7 +452,12 @@ let head_and_args: t => (t, list(t));
 /* The head alone. */
 let callee: t => t;
 
-/* The Rec at the head of zero or more type applications. */
+/* What entries are taken from, under all the projections, and their labels, the
+   first taken first: `T(a)` and `x`, `y` for `T(a).x.y`. */
+let operand_and_path: t => (t, list((IdTagged.IdTag.t, Label.t)));
+
+/* What a type is an instance of, if it is recursive, without its arguments. It
+   has to be reduced: only then is an entry left that is a recursive type. */
 let recursive_head: t => option(t);
 
 /* The binder of that Rec, across every curried argument group:
@@ -521,7 +526,10 @@ let under_names: (list(TyVar.t), normal_forms) => normal_forms;
 /* With [apply] false, only names and projections are followed to the head:
    a type application is left as written, and so is a projection from one.
    With [recursive_names] true, a name for a recursive type is itself a head,
-   so `Tree(Int)` is left as it is. [on_variable] is called where a projection
+   so `Tree(Int)` is left as it is. An entry of a recursive type is reduced to
+   its head too, unless it leads back to itself below a constructor, as `T.a` does
+   in `type T = (a=(T.a, T.a))`. Then it is a recursive type itself, which stays
+   folded and is seen through as one is (unfold_recursive). [on_variable] is called where a projection
    from a type variable is taken for `?`: another type can come of it once the
    variable is known. It receives the variable and the reduced
    and written operands. [on_cycle] receives the projections in a cycle of

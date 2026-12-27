@@ -618,9 +618,11 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
         );
       };
       let is_recursive = ty => Option.is_some(Typ.recursive_head(ty));
-      let is_application = (ty: Typ.t) =>
+      let rec is_application = (ty: Typ.t) =>
         switch (ty.term) {
         | TypParamAp(_) => true
+        /* An entry of one that is recursive. */
+        | ProdProjection(ty, _) => is_application(ty)
         /* Every other form is none. */
         | _ => false
         };
@@ -699,8 +701,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
             )
           /* A recursive type is its unrolling, whatever form the other type
              has. */
-          | (Rec(_) | TypParamAp(_), _)
-          | (_, Rec(_) | TypParamAp(_))
+          | (Rec(_) | TypParamAp(_) | ProdProjection(_), _)
+          | (_, Rec(_) | TypParamAp(_) | ProdProjection(_))
               when
                 (is_recursive(ana_head) || is_recursive(syn_head))
                 && !is_seen(ana_head, syn_head)
@@ -733,8 +735,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
                one once normalized have no parts. ProofOf holds an expression,
                which either is the one expected or is not.
              - Unknown meets every type, so it does not get here.
-             - Parens, Projector, ProdProjection and ProdExtension are normalized
-               away.
+             - Parens, Projector and ProdExtension are normalized away, and so is
+               a ProdProjection, unless the entry is a recursive type.
              - Sig is desugared to a product where a written type enters statics.
              - TypTuple is only ever the arguments of an application.
              - A recursive type gets here only where it repeats a pair in `seen`,

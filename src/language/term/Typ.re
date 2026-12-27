@@ -2894,16 +2894,64 @@ let head_and_args = (ty: t): (t, list(t)) => {
 };
 let callee = (ty: t): t => fst(head_and_args(ty));
 
-/* A recursive type, or a recursive family at arguments. */
+/* A label with the ids of the projection that takes it. */
+type step = (IdTagged.IdTag.t, Label.t);
+
+/* What entries are taken from, under all the projections, and these, the first
+   taken first: `T(a)` and `[x, y]` for `T(a).x.y`. */
+let operand_and_path = (ty: t): (t, list(step)) => {
+  let rec go = (ty: t, path) =>
+    switch (term_of(ty)) {
+    | ProdProjection(operand, label) =>
+      go(operand, [(ty.annotation, label), ...path])
+    | Parens(ty)
+    | Projector(_, ty) => go(ty, path)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdExtension(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Sig(_) => (ty, path)
+    };
+  go(ty, []);
+};
+let take_path = (operand: t, path: list(step)): t =>
+  List.fold(path, ~init=operand, ~f=(operand, (annotation, label)) =>
+    {
+      term: ProdProjection(operand, label),
+      annotation,
+    }
+  );
+
+/* A recursive type or a recursive family at arguments, or with a [path] an entry
+   of one. An entry is a recursive type itself where its type needs itself below
+   a constructor, as `T.a` does in `type T = (a=(T.a, T.a))`. Reducing leaves such
+   an entry as it is, and any other is reduced to what it stands for
+   (weak_head_normalize). So of a type that has been reduced, one with a path is
+   recursive. */
 type recursive_spine = {
   head: t,
   binder: TPat.t,
   body: t,
   args: list(t),
+  path: list(step),
 };
 
 let recursive_spine = (ty: t): option(recursive_spine) => {
-  let (head, args) = head_and_args(ty);
+  let (operand, path) = operand_and_path(ty);
+  let (head, args) = head_and_args(operand);
   switch (term_of(head)) {
   /* Deferred slots make a type function, not a family instance. */
   | Rec(binder, body) when !List.exists(args, ~f=TypDeferral.has_deferral) =>
@@ -2912,13 +2960,15 @@ let recursive_spine = (ty: t): option(recursive_spine) => {
       binder,
       body,
       args,
+      path,
     })
   /* Only a recursive type is one, applied or not. */
   | _ => None
   };
 };
 
-let recursive_head = ty => Option.map(recursive_spine(ty), ~f=s => s.head);
+let recursive_head = ty =>
+  Option.map(recursive_spine(ty), ~f=s => take_path(s.head, s.path));
 
 let recursive_binder = ty =>
   Option.map(recursive_spine(ty), ~f=s => s.binder);
@@ -3163,21 +3213,6 @@ let show_vars_in =
   ty => show(cut_to_show(~among, as_displayed(ty)));
 };
 
-/* Entry demands in the scope of an opened recursive binder. A name
-   suffices even for a family at growing arguments. Only extension can
-   ask for an unlabeled entry. */
-type entry_scope = {
-  name: TyVar.t,
-  body: t,
-  pending: list((string, Id.t)),
-  guarded: list((entry, TyVar.t)),
-  /* The entries found that are the same on every path to them. */
-  shared: ref(list((entry, t))),
-}
-and entry =
-  | Named(string)
-  | Position(int);
-
 /* The normal forms [normalize] has found, by the type object: what a name
    stands for is one object, and so is an argument wherever it was put. Each is
    normalized once, and its normal form is one object in the result. Written out
@@ -3199,7 +3234,10 @@ and entry =
    normal form (TypWalk.under). Any other name was not bound before, and means
    the variable outside as inside. */
 type normal_forms = {
-  entries: list(entry_scope),
+  /* The recursive types whose definitions are being read, innermost first, and
+     those that were (opened). */
+  within: list(opened),
+  opened: TypWalk.visits(list(opened)),
   /* Whether every name is expanded, as where an entry is taken
      (pick_entries), which then keeps what it finds here too. */
   all_names: bool,
@@ -3219,11 +3257,44 @@ and applied = {
   arg: t,
   given: t,
   is_cut: bool,
-};
+}
+/* A recursive type whose entries are taken, by its definition: [body], under the
+   type's own name, [own], and its parameters, the binders of each group of
+   arguments. Both are named apart, and abstract in [scope].
+
+   What is [found] of an entry is so on every path to it. It is said in terms of
+   [own] and the parameters, and an entry that it refers to stays a reference,
+   `own(args).l`. So each entry is worked out once, whoever asks for it. */
+and opened = {
+  own: TyVar.t,
+  params: list(TPat.t),
+  body: t,
+  scope: Ctx.t,
+  forms: normal_forms,
+  found: Hashtbl.t(list(string), entry),
+  /* The entries whose heads are being looked for, the latest first, each with
+     the ids of the projection that asks for it. */
+  mutable asked: list((list(string), Id.t)),
+  /* The entries that each refers to in its normal form, and whether these lead
+     back to it. */
+  refers: Hashtbl.t(list(string), list(list(string))),
+  recursive: Hashtbl.t(list(string), bool),
+  /* Each as a function of the parameters, with a type for [own]. */
+  mutable closed: list((list(string), t, t)),
+}
+and entry =
+  /* The type of this entry, reduced to its head. */
+  | Head(t)
+  /* The entry it is another name of, as an entry of [own]. */
+  | SameAs(t)
+  /* Finding its head comes back to an entry on the way: the projections on
+     that circle. */
+  | Circle(list(Id.t));
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
   all_names,
-  entries: [],
+  within: [],
+  opened: TypWalk.visits(),
   steps: ref(0),
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
@@ -3247,6 +3318,7 @@ let for_one_call = (forms: normal_forms): normal_forms => {
 /* In the scope of a binder of these names. */
 let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   ...forms,
+  opened: TypWalk.under(names, forms.opened),
   reduced: TypWalk.under(names, forms.reduced),
   kept: TypWalk.under(names, forms.kept),
   applied: ObjectTable.create(),
@@ -3299,64 +3371,204 @@ let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
 let at_args = (fn, args) =>
   List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
 
-/* Work at the formal parameters, so that a guarded call can pass
-   other arguments. Abstract each slot as in F(_, _): the parameters
-   can be behind another binder, as in rec R -> abs t -> ... . */
-let rec at_parameters = (ctx, body, args, ~f) =>
-  switch (args) {
-  | [] => f(ctx, body)
-  | [arg, ...rest] =>
-    let slots = TypDeferral.map_slots(~f=_ => temp(Deferral), arg);
-    let* abs =
-      TypDeferral.expand(~annotation=IdTagged.IdTag.temp(), body, slots);
-    switch (term_of(abs)) {
-    | TypAbs(params, body) =>
-      let (ctx, params, body) = under_binder(ctx, params, body);
-      let+ field = at_parameters(ctx, body, rest, ~f);
-      TypAbs(params, field) |> temp;
-    /* expand introduces an abstraction for every deferred group. */
-    | _ => None
-    };
+/* An entry without a label, by its place. No program writes this label: a
+   backquote ends a quoted one. */
+let position_mark = "`";
+let position_label = (i: int): Label.t =>
+  Label.temp(Label(position_mark ++ Int.to_string(i)));
+let entry_at = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
+  switch (String.chop_prefix(label, ~prefix=position_mark)) {
+  | Some(i) =>
+    let* i = Stdlib.int_of_string_opt(i);
+    Option.map(List.nth(tys, i), ~f=TupleEntry.value);
+  | None => project_type(tys, label)
   };
 
-/* An extension exposes the fields without demanding their types.
-   Keep a reference to each recursive field: copying its definition
-   instead would repeat A ... B inside itself in A = (a=A ... B).
-   There is no projection syntax for a position, so fold it here. */
-let open_entries = (name, ty, product, ~position) => {
-  let expose = (i, entry: TupleEntry.t(t)) =>
-    map_entry(
-      field =>
-        if (!may_project(field)
-            || !List.mem(free_vars(field), name, ~equal=TyVar.equal)) {
-          field;
-        } else {
-          switch (entry) {
-          | Labeled(_, { term: Label(_), _ } as l, _) =>
-            temp(ProdProjection(ty, l))
-          | Labeled(_)
-          | Unlabeled(_) => Option.value(position(i), ~default=field)
-          };
-        },
-      entry,
+/* How far a projection from a recursive type is reduced. */
+type entries =
+  /* To the head of the entry. */
+  | Reduced
+  /* To the definition of the entry, at the arguments. */
+  | Defined
+  /* Not at all, and no more is one from a type variable. */
+  | Kept;
+
+/* What the entries of a type are taken from, once it is reduced with its entries
+   [Kept]. */
+type operand =
+  | Tuple(list(TupleEntry.t(t)))
+  /* A recursive type, or an entry of one. */
+  | Recursive
+  /* The same, inside its own definition. */
+  | Own(opened)
+  /* A type variable, or an entry of one. */
+  | Variable(TyVar.t)
+  | NoEntries;
+
+let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
+  let (operand, _) = operand_and_path(ty);
+  let head = callee(operand);
+  switch (term_of(head)) {
+  | Prod(tys) => Tuple(tys)
+  | Rec(_) => Recursive
+  | Var(x) =>
+    switch (List.find(within, ~f=({ own, _ }) => TyVar.equal(own, x))) {
+    | Some(opened) => Own(opened)
+    /* The one name that is left is that of a recursive type. */
+    | None => Ctx.is_alias(ctx, x) ? Recursive : Variable(x)
+    }
+  /* It has not been reduced, as one of the two is a variable's. */
+  | ProdExtension(left, right) =>
+    switch (operand_of(within, ctx, left), operand_of(within, ctx, right)) {
+    | (Variable(x), _)
+    | (_, Variable(x)) => Variable(x)
+    | (Tuple(_) | Recursive | Own(_) | NoEntries, _) => NoEntries
+    }
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | ProdProjection(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | Sig(_) => NoEntries
+  };
+};
+
+/* Whether [ty], reduced with its entries [Kept], shows what type it is. An entry
+   of a variable, or of a type inside its own definition, does not yet. */
+let shows_head = (within: list(opened), ctx: Ctx.t, ty: t): bool =>
+  switch (operand_of(within, ctx, ty)) {
+  | Tuple(_)
+  | Recursive
+  | NoEntries => true
+  | Own(_)
+  | Variable(_) =>
+    let (operand, path) = operand_and_path(ty);
+    List.is_empty(path)
+    && (
+      switch (term_of(operand)) {
+      | ProdExtension(_) => false
+      /* A variable, by itself or at arguments. */
+      | _ => true
+      }
     );
-  switch (term_of(product)) {
-  | Prod(tys) => Prod(List.mapi(tys, ~f=expose)) |> temp
-  /* No entries to extend. */
-  | _ => product
+  };
+
+/* An entry of a recursive type: the entry [key] of [of_], which is not another
+   name of one, and the type it is, `self(args).l`. */
+type found = {
+  of_: opened,
+  key: list(string),
+  self: t,
+  args: list(t),
+  head: t,
+  ty: t,
+  /* The entry and the type that it was looked for as. */
+  asked: list(string),
+  asked_ty: t,
+};
+
+let key_of = (path: list(step)): list(string) =>
+  List.map(path, ~f=((_, label))
+    /* Reducing takes no entry of a label that has no name. */
+    => Option.value(Label.name(label), ~default=""));
+
+/* The argument of a type application with these slots. */
+let argument_group = (slots: list(t)): t =>
+  switch (slots) {
+  | [slot] => slot
+  | _ => TypTuple(slots) |> temp
+  };
+
+let same_self = (self1: t, self2: t): bool =>
+  phys_equal(self1, self2)
+  || Option.equal(TyVar.equal, var_of(self1), var_of(self2))
+  && Option.is_some(var_of(self1));
+
+/* What [found] is of, by its definition, [self] put back for the type's own name.
+   One object as a function of the arguments, for all that ask. */
+let defined = ({ of_, key, self, args, head, _ }: found): t => {
+  let fn =
+    switch (
+      List.find(of_.closed, ~f=((key', self', _)) =>
+        same_self(self, self') && List.equal(String.equal, key, key')
+      )
+    ) {
+    | Some((_, _, fn)) => fn
+    | None =>
+      let fn =
+        List.fold_right(of_.params, ~init=head, ~f=(tp, body) =>
+          TypAbs(tp, body) |> temp
+        )
+        |> subst(self, TPat.temp(Var(of_.own)));
+      of_.closed = [(key, self, fn), ...of_.closed];
+      fn;
+    };
+  at_args(fn, args);
+};
+
+/* Whether an application is all that keeps [ty] from being reduced, where they
+   are left as they are. */
+let rests_on_application = (ty: t): bool => {
+  let (operand, _) = operand_and_path(ty);
+  switch (term_of(operand)) {
+  | TypParamAp(_)
+  | ProdExtension(_) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | Label(_)
+  | Parens(_)
+  | Deferral
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | Sig(_) => false
   };
 };
 
-let enter_entry = (forms, scope) => {
-  ...under_names([scope.name], forms),
-  entries: [scope, ...forms.entries],
-};
+/* ENTRIES OF RECURSIVE TYPES. An entry of a recursive type is that of its
+   definition, with the type itself for its name.
 
+   RULE. An entry is worked out once for each recursive type, under the type's own
+   name, where an entry that it refers to stays a reference. So what is found of it
+   depends on no path that leads to it, and the work for a type grows with what is
+   written. Two questions are asked of the references:
+
+   - Finding the head of an entry follows those that the head needs, and no
+     others. If that comes back to an entry on the way, neither has a head: the
+     entry depends on itself, which is an error ([Circle]).
+   - If an entry leads back to itself by those below its constructors, it is a
+     recursive type. It is a normal form as it is, `T.a`, like the recursive type
+     `T`, and is unfolded one step at a time ([unfold]). Any other entry is what
+     its definition says.
+
+   So reducing ends: a type has only so many entries. */
 let rec weak_head_normalize =
         (
           ~rec_counter=0,
           ~apply=true,
           ~recursive_names=false,
+          ~entries=Reduced,
           ~on_variable=ignore,
           ~on_cycle=ignore,
           /* The normal forms found so far, in ctx, for those that taking an
@@ -3366,30 +3578,24 @@ let rec weak_head_normalize =
           ty: t,
         )
         : t => {
-  let go = ty =>
+  let reduce = (~recursive_names, ~entries, ~forms) =>
     weak_head_normalize(
       ~rec_counter=rec_counter + 1,
       ~apply,
       ~recursive_names,
+      ~entries,
       ~on_variable,
       ~on_cycle,
       ~forms?,
       ctx,
-      ty,
     );
-  /* What entries are taken from, by its name if it is recursive, which then
-     stands for it in them. */
-  let operand = ty =>
-    weak_head_normalize(
-      ~rec_counter=rec_counter + 1,
-      ~apply,
-      ~recursive_names=true,
-      ~on_variable,
-      ~on_cycle,
-      ~forms?,
-      ctx,
-      ty,
-    );
+  let go = reduce(~recursive_names, ~entries, ~forms);
+  let is_kept =
+    switch (entries) {
+    | Kept => true
+    | Reduced
+    | Defined => false
+    };
   switch (term_of(ty)) {
   /* Out of fuel the type comes back unreduced. Statics binds aliases so
      they form no cycles: an alias's definition is resolved where it is
@@ -3403,12 +3609,28 @@ let rec weak_head_normalize =
   /* All the names on the way to one type have that type's head, so it is found
      once for all of them. */
   | Var(_) when recursive_names =>
-    let head = weak_head_normalize(~on_variable, ~on_cycle, ~forms?, ctx, ty);
-    switch (recursive_spine(head)) {
-    | Some({ args: [], _ }) => ty
-    | None when apply => head
-    | Some({ args: [_, ..._], _ })
-    | None =>
+    let head =
+      weak_head_normalize(
+        ~entries,
+        ~on_variable,
+        ~on_cycle,
+        ~forms?,
+        ctx,
+        ty,
+      );
+    let is_recursive =
+      switch (recursive_spine(head)) {
+      | Some({ args: [], path: [], _ }) => true
+      /* With entries [Kept] this may be an entry that is not recursive. */
+      | Some({ args: [], path: [_, ..._], _ }) => !is_kept
+      | Some({ args: [_, ..._], _ })
+      | None => false
+      };
+    if (is_recursive) {
+      ty;
+    } else if (apply && Option.is_none(recursive_spine(head))) {
+      head;
+    } else {
       let definition = without_names(ctx, ty);
       Option.is_some(var_of(definition)) ? definition : go(definition);
     };
@@ -3458,61 +3680,156 @@ let rec weak_head_normalize =
       | None => TypParamAp(fn_whnf, arg) |> rewrap
       }
     };
-  | ProdProjection(written, label) =>
-    let (_, rewrap) = unwrap(written);
-    let tuple = operand(written);
-    /* open_entries refers to extended fields by projections without
-       sites. Their demand comes from the written dot. */
-    let follow = entry =>
-      switch (term_of(entry)) {
-      | ProdProjection(_) when IdTagged.is_temp(entry) =>
-        go({
-          ...ty,
-          term: entry.term,
-        })
-      /* Written fields keep their own sites. */
-      | _ => go(entry)
+  | ProdProjection(_)
+  | ProdExtension(_) =>
+    let forms =
+      Option.value_or_thunk(forms, ~default=() => new_normal_forms());
+    /* What entries are taken from, by its name if it is recursive, which then
+       stands for it in them. */
+    let operand =
+      reduce(~recursive_names=true, ~entries=Kept, ~forms=Some(forms));
+    let operand_of = operand_of(forms.within, ctx);
+    let entries_of = entries_of(~on_cycle, forms, ctx);
+    /* A variable stands for the tuple [written], or for one that it needs. */
+    let report = written => {
+      let rec go = ty => {
+        let ty =
+          reduce(
+            ~recursive_names=true,
+            ~entries=Reduced,
+            ~forms=Some(forms),
+            ty,
+          );
+        switch (operand_of(ty)) {
+        | Variable(x) => on_variable((x, ty, written))
+        | Recursive
+        | Own(_) =>
+          switch (entries_of(ty)) {
+          | (Variable(_), definition) => go(definition)
+          | (Tuple(_) | Recursive | Own(_) | NoEntries, _) => ()
+          }
+        | Tuple(_)
+        | NoEntries => ()
+        };
       };
-    let projected =
-      switch (term_of(tuple)) {
-      /* An application left as it is blocks the projections from it. */
-      | TypParamAp(_)
-      | ProdProjection(_)
-      | ProdExtension(_) when !apply => Some(ty)
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Var(_)
-      | List(_)
-      | Arrow(_)
-      | Sum(_)
-      | Prod(_)
-      | Label(_)
-      | Parens(_)
-      | Deferral
-      | Projector(_)
-      | Rec(_)
-      | Poly(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | TypTuple(_)
-      | ProofOf(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Sig(_) =>
-        /* A missing label still needs the operand. */
-        pick_entries(
-          ~written,
-          ~on_variable,
-          ~on_cycle,
-          ~forms?,
-          ctx,
-          ~label=(label, rep_id(ty)),
-          tuple,
-        )
-        |> Option.map(~f=follow)
+      go(written);
+    };
+    switch (term_of(ty)) {
+    | ProdExtension(left, right) =>
+      let (_, rewrap) = unwrap(ty);
+      let (t1, t2) = (operand(left), operand(right));
+      let blocked = () =>
+        if (is_kept) {
+          phys_equal(t1, left) && phys_equal(t2, right)
+            ? ty : ProdExtension(t1, t2) |> rewrap;
+        } else {
+          List.iter([left, right], ~f=report);
+          Unknown(Internal) |> rewrap;
+        };
+      if (!apply && (rests_on_application(t1) || rests_on_application(t2))) {
+        ty;
+      } else {
+        switch (fst(entries_of(t1)), fst(entries_of(t2))) {
+        | (Variable(_), _)
+        | (_, Variable(_)) => blocked()
+        | (Tuple(tys1), Tuple(tys2)) =>
+          product_extension(tys1, tys2)
+          |> Option.value_map(~default=Unknown(Internal): term, ~f=term_of)
+          |> rewrap
+        /* Only products extend each other. It would be better to do this via a
+           more direct error recovery mechanism in statics. */
+        | (Tuple(_) | Recursive | Own(_) | NoEntries, _) =>
+          Unknown(Internal) |> rewrap
+        };
       };
-    Option.value(projected, ~default=Unknown(Internal) |> rewrap);
+    | ProdProjection(written, label) =>
+      let (_, rewrap) = unwrap(written);
+      let unknown = () => Unknown(Internal) |> rewrap;
+      let tuple = operand(written);
+      let kept = () =>
+        phys_equal(tuple, written)
+          ? ty
+          : {
+            ...ty,
+            term: ProdProjection(tuple, label),
+          };
+      /* entries_of refers to an entry by a projection without a site. What asks
+         for it is the written dot. */
+      let follow = entry =>
+        switch (term_of(entry)) {
+        | ProdProjection(_) when IdTagged.is_temp(entry) =>
+          go({
+            ...ty,
+            term: entry.term,
+          })
+        /* Written entries keep their own sites. */
+        | _ => go(entry)
+        };
+      if (!apply && rests_on_application(tuple)) {
+        ty;
+      } else {
+        switch (operand_of(tuple), Label.name(label)) {
+        | (Tuple(tys), Some(l)) =>
+          entry_at(tys, l) |> Option.value_map(~default=unknown(), ~f=follow)
+        | (Tuple(_), None)
+        | (NoEntries, _) => unknown()
+        | (Variable(_), _) when is_kept => kept()
+        /* A label that is missing selects nothing, but the operand still needs
+           entries. */
+        | (Variable(_), _)
+        | (Recursive | Own(_), None) =>
+          report(written);
+          unknown();
+        | (Own(_), Some(_)) => kept()
+        | (Recursive, Some(_)) when is_kept => kept()
+        | (Recursive, Some(_)) =>
+          switch (find_entry(forms, ctx, kept())) {
+          | Error(sites) =>
+            on_cycle(sites);
+            unknown();
+          | Ok(found) =>
+            let go_in =
+              reduce(~recursive_names, ~entries, ~forms=Some(forms));
+            switch (recursive_entry(~recursive_names, ctx, found)) {
+            | None =>
+              switch (entries) {
+              | Defined
+              | Kept => defined(found)
+              | Reduced => go_in(defined(found))
+              }
+            /* What its head is, it is at any arguments. */
+            | Some(entry)
+                when
+                  shows_head(
+                    found.of_.forms.within,
+                    found.of_.scope,
+                    found.head,
+                  ) => entry
+            /* An argument has its head, which a variable can block. */
+            | Some(entry) =>
+              let blocked = ref(false);
+              let head =
+                weak_head_normalize(
+                  ~rec_counter=rec_counter + 1,
+                  ~apply,
+                  ~on_variable=
+                    operand => {
+                      blocked := true;
+                      on_variable(operand);
+                    },
+                  ~on_cycle,
+                  ~forms,
+                  ctx,
+                  defined(found),
+                );
+              blocked^ ? head : entry;
+            };
+          }
+        };
+      };
+    /* Only these two are looked at here. */
+    | _ => ty
+    };
   | Prod(ts) =>
     let (_, rewrap) = unwrap(ty);
     let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
@@ -3521,28 +3838,6 @@ let rec weak_head_normalize =
     } else {
       let cleaned_ts = remove_duplicate_labels(~duplicate_labels, ts);
       Prod(cleaned_ts) |> rewrap;
-    };
-  | ProdExtension(left, right) =>
-    let (_, rewrap) = unwrap(ty);
-    let (t1, t2) = (operand(left), operand(right));
-    let product = written =>
-      pick_entries(~written, ~on_variable, ~on_cycle, ~forms?, ctx);
-    switch (term_of(t1), term_of(t2)) {
-    | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _)
-    | (_, TypParamAp(_) | ProdProjection(_) | ProdExtension(_)) when !apply => ty
-    | _ =>
-      switch (
-        Option.map(product(left, t1), ~f=term_of),
-        Option.map(product(right, t2), ~f=term_of),
-      ) {
-      | (Some(Prod(tys1)), Some(Prod(tys2))) =>
-        product_extension(tys1, tys2)
-        |> Option.value_map(~default=Unknown(Internal): term, ~f=term_of)
-        |> rewrap
-      /* Only products extend each other. It would be better to do this via a
-         more direct error recovery mechanism in statics. */
-      | _ => Unknown(Internal) |> rewrap
-      }
     };
   | Unknown(_)
   | Atom(_)
@@ -3560,269 +3855,375 @@ let rec weak_head_normalize =
   | Sig(_) => ty
   };
 }
-/* A recursive type, or a recursive family at arguments, as it is defined: its
-   body at the arguments, reduced to its head. The type's own name is abstract
-   there, bound in the ctx returned, as the variable returned. */
-and definition =
-    (
-      ~on_variable=ignore,
-      ~on_cycle=ignore,
-      ~forms=?,
-      ctx: Ctx.t,
-      { binder, body, args, _ }: recursive_spine,
-    )
-    : (Ctx.t, TPat.t, t, t) => {
-  /* The arguments are outside the binder's scope and may mention its name, as
-     in `C(C(Int))`, so it is renamed apart from them. */
-  let (tp, body) =
-    switch (args, TPat.tyvar_of_utpat(binder)) {
-    | ([_, ..._], Some(name)) =>
-      let free = List.concat_map([body, ...args], ~f=free_vars(~bound=[]));
-      let fresh =
-        TyVar.fresh(
-          ~taken=
-            x => is_bound(ctx, x) || List.mem(free, x, ~equal=TyVar.equal),
-          name,
+/* The entries of [ty], reduced with its entries [Kept], for an extension of it: a
+   [Tuple], if it is one; and the definition that has them. The heads of a recursive type's entries are not needed
+   for that, so each that refers to the type is given as a reference to it. Its
+   definition instead would repeat `A ... B` inside itself in
+   `type A = (a=A ... B)`. */
+and entries_of = (~on_cycle, forms, ctx: Ctx.t, ty: t): (operand, t) =>
+  switch (operand_of(forms.within, ctx, ty)) {
+  | (Tuple(_) | Variable(_) | NoEntries) as operand => (operand, ty)
+  | Recursive
+  | Own(_) =>
+    switch (find_entry(forms, ctx, ty)) {
+    | Error(sites) =>
+      on_cycle(sites);
+      (NoEntries, ty);
+    | Ok({ of_: { own, _ }, head, ty: tuple, _ } as found) =>
+      let definition =
+        weak_head_normalize(
+          ~recursive_names=true,
+          ~entries=Kept,
+          ~on_cycle,
+          ~forms,
+          ctx,
+          defined(found),
         );
-      (
-        TPat.rename(fresh, binder),
-        subst(Var(fresh) |> temp, binder, body),
-      );
-    | ([], _)
-    | (_, None) => (binder, body)
+      switch (term_of(head), term_of(definition)) {
+      | (Prod(written), Prod(tys)) =>
+        let refers = entry => {
+          let ty = TupleEntry.value(entry);
+          may_project(ty)
+          && List.mem(free_vars(ty), own, ~equal=TyVar.equal);
+        };
+        let reference = (i, entry: TupleEntry.t(t)) => {
+          let label =
+            switch (entry) {
+            | Labeled(_, { term: Label(_), _ } as label, _) => label
+            | Labeled(_)
+            | Unlabeled(_) => position_label(i)
+            };
+          map_entry(_ => ProdProjection(tuple, label) |> temp, entry);
+        };
+        let entries =
+          List.mapi(List.zip_exn(written, tys), ~f=(i, (written, entry)) =>
+            refers(written) ? reference(i, entry) : entry
+          );
+        (Tuple(entries), definition);
+      /* The tuple of another recursive type, or of an argument. */
+      | _ => entries_of(~on_cycle, forms, ctx, definition)
+      };
+    }
+  }
+/* The definition of a recursive type, to take entries from: opened once for each
+   type object. */
+and open_type =
+    (forms, ctx: Ctx.t, { head, binder, body, args, _ }: recursive_spine)
+    : opened => {
+  let arities = List.map(~f=List.length);
+  let arity = arities(List.map(args, ~f=TypDeferral.slots));
+  let table = TypWalk.table_for([head], forms.opened);
+  let known = Option.value(ObjectTable.find(table, head), ~default=[]);
+  let has_arity = ({ params, _ }) =>
+    List.equal(
+      Int.equal,
+      arity,
+      arities(List.map(params, ~f=TPat.binders_of)),
+    );
+  switch (List.find(known, ~f=has_arity)) {
+  | Some(opened) => opened
+  | None =>
+    let own = {
+      let free = free_vars(body);
+      TPat.tyvar_of_utpat(binder)
+      |> Option.value(~default=TyVar.of_written("X"))
+      |> TyVar.fresh(~taken=x =>
+           is_bound(ctx, x) || List.mem(free, x, ~equal=TyVar.equal)
+         );
     };
-  let (ctx, tp, body) = under_binder(ctx, tp, body);
-  let forms = Option.map(forms, ~f=under_names(TPat.tyvars_of(tp)));
-  (
-    ctx,
-    tp,
-    body,
-    weak_head_normalize(
-      ~on_variable,
-      ~on_cycle,
-      ~forms?,
-      ctx,
-      at_args(body, args),
-    ),
-  );
+    /* Each slot is made a parameter as in `F(_, _)`: the parameters can be behind
+       another binder, as in `rec R -> abs t -> ...`. */
+    let rec at_parameters = (ctx, params, fn, args) =>
+      switch (args) {
+      | [] => (ctx, List.rev(params), fn)
+      | [arg, ...rest] =>
+        let slots = TypDeferral.map_slots(~f=_ => temp(Deferral), arg);
+        let abs =
+          TypDeferral.expand(~annotation=IdTagged.IdTag.temp(), fn, slots);
+        switch (Option.map(abs, ~f=term_of)) {
+        | Some(TypAbs(tp, body)) =>
+          let (ctx, tp, body) = under_binder(ctx, tp, body);
+          at_parameters(ctx, [tp, ...params], body, rest);
+        /* expand makes an abstraction of every group with a deferred slot. */
+        | _ => (ctx, List.rev(params), at_args(fn, args))
+        };
+      };
+    let (scope, params, body) =
+      at_parameters(
+        bind_apart(ctx, TPat.temp(Var(own))),
+        [],
+        subst(Var(own) |> temp, binder, body),
+        args,
+      );
+    let rec opened = {
+      own,
+      params,
+      body,
+      scope,
+      forms: {
+        ...forms,
+        within: [opened, ...forms.within],
+        /* By the text of arguments, in which [own] may mean another type. */
+        applied: ObjectTable.create(),
+      },
+      found: Hashtbl.Poly.create(),
+      asked: [],
+      refers: Hashtbl.Poly.create(),
+      recursive: Hashtbl.Poly.create(),
+      closed: [],
+    };
+    ObjectTable.set(table, head, [opened, ...known]);
+    opened;
+  };
 }
-/* An entry of the recursive type is the entry of its definition with self
-   put back. While reducing the entry, only a projection may look through
-   that abstract self. A pending label must acquire a head before we can
-   use it again, even at different arguments. */
-and pick_entries =
+/* The entry that [ty] is, a recursive type or an entry of one: its own name for
+   that entry, and the head. Or the circle that finding the head runs into. */
+and find_entry = (forms, ctx: Ctx.t, ty: t): Result.t(found, list(Id.t)) => {
+  let (operand, path) = operand_and_path(ty);
+  let (self, args) = head_and_args(operand);
+  let (of_, self, args, path) =
+    switch (operand_of(forms.within, ctx, operand)) {
+    | Own(opened) => (opened, self, args, path)
+    | Tuple(_)
+    | Recursive
+    | Variable(_)
+    | NoEntries =>
+      let recursive =
+        weak_head_normalize(~forms, ctx, operand) |> recursive_spine;
+      switch (recursive) {
+      | Some({ path: [], _ } as spine) => (
+          open_type(forms, ctx, spine),
+          self,
+          args,
+          path,
+        )
+      /* A name for an entry of another type. */
+      | Some(spine) => (
+          open_type(forms, ctx, spine),
+          spine.head,
+          spine.args,
+          spine.path @ path,
+        )
+      /* It is only asked of a recursive type. */
+      | None => failwith("Typ.find_entry: not a recursive type")
+      };
+    };
+  let (asked_self, asked_args, asked_path) = (self, args, path);
+  let found = (args, path, head) => {
+    of_,
+    key: key_of(path),
+    self,
+    args,
+    head,
+    ty: take_path(at_args(self, args), path),
+    asked: key_of(asked_path),
+    asked_ty: take_path(at_args(asked_self, asked_args), asked_path),
+  };
+  switch (resolve_entry(of_, path)) {
+  | Circle(sites) => Error(sites)
+  | Head(head) => Ok(found(args, path, head))
+  | SameAs(entry) =>
+    /* All at once, as the arguments can name [self]. */
+    let entry =
+      subst_many(
+        [self, ...List.concat_map(args, ~f=TypDeferral.slots)],
+        [
+          TPat.temp(Var(of_.own)),
+          ...List.concat_map(of_.params, ~f=TPat.binders_of),
+        ],
+        entry,
+      );
+    let (operand, path) = operand_and_path(entry);
+    switch (resolve_entry(of_, path)) {
+    | Head(head) => Ok(found(snd(head_and_args(operand)), path, head))
+    | Circle(sites) => Error(sites)
+    /* It is the last on the way. */
+    | SameAs(_) => failwith("Typ.find_entry: two names on the way")
+    };
+  };
+}
+/* What the entry [path] of a type is, by the type's definition. */
+and resolve_entry = (of_: opened, path: list(step)): entry => {
+  let key = key_of(path);
+  incr(TypWalk.work);
+  switch (Hashtbl.find(of_.found, key)) {
+  | Some(entry) => entry
+  | None =>
+    let site =
+      List.last(path)
+      |> Option.value_map(~default=Id.invalid, ~f=((annotation, _)) =>
+           IdTagged.IdTag.rep_id(annotation)
+         );
+    let is_this = ((asked, _)) => List.equal(String.equal, asked, key);
+    if (List.exists(of_.asked, ~f=is_this)) {
+      let since = List.take_while(of_.asked, ~f=asked => !is_this(asked));
+      Circle([site, ...List.map(since, ~f=snd)]);
+    } else {
+      let before = of_.asked;
+      of_.asked = [(key, site), ...before];
+      let entry = work_out_entry(of_, path);
+      of_.asked = before;
+      Hashtbl.set(of_.found, ~key, ~data=entry);
+      entry;
+    };
+  };
+}
+and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
+  let circle = ref(None);
+  let find = find_entry(forms, scope);
+  let rec settle = (ty: t): entry => {
+    let ty =
+      weak_head_normalize(
+        ~recursive_names=true,
+        ~entries=Kept,
+        ~on_cycle=sites => circle := Some(sites),
+        ~forms,
+        scope,
+        ty,
+      );
+    let (_, taken) = operand_and_path(ty);
+    let is_type = List.is_empty(taken);
+    switch (circle^, operand_of(forms.within, scope, ty)) {
+    | (Some(sites), _) => Circle(sites)
+    /* The type itself shows its head, except to its own definition. */
+    | (None, Own(opened))
+        when phys_equal(opened, of_) && (!is_type || List.is_empty(path)) =>
+      switch (find(ty)) {
+      | Error(sites) => Circle(sites)
+      | Ok({ head, ty, _ }) when shows_head(forms.within, scope, head) =>
+        SameAs(ty)
+      /* What an argument is taken from can be known here. */
+      | Ok(found) => settle(defined(found))
+      }
+    | (None, Recursive) when !is_type =>
+      switch (find(ty)) {
+      | Error(sites) => Circle(sites)
+      | Ok({ of_, head, ty, _ })
+          when shows_head(of_.forms.within, of_.scope, head) =>
+        Head(ty)
+      | Ok(found) => settle(defined(found))
+      }
+    | (None, Tuple(_) | Recursive | Own(_) | Variable(_) | NoEntries) =>
+      Head(ty)
+    };
+  };
+  switch (List.rev(path)) {
+  | [] => settle(body)
+  | [last, ...before] =>
+    let before = List.rev(before);
+    let at_parameters =
+      at_args(
+        Var(own) |> temp,
+        List.map(params, ~f=tp =>
+          TPat.binders_of(tp)
+          |> List.filter_map(~f=TPat.tyvar_of_utpat)
+          |> List.map(~f=x => Var(x) |> temp)
+          |> argument_group
+        ),
+      );
+    switch (find(take_path(at_parameters, before))) {
+    | Error(sites) => Circle(sites)
+    | Ok({ key, head, _ })
+        when List.equal(String.equal, key, key_of(before)) =>
+      settle(take_path(head, [last]))
+    | Ok({ ty, _ }) => settle(take_path(ty, [last]))
+    };
+  };
+}
+/* Whether the entry [key] leads back to itself. */
+and is_recursive = (of_: opened, key: list(string)): bool =>
+  Hashtbl.find_or_add(
+    of_.recursive,
+    key,
+    ~default=() => {
+      let seen = Hash_set.Poly.create();
+      let rec leads_back = from =>
+        List.exists(
+          refers_to(of_, from),
+          ~f=next => {
+            incr(TypWalk.work);
+            List.equal(String.equal, next, key)
+            || !Hash_set.mem(seen, next)
+            && {
+              Hash_set.add(seen, next);
+              leads_back(next);
+            };
+          },
+        );
+      leads_back(key);
+    },
+  )
+/* The entries of its type that the entry [key] refers to, once it is reduced as
+   far as it can be in the definition. */
+and refers_to = (of_: opened, key: list(string)): list(list(string)) =>
+  Hashtbl.find_or_add(
+    of_.refers,
+    key,
+    ~default=() => {
+      let refers = ty =>
+        may_project(ty)
+        && List.mem(free_vars(ty), of_.own, ~equal=TyVar.equal);
+      let found = Hash_set.Poly.create();
+      let rec collect = ty =>
+        if (refers(ty)) {
+          switch (operand_and_path(ty)) {
+          | (operand, [_, ..._] as path)
+              when
+                Option.exists(
+                  var_of(callee(operand)),
+                  ~f=TyVar.equal(of_.own),
+                ) =>
+            Hash_set.add(found, key_of(path));
+            List.iter(snd(head_and_args(operand)), ~f=once);
+          | _ => List.iter(parts(ty), ~f=once)
+          };
+        }
+      and once = {
+        let seen = ObjectTable.create();
+        ty => ObjectTable.find_or_add(seen, ty, () => collect(ty));
+      };
+      let path =
+        List.map(key, ~f=l =>
+          (IdTagged.IdTag.temp(), Label.temp(Label(l)))
+        );
+      switch (resolve_entry(of_, path)) {
+      | Circle(_) => ()
+      | Head(ty)
+      | SameAs(ty) =>
+        if (refers(ty)) {
+          once(normalize(~forms=of_.forms, of_.scope, ty));
+        }
+      };
+      Hash_set.to_list(found);
+    },
+  )
+/* The normal form of an entry that is recursive. */
+and recursive_entry =
     (
-      ~written,
-      ~on_variable=ignore,
-      ~on_cycle=ignore,
-      ~forms: option(normal_forms)=?,
+      ~recursive_names,
       ctx: Ctx.t,
-      ~label=?,
-      named: t,
+      { of_, key, ty, asked, asked_ty, _ }: found,
     )
     : option(t) => {
-  let ty = weak_head_normalize(~on_variable, ~on_cycle, ~forms?, ctx, named);
-  let pick_from =
-      (~on_variable=on_variable, ~on_cycle=on_cycle, ~forms=?, ctx, ty) =>
-    pick_entries(
-      ~written,
-      ~on_variable,
-      ~on_cycle,
-      ~forms?,
-      ctx,
-      ~label?,
-      ty,
-    );
-  switch (term_of(ty), recursive_spine(ty)) {
-  | (Prod(tys), _) =>
-    switch (label) {
-    | Some((l, _)) => Option.bind(Label.name(l), ~f=project_type(tys))
-    | None => Some(ty)
-    }
-  | (_, None) =>
-    let (fn, args) = head_and_args(ty);
-    let* x = var_of(fn);
-    let entry = {
-      let* forms = forms;
-      let+ e = List.find(forms.entries, ~f=e => TyVar.equal(e.name, x));
-      (e, forms);
-    };
-    switch (entry, label) {
-    | (None, _) =>
-      on_variable((x, ty, written));
-      None;
-    | (Some((e, forms)), Some((label, site))) =>
-      let* l = Label.name(label);
-      if (List.Assoc.mem(e.pending, l, ~equal=String.equal)) {
-        let cycle =
-          List.take_while(e.pending, ~f=((name, _)) =>
-            !String.equal(l, name)
-          );
-        on_cycle([site, ...List.map(cycle, ~f=snd)]);
-        None;
-      } else {
-        let head = (~on_variable, ~on_cycle, _, ctx, body) => {
-          let pending =
-            enter_entry(
-              forms,
-              {
-                ...e,
-                pending: [(l, site), ...e.pending],
-              },
-            );
-          let+ picked =
-            pick_from(~on_variable, ~on_cycle, ~forms=pending, ctx, body);
-          weak_head_normalize(
-            ~on_variable,
-            ~on_cycle,
-            ~forms=pending,
-            ctx,
-            picked,
-          );
-        };
-        own_entry(
-          ~on_variable,
-          ~on_cycle,
-          ctx,
-          forms,
-          e,
-          Named(l),
-          args,
-          ~head,
-        );
-      };
-    | (Some((e, forms)), None) =>
-      let+ product = pick_from(~forms, ctx, at_args(e.body, args));
-      let position = i => {
-        let head = (~on_variable, ~on_cycle, forms, ctx, body) => {
-          let* product =
-            pick_from(~on_variable, ~on_cycle, ~forms, ctx, body);
-          switch (term_of(product)) {
-          | Prod(fields) =>
-            Option.map(List.nth(fields, i), ~f=TupleEntry.value)
-          /* Only tuples have positions. */
-          | _ => None
-          };
-        };
-        own_entry(
-          ~on_variable,
-          ~on_cycle,
-          ctx,
-          forms,
-          e,
-          Position(i),
-          args,
-          ~head,
-        );
-      };
-      open_entries(e.name, ty, product, ~position);
-    };
-  | (_, Some(spine)) =>
-    let (ctx, tp, body, ty) =
-      definition(~on_variable, ~on_cycle, ~forms?, ctx, spine);
-    let own = TPat.tyvars_of(tp);
-    let forms = Option.map(forms, ~f=under_names(own));
-    let+ picked = pick_from(~forms?, ctx, ty);
-    let mentions_itself = picked =>
-      List.exists(free_vars(picked), ~f=List.mem(own, ~equal=TyVar.equal));
-    let picked =
-      switch (TPat.tyvar_of_utpat(tp)) {
-      | Some(name) when mentions_itself(picked) && may_project(picked) =>
-        let forms =
-          Option.value_or_thunk(forms, ~default=() => new_normal_forms());
-        let scope = {
-          name,
-          body,
-          pending: [],
-          guarded: [],
-          shared: ref([]),
-        };
-        let forms = {
-          ...forms,
-          entries: [scope, ...forms.entries],
-        };
-        let head =
-          weak_head_normalize(~on_variable, ~on_cycle, ~forms, ctx, picked);
-        if (mentions_itself(head) && may_project(head)) {
-          forms.steps := max(forms.steps^, steps_to_keep);
-          normalize(~forms, ctx, head);
-        } else {
-          head;
-        };
-      | Some(_)
-      | None => picked
-      };
-    mentions_itself(picked) ? subst(callee(named), tp, picked) : picked;
+  let entry =
+    is_recursive(of_, key)
+      ? Some(ty)
+      /* In `(a=T(T.a).b, b=(t,))` it is `a` that leads back to itself, by the
+         argument that it gives `b`. */
+      : is_recursive(of_, asked) ? Some(asked_ty) : None;
+  let+ entry = entry;
+  let (operand, path) = operand_and_path(entry);
+  let (self, args) = head_and_args(operand);
+  switch (var_of(self)) {
+  | Some(x) when !recursive_names =>
+    let self =
+      Option.value_map(Ctx.lookup_alias(ctx, x), ~default=self, ~f=ty =>
+        weak_head_normalize(ctx, ty)
+      );
+    take_path(at_args(self, args), path);
+  | Some(_)
+  | None => entry
   };
-}
-/* Beneath a constructor repeated demands become uses of a fresh binder,
-   as in T.a = (T.a, T.a), which is rec U -> (U, U). A result is shared
-   across paths through different siblings unless it depends on the path:
-   it was blocked on the way, which has to be reported each time, or it has
-   a binder of the path in it or a projection that a pending entry blocks. */
-and own_entry = (~on_variable, ~on_cycle, ctx, forms, e, key, args, ~head) => {
-  let compute = () => {
-    let blocked = ref(false);
-    let head =
-      head(
-        ~on_variable=
-          operand => {
-            blocked := true;
-            on_variable(operand);
-          },
-        ~on_cycle=
-          sites => {
-            blocked := true;
-            on_cycle(sites);
-          },
-      );
-    let name = TyVar.fresh(~taken=is_bound(ctx), e.name);
-    let tp = TPat.temp(Var(name));
-    let guarded =
-      enter_entry(
-        forms,
-        {
-          ...e,
-          guarded: [(key, name), ...e.guarded],
-        },
-      );
-    let field = (ctx, body) => {
-      let+ head = head(guarded, ctx, body);
-      may_project(head)
-      && List.mem(free_vars(head), e.name, ~equal=TyVar.equal)
-        ? normalize(~forms=guarded, ctx, head) : head;
-    };
-    let+ field = at_parameters(bind_apart(ctx, tp), e.body, args, ~f=field);
-    let field =
-      switch (recursive_def(tp, field)) {
-      | Plain => field
-      | Recursive(rec_) => rec_
-      };
-    let depends_on_path = () => {
-      let free = free_vars(field);
-      let is_free = List.mem(free, ~equal=TyVar.equal);
-      let projects = may_project(field);
-      List.exists(forms.entries, ~f=scope =>
-        projects
-        && is_free(scope.name)
-        || List.exists(scope.guarded, ~f=((_, name)) => is_free(name))
-      );
-    };
-    if (! blocked^ && !depends_on_path()) {
-      e.shared := [(key, field), ...e.shared^];
-    };
-    field;
-  };
-  let+ field =
-    switch (List.Assoc.find(e.guarded, key, ~equal=Poly.equal)) {
-    | Some(name) => Some(temp(Var(name)))
-    | None =>
-      switch (List.Assoc.find(e.shared^, key, ~equal=Poly.equal)) {
-      | Some(field) => Some(field)
-      | None => compute()
-      }
-    };
-  at_args(field, args);
 }
 and normalize =
     (
@@ -4062,23 +4463,32 @@ and normalize_term =
       List.is_empty(duplicate_labels)
         ? ts : remove_duplicate_labels(~duplicate_labels, ts);
     Prod(ts) |> rewrap;
-  /* Under a recursive binder its own entries are still abstract. Keep
-     a blocked projection for when the binder is opened. An unselected
-     sibling must not report a demand for that variable. */
+  /* An entry that is recursive is a normal form, but for the type that it is of.
+     One of a type variable is kept for when that is known, as a recursive type is
+     to its own definition, if that is not being read for its entries. */
   | ProdProjection(_)
   | ProdExtension(_) =>
     let blocked = ref(false);
     let reduct =
       weak_head_normalize(
         ~apply,
+        ~recursive_names=true,
+        ~entries=Defined,
         ~forms=?shared,
         ~on_variable=_ => blocked := true,
         ~on_cycle=_ => blocked := true,
         ctx,
         ty,
       );
-    blocked^ || phys_equal(reduct, ty)
-      ? TypWalk.map_parts(normalize(ctx), ty) : normalize(ctx, reduct);
+    switch (term_of(reduct)) {
+    | _ when blocked^ => TypWalk.map_parts(normalize(ctx), ty)
+    | ProdProjection(_) =>
+      let (operand, path) = operand_and_path(reduct);
+      take_path(normalize(ctx, operand), path);
+    /* An application in it is left as it is. */
+    | ProdExtension(_) => TypWalk.map_parts(normalize(ctx), reduct)
+    | _ => normalize(ctx, reduct)
+    };
   | Sum(ts) =>
     Sum(ConstructorMap.map_preserving(normalize(ctx), ts)) |> rewrap
   | Rec(tpat, ty) =>
@@ -4201,6 +4611,35 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
   go(ty);
 };
 
+/* A recursive type, or a recursive family at arguments, as it is defined: its
+   body at the arguments, reduced to its head. The type's own name is abstract
+   there, bound in the ctx returned, as the variable returned. */
+let definition =
+    (ctx: Ctx.t, { binder, body, args, _ }: recursive_spine)
+    : (Ctx.t, TPat.t, t) => {
+  /* The arguments are outside the binder's scope and may mention its name, as
+     in `C(C(Int))`, so it is renamed apart from them. */
+  let (tp, body) =
+    switch (args, TPat.tyvar_of_utpat(binder)) {
+    | ([_, ..._], Some(name)) =>
+      let free = List.concat_map([body, ...args], ~f=free_vars(~bound=[]));
+      let fresh =
+        TyVar.fresh(
+          ~taken=
+            x => is_bound(ctx, x) || List.mem(free, x, ~equal=TyVar.equal),
+          name,
+        );
+      (
+        TPat.rename(fresh, binder),
+        subst(Var(fresh) |> temp, binder, body),
+      );
+    | ([], _)
+    | (_, None) => (binder, body)
+    };
+  let (ctx, tp, body) = under_binder(ctx, tp, body);
+  (ctx, tp, weak_head_normalize(ctx, at_args(body, args)));
+};
+
 let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
   /* [bound]: the binders [ty] is under, each abstract in ctx, so the head of
      [ty] reduces to one of them just when the loop closes. */
@@ -4211,7 +4650,7 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
     /* The type's own name stays abstract, so this one step both finds a loop
        through a family and follows its head into the arguments. */
     let enter = (~unfoldings, { binder, _ } as spine: recursive_spine) => {
-      let (ctx, tp, _, ty) = definition(ctx, spine);
+      let (ctx, tp, ty) = definition(ctx, spine);
       let named =
         TPat.tyvar_of_utpat(tp)
         |> Option.map(~f=x => (x, binder))
@@ -4227,6 +4666,7 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
           binder,
           body,
           args: [],
+          path: [],
         },
       )
     | Var(x) => List.Assoc.find(bound, x, ~equal=TyVar.equal)
@@ -4269,15 +4709,28 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
 /* A recursive type, or a recursive family at arguments, by its definition,
    which has the type itself, as [self], for its name. The arguments are put
    back as they were: the definition may take them one by one, and need
-   unfolding in between, as `F(T(Int))(Bool)` does where `T = F(T(Int))`. */
-let by_definition = (~self: t, { binder, body, args, _ }: recursive_spine): t =>
-  at_args(subst(self, binder, body), args);
+   unfolding in between, as `F(T(Int))(Bool)` does where `T = F(T(Int))`. An entry
+   that is a recursive type is what its definition says of it. */
+let by_definition =
+    (~self: t, ctx: Ctx.t, { binder, body, args, path, _ }: recursive_spine)
+    : t =>
+  if (List.is_empty(path)) {
+    at_args(subst(self, binder, body), args);
+  } else {
+    let entry = take_path(at_args(self, args), path);
+    find_entry(new_normal_forms(), ctx, entry)
+    /* One that depends on itself is no type. */
+    |> Result.map(~f=defined)
+    |> Result.ok
+    |> Option.value(~default=Unknown(Internal) |> temp);
+  };
 
 let unroll = (ctx: Ctx.t, ty: t): option(t) =>
   switch (recursive_spine(ty)) {
   | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
     None
-  | Some({ head, _ } as spine) => Some(by_definition(~self=head, spine))
+  | Some({ head, _ } as spine) =>
+    Some(by_definition(~self=head, ctx, spine))
   | None => Some(ty)
   };
 
@@ -4292,18 +4745,20 @@ type unfolding =
 
 let unfold = (ctx: Ctx.t, ty: t): unfolding => {
   let named = weak_head_normalize(~recursive_names=true, ctx, ty);
+  let (operand, path) = operand_and_path(named);
+  let name = callee(operand);
   /* Only a name is left to follow. */
   let ty =
-    Option.is_some(var_of(callee(named)))
-      ? weak_head_normalize(ctx, named) : named;
+    Option.is_some(var_of(name)) ? weak_head_normalize(ctx, named) : named;
   switch (recursive_spine(ty)) {
   | None => NotRecursive(ty)
   | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
     Loop(ty)
   | Some(spine) =>
-    Unfolded(
-      by_definition(~self=callee(named), spine) |> weak_head_normalize(ctx),
-    )
+    /* The name can be that of an entry, and not of what it is of. */
+    let self =
+      List.length(path) == List.length(spine.path) ? name : spine.head;
+    Unfolded(by_definition(~self, ctx, spine) |> weak_head_normalize(ctx));
   };
 };
 
@@ -4381,14 +4836,20 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
         t,
       );
     | Var(x) => Option.exists(Ctx.lookup_alias(ctx, x), ~f=visit)
-    | TypParamAp(_) =>
+    /* What the projection names and the extension leaves, not the fields
+       either drops. */
+    | TypParamAp(_)
+    | ProdProjection(_)
+    | ProdExtension(_) =>
       let app = weak_head_normalize(ctx, ty);
       switch (term_of(app)) {
-      | TypParamAp(fn, arg) =>
-        let stuck = () => visit(fn) || visit(arg);
+      | TypParamAp(_)
+      | ProdProjection(_) =>
+        let stuck = () => List.exists(parts(app), ~f=visit);
         switch (recursive_spine(app)) {
         | None => stuck()
-        | Some({ head, args, _ }) =>
+        | Some({ head, args, path, _ }) =>
+          let head = take_path(head, path);
           /* R([a]) can grow forever without changing these flags,
              while R(a -> a) can expose a function on the next unfolding. */
           /* One flag per parameter, however the parameters are grouped. */
@@ -4435,7 +4896,6 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
       | Rec(_)
       | Poly(_)
       | ProofOf(_)
-      | ProdProjection(_)
       | ProdExtension(_)
       | TypAbs(_)
       | TypTuple(_)
@@ -4453,10 +4913,6 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
           | Variant(_, _, None)
           | BadEntry(_) => false,
       )
-    /* What the projection names and the extension leaves, not the fields
-       either drops. */
-    | ProdProjection(_)
-    | ProdExtension(_) => visit(weak_head_normalize(ctx, ty))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -4516,11 +4972,15 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       let go_under = names =>
         go(~depth=depth + 1, ~equal_to=TypWalk.under(names, equal_to));
       let go = go(~depth=depth + 1, ~equal_to);
+      /* What a type variable blocks is compared as it is written. */
       let head = ty => {
-        let ty = weak_head_normalize(ctx, ty);
-        switch (term_of(ty)) {
-        | Sig(_) => desugar_sig(ctx, ty)
-        | _ => ty
+        let blocked = ref(false);
+        let reduct =
+          weak_head_normalize(~on_variable=_ => blocked := true, ctx, ty);
+        switch (term_of(reduct)) {
+        | _ when blocked^ => ty
+        | Sig(_) => desugar_sig(ctx, reduct)
+        | _ => reduct
         };
       };
       let a = head(a);
@@ -4596,6 +5056,10 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         };
       | (TypParamAp(f1, a1), TypParamAp(f2, a2)) =>
         go(ctx, f1, f2) && go(ctx, a1, a2)
+      | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
+        Equality.semantic.any(Label(l1), Label(l2)) && go(ctx, t1, t2)
+      | (ProdExtension(l1, r1), ProdExtension(l2, r2)) =>
+        go(ctx, l1, l2) && go(ctx, r1, r2)
       | (TypTuple(xs), TypTuple(ys)) =>
         List.length(xs) == List.length(ys)
         && List.for_all2_exn(xs, ys, ~f=go(ctx))
@@ -4895,13 +5359,6 @@ let is_unknown = (ty: t): bool =>
   | _ => false
   };
 
-/* The argument of a type application with these slots. */
-let argument_group = (slots: list(t)): t =>
-  switch (slots) {
-  | [slot] => slot
-  | _ => TypTuple(slots) |> temp
-  };
-
 let parameter_matters = (used: usage, i: int): bool =>
   List.nth(used.params, i) |> Option.value(~default=used.rest);
 
@@ -5091,6 +5548,7 @@ let with_unknown =
 type call = {
   fn: t,
   at: t,
+  with_args: bool,
 };
 
 /* [tys] with the [i]th of the variables of [bound] in them, in the order that they
@@ -5550,7 +6008,7 @@ and meet_terms =
 
   /* A pair with a recursive type in it. */
   let call_of = (ty: t): option(call) => {
-    let+ { head, args, _ } = recursive_spine(ty);
+    let+ { head, args, path, _ } = recursive_spine(ty);
     let (used, fn) =
       List.is_empty(args)
         ? (lazy(usage(head)), head)
@@ -5572,11 +6030,10 @@ and meet_terms =
           (i + List.length(slots), argument_group(slots'));
         },
       );
-    let at =
-      List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
     {
-      fn,
-      at,
+      fn: take_path(fn, path),
+      at: take_path(at_args(fn, args), path),
+      with_args: !List.is_empty(args),
     };
   };
   let at_variables = (fn, variables) =>
@@ -5618,7 +6075,7 @@ and meet_terms =
       let again = (call, before) =>
         switch (call, before) {
         | (Some(call), Some(before)) =>
-          !phys_equal(call.at, call.fn) && same(call.fn, before.fn)
+          call.with_args && same(call.fn, before.fn)
         | (Some(_) | None, Some(_) | None) => false
         };
       let grows =
@@ -5956,20 +6413,36 @@ and meet_terms =
     | None => through_recursion()
     };
   };
+  /* Two uses of one entry of one recursive type, whose arguments meet. */
+  let of_entries = (call1: recursive_spine, call2: recursive_spine) => {
+    let is_one =
+      same(call1.head, call2.head)
+      && List.equal(String.equal, key_of(call1.path), key_of(call2.path));
+    switch (
+      is_one
+        ? part_of_args(call1.head, call2.head, call1.args, call2.args) : None
+    ) {
+    | Some(args) =>
+      Some(whole(take_path(at_args(call1.head, args), call1.path)))
+    /* That an argument matters to the type says not that it does to the entry. */
+    | None => through_recursion()
+    };
+  };
   let is_call = ty => Option.is_some(recursive_head(ty));
   /* A side as it is compared: the head it reduces to, and whether that rests on
      a projection from a type variable (reduce_head). */
   let side = (ty: t): (t, bool) =>
     switch (term_of(ty)) {
     | TypParamAp(_) when is_call(ty) => (ty, false)
+    | ProdProjection(_)
     | TypParamAp(_) =>
       let (head, blocked) = reduce_head(ctx, ty);
-      /* One that is stuck, its callee a type variable, is its own head. */
+      /* One that is stuck, its callee a type variable, is its own head, and so is
+         an entry that is recursive. */
       (same(head, ty) ? ty : head, blocked);
     | Var(_)
     | Parens(_)
     | Projector(_)
-    | ProdProjection(_)
     | ProdExtension(_) => reduce_head(ctx, ty)
     | Unknown(_)
     | Atom(_)
@@ -6074,6 +6547,14 @@ and meet_terms =
   /* Two types that are their own heads. */
   and of_forms = () =>
     switch (term_of(ty1), term_of(ty2)) {
+    /* An entry that is a recursive type. */
+    | (ProdProjection(_), ProdProjection(_))
+        when is_call(ty1) && is_call(ty2) =>
+      let* call1 = recursive_spine(ty1);
+      let* call2 = recursive_spine(ty2);
+      of_entries(call1, call2);
+    | (ProdProjection(_), _) when is_call(ty1) => through_recursion()
+    | (_, ProdProjection(_)) when is_call(ty2) => through_recursion()
     | (
         Unknown(_) | Parens(_) | Projector(_) | ProdProjection(_) |
         ProdExtension(_),
