@@ -13,3 +13,41 @@ These are readings of acfe89069864 against origin/dev 74c6167871. Measurements a
 For the same finished text every route should produce the same tokens with the same forms, sorts, holes and meaning, and at every unfinished step the pieces should fit their context.
 
 That needs a check of the text of the edit itself, a structural comparison with a fresh reading, an independent check on meaning and a further edit that uses the saved caret, probe and spaces. A fresh left-to-right entry can expose dependence on history. Making the term twice with the same machinery cannot expose a shared reading error. In the compact paste law Menhir's result is used for admission only.
+
+## What actually ran
+
+Tried the full random laws at seed 42 in the acfe89069864 test executable. I counted at the decision points in a disposable copy of the compiled program, without redrawing. Counts below exclude the quick duplicates. In particular a case may pass the settlement check while never reaching the comparison in the next column. A word like “whole” here means only no incomplete tile, even if a name is missing or the program has type errors. I separately ran the omitted comparisons on the same inputs.
+
+| Law and place in test/ | Comparisons / draws | What those numbers hide |
+|---|---:|---|
+| Test_TypingOrder.re (TO) 865, pieces | 1,949 / 2,000 (2.55% excused) | 51 stopped at entry. Another 59 retype offsets fell off the end after the quote adjustment. 1,890 actually reached a character, 913 Backspace and 977 Delete. |
+| TO 2415, changed word | 2,287 / 3,000 while changed, 3,000 / 3,000 restored | 531 (17.7%) only checked for orphan delimiters. 182 (6.1%) excused. Of 4,782 candidate trees 1,780 lacked a suitable token and two had a definition with in as an item. |
+| TO 2045, one edit | 5,000 text and settlement, 1,547 / 5,000 fresh readings at the last key | 2,482 (49.64%) unfinished on at least one side, 971 more (19.42%) excused. Of the 1,547, 497 had unchanged text. Only 1,050 (21%) compared a changed text. Intermediate keys and three moves are checked too. |
+| TO 2065, action sequences | 1,000 / 1,000 settlement, zero whole readings | 24,737 successful setup keys. Of 9,464 later actions including scripted prefixes, 455 returned an error (4.8%) and the same zipper was checked again. |
+| TO 2018, histories | 200 / 200 | Scripted shapes, every prefix. No fresh choice of the next operation based on the state reached. |
+| TO 3093, compact paste | 800 / 1,330 (39.85% rejected) | Both readers rejected the same 530. No additional annotation pardon here. Two accepted cases differ from the discarded Menhir term. |
+| TO 5050, annotation in child or projector | 200 / 200 | Both load and paste checked against typed structure. Four atoms, five annotations and two layers of surroundings. |
+| TO 3441, 3466 twice, 3496, paste | 100 / 100 open quotes, 60 / 60 each before a word in a term and fragment, 100 / 100 cached copies | Two different beginnings for the same probe boundary test. Four copied fragments, both cold and warm. |
+| TO 3832, 3839, 4487, probe edits | 250 / 250, 150 / 150, 60 / 60 | The second repeats the first and saves the result. Both can lose the original probe before comparison. Reparse checks saved spelling. |
+| TO 4123, 4140, operand and trigger | 100 / 100, 150 / 150 | One checks grouping, removal and saving. The other checks invocation completion, including folds, without checking the surrounding term. |
+| TO 4187, ranges | 60 / 60 | One definition shape. Tests layout and commenting, no arbitrary replacements. |
+| TO 3304, 3360, 3401, agent | 12 / 12, 100 / 100, 100 / 100 | Eight large-member combinations sampled with replacement. Six operator choices. The preview uses three contexts. |
+| Test_ParserPieces.re 162 | 150 / 362 expressions, 100 / 328 derivations, 100 / 377 module token strings, 20 / 28 printed expressions, 20 / 20 bodies, 5 / 5 long texts | 58.6%, 69.5%, 73.5%, 28.6%, 0%, 0% uncut. No run reached 500 draws to enforce the respective minimum shares. |
+| Test_RoundtripFuzz.re 326, 272 | 40 / 88 completion (54.5% rejected), 529 / 800 label checks (33.9% passed early) | 25 colons then 23 open brackets with a newline. 271 with unmatched closers returned success without inspecting labels. Even among 529, no candidate label is required. |
+| Test_MakeTerm.re 82 | 800 / 800 | Zero completion assertions assumed away. Checks repetition and cache agreement on completed segments. |
+| Test_SelectionEdits.re 151 | 1,000 / 1,000 carets, 884 / 1,000 ever selected | Of two states per case, 162 had both selected, 48 only the first, 674 only the last, 116 neither. No selection means no check on deletion text. Includes case and if now. |
+| Test_Printed.re 647 | 500 / 500 pairs and 500 self checks | Reads already stabilized prints. Loses information about what was originally unfinished. |
+| Test_Derivation.re 890 | 300 / 300 | Compares the accepted text, completion, disjoint ids and live probes. Positions are available here. |
+| Test_Editing.re 3604, unfinished | 40 / 40 | 300 successful steps made a term, six refused, including positioning moves. No expected reading. |
+| Test_Menhir.re 147 | 999 / 1,000 reached comparison | One outside the grammar. This starts from printed terms. |
+
+The 45% figure and the higher-level 1 in 10 cannot be assigned to these laws. Neither ref has Test_ReadBack.re. Read a different version at 9d4af0760a on the printing line, where invalid input already takes another path. No measurements from that branch are included.
+
+### What was drawn
+
+* Pieces gave 1,599 distinct texts, longest 77 characters. Requested sizes 0 through 5 occurred 348, 311, 338, 316, 365, 322 times. Of 995 typed and 1,005 pasted, none mix the two. Discard empty slices and 282 are one piece, 547 two in order, 511 reversed. The three-piece ranks 123, 132, 213, 231, 312, 321 occurred 114, 109, 106, 101, 118, 112 times. So only 1,057 entered anything out of order.
+* Counted trees containing a generated child kind, including the root. Expression 2,000, pattern 292, type 186, type pattern 82, module 121, signature **5**, derivation expression/type/pattern 163/89/62. Literal template text can add more syntax. Read TO 100–258. Subst, Glb and Rule have no direct template. Cases supply rules. Atomic coverage checks whether a leaf **exists**, never whether a run drew it. No saved holes, projector invocations, partial delimiters or quote interiors in this draw.
+* Changed words used 1,491 bracket/arrow/equals edits. No in, then, else or end. 1,492 Backspace and 1,508 Delete directions, but 379 and 385 respectively only extended the original word on the outward leg.
+* One edit drew 759 insertions, 553 wraps, 568 cuts, 315 Backspaces, 377 Deletes, 303 typed and 421 pasted nonempty-range replacements, 63 empty-range pastes, 550 copies, 526 fold attempts, 193 next and 175 all completions, 197 suggestions. The respective fresh comparison counts were 126, 129, 176, 131, 159, 81, 108, 39, 145, 206, 95, 83, 69. Unchanged text includes 506 fold attempts, 184 next and 123 all completions and 42 suggestions. Of 136 unchanged deletions, 122 were at the edge and 14 were forward inside the text.
+* Of 724 nonempty-range replacements 26 kept a standalone word let on both sides, 23 lost it, seven gained it. Eleven whole pairs ended with let. **Zero** were compared. These counts use word boundaries on text, including module or signature items. The three compared replacements that started with let all lost it.
+* Sequences started at 683 expression and 317 module roots. Of 9,009 successful subsequent actions, 986 started with a selection, 383 with a manual probe, just 14 with both. Successful character deletions ran 410 left to 169 right. Probe-edit and save drew 32 and 21 empty operands, 112 and 64 deletion-first histories, all Backspace. All 400 ended with a probe on this seed.
