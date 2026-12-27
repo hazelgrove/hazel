@@ -1388,7 +1388,7 @@ and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
   };
 };
 
-let program = (rs): string => {
+let program = (~fuel, rs): string => {
   let gen =
     pick(
       [
@@ -1424,7 +1424,7 @@ let program = (rs): string => {
         ...scope,
         vars: [],
       },
-      ~fuel=2,
+      ~fuel=fuel / 2,
       ty,
       rs,
     );
@@ -1435,7 +1435,7 @@ let program = (rs): string => {
     value(left),
     print(right),
     value(right),
-    expression(scope, ~fuel=4, pick([left, right, List(left)], rs), rs),
+    expression(scope, ~fuel, pick([left, right, List(left)], rs), rs),
   );
 };
 
@@ -1459,7 +1459,10 @@ let elaborations = (~speed_level, ~count, name) =>
     QCheck.Test.make(
       ~name,
       ~count,
-      QCheck.make(program, ~print=Fn.id),
+      QCheck.make(
+        program(~fuel=Poly.equal(speed_level, `Quick) ? 2 : 4),
+        ~print=Fn.id,
+      ),
       holds,
     ),
   );
@@ -1632,7 +1635,7 @@ let tests = (
     slides(
       ~speed_level=`Quick,
       "the elaboration of a slide has its types",
-      String.equal("Polymorphism"),
+      String.equal("Tables"),
     ),
     slides(
       ~speed_level=`Slow,

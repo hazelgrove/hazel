@@ -721,7 +721,8 @@ let kinds_decided = (exp: Exp.t): list(string) => {
    `number`, and Float is written for Int, so a step puts literals where
    another type is expected of them. */
 let numbers_are_decided_once_test =
-    (~speed_level, ~count, ~number, ~steps, name, bodies) =>
+    (~speed_level, ~count, ~number, ~steps, name, bodies) => {
+  let number = lazy(parse_exp(number));
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
@@ -749,17 +750,21 @@ let numbers_are_decided_once_test =
           );
         let program =
           IdTagged.FreshGrammar.(
-            Exp.let_(Pat.var("n"), parse_exp(number), body)
+            Exp.let_(Pat.var("n"), Lazy.force(number), body)
           );
         let rec keeps_kinds = (~steps, term: Exp.t) => {
           let (_, again) =
             Statics.mk(CoreSettings.on, Builtins.ctx_init(None), term);
-          check(
-            list(string),
-            "kinds in " ++ QCheck_Util.show_core_exp(term),
-            kinds_decided(term),
-            kinds_decided(again),
-          );
+          let before = kinds_decided(term);
+          let after = kinds_decided(again);
+          if (!List.equal(String.equal, before, after)) {
+            failf(
+              "kinds in %s changed from [%s] to [%s]",
+              QCheck_Util.show_core_exp(term),
+              String.concat(~sep=", ", before),
+              String.concat(~sep=", ", after),
+            );
+          };
           if (steps > 0) {
             Option.iter(
               single_step(term),
@@ -772,6 +777,7 @@ let numbers_are_decided_once_test =
       },
     ),
   );
+};
 
 /* The first draw of the deeper programs takes more than a second. */
 let numbers_are_decided_once_tests = [
