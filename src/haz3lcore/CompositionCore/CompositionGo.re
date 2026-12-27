@@ -600,14 +600,17 @@ module Local = {
     let reserved_words: list(Token.t) =
       List.filter(~f=Token.is_var, Form.delims);
 
-    /* Whether a binder comes after [token]: `(` and `[` open a pattern, so a
-       binder that was due still is. */
+    /* Whether a binder is still due after [token]. Punctuation binds nothing,
+       so `let (eval` and `let =eval` leave it due, but `()`, `[]`, `{}` and
+       strings are whole patterns. */
     let binder_follows = (binder, token) =>
       token == "let"
       || token == "fun"
       || token == "type"
       || binder
-      && (token == "(" || token == "[");
+      && !String.exists(token, ~f=c => Char.is_alphanum(c) || c == '_')
+      && !List.mem(["()", "[]", "{}"], token, ~equal=String.equal)
+      && !Token.is_string(token);
 
     let reserved = token =>
       List.mem(reserved_words, token, ~equal=String.equal);
@@ -758,11 +761,10 @@ module Local = {
         | [Projector(_), ...rest] => scan(false, rest)
         | [Tile(t), ...rest] =>
           switch (t.shards) {
-          | [0] =>
-            let token = Tile.token(t, 0);
-            (binder || token == whole) && reserved(token)
+          | [index] =>
+            let token = Tile.token(t, index);
+            index == 0 && (binder || token == whole) && reserved(token)
               ? Some(token) : scan(binder_follows(binder, token), rest);
-          | [_] => scan(false, rest)
           | _ => scan(binder, Tile.disassemble(t) @ rest)
           }
         };

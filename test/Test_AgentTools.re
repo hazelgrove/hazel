@@ -4638,14 +4638,17 @@ let paste_funnel_tests = (
         "insert_let_eval",
       )
     }),
-    /* A reserved word where a binder is due is refused by name, also inside
-       the brackets that open a pattern. */
-    test_case("keyword inside a binding pattern is named", `Quick, () =>
+    /* A reserved word where a binder is due is refused by name, whatever
+       brackets, punctuation or comments come before it. */
+    test_case("keyword where a binder is due is named", `Quick, () =>
       List.iter(
         [
           ("let (eval, x) = (1, 2) in", "eval"),
           ("let [[test]] = 1 in", "test"),
           ("let f = fun (eval, y) -> y in", "eval"),
+          ("let {eval = 1 in", "eval"),
+          ("let =debug = 1 in", "debug"),
+          ("let # c # eval = 1 in", "eval"),
         ],
         ~f=((code, word)) =>
         expect_failure_mentioning(
