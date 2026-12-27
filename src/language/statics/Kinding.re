@@ -9,14 +9,26 @@ type judgement = {
   typ: Lazy.t(Typ.t),
 };
 
+/* The judging of the outermost recursive type on the way. The first time through,
+   the names of recursive types are abstract. A callee that is an entry of one can
+   have no kind then, and if one is so [missing], all is judged once more, with
+   each name standing for what it was defined as the first time. */
+type recursion = {
+  missing: ref(bool),
+  /* By the body as written. VALID for one judging, where a body is in one ctx. */
+  first: ObjectTable.t(Typ.t, Typ.t),
+  is_first: bool,
+};
+
 /* What one way through a type keeps, and what it is given. */
 type scope = {
   found: TypWalk.visits(judgement),
   /* The normal forms that finding kinds takes. */
   forms: Typ.normal_forms,
-  /* Each recursive binder and whether its entries are needed to check
-     an application in its body. */
-  own: list((TyVar.t, ref(bool))),
+  /* The names in scope that recursive types have for themselves, while these
+     are abstract. */
+  own: list(TyVar.t),
+  recursion: option(recursion),
   /* The kind statics has recorded for a written type, so that it is not worked
      out again. */
   known: Typ.t => option(TypKind.t),
@@ -28,6 +40,7 @@ let new_scope = (~known=_ => None, ()): scope => {
   found: TypWalk.visits(),
   forms: Typ.new_normal_forms(),
   own: [],
+  recursion: None,
   known,
   judged: false,
 };
@@ -105,7 +118,7 @@ and judge_form = (~on_projection=ignore, scope, ctx, ty) => {
       switch (Typ.weak_head_normalize(ctx, ty).term) {
       | Var(x) =>
         Ctx.is_abstract(ctx, x)
-        && !List.Assoc.mem(scope.own, x, ~equal=TyVar.equal)
+        && !List.mem(scope.own, x, ~equal=TyVar.equal)
       /* It has entries, or has none. */
       | _ => false
       };
@@ -233,15 +246,15 @@ and judge_form = (~on_projection=ignore, scope, ctx, ty) => {
               }
             };
           let callee = Lazy.force(fn.typ);
-          if (!List.is_empty(scope.own)
-              && TypKind.equal(Lazy.force(fn.kind), Unknown)) {
-            List.iter(Typ.free_vars(callee), ~f=x =>
-              Option.iter(
-                List.Assoc.find(scope.own, x, ~equal=TyVar.equal), ~f=used =>
-                used := true
-              )
-            );
-          };
+          Option.iter(scope.recursion, ~f=({ missing, _ }) =>
+            if (TypKind.equal(Lazy.force(fn.kind), Unknown)
+                && List.exists(
+                     Typ.free_vars(callee),
+                     ~f=List.mem(scope.own, ~equal=TyVar.equal),
+                   )) {
+              missing := true;
+            }
+          );
           let ap = rewrap(TypParamAp(callee, arg));
           Option.is_some(
             TypKind.apply_slots(
@@ -281,30 +294,80 @@ and judge_form = (~on_projection=ignore, scope, ctx, ty) => {
     };
   };
 }
-/* In A = (x=Int, y=A.x(Int)), the callee has unknown kind while A
-   is abstract. Only if a callee's kind was missing, judge again with
-   the safe definition available, so the bad application is erased too. */
+/* In A = (x=Int, y=A.x(Int)), the callee has unknown kind while A is abstract.
+   Only if a callee's kind was missing, all is judged again with the first
+   definition available, so the bad application is erased too. Once for the
+   outermost recursive type and those in it together: if each judged its own
+   body again, the work would double with each that is in another. */
 and recursive_body_in = (scope, ctx, tp, params, typ_kind, body) => {
   let names = TPat.tyvars_of(tp);
-  let used = ref(false);
-  let own = List.map(names, ~f=x => (x, used)) @ scope.own;
   let check = (scope, ctx) =>
     Lazy.force(judge(under(names, scope), ctx, body).typ);
-  let first =
+  let first_in = (scope, recursion) => {
+    let typ =
+      check(
+        {
+          ...scope,
+          own: names @ scope.own,
+          recursion: Some(recursion),
+        },
+        ctx,
+      );
+    ObjectTable.set(recursion.first, body, typ);
+    typ;
+  };
+  let again_in = (scope, recursion) => {
+    /* What was in an ill-kinded part the first time was replaced with it. */
+    let first =
+      Option.value_or_thunk(
+        ObjectTable.find(recursion.first, body), ~default=() =>
+        first_in(
+          scope,
+          {
+            ...recursion,
+            is_first: true,
+          },
+        )
+      );
+    let ctx =
+      switch (TPat.tyvar_of_utpat(tp)) {
+      | Some(name) =>
+        let typ = Typ.temp(Rec(tp, Typ.type_function(params, first)));
+        Typ.bind_named(ctx, ~name, ~typ_kind, tp, Singleton(typ));
+      | None => ctx
+      };
     check(
       {
         ...scope,
-        own,
+        recursion: Some(recursion),
       },
       ctx,
     );
-  switch (used^, TPat.tyvar_of_utpat(tp)) {
-  | (true, Some(name)) =>
-    let typ = Typ.temp(Rec(tp, Typ.type_function(params, first)));
-    let ctx = Typ.bind_named(ctx, ~name, ~typ_kind, tp, Singleton(typ));
-    check(scope, ctx);
-  | (false, _)
-  | (true, None) => first
+  };
+  switch (scope.recursion) {
+  | Some({ is_first: true, _ } as recursion) => first_in(scope, recursion)
+  | Some({ is_first: false, _ } as recursion) => again_in(scope, recursion)
+  | None =>
+    /* What is found in one of the two holds in that one only. */
+    let apart = () => {
+      ...scope,
+      found: TypWalk.visits(),
+    };
+    let recursion = {
+      missing: ref(false),
+      first: ObjectTable.create(),
+      is_first: true,
+    };
+    let first = first_in(apart(), recursion);
+    recursion.missing^
+      ? again_in(
+          apart(),
+          {
+            ...recursion,
+            is_first: false,
+          },
+        )
+      : first;
   };
 }
 /* What stands for a judged type where a proper type must be. */

@@ -3384,6 +3384,23 @@ let entry_at = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
   | None => project_type(tys, label)
   };
 
+/* The entry [label] of a tuple type, for the projection with ids [annotation].
+   entries_of refers to an entry by a projection without a site: what asks for it is
+   the written dot. An entry that is written keeps its own. */
+let take_entry =
+    (tys: list(TupleEntry.t(t)), (annotation, label): step): option(t) => {
+  let* label = Label.name(label);
+  let+ entry = entry_at(tys, label);
+  switch (term_of(entry)) {
+  | ProdProjection(_) when IdTagged.is_temp(entry) => {
+      ...entry,
+      annotation,
+    }
+  /* Only a projection asks for an entry. */
+  | _ => entry
+  };
+};
+
 /* How far a projection from a recursive type is reduced. */
 type entries =
   /* To the head of the entry. */
@@ -3753,25 +3770,15 @@ let rec weak_head_normalize =
             ...ty,
             term: ProdProjection(tuple, label),
           };
-      /* entries_of refers to an entry by a projection without a site. What asks
-         for it is the written dot. */
-      let follow = entry =>
-        switch (term_of(entry)) {
-        | ProdProjection(_) when IdTagged.is_temp(entry) =>
-          go({
-            ...ty,
-            term: entry.term,
-          })
-        /* Written entries keep their own sites. */
-        | _ => go(entry)
-        };
       if (!apply && rests_on_application(tuple)) {
         ty;
       } else {
         switch (operand_of(tuple), Label.name(label)) {
-        | (Tuple(tys), Some(l)) =>
-          entry_at(tys, l) |> Option.value_map(~default=unknown(), ~f=follow)
-        | (Tuple(_), None)
+        | (Tuple(tys), _) =>
+          switch (take_entry(tys, (ty.annotation, label))) {
+          | Some(entry) => go(entry)
+          | None => unknown()
+          }
         | (NoEntries, _) => unknown()
         | (Variable(_), _) when is_kept => kept()
         /* A label that is missing selects nothing, but the operand still needs
@@ -4125,7 +4132,16 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
     | Error(sites) => Circle(sites)
     | Ok({ key, head, _ })
         when List.equal(String.equal, key, key_of(before)) =>
-      settle(take_path(head, [last]))
+      switch (term_of(head)) {
+      /* Reduced already, so no label is twice in it. */
+      | Prod(tys) =>
+        take_entry(tys, last)
+        |> Option.value_map(
+             ~default=Head(Unknown(Internal) |> temp),
+             ~f=settle,
+           )
+      | _ => settle(take_path(head, [last]))
+      }
     | Ok({ ty, _ }) => settle(take_path(ty, [last]))
     };
   };
