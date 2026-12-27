@@ -490,10 +490,20 @@ let error_tests = [
             "let $e = of_alfa_exp 1 end in of_alfa_exp fun $e + $e -> x end",
             ["malformed"],
           ),
+          /* What follows a `->` is still in the pattern of the rule, where the
+             second `$e` is read as a pattern. */
           (
             "let $e = of_alfa_exp 1 end in of_alfa_exp case $e | L(x) -> $e end end",
-            ["malformed", "malformed", "malformed"],
+            ["malformed", "malformed", "malformed", "no Pat"],
           ),
+          /* So are type patterns in a binder, but not beside an operator that
+             only expressions have. */
+          (
+            "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
+            ["malformed"],
+          ),
+          ("of_alfa_typ rec a + b -> Num end", ["malformed"]),
+          ("of_alfa_exp fun (x + y) -> x end", ["malformed"]),
           ("of_alfa_exp fun case 1 end -> 2 end", ["malformed"]),
         ],
         ~f=((code, expected)) =>
