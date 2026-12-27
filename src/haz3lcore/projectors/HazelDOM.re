@@ -459,8 +459,10 @@ type elem =
   | Text
   /* no argument */
   | Break
-  /* (attrs, options): a Select, whose Value picks an option */
-  | Choice
+  /* (attrs, children): a Select, whose Value picks an Option under it */
+  | Select
+  /* (attrs, text): an Option, picked by the Select it is under */
+  | Option
   /* (tag, attrs, children) */
   | Custom;
 
@@ -508,8 +510,8 @@ let elements: list((string, elem)) = [
     ),
   ),
   ("Button", Parent((attrs, kids) => Node.button(~attrs, kids))),
-  ("Select", Choice),
-  ("Option", Labeled((attrs, s) => Node.option(~attrs, [Node.text(s)]))),
+  ("Select", Select),
+  ("Option", Option),
   ("Anchor", Parent((attrs, kids) => Node.a(~attrs, kids))),
   ("Img", Leaf(attrs => Node.create("img", ~attrs, []))),
   ("Table", Parent((attrs, kids) => Node.table(~attrs, kids))),
@@ -614,18 +616,24 @@ let value_in = (attrs: DHExp.t): option(string) => {
   );
 };
 
-/* ~parent is the namespace d's parent makes its children in. */
-let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => {
-  let attrs_of = d =>
+/* ~parent is the namespace d's parent makes its children in; ~chosen the
+   Value of the Select that d is under, if any. */
+let rec read_elem =
+        (dom: t, ~parent: namespace, ~chosen: option(string), d: DHExp.t)
+        : option(Node.t) => {
+  let attrs_of = (~without_value=false, d) =>
     Option.map(
       items(d),
       ~f=items => {
         let (values, others) = List.partition_tf(items, ~f=is_value_attr);
-        List.map(others @ values, ~f=render_attr(dom));
+        List.map(
+          without_value ? others : others @ values,
+          ~f=render_attr(dom),
+        );
       },
     );
-  let kids_of = (~parent, d) =>
-    Option.map(items(d), ~f=List.map(~f=render_in(dom, ~parent)));
+  let kids_of = (~parent, ~chosen, d) =>
+    Option.map(items(d), ~f=List.map(~f=render_in(dom, ~parent, ~chosen)));
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
   switch (kind, arg) {
@@ -638,48 +646,39 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
     | [a, k] =>
       /* A named element is an HTML one, so its children are HTML. */
       let+ a = attrs_of(a)
-      and+ k = kids_of(~parent=Html, k);
+      and+ k = kids_of(~parent=Html, ~chosen, k);
       mk(a, k);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
-  /* virtual_dom sets a property before it adds the children, so a new
-     select has no options when its value is set, and shows the first.
-     Instead the option the Value names is selected, by the property. */
-  | (Choice, Some(arg)) =>
+  /* virtual_dom sets a property before it draws the children, so a select
+     whose own value is set has not yet the option it names, and shows
+     another or none. Instead each Option under it, also in an optgroup, is
+     told the Value and sets its own property. */
+  | (Select, Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, k] =>
       let chosen = value_in(a);
-      let option = d =>
-        switch (chosen, constructor_of(d)) {
-        | (Some(v), Some(("Option", Some(o)))) =>
-          let drawn = {
-            let* parts = unbox(Tuple(2), o);
-            switch (parts) {
-            | [oa, label] =>
-              let+ attrs = attrs_of(oa)
-              and+ label = str(label);
-              /* An option without a Value has its text as its value. */
-              let value = Option.value(value_in(oa), ~default=label);
-              Node.option(
-                ~attrs=
-                  attrs
-                  @ [Attr.bool_property("selected", String.equal(value, v))],
-                [Node.text(label)],
-              );
-            /* Tuple(2) unboxes only to two parts. */
-            | _ => None
-            };
-          };
-          Option.value_or_thunk(drawn, ~default=() =>
-            render_in(dom, ~parent=Html, d)
-          );
-        | _ => render_in(dom, ~parent=Html, d)
-        };
-      let+ a = attrs_of(a)
-      and+ k = items(k);
-      Node.select(~attrs=a, List.map(k, ~f=option));
+      let+ a = attrs_of(~without_value=Option.is_some(chosen), a)
+      and+ k = kids_of(~parent=Html, ~chosen, k);
+      Node.select(~attrs=a, k);
+    /* Tuple(2) unboxes only to two parts. */
+    | _ => None
+    };
+  | (Option, Some(arg)) =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [a, s] =>
+      let+ attrs = attrs_of(a)
+      and+ s = str(s);
+      /* An option without a Value has its text as its value. */
+      let value = Option.value(value_in(a), ~default=s);
+      let picked =
+        Option.map(chosen, ~f=v =>
+          bool_property("selected", String.equal(value, v))
+        );
+      Node.option(~attrs=attrs @ Option.to_list(picked), [Node.text(s)]);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -704,7 +703,7 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
       let* _ = String.equal(tag, "math") ? None : Some();
       let ns = namespace_of(~parent, tag);
       let+ a = attrs_of(a)
-      and+ k = kids_of(~parent=kids_namespace(ns, tag), k);
+      and+ k = kids_of(~parent=kids_namespace(ns, tag), ~chosen, k);
       switch (ns) {
       | Html => Node.create(tag, ~attrs=a, k)
       | Svg => Node.create_svg(tag, ~attrs=a, k)
@@ -712,18 +711,20 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
     /* Tuple(3) unboxes only to three parts. */
     | _ => None
     };
-  | (Text | Leaf(_) | Parent(_) | Choice | Labeled(_) | Custom, None)
+  | (Text | Leaf(_) | Parent(_) | Select | Option | Labeled(_) | Custom, None)
   | (Break, Some(_)) => None
   };
 }
-and render_in = (dom: t, ~parent: namespace, d: DHExp.t): Node.t =>
-  switch (read_elem(dom, ~parent, d)) {
+and render_in =
+    (dom: t, ~parent: namespace, ~chosen: option(string), d: DHExp.t): Node.t =>
+  switch (read_elem(dom, ~parent, ~chosen, d)) {
   | Some(node) => node
   | None => error_node(~parent)
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
-let render = (dom: t, d: DHExp.t): Node.t => render_in(dom, ~parent=Html, d);
+let render = (dom: t, d: DHExp.t): Node.t =>
+  render_in(dom, ~parent=Html, ~chosen=None, d);
 
 /* Whether a key event is aimed at a field whose text the user edits,
    which has shortcuts of its own, as its undo. :read-write is exactly

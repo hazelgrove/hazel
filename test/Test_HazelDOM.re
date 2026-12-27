@@ -237,12 +237,17 @@ let render_table: list((string, string)) = [
     "div(header footer nav main section article aside)",
   ),
   ({|Node("x-widget", [], [Text("w")])|}, "x-widget('w')"),
-  /* A Select's Value picks its option by the option's own property: set on
-     the select, it would come before the options exist. An option without
-     a Value has its text as its value. */
+  /* A Select's Value picks its option by the option's own property, and is
+     not set on the select, where it would come before the options are drawn.
+     An option without a Value has its text as its value. */
   (
     {|Select([Value("b")], [Option([Value("a")], "A"), Option([Value("b")], "B"), Option([], "b")])|},
-    "select{value=b}(option{selected=false,value=a}('A') option{selected=true,value=b}('B') option{selected=true}('b'))",
+    "select(option{selected=false,value=a}('A') option{selected=true,value=b}('B') option{selected=true}('b'))",
+  ),
+  /* In an optgroup too. */
+  (
+    {|Select([Value("b")], [Option([], "a"), Node("optgroup", [Create("label", "g")], [Option([], "b")])])|},
+    "select(option{selected=false}('a') optgroup[label=g](option{selected=true}('b')))",
   ),
   /* A tag or an attribute name the DOM refuses would make drawing raise:
      the element is a marked hole, the attribute is left off. */
