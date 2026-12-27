@@ -6,6 +6,8 @@ from pathlib import Path
 origin = 'http://127.0.0.1:8123'
 init = """
 window.__capacity=CAP;
+window.__fast=window.__capacity<0;
+window.__fastRestore=()=>stamp('fast');
 window.__trace=[];
 function stamp(name, ...args) {
     const t=performance.now();
@@ -71,14 +73,14 @@ def action(p,key):
     p.wait_for_function("""()=>__trace.some(x=>x.name==='edit' && x.frame)
         && __trace.some(x=>x.name==='stat' && x.frame)""",timeout=10000)
     p.wait_for_timeout(310)
-    p.wait_for_function("()=>__trace.every(x=>x.name==='key'||x.frame)")
+    p.wait_for_function("()=>__trace.every(x=>x.name==='key'||x.name==='fast'||x.frame)")
     ev = p.evaluate('__trace')
     start = next(x['t'] for x in ev if x['name']=='key')
     edit = [x for x in ev if x['name']=='edit']
     done = [x for x in ev if x['name']=='stat']
     assert len(edit)==1 and edit[0]['args'][0]=={'Control+z':1,'Control+Shift+z':2}.get(key,0), (key,ev)
     text = source(p)
-    return dict(key=key, first=edit[0]['frame']-start, settled=done[-1]['frame']-start,
+    return dict(key=key, fast=any(x['name']=='fast' for x in ev), first=edit[0]['frame']-start, settled=done[-1]['frame']-start,
                 stat=done[-1]['t']-start, hit=done[-1]['args'][0], events=ev,
                 diagnostics=[x['args'][1:] for x in done], count=len(done),
                 sha=hashlib.sha256(text.encode()).hexdigest()[:16])
@@ -123,7 +125,7 @@ def trace(b,cap,n,trial,keys):
         ctx.close()
 
 with sync_playwright() as pw:
-    for n,stack_kib in [(400,None),(1000,4096)]:
+    for n,stack_kib in [(100,None),(400,None),(1000,4096)]:
         opts=['--disable-background-timer-throttling','--disable-renderer-backgrounding']
         if stack_kib:
             opts.append(f'--js-flags=--stack-size={stack_kib}')
@@ -146,6 +148,10 @@ with sync_playwright() as pw:
                           ''.join(str(r['hit']) for r in run['rows']),
                           [(k,*[round(statistics.median(r[col] for r in run['rows'] if r['key']==k),1)
                                   for col in ['first','stat','settled']]) for k in [undo,redo]])
+            if n==100:
+                miss=trace(b,-1,n,4,['6',undo,redo])
+                print('EVICTED',json.dumps(miss))
+                assert all(not r['fast'] and not r['hit'] and r['stat']>=225 for r in miss['rows'])
         except Exception:
             import traceback
             traceback.print_exc()
@@ -153,4 +159,10 @@ with sync_playwright() as pw:
             Path('probe.png').rename(f'probe{n}.png')
         finally:
             b.close()
-    assert Path('rows.jsonl').exists() and len(Path('rows.jsonl').read_text().splitlines())==16
+    for line in Path('rows.jsonl').read_text().splitlines():
+        run=json.loads(line)
+        for r in run['rows']:
+            expected=run['cap']<0 and r['key'] in [undo,redo]
+            assert r['fast']==expected and bool(r['hit'])==expected, r
+            assert r['count']==2 and (r['stat']<225 if expected else r['stat']>=225), r
+    assert Path('rows.jsonl').exists() and len(Path('rows.jsonl').read_text().splitlines())==24

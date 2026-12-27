@@ -58,7 +58,35 @@ let last_inits:'''),
     };
   };''')])
 
+change('src/haz3lcore/derived/CachedStatics.rei', [
+    ('let offered:', '''let history_hit: (~settings: Language.CoreSettings.t, Zipper.t) => bool;
+let offered:''')])
+change('src/haz3lcore/derived/CachedStatics.re', [
+    ('let remember = e =>', '''/* This is a scheduling hint only. init still checks the actual
+   context, root and stitch function before serving a result. */
+let history_hit = (~settings: CoreSettings.t, z) =>
+  capacity() < 0 && settings.statics &&
+  List.exists(recent^, ~f=((_, e)) => matches(~settings, z, e));
+let remember = e =>''')])
+
 change('src/web/app/History.re', [
+    ('    Page.Model.keep_environment(~from, state);', '''    let page = Page.Model.keep_environment(~from, state);
+    let enabled: bool = Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__fast ? 1 : 0");
+    if (enabled) {
+      let editor = Page.Update.get_editor(page).editor;
+      if (Language.Sort.equal(editor.root, Language.Sort.Exp)
+          && Haz3lcore.CachedStatics.history_hit(
+               ~settings=page.globals.settings.core, editor.state.zipper)) {
+        /* Normal Force consumption also clears an outstanding typing timer. */
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
+        let _ = Js_of_ocaml.Js.Unsafe.fun_call(
+          Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__fastRestore || function(){}"),
+          [||],
+        );
+        ();
+      };
+    };
+    page;'''),
     ('module Update = {', '''let mark = (k: int) => {
   let _ = Js_of_ocaml.Js.Unsafe.fun_call(Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__edit || function(){}"), [|Js_of_ocaml.Js.Unsafe.inject(k)|]);
   ();
