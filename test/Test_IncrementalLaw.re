@@ -376,6 +376,20 @@ let settled_cases = {
       [Select(Resize(Local(Left, ByToken))), Cut],
       "let b=?;  1",
     ),
+    /* A `let` that has lost its `in` is a member, also where the selection
+       that took the `in` ends inside a later form. */
+    case(
+      "an in deleted with part of the call after it",
+      Mod,
+      "let f = 1 in f(2)",
+      (0, 10),
+      [
+        Select(Resize(Line(Right))),
+        Select(Resize(Local(Left, ByChar))),
+        delete,
+      ],
+      "let f = (1 )",
+    ),
     /* A signature's `let` is no name, also when the letters before it were one.
        Only its mold is at issue, and not where completion puts the `=`. */
     case(

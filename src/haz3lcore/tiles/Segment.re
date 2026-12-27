@@ -1659,9 +1659,9 @@ let rec reassemble = (seg: t): t => {
    is found, and what follows is remolded; and so is each child, of which
    nothing before is known if it stood elsewhere, or had another sort. Two molds
    depend on what comes after: a tuple's label is one by the `=` that is the
-   next tile (remold_operand), and a `;` ends a member's name if that member has
-   no `=` (split_member_name). So one of these before that place is remolded
-   too. `settled` are pieces in `seg` that are new, but whose children
+   next tile (remold_operand), and a form split by the caret or a selection is
+   what all its delimiters make it. So one of these before that place is
+   remolded too. `settled` are pieces in `seg` that are new, but whose children
    have the molds of their place already, as those of pasted code. */
 let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
   /* The children there were, by what delimiter they followed */
@@ -1731,22 +1731,50 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
       None
     };
-  /* The same for a `;` in the binder of a member that has now lost its `=`:
-     it was a pattern's, and now ends the name (`let b; c = 1`). */
-  let split_name_end = (pre: t): option((t, t)) =>
-    switch (last_ended_name(List.rev(pre), [])) {
-    | None => None
-    | Some((before, head, after)) =>
-      switch (split_member_name(after)) {
-      | (name, [Tile(semi), ..._] as rest) when !Sort.equal(semi.sort, Mod) =>
-        Some((List.rev_append(name, [Piece.Tile(head), ...before]), rest))
-      | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
-        None
-      }
+  /* The same from the first form that is unfinished in `pre` and has other
+     delimiters after it than it had: with its `in` gone, a `let` can be a
+     member, and with its `=` gone, a `;` in its name ends that name. */
+  let split_changed_form = (pre: t, before: t, seg: t): option((t, t)) => {
+    let shards_by_id = (ps: t) =>
+      List.fold(ps, ~init=Id.Map.empty, ~f=(found, p: Piece.t) =>
+        switch (p) {
+        | Tile(t) when !Tile.is_complete(t) =>
+          Id.Map.update(found, t.id, ~f=shards =>
+            Option.value(shards, ~default=[]) @ t.shards
+          )
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => found
+        }
+      );
+    let had = lazy(shards_by_id(before));
+    let has = lazy(shards_by_id(seg));
+    let changed = (p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        !Tile.is_complete(t)
+        && !
+             Option.equal(
+               List.equal(Int.equal),
+               Id.Map.find(Lazy.force(had), t.id),
+               Id.Map.find(Lazy.force(has), t.id),
+             )
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      };
+    switch (List.split_while(List.rev(pre), ~f=p => !changed(p))) {
+    | (_, []) => None
+    | (pre, stale) => Some((List.rev(pre), stale))
     };
+  };
   /* What of `pre` to mold again because of what now comes after it */
-  let split_stale = (pre: t): option((t, t)) =>
-    Option.first_some(split_name_end(pre), split_label(pre));
+  let split_stale = (pre: t, before: t, seg: t): option((t, t)) =>
+    Option.first_some(
+      split_changed_form(pre, before, seg),
+      split_label(pre),
+    );
   let rec go =
           (
             ~owed,
@@ -1773,7 +1801,7 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
     | ([], []) => List.rev(pre)
     | ([], [_, ..._]) =>
       /* The `=` after a label can be what is gone. */
-      switch (split_stale(pre)) {
+      switch (split_stale(pre, before, [])) {
       | None => List.rev(pre)
       | Some((pre, stale)) =>
         let pre = List.rev(pre);
@@ -1817,7 +1845,7 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
         | Secondary(_) => p
         };
       let (pre, stale) =
-        split_stale(pre) |> Option.value(~default=(pre, []));
+        split_stale(pre, before, seg) |> Option.value(~default=(pre, []));
       let pre = List.rev(pre);
       pre @ remold_after(~owed, pre, stale @ List.map(seg, ~f=inside), s);
     };
