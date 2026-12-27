@@ -20,6 +20,16 @@ intervals = {
     "session": range(23)
 }
 for shape in ['chain', 'small', 'large']:
+    # Sample one action before the end so client state is still needed.
+    for label in clients:
+        mem = sp.run(['node', '--expose-gc', '--require', './.experiment17/heap.cjs', *cmd[1:]],
+                     env=dict(os.environ, SHAPE=shape, PAIRS='500', ROUND='-1', CLIENT=label),
+                     stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
+        samples = [l for l in mem.stdout.splitlines() if l.startswith('POST_GC ')]
+        if mem.returncode or len(samples)!=2:
+            print(mem.stdout[-1200:])
+            raise RuntimeError((shape, label, 'memory'))
+        print('HEAP_BYTES', shape, label, *samples, flush=True)
     data = {name: [] for name in clients}
     for rep in range(len(clients) + 1):
         k = rep % len(clients)

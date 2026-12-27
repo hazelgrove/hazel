@@ -22,7 +22,7 @@ addEventListener('keydown',e=>{
 },true);
 """
 def program(n):
-    return ''.join(f'let a{i} = 1 in\nlet b{i} = '+('a0' if not i else f'if a{i} > 0 then b{i-1} else b{i-1}')+' in\n' for i in range(n//2))+f'b{n//2-1} + 0'
+    return ''.join(f'let a{i} = 1 in\nlet b{i} = '+('a0' if not i else f'if a{i} > 0 then b{i-1} else b{i-1}')+' in\n' for i in range(n//2))+f'b{n//2-1} + 5'
 
 def start(b,cap):
     ctx=b.new_context(viewport={'width':1366,'height':850},permissions=['clipboard-read','clipboard-write'])
@@ -42,11 +42,21 @@ def start(b,cap):
 def source(p):
     return p.evaluate("typeof __readEditor === 'function' ? __readEditor() : ''")
 def paste(p,n):
+    p.mouse.click(127,408)
+    p.wait_for_timeout(200)
     p.keyboard.press('Control+a')
     p.wait_for_timeout(180)
     p.evaluate('text=>navigator.clipboard.writeText(text)',program(n))
     p.keyboard.press('Control+v')
-    p.wait_for_timeout(1350)
+    p.wait_for_timeout(1800)
+    if 'let a0' not in source(p):
+        print("FAULT initial paste",source(p)[:60],p.evaluate("document.activeElement.outerHTML.slice(0,150)"))
+        p.mouse.click(111,409)
+        p.wait_for_timeout(300)
+        p.keyboard.press('Control+a')
+        p.wait_for_timeout(300)
+        p.keyboard.press('Control+v')
+        p.wait_for_timeout(1800)
 
 def probe(b):
     ctx,p=start(b,3)
@@ -63,7 +73,84 @@ def probe(b):
     finally:
         p.screenshot(path='probe.png')
         ctx.close()
+def heap(cdp):
+    for _ in range(2):
+        cdp.send('HeapProfiler.collectGarbage')
+    usage = cdp.send('Runtime.getHeapUsage')
+    return {'MiB':usage['usedSize']/1048576, 'backing':usage.get('backingStorageSize',0)/1048576,
+            'nodes':cdp.send('Memory.getDOMCounters')['nodes']}
+
+def action(p,key):
+    p.evaluate('__trace.length=0')
+    p.keyboard.press(key)
+    p.wait_for_function("""()=>__trace.some(x=>x.name==='edit' && x.frame)
+        && __trace.some(x=>x.name==='stat' && x.frame)""",timeout=10000)
+    p.wait_for_timeout(280)
+    ev = p.evaluate('__trace')
+    start = next(x['t'] for x in ev if x['name']=='key')
+    edit = [x for x in ev if x['name']=='edit']
+    done = [x for x in ev if x['name']=='stat']
+    assert len(edit)==1 and edit[0]['args'][0]=={'Control+z':1,'Control+Shift+z':2}.get(key,0), (key,ev)
+    text = source(p)
+    return dict(key=key, first=edit[0]['frame']-start, settled=done[-1]['frame']-start,
+                stat=done[-1]['t']-start, hit=max(x['args'][0] for x in done), events=ev,
+                diagnostics=[x['args'][1:] for x in done], count=len(done),
+                sha=hashlib.sha256(text.encode()).hexdigest()[:16])
+
+undo='Control+z'
+redo='Control+Shift+z'
+def trace(b,cap,n,trial,keys):
+    ctx,p=start(b,cap)
+    try:
+        cdp=ctx.new_cdp_session(p)
+        paste(p,n)
+        p.wait_for_function("()=>typeof __readEditor==='function' && __readEditor().includes('b'+("+str(n//2-1)+"))",timeout=30000)
+        p.wait_for_timeout(700)
+        original=source(p)
+        print('loaded',n,len(original),repr(original[-40:]))
+        before=heap(cdp)
+        result=[]
+        stack=[hashlib.sha256(original.encode()).hexdigest()[:16]]
+        future=[]
+        for key in keys:
+            row=action(p,key)
+            if key==undo:
+                future.append(stack.pop())
+            elif key==redo:
+                stack.append(future.pop())
+            else:
+                assert row['sha'] != stack[-1], row
+                stack.append(row['sha'])
+                future.clear()
+            assert row['sha']==stack[-1],(row,stack)
+            result.append(row)
+        p.wait_for_timeout(1250)
+        after=heap(cdp)
+        return dict(cap=cap,n=n,trial=trial,rows=result,before=before,after=after)
+    except Exception:
+        print("FAULT",cap,n,trial,p.evaluate('__trace.slice(-6)'),source(p)[-60:])
+        p.screenshot(path='probe.png')
+        raise
+    finally:
+        ctx.close()
+
 with sync_playwright() as pw:
     b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--disable-background-timer-throttling','--disable-renderer-backgrounding'])
     probe(b)
+    for n in [100,1000]:
+        for trial in range(4):
+            previous=None
+            for cap in ([0,3] if trial%2==0 else [3,0]):
+                keys=['1',undo,redo,undo,'2','3',undo,undo,redo,redo,undo,undo,'4',undo]
+                run=trace(b,cap,n,trial,keys)
+                with open('rows.jsonl','a') as out:
+                    print(json.dumps(run),file=out)
+                check=[(r['sha'],r['diagnostics']) for r in run['rows']]
+                if previous:
+                    assert previous==check,(previous,check)
+                previous=check
+                print('SUMMARY',n,trial,cap,round(run['before']['MiB'],2),round(run['after']['MiB'],2),
+                      ''.join(str(r['hit']) for r in run['rows']),
+                      [(k,*[round(statistics.median(r[col] for r in run['rows'] if r['key']==k),1)
+                              for col in ['first','stat','settled']]) for k in [undo,redo]])
     b.close()

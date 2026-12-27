@@ -1,7 +1,6 @@
 name: Browser undo build
 on:
-  pull_request:
-    paths: ['.browser17/instrument.py', '.github/workflows/browser-undo.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

@@ -27,6 +27,13 @@ state(original, 0)
     ignore(item);
     analyses := 0;
     let (_, ms) = time(() => { STEP });
+    if (rep == -1 && (j == 0 || j == 21)) {
+      let _ = Js_of_ocaml.Js.Unsafe.fun_call(
+        Js_of_ocaml.Js.Unsafe.js_expr("globalThis.sampleHeap"),
+        [|Js_of_ocaml.Js.Unsafe.inject(j)|],
+      );
+      ();
+    };
     if (rep == 0) { VERIFY () };
     Stdlib.print_endline(Printf.sprintf("UNDO %s %d %s %d %d %.6f %d", shape, 2*n, label, rep, j, ms, analyses^));
   });
