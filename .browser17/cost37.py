@@ -537,7 +537,9 @@ patch('var todo=[],result=visit37(s,b,c,bP,e,f,g,u,i);','''
         caches[pass]={ctx:s,probes,expected:b,items:chain[1],summary:built[1],map:built[2]};
         // DefStatics checks each let with a synthetic hole for the body.
         // The enclosing binding needs the final expression's inferred type.
-        var last=azE(chain[1])[1],terminal=wI(last[1],built[2])[1];
+        var cursor=chain[1];
+        while(cursor[2])cursor=cursor[2];
+        var last=cursor[1],terminal=wI(last[1],built[2])[1];
         var info=root[1].slice(),expected=b?b[1]:kM;
         info[6]=terminal[6];info[5]=expected;info[13]=RP(s,expected,info[6]);
         var combined=mp(ea(u),[1,info],azC(i,built[2]));
