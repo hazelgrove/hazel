@@ -273,8 +273,7 @@ module Make =
     let (l, r) = Zipper.generalized_neighbors({...z, selection: Selection.empty});
     let gap = (l, r) =>
       switch (Option.bind(l, ~f=SpaceNormalize.last_token), Option.bind(r, ~f=SpaceNormalize.first_token)) {
-      | (Some(a), Some(b)) when SpaceNormalize.needs_space(a,b)
-        && Token.is_potential_token(Token.append(a,b)) => [SpaceNormalize.space()]
+      | (Some(a), Some(b)) when SpaceNormalize.joins(a,b) => [SpaceNormalize.space()]
       | _ => []
       };
     let seg = gap(l, List.hd(seg)) @ seg @ gap(List.last(seg), r);

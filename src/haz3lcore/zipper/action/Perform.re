@@ -419,7 +419,7 @@ let act =
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
     let was = z;
-    switch (Parser.try_segment_paste(clipboard, z)) {
+    switch (Parser.try_segment_paste(clipboard, z, ~root)) {
     | Some(z) => Ok(z)
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */

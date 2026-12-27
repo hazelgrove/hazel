@@ -117,6 +117,12 @@ let go =
       && List.equal(phys_equal, selected_code(z), selected_code(was))) {
     z;
   } else {
+    /* Removing a probe invocation exposes its argument to a neighbor.
+       Keep the two tokens distinct, whether pasted or typed. Regrouting
+       supplies the missing operator when one is needed. */
+    let merge_tokens = merge_tokens &&
+      (phys_equal(was.refractors.manuals, z.refractors.manuals)
+       || List.is_empty(z.refractors.manuals));
     let deleted = deleted || !List.is_empty(selected_code(was));
     let was = program(was);
     switch (selected_code(z)) {

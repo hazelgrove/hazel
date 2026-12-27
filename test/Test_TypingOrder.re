@@ -2819,6 +2819,7 @@ let changed_word = {
 };
 
 /* 2888/F50, F54, F51: what is beside or in a projector, or selected, is kept. */
+let probe_triggers = ["^^probe", "^^probe_table", "^^statics"];
 let kept = {
   let text = z => print(Zipper.unselect_and_zip(~erase_buffer=true, z));
   let backspace = Action.Destruct(Local(Left, ByChar));
@@ -2931,7 +2932,7 @@ let kept = {
           );
         };
         List.iter(
-          ["^^probe", "^^probe_table", "^^statics"],
+          probe_triggers,
           ~f=trigger => {
             /* Menhir does not read the first */
             List.iter(["(a +)", "(a)"], ~f=argument =>
@@ -3540,6 +3541,228 @@ let agent_wrote = text =>
     },
   );
 
+/* A binding can be inserted on either side of a member. Make its value
+   longer than the recovery limit so a silent fallback cannot pass. */
+let agent_members = {
+  open QCheck.Gen;
+  let cases = lists => {
+    let gen = triple(oneof_list(["a", "b"]), bool, lists);
+    QCheck.make(gen, ~print=QCheck.Print.(triple(string, bool, bool)));
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=12,
+    ~slow_cases=cases(bool),
+    "a large member goes on either side of another",
+    cases(return(false)),
+    ((target, before, list)) => {
+      let size = CompositionGo.Local.PerformUtils.max_chunk_chars;
+      let value =
+        list
+          ? "["
+            ++ String.concat(
+                 ~sep=",",
+                 List.init(size / 5 + 1, ~f=i => Int.to_string((-100) - i)),
+               )
+            ++ "]"
+          : "\"" ++ String.make(size, 'x') ++ "\"";
+      let member = "let c = " ++ value;
+      let code =
+        Test_AgentTools.apply_and_render(
+          "let M = { let a = 1; let b = 2 } in M.a",
+          Insert(before ? Before : After, "M/" ++ target, member),
+        );
+      let compact = String.filter(~f=c => !Char.is_whitespace(c));
+      let at = part =>
+        String.substr_index_exn(compact(code), ~pattern=compact(part));
+      let c = at(member);
+      let a = at("let a");
+      let b = at("let b");
+      a < b
+      && (
+        String.equal(target, "a")
+          ? before ? c < a : a < c && c < b : before ? a < c && c < b : b < c
+      );
+    },
+  );
+};
+
+/* Form an expression with a junction between two operators. Menhir reads
+   each operator on its own even with no space there. */
+let agent_expression = {
+  open QCheck.Gen;
+  let* i = int_bound(99);
+  let* j = int_bound(99);
+  let* op = oneof_list(["+", "-", "==", "*", ",", "!"]);
+  let+ flag = bool;
+  let left = Int.to_string(i);
+  let right = "-" ++ Int.to_string(j);
+  switch (op) {
+  | "," => "[" ++ left ++ "," ++ right ++ "]"
+  | "!" => "!!" ++ Bool.to_string(flag)
+  | _ => left ++ op ++ right
+  };
+};
+
+let agent_expressions =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "the agent's tokens survive typing the edited program",
+    QCheck.make(agent_expression, ~print=Fn.id),
+    text => {
+      let z =
+        switch (
+          Test_AgentTools.run_agent_action(
+            "let a = 1 in a",
+            Update(Definition, "a", text),
+          )
+        ) {
+        | Error(err) =>
+          QCheck.Test.fail_reportf("%s", Action.Failure.show(err))
+        | Ok(z) => z
+        };
+      let written = Test_AgentTools.render_zipper(z);
+      let expected =
+        Test_MenhirFuzz.menhir_parse("let a = " ++ text ++ " in a")
+        |> Option.value_exn;
+      let typed = read_whole(written);
+      Option.is_none(difference(written, typed, z))
+      && Test_MenhirFuzz.equal_terms(
+           expected,
+           MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+         )
+      || QCheck.Test.fail_reportf("written as %s", written);
+    },
+  );
+
+let agent_previews = {
+  open QCheck.Gen;
+  let gen = {
+    let* text = agent_expression;
+    let+ binding = bool;
+    "let x = " ++ text ++ (binding ? " in" : "");
+  };
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "the preview shows exactly the submitted fragment",
+    QCheck.make(gen, ~print=Fn.id),
+    text => {
+      let shown =
+        AgentToolResult.segment_of_diff_text(text)
+        |> Indentation.shallow_complete_segment
+        |> CompositionView.Public.print_segment;
+      String.equal(text, shown)
+      || QCheck.Test.fail_reportf("shown as %s", shown);
+    },
+  );
+};
+
+/* A closing quote supplied by the editor is still to the right of the
+   caret. Continue typing to distinguish that from a closed token. */
+let open_quotes = {
+  open QCheck.Gen;
+  let gen = {
+    let* quote = oneof_list(["\"", "`", "#"]);
+    let* bracket = oneof_list(["", "(", "[", "{", ")", "]", "}"]);
+    let* word = oneof_list(leaves(DE));
+    let+ newline = bool;
+    let start =
+      newline && !Token.is_comment_delim(quote)
+        ? quote ++ "a\n" ++ bracket ++ quote : quote ++ bracket;
+    (start, word ++ quote);
+  };
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=100,
+    "typing continues inside a pasted open quote",
+    QCheck.make(gen, ~print=QCheck.Print.(pair(string, string))),
+    ((start, rest)) => {
+      let z = enter(Typed, Zipper.init(), "1 + ");
+      let pasted = enter(Pasted, z, start) |> enter(Typed, _, rest);
+      let read = read_whole("1 + " ++ start ++ rest);
+      Option.is_none(difference(print(read), read, pasted))
+      || QCheck.Test.fail_reportf("got %s", Test_Editing.printer(pasted));
+    },
+  );
+};
+
+/* A probe's closing bracket goes away. Its argument still ends there. */
+let before_token = (name, prefix) => {
+  open QCheck.Gen;
+  let atom = oneof_list(List.filter(leaves(E), ~f=Token.is_wordish));
+  let gen = {
+    let* trigger = oneof_list(probe_triggers);
+    let* argument = atom;
+    let+ neighbor = atom;
+    (prefix ++ trigger ++ "(" ++ argument ++ ")", neighbor);
+  };
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=60,
+    "the probe stays on its own argument in a pasted " ++ name,
+    QCheck.make(gen, ~print=QCheck.Print.(pair(string, string))),
+    ((clipboard, neighbor)) => {
+      let z = enter(Typed, Zipper.init(), "1 + " ++ neighbor) |> move_to(4);
+      let pasted = enter(Pasted, z, clipboard);
+      let shown = Printer.of_zipper(~holes="?", ~concave_holes="~", pasted);
+      String.equal(shown, "1 + " ++ clipboard ++ "~" ++ neighbor)
+      || QCheck.Test.fail_reportf("got %s", shown);
+    },
+  );
+};
+
+/* A whole fragment copied from another sort: even after typing more,
+   using the cache must agree with pasting the same text without it. */
+let cached_copy = {
+  open QCheck.Gen;
+  let typ = oneof_list(Token.base_typs);
+  let gen = {
+    let* t = typ;
+    let* u = typ;
+    let+ signature = bool;
+    signature
+      ? (Sort.Sig, "let x : " ++ t, "", 0, " = 1 in x")
+      : (Sort.Typ, t ++ " -> " ++ u, "fun  -> 1", 4, "");
+  };
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "a copy reads at the sort of its destination",
+    QCheck.make(gen, ~print=((_, text, _, _, _)) => text),
+    ((root, text, target, at, rest)) => {
+      let z = enter(Typed, Zipper.init(), target) |> move_to(at);
+      let finish = entry => enter(entry, z, text) |> enter(Typed, _, rest);
+      let typed = Zipper.unselect_and_zip(finish(Typed));
+      Parser.segment_cache := None;
+      let cold = finish(Pasted);
+      Parser.set_segment_cache(Parser.to_segment(~root, text), text);
+      let warm =
+        Exn.protect(
+          ~finally=() => Parser.segment_cache := None,
+          ~f=
+            () => {
+              ignore(Option.value_exn(Parser.segment_cache^));
+              finish(Pasted);
+            },
+        );
+      let result =
+        String.prefix(target, at)
+        ++ text
+        ++ rest
+        ++ String.drop_prefix(target, at);
+      Option.is_none(difference(result, typed, cold))
+      && Option.is_none(difference(result, typed, warm))
+      || QCheck.Test.fail_reportf(
+           "cold %s, warm %s",
+           Test_Editing.printer(cold),
+           Test_Editing.printer(warm),
+         );
+    },
+  );
+};
+
 let typed_last_case = pieces =>
   Alcotest.test_case(
     String.concat(~sep=" ~ ", pieces),
@@ -3861,6 +4084,14 @@ let tests = [
           "let s = \"a\r\nb\" in s",
         ],
       ),
+  ),
+  ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),
+  (
+    "Typing Order: Paste",
+    open_quotes
+    @ before_token("term", "")
+    @ before_token("fragment", "let y = 2 + ")
+    @ cached_copy,
   ),
   ("Typing Order: Any Order", any_order),
   (
