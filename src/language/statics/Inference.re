@@ -196,7 +196,8 @@ let is_needed = (t, ctx, ~ana, e) =>
 let unknown_id = (site: Id.t, i: int): Id.t =>
   Id.derive(~salt="type-argument-" ++ Int.to_string(i), site);
 
-/* Every walk but the last finds an argument or refuses a use. That ends if there
+/* Every walk but the last finds an argument, refuses a use or takes what
+   nothing says at `?`. That ends if there
    are finitely many uses, which statics cannot promise here: a type argument can
    be a `poly`, and so a use again. So the walk after this many refuses every use
    without its arguments. */
