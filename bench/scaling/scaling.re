@@ -182,8 +182,12 @@ let known: list(exception_) = {
        the export labels. Statics also combines growing co-contexts
        (CoCtx.union) and checks their keys along the module path
        (StaticsBase.program_names). The editor repeats statics. */
-    hold(2., Statics, ["module members", "after module"]),
-    hold(2., Edit, ["module members", "after module"]),
+    hold(
+      2.,
+      Statics,
+      ["module members", "module shadowing", "after module"],
+    ),
+    hold(2., Edit, ["module members", "module shadowing", "after module"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -362,22 +366,32 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         let statics = statics_of(model.state.zipper);
         (calculate(~settings, ~is_edited=true, statics, model), statics);
       };
-      let re_evaluate = (state: EvaluatorState.t, edited) => {
+      let re_evaluate = (stage, state: EvaluatorState.t, edited) => {
         let edited_info = eval_info(edited);
         skip_uncounted();
         let (after, work) =
           count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
-        if (family.repeat_edit && Id.Map.is_empty(after.incr_eval.reused)) {
-          failwith("scaling: nothing reused in " ++ family.name);
+        /* The module binding elaborates to a let. Reusing just a
+           member inside its definition would miss the whole-module hit. */
+        if (family.repeat_edit) {
+          switch (edited.elaborated.term) {
+          | Let(_, def, _) =>
+            if (!Id.Map.mem(after.incr_eval.reused, Exp.rep_id(def))) {
+              failwith(
+                "scaling: module not reused on " ++ stage_name(stage),
+              );
+            }
+          | _ => failwith("scaling: expected a module binding")
+          };
         };
-        (after, work);
+        (after, (stage, work));
       };
       let ((model, edited), edit) = count(() => insert(model, cached));
-      let (after, reeval) = re_evaluate(state, edited);
+      let (after, reeval) = re_evaluate(Reeval, state, edited);
       let again =
         if (family.repeat_edit) {
           let (_, twice) = insert(model, edited);
-          [(ReevalAgain, snd(re_evaluate(after, twice)))];
+          [snd(re_evaluate(ReevalAgain, after, twice))];
         } else {
           [];
         };
@@ -388,7 +402,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         (Syntax, syntax),
         (Eval, eval),
         (Edit, edit),
-        (Reeval, reeval),
+        reeval,
         ...again,
       ];
     };
