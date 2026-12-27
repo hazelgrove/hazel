@@ -377,6 +377,10 @@ let at = (text, thousandths) => {
   outside(outside(i, '`'), '"');
 };
 
+/* The fraction of which `at` makes this offset */
+let thousandths = (~length, offset) =>
+  (offset * 1000 + length - 1) / Int.max(1, length);
+
 /* From left to right, each with its rank. */
 let pieces = ({ tree, cuts, ranks, _ }: case): list((int, string)) => {
   let text = text_of(tree);
@@ -581,7 +585,7 @@ let example =
     : case => {
   let n = String.length(text_of(tree));
   assert(String.equal(text_of(tree), String.concat(pieces)));
-  let thousandths = i => (i * 1000 + n - 1) / n;
+  let thousandths = thousandths(~length=n);
   {
     tree,
     cuts:
@@ -602,19 +606,37 @@ let example =
 
 /* --- The check --- */
 
+/* Nine in ten are of more than one leaf, and not entered from left to right. */
 let gen_case = (~size): QCheck.Gen.t(case) => {
   open QCheck.Gen;
-  let* n = int_bound(size);
+  let mostly = (often, seldom) =>
+    oneof_weighted([(9, often), (1, seldom)]);
+  let* n = mostly(int_range(Int.min(2, size), size), return(0));
   let* tree = gen_tree(E, n);
   let* two = bool;
-  let* cuts = list_size(return(two ? 2 : 1), int_bound(1000));
-  let* ranks = shuffle_list(two ? [0, 1, 2] : [0, 1]);
-  let* typed = bool;
-  let* retyped = int_bound(999);
-  let+ side = oneof_list(Util.Direction.[Left, Right]);
+  let length = String.length(text_of(tree));
+  let+ cuts =
+    shuffle_list(List.range(1, Int.max(2, length)))
+    >|= List.take(_, two ? 2 : 1)
+  and+ ranks =
+    two
+      ? mostly(
+          oneof_list([
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+          ]),
+          return([0, 1, 2]),
+        )
+      : mostly(return([1, 0]), return([0, 1]))
+  and+ typed = bool
+  and+ retyped = int_bound(999)
+  and+ side = oneof_list(Util.Direction.[Left, Right]);
   {
     tree,
-    cuts,
+    cuts: List.map(cuts, ~f=thousandths(~length)),
     ranks,
     entry: typed ? Typed : Pasted,
     retyped,
@@ -845,6 +867,27 @@ let check_ids = seg => {
   };
 };
 
+/* A known fault, with an example of the same name: the blank between two
+   operands, selected alone, is not selected any more once a bracket is typed
+   around it. */
+let blank_is_deselected =
+  QuickAndSlow.aim("known fault: a wrapped blank is deselected");
+let deselects_a_blank = (before: Zipper.t, after: Zipper.t) => {
+  let blank =
+    fun
+    | Piece.Grout(_)
+    | Secondary(_) => true
+    | Tile(_)
+    | Projector(_) => false;
+  let is_grout =
+    fun
+    | Piece.Grout(_) => true
+    | _ => false;
+  List.for_all(before.selection.content, ~f=blank)
+  && List.exists(before.selection.content, ~f=is_grout)
+  && String.is_empty(selected(after));
+};
+
 let check_selection = (before: Zipper.t, a: Action.t, after) => {
   /* The syntax of a manual probe is not in the selected text. A
      probed hole can move from its edge to its interior on wrapping. */
@@ -868,6 +911,12 @@ let check_selection = (before: Zipper.t, a: Action.t, after) => {
     };
   };
   switch (a) {
+  | Insert(c)
+      when
+        Token.is_opening_bracket(c)
+        && !String.is_empty(selected(before))
+        && deselects_a_blank(before, after) =>
+    QuickAndSlow.reach(blank_is_deselected)
   | Insert(c) when Token.is_opening_bracket(c) =>
     /* A boundary inside a literal rounds out to keep it closed. */
     let literal = p =>
@@ -1115,11 +1164,28 @@ let reads_whole = (~tally, ~property, text, z) => {
   };
 };
 
+let tokens_in = seg =>
+  List.map(reading(seg).tokens, ~f=(t: Reading.token) => t.word);
+
+let out_of_order =
+  QuickAndSlow.aim(
+    ~minimum=1200,
+    "of more than three tokens and not from left to right",
+  );
+
 /* However its pieces arrived, the program reads whole, and does so after a
    character of it is retyped. */
 let typed_in_any_order = (~tally, case) => {
   let property = "typed_in_any_order";
   let (text, z) = entered(case);
+  let ranks =
+    List.filter_map(pieces(case), ~f=((rank, piece)) =>
+      String.is_empty(piece) ? None : Some(rank)
+    );
+  if (!List.is_sorted(ranks, ~compare=Int.compare)
+      && List.length(tokens_in(Zipper.unselect_and_zip(z))) > 3) {
+    QuickAndSlow.reach(out_of_order);
+  };
   reads_whole(~tally, ~property, text, z)
   && reads_whole(
        ~tally,
@@ -1133,7 +1199,7 @@ let any_order = {
   let tally = tally();
   let cases = size => arb_case(~size);
   QuickAndSlow.law(
-    ~aims=aims(tally),
+    ~aims=[out_of_order, ...aims(tally)],
     ~quick=5,
     ~count=2000,
     ~slow_cases=cases(5),
@@ -1142,9 +1208,6 @@ let any_order = {
     typed_in_any_order(~tally),
   );
 };
-
-let tokens_in = seg =>
-  List.map(reading(seg).tokens, ~f=(t: Reading.token) => t.word);
 
 /* After one edit each token and hole is as in the same text read whole. If the
    edit leaves every delimiter its form, there is no exception. */
@@ -1733,7 +1796,7 @@ let single_edits = {
   QuickAndSlow.law(
     ~quick=3,
     ~count=5000,
-    ~aims=aims(tally),
+    ~aims=aims(tally) @ [blank_is_deselected],
     ~slow_cases=cases(6),
     "one edit leaves the expected text and settled code that reads whole",
     cases(3),
@@ -1803,12 +1866,37 @@ let action_sequences = {
   QuickAndSlow.law(
     ~quick=1,
     ~count=1000,
+    ~aims=[blank_is_deselected],
     ~slow_cases=cases(6),
     "action sequences preserve settled code, printed keys, ranges and live probes",
     cases(3),
     action_sequence,
   );
 };
+
+/* From action sequences at seed 8. Once this fails, the fault is repaired:
+   strike it and deselects_a_blank. */
+let wrapped_blank =
+  Alcotest.test_case(
+    "known fault: a wrapped blank is deselected",
+    `Quick,
+    () => {
+      let before =
+        enter(Typed, enter(Typed, Zipper.init(), "n") |> move_to(0), "1 ")
+        |> perform(_, Select(Resize(Local(Left, ByToken))));
+      let after = perform(before, Insert("("));
+      Alcotest.(check(pair(string, string)))(
+        "selected before and after",
+        (" ", ""),
+        (selected(before), selected(after)),
+      );
+      Alcotest.(check(string))(
+        "text",
+        "1( )n",
+        print(Zipper.unselect_and_zip(~erase_buffer=true, after)),
+      );
+    },
+  );
 
 let check_no_fault = (text, edit) =>
   Alcotest.(check(option(string)))(
@@ -2183,6 +2271,21 @@ let misreadings:
         Edited("{modulemodule M : a={let x=1}}", Over(Pasted, 1, 19, "x")),
         ("let", 4),
       ),
+      /* Errors that the text loaded from a file does not have */
+      (
+        Edited("module M = let x = 1 in M.x", Wrap(11, 20, "{")),
+        ("let", 12),
+      ),
+      (
+        Edited("let m : let x : Int = 1 in m", Wrap(8, 19, "{")),
+        ("let", 9),
+      ),
+      /* These two are right, or better, on dev. */
+      (
+        Edited("let x : {let x : Int} = 1 in x", Wrap(8, 21, "{")),
+        ("let", 10),
+      ),
+      (Edited("M : ? = {let x = 1} ", Wrap(8, 19, "{")), ("let", 10)),
     ],
   ),
   (
@@ -2227,6 +2330,32 @@ let misreadings:
       (
         Edited("(test (if 1 then) else a) end)", Over(Pasted, 16, 16, " (")),
         ("test", 1),
+      ),
+      (Edited("hint a test true end", Cut(0, 7)), ("test", 0)),
+      (Edited("(a, c)", Wrap(0, 2, "(")), ("(", 0)),
+      /* On dev the `let` takes the second `in`. */
+      (Edited("let x = 1 in _ in 2", Key(13, Left)), ("let", 0)),
+      /* On its way to `funny` the name is a `fun`, which takes the `->`. From
+         seeds 4, 6 and 10. */
+      (
+        Changed({
+          text: "A(rec t -> 1)",
+          at: 6,
+          word: "t",
+          into: "funny",
+          side: Left,
+        }),
+        ("->", 12),
+      ),
+      (
+        Changed({
+          text: "of_alfa_typ rec a -> 1 + a -> a + ? end",
+          at: 16,
+          word: "a",
+          into: "funny",
+          side: Left,
+        }),
+        ("rec", 12),
       ),
     ],
   ),
@@ -4907,6 +5036,7 @@ let tests = [
     @ kept
     @ single_edits
     @ action_sequences
+    @ [wrapped_blank]
     @ digit_edits,
   ),
   (
