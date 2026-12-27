@@ -44,11 +44,7 @@ type entry('state) = {
      was. That rebuilds it under its own id (Ascriptions), so the result
      depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
-  /* Share the persistent map and the co-context until a reuse check needs
-     their projection. A module expands into nested lets, each depending on
-     all the members in scope. Copying each projection costs quadratic work. */
   prev_reuse_map: reuse_map,
-  prev_co_ctx: CoCtx.t,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,
@@ -179,24 +175,34 @@ let copy_descendant_entries =
   acc^;
 };
 
-/* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_program_term rather than using only the map keys. */
-let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
+/* An entry covers the program below it, including expressions without an
+ * entry of their own. Each entry is rooted at its own id (Info.program),
+ * including inserted casts. Stop at another entry: either this batch walks
+ * it separately or an earlier batch already did. Evaluation publishes a
+ * result after its children, or only the root on reuse: copied descendants
+ * go into the cache, not the stream. */
+let ids_under =
+    (~finished=empty, entries: Id.Map.t(entry('state))): list(Id.t) => {
   let acc = ref([]);
-  let collect_subtree = (root: Exp.t): unit => {
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      acc := [Exp.rep_id(e), ...acc^];
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, root);
-    ();
-  };
-  Id.Map.iter(entries, ~f=entry => collect_subtree(entry.prev_program_term));
+  Id.Map.iteri(
+    entries,
+    ~f=(~key as root_id, ~data as entry) => {
+      let f_exp = (continue, e: Exp.t): Exp.t => {
+        let id = Exp.rep_id(e);
+        acc := [id, ...acc^];
+        Id.equal(id, root_id)
+        || !(Id.Map.mem(entries, id) || Id.Map.mem(finished.entries, id))
+          ? continue(e) : e;
+      };
+      ignore(TermBase.Exp.map_term(~f_exp, entry.prev_program_term));
+    },
+  );
   acc^;
 };
 
 /* What has a result: the pending-eval worklist drops these. */
-let visible_ids = (incr: t('state)): list(Id.t) => ids_under(incr.entries);
+let visible_ids = (~finished, incr: t('state)): list(Id.t) =>
+  ids_under(~finished, incr.entries);
 
 /* What was not evaluated again: the frozen debug tint paints these. */
 let frozen_ids = (incr: t('state)): list(Id.t) =>
@@ -272,41 +278,6 @@ let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
     ~init=empty_reuse_map,
     VarMap.to_list(co_ctx),
   );
-
-/* Usually the two co-contexts list the same names in the same order.
-   Compare their projections as we go, stopping at the first dirty binding.
-   If the order or the names differ, compare as maps as before. */
-let same_dependencies = (~same_typ, entry, reuse_map, co_ctx) => {
-  let rec go = (before, now) =>
-    switch (before, now) {
-    | ([], []) => true
-    | ([(x, _), ...xs], [(y, _), ...ys]) when String.equal(x, y) =>
-      let same =
-        Option.equal(
-          (prev: provenance, current) =>
-            equal_provenance(
-              ~same_typ,
-              {
-                ...prev,
-                flag: Clean,
-              },
-              current,
-            ),
-          Maps.StringMap.find(entry.prev_reuse_map, x),
-          Maps.StringMap.find(reuse_map, y),
-        );
-      same && go(xs, ys);
-    | _ =>
-      equal_reuse_map(
-        ~same_typ,
-        make_clean(
-          restrict_to_co_ctx(entry.prev_reuse_map, entry.prev_co_ctx),
-        ),
-        restrict_to_co_ctx(reuse_map, co_ctx),
-      )
-    };
-  go(VarMap.to_list(entry.prev_co_ctx), VarMap.to_list(co_ctx));
-};
 
 // For builtins
 let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
@@ -423,6 +394,16 @@ let reuse_check =
 
   let* () =
     Option.some_if(
+      equal_reuse_map(
+        ~same_typ=same.typ,
+        entry.prev_reuse_map,
+        restrict_to_co_ctx(reuse_map, program.co_ctx),
+      ),
+      (),
+    );
+
+  let* () =
+    Option.some_if(
       same.exp(entry.prev_program_term, program.program_term),
       (),
     );
@@ -439,12 +420,6 @@ let reuse_check =
         entry.prev_probe_targets,
         program.probe_targets,
       ),
-      (),
-    );
-
-  let* () =
-    Option.some_if(
-      same_dependencies(~same_typ=same.typ, entry, reuse_map, program.co_ctx),
       (),
     );
 

@@ -351,11 +351,8 @@ let operator_tests = [
     "the ellipsis is a name character, not an operator",
     `Quick,
     () => {
-      /* Hazel prints … all over the place (Language.Abbreviate truncation
-       * markers, probe-projector abbreviations), but being printed is not
-       * the test: it never occupies an operator position, and it is a
-       * placeholder OPERAND on another branch. Pinned so nobody adds it to
-       * the whitelist on the grounds that ExpToSegment emits it. */
+      /* Haz3lcore.Abbreviate prints … as a placeholder operand. It
+         never occupies an operator position. */
       let ellipsis = "\xe2\x80\xa6";
       check(
         bool,
