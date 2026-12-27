@@ -11,9 +11,10 @@
    Both hold for the program after elaboration, after any number of steps, and
    for its result; for programs with type errors too.
 
-   Which part of a text no reader can know is in ReadBack.unreadable. What is
-   left out: programs over 1,500 nodes or 20,000 steps of evaluation, and types
-   that are cut with `…`, which hides_only_what_is_switched_off does not cut. */
+   What no reader can know from a text, and so is not compared, stands at
+   ReadBack.reads_back and what it calls. What is left out: programs over 1,500
+   nodes or 20,000 steps of evaluation, and types that are cut with `…`, which
+   hides_only_what_is_switched_off does not cut. */
 
 open Alcotest;
 open Haz3lcore;
@@ -85,8 +86,9 @@ let source = (~quick) => {
 };
 
 /* What a program may begin with and none of these draws: the stepper's
-   filters, proofs, a table, a fixpoint that the program writes itself, and a
-   minus before a sum. */
+   filters, proofs, a table, a fixpoint that the program writes itself, a minus
+   before a cast (elaboration puts one there for `-true`), and a definition of
+   two functions. */
 let beginning =
   QCheck.Gen.(
     oneof_weighted([
@@ -104,7 +106,7 @@ let beginning =
           "let deferred = undefined in ",
           "let table = [(a=1, b=\"s\"), (a=2, b=\"t\")] in ",
           "let own = fix self -> fun n -> if n < 1 then 0 else self(n - 1) in ",
-          "let below = fun n -> -(n + 1) in ",
+          "let below = -true in ",
           "let below = fun n -> -(n +. 1.5) in ",
           "let (f, g) = (fun n -> if n < 1 then 0 else g(n - 1), fun n -> f(n)) in let _ = f(1) in ",
         ]),
