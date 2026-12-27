@@ -30,7 +30,7 @@ let to_pieces:
   option(list(Segment.t));
 /* The segment of [to_zipper(string)], up to ids, computed piece by piece. */
 let read_segment:
-  (~min_segment_size: int=?, string, ~root: Sort.t) =>
+  (~min_segment_size: int=?, ~loading: bool=?, string, ~root: Sort.t) =>
   option((Segment.t, Refractors.RefractorList.t));
 let to_segment:
   (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);

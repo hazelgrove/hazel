@@ -795,9 +795,20 @@ module Local = {
     /* Settled here and not by Perform, as the statics of the program are asked
        for next. */
     let splice =
-        (~d: Direction.t, ~root, ~pin, z: Zipper.t, segment: Segment.t) => {
-      let segment = EditIdentity.reuse(z.selection.content, segment);
-      Zipper.insert_segment(pin(z), pad_fusing_edges(z, segment))
+        (~d: Direction.t, ~root, ~pins, ~pin, z: Zipper.t, segment: Segment.t) => {
+      let kept = EditIdentity.reuse(z.selection.content, segment);
+      /* Reused code keeps its own probes. Don't attach submitted
+         probes to discarded ids. Projector contents aren't indexed
+         by reuse, so their pins stay with them. */
+      let before = lazy(EditIdentity.index(segment));
+      let after = lazy(EditIdentity.index(kept));
+      let live = ((id, _)) =>
+        !Id.Map.mem(Lazy.force(before), id)
+        || Id.Map.mem(Lazy.force(after), id);
+      Zipper.insert_segment(
+        pin(List.filter(pins, ~f=live), z),
+        pad_fusing_edges(z, kept),
+      )
       |> Settle.go(~was=z, ~d, ~root);
     };
 
@@ -824,6 +835,7 @@ module Local = {
       switch (
         fast
           ? FastParse.parsed_of_text(
+              ~loading=true,
               ~materialize=Triggers.invoked_projector,
               ~collect_refractors=true,
               ~root,
@@ -888,7 +900,8 @@ module Local = {
         Ok(
           splice(
             ~d=keep_edge_ws ? Right : Left,
-            ~pin=Triggers.apply_refractors(refractors),
+            ~pins=refractors,
+            ~pin=Triggers.apply_refractors,
             ~root=splice_root,
             z,
             segment,
@@ -924,7 +937,7 @@ module Local = {
           ),
         );
       } else {
-        switch (Parser.read_segment(code, ~root)) {
+        switch (Parser.read_segment(~loading=true, code, ~root)) {
         | Some((segment, _))
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
@@ -938,7 +951,8 @@ module Local = {
             splice(
               ~d=Left,
               ~root=splice_root,
-              ~pin=Zipper.update_manuals(were => manuals @ were),
+              ~pins=manuals,
+              ~pin=(ms, z) => Zipper.update_manuals(were => ms @ were, z),
               z,
               segment,
             ),

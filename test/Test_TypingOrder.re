@@ -4038,7 +4038,15 @@ let probe_edit = {
   let arg = text_of(tree);
   let* atom = oneof_list(["x", "abc", "1", "12"]);
   let* target =
-    oneof_list([atom, "", "f()", "f(" ++ arg ++ ")", "(" ++ arg ++ ")"]);
+    oneof_list([
+      atom,
+      "",
+      "f()",
+      "[]",
+      "{}",
+      "f(" ++ arg ++ ")",
+      "(" ++ arg ++ ")",
+    ]);
   let* prefix = oneof_list(["let x = ", "if ", ""]);
   let* paste = bool;
   let keys = s =>
@@ -4053,7 +4061,9 @@ let probe_edit = {
         (n, keys("3")),
         (n, replace(String.suffix(target, 1))),
         ...String.is_prefix(target, ~prefix="f(")
-             ? [(1, replace("f"))] : [],
+             ? [(1, replace("f")), (2, replace("("))]
+             : n > 1 && String.mem("([{", target.[0])
+                 ? [(1, replace(String.prefix(target, 1)))] : [],
       ];
   let+ (i, actions) = oneof_list(choices);
   (prefix, target, i, actions);
@@ -4740,7 +4750,50 @@ let suggestions = {
 };
 
 let tests = [
-  ("Typing Order: Probe Edits", probe_edits),
+  (
+    "Typing Order: Probe Edits",
+    probe_edits
+    @ [
+      Alcotest.test_case(
+        "a program can splice beside a probed hole",
+        `Quick,
+        () => {
+          let z = enter(Typed, Zipper.init(), "^^probe()");
+          Alcotest.(check(bool))(
+            "one token",
+            true,
+            Parser.boundary_merges("idx", z),
+          );
+          Alcotest.(check(bool))(
+            "program",
+            false,
+            Parser.boundary_merges("let x = 1 in x", z),
+          );
+        },
+      ),
+    ]
+    @ QuickAndSlow.law(
+        ~quick=5,
+        ~count=60,
+        "Reparse preserves saved probe syntax",
+        QCheck.make(
+          ~print=Fn.id,
+          QCheck.Gen.(
+            let* op = oneof_list(["+", ";", "*", ","]);
+            let* n = int_bound(100);
+            let probe = "^^probe(" ++ Int.to_string(n) ++ op ++ " 3)";
+            oneof_list(["1; " ++ probe, "f(" ++ probe ++ ")", probe])
+          ),
+        ),
+        text => {
+          let z = load_probe(text);
+          let saved = MarkerParse.to_text(z);
+          let parsed = perform(z, Reparse) |> MarkerParse.to_text;
+          String.equal(saved, parsed)
+          || QCheck.Test.fail_reportf("%s became %s", saved, parsed);
+        },
+      ),
+  ),
   (
     "Typing Order: Probe Files",
     List.map(probe_files, ~f=((text, plain)) =>
@@ -4778,23 +4831,44 @@ let tests = [
         )
       ),
       Alcotest.test_case(
-        "reuse unchanged probed code in an update",
-        `Quick,
-        () => {
-          let z =
-            Test_AgentTools.run_agent_action(
+        "reuse unchanged probed code in an update", `Quick, () => {
+        List.iter(
+          [
+            ("let f = a in f", "^^probe(a)", "let f = a in f", 0),
+            (
+              "let f = fun x -> x + 1 in f",
+              "fun x -> ^^probe(x) + 2",
+              "let f = fun x -> x + 2 in f",
+              0,
+            ),
+            (
               "let f = ^^probe(a) + b in f",
-              Update(Definition, "f", "a + ^^probe(b)"),
-            )
-            |> Result.ok
-            |> Option.value_exn;
-          Alcotest.(check(string))(
-            "as on dev",
-            "let f = ^^probe(a) + b in f",
-            MarkerParse.to_text(z),
-          );
-        },
-      ),
+              "a + ^^probe(b)",
+              "let f = ^^probe(a) + b in f",
+              1,
+            ),
+          ],
+          ~f=((text, code, expected, count)) => {
+            let z =
+              Test_AgentTools.run_agent_action(
+                text,
+                Update(Definition, "f", code),
+              )
+              |> Result.ok
+              |> Option.value_exn;
+            Alcotest.(check(string))(
+              "as on dev",
+              expected,
+              MarkerParse.to_text(z),
+            );
+            Alcotest.(check(int))(
+              "no stale pins",
+              count,
+              List.length(z.refractors.manuals),
+            );
+          },
+        )
+      }),
     ],
   ),
   ("Typing Order: Histories", histories),
@@ -4854,38 +4928,33 @@ let tests = [
         )
       ),
       Alcotest.test_case(
-        "the assistant inserts a probed sum",
+        "the assistant reads saved probe syntax on both paths",
         `Quick,
         () => {
+          let code = "^^probe(1 + 2)";
           let slow =
             CompositionGo.Local.PerformUtils.introduce(
               ~fast=false,
               Zipper.init(),
-              "^^probe(1 + 2) * 3",
+              code,
             )
             |> Result.ok
             |> Option.value_exn;
-          Alcotest.(check(string))(
-            "slow",
-            "^^probe((1 + 2)) * 3",
-            MarkerParse.to_text(slow),
-          );
+          Alcotest.(check(string))("slow", code, MarkerParse.to_text(slow));
+          let text = "let f = " ++ code ++ " in f";
           let z =
-            Test_AgentTools.run_agent_action(
-              "let a = 1 in a",
-              Update(Definition, "a", "^^probe(1 + 2) * 3"),
+            Test_Editing.perform_one(
+              ~settings,
+              Structural(Update(Definition, "f", code)),
+              load_probe(text),
             )
             |> Result.ok
             |> Option.value_exn;
-          Alcotest.(check(string))(
-            "written",
-            "let a = (1 + 2) * 3 in a",
-            print(Zipper.zip(z)),
-          );
-          Alcotest.(check(string))(
-            "saved",
-            "let a = ^^probe((1 + 2)) * 3 in a",
-            MarkerParse.to_text(z),
+          Alcotest.(check(string))("update", text, MarkerParse.to_text(z));
+          Alcotest.(check(int))(
+            "one probe",
+            1,
+            List.length(z.refractors.manuals),
           );
         },
       ),
