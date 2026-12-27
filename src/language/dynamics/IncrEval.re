@@ -37,6 +37,11 @@ type reuse_map = Maps.StringMap.t(provenance);
 
 let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type scope_age =
+  | Current
+  | Earlier;
+
 /* A module expands to nested lets. Projecting every one would copy
    all the members before it, so share the scope and the free names
    from statics. Closed expressions need neither. */
@@ -44,7 +49,7 @@ let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 type dependencies =
   | Closed
   | Projected(reuse_map)
-  | InScope(reuse_map, CoCtx.t);
+  | InScope(scope_age, reuse_map, CoCtx.t);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
@@ -62,9 +67,11 @@ type entry('state) = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
   entries: Id.Map.t(entry('state)),
+  /* Which scopes of the previous cache we are carrying forward. */
+  carried_from: option(scope_age),
   /* The expressions whose entries that evaluation took from the cache before
      it instead of evaluating them. What is inside one of them is not named
-     here, though it has an entry too. */
+     here, even if its own entry is kept. */
   reused: Id.Map.t(unit),
   /* Steps of the evaluation that produced this cache. */
   steps: int,
@@ -84,6 +91,7 @@ type outbox('state) = {
 
 let empty: t('state) = {
   entries: Id.Map.empty,
+  carried_from: None,
   reused: Id.Map.empty,
   steps: 0,
 };
@@ -277,25 +285,45 @@ let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
 let project_previous = (map, co_ctx) =>
   make_clean(restrict_to_co_ctx(map, co_ctx));
 
-/* A single free name, common even in a long chain of definitions,
-   costs one lookup and lets the cache release the rest of the scope. */
+/* Keep small dependencies on their own, including expressions like x + y
+   that would otherwise keep a whole scope alive. Never count the list. */
 let dependencies = (map, co_ctx) =>
   switch (VarMap.to_list(co_ctx)) {
   | [] => Closed
-  | [_] => Projected(project_previous(map, co_ctx))
-  | [_, _, ..._] => InScope(map, co_ctx)
+  | [_]
+  | [_, _] => Projected(project_previous(map, co_ctx))
+  | [_, _, _, ..._] => InScope(Current, map, co_ctx)
   };
 
-/* The skipped descendants have no current environment to substitute.
-   Project each just once, even if it survives many more edits. */
-let compact = entry =>
+/* A cache shares scopes from at most two runs. Direct hits and new results
+   use this run. For skipped descendants keep the first run encountered,
+   either the last evaluation or the one it carried. A conflict costs a
+   cache miss if we later enter that subtree. Projecting instead would
+   visit all preceding members at every skipped let in a module. */
+let carry = (id, entry, incr) =>
   switch (entry.dependencies) {
   | Closed
-  | Projected(_) => entry
-  | InScope(map, co_ctx) => {
-      ...entry,
-      dependencies: Projected(project_previous(map, co_ctx)),
-    }
+  | Projected(_) => add_entry(id, entry, incr)
+  | InScope(age, map, co_ctx) =>
+    let keep = cache => {
+      let entry =
+        switch (age) {
+        | Earlier => entry
+        | Current => {
+            ...entry,
+            dependencies: InScope(Earlier, map, co_ctx),
+          }
+        };
+      add_entry(id, entry, cache);
+    };
+    switch (incr.carried_from) {
+    | None =>
+      keep({
+        ...incr,
+        carried_from: Some(age),
+      })
+    | Some(source) => equal_scope_age(source, age) ? keep(incr) : incr
+    };
   };
 
 let copy_descendant_entries =
@@ -306,8 +334,7 @@ let copy_descendant_entries =
     let sub_id = Exp.rep_id(e);
     if (!Id.equal(sub_id, root_id)) {
       switch (Id.Map.find(prev.entries, sub_id)) {
-      | Some(sub_entry) =>
-        acc := add_entry(sub_id, compact(sub_entry), acc^)
+      | Some(sub_entry) => acc := carry(sub_id, sub_entry, acc^)
       | None => ()
       };
     };
@@ -330,7 +357,7 @@ let same_dependencies = (~same_typ, entry, reuse_map, co_ctx) => {
   switch (entry.dependencies) {
   | Closed => matches(empty_reuse_map)
   | Projected(previous) => matches(previous)
-  | InScope(prev_reuse_map, prev_co_ctx) =>
+  | InScope(_, prev_reuse_map, prev_co_ctx) =>
     let rec go = (before, now) =>
       switch (before, now) {
       | ([], []) => true

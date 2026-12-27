@@ -1709,7 +1709,7 @@ f(8)|};
  * subtree is reused from run 1, and on run 3 from run 2's cache.
  *
  * It is inside an expression reused as a whole on run 2, which therefore has to
- * keep the entries of all that is in it (IncrEval.copy_descendant_entries). */
+ * keep the entry for the inner sum (IncrEval.copy_descendant_entries). */
 let test_three_run_leftmost_binop_reuses_on_run3 = () => {
   let src = "1 + 2 + 3 + 4";
   let exp1 = parse_exp(src);
@@ -2517,13 +2517,17 @@ let qcheck_dependencies = {
             && agrees_on(before, ascribed(String), previous, prev);
           },
         );
-      let carried =
+      let skip = prev =>
         copy_descendant_entries(
           ~root_id=Exp.rep_id(root),
           ~root,
           ~prev,
           empty,
         );
+      /* If every edit is outside this subtree, its one source run
+         still suffices when we finally edit inside it. */
+      let carried = skip(prev);
+      let carried_again = skip(carried);
       /* Reordering and adding an unbound name preserve the projection.
          Require the hit, then try the generated edit on its returned entry. */
       switch (hit(prev, clean, context([4, ...List.rev(xs)]))) {
@@ -2531,8 +2535,10 @@ let qcheck_dependencies = {
       | Some(entry) =>
         Option.is_some(hit(prev, clean, previous))
         && Option.is_some(hit(carried, clean, previous))
+        && Option.is_some(hit(carried_again, clean, previous))
         && agrees(prev)
         && agrees(carried)
+        && agrees(carried_again)
         && agrees(add_reused(id, entry, empty))
         && agrees_on_types
       };

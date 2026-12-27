@@ -22,6 +22,9 @@ type provenance = {
 type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type scope_age;
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type dependencies;
 /* What a result depends on, to keep in its entry: the bindings there are now
    of the names in the co-context. The next run compares them as clean. */
@@ -42,9 +45,11 @@ type entry('state) = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
   entries: Util.Id.Map.t(entry('state)),
+  /* Which scopes of the previous cache we are carrying forward. */
+  carried_from: option(scope_age),
   /* The expressions whose entries that evaluation took from the cache before
      it instead of evaluating them. What is inside one of them is not named
-     here, though it has an entry too. */
+     here, even if its own entry is kept. */
   reused: Util.Id.Map.t(unit),
   steps: int,
 };

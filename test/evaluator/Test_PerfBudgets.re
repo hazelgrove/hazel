@@ -836,15 +836,23 @@ let cache_size_test = () =>
     cache_after_edits(~definitions=60, ~edits=20, ~reads="x0"),
   );
 
-/* The definition and its left operand both read two names. Reusing the
-   definition must release the old scope of each, including the operand
+let two_names_test = () =>
+  within_budget(
+    "Cache after edits with two free names",
+    ~what=Bytes,
+    ~budget=9500,
+    cache_after_edits(~definitions=8, ~edits=6, ~reads="(x0 + x1)"),
+  );
+
+/* The definition and its left operand both read three names. Reusing the
+   definition must not retain a scope per edit through the operand
    that evaluation skipped. */
 let shared_scope_test = () =>
   within_budget(
     "Cache after edits with shared scopes",
     ~what=Bytes,
-    ~budget=15000,
-    cache_after_edits(~definitions=8, ~edits=6, ~reads="(x0 + x1)"),
+    ~budget=18500,
+    cache_after_edits(~definitions=8, ~edits=6, ~reads="(x0 + x1 + x2)"),
   );
 
 let tests = (
@@ -852,6 +860,7 @@ let tests = (
   [
     test_case("Cache size after edits", `Quick, cache_size_test),
     test_case("Cache releases shared scopes", `Quick, shared_scope_test),
+    test_case("Cache with two names", `Quick, two_names_test),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),

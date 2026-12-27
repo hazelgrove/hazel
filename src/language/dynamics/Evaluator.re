@@ -451,7 +451,7 @@ let rec evaluate =
         state := EvaluatorState.append(state^, entry.state);
         update_outbox_current(state^);
         // Add the entry to the next incremental evaluation cache, with those
-        // for every sub-id of the reused subtree from prev
+        // for descendants we can keep without retaining extra scopes
         cache :=
           IncrEval.add_reused(expr_id, entry, cache^)
           |> IncrEval.copy_descendant_entries(
