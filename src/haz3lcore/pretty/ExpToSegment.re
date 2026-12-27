@@ -5093,7 +5093,8 @@ let missing_shards =
   switch (Id.Map.find(masks, t.id)) {
   | Some({ present, _ }) as mask
       when present != t.shards && is_subsequence(present, t.shards) => mask
-  | _ => None
+  | Some(_)
+  | None => None
   };
 };
 
@@ -5119,7 +5120,8 @@ let rec drop_crossed_parens =
             ...t,
             shards,
           }
-        | _ => t
+        | Some({ present: [], _ })
+        | None => t
         };
       !Tile.has_end(Left, t)
       /* An unfinished definition with an equals sign needs grouping
