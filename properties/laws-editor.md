@@ -72,3 +72,19 @@ Locations are relative to `test/`. A pair of counts gives the quick and addition
 **Inputs.** 20/100 histories from a loaded page with all probes or a waiting-code scratch page, 1–20 report/action pairs including edits, navigation, history, settings, draws, imports and simulated crashes (54–133, 189–250).  
 **Exceptions.** Log imports only in slow cases. Scroll requires tracking. Follow runs only on two-slide scratch results of slide, enlargement or history steps, accepts absent ranges and uses top zero after layout (312–365, 399–414). Scheduling is stubbed.  
 **For us.** Readable no, `run`, `expected` (253–309), `follow` and the fold at 387–440 each decide part | Claims more no, the comparison covers the live record | Weak because the expectation uses production tracking and keys, so disabling tracking everywhere can suppress the scroll checks.
+
+## Layout and documentation
+
+### the correction is the change of the layout's height above the caret (Test_RefractorShift.re:95)
+
+**Statement.** The correction in rows must equal the new sum minus the old sum of maximum drawer heights per line strictly above the requested caret row, assigning each tile to its last bare line.  
+**Inputs.** 200 random rows and pairs of heights 0–6 per tile on the same six-line expression at 5, including shared lines and a multiline pair of parentheses.  
+**Exceptions.** Zero heights are omitted. A failed move to column zero keeps the old zipper while the expected sum still uses the requested row (11–20, 77–115).  
+**For us.** Readable yes | Claims more no | Weak against a bug only inside a token or under a projector, absent from `tiles` (39–50).
+
+### ExplainThis.decide does not crash (Test_ExplainThis.re:25)
+
+**Statement.** Whenever statics returns, deciding with initial docs and no indication and obtaining the color map must return normally for every info entry.  
+**Inputs.** 1000 small-name expressions of size parameter 12 (QCheck_Util.re:47–67, src/menhirParser/AST.re:860 onward).  
+**Exceptions.** Any exception from statics passes at 34–35. An empty map requires nothing. Only the default choice is visited (12–22, 36–48), unlike the separate golden sweep at 135–166.  
+**For us.** Readable yes | Claims more at 6–10 about any subterm, qualified at 30–33 | Weak against a crash confined to a fallback form, or always returning `NoDoc`.
