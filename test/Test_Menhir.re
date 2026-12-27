@@ -2673,7 +2673,6 @@ let concave_marker_group = (
   concave_marker_tests,
 );
 
-/* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 /* The conversion of a Menhir signature keeps the type of each kind of member:
    a type converts inside a signature as it converts alone. (The print laws
    convert before they print, so a lost type is lost on both their sides.) */
@@ -2691,6 +2690,7 @@ let signature_keeps_member_types = (t: AST.typ): bool => {
   AST.equal_typ(convert(members(t)), members(convert(t)));
 };
 
+/* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
   let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
   let pat = testable(MenhirParser.AST.pp_pat, MenhirParser.AST.equal_pat);
