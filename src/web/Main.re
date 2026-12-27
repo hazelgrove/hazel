@@ -36,38 +36,32 @@ let restart_caret_animation = () =>
   | _ => ()
   };
 
-/* Seed the culling range on the first frame it's needed, so culling activates
-   on load rather than only after the first scroll. Reads the DOM only while
-   visible_rows is None, so it adds no per-frame layout. */
-let seed_visible_rows =
-    (model: CrashHandling.Model.t, ~dispatch: Page.Update.t => unit): unit => {
-  let page = model.model.current.current;
-  let needed =
-    Editors.Model.supports_viewport_culling(page.editors)
-    && !
-         Haz3lcore.AutoProbe.equal(
-           page.globals.settings.autoprobe_mode,
-           Haz3lcore.AutoProbe.Off,
-         )
-    && Option.is_none(page.globals.visible_rows);
-  if (needed) {
-    switch (JsUtil.code_viewport_geometry()) {
-    | None => ()
-    | Some((scroll_top, client_height)) =>
-      dispatch(
-        Page.Update.Globals(
-          UpdateVisibleRows(
-            Globals.VisibleRows.compute(
-              ~scroll_top,
-              ~client_height,
-              ~row_height=page.globals.font_metrics.row_height,
-              (),
-            ),
-          ),
-        ),
-      )
+/* The editor that RefractorShift keeps in place, a key for it, and the drawer
+   rows of every cell on the page, as a drawer in one moves those below it.
+   In multi-cell views (tutorials, exercises) the cell being worked in need
+   not be get_editor's fixed one; the key names the cell so switching cells
+   rebaselines. */
+let shift_editor = (page: Page.Model.t) => {
+  let key = Editors.Model.editor_key(page.editors);
+  let (key, editor) =
+    switch (
+      Editors.Selection.get_cursor_info(
+        ~inject=_ => Ui_effect.Ignore,
+        ~selection=page.selection,
+        page.editors,
+      ).
+        editor
+    ) {
+    | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
+    | None => (key, Page.Update.get_editor(page).editor)
     };
-  };
+  let cells =
+    Page.Update.get_problem_editors(page)
+    |> List.concat_map(~f=snd)
+    |> List.map(~f=(cell: CodeEditable.Model.t) =>
+         cell.editor.syntax.refractor_rows
+       );
+  (key, editor, cells);
 };
 
 let apply =
@@ -240,6 +234,7 @@ let start = default_model => {
       >= 0;
     JsUtil.focus_page();
     JsUtil.install_text_selection_guards();
+    Haz3lcore.ProbeProj.ResizeCursor.install();
     Haz3lcore.FocusEffect.install_press_tracking();
     /* Not while the crash screen is up: that would save the state that
        crashed, and every reload would crash again. Autosave already skips
@@ -250,6 +245,10 @@ let start = default_model => {
           HazelDB.kv_journal(() => Page.Store.save(page))
         );
       }
+    );
+    /* A held key is only followed while the window has focus */
+    JsUtil.on_window_blur(() =>
+      schedule_action(Page.Update.Globals(SetMetaDown(false)))
     );
     /* Re-measure font metrics on zoom (DPR change). ResizeObserver
      * doesn't fire on zoom because CSS-level dimensions don't change,
@@ -287,12 +286,49 @@ let start = default_model => {
       },
     );
 
+  let%sub shift_editor = {
+    let%arr model = app_model;
+    shift_editor(model.model.current.current);
+  };
+  let%sub () =
+    Bonsai.Edge.before_display(
+      {
+        let%map (editor_key, editor, cells) = shift_editor;
+        Bonsai.Effect.of_sync_fun(
+          () =>
+            RefractorShift.before_render(
+              ~editor_key,
+              ~own=editor.syntax.refractor_rows,
+              ~cells,
+            ),
+          (),
+        );
+      },
+    );
+
   // Triggers after every update
   let after_display = {
     let%map model = app_model
+    and (shift_key, shift_editor, cells) = shift_editor
     and app_inject = app_inject;
     Bonsai.Effect.of_sync_fun(
       () => {
+        let font_metrics =
+          model.model.current.current.globals.live.font_metrics;
+        /* First what completes the layout, as all else measures it.
+           Stagger multi-row offside displays clear of code and of each
+           other (top-down priority, first-fit), per code container; then
+           size the cells to their displays. */
+        ProbeStagger.update(~font_metrics);
+        ScrollWidth.fit_code_boxes();
+        /* Before anything scrolls: it undoes any scrolling since the render */
+        RefractorShift.update(
+          ~editor_key=shift_key,
+          ~font_metrics,
+          ~syntax=shift_editor.syntax,
+          ~cells,
+          shift_editor.state.zipper,
+        );
         if (scroll_to_caret.contents) {
           scroll_to_caret := false;
           JsUtil.scroll_cursor_into_view_if_needed();
@@ -312,36 +348,18 @@ let start = default_model => {
         Haz3lcore.FocusEffect.keep_focus();
         /* Scroll-compensate when focus bar appears/disappears */
         JsUtil.setup_focus_bar_scroll_compensation();
-        /* Update floating elements (probe menus) to viewport coordinates */
+        SampleAnchor.consume();
+        OpenMenu.close_undrawn();
+        /* Update floating elements (probe menus) to viewport coordinates,
+           once what they hang from has its place */
         FloatingElement.setup_scroll_listener();
         FloatingElement.update_all();
-        let editor =
-          Page.Update.get_editor(model.model.current.current).editor;
-        let zipper = editor.state.zipper;
-        let measured = editor.syntax.measured;
-        let font_metrics = model.model.current.current.globals.font_metrics;
-        ScrollWidth.update(
-          ~measured,
-          ~refractor_rows=editor.syntax.refractor_rows,
-          ~sample_focus=zipper.refractors.sample_focus,
-          ~font_metrics,
-          ~visible_rows=model.model.current.current.globals.visible_rows,
-        );
-        RefractorShift.update(
-          ~editor_key=
-            Editors.Model.editor_key(model.model.current.current.editors),
-          ~font_metrics,
-          ~refractor_rows=editor.syntax.refractor_rows,
-          ~measured,
-          zipper,
-        );
-        /* stagger multi-row offside displays clear of code and of each
-           other (top-down priority, first-fit), per code container */
-        ProbeStagger.update(~font_metrics);
-        SampleAnchor.consume();
-        seed_visible_rows(model, ~dispatch=a =>
-          app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
-        );
+        /* Once all is in its place. Not only on a scroll: also when an editor
+           is first shown, and when the window has another size. */
+        CrashHandling.View.follow_rows(model)
+        |> Option.iter(~f=a =>
+             app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
+           );
         model.model.current.current.globals.settings.core.statics
           ? Animation.go() : ();
       },
@@ -390,13 +408,22 @@ let boot = (): unit =>
     ignore(WorkerClient.get_worker());
     /* Load all IndexedDB data, then construct model and start Bonsai.
        The hazelnut loading spinner (in index.html) stays visible until
-       Bonsai renders its first frame. */
+       Bonsai renders its first frame. The load's phases are listed under
+       the nut (LoadTimeline, index.html); the scripts have run by here. */
+    LoadTimeline.phase("reading saved state");
     HazelDB.kv_load_all(_pairs => {
       /* The user's theme, before the first frame and whatever mode they are
          in. The inline script in index.html has already themed the loading
          screen from the same cache; this validates it and fills a miss. */
+      LoadTimeline.phase("applying theme");
       ConfigurationMode.apply_theme_at_startup();
+      LoadTimeline.phase("loading program");
       let model = CrashHandling.Model.load();
+      /* Joined with "loading program" rather than marked as type checking:
+         is_edited=true makes StaticsDebounce.consume defer statics until
+         after the first frame (and dynamics=false skips evaluation), so this
+         call only finishes preparing the loaded model (syntax, cursor info,
+         highlights) for the first view. */
       let default_model =
         CrashHandling.Update.calculate(
           ~schedule_action=_ => (),
@@ -405,6 +432,9 @@ let boot = (): unit =>
           model,
           model,
         );
+      /* index.html ends this phase when the editor replaces the loading
+         screen, and the list when that frame is drawn */
+      LoadTimeline.phase("first view");
       Bonsai_web.Start.start(
         start(default_model),
         ~bind_to_element_with_id="container",

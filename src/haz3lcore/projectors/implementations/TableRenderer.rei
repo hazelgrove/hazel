@@ -1,15 +1,12 @@
 /* TableRenderer - A reusable module for rendering interactive tables with column operations */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type menu_state = option((int, Util.Menu.t));
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type m = {menu_state};
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type a =
-  | CloseMenu
-  | ShowMenu(int)
-  | MenuAction(Util.Menu.action);
 type v = (list(option(string)), list(list(Language.Exp.t))); /* (headers, rows) */
 
 include
   RichProbe.RichProbe with
-    type model = m and type action = a and type value = v;
+    type model = unit and type action = unit and type value = v;
+
+/* The menu of a column (by index) in this probe's table for `scope`. */
+let column_menu: (Language.Id.t, ~scope: string, int) => Util.OpenMenu.owner;
+
+/* Cells are kept once drawn. Call when the font's metrics change. */
+let forget_cells: unit => unit;

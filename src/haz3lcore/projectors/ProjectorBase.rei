@@ -12,7 +12,12 @@ type external_action =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type utility = {
   seg_to_term: Base.segment => option(Language.Any.t),
-  term_to_seg: (~inline: bool, Language.Any.t) => Base.segment,
+  /* Whether implicit quantifiers / type instantiations are shown */
+  show_implicit_quantifiers: bool,
+  exp_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
+  label_to_seg: (~inline: bool, Language.Label.t) => Base.segment,
+  typ_to_seg:
+    (~inline: bool, ~ctx: Language.Ctx.t, Language.Typ.t) => Base.segment,
   typ_to_seg_with_diff_ids:
     (
       ~inline: bool,
@@ -60,6 +65,9 @@ module View: {
   type status = {
     kind: ProjectorCore.Kind.t,
     sort: Language.Sort.t,
+    /* Is the parent editor the selected one? Exercises may draw a program,
+       and so a projector, in two cells. */
+    editor_active: bool,
     indication: option(Util.Direction.t),
     selected: bool,
     error: bool,
@@ -71,6 +79,9 @@ module View: {
       ~background: bool=?,
       ~classes: Language.Id.t => list(string)=?,
       ~text_only: bool=?,
+      /* Only the box and the tokens in it: a third less DOM, for many small
+         pieces of code */
+      ~bare: bool=?,
       Language.Sort.t,
       list(syntax)
     ) =>

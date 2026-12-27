@@ -94,12 +94,15 @@ let void_typ: form = {
   };
 };
 
-let var_typ = (name: string): form => {
+let var_typ = (~is_variable: bool, name: string): form => {
   id: VarTyp,
   syntactic_form: [name |> abbreviate |> typ],
   colorings: [],
   expandable_id: None,
-  explanation: sprintf("`%s` is a type variable.", name),
+  explanation:
+    is_variable
+      ? sprintf("`%s` is a type variable.", name)
+      : sprintf("`%s` is the name of a type.", name),
   examples: [],
 };
 
@@ -136,4 +139,5 @@ let void: group = {
   forms: [void_typ],
 };
 
-let var = (name: string): group => singleton(var_typ(name));
+let var = (~is_variable: bool, name: string): group =>
+  singleton(var_typ(~is_variable, name));

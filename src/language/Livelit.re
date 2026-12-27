@@ -19,6 +19,8 @@ module Slider: BuiltinLivelit = {
   let model_from_hazel: model_exp => option(model_t) = (x: model_exp) => {
     switch (x.term) {
     | Atom(Int(n)) => Some(n)
+    /* A negative number as typed: a minus sign applied to a literal. */
+    | UnOp(Int(Minus), { term: Atom(Int(n)), _ }) => Some(Bigint.neg(n))
     | _ => None
     };
   };
@@ -113,6 +115,8 @@ module Emotion: BuiltinLivelit = {
   let model_from_hazel: model_exp => option(model_t) = (x: model_exp) =>
     switch (x.term) {
     | Atom(Int(n)) => Some(n)
+    /* A negative number as typed: a minus sign applied to a literal. */
+    | UnOp(Int(Minus), { term: Atom(Int(n)), _ }) => Some(Bigint.neg(n))
     | _ => None
     };
 
@@ -126,16 +130,14 @@ module Emotion: BuiltinLivelit = {
      - less than 40: "sad"
      - greater than 70: "happy"
      - otherwise: "neutral" */
-  let expand: model_t => expansion_t = (x: model_t) => {
-    let n = int_of_string(Bigint.to_string(x));
-    if (n < 40) {
+  let expand: model_t => expansion_t = (x: model_t) =>
+    if (Bigint.(x < of_int(40))) {
       "sad";
-    } else if (n > 70) {
+    } else if (Bigint.(x > of_int(70))) {
       "happy";
     } else {
       "neutral";
     };
-  };
 
   let expand_to_hazel: expansion_t => expansion_exp = (x: expansion_t) =>
     DHExp.fresh(Atom(String(x)));
@@ -191,9 +193,11 @@ module Emotion: BuiltinLivelit = {
 
   let view = (model: model_t, send_action) => {
     let n = model;
-    let n_int = int_of_string(Bigint.to_string(n));
     /* Calculate mouth curvature from the model value */
-    let smile = (100.0 -. float_of_int(n_int)) /. 100.0 *. 50.0 -. 25.0;
+    /* Clamped to the slider's range: the model can be any integer, and the
+       mouth leaves the face outside of it. */
+    let level = Float.max(0.0, Float.min(100.0, Bigint.to_float(n)));
+    let smile = (100.0 -. level) /. 100.0 *. 50.0 -. 25.0;
     let pathData =
       "M60 130 Q100 " ++ sprintf("%.1f", 130.0 -. smile) ++ " 140 130";
 
@@ -277,21 +281,25 @@ module Js: BuiltinLivelit = {
 
   /* Model type in Hazel: a 2-tuple of strings. */
   let hazel_model_t: TermBase.Typ.t =
-    Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))]) |> Typ.fresh;
+    Prod([
+      Unlabeled(Typ.temp(Atom(String))),
+      Unlabeled(Typ.temp(Atom(String))),
+    ])
+    |> Typ.fresh;
 
   /* Convert model to a Hazel expression. */
   let model_to_hazel: model_t => model_exp = (m: model_t) => {
     let code_expr = DHExp.fresh(Atom(String(m.code)));
     let result_expr = DHExp.fresh(Atom(String(m.result)));
-    DHExp.fresh(Tuple([code_expr, result_expr]));
+    DHExp.fresh(Tuple([Unlabeled(code_expr), Unlabeled(result_expr)]));
   };
 
   /* Convert a Hazel expression back to the model. */
   let model_from_hazel: model_exp => option(model_t) = (expr: model_exp) => {
     switch (expr.term) {
     | Tuple([
-        { term: Atom(String(code)), _ },
-        { term: Atom(String(result)), _ },
+        Unlabeled({ term: Atom(String(code)), _ }),
+        Unlabeled({ term: Atom(String(result)), _ }),
       ]) =>
       Some({
         code,
@@ -330,7 +338,10 @@ module Js: BuiltinLivelit = {
         "SetModel",
         ConstructorMap.mk_variant_ann(~ids=[], ()),
         Some(
-          Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))])
+          Prod([
+            Unlabeled(Typ.temp(Atom(String))),
+            Unlabeled(Typ.temp(Atom(String))),
+          ])
           |> Typ.fresh,
         ),
       ),
@@ -343,7 +354,8 @@ module Js: BuiltinLivelit = {
     | SetModel(m) =>
       let code_expr = DHExp.fresh(Atom(String(m.code)));
       let result_expr = DHExp.fresh(Atom(String(m.result)));
-      let tuple_expr = DHExp.fresh(Tuple([code_expr, result_expr]));
+      let tuple_expr =
+        DHExp.fresh(Tuple([Unlabeled(code_expr), Unlabeled(result_expr)]));
 
       Ap(
         Forward,
@@ -351,7 +363,10 @@ module Js: BuiltinLivelit = {
           "SetModel",
           Some(
             Some(
-              Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))])
+              Prod([
+                Unlabeled(Typ.temp(Atom(String))),
+                Unlabeled(Typ.temp(Atom(String))),
+              ])
               |> Typ.fresh,
             ),
           ),
@@ -371,8 +386,8 @@ module Js: BuiltinLivelit = {
         {
           term:
             Tuple([
-              { term: Atom(String(code)), _ },
-              { term: Atom(String(result)), _ },
+              Unlabeled({ term: Atom(String(code)), _ }),
+              Unlabeled({ term: Atom(String(result)), _ }),
             ]),
           _,
         },

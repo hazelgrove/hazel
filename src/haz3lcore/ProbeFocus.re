@@ -1,6 +1,7 @@
 /* Per-calculate probe upkeep (`editor_effects`, from Editor.calculate):
- * collision cleanup, dead-pin drop, ephemeral regeneration, and
- * sample-focus resolution/alignment against the latest dynamics. */
+ * probes on entries moved to their values, collision cleanup, dead-pin drop,
+ * ephemeral regeneration, and sample-focus resolution/alignment against the
+ * latest dynamics. */
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
@@ -25,9 +26,6 @@ let cursor_is_aligned_uncached =
   if (List.is_empty(cursor.call_stack)) {
     true;
   } else {
-    let all_probe_ids =
-      List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals))
-      @ List.map(~f=fst, z.refractors.manuals);
     List.exists(
       ~f=
         id =>
@@ -42,7 +40,7 @@ let cursor_is_aligned_uncached =
             )
           | _ => false
           },
-      all_probe_ids,
+      Refractors.focus_probe_ids(z.refractors),
     );
   };
 };
@@ -83,7 +81,10 @@ let cursor_is_aligned = (~dynamics: Dynamics.Map.t, z: Zipper.t): bool => {
 let caret_nearest_ephemeral =
     (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) => {
   switch (Indicated.index(z)) {
-  | Some(piece_id) when Id.Map.mem(z.refractors.multis.ephemerals, piece_id) =>
+  | Some(piece_id)
+      when
+        Id.Map.mem(z.refractors.multis.ephemerals, piece_id)
+        && Refractors.chooses_focus(piece_id, z.refractors) =>
     Some(piece_id)
   | _ =>
     let caret_pt = Zipper.Caret.point(syntax.measured, z);
@@ -94,7 +95,8 @@ let caret_nearest_ephemeral =
          ) {
          | Some((start_pt, end_pt))
              when
-               start_pt.row == caret_pt.row
+               Refractors.chooses_focus(id, z.refractors)
+               && start_pt.row == caret_pt.row
                && caret_pt.col >= start_pt.col
                && caret_pt.col <= end_pt.col
                + 1 =>
@@ -116,11 +118,16 @@ let resolve_pending_probe_cursor =
       z: Zipper.t,
     )
     : Zipper.t => {
-  /* A pending cursor whose ids no longer name a live probe can never resolve; clear it, else it wedges (suppresses alignment, forces the double-calculate pass every action). */
+  /* A pending cursor whose ids no longer name a live probe that chooses the focus can never resolve; clear it, else it wedges (suppresses alignment, forces the double-calculate pass every action). */
   let z =
     switch (z.refractors.pending_probe_cursor) {
     | Some(ids)
-        when !List.exists(~f=id => ProbePerform.has_probe(id, z), ids) =>
+        when
+          !
+            List.exists(
+              ~f=id => Refractors.chooses_focus(id, z.refractors),
+              ids,
+            ) =>
       Zipper.update_refractors(z, r =>
         {
           ...r,
@@ -131,17 +138,19 @@ let resolve_pending_probe_cursor =
     };
   let (target_ids, is_pending) =
     switch (z.refractors.pending_probe_cursor) {
-    | Some(ids) => (Some(ids), true)
+    | Some(ids) => (
+        Some(
+          List.filter(~f=Refractors.chooses_focus(_, z.refractors), ids),
+        ),
+        true,
+      )
     | None =>
       if (cursor_is_aligned(~dynamics, z) || !ProbePerform.auto_focus(z)) {
         (None, false);
       } else {
-        let all_ids =
-          List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals))
-          @ List.map(~f=fst, z.refractors.manuals);
-        switch (all_ids) {
+        switch (Refractors.focus_probe_ids(z.refractors)) {
         | [] => (None, false)
-        | _ => (Some(all_ids), false)
+        | ids => (Some(ids), false)
         };
       }
     };
@@ -231,8 +240,8 @@ let align_to_indicated_probe =
 /* Drop a pinned call stack once no sample matches it (call site deleted/
  * unreached) — a dead pin darkens every probe (⍟), since recovery is gated on
  * auto_focus. Checked against eval RESULTS, not statics: pinned stacks contain
- * builtin/worker-minted ids absent from UI statics, and samples+pins both come
- * from the worker (process-consistent). Skipped on empty dynamics. */
+ * library (builtin) frame ids absent from UI statics, and samples+pins both
+ * come from the worker. Skipped on empty dynamics. */
 let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
   SampleFocusPerform.update_pinned_call(z, p =>
     switch (p) {
@@ -265,6 +274,7 @@ let editor_effects =
     )
     : Zipper.t =>
   z
+  |> ProbePerform.move_probes_to_values(~info_map)
   |> ProbePerform.remove_colliding_probes(~syntax)
   |> drop_dead_pin(~dynamics)
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)

@@ -26,14 +26,8 @@ module Model: {
     t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = CodeExercise.persistent_state;
-  let persist: (t, ~instructor_mode: bool) => CodeExercise.persistent_state;
-  let unpersist:
-    (
-      ~instructor_mode: bool,
-      CodeExercise.spec,
-      CodeExercise.persistent_state
-    ) =>
-    t;
+  let persist: t => CodeExercise.persistent_state;
+  let unpersist: (CodeExercise.spec, CodeExercise.persistent_state) => t;
   let get_problem_editors:
     (~instructor_mode: bool, t) =>
     list((option(string), list(CodeEditable.Model.t)));
@@ -62,7 +56,6 @@ module Update: {
     | Editor(CodeExercise.pos, CellEditor.Update.t)
     | RefreshStatics
     | ResetEditor(CodeExercise.pos)
-    | ResetExercise
     | Instructor(instructor);
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);

@@ -260,6 +260,7 @@
 }
 
 #cursor-inspector .ci-header.ok.Label {
+  background-color: var(--shard-label);
   color: var(--token-label);
 }
 #cursor-inspector .ci-header.ok.Mod {
@@ -301,6 +302,9 @@
 #cursor-inspector .TPat .divider {
   color: var(--token-tpat);
 }
+#cursor-inspector .Label .divider {
+  color: var(--token-label);
+}
 #cursor-inspector .Mod .divider {
   color: var(--token-mod);
 }
@@ -311,12 +315,12 @@
   color: var(--token-mpat);
 }
 
-#cursor-inspector .status.error .code {
+#cursor-inspector .status.error .code:not(.code-name) {
   padding: 0 0.3em 0 0.3em;
   border-radius: 0.2em;
   border-bottom: 1px solid var(--ci-status-error-text);
 }
-#cursor-inspector .status.warning .code {
+#cursor-inspector .status.warning .code:not(.code-name) {
   padding: 0 0.3em 0 0.3em;
   border-radius: 0.2em;
   border-bottom: 1px solid var(--ci-status-warning-text);
@@ -327,7 +331,8 @@
 #cursor-inspector .status.error,
 #cursor-inspector .status.warning {
   display: flex;
-  align-items: center;
+  align-items: baseline;
+  align-self: center;
   gap: 0.5em;
   white-space: nowrap;
   color: var(--ci-status-text);

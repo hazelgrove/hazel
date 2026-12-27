@@ -13,7 +13,7 @@ let dropna =
       filter(
         t1,
         fun row ->
-          ! any(to_lvs(row), fun e -> e.value == (None : Option))
+          ! any(to_lvs(row), fun e -> e.value == (None : Option(?)))
       )
       : [R] in
 type StudentFullyOptional = (

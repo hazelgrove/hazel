@@ -145,7 +145,12 @@ let tests = (
           };
         check(bool, "the caret moved", false, Zipper.equal(moved, z));
         let mk_syntax = z =>
-          CachedSyntax.mk(~info_map=Id.Map.empty, ~dyn_map=Id.Map.empty, z);
+          CachedSyntax.mk(
+            ~show_implicit_quantifiers=false,
+            ~info_map=Id.Map.empty,
+            ~dyn_map=Id.Map.empty,
+            z,
+          );
         let first_program = mk_syntax(z).measured;
         let small_seg = parse_segment("1 + 2");
         /* Interleave more small measurements than both the old 16-entry

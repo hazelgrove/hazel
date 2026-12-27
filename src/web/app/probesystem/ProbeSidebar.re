@@ -248,22 +248,21 @@ let legend_view = (~globals as _: Globals.t, ~explain_this_inject) => {
       div_c("legend-divider", []),
       div_c("title", [text("Sample Color Scheme")]),
       {
-        let next_mode: ProbeProj.Settings.sample_base =
-          switch (color_scheme) {
-          | Simple => Calls
-          | Calls => Hybrid
-          | Hybrid => StepRange
-          | StepRange => Simple
-          };
         let segment = (label, tooltip, mode) =>
           div(
             ~attrs=[
               clss(["segment"] @ (color_scheme == mode ? ["active"] : [])),
-              Attr.on_pointerdown_js_of_ocaml(_ => {
-                let target = color_scheme == mode ? next_mode : mode;
-                ProbeProj.Settings.go(SetSampleBase(target));
-                explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
-              }),
+              /* Each segment sets its scheme; the active one is a no-op */
+              Attr.on_pointerdown_js_of_ocaml(_ =>
+                if (color_scheme == mode) {
+                  Effect.Ignore;
+                } else {
+                  ProbeProj.Settings.go(SetSampleBase(mode));
+                  explain_this_inject(
+                    ExplainThisUpdate.SpecificityOpen(true),
+                  );
+                }
+              ),
             ],
             [text(label), div_c("legend-tooltip", [text(tooltip)])],
           );
@@ -309,12 +308,18 @@ let toggle_controls_view = (~globals: Globals.t, ~explain_this_inject) => {
           div(
             ~attrs=[
               clss(["segment"] @ (active ? ["active"] : [])),
-              Attr.on_pointerdown_js_of_ocaml(_ => {
-                ProbeProj.Settings.go(ToggleAutoRichDefault);
-                /* piggyback an app action so the toggle repaints (the
-                   settings ref alone doesn't re-render) */
-                explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
-              }),
+              Attr.on_pointerdown_js_of_ocaml(_ =>
+                if (active) {
+                  Effect.Ignore;
+                } else {
+                  ProbeProj.Settings.go(ToggleAutoRichDefault);
+                  /* piggyback an app action so the toggle repaints (the
+                     settings ref alone doesn't re-render) */
+                  explain_this_inject(
+                    ExplainThisUpdate.SpecificityOpen(true),
+                  );
+                }
+              ),
             ],
             [text(label)],
           );
@@ -515,6 +520,7 @@ let probearium =
       | Some(
           InfoDrv(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |
           InfoMPat(_) |
+          InfoLabel(_) |
           Secondary(_),
         )
       | None => false

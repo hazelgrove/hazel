@@ -587,8 +587,7 @@ let rec go =
            )
        )
     |> return(Cant_move)
-  | Unselect(Some(d)) => Ok(Zipper.directional_unselect(d, z))
-  | Unselect(None) => Ok(Zipper.unselect(z))
+  | Unselect => Ok(Move.unselect_at_focus(z))
   | Select(Resize(Local(d, ByToken))) =>
     Select.local(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>
@@ -646,8 +645,8 @@ let rec go =
       z,
     )
     |> return(Cant_select)
-  | Select(Smart(n)) =>
-    Select.smart(syntax.term_data, statics.info_map, n, z)
+  | Select(Smart(clicks, side)) =>
+    Select.smart(syntax.term_data, statics.info_map, ~side, clicks, z)
     |> return(Cant_select)
   | Select(Term(Id(id, d))) =>
     switch (

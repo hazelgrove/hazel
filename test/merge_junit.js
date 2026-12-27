@@ -77,7 +77,7 @@ function escape(text) {
     .replace(/[\0-\x08\x0b\x0c\x0e-\x1f]/g, '\ufffd');
 }
 
-// A report whose one entry stands for a shard that left none. The weekly run
+// A report whose one entry stands for a shard that left none. The nightly run
 // (extended-tests.yml) files its issues by classname and name, so these must
 // not say which shard it was. The issue quotes the element's text, and the
 // checks' reports show its message, so both do.

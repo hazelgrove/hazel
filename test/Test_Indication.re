@@ -32,6 +32,9 @@ let string_to_ltr_actions = (s: string): list(Action.t) =>
 let mv_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
 
+let mv_r = (n: int): list(Action.t) =>
+  List.init(n, ~f=_ => Action.Move(Local(Right, ByChar)));
+
 let perform = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
   let perform = (a: Action.t, z: Zipper.t) =>
     Perform.go(
@@ -138,9 +141,8 @@ let ind_acts = (~name, ~acts, ~indicated) =>
  * TEST SUITES — Inward bias behavior
  *
  * Inward bias: when between two pieces at an Outer caret position,
- * we favor the piece whose caret-facing nib is Convex (term-shaped).
- * Infix operators get a special case: they are indicated at their
- * left (designated) position regardless of inward bias.
+ * we favor the piece whose caret-facing nib is Convex (term-shaped):
+ * the inner one, which is a part of the other's term.
  * ================================================================== */
 
 let literal_tests = [
@@ -318,13 +320,11 @@ let binary_op_with_spaces_tests = [
 ];
 
 let binary_op_no_spaces_tests = [
-  /* --- Without spaces: inward bias + infix special case
-   * At 1¦+2: R is infix +, so + gets its left position
-   * At 1+¦2: R is 2 (Convex left nib), inward bias picks 2 */
+  /* --- Without spaces: the operand on either side of the operator --- */
   ind(
-    ~name="Plus no space: after left operand (infix special case)",
+    ~name="Plus no space: after left operand",
     ~input={|1¦+2|},
-    ~indicated="+ [R,S]",
+    ~indicated="1 [L,S]",
   ),
   ind(
     ~name="Plus no space: before right operand (inward bias)",
@@ -333,9 +333,9 @@ let binary_op_no_spaces_tests = [
   ),
   /* --- Times no space --- */
   ind(
-    ~name="Times no space: after left (infix special case)",
+    ~name="Times no space: after left",
     ~input={|2¦*3|},
-    ~indicated="* [R,S]",
+    ~indicated="2 [L,S]",
   ),
   ind(
     ~name="Times no space: before right (inward bias)",
@@ -501,9 +501,9 @@ let application_tests = [
    * The parent inside (...) is the parens tile, NOT f(...) --- */
   ind(~name="App: before function", ~input={|¦f(1)|}, ~indicated="f [R,S]"),
   ind(
-    ~name="App: after function name (concave-left designated position)",
+    ~name="App: after function name",
     ~input={|f¦(1)|},
-    ~indicated="(1) [R,S]",
+    ~indicated="f [L,S]",
   ),
   ind(
     ~name="App: inside app before arg (inward: child over parent)",
@@ -533,9 +533,9 @@ let application_tests = [
   ),
   /* --- App inside tuple: (myfun(arg), 1) --- */
   ind(
-    ~name="App in tuple: after function name (concave-left designated)",
+    ~name="App in tuple: after function name",
     ~input={|(myfun¦(arg), 1)|},
-    ~indicated="(arg) [R,S]",
+    ~indicated="myfun [L,S]",
   ),
 ];
 
@@ -552,9 +552,9 @@ let list_tests = [
     ~indicated="1 [R,S]",
   ),
   ind(
-    ~name="List: after first element (comma infix special case)",
+    ~name="List: after first element",
     ~input={|[1¦, 2, 3]|},
-    ~indicated=", [R,S]",
+    ~indicated="1 [L,S]",
   ),
   ind(
     ~name="List: before second element (after space)",
@@ -590,9 +590,9 @@ let tuple_tests = [
     ~indicated="1 [R,S]",
   ),
   ind(
-    ~name="Tuple: after first element (comma infix special case)",
+    ~name="Tuple: after first element",
     ~input={|(1¦, 2)|},
-    ~indicated=", [R,S]",
+    ~indicated="1 [L,S]",
   ),
   ind(
     ~name="Tuple: before second element (after space)",
@@ -620,9 +620,9 @@ let constructor_tests = [
     ~indicated="Some [R,S]",
   ),
   ind(
-    ~name="Constructor: after name (concave-left designated position)",
+    ~name="Constructor: after name",
     ~input={|Some¦(1)|},
-    ~indicated="(1) [R,S]",
+    ~indicated="Some [L,S]",
   ),
   ind(
     ~name="Constructor: before arg (inward: child over parent)",
@@ -801,13 +801,8 @@ let type_arrow_tests = [
 ];
 
 let semicolon_tests = [
-  /* --- Cell join: 1; 2
-   * Semicolon is a single-token infix, gets its left position --- */
-  ind(
-    ~name="Semi: after left expr (semicolon infix special case)",
-    ~input={|1¦; 2|},
-    ~indicated="; [R,S]",
-  ),
+  /* --- Cell join: 1; 2 --- */
+  ind(~name="Semi: after left expr", ~input={|1¦; 2|}, ~indicated="1 [L,S]"),
   ind(
     ~name="Semi: before right expr (after ;space)",
     ~input={|1; ¦2|},
@@ -860,27 +855,14 @@ let inward_bias_tests = [
     ~input={|!¦false|},
     ~indicated="false [R,S]",
   ),
-  /* --- Single-token infix special case --- */
+  /* --- Before an operator: inward means the left operand --- */
+  ind(~name="1 in 1¦+2", ~input={|1¦+2|}, ~indicated="1 [L,S]"),
+  ind(~name="3 in 3¦-1", ~input={|3¦-1|}, ~indicated="3 [L,S]"),
+  ind(~name="1 in (1¦,2)", ~input={|(1¦,2)|}, ~indicated="1 [L,S]"),
   ind(
-    ~name="Plus gets left position in 1¦+2",
-    ~input={|1¦+2|},
-    ~indicated="+ [R,S]",
-  ),
-  ind(
-    ~name="Minus gets left position in 3¦-1",
-    ~input={|3¦-1|},
-    ~indicated="- [R,S]",
-  ),
-  ind(
-    ~name="Comma gets left position in (1¦,2)",
-    ~input={|(1¦,2)|},
-    ~indicated=", [R,S]",
-  ),
-  /* --- Multi-token infix operators: same special case as single-token --- */
-  ind(
-    ~name="Concat ++: infix gets left position",
+    ~name="Before ++: the left operand",
     ~input={|"a"¦++"b"|},
-    ~indicated="++ [R,S]",
+    ~indicated={|"a" [L,S]|},
   ),
   /* --- Inward at operator right edge picks operand --- */
   ind(
@@ -982,7 +964,298 @@ let grout_tests = [
   ),
 ];
 
+/* --- The tiles drawn at the caret --- */
+
+/* The columns of the tiles drawn with the caret at the column, as a line of ^
+   to go below the program. */
+let drawn_at = (program: string, col: int): string => {
+  let z =
+    switch (Parser.to_zipper(~root=Exp, program)) {
+    | None => Alcotest.fail("Failed to parse: " ++ program)
+    | Some(z) => perform(z, mv_l(String.length(program) - col))
+    };
+  let syntax = CachedSyntax.init(z);
+  let cols =
+    switch (Indicated.for_decoration(z)) {
+    | Some({ piece: Tile(t), _ }) =>
+      Web.Arms.tiles_data(
+        ~term_data=syntax.term_data,
+        ~terms=syntax.terms,
+        ~measured=syntax.measured,
+        t,
+      )
+      |> List.concat_map(~f=((_, _, shards)) =>
+           List.map(shards, ~f=((_, m: Measured.measurement)) =>
+             m.origin.col
+           )
+         )
+    | Some(_)
+    | None => []
+    };
+  /* a tile drawn twice shows as a 2 */
+  String.init(String.length(program), ~f=i =>
+    switch (List.count(cols, ~f=Int.equal(i))) {
+    | 0 => ' '
+    | 1 => '^'
+    | n => Char.of_string(string_of_int(n))
+    }
+  )
+  |> String.rstrip;
+};
+
+/* A tuple is drawn with its commas and its entries' `=`s, wherever among them
+   the caret is. Each line of marks is one form of the program. The `=`s have a
+   blank on both sides, as next to a label or a value that is indicated. */
+let test_tuple_forms_drawn = () =>
+  List.iter(
+    [
+      ("(b =3 , a =10)", ["   ^  ^   ^"]),
+      ("(ab =3)", ["    ^"]),
+      (
+        "((a =1 , b =2) , c =(d =3))",
+        ["    ^  ^   ^", "               ^   ^", "                       ^"],
+      ),
+      ("f(b =3 , a =10)", ["    ^  ^   ^"]),
+      ("f(a =_ , b =2)", [" ^  ^  ^   ^ ^"]),
+      ("f(a =_)", [" ^  ^ ^"]),
+      ("let (a =x , b =y) = 1 in 2", ["       ^  ^   ^"]),
+      ("let (ab =x) = 1 in 2", ["        ^"]),
+      ("type T = (a =Int , b =Bool) in 1", ["            ^    ^   ^"]),
+      ("type T = (ab =Int) in 1", ["             ^"]),
+    ],
+    ~f=((program, forms)) =>
+    List.iter(forms, ~f=marks =>
+      String.iteri(marks, ~f=(col, mark) =>
+        switch (mark, program.[col]) {
+        | ('^', '=' | ',') =>
+          check(
+            string,
+            Printf.sprintf("%s at column %d", program, col),
+            marks,
+            drawn_at(program, col),
+          )
+        | _ => ()
+        }
+      )
+    )
+  );
+
+/* A projection is drawn at its dot and its label, wherever in the label the
+   caret is */
+let test_projections_drawn = () =>
+  List.iter(
+    [
+      ("p.a", 2, " ^^"),
+      ("p.a", 3, " ^^"),
+      ("p.ab", 3, " ^^"),
+      ("p.b.d", 3, " ^^"),
+      ("p.b.d", 5, "   ^^"),
+      ("f(x).a", 6, "    ^^"),
+      ("let y : M.T = 1 in y", 11, "         ^^"),
+    ],
+    ~f=((program, col, marks)) =>
+    check(
+      string,
+      Printf.sprintf("%s at column %d", program, col),
+      marks,
+      drawn_at(program, col),
+    )
+  );
+
+/* The error at the caret in (a=1, a¦=2) is the label's */
+let test_duplicate_label = () => {
+  let editor = Test_ProblemCollection.editor_of_src("(a=1, a=2)");
+  let info_map = Test_ProblemCollection.statics_of_editor(editor).info_map;
+  let z = perform(editor.state.zipper, [Move(Start)] @ mv_r(7));
+  switch (Indicated.ci_of(z, info_map)) {
+  | Some(info) =>
+    check(
+      string,
+      "message",
+      "Duplicate label",
+      ErrorPrint.string_of_marks(info, Language.Info.marks_of(info)),
+    )
+  | None => Alcotest.fail("nothing indicated")
+  };
+};
+
+/* --- Between a label and its `=` the label is indicated --- */
+let label_tests = [
+  ind(~name="0", ~input="¦(b=3, a=10)", ~indicated="(b=3, a=10) [R,S]"),
+  ind(~name="1", ~input="(¦b=3, a=10)", ~indicated="b [R,S]"),
+  ind(~name="2: label", ~input="(b¦=3, a=10)", ~indicated="b [L,S]"),
+  ind(~name="3", ~input="(b=¦3, a=10)", ~indicated="3 [R,S]"),
+  ind(~name="4", ~input="(b=3¦, a=10)", ~indicated="3 [L,S]"),
+  ind(~name="5", ~input="(b=3,¦ a=10)", ~indicated=", [L,S]"),
+  ind(~name="6", ~input="(b=3, ¦a=10)", ~indicated="a [R,S]"),
+  ind(~name="7: label", ~input="(b=3, a¦=10)", ~indicated="a [L,S]"),
+  ind(~name="8", ~input="(b=3, a=¦10)", ~indicated="10 [R,S]"),
+  ind(~name="9", ~input="(b=3, a=1¦0)", ~indicated="10 [R,S]"),
+  ind(~name="10", ~input="(b=3, a=10¦)", ~indicated="10 [L,S]"),
+  ind(~name="11", ~input="(b=3, a=10)¦", ~indicated="(b=3, a=10) [L,S]"),
+  ind(~name="blank", ~input="(b ¦=3, a=10)", ~indicated="= [R,S]"),
+  ind(~name="pattern", ~input="let (a¦=x) = 1 in 2", ~indicated="a [L,S]"),
+  ind(~name="type", ~input="type T = (a¦=Int) in 1", ~indicated="a [L,S]"),
+  ind(~name="call", ~input="f(b=3, a¦=10)", ~indicated="a [L,S]"),
+  ind(~name="wild", ~input="(_¦=1, a=2)", ~indicated="_ [L,S]"),
+  ind(~name="invalid", ~input="(1¦=1, a=2)", ~indicated="1 [L,S]"),
+  ind(~name="hole", ~input="(?¦=1, a=2)", ~indicated="? [L,S]"),
+  /* A projection's label shows the projection, at its dot */
+  ind(~name="after a projection", ~input="(p.a¦, m)", ~indicated=". [L,S]"),
+  ind(~name="projection", ~input="p.¦a", ~indicated=". [R,S]"),
+  ind(~name="inside its label", ~input="p.a¦b", ~indicated=". [R,S]"),
+  ind(~name="what it projects from", ~input="p¦.a", ~indicated="p [L,S]"),
+  ind(~name="inner projection", ~input="p.b¦.d", ~indicated=". [L,S]"),
+  test_case("duplicate label", `Quick, test_duplicate_label),
+];
+
+/* --- The caret walked through the forms --- */
+
+/* For each term that some caret position in the program shows, a line with a |
+   at these positions, before the term. Then the forms that no position shows. */
+let walk = (program: string): list(string) => {
+  let z =
+    switch (Parser.to_zipper(~root=Exp, program)) {
+    | None => Alcotest.fail("Failed to parse: " ++ program)
+    | Some(z) => z
+    };
+  let syntax = CachedSyntax.init(z);
+  let form_ids = (id: Id.t): list(Id.t) =>
+    Id.Map.find_exn(syntax.terms, id) |> Language.Any.form_ids;
+  let shown =
+    List.init(
+      String.length(program) + 1,
+      ~f=col => {
+        open Util.OptUtil.Syntax;
+        let z = perform(z, [Move(Start)] @ mv_r(col));
+        let* id = Indicated.index(z);
+        let+ term =
+          Select.current_term(
+            syntax.term_data,
+            ~defs_exclude_bodies=false,
+            ~case_rules=false,
+            z,
+          );
+        (Printer.of_segment(~holes="?", term.selection.content), id);
+      },
+    );
+  let terms = List.filter_map(shown, ~f=Option.map(~f=fst));
+  let lines =
+    List.stable_dedup(terms, ~compare=String.compare)
+    |> List.map(~f=term =>
+         String.concat(
+           List.map(shown, ~f=s =>
+             switch (s) {
+             | Some((t, _)) when String.equal(t, term) => "|"
+             | Some(_) => "."
+             | None => " "
+             }
+           ),
+         )
+         ++ "  "
+         ++ term
+       );
+  let reached =
+    List.concat_map(shown, ~f=s =>
+      Option.value_map(s, ~default=[], ~f=((_, id)) => form_ids(id))
+    );
+  let unreached =
+    Id.Map.to_alist(syntax.measured.tiles)
+    |> List.filter_map(~f=((id, _)) =>
+         List.mem(reached, id, ~equal=Id.equal)
+           ? None
+           : Option.map(TermData.root_tile(id, syntax.term_data), ~f=t =>
+               "nowhere: " ++ piece_to_string(Tile(t))
+             )
+       );
+  lines @ List.sort(unreached, ~compare=String.compare);
+};
+
+/* The inner of the two terms at the caret is shown: f in f¦(n), and n in
+   f(¦n) and f(n¦). An operator of one character without a space beside it is
+   shown nowhere; a space is enough, and so is a longer operator. */
+let walks = [
+  (
+    "let f(x) = x in f",
+    [
+      "||||.....||..|||..  let f(x) = x in f",
+      "....||..........||  f",
+      "......||...||.....  x",
+      "........|.........  f(x)",
+    ],
+  ),
+  ("n+m", ["||..  n", "..||  m", "nowhere: +"]),
+  ("n + m", ["||....  n", "..||..  n + m", "....||  m"]),
+  ("n +m", ["||...  n", "..|..  n +m", "...||  m"]),
+  ("n==m", ["||...  n", "..|..  n==m", "...||  m"]),
+  ("n::m", ["||...  n", "..|..  n::m", "...||  m"]),
+  ("n:Int", ["||....  n", "..||||  Int", "nowhere: :"]),
+  ("n : Int", ["||......  n", "..||....  n : Int", "....||||  Int"]),
+  ("p.a", ["||..  p", "..||  p.a"]),
+  ("p.b.d", ["||....  p", "..||..  p.b", "....||  p.b.d"]),
+  ("f(n)", ["||...  f", "..||.  n", "....|  f(n)"]),
+  (
+    "f(n,m)",
+    [
+      "||.....  f",
+      "..||...  n",
+      "....||.  m",
+      "......|  f(n,m)",
+      "nowhere: ,",
+    ],
+  ),
+  (
+    "f(n, m)",
+    ["||......  f", "..||....  n", "....|..|  f(n, m)", ".....||.  m"],
+  ),
+  ("f@<Int>", ["||......  f", "..|....|  f@<Int>", "...||||.  Int"]),
+  ("-n", ["|..  -n", ".||  n"]),
+  ("!n", ["|..  !n", ".||  n"]),
+  ("[n,m]", ["|....|  [n,m]", ".||...  n", "...||.  m"]),
+  ("n;m", ["||..  n", "..||  m", "nowhere: ;"]),
+  ("n; m", ["||...  n", "..|..  n; m", "...||  m"]),
+  ("(n,m)", ["|....|  (n,m)", ".||...  n", "...||.  m", "nowhere: ,"]),
+  ("(a=n)", ["|....|  (a=n)", ".||...  a", "...||.  n", "nowhere: ="]),
+  ("n<m", ["||..  n", "..||  m", "nowhere: <"]),
+  ("s++t", ["||...  s", "..|..  s++t", "...||  t"]),
+  ("fun x->x", ["||||..|..  fun x->x", "....||.||  x"]),
+  (
+    "(fun x:Int->x)",
+    [
+      "|.............|  (fun x:Int->x)",
+      ".||||......|...  fun x:Int->x",
+      ".....||.....||.  x",
+      ".......||||....  Int",
+      "nowhere: :",
+    ],
+  ),
+];
+
+let walk_tests =
+  List.map(walks, ~f=((program, shown)) =>
+    test_case(program, `Quick, () =>
+      check(list(string), program, shown, walk(program))
+    )
+  );
+
 let tests = [
+  ("Indication.Walk", walk_tests),
+  ("Indication.Labels", label_tests),
+  (
+    "Indication.TupleForms",
+    [
+      test_case(
+        "The `=`s and commas of a tuple are drawn together",
+        `Quick,
+        test_tuple_forms_drawn,
+      ),
+      test_case(
+        "The dot and the label of a projection are drawn together",
+        `Quick,
+        test_projections_drawn,
+      ),
+    ],
+  ),
   ("Indication.Grout", grout_tests),
   ("Indication.Literals", literal_tests),
   ("Indication.Parens", parens_tests),

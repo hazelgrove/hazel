@@ -119,8 +119,7 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
     | [_] => [(a, sibs), ...rest]
     | forms =>
       let (pre, _) = sibs;
-      let (_, left_shape, _) =
-        Segment.shape_affix(Left, pre, Nib.Shape.concave());
+      let left_shape = Segment.shape_affix(Left, pre, Nib.Shape.concave());
       let l_idx = Ancestor.l_shard(a);
       let a =
         switch (

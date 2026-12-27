@@ -1,6 +1,7 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = int;
 let max: t;
+let type_dot: t;
 let type_sum_ap: int;
 let type_plus: t;
 let type_arrow: t;
@@ -34,4 +35,7 @@ let ann: int;
 let min: int;
 let compare: (t, t) => int;
 let associativity: t => option(Util.Direction.t);
+/* Whether an operand between an operator of precedence `left` and one of
+   precedence `right` belongs to the right one */
+let right_takes_operand: (~left: t, ~right: t) => bool;
 let of_bin_op: Language.Operators.op_bin => t;
