@@ -500,23 +500,13 @@ let accept_candidate =
     |> Relatives.reassemble;
   let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
   if (should_accept_repair(base_stats, candidate_stats)) {
-    /* Otherwise, when reassociation absorbs a sibling that was serving as an
-       operand (e.g. an `in` monotile that was the outer let's body) into a
-       form as a shard, the siblings are left nonconvex and Segment.skel
-       crashes downstream. */
-    {
+    Zipper.settle(~was=Zipper.zip(z), ~root, ~d=Right, {
       ...z,
-      relatives:
-        Relatives.settle(
-          ~was=Zipper.zip(z),
-          ~root,
-          {
-            siblings: local_relatives.siblings,
-            ancestors: local_relatives.ancestors @ outer_ancestors,
-          },
-        ),
-    }
-    |> Zipper.regrout(Left);
+      relatives: {
+        siblings: local_relatives.siblings,
+        ancestors: local_relatives.ancestors @ outer_ancestors,
+      },
+    });
   } else {
     z;
   };

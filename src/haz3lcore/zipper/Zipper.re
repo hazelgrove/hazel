@@ -57,6 +57,33 @@ let remold = (z: t, ~root): t => {
 let remold_regrout = (d: Direction.t, z: t, ~root): t =>
   z |> remold(~root) |> regrout(d);
 
+/* A hole between the caret and the token that it is inside goes before it. */
+let keep_inside = (z: t): t =>
+  switch (z.caret, z.relatives.siblings) {
+  | (Inner(_), (l, [Grout(_) as hole, ...r])) =>
+    update_siblings(_ => (l @ [hole], r), z)
+  | (Inner(_) | Outer, _) => z
+  };
+
+/* Finish an edit or a reassociation. Either can displace a delimiter,
+ * and its new mold decides whether it can stand on its own. */
+let settle = (~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
+  let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
+  /* What can stand where the delimiter is, the molds say. */
+  let relatives =
+    switch (Relatives.set_free(~root, relatives)) {
+    | None => relatives
+    | Some(freed) =>
+      Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
+    };
+  {
+    ...z,
+    relatives,
+  }
+  |> regrout(Direction.toggle(d))
+  |> keep_inside;
+};
+
 /* Rescan ancestor-level siblings: converts standalone monotiles that
  * match a parent ancestor's missing shards, giving them the parent's
  * ID, then absorbs them into the parent via reassemble_parent-style

@@ -824,12 +824,12 @@ let compound_defs: FormLabel.t => list((family, Mold.t)) = {
 };
 
 /* Whether there is a compound form with this label where the sort is wanted. A
- * module's member can be an expression. */
+ * module member and the scrutinee of a case can be expressions. */
 let is_compound = (label: FormLabel.t, sort: Sort.t): bool =>
   List.exists(compound_defs(label), ~f=((_, mold)) =>
     Sort.equal(mold.out, sort)
     || Sort.equal(mold.out, Exp)
-    && Sort.equal(sort, Mod)
+    && (Sort.equal(sort, Mod) || Sort.equal(sort, Rul))
   );
 
 /* Candidate order breaks ties among junction-fitting molds during

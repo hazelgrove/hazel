@@ -2916,6 +2916,13 @@ let edits_out_of_order = [
 ];
 
 let edits = [
+  /* A delimiter displaced by reassociation, and one left beyond the
+     caret, its parent or a label. */
+  ("fun x : Int -> a) -> x", Type(4, "(")),
+  ("(e.a let x = 3)", Cut(5, 10)),
+  ("(r.a(x) let (y) = 3)", Cut(6, 14)),
+  ("case (x) let (y) = 1 end", Cut(7, 15)),
+  ("case let x = 1 | 2 => 3 end", Cut(5, 10)),
   /* A label that is a keyword on the way, typed before its `=`. */
   ("(= 1)", Type(1, "letter")),
   ("f(= 1)", Type(2, "types")),
