@@ -878,27 +878,35 @@ let is_hole_label = (t: string) =>
    lists, ->) are NOT rerouted — the sorted cases handle those. */
 let is_exp_only_head = (~host: Sort.t, h: head): bool =>
   switch (h) {
-  /* A missing semicolon can leave a unary expression in a signature's
-     hole. When flatten_sig puts the item on its own, keep the same
-     expression there instead of taking its operator as the hole's. */
-  | F(Compound(Not | UnaryMinus)) when host == Sort.Sig => true
   | F(f) =>
     let label = Form.label_of(f);
-    List.length(label) >= 2
-    && (
-      switch (Form.base_candidates(label)) {
-      | [] => false
-      | cands =>
-        List.exists(
-          ~f=((_, m): (Form.t, Mold.t)) => m.out == Sort.Exp,
-          cands,
-        )
-        && List.for_all(
-             ~f=((_, m): (Form.t, Mold.t)) => m.out != host,
-             cands,
-           )
-      }
-    );
+    let candidates = Form.base_candidates(label);
+    /* Keep a stray expression operator intact when flatten_sig
+       separates items. An infix form shared with other syntax (a
+       comma or a type sum's plus) must stay in the signature hole.
+       Derivation molds and backup tokens do not compete here. */
+    let expression_operator = (form, m: Mold.t) =>
+      host == Sort.Sig
+      && form == f
+      && (
+        switch (form) {
+        | Compound(_) =>
+          Mold.is_prefix_op(m)
+          || Mold.is_infix_op(m)
+          && List.for_all(candidates, ~f=((other, mold): (Form.t, Mold.t)) =>
+               other != form || mold.out == Sort.Exp || Sort.is_drv(mold.out)
+             )
+        | Tok(_)
+        | TokInfix(_) => false
+        }
+      );
+    List.exists(candidates, ~f=((form, m): (Form.t, Mold.t)) =>
+      m.out == Sort.Exp
+      && (List.length(label) >= 2 || expression_operator(form, m))
+    )
+    && List.for_all(candidates, ~f=((_, m): (Form.t, Mold.t)) =>
+         m.out != host
+       );
   | ProjWrap
   | Sec => false
   };

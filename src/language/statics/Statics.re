@@ -3785,7 +3785,8 @@ and uexp_to_info_map_core =
         ~casts=_ => List.drop_last_exn(path),
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
-        ~marks=[],
+        ~marks=expanded_info.marks,
+        ~mark_mismatch=false,
         ~co_ctx=expanded_info.co_ctx,
         ~probe_targets=expanded_info.probe_targets,
         m,
@@ -6261,7 +6262,7 @@ and mpat_to_info_map =
     : (CoCtx.t, Any.t, Map.t) => {
   let ids = IdTagged.ids(mp_term);
   let cls = Cls.MPat(MPat.cls_of_term(mp_term.term));
-  let add_mpat_info = m =>
+  let add_mpat_info = (~marks=[], m) =>
     add_info(
       ids,
       InfoMPat({
@@ -6271,12 +6272,16 @@ and mpat_to_info_map =
         sort: MPat,
         ctx,
         ancestors,
-        marks: [],
+        marks,
       }),
       m,
     );
   switch (mp_term.term) {
-  | Invalid(_)
+  | Invalid(token) => (
+      CoCtx.empty,
+      MPat(mp_term),
+      add_mpat_info(~marks=[BadToken(token)], m),
+    )
   | EmptyHole
   | Var(_) => (CoCtx.empty, MPat(mp_term), add_mpat_info(m))
   | MultiHole(tms) =>
