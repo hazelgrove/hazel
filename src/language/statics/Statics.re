@@ -3159,10 +3159,11 @@ and uexp_to_info_map_core =
             let fun_id = Exp.rep_id(def_elab);
             let def_elab =
               IdTagged.fresh_deterministic(fun_id, def_elab.term);
-            let (p_fix, def_elab) =
+            let (p_fix, def_elab, _) =
               fixpoint(
                 ctx,
-                ~ty=binder_typ(ctx, m, ty_p_ana, p_elab),
+                m,
+                ~whole=binder_typ(ctx, m, ty_p_ana, p_elab),
                 p_elab,
                 def_elab,
                 def.elab_syn_ty,
@@ -3320,11 +3321,7 @@ and uexp_to_info_map_core =
          on the binder: a label marked on the binder does not change it. Where a
          written type conflicts with ana, it is marked there, and the body
          need not be marked again for it. */
-      let body_ana =
-        refined_by_binder(~outermost=true, ctx, m_pat, ana, p_elab);
-      /* What its names have in the body, and so what it is of */
-      let fix_ty =
-        refined_by_binder(~outermost=false, ctx, m_pat, ana, p_elab);
+      let body_ana = refined_by_binder(ctx, m_pat, ana, p_elab);
       let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
@@ -3334,8 +3331,8 @@ and uexp_to_info_map_core =
          against, if another type inside that says something else. Where that
          does not fit ana, the binder is marked for it, and the fix only
          settles on ana. */
-      let (p_fix, body_elab) =
-        fixpoint(ctx, ~ty=fix_ty, p_elab, e_elab, e'.elab_syn_ty);
+      let (p_fix, body_elab, fix_ty) =
+        fixpoint(ctx, m_pat, ~whole=body_ana, p_elab, e_elab, e'.elab_syn_ty);
       add(
         ~elab_term=FixF(p_fix, body_elab, env) |> rewrap,
         ~casts=
