@@ -1159,9 +1159,7 @@ let in_segment = (covers, case, difference) =>
 
 let known_exceptions: list(exception_) = [
   {
-    /* A decimal point can join just one of its two numbers. When a
-       delimiter is already matched or has a hole beside it, entering
-       an empty pair can still leave two shards around a hole. */
+    /* An empty pair beside a hole can still leave two shards. */
 
     name: "a literal entered as separate tokens",
     covers: (_, difference) =>
@@ -1172,15 +1170,7 @@ let known_exceptions: list(exception_) = [
     shows: [Entering],
     examples: [
       (
-        example(leaf(E, "1.2"), ["1", ".2"], [2, 1]),
-        (Entering, Split_atom("1.2")),
-      ),
-      (
         example(leaf(E, "!()*"), ["!()", "*"], [2, 1]),
-        (Entering, Split_atom("()")),
-      ),
-      (
-        example(leaf(E, "(f())"), ["(f(", "))"], [2, 1]),
         (Entering, Split_atom("()")),
       ),
     ],
@@ -1798,13 +1788,17 @@ let unsettled = (~root, ~z: Zipper.t, seg) => {
                     i + 1,
                   )
                 ) {
-                | Some((_, Tile({ form: Compound(Parens), id, sort, _ })))
+                | Some((_, Tile({ id, sort, form, _ })))
                     when
-                      List.Assoc.mem(
-                        z.refractors.manuals,
-                        id,
-                        ~equal=Id.equal,
-                      ) =>
+                      (
+                        Poly.equal(form, Form.Compound(Parens))
+                        || Poly.equal(form, Form.Tok(Token.empty_tuple))
+                      )
+                      && List.Assoc.mem(
+                           z.refractors.manuals,
+                           id,
+                           ~equal=Id.equal,
+                         ) =>
                   Piece.mk_tile((Tok(Token.concave_hole_marker), sort), [])
                 | _ => p
                 }
@@ -3004,7 +2998,7 @@ let kept = {
       `Quick,
       () => {
         let z = enter(Typed, Zipper.init(), "^^probe(a +)");
-        Alcotest.(check(string))("text", "a +", String.strip(text(z)));
+        Alcotest.(check(string))("text", "(a +)", String.strip(text(z)));
         Alcotest.(check(int))(
           "probes",
           1,
@@ -3463,6 +3457,8 @@ let in_any_order = [
   entered_case(["(a ", "= type t = a ", "in a, types = a)"], [1, 3, 2]),
   entered_case(["(let ", "x = a ", "in a, b = a)"], [3, 1, 2]),
   entered_case(["if 1 ", "then a else 1"], [2, 1]),
+  entered_case(~speed=`Quick, ["1", ".2"], [2, 1]),
+  entered_case(~speed=`Quick, ["(f(", "))"], [2, 1]),
   entered_case(["hint a test a ", "end"], [2, 1]),
   entered_case(["hint a hint ", "test"], [2, 1]),
   /* Two symbols that make one, with a hole between them. */
@@ -3477,11 +3473,6 @@ let in_any_order = [
   entered_case(["(i", "n (x", ") a)"], [3, 2, 1]),
   /* What the fast parser reads otherwise. */
   entered_case(~entry=Pasted, ["of_alfa_exp ", "a end"], [2, 1]),
-  entered_case(~entry=Pasted, ["", "a::- b"], [1, 2]),
-  /* 2888/F39: two of its tokens are one when typed. */
-  entered_case(~entry=Pasted, ["", "1+-2"], [1, 2]),
-  entered_case(~entry=Pasted, ["", "1*-2"], [1, 2]),
-  entered_case(~entry=Pasted, ["", "a&&!b"], [1, 2]),
   /* And a word that is a derivation's keyword. */
   entered_case(~entry=Pasted, ["of_prop ", "a end"], [2, 1]),
   entered_case(~entry=Pasted, ["of_ctx ", "a end"], [2, 1]),
@@ -3495,22 +3486,47 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["", "1 : { let x : Int; type t }"], [1, 2]),
 ];
 
-/* 2888/F47: strings that Menhir has and typing does not. */
+/* Paste preserves the reading of the supplied text. */
 let pasted_strings = {
+  let check_paste = (text, expected) => {
+    let z = enter(Pasted, Zipper.init(), text);
+    Alcotest.(check(EditingPrelude.segment))(
+      expected,
+      holes_first(read_whole(expected)),
+      holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+    );
+  };
   let pasted_case = (name, text, expected) =>
+    Alcotest.test_case(name, `Quick, () => check_paste(text, expected));
+  /* #2884 rejects operators the editor would join. The unspaced text
+     falls back to typing. With a space Menhir reads both operators. */
+  let operator_case = (name, joined, apart) =>
     Alcotest.test_case(
       name,
       `Quick,
       () => {
-        let z = enter(Pasted, Zipper.init(), text);
-        Alcotest.(check(EditingPrelude.segment))(
-          expected,
-          holes_first(read_whole(expected)),
-          holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
-        );
+        check_paste(joined, joined);
+        check_paste(apart, apart);
       },
     );
   [
+    operator_case("negative definition", "let x=-1 in x", "let x= -1 in x"),
+    operator_case("negative list item", "[1,-2]", "[1, -2]"),
+    operator_case("negative tuple item", "(1,-2)", "(1, -2)"),
+    operator_case(
+      "negative function body",
+      "(fun x->-x)(2)",
+      "(fun x-> -x)(2)",
+    ),
+    operator_case(
+      "negative case body",
+      "case 1|x=>-x end",
+      "case 1|x=> -x end",
+    ),
+    operator_case("negative summand", "1+-2", "1+ -2"),
+    operator_case("negative factor", "1*-2", "1* -2"),
+    operator_case("negation", "a&&!b", "a&& !b"),
+    operator_case("negative tail", "a::- b", "a:: - b"),
     pasted_case("with an escaped quote: as typed", {|"a\"b"|}, {|"a\"b"|}),
     pasted_case(
       "over two lines: no string, as typed",
@@ -4013,6 +4029,173 @@ let check_trigger = ((left, right, actions, name, arg)) => {
 
 /* An invocation decorates the same operand even beside a tighter
    operator. Compare the terms both while pinned and after removal. */
+let probe_term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+let load_probe = s =>
+  PersistentZipper.parse_text(~source="probe", ~root=Exp, s)
+  |> Option.value_exn;
+let probe_examples = {
+  let read = text => enter(Typed, Zipper.init(), text);
+  /* Surroundings, invocation and the plain operand on entry and load. */
+  let sum = "^^probe(a + b)";
+  let inner = "^^probe(a + ^^probe(b * c))";
+  let outer = "^^statics(^^probe(1 + 2) + 3)";
+  let entries = [
+    ("", "^^probe(a=1, b=2)", ".a", "(a=1, b=2)", "(a=1, b=2)"),
+    (
+      "",
+      "^^probe(fun x -> x + 1)",
+      "(3)",
+      "(fun x -> x + 1)",
+      "(fun x -> x + 1)",
+    ),
+    ("", sum, "(3)", "(a + b)", "(a + b)"),
+    ("", sum, " (3)", "(a + b)", "(a + b)"),
+    (
+      "let g = ",
+      "^^probe(fun x -> x + 1)",
+      "(3) in g",
+      "(fun x -> x + 1)",
+      "(fun x -> x + 1)",
+    ),
+    ("", sum, " * 3", "(a + b)", "(a + b)"),
+    ("", sum, ".x", "(a + b)", "(a + b)"),
+    ("", sum, "**3", "(a + b)", "(a + b)"),
+    ("", sum, ": Int", "(a + b)", "(a + b)"),
+    ("", sum, "@<Int>", "(a + b)", "(a + b)"),
+    ("", "^^probe(1 + 2)", " * 3", "(1 + 2)", "(1 + 2)"),
+    ("let x = ", "^^probe(1 + 2)", "in x", "(1 + 2)", "1 + 2"),
+    ("let x = ", "^^probe(a)", "in x", "a", "a"),
+    ("", "^^probe(1)", "4", "1", "1"),
+    ("", "^^probe(a)", "word", "a", "a"),
+    ("if ", "^^probe(a == b)", "then 1 else 2", "(a == b)", "a == b"),
+    ("case x | _ => ", "^^probe(x + 1)", "end", "(x + 1)", "x + 1"),
+    ("", "^^probe(1 + 2)", "4", "(1 + 2)", "1 + 2"),
+    ("", sum, " && c", "(a + b)", "a + b"),
+    ("", sum, " |> c", "(a + b)", "a + b"),
+    ("", sum, " :: c", "(a + b)", "a + b"),
+    ("", "^^probe(a :: b)", " ++ c", "(a :: b)", "a :: b"),
+    ("let x = ", "^^probe(-a)", "", "(-a)", "-a"),
+    ("", inner, ".y", "(a + (b * c))", "(a + b * c)"),
+    ("", inner, "(3)", "(a + (b * c))", "(a + b * c)"),
+    ("", inner, "**d", "(a + (b * c))", "(a + b * c)"),
+    ("1 + ", "^^probe(2 * 3)", "", "(2 * 3)", "2 * 3"),
+    ("", "^^probe(1 + 2)", "(y)", "(1 + 2)", "(1 + 2)"),
+    ("", "^^probe(fun x -> x)", "(y)", "(fun x -> x)", "(fun x -> x)"),
+    ("", "^^probe(1 + 2)", ".x", "(1 + 2)", "(1 + 2)"),
+    ("", "^^probe(1 + 2)", "()", "(1 + 2)", "(1 + 2)"),
+    ("let f : ", "^^probe(A -> B)", "(C) = 1 in f", "(A -> B)", "(A -> B)"),
+    ("1, ", "^^probe(2, 3)", " ", "(2, 3)", "(2, 3)"),
+    ("2 * ", outer, "", "((1 + 2) + 3)", "(1 + 2 + 3)"),
+    ("5 - ", outer, "", "((1 + 2) + 3)", "(1 + 2 + 3)"),
+    ("g ", "^^probe(())", "", "()", "()"),
+    ("f ", "^^probe(())", "", "()", "()"),
+    ("", "^^probe(f(2))", "(3)", "f(2)", "f(2)"),
+    ("", "^^probe(f())", " * 3", "f()", "f()"),
+    ("", "^^probe(a + f(2))", "(3)", "(a + f(2))", "(a + f(2))"),
+    ("(", "^^probe(p=[8])", ", q=2)", "p=[8]", "p=[8]"),
+    ("f ", "^^probe((1))", "", "(1)", "(1)"),
+    ("f ", "^^probe(23 + 4)", "", "(23 + 4)", "(23 + 4)"),
+    ("", "^^probe((1 + 2))", "", "(1 + 2)", "(1 + 2)"),
+    ("let y = f ", "^^probe(1 + 2)", " in let ", "(1 + 2)", "(1 + 2)"),
+    ("[f ", "^^probe(1 + 2)", ", ", "(1 + 2)", "(1 + 2)"),
+  ];
+  List.map(
+    entries,
+    ~f=((before, probe, after, written, loaded)) => {
+      let text = before ++ probe ++ after;
+      Alcotest.test_case(
+        text,
+        `Quick,
+        () => {
+          let typed = read(text);
+          let check = (~plain=written, via, z) => {
+            if (String.equal(after, "4")
+                || List.mem(["f ", "g "], before, ~equal=String.equal)) {
+              Alcotest.(check(bool))(
+                "missing operator",
+                true,
+                String.is_substring(
+                  MarkerParse.to_text(z),
+                  ~substring=Token.concave_hole_marker,
+                ),
+              );
+            };
+            Alcotest.(check(bool))(
+              "pinned",
+              true,
+              !List.is_empty(z.refractors.manuals),
+            );
+            let removed = perform(z, Probe(RemoveAll));
+            Alcotest.(check(string))(
+              via,
+              text,
+              Printer.of_zipper(~holes="", ~concave_holes="", z),
+            );
+            Alcotest.(check(string))(
+              via,
+              before ++ plain ++ after,
+              print(Zipper.zip(removed)),
+            );
+            Alcotest.(check(bool))(
+              "same term",
+              true,
+              Test_MenhirFuzz.equal_terms(probe_term(typed), probe_term(z)),
+            );
+            Alcotest.(check(bool))(
+              "removal",
+              true,
+              Exp.fast_equal(probe_term(z), probe_term(removed)),
+            );
+          };
+          check("type", typed);
+          check("paste", enter(Pasted, Zipper.init(), text));
+          check(
+            "paste suffix",
+            enter(Pasted, read(before ++ probe), after),
+          );
+          check(~plain=loaded, "load", load_probe(text));
+          check(
+            ~plain=loaded,
+            "reload",
+            load_probe(MarkerParse.to_text(typed)),
+          );
+          if (String.equal(text, "g ^^probe(())")) {
+            check(
+              "delete +",
+              read("g + ^^probe(())")
+              |> move_to(2)
+              |> select_until(2, 4)
+              |> perform(_, Destruct(Local(Left, ByChar))),
+            );
+          };
+          if (String.equal(text, "f ^^probe(23 + 4)")) {
+            check(
+              "reclose",
+              perform(typed, Destruct(Local(Left, ByChar)))
+              |> perform(_, Insert(")")),
+            );
+          };
+          if (String.equal(text, "^^probe(1 + 2) * 3")) {
+            check(
+              "over +",
+              read("^^probe(1 + 2) + 3")
+              |> move_to(8)
+              |> select_until(8, 9)
+              |> enter(Pasted, _, "*"),
+            );
+          };
+          if (String.equal(text, "let x = ^^probe(-a)")) {
+            check(
+              "before",
+              read(probe) |> move_to(0) |> enter(Typed, _, before),
+            );
+          };
+        },
+      );
+    },
+  );
+};
+
 let probe_operands = {
   open QCheck.Gen;
   let gen = {
@@ -4033,6 +4216,17 @@ let probe_operands = {
                 ("f ", ""),
                 ("", ""),
                 ("", " + 3"),
+                ("", "(3)"),
+                ("", " (3)"),
+                ("", ".x"),
+                ("", "**3"),
+                ("", " && c"),
+                ("", " |> c"),
+                ("", " :: c"),
+                ("", " ++ c"),
+                ("", "word"),
+                ("let x = ", "in x"),
+                ("if ", "then 1 else 2"),
               ]);
             (l, arg, r);
           },
@@ -4040,6 +4234,7 @@ let probe_operands = {
         (
           1,
           oneof_list([
+            ("let x = ", "a", "in x"),
             ("let f = fun ", "a : Int", " -> a in f(2)"),
             ("case [1] | ", "a::b", " => a | _ => 0 end"),
             ("let ", "x :: y", " = [1] in x"),
@@ -4053,6 +4248,7 @@ let probe_operands = {
       oneof_list([
         ("", "", keys(text ++ ")" ++ r)),
         ("", "", [Action.Paste(text ++ ")" ++ r)]),
+        (text ++ ")", "", String.is_empty(r) ? [] : [Action.Paste(r)]),
         (l, r, [Action.Paste(name ++ "(" ++ arg ++ ")")]),
         (l, "(" ++ arg ++ ")" ++ r, keys(name)),
         (text, "", [Action.Put_down] @ keys(r)),
@@ -4067,55 +4263,61 @@ let probe_operands = {
     "a probe preserves its operand",
     QCheck.make(gen, ~print=show),
     (((prefix, arg, suffix), invoked, l, r, actions)) => {
-      let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
       let read = text => enter(Typed, Zipper.init(), text);
       let grouped = "(" ++ arg ++ ")";
       let adjacent = String.equal(prefix, "f ");
-      /* The oracle reads both spellings independently. Adjacent
-         operands need an operator hole, never application. */
-      let expected =
+      let grouped =
         adjacent
           ? Zipper.unzip(
-              Zipper.zip(read("f"))
+              Zipper.zip(read(prefix))
               @ [Piece.mk_grout(Concave)]
               @ Zipper.zip(read(grouped)),
             )
           : read(prefix ++ grouped ++ suffix);
-      let same = z => Test_MenhirFuzz.equal_terms(term(expected), term(z));
-      let target =
-        !adjacent && same(read(prefix ++ arg ++ suffix)) ? arg : grouped;
-      let plain = prefix ++ target ++ suffix;
-      let reference = read(plain);
+      /* Remove only the argument's pair. Reading the concatenated
+         strings would fuse its last token with the following word. */
+      let bare =
+        Zipper.MapPiece.go(
+          p =>
+            switch ((p: Piece.t)) {
+            | Tile({ form: Compound(Parens), children: [inner], _ })
+                when String.equal(print(inner), arg) => inner
+            | _ => [p]
+            },
+          grouped,
+        );
+      let same = z =>
+        Test_MenhirFuzz.equal_terms(probe_term(grouped), probe_term(z));
+      let expected = String.equal(arg, "a") ? bare : grouped;
+      let loaded = !adjacent && same(bare) ? bare : expected;
       let z = read(l ++ r) |> move_to(String.length(l));
       let z = List.fold(actions, ~init=z, ~f=perform);
-      let load = s =>
-        PersistentZipper.parse_text(~source="probe", ~root=Exp, s)
-        |> Option.value_exn;
       List.for_all(
-        [z, load(invoked), load(MarkerParse.to_text(z))],
-        ~f=(z: Zipper.t) => {
+        [
+          (expected, z),
+          (loaded, load_probe(invoked)),
+          (loaded, load_probe(MarkerParse.to_text(z))),
+        ],
+        ~f=((reference, z: Zipper.t)) => {
           let removed = perform(z, Probe(RemoveAll));
-          let shown = print(Zipper.zip(z));
           List.length(z.refractors.manuals) == 1
           && String.equal(Printer.of_zipper(~concave_holes="", z), invoked)
-          && String.equal(shown, plain)
+          && EditingPrelude.equal_segment(
+               Zipper.zip(reference),
+               Zipper.zip(z),
+             )
           && List.is_empty(removed.refractors.manuals)
-          && String.equal(print(Zipper.zip(removed)), plain)
+          && EditingPrelude.equal_segment(
+               Zipper.zip(reference),
+               Zipper.zip(removed),
+             )
           && same(z)
-          && same(removed)
+          && Exp.fast_equal(probe_term(z), probe_term(removed))
           && Option.is_none(unsettled(~root=Exp, ~z, Zipper.zip(z)))
-          && (
-            adjacent
-            || EditingPrelude.equal_segment(
-                 Zipper.zip(reference),
-                 Zipper.zip(z),
-               )
-          )
           || QCheck.Test.fail_reportf(
-               "expected %s in %s, got %s (%s), removed %s",
-               plain,
+               "expected %s in %s, got %s, removed %s",
+               MarkerParse.to_text(reference),
                invoked,
-               shown,
                MarkerParse.to_text(z),
                MarkerParse.to_text(removed),
              );
@@ -4421,6 +4623,18 @@ let suggestions = {
         );
         let z = after(suggest("(¦", "1)"), [Buffer(Accept)]);
         Alcotest.(check(string))("accepted", "(1)", print(Zipper.zip(z)));
+        let compound = "^^probe(1 + 2) * 3";
+        let z = after(suggest("¦", compound), [Buffer(Accept)]);
+        Alcotest.(check(string))(
+          "accepted group",
+          "(1 + 2) * 3",
+          print(Zipper.zip(z)),
+        );
+        Alcotest.(check(string))(
+          "accepted probe",
+          compound,
+          MarkerParse.to_text(z),
+        );
         let z = after(suggest("¦", "^^probe(1) + 2"), [Buffer(Accept)]);
         Alcotest.(check(string))(
           "probe",
@@ -4440,7 +4654,115 @@ let tests = [
     "Typing Order: Triggers",
     triggers
     @ probe_operands
+    @ probe_examples
     @ [
+      Alcotest.test_case(
+        "a module probe sees its whole expression", `Quick, () =>
+        List.iter(
+          [("let x = 2 * ", ""), ("let x = ", " * 5")],
+          ~f=((l, r)) => {
+            let probe = "^^probe(1 + 3)";
+            let source = l ++ probe ++ r;
+            let read = text =>
+              Parser.to_zipper(~root=Mod, text) |> Option.value_exn;
+            let start = read(l ++ r) |> move_to(String.length(l));
+            let paste = (z, s) =>
+              perform_at(
+                ~root=Mod,
+                ~syntax=CachedSyntax.init(z),
+                z,
+                Paste(s),
+              );
+            let loaded =
+              PersistentZipper.parse_text(~root=Mod, ~source="module", source)
+              |> Option.value_exn;
+            List.iter(
+              [
+                read(source),
+                paste(Zipper.init(), source),
+                paste(start, probe),
+                loaded,
+              ],
+              ~f=z => {
+                Alcotest.(check(string))(
+                  "target",
+                  source,
+                  MarkerParse.to_text(z),
+                );
+                Alcotest.(check(string))(
+                  "pair",
+                  l ++ "(1 + 3)" ++ r,
+                  print(Zipper.zip(z)),
+                );
+              },
+            );
+          },
+        )
+      ),
+      Alcotest.test_case(
+        "the assistant inserts a probed sum",
+        `Quick,
+        () => {
+          let slow =
+            CompositionGo.Local.PerformUtils.introduce(
+              ~fast=false,
+              Zipper.init(),
+              "^^probe(1 + 2) * 3",
+            )
+            |> Result.ok
+            |> Option.value_exn;
+          Alcotest.(check(string))(
+            "slow",
+            "^^probe(1 + 2) * 3",
+            MarkerParse.to_text(slow),
+          );
+          let z =
+            Test_AgentTools.run_agent_action(
+              "let a = 1 in a",
+              Update(Definition, "a", "^^probe(1 + 2) * 3"),
+            )
+            |> Result.ok
+            |> Option.value_exn;
+          Alcotest.(check(string))(
+            "written",
+            "let a = (1 + 2) * 3 in a",
+            print(Zipper.zip(z)),
+          );
+          Alcotest.(check(string))(
+            "saved",
+            "let a = ^^probe(1 + 2) * 3 in a",
+            MarkerParse.to_text(z),
+          );
+        },
+      ),
+      Alcotest.test_case(
+        "a changed operator needs no second pair",
+        `Quick,
+        () => {
+          let z =
+            enter(Typed, Zipper.init(), "^^probe(1 + 2)")
+            |> move_to(3)
+            |> select_until(3, 4)
+            |> enter(Pasted, _, "*");
+          Alcotest.(check(string))(
+            "saved",
+            "^^probe(1 * 2)",
+            MarkerParse.to_text(z),
+          );
+        },
+      ),
+      Alcotest.test_case(
+        "a copy of a probed group prints the same text",
+        `Quick,
+        () => {
+          let z = enter(Typed, Zipper.init(), "^^probe(1 + 2)");
+          Alcotest.(check(string))(
+            "copy",
+            MarkerParse.to_text(z),
+            MarkerParse.to_text(Zipper.refresh_ids(z)),
+          );
+        },
+      ),
       Alcotest.test_case("holes and nested probe arguments", `Quick, () =>
         List.iter(
           [
