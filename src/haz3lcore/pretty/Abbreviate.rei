@@ -9,6 +9,9 @@ let abbreviate_exp:
   (~render: Exp.t => (Segment.t, int), ~available: int=?, Exp.t) =>
   (Exp.t, Segment.t, int);
 
+/** The same probe value without a width limit, including runtime names. */
+let full_value: Exp.t => Exp.t;
+
 /* Whether the first characters of a decimal show its size */
 let shows_size: string => bool;
 /** A number's text cut to `width` columns, so that it still shows its size */

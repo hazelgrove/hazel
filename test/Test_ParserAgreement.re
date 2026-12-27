@@ -129,16 +129,13 @@ let verdict = (text: string): verdict =>
    has, so that forms meet at every precedence, then changed at a few tokens,
    and with gaps left out or added. Each token carries the gap before it. */
 let print_loose = (e: AST.exp): string =>
-  Conversion.Exp.of_menhir_ast(e)
-  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-  |> Exp.map_term(~f_exp=Test_ParserPieces.strip_error_hole)
-  |> ExpToSegment.exp_to_segment(
-       ~settings={
-         ...ExpToSegment.Settings.editable(~inline=true),
-         parenthesization: Structural,
-       },
-     )
-  |> Printer.of_segment(~holes="?", ~refractors=[]);
+  QCheck_Util.print_generated(
+    ~settings={
+      ...ExpToSegment.Settings.editable(~inline=true),
+      parenthesization: Structural,
+    },
+    e,
+  );
 
 let gen_changed_term = (~fuel=?, ()) => {
   open QCheck.Gen;

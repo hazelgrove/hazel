@@ -22,6 +22,3 @@ let budget_for_width:
 let wider_budget: (ProjectorBase.utility, ~budget: int, Language.Exp.t) => int;
 let narrower_budget:
   (ProjectorBase.utility, ~budget: int, Language.Exp.t) => int;
-
-/* Exposed for the resize law on all three abbreviated sorts. */
-let passing_boundary: (int => bool, int, int) => int;

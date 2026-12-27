@@ -656,13 +656,9 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Only recovery is capped. Before typing, reject runs too long to
-       reach a blank (6,406 chars in 62 ms, JS, #3585). Keep the limit
-       between actual cuts too. Several long runs can still stall the page.
-       The longest waits measured were 17 s to refuse a malformed
-       module with blanks but no cut and 194 s
-       to accept five compact sums just under 3,000 chars each followed
-       by a module. Each such sum still takes quadratic work. */
+    /* Only recovery is capped. Long definitions with frequent cuts
+       can fit, but all stretches together must cost at most as much
+       as 3,000 typing steps without a cut (Parser.read). */
     let max_chunk_chars = 18000;
     let max_uncut = 3000;
     /* When the batch parser rejected the chunk, its position-bearing
@@ -912,8 +908,8 @@ module Local = {
           ),
         );
       } else {
-        switch (Parser.to_segment(~max_uncut, code, ~root)) {
-        | Some(segment)
+        switch (Parser.to_segment_result(~max_uncut, code, ~root)) {
+        | Ok(segment)
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -921,16 +917,19 @@ module Local = {
               ++ reserved_word_note(code),
             ),
           )
-        | Some(segment) =>
-          Ok(splice(~d=Left, ~root=splice_root, z, segment))
-        | None =>
+        | Ok(segment) => Ok(splice(~d=Left, ~root=splice_root, z, segment))
+        | Error(Budget_exceeded) =>
+          Error(
+            Action.Failure.Composition_action_failure(
+              "This edit exceeds the recovery budget. Please split it into smaller edits."
+              ++ reserved_word_note(code)
+              ++ parse_hint(),
+            ),
+          )
+        | Error(Typing_failed) =>
           Error(
             Action.Failure.Composition_action_failure(
               "Inserted code failed to parse."
-              ++ (
-                String.length(code) > max_uncut
-                  ? " Try splitting the edit into smaller pieces." : ""
-              )
               ++ reserved_word_note(code)
               ++ parse_hint(),
             ),

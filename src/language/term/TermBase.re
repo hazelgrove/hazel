@@ -1555,6 +1555,8 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let any_map_term =
