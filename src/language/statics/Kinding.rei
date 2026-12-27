@@ -25,7 +25,8 @@ let recursive_body: (Ctx.t, TPat.t, list(TPat.t), TypKind.t, Typ.t) => Typ.t;
 /* [ty] with every ill-kinded type application replaced by `?`, so a kind
    error marked where it is written does not cascade into a type mismatch
    on the term it annotates. With [any_kind] (default false), [ty] is a
-   definition, which may itself be a type function. Each `?` holds the type function it replaces (Typ.ill_kinded).
+   definition, which may itself be a type function. Each `?` holds the type
+   function it replaces (Typ.ill_kinded).
    Signatures become the tuple types they stand for (Typ.desugar_sig).
 
    A written type is reduced or normalized only once it has been through here:
