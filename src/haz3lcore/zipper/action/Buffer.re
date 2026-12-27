@@ -23,7 +23,12 @@ let set_llm_buffer = (z: Zipper.t, response: string, ~root): Zipper.t =>
       /* Accept pastes what is shown. Put probe invocations back in
          the suggestion so they travel with it, without pinning anything
          in the user's program until accepted. */
-      snd(Triggers.refractor_seg_to_seg(res.refractors.manuals, Zipper.zip(res)));
+      snd(
+        Triggers.refractor_seg_to_seg(
+          res.refractors.manuals,
+          Zipper.zip(res),
+        ),
+      );
     }
   ) {
   | None => z

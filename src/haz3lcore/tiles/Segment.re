@@ -1578,7 +1578,8 @@ let take_back = (seg: t): t => {
             Poly.equal(
               Tile.label(t),
               [Tile.token(shard, Tile.l_shard(shard))],
-            ) && Id.equal(t.id, freed_id(shard)) => (
+            )
+            && Id.equal(t.id, freed_id(shard)) => (
           Tile.l_shard(shard) > 1 ? [owed_by(shard), ...owed] : owed,
           [Piece.Tile(shard), ...acc],
           true,

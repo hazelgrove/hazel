@@ -40,9 +40,16 @@ let caret_to_start = (z: t): t => {
 /* During completion and regrouting a protected operand hole must count
    as an operand in its own right. Keep its id through the substitution. */
 let protect_hole = (g: Grout.t): Piece.t =>
-  Tile({id: g.id, form: Tok(Token.implicit_hole_marker), sort: Exp, shards: [0], children: []});
+  Tile({
+    id: g.id,
+    form: Tok(Token.implicit_hole_marker),
+    sort: Exp,
+    shards: [0],
+    children: [],
+  });
 
-let has_manual = (z: t, id) => List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal);
+let has_manual = (z: t, id) =>
+  List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal);
 
 /* The i in "let x = ^^probe() in x" briefly occupies the same operand
    position as the hole. Leave a missing operator between them until the
@@ -54,19 +61,31 @@ let keep_probed_holes = (f, z: t) =>
     let holes = ref(Id.Map.empty);
     let protect = (p: Piece.t) =>
       switch (p) {
-      | Grout({shape: Convex, _} as g) when has_manual(z, g.id) =>
+      | Grout({ shape: Convex, _ } as g) when has_manual(z, g.id) =>
         holes := Id.Map.set(holes^, ~key=g.id, ~data=p);
         [protect_hole(g)];
       | _ => [p]
       };
     let z = f(MapPiece.go(protect, z));
-    Id.Map.is_empty(holes^) ? z : MapPiece.go(p =>
-      [Option.value(Id.Map.find(holes^, Piece.id(p)), ~default=p)], z);
+    Id.Map.is_empty(holes^)
+      ? z
+      : MapPiece.go(
+          p =>
+            [Option.value(Id.Map.find(holes^, Piece.id(p)), ~default=p)],
+          z,
+        );
   };
 
 let regrout = (d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
-  keep_probed_holes((z: t) => {...z, relatives: Relatives.regrout(d,z.relatives)}, z);
+  keep_probed_holes(
+    (z: t) =>
+      {
+        ...z,
+        relatives: Relatives.regrout(d, z.relatives),
+      },
+    z,
+  );
 };
 
 let remold = (z: t, ~root): t => {
@@ -178,30 +197,52 @@ let reopen_pair = (z: t): Relatives.t => {
     List.nth_exn(Ancestor.label(a), List.hd_exn(snd(a.shards)));
   let rec release = (t: Tile.t, rs: Relatives.t): Relatives.t =>
     switch (rs.ancestors) {
-    | [(a, outside), ...ancestors] when Tile.effective_label(t) == [next(a)] =>
+    | [(a, outside), ...ancestors]
+        when Tile.effective_label(t) == [next(a)] =>
       let (left, right) = Ancestor.disassemble(a);
-      let right = [Piece.Tile({...t, id: Id.mk()}), ...List.tl_exn(right)];
+      let right = [
+        Piece.Tile({
+          ...t,
+          id: Id.mk(),
+        }),
+        ...List.tl_exn(right),
+      ];
       let siblings = Siblings.concat([rs.siblings, (left, right), outside]);
       List.is_empty(List.tl_exn(snd(a.shards)))
-        ? release(t, {siblings, ancestors}) : {siblings, ancestors};
+        ? release(
+            t,
+            {
+              siblings,
+              ancestors,
+            },
+          )
+        : {
+          siblings,
+          ancestors,
+        };
     | _ => rs
     };
   switch (rs.ancestors) {
   | [] => rs
   | [(a, _), ..._] =>
     let tok = next(a);
-    let matches = fun
+    let matches = (
+      fun
       | Piece.Tile(t) => Tile.effective_label(t) == [tok]
-      | _ => false;
-    let (l,r) = rs.siblings;
-    switch (switch (z.caret, r) {
+      | _ => false
+    );
+    let (l, r) = rs.siblings;
+    switch (
+      switch (z.caret, r) {
       | (Inner(_), [p, ..._]) when matches(p) => Some(p)
       | _ => List.find(l, ~f=matches)
-    }) {
-    | Some(Tile(t)) when List.is_empty(Siblings.local_missing_shards(rs.siblings)) =>
+      }
+    ) {
+    | Some(Tile(t))
+        when List.is_empty(Siblings.local_missing_shards(rs.siblings)) =>
       release(t, rs)
     | _ => rs
-    }
+    };
   };
 };
 

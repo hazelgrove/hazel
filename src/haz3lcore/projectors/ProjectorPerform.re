@@ -63,7 +63,9 @@ let migrate_refractor = (from_id: Id.t, to_id: Id.t, z: Zipper.t): Zipper.t =>
   | None => z
   | Some(entry) =>
     z
-    |> ZipperBase.update_manuals(List.Assoc.remove(_, from_id, ~equal=Id.equal))
+    |> ZipperBase.update_manuals(
+         List.Assoc.remove(_, from_id, ~equal=Id.equal),
+       )
     |> ZipperBase.add_manual(~model=entry.model, to_id, entry.kind)
   };
 

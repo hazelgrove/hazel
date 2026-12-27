@@ -242,8 +242,7 @@ let go_local =
     (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
   /* a projector is taken away by backspace right after it, not by deleting
      what comes next */
-  let stripped =
-    d == Left && z.caret == Outer ? Triggers.destruct(z) : None;
+  let stripped = d == Left && z.caret == Outer ? Triggers.destruct(z) : None;
   switch (stripped) {
   | Some(z) => Some(z)
   | None =>

@@ -187,18 +187,21 @@ let has_multishard_right_sibling = (z: t): bool =>
  * first `:` has a hole after it, and so is `->` when its `-` comes last. */
 let step_over_hole = (char: string, z: t): t => {
   let joins = (d, z, join) =>
-    Option.exists(neighbor_token(d, z), ~f=t => Token.is_potential_token(join(t)));
+    Option.exists(neighbor_token(d, z), ~f=t =>
+      Token.is_potential_token(join(t))
+    );
   let step = d => move(d, z) |> Option.value(~default=z);
   z.caret == Outer && Token.is_potential_operator(char)
     ? switch (Siblings.neighbors(z.relatives.siblings)) {
-      | (Some(Grout({shape: Convex, spaces: 0, _})), _) =>
+      | (Some(Grout({ shape: Convex, spaces: 0, _ })), _) =>
         let left = step(Left);
         joins(Left, left, Token.append(_, char)) ? left : z;
-      | (_, Some(Grout({shape: Convex, spaces: 0, _}))) =>
+      | (_, Some(Grout({ shape: Convex, spaces: 0, _ }))) =>
         /* Keep sibling_appendability's left bias, including when that
            neighbor is a delimiter of the enclosing form. */
         let right = step(Right);
-        !joins(Left, z, Token.append(_, char)) && joins(Right, right, Token.append(char))
+        !joins(Left, z, Token.append(_, char))
+        && joins(Right, right, Token.append(char))
           ? right : z;
       | _ => z
       }
@@ -230,7 +233,8 @@ let sibling_appendability = (char: string, z: t): appendability =>
 let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
   let owed = g => List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
   let protected = (g: Grout.t) =>
-    Zipper.has_manual(z, g.id) && Option.is_some(Zipper.find_missing_shard(char, z));
+    Zipper.has_manual(z, g.id)
+    && Option.is_some(Zipper.find_missing_shard(char, z));
   switch (Siblings.neighbors(z.relatives.siblings)) {
   | _ when Token.is_comment_delim(char) || Token.is_secondary(char) => (
       Id.mk(),
@@ -509,7 +513,8 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     (
       /* A tile completed by rescan has just taken a replacement for
          the selected shard. Its id still belongs to the outside. */
-      (Siblings.zip(z.relatives.siblings) @ Siblings.zip(outside.siblings))
+      Siblings.zip(z.relatives.siblings)
+      @ Siblings.zip(outside.siblings)
       |> Segment.incomplete_tiles
       |> List.map(~f=(t: Tile.t) => t.id)
     )
@@ -524,7 +529,11 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
               && List.mem(outer_ids, t.id, ~equal=Poly.equal) =>
           switch (Tile.effective_label(t)) {
           | [token] => Zipper.typed_piece(~id=Id.mk(), token, z, ~root)
-          | _ => Piece.Tile({...t, id: Id.mk()})
+          | _ =>
+            Piece.Tile({
+              ...t,
+              id: Id.mk(),
+            })
           }
         | p => p,
       content,

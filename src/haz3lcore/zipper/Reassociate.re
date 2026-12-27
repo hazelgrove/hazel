@@ -402,7 +402,9 @@ let repair_fresh_ids =
       | Projector(_) => ()
       }
     );
-    split^ ? None : Some(ListUtil.split_n(List.length(pre), Array.to_list(scope)));
+    split^
+      ? None
+      : Some(ListUtil.split_n(List.length(pre), Array.to_list(scope)));
   };
 
 /* The standard candidate-construction step over a flattened sibling scope:
@@ -506,13 +508,18 @@ let accept_candidate =
     |> Relatives.reassemble;
   let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
   if (should_accept_repair(base_stats, candidate_stats)) {
-    Zipper.settle(~was=Zipper.zip(z), ~root, ~d=Right, {
-      ...z,
-      relatives: {
-        siblings: local_relatives.siblings,
-        ancestors: local_relatives.ancestors @ outer_ancestors,
+    Zipper.settle(
+      ~was=Zipper.zip(z),
+      ~root,
+      ~d=Right,
+      {
+        ...z,
+        relatives: {
+          siblings: local_relatives.siblings,
+          ancestors: local_relatives.ancestors @ outer_ancestors,
+        },
       },
-    });
+    );
   } else {
     z;
   };
@@ -600,8 +607,10 @@ let go_request = (~root, z: t): t =>
          one layer reveals that an outer ancestor also needs work. */
       let (candidate, affected_ancestors, outer_ancestors) =
         switch (candidate) {
-        | Some(siblings) when siblings_have_incomplete(siblings)
-            && !List.is_empty(outer_ancestors) =>
+        | Some(siblings)
+            when
+              siblings_have_incomplete(siblings)
+              && !List.is_empty(outer_ancestors) =>
           let (siblings, more_affected, outer, more_fresh) =
             flatten_to_depth(
               ~fresh_map,
@@ -620,7 +629,13 @@ let go_request = (~root, z: t): t =>
       switch (candidate) {
       | None => z
       | Some(candidate_siblings) =>
-        accept_candidate(~base_scope, ~candidate_siblings, ~outer_ancestors, ~root, z)
+        accept_candidate(
+          ~base_scope,
+          ~candidate_siblings,
+          ~outer_ancestors,
+          ~root,
+          z,
+        )
       };
     } else {
       let cracked = crack_siblings(z.relatives.siblings);
@@ -673,16 +688,17 @@ let flatten_and_repair = (~root, z: t): t => {
       let result =
         switch (crack_rescan_repair(~explode=true, ~fresh_map, flattened)) {
         | None => z
-        | Some(candidate_siblings) => accept_candidate(
-          ~base_scope={
-            Relatives.siblings: z.relatives.siblings,
-            ancestors: affected_ancestors,
-          },
-          ~candidate_siblings,
-          ~outer_ancestors,
-          ~root,
-          z,
-        )
+        | Some(candidate_siblings) =>
+          accept_candidate(
+            ~base_scope={
+              Relatives.siblings: z.relatives.siblings,
+              ancestors: affected_ancestors,
+            },
+            ~candidate_siblings,
+            ~outer_ancestors,
+            ~root,
+            z,
+          )
         };
       !phys_equal(result, z) ? result : ascend(depth + 1);
     };

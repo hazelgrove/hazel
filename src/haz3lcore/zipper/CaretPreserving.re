@@ -7,29 +7,52 @@ open Language;
    directly. A neighbor outside the selection may have disappeared. */
 let restore_selection = (~before: t, seg, z: t) => {
   let ids = Id.Set.of_list(Segment.ids(seg));
-  let kept = List.filter(before.selection.content, ~f=p =>
-    Id.Set.mem(ids, Piece.id(p)));
+  let kept =
+    List.filter(before.selection.content, ~f=p =>
+      Id.Set.mem(ids, Piece.id(p))
+    );
   let matches = (a: Piece.t, b: Piece.t) =>
-    Id.equal(Piece.id(a), Piece.id(b)) &&
-    switch (a,b) {
-    | (Tile(a), Tile(b)) => List.equal(Int.equal, a.shards, b.shards)
-    | _ => true
-    };
+    Id.equal(Piece.id(a), Piece.id(b))
+    && (
+      switch (a, b) {
+      | (Tile(a), Tile(b)) => List.equal(Int.equal, a.shards, b.shards)
+      | _ => true
+      }
+    );
   let rec seek = (first, last, rs, acc) => {
     open OptUtil.Syntax;
     let* (p, rest) = Relatives.pop(Right, rs);
     if (List.is_empty(acc) && !matches(p, first)) {
-      seek(first, last, Relatives.push(Left,p,rest) |> Relatives.reassemble, []);
+      seek(
+        first,
+        last,
+        Relatives.push(Left, p, rest) |> Relatives.reassemble,
+        [],
+      );
     } else if (matches(p, last)) {
-      let content = Segment.reassemble(List.rev([p,...acc]));
-      Some({...z, relatives: rest, caret: before.caret, selection: {...before.selection, content}});
+      let content = Segment.reassemble(List.rev([p, ...acc]));
+      Some({
+        ...z,
+        relatives: rest,
+        caret: before.caret,
+        selection: {
+          ...before.selection,
+          content,
+        },
+      });
     } else {
-      seek(first, last, rest, [p,...acc]);
+      seek(first, last, rest, [p, ...acc]);
     };
   };
   switch (kept) {
   | [] => None
-  | [p,..._] => seek(fst(Piece.pop_l(p)), snd(Piece.pop_r(List.last_exn(kept))), z.relatives, [])
+  | [p, ..._] =>
+    seek(
+      fst(Piece.pop_l(p)),
+      snd(Piece.pop_r(List.last_exn(kept))),
+      z.relatives,
+      [],
+    )
   };
 };
 
@@ -160,9 +183,7 @@ let move_to_id =
 /* Reposition cursor after a transform, using layered fallback strategy:
    1. Try to find the exact piece the cursor was on (by ID)
    2. If deleted, find the rightmost "same-segment predecessor" that survives
-   3. Fall back to ancestor-based positioning
-
-   Returns (zipper, found_exact) where found_exact is true only if case 1 succeeded. */
+   3. Fall back to ancestor-based positioning. */
 let reposition_cursor =
     (
       z: t,
@@ -172,28 +193,23 @@ let reposition_cursor =
       ~d_init: Direction.t,
       ~caret_init: Caret.t,
     )
-    : (Zipper.t, bool) =>
+    : Zipper.t =>
   switch (move_to_id(d_init, caret_init, z, id_init)) {
-  | Some(z) => (
-      {
-        ...z,
-        caret: caret_init,
-      },
-      true,
-    )
+  | Some(z) => {
+      ...z,
+      caret: caret_init,
+    }
   | None =>
     let z = {
       ...z,
       caret: Outer,
     };
-    let z =
-      switch (move_to_predecessor(z, predecessor_ids)) {
-      | Some(z) => z
-      | None =>
-        List.find_map(ancestor_ids, ~f=move_to_id_anc(z))
-        |> Option.value(~default=z)
-      };
-    (z, false);
+    switch (move_to_predecessor(z, predecessor_ids)) {
+    | Some(z) => z
+    | None =>
+      List.find_map(ancestor_ids, ~f=move_to_id_anc(z))
+      |> Option.value(~default=z)
+    };
   };
 
 /* Apply a segment transformation while preserving caret position.
@@ -230,11 +246,19 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
   };
 
   let reposition = () =>
-    fst(reposition_cursor(z, ~predecessor_ids, ~ancestor_ids, ~id_init, ~d_init, ~caret_init));
+    reposition_cursor(
+      z,
+      ~predecessor_ids,
+      ~ancestor_ids,
+      ~id_init,
+      ~d_init,
+      ~caret_init,
+    );
   switch (before.selection) {
-  | {content: [], _}
-  | {mode: Buffer(_), _} => reposition()
-  | {mode: Normal, _} =>
-    restore_selection(~before, new_seg, z) |> Option.value_or_thunk(~default=reposition)
+  | { content: [], _ }
+  | { mode: Buffer(_), _ } => reposition()
+  | { mode: Normal, _ } =>
+    restore_selection(~before, new_seg, z)
+    |> Option.value_or_thunk(~default=reposition)
   };
 };

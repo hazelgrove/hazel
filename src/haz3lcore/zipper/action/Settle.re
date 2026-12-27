@@ -12,7 +12,8 @@ let at_form_delimiter = (z: Zipper.t): bool =>
     switch (Tile.label(t)) {
     | [] => false
     | [token] =>
-      String.equal(token, "->") || Option.is_some(Zipper.find_missing_shard(token, z))
+      String.equal(token, "->")
+      || Option.is_some(Zipper.find_missing_shard(token, z))
     | [_, _, ..._] => Tile.has_end(Left, t)
     }
   };
@@ -45,19 +46,22 @@ let around_caret =
 let without_gap = (z: Zipper.t) => {
   let gap = (p: Piece.t) =>
     switch (p) {
-    | Grout({shape: Concave, spaces: 0, id}) => !Zipper.has_manual(z,id)
+    | Grout({ shape: Concave, spaces: 0, id }) => !Zipper.has_manual(z, id)
     | _ => false
     };
-  let (l,r) = z.relatives.siblings;
-  switch (Siblings.neighbors((l,r))) {
-  | (Some(p), _) when gap(p) => Zipper.update_siblings(_ => (List.drop_last_exn(l),r), z)
-  | (_, Some(p)) when gap(p) => Zipper.update_siblings(_ => (l,List.tl_exn(r)), z)
+  let (l, r) = z.relatives.siblings;
+  switch (Siblings.neighbors((l, r))) {
+  | (Some(p), _) when gap(p) =>
+    Zipper.update_siblings(_ => (List.drop_last_exn(l), r), z)
+  | (_, Some(p)) when gap(p) =>
+    Zipper.update_siblings(_ => (l, List.tl_exn(r)), z)
   | _ => z
   };
 };
 
 /* Merge adjacent tokens, if possible, before settling the edit. */
-let merging = (~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t => {
+let merging =
+    (~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t => {
   let seam = deleted ? without_gap(z) : z;
   switch (Insert.will_merge(seam)) {
   | Some(_) =>
@@ -98,7 +102,15 @@ let around_selection =
       }
     };
   let (relatives, content) = take(([], selection.content), z.relatives, []);
-  {...z, caret, selection: {...selection, content}, relatives};
+  {
+    ...z,
+    caret,
+    selection: {
+      ...selection,
+      content,
+    },
+    relatives,
+  };
 };
 
 let go =
@@ -120,9 +132,12 @@ let go =
     /* Removing a probe invocation exposes its argument to a neighbor.
        Keep the two tokens distinct, whether pasted or typed. Regrouting
        supplies the missing operator when one is needed. */
-    let merge_tokens = merge_tokens &&
-      (phys_equal(was.refractors.manuals, z.refractors.manuals)
-       || List.is_empty(z.refractors.manuals));
+    let merge_tokens =
+      merge_tokens
+      && (
+        phys_equal(was.refractors.manuals, z.refractors.manuals)
+        || List.is_empty(z.refractors.manuals)
+      );
     let deleted = deleted || !List.is_empty(selected_code(was));
     let was = program(was);
     switch (selected_code(z)) {
@@ -134,7 +149,12 @@ let go =
           ...z,
           selection: Selection.empty,
         }
-        |> (merge_tokens ? merging(~deleted) : around_caret)(~was, ~settled, ~d, ~root)
+        |> (merge_tokens ? merging(~deleted) : around_caret)(
+             ~was,
+             ~settled,
+             ~d,
+             ~root,
+           )
         |> reassociate;
       {
         ...z,
@@ -152,8 +172,10 @@ let trigger = (~ci=None, z: Zipper.t, ~root): Zipper.t =>
     /* If removing the parentheses gives the root to an outer form
        (fun x ^^probe(-> 2)), leave the invocation visible. */
     switch (expanded.refractors.manuals) {
-    | [(id, _), ..._] when !phys_equal(expanded.refractors, z.refractors)
-        && !List.mem(Segment.ids(program(after)), id, ~equal=Id.equal) => z
+    | [(id, _), ..._]
+        when
+          !phys_equal(expanded.refractors, z.refractors)
+          && !List.mem(Segment.ids(program(after)), id, ~equal=Id.equal) => z
     | _ => after
     };
   };

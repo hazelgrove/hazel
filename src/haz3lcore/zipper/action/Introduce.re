@@ -262,18 +262,29 @@ module Make =
   };
 
   let add_segment_to_zipper = (move_left, id, seg, z: Zipper.t) => {
-    let owed = List.concat_map(z.selection.content, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Grout(g) => List.map(Grout.owed_spaces(g), ~f=Piece.secondary)
-      | _ => []
-      });
+    let owed =
+      List.concat_map(z.selection.content, ~f=(p: Piece.t) =>
+        switch (p) {
+        | Grout(g) => List.map(Grout.owed_spaces(g), ~f=Piece.secondary)
+        | _ => []
+        }
+      );
     let seg = owed @ seg;
     /* Keep existing spacing except where the two tokens would lex as
        one (infun, thenfun, funA). A parent delimiter counts too. */
-    let (l, r) = Zipper.generalized_neighbors({...z, selection: Selection.empty});
+    let (l, r) =
+      Zipper.generalized_neighbors({
+        ...z,
+        selection: Selection.empty,
+      });
     let gap = (l, r) =>
-      switch (Option.bind(l, ~f=SpaceNormalize.last_token), Option.bind(r, ~f=SpaceNormalize.first_token)) {
-      | (Some(a), Some(b)) when SpaceNormalize.joins(a,b) => [SpaceNormalize.space()]
+      switch (
+        Option.bind(l, ~f=SpaceNormalize.last_token),
+        Option.bind(r, ~f=SpaceNormalize.first_token),
+      ) {
+      | (Some(a), Some(b)) when SpaceNormalize.joins(a, b) => [
+          SpaceNormalize.space(),
+        ]
       | _ => []
       };
     let seg = gap(l, List.hd(seg)) @ seg @ gap(List.last(seg), r);

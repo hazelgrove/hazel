@@ -80,8 +80,7 @@ let faults = (z: Zipper.t): list(string) => {
       selection_deletions;
     } else {
       Option.is_some(inner_caret(z))
-        ? deletions
-        : Test_RoundtripFuzz.deletions(Right);
+        ? deletions : Test_RoundtripFuzz.deletions(Right);
     };
   let projector_faults =
     switch (List.last(fst(z.relatives.siblings))) {

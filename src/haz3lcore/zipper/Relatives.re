@@ -212,11 +212,7 @@ let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
       );
     (
       set_free(~opened, pre, Ancestors.sort(root, ancestors)),
-      set_free(
-        ~opened=was_opened @ opened,
-        suf,
-        right,
-      ),
+      set_free(~opened=was_opened @ opened, suf, right),
     );
   };
   let rec around = (ancestors: Ancestors.t): Ancestors.t =>
@@ -228,10 +224,19 @@ let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
       ]
     };
   /* As in Segment.set_free, a label does not set the sort after it. */
-  let right = switch (sort(~root, {siblings, ancestors})) {
+  let right =
+    switch (
+      sort(
+        ~root,
+        {
+          siblings,
+          ancestors,
+        },
+      )
+    ) {
     | Label => Ancestors.sort(root, ancestors)
     | other => other
-  };
+    };
   let rs = {
     siblings: beside(siblings, ancestors, right),
     ancestors: around(ancestors),

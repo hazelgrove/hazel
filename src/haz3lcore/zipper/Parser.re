@@ -482,7 +482,8 @@ let fast_paste =
       | None => Error("typed, it has other tokens")
       | Some(segment) =>
         Ok(
-          Zipper.insert_segment(z, segment) |> Triggers.apply_refractors(refractors),
+          Zipper.insert_segment(z, segment)
+          |> Triggers.apply_refractors(refractors),
         )
       }
     }

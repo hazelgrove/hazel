@@ -375,9 +375,13 @@ let resolve =
     let clipboard = StringUtil.unix_linebreaks(clipboard);
     /* Snapshot the kept characters only once. The comment indenter
        identifies pasted pieces by the ids absent from that snapshot. */
-    let z = Zipper.has_char_selection(z)
-      && !(String.contains(clipboard, '\n') && Zipper.within_string_or_label(z))
-      ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
+    let z =
+      Zipper.has_char_selection(z)
+      && !(
+           String.contains(clipboard, '\n')
+           && Zipper.within_string_or_label(z)
+         )
+        ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     (Paste(clipboard), z);
   | _ => (a, z)
   };
@@ -736,7 +740,8 @@ let act =
         List.map(
           ~f=
             fun
-            | Piece.Grout({ shape: Convex, _ } as g) => Zipper.protect_hole(g)
+            | Piece.Grout({ shape: Convex, _ } as g) =>
+              Zipper.protect_hole(g)
             | p => p,
         );
       /* They come back as they were, with the spaces they owe. */
@@ -887,7 +892,8 @@ let settle =
   | Structural(_) => z
   /* Pieces released from a suggestion are edits. Settle them now,
      before another action can read the code or dismiss the rest. */
-  | Select(Resize(Local(Right, _))) when was.selection.mode == Buffer(Parsed) =>
+  | Select(Resize(Local(Right, _)))
+      when was.selection.mode == Buffer(Parsed) =>
     Settle.go(~was, ~reassociate=Reassociate.go(~root), z, ~root)
   | _ when !Action.is_edit(a) => z
   | Put_down =>
@@ -930,7 +936,19 @@ let settle =
       | _ => Right
       };
     let z =
-      Settle.go(~was, ~d, ~deleted=switch (a) { | Destruct(_) | Cut => true | _ => false }, ~reassociate=Reassociate.go(~root), z, ~root);
+      Settle.go(
+        ~was,
+        ~d,
+        ~deleted=
+          switch (a) {
+          | Destruct(_)
+          | Cut => true
+          | _ => false
+          },
+        ~reassociate=Reassociate.go(~root),
+        z,
+        ~root,
+      );
     switch (a) {
     | Insert(_)
     | ApplyCompletion(_) => trigger(z)
@@ -955,5 +973,7 @@ let go =
       zipper: z,
     },
   )
-  |> Result.map(~f=z' => settle(~statics, ~was=state.zipper, ~root, a, z') |> reformat);
+  |> Result.map(~f=z' =>
+       settle(~statics, ~was=state.zipper, ~root, a, z') |> reformat
+     );
 };

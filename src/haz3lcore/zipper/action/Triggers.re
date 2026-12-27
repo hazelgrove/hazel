@@ -187,12 +187,19 @@ let expand_projector = (z: t): option(t) => {
   | (_, _) =>
     switch (z.relatives.ancestors) {
     | [(a, (pre, suf)), ...ancestors]
-        when (List.is_empty(l) || List.is_empty(r)) &&
-          (Form.has_label_of(a.form, Parens)) =>
+        when
+          (List.is_empty(l) || List.is_empty(r))
+          && Form.has_label_of(a.form, Parens) =>
       switch (List.rev(pre)) {
       | [Tile(nt), ...rest] =>
         let p = Ancestor.zip(l @ r, a);
-        let z = {...z, relatives: {...z.relatives, ancestors}};
+        let z = {
+          ...z,
+          relatives: {
+            ...z.relatives,
+            ancestors,
+          },
+        };
         expand(z, rest, nt, p, suf, List.is_empty(l) ? Left : Right);
       | _ => None
       }
@@ -252,10 +259,15 @@ let expand_livelit = (~ctx, z: t): option(t) =>
       when
         Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
-        && (Piece.is_space(space) || switch (space) {
-          | Grout(g) => g.spaces > 0
-          | _ => false
-        }) =>
+        && (
+          Piece.is_space(space)
+          || (
+            switch (space) {
+            | Grout(g) => g.spaces > 0
+            | _ => false
+            }
+          )
+        ) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
     let seg = exp_to_seg(ll.model_default);
