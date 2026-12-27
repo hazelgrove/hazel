@@ -328,7 +328,8 @@ let law = (name, holds) =>
 let tests = (
   "Pattern Coverage Laws",
   List.concat([
-    /* With only literals the example can name a fresh one. A wildcard
+    /* No arms at all come only from shrinking; the example is then `_`.
+       With only literals the example can name a fresh one. A wildcard
        would pass the missing-value law even if no literal was recognized.
        Statics shares BigInt for Int and Nat, but their examples differ. */
     QuickAndSlow.law(
