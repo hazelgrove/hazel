@@ -2061,13 +2061,14 @@ let has_tile =
       | Grout(_)
       | Secondary(_) => false,
   );
-
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),
    weak ties innermost-first — then recurse on the result. The
    suggestion set is the trace, so joint application reproduces the
    computed result by construction. Each pass strictly reduces the
-   incomplete-tile count; recursion continues exactly while it does. */
+   incomplete-tile count; recursion continues exactly while it does.
+   Expects the children of seg's tiles as complete_segment_deep leaves
+   them, regrouted at every level. */
 let rec complete_segment =
         (
           ~use_indent_heuristic=true,
@@ -2162,16 +2163,18 @@ let rec complete_segment =
     ) {
     | (_, []) => (seg, [])
     | (sealed, semis) => (
-        Segment.regrout(~deep=false, bounds, sealed),
+        Segment.regrout_top(bounds, sealed),
         List.map(~f=synthetic, semis),
       )
     };
   if (List.length(all_incomplete) == 0 && List.is_empty(wrap_records)) {
     /* No structural changes — but still regrout: edits can leave
        stray grout (glom ( onto an orphan )) and Segment.skel
-       silently drops pieces on shape-invalid segments */
+       silently drops pieces on shape-invalid segments. Children have
+       already been completed bottom up. Sealing a slot only adds a
+       separator at this level. */
     let (completed_seg, shard_records) =
-      seal_slots(Segment.regrout(~deep=false, bounds, seg));
+      seal_slots(Segment.regrout_top(bounds, seg));
     {
       completed_seg,
       shard_records,
@@ -2623,8 +2626,8 @@ and complete_segment_deep =
       seg: Segment.t,
     )
     : completion_result => {
-  let seg = Segment.take_back(seg);
-  let seg = MemberLines.recover_heads(~sort, seg);
+  let seg = Segment.take_back(~sort, seg);
+  let seg = recover_heads(~sort, seg);
   /* each child on the line of its tile, at [level]; a member list at its
      module's member level */
   let complete_children = (~level, t: Tile.t): list(completion_result) =>
@@ -2962,7 +2965,7 @@ let derive_insertions =
 
 /* === Integration Points === */
 
-/* per-item completion over Segment.top_items. a complete item comes back
+/* per-item completion over ItemSpans.completion_slices. a complete item comes back
  * physically unchanged, so what is kept downstream by a piece's pointer
  * stays local to the edit. an unfinished one is completed with the items that
  * its open form reaches into (see [units_of]); one after it is re-molded (see
@@ -3006,41 +3009,25 @@ let strip_edge_grout =
   trailing ? completed |> List.rev |> drop |> List.rev : completed;
 };
 
-/* an open tile molds everything after it into its slot (`let foo` reads
-   the rest as patterns), and whole completion re-molds the lot at the
-   root sort. [item] so re-molded and regrouted, when that changes it */
+/* An open tile molds what follows into its slot. Once the slot
+   ends, read those tiles again at the root sort and with the new
+   boundaries. An unchanged tile, or a projector, can still need different
+   grout (for example f(1 followed by a new member). */
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
     : option(Segment.t) =>
-  /* Even if the molds agree, a projector may have lost the gap
-     in front of it when the preceding member was closed. */
   if (has_tile(item)) {
-    let r =
+    Some(
       Segment.regrout(
         bounds(~follows),
-        Segment.without_owed_spaces(Segment.remold(~owed=[], item, sort)),
-      );
-    Segment.same_tiles(item, r) && Segment.equal(item, r) ? None : Some(r);
+        Segment.without_owed_spaces(Segment.remold(item, sort)),
+      ),
+    );
   } else {
     None;
   };
 
-/* the editor rewraps the secondaries an open tile reaches on every key
-   (a regrout): an item whose tiles are the ones a memo entry was made for,
-   and whose secondaries equal its, takes the entry */
-let same_pieces = (a: Segment.t, b: Segment.t): bool =>
-  Segment.ptr_eq(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(
-       ~f=
-         (p: Piece.t, q: Piece.t) =>
-           phys_equal(p, q)
-           || Piece.is_secondary(p)
-           && Piece.is_secondary(q)
-           && Piece.equal(p, q),
-       a,
-       b,
-     );
+let same_pieces = Segment.same_pieces;
 
 /* [remolded], memoized like items (only items after an unfinished one ask).
    A miss keeps the last reading's pieces where the new ones equal them,
@@ -3062,7 +3049,7 @@ let remolded_item =
       let r =
         switch (last, remolded(~sort, ~follows, item)) {
         | (Some((_, _, Some(old))), Some(neu)) =>
-          Some(Segment.restore_identity(old, neu))
+          Some(fst(Segment.restore_identity_dirty(old, neu)))
         | (_, r) => r
         };
       Swept.replace(remold_cache, key, (item, follows, r));
@@ -3229,19 +3216,19 @@ let units_of =
   if (List.is_empty(Segment.incomplete_tiles(level))
       && !has_bare_rule(~sort, level)) {
     items;
-  } else if (!phys_equal(Segment.take_back(level), level)) {
+  } else if (!phys_equal(Segment.take_back(~sort, level), level)) {
     [
-      /* A later shard reclaims a delimiter in an earlier item.
-         Complete them together so it can reach that far. */
+      /* A later shard can reclaim a delimiter in an earlier item.
+         Complete them together so the repair can reach that far. */
       level,
     ];
   } else {
     /* An expression awaiting "in" may span the cut. Recover its member
        form before partitioning, just as complete_segment_deep does. */
-    let recovered = MemberLines.recover_heads(~sort, level);
+    let recovered = recover_heads(~sort, level);
     let items =
       phys_equal(recovered, level)
-        ? items : joined(Segment.top_items(recovered));
+        ? items : joined(ItemSpans.completion_slices(recovered));
     let level = recovered;
     let parts = partition_segment(~line, level);
     let member_ends = member_ends(~line, ~sort, ~follows=None, level, parts);
@@ -3551,11 +3538,12 @@ and complete_slices =
             ~first: bool,
             ~opened: bool,
             ~line: option(int),
+            acc,
             units: list(Segment.t),
           )
           : list(completion_result) =>
     switch (units) {
-    | [] => []
+    | [] => List.rev(acc)
     | [seg, ...rest] =>
       let follows = List.find_map(rest, ~f=MemberLines.lead);
       let r =
@@ -3569,26 +3557,27 @@ and complete_slices =
           ~original=seg,
           r.completed_seg,
         );
-      [
-        {
-          ...r,
-          completed_seg,
-        },
-        ...go(
-             ~first=false,
-             ~opened=opened || !List.is_empty(Segment.incomplete_tiles(seg)),
-             ~line=MemberLines.line_after(~line, seg),
-             rest,
-           ),
-      ];
+      go(
+        ~first=false,
+        ~opened=opened || !List.is_empty(Segment.incomplete_tiles(seg)),
+        ~line=MemberLines.line_after(~line, seg),
+        [
+          {
+            ...r,
+            completed_seg,
+          },
+          ...acc,
+        ],
+        rest,
+      );
     };
-  go(~first=true, ~opened=false, ~line, units_of(~line, ~sort, items));
+  go(~first=true, ~opened=false, ~line, [], units_of(~line, ~sort, items));
 };
 
 let complete_items = (~sort, seg: Segment.t): completion_result => {
   Swept.next_pass(item_cache);
   Swept.next_pass(remold_cache);
-  let results = complete_slices(~sort, Segment.top_items(seg));
+  let results = complete_slices(~sort, ItemSpans.completion_slices(seg));
   {
     completed_seg: List.concat_map(~f=r => r.completed_seg, results),
     shard_records: List.concat_map(~f=r => r.shard_records, results),

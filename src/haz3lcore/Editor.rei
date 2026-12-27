@@ -31,6 +31,7 @@ module Update: {
   let clear_buffer:
     (
       ~settings: Language.CoreSettings.t,
+      ~root: Sort.t,
       ~old_zipper: Zipper.t,
       ~old_statics: CachedStatics.t,
       ~old_dynamics: Language.Dynamics.Map.t,
@@ -53,6 +54,7 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: AutoProbe.t,
       ~is_edited: bool,
+      ~run: Language.Dynamics.run,
       CachedStatics.t,
       Language.Dynamics.Map.t,
       Model.t

@@ -61,6 +61,10 @@ let lines_text = (~mistyped, (lines, seed)) => {
         ++ members
         ++ "\n} in M.x",
       )
+    | 1 when mistyped && seed mod 40 == 21 => (
+        None,
+        "module M = {module N; module P = (); " ++ members ++ "} in M.x",
+      )
     | 1 => (None, "module M = {\n" ++ members ++ "\n} in M.x")
     | 2 => (None, "let f = fun x -> (\n" ++ lets ++ ") in f(1)")
     | 3 => (None, "case x\n" ++ joined("\n", e => "| 1 => " ++ e) ++ "\nend")
@@ -413,6 +417,34 @@ let long = c => String.make(100, c);
 let tests = (
   "Parser: pieces read as the whole",
   [
+    Alcotest.test_case(
+      "a slide loads !! as one operator between holes",
+      `Quick,
+      () => {
+        let root = Sort.Exp;
+        let text = "!!";
+        let typed =
+          typed_zipper(text, ~root) |> Option.value_exn |> Zipper.zip;
+        let loaded =
+          PersistentZipper.parse_text(~root, ~source="slide", text)
+          |> Option.value_exn
+          |> Zipper.zip;
+        Alcotest.check(EditingPrelude.segment, "as typed", typed, loaded);
+        Alcotest.(check(bool))(
+          "one operator",
+          true,
+          switch (loaded) {
+          | [
+              Grout({ shape: Convex, _ }),
+              Tile(t),
+              Grout({ shape: Convex, _ }),
+            ] =>
+            Tile.has_label(t, ["!!"])
+          | _ => false
+          },
+        );
+      },
+    ),
     same(
       ~min_segment_size=1,
       "a let after in inside an open module",

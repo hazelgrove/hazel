@@ -277,14 +277,14 @@ module Case = {
     picks: (int, int, int),
   };
 
-  let texts =
+  let texts = (~fuel=?, ()) =>
     QCheck.Gen.(
       oneof_weighted([
         (
           3,
           map(
             Test_ParserPieces.exp_text,
-            Test_ParserPieces.arb_exp_text().gen,
+            Test_ParserPieces.arb_exp_text(~fuel?, ()).gen,
           ),
         ),
         (1, oneof_list(List.map(Test_Editing.unfinished_forms, ~f=fst))),
@@ -302,7 +302,7 @@ module Case = {
       t,
     );
 
-  let arb = {
+  let arb = (~fuel=?, ()) => {
     let shrink = c =>
       QCheck.Iter.(
         append(
@@ -337,7 +337,7 @@ module Case = {
               edits,
               picks,
             },
-          texts,
+          texts(~fuel?, ()),
           triple(
             int_bound(40),
             list_size(int_bound(4), n),
@@ -636,82 +636,55 @@ let law = {
     | Grout(_)
     | Secondary(_) => false
     };
-  let tried = ref(0);
-  let seen = Hashtbl.create((module String));
-  let (name, speed, run) =
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      QCheck.Test.make(
-        ~name="the walks give what the old ones gave, and keep the rest",
-        ~count=30,
-        Case.arb,
-        case => {
-          let z = Case.zipper(case);
-          let all = List.concat_map(Law.segments(z), ~f=Case.pieces);
-          let (_, _, n) = case.picks;
-          let tiles =
-            List.filter(all, ~f=p => Option.is_some(Piece.is_tile(p)));
-          /* mostly a tile, at any depth */
-          switch (
-            Case.pick(
-              n / 4,
-              n mod 4 == 0 || List.is_empty(tiles) ? all : tiles,
-            )
-          ) {
-          | None => true
-          | Some(target) =>
-            Int.incr(tried);
-            let has = (what, it) => it ? Hashtbl.incr(seen, what) : ();
-            has(
-              "a caret inside a tile",
-              !List.is_empty(z.relatives.ancestors),
-            );
-            has("a selection", !List.is_empty(z.selection.content));
-            has("a projector", List.exists(all, ~f=is_projector));
-            has(
-              "an unfinished form",
-              !Segment.deep_tile_complete(Zipper.zip(z)),
-            );
-            switch (wrong_in(z, target)) {
-            | None => List.for_all(all, ~f=projector_update_is_as_before(z))
-            | Some(what) =>
-              QCheck.Test.fail_reportf(
-                "%s, at `%s` in `%s`",
-                what,
-                EditingPrelude.print_seg([target]),
-                EditingPrelude.print_seg(Zipper.zip(z)),
-              )
-            };
-          };
-        },
-      ),
-    );
-  test_case(
-    name,
-    speed,
-    () => {
-      run();
-      List.iter(
-        [
-          "a caret inside a tile",
-          "a selection",
-          "a projector",
-          "an unfinished form",
-        ],
-        ~f=what => {
-          let n = Hashtbl.find(seen, what) |> Option.value(~default=0);
-          Printf.printf("%d of %d cases have %s\n", n, tried^, what);
-          check(bool, "enough cases have " ++ what, true, n * 20 >= tried^);
-        },
-      );
+  /* Check coverage on the full sample. Four draws do not reliably
+     include a projector or a caret inside a tile. */
+  let aim = QuickAndSlow.aim(~minimum=2);
+  let inside = aim("with a caret inside a tile");
+  let selection = aim("with a selection");
+  let projector = aim("with a projector");
+  let unfinished = aim("with an unfinished form");
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    ~aims=[inside, selection, projector, unfinished],
+    "the walks give what the old ones gave, and keep the rest",
+    ~slow_cases=Case.arb(),
+    Case.arb(~fuel=1, ()),
+    case => {
+      let z = Case.zipper(case);
+      let all = List.concat_map(Law.segments(z), ~f=Case.pieces);
+      let (_, _, n) = case.picks;
+      let tiles = List.filter(all, ~f=p => Option.is_some(Piece.is_tile(p)));
+      /* mostly a tile, at any depth */
+      switch (
+        Case.pick(n / 4, n mod 4 == 0 || List.is_empty(tiles) ? all : tiles)
+      ) {
+      | None => true
+      | Some(target) =>
+        let has = (what, it) => it ? QuickAndSlow.reach(what) : ();
+        has(inside, !List.is_empty(z.relatives.ancestors));
+        has(selection, !List.is_empty(z.selection.content));
+        has(projector, List.exists(all, ~f=is_projector));
+        has(unfinished, !Segment.deep_tile_complete(Zipper.zip(z)));
+        switch (wrong_in(z, target)) {
+        | None => List.for_all(all, ~f=projector_update_is_as_before(z))
+        | Some(what) =>
+          QCheck.Test.fail_reportf(
+            "%s, at `%s` in `%s`",
+            what,
+            EditingPrelude.print_seg([target]),
+            EditingPrelude.print_seg(Zipper.zip(z)),
+          )
+        };
+      };
     },
   );
 };
 
 let tests = (
   "MapPieceIdentity",
-  [
-    law,
+  law
+  @ [
     test_case(
       "one tile changed: only the piece holding it changes",
       `Quick,

@@ -1,5 +1,6 @@
 let mk_data:
   (
+    ~owner: int,
     ~refractors: Haz3lcore.Zipper.Refractor.Map.t,
     ~syntax: Haz3lcore.CachedSyntax.t,
     ~indicated: option(Haz3lcore.Indicated.piece),
@@ -7,6 +8,7 @@ let mk_data:
     ~dynamics: Language.Dynamics.Map.t,
     ~sample_focus: Language.Sample.Focus.t,
     ~editor_active: bool,
+    ~read_only: bool,
     ~visible: Globals.VisibleRows.t=?,
     ~refractor_rows: Haz3lcore.Id.Map.t(int)=?,
     unit

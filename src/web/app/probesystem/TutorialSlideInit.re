@@ -15,6 +15,16 @@ let apply =
 let last_applied: ref(option(string)) = ref(None);
 let previous: ref(option(TutorialProbeConfig.initial)) = ref(None);
 
+/* Replaces the choice that leaving the Probes lessons will restore, if in one. */
+let set_user_autoprobe = (autoprobe: AutoProbe.t): unit =>
+  previous :=
+    Option.map(previous^, ~f=(saved: TutorialProbeConfig.initial) =>
+      {
+        ...saved,
+        autoprobe: Some(autoprobe),
+      }
+    );
+
 let maybe_apply_on_change =
     (
       ~autoprobe: AutoProbe.t,

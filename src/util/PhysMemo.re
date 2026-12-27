@@ -12,23 +12,32 @@ let create = () => ref(weak_map());
 
 let clear = (memo: t(_, _)) => memo := weak_map();
 
+let is_object = (key: 'key): bool =>
+  Js.equals(Js.typeof(Js.Unsafe.inject(key)), Js.string("object"));
+
+let find = (memo: t('key, 'result), key: 'key): option('result) =>
+  is_object(key)
+    ? Js.Optdef.to_option(
+        Js.Unsafe.meth_call(memo^, "get", [|Js.Unsafe.inject(key)|]),
+      )
+    : None;
+
+let set = (memo: t('key, 'result), key: 'key, result: 'result): unit =>
+  if (is_object(key)) {
+    ignore(
+      Js.Unsafe.meth_call(
+        memo^,
+        "set",
+        [|Js.Unsafe.inject(key), Js.Unsafe.inject(result)|],
+      ): Js.Unsafe.any,
+    );
+  };
+
 let find_or_add = (memo: t('key, 'result), key: 'key, ~compute): 'result =>
-  if (!Js.equals(Js.typeof(Js.Unsafe.inject(key)), Js.string("object"))) {
-    compute();
-  } else {
-    let found: Js.optdef('result) =
-      Js.Unsafe.meth_call(memo^, "get", [|Js.Unsafe.inject(key)|]);
-    switch (Js.Optdef.to_option(found)) {
-    | Some(result) => result
-    | None =>
-      let result = compute();
-      ignore(
-        Js.Unsafe.meth_call(
-          memo^,
-          "set",
-          [|Js.Unsafe.inject(key), Js.Unsafe.inject(result)|],
-        ): Js.Unsafe.any,
-      );
-      result;
-    };
+  switch (find(memo, key)) {
+  | Some(result) => result
+  | None =>
+    let result = compute();
+    set(memo, key, result);
+    result;
   };

@@ -147,6 +147,16 @@ let tests = (
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
   ]
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=500,
+      "An entry is of the program's expression: pinned edit programs",
+      QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
+      src => {
+        ProgramEntries.check(Test_Evaluator_IncrTypes.parse(src));
+        true;
+      },
+    )
   @ random_laws
   @ quick_programs,
 );

@@ -823,6 +823,7 @@ and Stepper: {
         ~is_edited,
         ~ctx=elaborated_ctx,
         ~dynamics=Dynamics.Map.empty,
+        ~run=Unsettled,
         ~ana=Calc.get_value(ana),
         ~stitch=_ => Calc.get_value(expr),
         Calc.get_value(editor),

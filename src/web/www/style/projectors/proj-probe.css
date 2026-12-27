@@ -769,10 +769,101 @@ body.sample-resizing * {
   border-top-width: 2px;
   background-clip: padding-box;
   box-shadow: inset 0 1px 0 var(--probe-drawer-edge);
-  /* The rows reserved for it (DrawerHeight.max_rows), and the 3px past them
-   * that a card takes (below) */
-  max-height: calc(15 * var(--row-height-px) + 3px);
+  /* max-height is set inline (ProjectorView.below_wrapper): the rows the probe
+     reserves, so taller content scrolls, and the 3px past them that a card
+     takes (below) */
   overflow: hidden auto;
+}
+
+/* The drawer's bottom edge (ProbeProj.DrawerEdge): drag to resize. Sticky,
+ * so it stays at the visible bottom while the drawer scrolls. */
+.below-wrapper .drawer-edge {
+  position: sticky;
+  bottom: 0;
+  height: 6px;
+  margin-top: -6px;
+  cursor: ns-resize;
+  z-index: calc(var(--projector-z) + 6);
+}
+.below-wrapper .drawer-edge:hover,
+.below-wrapper .drawer-edge:active {
+  box-shadow: inset 0 -2px 0 var(--text-muted);
+}
+
+/* DRAWER FOLDS (ValueOutlineView). A head is what a click acts on: a
+ * summary opens, an opening or closing delimiter folds, a count shows more.
+ * Hover tints what the click would change; the caret beside a head shows
+ * only while that head is hovered or has keyboard focus. */
+.live-offside .fold-outline .fold-row {
+  position: relative;
+}
+.live-offside .fold-outline .fold-kids {
+  padding-left: 2ch;
+}
+.live-offside .fold-outline .fold-pretty {
+  display: inline-block;
+  vertical-align: top;
+}
+.live-offside .fold-outline .fold-head {
+  cursor: pointer;
+  border-radius: 2px;
+}
+.live-offside .fold-outline .fold-head:focus {
+  outline: none;
+}
+.live-offside .fold-outline .fold-head:focus-visible {
+  outline: 1.5px solid var(--border-error);
+}
+.live-offside .fold-outline .fold-caret {
+  position: absolute;
+  left: -1.5ch;
+  width: 1.5ch;
+  text-align: center;
+  font-size: 0.9em;
+  color: var(--sample-focus-text);
+  visibility: hidden;
+}
+.live-offside .fold-outline .fold-head:hover > .fold-caret,
+.live-offside .fold-outline .fold-head:focus-visible > .fold-caret {
+  visibility: visible;
+}
+/* An opened leaf with no label has only its caret, which has no width in the
+ * head's box: so the caret itself shows the focus. */
+.live-offside .fold-outline .fold-head.bare:focus-visible {
+  outline: none;
+}
+.live-offside .fold-outline .fold-head.bare:focus-visible > .fold-caret {
+  outline: 1.5px solid var(--border-error);
+  border-radius: 2px;
+}
+.live-offside .fold-outline .fold-head.bare > .fold-caret {
+  visibility: visible;
+  opacity: 0.55;
+}
+.live-offside .fold-outline .fold-head.bare:hover > .fold-caret {
+  opacity: 1;
+}
+.live-offside .fold-outline .fold-head.summary:hover,
+.live-offside .fold-outline .fold-head.more:hover,
+.live-offside
+  .fold-outline
+  .fold-block:has(> .fold-row > .fold-head:hover)
+  > .fold-row
+  > .fold-head {
+  background-color: color-mix(
+    in oklch,
+    var(--sample-focus-text) 16%,
+    transparent
+  );
+}
+.live-offside
+  .fold-outline
+  .fold-block:has(> .fold-row > .fold-head:hover) {
+  background-color: color-mix(
+    in oklch,
+    var(--sample-focus-text) 7%,
+    transparent
+  );
 }
 
 /* Persistent-when-overflowing scrollbar (Chromium/Safari). NB: setting
@@ -839,7 +930,8 @@ body.sample-resizing * {
 
 /* Many mode: each sample side by side, as sample chips are, in the rich view
  * or, if that can't draw it, as text. The indicated sample is live; the
- * others are previews, dimmed, and a click focuses their sample. */
+ * others are dimmed, and a click focuses their sample. A rich view among
+ * them is a preview, which takes no clicks itself; text keeps its folds. */
 .below-wrapper .rich-drawer .rich-samples {
   display: flex;
   align-items: flex-start;
@@ -865,7 +957,7 @@ body.sample-resizing * {
  * its content would inherit those, so that each move of the focus would have
  * the browser style two whole tables again. Above their sticky headers
  * (proj-table.css). */
-.below-wrapper .rich-drawer .rich-sample:not(.live)::after {
+.below-wrapper .rich-drawer .rich-sample.preview::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -890,7 +982,17 @@ body.sample-resizing * {
   transition: none;
 }
 
+/* A preview that is text, without tables around, stays in the same way. */
+.below-wrapper .live-offside .sample-group > .sample.preview {
+  position: sticky;
+  top: 0;
+}
+
 /* What a preview says of the rows it leaves out, in one line of code. */
+.live-offside .fold-outline .rows-left-out {
+  color: var(--text-default);
+  font-style: italic;
+}
 .below-wrapper .rich-drawer .table .rows-left-out td {
   height: var(--row-height-px);
   color: var(--text-default);
@@ -1118,10 +1220,11 @@ body.sample-resizing * {
 
 /* Sticky ('/') mode: show the dropdown for the focal sample of the offside
  * you're keyboard-controlling. `.sticky` is set whenever sticky mode is on;
- * `:focus` narrows to the one offside that has keyboard focus, and
- * `.value.focus` to its single focal (red-outlined) sample — so exactly one
- * dropdown shows, and it follows arrow-key navigation. */
-.live-offside.sticky:focus
+ * `:focus` narrows to the one offside that has keyboard focus, itself or on
+ * one of its drawer folds, and `.value.focus` to its single focal
+ * (red-outlined) sample — so exactly one dropdown shows, and it follows
+ * arrow-key navigation. */
+.live-offside.sticky:is(:focus, :has(.fold-head:focus))
   .sample:has(.value.focus)
   .sample-context-menu:not(:empty) {
   display: block;
@@ -1151,21 +1254,6 @@ body.sample-resizing * {
 }
 .empty-status.no-samples {
   cursor: default;
-}
-
-/* Animated spinner while waiting for evaluation */
-.empty-status.evaluating {
-  cursor: wait;
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 /* rich content embedded in a sample chip: inert, so the chip's own

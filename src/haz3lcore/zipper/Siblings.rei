@@ -20,7 +20,12 @@ let split_by_matching:
 let reassemble: t => t;
 let rescan: t => option(t);
 let regrout:
-  t =>
+  (
+    ~l_shape: Nib.Shape.t=?,
+    ~r_shape: Nib.Shape.t=?,
+    ~skip_clean: Piece.t => bool=?,
+    t
+  ) =>
   (
     (Segment.t, Nib.Shape.t, Segment.Trim.t),
     (Segment.Trim.t, Nib.Shape.t, Segment.t),

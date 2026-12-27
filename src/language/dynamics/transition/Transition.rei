@@ -36,9 +36,14 @@ type step_kind =
   | ModuleBind(string)
   | ModuleDiscardExp;
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type again =
+  | Nothing
+  | Redex
+  | Redex_and_operands;
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
-  | Administrative({may_delegate: bool});
+  | Administrative(again);
 let provenance_of_kind: step_kind => provenance;
 let stays_in_place: step_kind => bool;
 let pushed_ascription: (step_kind, DHExp.t) => option(Typ.t);

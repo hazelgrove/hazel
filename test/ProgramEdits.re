@@ -838,6 +838,7 @@ let probes_of =
     );
   let nth = (ids, n) => List.nth_exn(ids, n mod List.length(ids));
   {
+    pinned: None,
     all,
     own:
       List.map(own, ~f=((place, n)) =>

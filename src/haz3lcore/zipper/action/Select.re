@@ -569,6 +569,14 @@ let term_of_piece =
   | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
       when defs_exclude_bodies =>
     tile(Piece.id(p), z)
+  /* A member separator can own the entire body. The same local
+     indication that excludes definition bodies excludes this one. */
+  | Tile(t)
+      when
+        defs_exclude_bodies
+        && Tile.is_semi(t)
+        && Sort.is_member_list(Tile.mold(t).out) =>
+    tile(t.id, z)
   | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
     containing_rule(z)
   | Tile(_)

@@ -108,6 +108,7 @@ module F = (Stepper: STEPPER) => {
         ~settings=Calc.get_value(settings),
         ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
         ~dynamics=Dynamics.Map.empty,
+        ~run=Unsettled,
         ~is_edited=true, // This editor technically edits Exps, but we want a Pat, so we put it in a function to emulate that.
         ~stitch=
           x =>
@@ -276,6 +277,7 @@ module F = (Stepper: STEPPER) => {
           CodeEditable.Selection.get_cursor_info(
             ~inject=a => inject(PatternUpdate(a)),
             ~selection=a,
+            ~takes=_ => true,
             model.pattern,
           );
         PatternUpdate(ci);
@@ -315,6 +317,7 @@ module F = (Stepper: STEPPER) => {
         ~signal=
           fun
           | MakeActive => take_focus(Pattern()),
+        ~takes=_ => true,
         ~edit_mode=
           EditMode.Editable({
             inject: x => inject(PatternUpdate(x)),

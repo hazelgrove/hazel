@@ -148,17 +148,44 @@ let kind_name = (spec: Exercise.t): string =>
   | Theorem(_) => "theorem"
   };
 
+/* Reset can make new editors from exactly the same saved zippers.
+   A stitched item carries its editor, including that editor's syntax. */
+let stitch_reset = () => {
+  let (_, spec) = List.hd_exn(Init.documentation_drv_slides);
+  let make = () =>
+    DerivationExercise.mapi(spec, pos =>
+      Haz3lcore.Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
+    );
+  ignore(DerivationExercise.stitch_term(make()));
+  let reset = make();
+  let cells = DerivationExercise.stitch_term(reset);
+  check(
+    bool,
+    "reset cell carries the new editor",
+    true,
+    phys_equal(cells.prelude.editor, reset.prelude),
+  );
+};
+
 let doc_drv_reset_test = () => {
   /* Another test in this process may have stored slides of its own. */
   HazelDB.kv_clear();
   let globals = Globals.Model.init();
   let (name, spec) = List.hd_exn(Init.documentation_drv_slides);
+  /* the stored slides of earlier tests would replace the registered one */
+  let saved = HazelDB.cache^;
+  HazelDB.cache := Util.Maps.StringMap.empty;
   let slides =
-    ScratchMode.Persist.load_all(
-      "doc",
-      ~settings=globals.settings.core,
-      ~default_names=[name],
-      ~default_current=0,
+    Exn.protect(
+      ~finally=() => HazelDB.cache := saved,
+      ~f=
+        () =>
+          ScratchMode.Persist.load_all(
+            "doc",
+            ~settings=globals.settings.core,
+            ~default_names=[name],
+            ~default_current=0,
+          ),
     );
   let text_of = (m: ScratchMode.Model.t) =>
     switch (List.nth_exn(m.scratchpads, m.current).kind) {
@@ -207,9 +234,67 @@ let doc_drv_reset_test = () => {
   );
 };
 
+/* #3559 made Measured.t.chunk_of_id lazy; Memo.general's polymorphic
+   comparison on DerivationExercise.stitch_term must not compare Editor.t
+   structurally across derivation exercises. */
+let stitch_multiple_derivations_test = () => {
+  let specs =
+    List.filter_map(ExerciseSettings.exercises, ~f=spec =>
+      switch (spec) {
+      | Exercise.Derivation(s) => Some(s)
+      | Code(_)
+      | Theorem(_) => None
+      }
+    )
+    @ List.map(Init.documentation_drv_slides, ~f=snd);
+  let mk = spec =>
+    DerivationExercise.mapi(spec, pos =>
+      Haz3lcore.Editor.Model.mk(~root=DerivationExercise.root_of_pos(pos))
+    );
+  List.iter(
+    specs,
+    ~f=spec => {
+      let eds1 = mk(spec);
+      let fresh_measured = (ed: Haz3lcore.Editor.t) => {
+        let measured =
+          Haz3lcore.Measured.Incr.of_segment(
+            ~root=ed.root,
+            ~cache=Haz3lcore.Measured.Incr.mk_cache(),
+            ed.syntax.segment,
+            ed.syntax.shape_map,
+            ed.syntax.refractor_rows,
+          );
+        {
+          ...ed,
+          syntax: {
+            ...ed.syntax,
+            measured,
+          },
+        };
+      };
+      let eds2 =
+        DerivationExercise.mapi(eds1, (_, ed) => fresh_measured(ed));
+      let first = DerivationExercise.stitch_term(eds1);
+      let second = DerivationExercise.stitch_term(eds1);
+      check(
+        bool,
+        "memo hit on same editors",
+        true,
+        phys_equal(first, second),
+      );
+      ignore(DerivationExercise.stitch_term(eds2));
+    },
+  );
+};
+
 let tests = (
   "ResetExercise",
   [
+    test_case(
+      "Derivation: stitching multiple exercises with unforced measurements",
+      `Quick,
+      stitch_multiple_derivations_test,
+    ),
     test_case(
       "Exercises: the registered exercises cover every kind",
       `Quick,
@@ -249,6 +334,7 @@ let tests = (
       )
     )
   @ [
+    test_case("stitching after a reset", `Quick, stitch_reset),
     test_case("Documentation: reset a derivation slide", `Quick, () =>
       doc_drv_reset_test()
     ),

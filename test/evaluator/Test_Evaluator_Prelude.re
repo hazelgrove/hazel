@@ -89,10 +89,12 @@ let targets_of_zipper =
 type probes = {
   all: bool,
   own: list(Id.t),
+  pinned: option(list(Id.t)),
 };
 let no_probes = {
   all: false,
   own: [],
+  pinned: None,
 };
 
 let probe_ids = (probes: probes): Id.Map.t(unit) =>
@@ -127,37 +129,63 @@ let eval_info_with_probes =
       ~info_map,
       ~probe_ids=probe_ids(probes),
     );
-  EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
+  EvalInfo.of_info_map(
+    ~probe_all=probes.all,
+    ~targets,
+    ~pinned=probes.pinned,
+    info_map,
+  );
 };
 
-/* The ids that `term` has, of its expressions and patterns. Elaboration gives a
-   new one, at each run, to what it puts into the tuple of one labeled entry, and
-   a reused result has the one of the run before. */
-let written_ids = (term: Exp.t): Id.Set.t => {
+/* The ids of the expressions and patterns in `term` */
+let ids_in = (term: Exp.t): Id.Set.t => {
   let ids = ref(Id.Set.empty);
-  let _ =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          ids := List.fold(IdTagged.ids(e), ~init=ids^, ~f=Id.Set.add);
-          continue(e);
-        },
-      ~f_pat=
-        (continue, p) => {
-          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
-          continue(p);
-        },
-      ~f_mpat=
-        (continue, p) => {
-          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
-          continue(p);
-        },
-      term,
-    );
+  let visit = (continue, t: IdTagged.t(_)) => {
+    ids := List.fold(IdTagged.ids(t), ~init=ids^, ~f=Id.Set.add);
+    continue(t);
+  };
+  ignore(Exp.map_term(~f_exp=visit, ~f_pat=visit, ~f_mpat=visit, term));
   ids^;
 };
 
-/* The bodies of the closures and fixpoints in `e`, without the environments */
+/* The calls that a run of `term` made, each by the ids of the applications that
+   lead to it, as one is pinned. None through a call that an elaboration gives a
+   new id each time (see check_same_samples): the next run has no such call. */
+let written_ids = ids_in;
+let calls_made = (~step_limit: int, term: Exp.t): list(list(Id.t)) => {
+  let probes = {
+    ...no_probes,
+    all: true,
+  };
+  let run = () => {
+    let (info_map, elab) =
+      statics_with_probes(~check_entries=false, probes, term);
+    let eval_info = eval_info_with_probes(probes, term, info_map);
+    let result =
+      Evaluator.evaluate_and_limit(
+        ~step_limit,
+        ~eval_info,
+        ~env=Builtins.env_init,
+        elab,
+      );
+    (elab, result);
+  };
+  switch (run()) {
+  /* The runs that are compared say so if the program fails. */
+  | exception _
+  | (_, StepLimitExceeded) => []
+  | (elab, LimitedCompleted((_, state))) =>
+    let (elaborated, written) = (ids_in(elab), ids_in(term));
+    let is_new_each_time = id =>
+      Id.Set.mem(elaborated, id) && !Id.Set.mem(written, id);
+    Id.Map.data(EvaluatorState.get_probes(state))
+    |> List.concat
+    |> List.filter_map(~f=Sample.call_of)
+    |> List.map(~f=CallStack.ids_of_stack)
+    |> List.filter(~f=call => !List.exists(call, ~f=is_new_each_time));
+  };
+};
+
 let rec shown = (e: Exp.t): Exp.t =>
   Exp.map_term(
     ~f_exp=

@@ -105,6 +105,7 @@ let with_result =
     : Web.CellEditor.Model.t => {
   let settings = Web.Settings.Model.init;
   Web.CellEditor.Update.update(
+    ~mode=Editable,
     ~settings,
     ResultAction(UpdateResult(result)),
     cell,
@@ -189,6 +190,7 @@ let calculate = (~queue_worker=None, model, term) => {
   Web.EvalResult.Update.calculate(
     ~settings,
     ~queue_worker,
+    ~pinned=None,
     ~is_edited=true,
     Haz3lcore.CachedStatics.init_from_term(
       ~settings,
@@ -231,7 +233,13 @@ let test_superseded_evaluation = () => {
   let requests = ref([]);
   let calculate =
     calculate(
-      ~queue_worker=Some(request => requests := [request, ...requests^]),
+      ~queue_worker=
+        Some(
+          request => {
+            requests := [request, ...requests^];
+            Web.WorkerClient.new_request_id();
+          },
+        ),
     );
   let update = (model, term, action) =>
     calculate(

@@ -9,10 +9,21 @@ exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 
+/* Everything about this tile's own syntax, independent of identity and
+   descendants. A new tile field must be accounted for here. */
+[@warning "@9"]
+let same_shape = ({ id: _, form, sort, shards, children: _ }: t, other: t) =>
+  form == other.form && Sort.equal(sort, other.sort) && shards == other.shards;
+
 let label = (t: t): FormLabel.t => Form.label_of(t.form);
 let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
 let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;
-let arity = (t: t): int => List.length(label(t));
+let arity = (t: t): int =>
+  switch (t.form) {
+  | Tok(_)
+  | TokInfix(_) => 1
+  | Compound(_) => List.length(label(t))
+  };
 let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
 /* The token of a single-token tile */
 let single_token = (t: t): option(Token.t) =>
@@ -111,8 +122,17 @@ let is_body_introducing_shard = (shard: t): bool =>
 
 let is_complete = (t: t) => arity(t) == List.length(t.shards);
 
-let l_shard = t => OptUtil.get_or_raise(Empty_tile, List.hd(t.shards));
-let r_shard = t => OptUtil.get_or_raise(Empty_tile, List.last(t.shards));
+let l_shard = t =>
+  switch (t.shards) {
+  | [] => raise(Empty_tile)
+  | [first, ..._] => first
+  };
+let r_shard = t =>
+  switch (t.shards) {
+  | [] => raise(Empty_tile)
+  | [only] => only
+  | [_, ...rest] => List.last_exn(rest)
+  };
 
 let has_end = (d: Direction.t, t) =>
   switch (d) {
@@ -160,12 +180,15 @@ let map_children = (f: Base.segment => Base.segment, t: t): t => {
 
 /* Where a delimiter is missing, a child has the sort of the slot that it
    starts in, as for Segment.remold. */
-let sorted_children = (t: t) => {
-  let mold = mold(t);
-  Aba.mk(t.shards, t.children)
-  |> Aba.aba_triples
-  |> List.map(~f=((l, child, _)) => (Mold.child_sort(mold, l), child));
-};
+let sorted_children = (t: t) =>
+  switch (t.children) {
+  | [] => []
+  | [_, ..._] =>
+    let mold = mold(t);
+    Aba.mk(t.shards, t.children)
+    |> Aba.aba_triples
+    |> List.map(~f=((l, child, _)) => (Mold.child_sort(mold, l), child));
+  };
 
 let contained_children = (t: t): list((t, Base.segment, t)) =>
   Aba.mk(t.shards, t.children)

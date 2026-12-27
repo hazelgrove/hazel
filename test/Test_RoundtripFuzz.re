@@ -15,17 +15,18 @@ open Language;
    grout hidden, plus the strict Segment.equiv_mod_grout quotient:
    tile ids, labels, molds, shards, secondary).
 
-   Failed or inapplicable actions are skipped: fuzzing explores the
-   action space, not the success space. */
+   On every state, including selections and undo, check that each form
+   stays one piece and completion and term construction succeed. */
 
 let settings = CoreSettings.on;
 
-let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
-  switch (Test_Editing.perform_one(~settings, a, z)) {
+let apply_at = (~root, z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (Test_Editing.perform_one(~root, ~settings, a, z)) {
   | Ok(z) => z
   | Error(_) => z
-  | exception _ => z
   };
+
+let apply = apply_at(~root=Exp);
 
 let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
   List.foldi(actions, ~init=Zipper.init(), ~f=(i, z, a) =>
@@ -125,6 +126,28 @@ let wide_action_of = (n: int): Action.t => {
     | 4 => Probe(ToggleAuto)
     | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
     }
+  /* Bulk edits, whitespace, and cases that refresh ids or leave
+     the printed program alone. */
+  | 2 when k mod 4 == 3 =>
+    switch (k / 4 mod 16) {
+    | 0 => Paste("x + 1")
+    | 1 => Paste("let a = 1 in\n")
+    | 2 => Paste("^^fold(3)")
+    | 3 => Reparse
+    | 4 => Cut
+    | 5 => ToggleLineComment
+    | 6 => AdjustIndent(Right, Always)
+    | 7 => AdjustIndent(Left, Always)
+    | 8 => ApplyCompletion(Next)
+    | 9 => ApplyCompletion(All)
+    | 10 => Put_down
+    | 11 => Format(Spacing)
+    | 12 => Format(Pretty)
+    | 13 => Destruct(Local(Right, ByChar))
+    | 14 => Buffer(Set(TyDi))
+    /* The last slot accepts what the buffer offers. */
+    | _ => Buffer(Accept)
+    }
   | 2 =>
     let edits = [
       Action.Unselect,
@@ -132,9 +155,45 @@ let wide_action_of = (n: int): Action.t => {
       ...deletions(Left) @ deletions(Right),
     ];
     List.nth_exn(edits, k mod List.length(edits));
+  /* Punctuation that makes and breaks members and comments. */
+  | 3 when k mod 4 == 0 =>
+    switch (k / 4 mod 4) {
+    | 0 => Insert("{")
+    | 1 => Insert("}")
+    | 2 => Insert(";")
+    | _ => Insert("#")
+    }
+  /* Paste can replace a selection with several pieces at once. */
+  | 3 when k mod 4 == 1 =>
+    switch (k / 4 mod 4) {
+    | 0 => Paste("1 + 2")
+    | 1 => Paste("let y = 2 in\ny")
+    | 2 => Paste("#note#\n\n")
+    | _ => Paste("^^slider(42)")
+    }
   | _ => action_of(k)
   };
 };
+
+/* Random single characters rarely finish a keyword. Also try the
+   whole edit of starting a new member after a line, including the
+   open slot before the user types its value. */
+let start_member = text =>
+  [Action.Move(Line(Right)), Insert(Token.linebreak)]
+  @ List.map(String.to_list(text), ~f=c => Action.Insert(String.of_char(c)));
+
+let wide_edit = n =>
+  switch (n mod 32) {
+  | 16 => start_member("let b =")
+  | 17 => start_member("type T =")
+  /* Clicking back across a definition reassembles its pieces before
+     the next key, unlike moving within the current token. */
+  | 18 => [
+      Action.Move(Point(Util.Point.mk(~row=0, ~col=n / 32 mod 16), None)),
+      Insert("7"),
+    ]
+  | _ => [wide_action_of(n)]
+  };
 
 /* Edits of one of these programs: which, how many tokens from its end the
    caret starts, and what each edit is drawn from. */
@@ -143,18 +202,265 @@ let edits_of = (programs: array(string)) =>
     triple(
       int_bound(Array.length(programs) - 1),
       int_bound(24),
-      list_size(Gen.int_range(1, 8), int_bound(1000000)),
+      /* Shrink the list of edits. Shrinking an encoding by one simply
+         changes the action, often to the same one thousands of times. */
+      list_size(Gen.int_range(1, 8), no_shrink(int_bound(1000000))),
     )
   );
+
+/* Choose the starting caret with the same token move as Move.go.
+   No selection or edit yet. Going through [apply] here would compute
+   statics and layout up to 24 times before the first key. */
+let rec position = (z, n) =>
+  n == 0
+    ? z
+    : (
+      switch (Move.by_token(Left, z)) {
+      | Some(next) => position(next, n - 1)
+      | None => z
+      }
+    );
+
+/* [observe] sees the initial state at the chosen site and every edit,
+   outside [apply_at]'s handling of inapplicable actions. */
+let edited =
+    (
+      ~root=Sort.Exp,
+      ~load=(~root, src) => Option.value_exn(Parser.to_zipper(~root, src)),
+      ~observe=(_, _) => (),
+      programs,
+      ~edit: int => list(Action.t),
+      (start, left, ns),
+    )
+    : (list(Action.t), Zipper.t) => {
+  let moves = List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)));
+  let actions = List.concat_map(ns, ~f=edit);
+  let z = load(~root, programs[start]);
+  let z = List.fold_left(moves, ~f=apply_at(~root), ~init=z);
+  observe(None, z);
+  let final =
+    List.fold_left(
+      actions,
+      ~init=z,
+      ~f=(z, a) => {
+        let z = apply_at(~root, z, a);
+        observe(Some(a), z);
+        z;
+      },
+    );
+  (moves @ actions, final);
+};
+
+/* The editor loader restores a trailing hole where a fragment needs
+   one. Keep even a final blank line and start the moves at the end. */
+let load = (~root, src) => {
+  let z =
+    PersistentZipper.parse_text(~root, ~source="random edits", src ++ "\n")
+    |> Option.value_exn;
+  {
+    ...Zipper.unzip(Zipper.zip(z)),
+    refractors: z.refractors,
+  };
+};
+
+/* Closed, terminating programs. Compose the body of a function called
+   with different arguments, then vary its surroundings independently.
+   Several subterms end at one token (the rightmost operand). */
+let item_programs = (~root): array(string) => {
+  let outer = (body, tail) =>
+    Sort.equal(root, Mod)
+      ? "module M = {\n" ++ body ++ "\n};\n" ++ tail
+      : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
+  let sep = Sort.equal(root, Mod) ? ";" : " in";
+  [|
+    "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
+    "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
+    "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
+    "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
+    "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
+    "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
+    outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+    outer("  let a = 1;\n  let b = ", "M.a"),
+    outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
+    outer("  let a = 1\n  let b = 2", "M.b"),
+    outer(
+      "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
+      "M.N.x",
+    ),
+    outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+    "case x\n| 1 => 2\n| y => ",
+    "module M = {\n  let x = 1;\n  let y = (2",
+    "type T = +A + B(Int)"
+    ++ sep
+    ++ "\nlet x : T = A"
+    ++ sep
+    ++ "\ncase x\n| A => 1\n| B(n) => n\nend",
+    "test 1 == 1 end;\nlet a = 2" ++ sep ++ "\ntest a == 2 end",
+    "module M : {let a : Int; type T} = {\n  let a = 1;\n  type T = Int\n}"
+    ++ sep
+    ++ "\nuse M in\nhide 1 in\na",
+    outer(
+      "  test 1 == 1 end;\n  type T = Int;\n  let f = fun x -> if x then let z = 3 in\nz else 4",
+      "M.f",
+    ),
+  |];
+};
+
+/* A closer can take earlier members into its operand. Keep at least
+   one before it. With none after, the closer can be the body's root. */
+let stray_closer = (~root, ~closer, (before, after, digit, nested)) => {
+  let member = i => {
+    let value =
+      nested ? "fun x -> (x + " ++ string_of_int(i) ++ ", [1, 2, x])" : "1";
+    "  let v" ++ string_of_int(i) ++ " = " ++ value;
+  };
+  let body =
+    List.init(before + after + 2, ~f=member) |> String.concat(~sep=";\n");
+  let (source, first) =
+    Sort.equal(root, Sort.Mod)
+      ? (body, 0) : ("module M = {\n" ++ body ++ "\n} in 3", 1);
+  let move =
+    Action.Move(
+      Point(
+        {
+          row: first + before + 1,
+          col: String.length(member(before + 1)),
+        },
+        None,
+      ),
+    );
+  (
+    source,
+    move,
+    [
+      Action.Insert(closer),
+      /* A second closer wraps the first recovery, including its members. */
+      Insert(closer),
+      Insert(string_of_int(digit + 1)),
+      Insert("2"),
+    ],
+  );
+};
+
+/* An edit can leave extra grout where two runs meet, even a level
+   away from the caret. Produce such splices before normalization rather
+   than only testing editor states after Perform has repaired them. */
+let splices = (n, direction) => {
+  let choices = [|"x", "x+2", "(x)", "x #a#", "x\n\n+1"|];
+  let operand = choices[n];
+  let src = "1+(" ++ operand ++ ")+y";
+  let seg = CorpusUtil.seg_of(src);
+  let extra = (pieces: Segment.t) => {
+    let grout = Piece.Grout(Grout.mk(Convex));
+    switch ((direction: Util.Direction.t)) {
+    | Left => [grout, ...pieces]
+    | Right => pieces @ [grout]
+    };
+  };
+  let inner = splice =>
+    Zipper.MapPiece.of_segment(
+      fun
+      | Tile({ children: [child], _ } as t) => [
+          Tile({
+            ...t,
+            children: [splice(child)],
+          }),
+        ]
+      | p => [p],
+      seg,
+    );
+  let nested =
+    apply(
+      Zipper.unzip(seg),
+      Move(
+        Point(
+          {
+            row: 0,
+            col: 4,
+          },
+          None,
+        ),
+      ),
+    );
+  let ancestors =
+    switch (nested.relatives.ancestors) {
+    | [(a, (pre, suf)), ...rest] => [
+        (
+          a,
+          Poly.equal(direction, Util.Direction.Left)
+            ? (extra(pre), suf) : (pre, extra(suf)),
+        ),
+        ...rest,
+      ]
+    | [] =>
+      Alcotest.fail("expected a caret inside the parentheses in " ++ src)
+    };
+  /* Splicing a three-delimiter form can empty a different slot
+     from the one containing the caret, or the run after the form. */
+  let cond =
+    apply(
+      Zipper.unzip(CorpusUtil.seg_of("if " ++ operand ++ " then 1 else 2")),
+      Move(
+        Point(
+          {
+            row: 0,
+            col: 3,
+          },
+          None,
+        ),
+      ),
+    );
+  let (slot, edge) =
+    switch (cond.relatives.ancestors) {
+    | [(a, sibs)] =>
+      let inside = (a, sibs) => {
+        ...cond,
+        relatives: {
+          ...cond.relatives,
+          ancestors: [(a, sibs)],
+        },
+      };
+      (
+        inside(
+          {
+            ...a,
+            children: ([], [[]]),
+          },
+          sibs,
+        ),
+        inside(
+          {
+            ...a,
+            shards: ([0], [1]),
+            children: ([], []),
+          },
+          ([], []),
+        ),
+      );
+    | _ => Alcotest.fail("expected the caret in the condition")
+    };
+  [
+    slot,
+    edge,
+    Zipper.unzip(~direction, inner(extra)),
+    /* Remolding can leave exactly one grout of the wrong shape. A
+       child whose only operand is missing needs a convex one. */
+    Zipper.unzip(~direction, inner(_ => [Grout(Grout.mk(Concave))])),
+    {
+      ...nested,
+      relatives: {
+        ...nested.relatives,
+        ancestors,
+      },
+    },
+  ];
+};
 let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {
   let actions =
     List.init(left, ~f=_ => Action.Move(Local(Left, ByToken))) @ edits;
   let z = Option.value_exn(Parser.to_zipper(~root=Exp, source));
   (actions, List.fold_left(~f=apply, ~init=z, actions));
 };
-
-let edited = (programs, ~edit, (start, left, ns)) =>
-  edit_program(programs[start], ~left, List.concat_map(ns, ~f=edit));
 
 /* The text without the spaces that holes owe (Grout.spaces). Those are what the
    user typed where a hole stands now, for the editor to give back when the hole
@@ -167,9 +473,14 @@ let complete = seg => {
   let (completed, masks) = MakeTerm.semantic_segment(~root=Exp, seg);
   (masks, completed);
 };
-let roundtrips = (seg: Segment.t): bool => {
+let roundtrips = (~previous=?, seg: Segment.t): bool => {
   let (completed, masks) = MakeTerm.semantic_segment(~root=Exp, seg);
-  let term = MakeTerm.go_impl(~masks, completed).term;
+  let term =
+    switch (previous) {
+    | None => MakeTerm.go_impl(~masks, completed).term
+    | Some(previous) =>
+      MakeTerm.program(~root=Exp, ~previous, ~masks, completed).term
+    };
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
     Segment.deep_tile_complete(completed)
@@ -194,7 +505,64 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
-/* Programs with labels */
+/* Keep the previous definition parse warm, as the editor does. Change
+   a value or name in place, sometimes keeping even the token id. */
+let edited_items = {
+  let programs = item_programs(~root=Exp);
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=100,
+    "an edited definition prints back as typed from the incremental parse",
+    QCheck.(
+      quad(
+        int_bound(Array.length(programs) - 1),
+        bool,
+        bool,
+        int_bound(999),
+      )
+    ),
+    ((start, last, keep_id, n)) => {
+      let before =
+        MakeTerm.semantic_source(load(~root=Exp, programs[start]));
+      let rec change = xs =>
+        switch (xs) {
+        | [] => Alcotest.fail(programs[start])
+        | [(needle, repl), ...rest] =>
+          let (after, changed) =
+            CorpusUtil.edit_token(
+              ~keep_id,
+              ~at=last ? `Last : `First,
+              ~needle,
+              ~repl,
+              before,
+            );
+          changed ? after : change(rest);
+        };
+      let after =
+        change([
+          ("1", string_of_int(10 + n)),
+          ("2", string_of_int(10 + n)),
+          ("a", "arg"),
+          ("x", "arg"),
+        ]);
+      let (previous, masks) = MakeTerm.semantic_segment(~root=Exp, before);
+      ignore(MakeTerm.program(~root=Exp, ~masks, previous));
+      roundtrips(~previous, after);
+    },
+  );
+};
+
+/* A typed semicolon then a gap are two different separators. */
+let before_member = (key, ()) => {
+  let programs = [|"module M = {\n  let a = 1;\n  let b = \n} in\nM.a"|];
+  let (_, z) = edited(programs, ~edit=_ => [Insert(key)], (0, 15, [0]));
+  let seg = MakeTerm.semantic_source(z);
+  Alcotest.(check(bool))("whole", true, roundtrips(seg));
+  Alcotest.(check(bool))("kept", true, roundtrips(~previous=[], seg));
+};
+
+/* Edits around labels, from programs that have some: what comes before and
+   after a label is typed and deleted, and parts are selected and wrapped. */
 let label_programs = [|
   "(a=1, b=2)",
   "e.a",
@@ -332,6 +700,16 @@ let typed_case = (name, str) =>
 let typed_regressions = (
   "Round-Trip: Edit-Derived",
   [
+    typed_case("space before a constructor's argument", "1 : [+A (Int)]"),
+    typed_case("lines before a constructor's argument", "1 : [+A\n\n(Int)]"),
+    typed_case("two leading pluses in a sum", "1 : [+ +A]"),
+    typed_case("two leading pluses before a longer sum", "1 : [+ +A + B]"),
+    typed_case("if as a type's name", "type if a then b else c = Int in 1"),
+    typed_case("case as a type's name", "typfun case x | y => z end -> 1"),
+    typed_case(
+      "if as a rec type's name",
+      "1 : rec if a then b else c -> Int",
+    ),
     typed_case("adjacent op run after ascription", "?: ?+=>+f"),
     typed_case("a hole that owes a space", "1 x"),
     typed_case("A missing operator in a module definition", "{let x=1 2}"),
@@ -945,6 +1323,9 @@ module Written = {
     let* op = oneof_list(["!!!", "!:", "@@@"]);
     let+ words =
       oneof_list([
+        ["1", ":", "[+A", "(Int)]"],
+        ["1", ":", "[+", "+A", "+", "B]"],
+        ["type", "if", name, "then b else c", "= Int in", name],
         ["1", op, "-2"],
         [name ++ ".a", op, "-1"],
         ["fun", name, ":", "a", "==", "x", "->", name],
@@ -1116,7 +1497,6 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
    parentheses that make it another program:
    - a signature's items beside other code, `1 : ({ let x = 1; x } && x)`, are a
      hole that does not print the `{` and the `;`;
-   - the space in a sum's `A (Int)`;
    - an `=` after an ascription that is not in parentheses takes all before it
      for a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses,
      which `==` gives its operand, the ascription ends before the `=`. */
@@ -1132,17 +1512,9 @@ let rec is_exception = (seg: Segment.t): bool => {
       | Projector(_) => false
       }
     );
-  let rec has_spaced_argument = (seg: Segment.t) =>
-    switch (seg) {
-    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
-      true
-    | [_, ...rest] => has_spaced_argument(rest)
-    | [] => false
-    };
   has(ModBody, Typ)
   || has(TypeAsc, Exp)
   && has(TupleLabeled, Typ)
-  || has_spaced_argument(seg)
   || List.exists(seg, ~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) => List.exists(t.children, ~f=is_exception)
@@ -1374,7 +1746,375 @@ let stray_operators =
     },
   );
 
+/* What breaks "one form, one piece" in a program: pieces that share an id,
+   and tiles whose shards are not in order or not distinct. */
+let split_forms_of_segment = (seg: Segment.t): list(string) => {
+  let show = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => String.concat(~sep=" ", Tile.effective_label(t))
+    | Grout(_) => "grout"
+    | Secondary(_) => "secondary"
+    | Projector(_) => "projector"
+    };
+  let rec pieces = (seg: Segment.t): list(Piece.t) =>
+    List.concat_map(seg, ~f=p =>
+      switch (p) {
+      | Tile(t) => [p, ...List.concat_map(t.children, ~f=pieces)]
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => [p]
+      }
+    );
+  let all = pieces(seg);
+  let shared =
+    List.map(all, ~f=p => (Piece.id(p), p))
+    |> Id.Map.of_alist_multi
+    |> Id.Map.data
+    |> List.filter(~f=ps => List.length(ps) > 1)
+    |> List.map(~f=ps => String.concat(~sep=" / ", List.map(ps, ~f=show)));
+  let disordered =
+    List.filter(all, ~f=p =>
+      switch (p) {
+      | Tile(t) => !List.is_sorted_strictly(t.shards, ~compare=Int.compare)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      }
+    )
+    |> List.map(~f=show);
+  shared @ disordered;
+};
+/* An edit as a user makes it: clipboard and undo belong to the editor
+   around the zipper. */
+type edit =
+  | Act(Action.t)
+  | Cut
+  | PasteCut
+  | Undo;
+
+type editor = {
+  z: Zipper.t,
+  past: list(Zipper.t),
+  clipboard: string,
+};
+
+let open_editor = (z: Zipper.t): editor => {
+  Parser.segment_cache := None;
+  {
+    z,
+    past: [],
+    clipboard: "",
+  };
+};
+
+/* Applies an edit and checks the new state; raises if it is broken. */
+let edit_at = (~root, ed: editor, e: edit): editor => {
+  let act = (ed, a) => {
+    let z = apply_at(~root, ed.z, a);
+    phys_equal(z, ed.z)
+      ? ed
+      : {
+        ...ed,
+        z,
+        past: [ed.z, ...ed.past],
+      };
+  };
+  let ed' =
+    switch (e) {
+    | Act(a) => act(ed, a)
+    | PasteCut => act(ed, Paste(ed.clipboard))
+    | Undo =>
+      switch (ed.past) {
+      | [] => ed
+      | [z, ...past] => {
+          ...ed,
+          z,
+          past,
+        }
+      }
+    | Cut when Selection.is_empty(ed.z.selection) => ed
+    | Cut =>
+      let Printer.{ segment, text: clipboard, is_whole } =
+        Printer.copied(~shown=false, ed.z);
+      if (is_whole) {
+        Parser.set_segment_cache(Some(segment), clipboard);
+      };
+      act(
+        {
+          ...ed,
+          clipboard,
+        },
+        Cut,
+      );
+    };
+  let check = (what, broken) =>
+    if (!List.is_empty(broken)) {
+      failwith(
+        what
+        ++ " ["
+        ++ String.concat(~sep="; ", broken)
+        ++ "] in "
+        ++ Test_Editing.printer(ed'.z),
+      );
+    };
+  let source = MakeTerm.semantic_source(ed'.z);
+  check("split forms", split_forms_of_segment(source));
+  ignore(CanonicalCompletion.complete_segment_deep(~sort=root, source));
+  ignore(MakeTerm.from_zip_for_sem(ed'.z, ~root));
+  ed';
+};
+
+let edit = edit_at(~root=Exp);
+/* Forms with two, three and more delimiters, inside each other and after
+   each other. */
+let forms = [|
+  "",
+  "let x = 1 in x",
+  "type t = Int in 1",
+  "if a then b else c",
+  "case x | 1 => 2 | _ => 3 end",
+  "let f = fun x -> x + 1 in f(2)",
+  "let y = let x = 1 in x in y",
+  "let x = 1 in\nlet y = 2 in\nx + y",
+  "if (a) then [b] else (case c | d => e end)",
+|];
+
+/* Complete forms, and parts that finish or cut the ones around them */
+let clips = [|
+  "let y = 2 in ",
+  "type t = Int in ",
+  "if a then b else c",
+  "case x | 1 => 2 end",
+  "fun x -> ",
+  "let",
+  " = ",
+  "in",
+  " then ",
+  "else",
+  "end",
+  "| 1 => ",
+  "->",
+  "(",
+  ")",
+  "]",
+  "x) + (y",
+  "{",
+  "}",
+  ";",
+  "module M = {",
+  "let x : Int",
+|];
+
+let form_edits = (n: int): list(edit) => {
+  let n = n land 0x3fffffff;
+  let pick = arr => arr[n / 100 mod Array.length(arr)];
+  let times = 1 + n / 10000 mod 7;
+  let d: Util.Direction.t = n / 100000 mod 2 == 0 ? Left : Right;
+  let chunk: Action.chunkiness =
+    switch (n / 200000 mod 4) {
+    | 0 => ByToken
+    | 1 => BySmart
+    | _ => ByChar
+    };
+  let repeat = a => List.init(times, ~f=_ => Act(a));
+  let select = repeat(Select(Resize(Local(d, chunk))));
+  switch (n mod 20) {
+  | 0
+  | 1 => [Act(action_of(n / 20))]
+  | 2 => [
+      switch (wide_action_of(n / 20)) {
+      | Cut => Cut
+      | a => Act(a)
+      },
+    ]
+  | 3
+  | 4
+  | 5 => repeat(Move(Local(d, chunk)))
+  | 6 => [Act(Move(n / 100 mod 2 == 0 ? Start : End))]
+  | 7
+  | 8 => [Act(Destruct(Local(d, chunk)))]
+  | 9
+  | 10
+  | 11 => [Act(Paste(pick(clips)))]
+  | 12 =>
+    List.map(Token.to_list(pick(clips)), ~f=c => Act(Action.Insert(c)))
+  | 13
+  | 14 => select @ [Act(Insert(pick([|"(", "[", "{"|])))]
+  | 15 => select @ [Act(Insert(pick(chars)))]
+  | 16 => select @ [Cut]
+  | 17 => [PasteCut]
+  | 18 => select
+  | _ => [Undo]
+  };
+};
+
+/* This law checks structure and readability even where an edit and typing
+   the text anew can attach a delimiter to different forms. Test_TypingOrder
+   checks agreement where it is expected (reads_otherwise). */
+let fuzz_split_forms = root => {
+  let programs = Array.append(forms, item_programs(~root));
+  let starts =
+    Array.map(programs, ~f=s =>
+      lazy(Option.value_exn(Parser.to_zipper(~root, s)))
+    );
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Slow,
+    QCheck.Test.make(
+      ~count=300,
+      ~name="one form, one piece after every edit at " ++ Sort.show(root),
+      edits_of(programs),
+      ((start, left, ns)) => {
+        let z = position(Lazy.force(starts[start]), left);
+        ignore(
+          List.fold_left(
+            List.concat_map(ns, ~f=form_edits),
+            ~init=open_editor(z),
+            ~f=edit_at(~root),
+          ): editor,
+        );
+        true;
+      },
+    ),
+  );
+};
+let split_form_case = (name, ~program, ~edits, ~expected) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let typed = List.map(Token.to_list(program), ~f=c => Act(Insert(c)));
+      let ed =
+        List.fold_left(
+          typed @ edits,
+          ~init=open_editor(Zipper.init()),
+          ~f=edit,
+        );
+      Alcotest.(check(string))(name, expected, Test_Editing.printer(ed.z));
+    },
+  );
+
+let split_form_regressions = {
+  let start = Act(Move(Start));
+  let insert = c => Act(Insert(c));
+  let paste = s => Act(Paste(s));
+  let backspace = Act(Destruct(Local(Left, ByChar)));
+  let left = n => List.init(n, ~f=_ => Act(Move(Local(Left, ByChar))));
+  let right = n => List.init(n, ~f=_ => Act(Move(Local(Right, ByChar))));
+  let select = (d, n) =>
+    List.init(n, ~f=_ => Act(Select(Resize(Local(d, ByChar)))));
+  (
+    "One Form, One Piece: Regressions",
+    [
+      split_form_case(
+        "brace around a let opener selected by token",
+        ~program="let y = 1 in y",
+        ~edits=
+          [start, ...right(4)]
+          @ List.init(2, ~f=_ =>
+              Act(Select(Resize(Local(Left, ByToken))))
+            )
+          @ [insert("{")],
+        ~expected="{§let? ¦}~y = 1 in y",
+      ),
+      split_form_case(
+        "brace around the start of a second let selected to the line start",
+        ~program="let a = 1 in\nlet b = 2 in\na + b",
+        ~edits=
+          List.init(11, ~f=_ => Act(Move(Local(Left, ByToken))))
+          @ [Act(Select(Resize(Line(Left)))), insert("{")],
+        ~expected="let a = 1 in\n{§let b ¦}= 2 in\na + b",
+      ),
+      /* The first closing paren already completes the unit token.
+         Wrapping the spare one must leave that token intact. */
+      split_form_case(
+        "paren over a closing paren that another replaces",
+        ~program="()",
+        ~edits=
+          left(1) @ [paste(")"), ...select(Right, 1)] @ [insert("(")],
+        ~expected="()(?§)¦)",
+      ),
+      split_form_case(
+        "edit after undoing a deletion",
+        ~program="x+",
+        ~edits=[backspace, Undo, insert("]")],
+        ~expected="x+?]¦",
+      ),
+      /* The `+` is back after the undo, and completion makes the body of the
+         `let`. Without `edit`, which completes the program after each step. */
+      Alcotest.test_case(
+        "completion after undoing a deletion",
+        `Quick,
+        () => {
+          let z = type_string("undo", "let a = x+");
+          ignore(apply(z, Destruct(Local(Left, ByChar))): Zipper.t);
+          let completed =
+            CanonicalCompletion.complete_segment_deep(
+              ~sort=Sort.Exp,
+              Zipper.unselect_and_zip(~erase_buffer=true, z),
+            ).
+              completed_seg;
+          Alcotest.(check(list(string)))(
+            "pieces that share an id",
+            [],
+            split_forms_of_segment(completed),
+          );
+        },
+      ),
+      /* The unfinished `let` between them keeps them from being matched again,
+         so they have to keep one id. */
+      Alcotest.test_case(
+        "paren over two delimiters of a form, selected by character",
+        `Quick,
+        () => {
+          let typed =
+            List.map(Token.to_list("if a then let x = 1 else c"), ~f=c =>
+              Act(Insert(c))
+            );
+          let ed =
+            List.fold_left(
+              typed
+              @ [start, ...right(5)]
+              @ select(Right, 19)
+              @ [insert("(")],
+              ~init=open_editor(Zipper.init()),
+              ~f=edit,
+            );
+          Alcotest.(check(string))(
+            "text",
+            "if a (?§then let x = 1 else¦?)~ c",
+            Test_Editing.printer(ed.z),
+          );
+          Alcotest.(check(list(list(int))))(
+            "delimiters of each piece",
+            [[0], [1, 2]],
+            Zipper.unselect_and_zip(~erase_buffer=true, ed.z)
+            |> Test_Editing.find_tiles_by_label(["if", "then", "else"])
+            |> List.map(~f=(t: Tile.t) => t.shards),
+          );
+        },
+      ),
+      split_form_case(
+        "empty paste over a selection with loose brackets",
+        ~program="(a=1, b=[2, 3])",
+        ~edits=
+          select(Left, 2)
+          @ [insert("(")]
+          @ select(Left, 2)
+          @ [insert("]")]
+          @ select(Left, 3)
+          @ [insert("["), paste("")],
+        ~expected="(a=1, b=[2, 3~[¦]]))",
+      ),
+    ],
+  );
+};
+
 let tests = [
+  split_form_regressions,
+  (
+    "One Form, One Piece: Actions",
+    [fuzz_split_forms(Exp), fuzz_split_forms(Mod)],
+  ),
   typed_regressions,
   replay_regressions,
   retyped_regressions,
@@ -1385,6 +2125,19 @@ let tests = [
   (
     "Round-Trip: Fuzz",
     [
+      Alcotest.test_case(
+        "missing member semicolon",
+        `Quick,
+        before_member("s"),
+      ),
+      Alcotest.test_case(
+        "parenthesis before member",
+        `Quick,
+        before_member("("),
+      ),
+    ]
+    @ edited_items
+    @ [
       QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_roundtrip),
       QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_labels),
     ],

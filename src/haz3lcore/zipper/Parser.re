@@ -13,7 +13,11 @@ let prepare_clipboard = (z: Zipper.t, text: string): string =>
   switch (z.caret, Zipper.caret_token(z)) {
   | (Inner(_), Some(token))
       when Token.is_comment(token) || Token.is_string(token) => text
-  | _ => Token.trim_leading_code_whitespace(text)
+  | _ =>
+    /* Spaces alone are what was copied, not the indentation of code: trimmed
+       to "" they would paste nothing. */
+    let trimmed = Token.trim_leading_code_whitespace(text);
+    String.is_empty(trimmed) ? text : trimmed;
   };
 
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>

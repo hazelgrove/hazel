@@ -15,32 +15,6 @@ let fast_copy: (Id.t, t) => t = IdTagged.fast_copy;
 
 let mk = (ids, term): t => IdTagged.mk_internal(ids, term);
 
-let strip_ascriptions = {
-  let rec pat = (continue, p: Pat.t) =>
-    switch (p.term) {
-    | Asc(inner, _) => pat(continue, inner)
-    | _ => continue(p)
-    };
-  let rec exp = (continue, e: Exp.t) =>
-    switch (e.term) {
-    | Asc(inner, _) => exp(continue, inner)
-    | _ => continue(e)
-    };
-  map_term(
-    ~f_pat=pat,
-    ~f_exp=exp,
-    /* A signature declares a value by its type. The colon in a SigLet
-       is part of that declaration, even when casts are hidden. */
-    ~f_sig=
-      (continue, item) =>
-        switch (item.term) {
-        | SigLet(_) => item
-        | _ => continue(item)
-        },
-    _,
-  );
-};
-
 let assign_name_if_none = (t, name) =>
   map_fn_name(
     fun

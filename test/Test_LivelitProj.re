@@ -124,6 +124,7 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       | Escape(_)
       | EscapeToLineEnd(_)
       | JoinTextLines(_)
+      | ResetModel(_)
       | FocusById(_) => fail("unexpected action from the livelit")
       };
       Ui_effect.Ignore;
@@ -145,6 +146,7 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       selected: false,
       error: false,
       warning: false,
+      read_only: false,
     },
     core_settings: CoreSettings.on,
   }).

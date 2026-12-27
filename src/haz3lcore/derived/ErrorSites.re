@@ -15,14 +15,18 @@ let located =
     Option.is_some(Measured.find_opt_by_id(id, measured));
   is_measured(id)
     ? Some(id)
-    : List.find(Statics.Map.ancestors_of(id, info_map), ~f=is_measured);
+    : Option.bind(Statics.Map.lookup(id, info_map), ~f=info =>
+        Info.find_ancestor(info, ~f=is_measured)
+      );
 };
 
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
 let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
-  switch (Statics.Map.ancestors_of(id, info_map)) {
-  | [parent, ..._] =>
+  switch (
+    Option.bind(Statics.Map.lookup(id, info_map), ~f=Info.parent_id_of)
+  ) {
+  | Some(parent) =>
     switch (Statics.Map.lookup(parent, info_map)) {
     | Some(
         InfoExp({
@@ -58,7 +62,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       )
     | None => None
     }
-  | [] => None
+  | None => None
   };
 
 /* The terms whose syntax draws the marks on `ids`, each once. */

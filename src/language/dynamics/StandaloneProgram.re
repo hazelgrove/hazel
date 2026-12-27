@@ -16,6 +16,7 @@ let eval_info = (info_map: Statics.Map.t): EvalInfo.t =>
   EvalInfo.of_info_map(
     ~probe_all=CoreSettings.on.probe_all,
     ~targets=Id.Map.empty,
+    ~pinned=None,
     info_map,
   );
 

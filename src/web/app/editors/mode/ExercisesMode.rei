@@ -36,6 +36,7 @@ module Model: {
   let exercise_of_spec:
     (~settings: 'a, ~instructor_mode: bool, exercise_spec) => exercise;
   let get_current: t => exercise;
+  let with_present_editing: (~live: option(t), t) => t;
   let get_exercise_module_name: exercise => string;
   let export_exercise_module: exercise => string;
   let export_transitionary_module: exercise => string;
@@ -127,7 +128,12 @@ module Selection: {
     | TheoremExercise(TheoremExerciseMode.Selection.t);
   let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
-    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
+    (
+      ~settings: Settings.t,
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~selection: t,
+      Model.t
+    ) =>
     Cursor.cursor(Update.t);
   let jump_to_tile:
     (~settings: Settings.t, Util.Id.t, Model.t) => option((Update.t, t));

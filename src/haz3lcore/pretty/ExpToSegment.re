@@ -414,7 +414,20 @@ let rec sides = (piece: Any.t): sides => {
     | Cons(_, r, _) => ending(Exp(r), infix(Precedence.cons))
     | ListConcat(_, r, _) => ending(Exp(r), infix(Precedence.concat))
     | TupleExtension(_, r) => ending(Exp(r), infix(Precedence.plus))
-    | Dot(_) => infix(Precedence.dot)
+    /* A malformed field can end in a looser form. In a tuple,
+       (x.type t = A in y), z needs its closing paren before the comma. */
+    | Dot(_, label) => {
+        ...closed,
+        open_at: (
+          fun
+          | Left => Some(Precedence.dot)
+          | Right =>
+            looser(
+              Some(Precedence.dot),
+              sides(Label(label)).open_at(Right),
+            )
+        ),
+      }
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Seq(_, r) => ending(Exp(r), infix(Precedence.semi))
     | Ap(Reverse, r, _) => ending(Exp(r), infix(Precedence.eqs))
@@ -535,6 +548,9 @@ let rec sides = (piece: Any.t): sides => {
     | Invalid(_)
     | EmptyHole
     | MultiHole([]) => closed
+    /* A hosted expression keeps its own delimiters (hole_pieces). */
+    | MultiHole([Exp(e)]) when Option.is_none(op_lexeme(tp.annotation)) =>
+      sides(Exp(e))
     /* prints in parens: see tpat_to_pretty */
     | MultiHole([_]) when Option.is_none(op_lexeme(tp.annotation)) => closed
     | MultiHole(pieces) => hole_sides(Sort.TPat, tp.annotation, pieces)
@@ -3482,6 +3498,11 @@ let hole_pieces =
 };
 
 /* Assumes parentheses have already been added as necessary. */
+/* Text must depend on a term's form and on what its nodes'
+   IdTagged.annotation_entry hold, as caches compare no more than those. So a
+   flag read from an annotation here belongs there too. (Secondary, which only
+   PreserveExact prints, is left out: it is spaces and comments, and no cache
+   keeps such text.) */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
     exp_to_pretty(
@@ -3561,7 +3582,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       | Typ => OfAlfaTyp
       | TPat => OfAlfaTPat
       };
-    [mk_form(form, exp |> Exp.rep_id, [d])];
+    wrap(exp, [mk_form(form, exp |> Exp.rep_id, [d])]);
   // TODO: Make sure types are correct
   | Constructor(c, _t) =>
     // let id = Id.mk();
@@ -3864,6 +3885,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ e = go(e)
     and+ tp = typ_to_pretty(~settings: Settings.t, t);
     wrap(exp, e @ [mk_form(ApExpTyp, id, [tp])]);
+  | DeferredAp(e, []) =>
+    let id = exp |> Exp.rep_id;
+    let+ e = go(e);
+    wrap(exp, e @ [mk_form(ApEmpty, id, [])]);
   | DeferredAp(e, es) =>
     // TODO: Add optional newlines
     let+ e = go(e)
@@ -4351,7 +4376,10 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     wrap(pat, p @ [mk_form(TypeAsc, id, [])] @ t);
   };
 }
-and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
+and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty =>
+  typ_to_pretty_with(~settings, ~bad_entry=false, typ)
+and typ_to_pretty_with =
+    (~settings: Settings.t, ~bad_entry, typ: Typ.t): pretty => {
   let go = typ_to_pretty(~settings: Settings.t);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
@@ -4390,6 +4418,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         wrap_variant_secondary(
           ann,
           constructor
+          @ (
+            switch (settings.secondary) {
+            | PreserveExact => secondary_to_segment(ann.before_argument)
+            | AutoFormat => []
+            }
+          )
           @ [
             mk_form(
               Ap,
@@ -4399,7 +4433,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           ],
         );
       }
-    | BadEntry(x) => go(x);
+    | BadEntry(x) => typ_to_pretty_with(~settings, ~bad_entry=true, x);
   switch (typ |> Typ.term_of) {
   | Unknown(Hole(Invalid(s))) =>
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
@@ -4573,8 +4607,11 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, [mk_form(SumSingle, id, [])] @ t);
   | Sum([t, ...ts]) =>
     let n = PadIds.necessary_ids(typ);
+    /* Without its own plus a bare sum merges into the enclosing sum.
+       Menhir gives a sum one id, even when it had a leading plus. */
     let has_leading =
-      ConstructorMap.has_leading_plus(~ids=IdTagged.ids(typ), [t, ...ts]);
+      bad_entry
+      || ConstructorMap.has_leading_plus(~ids=IdTagged.ids(typ), [t, ...ts]);
     /* The entries after the first, each behind its plus. Not List.concat,
        which would put no space before a plus. */
     let plus_entries = (ids, ts) =>
@@ -4976,18 +5013,14 @@ and label_to_pretty =
    traversal machinery), and projector-internal syntax is left alone. */
 
 let iter_annotations =
-    (
-      ~f_any=(continue: Any.t => Any.t, a: Any.t) => continue(a),
-      record: IdTagged.IdTag.t => unit,
-      any: Any.t,
-    )
-    : unit => {
+    (~f_any=?, record: IdTagged.IdTag.t => unit, any: Any.t): unit => {
   let f = (continue, t: IdTagged.t(_)) => {
     record(t.annotation);
     continue(t);
   };
   let _ =
     Any.map_term(
+      ~f_any?,
       ~f_exp=f,
       ~f_pat=f,
       /* A list or cast holds a whole type, one object at many of them. */
@@ -4998,18 +5031,17 @@ let iter_annotations =
       ~f_sig=f,
       ~f_mpat=f,
       ~f_label=f,
-      ~f_any,
       any,
     );
   ();
 };
 
-/* Collect masks and look for pieces of holes in the same walk. The root
-   accounts for one Any. A nested Any can also be the type inside
-   Typ.ill_kinded, so we conservatively remold those prints too. */
-let shard_masks_and_pieces =
-    (any: Any.t): (Id.Map.t(IdTagged.IdTag.incomplete_mask), bool) => {
-  let acc = ref(Id.Map.empty);
+/* The finish pass needs the same annotations for the present shards
+   and the holes someone wrote. A nested Any means a hole made of pieces
+   that needs remolding. Collect all three in a single walk. */
+let print_info = (any: Any.t) => {
+  let masks = ref(Id.Map.empty);
+  let holes = ref(Id.Set.empty);
   let count = ref(0);
   iter_annotations(
     ~f_any=
@@ -5017,31 +5049,22 @@ let shard_masks_and_pieces =
         incr(count);
         continue(a);
       },
-    ann =>
+    ann => {
       List.iter(ann.incomplete, ~f=((id, mask)) =>
-        acc := Id.Map.set(acc^, ~key=id, ~data=mask)
-      ),
+        masks := Id.Map.set(masks^, ~key=id, ~data=mask)
+      );
+      if (Option.is_some(hole_lexeme(ann))) {
+        List.iter(ann.ids, ~f=id => holes := Id.Set.add(holes^, id));
+      };
+    },
     any,
   );
-  (acc^, count^ > 1);
+  (masks^, holes^, count^ > 1);
 };
 
-let collect_shard_masks =
-    (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) =>
-  fst(shard_masks_and_pieces(any));
-
-/* The holes someone wrote. Any other is implied by the text around it, even
-   where the settings print it as a `?` too. */
-let collect_written_holes = (any: Any.t): Id.Set.t => {
-  let acc = ref(Id.Set.empty);
-  iter_annotations(
-    ann =>
-      if (Option.is_some(hole_lexeme(ann))) {
-        List.iter(ann.ids, ~f=id => acc := Id.Set.add(acc^, id));
-      },
-    any,
-  );
-  acc^;
+let collect_shard_masks = any => {
+  let (masks, _, _) = print_info(any);
+  masks;
 };
 
 let collect_ids = (any: Any.t): Id.Set.t => {
@@ -5380,7 +5403,12 @@ let rec strip_synthesized_shards =
         | ([x, ...xs'], [y, ...ys']) =>
           x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
         };
-      switch (Id.Map.find(masks, t.id)) {
+      /* A missing member separator has no spelling in the source.
+         A formatted display must write it to preserve the item boundary
+         when the line break is lost. */
+      let mask =
+        !is_exact && Tile.is_semi(t) ? None : Id.Map.find(masks, t.id);
+      switch (mask) {
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
@@ -5560,7 +5588,7 @@ let finish =
       seg: Segment.t,
     )
     : Segment.t => {
-  let (masks, has_pieces) = shard_masks_and_pieces(any);
+  let (masks, written_holes, has_pieces) = print_info(any);
   let seg =
     if (Id.Map.is_empty(masks)) {
       seg;
@@ -5568,7 +5596,7 @@ let finish =
       let seg =
         strip_synthesized_shards(
           ~secondary=settings.secondary,
-          ~written_holes=collect_written_holes(any),
+          ~written_holes,
           masks,
           seg,
         );
@@ -5870,15 +5898,13 @@ let displayed_by =
       settings.show_implicit_quantifiers
         ? any : ImplicitQuantification.strip_any(any)
   )
-  |> (any => settings.cut_types ? Any.with_types_cut(any) : any)
-  |> Any.written_apart
+  |> Any.written_apart(~cut_types=settings.cut_types)
   |> Any.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig);
 };
 let displayed = (~settings, any) =>
   displayed_by(~called=Naming.any(in_scope_everywhere), ~settings, any);
-let segment_of_any =
-    (~called, ~already_paren=false, ~settings: Settings.t, any: Any.t)
-    : Segment.t => {
+let printed_any =
+    (~called, ~already_paren=false, ~settings: Settings.t, any: Any.t) => {
   let ready =
     switch (any) {
     | Exp(x)
@@ -5899,10 +5925,41 @@ let segment_of_any =
       ~show_ascriptions=settings.show_ascriptions,
       written,
     );
-  let seg = any_to_pretty(~settings, any) |> PrettySegment.select;
-  uniquify_repeated_tiles(
-    ready ? seg : finish(~settings, ~written, any, seg),
-  );
+  (ready, (written, any));
+};
+
+let printed_term = (~already_paren=false, ~settings, ~ctx, exp: Exp.t) =>
+  switch (
+    snd(
+      snd(
+        printed_any(
+          ~already_paren,
+          ~settings,
+          ~called=Naming.any(ctx),
+          Exp(exp),
+        ),
+      ),
+    )
+  ) {
+  | Exp(e) => e
+  | _ => assert(false)
+  };
+
+let segment_of_printed = (~ready=false, ~settings, ~written=?, any) => {
+  let p = any_to_pretty(~settings, any);
+  p
+  |> PrettySegment.select
+  |> (seg => ready ? seg : finish(~settings, ~written?, any, seg))
+  |> uniquify_repeated_tiles;
+};
+
+let printed_to_segment = (~settings, exp) =>
+  segment_of_printed(~settings, Exp(exp));
+
+let segment_of_any = (~already_paren=false, ~settings, ~called, any) => {
+  let (ready, (written, printed)) =
+    printed_any(~already_paren, ~settings, ~called, any);
+  segment_of_printed(~ready, ~settings, ~written, printed);
 };
 
 let any_to_segment =

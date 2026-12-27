@@ -150,38 +150,53 @@ let key_handler = (id, ~parent, evt) => {
 };
 
 let textarea =
-    (info, ~parent: external_action => Ui_effect.t(unit), text: string) =>
+    (
+      info,
+      ~read_only: bool,
+      ~parent: external_action => Ui_effect.t(unit),
+      text: string,
+    ) =>
   Node.textarea(
-    ~attrs=[
-      Attr.id(Id.cls(info.id)),
-      Attr.classes(["text-projector-input"]),
-      /* No pointerdown handler: the press must reach the projector wrapper
-       * (ProjectorView.view_wrapper), which moves the editor caret to this
-       * projector and makes its editor active. */
-      Attr.on_keydown_js_of_ocaml(key_handler(info.id, ~parent)),
-      /* Capture the pre-edit native selection for undo, including IME,
-       * paste and cut (which need not originate from a keydown). */
-      Attr.property(
-        "onbeforeinput",
-        Js_of_ocaml.Js.Unsafe.inject(
-          Js_of_ocaml.Js.wrap_callback(_ =>
-            FocusEffect.before_textarea_input(info.id)
-          ),
-        ),
+    ~attrs=
+      [
+        Attr.id(Id.cls(info.id)),
+        Attr.classes(["text-projector-input"]),
+        Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
+        Attr.string_property("value", text),
+      ]
+      @ (
+        read_only
+          ? [
+            Attr.create("readonly", "readonly"),
+            Attr.on_keydown_js_of_ocaml(_ => Effect.Stop_propagation),
+          ]
+          : [
+            /* No pointerdown handler: the press must reach the projector wrapper
+             * (ProjectorView.view_wrapper), which moves the editor caret to this
+             * projector and makes its editor active. */
+            Attr.on_keydown_js_of_ocaml(key_handler(info.id, ~parent)),
+            /* Capture the pre-edit native selection for undo, including IME,
+             * paste and cut (which need not originate from a keydown). */
+            Attr.property(
+              "onbeforeinput",
+              Js_of_ocaml.Js.Unsafe.inject(
+                Js_of_ocaml.Js.wrap_callback(_ =>
+                  FocusEffect.before_textarea_input(info.id)
+                ),
+              ),
+            ),
+            Attr.on_input_js_of_ocaml((_, str) => {
+              FocusEffect.after_textarea_input();
+              FocusEffect.remember_textarea(info.id);
+              Effect.(Many([parent(SetSyntax(str |> put(info)))]));
+            }),
+            /* Note: adding these handlers below because
+             * currently these are handled on page level.
+             * unnecesary maybe if we move handling down */
+            Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
+            Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
+          ]
       ),
-      Attr.on_input_js_of_ocaml((_, str) => {
-        FocusEffect.after_textarea_input();
-        FocusEffect.remember_textarea(info.id);
-        Effect.(Many([parent(SetSyntax(str |> put(info)))]));
-      }),
-      /* Note: adding these handlers below because
-       * currently these are handled on page level.
-       * unnecesary maybe if we move handling down */
-      Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
-      Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
-      Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
-      Attr.string_property("value", text),
-    ],
     [],
   );
 
@@ -222,14 +237,22 @@ module M: Projector = {
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({ info, parent, _ }: View.args(model, action)) =>
+  let view = ({ info, parent, status, _ }: View.args(model, action)) =>
     View.mk(
       Node.div(
         ~attrs=[Attr.classes(["wrapper"])],
         [
           Node.div(
             ~attrs=[Attr.classes(["cols", "code"])],
-            [Node.text("·")] @ [textarea(info, ~parent, info |> get)],
+            [Node.text("·")]
+            @ [
+              textarea(
+                info,
+                ~read_only=status.read_only,
+                ~parent,
+                info |> get,
+              ),
+            ],
           ),
         ],
       ),

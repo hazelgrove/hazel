@@ -128,6 +128,7 @@ let tests = (
             ~statics_mode=Force,
             ~stitch=x => x,
             ~dynamics=Language.Dynamics.Map.empty,
+            ~run=Unsettled,
             ~is_dynamic_term=false,
             m,
           );
@@ -212,7 +213,13 @@ let tests = (
             ~settings,
             ~is_edited=true,
             ~statics_mode,
-            ~queue_worker=Some(r => requests := [r, ...requests^]),
+            ~queue_worker=
+              Some(
+                r => {
+                  requests := [r, ...requests^];
+                  WorkerClient.new_request_id();
+                },
+              ),
             ~stitch=x => x,
             {
               ...ce,
@@ -281,6 +288,7 @@ let tests = (
             ~statics_mode=Force,
             ~stitch=x => x,
             ~dynamics=Language.Dynamics.Map.empty,
+            ~run=Unsettled,
             ~is_dynamic_term=false,
             m,
           );

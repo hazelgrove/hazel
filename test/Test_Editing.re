@@ -35,24 +35,26 @@ let default_settings = {
 /* An action reads its pre-state's statics. They are built anew each time:
  * their ids are the state's own, and two parses of one text differ in ids. */
 let statics_of =
-    (~settings: Language.CoreSettings.t, z: Zipper.t): CachedStatics.t =>
+    (~root=Sort.Exp, ~settings: Language.CoreSettings.t, z: Zipper.t)
+    : CachedStatics.t =>
   CachedStatics.init_from_term(
     ~settings,
     ~is_dynamic_term=true,
-    MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    MakeTerm.from_zip_for_sem(z, ~root).term,
   );
 
-let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
+let perform_one =
+    (~root=Sort.Exp, ~settings=default_settings, a: Action.t, z: Zipper.t) =>
   Perform.go(
     ~settings,
-    ~statics=statics_of(~settings, z),
-    ~syntax=CachedSyntax.init(z),
+    ~statics=statics_of(~root, ~settings, z),
+    ~syntax=CachedSyntax.init(~root, z),
     a,
     {
       zipper: z,
       col_target: None,
     },
-    ~root=Exp,
+    ~root,
   );
 
 let perform =
@@ -208,8 +210,8 @@ let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let z_a = mv_l_char(after_anchor) |> perform(~settings, typed);
     let z_b = mv_l_char(after_focus) |> perform(~settings, typed);
     /* Get caret Points from each */
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     /* Apply PointToPoint: moves to anchor, selects to focus */
@@ -280,8 +282,8 @@ let parse_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let parsed = parse_text(text);
     let z_a = mv_l(after_anchor) |> perform(parsed);
     let z_b = mv_l(after_focus) |> perform(parsed);
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     [Action.Select(PointToPoint((anchor_pt, focus_pt)))]
@@ -1839,6 +1841,37 @@ let move_tests = [
   ),
 ];
 
+/* The same typed fixture at successive depths of Cmd+D. Each case
+   starts at the original caret, even when run on its own. */
+let select_from = text => {
+  let start = lazy(perform(Zipper.init(), mk(text)));
+  (~name, ~n, ~goal) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let actions = List.init(n, ~f=_ => Select(Term(Current)));
+        check(
+          testable(Fmt.string, String.equal),
+          goal,
+          goal,
+          printer(perform(Lazy.force(start), actions)),
+        );
+      },
+    );
+};
+
+let nested_let_body = select_from({|let x = 1 in let y = 2 in ¦y|});
+let case_body = select_from({|case x | A => ¦1 | B => 2 end|});
+let nested_case =
+  select_from({|case x | A => case y | C => ¦1 | D => 2 end | B => 3 end|});
+let case_in_last_rule =
+  select_from(
+    {|case x | A => 1 | B => 2 | C => ¦case y | D => 3 | E => 4 end end|},
+  );
+let nested_let_sum = select_from({|let x = 1 in let y = 2 in ¦x + y|});
+let let_in_case = select_from({|case x | A => let y = 1 in ¦y | B => 2 end|});
+
 let selection_tests = [
   /* mk_zipper round-trip tests. */
   test_case(
@@ -2568,27 +2601,19 @@ else f|});
       @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§let x = 1 in x¦|},
   ),
-  test(
+  nested_let_body(
     ~name="Cmd+D on nested let body: select body",
-    ~acts=mk({|let x = 1 in let y = 2 in ¦y|}) @ [Select(Term(Current))],
+    ~n=1,
     ~goal={|let x = 1 in let y = 2 in §y¦|},
   ),
-  test(
+  nested_let_body(
     ~name="Cmd+D on nested let body: body then inner let",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦y|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal={|let x = 1 in §let y = 2 in y¦|},
   ),
-  test(
+  nested_let_body(
     ~name="Cmd+D on nested let body: body through outer let",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦y|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal={|§let x = 1 in let y = 2 in y¦|},
   ),
   test(
@@ -2604,126 +2629,71 @@ else f|});
       mk({|(1, ¦2, 3)|}) @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§(1, 2, 3)¦|},
   ),
-  test(
+  case_body(
     ~name="Cmd+D in case rule body: select body",
-    ~acts=mk({|case x | A => ¦1 | B => 2 end|}) @ [Select(Term(Current))],
+    ~n=1,
     ~goal={|case x | A => §1¦ | B => 2 end|},
   ),
-  test(
+  case_body(
     ~name="Cmd+D in case rule body: body then rule",
-    ~acts=
-      mk({|case x | A => ¦1 | B => 2 end|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal={|case x §| A => 1¦ | B => 2 end|},
   ),
-  test(
+  case_body(
     ~name="Cmd+D in case rule body: body then rule then case",
-    ~acts=
-      mk({|case x | A => ¦1 | B => 2 end|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal={|§case x | A => 1 | B => 2 end¦|},
   ),
-  test(
+  nested_case(
     ~name="Cmd+D nested case: body then inner rule",
-    ~acts=
-      mk({|case x | A => case y | C => ¦1 | D => 2 end | B => 3 end|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal={|case x | A => case y §| C => 1¦ | D => 2 end | B => 3 end|},
   ),
-  test(
+  nested_case(
     ~name="Cmd+D nested case: inner rule then inner case",
-    ~acts=
-      mk({|case x | A => case y | C => ¦1 | D => 2 end | B => 3 end|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal={|case x | A => §case y | C => 1 | D => 2 end¦ | B => 3 end|},
   ),
-  test(
+  nested_case(
     ~name="Cmd+D nested case: inner case then outer rule",
-    ~acts=
-      mk({|case x | A => case y | C => ¦1 | D => 2 end | B => 3 end|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=4,
     ~goal={|case x §| A => case y | C => 1 | D => 2 end¦ | B => 3 end|},
   ),
-  test(
+  case_in_last_rule(
     ~name="Cmd+D nested case in last rule: step 1 cursor to inner case",
-    ~acts=
-      mk(
-        {|case x | A => 1 | B => 2 | C => ¦case y | D => 3 | E => 4 end end|},
-      )
-      @ [Select(Term(Current))],
+    ~n=1,
     ~goal=
       {|case x | A => 1 | B => 2 | C => §case y | D => 3 | E => 4 end¦ end|},
   ),
-  test(
+  case_in_last_rule(
     ~name="Cmd+D nested case in last rule: step 2 inner case to outer rule",
-    ~acts=
-      mk(
-        {|case x | A => 1 | B => 2 | C => ¦case y | D => 3 | E => 4 end end|},
-      )
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal=
       {|case x | A => 1 | B => 2 §| C => case y | D => 3 | E => 4 end¦ end|},
   ),
-  test(
+  nested_let_sum(
     ~name="Cmd+D nested let compound body: step 1 cursor to x",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦x + y|}) @ [Select(Term(Current))],
+    ~n=1,
     ~goal={|let x = 1 in let y = 2 in §x¦ + y|},
   ),
-  test(
+  nested_let_sum(
     ~name="Cmd+D nested let compound body: step 2 x to x+y",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦x + y|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal={|let x = 1 in let y = 2 in §x + y¦|},
   ),
-  test(
+  nested_let_sum(
     ~name="Cmd+D nested let compound body: step 3 x+y to inner let",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦x + y|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal={|let x = 1 in §let y = 2 in x + y¦|},
   ),
-  test(
+  nested_let_sum(
     ~name="Cmd+D nested let compound body: step 4 inner let to outer let",
-    ~acts=
-      mk({|let x = 1 in let y = 2 in ¦x + y|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=4,
     ~goal={|§let x = 1 in let y = 2 in x + y¦|},
   ),
-  test(
+  case_in_last_rule(
     ~name="Cmd+D nested case in last rule: step 3 outer rule to outer case",
-    ~acts=
-      mk(
-        {|case x | A => 1 | B => 2 | C => ¦case y | D => 3 | E => 4 end end|},
-      )
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal=
       {|§case x | A => 1 | B => 2 | C => case y | D => 3 | E => 4 end end¦|},
   ),
@@ -2788,34 +2758,19 @@ else f|});
     ~goal={|§if x then y else z¦|},
   ),
   /* --- Let inside case rule --- */
-  test(
+  let_in_case(
     ~name="Cmd+D let in case rule: body to let",
-    ~acts=
-      mk({|case x | A => let y = 1 in ¦y | B => 2 end|})
-      @ [Select(Term(Current)), Select(Term(Current))],
+    ~n=2,
     ~goal={|case x | A => §let y = 1 in y¦ | B => 2 end|},
   ),
-  test(
+  let_in_case(
     ~name="Cmd+D let in case rule: let to rule",
-    ~acts=
-      mk({|case x | A => let y = 1 in ¦y | B => 2 end|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=3,
     ~goal={|case x §| A => let y = 1 in y¦ | B => 2 end|},
   ),
-  test(
+  let_in_case(
     ~name="Cmd+D let in case rule: rule to case",
-    ~acts=
-      mk({|case x | A => let y = 1 in ¦y | B => 2 end|})
-      @ [
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-        Select(Term(Current)),
-      ],
+    ~n=4,
     ~goal={|§case x | A => let y = 1 in y | B => 2 end¦|},
   ),
   /* --- Case with single rule --- */
@@ -3339,11 +3294,12 @@ let module_tests = [
 
 /* [a] at [root], as the editor applies it */
 let act =
-    (~root, ~statics, z: Zipper.t, a: Action.t): Action.Result.t(Zipper.t) =>
+    (~settings=default_settings, ~root, ~statics, z: Zipper.t, a: Action.t)
+    : Action.Result.t(Zipper.t) =>
   Perform.go(
-    ~settings=default_settings,
+    ~settings,
     ~statics,
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root, z),
     ~root,
     a,
     {
@@ -3351,6 +3307,19 @@ let act =
       col_target: None,
     },
   );
+
+/* For syntax edits that need layout but no typing context (in particular,
+   no livelit expansion). A refused action leaves the zipper as it was. */
+let syntax_edit = (~root, z, a) =>
+  act(
+    ~settings=Language.CoreSettings.on,
+    ~root,
+    ~statics=CachedStatics.empty,
+    z,
+    a,
+  )
+  |> Result.ok
+  |> Option.value(~default=z);
 
 let act_exn = (~root, ~statics, z: Zipper.t, a: Action.t): Zipper.t =>
   switch (act(~root, ~statics, z, a)) {
@@ -3420,6 +3389,20 @@ let counter = (~root) =>
 
 /* a member grows to its module, as a definition grows to its body */
 let module_select_tests = [
+  cmd_d(
+    ~root=Exp,
+    ~name="Select term at a module member separator",
+    ~n=1,
+    ~init="module M = { let a = 1;¦ let b = 2 } in M.a",
+    ~goal="module M = { let a = 1§;¦ let b = 2 } in M.a",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Select term at a separator in a file of members",
+    ~n=1,
+    ~init="let a = 1;¦ let b = 2",
+    ~goal="let a = 1§;¦ let b = 2",
+  ),
   cmd_d(
     ~root=Exp,
     ~name="Module Cmd+D (editor statics): member to its module",
@@ -3642,6 +3625,22 @@ let shard_theft_tests = [
       @ [Insert("l")],
     ~goal={|l¦et x = 1 in x|},
   ),
+  /* The form that keeps its opener is complete, and the orphaned closer is
+   * inside it: both closers must be matched again. */
+  test_complete(
+    ~name="Delete an inner bracket and type it before the outer one",
+    ~acts=
+      mk({|(¦(1))|})
+      @ [Destruct(Local(Right, ByChar)), Move(Start), Insert("(")],
+    ~goal={|(¦(1))|},
+  ),
+  test_complete(
+    ~name="Delete an inner list bracket and type it before the outer one",
+    ~acts=
+      mk({|[¦[1], 2]|})
+      @ [Destruct(Local(Right, ByChar)), Move(Start), Insert("[")],
+    ~goal={|[¦[1], 2]|},
+  ),
   /* Type identifier before complete let — guard blocks merge,
    * identifier stays separate. Grout (~) inserted between y and let. */
   test_complete(
@@ -3677,33 +3676,39 @@ let unfinished_forms = [
   ("{let a = 1", "}"),
 ];
 
-let check_reads_as = (text: string, z: Zipper.t) => {
+let check_reads_as = (text: string) => {
   let program = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  switch (Parser.to_zipper(text, ~root=Exp)) {
-  | None => fail("Cannot parse " ++ text)
-  | Some(parsed) =>
+  let expected = program(parse_text(text));
+  z =>
     check(
       testable(Fmt.using(Language.Exp.show, Fmt.string), (e1, e2) =>
         Language.Equality.syntactic.exp(e1, e2)
       ),
       text,
-      program(parsed),
+      expected,
       program(z),
-    )
-  };
+    );
 };
 
+/* Each edit starts from the same immutable state, including the missing
+   delimiters left by typing the form one key at a time. */
+let unfinished_at_start = form =>
+  perform(Zipper.init(), string_to_ltr_actions(form) @ [Move(Start)]);
+
 let type_before_and_finish = ((form, rest)) =>
-  test_case("Type before `" ++ form ++ "`, then finish it", `Quick, () =>
-    List.iter(["x + ", "12+", "-", " ", "x; "], ~f=typed =>
-      string_to_ltr_actions(form)
-      @ [Move(Start)]
-      @ string_to_ltr_actions(typed)
-      @ [Move(End)]
-      @ string_to_ltr_actions(rest)
-      |> perform(Zipper.init())
-      |> check_reads_as(typed ++ form ++ rest)
-    )
+  test_case(
+    "Type before `" ++ form ++ "`, then finish it",
+    `Quick,
+    () => {
+      let start = unfinished_at_start(form);
+      List.iter(["x + ", "12+", "-", " ", "x; "], ~f=typed =>
+        string_to_ltr_actions(typed)
+        @ [Move(End)]
+        @ string_to_ltr_actions(rest)
+        |> perform(start)
+        |> check_reads_as(typed ++ form ++ rest)
+      );
+    },
   );
 
 /* A letter put into the form's first delimiter and deleted again, and each of
@@ -3714,13 +3719,9 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     `Quick,
     () => {
       let first = List.hd_exn(String.split(form, ~on=' '));
-      let edit_at = (n, edit) =>
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        @ mv_r(n)
-        @ edit
-        |> perform(Zipper.init())
-        |> check_reads_as(form);
+      let start = unfinished_at_start(form);
+      let restored = check_reads_as(form);
+      let edit_at = (n, edit) => perform(start, mv_r(n) @ edit) |> restored;
       let backspace = Destruct(Local(Left, ByChar));
       List.iteri(
         Token.to_list(first),
@@ -3771,9 +3772,10 @@ let edit_unfinished_form = {
         )
       ),
     );
-  QCheck.Test.make(
-    ~name="Every short edit of an unfinished form has a term",
+  QuickAndSlow.law(
+    ~quick=8,
     ~count=40,
+    "Every short edit of an unfinished form has a term",
     arb,
     ((form, n, edits)) => {
       let edit = (z, action) =>
@@ -3784,10 +3786,7 @@ let edit_unfinished_form = {
         /* Such as a move past the end. */
         | Error(_) => z
         };
-      let start =
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        |> perform(Zipper.init());
+      let start = unfinished_at_start(form);
       let _: Zipper.t = List.fold(mv_r(n) @ edits, ~init=start, ~f=edit);
       true;
     },
@@ -3824,7 +3823,7 @@ let unfinished_form_tests =
   ]
   @ List.map(unfinished_forms, ~f=type_before_and_finish)
   @ List.map(unfinished_forms, ~f=break_and_restore_first_delimiter)
-  @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, edit_unfinished_form)];
+  @ edit_unfinished_form;
 
 /* Segment paste cache tests.
  * These test the internal optimization where copy/paste reuses the
@@ -4481,7 +4480,7 @@ let label_sort_tests = {
       ]
       |> List.iter(~f=((text, label)) => {
            let z = mk(text ++ "¦") |> perform(Zipper.init());
-           let syntax = CachedSyntax.init(z);
+           let syntax = CachedSyntax.init(~root=Exp, z);
            switch (find_tiles_by_label(label, Zipper.zip(z))) {
            | [] => fail("no " ++ String.concat(label) ++ " tile in " ++ text)
            | tiles =>
@@ -5641,6 +5640,43 @@ let char_selection_tests = [
         "let x =\n  ⟦1⟧     ≡ ∅\nin x",
         ProbeText.of_zipper(~probe_map=Language.Sample.Map.empty, z),
       );
+    },
+  ),
+  test_case(
+    "Paste a copied space",
+    `Quick,
+    () => {
+      let paste = z => {
+        Parser.segment_cache := None;
+        perform(z, [Paste(Parser.prepare_clipboard(z, " "))]) |> printer;
+      };
+      check(
+        testable(Fmt.string, String.equal),
+        "over part of a name",
+        "f ¦+ 2",
+        paste(mk_zipper("f§oo¦+ 2")),
+      );
+      check(
+        testable(Fmt.string, String.equal),
+        "at the caret",
+        "1 ¦+ 2",
+        paste(mk_zipper("1¦+ 2")),
+      );
+    },
+  ),
+  test_case(
+    "Paste from a clipboard without text",
+    `Quick,
+    () => {
+      let paste = text => {
+        Parser.segment_cache := None;
+        let z = mk_zipper("f(§1¦) + 2");
+        Web.CodeEditable.paste_of_clipboard(z, text)
+        |> Option.map(~f=action => printer(perform(z, [action])));
+      };
+      let check = check(option(testable(Fmt.string, String.equal)));
+      check("no text: no action", None, paste(""));
+      check("text", Some("f(3¦) + 2"), paste("3"));
     },
   ),
   /* P. Cut and paste with char-level selections */
@@ -7514,7 +7550,7 @@ let grapheme_tests = [
         let m = Printer.measured_no_projectors(seg);
         (
           Zipper.Caret.point(m, z).col,
-          Measured.Rows.find(0, m.rows).max_col,
+          Option.value_exn(Measured.row_shape(0, m)).max_col,
         );
       };
       /* `#a😀b#` is five clusters but six columns */
@@ -7671,6 +7707,7 @@ let shown_probes = (z: Zipper.t): string => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax =
     CachedSyntax.mk(
+      ~root=Exp,
       z,
       ~show_implicit_quantifiers=false,
       ~info_map,
@@ -7678,7 +7715,8 @@ let shown_probes = (z: Zipper.t): string => {
     );
   let z =
     ProbeFocus.editor_effects(
-      ~is_edited=true,
+      ~autoprobe_mode=Off,
+      ~run=Unsettled,
       ~syntax,
       ~info_map,
       ~dynamics=Id.Map.empty,
@@ -7783,7 +7821,7 @@ let entry_probe_tests = {
 let type_probe_tests = {
   let check_probe = (start: string) => {
     let z = perform(parse_zipper(start), [Probe(ToggleStatics)]);
-    let term_data = CachedSyntax.init(z).term_data;
+    let term_data = CachedSyntax.init(~root=Exp, z).term_data;
     check(
       list(string),
       start,

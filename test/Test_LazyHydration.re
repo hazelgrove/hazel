@@ -75,7 +75,7 @@ let tests = (
         );
         /* idempotent: hydrating again is a no-op */
         let m3 = ScratchMode.Persist.hydrate_current(~settings, "doc", m2);
-        check(bool, "second hydration is a no-op", true, m3 == m2);
+        check(bool, "second hydration is a no-op", true, phys_equal(m3, m2));
       },
     ),
   ],

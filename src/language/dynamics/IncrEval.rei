@@ -29,7 +29,7 @@ type entry('state) = {
      depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
-  prev_probe_targets: EvalInfo.probe_targets,
+  prev_probing: EvalInfo.probing,
   value: DHExp.t,
   state: 'state,
 };

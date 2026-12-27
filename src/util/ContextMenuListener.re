@@ -5,12 +5,11 @@
  * tabindex+on_keydown on the menu div) so the menu never has to take
  * focus from the editor. */
 
-include MenuListener.Make(
-          MenuListener.App,
-          {
-            let supports_keys = true;
-            let scroll_into_view = true;
-            let close_on_scroll = false;
-            let close_on_other_keys = false;
-          },
-        );
+module Config = {
+  let supports_keys = true;
+  let scroll_into_view = true;
+  let close_on_scroll = true;
+  let close_on_other_keys = false;
+};
+
+include MenuListener.Make(MenuListener.App, Config);

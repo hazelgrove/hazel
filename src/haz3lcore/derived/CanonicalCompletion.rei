@@ -75,8 +75,8 @@ let derive_insertions:
 /* cumulative counts: observability for tests */
 let items_completed: ref(int);
 let items_by_member: ref(int);
-/* the item re-molded at [sort] and regrouted against what [follows] it, when
-   that changes it */
+/* The item re-molded at [sort] and regrouted against what [follows] it.
+   None for a slice with no tile to re-mold. */
 let remolded:
   (~sort: Sort.t, ~follows: option(MemberLines.follows), Segment.t) =>
   option(Segment.t);

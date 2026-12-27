@@ -60,6 +60,7 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
           indication: None,
           selected: false,
           editor_active: false,
+          read_only: false,
           error: false,
           warning: false,
         },

@@ -25,6 +25,7 @@ let status: ProjectorBase.View.status = {
   kind: Checkbox,
   sort: Exp,
   editor_active: true,
+  read_only: false,
   indication: None,
   selected: false,
   error: false,
@@ -64,6 +65,7 @@ let editor_view = (): (unit => Node.t) => {
   let statics_map = Statics.Map.empty;
   let dynamics_map = Dynamics.Map.empty;
   let data: Web.ProjectorView.Model.projector_data = {
+    owner: 0,
     p: {
       id: Id.mk(),
       kind: Checkbox,

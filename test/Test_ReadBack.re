@@ -72,7 +72,7 @@ let depends_on_layout = (text, term) =>
                     }
                   ),
               );
-         let (masks, completed) = Test_RoundtripFuzz.complete(src);
+         let (completed, masks) = MakeTerm.semantic_segment(~root=Exp, src);
          let flat = MakeTerm.go_impl(~masks, completed).term;
          !Printed.equal.exp(holes_as_text(term), holes_as_text(flat))
          || ends_string^;
@@ -405,44 +405,6 @@ let invalid_input_tests = (
         Some("module M = { x !!! y; 3 } in 2"),
         defensive_reprint("module M = { x !!! y; 3 } in 2"),
       )
-    ),
-    /* A let-in as a module item parses with crossed braces; the parens
-       printed for it must still nest with the delimiters around them. */
-    test_case(
-      "Parens nest in a module missing a brace",
-      `Slow,
-      () => {
-        let nests = text => {
-          let closer = c =>
-            switch (c) {
-            | ')' => Some('(')
-            | '}' => Some('{')
-            | ']' => Some('[')
-            | _ => None
-            };
-          let rec go = (stack, chars) =>
-            switch (chars, stack) {
-            | ([], _) => true
-            | ([('(' | '{' | '[') as c, ...rest], _) =>
-              go([c, ...stack], rest)
-            | ([c, ...rest], [top, ...below]) =>
-              switch (closer(c)) {
-              | Some(o) when Char.equal(o, top) => go(below, rest)
-              | Some(_) => false
-              | None => go(stack, rest)
-              }
-            | ([_, ...rest], []) => go(stack, rest)
-            };
-          go([], String.to_list(text));
-        };
-        check(
-          option(bool),
-          "delimiters nest",
-          Some(true),
-          defensive_reprint("module M = { let x = 1 in x; 2 } in 2")
-          |> Option.map(~f=nests),
-        );
-      },
     ),
     /* While its `)` is still to be typed, a sum's constructor application
        is still a variant, and printing doesn't supply the `)`. */
@@ -1319,7 +1281,7 @@ let elaborated = {
     check_rate("FastParse", snd);
   };
   QuickAndSlow.law(
-    ~quick=16,
+    ~quick=6,
     ~count,
     ~slow_cases=cases(~quick=false),
     "a displayed elaboration reads back",

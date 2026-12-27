@@ -307,11 +307,15 @@ module Update = {
           },
         },
       }
-      |> Updated.return(~scroll=Never);
+      /* Agent settings are not program edits, and a fetched model list can
+         arrive between Undo and Redo. Still an edit, so that the autosave
+         persists them. */
+      |> Updated.return(~scroll=Never, ~historic=false);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
         Editors.Selection.get_cursor_info(
+          ~settings=model.globals.settings,
           ~inject=_ => Ui_effect.Ignore,
           ~selection=model.selection,
           model.editors,
@@ -389,10 +393,17 @@ module Update = {
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
+      let imported = Store.load();
+      /* Not before the file is read: if that fails, what runs goes on. */
+      WorkerClient.cancel();
+      /* In a Probes lesson, the choice to go back to on leaving it. */
+      TutorialSlideInit.set_user_autoprobe(
+        imported.globals.settings.autoprobe_mode,
+      );
       /* Not the live culling range: the imported program may be shorter,
          and the range would hide its probes until the scroll position
          caught up. */
-      Store.load()
+      imported
       |> Model.keep_environment(~live_rows=false, ~from=model)
       |> return;
     | ExportForInit =>
@@ -459,6 +470,7 @@ module Update = {
     | ActiveEditor(action) =>
       let cursor_info =
         Editors.Selection.get_cursor_info(
+          ~settings=model.globals.settings,
           ~inject=_ => Ui_effect.Ignore,
           ~selection=model.selection,
           model.editors,
@@ -564,6 +576,24 @@ module Update = {
     };
   };
 
+  /* History restores whole pages without going through update_model. Both
+     paths must observe lesson changes, including leaving the Probes folder. */
+  let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
+    let lesson =
+      switch (model.editors) {
+      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => None
+      };
+    TutorialSlideInit.maybe_apply_on_change(
+      ~autoprobe=model.globals.settings.autoprobe_mode,
+      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
+      lesson,
+    );
+  };
+
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
@@ -580,18 +610,7 @@ module Update = {
       selection:
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
-    /* Synchronize after every update, including startup and mode changes.
-       Only Probes lessons apply overrides; leaving restores user settings. */
-    let lesson =
-      switch (model.editors) {
-      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
-      };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
-    );
+    sync_tutorial_settings(~schedule_action, model);
     model;
   };
 
@@ -640,6 +659,7 @@ module Update = {
       let cursor_info =
         PerfMetrics.time_cursor(() =>
           Editors.Selection.get_cursor_info(
+            ~settings=model.globals.settings,
             ~inject=_ => Ui_effect.Ignore,
             ~selection=model.selection,
             editors,
@@ -726,6 +746,7 @@ module Selection = {
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
     Editors.Selection.get_cursor_info(
+      ~settings=model.globals.settings,
       ~inject=a => inject(Editors(a)),
       ~selection,
       model.editors,
@@ -1129,14 +1150,16 @@ module View = {
 
     /* Closure cursor bar - shows call stack breadcrumbs when probes are active */
     let current_editor = Update.get_editor(model);
-    let indicated_id =
-      Haz3lcore.Indicated.index(current_editor.editor.state.zipper);
     let closure_cursor_bar =
       SampleFocusBar.view(
         ~globals,
-        ~refractors=current_editor.editor.state.zipper.refractors,
+        ~shown=
+          Language.Shown.of_run(
+            current_editor.editor.state.zipper.refractors.sample_focus,
+            /* the samples that it was last drawn with */
+            current_editor.editor.syntax.sources.dynamics,
+          ),
         ~info_map=current_editor.statics.info_map,
-        ~indicated_id,
       );
 
     let on_scroll = (_evt: Js.t(Dom_html.event)) =>

@@ -47,6 +47,7 @@ let explain = (~caret_on=shown_projector, source: string) => {
     );
   let syntax =
     CachedSyntax.mk(
+      ~root=Exp,
       ~info_map=statics.info_map,
       ~dyn_map=Dynamics.Map.empty,
       ~show_implicit_quantifiers=false,

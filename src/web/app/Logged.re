@@ -60,6 +60,7 @@ module Update = {
           |> Log.Entry.s_of_sexp_opt
           |> List.filter_opt;
         let actions = data |> of_data |> Log.flatten_imports(~of_data);
+        WorkerClient.cancel();
         let previous = model.current.current;
         let current = History.Model.reset();
         let page =

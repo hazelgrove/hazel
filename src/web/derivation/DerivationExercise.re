@@ -435,6 +435,14 @@ let get_stitched_opt = (pos, s: stitched('a)): option('a) =>
     )
   };
 
+let unstitch = (eds: p('a), cells: stitched('a)): p('a) =>
+  mapi(eds, (pos, _) =>
+    switch (get_stitched_opt(pos, cells)) {
+    | Some(x) => x
+    | None => failwith("DerivationExercise.unstitch: editor without a cell")
+    }
+  );
+
 let put_stitched = (pos, s: stitched('a), x: 'a): stitched('a) =>
   switch (pos) {
   | Prelude => {
@@ -485,15 +493,27 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
          ),
   };
 };
-/* Hits come from calculate re-stitching editors stitched a call or two
-   earlier (by of_spec or MapEditor's update, or by calculate itself as
-   worker results land), so 8 entries keep them. Keys hold whole exercises. */
-let stitch_term =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=8,
-    stitch_term,
-  );
+/* calculate reuses the editors just stitched by of_spec or MapEditor.
+   Each item carries its editor. A reset from the same zippers must get
+   its own editors, and their lazy layout indexes cannot be compared. */
+let stitch_term = {
+  /* Keep the eight most recently used states. Scan these few keys
+     by identity so we never hash the editors. */
+  let recent = ref([]);
+  editors => {
+    let result =
+      switch (List.Assoc.find(recent^, editors, ~equal=phys_equal)) {
+      | Some(hit) => hit
+      | None => stitch_term(editors)
+      };
+    recent :=
+      List.take(
+        List.Assoc.add(recent^, editors, result, ~equal=phys_equal),
+        8,
+      );
+    result;
+  };
+};
 
 let prelude_key = "prelude";
 let setup_key = "setup";

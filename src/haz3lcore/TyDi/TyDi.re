@@ -10,12 +10,14 @@ let min_prefix_len = 2;
 /* Delimiter suggestions come from the completion engine: a witness
    insertion anchored at the token left of the caret is the engine
    recognizing that token, so ghost and quiver share one recognition
-   source. Syntax-derived; needs no statics. */
-let suggest_witnesses = (~root: Sort.t, z: Zipper.t): list(t) =>
+   source. Syntax-derived; needs no statics. [seg]: [z]'s zip, when the
+   caller has the frame's (CompletionQuery.engine_seg). */
+let suggest_witnesses =
+    (~root: Sort.t, ~seg: option(Segment.t)=?, z: Zipper.t): list(t) =>
   switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
   | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
     let tok = Tile.token(t, 0);
-    let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+    let seg = Zipper.completion_source(~seg?, z);
     let result = CanonicalCompletion.for_editor(~root, seg);
     result.insertions
     |> List.filter_map(~f=(i: CanonicalCompletion.insertion) =>
@@ -110,7 +112,8 @@ let label_completion = (labels_to_apply: list(string), label: string): string =>
 
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
-let suggest = (~root: Sort.t, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
+let suggest =
+    (~root: Sort.t, ~seg=?, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   /* NOTE: Sorting ensures that if we have an exact match already,
    * we won't suggest extending it, but straight-up lexical sorting
    * may not be desirable in other ways, for example maybe we want
@@ -161,14 +164,14 @@ let suggest = (~root: Sort.t, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       |> List.sort(~compare=TyDiSuggestion.compare);
     if (has_unknown_expectation(ci)) {
       /* Unknown type: keywords first, then context, then operators */
-      suggest_witnesses(~root, z)
+      suggest_witnesses(~root, ~seg?, z)
       @ entry_labels
       @ forms
       @ ctx_suggestions
       @ operators;
     } else {
       /* Known type: context variables first (type-directed), then forms */
-      suggest_witnesses(~root, z)
+      suggest_witnesses(~root, ~seg?, z)
       @ entry_labels
       @ ctx_suggestions
       @ forms
@@ -242,7 +245,8 @@ let get_unparsed_buffer = (z: Zipper.t): option(Token.t) =>
 
 /* Populates the suggestion buffer with a type-directed suggestion */
 let set_buffer =
-    (~root: Sort.t, ~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
+    (~root: Sort.t, ~seg=?, ~ci: option(Info.t), z: Zipper.t)
+    : option(Zipper.t) => {
   let* _ =
     switch (z.selection.mode) {
     /* Make sure not to populate the completion buffer if there is a non-empty
@@ -256,8 +260,8 @@ let set_buffer =
      states they serve (completion consumed the prefix token) */
   let suggestions =
     switch (ci) {
-    | Some(ci) => suggest(~root, ~prefix=tok_to_left, ci, z)
-    | None => suggest_witnesses(~root, z)
+    | Some(ci) => suggest(~root, ~seg?, ~prefix=tok_to_left, ci, z)
+    | None => suggest_witnesses(~root, ~seg?, z)
     };
   let suggestions =
     suggestions

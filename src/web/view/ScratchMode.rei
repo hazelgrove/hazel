@@ -43,6 +43,12 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (int, list(Scratchpad.persistent));
   let scratchpad_names: t => list(string);
+  /* `model` as an undo entry holds it, with none of the assistant's state. */
+  let without_chats: t => t;
+  /* The loaded slides of `from` that `model` no longer has, with their chats. */
+  let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
+  /* `model` with these chats, on the slides of these names. */
+  let with_chats: (list((string, Agent.Persistent.t)), t) => t;
 };
 module Persist: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -76,6 +82,10 @@ module Persist: {
     ) =>
     Model.t;
   let hydrate_current: (~settings: 'a, string, Model.t) => Model.t;
+  /* `restored`, a state from the undo history, with the assistant of each slide
+     as it is now: `live`, if the page shows this mode, or else storage. */
+  let with_present_chats:
+    (string, ~live: option(Model.t), Model.t) => Model.t;
   let export_all:
     (string, ~default_names: list(string), ~default_current: int) => string;
   let import_all: (string, string) => unit;
@@ -149,7 +159,12 @@ module Selection: {
     | TextBox;
   let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
-    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
+    (
+      ~settings: Settings.t,
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~selection: t,
+      Model.t
+    ) =>
     Cursor.cursor(Update.t);
   let jump_to_tile:
     (~settings: Settings.t, Util.Id.t, Model.t) => option((Update.t, t));

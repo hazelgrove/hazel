@@ -42,7 +42,9 @@ let premise_of_goal = DerivationExercise.Trees(2, Children(0, Value));
 let selects_an_editor = (pos, m: DerivationExerciseMode.Model.t) =>
   Option.is_some(
     DerivationExerciseMode.Selection.get_cursor_info(
+      ~settings=Settings.Model.init,
       ~inject=_ => Ui_effect.Ignore,
+      ~scratch_mode=true,
       ~selection=InCell(pos, MainEditor),
       m,
     ).
@@ -164,9 +166,25 @@ let late_result_on_fresh_pad = () => {
    real shape mismatch. Dynamics are off so no Web Worker is spawned under
    Node. */
 let calculate_fills_missing_cells = () => {
+  let premise =
+    DerivationExercise.zipper_of_code("P", ~root=Drv(Exp))
+    |> Haz3lcore.Editor.Model.mk(~root=Drv(Exp));
+  let text = (m: DerivationExerciseMode.Model.t) =>
+    DerivationExercise.main_editor_of_state(
+      ~selection=premise_of_goal,
+      m.editors,
+    ).
+      state.
+      zipper
+    |> Haz3lcore.Printer.of_zipper;
   let stale = {
     ...blank_pad(),
-    editors: deep_pad().editors,
+    editors:
+      DerivationExercise.put_main_editor(
+        ~selection=premise_of_goal,
+        deep_pad().editors,
+        premise,
+      ),
   };
   let has_cell = (m: DerivationExerciseMode.Model.t) =>
     Option.is_some(
@@ -185,6 +203,12 @@ let calculate_fills_missing_cells = () => {
       stale,
     );
   check(bool, "the missing cell is filled in", true, has_cell(calculated));
+  check(
+    string,
+    "the premise keeps its text",
+    text(stale),
+    text(calculated),
+  );
 };
 
 /* `Tree.nth_opt` is total: `None` for a path the tree does not have. */

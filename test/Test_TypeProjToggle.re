@@ -62,6 +62,7 @@ let render_offside =
         sort: Exp,
         editor_active: true,
         indication: None,
+        read_only: false,
         selected: false,
         error: false,
         warning: false,

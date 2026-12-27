@@ -89,7 +89,7 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
     );
   let all_in = (pieces, item) =>
     List.for_all(item, ~f=p => List.mem(pieces, p, ~equal=phys_equal));
-  List.iteri(Segment.top_items(seg), ~f=(k, item) =>
+  List.iteri(ItemSpans.completion_slices(seg), ~f=(k, item) =>
     if (complete(~sort, item)
         && all_in(unreached, item)
         && Option.is_none(
@@ -129,14 +129,14 @@ let type_after_item =
     (~statics=?, k: int, keys: string, seg: Segment.t): option(Zipper.t) => {
   let z0 = Zipper.unzip(seg);
   let last =
-    switch (List.nth(Segment.top_items(seg), k)) {
+    switch (List.nth(ItemSpans.completion_slices(seg), k)) {
     | Some(item) => Option.map(~f=Piece.id, List.last(item))
     | None => None
     };
   let keys = "\n" ++ keys;
   Option.bind(last, ~f=id => Move.jump_to_side_of_id(Right, z0, id))
   |> Option.map(~f=z => {
-       let syntax = CachedSyntax.init(z);
+       let syntax = CachedSyntax.init(~root=Exp, z);
        let statics =
          switch (statics) {
          | Some(statics) => statics
@@ -169,7 +169,7 @@ let type_after_item =
 let corpus_case = (file: string, ()) => {
   let seg = CorpusUtil.mega_seg(file);
   check_parity(file ++ " (complete)", seg);
-  let n = List.length(Segment.top_items(seg));
+  let n = List.length(ItemSpans.completion_slices(seg));
   let statics = statics_of(seg);
   List.iter(
     ~f=
@@ -339,7 +339,7 @@ let check_members = (name: string, ~sort: Sort.t, seg: Segment.t): int => {
                 item,
               );
         },
-    Segment.top_items(seg),
+    ItemSpans.completion_slices(seg),
   );
   check_parity(~sort, name, seg);
   n^;
@@ -508,7 +508,7 @@ let typing_case = (~root, file: string, m: int, k: int, keys: string, ()) => {
     switch (Move.jump_to_side_of_id(Right, Zipper.unzip(seg), id)) {
     | None => fail(file ++ ": could not place the caret")
     | Some(z0) =>
-      let syntax = CachedSyntax.init(z0);
+      let syntax = CachedSyntax.init(~root, z0);
       let statics =
         CachedStatics.init_from_term(
           ~settings,

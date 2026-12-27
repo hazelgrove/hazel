@@ -516,6 +516,23 @@ let put_stitched = (pos, s: stitched('a), x: 'a): stitched('a) =>
     }
   };
 
+/* The other way: each editor from the cell at its own position, so that none
+   can come from a cell with another program. */
+let unstitch = (eds: p('a), cells: stitched('a)): p('a) =>
+  List.fold(positioned_editors(eds), ~init=eds, ~f=(eds, (pos, _)) =>
+    switch (pos) {
+    /* shows the editor of YourTestsTesting, but without its samples */
+    | YourTestsValidation => eds
+    | Prelude
+    | CorrectImpl
+    | YourTestsTesting
+    | YourImpl
+    | HiddenBugs(_)
+    | HiddenTests =>
+      put_main_editor(~selection=pos, eds, get_stitched(pos, cells))
+    }
+  );
+
 let wrap_filter =
     (act: Language.FilterAction.action, term: Language.Exp.t): Language.Exp.t => {
   term:

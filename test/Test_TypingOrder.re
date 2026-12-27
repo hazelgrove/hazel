@@ -280,7 +280,7 @@ let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
 /* --- Typing --- */
 
 let settings = CoreSettings.on;
-let syntax = lazy(CachedSyntax.init(Zipper.init()));
+let syntax = lazy(CachedSyntax.init(~root=Exp, Zipper.init()));
 
 let perform_at = (~root, ~syntax, z: Zipper.t, a: Action.t): Zipper.t =>
   switch (
@@ -2217,7 +2217,7 @@ let gen_actions = (~size) => {
 
 let check_actions = ((root, text, actions)) => {
   let step = (z, a) => {
-    let z = perform_at(~root, ~syntax=CachedSyntax.init(z), z, a);
+    let z = perform_at(~root, ~syntax=CachedSyntax.init(~root, z), z, a);
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
     switch (unsettled(~root, seg)) {
     | None => z

@@ -17,7 +17,7 @@ type result =
     simply decline to attach. */
 let elaborated_of_syntax = (syntax: CachedSyntax.t): Language.Exp.t =>
   Option.value(
-    syntax.shape_elaborated,
+    syntax.sources.elaborated,
     ~default=CachedStatics.empty.elaborated,
   );
 
@@ -60,7 +60,7 @@ let apply_overlay_action =
       ),
     )
   | Some(node_map) =>
-    let syntax = CachedSyntax.init(z);
+    let syntax = CachedSyntax.init(~root=editor.editor.root, z);
     let (new_z, paths_to_expand, n_changed, unresolved) =
       List.fold_left(
         ~f=
@@ -155,10 +155,8 @@ let update =
       Ok((
         agent,
         CodeWithStatics.Model.{
+          ...editor,
           editor: updated_editor,
-          statics: editor.statics,
-          dynamics: editor.dynamics,
-          context_menu: editor.context_menu,
         },
       ));
     | Error(err) =>
@@ -305,20 +303,24 @@ let update =
       ~tool_label="Probe",
       ~resolve_path=HighLevelNodeMap.Public.path_to_id_opt,
       ~perform=
-        (~info_map, ~syntax, z, id) =>
+        (~info_map, ~syntax, z, id) => {
+          let change = ProbePerform.changing_probes(~syntax, ~info_map);
           switch (probe_action) {
           | PlaceProbe(_) =>
-            let z = ProbePerform.add_manual(~syntax, id, info_map, z);
+            let z =
+              change(ProbePerform.add_manual(~syntax, id, info_map), z);
             Some((z, true));
           | RemoveProbe(_) =>
             let target_ids = ProbeTargets.target_subterm_ids(id, info_map);
-            let z = ProbePerform.rm_manual(target_ids, z);
+            let z = change(ProbePerform.rm_manual(target_ids), z);
             Some((z, false));
           | ToggleProbe(_) =>
-            let z = ProbePerform.toggle_manual(~syntax, id, ~info_map, z);
-            let has_probe = ProbePerform.has_probe(id, z);
+            let z =
+              change(ProbePerform.toggle_manual(~syntax, id, ~info_map), z);
+            let has_probe = SampleFocusPerform.has_probe(id, z);
             Some((z, has_probe));
-          },
+          };
+        },
       ~paths,
       ~agent,
       ~editor,
@@ -336,10 +338,11 @@ let update =
       ~resolve_path=HighLevelNodeMap.Public.path_to_id_opt,
       ~perform=
         (~info_map, ~syntax, z, id) => {
+          let change = ProbePerform.changing_probes(~syntax, ~info_map);
           let (z, should_expand) =
             switch (statics_action) {
             | PlaceStatics(_) =>
-              let z = ProbePerform.place_statics_at(~syntax, id, info_map, z);
+              let z = change(ProbePerform.place_statics_at(id, info_map), z);
               let expand =
                 switch (ProbeTargets.probe_status(id, info_map, z.refractors)) {
                 | Statics(_) => true
@@ -350,7 +353,7 @@ let update =
               let z = ProbePerform.remove_statics_at(id, info_map, z);
               (z, false);
             | ToggleStatics(_) =>
-              let z = ProbePerform.toggle_statics(~syntax, id, info_map, z);
+              let z = change(ProbePerform.toggle_statics(id, info_map), z);
               let expand =
                 switch (ProbeTargets.probe_status(id, info_map, z.refractors)) {
                 | Statics(_) => true

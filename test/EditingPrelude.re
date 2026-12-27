@@ -50,7 +50,7 @@ let rec find_tiles = (pred: Tile.t => bool, seg: Segment.t): list(Tile.t) =>
    its sort, or offers the forms of another. What breaks it. */
 let misread_label_tiles =
     (~root=Language.Sort.Exp, z: Zipper.t): list(string) => {
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root, z);
   let shown = (t: Tile.t) => String.concat(~sep=" ", Tile.label(t));
   let labels = find_tiles(t => Language.Sort.equal(Tile.mold(t).out, Label));
   let seg = Zipper.zip(z);

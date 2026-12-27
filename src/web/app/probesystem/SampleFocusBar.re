@@ -59,14 +59,17 @@ let get_fn_info =
 let jump_to = (~globals: Globals.t, id: Id.t, _) =>
   globals.inject_global(ActiveEditor(Move(Goal(TileId(id)))));
 
-/* Set sample focus to a specific index in the call stack */
-let set_focus_index = (~globals: Globals.t, i: int, _) =>
-  globals.inject_global(ActiveEditor(Project(SampleFocus(SetIndex(i)))));
+/* Be in the call at this index of the bar */
+let move_to = (~globals: Globals.t, ~shown: Shown.t, i: int, _) => {
+  let bar = CallStack.ids_of_stack(shown.bar);
+  let call = List.drop(bar, List.length(bar) - i - 1);
+  globals.inject_global(ActiveEditor(Project(SampleFocus(MoveTo(call)))));
+};
 
 /* Remove a pin by toggling it off */
-let unpin = (~globals: Globals.t, pinned_stack: CallStack.t, _) =>
+let unpin = (~globals: Globals.t, pinned: list(Id.t), _) =>
   globals.inject_global(
-    ActiveEditor(Project(SampleFocus(TogglePin(pinned_stack)))),
+    ActiveEditor(Project(SampleFocus(TogglePin(pinned)))),
   );
 
 /* Walk up the call stack from a given index to find the nearest frame
@@ -273,6 +276,7 @@ let compute_dynamic_cap =
 let key_handler =
     (
       ~globals: Globals.t,
+      ~shown: Shown.t,
       ~index: int,
       ~max_index: int,
       ~call_stack: CallStack.t,
@@ -281,23 +285,21 @@ let key_handler =
     ) => {
   open Effect;
   let key = Key.mk(KeyDown, evt);
+  let move = new_index =>
+    if (new_index == index) {
+      Stop_propagation;
+    } else {
+      /* follow the indicated sample after the render */
+      SampleAnchor.capture();
+      Many([move_to(~globals, ~shown, new_index, evt), Stop_propagation]);
+    };
   switch (key.key) {
   | D("ArrowLeft") =>
     /* Move to shallower level (toward top-level) */
-    let new_index = max(-1, index - 1);
-    /* follow the indicated sample after the render; only on an actual
-       index change (else an arrow at the clamp re-snaps the viewport) */
-    if (new_index != index) {
-      SampleAnchor.capture();
-    };
-    Many([set_focus_index(~globals, new_index, evt), Stop_propagation]);
+    move(max(shown.bar_from, index - 1))
   | D("ArrowRight") =>
     /* Move to deeper level (toward innermost call) */
-    let new_index = min(max_index, index + 1);
-    if (new_index != index) {
-      SampleAnchor.capture();
-    };
-    Many([set_focus_index(~globals, new_index, evt), Stop_propagation]);
+    move(min(max_index, index + 1))
   | D("Enter") =>
     FocusEffect.schedule_editor();
     if (index >= 0 && index < List.length(call_stack)) {
@@ -316,40 +318,33 @@ let key_handler =
 
 /* Main view function */
 let view =
-    (
-      ~globals: Globals.t,
-      ~refractors: Zipper.Refractor.t,
-      ~info_map: Statics.Map.t,
-      ~indicated_id as _: option(Id.t),
-    )
-    : Node.t =>
+    (~globals: Globals.t, ~shown: Shown.t, ~info_map: Statics.Map.t): Node.t =>
   /* Hide when call stack is empty, unless auto-probe mode keeps bar visible */
-  if (refractors.sample_focus.call_stack == []
+  if (List.is_empty(shown.bar)
       && globals.settings.autoprobe_mode == AutoProbe.Off) {
     div(~attrs=[Attr.id("sample-focus-bar"), Attr.class_("hidden")], []);
   } else {
-    let sample_focus = refractors.sample_focus;
-    let call_stack = sample_focus.call_stack |> List.rev;
-    let index = sample_focus.index;
+    let index = List.length(shown.here) - 1;
+    let call_stack = List.rev(shown.bar);
 
-    /* The pin icon marks the head (innermost call) of the pinned stack.
-     * It belongs at exactly one breadcrumb position — and only when the
-     * pinned stack is a suffix of the raw focus stack (both are in
-     * innermost-first order, so "pinned is a suffix" = "pinned path is
-     * a tail of the current focus path"). Comparing by id alone would
-     * produce duplicates in recursive functions. */
-    let pinned_stack = sample_focus.pinned_stack;
-    let pinned_breadcrumb_index: option(int) =
-      switch (pinned_stack) {
-      | Some(ps)
-          when
-            List.is_suffix(
-              sample_focus.call_stack,
-              ~suffix=ps,
-              ~equal=CallStack.equal_frame,
-            ) =>
-        Some(List.length(ps) - 1)
-      | _ => None
+    let pin_icon =
+      switch (shown.focus.pinned) {
+      | Some(pinned) => [
+          span(
+            ~attrs=[
+              Attr.class_("pin-icon"),
+              Attr.title("Click to unpin"),
+              Attr.on_pointerdown_js_of_ocaml(evt =>
+                Effect.Many([
+                  Effect.Stop_propagation,
+                  unpin(~globals, pinned, evt),
+                ])
+              ),
+            ],
+            [],
+          ),
+        ]
+      | None => []
       };
 
     /* Top-level entry (always present when bar is shown)
@@ -405,36 +400,16 @@ let view =
       let on_entry_click = evt => {
         /* clicking focuses the bar; restore editor focus so the caret stays visible */
         FocusEffect.schedule_editor();
-        switch (call_site_target) {
-        | Some(target_id) =>
-          Effect.Many([
-            set_focus_index(~globals, i, evt),
-            jump_to(~globals, target_id, evt),
-          ])
-        | None => set_focus_index(~globals, i, evt)
-        };
+        Effect.Many(
+          (i >= shown.bar_from ? [move_to(~globals, ~shown, i, evt)] : [])
+          @ (
+            switch (call_site_target) {
+            | Some(target_id) => [jump_to(~globals, target_id, evt)]
+            | None => []
+            }
+          ),
+        );
       };
-
-      let is_pinned = Some(i) == pinned_breadcrumb_index;
-      let pin_icon =
-        switch (is_pinned, pinned_stack) {
-        | (true, Some(ps)) => [
-            span(
-              ~attrs=[
-                Attr.class_("pin-icon"),
-                Attr.title("Click to unpin"),
-                Attr.on_pointerdown_js_of_ocaml(evt =>
-                  Effect.Many([
-                    Effect.Stop_propagation,
-                    unpin(~globals, ps, evt),
-                  ])
-                ),
-              ],
-              [],
-            ),
-          ]
-        | _ => []
-        };
 
       let entry_tooltip =
         if (is_in_user_code(~info_map, app_id)) {
@@ -453,7 +428,7 @@ let view =
             Attr.title(entry_tooltip),
             Attr.on_pointerdown_js_of_ocaml(on_entry_click),
           ],
-          pin_icon @ [text(display_text)],
+          (shown.bar_pin == Some(i) ? pin_icon : []) @ [text(display_text)],
         );
 
       let sep_ghost = i > index + 1;
@@ -479,7 +454,12 @@ let view =
       ),
     ];
 
-    /* Build breadcrumb entries, windowed if the stack is too long */
+    /* Windowed if the stack is too long */
+    let visible = {
+      let n = List.length(call_stack);
+      let cap = compute_dynamic_cap(~names, ~focus=index, ~budget);
+      compute_visible(~n, ~focus=index, ~cap);
+    };
     let entries =
       if (List.is_empty(call_stack)) {
         [
@@ -489,9 +469,6 @@ let view =
           ),
         ];
       } else {
-        let n = List.length(call_stack);
-        let cap = compute_dynamic_cap(~names, ~focus=index, ~budget);
-        let visible = compute_visible(~n, ~focus=index, ~cap);
         List.concat_map(
           ~f=
             item =>
@@ -503,12 +480,16 @@ let view =
         );
       };
 
+    let is_pin_on_entry =
+      Option.exists(shown.bar_pin, ~f=i =>
+        List.exists(visible, ~f=item => item == Entry(i))
+      );
+
     let max_index = List.length(call_stack) - 1;
 
     /* Body icon (●) at end of breadcrumbs: jumps to definition of the
-     * deepest function in the call stack. With perspective extension
-     * (ap_id prepended to call_stack in capture), this naturally covers
-     * both the "inside a function" and "on an application" cases. */
+     * deepest function in the call stack, also of a call that was clicked where
+     * it is called. */
     let body_icon =
       switch (List.last(call_stack)) {
       | Some(last_frame) =>
@@ -581,7 +562,14 @@ let view =
         Attr.id("sample-focus-bar"),
         Attr.tabindex(0),
         Attr.on_keydown_js_of_ocaml(
-          key_handler(~globals, ~index, ~max_index, ~call_stack, ~info_map),
+          key_handler(
+            ~globals,
+            ~shown,
+            ~index,
+            ~max_index,
+            ~call_stack,
+            ~info_map,
+          ),
         ),
       ],
       [
@@ -590,7 +578,9 @@ let view =
             Attr.class_("title"),
             Attr.title("Call stack of the focused probe sample"),
           ],
-          [text("stack focus")],
+          /* here if the pinned call has no entry: you are in a call of its
+             arguments, or the bar is too short */
+          (is_pin_on_entry ? [] : pin_icon) @ [text("stack focus")],
         ),
         div(~attrs=[Attr.class_("breadcrumbs")], entries @ body_icon),
         clear_all_button,

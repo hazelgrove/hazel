@@ -35,12 +35,7 @@ let exp_show =
   CodeWithStatics.View.view(
     ~globals,
     ~overlays=highlight_deco,
-    {
-      editor,
-      statics,
-      dynamics: Dynamics.Map.empty,
-      context_menu: None,
-    },
+    CodeWithStatics.Model.mk(~statics, editor),
   );
 };
 
@@ -69,12 +64,7 @@ let test_show =
     CodeWithStatics.View.view(
       ~globals,
       ~overlays=highlight_deco,
-      {
-        editor,
-        statics: CachedStatics.empty,
-        dynamics: Dynamics.Map.empty,
-        context_menu: None,
-      },
+      CodeWithStatics.Model.mk(editor),
     );
   };
 };

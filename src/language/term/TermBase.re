@@ -1104,8 +1104,8 @@ and Typ: {
                       ConstructorMap.Variant(
                         TyVar.written(c),
                         {
+                          ...ann,
                           ids,
-                          secondary: ann.secondary,
                         },
                         Option.map(~f=typ_map_term, t),
                       )

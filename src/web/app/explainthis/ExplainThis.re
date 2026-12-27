@@ -250,6 +250,7 @@ let mk_translation_doc =
                     ~inject=_ => Ui_effect.Ignore,
                     ~selected=None,
                     ~caption=None,
+                    ~mode=ReadOnly,
                     ~locked=true,
                     ~lines=false,
                     zipper
@@ -467,6 +468,7 @@ let example_view =
                     ~inject=_ => Ui_effect.Ignore,
                     ~selected=None,
                     ~caption=None,
+                    ~mode=ReadOnly,
                     ~locked=true,
                     ~lines=false,
                     {
@@ -2021,12 +2023,7 @@ let view_doc =
       CodeWithStatics.View.view(
         ~globals,
         ~overlays=highlight_deco @ [expander_deco],
-        {
-          editor,
-          statics: CachedStatics.empty,
-          dynamics: Dynamics.Map.empty,
-          context_menu: None,
-        },
+        CodeWithStatics.Model.mk(editor),
       );
     let example_view =
       example_view(

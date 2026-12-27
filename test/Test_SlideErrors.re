@@ -131,6 +131,7 @@ let errors_of = (src: string): list(error) => {
   /* with every projector replaced by its syntax, rows are the file's lines */
   let unfolded =
     Measured.of_program_segment(
+      ~root=Exp,
       ZipperBase.MapPiece.of_segment(
         fun
         | Projector(p) => [p.syntax]

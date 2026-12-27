@@ -1,36 +1,58 @@
-/* Shared wiring for modes that evaluate cells on the worker: translates
- * worker keys back to mode positions and turns the worker's lifecycle
- * callbacks into EvalResult actions. `dispatch` delivers one action to one
- * position; `on_timeout` handles a timed-out batch (exercise modes mark
- * every stitched cell, not just the batch items). */
-let request =
-    (
-      batch: WorkerServer.Request.batch,
-      ~pos_of_key: WorkerServer.key => 'pos,
-      ~dispatch: ('pos, EvalResult.Update.t) => unit,
-      ~on_timeout: WorkerServer.Request.batch => unit,
-    )
-    : unit =>
-  WorkerClient.request(
-    batch,
-    ~on_result=
-      List.iter(~f=((key, result)) => {
-        let result: Language.ProgramResult.t(Language.ProgramResult.inner) =
-          switch (result) {
-          | Ok((r, s)) =>
-            ResultOk({
-              result: r,
-              state: s,
-            })
-          | Error(e) => ResultFail(e)
-          };
-        dispatch(pos_of_key(key), EvalResult.Update.UpdateResult(result));
-      }),
-    ~on_timeout,
-    ~on_ack=
-      List.iter(~f=((key, _)) =>
-        dispatch(pos_of_key(key), EvalResult.Update.StartStreamingEval)
-      ),
-    ~on_stream=(key, stream) =>
-    dispatch(pos_of_key(key), EvalResult.Update.MergeStreamingEval(stream))
-  );
+type t = {
+  mutable request_id: option(int),
+  mutable batch: WorkerServer.Request.batch,
+};
+
+let mk = (): t => {
+  request_id: None,
+  batch: [],
+};
+
+let queue = (t, key, value) => {
+  let request_id =
+    switch (t.request_id) {
+    | Some(request_id) => request_id
+    | None => WorkerClient.new_request_id()
+    };
+  t.request_id = Some(request_id);
+  t.batch = t.batch @ [(key, value)];
+  request_id;
+};
+
+let send = (t, ~pos_of_key, ~dispatch) =>
+  switch (t.request_id) {
+  | None => ()
+  | Some(request_id) =>
+    let answer = (key, action) =>
+      dispatch(
+        pos_of_key(key),
+        EvalResult.Update.Answer(request_id, action),
+      );
+    WorkerClient.request(
+      ~request_id,
+      t.batch,
+      ~on_result=
+        List.iter(~f=((key, result)) =>
+          answer(
+            key,
+            UpdateResult(
+              switch (result) {
+              | Ok((r, s)) =>
+                ResultOk({
+                  result: r,
+                  state: s,
+                })
+              | Error(e) => ResultFail(e)
+              },
+            ),
+          )
+        ),
+      ~on_timeout=
+        List.iter(~f=((key, _)) =>
+          answer(key, UpdateResult(ResultFail(Timeout)))
+        ),
+      ~on_ack=List.iter(~f=((key, _)) => answer(key, StartStreamingEval)),
+      ~on_stream=(key, stream) =>
+      answer(key, MergeStreamingEval(stream))
+    );
+  };

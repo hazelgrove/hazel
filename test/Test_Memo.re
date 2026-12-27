@@ -62,13 +62,15 @@ let tests = (
             Id.Map.empty,
           )
         );
-        same("Measured.of_program_segment", () =>
+        let read = (root, ()) =>
           Measured.of_program_segment(
+            ~root,
             seg,
             ProjectorCore.Shape.Map.empty,
             Id.Map.empty,
-          )
-        );
+          );
+        same("Measured.of_program_segment", read(Exp));
+        differs("root sort", read(Exp), read(Mod));
       },
     ),
     test_case("Code token per token and styling", `Quick, () =>
@@ -126,7 +128,10 @@ let tests = (
         check_misses("of_segment", (s, shapes, rows) =>
           Measured.of_segment(s, shapes, rows)
         );
-        check_misses("of_program_segment", Measured.of_program_segment);
+        check_misses(
+          "of_program_segment",
+          Measured.of_program_segment(~root=Exp),
+        );
       },
     ),
     test_case(
@@ -146,6 +151,7 @@ let tests = (
         check(bool, "the caret moved", false, Zipper.equal(moved, z));
         let mk_syntax = z =>
           CachedSyntax.mk(
+            ~root=Exp,
             ~show_implicit_quantifiers=false,
             ~info_map=Id.Map.empty,
             ~dyn_map=Id.Map.empty,
@@ -208,7 +214,7 @@ let tests = (
       () => {
         let seg = parse_segment("let x = 1 in x + 2");
         let measure = rows =>
-          Measured.of_program_segment(seg, Id.Map.empty, rows);
+          Measured.of_program_segment(~root=Exp, seg, Id.Map.empty, rows);
         let first = measure(Id.Map.empty);
         for (_ in 1 to Measured.program_cache_bound + 4) {
           ignore(measure(Id.Map.singleton(Id.mk(), 1)));

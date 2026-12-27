@@ -384,6 +384,7 @@ let run =
     let eval_info =
       Test_Evaluator_Prelude.eval_info_with_probes(
         {
+          pinned: None,
           all: true,
           own: [],
         },

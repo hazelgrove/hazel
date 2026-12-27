@@ -1,5 +1,5 @@
 module Evaluation: {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     show_case_clauses: bool,
     show_fn_bodies: bool,
@@ -18,14 +18,14 @@ module Evaluation: {
   let init: t;
 };
 module FormatShortcut: {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Nothing
     | Indent
     | Spaces
     | Breaks;
 };
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   statics: bool,
   elaborate: bool,

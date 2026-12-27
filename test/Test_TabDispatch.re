@@ -182,7 +182,7 @@ let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
 
 /* DISPLAY PLUMBING: the quiver draws the owned list at the caret */
 let display_broken = (z: Zipper.t): option(string) => {
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root=Exp, z);
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let caret = Zipper.Caret.point(syntax.measured, z);
   let caret_pos = Some((caret.row, caret.col));

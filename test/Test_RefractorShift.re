@@ -10,7 +10,7 @@ let parse = (text: string): Zipper.t =>
 /* The caret at the start of a row, counted without drawers. */
 let caret_on = (row: int, z: Zipper.t): Zipper.t =>
   Move.to_point(
-    ~measured=CachedSyntax.init(z).measured,
+    ~measured=CachedSyntax.init(~root=Exp, z).measured,
     ~goal={
       row,
       col: 0,
@@ -22,12 +22,13 @@ let caret_on = (row: int, z: Zipper.t): Zipper.t =>
 /* The code laid out with these drawers. */
 let syntax_with =
     (z: Zipper.t, refractor_rows: Id.Map.t(int)): CachedSyntax.t => {
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root=Exp, z);
   {
     ...syntax,
     refractor_rows,
     measured:
       Measured.of_program_segment(
+        ~root=Exp,
         syntax.segment,
         syntax.shape_map,
         refractor_rows,
@@ -75,7 +76,7 @@ let delta = (~locus_row, prev, curr): int => {
    it: summed over the lines above the caret, before and after. */
 let correction_is_layout_change = {
   let z = parse(program);
-  let bare = CachedSyntax.init(z);
+  let bare = CachedSyntax.init(~root=Exp, z);
   let ids = tiles(bare.segment) |> List.map(~f=snd);
   let last_row = id =>
     (Measured.find_by_id(id, bare.measured) |> Option.value_exn).last.row;

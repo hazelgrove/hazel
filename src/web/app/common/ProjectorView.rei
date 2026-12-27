@@ -1,44 +1,5 @@
 let offside_offset: int;
 module ViewCache: {
-  type entry = {
-    statics_map: Language.Statics.Map.t,
-    dynamics_map: Language.Dynamics.Map.t,
-    sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
-    core_settings: Language.CoreSettings.t,
-    settings_version: int,
-    open_menu: option((string, Util.Menu.state)),
-    status: Haz3lcore.ProjectorBase.View.status,
-    model: string,
-    view: Haz3lcore.ProjectorBase.View.t,
-  };
-  let cache: Core.Hashtbl.t(Util.Id.t, entry);
-  let lookup:
-    (
-      Core.Hashtbl.key(Util.Id.t),
-      ~statics_map: Language.Statics.Map.t,
-      ~dynamics_map: Language.Dynamics.Map.t,
-      ~sample_focus: Language.Sample.Focus.t,
-      ~elaborated: option(Language.Exp.t),
-      ~core_settings: Language.CoreSettings.t,
-      ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string
-    ) =>
-    option(Haz3lcore.ProjectorBase.View.t);
-  let store:
-    (
-      Core.Hashtbl.key(Util.Id.t),
-      ~statics_map: Language.Statics.Map.t,
-      ~dynamics_map: Language.Dynamics.Map.t,
-      ~sample_focus: Language.Sample.Focus.t,
-      ~elaborated: option(Language.Exp.t),
-      ~core_settings: Language.CoreSettings.t,
-      ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string,
-      ~view: Haz3lcore.ProjectorBase.View.t
-    ) =>
-    unit;
-  /* Drop all views: for what the lookup does not compare. */
   let clear: unit => unit;
   let hits: ref(int);
   let misses: ref(int);
@@ -47,6 +8,7 @@ module ViewCache: {
 module Model: {
   type status = Haz3lcore.ProjectorBase.View.status;
   type projector_data = {
+    owner: int,
     p: Haz3lcore.Piece.projector,
     info: Haz3lcore.ProjectorBase.info,
     measurement: Haz3lcore.Measured.measurement,
@@ -67,6 +29,7 @@ module Model: {
     (
       Haz3lcore.Base.projector,
       ~editor_active: bool,
+      ~read_only: bool,
       ~indicated: option(Haz3lcore.Indicated.piece),
       ~selection_ids: list(Util.Id.t),
       ~error: bool,
@@ -77,12 +40,14 @@ module Model: {
     status;
   let mk:
     (
+      ~owner: int,
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~indicated: option(Haz3lcore.Indicated.piece),
       ~statics: Language.Statics.Map.t,
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
+      ~read_only: bool,
       ~elaborated: option(Language.Exp.t),
       ~error_ids: list(Util.Id.t),
       ~warning_ids: list(Util.Id.t)
@@ -107,10 +72,14 @@ let mk_view:
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
+    ~refractor: bool=?,
     Model.projector_data,
     list(Util.Id.t)
   ) =>
   Haz3lcore.ProjectorBase.View.t;
+let local_action:
+  (int, Haz3lcore.Piece.projector, Haz3lcore.ProjectorBase.info, string) =>
+  Haz3lcore.Action.t;
 let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),

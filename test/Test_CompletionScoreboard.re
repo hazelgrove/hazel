@@ -48,7 +48,8 @@ let build = (text: string): Segment.t =>
 
 /* each program's pairs of closers, the earlier first */
 let closer_pairs = (seg: Segment.t) => {
-  let closers = Deletions.targets(~closers=true, seg);
+  let measured = CachedSyntax.init(~root=Exp, Zipper.unzip(seg)).measured;
+  let closers = Deletions.targets(~measured, ~closers=true, seg);
   List.concat_map(closers, ~f=((_, p1) as c1) =>
     List.filter_map(closers, ~f=((_, p2) as c2) =>
       Point.compare(p1, p2) < 0 ? Some((c1, c2)) : None

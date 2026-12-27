@@ -8,25 +8,7 @@ open Poly;
    definition does at the top level, and gets the `;` a definition gets
    its `in` from */
 
-let perform = (~root: Sort.t, z: Zipper.t, a: Action.t): Zipper.t => {
-  let statics = CachedStatics.empty;
-  switch (
-    Perform.go(
-      ~settings=CoreSettings.on,
-      ~statics,
-      ~syntax=CachedSyntax.init(z),
-      ~root,
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    )
-  ) {
-  | Ok(z) => z
-  | Error(_) => z
-  };
-};
+let perform = Test_Editing.syntax_edit;
 
 /* [src] read, with the caret at the end of its line [line] */
 let at_line = (~root: Sort.t, src: string, line: string): Zipper.t => {
