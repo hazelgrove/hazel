@@ -1,11 +1,84 @@
-# The tests of #3634 (first version: approach, inputs, exceptions; planting follows)
+# The tests of #3634
 
 Base: `origin/finish/lines-3634` (8ee93066d7) against `origin/try/format-keeps-reading` (17f98546bd).
 "Tried" means run; "read" means read in the source.
 
 ## The maintainer's page
 
-(to be completed after planting)
+Worst first. "Tried" means run, "read" means read in the source.
+
+### Holes
+
+1. **The cold-read budget does not guard the speed-up** (tried: counts). It allows
+   980,000 calls; the code takes 770,000. Taking the completion repairs out again
+   gives 810,000 (deep regrout back) or 873,000 (rule-chain search back), and both
+   pass. So does the old space splitting (808,000; only the paste budget notices).
+   On my branch the budget is 800,000, which all three exceed. The three counts
+   are measured; the budget test itself was not run with the new number.
+2. **The one search through nested code can skip a tile's second child and no
+   quick test or budget says so** (tried: `Segment.exists_deep` looking only into
+   the first child; 10,451 quick tests pass). It decides "is this program
+   finished?" and "is there a hole?", for example in `if a then (1 else 2`, where
+   the unfinished part is in a later child (example by reading, not run).
+3. **The printer can skip re-shaping a term with one hole made of pieces and
+   nothing says so** (tried: `count > 1` changed to `count > 2`; quick suite
+   passes).
+4. **Regrouting only the top level after inserting missing delimiters is noticed
+   by one typing test alone** (`Typing Order: Triggers` 51, with
+   `f ^^probe(1 + 2)`), not by the new "completion is regrouted" law in its quick
+   run of 5 cases (tried). Its full run on this mistake: not tried.
+5. **Rule chains are hardly drawn** by the editor fuzz: 2, 0 and 6 times in 800
+   cases (tried). Only two fixed tests in `CanonicalCompletion: wraps` notice a
+   broken guard.
+
+No fault of the program itself was found by anything I ran.
+
+One suspicion, **read only, not run**: an agent's edit
+`let (eval, x) = (1, 2) in` was probably refused before and is probably accepted
+now. The new scan (`reserved_binder_garbage`, `find_reserved_binder`) forgets the
+`let` when it meets `(`; the old text scan skipped punctuation. To check on the
+base and on this branch with `Test_AgentTools.run_agent_action`. The description
+does not mention that this pull request changes what an agent is refused.
+
+### Exceptions
+
+| exception | verdict |
+|---|---|
+| Cold MakeTerm budget headroom, 27 % | not justified; lowered on my branch |
+| Editor fuzz assumes away any `Assert_failure` in completion | too wide: it excused 0 of 800 at three seeds; drop it (removal not tried) |
+| Eight nested families may be quadratic on an edit | justified |
+| Syntax and paste budget headroom, 7 % and 2 % | justified |
+| Random texts that cannot be lexed are not compared, 13 % | justified |
+
+### Which property noticed which planted mistake (quick suite and budgets)
+
+| mistake | noticed by |
+|---|---|
+| no second completion pass | 83 tests, mostly `CanonicalCompletion` |
+| later-pass anchors projected from the wrong list | `insertion-ordering` 1 |
+| rule-chain guard `exists` to `for_all` | `wraps (edit-derived)` 0, 1 |
+| no deep regrout after insertion | `Typing Order: Triggers` 51 only |
+| replayed tokens lose start positions | `Tokens parse as their text does`, two fixed Menhir cases |
+| replayed tokens lose end positions | the same and `random texts (10)` |
+| one-shard `nibs` used for several shards | crash at load (`split_kids: index out of bounds`) |
+| grout looked for at the top level only | `ExpToSegment`, four tests |
+| comment or space forgets the binder | `insert of let eval` only |
+| split tile not taken apart for the binder | `insert of let eval` only |
+| search skips later children | **nothing** |
+| pieces counted wrongly in the printer | **nothing** |
+
+One seed (42). The planned runs at three seeds were not done, nor the full laws
+on the planted versions.
+
+| repair taken out | noticed by |
+|---|---|
+| shallow regrout | nothing (budget too loose) |
+| rule-chain guard | nothing (budget too loose) |
+| space-run shortcut | paste budget |
+| lexing once, grout shortcut, one-shard `nibs`, one printer walk | not tried (run stopped) |
+
+The scaling check was not run with any repair taken out; it is the likeliest to
+notice the completion ones.
 
 ## 1. The approach (read)
 
@@ -76,7 +149,7 @@ budgets.
 completing raises where a tile's first delimiter alone was wrapped"). Excuses 0
 of 800 at three seeds (tried). It also excuses any assertion that completion
 might newly fail, in a file whose subject this pull request changes. Too wide;
-being tried below.
+drop it (not tried).
 
 **Scaling: eight nested families may be quadratic on an edit** (exponent 2,
 limit 2.45). Measured in a plain build (tried): 1.42 (signatures), 1.45 to 1.69
@@ -97,8 +170,18 @@ ascribed and proof types now edit at 1.03 to 1.22.
 | Paste 64 items | 298,738 | 305,000 | 2 % |
 
 Cold MakeTerm's is **not justified**: the headroom is larger than the fifth this
-pull request saves. The stale rule only fires below 735,000. Lower it to about
-790,000 (tried below).
+pull request saves. The stale rule only fires below 735,000. Lower it to 800,000
+(done on my branch).
 
 **Random texts: texts that cannot be lexed are not compared** (13 %). The fast
 parser gives up on them before Menhir. Justified.
+
+## Not tried
+
+- Full laws and other seeds on the planted versions.
+- Four of the seven repair removals; the scaling check on any.
+- The agent's `let (eval, x)` case (my probe did not compile, then time ran out).
+- A stricter law for `exists_deep`: comparing `Segment.deep_tile_complete` with
+  `incomplete_tiles_deep` being empty in the editor fuzz is the candidate.
+  Nothing for the printer's piece count.
+- `make ci-test-perf`, the quick suite and format checks with the new budget.
