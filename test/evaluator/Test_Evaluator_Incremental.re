@@ -2448,6 +2448,27 @@ let qcheck_dependencies = {
         },
       )
     );
+  /* The same bindings but for the path of one. Two random environments hardly
+     ever differ in nothing else, such as in the type a name is ascribed. */
+  let with_other_path = env => {
+    let paths = [
+      [ConsHead],
+      [Ascribed(Typ.fresh(Atom(Int)))],
+      [Ascribed(Typ.fresh(Atom(String)))],
+    ];
+    List.concat_map(Util.Maps.StringMap.to_alist(env), ~f=((name, prov)) =>
+      List.map(paths, ~f=path =>
+        Util.Maps.StringMap.set(
+          env,
+          ~key=name,
+          ~data={
+            ...prov,
+            path,
+          },
+        )
+      )
+    );
+  };
   let context = ns => List.map(ns, ~f=n => (Int.to_string(n), []));
   let expression = Exp.fresh(Var("x"));
   let id = Exp.rep_id(expression);
@@ -2486,14 +2507,22 @@ let qcheck_dependencies = {
       let clean = env(~clean=true, a);
       let current = context(aligned ? xs : ys);
       let now = env(b);
-      let expected =
-        equal_reuse_map(
-          ~same_typ=same.typ,
-          restrict_to_co_ctx(clean, previous),
-          restrict_to_co_ctx(now, current),
+      let agrees_on = (a, now, current, cache) =>
+        Bool.equal(
+          Option.is_some(hit(cache, now, current)),
+          equal_reuse_map(
+            ~same_typ=same.typ,
+            restrict_to_co_ctx(a, previous),
+            restrict_to_co_ctx(now, current),
+          ),
         );
-      let agrees = cache =>
-        Bool.equal(Option.is_some(hit(cache, now, current)), expected);
+      let agrees = agrees_on(clean, now, current);
+      let agrees_on_paths =
+        List.for_all(with_other_path(clean), ~f=typed =>
+          List.for_all([clean, ...with_other_path(typed)], ~f=now =>
+            agrees_on(typed, now, previous, cache(typed, previous))
+          )
+        );
       let carried =
         copy_descendant_entries(
           ~root_id=Exp.rep_id(root),
@@ -2511,6 +2540,7 @@ let qcheck_dependencies = {
         && agrees(prev)
         && agrees(carried)
         && agrees(add_reused(id, entry, empty))
+        && agrees_on_paths
       };
     },
   );
