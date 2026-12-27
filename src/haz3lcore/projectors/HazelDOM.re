@@ -573,7 +573,10 @@ let error_node = (~parent: namespace): Node.t =>
       "text",
       ~attrs=[Attr.classes(["hazel-dom-error"])],
       [
-        Node.create_svg("title", [Node.text("Expected a value of type HTML")]),
+        Node.create_svg(
+          "title",
+          [Node.text("Expected a value of type HTML")],
+        ),
         Node.text("?"),
       ],
     )
