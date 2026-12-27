@@ -184,9 +184,12 @@ let play = (~file: string, ~name: string, ~actions, ()) => {
 let tests = (
   "LivelitGames",
   [
+    /* Pinball's cases ran node out of its 4 GB heap in the quick run (CI,
+       508f5393e6 and 3d9f891740), where Gnome Dig's passed; they are in
+       the full tests until that is found. */
     test_case(
       "Pinball: the program checks",
-      `Quick,
+      `Slow,
       program_checks("pinball-aside.hz", ~name="pinball"),
     ),
     test_case(
@@ -210,9 +213,6 @@ let tests = (
         ],
       ),
     ),
-    /* In the quick run this one ran node out of memory (CI, 508f5393e6),
-       where Gnome Dig's passed; it is in the full tests until that is
-       found. */
     test_case(
       "Pinball: init stores a state, updates change it, and the view draws",
       `Slow,
