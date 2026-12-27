@@ -2053,6 +2053,56 @@ let single_edits = {
   );
 };
 
+/* Give both deletion keys and both kinds of replacement the same digit.
+   A digit inside a numeral cannot be a hole or a delimiter. */
+let digit_in_definition = {
+  open QCheck.Gen;
+  let* value = int_range(10, 999);
+  let* body = int_bound(2) >>= gen_tree(E);
+  let* replacement = int_range(1, 9) >|= Int.to_string;
+  let value = Int.to_string(value);
+  let+ i = int_bound(String.length(value) - 1);
+  let prefix = "let x = ";
+  (
+    prefix ++ value ++ " in " ++ text_of(body),
+    String.length(prefix) + i,
+    Char.equal(value.[i], replacement.[0]) ? "0" : replacement,
+  );
+};
+
+/* Editing one digit of a let must change exactly that digit and read whole. */
+let edit_digit_reads_whole = ((text, i, digit)) => {
+  let check = (edit, expected) => {
+    let (_, z) = List.last_exn(steps(text, edit));
+    switch (difference(expected, read_whole(expected), z)) {
+    | None => true
+    | Some(d) =>
+      QCheck.Test.fail_reportf(
+        "edit_digit_reads_whole: %s, expected %S, %s",
+        show_edit((text, edit)),
+        expected,
+        show_failure((Entering, d)),
+      )
+    };
+  };
+  let deleted = without(text, i, i + 1);
+  let replaced =
+    String.prefix(text, i) ++ digit ++ String.drop_prefix(text, i + 1);
+  check(Key(i + 1, Left), deleted)
+  && check(Key(i, Right), deleted)
+  && check(Over(Typed, i, i + 1, digit), replaced)
+  && check(Over(Pasted, i, i + 1, digit), replaced);
+};
+
+let digit_edits =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    "deleting or replacing a digit in a let changes only that digit and reads whole",
+    QCheck.make(digit_in_definition, ~print=((text, _, _)) => text),
+    edit_digit_reads_whole,
+  );
+
 let action_sequences = {
   let show = ((root, text, actions)) =>
     Printf.sprintf(
@@ -4990,7 +5040,8 @@ let tests = [
     @ owed_spaces
     @ kept
     @ single_edits
-    @ action_sequences,
+    @ action_sequences
+    @ digit_edits,
   ),
   (
     "Typing Order: Changed Words",
