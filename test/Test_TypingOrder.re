@@ -2885,6 +2885,7 @@ let entered_case = (~entry=Typed, pieces, ranks) => {
 
 /* Once exceptions (2888/F35). */
 let in_any_order = [
+  entered_case(["a >= 1 ", "+ 1"], [2, 1]),
   /* A space typed between two symbols, where a hole stands in for it. */
   entered_case(["a : ", "+ A(a) + B"], [2, 1]),
   /* A symbol that another joins for a while. */
