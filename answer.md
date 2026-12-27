@@ -14,3 +14,10 @@ and 543 the search retries the same occupied number forever. Eight passed.
 Median CPU was 2.752 s, mean 3.480 s including timeouts. Two unmutated
 controls cost 2.589 and 2.678 s. Four workers, one fresh Node process
 per change. CPU includes child user and system time.
+
+Disabling the GADT restriction generated 89 changes. I matched spans and
+replacement text against the first manifest and ran just the 38 additions.
+26 failed and 12 passed. Across distinct changes, 67/89 (75.3%) failed,
+two hung (77.5% detected including hangs), and 20 passed. Median CPU was
+2.647 s and mean 3.043 s including hangs. These are fresh-process costs,
+not Alcotest elapsed times. No other suites were used to score changes.
