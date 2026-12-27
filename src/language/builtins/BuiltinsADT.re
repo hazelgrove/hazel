@@ -799,6 +799,60 @@ module SpliceFns = {
       imp: wrap(~fn_name="foreign_set", ~args=["r", "v"], "SetForeign"),
     },
     {
+      /* foreign_modify : (ForeignRef, a -> a) -> UpdateCmd(ForeignRef): the
+         value under the ref, read, f applied, and written back, answering
+         the ref. An update whose model is the ref is then just this. */
+      name: "foreign_modify",
+      arg:
+        Prod([
+          Unlabeled(LivelitCmd.builtin("ForeignRef")),
+          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
+        ]),
+      ret: cmd("UpdateCmd", LivelitCmd.builtin("ForeignRef")),
+      str: {|fun (r, f) -> GetForeign((r, fun m -> SetForeign(((r, f(m)), fun u -> Pure(r)))))|},
+      imp:
+        fixpoint(
+          "foreign_modify",
+          Exp.fn(
+            Pat.tuple([Pat.var("r"), Pat.var("f")]),
+            Exp.ap(
+              Forward,
+              Exp.constructor("GetForeign", None),
+              Exp.tuple([
+                Exp.var("r"),
+                Exp.fn(
+                  Pat.var("m"),
+                  Exp.ap(
+                    Forward,
+                    Exp.constructor("SetForeign", None),
+                    Exp.tuple([
+                      Exp.tuple([
+                        Exp.var("r"),
+                        Exp.ap(Forward, Exp.var("f"), Exp.var("m")),
+                      ]),
+                      Exp.fn(
+                        Pat.var("u"),
+                        Exp.ap(
+                          Forward,
+                          Exp.constructor("Pure", None),
+                          Exp.var("r"),
+                        ),
+                        None,
+                        None,
+                      ),
+                    ]),
+                  ),
+                  None,
+                  None,
+                ),
+              ]),
+            ),
+            None,
+            Some("foreign_modify+"),
+          ),
+        ),
+    },
+    {
       /* foreign_get is a command of an update and of a view: one name for
          both, so its answer's type is left unknown. */
 

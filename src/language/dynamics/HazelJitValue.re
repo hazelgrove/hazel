@@ -17,8 +17,8 @@ open Poly;
    the index of its Hazel function and the values it captured ($R.fn), and comes back as that function closed over those
    values. A recursive one, or one hazel-jit did not make, is Unsupported, and the view runs on the interpreter. */
 
-/* On, a livelit's view and update run as JS compiled from its Hazel. It is on, and no setting in the app turns it off:
-   LivelitProj reads it, so a check can. */
+/* On, a livelit's view and update run as JS compiled from its Hazel; off, on the interpreter. On by default; the
+   setting Compiled livelits (Settings.compiled_views) sets it, and LivelitProj reads it. */
 let enabled = ref(true);
 
 /* (^ticket(716)) What ran how, counted in the page (globalThis.hazelJit: counts by what, and the reasons a view or an

@@ -725,6 +725,37 @@ let effect_tests = {
         };
       },
     ),
+    test_case(
+      "an update's eval_splice says why it fails",
+      `Quick,
+      () => {
+        let reading =
+          "let ^rd = { type Model = SpliceRef; type Action = Int; type Expansion = Int; "
+          ++ "let init = new_splice((IntT, Some(\"1\"))); "
+          ++ "let update = fun m -> fun a -> Bind((eval_splice(m), fun v -> Pure(m))); "
+          ++ "let view = fun m -> Pure(Text(\"n\")); "
+          ++ "let expand = fun m -> 0 "
+          ++ "} in ^^livelit(^rd((1)))";
+        let model =
+          UserLivelitEval.splice_ref("s", IdTagged.FreshGrammar.Exp.int(3));
+        switch (
+          UserLivelitEval.update_effects(
+            defined_value(reading, "rd"),
+            model,
+            IdTagged.FreshGrammar.Exp.int(0),
+          )
+        ) {
+        | Ok(_) => fail("the update answered")
+        | Error(err) =>
+          check(
+            string,
+            "the message",
+            "eval_splice is a view's command: update can't give it",
+            err,
+          )
+        };
+      },
+    ),
     test_case("an endless command stops at the step limit", `Quick, () =>
       switch (UserLivelitEval.init_effects(defined_value(endless, "lp"))) {
       | Ok(_) => fail("an endless command answered")
@@ -881,6 +912,37 @@ let foreign_tests = {
           None,
           ForeignStore.find("f-fail"),
         );
+      },
+    ),
+    test_case(
+      "foreign_modify reads, applies and writes back",
+      `Quick,
+      () => {
+        let modifying =
+          "let ^h = { type Model = ForeignRef; type Action = Int; type Expansion = Int; "
+          ++ "let init = foreign_new(1); "
+          ++ "let update = fun m -> fun a -> foreign_modify(m, fun n -> n + a); "
+          ++ "let view = fun m -> Pure(Text(\"h\")); "
+          ++ "let expand = fun m -> 0 "
+          ++ "} in ^^livelit(^h(ForeignRef((\"h0\", 1))))";
+        let model = UserLivelitEval.foreign_ref("f-mod", int(1));
+        switch (
+          UserLivelitEval.update_effects(
+            defined_value(modifying, "h"),
+            model,
+            int(4),
+          )
+        ) {
+        | Ok(_) => ()
+        | Error(err) => fail(err)
+        };
+        check(
+          option(P.dhexp_typ),
+          "1 + 4 stored",
+          Some(int(5)),
+          ForeignStore.find("f-mod"),
+        );
+        forget(["f-mod"]);
       },
     ),
     test_case(
