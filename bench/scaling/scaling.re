@@ -178,7 +178,7 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested proof types", "nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* Most of the work is LabeledTuple.get_duplicate_labels scanning
+    /* The largest cost is LabeledTuple.get_duplicate_labels scanning
        the export labels. Statics also combines growing co-contexts
        (CoCtx.union) and checks their keys along the module path
        (StaticsBase.program_names). The editor repeats statics. */
