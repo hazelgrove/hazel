@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         case: [adts, poly, colors]
-        gap: [65]
+        gap: [65, 140]
     env:
       GAP: ${{ matrix.gap }}
       CASE: ${{ matrix.case }}
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: session-build
-          run-id: 52071310777
+          run-id: 52070993302
           github-token: ${{ github.token }}
       - run: |
           cp -R .inputs/experiment/.browser17 .
@@ -41,8 +41,8 @@ jobs:
           .pw/bin/pip -q install playwright==1.55.0
           google-chrome --version
           python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
-          .pw/bin/python -u .browser17/modular_sessions.py | tee browser.log
-          grep -n -E "225|delay_ms" $(find src -name StaticsTiming.re) || true
+          .pw/bin/python -u .browser17/debounce_sessions.py | tee browser.log
+          .pw/bin/python .browser17/debounce_stats.py . | tee summary.txt
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4
