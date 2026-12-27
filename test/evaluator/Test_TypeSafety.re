@@ -184,6 +184,7 @@ let unknown = (e: Exp.t): unknown => {
     | MultiHole(_)
     | Invalid(_)
     | Undefined => hole := true
+    | DrvQuote(drv, _) when Drv.Any.contains_hole(drv) => hole := true
     | Constructor(_, Some(Some(t)))
     | Fun(_, _, Some(t), _) when Typ.has_unknown(t) => typ := true
     /* No other form is a hole, or has a type that the walk does not visit. */
@@ -289,7 +290,10 @@ let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =
   };
   /* A member with the name of its value's only field is taken out of the
      tuple. ModuleHelpers reclassifies these bindings in the statics map,
-     so an ordinary let with the same pattern does not count. */
+     so an ordinary let with the same pattern does not count.
+     This misses an annotated member, as in
+     `module M = { let a : (a=Int) = (a=3) } in M.a.a`.
+     The random law excludes members with their own label. */
   let member = e =>
     switch (info(e)) {
     | Some({ cls: Mod(ModLet | ModuleMod), _ }) => true
@@ -769,11 +773,13 @@ let tests = (
       )
     ),
     holds_of("let f = string_length in (f, 1)"),
-    Alcotest.test_case("holes in binders and signatures", `Quick, () =>
+    Alcotest.test_case(
+      "holes in binders, signatures and quotations", `Quick, () =>
       List.iter(
         [
           "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
+          "of_alfa_exp ? + 1 end",
         ],
         ~f=src =>
         Alcotest.check(
