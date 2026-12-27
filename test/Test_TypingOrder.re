@@ -1958,6 +1958,27 @@ let reads_otherwise = (~before: string, edit, text, z): bool => {
              | Type(_, "hint ") => true
              | _ => false
              }
+           /* A copied delimiter goes before the one already paired.
+              Reading from scratch pairs the first instead. */
+           | (
+               ("~" as word, (Compound(Consistent), _, [0, 1])),
+               ("~", (Tok("~"), _, [0])),
+             )
+           | (
+               (
+                 "with" as word,
+                 (
+                   Compound(MatchedSum | MatchedProd | MatchedArrow),
+                   _,
+                   [0, 1],
+                 ),
+               ),
+               ("with", (Tok("with"), _, [0])),
+             ) =>
+             switch (edit) {
+             | Copied(_, _, _) => again(word)
+             | _ => false
+             }
            | _ => false,
          text,
          read,
@@ -2323,8 +2344,8 @@ let no_faults = {
   );
 };
 
-let no_fault_case = (text, edit) =>
-  Alcotest.test_case(show_edit((text, edit)), `Slow, () =>
+let no_fault_case = (~speed=`Slow, text, edit) =>
+  Alcotest.test_case(show_edit((text, edit)), speed, () =>
     Alcotest.(check(bool))(
       text_after(text, edit),
       true,
@@ -3468,6 +3489,16 @@ let tests = [
         no_fault_case(text, edit)
       )
     @ [
+      no_fault_case(
+        ~speed=`Quick,
+        "of_prop consistent ~ end",
+        Copied(19, 20, 18),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "of_jdmt matched_sum with end",
+        Copied(19, 24, 19),
+      ),
       keyword_deleted,
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
       subtracts_in_a_derivation("of_alfa_exp 1 : a - 2 end"),
