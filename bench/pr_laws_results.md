@@ -16,6 +16,9 @@ The release build at `a4cf3cc70f` ran with `HAZEL_TEST_LAWS=all` and 16 shards p
 | 834874 | E, S | `` module x = () in theorem [] = ? in x ``<br>`` (module y = () in theorem _ = y in (), 558584) `` |
 | 843529 | E, S | `` module B = () in theorem() = () in B ``<br>`` (theorem y = () in theorem _ = y in (), 462499) `` |
 | 414947 | E, S, B, H | `` let y = ? in theorem() = y in () ``<br>`` (let x = () in theorem _ = x in (), 750605) ``<br>`` let x : (a=?) = fix (?=p0) -> (a=true) in x : ? ``<br>`` module lib = { type Const(x, y) = x; type T = Int } in type P(a) = (+ E + F(a, P(a))) in type R = (+ M + N(R)) in ((let f1002(x1003:(lib.Const(Int, t0)))(x1004:Int):(Option(Option(Bool))) = Some((if true then None else None)) in f1002 @< [lib.T] > (5)), (case option_bind((Some(0):Option(Int)), Some @< Int >) \| None => 8 \| Some(x0) => x0 end), (2), ((a=9) ... (b="t"))) `` |
+| 656558 | E, S, F, G, I | `` module B = () in forall _ -> B ``<br>`` (let y = ? in theorem _ = y in undefined, 540786) ``<br>`` hint (?=(), ^x) test _ end ``<br>`` hint (x, ?=()) test _ end ``<br>`` (type T = Int in let (a=x, b=y):(a=Option(String), b=(a=ALFAExp, ?=Bool)) = (a=None, b=(a=of_alfa_exp 4 + 9 end, ?=false)) in let x4:(T -> [ALFAExp]) = fun x4n -> if x4n < 1 then [y.a] else x4(x4n - 1) in x4(1), 221007) `` |
+| 695900 | E, S, F, G | `` let x = undefined in theorem _ = () in x ``<br>`` (let x = undefined in theorem _ = () in x, 473533) ``<br>`` hint (`x`, ?= ^x) test _ end ``<br>`` hint (`x`, ?= ^x) test _ end `` |
+| 534341 | E, S | `` let y = () in theorem _ = y in undefined ``<br>`` (let y = () in theorem _ = () in y, 706582) `` |
 
 ## Laws
 
@@ -28,6 +31,7 @@ The release build at `a4cf3cc70f` ran with `HAZEL_TEST_LAWS=all` and 16 shards p
 - **F** — Evaluator.Properties :: Checking a term again changes no literal and no operator, in deeper programs
 - **G** — Evaluator.Properties :: Checking a term again after each step changes no literal and no operator
 - **H** — TypeSafety :: A program without errors and unknown types never gets stuck, more
+- **I** — Evaluator.Properties :: Whichever offered step is taken, the result is the evaluator's: programs that run, more
 
 ## Prover
 
