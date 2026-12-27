@@ -29,7 +29,7 @@ COUNTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scaling", "c
 FAMILIES = ("let100", "let500", "rich", "paste/list", "paste/tuple")
 # Keep raw samples for recalibration, but omit lines whose same-build
 # heap spread reached 0.1% in the 20 comparisons in docs/performance.md.
-UNSTEADY_HEAP = {"let500/cold/syntax", "paste/list256/makeTerm", "paste/tuple256/makeTerm"}
+UNSTEADY_HEAP = set()
 WORK_PCT = 1.0
 WORK_MIN_STEPS = 20
 # Per harness invocation. A full work-count run takes seconds, an

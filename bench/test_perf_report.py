@@ -454,6 +454,7 @@ class CompareWork(unittest.TestCase):
             self.assertIn("90,000", pr.render(rep))
             self.assertNotIn("90,000", pr.render(rep, full=False))
 
+    @mock.patch.object(pr, "UNSTEADY_HEAP", {"let500/cold/syntax"})
     def test_unsteady_heap_drops_only_the_heap_line(self):
         name = "let500/cold/syntax"
         base = dict(block_side(**{name: 10000}), heap={name: 30000000})

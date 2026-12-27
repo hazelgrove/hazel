@@ -212,30 +212,49 @@ class PerfIncr(unittest.TestCase):
 # because this is the file the workflow runs once the head's bundles exist.
 WORK_HARNESS = HARNESS.with_name("perf_work.bc.js")
 STAGE_HARNESS = HARNESS.with_name("hazel_bench.bc.js")
+SCALING = LOCAL.parent / "scaling" / "scaling.bc.js"
 
 
 class PerfWork(unittest.TestCase):
+    @unittest.skipUnless(SCALING.is_file(), "build bench/scaling/scaling.bc.js first")
+    def test_scaling_preserves_large_counts(self):
+        # Exercise the JS-to-OCaml boundary without executing billions of blocks.
+        with tempfile.TemporaryDirectory() as tmp:
+            preload = Path(tmp) / "counter.js"
+            preload.write_text("globalThis.takeWork = () => 3000000000;")
+            run = subprocess.run(["node", "--stack-size=8192", "-r", str(preload),
+                                  str(SCALING), "--verbose", "let chain"],
+                                 check=True, capture_output=True, text=True)
+        counts = [line.split()[3] for line in run.stdout.splitlines() if "n =" in line]
+        self.assertEqual(set(counts), {"3000000000"})
+
     @unittest.skipUnless(REQUIRED or STAGE_HARNESS.is_file(), "build bench/hazel_bench.bc.js first")
     def test_stage_counts(self):
         js = str(STAGE_HARNESS)
+        timeout = perf_report.BLOCK_TIMEOUT_S
+        program = str(Path(__file__).with_name("eval-bench.hz"))
         with tempfile.TemporaryDirectory() as tmp:
-            def count(side):
-                result = perf_report.measure_blocks(
-                    js, tmp, side, perf_report.BLOCK_TIMEOUT_S, families=("rich", "let100"))
+            all_families = perf_report.measure_blocks(js, tmp, "base", timeout, program)
+            again = perf_report.measure_blocks(js, tmp, "head", timeout, families=("rich", "let100"))
+            for result in (all_families, again):
                 self.assertEqual(result["status"], "ok", result)
                 self.assertEqual(result["blocks"].keys(), result["heap"].keys())
-                return result["blocks"]
-            first = count("base")
-            self.assertEqual(first, count("head"))
-            # Preparing an unrelated program first used to remove 39% of
-            # rich statics. Allow for different syntax ids and hash paths.
-            prepared = subprocess.run(
-                ["node", "--expose-gc", "--stack-size=8192", "-r", perf_report.COUNTER,
-                 js, "--filter", "rich", "--eval-bench", str(Path(__file__).with_name("eval-bench.hz"))],
-                capture_output=True, check=True)
-            warm = json.loads(prepared.stdout)["blocks"]
-            for stage in ("rich/cold/read", "rich/cold/statics"):
-                self.assertAlmostEqual(first[stage], warm[stage], delta=first[stage] * 0.1)
+            # Check the actual filters against the bundle's full inventory.
+            # A new benchmark must not appear only in the timing table.
+            out = str(Path(tmp) / "all.json")
+            data, error = perf_report.run_json(
+                perf_report.NODE + ["--expose-gc", "-r", perf_report.COUNTER, js,
+                                    "--eval-bench", program, "--out", out], out, timeout)
+            self.assertIsNone(error)
+        first = all_families["blocks"]
+        self.assertEqual(set(data["blocks"]), set(first))
+        self.assertEqual(set(data["skipped"]), set(all_families["skipped"]))
+        self.assertEqual(again["blocks"], {k: v for k, v in first.items()
+                                           if k.startswith(("rich/", "let100/"))})
+        # Preparing unrelated programs first used to remove 39% of rich
+        # statics. Allow for different syntax ids and hash paths.
+        for stage in ("rich/cold/read", "rich/cold/statics"):
+            self.assertAlmostEqual(first[stage], data["blocks"][stage], delta=first[stage] * 0.1)
         for name in ["rich/cold/statics", "rich/tydi/completion", "let100/cold/read",
                      "let100/cold/makeTerm", "let100/cold/syntax", "let100/move/action",
                      "let100/edit/delete", "let100/edit/insert",
