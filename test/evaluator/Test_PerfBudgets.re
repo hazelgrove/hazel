@@ -797,13 +797,14 @@ let waiting_code_test = () =>
 
 /* The worker sends the cache both ways. Leave a new entry behind at
    each edit, including descendants of a result reused as a whole. */
-let cache_size_test = () => {
-  let bytes = cache => String.length(Stdlib.Marshal.to_string(cache, []));
+let cache_after_edits = (~definitions, ~edits, ~reads) => {
   let exp =
     AtOnce.exp(
       String.concat(
         ~sep=" ",
-        List.init(60, ~f=i => Printf.sprintf("let x%d = %d + 1 in", i, i)),
+        List.init(definitions, ~f=i =>
+          Printf.sprintf("let x%d = %d + 1 in", i, i)
+        ),
       )
       ++ " 0",
     );
@@ -812,30 +813,45 @@ let cache_size_test = () => {
     if (n == 0) {
       prev;
     } else {
-      let line = Printf.sprintf("let y%d = x0 + %d in 0", n, n);
+      let line = Printf.sprintf("let y%d = %s + %d in 0", n, reads, n);
       let exp = Test_Evaluator_Incremental.replace_last_line(~line, exp);
       let (_, cache, _) = work(~prev, exp);
       edit(n - 1, exp, cache);
     };
-  let last = edit(20, exp, first);
+  let last = edit(edits, exp, first);
   check(
-    bool,
+    int,
     "definitions reused",
-    true,
-    Test_Evaluator_Incremental.has_reuse(last),
+    definitions + edits - 1,
+    Util.Id.Map.length(last.reused),
   );
+  String.length(Stdlib.Marshal.to_string(last, []));
+};
+
+let cache_size_test = () =>
   within_budget(
     "Cache after edits",
     ~what=Bytes,
     ~budget=42000,
-    bytes(last),
+    cache_after_edits(~definitions=60, ~edits=20, ~reads="x0"),
   );
-};
+
+/* The definition and its left operand both read two names. Reusing the
+   definition must release the old scope of each, including the operand
+   that evaluation skipped. */
+let shared_scope_test = () =>
+  within_budget(
+    "Cache after edits with shared scopes",
+    ~what=Bytes,
+    ~budget=15000,
+    cache_after_edits(~definitions=8, ~edits=6, ~reads="(x0 + x1)"),
+  );
 
 let tests = (
   "PerfBudgets",
   [
     test_case("Cache size after edits", `Quick, cache_size_test),
+    test_case("Cache releases shared scopes", `Quick, shared_scope_test),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
