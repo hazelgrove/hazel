@@ -316,36 +316,60 @@ let move_into_string_or_comment = (char: string, z: t): t =>
     : z;
 
 /* An edit can give the token right of the caret another beginning: a word that
- * is split or cut leaves a number, or a digit is typed before a dot. A number
- * goes on with a dot and what is right after that, as when read from left to
- * right: with a space after the `a`, `a1.2` ends in one number, not in the
- * field `2` of `1`. No other token goes on with one that starts anew. */
-let rec join_decimal = (z: t): t =>
-  switch (snd(z.relatives.siblings)) {
-  | [Tile(first), Tile(next), ...rest]
-      when !Zipper.has_manual(z, next.id) && !Tile.is_multidelimiter(first) =>
-    let token = Tile.token(first, 0);
-    let joined = Token.append(token, Tile.token(next, Tile.l_shard(next)));
-    if (!Tile.is_multidelimiter(next)
-        && (Tile.is_dot(next) || String.is_suffix(token, ~suffix="."))
-        && !Token.is_potential_operator(token)
-        && Form.is_potential_token(joined)) {
-      let (form, sort) = Form.classify_label(first.sort, [joined]);
-      let number: Piece.t =
-        Tile({
-          ...first,
-          form,
-          sort,
-        });
-      z
-      |> Zipper.update_siblings(((l, _)) => (l, [number, ...rest]))
-      |> join_decimal;
-    } else {
-      z;
+ * is split or cut leaves a number, a symbol leaves the rest of it, or a digit is
+ * typed before a dot. From there on the tokens that touch come apart as when
+ * read from left to right: with a space after the `a`, `a1.2` ends in one
+ * number, not in the field `2` of `1`, and `>=<` without its `>` is `=<`. */
+let read_on = (z: t): t => {
+  let token_alone = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ shards: [shard], _ } as t) => Some((t, Tile.token(t, shard)))
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
     };
-  | [_, ..._]
-  | [] => z
+  let with_token = (t: Tile.t, token): Piece.t => {
+    let (form, sort) = Form.classify_label(t.sort, [token]);
+    Tile({
+      ...t,
+      form,
+      sort,
+      shards: [0],
+    });
   };
+  /* A hole that only stands for a missing operand keeps no symbols apart. */
+  let is_gap = p => Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p));
+  let goes_on = (token, next) =>
+    Token.is_potential_operator(token)
+      ? Token.is_potential_operator(next)
+      : String.equal(next, ".") || String.is_suffix(token, ~suffix=".");
+  let rec go = (seg: Segment.t): Segment.t =>
+    switch (seg) {
+    | [] => []
+    | [first, ...tl] =>
+      let (gaps, rest) = List.split_while(tl, ~f=is_gap);
+      switch (
+        token_alone(first),
+        Option.bind(List.hd(rest), ~f=token_alone),
+      ) {
+      | (Some((t, token)), Some((t', next)))
+          when !Zipper.has_manual(z, t'.id) && goes_on(token, next) =>
+        switch (Form.tokens_of_run(Token.append(token, next))) {
+        | [joined] => go([with_token(t, joined), ...List.tl_exn(rest)])
+        | [token', next'] when !String.equal(token, token') => [
+            with_token(t, token'),
+            ...go([with_token(t', next'), ...List.tl_exn(rest)]),
+          ]
+        | [_, _]
+        | [_, _, _, ..._]
+        | [] => [first, ...gaps] @ rest
+        }
+      | (Some(_) | None, _) => seg
+      };
+    };
+  Zipper.update_siblings(((l, r)) => (l, go(r)), z);
+};
 
 /* Split the existing token at idx around the typed character. If the
  * character joins the left part (for any token class, not only operators),
@@ -425,7 +449,7 @@ let split =
    * again before it is there: a bracket closed by what follows would stand
    * around the caret then, and the forms outside it are out of reach (the last
    * `in` of `let x = 1 in )= 1 in`, with a `(` typed into the first). */
-  let halves = z |> join_decimal |> Zipper.rescan;
+  let halves = z |> read_on |> Zipper.rescan;
   let z = Zipper.remold_regrout(Right, halves, ~root);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | _ when joined => z
@@ -561,6 +585,18 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z, ~root);
+  let content =
+    snd(
+      read_on({
+        ...z,
+        relatives: {
+          siblings: ([], content),
+          ancestors: [],
+        },
+      }).
+        relatives.
+        siblings,
+    );
   /* Taking the selection out takes forms and tokens apart, and lets others
    * come together around it: the `let` and `in` that had the `=` between. And
    * what is left of a word can be a delimiter that a form there waits for: the
@@ -576,7 +612,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
           |> Relatives.prepend(Left, left_rem)
           |> Relatives.prepend(Right, right_rem),
       }
-      |> join_decimal
+      |> read_on
       |> Zipper.rescan
     ).
       relatives;

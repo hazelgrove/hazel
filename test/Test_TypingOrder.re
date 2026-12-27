@@ -2726,6 +2726,10 @@ let edits_into_a_run = [
   ("a +>> b", Type(3, "+")),
   ("12.5", Type(2, "a")),
   ("1 + 12.5", Type(6, "a")),
+  /* Around a part of the run, both parts begin anew. */
+  ("a>=<b", Wrap(2, 5, "(")),
+  ("a>=<b", Wrap(0, 2, "(")),
+  ("a1.2", Wrap(1, 4, "(")),
   /* Also over the hole that a symbol has after it. */
   ("(x &, y)", Type(4, "&")),
 ];

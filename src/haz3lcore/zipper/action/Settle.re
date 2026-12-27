@@ -238,17 +238,10 @@ let merging =
     | Some(_) =>
       seam
       |> Insert.merge_or_noop(~root)
-      |> Insert.join_decimal
+      |> Insert.read_on
       |> around_caret(~deleted, ~was, ~settled, ~d=Left, ~root)
     | None =>
-      around_caret(
-        ~deleted,
-        ~was,
-        ~settled,
-        ~d,
-        Insert.join_decimal(z),
-        ~root,
-      )
+      around_caret(~deleted, ~was, ~settled, ~d, Insert.read_on(z), ~root)
     }
   )
   |> recut(~d, ~root);
