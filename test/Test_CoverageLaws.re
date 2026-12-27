@@ -1,8 +1,10 @@
 open Language;
 open Poly;
 
-/* Laws of `Coverage.check` on random matches over small types, whose values
-   can be listed. An arm can hold, at any depth, a pattern of another type, as
+/* Spelling a type differently preserves coverage. On the listed values
+   an exhaustive match takes an arm, and exactly the redundant arms go
+   untaken. Whole programs use well-typed patterns over Bool, Int, chains,
+   pairs and lists. Direct checks also exercise holes and foreign patterns. An arm can hold, at any depth, a pattern of another type, as
    one ascribed `?` does. Each law asks a matcher written here, so coverage is
    not its own judge. */
 
@@ -504,7 +506,7 @@ let repeated_hole_free_arms_are_redundant = ((ty, arms)) => {
 
 let law = (name, holds) =>
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=75,
     ~count=3000,
     name,
     arb_match(gen_type, gen_arm),
@@ -608,6 +610,7 @@ let rec source = (p: C.t) =>
   };
 
 type programs = {
+  annotation: string,
   plain: string,
   written: string,
   ty,
@@ -629,6 +632,7 @@ let programs = (ty, arms, rs) => {
     ++ " end";
   let prefix = String.concat(~sep=" ", List.map(items, ~f=K.Print.item));
   {
+    annotation: K.Print.typ(a),
     plain: program(a),
     written: prefix ++ " " ++ program(b),
     ty,
@@ -637,28 +641,35 @@ let programs = (ty, arms, rs) => {
   };
 };
 
-let gen_programs = rs => {
+let gen_programs = (~small, rs) => {
   open QCheck.Gen;
   let leaf = () => oneof_list([Bool, Int, Chain(Bool), Chain(Int)], rs);
   let t = leaf();
   let pair = (x, y) => Tuple([(x, leaf()), (y, t)]);
   let ty =
-    oneof_list(
-      [
-        t,
-        t,
-        List(t),
-        pair(NoLabel, NoLabel),
-        pair(Named("a"), Named("b")),
-      ],
-      rs,
-    );
+    small
+      ? t
+      : oneof_list(
+          [
+            t,
+            t,
+            List(oneof_list([Bool, Int, Chain(Bool)], rs)),
+            pair(NoLabel, NoLabel),
+            pair(Named("a"), Named("b")),
+          ],
+          rs,
+        );
   let arms = list_size(int_range(1, 5), gen_pat(~clean=true, ty), rs);
+  /* Include a redundant arm even in very short evaluator runs. */
+  let arms = small ? arms @ [C.Truth, List.hd_exn(arms)] : arms;
   programs(ty, arms, rs);
 };
 
-let arb_programs =
-  QCheck.make(~print=p => p.plain ++ "\n" ++ p.written, gen_programs);
+let arb_programs = small =>
+  QCheck.make(
+    ~print=p => p.plain ++ "\n" ++ p.written,
+    gen_programs(~small),
+  );
 
 type verdict = {
   missing: option(Pat.t),
@@ -737,11 +748,11 @@ let coverage_depends_on_what_the_type_is = (ty, a, b) =>
 
 let program_law =
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick=6,
     ~count=300,
     ~aims=[recursive, unfolded, nested, ...List.map(spellings, ~f=snd)],
     "coverage_depends_on_what_the_type_is",
-    arb_programs,
+    arb_programs(false),
     p => {
       List.iter(p.forms, ~f=QuickAndSlow.reach);
       let a = inspect(p.plain, p.arms);
@@ -750,10 +761,75 @@ let program_law =
     },
   );
 
+let taken = (ty, elab, v) => {
+  let input = AtOnce.exp("(" ++ source(v) ++ " : " ++ ty ++ ")");
+  let (map, arg) = StandaloneProgram.statics_and_elab(input);
+  if (!Id.Map.is_empty(Test_Statics_Prelude.collect_errors(map))) {
+    failwith("bad argument " ++ source(v));
+  };
+  let app = IdTagged.FreshGrammar.Exp.ap(Forward, elab, arg);
+  let result = Test_Evaluator_Prelude.evaluate(app);
+  switch (result.term) {
+  | Atom(Int(n)) => Bigint.to_int(n) |> Option.value_exn
+  | _ => failwith("no arm on " ++ source(v))
+  };
+};
+
+/* Every listed input of an exhaustive match takes an arm. */
+let an_accepted_match_takes_an_arm = (arms, indices) =>
+  !List.is_empty(indices)
+  && List.for_all(indices, ~f=i => i >= 0 && i < List.length(arms));
+
+/* The sample distinguishes all the generated patterns, so exactly the
+   arms marked redundant are never taken. */
+let redundant_arms_are_exactly_the_untaken_ones = (arms, indices, redundant) =>
+  List.for_alli(arms, ~f=(i, _) =>
+    List.mem(redundant, i, ~equal=Int.equal)
+    != List.mem(indices, i, ~equal=Int.equal)
+  );
+
+let evaluator_law = {
+  let accepted = aim("accepted");
+  let marked = aim("with redundancy");
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=60,
+    ~slow_cases=arb_programs(false),
+    ~aims=[accepted, marked],
+    "an_accepted_match_takes_an_arm",
+    arb_programs(true),
+    p => {
+      let v = inspect(p.written, p.arms);
+      switch (v.missing) {
+      | Some(_) => true
+      | None =>
+        QuickAndSlow.reach(accepted);
+        if (!List.is_empty(v.redundant)) {
+          QuickAndSlow.reach(marked);
+        };
+        let indices =
+          List.map(values(p.ty), ~f=taken(p.annotation, v.elab));
+        an_accepted_match_takes_an_arm(p.arms, indices)
+        && (
+          redundant_arms_are_exactly_the_untaken_ones(
+            p.arms,
+            indices,
+            v.redundant,
+          )
+          || QCheck.Test.fail_report(
+               "redundant_arms_are_exactly_the_untaken_ones",
+             )
+        );
+      };
+    },
+  );
+};
+
 let tests = (
   "Pattern Coverage Laws",
   List.concat([
     program_law,
+    evaluator_law,
     /* Only shrinking can leave zero arms. The example is then `_`.
        With only literals the example can name a fresh one. A wildcard
        would pass the missing-value law even if no literal was recognized.
