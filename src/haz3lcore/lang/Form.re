@@ -391,8 +391,9 @@ let is_operator_prefix: Token.t => bool = {
   t => Hash_set.mem(tbl, t);
 };
 
-/* The symbols that can begin an operand: `-` of a negative number, `!`, and
- * `+` of a sum type. */
+/* The symbols that can begin an operand: `-` of a negative number, `!`, `+` of
+ * a sum type, and the turnstile `|-` of a derivation, which adds nothing to
+ * the lexing rule below, as it has a `-` in it. */
 let prefix_operators: list(Token.t) =
   forms
   |> List.filter_map(~f=((_, { label, mold, _ }: def)) =>
