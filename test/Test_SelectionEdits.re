@@ -71,6 +71,23 @@ let unselecting: list(Action.t) = [
 let deletes_the_selection = (expected, z) =>
   String.equal(text(z), expected);
 
+let complete_cases = z =>
+  EditingPrelude.find_tiles(
+    t => Tile.is_case(t) && Tile.is_complete(t),
+    Zipper.zip(z),
+  )
+  |> List.length;
+
+/* The one exception: a deletion that completes a `case` (the last `d` of
+   `endd`) indents the lines in it, as typing its `end` does. */
+let indents_the_completed_case = (before, expected, after) => {
+  let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+  complete_cases(after) > complete_cases(before)
+  && String.equal(flush(text(after)), flush(expected));
+};
+let completed_case =
+  QuickAndSlow.aim("deletions that completed and indented a case");
+
 /* A deletion away from a projector must keep its id in the term. */
 let projector_is_kept = (id, z) =>
   Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id);
@@ -91,6 +108,25 @@ let preceding_projector = (z: Zipper.t, a) =>
   | _ => None
   };
 
+/* A fault, on dev too: `Format(Spacing)` with the caret inside a token can
+   leave that caret in the new space before the token, where Delete raises.
+   The walk goes on with the caret beside the space. */
+let caret_left_in_a_space =
+  QuickAndSlow.aim("known fault: spacing left the caret inside a space");
+let apply_with_caret = (z, a: Action.t) => {
+  let after = Test_RoundtripFuzz.apply(z, a);
+  switch (a) {
+  | Format(Spacing)
+      when caret_is_in_a_token(z) && !caret_is_in_a_token(after) =>
+    QuickAndSlow.reach(caret_left_in_a_space);
+    {
+      ...after,
+      caret: Outer,
+    };
+  | _ => after
+  };
+};
+
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
   let expected = selected ? Some(without_selection(z)) : None;
@@ -108,7 +144,11 @@ let faults = (z: Zipper.t) => {
       fault("projector_is_kept");
     } else {
       switch (expected) {
-      | Some(t) when !deletes_the_selection(t, after) =>
+      | Some(t) when deletes_the_selection(t, after) => None
+      | Some(t) when indents_the_completed_case(z, t, after) =>
+        QuickAndSlow.reach(completed_case);
+        None;
+      | Some(t) =>
         fault(
           Printf.sprintf(
             "deletes_the_selection: expected %S, got %S",
@@ -116,7 +156,7 @@ let faults = (z: Zipper.t) => {
             text(after),
           ),
         )
-      | _ => None
+      | None => None
       };
     };
   };
@@ -128,7 +168,12 @@ let faults = (z: Zipper.t) => {
 let selection_edits = (((start, _, _) as case, last)) => {
   let (actions, z) =
     Test_RoundtripFuzz.(
-      edited(programs, ~edit=n => [wide_action_of(n)], case)
+      edited(
+        ~apply=apply_with_caret,
+        programs,
+        ~edit=n => [wide_action_of(n)],
+        case,
+      )
     );
   let check = (actions, z) =>
     switch (faults(z)) {
@@ -151,6 +196,7 @@ let law =
   QuickAndSlow.law(
     ~quick=20,
     ~count=1000,
+    ~aims=[completed_case, caret_left_in_a_space],
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
@@ -181,6 +227,48 @@ let tests = (
             expected,
             Printer.copied(~shown=false, z).text,
           );
+        },
+      )
+    ),
+    /* From seed 18. Once this fails, the fault is repaired: turn both checks
+       around and let the law use Test_RoundtripFuzz.apply again. */
+    Alcotest.test_case(
+      "known fault: spacing leaves the caret inside a space",
+      `Quick,
+      () => {
+        let z =
+          Test_Editing.parse_zipper("case x | 1=¦> 1 end")
+          |> Test_Editing.perform(_, [Format(Spacing)]);
+        Alcotest.(check(bool))(
+          "caret in a token",
+          false,
+          caret_is_in_a_token(z),
+        );
+        Alcotest.check_raises(
+          "Delete raises", Invalid_argument("Grapheme.remove_nth"), () =>
+          Test_Editing.perform(z, [Destruct(Local(Right, ByChar))])
+          |> ignore
+        );
+      },
+    ),
+    /* From seeds 67 and 81 */
+    Alcotest.test_case(
+      "a deletion that completes a case indents it", `Quick, () =>
+      List.iter(
+        ["d", "1"],
+        ~f=last => {
+          let z =
+            Test_Editing.parse_zipper(
+              "case\nx\n| 1 => 1 end§" ++ last ++ "¦",
+            );
+          Alcotest.(check(string))(
+            "text",
+            "case\n  x\n| 1 => 1 end",
+            text(
+              Test_RoundtripFuzz.apply(z, Destruct(Local(Left, ByChar))),
+            ),
+          );
+          Alcotest.(check(list(string)))("faults", [], faults(z));
         },
       )
     ),

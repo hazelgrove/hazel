@@ -9,10 +9,20 @@ open Language;
 
 let settings = CoreSettings.on;
 
+/* A refused action leaves the state alone. One that raises is a fault. */
 let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
   switch (Test_Editing.perform_one(~settings, a, z)) {
   | Ok(z) => z
   | Error(_) => z
+  | exception e =>
+    failwith(
+      Printf.sprintf(
+        "%s raised %s at %s",
+        Action.show(a),
+        Exn.to_string(e),
+        Test_Editing.printer(z),
+      ),
+    )
   };
 
 let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
@@ -169,7 +179,12 @@ let edits_of = (programs: array(string)) =>
     )
   );
 let edited =
-    (programs, ~edit: int => list(Action.t), (start, left, ns))
+    (
+      ~apply=apply,
+      programs,
+      ~edit: int => list(Action.t),
+      (start, left, ns),
+    )
     : (list(Action.t), Zipper.t) => {
   let actions =
     List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
@@ -269,22 +284,31 @@ let show_actions = actions =>
 
 let fuzz_labels =
   QCheck.Test.make(
-    ~name="without unmatched closers a tile molded as a label is read as one",
+    ~name="a tile molded as a label is read as one, up to an unmatched closer",
     ~count=800,
     edits_of(label_programs),
     ((start, _, _) as case) => {
       let (actions, final) = edited(label_programs, ~edit=label_edit, case);
       /* After an unmatched closing delimiter the zipper takes a parent's sort
          from what is before it, and a program molded as a whole does not:
-         `1 : ?)(e.b)` is a call there. */
-      let has_unmatched_closer =
+         `1 : ?)(e.b)` is a call there. What is before it is still checked. */
+      let has_unmatched_closer = p =>
         EditingPrelude.find_tiles(
           t => !List.mem(t.shards, 0, ~equal=Int.equal),
-          Zipper.zip(final),
+          [p],
         )
         |> (closers => !List.is_empty(closers));
+      let outside = Nib.Shape.concave();
+      let (before, after) =
+        List.split_while(Zipper.zip(final), ~f=p =>
+          !has_unmatched_closer(p)
+        );
       switch (
-        has_unmatched_closer ? [] : EditingPrelude.misread_label_tiles(final)
+        EditingPrelude.misread_label_tiles(
+          List.is_empty(after)
+            ? final
+            : Zipper.unzip(Segment.regrout((outside, outside), before)),
+        )
       ) {
       | [] => true
       | tiles =>

@@ -232,11 +232,17 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
-- `Test_TypingOrder.re` compares edits and out-of-order entry with reading
-  the same text whole. Its `known_exceptions` have examples that fail when
-  the exception stops applying. The edit laws also check holes, tile IDs,
-  selections and probes after each action. Paste tests compare complete
-  source with the file reader and incomplete fragments with typing.
+- `Test_TypingOrder.re` compares edits, changed words and out-of-order entry with
+  reading the same text whole: text, forms, sorts, holes and which delimiters
+  belong together. Where the two readings differ, `Reading.disputes` finds the
+  smallest groups of tokens that explain it. Each exception in `Misreadings.re`
+  excuses one such group; the rest of the program is still compared, and the full
+  run prints how often each exception was used. An example of each, in
+  `misreadings`, fails when the exception stops applying: strike it then.
+- A walk that loses text in `Test_RoundtripFuzz.re` must be one of its
+  `known_losses`, which have examples too.
+- Full tests use one fixed seed. `extended-tests.yml` runs the suite every night
+  on four new seeds, which it prints. Turn a failure it finds into an example.
 
 Known limits of probe and delimiter editing include these cases.
 
