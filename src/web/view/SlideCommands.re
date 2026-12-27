@@ -1,17 +1,6 @@
 open Haz3lcore;
 open Js_of_ocaml;
 
-let requires = (action: CodeEditable.Update.t, z) =>
-  switch (action) {
-  | TAB
-  | ContextMenu(Open | Toggle) => true
-  | Perform(a) => CodeEditable.Update.reads_term_info(a, z)
-  | RenameField(Open(_) | Submit(_)) => true
-  | RenameField(Cancel)
-  | CopySelection(_)
-  | ContextMenu(_)
-  | DebugConsole(_) => false
-  };
 let show_notice = message => {
   let d = Dom_html.document;
   let node = Dom_html.createDiv(d);
@@ -73,7 +62,7 @@ let needs = (key, model: CodeEditable.Model.t) =>
     || needs_probe_sites(key, model.statics)
   )
   && Option.is_none(model.statics.catch_up)
-  && requires(key, model.editor.state.zipper);
+  && CodeEditable.Update.reads_statics(key, model);
 let still_here =
     (
       command: CodeEditable.Update.t,

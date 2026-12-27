@@ -1788,6 +1788,123 @@ let without_worker = () => {
         ),
   );
 };
+/* The same commands as CellStack's local catch-up test. Withhold the
+   check until both the command and any following key are queued. */
+let pane_queries = mode => {
+  open Haz3lcore;
+  let old = WorkerClient.slide_mode^;
+  WorkerClient.slide_mode := mode;
+  let remote = Poly.equal(mode, Slides);
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slide_mode := old;
+        SlideCheck.reset();
+      },
+    ~f=
+      () =>
+        List.iter(
+          [
+            [CodeEditable.Update.ContextMenu(Open)],
+            [
+              Perform(Select(Term(Current))),
+              Perform(Select(Term(Current))),
+            ],
+            [
+              Perform(Select(Smart(2, Left))),
+              Perform(Select(Smart(3, Left))),
+            ],
+          ],
+          ~f=commands =>
+          with_page((page, ~run as _, ~finish) => {
+            act(page, Globals(ActiveEditor(Paste("let x = 1 + 2 in\nx"))));
+            finish_all(finish);
+            let x =
+              List.hd_exn(
+                Outline.build(
+                  Outline.create(),
+                  cell(page).editor.editor.syntax.segment,
+                ),
+              ).
+                id;
+            let stack = a => act(page, Editors(Scratch(Stack(a))));
+            let key = a => stack(In(x, a));
+            let pane = () =>
+              List.Assoc.find_exn(
+                scratchpad_of(history(page)).stack.panes,
+                x,
+                ~equal=Id.equal,
+              );
+            let selected = () =>
+              Printer.of_segment(
+                pane().editor.state.zipper.selection.content,
+              );
+            stack(Open(x));
+            key(
+              Perform(
+                Move(
+                  Point(
+                    {
+                      row: 0,
+                      col: 9,
+                    },
+                    None,
+                  ),
+                ),
+              ),
+            );
+            finish_all(finish);
+            key(Perform(Insert("0")));
+            check(
+              bool,
+              "edit awaiting check",
+              !Poly.equal(mode, Unavailable),
+              CachedStatics.outdated(cell(page).editor.statics),
+            );
+            List.iter(commands, ~f=key);
+            if (remote) {
+              check(
+                bool,
+                "whole still waiting",
+                true,
+                CachedStatics.outdated(cell(page).editor.statics),
+              );
+              check(
+                bool,
+                "menu waits",
+                false,
+                CodeEditable.Model.context_menu_is_open(pane()),
+              );
+              check(string, "selection waits", "", selected());
+              finish_all(finish);
+            };
+            check(
+              bool,
+              "whole checked",
+              false,
+              CachedStatics.outdated(cell(page).editor.statics),
+            );
+            check(
+              bool,
+              "cell checked",
+              false,
+              CachedStatics.outdated(pane().statics),
+            );
+            check(
+              bool,
+              "source of check",
+              remote,
+              Option.is_some(pane().statics.relations),
+            );
+            switch (commands) {
+            | [ContextMenu(_)] => Test_CellStack.check_probe_menu(pane())
+            | _ => check(string, "expanded selection", "10 + 2", selected())
+            };
+          })
+        ),
+  );
+};
+
 let tests = (
   "Undo during a run",
   [
@@ -1811,6 +1928,16 @@ let tests = (
     ),
   ]
   @ [
+    test_case("An open cell waits for menu and selection answers", `Slow, () =>
+      pane_queries(Slides)
+    ),
+    test_case(
+      "An open cell catches up locally for menu and selection", `Slow, () =>
+      pane_queries(Local)
+    ),
+    test_case("Menu and selection in an open cell without a worker", `Slow, () =>
+      pane_queries(Unavailable)
+    ),
     test_case("Problems and outline counts in a signed module", `Slow, () =>
       mark_deadline(~members=true, ())
     ),

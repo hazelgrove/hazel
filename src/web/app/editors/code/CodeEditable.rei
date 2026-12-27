@@ -10,7 +10,8 @@ module Update: {
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
   exception CantReset;
-  let reads_term_info: (Haz3lcore.Action.t, Haz3lcore.Zipper.t) => bool;
+  /* Whether this action requires up-to-date statics before running. */
+  let reads_statics: (t, Model.t) => bool;
   let update:
     (
       ~check_rename: Haz3lcore.Rename.check=?,

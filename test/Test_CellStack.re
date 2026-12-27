@@ -166,6 +166,156 @@ let menu = () =>
     check(bool, "closed by typing", false, is_open(typed));
   });
 
+let check_probe_menu = (local_menu: CodeEditable.Model.t) => {
+  check(
+    bool,
+    "menu open",
+    true,
+    CodeEditable.Model.context_menu_is_open(local_menu),
+  );
+  let items =
+    ContextMenu.get_all_items(
+      ~takes=CellEditor.Update.takes(Editable),
+      ~info_map=PageStatics.of_cache(local_menu.statics),
+      local_menu.editor.state.zipper,
+    );
+  let has_probe =
+    List.exists(items, ~f=(item: Util.Menu.item(ContextMenu.command)) =>
+      switch (item) {
+      | Action({ action: Perform(Probe(ToggleManual)), enabled: true, _ }) =>
+        true
+      | Action(_)
+      | Submenu(_)
+      | Divider => false
+      }
+    );
+  check(bool, "context menu offers ToggleProbe", true, has_probe);
+};
+
+let deferred_queries = () =>
+  with_slide("let x = 1 + 2 in\nx", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let m = step(step(m, act(Open(x))), act(In(x, point(0, 9))));
+    let settings = m.current.globals.settings;
+    let whole = U.scratchpad_of(m).editor;
+    let s = stack(m);
+    let defer = (s, whole, action) => {
+      let updated = CellStack.update(~settings, action, s, whole);
+      let (s, whole) = updated.model;
+      let whole =
+        CellEditor.Update.calculate(
+          ~settings=settings.core,
+          ~autoprobe_mode=settings.autoprobe_mode,
+          ~tail_probe=settings.tail_probe,
+          ~is_edited=updated.is_edit,
+          ~statics_mode=Defer,
+          ~queue_worker=None,
+          ~stitch=Fn.id,
+          whole,
+        );
+      (CellStack.refresh(s, whole), whole);
+    };
+    let (s, whole) = defer(s, whole, In(x, Perform(Insert("0"))));
+    let pane_of = s =>
+      List.Assoc.find_exn(s.CellStack.panes, x, ~equal=Id.equal);
+    check(
+      bool,
+      "statics deferred on whole",
+      true,
+      CachedStatics.outdated(whole.editor.statics),
+    );
+    check(
+      bool,
+      "statics deferred on pane",
+      true,
+      PageStatics.pending(PageStatics.of_cache(pane_of(s).statics)),
+    );
+    /* 0. Ordinary navigation and closing a menu leave statics deferred. */
+    let (_, whole_move) =
+      CellStack.update(
+        ~settings,
+        In(x, Perform(Move(Local(Left, ByChar)))),
+        s,
+        whole,
+      ).
+        model;
+    check(
+      bool,
+      "move leaves statics deferred",
+      true,
+      CachedStatics.outdated(whole_move.editor.statics),
+    );
+    /* 1. Context menu catches up statics so statics-driven items appear. */
+    let (s_menu, whole_menu) =
+      CellStack.update(~settings, In(x, ContextMenu(Open)), s, whole).model;
+    let local_menu = pane_of(s_menu);
+    check(
+      bool,
+      "whole caught up for menu",
+      false,
+      CachedStatics.outdated(whole_menu.editor.statics),
+    );
+    check(
+      bool,
+      "pane caught up for menu",
+      false,
+      PageStatics.pending(PageStatics.of_cache(local_menu.statics)),
+    );
+    check_probe_menu(local_menu);
+    /* 2. Expanding selection catches up statics to escalate to parent term. */
+    let (s1, whole1) =
+      CellStack.update(
+        ~settings,
+        In(x, Perform(Select(Term(Current)))),
+        s,
+        whole,
+      ).
+        model;
+    let (s2, whole2) =
+      CellStack.update(
+        ~settings,
+        In(x, Perform(Select(Term(Current)))),
+        s1,
+        whole1,
+      ).
+        model;
+    check(
+      bool,
+      "whole caught up for expand selection",
+      false,
+      CachedStatics.outdated(whole2.editor.statics),
+    );
+    check(
+      string,
+      "expanded to 10 + 2",
+      "10 + 2",
+      Printer.of_segment(pane_of(s2).editor.state.zipper.selection.content),
+    );
+    /* 3. Triple-click smart selection catches up statics to escalate. */
+    let (s3, whole3) =
+      CellStack.update(
+        ~settings,
+        In(x, Perform(Select(Smart(2, Left)))),
+        s,
+        whole,
+      ).
+        model;
+    let (s4, _) =
+      CellStack.update(
+        ~settings,
+        In(x, Perform(Select(Smart(3, Left)))),
+        s3,
+        whole3,
+      ).
+        model;
+    check(
+      string,
+      "triple-click escalated to 10 + 2",
+      "10 + 2",
+      Printer.of_segment(pane_of(s4).editor.state.zipper.selection.content),
+    );
+  });
+
 let swallowed = () =>
   with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -2011,6 +2161,11 @@ let tests = (
     test_case("arrow keys at the edges of an editor", `Quick, arrows),
     test_case("up and down keep to a column", `Quick, column),
     test_case("an action closes the context menu", `Quick, menu),
+    test_case(
+      "deferred menu and smart selection catch up whole statics",
+      `Quick,
+      deferred_queries,
+    ),
     test_case("an unfinished in closes no editor", `Quick, swallowed),
     test_case("undo leaves open what is open", `Quick, undo_view),
     test_case("the log has what opens and closes", `Quick, logged),
