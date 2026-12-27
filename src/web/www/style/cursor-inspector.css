@@ -338,6 +338,14 @@
   color: var(--ci-status-text);
 }
 
+/* Let the type give up space to a warning beside the status, or to
+   a suggestion inside it. Both rows are single-line flex containers. */
+#cursor-inspector > .status:has(+ .status.warning),
+#cursor-inspector > .status.error:has(> .code-box-container + span),
+#cursor-inspector > .status.error > .code-box-container:has(+ span) {
+  overflow: hidden;
+}
+
 #cursor-inspector .status.error {
   color: var(--ci-status-error-text);
 }
