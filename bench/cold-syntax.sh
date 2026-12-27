@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # Run from b590397463's repository root, with the project's opam switch.
-# Use a fresh directory for OUT. Only archived benchmark sources are edited.
+# Set OUT to an absolute scratch directory. Only archived benchmarks are edited.
+# With the release bench/hazel_bench.bc.js built at the tip:
+#   bash bench/cold-syntax.sh self
+#   bash bench/cold-syntax.sh build 7ef5811721 b590397463 98e73c6581 4b13b786ec 3f07f9ce1c
+# For each of count, warm (ROUNDS=5), trace and order, pass the same revisions
+# after the mode. Each round cycles through them in separate Node processes.
+# "order" repeats the report sequence. "trace" isolates cold syntax after
+# five warmups. Both trace GC only for attribution, never for timing results.
 set -euo pipefail
 out=${OUT:?set OUT}
 tip=b590397463
@@ -65,7 +72,7 @@ PY
     cp "$dir/$bundle" "$out/$rev.js"
   done
   ;;
-count|warm|trace)
+count|warm|trace|order)
   mode=$1
   shift
   export COUNT=no TRACE=no WARM=0
@@ -74,18 +81,22 @@ count|warm|trace)
   case "$mode" in
     count) COUNT=yes ;;
     warm) WARM=5; args=(--filter let500/cold --reps 5) ;;
+    order) TRACE=yes; options+=(--trace-gc); WARM=1
+           args=(--reps 1 --eval-bench bench/eval-bench.hz) ;;
     trace) TRACE=yes; options+=(--trace-gc); WARM=5 ;;
   esac
   for ((i=1; i<=${ROUNDS:-1}; ++i)); do
     for rev in "$@"; do
       file="$out/$mode-$i-$rev"
       node "${options[@]}" "$out/$rev.js" "${args[@]}" --out "$file.json" > "$file.log" 2>&1
+      echo "$rev round $i"
       case "$mode" in
         count) cat "$file.log" ;;
         warm) grep 'let500/cold/syntax' "$file.json" ;;
-        trace) awk '/BEGIN_SYNTAX/{active=1;n=0}
+        trace|order) awk '/^(let[0-9]+|rich)\//{name=$0}
+          /BEGIN_SYNTAX/{active=1;n=0}
           active && /Scavenge|Mark-Compact|Mark-sweep|Minor Mark/{n++}
-          /END_SYNTAX/{print FILENAME,$2,n;active=0}' "$file.log" ;;
+          /END_SYNTAX/{print name,$2,n;active=0}' "$file.log" ;;
       esac
     done
   done
