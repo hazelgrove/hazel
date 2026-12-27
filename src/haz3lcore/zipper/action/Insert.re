@@ -205,6 +205,25 @@ let has_multishard_right_sibling = (z: t): bool =>
   | None => false
   };
 
+/* A closing bracket typed after the hole of its empty pair closes it: `[(` typed
+ * before a `]` leaves the caret after the hole in the `(`, and the `)` makes
+ * `()`. Symbols join across a hole in Settle. */
+let step_over_hole = (char: string, z: t): t =>
+  switch (z.caret, Siblings.neighbor(Left, z.relatives.siblings)) {
+  /* A probe on the hole is on what the brackets hold. */
+  | (Outer, Some(Grout({ shape: Convex, _ }) as p))
+      when
+        Token.is_closing_bracket(char)
+        && Piece.is_gap(p)
+        && !Zipper.has_manual(z, Piece.id(p)) =>
+    let left = move(Left, z) |> Option.value(~default=z);
+    Option.exists(neighbor_token(Left, left), ~f=t =>
+      Form.is_potential_token(Token.append(t, char))
+    )
+      ? left : z;
+  | (Outer | Inner(_), _) => z
+  };
+
 /* Decide which if any sibling we can append `char` to.
  * We bias towards the left sibling */
 let sibling_appendability = (char: string, z: t): appendability =>
@@ -214,8 +233,6 @@ let sibling_appendability = (char: string, z: t): appendability =>
         Form.is_potential_token(Token.append(t, char))
         && !parens_edge_case(char, z) =>
     Some((Left, Token.append(t, char)))
-  /* Let merge_or_noop see both the dot and the following digits. */
-  | (_, Some(".")) when Token.is_int(char) => None
   | (_, Some(t))
       when
         Form.is_potential_token(Token.append(char, t))
@@ -298,6 +315,38 @@ let move_into_string_or_comment = (char: string, z: t): t =>
       }
     : z;
 
+/* An edit can give the token right of the caret another beginning: a word that
+ * is split or cut leaves a number, or a digit is typed before a dot. A number
+ * goes on with a dot and what is right after that, as when read from left to
+ * right: with a space after the `a`, `a1.2` ends in one number, not in the
+ * field `2` of `1`. No other token goes on with one that starts anew. */
+let rec join_decimal = (z: t): t =>
+  switch (snd(z.relatives.siblings)) {
+  | [Tile(first), Tile(next), ...rest]
+      when !Zipper.has_manual(z, next.id) && !Tile.is_multidelimiter(first) =>
+    let token = Tile.token(first, 0);
+    let joined = Token.append(token, Tile.token(next, Tile.l_shard(next)));
+    if (!Tile.is_multidelimiter(next)
+        && (Tile.is_dot(next) || String.is_suffix(token, ~suffix="."))
+        && !Token.is_potential_operator(token)
+        && Form.is_potential_token(joined)) {
+      let (form, sort) = Form.classify_label(first.sort, [joined]);
+      let number: Piece.t =
+        Tile({
+          ...first,
+          form,
+          sort,
+        });
+      z
+      |> Zipper.update_siblings(((l, _)) => (l, [number, ...rest]))
+      |> join_decimal;
+    } else {
+      z;
+    };
+  | [_, ..._]
+  | [] => z
+  };
+
 /* Split the existing token at idx around the typed character. If the
  * character joins the left part (for any token class, not only operators),
  * that makes two tokens; otherwise three, with the character as a new
@@ -376,7 +425,7 @@ let split =
    * again before it is there: a bracket closed by what follows would stand
    * around the caret then, and the forms outside it are out of reach (the last
    * `in` of `let x = 1 in )= 1 in`, with a `(` typed into the first). */
-  let halves = Zipper.rescan(z);
+  let halves = z |> join_decimal |> Zipper.rescan;
   let z = Zipper.remold_regrout(Right, halves, ~root);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | _ when joined => z
@@ -438,21 +487,9 @@ let merge_or_noop = (z: t, ~root): t =>
       };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
-    /* At the start of .2, inserting 1 joins the dot to both digits.
-       Keep the caret after the original left part. */
-    let (token, z) =
-      switch (r, snd(z.relatives.siblings)) {
-      | (".", [Tile(dot), Tile({ form: Tok(n), id, _ }), ..._])
-          when
-            Form.is_potential_token(l ++ "." ++ n)
-            && !Zipper.has_manual(z, dot.id)
-            && !Zipper.has_manual(z, id) => (
-          l ++ "." ++ n,
-          Zipper.delete(Right, z) |> Option.value_exn,
-        )
-      | _ => (Token.append(l, r), z)
-      };
-    let z = replace_shard(~id?, Right, token, z, ~root) |> Option.value_exn;
+    let z =
+      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
+      |> Option.value_exn;
     Caret.set(Inner(Token.length(l) - 1), z);
   | None => z
   };
@@ -461,6 +498,7 @@ let merge_or_noop = (z: t, ~root): t =>
  * sibling_appendability), else insert it as a new token. */
 let insert_or_append =
     (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
+  let z = step_over_hole(char, z);
   switch (sibling_appendability(char, z)) {
   | Some((Right, t))
       when
@@ -529,14 +567,18 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
    * `in` of `let x = 1 inx`. So before the new form is put there: it stands
    * between them then, where they do not find one another. */
   let outside =
-    Zipper.rescan({
-      ...z,
-      selection: Selection.empty,
-      relatives:
-        z.relatives
-        |> Relatives.prepend(Left, left_rem)
-        |> Relatives.prepend(Right, right_rem),
-    }).
+    (
+      {
+        ...z,
+        selection: Selection.empty,
+        relatives:
+          z.relatives
+          |> Relatives.prepend(Left, left_rem)
+          |> Relatives.prepend(Right, right_rem),
+      }
+      |> join_decimal
+      |> Zipper.rescan
+    ).
       relatives;
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);

@@ -49,8 +49,8 @@ let unfinished =
     )
   );
 
-let safe = (name, f) =>
-  Alcotest.test_case(name, `Quick, () =>
+let safe = (~speed=`Quick, name, f) =>
+  Alcotest.test_case(name, speed, () =>
     switch (on_a_browser_s_stack(f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
@@ -182,6 +182,67 @@ let tests = (
         ],
         CanonicalCompletion.partition_segment(_),
       ),
+    ),
+    /* No sort has a form for `!!!`, so what was before it says the sort. */
+    safe(
+      "the sort at the caret, after unknown operators",
+      on_each(
+        [lazy(repeat(() => [tile(["!!!"]), space()]))],
+        seg => {
+          let sort_in = root =>
+            Relatives.sort(
+              ~root,
+              {
+                siblings: (seg, []),
+                ancestors: [],
+              },
+            );
+          Alcotest.(check(bool))(
+            "in a module and in a type",
+            true,
+            Sort.equal(sort_in(Mod), Exp) && Sort.equal(sort_in(Typ), Typ),
+          );
+        },
+      ),
+    ),
+    safe(
+      "space the tokens of a list",
+      on_each(
+        [
+          words,
+          lazy(repeat(() => [tile([","]), tile(["-2"])])),
+          lazy(repeat(() => [space(), space()])),
+        ],
+        seg => {
+          ignore(SpaceNormalize.go(seg));
+          SpaceNormalize.go(~canonicalize=true, seg);
+        },
+      ),
+    ),
+    /* `{` with definitions in it, and a `:` typed before: a signature's. */
+    safe(
+      ~speed=`Slow,
+      "read definitions again as a signature's",
+      () => {
+        let definition =
+          Piece.mk_tile(
+            Form.classify_label(Mod, ["let", "="]),
+            [[tile(~sort=Pat, ["a"])]],
+          );
+        let braces =
+          Piece.mk_tile(
+            Form.classify_label(Exp, ["{", "}"]),
+            [List.init(n, ~f=_ => definition)],
+          );
+        let (a, colon) = (tile(["a"]), tile([":"]));
+        let (_, read_again) =
+          Segment.settle_reading(
+            ~was=[a, braces],
+            [a, colon, braces],
+            Sort.Exp,
+          );
+        Alcotest.(check(bool))("read again", true, read_again);
+      },
     ),
     safe("triples of a long chain", () =>
       ignore(

@@ -1417,9 +1417,11 @@ x",
             "let s : { let x : Int 1abc } = ? in s",
             [SigLet, MultiHole],
           );
+          /* Where a type can go on, a `let` is a type's name: also typed
+             between the braces. */
           check_sig(
             "let s : { let x : Int let y : Int } = ? in s",
-            [SigLet, MultiHole],
+            [SigLet, MultiHole, MultiHole],
           );
           check_sig(
             "let s : { let x : Int; x + 1 } = ? in s",
