@@ -170,9 +170,9 @@ mp(a,d,c){
   if(log && c===log.map){log.map=result;log.ops.push([a,d])}
   return result
 }''')
-start=src.index('q=bVR([0,iD,0,m,i,n,f,g,p[1],p[2],k])')
-end=src.index('}if(aF(aTb[1],2))',start)
-patch(src[start:end],'''args37=[0,iD,0,m,i,n,f,g,p[1],p[2]],old37=memo37[c],q;
+step_start=src.index('q=bVR([0,iD,0,m,i,n,f,g,p[1],p[2],k])')
+end=src.index('}if(aF(aTb[1],2))',step_start)
+patch(src[step_start:end],'''args37=[0,iD,0,m,i,n,f,g,p[1],p[2]],old37=memo37[c],q;
 if(globalThis.__precise37 && old37 && XD(args37,old37.args)){
   var map37=k;
   for(var op37 of old37.ops)map37=mp(op37[0],op37[1],map37);
