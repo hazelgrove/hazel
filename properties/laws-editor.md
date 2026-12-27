@@ -102,37 +102,37 @@ All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs 
 
 ### each batch leaves what is not finished (Test_PendingCode.re:78)
 
-**Statement.** Starting from locatable pending IDs, after every batch the remaining keys must be exactly those not yet encountered among expression annotation IDs in completed entries' previous program terms. This must hold again using the previous evaluation after replacing every expression literal 2 with 7.
+**Statement.** After every batch, the waiting IDs with a position in the text must be exactly the initial ones minus all expression IDs in the finished entries’ stored programs so far. The same must hold when reusing the previous evaluation after changing every integer expression 2 to 7.
 **Inputs.** 3/1500 programs allowing stuck parts, 20–419 steps per slice, draining through completion (evaluator/Test_Evaluator_Incremental.re:51–97).
 **Exceptions.** Both runs use the original layout. No 2 means an unchanged rerun. No requirement of multiple batches, reuse or even a pending key (`held` 62–73, fold 82–109).
-**For us.** Readable no, initial filtering, prior outboxes and the independent walk are scattered | Claims more at 74–80 if “finished” means actual work, since the reported entries define it | Weak because empty pending sets or empty completed maps throughout can pass.
+**For us.** Readable no, initial filtering, prior batches and the independent walk are scattered | Claims more no, 74–76 defines completion by entries | Weak against failing to stream a reused entry when no other entry covers it. Both sides then leave it waiting. The final-empty check at 114 runs only from scratch.
 
 ### nothing waits when all is finished (Test_PendingCode.re:114)
 
 **Statement.** The locatable pending set must start nonempty and become empty after removing streamed IDs through completion.
 **Inputs.** 13/1500 programs with stuck alternatives disabled, same slice budgets (115–133).
 **Exceptions.** Unlocatable IDs are filtered at 28–30. No intermediate observation.
-**For us.** Readable yes | Claims more no within visible code (27) | Weak against clearing the whole set in the first batch.
+**For us.** Readable yes | Claims more no within visible code (27) | Weak alone against removing a later binding before it finishes. The batch law at 78 checks that timing.
 
 ### what is in a function does not wait by itself (Test_PendingCode.re:138)
 
-**Statement.** Rechecking after replacing each encountered function body with an empty hole carrying its representative ID must give the same locatable pending keys as rechecking the original.
+**Statement.** Replacing function bodies by holes with the same root IDs and checking the program again must leave the set of waiting IDs with locations in the original text unchanged.
 **Inputs.** 20/1500 programs allowing stuck parts, expression walk stopping at each replaced function (139–158).
 **Exceptions.** Both sides use the old layout. No requirement that a function occur or that its body have children.
-**For us.** Readable yes | Claims more at 138, equality does not exclude the body root | Weak because marking the body root of `fun x -> x` and the replacement hole alike can pass.
+**For us.** Readable yes | Claims more at 138, equality does not exclude the body root | Weak because a walk stopping one level too late could mark both the body of `let f = fun x -> x in 1` and the replacement hole.
 
 ### what is drawn is the waiting code on the rows shown (Test_PendingCode.re:162)
 
-**Statement.** Unrestricted active then inactive ranges, collapsing adjacent duplicates, must equal the sorted distinct locatable waiting ranges. The restricted active option and inactive list must exactly equal their unrestricted IDs filtered by inclusive row intersection.
+**Statement.** Across the whole page, the active highlight followed by the inactive ones must give all distinct waiting spans in text order after merging adjacent repeats. Restricting to a row interval must keep exactly the same active and inactive IDs whose spans touch it, in order.
 **Inputs.** 20/1500 programs allowing stuck parts, random subset of pending IDs, active display on, first row 0–19 and last up to five rows later (163–215).
 **Exceptions.** An empty subset or off-page interval is allowed. Placement uses the same TermData function as Highlight.re:990–1031.
-**For us.** Readable yes | Claims more no for visible ranges | Weak against always returning everything inactive in text order or duplicating each inactive ID consistently.
+**For us.** Readable yes | Claims more no for visible ranges | Weak against sorting the spans correctly but forgetting to mark the first one active, since both views would treat it as inactive.
 
 ## Occurrences and labeled entries
 
 ### nth_exp finds the term exp_idx counted to (Test_ProofHacks.re:39)
 
-**Statement.** For each expression visited by the expression walk, looking up its occurrence index in the same tree with the same query must return an expression with its representative ID.
+**Statement.** For each subexpression visited, looking up the occurrence number computed for it in that same expression tree must recover its representative ID.
 **Inputs.** 1000 small-name expressions, size parameter 30 (13–44, QCheck_Util.re:47–67).
 **Exceptions.** None beyond the walk's domain.
 **For us.** Readable yes | Claims more no | Weak because both sides use `occurrences` (src/language/proof/ProofHacks.re:13–47). Reversing its order swaps the two index meanings in `x + x` and still passes.
