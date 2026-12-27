@@ -293,6 +293,17 @@ let equality_with =
         * 3. Free variable handler:  if the variable on the left is free, we give it to the free variable handler
         *    which is used by match_exp to handle matching variables.
      */
+    /* With syntactic equality each binder pairs a name with itself.
+       In the absence of a special rule for free names, bound and free
+       variables therefore have the same test. Scanning all enclosing
+       lets at each field of a module would be quadratic. */
+    | (Var(x), Var(y))
+        when
+          !exp_alpha
+          && Option.is_none(env1)
+          && Option.is_none(env2)
+          && Option.is_none(free_var_handler) =>
+      String.equal(x, y)
     | (Var(x), Var(y)) =>
       OptUtil.Syntax.(
         switch (Alphas.are_alpha_equiv(~equal=String.equal, x, y, alphas_exp)) {
