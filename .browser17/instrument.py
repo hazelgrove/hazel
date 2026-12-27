@@ -150,7 +150,7 @@ change('src/web/app/History.re', [
      '''Haz3lcore.CachedStatics.restoring := true;
         CodeWithStatics.StaticsDebounce.force_on_next := true;''')])
 
-for path in ['code/CodeEditable', 'code/CodeWithStatics', 'cell/CellEditor']:
+for path in ['code/CodeSelectable', 'code/CodeEditable', 'code/CodeWithStatics', 'cell/CellEditor']:
     change('src/web/app/editors/' + path + '.rei', [
         ('~statics_mode: StaticsMode.t=?,', '''~statics_mode: StaticsMode.t=?,
       ~reuse_tests: bool=?,''')])
