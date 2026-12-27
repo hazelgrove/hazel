@@ -45,18 +45,32 @@ let name_list_view = (view: string => Node.t, names: list(string)): Node.t =>
 let label_list_view = (labels: list(string)): Node.t =>
   name_list_view(label_view, labels);
 
-let parts_view = (parts: list(Message.part)): Node.t =>
-  span(
-    List.map(
-      parts,
-      ~f=
-        fun
-        | Message.Text(s) => text(s)
-        | Label(l) => label_view(l)
-        /* Within the line, which code's own `div` would break. */
-        | Code(s) => span_c("code", [text(s)]),
-    ),
-  );
+/* A type is a piece of the line of its own, as in any message: its `div` would
+   break a `span` around it. */
+let parts_view =
+    (~view_type: Typ.t => Node.t, parts: list(Message.part)): list(Node.t) => {
+  let is_type: Message.part => bool =
+    fun
+    | Typ(_) => true
+    | Text(_)
+    | Label(_)
+    | Code(_) => false;
+  let part_view: Message.part => Node.t =
+    fun
+    | Text(s) => text(s)
+    | Label(l) => label_view(l)
+    /* Within the line, which code's own `div` would break. */
+    | Code(s) => span_c("code", [text(s)])
+    | Typ(ty) => view_type(ty);
+  parts
+  |> List.group(~break=(a, b) => is_type(a) || is_type(b))
+  |> List.map(
+       ~f=
+         fun
+         | [Message.Typ(_) as part] => part_view(part)
+         | parts => span(List.map(parts, ~f=part_view)),
+     );
+};
 
 let invalid_label_view =
     (name: string, expected: list(string)): list(Node.t) =>
@@ -269,8 +283,12 @@ let unsaid_view =
     ~ana?,
     tys,
   )
-  |> Option.map(~f=parts => parts_view([Message.Text("; "), ...parts]))
-  |> Option.to_list;
+  |> Option.value_map(~default=[], ~f=parts =>
+       parts_view(
+         ~view_type=view_type(~globals, ~ctx),
+         [Message.Text("; "), ...parts],
+       )
+     );
 
 /* What follows a message on a value that labels were added to. */
 let lifted_view =
@@ -327,7 +345,7 @@ let core_mark_err_view =
       ~ana,
       ~syn,
     )
-    |> Option.map(~f=parts => [parts_view(parts)]);
+    |> Option.map(~f=parts_view(~view_type));
   let expectation_view =
       (~written_size: option(int), ~ana: Typ.t, ~syn: Typ.t) =>
     switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
@@ -838,7 +856,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
         ~syn,
       )
     ) {
-    | Some(parts) => [parts_view(parts)]
+    | Some(parts) => parts_view(~view_type, parts)
     | None =>
       [
         view_type(~together=[syn, ana], syn),
@@ -1193,16 +1211,21 @@ let exp_mark_err_view =
       ImplicitQuantification.type_arguments_message(
         ctx,
         info.user_term,
+        /* A row of the problems sidebar, which has no colon, stands alone. */
+        ~with_subject=!show_type_colon,
         ~ana,
         ~syn,
       )
     ) {
     | Some(parts) =>
+      let view_type =
+        view_type(~together=[syn, ...Option.to_list(lifted_ty)]);
       div_err(
-        [parts_view(parts)]
+        colon_prefix(show_type_colon)
+        @ parts_view(~view_type, parts)
         @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
         @ for_label_view(inferred_label),
-      )
+      );
     | None => common_from_core()
     }
   };

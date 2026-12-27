@@ -670,14 +670,33 @@ let tests = [
         `Quick,
         () => {
           let id = "let id : a -> a = fun x -> x in ";
-          says(id ++ "id(1)", "id needs a type argument, e.g. id@<Int>");
+          says(
+            id ++ "id(1)",
+            "id has type a -> a; it needs a type argument, e.g. id@<Int>",
+          );
+          says(
+            "let swap : (a, b) -> (b, a) = fun (x, y) -> (y, x) in swap((1, 2))",
+            "swap has type (a, b) -> (b, a); it needs type arguments, e.g. swap@<Int, Int>",
+          );
+          says(
+            "let id : poly a -> a -> a = fun x -> x in id(1)",
+            "id has type poly a -> a -> a; it needs a type argument, e.g. id@<Int>",
+          );
+          says(
+            id ++ "type a = Int in id(1)",
+            "id has type a' -> a'; it needs a type argument, e.g. id@<Int>",
+          );
+          says(
+            id ++ "(fun (x : Int) -> id)(3)(1)",
+            "This has type a -> a; it needs a type argument, e.g. e@<Int>",
+          );
           says(
             id ++ "let g : Int -> Int = id in g",
-            "id needs a type argument, e.g. id@<Int>",
+            "id has type a -> a; it needs a type argument, e.g. id@<Int>",
           );
           says(
             "let map : (a -> b, [a]) -> [b] = fun (f, xs) -> case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in 1",
-            "map needs type arguments, e.g. map@<a, b>",
+            "map has type (a' -> b', [a']) -> [b']; it needs type arguments, e.g. map@<a, b>",
           );
           says(
             id ++ "let n : Int = id in n",
@@ -701,13 +720,13 @@ let tests = [
           );
           says(
             "(typfun a -> fun (x : a) -> x)(1)",
-            "This needs a type argument, e.g. e@<Int>",
+            "This has type poly a -> a -> a; it needs a type argument, e.g. e@<Int>",
           );
           /* Of a recursive type, which is unfolded for its type argument, and
              not for ever. */
           says(
             "type R = poly a -> a -> R in let r : R = ? in r(1)",
-            "r needs a type argument, e.g. r@<Int>",
+            "r has type R; it needs a type argument, e.g. r@<Int>",
           );
           says(
             "type R = poly a -> R in let r : R = ? in r(1)",
@@ -823,7 +842,8 @@ let tests = [
                         String.split_on_chars(text, ~on=[' ', ',']), ~f=word =>
                         Option.is_some(Int.of_string_opt(word))
                       )
-                    | Label(_) => [],
+                    | Label(_)
+                    | Typ(_) => [],
                 );
               List.length(two) == 2
               && !List.contains_dup(two, ~compare=String.compare);

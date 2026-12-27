@@ -10,7 +10,9 @@ type part =
   | Text(string)
   | Label(LabeledTuple.label)
   /* An expression, as `id@<Int>`. */
-  | Code(string);
+  | Code(string)
+  /* A type, in the ctx of the message, shown as any other there. */
+  | Typ(Typ.t);
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_ana =

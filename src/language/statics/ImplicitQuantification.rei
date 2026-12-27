@@ -47,8 +47,8 @@
    apart from written ones. With the "Implicit quantifiers" setting off it
    hides every inserted `typfun` and `@<...>` in a term, and an implicit `poly`
    where it is outermost in a type ([leave_out_poly]), in the inspector and in
-   messages. Where it is the reason for an error, the message says that instead
-   ([type_arguments_message]). A nested `poly` is kept. With the setting on, all
+   messages. Where it is the reason for an error, the message says so after the
+   type ([type_arguments_message]). A nested `poly` is kept. With the setting on, all
    are shown in the editor, dimmed. */
 
 /* Rule 1: what a binding with this pattern quantifies over, and where. It looks
@@ -184,11 +184,14 @@ let strip_any: Any.t => Any.t;
 
 /* The whole message where [e], of type [syn], does not fit the expected type
    [ana], if the reason is that [e] is a polymorphic value that would fit if it
-   were applied to types: "id needs a type argument, e.g. id@<Int>" for `id` in
-   `id(1)`. It has neither type, as `a -> a` for `? -> ?` would make no sense, and
-   the `poly` can be one that nobody wrote. */
+   were applied to types: its type, and after that what it needs, as a
+   suggestion. For `id` in `id(1)`, [with_subject]: "id has type a -> a; it needs
+   a type argument, e.g. id@<Int>", and else, where the reader sees what the
+   message is on: "a -> a; needs a type argument, e.g. id@<Int>". It does not have
+   the expected type, as `? -> ?` says nothing. */
 let type_arguments_message:
-  (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option(list(Message.part));
+  (Ctx.t, Exp.t, ~with_subject: bool, ~ana: Typ.t, ~syn: Typ.t) =>
+  option(list(Message.part));
 
 /* What to add to a message showing these types, [ana] the expected one if any,
    where they do not tell why they do not fit: that a label is at fault

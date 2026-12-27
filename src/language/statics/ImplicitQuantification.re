@@ -956,22 +956,30 @@ let example_instantiation =
 };
 
 let type_arguments_message =
-    (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t)
+    (ctx: Ctx.t, e: Exp.t, ~with_subject: bool, ~ana: Typ.t, ~syn: Typ.t)
     : option(list(Message.part)) =>
   example_instantiation(ctx, e, ~ana, ~syn)
   |> Option.map(~f=({ name, arguments, example }) =>
-       Message.[
-         switch (name) {
-         | Some(name) => Code(name)
-         | None => Text("This")
-         },
-         Text(
-           " needs "
-           ++ (arguments == 1 ? "a type argument" : "type arguments")
-           ++ ", e.g. ",
-         ),
-         Code(example),
-       ]
+       (
+         with_subject
+           ? Message.[
+               switch (name) {
+               | Some(name) => Code(name)
+               | None => Text("This")
+               },
+               Text(" has type "),
+             ]
+           : []
+       )
+       @ Message.[
+           Typ(syn),
+           Text(
+             (with_subject ? "; it needs " : "; needs ")
+             ++ (arguments == 1 ? "a type argument" : "type arguments")
+             ++ ", e.g. ",
+           ),
+           Code(example),
+         ]
      );
 
 /* What the annotation of the innermost definition around a place lets it name:

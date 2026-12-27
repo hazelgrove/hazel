@@ -41,10 +41,22 @@ let mk_globals =
 };
 
 let inspect_exp =
-    (~show_implicit_quantifiers: bool, ~message=?, info: Info.exp): H.t => {
+    (
+      ~show_implicit_quantifiers: bool,
+      ~show_type_colon=?,
+      ~message=?,
+      info: Info.exp,
+    )
+    : H.t => {
   let globals = mk_globals(~show_implicit_quantifiers, ());
   let msg = Option.value(message, ~default=info.message);
-  Web.CursorInspector.exp_view(~globals, info.cls, msg, info)
+  Web.CursorInspector.exp_view(
+    ~globals,
+    ~show_type_colon?,
+    info.cls,
+    msg,
+    info,
+  )
   |> H.unsafe_convert_exn;
 };
 
@@ -910,7 +922,7 @@ let g : b -> a -> ? = f in g|},
       () => {
         /* Of the uses in the program: a lifted value has a copy that no cursor
            is on, and which of the two comes first is chance. */
-        let message = (src, f) => {
+        let message = (~show_type_colon=?, src, f) => {
           let e = parse_exp(src);
           let written = ref(Id.Set.empty);
           let _ =
@@ -924,6 +936,7 @@ let g : b -> a -> ? = f in g|},
             );
           inspect_exp(
             ~show_implicit_quantifiers=false,
+            ~show_type_colon?,
             List.find_exn(exp_infos_of_map(statics(e)), ~f=info =>
               Id.Set.mem(written^, Info.id_of(InfoExp(info))) && f(info)
             ),
@@ -948,7 +961,22 @@ let g : b -> a -> ? = f in g|},
             (
               id ++ "id(1)",
               is_var("id"),
-              "id needs a type argument, e.g. id@<Int>",
+              ": a -> a ; needs a type argument, e.g. id@<Int>",
+            ),
+            (
+              "let swap : (a, b) -> (b, a) = fun (x, y) -> (y, x) in swap((1, 2))",
+              is_var("swap"),
+              ": ( a , b ) -> ( b , a ) ; needs type arguments, e.g. swap@<Int, Int>",
+            ),
+            (
+              "let id : poly a -> a -> a = fun x -> x in id(1)",
+              is_var("id"),
+              ": poly a -> a -> a ; needs a type argument, e.g. id@<Int>",
+            ),
+            (
+              id ++ "type a = Int in id(1)",
+              is_var("id"),
+              ": a ' -> a ' ; needs a type argument, e.g. id@<Int>",
             ),
             (
               "(typfun a -> fun (x : a) -> x)(1)",
@@ -958,12 +986,12 @@ let g : b -> a -> ? = f in g|},
                 /* only the function, as it is written */
                 | _ => false
                 },
-              "This needs a type argument, e.g. e@<Int>",
+              ": poly a -> a -> a ; needs a type argument, e.g. e@<Int>",
             ),
             (
               id ++ "let t : (f=Int -> Int, n=Int) = (id, 1) in t",
               is_var("id"),
-              "id needs a type argument, e.g. id@<Int> for label f",
+              ": a -> a ; needs a type argument, e.g. id@<Int> for label f",
             ),
           ],
           ~f=((src, f, expected)) => {
@@ -977,6 +1005,31 @@ let g : b -> a -> ? = f in g|},
             );
           },
         );
+        check(
+          string,
+          "a row of the problems sidebar",
+          "id has type a -> a ; it needs a type argument, e.g. id@<Int> for label f",
+          words(
+            message(
+              ~show_type_colon=false,
+              id ++ "let t : (f=Int -> Int, n=Int) = (id, 1) in t",
+              is_var("id"),
+            ),
+          ),
+        );
+        /* The variables of the two types are told apart. */
+        check(
+          string,
+          "beside the type it is lifted to",
+          ": a ' -> a ' ; needs a type argument, e.g. id@<a> lifted to ( f = a -> a ) after automatically added label f",
+          words(
+            message(
+              id
+              ++ "let g : a -> Int = fun x -> let t : (f=a -> a) = id in 1 in g",
+              is_var("id"),
+            ),
+          ),
+        );
         let is_lifted = (info: Info.exp) =>
           switch (info.label_inference) {
           | Some(SingletonLabelInference(_)) => true
@@ -988,7 +1041,7 @@ let g : b -> a -> ? = f in g|},
             (
               id ++ "let t : (f=Int -> Int) = id in t",
               is_var("id"),
-              "id needs a type argument, e.g. id@<Int> lifted to ( f = Int -> Int )",
+              ": a -> a ; needs a type argument, e.g. id@<Int> lifted to ( f = Int -> Int )",
             ),
             (
               "let g : (f=a -> a) = 1 in g",

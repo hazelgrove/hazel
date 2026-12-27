@@ -88,14 +88,15 @@ module Print = {
 
 let prn = sprintf;
 
-let string_of_parts = (parts: list(Message.part)): string =>
+let string_of_parts = (ctx: Ctx.t, parts: list(Message.part)): string =>
   parts
   |> List.map(
        ~f=
          fun
          | Message.Text(s)
          | Code(s) => s
-         | Label(l) => Token.quote_label_when_necessary(l),
+         | Label(l) => Token.quote_label_when_necessary(l)
+         | Typ(ty) => Print.typ_in(ctx, ty),
      )
   |> String.concat(~sep="");
 
@@ -105,7 +106,7 @@ let with_unsaid =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
     : string =>
   switch (ImplicitQuantification.unsaid_message(ctx, ~ana?, tys)) {
-  | Some(parts) => message ++ "; " ++ string_of_parts(parts)
+  | Some(parts) => message ++ "; " ++ string_of_parts(ctx, parts)
   | None => message
   };
 
@@ -121,7 +122,7 @@ let expectation_message =
       ~syn,
     )
   ) {
-  | Some(parts) => string_of_parts(parts)
+  | Some(parts) => string_of_parts(ctx, parts)
   | None =>
     let typ = Print.typ_among(ctx, [ana, syn]);
     prn(
@@ -335,10 +336,16 @@ let exp_mark_to_string =
   | ExpectationMismatch({ ana, syn, _ }) =>
     switch (
       Option.bind(term, ~f=term =>
-        ImplicitQuantification.type_arguments_message(ctx, term, ~ana, ~syn)
+        ImplicitQuantification.type_arguments_message(
+          ctx,
+          term,
+          ~with_subject=true,
+          ~ana,
+          ~syn,
+        )
       )
     ) {
-    | Some(parts) => string_of_parts(parts)
+    | Some(parts) => string_of_parts(ctx, parts)
     | None => common_from_core()
     }
   };
