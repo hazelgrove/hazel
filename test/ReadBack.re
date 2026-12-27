@@ -295,6 +295,28 @@ let as_read =
     _,
   );
 
+/* Evaluation makes the literal -1, which is written as the negation of 1. */
+let negative_literals =
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        let negated = (a: Atom.t) => {
+          ...e,
+          term: (UnOp(Int(Minus), Exp.fresh(Atom(a))): Exp.term),
+        };
+        switch (e.term) {
+        | Atom(Int(n)) when Bigint.(n < zero) =>
+          negated(Int(Bigint.neg(n)))
+        | Atom(SInt(n)) when n < 0 => negated(SInt(- n))
+        | Atom(Float(x)) when Float.ieee_negative(x) && !Float.is_nan(x) =>
+          negated(Float(Float.neg(x)))
+        /* No other literal has a sign. */
+        | _ => continue(e)
+        };
+      },
+    _,
+  );
+
 /* Elaboration has made each module definition a let. The reader knows
    module names as such only at the binder. Use the conversion statics uses
    there, keeping both the name and any type it has. */
@@ -314,55 +336,115 @@ let module_bindings =
     _,
   );
 
+let without_projectors = {
+  let rec f_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Projector(_, x) => f_exp(continue, x)
+    | _ => continue(e)
+    };
+  Exp.map_term(~f_exp, _);
+};
+
+let all_bodies = {
+  ...CoreSettings.Evaluation.init,
+  show_fn_bodies: true,
+  show_stepper_filters: true,
+};
+
+/* As in CodeWithStatics and EvalResult, with bodies expanded so the
+   whole program is there to read. */
+let shown_settings =
+    (
+      ~inline=false,
+      ~evaluation=all_bodies,
+      ~show_ascriptions,
+      ~show_fixpoints,
+      ~show_implicit_quantifiers,
+      (),
+    ) =>
+  ExpToSegment.Settings.of_core(
+    ~inline,
+    {
+      ...CoreSettings.on,
+      show_implicit_quantifiers,
+      evaluation: {
+        ...evaluation,
+        show_ascriptions,
+        show_fixpoints,
+      },
+    },
+  );
+
 let elaboration_reads_back =
     (
+      ~inline=?,
+      ~evaluation=?,
       ~show_ascriptions,
       ~show_fixpoints,
       ~show_implicit_quantifiers,
       elab: Exp.t,
     ) => {
-  /* As in CodeWithStatics and EvalResult, with bodies expanded so the
-     whole program is there to read. */
   let settings =
-    ExpToSegment.Settings.of_core(
-      ~inline=false,
-      {
-        ...CoreSettings.on,
-        show_implicit_quantifiers,
-        evaluation: {
-          ...CoreSettings.Evaluation.init,
-          show_fn_bodies: true,
-          show_ascriptions,
-          show_fixpoints,
-          show_stepper_filters: true,
-        },
-      },
+    shown_settings(
+      ~inline?,
+      ~evaluation?,
+      ~show_ascriptions,
+      ~show_fixpoints,
+      ~show_implicit_quantifiers,
+      (),
     );
+  /* A display that folds bodies folds one again that is folded already, so
+     the second print gets the program without its folds, as the first. */
+  let folds =
+    settings.fold_case_clauses || Poly.equal(settings.fold_fn_bodies, `Fold);
+  let elab = folds ? without_projectors(elab) : elab;
   let print = e =>
-    ExpToSegment.exp_to_segment(~settings, e)
-    |> PrettySegment.prettify
+    ExpToSegment.exp_to_segment(~settings, folds ? without_projectors(e) : e)
+    |> (seg => settings.inline ? seg : PrettySegment.prettify(seg))
     |> print_seg;
   let text = print(elab);
   let expected =
     ExpToSegment.displayed(~settings, Exp(elab))
     |> Any.is_exp
     |> Option.value_exn
+    |> negative_literals
     |> as_read;
   let check = (parser, read) => {
     let again = print(read);
     let same = Printed.equal.exp(expected, module_bindings(read));
     if (!(same && String.equal(again, text))) {
+      let first_difference = {
+        let (a, b) = (String.split_lines(text), String.split_lines(again));
+        let rec go = (i, a, b) =>
+          switch (a, b) {
+          | ([x, ...a], [y, ...b]) when String.equal(x, y) =>
+            go(i + 1, a, b)
+          | ([], []) => "none"
+          | _ =>
+            let few = xs => String.concat(~sep="\n", List.take(xs, 4));
+            Printf.sprintf(
+              "line %d\n%s\n-- against --\n%s",
+              i,
+              few(a),
+              few(b),
+            );
+          };
+        go(1, a, b);
+      };
       QCheck.Test.fail_reportf(
-        "%s (same term %b)\n%s\nReprinted as\n%s",
+        "%s (same term %b), first difference: %s\nin\n%s",
         parser,
         same,
+        first_difference,
         text,
-        again,
       );
     };
   };
   let editor =
-    switch (Test_MenhirFuzz.make_term_parse(text)) {
+    switch (
+      String.length(text) > 1500
+        ? Typed.read(text) : Test_MenhirFuzz.make_term_parse(text)
+    ) {
     | Some(e) => e
     | None => QCheck.Test.fail_reportf("Editor cannot read %s", text)
     };
