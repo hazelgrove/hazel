@@ -2063,31 +2063,17 @@ let show_vars_in_displayed =
   };
   ty => {
     let minted = ref(Id.Set.empty);
-    let f
-        :
-            'a.
-            (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-            IdTagged.t('a)
-           =
-        (continue, node) => {
-      let replaced = IdTagged.replace_temp(node);
-      if (IdTagged.is_temp(node)) {
-        minted := Id.Set.add(minted^, IdTagged.rep_id(replaced));
+    let replace = tag => {
+      let replaced = IdTagged.IdTag.replace_temp(tag);
+      if (IdTagged.IdTag.is_temp(tag)) {
+        minted := Id.Set.add(minted^, IdTagged.IdTag.rep_id(replaced));
       };
-      continue(replaced);
+      replaced;
     };
+    /* The type has been cut for display. Each written occurrence has
+       its own place even where two hold the same object. */
     let (ty, repeats) =
-      map_term(
-        ~f_exp=f,
-        ~f_pat=f,
-        ~f_typ=f,
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_label=f,
-        ~f_eq=IdTagged.IdTag.replace_temp,
-        ty,
-      )
-      |> uniquify_ids;
+      TermTags.map(~types=Fn.id, replace, map_term, ty) |> uniquify_ids;
     /* A binder's id is a site only if the program holds it: not the
        temporary id, nor a builtin's, nor an implicit quantifier's. A
        repeated binder's site is that of the binder it repeats. */

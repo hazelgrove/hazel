@@ -323,6 +323,9 @@ let shape_and_ids = term => {
     | List(xs) => List(List.map(xs, ~f=erase))
     | Atom(_) as a => a;
   let shape = erase(Any.sexp_of_t(term));
+  if (List.is_empty(ids^)) {
+    QCheck.Test.fail_report("found no ids, even on the enclosing hole");
+  };
   (shape, ids^);
 };
 
@@ -343,6 +346,35 @@ let check_copy = (name, (shape, original), copy) => {
   );
 };
 
+let check_temporary = (t, (shape, _) as original) => {
+  let temp = Typ.all_ids_temp(t);
+  let (after, ids) = shape_and_ids(Typ(temp));
+  if (!Sexp.equal(shape, after)
+      || !List.for_all(ids, ~f=Sexp.equal(Id.sexp_of_t(Id.invalid)))) {
+    QCheck.Test.fail_report(
+      "all_ids_temp must change just the ids to temporary ids",
+    );
+  };
+  /* The same term with and without temporary ids in one type. */
+  let mixed = Typ.fresh(Arrow(t, temp));
+  let result = Typ.replace_temp(mixed);
+  switch (result.term) {
+  | Arrow(kept, copy)
+      when
+        Id.equal(Typ.rep_id(mixed), Typ.rep_id(result))
+        && Sexp.equal(Typ.sexp_of_t(t), Typ.sexp_of_t(kept)) =>
+    check_copy("replace_temp", original, Typ(copy))
+  | _ => QCheck.Test.fail_report("replace_temp changed a permanent part")
+  };
+  /* Display may expand a signature or shorten a type. Every part it
+     keeps needs a real id for the inspector. */
+  let (shown, _) = Typ.show_vars_in([temp], temp);
+  let (_, displayed) = shape_and_ids(Typ(shown));
+  if (List.mem(displayed, Id.sexp_of_t(Id.invalid), ~equal=Sexp.equal)) {
+    QCheck.Test.fail_report("show_vars_in left a temporary id");
+  };
+};
+
 /* A hole admits every sort into both kinds of copy. */
 let copies = any => {
   let e = Exp.fresh(MultiHole([any]));
@@ -356,24 +388,13 @@ let copies = any => {
     QCheck.Test.fail_report("builtin ids depended on the input ids");
   };
   let t = Typ.fresh(Unknown(Hole(MultiHole([any]))));
-  let (shape, _) as original = shape_and_ids(Typ(t));
+  let original = shape_and_ids(Typ(t));
   check_copy(
     "replace_all_ids_typ",
     original,
     Typ(Exp.replace_all_ids_typ(t)),
   );
-  let temp = Typ.all_ids_temp(t);
-  let (after, ids) = shape_and_ids(Typ(temp));
-  if (!Sexp.equal(shape, after)
-      || !List.for_all(ids, ~f=Sexp.equal(Id.sexp_of_t(Id.invalid)))) {
-    QCheck.Test.fail_report(
-      "all_ids_temp must change just the ids to temporary ids",
-    );
-  };
-  check_copy("replace_temp", original, Typ(Typ.replace_temp(temp)));
-  if (!Sexp.equal(Typ.sexp_of_t(t), Typ.sexp_of_t(Typ.replace_temp(t)))) {
-    QCheck.Test.fail_report("replace_temp changed a permanent id");
-  };
+  check_temporary(t, original);
   true;
 };
 

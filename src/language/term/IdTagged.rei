@@ -34,6 +34,7 @@ module IdTag: {
       secondary_runs
     ) =>
     t;
+  let is_temp: t => bool;
   /* Replace an invalid temp id with a fresh id, preserving secondary */
   let replace_temp: t => t;
   let rep_id: t => Util.Id.t;
