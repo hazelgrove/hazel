@@ -2448,23 +2448,25 @@ let qcheck_dependencies = {
     ((a, b, keys)) => {
       let (before, now) = (scope(a), scope(b));
       let names = List.map(keys, ~f=n => (Int.to_string(n), []));
+      let original = project(~parent=None, before, names);
       let fresh = project(~parent=None, now, names);
-      let agrees = parent => {
-        let from_parent = project(~parent=Some(parent), now, names);
+      let agrees = (fresh, from_parent) =>
         Bool.equal(is_dirty(fresh), is_dirty(from_parent))
         && Util.Maps.StringMap.equal(
              Poly.equal,
              bindings(fresh),
              bindings(from_parent),
            );
-      };
+      let after = parent => project(~parent=Some(parent), now, names);
       /* A name missing through one extension may be bound at the next. */
       List.for_all(
         [0, 1, 2],
         ~f=n => {
           let tail = project(~parent=None, before, List.drop(names, n));
-          agrees(tail)
-          && agrees(project(~parent=Some(tail), before, names));
+          let extended = project(~parent=Some(tail), before, names);
+          agrees(original, extended)
+          && agrees(fresh, after(tail))
+          && agrees(fresh, after(extended));
         },
       );
     },
