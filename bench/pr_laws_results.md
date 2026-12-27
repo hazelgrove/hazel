@@ -13,6 +13,9 @@ The release build at `a4cf3cc70f` ran with `HAZEL_TEST_LAWS=all` and 16 shards p
 | 824707 | E, S, C, D | `` module x = () in theorem() = () in x ``<br>`` (module x = [] in theorem _ = () in x, 535309) ``<br>`` type R = (x=Int, y=[R]) in type H(a) = + H(Int) + G(a, Bool) in type Id(x) = x in type Const(x, y) = x in type Drop(u, v) = ? in type Box(t) = (x=Drop(t, Box(t))) in type T0(a, b) = + N + C(((a -> a) -> T0(a, b))) + D((poly p, q -> b)) in type T1(a, b) = + N + C(((a -> a) -> T1((x=a, y=Bool).x, b))) + D(Id((poly p, q -> Id(b)))) in let u : T0(T0(Bool, Bool), (x=Int)) = D((let (x0, x0g) : (((Int, Bool) -> ?), ((Int, Int) -> ?)) = ((fun (n, x0n) -> if n < 1 then N else let x0r = x0g(n - 1, 0) in 1), (fun (n, x0n) -> if n < 1 then N else let x0r = x0(n - 1, x0n) in 1)) in (let r = x0(2, ?) in 1))) in let v : Const(T1(T1((x=Bool, y=Bool).x, Bool), (x=Const(Int, Int))), Int) = C((let ((x0 : ((Int, ?) -> Int)), x0g : ((Int, Int) -> ((T1((x=Bool, y=Bool).x, Bool) -> T1((x=Bool, y=Bool).x, Bool)) -> T1((x=T1((x=Bool, y=Bool).x, Bool), y=Bool).x, (x=Const(Int, Int)))))) = ((fun (n, x0n) -> if n < 1 then 6 else let x0r = x0g(n - 1, x0n) in 1), (fun (n, x0n) -> if n < 1 then (fun x1 -> D((typfun ?, q -> ?))) else let x0r = x0(n - 1, 3) in (fun x2 -> C((fun (x3 : ?) -> ?))))) in (let r = x0(2, ?) in x0))) in u 1   is of type Int   and statics says poly p, q -> (x=Int) ``<br>`` "of_jdmt matched_arrow a * a with ?  1 end", copy "with" (28) and paste it at 24 `` |
 | 478248 | E, S, B | `` let x = () in theorem _ = () in x ``<br>`` (let x = () in forall _ -> x, 435424) ``<br>`` let x : ? = fix (?=p0, p1) -> (?=true, b=true) in x `` |
 | 174511 | E, S, B, D, F, G | `` let x = [] in theorem ? = () in x ``<br>`` (module B = undefined in theorem _ = B in (), 697648) ``<br>`` let x : (a=?) = fix (?=p0) -> (a=1) in x ``<br>`` "of_jdmt matched_prod ? with ? end", copy "d ? with ? end" (19) and paste it at 21 ``<br>`` let (x=_) = case _ \| ^o^ => (module ? = _ in _) end in () ``<br>`` let (x=_) = case _ \| ^o^ => (module ? = _ in _) end in () `` |
+| 834874 | E, S | `` module x = () in theorem [] = ? in x ``<br>`` (module y = () in theorem _ = y in (), 558584) `` |
+| 843529 | E, S | `` module B = () in theorem() = () in B ``<br>`` (theorem y = () in theorem _ = y in (), 462499) `` |
+| 414947 | E, S, B, H | `` let y = ? in theorem() = y in () ``<br>`` (let x = () in theorem _ = x in (), 750605) ``<br>`` let x : (a=?) = fix (?=p0) -> (a=true) in x : ? ``<br>`` module lib = { type Const(x, y) = x; type T = Int } in type P(a) = (+ E + F(a, P(a))) in type R = (+ M + N(R)) in ((let f1002(x1003:(lib.Const(Int, t0)))(x1004:Int):(Option(Option(Bool))) = Some((if true then None else None)) in f1002 @< [lib.T] > (5)), (case option_bind((Some(0):Option(Int)), Some @< Int >) \| None => 8 \| Some(x0) => x0 end), (2), ((a=9) ... (b="t"))) `` |
 
 ## Laws
 
@@ -24,6 +27,7 @@ The release build at `a4cf3cc70f` ran with `HAZEL_TEST_LAWS=all` and 16 shards p
 - **D** — Typing Order: Edits :: leave no stale molds or holes, more
 - **F** — Evaluator.Properties :: Checking a term again changes no literal and no operator, in deeper programs
 - **G** — Evaluator.Properties :: Checking a term again after each step changes no literal and no operator
+- **H** — TypeSafety :: A program without errors and unknown types never gets stuck, more
 
 ## Prover
 
