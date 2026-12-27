@@ -8,15 +8,15 @@ open Haz3lcore;
    a module's type to what that stands for), of a label, of a number,
    or of the definitions: one is renamed, added, deleted or swapped with the
    next. What it does not touch keeps its ids, as when a person edits. The
-   programs are generated as text, well typed, small, and dense in the forms
+   programs are generated as text, small and dense in the forms
    where a type reaches the result: type functions applied at several types,
    aliases, annotations that say less than is known (`?`), labels that an
    annotation gives to an expression without them, patterns of several names,
    recursive definitions, derivation terms that quote others, functions taken
    out of a list of labeled tuples, modules of which only a type is used,
-   empty cases, tests, and values that are thrown away. No binder shadows
-   another, and a recursive call is on a smaller argument, so that every
-   program terminates. A label can be written `_` or be a hole. The edit may
+   empty cases, tests, and values that are thrown away. Module members can
+   shadow a name or read it before it is bound. A recursive call is on a
+   smaller argument. A label can be written `_` or be a hole. The edit may
    well make the program ill typed. The law holds all the same. */
 
 type ty =
@@ -510,14 +510,22 @@ let gen_module_definition = (scope: scope, st): (scope, string) => {
     /* A first a that is read before being shadowed. The free names
        grow by two, lose a after its last use, then gain a again. */
     let prefix = percent(50, st) ? "let (a, b) = (1, 2); let _ = a; " : "";
+    /* The right side reads the old r, possibly unbound. The next
+       member reads the new r, and the result shows its value. */
+    let rebind = "let r = r + 5; let c = r";
+    let suffix = pick(["let c = 0", rebind, "let r = 1; " ++ rebind], st);
     (
-      read,
+      {
+        ...read,
+        vars: [(name ++ ".c", Int), ...read.vars],
+      },
       Printf.sprintf(
-        "module %s = { %s%s; let a = %s; let c = 0 } in",
+        "module %s = { %s%s; let a = %s; %s } in",
         name,
         prefix,
         gen_thrown_away(scope, st),
         value,
+        suffix,
       ),
     );
   };
