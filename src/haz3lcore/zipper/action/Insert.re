@@ -582,16 +582,19 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     });
   /* Mold the new tile and what is around it as the segment they are in: its
    * sort may come from there, and a label beside it may have lost its `=` or
-   * its dot to it. */
+   * its dot to it. The delimiters left of a form that the selection cut
+   * are joined first: apart, the `let` of `let x = 1 (in) 2` would make a
+   * pattern of all that follows it. */
   let z =
     {
       ...z,
       caret: Outer,
       selection: Selection.empty,
-      relatives: {
-        ...z.relatives,
-        siblings: (left_sibs @ [wrapped], right_sibs),
-      },
+      relatives:
+        Relatives.reassemble({
+          ...z.relatives,
+          siblings: (left_sibs @ [wrapped], right_sibs),
+        }),
     }
     |> remold_regrout(Right, ~root);
   /* Open the tile: its content, as it was, as right siblings inside a new
