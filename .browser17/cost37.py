@@ -51,7 +51,7 @@ def cpu():
 
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
-    p.evaluate('window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__parseChecks37=[];window.__checkSyntax37=null;window.__assertions37=[];window.__audit37=window.__verify37?{}:null')
+    p.evaluate('window.__phases37=[];window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__parseChecks37=[];window.__checkSyntax37=null;window.__assertions37=[];window.__audit37=window.__verify37?{}:null')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -75,7 +75,7 @@ def step(p,kind,keys):
     early=[r for r in refresh if r['t']<t[-1]]
     w=p.evaluate('__work.slice()')
     s=source(p)
-    return dict(identity=p.evaluate('__idStats37'),tails=p.evaluate('__tailsHit37'),cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
+    return dict(phases=p.evaluate('__phases37'),identity=p.evaluate('__idStats37'),tails=p.evaluate('__tailsHit37'),cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
                 lost=len(pre.keys()-post.keys()),delays=p.evaluate('__delays.slice()'),
                 early=len(early),repeat=len(refresh)-1-len(early),
                 early_runs=sum(0 for x in early),
@@ -92,7 +92,7 @@ def session(b,policy,name,trial):
     cap=0
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
-       window.__partial37=v.includes('Partial');
+       window.__skip37=v.includes('Skip');window.__partial37=v.includes('Partial');
        window.__assertions37=[];window.__identity37=v.includes('Identity');
        window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};
        window.__tails37=v.includes('Tail')?new Map():null;
@@ -466,6 +466,35 @@ patch('bZH(a,b){var', '''bZH(a,b){
   for(var walk=0;walk<30&&probe;walk++)probe=probe[2];
   if(stats && probe)stats.longTerms=(stats.longTerms||0)+1;
   var''')
+# Profile only the regular editor calls. The after-frame reference checker
+# never enters this caller. Preserve the completion segment in the ablation.
+patch("f=i?i[1]:aUT(d),g=c9$(e,u,f),k=g[1],n=p(j,g[2]),c=b0e(o,By(d),n),q=By(d);", """
+t037=performance.now(),f=i?i[1]:aUT(d),t137=performance.now(),
+local37=globalThis.__local37,
+skip37=globalThis.__skip37 && local37 && local37.zip===d,
+g=skip37?[0,bZN(e,f)[1],local37.term]:c9$(e,u,f),
+t237=performance.now(),k=g[1],n=p(j,g[2]),t337=performance.now(),
+c=b0e(o,By(d),n),q=By(d),t437=performance.now();
+if(globalThis.__phases37)globalThis.__phases37.push({
+  source:t137-t037,semantic:t237-t137,stitch:t337-t237,
+  result:t437-t337,skipped:!!skip37,same:n===g[2],
+  analyzed:aU0[1],summed:c_w[1],...globalThis.__workDS37});
+if(skip37&&globalThis.__audit37)globalThis.__assertions37.push(function(){
+  var fresh=c9$(e,u,f);
+  return XD(k,fresh[1])&&XD(n,p(j,fresh[2]))
+});
+""")
+patch("aU0[1]=0;c_w[1]=0;", """aU0[1]=0;c_w[1]=0;
+globalThis.__workDS37={visited:0};var head37=performance.now();""")
+patch("V=b?b[1][1]:U,z=bZ_(", "V=b?b[1][1]:U,start37=performance.now(),z=bZ_(")
+patch("n=z[1],W=z[2],Y=r(O,b,", "end37=performance.now(),n=z[1],W=z[2],Y=r(O,b,")
+patch("A=bZ7(f,0,_,Y,n,W),B=A[2]", "A=bZ7(f,0,_,Y,n,W),finish37=performance.now(),B=A[2]")
+patch("J=B}return[0,n,d,f,J,q,i,o,", """J=B}
+Object.assign(globalThis.__workDS37,{prepare:start37-head37,chain:end37-start37,assemble:finish37-end37});
+return[0,n,d,f,J,q,i,o,""")
+patch("o=a,B=b,k=c,A=d,m=e,s=f,z=g,I=h;for(;;){if(!B)", """o=a,B=b,k=c,A=d,m=e,s=f,z=g,I=h;
+for(;;){if(B&&globalThis.__workDS37)globalThis.__workDS37.visited++;if(!B)""")
+
 js.chmod(0o644)
 js.write_text(src)
 Path("rows.jsonl").write_text("")
@@ -475,8 +504,8 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics','DefStatics-IdentityPartial','Standing-ReuseSlotsCutTailIdentityPartial']
-    for trial in range(2):
+    policies=['DefStatics-IdentityPartial','DefStatics-IdentityPartialSkip','Standing-ReuseSlotsCutTailIdentityPartial']
+    for trial in range(1):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
             prev=None
