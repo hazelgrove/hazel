@@ -821,21 +821,22 @@ let chosen_when_typed = (case: case): bool =>
   List.exists(
     forms_of(case),
     ~f=({ kind, tokens, deciders }) => {
+      /* Use the same expansion table for type keywords like proof_of
+         as for derivations. An opener shared with Exp needs no context. */
+      let specific = sort =>
+        List.filter(tokens, ~f=t =>
+          Form.Expansion.is_leading(t.word)
+          && Option.is_some(Form.Expansion.try_get(sort, t.word))
+          && Option.is_none(Form.Expansion.try_get(Exp, t.word))
+        );
       let (chosen, deciders) =
         switch (kind) {
-        | T
-        | DT => (words_in(["rec", "poly", "abs"], tokens), deciders)
+        | T => (specific(Typ), deciders)
+        | DT => (specific(Drv(Typ)), deciders)
+        | DE => (specific(Drv(Exp)), deciders)
         | M
         | S => (words_in(["let", "type", "module"], tokens), deciders)
         | Rule => (words_in(["|"], tokens), deciders)
-        | DE => (
-            List.filter(tokens, ~f=t =>
-              Form.Expansion.is_leading(t.word)
-              && Option.is_some(Form.Expansion.try_get(Drv(Exp), t.word))
-              && Option.is_none(Form.Expansion.try_get(Exp, t.word))
-            ),
-            deciders,
-          )
         | E =>
           switch (tokens) {
           | [{ word: "hint", _ } as t, ...rest] => (
@@ -1185,9 +1186,9 @@ let in_segment = (covers, case, difference) =>
 
 let known_exceptions: list(exception_) = [
   {
-    /* An empty pair may stay two delimiters with a hole between them,
-       and a decimal point can join just one of its two numbers. Check the
-       token boundary itself, independently of the source form. */
+    /* A decimal point can join just one of its two numbers. When a
+       delimiter is already matched or has a hole beside it, entering
+       an empty pair can still leave two shards around a hole. */
 
     name: "a literal entered as separate tokens",
     covers: (_, difference) =>
@@ -1195,19 +1196,19 @@ let known_exceptions: list(exception_) = [
       | Split_atom(_) => true
       | _ => false
       },
-    shows: [Entering, Retyping],
+    shows: [Entering],
     examples: [
       (
         example(leaf(E, "1.2"), ["1", ".2"], [2, 1]),
         (Entering, Split_atom("1.2")),
       ),
       (
-        example(leaf(E, "(())"), ["((", ")", ")"], [1, 3, 2]),
+        example(leaf(E, "!()*"), ["!()", "*"], [2, 1]),
         (Entering, Split_atom("()")),
       ),
       (
-        example(~retyped=2, leaf(E, "(())"), ["(())"], [1]),
-        (Retyping, Split_atom("()")),
+        example(leaf(E, "(f())"), ["(f(", "))"], [2, 1]),
+        (Entering, Split_atom("()")),
       ),
     ],
   },
@@ -1508,8 +1509,8 @@ let any_order = {
   );
 };
 
-let example_case = ({ name, covers, examples, _ }: exception_) =>
-  Alcotest.test_case(name, `Quick, () =>
+let example_case = (~speed=`Quick, { name, covers, examples, _ }: exception_) =>
+  Alcotest.test_case(name, speed, () =>
     List.iter(
       examples,
       ~f=((example, failure)) => {
@@ -1960,6 +1961,27 @@ let reads_otherwise = (~before: string, edit, text, z): bool => {
              | Type(_, "hint ") => true
              | _ => false
              }
+           /* A copied delimiter goes before the one already paired.
+              Reading from scratch pairs the first instead. */
+           | (
+               ("~" as word, (Compound(Consistent), _, [0, 1])),
+               ("~", (Tok("~"), _, [0])),
+             )
+           | (
+               (
+                 "with" as word,
+                 (
+                   Compound(MatchedSum | MatchedProd | MatchedArrow),
+                   _,
+                   [0, 1],
+                 ),
+               ),
+               ("with", (Tok("with"), _, [0])),
+             ) =>
+             switch (edit) {
+             | Copied(_, _, _) => again(word)
+             | _ => false
+             }
            | _ => false,
          text,
          read,
@@ -2325,8 +2347,8 @@ let no_faults = {
   );
 };
 
-let no_fault_case = (text, edit) =>
-  Alcotest.test_case(show_edit((text, edit)), `Slow, () =>
+let no_fault_case = (~speed=`Slow, text, edit) =>
+  Alcotest.test_case(show_edit((text, edit)), speed, () =>
     Alcotest.(check(bool))(
       text_after(text, edit),
       true,
@@ -2335,10 +2357,10 @@ let no_fault_case = (text, edit) =>
   );
 
 /* Without a fault, and the same as the text read whole. */
-let edit_case = (text, edit) =>
+let edit_case = (speed, (text, edit)) =>
   Alcotest.test_case(
     show_edit((text, edit)),
-    `Slow,
+    speed,
     () => {
       let (after, z) = List.last_exn(steps(text, edit));
       Alcotest.(check(bool))(
@@ -2466,7 +2488,7 @@ let differences = ({ text, at, word, into } as change: change) => {
   (there, difference(text, read_whole(text), back));
 };
 
-let changed_case = ((text, word, into)) => {
+let changed_case = (speed, (text, word, into)) => {
   let change = {
     text,
     at: String.substr_index_exn(text, ~pattern=word),
@@ -2475,7 +2497,7 @@ let changed_case = ((text, word, into)) => {
   };
   Alcotest.test_case(
     show_change(change),
-    `Slow,
+    speed,
     () => {
       let (there, back) = differences(change);
       /* Also type the mistake in the first place. The round trip starts
@@ -3154,9 +3176,16 @@ let owed_spaces = {
 };
 
 /* A piece typed last, in the middle. */
-let entered_case = (~entry=Typed, pieces, ranks) => {
-  let case = example(~entry, leaf(E, String.concat(pieces)), pieces, ranks);
-  Alcotest.test_case(show_case(case), `Slow, () =>
+let entered_case = (~speed=`Slow, ~entry=Typed, ~retyped=0, pieces, ranks) => {
+  let case =
+    example(
+      ~entry,
+      ~retyped,
+      leaf(E, String.concat(pieces)),
+      pieces,
+      ranks,
+    );
+  Alcotest.test_case(show_case(case), speed, () =>
     Alcotest.(check(bool))(
       "reads as the text read whole",
       true,
@@ -3167,6 +3196,12 @@ let entered_case = (~entry=Typed, pieces, ranks) => {
 
 /* Once exceptions (2888/F35). */
 let in_any_order = [
+  entered_case(~speed=`Quick, ~retyped=2, ["(())"], [1]),
+  entered_case(~speed=`Quick, ["((", ")", ")"], [1, 3, 2]),
+  entered_case(~speed=`Quick, [">= ", "="], [2, 1]),
+  entered_case(~speed=`Quick, [">. ", "."], [2, 1]),
+  entered_case(~speed=`Quick, ["(", "()", ")"], [3, 2, 1]),
+  entered_case(~speed=`Quick, ~entry=Pasted, ["[", "[]", "]"], [3, 2, 1]),
   entered_case(["a >= 1 ", "+ 1"], [2, 1]),
   /* A space typed between two symbols, where a hole stands in for it. */
   entered_case(["a : ", "+ A(a) + B"], [2, 1]),
@@ -3451,11 +3486,25 @@ let tests = [
         },
       ),
     ]
-    @ List.map(edits, ~f=((text, edit)) => edit_case(text, edit))
+    @ [
+      edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
+      edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
+    ]
+    @ List.map(edits, ~f=edit_case(`Slow, _))
     @ List.map(edits_out_of_order, ~f=((text, edit)) =>
         no_fault_case(text, edit)
       )
     @ [
+      no_fault_case(
+        ~speed=`Quick,
+        "of_prop consistent ~ end",
+        Copied(19, 20, 18),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "of_jdmt matched_sum with end",
+        Copied(19, 24, 19),
+      ),
       keyword_deleted,
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
       subtracts_in_a_derivation("of_alfa_exp 1 : a - 2 end"),
@@ -3467,7 +3516,24 @@ let tests = [
   ),
   (
     "Typing Order: Changed Words",
-    List.map(changed_words, ~f=changed_case) @ changed_word,
+    List.map(changed_words, ~f=changed_case(`Slow, _))
+    @ changed_word
+    @ List.map(["matched_sum", "matched_prod", "matched_arrow"], ~f=name =>
+        changed_case(
+          `Quick,
+          ("of_jdmt a:a+" ++ name ++ " with end", name, name ++ "s"),
+        )
+      )
+    @ List.map(["matched_prod", "matched_arrow", "matched_sum"], ~f=name =>
+        changed_case(
+          `Quick,
+          (
+            "of_jdmt matched_prod with == " ++ name ++ " with end",
+            "with",
+            "types",
+          ),
+        )
+      ),
   ),
   ("Typing Order: Typed Last", List.map(typed_last, ~f=typed_last_case)),
   (
@@ -3504,6 +3570,26 @@ let tests = [
   ("Typing Order: Any Order", any_order),
   (
     "Typing Order: Known Exceptions",
-    List.map(known_exceptions, ~f=example_case),
+    List.map(known_exceptions, ~f=e => example_case(e))
+    @ [
+      example_case(
+        ~speed=`Quick,
+        {
+          name: "proof_of before the type that makes it a keyword",
+          covers: in_segment(chosen_when_typed),
+          shows: [Entering],
+          examples: [
+            (
+              example(
+                node(E, "type t = %t", [leaf(T, "proof_of")]),
+                ["type t ", "= proof_of"],
+                [2, 1],
+              ),
+              (Entering, In_segment("proof_of")),
+            ),
+          ],
+        },
+      ),
+    ],
   ),
 ];
