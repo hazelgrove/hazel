@@ -101,7 +101,6 @@ let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
     name,
     `Quick,
     () => {
-      let start = Stdlib.Sys.time();
       let work = n => {
         let before = count^;
         f(n);
@@ -118,13 +117,6 @@ let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
         ),
         true,
         twice <= growth * max(once, 1),
-      );
-      /* Only against no end. */
-      check(
-        bool,
-        name ++ " ends",
-        true,
-        Float.(Stdlib.Sys.time() - start < 60.),
       );
     },
   );

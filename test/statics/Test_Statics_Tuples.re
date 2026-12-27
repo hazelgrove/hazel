@@ -1256,27 +1256,27 @@ let tests = (
     ),
     /* Each lift analyzes the value once, so nesting is linear. */
     test_case(
-      "Nested lifts take time linear in their depth",
+      "Lifting a list builds linearly many nodes in the depth",
       `Quick,
       () => {
-        let depth = 20;
-        let typ =
-          List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
-            "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
-          );
-        let values =
-          String.concat(~sep=", ", List.init(30, ~f=Int.to_string));
-        let start = Stdlib.Sys.time();
-        ignore(
-          statics(
-            parse_exp("let p : " ++ typ ++ " = [" ++ values ++ "] in 0"),
-          ),
-        );
+        let work = depth => {
+          let typ =
+            List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
+              "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
+            );
+          let values = EditorWork.items("[", "]", 30);
+          let exp =
+            parse_exp("let p : " ++ typ ++ " = " ++ values ++ " in 0");
+          let before = IdTagged.built^;
+          ignore(statics(exp));
+          IdTagged.built^ - before;
+        };
+        let (small, large) = (work(5), work(10));
         check(
           Alcotest.bool,
-          "under 10 s",
+          Printf.sprintf("nodes at depth 5 and 10: %d and %d", small, large),
           true,
-          Float.(Stdlib.Sys.time() - start < 10.0),
+          small > 0 && large < 3 * small,
         );
       },
     ),
