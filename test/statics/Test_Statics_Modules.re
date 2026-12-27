@@ -39,38 +39,36 @@ let test_shadowing =
 /* A name is exported at every occurrence in the last item binding it,
    even if that pattern is itself in error. */
 let last_bindings = {
+  /* Draw the source and the names it binds together. All three forms
+     use the same small pool so they also shadow one another. */
+  let item =
+    QCheck.Gen.(
+      let name = oneof_list(Test_Statics_TypeEquality.labels);
+      oneof([
+        map(
+          ((x, y)) =>
+            (Printf.sprintf("let (%s, %s) = (1, 2)", x, y), [x, y]),
+          pair(name, name),
+        ),
+        map(x => ("module " ++ x ++ " = { let a = 1 }", [x]), name),
+        map(f => ("let " ++ f ++ "(a) = a + 1", [f]), name),
+      ])
+    );
   let program = items =>
-    "{ "
-    ++ String.concat(
-         ~sep="; ",
-         List.map(items, ~f=names =>
-           "let (" ++ String.concat(~sep=", ", names) ++ ") = (1, 2)"
-         ),
-       )
-    ++ " }";
+    "{ " ++ String.concat(~sep="; ", List.map(items, ~f=fst)) ++ " }";
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=24,
     ~count=100,
     "exports are in order and only later items shadow them",
-    QCheck.make(
-      ~print=program,
-      QCheck.Gen.(
-        list_size(
-          1 -- 5,
-          list_size(
-            return(2),
-            oneof_list(Test_Statics_TypeEquality.labels),
-          ),
-        )
-      ),
-    ),
+    QCheck.make(~print=program, QCheck.Gen.(list_size(1 -- 5, item))),
     items => {
+      let bindings = List.map(items, ~f=snd);
       let expected =
-        List.concat_mapi(items, ~f=(i, names) =>
+        List.concat_mapi(bindings, ~f=(i, names) =>
           List.filter(names, ~f=name =>
             !
               List.mem(
-                List.concat(List.drop(items, i + 1)),
+                List.concat(List.drop(bindings, i + 1)),
                 name,
                 ~equal=String.equal,
               )
