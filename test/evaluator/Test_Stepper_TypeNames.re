@@ -37,7 +37,7 @@ type scope = {
   values: list((string, typ)),
 };
 
-let program = (~fuel, random): string => {
+let program = (~compact, ~fuel, random): string => {
   let below = n => QCheck.Gen.int_bound(n - 1, random);
   let pick = xs => List.nth_exn(xs, below(List.length(xs)));
   let count = ref(0);
@@ -400,12 +400,23 @@ let program = (~fuel, random): string => {
     types: [],
     values: [],
   };
-  Printf.sprintf("type L(%s) = + Nil + Cons(%s, L(%s)) in ", p, p, p)
-  ++ value(
-       ~fuel,
-       scope,
-       pick([Int, Bool, Float, Pair(Int, Bool), List(Int)]),
-     );
+  let body =
+    value(
+      ~fuel,
+      scope,
+      pick([Int, Bool, Float, Pair(Int, Bool), List(Int)]),
+    );
+  /* A declaration the body never uses still costs a step and a full
+     pass of statics on every state. */
+  if (!compact
+      || List.exists(["L(", "Nil", "Cons("], ~f=substring =>
+           String.is_substring(body, ~substring)
+         )) {
+    Printf.sprintf("type L(%s) = + Nil + Cons(%s, L(%s)) in ", p, p, p)
+    ++ body;
+  } else {
+    body;
+  };
 };
 
 /* Takes the first step on offer until there is none, checking each term on
@@ -437,11 +448,11 @@ let generated = (~fuel, ~count, ~compact=false, name) =>
     ~name,
     ~count,
     ~max_gen=count * (compact ? 1000 : 1),
-    QCheck.make(~print=Fn.id, program(~fuel)),
+    QCheck.make(~print=Fn.id, program(~compact, ~fuel)),
     src => {
       /* The panel types the whole term again at every step. Keep the
          nesting depth but limit the text in the quick sample. */
-      QCheck.assume(!compact || String.length(src) <= 100);
+      QCheck.assume(!compact || String.length(src) <= 70);
       let term = AtOnce.exp(src);
       ProgramEntries.check_in_full_run(term);
       let (info, elab) = StandaloneProgram.statics_and_elab(term);

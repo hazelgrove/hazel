@@ -65,7 +65,10 @@ let depends_on_layout = (text, term) =>
                         when line_ends_string(text, term, t) =>
                       ends_string := true;
                       p;
-                    | _ => go(p)
+                    | Tile(_)
+                    | Grout(_)
+                    | Secondary(_)
+                    | Projector(_) => go(p)
                     }
                   ),
               );
@@ -1178,18 +1181,14 @@ let elaborated = {
        recursive definition can expand to a page with casts. */
     /* A type argument survives even when casts are hidden. Programs
        normally pairs these types with editor-only quotation syntax. */
-    let derivation = map(
-      sort => "(typfun t -> 1)@<" ++ DrvSort.to_string(sort) ++ ">",
-      oneof_list(DrvSort.all),
-    );
+    let derivation =
+      map(
+        sort => "(typfun t -> 1)@<" ++ DrvSort.to_string(sort) ++ ">",
+        oneof_list(DrvSort.all),
+      );
     let small = [
       (2, derivation),
-      (
-        3,
-        Test_Stepper_TypeNames.program(
-          ~fuel=quick ? 0 : 2,
-        ),
-      ),
+      (3, Test_Stepper_TypeNames.program(~compact=false, ~fuel=quick ? 0 : 2)),
       (1, Test_LabelSoundness.builtin_partial_application),
       (4, map(QCheck_Util.show_core_exp, grammar.gen)),
     ];

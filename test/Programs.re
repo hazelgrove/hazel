@@ -1804,17 +1804,6 @@ let with_quotations = (exp: Exp.t): Exp.t => {
         /* No other form of a pattern is a name. */
         | _ => continue(p)
         },
-    ~f_typ=
-      (continue, t) =>
-        switch (t.term) {
-        | Var(x) when TyVar.equal(x, TyVar.of_written("ALFAExp")) => {
-            ...t,
-            term: DrvQuoteTy(Exp),
-          }
-        /* Only this name stands for something else, whatever forms there
-           are. */
-        | _ => continue(t)
-        },
     ~f_exp=
       (continue, e) =>
         switch (e.term) {

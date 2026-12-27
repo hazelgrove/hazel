@@ -1083,15 +1083,25 @@ let module_body = (skel: Skel.t, level: level): Skel.t =>
       };
     let group = (part: Skel.t, rest) =>
       switch (part) {
-      | Pre(header, body) when Sort.equal(fst(Piece.sort(level.pieces[Aba.first_a(header)])), Mod) =>
+      | Pre(header, body)
+          when
+            Sort.equal(
+              fst(Piece.sort(level.pieces[Aba.first_a(header)])),
+              Mod,
+            ) =>
         let (_, sort) = Piece.nib_sorts(level.pieces[Aba.first_a(header)]);
-        let (inside, rest) = List.split_while(rest, ~f=((_, next)) =>
-          switch (level.pieces[Aba.first_a(Skel.root(next))]) {
-          | Tile({form: Tok(t), _}) when is_hole_label(t) => false
-          | piece => Sort.equal(fst(Piece.sort(piece)), sort)
-          });
+        let (inside, rest) =
+          List.split_while(rest, ~f=((_, next)) =>
+            switch (level.pieces[Aba.first_a(Skel.root(next))]) {
+            | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
+            | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+            }
+          );
         (Skel.Pre(header, join(body, inside)), rest);
-      | Op(_) | Pre(_) | Post(_) | Bin(_) => (part, rest)
+      | Op(_)
+      | Pre(_)
+      | Post(_)
+      | Bin(_) => (part, rest)
       };
     let rec items = (acc, rest) =>
       switch (rest) {
