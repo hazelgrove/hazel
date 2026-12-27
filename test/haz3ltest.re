@@ -63,6 +63,7 @@ let suites =
       Test_PatternMatch.tests,
       Test_Equality.tests,
       Test_Printed.tests,
+      Test_Programs.tests,
       Test_Substitution.tests,
       Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
@@ -146,6 +147,7 @@ let suites =
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
+      Test_TypeSafety.tests,
       Test_LabeledFamilies.tests,
       Test_LabeledLiteral.tests,
     ]
@@ -167,7 +169,11 @@ let suites =
       Test_ContextInspector.tests,
       Test_IncrEvalOverlay.tests,
     ]
-    @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
+    @ [
+      Test_CheckboxProj.tests,
+      Test_EvalResult.tests,
+      Test_PendingCode.tests,
+    ]
     @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
@@ -187,6 +193,7 @@ let suites =
       Test_ImplicitQuantificationDisplay.tests,
       Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
+      Test_HighlightProjector.tests,
     ],
   );
 
