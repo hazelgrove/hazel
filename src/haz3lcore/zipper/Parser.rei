@@ -5,7 +5,7 @@ let prepare_clipboard: (ZipperBase.t, string) => string;
 let set_segment_cache: (option(Segment.t), string) => unit;
 let boundary_merges: (string, Zipper.t) => bool;
 /* What the pastes below leave is not settled: see Settle. */
-let try_segment_paste: (string, Zipper.t) => option(Zipper.t);
+let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* Type the text. It is settled, also before if `was` is given: the settled code
    that `zipper_init` was made of. */
 let to_zipper:

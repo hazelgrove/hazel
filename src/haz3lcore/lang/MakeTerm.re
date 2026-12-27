@@ -2484,9 +2484,7 @@ type completion_snapshot = {
 };
 
 let semantic_source = (z: Zipper.t): Segment.t =>
-  z
-  |> Zipper.clear_unparsed_buffer
-  |> Zipper.unselect_and_zip(~erase_buffer=true);
+  z |> Zipper.clear_buffer |> Zipper.unselect_and_zip;
 
 /* The semantic term depends on the caret-free source alone, so it is
    memoized on that segment: a caret move or a selection changes the zipper
