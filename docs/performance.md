@@ -69,7 +69,8 @@ up even if all other programs do the same work.
 
 * **Stage work** uses V8 block counts. A change of at least 1% in either
   direction (`BLOCK_PCT`, before rounding) or a missing head count is a
-  finding.
+  finding. If a benchmark raises, its error gets one row and the other
+  benchmarks still count.
 * **Evaluator steps** supplement the stage measurements across the corpus.
   For each cold run and each incremental run, the difference must reach both
   1% and 20 trampoline steps (`WORK_PCT` and `WORK_MIN_STEPS`). Reuse counts
@@ -95,13 +96,16 @@ one entry. Counting blocks also sees the work inside that loop.
 As in the scaling check, the optimizing compilers and bytecode flushing are
 off and the random seed for syntax ids is fixed. Each let size, `rich`, list
 pastes, tuple pastes and `eval-bench` get separate processes so their memo
-tables cannot affect one another. Use the same Node version and compiler
-flags on both sides.
+tables cannot affect one another. Before measuring, each process opens a
+two-binding program to initialize shared state such as the builtins' context.
+Cold programs still have fresh ids. Use the same Node version and compiler
+flags on both sides. The harness test also runs without a filter and checks
+that the counting families cover every benchmark.
 
 | Input | Stages |
 |---|---|
 | `let100`, `let500`, `rich` cold | Read text into a zipper, make the term, run statics, then build syntax from that statics result. The statics pass can reuse the term. |
-| `let100`, `let500` move and edit | Prime a fresh copy, move the caret left or replace the final 0 with 1, then run statics and syntax. Each action has its own count. These are whole passes over the changed zipper. |
+| `let100`, `let500` move and edit | Count move, delete 0 and insert 1 separately, with statics and syntax already prepared. Refresh both between keystrokes outside the count. After the move or replacement, measure statics and syntax on the changed zipper. |
 | Let-chain evaluation | Before the edit, evaluate and save the cache. After the edit, evaluate with that cache and the edited program's ids. Both use the worker's yielding evaluator. |
 | `rich` completion | Complete a partial module member after statics. The cold program also exercises polymorphism and exhaustive matching. |
 | Paste | Paste a list or tuple of 64 or 256 items into an empty editor, then make the term. |
@@ -124,25 +128,28 @@ remain visible.
 
 ### Why 1%
 
-In 20 complete comparisons of one release build with itself on Node
-24.22.3, all 39 block counts matched exactly. Changing a diagnostic and
-passing the zipper through an opaque identity also left the counts unchanged
-on `let100` and `rich`. We allow small changes in the generated code.
-At 1% we still catch the extra cached pass over `rich` (1.99%), the smallest
-increase from checking statics twice in these trials. The test applies to
-each stage before rounding, with no minimum number of blocks.
+On Node 24.22.3, 20 comparisons of the same release build gave no flags.
+All 41 block counts matched exactly. Changing a diagnostic and passing
+the zipper through an opaque identity left the counts unchanged on
+`let100`, `let500` and `rich`. The 1% threshold allows for small changes to
+generated code. It applies before rounding, with no minimum block count.
 
-These are separate changes to the release build, measured by hand.
+On the build below, running statics twice added 3.09–4.47% to cold statics,
+4.18–4.67% after an edit and 51.21–51.36% after a move. Even the smallest
+increase was over three times the threshold.
+
+We measured four changes separately by hand on release build `0e607e9943`
+(including `dev` through `cf00c94ecb`). The last two rows show the same change.
 `BlockCoverage` in `bench/test_perf_report.py` puts smaller versions through
 the real V8 counter and report verdict in CI.
 
 | Change | Stage | Before | After |
 |---|---|---:|---:|
-| Run statics twice on the same zipper | `let100/cold/statics` | 441,538 | 456,714 |
-| Add 100,000 loop iterations inside one call | `let100/cold/statics` | 441,538 | 641,538 |
-| Compute the completion context twice, only on `rich` | `rich/tydi/completion` | 341 | 494 |
-| Copy eight list items per trampoline step instead of one | `let100/edit/eval` | 530,614 | 764,058 |
-| Same copy change during re-evaluation | `let100/edit/re-eval` | 533,171 | 670,783 |
+| Run statics twice on the same zipper | `let100/cold/statics` | 343,907 | 359,294 |
+| Add 100,000 loop iterations inside one call | `let100/cold/statics` | 343,907 | 543,907 |
+| Compute the completion context twice, only on `rich` | `rich/tydi/completion` | 324 | 460 |
+| Copy eight list items per trampoline step instead of one | `let100/edit/eval` | 529,202 | 762,646 |
+| Same copy change during re-evaluation | `let100/edit/re-eval` | 533,926 | 671,538 |
 
 ### What is only information
 
@@ -153,14 +160,8 @@ bytes were allocated and discarded during the stage.
 
 We kept lines whose full range was below 0.1% of the minimum, a tenth
 of the work threshold. Across both sides of the 20 self-comparisons
-(40 samples per stage), 36 lines stayed within 0.021%. The other three
-are omitted from the report.
-
-| Omitted stage | Minimum bytes | Maximum bytes | Spread |
-|---|---:|---:|---:|
-| `let500/cold/syntax` | 37,819,240 | 38,092,008 | 0.72% |
-| `paste/list256/makeTerm` | 23,307,544 | 23,811,880 | 2.16% |
-| `paste/tuple256/makeTerm` | 23,437,632 | 23,641,352 | 0.87% |
+(40 samples per stage), all 41 qualified. The widest spread was 0.00925%
+for `eval-bench/plain` (28,377,584 to 28,380,208 bytes).
 
 When changing the benchmarks or Node version, repeat the calibration with
 one release build as both `--base-bundles` and `--head-bundles` in
@@ -187,7 +188,7 @@ bench/perf-compare.sh --time "$(git merge-base HEAD origin/dev)"
 
 The command refuses a one-minute load average above 2. It checks before
 building and before each sample, and again after each experiment. After
-building it waits up to five minutes for the load of the build to go.
+building it allows up to five minutes for the load to fall back to 2 or below.
 
 First it compares the base with itself. Then it alternates base and head.
 Each experiment runs five pairs by default, each sample in a fresh Node
@@ -232,15 +233,15 @@ To inspect a single family or run the tooling tests locally, use
 
 ```sh
 dune build --profile release ./bench/perf_work.bc.js ./bench/perf_incr.bc.js \
-  ./bench/hazel_bench.bc.js
+  ./bench/hazel_bench.bc.js ./bench/scaling/scaling.bc.js
 node --expose-gc --stack-size=8192 -r ./bench/scaling/count_work.js \
   _build/default/bench/hazel_bench.bc.js --filter rich --out rich.json
 python3 -m unittest discover -s bench -p 'test_*.py'
 node --test bench/test_perf_comment.js
 ```
 
-The Python tests skip bundle checks until the bundles exist. CI runs them
-again with `PERF_INCR_BUNDLE` pointing at the head's incremental bundle.
+Python skips checks for unbuilt bundles. CI retests the report harnesses
+with `PERF_INCR_BUNDLE` pointing at the head's incremental bundle.
 
 ## Test times
 
