@@ -58,6 +58,31 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
   ++ " | head: "
   ++ HazelString.escaped(StringUtil.abbreviate(60, text));
 
+/* The segment before and the zipper after load-time molding. */
+let fast_load = (~root, text) =>
+  FastParse.parsed_of_text(
+    ~materialize=Triggers.invoked_projector,
+    ~loading=true,
+    ~collect_refractors=true,
+    ~root,
+    text,
+  )
+  |> Result.map(~f=({ segment, refractors }: FastParse.parsed) => {
+       /* Caret starts at the top: unzip's default direction (Right) leaves
+          the caret after the whole program, and the editor scrolls the caret
+          into view on display — a freshly loaded slide would open at the
+          bottom.
+
+          Regrout as edits do: the append-a-hole retry strips the trailing
+          hole, and printing a hole-less fragment drops its refractors
+          (Segment.skel fails). First save adds the final marker. */
+       let loaded =
+         Zipper.unzip(~direction=Left, segment)
+         |> Triggers.apply_refractors(refractors)
+         |> Zipper.remold_regrout(Left, ~root);
+       (segment, loaded);
+     });
+
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
    marker-aware recovering parser. Persisted programs are complete, so the
@@ -69,29 +94,8 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
    edge whitespace is content — leading/trailing blank lines round-trip. */
 let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
   let text = StringUtil.strip_final_newline(text);
-  switch (
-    FastParse.parsed_of_text(
-      ~materialize=Triggers.invoked_projector,
-      ~loading=true,
-      ~collect_refractors=true,
-      ~root,
-      text,
-    )
-  ) {
-  | Ok({ segment, refractors }) =>
-    /* Caret starts at the top: unzip's default direction (Right) leaves
-       the caret after the whole program, and the editor scrolls the caret
-       into view on display — a freshly loaded slide would open at the
-       bottom.
-
-       Regrout as edits do: the append-a-hole retry strips the trailing
-       hole, and printing a hole-less fragment drops its refractors
-       (Segment.skel fails). First save adds the final marker. */
-    Some(
-      Zipper.unzip(~direction=Left, segment)
-      |> Triggers.apply_refractors(refractors)
-      |> Zipper.remold_regrout(Left, ~root),
-    )
+  switch (fast_load(~root, text)) {
+  | Ok((_, z)) => Some(z)
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns
        `¿`/`⧖` markers back into Grout (fast-path bails land here). Console-visible: every slow parse names itself. */
