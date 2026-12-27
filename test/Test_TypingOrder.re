@@ -1315,18 +1315,6 @@ let known_exceptions: list(exception_) = [
         example(
           node(
             E,
-            "f @< %t >",
-            [node(T, "%t -> %t", [leaf(T, "a"), leaf(T, "a")])],
-          ),
-          ["f @< a -", "> a >"],
-          [2, 1],
-        ),
-        (Entering, In_segment("@<")),
-      ),
-      (
-        example(
-          node(
-            E,
             "test %e end",
             [node(E, "test %e end", [leaf(E, "a")])],
           ),
@@ -2948,6 +2936,12 @@ let edits_out_of_order = [
 ];
 
 let edits = [
+  ("f(1)b", Cut(1, 4)),
+  ("f(1)b", Over(Typed, 1, 4, "o")),
+  ("let a in a)", Type(4, "(")),
+  ("if a else b)", Type(3, "(")),
+  ("fun f :  -> 3", Over(Pasted, 8, 8, "Int -> Int")),
+  ("fun f : Int > Int -> 3", Type(12, "-")),
   ("f()", Over(Typed, 2, 3, "1)")),
   ("letzz", Over(Typed, 3, 5, " x = 1 in x")),
   ("if_ a then b else c", Over(Typed, 2, 3, " ")),
@@ -3243,6 +3237,7 @@ let entered_case = (~speed=`Slow, ~entry=Typed, ~retyped=0, pieces, ranks) => {
 
 /* Once exceptions (2888/F35). */
 let in_any_order = [
+  entered_case(["f @< a -", "> a >"], [2, 1]),
   entered_case(~speed=`Quick, ~retyped=2, ["(())"], [1]),
   entered_case(~speed=`Quick, ["((", ")", ")"], [1, 3, 2]),
   entered_case(~speed=`Quick, [">= ", "="], [2, 1]),
@@ -3567,6 +3562,23 @@ let range_tests = {
       Alcotest.(check(string))("selection", expected, selected(after));
     });
   [
+    Alcotest.test_case("the nearer closer replaces the old one", `Quick, () => {
+      let z = enter(Typed, Zipper.init(), "f((a b))") |> move_to(4) |> perform(_, Insert(")"))
+        |> perform(_, Move(End)) |> perform(_, Destruct(Local(Left, ByChar)));
+      Alcotest.(check(EditingPrelude.segment))("balanced", read_whole("f((a) b)"), Zipper.unselect_and_zip(z));
+    }),
+    Alcotest.test_case("a loose in does not own a label's equals", `Quick, () => {
+      let (_, z) = List.last_exn(steps("(a = 2, let x = 1 in z)", Cut(8, 17)));
+      let seg = Zipper.unselect_and_zip(z);
+      Alcotest.(check(string))("text", "(a = 2,  in z)", print(seg));
+      let labels = EditingPrelude.find_tiles(Tile.is_tuple_label_eq, CanonicalCompletion.for_make_term(seg).completed_seg);
+      Alcotest.(check(int))("label preserved", 1, List.length(labels));
+    }),
+    Alcotest.test_case("the next key inside the new in", `Quick, () => {
+      let z = enter(Typed, Zipper.init(), "let a = 1 in n") |> move_to(8)
+        |> enter(Typed, _, "let b = ") |> move_to(21) |> enter(Typed, _, "iz");
+      Alcotest.(check(string))("key", "let a = let b = 1 in izn", print(Zipper.unselect_and_zip(z)));
+    }),
     Alcotest.test_case("comment pasted over part of a token", `Quick, () => {
       let z = Test_Editing.parse_zipper("let abcdef§gh¦");
       let z = perform(z, Paste("#p\n q#\n1"));
@@ -3650,26 +3662,9 @@ let tests = [
   (
     "Typing Order: Edits",
     [
-      Alcotest.test_case(
-        "An if cannot take its else across a derivation",
-        `Quick,
-        () => {
-          let (_, z) =
-            List.last_exn(
-              steps("if 1 a else a end", Type(5, "of_alfa_exp ")),
-            );
-          let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-          Alcotest.(check(list(int)))(
-            "end closes the derivation",
-            [0, 1],
-            List.find_map_exn(readings(seg), ~f=((token, (_, _, shards))) =>
-              String.equal(token, "of_alfa_exp") ? Some(shards) : None
-            ),
-          );
-        },
-      ),
-    ]
-    @ [
+      /* The text read whole attaches else to if and leaves the
+         derivation open. A later end must not tear the if in two. */
+      edit_case(`Quick, ("if 1 a else a end", Type(5, "of_alfa_exp "))),
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]

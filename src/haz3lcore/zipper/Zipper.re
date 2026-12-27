@@ -169,28 +169,37 @@ let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
   };
 };
 
-/* When the first arrow of `rec t -> a -> b` is deleted, rescan gives
- * the second to the binder. If an arrow is typed inside the binder, let
- * rescan choose again. The old arrow can now stand by itself. */
-let reopen_binder = (rs: Relatives.t): Relatives.t =>
-  switch (rs.ancestors, Siblings.neighbor(Left, rs.siblings)) {
-  | ([(a, outside), ...ancestors], Some(Tile(t)))
-      when
-        Tile.has_label(t, ["->"])
-        && Tile.is_prefix_arrow_form(Ancestor.zip([], a))
-        && List.is_empty(Siblings.local_missing_shards(rs.siblings)) =>
-    let (left, _) = Ancestor.disassemble(a);
-    let arrow =
-      Piece.Tile({
-        ...t,
-        id: Id.mk(),
-      });
-    {
-      siblings: Siblings.concat([rs.siblings, (left, [arrow]), outside]),
-      ancestors,
-    };
-  | _ => rs
+/* The nearer of two closing delimiters wins. Open the pair for
+   rescan and put the displaced closer back as a separate token. An
+   arrow can be anywhere in a pasted type, or under an inner caret. */
+let reopen_pair = (z: t): Relatives.t => {
+  let rs = z.relatives;
+  switch (rs.ancestors) {
+  | [(a, outside), ...ancestors] =>
+    switch (Ancestor.label(a)) {
+    | [first, last] when last == "->" || Token.is_opening_bracket(first) =>
+      let matches = (p: Piece.t) =>
+        switch (p) {
+        | Tile(t) => Tile.effective_label(t) == [last]
+        | _ => false
+        };
+      let (l,r) = rs.siblings;
+      let candidate = switch (z.caret, r) {
+        | (Inner(_), [p, ..._]) when matches(p) => Some(p)
+        | _ => List.find(l, ~f=matches)
+      };
+      switch (candidate) {
+      | Some(Tile(t)) when List.is_empty(Siblings.local_missing_shards(rs.siblings)) =>
+        let (left, _) = Ancestor.disassemble(a);
+        let closer = Piece.Tile({...t, id: Id.mk()});
+        {siblings: Siblings.concat([rs.siblings, (left, [closer]), outside]), ancestors};
+      | _ => rs
+      };
+    | _ => rs
+    }
+  | [] => rs
   };
+};
 
 /* Give each token beside the caret that a form there or around it waits for to
  * that form (the `->` that a `fun` lacks), and put together what belongs
@@ -198,7 +207,7 @@ let reopen_binder = (rs: Relatives.t): Relatives.t =>
 let rescan = (z: t): t => {
   let z = {
     ...z,
-    relatives: reopen_binder(z.relatives),
+    relatives: reopen_pair(z),
   };
   let siblings =
     Siblings.rescan(z.relatives.siblings)

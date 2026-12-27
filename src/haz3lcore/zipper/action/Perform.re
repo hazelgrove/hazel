@@ -930,7 +930,7 @@ let settle =
       | _ => Right
       };
     let z =
-      Settle.go(~was, ~d, ~reassociate=Reassociate.go(~root), z, ~root);
+      Settle.go(~was, ~d, ~deleted=switch (a) { | Destruct(_) | Cut => true | _ => false }, ~reassociate=Reassociate.go(~root), z, ~root);
     switch (a) {
     | Insert(_)
     | ApplyCompletion(_) => trigger(z)
