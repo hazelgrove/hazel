@@ -253,11 +253,23 @@ let is_hole_application = pieces =>
   | _ => false
   };
 
+/* The sort at which a hole's operator was read: a type's hole can hold an
+   operator of the sort around the type, and then an operand of that sort is
+   before it (`1 + a` in `1 + a:() el 1:Int`). */
+let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t =>
+  switch (sort, pieces) {
+  | (Typ, [Exp(_), _, ..._]) => Exp
+  | (Typ, [Pat(_), _, ..._]) => Pat
+  /* the hole's own sort is all that is known */
+  | _ => sort
+  };
+
 /* Whether a hole's operator is an expression's also between types: it ends a
    type before it (`x:a == y`). */
-let operator_ends_type = (ann: IdTagged.IdTag.t): bool =>
+let operator_ends_type =
+    (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
   Option.exists(op_lexeme(ann), ~f=op =>
-    Sort.equal(snd(op_form(Sort.Typ, op)), Sort.Exp)
+    Sort.equal(snd(op_form(operator_sort(Sort.Typ, pieces), op)), Sort.Exp)
   );
 
 /* The precedence of what joins a hole's pieces: a postfix `(…)`, the operator
@@ -268,7 +280,7 @@ let hole_precedence =
   | (_, [_, Typ(_)]) when is_hole_application(pieces) => Precedence.type_sum_ap
   | _ when is_hole_application(pieces) => Precedence.ap
   | (Some(op), [_]) => prefix_operator_precedence(sort, op)
-  | (Some(op), _) => operator_precedence(sort, op)
+  | (Some(op), _) => operator_precedence(operator_sort(sort, pieces), op)
   | (None, _) => Precedence.concave_grout
   };
 
@@ -891,9 +903,9 @@ let paren_juxtaposed =
   switch (parenthesization) {
   | Structural => pieces
   | Defensive =>
-    let pieces = List.mapi(pieces, ~f=operand);
-    operator_ends_type(ann)
-      ? List.map(pieces, ~f=fst) : close_types(pieces);
+    let operands = List.mapi(pieces, ~f=operand);
+    operator_ends_type(ann, pieces)
+      ? List.map(operands, ~f=fst) : close_types(operands);
   };
 };
 
