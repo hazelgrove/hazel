@@ -48,11 +48,6 @@ jobs:
             idb_stub.js
   compare:
     needs: release
-    strategy:
-      fail-fast: false
-      matrix:
-        size: [10000, 50000, 100000]
-        width: [1, 8]
     runs-on: ubuntu-latest
     timeout-minutes: 95
     steps:
@@ -65,20 +60,22 @@ jobs:
           lscpu | grep 'Model name'
           touch scope.log
           failures=0
+          for size in 10000 50000 100000; do for width in 1 8; do
           for seed in 17 42 73; do
-            for client in fresh general bespoke defstatics; do
+            for client in fresh general standing-general bespoke standing-bespoke; do
               echo "BEGIN $seed $client" | tee -a scope.log
-              if ! timeout 1400 node --stack-size=500000 --max-old-space-size=9500 --require ./idb_stub.js ./haz3ltest.bc.js check ${{ matrix.size }} 9 "$seed" "$client" ${{ matrix.width }} >>scope.log 2>&1; then
+              if ! timeout 1400 node --stack-size=500000 --max-old-space-size=9500 --require ./idb_stub.js ./haz3ltest.bc.js check $size 9 "$seed" "$client" $width >>scope.log 2>&1; then
                 tail -20 scope.log | cut -c1-300
                 failures=1
               fi
               tail -1 scope.log
             done
           done
+          done; done
           exit "$failures"
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: scope-${{ matrix.size }}-${{ matrix.width }}
+          name: scope-all
           path: scope.log
