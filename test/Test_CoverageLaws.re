@@ -110,18 +110,21 @@ let rec values = (ty: ty): list(C.t) =>
     |> List.map(~f=vs => C.Tuple(vs))
   };
 
-let rec matches = (p: C.t, v: C.t): bool =>
+/* As in PatternMatch.take_branch, a match through a hole is possible,
+   but cannot rule out a later branch. A mismatch elsewhere still wins. */
+let rec matches = (~holes, p: C.t, v: C.t): bool =>
   switch (p, v) {
-  | (Truth | Hole(_), _) => true
+  | (Truth, _) => true
+  | (Hole(_), _) => holes
   | (BigInt(m), BigInt(n)) => Bigint.equal(m, n)
   | (SInt(m), SInt(n)) => m == n
   | (Float(x), Float(y)) => Util.FloatUtil.same(x, y)
   | (String(s), String(t)) => s == t
   | (Ap(c, None), Ap(d, None)) => c == d
-  | (Ap(c, Some(p)), Ap(d, Some(v))) => c == d && matches(p, v)
+  | (Ap(c, Some(p)), Ap(d, Some(v))) => c == d && matches(~holes, p, v)
   | (Tuple(ps), Tuple(vs)) =>
     List.length(ps) == List.length(vs)
-    && List.for_all2_exn(ps, vs, ~f=matches)
+    && List.for_all2_exn(ps, vs, ~f=matches(~holes))
   /* Whatever a value is, a pattern of another form does not match it. */
   | (BigInt(_) | SInt(_) | Float(_) | String(_) | Ap(_) | Tuple(_), _) =>
     false
@@ -237,10 +240,15 @@ let gen_type: QCheck.Gen.t(ty) =
     ])
   );
 
+/* Both an empty pattern and a written `?` give Hole(None). A hole
+   around a marked pattern retains that pattern in statics. */
+let gen_hole = QCheck.Gen.oneof_list([C.Hole(None), C.Hole(Some(C.true_))]);
+
 let rec gen_pat = (ty: ty): QCheck.Gen.t(C.t) =>
   QCheck.Gen.(
     oneof_weighted([
-      (3, return(C.Truth)),
+      (2, return(C.Truth)),
+      (2, gen_hole),
       (1, oneof_list(small_types) >>= gen_own_pat),
       (6, gen_own_pat(ty)),
     ])
@@ -268,7 +276,7 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
     )
   | List(ty) =>
     /* at most two elements long, as `values` has lists of three */
-    let tail = oneof_list([C.nil, C.Truth]);
+    let tail = oneof([return(C.nil), return(C.Truth), gen_hole]);
     let cons = tail => map2(C.cons, gen_pat(ty), tail);
     oneof([return(C.nil), cons(tail), cons(cons(tail))]);
   | Tuple(entries) => tuple(List.map(entries, ~f=snd))
@@ -296,8 +304,8 @@ let arb_match: QCheck.arbitrary((ty, list(C.t))) =
 
 let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 
-let covered = (arms: list(C.t), v: C.t): bool =>
-  List.exists(arms, ~f=matches(_, v));
+let covered = (~holes, arms: list(C.t), v: C.t): bool =>
+  List.exists(arms, ~f=matches(~holes, _, v));
 
 let law = (name, holds) =>
   QuickAndSlow.law(~quick=500, ~count=3000, name, arb_match, holds);
@@ -305,9 +313,9 @@ let law = (name, holds) =>
 let tests = (
   "Pattern Coverage Laws",
   List.concat([
-    law("A match called complete has an arm for every value", ((ty, arms)) =>
+    law("Every value of a complete match has a possible arm", ((ty, arms)) =>
       switch (check((ty, arms)).exhaustiveness) {
-      | Exhaustive => List.for_all(values(ty), ~f=covered(arms))
+      | Exhaustive => List.for_all(values(ty), ~f=covered(~holes=true, arms))
       | Inexhaustive(_) => true
       }
     ),
@@ -316,7 +324,7 @@ let tests = (
        an empty part is left out: a match can be told it lacks a case there
        that has no values. */
     law(
-      "A missing-case example stands for a value without an arm",
+      "A missing-case example stands for a value without a possible arm",
       ((ty, arms)) =>
       switch (check((ty, arms)).exhaustiveness) {
       | Exhaustive => true
@@ -324,7 +332,7 @@ let tests = (
         let example = of_example(example);
         has_void(ty)
         || List.exists(values(ty), ~f=v =>
-             matches(example, v) && !covered(arms, v)
+             matches(~holes=false, example, v) && !covered(~holes=true, arms, v)
            );
       | Inexhaustive(_) => false
       }
@@ -338,7 +346,7 @@ let tests = (
       }
     ),
     law(
-      "Every value of an arm marked redundant has an earlier arm",
+      "Every possible value of a redundant arm has a sure earlier match",
       ((ty, arms)) =>
       List.for_all(
         check((ty, arms)).redundant_rows,
@@ -346,16 +354,18 @@ let tests = (
           let earlier = List.take(arms, idx);
           let arm = List.nth_exn(arms, idx);
           List.for_all(values(ty), ~f=v =>
-            !matches(arm, v) || covered(earlier, v)
+            !matches(~holes=true, arm, v) || covered(~holes=false, earlier, v)
           );
         },
       )
     ),
     law(
-      "An arm that repeats an earlier one is marked redundant", ((ty, arms)) => {
+      "Repeating a hole-free arm is redundant", ((ty, arms)) => {
       let redundant_rows = check((ty, arms)).redundant_rows;
       List.for_alli(arms, ~f=(idx, arm) =>
-        !List.mem(List.take(arms, idx), arm, ~equal=(==))
+        /* Matching the pattern against itself succeeds except at holes. */
+        !matches(~holes=false, arm, arm)
+        || !List.mem(List.take(arms, idx), arm, ~equal=(==))
         || List.mem(redundant_rows, idx, ~equal=Int.equal)
       );
     }),
