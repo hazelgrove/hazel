@@ -91,13 +91,18 @@ let fold_right = (f, xs, acc) =>
   List.fold_left(~f=(acc, x) => f(x, acc), ~init=acc, List.rev(xs));
 let rev = List.rev;
 
+/* A retained piece is scanned for each delimiter search. Incomplete
+   tiles also have their missing shards rebuilt and searched. */
 let incomplete_tiles =
-  List.filter_map(
-    ~f=
-      fun
-      | Piece.Tile(t) when !Tile.is_complete(t) => Some(t)
-      | _ => None,
-  );
+  List.filter_map(~f=p => {
+    TypingWork.add(4);
+    switch (p) {
+    | Piece.Tile(t) when !Tile.is_complete(t) =>
+      TypingWork.add(20);
+      Some(t);
+    | _ => None
+    };
+  });
 
 /* Stack-safe accumulator traversal (preserves traversal order): segments can
  * be tens of thousands of pieces and stdlib concat/concat_map recursion
@@ -1942,6 +1947,7 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
     switch (ps) {
     | [] => None
     | [p, ...rest] =>
+      TypingWork.add(1);
       if (Id.equal(Piece.id(p), id)) {
         Some((seg, i, p));
       } else {
@@ -1954,7 +1960,7 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
         | Some(r) => Some(r)
         | None => go(i + 1, rest)
         };
-      }
+      };
     };
   go(0, seg);
 };

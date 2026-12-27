@@ -657,7 +657,7 @@ module Local = {
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
     /* Bound the input to Parser.recover as well as the work it
-       estimates. The 1,000-line function can exceed 25,000 bytes. */
+       does. The 1,000-line function can exceed 25,000 bytes. */
     let max_chunk_chars = 30000;
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;

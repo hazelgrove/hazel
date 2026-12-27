@@ -26,15 +26,14 @@ let to_pieces:
 let to_segment:
   (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
 
-/* The assistant's linear preflight estimate in calls. Only recovery is
-   limited. Observe each actual key batch, including retries, in tests. */
-let recovery_limit: float;
-let recovery_cost: (~root: Sort.t, string) => float;
+/* Only the assistant's fallback is limited. Tests can set a smaller
+   limit and observe work at the boundaries of actual typing steps. */
+let recovery_limit: int;
 type read_error =
   | Budget_exceeded
   | Typing_failed;
 let recover:
-  (~observe: Zipper.t => unit=?, string, ~root: Sort.t) =>
+  (~limit: int=?, ~observe: int => unit=?, string, ~root: Sort.t) =>
   Core.result((Segment.t, Refractors.RefractorList.t), read_error);
 let fast_paste:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);

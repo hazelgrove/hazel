@@ -468,210 +468,16 @@ type read_error =
 let is_blank = c =>
   List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
 
-/* A child cut keeps the prefix up to its opener. A new shard ends
-   that child. Use insertion's expansion table to count the outstanding
-   shards. Only the top frame is inspected and labels have bounded length. */
-type frame = {
-  prefix: int,
-  probes: int,
-  waiting: list((Token.t, Form.Expansion.place)),
-};
-
-let place = (~root, stack) =>
-  switch (stack) {
-  | [{ waiting: [(_, p), ..._], _ }, ..._] => p
-  | _ => {
-      local: root,
-      parent: root,
-      in_case: lazy(false),
-    }
-  };
-
-let advance = (~root, stack, token, prefix, probes) => {
-  let push = (rest, probes, waiting) => [
-    {
-      prefix,
-      probes,
-      waiting,
-    },
-    ...rest,
-  ];
-  let closes =
-    switch (stack) {
-    | [{ waiting, probes, _ }, ...rest] =>
-      /* An `in` can close a `let` even when its `=` is missing. */
-      switch (
-        List.drop_while(waiting, ~f=((d, _)) => !String.equal(d, token))
-      ) {
-      | [] => None
-      | [_, ...more] =>
-        let stack = List.is_empty(more) ? rest : push(rest, probes, more);
-        Some((stack, List.length(more) - List.length(waiting), probes));
-      }
-    | [] => None
-    };
-  switch (closes) {
-  | Some(next) => next
-  | None =>
-    let place = place(~root, stack);
-    switch (Form.Expansion.typed(place, token)) {
-    | (sort, [_, _, ..._] as label, Left) =>
-      let (form, sort) = Form.classify_label(sort, label);
-      let mold = Form.mold_of(form, sort);
-      let waiting =
-        List.mapi(List.tl_exn(label), ~f=(i, d) =>
-          (d, Form.Expansion.inside(place, form, mold, i))
-        );
-      (push(stack, probes, waiting), List.length(waiting), probes);
-    /* A right shard without its opener is also incomplete. Insertion
-       searches it again on later keys, but it opens no new child. */
-    | (_, [_, _, ..._] as label, Right) => (
-        stack,
-        List.length(label) - 1,
-        probes,
-      )
-    | _ => (stack, 0, probes)
-    };
-  };
-};
-
-/* Probes still among the siblings can cause an extra walk of the
-   exposed tokens each. Count inside their arguments too: the trigger
-   and parentheses disappear, leaving the operators in the zipper.
-   Even a hidden probe stays in the manual list. Settle.keep_argument
-   calls Zipper.has_manual (a list search) for every one of them. */
-type probes = {
-  total: int,
-  visible: int,
-  tokens: int,
-  after_semi: bool,
-};
-
-let hidden = total => {
-  total,
-  visible: 0,
-  tokens: 0,
-  after_semi: false,
-};
-
-/* A top-level semicolon can let probes go once the next expression
-   has started. Only credit it after a subsequent complete form. */
-let expose = (~root, stack, before, visible, token, closed) => {
-  let top = List.is_empty(stack) && Sort.equal(root, Exp);
-  if (visible == 0
-      || top
-      && before.after_semi
-      && closed
-      && (token == "in" || token == "end")) {
-    hidden(before.total);
-  } else {
-    {
-      ...before,
-      visible,
-      tokens: before.tokens + (is_blank(token) ? 0 : 1),
-      after_semi: before.after_semi || top && token == ";",
-    };
-  };
-};
-
-/* Roughly five seconds of recovery calls. This is an estimate.
-   Tile.label and Tile.mold visits grow with the retained tokens,
-   so a sum costs more than a name of the same length. Also allow
-   for extending a token and for the missing shards searched by
-   Siblings.local_missing_shards. Charge a run at its mean prefix
-   length. Float avoids wraparound on rejected inputs. */
-let recovery_limit = 32000000.;
-let charge = (n, token, span, missing, probes) => {
-  let per_batch = 8;
-  let prefix = span + per_batch * n + (is_blank(token) ? 0 : 40);
-  let cost = {
-    open Float;
-    let width =
-      of_int(span) +. of_int(per_batch) *. (of_int(n) +. 1.) /. 2.;
-    let scan = 120. +. 75. *. of_int(missing) +. width;
-    let arguments = 96. *. of_int(probes.visible) *. of_int(probes.tokens);
-    let all = of_int(probes.total);
-    of_int(n) *. (scan +. arguments +. 2. *. all *. all);
-  };
-  (prefix, cost);
-};
-
-/* Credit only common separators followed by a blank. At an inner
-   boundary the prefix before this child still costs work on every
-   key. The reader itself decides cuts, as for ordinary typing. */
-let boundary = (~root, stack, token, closed) =>
-  switch (token, place(~root, stack).local) {
-  | ("in", Exp) => closed
-  | ("=>", Rul) => closed
-  | (";", Exp | Mod | Sig)
-  | (",", Exp | Typ | Pat)
-  | ("+", Exp) => true
-  | _ => false
-  };
-
-/* A run has only one expansion to look up. Never test successively
-   longer prefixes. For a quoted token, use only its delimiter and
-   the opening, body and closing batches recognized by next_keys. */
-let run = (c, rest) =>
-  if (Token.is_string_or_comment_delim(c)) {
-    let (body, rest) = List.split_while(rest, ~f=in_text(c.[0]));
-    let n = List.is_empty(body) ? 1 : 2;
-    switch (rest) {
-    | [d, ...rest] when String.equal(c, d) => (c, n + 1, rest)
-    | _ => (c, n, rest)
-    };
-  } else {
-    let (tail, rest) =
-      Token.is_potential_operand(c)
-        ? List.split_while(rest, ~f=Token.is_potential_operand)
-        : Token.is_potential_operator(c)
-            ? List.split_while(rest, ~f=Token.is_potential_operator)
-            : ([], rest);
-    (String.concat([c, ...tail]), 1 + List.length(tail), rest);
-  };
-
-let recovery_cost = (~root, str) => {
-  let rec go = (stack, missing, probes, span, cost, cs) =>
-    switch (cs) {
-    | [] => cost
-    | [c, ...rest] =>
-      let (token, n, rest) = run(c, rest);
-      let (prefix, work) = charge(n, token, span, missing, probes);
-      let probes =
-        Triggers.is_refractor_trigger(token)
-          ? {
-            ...probes,
-            visible: probes.visible + 1,
-            total: probes.total + 1,
-            after_semi: probes.after_semi && !List.is_empty(stack),
-          }
-          : probes;
-      let (stack, change, visible) =
-        advance(~root, stack, token, prefix, probes.visible);
-      let blank = Option.exists(List.hd(rest), ~f=is_blank);
-      let probes =
-        expose(~root, stack, probes, visible, token, change < 0 && blank);
-      let span =
-        blank && boundary(~root, stack, token, change < 0)
-          ? switch (stack) {
-            | [f, ..._] => f.prefix
-            | [] => 0
-            }
-          : prefix;
-      go(stack, missing + change, probes, span, cost +. work, rest);
-    };
-  go([], 0, hidden(0), 0, 0., Token.to_list(str));
-};
-
 /* Keep settled pieces in reverse order. Outer pieces stay aside until
    the end. Inner cuts last as long as their opener is unchanged. Restore
    newest first so each offset refers to the zipper that made the cut. */
-let read = (~name, ~observe=ignore, ~min_segment_size, ~root, z, str) => {
+let read =
+    (~name, ~within_budget=() => true, ~min_segment_size, ~root, z, str) => {
   let rec go = (settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
+    | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      observe(z);
       let (keys, rest) = next_keys(z, cs);
       switch (type_keys(~name, ~root, z, keys)) {
       | None => Error(Typing_failed)
@@ -744,14 +550,14 @@ let to_zipper =
 };
 
 let read_in_pieces =
-    (~min_segment_size=100, ~observe=?, str: string, ~root)
+    (~min_segment_size=100, ~within_budget=?, str: string, ~root)
     : result((list(Segment.t), Refractors.t), read_error) => {
   open Util.Result.Syntax;
   let+ (settled, z) =
     read(
       ~name="to_segment",
       ~min_segment_size,
-      ~observe?,
+      ~within_budget?,
       ~root,
       Zipper.init(),
       str,
@@ -770,10 +576,10 @@ let to_pieces = (~min_segment_size=?, str, ~root) =>
 let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 
-let read_segment = (~min_segment_size=?, ~observe=?, str, ~root) => {
+let read_segment = (~min_segment_size=?, ~within_budget=?, str, ~root) => {
   open Util.Result.Syntax;
   let+ (pieces, { manuals, _ }) =
-    read_in_pieces(~min_segment_size?, ~observe?, str, ~root);
+    read_in_pieces(~min_segment_size?, ~within_budget?, str, ~root);
   (join_pieces(pieces), manuals);
 };
 
@@ -782,13 +588,20 @@ let to_segment = (~min_segment_size=?, str, ~root) =>
   |> Result.ok
   |> Option.map(~f=fst);
 
-/* Decide before the first key. Try every blank during recovery:
-   otherwise a temporary cut inside each item can repeatedly displace
-   the lasting one between items. */
-let recover = (~observe=?, str, ~root) =>
-  recovery_cost(~root, str) > recovery_limit
-    ? Error(Budget_exceeded)
-    : read_segment(~observe?, ~min_segment_size=1, str, ~root);
+/* About five seconds of visits on the recovery examples. Check after
+   each attempt (including a retry and the last key), before splicing.
+   Try every blank: a temporary cut inside an item can otherwise keep
+   displacing the lasting cut between items. */
+let recovery_limit = 17000000;
+let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
+  let start = TypingWork.total^;
+  let within_budget = () => {
+    let spent = TypingWork.total^ - start;
+    observe(spent);
+    spent <= limit;
+  };
+  read_segment(~within_budget, ~min_segment_size=1, str, ~root);
+};
 
 /* An open quote or bracket needs typing at the caret: splicing a
    segment parsed in isolation leaves the caret after its closing quote.

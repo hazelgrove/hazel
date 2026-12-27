@@ -468,87 +468,77 @@ let arb_tokens = arb_tokens_with(~often=[]);
 
 module Recovery = Haz3lcore.Parser;
 
-let fits = text =>
-  Float.(Recovery.recovery_cost(text, ~root=Exp) <= Recovery.recovery_limit);
+/* Compare the segment and all manual targets together, so a fresh id
+   in the wrong place cannot pass as a harmless renaming. */
+let recovered = ((seg, manuals)) =>
+  Zipper.unzip(seg) |> Zipper.update_manuals(_ => manuals) |> canonical;
 
-let repeat = (n, s) => String.concat(List.init(n, ~f=_ => s));
+/* At half the work of a successful read, stop on the very first
+   step past the limit. Measure the stopped run from outside, including
+   anything it might do after announcing the stop. */
+let stops_at_limit = (text, steps) => {
+  let limit = List.hd_exn(steps) / 2;
+  switch (List.find(List.rev(steps), ~f=n => n > limit)) {
+  | None => String.is_empty(text)
+  | Some(stop) =>
+    let before = TypingWork.total^;
+    let stopped = Recovery.recover(~limit, text, ~root=Exp);
+    let used = TypingWork.total^ - before;
+    switch (stopped) {
+    | Error(Budget_exceeded) when used == stop => true
+    | _ =>
+      QCheck.Test.fail_reportf(
+        "limit %d, expected stop %d, used %d",
+        limit,
+        stop,
+        used,
+      )
+    };
+  };
+};
 
-/* A blank inside a new child leaves the prefix in place.
-   Refusal must precede even the first insertion. */
-let descent_law =
+let budget_law =
   QuickAndSlow.law(
-    ~quick=5,
-    ~count=100,
-    "reject long descents before typing",
-    QCheck.make(~print=Fn.id, descent),
-    chunk => {
-      let step = chunk ++ " ";
-      let text = repeat(2997 / String.length(step), step);
-      let observe = _ =>
-        QCheck.Test.fail_reportf("started typing repetitions of %S", step);
-      switch (Recovery.recover(~observe, text, ~root=Exp)) {
-      | Error(Budget_exceeded) => true
-      | Error(Typing_failed)
-      | Ok(_) => false
-      };
-    },
-  );
-
-/* Look at the actual zipper before each insertion, even on a retry.
-   Count its sibling and missing-shard visits independently of the
-   text scan. A new cut cannot hide an expensive retained prefix. */
-let budget_law = {
-  let accepted = QuickAndSlow.aim(~minimum=60, "typed");
-  QuickAndSlow.law(
-    ~quick=12,
+    ~quick=8,
     ~count=200,
-    ~aims=[accepted],
-    "the recovery estimate covers visits to the retained pieces",
+    "recovery agrees with unrestricted typing until the first over-budget step",
     arb_tokens,
     tokens => {
       let text = tokens_text(tokens);
-      let visits = ref(0);
-      let before = Segment.tiles_remolded^ + Segment.pieces_searched^;
-      let observe = (z: Zipper.t) => {
-        let (l, r) = z.relatives.siblings;
-        visits :=
-          visits^
-          + 1
-          + List.length(z.refractors.manuals)
-          + List.length(l)
-          + List.length(r)
-          + List.length(Siblings.local_missing_shards((l, r)));
-      };
+      let steps = ref([]);
+      let observe = n => steps := [n, ...steps^];
+      let expected = Option.value_exn(Recovery.to_zipper(text, ~root=Exp));
+      let seg =
+        Zipper.unselect_and_zip(~erase_buffer=true, expected)
+        |> Segment.regrout(Nib.Shape.(concave(), concave()));
       switch (Recovery.recover(~observe, text, ~root=Exp)) {
-      | Error(Typing_failed) =>
-        QCheck.Test.fail_reportf("typing failed: %S", text)
-      | Error(Budget_exceeded) => visits^ == 0
-      | Ok(_) =>
-        QuickAndSlow.reach(accepted);
-        let work =
-          visits^ + Segment.tiles_remolded^ + Segment.pieces_searched^ - before;
-        Float.(of_int(work) <= Recovery.recovery_cost(text, ~root=Exp));
+      | Error(_) => QCheck.Test.fail_reportf("short text refused: %S", text)
+      | Ok(result) =>
+        Sexp.equal(
+          recovered(result),
+          recovered((seg, expected.refractors.manuals)),
+        )
+        && stops_at_limit(text, steps^)
       };
     },
   );
+
+let admitted = (path, text) => {
+  if (String.length(text) > CompositionGo.Local.PerformUtils.max_chunk_chars) {
+    Alcotest.failf("%s exceeds byte limit", path);
+  };
+  switch (Recovery.recover(text, ~root=Exp)) {
+  | Ok(_) => ()
+  | Error(Budget_exceeded) => Alcotest.failf("%s exceeds work limit", path)
+  | Error(Typing_failed) => Alcotest.failf("%s failed to type", path)
+  };
 };
 
 let recovery_corpus = () => {
   let check = (path, s) => {
-    let check = text =>
-      if (String.length(text)
-          > CompositionGo.Local.PerformUtils.max_chunk_chars
-          || !fits(text)) {
-        Alcotest.failf(
-          "%s (%d bytes) costs %.0f",
-          path,
-          String.length(text),
-          Recovery.recovery_cost(text, ~root=Exp),
-        );
-      };
-    check(s);
+    admitted(path, s);
     let cs = Token.to_list(s);
-    check(Token.of_list(List.take(cs, List.length(cs) * 3 / 4)));
+    admitted(path, Token.of_list(List.take(cs, List.length(cs) * 3 / 4)));
   };
   let files =
     ["hazel-programs", "../hazel-programs"]
@@ -782,7 +772,7 @@ let tests = (
     ),
     Alcotest.test_case(
       "keep 1,000-line edits within the recovery budget",
-      `Quick,
+      `Slow,
       () => {
         let lines = (n, f) => String.concat(List.init(n, ~f));
         let body = lines(998, i => Printf.sprintf("let y%d = x in\n", i));
@@ -800,15 +790,7 @@ let tests = (
           ++ "end",
           "[\n" ++ lines(1000, i => Printf.sprintf("(%d, 1),\n", i)) ++ "]",
         ];
-        List.iter(pieces, ~f=s =>
-          Alcotest.(check(bool))(
-            "accepted",
-            true,
-            String.length(s)
-            <= CompositionGo.Local.PerformUtils.max_chunk_chars
-            && fits(s),
-          )
-        );
+        List.iteri(pieces, ~f=(i, s) => admitted(Int.to_string(i), s));
       },
     ),
     Alcotest.test_case(
@@ -817,45 +799,45 @@ let tests = (
       recovery_corpus,
     ),
     Alcotest.test_case(
-      "decide the whole recovery budget before typing",
+      "a missing quote makes later lines costly to type",
       `Quick,
       () => {
-        let refused = text => {
-          let observe = _ => Alcotest.fail("started typing");
-          switch (Recovery.recover(~observe, text, ~root=Exp)) {
+        let line = "let s = \"see (note\" in\n";
+        let lines = String.concat(List.init(12, ~f=_ => line)) ++ "0";
+        let closed = "let s = \"abc\" in\n" ++ lines;
+        let open_ = "let s = \"abc in\n" ++ lines;
+        let spent = ref(0);
+        let observe = n => spent := n;
+        switch (Recovery.recover(~observe, closed, ~root=Exp)) {
+        | Error(_) => Alcotest.fail("closed example failed")
+        | Ok(_) =>
+          switch (Recovery.recover(~limit=spent^ * 2, open_, ~root=Exp)) {
           | Error(Budget_exceeded) => ()
-          | _ => Alcotest.fail("expected a budget error")
-          };
+          | _ =>
+            Alcotest.fail("missed the repeated visits after a missing quote")
+          }
         };
-        List.iter(["(+ ", "let x = (", "^^probe(a + b) + ", "1+"], ~f=s =>
-          refused(repeat(2997 / String.length(s), s))
-        );
-        refused(repeat(760, "(1, "));
-        refused(repeat(1000, "(") ++ repeat(1000, " "));
-        refused(repeat(1500, ")"));
-        refused(repeat(27, "^^probe(1+1+1+1+1); "));
-        refused("module " ++ repeat(850, "1+"));
-        let cost = text => Recovery.recovery_cost(text, ~root=Exp);
-        Alcotest.(check(float(0.)))(
-          "one quoted batch",
-          cost({|"a"|}),
-          cost({|"a b c d e"|}),
-        );
-        Alcotest.(check(bool))(
-          "closing quote counted",
-          true,
-          Float.(cost({|"a|}) < cost({|"a"|})),
-        );
-        Alcotest.(check(bool))(
-          "one piece fits",
-          true,
-          fits(repeat(500, "1+")),
-        );
-        refused(repeat(2, repeat(500, "1+") ++ "1; "));
+      },
+    ),
+    Alcotest.test_case(
+      "the last key can exhaust the budget",
+      `Quick,
+      () => {
+        let text = "1";
+        let spent = ref(0);
+        let observe = n => spent := n;
+        ignore(Recovery.recover(~observe, text, ~root=Exp));
+        Alcotest.(check(bool))("one step", true, spent^ > 0);
+        switch (
+          Recovery.recover(~limit=spent^, text, ~root=Exp),
+          Recovery.recover(~limit=spent^ - 1, text, ~root=Exp),
+        ) {
+        | (Ok(_), Error(Budget_exceeded)) => ()
+        | _ => Alcotest.fail("expected the exact limit to admit the last key")
+        };
       },
     ),
   ]
-  @ descent_law
   @ budget_law
   @ zipper_law(~mistyped=false, "definitions, as typed key by key")
   @ zipper_law(~mistyped=true, "mistyped definitions, as typed key by key")

@@ -5493,8 +5493,8 @@ let module_member_tests = (
       },
     ),
     test_case(
-      "reject several compact sums before starting recovery",
-      `Quick,
+      "stop recovery on several compact sums",
+      `Slow,
       () => {
         let sum = String.concat(~sep="+", List.init(740, ~f=_ => "111"));
         let code =
@@ -5526,7 +5526,7 @@ let module_member_tests = (
           );
         | _ => Alcotest.fail("expected a recovery budget error")
         };
-        check(int, "refused before typing", before, Segment.tiles_remolded^);
+        check(bool, "started typing", true, before < Segment.tiles_remolded^);
       },
     ),
     test_case(
