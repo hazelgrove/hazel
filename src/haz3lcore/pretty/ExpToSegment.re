@@ -544,8 +544,6 @@ let rec sides = (piece: Any.t): sides => {
     | Invalid(_)
     | EmptyHole
     | MultiHole([]) => closed
-    /* prints in parens: see tpat_to_pretty */
-    | MultiHole([_]) when Option.is_none(op_lexeme(tp.annotation)) => closed
     | MultiHole(pieces) => hole_sides(Sort.TPat, tp.annotation, pieces)
     }
   | Label(l) =>
@@ -903,14 +901,14 @@ let rec starts_in_type = (piece: Any.t): bool =>
   | Any(_) => false
   };
 
-/* Parens around a piece, whatever binds in it. A type binder's are a hole
-   around it (see tpat_to_pretty). Sorts without parens stay as they are. */
+/* Parens around a piece, whatever binds in it. Sorts without parens stay as
+   they are. */
 let enclose = (piece: Any.t): Any.t =>
   switch (piece) {
   | Exp(e) => Exp(Exp.fresh(Parens(e)))
   | Pat(p) => Pat(Pat.fresh(Parens(p)))
   | Typ(t) => Typ(Typ.fresh(Parens(t)))
-  | TPat(t) => TPat(TPat.fresh(MultiHole([TPat(t)])))
+  | TPat(t) => TPat(TPat.fresh(Parens(t)))
   | Rul(_)
   | Drv(_)
   | Mod(_)
@@ -3477,12 +3475,6 @@ let hole_pieces =
         ~f=((id, piece), after) =>
         [op_tile(id, sort, op)] @ piece @ after
       )
-  /* A type binder's lone piece with no operator before it was inside a tile
-     the term does not keep, `(a !!! b)`: bare, the hole would read back as
-     the piece. */
-  | (None, [x]) when sort == TPat => [
-      mk_form(~secondary, ~sort, Parens, rep_id, [x]),
-    ]
   | (None, _)
   | (Some(_), []) => join_hole_pieces(~secondary, ann.ids, pieces, segs)
   };
@@ -4154,23 +4146,6 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
   | Invalid(tok) =>
     wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
-  /* A lone expression kid with no operator before it was inside a tile the
-     term does not keep (`(M)`). Bare, `M` would read back as a binder; in
-     parentheses it reads back as the same term. */
-  | MultiHole([Exp(_) as x]) when Option.is_none(op_lexeme(mp.annotation)) =>
-    let+ x = any_to_pretty(~settings, x);
-    wrap(
-      mp,
-      [
-        mk_form(
-          ~secondary=settings.secondary,
-          ~sort=Sort.Exp,
-          Parens,
-          MPat.rep_id(mp),
-          [x],
-        ),
-      ],
-    );
   | MultiHole(pieces) =>
     let+ segs = pieces |> List.map(~f=any_to_pretty(~settings)) |> all;
     wrap(
