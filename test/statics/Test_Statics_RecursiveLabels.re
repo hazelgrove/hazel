@@ -92,6 +92,19 @@ let list_patterns = {
     );
 };
 
+/* `type R1 = rec T1 -> (x = Int) in type R2 = rec T2 -> (x = R1) in …` */
+let finite_chain = (~depth) =>
+  String.concat(
+    List.init(depth, ~f=i =>
+      Printf.sprintf(
+        "type R%d = rec T%d -> (x = %s) in ",
+        i + 1,
+        i + 1,
+        i == 0 ? "Int" : Printf.sprintf("R%d", i),
+      )
+    ),
+  );
+
 let tests = (
   "Statics.RecursiveLabels",
   [
@@ -263,7 +276,35 @@ let tests = (
       "one wrong number of arguments, in a projection",
       "let x : (l = Option(Int, Int), m = Int).l = Some(1) in case x | Some(n) => n | None => 0 end",
     ),
+    /* Many labels, but an end to them. */
+    without_errors(
+      "a value of a chain of recursive types",
+      finite_chain(~depth=40)
+      ++ "fun (v : R40) -> let w : (a = R40) = v in w.a",
+    ),
+    evaluates_to(
+      "a value lifted into each of a chain of recursive types",
+      "1",
+      finite_chain(~depth=20)
+      ++ "let w : R20 = 1 in w"
+      ++ String.concat(List.init(20, ~f=_ => ".x")),
+    ),
+    evaluates_to(
+      "and where its type is not known",
+      "1",
+      finite_chain(~depth=20)
+      ++ "let u : ? = 1 in let w : R20 = u in w"
+      ++ String.concat(List.init(20, ~f=_ => ".x")),
+    ),
     /* No number of labels lifts a value into these. */
+    one_error(
+      "nothing but labels, by two types in turn",
+      "type R(a) = (x = rec S -> (y = R([a]))) in let r : R(Int) = 1 in r",
+    ),
+    one_error(
+      "nothing but labels, around a value of the type",
+      "type R(a) = (x = R([a])) in fun (v : R(Int)) -> let w : (a = R(Int)) = v in w",
+    ),
     one_error("nothing but labels", "type R = (x = R) in let r : R = 1 in r"),
     one_error(
       "nothing but labels, at growing arguments",

@@ -129,31 +129,21 @@ let types_in = (ty: t): list(t) =>
   | TypeMember(_) => parts(ty)
   };
 
-/* The free variables of [ty], each once, as [found] says of the first occurrence,
-   with the variable by [var_of]; with [types_only], those in its [types_in]. They
-   are kept for each object of the forms that can hold one twice, so what
-   substitutes for a variable can leave alone the parts it is not in. */
-let free_vars_by =
-    (
-      ~found: (t, TyVar.t) => 'x,
-      ~var_of: 'x => TyVar.t,
-      ~types_only=false,
-      (),
-    )
-    : (t => list('x)) => {
+/* Free variables, each once. [types_only] follows types_in. Keep the
+   result for each form that can hold a type twice. */
+let free_vars_by = (~types_only=false, ()): (t => list(TyVar.t)) => {
   /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
   let without = (names, xs) =>
-    List.filter(xs, ~f=x => !List.mem(names, var_of(x), ~equal=TyVar.equal));
-  let union = (xs, ys) =>
-    List.is_empty(ys) ? xs : xs @ without(List.map(xs, ~f=var_of), ys);
-  let rec of_parts = (ty: t): list('x) =>
+    List.filter(xs, ~f=x => !List.mem(names, x, ~equal=TyVar.equal));
+  let union = (xs, ys) => List.is_empty(ys) ? xs : xs @ without(xs, ys);
+  let rec of_parts = (ty: t): list(TyVar.t) =>
     of_types(types_only ? types_in(ty) : parts(ty))
-  and of_types = (tys: list(t)): list('x) =>
+  and of_types = (tys: list(t)): list(TyVar.t) =>
     List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
-  and free = (ty: t): list('x) =>
+  and free = (ty: t): list(TyVar.t) =>
     switch (ty.term) {
-    | Var(x) => [found(ty, x)]
+    | Var(x) => [x]
     | Rec(tp, _)
     | Poly(tp, _)
     | TypAbs(tp, _) =>
@@ -185,7 +175,7 @@ let free_vars_by =
     }
   /* Items as written scope sequentially, and a type's name is in scope in its
      own definition too. */
-  and of_items = (items: list(Sig.t)): list('x) =>
+  and of_items = (items: list(Sig.t)): list(TyVar.t) =>
     List.fold_right(
       Sig.declarations(items),
       ~init=[],
@@ -217,16 +207,8 @@ let free_vars_by =
     );
   free;
 };
-let names_by = free_vars_by(~found=(_, x) => x, ~var_of=Fn.id);
-let free_vars_in_all = names_by();
-let free_vars_in_types = names_by(~types_only=true, ());
-let first_uses =
-  free_vars_by(
-    ~found=(ty, x) => (x, IdTagged.rep_id(ty)),
-    ~var_of=fst,
-    ~types_only=true,
-    (),
-  );
+let free_vars_in_all = free_vars_by();
+let free_vars_in_types = free_vars_by(~types_only=true, ());
 let free_vars =
     (~bound: list(TyVar.t)=[], ~types_only=false, ty: t): list(TyVar.t) => {
   let free = types_only ? free_vars_in_types(ty) : free_vars_in_all(ty);

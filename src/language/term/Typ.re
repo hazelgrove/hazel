@@ -1277,7 +1277,7 @@ let bind =
     {
       name,
       in_term,
-      id: IdTagged.place(tp),
+      id: TPat.rep_id(tp),
       kind,
       typ_kind,
     },
@@ -1758,7 +1758,7 @@ let keep_written =
         {
           name,
           in_term: name,
-          id: IdTagged.place(TPat.unwrap_parens(b)),
+          id: TPat.rep_id(TPat.unwrap_parens(b)),
           kind,
           typ_kind: TypKind.of_param_count(arity),
         },
@@ -2478,7 +2478,7 @@ let show_vars_in_applied =
            {
              node: TPat.rep_id(b),
              var,
-             bound_at: Some(IdTagged.place(b)),
+             bound_at: Some(TPat.rep_id(b)),
              shadowed: false,
            }
          )
@@ -2599,26 +2599,18 @@ let show_vars_in_applied =
     );
   let in_all_types = lazy(List.concat_map(tys, ~f=occurrences(ctx)));
   /* A tag shows the start of its site's id: three characters, or as many
-     more as tell apart the sites tagged under one written name. Two variables
-     can have one site: that of an implicit `poly` and that of the implicit
-     `typfun` in its definition are both written there. The second has a prime
-     after the id. */
+     more as tell apart the sites tagged under one written name. */
   let site_tag = {
-    let variables =
+    let tagged =
       Lazy.force(in_all_types)
       |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
            switch (bound_at) {
            | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
-             Some((var, id))
+             Some((TyVar.written(var), id))
            | Some(_)
            | None => None
            }
          )
-      |> ListUtil.dedup_f(((x, id), (y, id')) =>
-           TyVar.equal(x, y) && Id.equal(id, id')
-         );
-    let tagged =
-      List.map(variables, ~f=((x, id)) => (TyVar.written(x), id))
       |> List.dedup_and_sort(~compare=((_, id), (_, id')) =>
            Id.compare(id, id')
          );
@@ -2632,14 +2624,7 @@ let show_vars_in_applied =
           ~compare=String.compare,
         );
     let rec from = len => tells_apart(len) ? len : from(len + 1);
-    let start = start(from(3));
-    (x, id) => {
-      let earlier =
-        List.filter(variables, ~f=((_, id')) => Id.equal(id, id'))
-        |> List.findi(~f=(_, (y, _)) => TyVar.equal(x, y))
-        |> Option.value_map(~default=0, ~f=fst);
-      start(id) ++ String.make(earlier, '\'');
-    };
+    start(from(3));
   };
   /* How each of a type's variables shows, [site] giving where the program
      binds what the type or ctx binds under an id. */
@@ -2671,9 +2656,17 @@ let show_vars_in_applied =
       is_taken(written ++ tag)
       || List.mem(given, written ++ tag, ~equal=String.equal)
         ? free_tag(written, given, tag ++ "'") : tag;
-    /* The tag of each shadowed binding with no site. */
+    /* Assign primes across the whole display, so two types shown together
+       cannot give the same spelling to different implicit binders. */
     let primes =
-      List.fold(occurrences, ~init=[], ~f=(primes, occurrence) =>
+      List.fold(
+        /* An invalid id will be minted separately for each binder below. */
+        List.filter(Lazy.force(in_all_types), ~f=({ bound_at, _ }) =>
+          Option.exists(bound_at, ~f=Id.is_implicit)
+        )
+        @ occurrences,
+        ~init=[],
+        ~f=(primes, occurrence) =>
         !occurrence.shadowed
         || Option.is_some(site_of(occurrence))
         || List.Assoc.mem(primes, binding(occurrence), ~equal=same_binding)
@@ -2703,8 +2696,7 @@ let show_vars_in_applied =
             tag:
               switch (occurrence.shadowed, site) {
               | (false, Some(_) | None) => None
-              | (true, Some(id)) =>
-                Some("~" ++ site_tag(occurrence.var, id))
+              | (true, Some(id)) => Some("~" ++ site_tag(id))
               | (true, None) =>
                 List.Assoc.find(
                   primes,
@@ -2750,8 +2742,7 @@ let show_vars_in_applied =
       |> map_term(~f_typ=f, ~f_label=f)
       |> uniquify_ids;
     /* A binder's id is a site only if the program holds it: not the
-       temporary id, nor a builtin's, nor that of an implicit quantifier with
-       no place. A repeated binder's site is that of the binder it repeats. */
+       temporary id, nor a builtin's, nor an implicit quantifier's. A repeated binder's site is that of the binder it repeats. */
     let site = id => {
       let id = Option.value(Id.Map.find(repeats, id), ~default=id);
       Option.some_if(
@@ -2970,12 +2961,12 @@ let written_apart_by =
   let free_by = (map, node) => {
     let free = ref([]);
     let bound = ref([]);
-    let under = (binders: list(TPat.t), walk) => {
+    let under = (~members=[], binders: list(TPat.t), walk) => {
       let outside = bound^;
       bound :=
         List.concat_map(binders, ~f=flatten_tpat)
         |> List.filter_map(~f=TPat.tyvar_of_utpat)
-        |> (xs => xs @ bound^);
+        |> (xs => xs @ members @ bound^);
       let walked = walk();
       bound := outside;
       walked;
@@ -2995,7 +2986,20 @@ let written_apart_by =
                   free := [y, ...free^];
                 }
               );
-              under(typ_binders(ty), () => continue(ty));
+              /* Resolution gives mentions of a written signature's members
+                 their sites while the declarations keep their spelling.
+                 Those mentions are bound here, not names to avoid. */
+              let members =
+                switch (ty.term) {
+                | Sig(Open(items)) =>
+                  List.filter_map(
+                    Sig.declarations(items), ~f=((_, declared)) =>
+                    Option.map(declared, ~f=snd)
+                  )
+                /* Closed signatures use member references. */
+                | _ => []
+                };
+              under(~members, typ_binders(ty), () => continue(ty));
             }),
           ),
         node,
@@ -3588,10 +3592,19 @@ type normal_forms = {
   steps: ref(int),
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
-  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list((t, t)))),
-  /* Whether a type was nested past the limit on the way, and came back as it
-     is, which is not its normal form: nothing around it is kept then. */
-  gave_up: ref(bool),
+  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list(applied))),
+  /* How often a type was nested past the limit on the way, and came back as it
+     is, or one around such a type was found again. What is found while this
+     grows is no normal form. It is kept apart, for one call only (for_one_call):
+     from another place, the limit is further down. */
+  cuts: ref(int),
+  cut_reduced: TypWalk.visits(t),
+  cut_kept: TypWalk.visits(t),
+}
+and applied = {
+  arg: t,
+  given: t,
+  is_cut: bool,
 };
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
@@ -3600,7 +3613,20 @@ let new_normal_forms = (~all_names=true, ()): normal_forms => {
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
   applied: ObjectTable.create(),
-  gave_up: ref(false),
+  cuts: ref(0),
+  cut_reduced: TypWalk.visits(),
+  cut_kept: TypWalk.visits(),
+};
+
+/* Those to pass on in one call, of [forms] that outlive it. Applications are
+   found again by the hash of their arguments, which nothing drops, so they are
+   kept for one call too. */
+let for_one_call = (forms: normal_forms): normal_forms => {
+  ...forms,
+  applied: ObjectTable.create(),
+  cuts: ref(0),
+  cut_reduced: TypWalk.visits(),
+  cut_kept: TypWalk.visits(),
 };
 
 /* In the scope of a binder of these names. */
@@ -3609,6 +3635,8 @@ let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   reduced: TypWalk.under(names, forms.reduced),
   kept: TypWalk.under(names, forms.kept),
   applied: ObjectTable.create(),
+  cut_reduced: TypWalk.under(names, forms.cut_reduced),
+  cut_kept: TypWalk.under(names, forms.cut_kept),
 };
 
 /* Whether [ty] has a projection or an extension in it, or an application, which
@@ -4125,20 +4153,28 @@ and normalize =
   | TypeMember(_) =>
     normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
   }
-/* The normal form of [ty], found once. */
+/* The normal form of [ty], or what the limit leaves of it, found once. */
 and normalize_kept =
     (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
   let table = TypWalk.table_for([ty], apply ? forms.reduced : forms.kept);
+  let cut_table = () =>
+    TypWalk.table_for([ty], apply ? forms.cut_reduced : forms.cut_kept);
+  let before = forms.cuts^;
   switch (ObjectTable.find(table, ty)) {
   | Some(normal) => normal
   | None =>
-    let normal =
-      normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
-    if (! forms.gave_up^) {
+    switch (before > 0 ? ObjectTable.find(cut_table(), ty) : None) {
+    | Some(cut) =>
+      incr(forms.cuts);
+      cut;
+    | None =>
+      let normal =
+        normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
+      let table = forms.cuts^ == before ? table : cut_table();
       ObjectTable.set(table, ty, normal);
       ObjectTable.set(table, normal, normal);
-    };
-    normal;
+      normal;
+    }
   };
 }
 /* [arg], which the normal form [fn] is applied to, with what [fn] uses of it
@@ -4210,13 +4246,33 @@ and applied_once =
     let found = Hashtbl.find(of_fn, key) |> Option.value(~default=[]);
     /* The hash does not tell how a `?` came about. */
     switch (
-      List.find(found, ~f=((arg, _)) => Equality.syntactic.typ(arg, t2))
+      List.find(found, ~f=({ arg, _ }) => Equality.syntactic.typ(arg, t2))
     ) {
-    | Some((_, normal)) => Some(normal)
+    | Some({ given, is_cut, _ }) =>
+      if (is_cut) {
+        incr(forms.cuts);
+      };
+      Some(given);
     | None =>
+      let before = forms.cuts^;
       let given = give();
-      Option.iter(given, ~f=normal =>
-        Hashtbl.set(of_fn, ~key, ~data=[(t2, normal), ...found])
+      Option.iter(
+        given,
+        ~f=given => {
+          let is_cut = forms.cuts^ > before;
+          Hashtbl.set(
+            of_fn,
+            ~key,
+            ~data=[
+              {
+                arg: t2,
+                given,
+                is_cut,
+              },
+              ...found,
+            ],
+          );
+        },
       );
       given;
     };
@@ -4241,7 +4297,7 @@ and normalize_term =
   switch (term) {
   /* as in weak_head_normalize */
   | _ when rec_counter > 1000 =>
-    forms.gave_up := true;
+    incr(forms.cuts);
     ty;
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
@@ -4358,27 +4414,20 @@ let weak_head_normalize =
     ~apply?,
     ~recursive_names?,
     ~on_variable?,
-    ~forms?,
+    ~forms=?Option.map(forms, ~f=for_one_call),
     ctx,
     ty,
   );
 
-let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t => {
-  forms.gave_up := false;
+let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t =>
   normalize_kept(
     ~rec_counter=0,
     ~expand=_ => true,
     ~apply=true,
-    /* Applications are found again by the hash of their arguments, which nothing
-       drops, so they are kept for one type only. */
-    ~forms={
-      ...forms,
-      applied: ObjectTable.create(),
-    },
+    ~forms=for_one_call(forms),
     ctx,
     ty,
   );
-};
 let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
   normalize(
     ~expand?,
@@ -7462,10 +7511,13 @@ let rec print_written = (ty: t): string =>
     ++ String.concat(~sep="; ", List.map(~f=sig_item_str, Sig.items(s)))
     ++ " }";
   }
-and mpat_pretty_print = (mp: TermBase.MPat.t) =>
+/* In `M : A : B`, A ends where the next `:` begins, so it is written as the head
+   of a postfix form is. */
+and mpat_pretty_print = (~print_type=print_written, mp: TermBase.MPat.t) =>
   switch (IdTagged.term_of(mp)) {
   | Var(x) => x
-  | Asc(mp, t) => mpat_pretty_print(mp) ++ " : " ++ print_written(t)
+  | Asc(mp, t) =>
+    mpat_pretty_print(~print_type=print_head, mp) ++ " : " ++ print_type(t)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => "?"
