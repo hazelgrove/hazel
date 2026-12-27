@@ -267,6 +267,18 @@ let render_table: list((string, string)) = [
     {|Select([Value("b")], [Option([], "a"), Node("option", [], [Text(" b ")])])|},
     "select(option{selected=false}('a') option{selected=true}(' b '))",
   ),
+  (
+    {|Select([Value("a b")], [Option([], "a"), Node("option", [], [Text("a "), Span([], [Text(" b")])])])|},
+    "select(option{selected=false}('a') option{selected=true}('a ' span(' b')))",
+  ),
+  (
+    {|Select([Value("value")], [Option([], "a"), Option([BoolAttr("value", true)], "B")])|},
+    "select(option{selected=false}('a') option[value=value]{selected=true}('B'))",
+  ),
+  (
+    {|Select([Value("B")], [Option([], "a"), Option([BoolAttr("value", false)], "B")])|},
+    "select(option{selected=false}('a') option{selected=true}('B'))",
+  ),
   /* In an optgroup too. */
   (
     {|Select([Value("b")], [Option([], "a"), Node("optgroup", [Create("label", "g")], [Option([], "b")])])|},

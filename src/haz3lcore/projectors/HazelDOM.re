@@ -390,6 +390,18 @@ let valid_attr_name =
 let named = (k: string): option(string) =>
   valid_attr_name(k) ? Some(k) : None;
 
+let named_flag = arg => {
+  let* parts = unbox(Tuple(2), arg);
+  switch (parts) {
+  | [k, b] =>
+    let+ k = Option.bind(str(k), ~f=named)
+    and+ b = unbox(Atom(Bool), b);
+    (k, b);
+  /* Tuple(2) unboxes only to two parts. */
+  | _ => None
+  };
+};
+
 let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
@@ -413,15 +425,8 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
     mk((k, v));
   | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
   | NamedFlag =>
-    let* parts = unbox(Tuple(2), arg);
-    switch (parts) {
-    | [k, b] =>
-      let+ k = Option.bind(str(k), ~f=named)
-      and+ b = unbox(Atom(Bool), b);
-      b ? Attr.create(k, k) : Attr.empty;
-    /* Tuple(2) unboxes only to two parts. */
-    | _ => None
-    };
+    let+ (k, b) = named_flag(arg);
+    b ? Attr.create(k, k) : Attr.empty;
   | Handler(mk) => Some(mk(dom, arg))
   };
 };
@@ -647,6 +652,9 @@ let option_value = (attrs, text) => {
       | Some(("Create", Some(arg))) =>
         let* (name, value) = pair(arg);
         String.Caseless.equal(name, "value") ? Some(value) : None;
+      | Some(("BoolAttr", Some(arg))) =>
+        let* (name, present) = named_flag(arg);
+        present && String.Caseless.equal(name, "value") ? Some(name) : None;
       /* Other attribute constructors do not supply a custom value. */
       | _ => None
       }
@@ -669,27 +677,14 @@ let option_attrs = (chosen, a, text, attrs) =>
     @ [WebUtil.bool_property("selected", pick(option_value(a, text)))]
   };
 
-let option_label = kids =>
-  switch (items(kids)) {
-  | None => ""
-  | Some(children) =>
-    List.filter_map(children, ~f=child =>
-      switch (constructor_of(child)) {
-      | Some(("Text", Some(arg))) => str(arg)
-      /* Only text children provide a plain option label. */
-      | _ => None
-      }
-    )
-    |> String.concat
-  };
-
-/* ~parent is the namespace d's parent makes its children in; ~chosen the
-   Value of the Select that d is under, if any. */
+/* While drawing a custom option, collect descendant text in rendering
+   order. A nested span can contribute to its label just like direct text. */
 let rec read_elem =
         (
           dom: t,
           ~parent: namespace,
           ~chosen: option(string => bool),
+          ~label: option(Stdlib.Buffer.t),
           d: DHExp.t,
         )
         : option(Node.t) => {
@@ -705,12 +700,18 @@ let rec read_elem =
         );
       },
     );
-  let kids_of = (~parent, ~chosen, d) =>
-    Option.map(items(d), ~f=List.map(~f=render_in(dom, ~parent, ~chosen)));
+  let kids_of = (~parent, ~chosen, ~label=label, d) =>
+    Option.map(
+      items(d),
+      ~f=List.map(~f=render_in(dom, ~parent, ~chosen, ~label)),
+    );
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
   switch (kind, arg) {
-  | (Text, Some(arg)) => Option.map(str(arg), ~f=s => Node.text(s))
+  | (Text, Some(arg)) =>
+    let+ text = str(arg);
+    Option.iter(label, ~f=buf => Stdlib.Buffer.add_string(buf, text));
+    Node.text(text);
   | (Break, None) => Some(Node.br())
   | (Leaf(mk), Some(arg)) =>
     Option.map(attrs_of(~input=String.equal(name, "Input"), arg), ~f=mk)
@@ -773,18 +774,27 @@ let rec read_elem =
          made as HTML, a formula loses its layout, so it is a marked hole. */
       let* _ = String.equal(tag, "math") ? None : Some();
       let ns = namespace_of(~parent, tag);
-      let children = k;
-      let+ attrs = attrs_of(~input=String.Caseless.equal(tag, "input"), a)
-      and+ k = kids_of(~parent=kids_namespace(ns, tag), ~chosen, k);
-      switch (ns) {
-      | Html when String.Caseless.equal(tag, "option") =>
+      let* attrs = attrs_of(~input=String.Caseless.equal(tag, "input"), a);
+      let kids = kids_of(~parent=kids_namespace(ns, tag), ~chosen);
+      switch (ns, chosen) {
+      | (Html, Some(_)) when String.Caseless.equal(tag, "option") =>
+        let text = Stdlib.Buffer.create(32);
+        let+ nodes = kids(~label=Some(text), k);
         html_element(
           tag,
-          option_attrs(chosen, a, () => option_label(children), attrs),
-          k,
-        )
-      | Html => html_element(tag, attrs, k)
-      | Svg => Node.create_svg(tag, ~attrs, k)
+          option_attrs(chosen, a, () => Stdlib.Buffer.contents(text), attrs),
+          nodes,
+        );
+      | (Html, _) =>
+        let+ nodes =
+          kids(
+            ~label=String.Caseless.equal(tag, "script") ? None : label,
+            k,
+          );
+        html_element(tag, attrs, nodes);
+      | (Svg, _) =>
+        let+ nodes = kids(k);
+        Node.create_svg(tag, ~attrs, nodes);
       };
     /* Tuple(3) unboxes only to three parts. */
     | _ => None
@@ -794,16 +804,22 @@ let rec read_elem =
   };
 }
 and render_in =
-    (dom: t, ~parent: namespace, ~chosen: option(string => bool), d: DHExp.t)
+    (
+      dom: t,
+      ~parent: namespace,
+      ~chosen: option(string => bool),
+      ~label: option(Stdlib.Buffer.t),
+      d: DHExp.t,
+    )
     : Node.t =>
-  switch (read_elem(dom, ~parent, ~chosen, d)) {
+  switch (read_elem(dom, ~parent, ~chosen, ~label, d)) {
   | Some(node) => node
   | None => error_node(~parent)
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
 let render = (dom: t, d: DHExp.t): Node.t =>
-  render_in(dom, ~parent=Html, ~chosen=None, d);
+  render_in(dom, ~parent=Html, ~chosen=None, ~label=None, d);
 
 /* Whether a key event is aimed at a field whose text the user edits,
    which has shortcuts of its own, as its undo. :read-write is exactly
