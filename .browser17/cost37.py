@@ -51,7 +51,7 @@ def cpu():
 
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
-    p.evaluate('window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__checkSyntax37=null;window.__audit37=window.__verify37?{}:null')
+    p.evaluate('window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__checkSyntax37=null;window.__assertions37=[];window.__audit37=window.__verify37?{}:null')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -92,6 +92,7 @@ def session(b,policy,name,trial):
     cap=0
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
+       window.__assertions37=[];
        window.__identity37=v.includes('Identity');
        window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};
        window.__tails37=v.includes('Tail')?new Map():null;
@@ -125,7 +126,7 @@ def session(b,policy,name,trial):
         def run(kind,keys):
             r=step(p,kind,keys)
             if policy!='DefStatics' and not trial:
-                assert p.evaluate("!__checkSyntax37 || __checkSyntax37()"),'parser output changed'
+                assert p.evaluate("(!__checkSyntax37 || __checkSyntax37()) && __assertions37.every(f=>f())"),'parser output changed'
                 r['audit']=p.evaluate("Object.fromEntries(Object.entries(__audit37).map(([k,f])=>[k,f()]))")
                 print('AUDIT',policy,kind,r['cuts'],r['evaluated'],r['audit'])
             rows.append(r)
@@ -299,8 +300,12 @@ return m''')
 # Cache just the immediate tail of each top-level spine. The changed
 # literal can be replaced directly on both the final and finished maps.
 patch('bN=u,bM=0;for(;;){var','''tailKey37=EX[1]+"/"+aL(0,X(u)),cache37=globalThis.__tails37,
-prevTail37=cache37&&cache37.get(tailKey37),fast37=prevTail37 && (prevTail37.body===ko?(globalThis.__idStats37.identity++,true):(globalThis.__idStats37.fallback++,XD(prevTail37.body,ko))),
-bN=u,bM=0;for(;;){var''')
+prevTail37=cache37&&cache37.get(tailKey37),source37=globalThis.__source37,
+same37=prevTail37 && source37 && source37===prevTail37.source && globalThis.__idStats37.preserved,
+fast37=prevTail37 && (prevTail37.body===ko?(globalThis.__idStats37.identity++,true):same37?(globalThis.__idStats37.key=(globalThis.__idStats37.key||0)+1,true):(globalThis.__idStats37.fallback++,XD(prevTail37.body,ko))),
+bN=u,bM=0;
+if(same37 && globalThis.__audit37)globalThis.__assertions37.push(function(){return !!XD(prevTail37.body,ko)});
+for(;;){var''')
 patch('bN=iz;bM=iC}}var','''bN=iz;bM=iC;if(fast37)break}}var''')
 patch('bO=aT.length-1,pp=', 'bO=fast37?prevTail37.size:aT.length-1,pp=')
 patch('if(y)return r(y[1][2],aV,aT);','''if(y)return r(y[1][2],aV,aT);
@@ -317,7 +322,7 @@ patch('ct=c1i(bc[6],[0,t],[0,Y],n,[0,E],0,cs,ko,cr),cu=ct[1]', '''ct=(function()
     answer=[0,prevTail37.answer[1],prevTail37.answer[2],dst];
     globalThis.__tailsHit37++
   }else answer=c1i(bc[6],[0,t],[0,Y],n,[0,E],0,cs,ko,cr);
-  if(cache37 && bb)cache37.set(tailKey37,{body:ko,size:bO,ana:t,answer});
+  if(cache37 && bb)cache37.set(tailKey37,{source:source37,body:ko,size:bO,ana:t,answer});
   return answer
 })(),cu=ct[1]''')
 
@@ -340,7 +345,7 @@ body37=src[lo37:hi37]
 finish37=body37.split('})(),cu=ct[1]',1)[1]
 prefix37=body37.split('}else answer=c1i(',1)[0].split('ct=(function(){',1)[1].strip()
 patch(body37+'return kz;', '''finishBody37=function(ct){
-  if(cache37 && bb)cache37.set(tailKey37,{body:ko,size:bO,ana:t,answer:ct});
+  if(cache37 && bb)cache37.set(tailKey37,{source:source37,body:ko,size:bO,ana:t,answer:ct});
   var cu=ct[1]'''+finish37+'''return kz;};
   '''+prefix37+'''
     return finishBody37(answer)
@@ -356,7 +361,8 @@ patch('b=b7F(a[8]),d=fK.__nested?1:0,h=dsE[1];','''raw37=b7F(a[8]),term37=raw37,
 if(globalThis.__identity37 && globalThis.__idStats37 && raw37[1][0]===16){
   var old37=globalThis.__parsed37,right37=zip37[2][1][2],parent37=zip37[2][2],stats37=globalThis.__idStats37;
   var rhs37=raw37[1][2],body37=raw37[1][3];
-  if(old37 && XD(old37.term[2],raw37[2]) && XD(old37.term[1][1],raw37[1][1]) &&
+  if(old37 && old37.raw===raw37){term37=old37.term;stats37.repeat=(stats37.repeat||0)+1}
+  else if(old37 && XD(old37.term[2],raw37[2]) && XD(old37.term[1][1],raw37[1][1]) &&
       !XD(old37.term[1][2],rhs37)){
     stats37.changed++;
     // The cursor sits inside the RHS of the outer let. The sibling
@@ -388,7 +394,8 @@ if(globalThis.__identity37 && globalThis.__idStats37 && raw37[1][0]===16){
       }
     }
   }
-  globalThis.__parsed37={term:term37,right:right37,parent:parent37}
+  globalThis.__parsed37={term:term37,raw:raw37,right:right37,parent:parent37}
+  globalThis.__source37=parent37 && !parent37[2] && parent37[1][2][2]
 }
 
 var b=term37,d=fK.__nested?1:0,h=dsE[1];''')
