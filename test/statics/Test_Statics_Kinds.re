@@ -488,6 +488,53 @@ module Gen = {
     entries: [],
   };
 
+  /* Name a definition locally or take it out of a module. */
+  let named = (d, m, from_module) =>
+    from_module
+      ? (Module(m, [d]), Entry(Var(m), d.name))
+      : (Alias(d), Var(d.name));
+
+  /* Each choice preserves the given closed type, so a client can compare
+     programs without asking normalization what their types mean. */
+  type spelling =
+    | AliasName
+    | Application
+    | Member
+    | Field
+    | Extension
+    | RecursiveEntry;
+
+  let spell = (form, index, t, rs) => {
+    let suffix = string_of_int(index);
+    let name = "T" ++ suffix;
+    let bind = (def, in_module) => {
+      let (item, ref_) =
+        named(
+          {
+            name,
+            params: [],
+            def,
+            kind: Type,
+          },
+          "M" ++ suffix,
+          in_module,
+        );
+      ([item], ref_);
+    };
+    switch (form) {
+    | AliasName => bind(t, false)
+    | Member => bind(t, true)
+    | Application => ([], Ap(Abs(["u"], Var("u")), [Some(t)]))
+    | Field =>
+      let (items, a) = bind(Record([("a", t)]), false);
+      (items, Entry(a, "a"));
+    | Extension =>
+      let extended = Extend(Record([("a", Int)]), Record([("b", t)]));
+      ([], Entry(extended, "b"));
+    | RecursiveEntry => ([], recursive_entry(t, rs))
+    };
+  };
+
   /* Draw a recursive operand and an entry of it. A guarded reference can
      return to that very entry. Exercise both written and named binders. */
   let entry_program = rs => {
@@ -514,10 +561,7 @@ module Gen = {
         def,
         kind,
       };
-      let (decl, operand) =
-        bool(rs)
-          ? (Alias(d), Var("A"))
-          : (Module("M", [d]), Entry(Var("M"), "A"));
+      let (decl, operand) = named(d, "M", !bool(rs));
       let t = apply(operand, terminal);
       [decl, Annotation(Entry(t, "x")), Annotation(Entry(t, "y"))];
     };
