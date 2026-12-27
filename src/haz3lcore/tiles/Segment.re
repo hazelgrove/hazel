@@ -571,6 +571,18 @@ and remold_typ_uni =
       /* Such as the `;` after `type T = Int` in a module, which the parent
          reads. */
       | None => (acc, shape, seg)
+      /* After the type of a declared module, () would be a call in
+         expression position. Read it as it will be read after the
+         signature separator. Names still belong to the type. */
+      | Some(t)
+          when
+            parent_sorts == [Sort.MPat, Sig]
+            && shape == Convex
+            && Tile.is_empty_tuple_shaped(t) => (
+          acc,
+          shape,
+          seg,
+        )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       /* An infix operator, so what comes before it is convex: a type, or
          the hole a missing one gets. */
@@ -963,7 +975,10 @@ and remold_mpat_uni =
       )
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
-      | None when is_unmolded(t) =>
+      | None
+          when
+            is_unmolded(t)
+            && (shape != Convex || fst(Tile.shapes(t)) != Convex) =>
         remold_mpat_uni(
           [hd, ...acc],
           snd(Tile.shapes(t)),

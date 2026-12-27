@@ -58,14 +58,14 @@ let is_normal_form = (any: Any.t): bool => {
 /* [e] with each type variable, at a binder or a use, one of
    Test_Typ.shadowing_pool, which has renamings that clash. Terms are
    generated with written names only. */
-let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
+let with_shadowing = (e: Any.t, seed: int): Any.t => {
   let rand = Stdlib.Random.State.make([|seed|]);
   let draw = () =>
     QCheck.Gen.generate1(
       ~rand,
       QCheck.Gen.oneof_list(Test_Typ.shadowing_pool),
     );
-  Language.Exp.map_term(
+  Language.Any.map_term(
     ~f_typ=
       (continue, t) =>
         Option.is_some(Language.Typ.var_of(t))
@@ -92,14 +92,14 @@ let normal_form_tests =
     "the form of a term is a normal form",
     QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ~size=8, ()), QCheck.int),
     ((e, seed)) =>
-    is_normal_form(Exp(e)) && is_normal_form(Exp(with_shadowing(e, seed)))
+    is_normal_form(Exp(e)) && is_normal_form(with_shadowing(Exp(e), seed))
   )
   /* Shallow expressions seldom contain a compound pattern or type. */
   @ QuickAndSlow.law(
       ~quick=200,
       ~count=500,
       "the forms of patterns and types are normal",
-      QCheck.pair(
+      QCheck.triple(
         MenhirParser.AST.(
           QCheck.make(
             ~print=show_pat,
@@ -108,12 +108,15 @@ let normal_form_tests =
           )
         ),
         QCheck_Util.arb_typ_full(~fuel=2, ~size=3, ()),
+        QCheck.int,
       ),
-      ((p, t)) => {
+      ((p, t, seed)) => {
         let p =
           MenhirParser.Conversion.Pat.of_menhir_ast(p)
           |> Grammar.map_pat_annotation(_ => IdTagged.IdTag.fresh());
-        is_normal_form(Pat(p)) && is_normal_form(Typ(t));
+        List.for_all([Grammar.Pat(p), Grammar.Typ(t)], ~f=term =>
+          is_normal_form(term) && is_normal_form(with_shadowing(term, seed))
+        );
       },
     )
   @ QuickAndSlow.law(
@@ -801,6 +804,25 @@ let postfix_unit_test =
 let tests = (
   "Printed",
   [
+    test_case(
+      "Bad sum entries and a singleton tuple have normal forms",
+      `Quick,
+      () => {
+        let fresh = Language.Typ.fresh;
+        let a = Typ.var("A");
+        let parens = t => fresh(Parens(t));
+        let bad = t => Typ.sum([BadEntry(t)]);
+        List.iter(
+          [
+            bad(parens(a)),
+            bad(fresh(TypParamAp(a, parens(parens(Typ.int()))))),
+            fresh(Prod([Unlabeled(parens(Typ.int()))])),
+          ],
+          ~f=t =>
+          check(bool, Language.Typ.show(t), true, is_normal_form(Typ(t)))
+        );
+      },
+    ),
     test_case(
       "A changed type hole keeps adjacent missing operators", `Quick, () =>
       List.iter(

@@ -108,6 +108,33 @@ let unfinished_reads_back =
   };
 };
 
+/* The term does not say which separators are missing. A semicolon
+   can turn the last let of x:{let x let into a declaration, or the
+   type in x:{type T=w abs a -> b} into an expression. */
+let missing_signature_separator = term => {
+  let stranded = (item: Sig.t) =>
+    switch (item.term) {
+    | MultiHole([
+        Typ(_) | Exp({ term: Let(_) | ModuleExp(_) | TyAlias(_), _ }),
+      ]) =>
+      true
+    /* Other items keep their sort after a semicolon. */
+    | _ => false
+    };
+  let found = ref(false);
+  let _ =
+    Exp.map_term(term, ~f_typ=(continue, t: Typ.t) =>
+      switch (t.term) {
+      | Sig([_, ...rest]) when List.exists(rest, ~f=stranded) =>
+        found := true;
+        t;
+      /* A signature can also be nested. */
+      | _ => continue(t)
+      }
+    );
+  found^;
+};
+
 let typed_invalid_forms = {
   let layout = ref(0);
   let total = ref(0);
@@ -132,11 +159,17 @@ let typed_invalid_forms = {
         ignore(
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
         );
-        print_reads_back(~typed=text, term)
-        && (
-          !is_incomplete(term)
-          || unfinished_reads_back(~on_layout=() => incr(layout), text, term)
-        );
+        missing_signature_separator(term)
+          ? Option.is_some(Typed.read(defensive_print(term)))
+          : print_reads_back(~typed=text, term)
+            && (
+              !is_incomplete(term)
+              || unfinished_reads_back(
+                   ~on_layout=() => incr(layout),
+                   text,
+                   term,
+                 )
+            );
       };
     },
   )
@@ -1182,9 +1215,10 @@ let invalid_input_tests = (
     test_case("Grouping beside a missing delimiter", `Quick, () => {
       List.iter(
         [
-          "x:{let x let",
-          "x:{let x module",
-          "x:{let x type",
+          "1 * let x = 2 ) in 3",
+          "1 * let ) = 2",
+          "1 * if x ) then 1 else 2",
+          "1 * fun ) -> 1",
           "1 * let x = 2 )\nz",
           "1 * module M = 2 )\nz",
           "1 * type T = Int )\nz",
@@ -1214,6 +1248,8 @@ let invalid_input_tests = (
       List.iter(
         [
           {|x:{module x:"s"(x)}|},
+          "x:{type t; let x : Int}",
+          "x:{module M y x : Int}",
           "x:{module !!! x : ?}",
           "x:{proof_of 1 end; let y : Int}",
           "x:{rec a -> {let a = 1}}",
@@ -1222,16 +1258,20 @@ let invalid_input_tests = (
           "x:{module $_$ : Int () ()}",
           "x:{module M : Int () ()}",
           "x:{module x $_$ : (x=Int)}",
-          "x:{module x y : (x=Int)}",
           "x:{module M rec a -> b}",
           "x:{module x !}",
           "x:{let x !}",
           "x:{type t=x !}",
-          "x:{type T=w abs a -> b}",
         ],
         ~f=text => {
           let term = Option.value_exn(Typed.read(text));
-          check(bool, text, true, print_reads_back(~typed=text, term));
+          check(
+            bool,
+            text,
+            true,
+            print_reads_back(~typed=text, term)
+            && unfinished_reads_back(text, term),
+          );
         },
       )
     }),

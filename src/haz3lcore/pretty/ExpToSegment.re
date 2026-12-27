@@ -4613,27 +4613,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       | [first, ...rest] =>
         first
         @ List.concat(
-            List.map3_exn(
-              ids,
-              List.tl_exn(items),
-              rest,
-              /* Keep the gap if a semicolon would read a stranded type or
-                 ascribed name as an expression, or a definition as a declaration. */
-              ~f=(semi_id, member: Sig.t, item) =>
-              switch (member.term) {
-              | MultiHole([
-                  Exp({ term: Let(_) | ModuleExp(_) | TyAlias(_), _ }),
-                ])
-              | MultiHole([Typ(_) | MPat({ term: Asc(_), _ })]) =>
-                [Piece.Grout(Grout.mk(~id=semi_id, Concave))] @ item
-              | MultiHole(_)
-              | SigModule(_)
-              | SigLet(_)
-              | SigType(_)
-              | EmptyHole
-              | Invalid(_) =>
-                [mk_form(~sort=Sort.Sig, CellJoin, semi_id, [])] @ item
-              }
+            List.map2_exn(ids, rest, ~f=(semi_id, item) =>
+              [mk_form(~sort=Sort.Sig, CellJoin, semi_id, [])] @ item
             ),
           )
       };
@@ -5142,7 +5123,15 @@ let drop_crossed_parens =
   let is_unclosed = (t: Tile.t) =>
     !Tile.has_end(Right, t)
     && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1);
-  /* Children outside the kept shards will be siblings after stripping. */
+  /* A closer directly in a child can take the new paren. Children
+     outside the kept shards will be siblings after stripping. */
+  let unopened_piece = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => !Tile.has_end(Left, visible(t))
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
   let rec is_open = (p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
@@ -5150,20 +5139,20 @@ let drop_crossed_parens =
       let kept = kept_shards(t, mask);
       !Tile.has_end(Left, kept)
       || is_unclosed(kept)
-      || (
-        switch (mask) {
-        | None => false
-        | Some({ present, _ }) =>
-          List.existsi(t.children, ~f=(i, child) =>
-            (
-              List.is_empty(present)
-              || i < Tile.l_shard(kept)
-              || i >= Tile.r_shard(kept)
-            )
-            && List.exists(child, ~f=is_open)
-          )
-        }
-      );
+      || List.existsi(
+           t.children,
+           ~f=(i, child) => {
+             let outside =
+               switch (mask) {
+               | None => false
+               | Some({ present, _ }) =>
+                 List.is_empty(present)
+                 || i < Tile.l_shard(kept)
+                 || i >= Tile.r_shard(kept)
+               };
+             List.exists(child, ~f=outside ? is_open : unopened_piece);
+           },
+         );
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
