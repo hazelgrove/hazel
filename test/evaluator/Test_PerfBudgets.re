@@ -45,7 +45,8 @@ let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
 
 type work_kind =
   | Steps
-  | Nodes;
+  | Nodes
+  | Bytes;
 
 let within_budget =
     (name: string, ~what=Steps, ~budget: int, count: int): unit => {
@@ -53,6 +54,7 @@ let within_budget =
     switch (what) {
     | Steps => "steps"
     | Nodes => "nodes"
+    | Bytes => "bytes"
     };
   /* in the test's log, so a run shows where each count stands */
   Printf.printf("PERF %s: %d %s (budget %d)\n", name, count, what, budget);
@@ -793,9 +795,47 @@ let waiting_code_test = () =>
     },
   );
 
+/* The worker sends the cache both ways. Leave a new entry behind at
+   each edit, including descendants of a result reused as a whole. */
+let cache_size_test = () => {
+  let bytes = cache => String.length(Stdlib.Marshal.to_string(cache, []));
+  let exp =
+    AtOnce.exp(
+      String.concat(
+        ~sep=" ",
+        List.init(60, ~f=i => Printf.sprintf("let x%d = %d + 1 in", i, i)),
+      )
+      ++ " 0",
+    );
+  let (_, first, _) = work(exp);
+  let rec edit = (n, exp, prev) =>
+    if (n == 0) {
+      prev;
+    } else {
+      let line = Printf.sprintf("let y%d = x0 + %d in 0", n, n);
+      let exp = Test_Evaluator_Incremental.replace_last_line(~line, exp);
+      let (_, cache, _) = work(~prev, exp);
+      edit(n - 1, exp, cache);
+    };
+  let last = edit(20, exp, first);
+  check(
+    bool,
+    "definitions reused",
+    true,
+    Test_Evaluator_Incremental.has_reuse(last),
+  );
+  within_budget(
+    "Cache after edits",
+    ~what=Bytes,
+    ~budget=42000,
+    bytes(last),
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
+    test_case("Cache size after edits", `Quick, cache_size_test),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
