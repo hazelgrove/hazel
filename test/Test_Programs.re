@@ -106,6 +106,21 @@ let tests = (
       `Quick,
       test_edited_ids,
     ),
+    Alcotest.test_case(
+      "An edited partial application reads back as printed",
+      `Quick,
+      () => {
+        let exp = Programs.parse("(fun (x : Int, y : Int) -> x + y)(_, 2)");
+        let edited = ProgramEdits.apply(Misplace(15), exp);
+        let printed = Programs.show(edited);
+        Alcotest.check(
+          Alcotest.bool,
+          printed,
+          true,
+          Exp.fast_equal(edited, Programs.parse(printed)),
+        );
+      },
+    ),
     ...promise_law,
   ],
 );

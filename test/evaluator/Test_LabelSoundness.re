@@ -66,10 +66,9 @@
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
-   The programs are not drawn from `Programs`, which has no partial
-   applications and no labels in another order than their type, and does not
-   give the second program that a law compares with: the same with a type
-   unknown, a hole filled or a label left out. */
+   These generators give both programs a law compares, one with a type
+   unknown, a hole filled or a label left out. `Programs` draws partial
+   applications and reordered labels but does not supply that second program. */
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
