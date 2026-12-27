@@ -133,9 +133,10 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
 };
 
 /* regrout's sibling half, which the sparse path runs on a caret window
-   with true boundary shapes; d is the caret's side of the grout */
+   with true boundary shapes. For an Outer caret, d chooses the side of new grout. */
 let regrout_siblings =
     (
+      ~caret: CaretBase.t,
       d: Direction.t,
       ~l_shape: option(Nib.Shape.t)=?,
       ~r_shape: option(Nib.Shape.t)=?,
@@ -189,12 +190,21 @@ let regrout_siblings =
       };
     };
   };
-  (pre @ trim_l, trim_r @ suf);
+  /* Inner indexes the token immediately to the right. Keep any grout
+     inserted before that token to the left of the caret, even when a
+     rescan has just turned the token into a delimiter. */
+  switch (caret, trim_r) {
+  | (Inner(_), [Grout(_) as g, ...rest]) => (
+      pre @ trim_l @ [g],
+      rest @ suf,
+    )
+  | _ => (pre @ trim_l, trim_r @ suf)
+  };
 };
 
-let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
+let regrout = (~caret, d: Direction.t, { siblings, ancestors }: t): t => {
   let ancestors = Ancestors.regrout(ancestors);
-  let siblings = regrout_siblings(d, siblings);
+  let siblings = regrout_siblings(~caret, d, siblings);
   {
     siblings,
     ancestors,
@@ -286,45 +296,50 @@ let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
 /* Move the shards of `a` that stand among the text inside it, and what is
  * beyond them, into `a`. None if there are none. */
 let absorb =
-    (a: Ancestor.t, sibs: Siblings.t): option((Ancestor.t, Siblings.t)) => {
-  let flatten_match =
-    Aba.fold_right(
-      (t: Tile.t, kid, (shards, kids)) =>
-        Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
-      (t: Tile.t) => Aba.mk(t.shards, t.children),
-    );
-  let (match_l, match_r) =
-    sibs |> Siblings.split_by_matching(a.id) |> Tuple2.map(~f=Aba.trim);
-  let (shards_l, shards_r) = a.shards;
-  let (kids_l, kids_r) = a.children;
-  let (shards_l, kids_l, l) =
-    switch (match_l) {
-    | None => (shards_l, kids_l, fst(sibs))
-    | Some((outer_l, match_l, inner_l)) =>
-      let (shards, kids) = flatten_match(match_l);
-      (shards_l @ shards, kids_l @ [outer_l, ...kids], inner_l);
+    (a: Ancestor.t, sibs: Siblings.t): option((Ancestor.t, Siblings.t)) =>
+  /* A complete parent has no shard among its children. Avoid
+     splitting both sibling lists on every move within it. */
+  if (Tile.is_complete(Ancestor.zip([], a))) {
+    None;
+  } else {
+    let flatten_match =
+      Aba.fold_right(
+        (t: Tile.t, kid, (shards, kids)) =>
+          Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
+        (t: Tile.t) => Aba.mk(t.shards, t.children),
+      );
+    let (match_l, match_r) =
+      sibs |> Siblings.split_by_matching(a.id) |> Tuple2.map(~f=Aba.trim);
+    let (shards_l, shards_r) = a.shards;
+    let (kids_l, kids_r) = a.children;
+    let (shards_l, kids_l, l) =
+      switch (match_l) {
+      | None => (shards_l, kids_l, fst(sibs))
+      | Some((outer_l, match_l, inner_l)) =>
+        let (shards, kids) = flatten_match(match_l);
+        (shards_l @ shards, kids_l @ [outer_l, ...kids], inner_l);
+      };
+    let (shards_r, kids_r, r) =
+      switch (match_r) {
+      | None => (shards_r, kids_r, snd(sibs))
+      | Some((inner_r, match_r, outer_r)) =>
+        let (shards, kids) = flatten_match(match_r);
+        (shards @ shards_r, kids @ [outer_r, ...kids_r], inner_r);
+      };
+    switch (match_l, match_r) {
+    | (None, None) => None
+    | (Some(_), _)
+    | (_, Some(_)) =>
+      Some((
+        {
+          ...a,
+          shards: (shards_l, shards_r),
+          children: (kids_l, kids_r),
+        },
+        (l, r),
+      ))
     };
-  let (shards_r, kids_r, r) =
-    switch (match_r) {
-    | None => (shards_r, kids_r, snd(sibs))
-    | Some((inner_r, match_r, outer_r)) =>
-      let (shards, kids) = flatten_match(match_r);
-      (shards @ shards_r, kids @ [outer_r, ...kids_r], inner_r);
-    };
-  switch (match_l, match_r) {
-  | (None, None) => None
-  | (Some(_), _)
-  | (_, Some(_)) =>
-    Some((
-      {
-        ...a,
-        shards: (shards_l, shards_r),
-        children: (kids_l, kids_r),
-      },
-      (l, r),
-    ))
   };
-};
 
 let reassemble_parent = (rs: t): t =>
   switch (rs.ancestors) {

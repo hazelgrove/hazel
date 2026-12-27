@@ -10,9 +10,7 @@ open Haz3lcore;
    - Deleting the middle of `end`, `then` or `else` leaves the caret in a token
      that is gone: no program here has `case` or `if`.
    - Backspace by word inside the token after a projector takes the projector:
-     see keeps_projector.
-   - Formatting with a part of a word selected moves the caret: no edit here
-     formats. */
+     see keeps_projector. */
 
 let programs = [|
   "let abx = 1 in 22 + abx",
@@ -22,6 +20,8 @@ let programs = [|
   "f(abc, \"st\")",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
+  "module M = {let x = 1; let y = 2} in M.y",
+  "module M : {let x : Int} = {let x = 2} in M.x",
 |];
 
 let inner_caret = (z: Zipper.t): option(int) =>
@@ -50,8 +50,10 @@ let deletions = [
 ];
 /* With something selected, Cut and every deletion delete just that. */
 let selection_deletions = [Action.Destruct(Line(Left)), ...deletions];
-let unselecting: list(Action.t) = [
+let caret_edits: list(Action.t) = [
   Unselect,
+  Format(Pretty),
+  Format(Spacing),
   Project(SetIndicated(Specific(Fold))),
   Probe(ToggleManual),
 ];
@@ -62,7 +64,7 @@ let faults = (z: Zipper.t): list(string) => {
   let after = (a, fault) => Action.show(a) ++ ": " ++ fault;
   let caret_faults =
     List.filter_map(
-      next(unselecting @ (selected ? selection_deletions : deletions)),
+      next(caret_edits @ (selected ? selection_deletions : deletions)),
       ~f=((a, z)) =>
       Option.map(caret_fault(z), ~f=after(a))
     );
@@ -109,7 +111,7 @@ let faults = (z: Zipper.t): list(string) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=3,
     ~count=1000,
     "edits keep the caret in a token, and delete what is selected or next",
     QCheck.pair(
@@ -167,4 +169,199 @@ let delete_suffix =
     },
   );
 
-let tests = ("Editing.Selections", [delete_suffix, ...law]);
+/* Select All must reach the same end with the same pieces as a selection
+   extended from the start, also from a selection across delimiters.
+   Reassembly can mint fresh grout. */
+let all_is_walked = (z: Zipper.t): bool => {
+  let all = Select.all(z);
+  let walked = z |> Zipper.unselect |> Move.to_start |> Select.to_end;
+  let without_content = (z: Zipper.t) => {
+    ...z,
+    selection: {
+      ...z.selection,
+      content: [],
+    },
+  };
+  Segment.equiv_mod_grout(all.selection.content, walked.selection.content)
+  && Zipper.equal(without_content(all), without_content(walked));
+};
+
+let select_all_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=1000,
+    "Select All gives what extending from the start does",
+    Test_RoundtripFuzz.edits_of(programs),
+    ((start, _, _) as case) => {
+      let (actions, z) =
+        Test_RoundtripFuzz.(
+          edited(programs, ~edit=n => [wide_action_of(n)], case)
+        );
+      all_is_walked(z)
+      || QCheck.Test.fail_reportf(
+           "%s, after %s: `%s`",
+           programs[start],
+           String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+           text(z),
+         );
+    },
+  );
+
+/* `{let }y = 1 in y`: the braces cut the `let` off from its `=` and `in`. Not
+   by Test_Editing.perform, which makes the term: that fails for this program. */
+let select_all_crossing = () => {
+  let z =
+    List.fold(
+      [
+        Action.Select(Resize(Local(Left, ByToken))),
+        Select(Resize(Local(Left, ByToken))),
+        Insert("{"),
+      ],
+      ~init=
+        Test_Editing.perform(
+          Zipper.init(),
+          Test_Editing.mk("let ¦y = 1 in y"),
+        ),
+      ~f=Test_RoundtripFuzz.apply,
+    );
+  Alcotest.(check(string))("program", "{let }y = 1 in y", text(z));
+  Alcotest.(check(bool))("as walked", true, all_is_walked(z));
+};
+
+/* A selection that already reaches the start, made by going left. */
+let select_all_from_start = (): unit =>
+  List.iter(
+    ["fun x -> x¦", "1 + ¦23 + 4", "let abx = 1 in ¦22 + abx", "(1, 2)¦"],
+    ~f=program => {
+      let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(program));
+      let whole = text(z);
+      let z =
+        Test_Editing.perform(z, [Select(Resize(Start)), Select(All)]);
+      Alcotest.(check(string))(
+        program,
+        whole,
+        Test_RoundtripFuzz.print_g(z.selection.content),
+      );
+    },
+  );
+
+/* Replacing the space before "in" gives i|in. Deleting the second i
+   restores the delimiter and the hole before it. The caret stays at i|n. */
+let delete_inside_joined_token = () => {
+  let start =
+    Option.value_exn(Parser.to_zipper(~root=Exp, "let abx = 1 in 22 + abx"));
+  let moves = List.init(9, ~f=_ => Action.Move(Local(Left, ByToken)));
+  let actions: list(Action.t) = [
+    Destruct(Local(Right, ByToken)),
+    Select(Resize(Local(Right, ByChar))),
+    Insert("i"),
+    Select(Resize(Local(Right, ByChar))),
+    Destruct(Line(Left)),
+  ];
+  let z =
+    List.fold(moves @ actions, ~init=start, ~f=Test_RoundtripFuzz.apply);
+  Alcotest.(check(string))("program", "let abx = in 22 + abx", text(z));
+  Alcotest.(check(option(string)))(
+    "token",
+    Some("in"),
+    Zipper.caret_token(z),
+  );
+  Alcotest.(check(option(int)))(
+    "between i and n",
+    Some(0),
+    inner_caret(z),
+  );
+};
+
+/* The anchor is just before the closing #. Extending the selection of x
+   to the left edge includes the opening # and leaves that anchor alone. */
+let extend_inside_comment = () => {
+  let z =
+    Test_Editing.perform(
+      Option.value_exn(Parser.to_zipper(~root=Exp, "x")),
+      [
+        Select(All),
+        Insert("#"),
+        Move(Local(Left, ByChar)),
+        Select(Resize(Local(Left, ByChar))),
+      ],
+    );
+  /* Extending to the start of the line also takes the leading hole. */
+  let selected = (z: Zipper.t) =>
+    Zipper.trim_selected_text(
+      z,
+      Test_RoundtripFuzz.print_g(z.selection.content),
+    );
+  Alcotest.(check(string))("selected character", "x", selected(z));
+  List.iter(
+    [
+      Action.Select(Resize(Local(Left, ByToken))),
+      Select(Resize(Line(Left))),
+    ],
+    ~f=action => {
+      let z = Test_Editing.perform(z, [action]);
+      Alcotest.(check(string))(Action.show(action), "#x", selected(z));
+      Alcotest.(check(option(int)))(
+        "at the left edge",
+        None,
+        inner_caret(z),
+      );
+    },
+  );
+};
+
+/* Formatting a word leaves the selected characters alone, in either
+   direction. The next edit must replace only those characters. */
+let format_word = () =>
+  List.iter(
+    ["s§f¦1", "s¦f§1"],
+    ~f=marked => {
+      let z = Test_Editing.mk_zipper(marked);
+      List.iter(
+        [Action.Format(Pretty), Format(Spacing)],
+        ~f=format => {
+          let formatted = Test_Editing.perform(z, [format]);
+          Alcotest.(check(string))(
+            Action.show(format),
+            marked,
+            Test_Editing.printer(formatted),
+          );
+          let edited = Test_Editing.perform(formatted, [Insert("=")]);
+          Alcotest.(check(string))("replace f", "s=1", text(edited));
+        },
+      );
+    },
+  );
+
+let tests = (
+  "Editing.Selections",
+  [
+    delete_suffix,
+    Alcotest.test_case(
+      "format a selected part of a word",
+      `Quick,
+      format_word,
+    ),
+    Alcotest.test_case(
+      "Select All after selecting back to the start",
+      `Quick,
+      select_all_from_start,
+    ),
+    Alcotest.test_case(
+      "Select All with a form that crosses another",
+      `Quick,
+      select_all_crossing,
+    ),
+    Alcotest.test_case(
+      "delete inside a joined token (#3574)",
+      `Quick,
+      delete_inside_joined_token,
+    ),
+    Alcotest.test_case(
+      "extend a character selection to the start of a comment (#3574)",
+      `Quick,
+      extend_inside_comment,
+    ),
+    ...law @ select_all_law,
+  ],
+);

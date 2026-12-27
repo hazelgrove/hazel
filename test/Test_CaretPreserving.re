@@ -24,6 +24,10 @@ let tests = [
       roundtrip(~name="caret only", "1 + ¦2"),
       roundtrip(~name="token selected at EOF, focus left", "1 + ¦2§"),
       roundtrip(~name="token selected at EOF, focus right", "1 + §2¦"),
+      roundtrip(
+        ~name="inner anchor and focus with neighbors",
+        "1 + s§f¦1 + 2",
+      ),
       roundtrip(~name="char selected at EOF", "ab¦c§"),
       roundtrip(~name="selection mid-buffer", "1 ¦+§ 2"),
       roundtrip(~name="selection at buffer start", "¦1§ + 2"),

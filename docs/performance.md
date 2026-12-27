@@ -469,7 +469,8 @@ evaluation after that edit with the cache of the first, and `unfinished`, a `(`
 typed there and the term made after it, which completes the item it is in. A
 family whose programs the fast parser cannot read may count only statics
 (`statics_only`), and one that grows a value rather than its text only `eval`
-(`eval_only`).
+(`eval_only`). `let chain` and `list` also count single passes that the page
+makes and these stages leave out, such as selecting all and formatting a result.
 
 The `probe display` family starts with values. It varies the number of
 samples at width 20 and the width of lists of numbers, strings and records.

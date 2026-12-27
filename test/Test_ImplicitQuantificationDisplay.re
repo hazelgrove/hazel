@@ -177,7 +177,6 @@ let render_eval_result =
       ~settings=globals.settings.core,
       ~queue_worker=None,
       ~pinned=None,
-      ~is_edited=true,
       st,
       Web.EvalResult.Model.init,
     );

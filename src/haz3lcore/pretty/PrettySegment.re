@@ -1105,14 +1105,18 @@ and split_at_semi_multi =
    in Group (waterfall layout) still recurse, but their depth is bounded
    by term nesting rather than segment length. */
 and segment_to_doc = (s: doc_context, pieces: list(Piece.t)): doc =>
-  seg_loop(s, [], pieces)
+  seg_loop(~multi=split_at_semi_multi(pieces), s, [], pieces)
 
 /* Wrap accumulated prefix docs (reversed) around the terminal doc */
 and seg_finish = (acc_rev: list(doc), last: doc): doc =>
   List.fold_left(~f=(acc, d) => Cat(d, acc), ~init=last, acc_rev)
 
+/* Look for an item boundary only at the start of the segment and
+   just after a semicolon. Once we reach the comma and infix cases the
+   whole remaining suffix is known to be free of semicolons. */
 and seg_loop =
-    (s: doc_context, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
+    (~multi=None, s: doc_context, acc_rev: list(doc), pieces: list(Piece.t))
+    : doc =>
   switch (pieces) {
   | [] => seg_finish(acc_rev, Empty)
   | [p] =>
@@ -1134,8 +1138,8 @@ and seg_loop =
      independent layout group, so hard breaks after later semis can't
      force it to explode. (Without this, the first tile's body-doc
      swallows the whole remaining item list.) */
-  | _ when Option.is_some(split_at_semi_multi(pieces)) =>
-    let (item, semi, after) = Option.value_exn(split_at_semi_multi(pieces));
+  | _ when Option.is_some(multi) =>
+    let (item, semi, after) = Option.value_exn(multi);
     seg_finish(
       acc_rev,
       cats([
@@ -1162,7 +1166,12 @@ and seg_loop =
     switch (rest) {
     | [] => seg_finish(acc_rev, left)
     | _ when List.exists(~f=Piece.is_semi, rest) =>
-      seg_loop(s, [Cat(left, brk), ...acc_rev], rest)
+      seg_loop(
+        ~multi=split_at_semi_multi(rest),
+        s,
+        [Cat(left, brk), ...acc_rev],
+        rest,
+      )
     | _ =>
       seg_finish(
         acc_rev,

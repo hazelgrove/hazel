@@ -55,35 +55,53 @@ let piece_matches = (p: Piece.t, e: endpoint): bool =>
     }
   );
 
-/* Get the piece at the grow-direction end of the selection. */
-let get_selection_edge_piece =
-    (grow_direction: Direction.t, z: Zipper.t): option(Piece.t) =>
-  switch (grow_direction, z.selection.content) {
-  | (_, []) => None
-  | (Left, [p, ..._]) => Some(p)
-  | (Right, content) => List.last(content)
-  };
-
 /* Grow from the cursor's edge toward the far endpoint: cursor at the
    RIGHT edge grows leftward to the first piece; at the LEFT edge (a
    selection abutting buffer end has no right neighbor to track)
    grows rightward to the last piece. */
 let restore_selection =
-    (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
+    (~before: Zipper.t, z: Zipper.t, anchor_info: selection_anchor_info)
+    : Zipper.t => {
   let { focus: focus_init, first, last, cursor_edge } = anchor_info;
-  let (grow_direction, target) =
+  let (grow_direction, target, start) =
     switch (cursor_edge) {
-    | Right => (Direction.Left, first)
-    | Left => (Direction.Right, last)
+    | Right => (Direction.Left, first, last)
+    | Left => (Direction.Right, last, first)
     };
-  let z = Zipper.set_focus(z, grow_direction);
+  /* While growing a selection the cursor sits between pieces. Its inner
+     offset is valid only once the original focus has been recovered. */
+  let z =
+    Zipper.set_focus(
+      {
+        ...z,
+        caret: Outer,
+      },
+      grow_direction,
+    );
   let rec grow_to_target = (z: Zipper.t): Zipper.t =>
     switch (Zipper.select(grow_direction, z)) {
     | None => Zipper.unselect(z)
     | Some(z) =>
-      switch (get_selection_edge_piece(grow_direction, z)) {
+      switch (Selection.focus_piece(z.selection)) {
       | Some(p) when piece_matches(p, target) =>
-        Zipper.set_focus(z, focus_init)
+        /* Character offsets belong to the selected pieces. The neighbor
+           we tracked can survive even when formatting removed an endpoint. */
+        if (Option.exists(Selection.anchor_piece(z.selection), ~f=p =>
+              piece_matches(p, start)
+            )) {
+          {
+            ...z,
+            caret: before.caret,
+            selection: {
+              ...before.selection,
+              content: z.selection.content,
+            },
+          };
+        } else if (Zipper.has_char_selection(before)) {
+          Zipper.unselect(z);
+        } else {
+          Zipper.set_focus(z, focus_init);
+        }
       | _ => grow_to_target(z)
       }
     };
@@ -277,6 +295,7 @@ let try_transform =
       }
     | (([], []), []) => (Id.invalid, Left, Left)
     };
+  let before = z;
   let caret_init = z.caret;
   let refractors = z.refractors;
   let predecessor_ids = collect_predecessor_ids(z);
@@ -311,7 +330,8 @@ let try_transform =
     );
 
   switch (selection_anchor) {
-  | Some(anchor_info) when found_exact => restore_selection(z, anchor_info)
+  | Some(anchor_info) when found_exact =>
+    restore_selection(~before, z, anchor_info)
   | _ => z
   };
 };
