@@ -963,7 +963,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(HintedTest) =>
     switch (triples) {
     | [(_, msg_child, _), (_, body_child, _)] =>
-      let msg = child_doc(s, msg_child);
+      let msg = Group(child_doc(s, msg_child));
       let inner = child_doc(s, body_child);
       let tile_doc =
         cats([
@@ -989,7 +989,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   | _ when Tile.ends_with_end(t) =>
     switch (triples) {
     | [(_, body_child, _)] =>
-      let inner = child_doc(s, body_child);
+      let inner = Group(child_doc(s, body_child));
       let tile_doc =
         Group(
           cats([shard(0), Space, inner, Break, shard(last_shard_idx)]),
@@ -1076,7 +1076,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
       | [(_, child, _), ...rest_triples] =>
         cats([
           Space,
-          Nest(indent_unit, child_doc(s, child)),
+          Nest(indent_unit, Group(child_doc(s, child))),
           Break,
           shard(idx),
           build_rest(idx + 1, rest_triples),
@@ -1201,7 +1201,8 @@ and seg_loop =
 
   /* Piece followed by comma: keep comma with left operand, break after.
      Trailing comments after comma stay on the same line.
-     All-or-nothing: no Group wrapper on rest.
+     Keep commas all-or-nothing, but let the final entry fit on its
+     own line, just like the operands of a comma chain.
      First piece via segment_to_doc(s, [p]) (not piece_doc) so a
      tile-with-children decomposes into a Group, like rest_after below. */
   | [p, comma, ...rest] when Piece.is_comma(comma) =>
@@ -1214,7 +1215,13 @@ and seg_loop =
       );
     switch (rest_after) {
     | [] => seg_finish(acc_rev, left)
-    | _ => seg_loop(s, [Cat(left, Break), ...acc_rev], rest_after)
+    | _ when List.exists(rest_after, ~f=Piece.is_comma) =>
+      seg_loop(s, [Cat(left, Break), ...acc_rev], rest_after)
+    | _ =>
+      seg_finish(
+        acc_rev,
+        cats([left, Break, Group(segment_to_doc(s, rest_after))]),
+      )
     };
 
   /* Case rule (|...=>): group rule with its body, HardBreak between rules
@@ -1347,8 +1354,8 @@ and build_infix_chain_doc =
     let first_doc = Group(segment_to_doc(s, first));
     /* Fill mode for long non-comma chains (e.g. wide sum types): the
        all-or-nothing layout below would put one operand per line, so
-       instead pack greedily, hard-breaking between packed lines. Width
-       budget leaves room for indentation (re-derived downstream). */
+       instead pack greedily. Leave room for indentation when packing,
+       but use Break so a chain that fits in full can still go flat. */
     /* Fill only operator chains where breaking mid-chain reads well
        (sums, arithmetic, arrows); never split label = value, x : T,
        or comma sequences */
@@ -1378,7 +1385,7 @@ and build_infix_chain_doc =
               let operand_doc = Group(segment_to_doc(s, operand));
               line_w + step_w > budget
                 ? (
-                  cats([acc, HardBreak, piece_doc(op), Space, operand_doc]),
+                  cats([acc, Break, piece_doc(op), Space, operand_doc]),
                   step_w,
                 )
                 : (

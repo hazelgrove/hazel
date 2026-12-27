@@ -246,6 +246,116 @@ let delimiter_tests = [
   test_format(~name="Empty parens", ~input="()", ~expected="()", ()),
 ];
 
+/* === Operator chains === */
+/* Give a known chain a random neighbour. Its distinctive first operand
+   lets us measure the actual starting column after layout. */
+let chain_programs = {
+  open QCheck.Gen;
+  let other = QCheck.gen(QCheck_Util.arb_exp_full(~size=2, ~fuel=2, ()));
+  let gen = {
+    let* e = map(ReadBack.defensive_print, other);
+    let* op = oneof_list([" + ", " * ", " - "]);
+    let* terms = list_size(int_range(1, 14), int_range(1, 999));
+    let chain =
+      String.concat(
+        ~sep=op,
+        ["probe", ...List.map(terms, ~f=Int.to_string)],
+      );
+    let+ input =
+      oneof_list([
+        "case " ++ chain ++ " | _ => " ++ e ++ " end",
+        "case " ++ e ++ " | _ => " ++ chain ++ " end",
+        "if " ++ chain ++ " then (" ++ e ++ ") else 0",
+        "hint " ++ chain ++ " test " ++ e ++ " end",
+        "[(" ++ e ++ "), " ++ chain ++ "]",
+        "(" ++ chain ++ ", (" ++ e ++ "))",
+        "let x = (" ++ e ++ ") in " ++ chain,
+      ]);
+    (input, chain);
+  };
+  QCheck.make(~print=fst, gen);
+};
+
+let chain_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=400,
+    "a fitting operator chain stays on its line",
+    chain_programs,
+    ((input, chain)) =>
+    List.for_all(
+      [40, 80],
+      ~f=width => {
+        let out = format_seg(~width, input);
+        let start = String.substr_index_exn(out, ~pattern="probe");
+        let line =
+          String.prefix(out, start)
+          |> String.split(~on='\n')
+          |> List.last_exn;
+        String.length(line)
+        + String.length(chain) > width
+        || String.is_prefix(String.drop_prefix(out, start), ~prefix=chain)
+        || QCheck.Test.fail_reportf("width %d: %s", width, out);
+      },
+    )
+  );
+
+let chain_tests = [
+  test_format_seg(
+    ~name="Quoted expression fits before end",
+    ~width=17,
+    ~input="of_alfa_exp a + b end",
+    ~expected="of_alfa_exp a + b\nend",
+    (),
+  ),
+  test_case(
+    "Substitution argument",
+    `Quick,
+    () => {
+      /* The text parser can read the brackets as a list with division. */
+      let atom = (sort, token) =>
+        Piece.mk_tile(Form.classify_label(sort, [token]), []);
+      let arg = List.map(["a", "+", "b"], ~f=atom(Drv(Exp), _));
+      let subst =
+        Piece.mk_tile(
+          (Compound(Subst), Drv(Exp)),
+          [arg, [atom(Drv(Pat), "x")]],
+        );
+      let out =
+        PrettySegment.prettify(~width=8, [subst, atom(Drv(Exp), "y")])
+        |> Printer.of_segment(~holes="?");
+      check(bool, out, true, String.is_prefix(out, ~prefix="[ a + b\n"));
+    },
+  ),
+  test_format_seg(
+    ~name="Hint expression",
+    ~input="hint a + b test true end",
+    ~expected="hint a + b\ntest\n  true end",
+    (),
+  ),
+  test_format_seg(
+    ~name="Last list entry",
+    ~width=20,
+    ~input="[abcdefghijklmnop, a + b]",
+    ~expected="[\n  abcdefghijklmnop,\n  a + b\n]",
+    (),
+  ),
+  test_format_seg(
+    ~name="Last tuple entry",
+    ~width=20,
+    ~input="(abcdefghijklmnop, a + b)",
+    ~expected="(\n  abcdefghijklmnop,\n  a + b\n)",
+    (),
+  ),
+  test_format_seg(
+    ~name="Fits despite the indentation reserve",
+    ~width=40,
+    ~input="a + abcdefghijklmnopqrstuvwxyzabc",
+    ~expected="a + abcdefghijklmnopqrstuvwxyzabc",
+    (),
+  ),
+];
+
 /* === Case expressions === */
 
 let case_tests = [
@@ -1473,6 +1583,7 @@ let tests = [
   ("PrettyPrint.Breaking", breaking_tests),
   ("PrettyPrint.Delimiters", delimiter_tests),
   ("PrettyPrint.Case", case_tests),
+  ("PrettyPrint.Chains", chain_tests @ chain_law),
   ("PrettyPrint.Modules", module_tests),
   ("PrettyPrint.Complex", complex_tests),
   ("PrettyPrint.CommaCompound", comma_compound_tests),
