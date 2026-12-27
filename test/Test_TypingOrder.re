@@ -2643,6 +2643,19 @@ let edits_around = [
   ("let x = 1", Wrap(0, 9, "{")),
   ("let x = 1; let y = 2}", Type(0, "{")),
   ("1 : let x : Int; let y : Int", Wrap(4, 28, "{")),
+  ("module M = let x = 1 in M.x", Wrap(11, 20, "{")),
+  ("let x : {let x : Int} = 1 in x", Wrap(8, 21, "{")),
+  ("let m : let x : Int = 1 in m", Wrap(8, 19, "{")),
+  ("M : ? = {let x = 1} ", Wrap(8, 19, "{")),
+];
+
+/* A delimiter that a deletion joins to a word or breaks, where the form has
+   another one later, and again when it is typed back. */
+let edits_of_delimiters = [
+  ("let x = 1 in _ in 2", Key(13, Util.Direction.Left)),
+  ("let x = 1 in y in 2", Key(12, Right)),
+  ("if a then b then c else d", Key(7, Left)),
+  ("if a ten b then c else d", Type(6, "h")),
 ];
 
 /* A decimal after a word is a decimal once it is no longer the word's. */
@@ -5017,7 +5030,7 @@ let tests = [
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]
     @ List.map(
-        edits_around @ edits_beside_decimals,
+        edits_around @ edits_beside_decimals @ edits_of_delimiters,
         ~f=edit_case(`Quick, _),
       )
     @ List.map(edits, ~f=edit_case(`Slow, _))

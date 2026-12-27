@@ -1,7 +1,9 @@
 open Util;
 
 /* Whether the token to the right of the caret opens a form of several
- * delimiters, or is a delimiter that a form around the caret is missing. Asks
+ * delimiters, or is a delimiter that a form around the caret is missing, or has
+ * later only (the first `then` of `if a then b then c`, when its `h` is typed
+ * again): see Zipper.reopen_pair. Asks
  * the tile, not the token: `<=` is a leading delimiter to Form.Expansion,
  * but of a form with no other delimiter. */
 let at_form_delimiter = (z: Zipper.t): bool =>
@@ -14,6 +16,7 @@ let at_form_delimiter = (z: Zipper.t): bool =>
     | [token] =>
       String.equal(token, "->")
       || Option.is_some(Zipper.find_missing_shard(token, z))
+      || Option.exists(Zipper.next_delimiter(z), ~f=String.equal(token))
     | [_, _, ..._] => Tile.has_end(Left, t)
     }
   };
@@ -29,13 +32,23 @@ let program = (z: Zipper.t): Segment.t =>
  * where the `let` before it became `letter`), molded and grouted around the
  * caret. New holes go to the `d` side of it. */
 let around_caret =
-    (~was: Segment.t, ~settled, ~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
+    (
+      ~deleted=false,
+      ~was: Segment.t,
+      ~settled,
+      ~d: Direction.t,
+      z: Zipper.t,
+      ~root,
+    )
+    : Zipper.t => {
   let z =
     switch (z.caret) {
-    /* Only a delimiter there can have a form to join: any other token may have
-       just broken one (`=` typed into `==`), and its form would then take a
-       later token instead, which deleting the character again does not undo. */
-    | Inner(_) => at_form_delimiter(z) ? Zipper.rescan(z) : z
+    /* Only a delimiter there can have a form to join: a character may have just
+       broken one on the way to another token (the `2` of `1 + 2 in`, typed right
+       before the `in`), and its form would then take a later token instead. But
+       what a deletion breaks stays broken: with the `in` of `1 in y in 2` joined
+       to the `y`, the `let` takes the other. */
+    | Inner(_) => deleted || at_form_delimiter(z) ? Zipper.rescan(z) : z
     | Outer => Zipper.rescan(z)
     };
   Zipper.settle(~was, ~settled, ~root, ~d, z);
@@ -71,8 +84,9 @@ let merging =
     seam
     |> Insert.merge_or_noop(~root)
     |> Insert.join_decimal
-    |> around_caret(~was, ~settled, ~d=Left, ~root)
-  | None => around_caret(~was, ~settled, ~d, Insert.join_decimal(z), ~root)
+    |> around_caret(~deleted, ~was, ~settled, ~d=Left, ~root)
+  | None =>
+    around_caret(~deleted, ~was, ~settled, ~d, Insert.join_decimal(z), ~root)
   };
 };
 
@@ -191,7 +205,7 @@ let go =
           ...z,
           selection: Selection.empty,
         }
-        |> (merge_tokens ? merging(~deleted) : around_caret)(
+        |> (merge_tokens ? merging(~deleted) : around_caret(~deleted))(
              ~was,
              ~settled,
              ~d,

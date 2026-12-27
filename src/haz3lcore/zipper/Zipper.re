@@ -271,17 +271,21 @@ let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
   };
 };
 
+let next_of = (a: Ancestor.t): Token.t =>
+  List.nth_exn(Ancestor.label(a), List.hd_exn(snd(a.shards)));
+/* The delimiter after the caret of the innermost form around it. */
+let next_delimiter = (z: t): option(Token.t) =>
+  Option.map(List.hd(z.relatives.ancestors), ~f=((a, _)) => next_of(a));
+
 /* A nearer delimiter displaces the one the form had. Release it as
    the same kind of standalone token, then rescan. Each released closer
    may displace the next one out, as in f((a| b)) followed by ')'. */
 let reopen_pair = (z: t): Relatives.t => {
   let rs = z.relatives;
-  let next = (a: Ancestor.t) =>
-    List.nth_exn(Ancestor.label(a), List.hd_exn(snd(a.shards)));
   let rec release = (t: Tile.t, rs: Relatives.t): Relatives.t =>
     switch (rs.ancestors) {
     | [(a, outside), ...ancestors]
-        when Tile.effective_label(t) == [next(a)] =>
+        when Tile.effective_label(t) == [next_of(a)] =>
       let (left, right) = Ancestor.disassemble(a);
       let right = [
         Piece.Tile({
@@ -308,7 +312,7 @@ let reopen_pair = (z: t): Relatives.t => {
   switch (rs.ancestors) {
   | [] => rs
   | [(a, _), ..._] =>
-    let tok = next(a);
+    let tok = next_of(a);
     let matches = (
       fun
       | Piece.Tile(t) => Tile.effective_label(t) == [tok]
