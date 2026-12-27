@@ -284,6 +284,51 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
+  /* Remolding looks past grout. If the following tile can take the
+     opposite shape on its left, loading can erase the written hole:
+     `¿(x)` becomes `(x)`, `x ⧖ (y)` becomes a call, and `t` can start a
+     delimiter. Let MarkerParse keep the marker until after molding. */
+  let ambiguous_after_marker = t =>
+    idx^ > 0
+    && {
+      let prev = toks[idx^ - 1].text;
+      (String.equal(prev, implicit_hole) || String.equal(prev, concave_hole))
+      && List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
+           Nib.Shape.fits(
+             fst(Tile.shapes(t)),
+             fst(Mold.nib_shapes(~index=0, mold)),
+           )
+         );
+    };
+  /* At file load the outer segment is remolded already. Inside a child,
+     a type sum or tuple extension can straddle an ascription, as in
+     (1 : A + B) and (a:A ... b). Paste settles children later, but neither
+     pass goes inside a projector once it has been materialized. */
+  let annotation = ref(`Absent);
+  let in_projector = ref(false);
+  let operator = () =>
+    if (annotation^ == `Seen) {
+      annotation := `Ambiguous;
+    };
+  let weave_child = (~projector=false, sort, read) => {
+    let outer = annotation^;
+    let nested = in_projector^;
+    annotation := `Absent;
+    in_projector := nested || projector;
+    let (child, rest) = read();
+    let child =
+      if (annotation^ == `Ambiguous) {
+        let child = Segment.remold(child, sort(child));
+        /* A leading sum sign that becomes addition needs a left operand. */
+        in_projector^
+          ? Segment.regrout(Nib.Shape.(concave(), concave()), child) : child;
+      } else {
+        child;
+      };
+    annotation := outer;
+    in_projector := nested;
+    (child, rest);
+  };
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>
@@ -310,13 +355,15 @@ let weave =
            sum the printer omitted (menhir terms lose the leading-plus id
            evidence this branch's printer reads) — land the prefix tile
            the typing parser would make */
-        let (gap, _) = expect("+");
-        let tail = weave_seg(seg);
-        gap_pieces(gap)
-        @ [
+        /* Let the usual tile path check the marker before this + too.
+           Remolding an annotation could otherwise swallow its hole. */
+        weave_seg([
           Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
-          ...tail,
-        ];
+          ...seg,
+        ])
+      | [Tile(t), ..._] when ambiguous_after_marker(t) =>
+        note("ambiguous tile after a hole marker");
+        raise(Mismatch);
       | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
           when
             Tile.is_paren_shaped(ap_tile)
@@ -352,7 +399,8 @@ let weave =
       refractors := [(id, trigger), ...refractors^];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
-      let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
+      let (trigger, trig_gap, inner, rest) =
+        consume_trigger(~projector=true, seg);
       switch (materialize(trigger, inner)) {
       | Some(proj) => Some((gap_pieces(trig_gap) @ [proj], rest))
       | None =>
@@ -383,6 +431,16 @@ let weave =
       if (!Tile.is_complete(t)) {
         raise(Mismatch);
       };
+      if (loading || in_projector^) {
+        switch (t.form, t.sort) {
+        | (Compound(TypeAsc), _) when annotation^ == `Absent =>
+          annotation := `Seen
+        | (Compound(Plus | SumSingle), Typ)
+        | (Compound(TupleExtension), _) => operator()
+        /* Only these operators can disagree with Menhir about the end of the type. */
+        | _ => ()
+        };
+      };
       let label = Tile.label(t);
       let (gap0, tok0) = expect(List.hd_exn(label));
       let (children, label_rev) =
@@ -391,8 +449,18 @@ let weave =
             ((children_acc, label_acc), label_tok, child_seg) => {
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
-              let child = weave_seg(child_seg);
-              let (gap, tok) = expect(label_tok);
+              let (child, (gap, tok)) =
+                weave_child(
+                  _ =>
+                    Mold.child_sort(
+                      Tile.mold(t),
+                      List.length(children_acc),
+                    ),
+                  () => {
+                    let child = weave_seg(child_seg);
+                    (child, expect(label_tok));
+                  },
+                );
               (
                 children_acc @ [child @ gap_pieces(gap)],
                 [tok, ...label_acc],
@@ -428,7 +496,8 @@ let weave =
      segment). The first unmatched `)` closes the trigger: inner parens
      are consumed symmetrically by the wrapped pieces. */
   and consume_trigger =
-      (seg: Segment.t): (string, string, Segment.t, Segment.t) => {
+      (~projector=false, seg: Segment.t)
+      : (string, string, Segment.t, Segment.t) => {
     let trigger = toks[idx^].text;
     let (trig_gap, _) = expect(trigger);
     let (paren_gap, _) = expect("(");
@@ -450,7 +519,16 @@ let weave =
           }
         };
       };
-    let (wrapped, rest) = grab(seg, []);
+    /* A probe decorates the surrounding segment. Only a projector
+       encloses a separate child, with its own root sort. */
+    let (wrapped, rest) =
+      projector
+        ? weave_child(
+            ~projector=true,
+            inner => Segment.sort_of(Segment.skel(inner), inner),
+            () => grab(seg, []),
+          )
+        : grab(seg, []);
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };

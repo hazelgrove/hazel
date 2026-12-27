@@ -309,6 +309,8 @@ let tests = (
           ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
+          /* Parentheses around a.b would turn it into a type pattern. */
+          ("typfun a.b.c + d -> 1", "typfun a.b.c + d -> 1"),
           ("1 : (Int -> Int) @@@ Bool", "1:(Int -> Int) @@@ Bool"),
           /* Terms that have left an ascribed type, which parentheses would make
              types */
@@ -3174,21 +3176,26 @@ let hidden_fixpoint_tests = (
               Builtins.ctx_init(Some(Int)),
               Option.value_exn(Parser.to_term(src, ~root=Exp)),
             );
+          switch (elab.term) {
+          | Let(_, { term: FixF(_), _ }, _) => ()
+          | _ => fail("expected a recursive let with a fixpoint")
+          };
+          let settings = {
+            ...exp_to_segment_settings,
+            show_ascriptions,
+            hide_fixpoints: true,
+          };
           let printed =
-            ExpToSegment.exp_to_segment(
-              ~settings={
-                ...exp_to_segment_settings,
-                show_ascriptions,
-                hide_fixpoints: true,
-              },
-              elab,
-            )
-            |> print_seg;
+            ExpToSegment.exp_to_segment(~settings, elab) |> print_seg;
+          let expected =
+            show_ascriptions ? "let f = fun x:(?) -> f(x) in f" : src;
+          check(string, "whole recursive definition", expected, printed);
+          let proof = Typ.fresh(ProofOf(elab));
           check(
-            bool,
-            "no fix in " ++ printed,
-            false,
-            String.is_substring(printed, ~substring="fix"),
+            string,
+            "the type printer hides the same fixpoint in a proposition",
+            ExpToSegment.any_to_segment(~settings, Typ(proof)) |> print_seg,
+            TypToSegment.typ_to_segment(~settings, proof) |> print_seg,
           );
         },
       );

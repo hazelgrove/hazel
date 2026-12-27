@@ -23,10 +23,19 @@ let prepare =
     | Some(_)
     | None => Typ.as_displayed(typ)
     };
-  let written =
+  let typ =
     (as_shown ? Typ.as_shown(shown) : shown)
     |> Typ.cut_to_show
     |> Typ.forget_tokens;
+  let written =
+    settings.hide_fixpoints
+      ? Typ.map_term(
+          ~f_exp=
+            (continue, e) =>
+              ExpToSegment.hide_matching_fixpoint(continue(e)),
+          typ,
+        )
+      : typ;
   let (typ, _) =
     written
     |> ExpToSegment.parenthesize_typ(
