@@ -367,7 +367,7 @@ let laws_of_small_tuples =
       (
         "Arranging gives a place that fits to as many entries as any order",
         arrange_fits_as_many_as_can,
-        5,
+        17,
       ),
       (
         "Entries arranged stay as they are: all small tuples",

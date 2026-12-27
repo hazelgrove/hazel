@@ -2626,6 +2626,7 @@ let tests = (
       precision(raw)
     ),
     law(
+      ~tries=QuickAndSlow.is_quick_run ? 10 : 40,
       "A constructor gives the same where its type is expected and where a label is around it",
       ~count=800,
       ~enough=800,

@@ -508,10 +508,14 @@ Keep the first keys when computing the median and report the range of
 the five turn medians. Compare the first key with keys six through ten
 to see whether warming up matters.
 
-The scaling harness also checks two smaller comparisons on startup.
+The scaling harness also compares block counts on startup.
 Replacing a list must stay within 88% of reading it once, and restoring
 unchanged siblings must take at most twice the work of scanning them.
-Both use the block counter.
+For a digit in a local table, updating the outline must take at most
+half the work of building it from scratch. Updating the paths to its
+entries must take at most a quarter of indexing them from scratch.
+A second key in the same definition before the next type check must
+take at most a quarter of the first key's work to hide old decorations.
 
 ### When it fails
 

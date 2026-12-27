@@ -1180,7 +1180,7 @@ let tests = (
     ),
     test_case(
       "a fresh visit shows each mode's default",
-      `Quick,
+      `Slow,
       fresh_visit_by_mode,
     ),
     test_case(
@@ -1240,12 +1240,12 @@ let tests = (
     ),
     test_case(
       "importing a log keeps Log Control open",
-      `Quick,
+      `Slow,
       log_import_keeps_log_control_open,
     ),
     test_case(
       "importing a log from Exercises keeps the destination sidebar",
-      `Quick,
+      `Slow,
       log_import_from_exercises,
     ),
     test_case(

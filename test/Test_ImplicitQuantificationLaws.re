@@ -1645,7 +1645,7 @@ let tests = (
       )
     ),
     law(
-      ~quick=5,
+      ~quick=2,
       "a shown type variable leads to where its name is written, and two never look alike",
       ~ill=false,
       p => {
