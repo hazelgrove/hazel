@@ -544,6 +544,10 @@ let act =
        )
     |> return(Cant_move)
   | Unselect => Ok(Move.unselect_at_focus(z))
+  /* A suggestion can shrink as it is accepted, but growing it would
+     put the user's own code in the part that Clear discards. */
+  | Select(Resize(Local(Left, _))) when z.selection.mode == Buffer(Parsed) =>
+    Ok(z)
   | Select(Resize(Local(d, ByToken))) =>
     Select.local(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>
@@ -883,6 +887,10 @@ let settle =
   | Format(_)
   | ToggleLineComment
   | Structural(_) => z
+  /* Pieces released from a suggestion are edits. Settle them now,
+     before another action can read the code or dismiss the rest. */
+  | Select(Resize(Local(Right, _))) when was.selection.mode == Buffer(Parsed) =>
+    Settle.go(~was, ~reassociate=Reassociate.go(~root), z, ~root)
   | _ when !Action.is_edit(a) => z
   | Put_down =>
     /* Keep the delimiter whole. If end joins 2, spacing can put a space

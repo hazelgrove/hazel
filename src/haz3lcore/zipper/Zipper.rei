@@ -13,6 +13,7 @@ let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
 let settle: (~was: Segment.t, ~settled: Segment.t=?, ~root: Sort.t, ~d: Util.Direction.t, t) => t;
 let rescan: t => t;
+let clear_buffer: t => t;
 let clear_unparsed_buffer: t => t;
 let destroy_selection: t => t;
 let char_selection_offsets: t => (option(int), option(int));

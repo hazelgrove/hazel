@@ -18,10 +18,7 @@ let at_form_delimiter = (z: Zipper.t): bool =>
 
 /* What is selected is code, but a suggestion is only shown. */
 let selected_code = (z: Zipper.t): Segment.t =>
-  switch (z.selection.mode) {
-  | Normal => z.selection.content
-  | Buffer(Parsed | Unparsed) => []
-  };
+  Zipper.clear_buffer(z).selection.content;
 
 let program = (z: Zipper.t): Segment.t =>
   Relatives.zip(~sel=selected_code(z), z.relatives);

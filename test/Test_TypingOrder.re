@@ -3578,7 +3578,39 @@ let range_tests = {
   ];
 };
 
+let suggestions = {
+  let suggest = (start, text) => {
+    let z = Test_Editing.parse_zipper(start) |> perform(_, Buffer(Set(LLM(text))));
+    ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+    z;
+  };
+  let resize = d => Action.Select(Resize(Local(d, ByToken)));
+  let after = (z, actions) =>
+    List.fold(actions, ~init=z, ~f=(z, a) => {
+      let z = perform_at(~root=Exp, ~syntax=CachedSyntax.init(z), z, a);
+      ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+      z;
+    });
+  [
+    Alcotest.test_case("accept part of a suggestion", `Quick, () => {
+      let z = after(suggest("f¦", "(1, 2)"), [resize(Right), Buffer(Clear)]);
+      Alcotest.(check(string))("accepted", "f(", print(Zipper.zip(z)));
+      Alcotest.(check(bool))("settled", true, Option.is_none(unsettled(~root=Exp, Zipper.zip(z))));
+      ignore(after(z, [Move(Local(Left, ByChar))]));
+    }),
+    Alcotest.test_case("suggestion is separate from the program", `Quick, () => {
+      let z = after(suggest("1 + a¦", " * 2"), [resize(Left), Buffer(Clear)]);
+      Alcotest.(check(string))("kept", "1 + a", print(Zipper.zip(z)));
+      let z = after(suggest("(¦", "1)"), [Buffer(Accept)]);
+      Alcotest.(check(string))("accepted", "(1)", print(Zipper.zip(z)));
+      let z = after(suggest("¦", "^^probe(1) + 2"), [Buffer(Accept)]);
+      Alcotest.(check(string))("probe", "^^probe(1) + 2", MarkerParse.to_text(z));
+    }),
+  ];
+};
+
 let tests = [
+  ("Typing Order: Suggestions", suggestions),
   ("Typing Order: Ranges", range_tests),
   ("Typing Order: Triggers", triggers @ [
     Alcotest.test_case("a probe stays on its hole", `Quick, () =>

@@ -214,6 +214,16 @@ let rescan = (z: t): t => {
   };
 };
 
+/* What it shows is not in the code. */
+let clear_buffer = (z: t): t =>
+  switch (z.selection.mode) {
+  | Buffer(Unparsed | Parsed) => {
+      ...z,
+      selection: Selection.empty,
+    }
+  | Normal => z
+  };
+
 let clear_unparsed_buffer = (z: t) =>
   switch (z.selection.mode) {
   | Buffer(Unparsed) => {
