@@ -2382,8 +2382,6 @@ let misreadings:
   (
     Misreadings.loose_delimiter,
     [
-      /* The rule is kept for the `case` to come back. */
-      (Edited("case a | b => c", Key(4, Left)), ("|", 6)),
       /* On its way to `funny` the name is a `fun`, which takes the `->`. From
          seeds 4, 6 and 10. */
       (
