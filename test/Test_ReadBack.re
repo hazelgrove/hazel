@@ -81,7 +81,8 @@ let depends_on_layout = (text, term) =>
 
 /* Completion uses layout. Print over several lines so that an unfinished
    form has the same extent when the editor reads it again. */
-let unfinished_reads_back = (~on_layout=ignore, typed, term) => {
+let unfinished_reads_back =
+    (~on_layout=() => fail("layout-dependent fallback"), typed, term) => {
   let printed =
     ExpToSegment.exp_to_segment(
       ~settings=ExpToSegment.Settings.editable(~inline=false),
@@ -111,7 +112,7 @@ let typed_invalid_forms = {
   let layout = ref(0);
   let total = ref(0);
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=6,
     ~slow_cases=
       QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
     ~count=200,
@@ -1164,6 +1165,99 @@ let invalid_input_tests = (
           unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
         )
       )
+    ),
+    test_case(
+      "A module annotation keeps its expression pieces",
+      `Quick,
+      () => {
+        let text = {|x:{module x:"s"(x)}|};
+        check(
+          bool,
+          text,
+          true,
+          print_reads_back(~typed=text, Option.value_exn(Typed.read(text))),
+        );
+      },
+    ),
+    test_case(
+      "The line after an unclosed signature stays outside it",
+      `Quick,
+      () => {
+        let text = "() w : {module\nx : ()";
+        check(
+          bool,
+          text,
+          true,
+          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+        );
+      },
+    ),
+    test_case(
+      "A missing module name before a stray operator",
+      `Quick,
+      () => {
+        let text = "x:{module !!! x : ?}";
+        check(
+          bool,
+          text,
+          true,
+          print_reads_back(~typed=text, Option.value_exn(Typed.read(text))),
+        );
+      },
+    ),
+    test_case("A tuple after a missing delimiter", `Quick, () => {
+      List.iter(
+        [
+          "(module ? = x y, x",
+          "module x y,",
+          "(type t = x y, x",
+          "(use Int x, y",
+          "(debug x y, x",
+          "if f\n1, 2\nelse 3",
+          "hint f\n1, 2\nend",
+          "type T\nInt, Bool\nin 1",
+          "let f\n1, 2\nin 3",
+          "(theorem x = x y, x",
+        ],
+        ~f=text =>
+        check(
+          bool,
+          text,
+          true,
+          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+        )
+      )
+    }),
+    test_case("A missing separator after a signature item", `Quick, () => {
+      List.iter(
+        [
+          "x:{module x !}",
+          "x:{let x !}",
+          "x:{type t=x !}",
+          "x:{type T=w abs a -> b}",
+        ],
+        ~f=text => {
+          let term = Option.value_exn(Typed.read(text));
+          check(bool, text, true, print_reads_back(~typed=text, term));
+        },
+      )
+    }),
+    test_case(
+      "Binary expression following a signature item",
+      `Quick,
+      () => {
+        let text = {|let x : { let a : Int  1 * "a" } = {} in x|};
+        let term = Option.value_exn(Typed.read(text));
+        check(
+          bool,
+          text,
+          true,
+          Exp.fast_equal(
+            term,
+            Option.value_exn(Typed.read(defensive_print(term))),
+          ),
+        );
+      },
     ),
     ...typed_invalid_forms,
   ],

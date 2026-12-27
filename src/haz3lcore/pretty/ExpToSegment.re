@@ -2134,7 +2134,7 @@ and parenthesize_mpat =
         ~show_ascriptions,
         inner,
       ),
-      paren_typ_assoc_at(~parenthesization, Precedence.max, t),
+      paren_typ_assoc_at(~parenthesization, ~is_last=true, Precedence.max, t),
     )
     |> rewrap;
   };
@@ -5061,13 +5061,30 @@ let append_spaced =
   | (_, []) => List.rev_append(after, before)
   };
 
+let incomplete_mask_for_tile =
+    (masks: Id.Map.t(IdTagged.IdTag.incomplete_mask), t: Tile.t) => {
+  let rec is_subsequence = (xs: list(int), ys: list(int)) =>
+    switch (xs, ys) {
+    | ([], _) => true
+    | (_, []) => false
+    | ([x, ...xs'], [y, ...ys']) =>
+      x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
+    };
+  switch (Id.Map.find(masks, t.id)) {
+  | Some({ present, _ }) as mask
+      when present != t.shards && is_subsequence(present, t.shards) => mask
+  | Some(_)
+  | None => None
+  };
+};
+
 /* The tiles in a segment that lack their first delimiter, at any depth. */
-let rec unopened = (seg: Segment.t): list(Tile.t) =>
+let rec unopened = (~visible, seg: Segment.t): list(Tile.t) =>
   List.concat_map(seg, ~f=(p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
-      let inside = List.concat_map(t.children, ~f=unopened);
-      Tile.has_end(Left, t) ? inside : [t, ...inside];
+      let inside = List.concat_map(t.children, ~f=unopened(~visible));
+      Tile.has_end(Left, visible(t)) ? inside : [t, ...inside];
     | Grout(_)
     | Secondary(_)
     | Projector(_) => []
@@ -5082,8 +5099,26 @@ let rec unopened = (seg: Segment.t): list(Tile.t) =>
    matter: the last `)` of `(1 + [2 + (3]) * 4` closes the first `(`.
    [written] are the ids of the term as it was before any were added. */
 let drop_crossed_parens =
-    (~secondary: Settings.secondary_handling, ~written: Id.Set.t, seg)
+    (~secondary: Settings.secondary_handling, ~written: Id.Set.t, ~masks, seg)
     : Segment.t => {
+  /* Line breaks need the original children. Inspect the ends as they
+     will be after stripping synthesized shards, without stripping yet. */
+  let visible = (t: Tile.t) =>
+    switch (incomplete_mask_for_tile(masks, t)) {
+    | Some({ present: [_, ..._] as shards, _ }) => {
+        ...t,
+        shards,
+      }
+    | Some({ present: [], _ })
+    | None => t
+    };
+  /* A tuple directly after a missing shard would look like an
+     application. Child i follows shard i. The operand outside the
+     tile follows its last shard. */
+  let missing = (t: Tile.t, i) =>
+    Option.exists(incomplete_mask_for_tile(masks, t), ~f=mask =>
+      !List.mem(mask.present, i, ~equal=Int.equal)
+    );
   /* An unfinished definition with an equals sign needs grouping in a module, or
      it turns into a declaration. Its missing `in` cannot take the closing
      paren. */
@@ -5092,7 +5127,7 @@ let drop_crossed_parens =
     && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1);
   let is_open = (p: Piece.t) =>
     switch (p) {
-    | Tile(t) => !Tile.has_end(Left, t) || is_unclosed(t)
+    | Tile(t) => !Tile.has_end(Left, visible(t)) || is_unclosed(visible(t))
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
@@ -5104,21 +5139,21 @@ let drop_crossed_parens =
       switch (p) {
       | Tile(t) =>
         let inside =
-          switch (snd(Tile.shapes(t))) {
+          switch (snd(Tile.shapes(visible(t)))) {
           | Convex => []
           | Concave(_) => List.concat_map(t.children, ~f=unclosed)
           };
-        is_unclosed(t) ? [t, ...inside] : inside;
+        is_unclosed(visible(t)) ? [t, ...inside] : inside;
       | Grout(_)
       | Secondary(_)
       | Projector(_) => []
       }
     );
-  let all_unopened = unopened(seg);
+  let all_unopened = unopened(~visible, seg);
   let crosses = (child: Segment.t) =>
     !List.is_empty(all_unopened)
     && {
-      let inside = unopened(child);
+      let inside = unopened(~visible, child);
       let outside =
         List.filter(all_unopened, ~f=t =>
           !List.exists(inside, ~f=t' => Id.equal(t.id, t'.id))
@@ -5127,17 +5162,39 @@ let drop_crossed_parens =
         List.exists(outside, ~f=t' => Poly.equal(t.form, t'.form))
       );
     };
-  let rec go = (seg: Segment.t): Segment.t =>
+  let rec go = (~after_missing, seg: Segment.t): Segment.t => {
+    let follows_missing = before =>
+      switch (List.find(before, ~f=p => !Piece.is_secondary(p))) {
+      | None => after_missing
+      | Some(Tile(t)) => missing(t, Tile.r_shard(t))
+      | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+      };
     List.fold_left(
       seg, ~init=([], false), ~f=((before, dropped), p: Piece.t) =>
       switch (p) {
       | Tile(t) =>
-        let children = List.map(t.children, ~f=go);
+        let children =
+          List.mapi(t.children, ~f=(i, child) =>
+            go(~after_missing=missing(t, i), child)
+          );
         switch (t.form, children) {
         | (Compound(Parens), [child])
             when
               !Id.Set.mem(written, t.id)
-              && (List.exists(child, ~f=is_open) || crosses(child)) => (
+              && (
+                List.exists(child, ~f=is_open)
+                || crosses(child)
+                || follows_missing(before)
+                && List.exists(
+                     child,
+                     ~f=
+                       fun
+                       | Tile(t) => Tile.is_comma(t)
+                       | Grout(_)
+                       | Secondary(_)
+                       | Projector(_) => false,
+                   )
+              ) => (
             append_spaced(~secondary, before, child),
             true,
           )
@@ -5163,7 +5220,8 @@ let drop_crossed_parens =
     )
     |> fst
     |> List.rev;
-  go(seg);
+  };
+  go(~after_missing=false, seg);
 };
 
 /* `Segment.remold` overlooks grout, which an edit leaves where it was. What is
@@ -5362,14 +5420,7 @@ let rec strip_synthesized_shards =
           ~f=strip_synthesized_shards(~secondary, ~written_holes, masks),
           t.children,
         );
-      let rec is_subsequence = (xs: list(int), ys: list(int)) =>
-        switch (xs, ys) {
-        | ([], _) => true
-        | (_, []) => false
-        | ([x, ...xs'], [y, ...ys']) =>
-          x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
-        };
-      switch (Id.Map.find(masks, t.id)) {
+      switch (incomplete_mask_for_tile(masks, t)) {
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
@@ -5381,8 +5432,7 @@ let rec strip_synthesized_shards =
           ),
           rest,
         )
-      | Some({ present: orig, prefixes })
-          when orig != t.shards && is_subsequence(orig, t.shards) =>
+      | Some({ present: orig, prefixes }) =>
         /* General mask (prefix = trailing completion, suffix = leading,
            subsequence = middle): keep the originally-present shards.
            The printed tile is complete, so child i sits between shards
@@ -5504,8 +5554,7 @@ let rec strip_synthesized_shards =
               );
         go(acc, rest);
       /* no mask, or one that drops nothing: the tile prints whole */
-      | None
-      | Some({ present: [_, ..._], _ }) =>
+      | None =>
         go(
           [
             Piece.Tile({
@@ -5554,22 +5603,25 @@ let finish =
     if (Id.Map.is_empty(masks)) {
       seg;
     } else {
+      /* Drop crossing parens before placing line breaks. Otherwise the
+         end of a child hides the text after a missing delimiter. */
       let seg =
-        strip_synthesized_shards(
-          ~secondary=settings.secondary,
-          ~written_holes=collect_written_holes(any),
-          masks,
-          seg,
-        );
-      switch (written) {
-      | None => seg
-      | Some(written) =>
-        drop_crossed_parens(
-          ~secondary=settings.secondary,
-          ~written=collect_ids(written),
-          seg,
-        )
-      };
+        switch (written) {
+        | None => seg
+        | Some(written) =>
+          drop_crossed_parens(
+            ~secondary=settings.secondary,
+            ~written=collect_ids(written),
+            ~masks,
+            seg,
+          )
+        };
+      strip_synthesized_shards(
+        ~secondary=settings.secondary,
+        ~written_holes=collect_written_holes(any),
+        masks,
+        seg,
+      );
     };
   let sort = sort_of_any(any);
   if (Id.Map.is_empty(masks)) {
