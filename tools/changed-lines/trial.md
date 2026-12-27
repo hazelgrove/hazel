@@ -27,7 +27,7 @@ selection and the mutant processes.
 | #3036 | 8f5d71b3f0 | ef2cd48f0c | 1152 | 239 | 26 | 21 | 0 | 5 | 34 | 179 | 5 | 0 | 39 | 165 | 1.75 |
 | #3036 full | 8f5d71b3f0 | ef2cd48f0c | 1152 | 239 | 156 | 128 | 0 | 28 | 83 | 0 | 28 | 0 | 47 | 512 | 3.72 |
 | #3076 | a05f3df0da | 591c14cfb7 | 91 | 11 | 11 | 6 | 0 | 5 | 0 | 0 | 2 | 3 | 71 | 111 | 1.25 |
-| #3141 | d456ee53d3 | e55e743611 | 500 | — | — | — | — | — | — | — | — | — | 6 | — | 0.11 |
+| #3141 | d456ee53d3 | e55e743611 | 500 | 33 | 33 | 17 | 0 | 16 | 0 | 0 | 6 | 10 | 8 | 505 | 3.53 |
 
 Across the six successful runs at cap 60, 1,919 source lines gave 331 candidates.
 The cap left out 185. Quick cases missed 39 entirely and reached 107.
@@ -165,6 +165,47 @@ I reproduced the four differences in the disposable build with the helpers
 in Test_TypSource.re and Test_CursorInspector.re. The label-hole check
 compared the inferred constructor and source IDs. The existing test at
 Test_Statics_BuiltinsTupleOperations.re:1042 checks the shape.
+
+### #3141
+
+The full quick pass reached all 33 edits. It took 18 distinct filtered
+controls. Omitting either binding arm sends `binding_step` to `default_case`
+and back with the same input. Mutations 20 and 21 both crashed Node.
+I isolated `base type instead of constructor` (1718) for type aliases
+and `Access non-existent module field` (1887) for lets. Each control
+passed twice and each mutation received SIGSEGV twice. I counted these
+two confirmed crashes as noticed in the repeat. The first build took
+77 CPU seconds.
+
+All locations below are in Statics.re. For review I compared elaborations,
+types, error counts and missing surface IDs on 17 programs. I reused
+`collect_ids` from Test_Statics_FunctionSugar.re:19 and ignored fresh UUID
+values when comparing output. I also rendered the cursor inspector for
+13 small programs using the setup at Test_CursorInspector.re:10.
+
+* Line 2745 (6) is a gap. In `let f : Int = fun x -> f in f` an Int annotation wrongly allowed recursion. The mutant inserted a fixpoint and dropped the “f not found” error.
+* Line 2764 (11) is a gap. At the literals in `let (x,y) = (1,true) in x` the inspector added “consistent with expected type” even though neither literal has a written expectation.
+* Line 2794 (12) is not worth a test. This intermediate pass over a nonrecursive binder keeps just its context. Variable entries use an internal unknown for either flag at line 3562.
+* Line 2807 (13) is not worth a test. The corresponding pass for a recursive binder also discards the pattern info and retains the same context.
+* Line 2818 (14) is a gap. In `let f = fun x -> f in f` the definition lost the expected arrow in the inspector. Check the expectation on the function itself.
+* Line 2892 (16) is not worth a test. The final pattern's synthesized unknown changed from Internal to SynSwitch in `let x = 1 in x`. The binding stayed Int and the inspector showed the same text in all 13 examples.
+* Line 3176 (23) is a gap. Check `let x : (a=Int) = y in x` for just one “y not found” message. Forcing automatic labeling on an unknown reported it twice.
+* Line 4841 (24) is not worth a test. Dropping the definition revisit lost no surface IDs, including on sugared definitions. Expression analysis already adds every ID at line 335.
+* Line 4840 (25) is not worth a test. Pattern analysis at line 3282 had already populated the binder IDs, including tuple patterns.
+* Line 4839 (26) is not worth a test. The let expression already records all its annotation IDs together.
+* Line 4846 (27) is not worth a test. The type pass at line 4325 had already covered the right-hand type, including a product with multiple tokens.
+* Line 4845 (28) is not worth a test. Type-pattern analysis at line 4576 already supplies the alias binder's info.
+* Line 4844 (29) is not worth a test. The alias expression itself uses the same complete ID insertion as other expressions.
+* Line 4843 (30) is a gap. Falling back to Grammar's recursive walk at an alias overflowed a 984 KB stack on the existing 4,000-binding chain.
+* Line 4838 (31) is a gap. Taking the recursive walk at a let overflowed the same stack on that chain.
+* Line 4850 (32) is not worth a separate test. Even skipping the complete final traversal left zero missing IDs on the 17 programs. This does not prove it redundant for malformed syntax.
+
+For 30 and 31 I ran just `Statics.LongChains` via the filtered plan at
+984 KB. The unchanged case passed and each mutant hit the test's explicit
+stack overflow assertion. The suite's 8 MB setting masks both regressions.
+Running the entire Alcotest case list with unrelated tests skipped also
+overflowed the small stack during reporting, so the isolated plan matters.
+These two survivors call for one change to the test environment.
 
 ## What I reused and checked
 
