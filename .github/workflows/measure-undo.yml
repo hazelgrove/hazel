@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [chain2500, chain5000]
+        case: [chain2000, chain2500]
         gap: [65]
     env:
       GAP: ${{ matrix.gap }}

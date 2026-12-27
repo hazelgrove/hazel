@@ -38,6 +38,7 @@ def load_case(p,name):
     p.wait_for_timeout(550)
     s=source(p)
     print('OPEN',name,len(data),len(s),repr(s[-80:]),p.evaluate("__trace.filter(x=>x.name==='stat').slice(-2)"))
+    print('BODY',p.locator('body').inner_text()[:550])
     assert len(s)>0.75*len(data) and 'Exception during' not in p.locator('body').inner_text()[:240]
     return s
 
@@ -110,6 +111,8 @@ def session(b,policy,name,trial):
        window.__done=(t,isDS)=>{__mk(t);__stat(Number(isDS))};
     }""",policy)
     try:
+        p.on('console',lambda msg: print('CONSOLE',msg.text[:600]) if msg.type=='error' else None)
+        p.evaluate("""addEventListener('error',evt=>console.error('uncaught',String(evt.error).slice(0,350),evt.error?.stack?.slice(0,350)))""")
         cdp=ctx.new_cdp_session(p)
         s=load_case(p,name)
         initial=p.evaluate('[__checks.slice(),__trace.filter(x=>x.name==="refresh").slice(-1)]')
@@ -314,6 +317,32 @@ patch('ct=c1i(bc[6],[0,t],[0,Y],n,[0,E],0,cs,ko,cr),cu=ct[1]', '''ct=(function()
   return answer
 })(),cu=ct[1]''')
 
+
+# Evaluate a run of let expressions using an explicit continuation stack.
+# Keep each let's original finishing code and run it in reverse nesting order.
+patch('c1i(s,b,c,bP,e,f,g,u,i){var','''c1i(s,b,c,bP,e,f,g,u,i){
+  var todo=[],result=visit37(s,b,c,bP,e,f,g,u,i);
+  while(result.next37){
+    todo.push(result.finish37);
+    result=visit37(...result.next37)
+  }
+  while(todo.length)result=todo.pop()(result);
+  return result
+}function
+visit37(s,b,c,bP,e,f,g,u,i){var''')
+lo37=src.index('ct=(function(){\n  var delta=bb')
+hi37=src.index('return kz;case\n17:',lo37)
+body37=src[lo37:hi37]
+finish37=body37.split('})(),cu=ct[1]',1)[1]
+prefix37=body37.split('}else answer=c1i(',1)[0].split('ct=(function(){',1)[1].strip()
+patch(body37+'return kz;', '''finishBody37=function(ct){
+  if(cache37 && bb)cache37.set(tailKey37,{body:ko,size:bO,ana:t,answer:ct});
+  var cu=ct[1]'''+finish37+'''return kz;};
+  '''+prefix37+'''
+    return finishBody37(answer)
+  }
+  return {next37:[bc[6],[0,t],[0,Y],n,[0,E],0,cs,ko,cr],finish37:finishBody37};''')
+
 js.chmod(0o644)
 js.write_text(src)
 Path("rows.jsonl").write_text("")
@@ -344,6 +373,5 @@ with sync_playwright() as pw:
                 except Exception:
                     traceback.print_exc()
                     failed.add(name)
-                    break
     b.close()
     assert not failed and not mismatches,(failed,mismatches)
