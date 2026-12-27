@@ -13,8 +13,10 @@ open Test_Statics_Prelude;
    Generated: declarations with several parameters, recursive ones too, modules
    of such definitions, `rec`, `abs` and `poly`, applications in full, with
    deferred slots, and curried, sums, records, and entries of modules and of
-   records. Not generated: signatures, extensions of tuple types, and the types
+   records, extensions of tuple types and signatures. Not generated: the types
    of proofs. */
+
+type member = ValueMember | TypeMember | Submodule;
 
 type ty =
   | Int
@@ -30,7 +32,9 @@ type ty =
   | Rec(string, ty)
   /* None for a deferred slot */
   | Ap(ty, list(option(ty)))
-  | Entry(ty, string);
+  | Entry(ty, string)
+  | Extend(ty, ty)
+  | Signature(member, ty);
 
 type decl = {
   name: string,
@@ -101,6 +105,14 @@ let parts = (t: ty): list((bool, ty, ty => ty)) => {
            )
          ),
     ]
+  | Extend(a, b) => [
+      (true, a, a => Extend(a, b)),
+      (true, b, b => Extend(a, b)),
+    ]
+  | Signature(member, t) => [
+      (switch (member) { | TypeMember => false | ValueMember | Submodule => true },
+       t, t => Signature(member, t)),
+    ]
   | Entry(Record(ts), l) => entries(ts, ts => Entry(Record(ts), l))
   /* What a module exports is no type of its own. */
   | Entry(_) => []
@@ -137,6 +149,14 @@ module Print = {
       ++ "("
       ++ commas(List.map(slots, ~f=Option.value_map(~default="_", ~f=typ)))
       ++ ")"
+    | Extend(a, b) => "(" ++ typ(a) ++ " ... " ++ typ(b) ++ ")"
+    | Signature(member, t) => {
+      let head = switch (member) {
+      | ValueMember => "let x : "
+      | TypeMember => "type Z = "
+      | Submodule => "module M : "
+      };
+      "{ " ++ head ++ typ(t) ++ " }"}
     | Entry(t, l) => typ(t) ++ "." ++ l;
 
   let decl = ({ name, params, def, _ }) =>
@@ -301,6 +321,8 @@ module Gen = {
             }
           ),
           entry,
+          (rs => Extend(Record([("x", part(env, rs))]), Record([("y", part(env, rs))]))),
+          (rs => Signature(oneof_list([ValueMember, TypeMember, Submodule], rs), part(env, rs))),
         ]
       };
     let common = [
@@ -398,14 +420,16 @@ module Gen = {
       );
     };
 
-  let program = (~wild, rs): list(item) => {
-    let env = {
+  let empty = wild => {
       wild,
       counter: ref(0),
       types: [],
       own: [],
       entries: [],
     };
+
+  let program = (~wild, rs): list(item) => {
+    let env = empty(wild);
     let rec go = (n, env) =>
       if (n == 0) {
         [];
@@ -438,6 +462,8 @@ module Shrink = {
       | Tuple(_)
       | Record(_)
       | Sum(_)
+      | Extend(_)
+      | Signature(_)
       | Poly(_) => return(Int)
       };
     List.fold(parts(t), ~init=simpler, ~f=(simpler, (is_proper, t, put)) =>
@@ -512,7 +538,7 @@ let says = (info: Info.typ, what) =>
   QCheck.Test.fail_reportf("%s: %s", Typ.pretty_print(info.user_term), what);
 
 /* The kind recorded for the name of each declaration. The names of `rec` types,
-   which begin with R or S, are left out. */
+   which begin with R or S, and signature members Z are left out. */
 let recorded = (m: Statics.Map.t): list((string, TypKind.t)) =>
   Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data, kinds) =>
     switch ((data: Info.t)) {
@@ -521,7 +547,7 @@ let recorded = (m: Statics.Map.t): list((string, TypKind.t)) =>
         message: Some(TPatOk(TypeAlias({ name, kind }))),
         _,
       })
-        when !List.mem(['R', 'S'], name.[0], ~equal=Char.equal) => [
+        when !List.mem(['R', 'S', 'Z'], name.[0], ~equal=Char.equal) => [
         (name, kind),
         ...kinds,
       ]
