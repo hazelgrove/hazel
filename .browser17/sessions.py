@@ -50,7 +50,7 @@ def step(p,kind,keys):
     assert len(t)==len(keys) and [x['args'][0] for x in edits]==[{undo:1,redo:2}.get(k,0) for k in keys],(kind,keys,ev)
     s=source(p)
     return dict(kind=kind,keys=keys,sha=digest(s),tail=s[-60:],events=ev,
-                hit=stats[-1]['args'][0],fast=any(x['name']=='fast' for x in ev),
+                hit=stats[1]['args'][0] if len(stats)>=2 else 0,fast=any(x['name']=='fast' for x in ev),
                 diag=[x['args'][1:] for x in stats[-2:]],
                 paths=[x['args'][0] for x in stats],span=t[-1]-t[0],
                 frames=[x['frame']-k for x,k in zip(edits,t)],
@@ -98,12 +98,13 @@ def session(b,cap,name,trial):
     finally:
         ctx.close()
 
+Path("rows.jsonl").write_text("")
 with sync_playwright() as pw:
     b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--disable-background-timer-throttling','--disable-renderer-backgrounding'])
     failed=set()
     for trial in range(4):
         for idx,name in enumerate(cases):
-            if name in failed: continue
+            if name in failed or name!=os.environ.get('CASE',name): continue
             try:
                 prev=None
                 for cap in ([0,-3] if (trial+idx)%2==0 else [-3,0]):

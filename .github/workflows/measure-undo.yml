@@ -7,6 +7,12 @@ permissions:
   actions: read
 jobs:
   measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [eval, dot, group, adts]
+    env:
+      CASE: ${{ matrix.case }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -50,7 +56,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: measurements
+          name: sessions-${{ matrix.case }}
           path: |
             browser.log
             probe*.png
