@@ -30,6 +30,8 @@ def load_case(p,name):
     p.evaluate('text=>navigator.clipboard.writeText(text)',data)
     p.keyboard.press('Control+v')
     p.wait_for_timeout(6000)
+    p.wait_for_function("n=>window.__readEditor && __readEditor().length>=n",arg=len(data),timeout=180000)
+    p.wait_for_timeout(1500)
     for _ in range(left):
         p.keyboard.press('ArrowLeft')
         p.wait_for_timeout(130)
@@ -48,7 +50,7 @@ def cpu():
 
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
-    p.evaluate('window.__hits37=0;window.__why37={}')
+    p.evaluate('window.__hits37=0;window.__why37={};window.__cuts37=0;window.__audit37={}')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -72,7 +74,7 @@ def step(p,kind,keys):
     early=[r for r in refresh if r['t']<t[-1]]
     w=p.evaluate('__work.slice()')
     s=source(p)
-    return dict(reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
+    return dict(cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
                 lost=len(pre.keys()-post.keys()),delays=p.evaluate('__delays.slice()'),
                 early=len(early),repeat=len(refresh)-1-len(early),
                 early_runs=sum(0 for x in early),
@@ -89,6 +91,8 @@ def session(b,policy,name,trial):
     cap=0
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
+       window.__cut37=v.includes('Cut');
+       window.__audit37={};
        window.__chain37=v.includes('Chain');
        window.__precise37=v.includes('Reuse');
        window.__slots37=v.includes('Slots');
@@ -113,6 +117,9 @@ def session(b,policy,name,trial):
         rows=[]
         def run(kind,keys):
             r=step(p,kind,keys)
+            if policy!='DefStatics':
+                r['audit']=p.evaluate("Object.fromEntries(Object.entries(__audit37).map(([k,f])=>[k,f()]))")
+                print('AUDIT',policy,kind,r['cuts'],r['evaluated'],r['audit'])
             rows.append(r)
             if trial==0: print("STEP",name,cap,kind,repr(r['tail'][-32:]),r['paths'],r['diag'],round(r['settled']))
             return r['sha']
@@ -219,19 +226,77 @@ if(globalThis.__slots37){
   t=[0,[0,s,r],l];if(aF(c,bO-1|0))o[1]=ai(t)
 }
 var step37=[0,[0,s[6],n,f,g,r],t];step37.step37=true;return step37''')
+
+# One changed first literal, unchanged binding scope. Keep the previous
+# dependency output and refresh the map handed to the final expression.
+patch('step37.step37=true;return step37','''step37.step37=true;
+if(memo37[c])memo37[c].out=step37;
+if(globalThis.__cut37 && c===0 && bO>1 && old37 && memo37[c] &&
+   XD(old37.seed,zSeed37) && XD(old37.binding[6],s[6]) &&
+   XD(old37.args[5],n) && XD(old37.args[8],p[1])){
+  var final37=slots37[bO-1][1], merged37=final37[2];
+  for(var entry37 of old37.ops){
+    for(var ids37=entry37[0];ids37;ids37=ids37[2]){
+      merged37=ve(ids37[1],merged37)
+    }
+  }
+  for(var entry37 of memo37[c].ops)merged37=mp(entry37[0],entry37[1],merged37);
+  slots37[bO-1][1]=[0,final37[1],merged37];
+  globalThis.__cuts37++;
+  memo37[c].out=old37.out;
+  return old37.out
+}
+return step37''')
+# Compare on the identical parsed, stitched term, after the timed frame.
+patch('if(i)c_O(c_M(a,g,m));return m','''if(i)c_O(c_M(a,g,m));
+if(globalThis.__audit37 && EX[1] && a[1]){
+  globalThis.__audit37[EX[1]]=function(){
+    var ref37=ayn(0,function(){return b0e(a,By(g),l)});
+    function diag37(ans){
+      var out=[];
+      for(var kind of [4,5])for(var ids=ans[kind];ids;ids=ids[2]){
+        var rec=bi(ids[1],ans[3]);
+        if(!rec)throw Error("missing diagnostic");
+        var item=rec[1],v=item[1],tag=item[0];
+        var marks=tag===0?v[5]:ajW(item);
+        var warnings=tag===3?v[9]:tag===4?v[7]:tag===1||tag===2?v[12]:0;
+        out.push([0,kind,ids[1],tag,marks,warnings])
+      }
+      return out
+    }
+    function compare37(x,y){
+      var todo=[[x,y,'']],seen=new WeakMap(),count=0;
+      while(todo.length){
+        var [u,v,path]=todo.pop();count++;
+        if(u===v)continue;
+        if(!Array.isArray(u)||!Array.isArray(v)||u.length!==v.length){
+          if(XD(u,v))continue;
+          return {ok:false,path:path.slice(-100),x:String(Array.isArray(u)?'len'+u.length:u).slice(0,60),y:String(Array.isArray(v)?'len'+v.length:v).slice(0,60)}
+        }
+        if(seen.get(u)===v)continue;seen.set(u,v);
+        for(var ii=u.length-1;ii>=0;ii--)todo.push([u[ii],v[ii],path+'.'+ii])
+      }
+      return {ok:true,count}
+    }
+    var actual=diag37(m),expected=diag37(ref37);
+    return {diag:compare37(actual,expected),elab:compare37(m[2],ref37[2]),n:actual.length,expected:expected.length,root:m[2][1][0]}
+  }
+}
+return m''')
+
 js.chmod(0o644)
 js.write_text(src)
 Path("rows.jsonl").write_text("")
 with sync_playwright() as pw:
-    b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--js-flags=--stack-size=4096','--disable-background-timer-throttling','--disable-renderer-backgrounding'])
+    b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--js-flags=--stack-size=12000','--disable-background-timer-throttling','--disable-renderer-backgrounding'])
     browser_cdp=b.new_browser_cdp_session()
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics','Standing-ReuseSlots','Standing-ChainReuseSlots']
-    for trial in range(int(os.environ.get('TRIALS','2'))):
+    policies=['DefStatics','Standing-ReuseSlotsCut','Standing-ReuseSlots']
+    for trial in range(1):
         for idx,name in enumerate(cases):
-            if name in failed or name!='chain400': continue
+            if name in failed or not name.startswith('chain'): continue
             try:
                 prev=None
                 off=(trial+idx+[25,65,140,260].index(gap))%len(policies)
