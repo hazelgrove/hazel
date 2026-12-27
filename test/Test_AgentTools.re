@@ -5460,6 +5460,51 @@ let module_member_tests = (
       },
     ),
     test_case(
+      "reject several compact sums before starting recovery",
+      `Slow,
+      () => {
+        let sum = String.concat(~sep="+", List.init(740, ~f=_ => "111"));
+        let code =
+          "let change=-5 in let a = "
+          ++ sum
+          ++ " in let b = "
+          ++ sum
+          ++ " in 0";
+        let before = Segment.tiles_remolded^;
+        let result =
+          CompositionGo.Local.PerformUtils.introduce_slow(
+            ~root=Exp,
+            Zipper.init(),
+            code,
+          );
+        check(bool, "refused", true, Result.is_error(result));
+        check(int, "refused before typing", before, Segment.tiles_remolded^);
+      },
+    ),
+    test_case(
+      "frequent cuts keep a long module within the recovery budget",
+      `Slow,
+      () => {
+        let members =
+          String.concat(
+            ~sep=";\n",
+            List.init(1100, ~f=i => Printf.sprintf("let x%04d = 11", i)),
+          );
+        let code =
+          "let change=-5 in module M = {\n" ++ members ++ "\n} in M.x0000";
+        switch (
+          CompositionGo.Local.PerformUtils.introduce_slow(
+            ~root=Exp,
+            Zipper.init(),
+            code,
+          )
+        ) {
+        | Ok(_) => ()
+        | Error(e) => Alcotest.fail(Action.Failure.show(e))
+        };
+      },
+    ),
+    test_case(
       "the recovering reader accepts a tuple past the old cap",
       `Slow,
       () => {
