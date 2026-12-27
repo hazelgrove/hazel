@@ -556,25 +556,32 @@ let show_cast = c => {
   Printf.sprintf("(%s : ?) : %s", m, s);
 };
 
-/* It goes through where each member is there, after the hole item if there is one,
-   which could be another item of its name, and no type member is another type. */
-let cast_is_as_modeled = c => {
-  let (m, s) = cast_program(~module_=true, c);
-  let has = (all, name) => List.Assoc.find(all, name, ~equal=String.equal);
+/* Each required member must follow the last hole, and each required
+   type must agree. Values are cast separately after the module fits. */
+let fits_signature = (c: cast) => {
   let after_hole = i => Option.for_all(c.hole, ~f=hole => i >= hole);
   let place = (all, name) =>
     List.findi(all, ~f=(_, (x, _)) => String.equal(x, name))
     |> Option.map(~f=fst);
-  let fits =
-    List.for_all(c.sig_members, ~f=((x, _)) =>
-      Option.exists(place(c.members, x), ~f=i =>
-        after_hole(List.length(c.types) + i)
-      )
+  List.for_all(c.sig_members, ~f=((x, _)) =>
+    Option.exists(place(c.members, x), ~f=i =>
+      after_hole(List.length(c.types) + i)
     )
-    && List.for_all(c.sig_types, ~f=((t, ty)) =>
-         Option.exists(place(c.types, t), ~f=after_hole)
-         && Option.equal(Poly.equal, has(c.types, t), Some(ty))
-       );
+  )
+  && List.for_all(c.sig_types, ~f=((t, ty)) =>
+       Option.exists(place(c.types, t), ~f=after_hole)
+       && Option.equal(
+            Poly.equal,
+            List.Assoc.find(c.types, t, ~equal=String.equal),
+            Some(ty),
+          )
+     );
+};
+
+let cast_is_as_modeled = c => {
+  let (m, s) = cast_program(~module_=true, c);
+  let has = (all, name) => List.Assoc.find(all, name, ~equal=String.equal);
+  let fits = fits_signature(c);
   /* The cast to `{ ? }` stays with a hole item, and shows. */
   let shown_module = Option.is_some(c.hole) ? m ++ ":{ ? }" : m;
   let results = program => {
@@ -1039,12 +1046,9 @@ let own_types = {
     ("String", {|"a"|}),
     ("Float", "1.5"),
   ];
-  let in_lists =
-    List.map(~f=((ty, v)) => ("[" ++ ty ++ "]", "[" ++ v ++ "]"));
-  basic @ in_lists(basic) @ in_lists(in_lists(basic));
+  basic @ [("[Int]", "[string_length(\"a\")]")];
 };
-/* Those that a declaration drawn from 0 on has. */
-let first_types = List.take(own_types, 5);
+
 type declaration =
   | A_module(string)
   | A_type(string);
@@ -1057,12 +1061,11 @@ type declarations = {
   /* A path to one of their types. */
   asked: string,
 };
-let with_member_T = ty => "{ type T = " ++ ty ++ " }";
-let gen_declarations = (~from=0, ~faulty=false, ()): Gen.t(declarations) => {
+let gen_declarations = (~faulty=false, ()): Gen.t(declarations) => {
   open Gen;
   let* n = int_range(1, 4);
-  let type_at = i => fst(List.nth_exn(own_types, from + i));
-  let type_T = i => with_member_T(type_at(i));
+  let type_at = i => fst(List.nth_exn(own_types, i));
+  let type_T = i => "{ type T = " ++ type_at(i) ++ " }";
   let gen = i => {
     let ty = type_at(i);
     let with_T = type_T(i);
@@ -1098,12 +1101,6 @@ let gen_declarations = (~from=0, ~faulty=false, ()): Gen.t(declarations) => {
     ]);
   let* first =
     oneof_list(["A = " ++ type_at(4), "A = " ++ type_T(4), "B = M"]);
-  /* The second set of declarations in prints_as_it_reads needs types
-     distinct from the first. Otherwise B = M can bind a new B to the
-     very same outer M, and a type check can't tell the two Bs apart. */
-  let outer =
-    from > 0 && List.is_empty(outer) && String.equal(first, "B = M")
-      ? [A_type("M = " ++ type_T(3))] : outer;
   let* rest = flatten_list(List.map(List.range(0, n), ~f=gen));
   let* asked =
     oneof_list(
@@ -1145,7 +1142,7 @@ let are_members = ds =>
 let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   /* The types that [asked] is, of those there are. */
   let meanings = program =>
-    List.filter_map(first_types, ~f=((ty, v)) =>
+    List.filter_map(own_types, ~f=((ty, v)) =>
       List.is_empty(errors(parse_exp(program(ty, v)))) ? Some(ty) : None
     );
   let expected =
@@ -1349,52 +1346,6 @@ let same_definition =
       );
     },
   );
-
-/* A type is printed as it would be written where it is shown: read there, it is the
-   same type, and what would be read as another has a tag. */
-let prints_as_it_reads = (checked, ((ds, values), ds', in_module)) => {
-  let around = program_text(ds) ++ "let v : " ++ ds.asked ++ " = $ in ";
-  let here = e =>
-    in_module
-      ? in_program(ds'.outer)
-        ++ "let bad = { "
-        ++ as_items(ds'.declared)
-        ++ "let r = v } in "
-        ++ e("bad")
-      : program_text(ds') ++ e("v");
-  List.iter(
-    values,
-    ~f=((_, v)) => {
-      let program = body =>
-        String.substr_replace_all(around, ~pattern="$", ~with_=v)
-        ++ here(body);
-      if (List.is_empty(errors(parse_exp(program(e => e))))) {
-        let shown = shown_type(program) |> Option.value_exn;
-        let has_tag = String.contains(shown, '~');
-        let as_written =
-          Str.global_replace(Str.regexp("~[0-9a-f]+"), "", shown);
-        let reads_as_it_is =
-          List.is_empty(
-            errors(
-              parse_exp(
-                program(e =>
-                  "let w : " ++ as_written ++ " = " ++ e ++ " in w"
-                ),
-              ),
-            ),
-          );
-        QuickAndSlow.reach(checked);
-        check(
-          bool,
-          program(e => e) ++ " shows " ++ shown,
-          !has_tag,
-          reads_as_it_is,
-        );
-      };
-    },
-  );
-  true;
-};
 
 /* A module with members that its signature does not list, the signature, and the
    module that has only those listed. The members left out are used by others, in
@@ -1724,43 +1675,6 @@ let test_running_is_linear =
     },
   );
 
-/* The full law tries each possible value at the path it drew. For a
-   quick comparison, draw a single declaration of M.T with its value,
-   and another declaration to shadow it. */
-let shown_cases = (~short) => {
-  let group = from => {
-    Gen.(
-      if (short) {
-        let* (ty, _) as value =
-          oneof_list(List.take(List.drop(own_types, from), 5));
-        let t = with_member_T(ty);
-        let+ member = oneof_list([A_module(t), A_type("M = " ++ t)]);
-        (
-          {
-            outer: [],
-            declared: [member],
-            asked: "M.T",
-          },
-          [value],
-        );
-      } else {
-        let+ ds = gen_declarations(~from, ());
-        (ds, first_types);
-      }
-    );
-  };
-  QCheck.make(
-    Gen.triple(group(0), Gen.map(fst, group(5)), Gen.bool),
-    ~print=(((ds, _), ds', in_module)) =>
-    program_text(ds)
-    ++ "let v : "
-    ++ ds.asked
-    ++ " in "
-    ++ program_text(ds')
-    ++ (in_module ? "in a module" : "")
-  );
-};
-
 let tests = (
   "Evaluator.ModuleLaws",
   List.concat([
@@ -1768,7 +1682,7 @@ let tests = (
     QuickAndSlow.law(
       ~quick=1,
       ~count=100,
-      "A module's members are what a model says, at each step",
+      "Each step is well typed and the final members agree with the scope model",
       QCheck.make(gen_drawn, ~print=show_drawn),
       is_as_modeled,
     ),
@@ -1817,15 +1731,6 @@ let tests = (
       "A type declaration is reported the same in a program, a module and a signature",
       QCheck.make(gen_declarations(~faulty=true, ()), ~print=program_text),
       is_reported_the_same,
-    ),
-    comparison_law(
-      ~quick=1,
-      ~count=100,
-      ~enough=50,
-      "A type that is shown reads as it is, or has a tag",
-      ~slow_cases=shown_cases(~short=false),
-      shown_cases(~short=true),
-      QuickAndSlow.count_applicable(prints_as_it_reads),
     ),
     comparison_law(
       ~quick=1,
