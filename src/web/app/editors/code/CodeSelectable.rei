@@ -48,7 +48,7 @@ module View: {
       ~cull: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
       ~incr_eval: Language.EvaluatorState.incr_eval=?,
-      ~pending_eval_ids: list(Util.Id.t)=?,
+      ~pending_eval_ids: Language.EvalWorklist.t=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
       CodeEditable.Model.t
