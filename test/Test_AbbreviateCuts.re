@@ -183,14 +183,6 @@ let string_cut_to = (n: int, text: string): string => {
     : "\"" ++ String.concat(List.take(characters, n)) ++ ellipsis ++ "\"";
 };
 
-/* The longest cut that fits; the bare mark if there is no room for quotes. */
-let longest_string_cut = (~width: int, text: string): string =>
-  List.range(~stop=`inclusive, 0, List.length(Util.Unicode.to_list(text)))
-  |> List.map(~f=string_cut_to(_, text))
-  |> List.filter(~f=shown => display_width(shown) <= width)
-  |> List.last
-  |> Option.value(~default=ellipsis);
-
 /* ===== The properties ===== */
 
 /* Put the right text for each mark and you have the text of the whole value. */
@@ -269,22 +261,29 @@ let shows_whole_items_first = (items: list(Exp.t), n: int): bool => {
   };
 };
 
-/* Room for one cut field, `[(a=…, …+2), …+3]`, shows the first record of a list
-   by a field. */
+/* Room for one cut field, `[(a=…, …+2), …+3]` or with bare marks
+   `[(a=…, …), …]`, shows the first record of a list by a field. */
 let shows_a_field_of_the_first_record = (records: list(Exp.t)): bool =>
   switch (records) {
   | [{ term: Tuple(fields), _ }, ...others] =>
     let left_out = List.length(fields) - 1;
-    let field = E.labeled("a", E.var(ellipsis));
-    let rest =
-      left_out == 0 ? [] : [Grammar.Unlabeled(count_mark(left_out))];
-    let example =
+    let example = mark => {
+      let field = E.labeled("a", E.var(ellipsis));
+      let rest = left_out == 0 ? [] : [Grammar.Unlabeled(mark(left_out))];
       values([
         E.tuple_entries([field, ...rest]),
-        count_mark(List.length(others)),
+        mark(List.length(others)),
       ]);
-    let width = display_width(probe_render(example));
-    String.contains(displayed(width, values(records)), '=');
+    };
+    List.for_all([count_mark, (_ => E.var(ellipsis))], ~f=mark =>
+      String.contains(
+        displayed(
+          display_width(probe_render(example(mark))),
+          values(records),
+        ),
+        '=',
+      )
+    );
   | _ => false
   };
 
@@ -323,10 +322,8 @@ let shares_room_equally = (~label: int, ~kept: int): bool => {
 /* To cut a short list takes at most 100 pieces more than twice what the same items
    take four times over. */
 let costs_no_more_than_a_longer_list = (width: int, items: list(Exp.t)): bool => {
-  let longer = List.concat(List.init(4, ~f=_ => items));
-  pieces_printed(width, values(items)) <= 2
-  * pieces_printed(width, values(longer))
-  + 100;
+  let cost = items => pieces_printed(width, values(items));
+  cost(items) <= 2 * cost(List.concat(List.init(4, ~f=_ => items))) + 100;
 };
 
 /* The columns taken grow with the columns given, but for two widths of forty: a
