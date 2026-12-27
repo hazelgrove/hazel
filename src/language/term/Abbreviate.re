@@ -547,7 +547,6 @@ let rec abbreviate_items =
     [elided()];
   };
 
-let indet_term: Exp.term = Invalid("?");
 let indet_term_typ: Typ.term = Unknown(Internal);
 let indet_term_pat: Pat.term = Invalid("?");
 let indet_term_tpat: TPat.term = Invalid("?");
@@ -628,11 +627,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         make_term(abbreviate_exp(e));
       };
 
+    let short = (text): Exp.term => Var(abbreviate_str(available^, text));
+    let invalid = (text): Exp.term => Invalid(abbreviate_str(available^, text));
     let term: Exp.term =
       switch (exp |> Exp.term_of) {
-      | Fun(_p, _e, _, Some(s)) => Var("<" ++ s ++ ">")
-      | Fun(_p, _e, _, None) => Var("<function>")
-      | BuiltinFun(f) => Var("<" ++ f ++ ">")
+      | Fun(_, _, _, Some(s))
+      | BuiltinFun(s) => short("<" ++ s ++ ">")
+      | Fun(_, _, _, None) => short("<function>")
       | Tuple([_]) when available^ < 5 =>
         available := available^ - ellipsis_cost;
         Var(flat_ellipses);
@@ -640,7 +641,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         available := available^ - 2; /* the parentheses */
         Tuple([abbreviate_entry(e)]);
       | DynamicErrorHole(_exp, err) =>
-        Invalid("<" ++ InvalidOperationError.show(err) ++ ">")
+        invalid("<" ++ InvalidOperationError.show(err) ++ ">")
 
       // Atomic string cases
       | Invalid(x) =>
@@ -658,8 +659,8 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           let str = abbreviate_string_token(~min_len=available^, s);
           Atom(String(str));
         };
-      | DrvQuote(_, _) => Var("<drv term>")
-      | Var(v) => Var(abbreviate_str(available^, v))
+      | DrvQuote(_, _) => short("<drv term>")
+      | Var(v) => short(v)
       | LabelLit(v) =>
         switch (abbreviate_label(~quote=Token.label_quote, v)) {
         | `Label(s) => LabelLit(s)
@@ -722,13 +723,15 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
              longer than the abbreviated content. Extract the text from the
              single element to preserve count annotations (…+N). */
           switch (abbreviated) {
-          | [Unlabeled(single)] => single.term
+          | [Unlabeled(single)] =>
+            available := available^ + 2; /* no parentheses around the token */
+            single.term
           | _ => Tuple(abbreviated)
           };
         }
       | Dot(e, l) =>
         if (available^ <= 3) {
-          Var(flat_ellipses);
+          short(flat_ellipses);
         } else {
           available := available^ - 3;
           Dot(abbreviate_exp(e), abbreviate_label_term(l));
@@ -935,17 +938,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ < 4) {
-          available := available^ - 3;
-          Var("let");
+          short("let");
         } else if (available^ < 6) {
-          available := available^ - 4;
-          Var("let…");
+          short("let…");
         } else if (available^ < 7) {
-          available := available^ - 6;
-          Var("let…in");
+          short("let…in");
         } else if (available^ < 14) {
-          available := available^ - 7;
-          Var("let…in…");
+          short("let…in…");
         } else {
           /* Full form: "let " (4) + p + " = " (3) + e1 + " in " (4) + e2 */
           available := available^ - 11; /* 4 + 3 + 4 overhead */
@@ -973,17 +972,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ < 8) {
-          available := available^ - 3;
-          Var("thm");
+          short("thm");
         } else if (available^ < 10) {
-          available := available^ - 8;
-          Var("theorem…");
+          short("theorem…");
         } else if (available^ < 11) {
-          available := available^ - 10;
-          Var("theorem…in");
+          short("theorem…in");
         } else if (available^ < 18) {
-          available := available^ - 11;
-          Var("theorem…in…");
+          short("theorem…in…");
         } else {
           /* Full: "theorem " (8) + p + " = " (3) + e1 + " in " (4) + e2 */
           available := available^ - 15;
@@ -1011,11 +1006,11 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ <= 12) {
-          Var("proof_object");
+          short("proof_object");
         } else if (available^ <= 13) {
-          Var("proof_object…");
+          short("proof_object…");
         } else if (available^ <= 18) {
-          Var("proof_object…end");
+          short("proof_object…end");
         } else {
           available := available^ - 16;
           let t' = abbreviate_exp(t);
@@ -1027,13 +1022,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ <= 3) {
-          Var("use");
+          short("use");
         } else if (available^ <= 4) {
-          Var("use…");
+          short("use…");
         } else if (available^ <= 6) {
-          Var("use…in");
+          short("use…in");
         } else if (available^ <= 8) {
-          Var("use…in…");
+          short("use…in…");
         } else {
           available := available^ - 8;
           let t1' = abbreviate_typ(t1);
@@ -1047,7 +1042,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
               t1',
               {
                 ...e1,
-                term: indet_term,
+                term: invalid("?"),
               },
             );
           };
@@ -1058,13 +1053,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ <= 4) {
-          Var("type");
+          short("type");
         } else if (available^ <= 6) {
-          Var("type…");
+          short("type…");
         } else if (available^ <= 7) {
-          Var("type…in");
+          short("type…in");
         } else if (available^ < 15) {
-          Var("type…in…");
+          short("type…in…");
         } else {
           /* "type " " = " " in ", and a column each for the type and the body */
           available := available^ - 14;
@@ -1080,13 +1075,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ <= 3) {
-          Var("fix");
+          short("fix");
         } else if (available^ <= 5) {
-          Var("fix…");
+          short("fix…");
         } else if (available^ <= 6) {
-          Var("fix…→");
+          short("fix…→");
         } else if (available^ <= 7) {
-          Var("fix…→…");
+          short("fix…→…");
         } else {
           available := available^ - 7;
           let p' = abbreviate_pat(p);
@@ -1100,7 +1095,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
               p',
               {
                 ...e,
-                term: indet_term,
+                term: invalid("?"),
               },
               t,
             );
@@ -1112,11 +1107,11 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ <= 4) {
-          Var("case");
+          short("case");
         } else if (available^ <= 7) {
-          Var("case…");
+          short("case…");
         } else if (available^ <= 8) {
-          Var("case…end");
+          short("case…end");
         } else {
           available := available^ - 8;
           let exp' = abbreviate_exp(exp);
@@ -1151,7 +1146,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ < 8) {
-          Var("…@<…>");
+          short("…@<…>");
         } else {
           /* " @< " " >", and a column for the type */
           available := available^ - 7;
@@ -1165,13 +1160,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ <= 6) {
-          Var("typfun");
+          short("typfun");
         } else if (available^ <= 7) {
-          Var("typfun…");
+          short("typfun…");
         } else if (available^ <= 8) {
-          Var("typfun…→");
+          short("typfun…→");
         } else if (available^ < 13) {
-          Var("typfun…→…");
+          short("typfun…→…");
         } else {
           /* "typfun " " -> ", and a column for the body */
           available := available^ - 12;
@@ -1185,13 +1180,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ <= 6) {
-          Var("forall");
+          short("forall");
         } else if (available^ <= 7) {
-          Var("forall…");
+          short("forall…");
         } else if (available^ <= 8) {
-          Var("forall…→");
+          short("forall…→");
         } else if (available^ <= 9) {
-          Var("forall…→…");
+          short("forall…→…");
         } else {
           available := available^ - 7;
           let p' = abbreviate_pat(p);
@@ -1205,7 +1200,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
               p',
               {
                 ...e,
-                term: indet_term,
+                term: invalid("?"),
               },
             );
           };
@@ -1233,14 +1228,14 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         /* Modules should typically be expanded to labeled tuples before
            abbreviation runs (in probe values). Handle gracefully anyway. */
         if (available^ <= 2) {
-          indet_term;
+          invalid("?");
         } else {
           available := available^ - 2; // { }
           Module(List.map(~f=abbreviate_mod_item, items));
         }
       | ModuleExp(mp, def, body) =>
         if (available^ <= 12) {
-          indet_term;
+          invalid("?");
         } else {
           available := available^ - 13; /* "module " " = " " in " */
           ModuleExp(
