@@ -217,12 +217,18 @@ let tests = (
         ~file="gnome-dig-aside.hz",
         ~name="dig",
         ~actions=[
-          ("NewGame(7.)", action("NewGame", Some((F.float(7.), T.float())))),
+          (
+            "NewGame(7.)",
+            action("NewGame", Some((F.float(7.), T.float()))),
+          ),
           (
             "KeyDown(\"ArrowDown\")",
             action("KeyDown", Some((F.string("ArrowDown"), T.string()))),
           ),
-          ("Frames(10.)", action("Frames", Some((F.float(10.), T.float())))),
+          (
+            "Frames(10.)",
+            action("Frames", Some((F.float(10.), T.float()))),
+          ),
         ],
       ),
     ),
@@ -236,8 +242,14 @@ let tests = (
         ~file="pinball-aside.hz",
         ~name="pinball",
         ~actions=[
-          ("Tick(1000.)", action("Tick", Some((F.float(1000.), T.float())))),
-          ("Frames(10.)", action("Frames", Some((F.float(10.), T.float())))),
+          (
+            "Tick(1000.)",
+            action("Tick", Some((F.float(1000.), T.float()))),
+          ),
+          (
+            "Frames(10.)",
+            action("Frames", Some((F.float(10.), T.float()))),
+          ),
           (
             "KeyDown(\"ArrowLeft\")",
             action("KeyDown", Some((F.string("ArrowLeft"), T.string()))),
