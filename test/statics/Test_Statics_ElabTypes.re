@@ -170,6 +170,39 @@ let builtin_type = name =>
     List.Assoc.find(Lazy.force(builtins), name, ~equal=String.equal),
   );
 
+/* A name in a quotation must supply a term of the sort in which it
+   occurs. Failed substitution leaves an abbreviation error in its place. */
+let check_quotes = (~quoted=(_, _) => (), drv) => {
+  let valid = ref(true);
+  let visit = (wrap, continue, node) => {
+    let part: Drv.Any.t = wrap(node);
+    switch (part) {
+    | Exp({ term: Quote(x), _ })
+    | Pat({ term: Quote(x), _ })
+    | Typ({ term: Quote(x), _ })
+    | TPat({ term: Quote(x), _ }) => quoted(x, Drv.Any.sort(part))
+    | Exp({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | Pat({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | Typ({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | TPat({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ }) =>
+      valid := false
+    /* Other forms are neither quoted names nor failed substitutions. */
+    | _ => ()
+    };
+    continue(node);
+  };
+  ignore(
+    Drv.Any.map_term(
+      ~f_exp=visit(e => Exp(e)),
+      ~f_pat=visit(p => Pat(p)),
+      ~f_typ=visit(t => Typ(t)),
+      ~f_tpat=visit(p => TPat(p)),
+      drv,
+    ),
+  );
+  valid^;
+};
+
 /* [at]: told of each node and its type. */
 let rec type_of =
         (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
@@ -192,7 +225,14 @@ let rec type_of =
   let ty: found =
     switch (e.term) {
     | Atom(c) => Some(Atom(Atom.cls_of_t(c)) |> temp)
-    | DrvQuote(_, sort) => Some(DrvQuoteTy(sort) |> temp)
+    | DrvQuote(drv, sort) =>
+      let quoted = (x, expected) =>
+        Option.iter(
+          Option.join(List.Assoc.find(env, x, ~equal=String.equal)),
+          ~f=actual =>
+          at(e, Cast(actual, DrvQuoteTy(expected) |> temp))
+        );
+      check_quotes(~quoted, drv) ? Some(DrvQuoteTy(sort) |> temp) : None;
     | EmptyHole
     | Undefined => Some(unknown)
     | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
@@ -375,10 +415,16 @@ let rec type_of =
       | _ => None
       };
     | TupleExtension(left, right) =>
-      let* left = go(left);
-      let* right = go(right);
+      /* Visit both operands even if one does not say its type. */
+      let left = go(left);
+      let right = go(right);
+      let* left = left;
+      let* right = right;
       switch (head(left), head(right)) {
-      | (Prod(xs), Prod(ys)) => Typ.product_extension(xs, ys)
+      | (Prod(xs), Prod(ys)) =>
+        Some(Option.value(Typ.product_extension(xs, ys), ~default=unknown))
+      | (Unknown(_), Prod(_) | Unknown(_))
+      | (Prod(_), Unknown(_)) => Some(unknown)
       /* Neither operand can supply entries of any other type. */
       | _ => None
       };
@@ -387,13 +433,13 @@ let rec type_of =
       switch (head(ty), l.term) {
       | (Prod(tys), Label(l)) => Typ.project_type(tys, l)
       /* That of each element */
-      | (List(ty), Label(l)) =>
-        switch (head(ty)) {
-        | Prod(tys) =>
+      | (List(ty), label) =>
+        switch (head(ty), label) {
+        | (Prod(tys), Label(l)) =>
           let+ ty = Typ.project_type(tys, l);
           List(ty) |> temp;
-        | Unknown(_) => Some(List(unknown) |> temp)
-        /* Only tuples have entries. */
+        | (Unknown(_), _) => Some(List(unknown) |> temp)
+        /* Only a name selects an entry of a known tuple. */
         | _ => None
         }
       | (Unknown(_), _) => Some(unknown)

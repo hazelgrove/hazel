@@ -13,14 +13,15 @@
      type may be more precise than the program's, not less, and no part may be of
      another type than its place takes. No cast may stand between two types that
      cannot agree.
-   - A value: what `ValueChecker` finds nothing left to do in. A function is one,
-     whatever is in its body. A cast stays only around a function or a type
-     function, which has nothing to show for it until it is applied; around
-     anything else it is stuck, though ValueChecker takes it for done.
+   - A value: check ValueChecker, and also what it takes for done even when
+     stuck. A cast that stays must be callable. A partial application needs a
+     function and values for the arguments already given. A quotation must
+     have resolved its abbreviations. A function body has not run yet.
    - Stuck: a result that is no value. So is what the evaluator, or the stepper
      when it has no step left, stops at. Check the evaluator's samples too,
      so a definition, argument or test that is later discarded still counts.
      Probes see source expressions that ran, not administrative steps.
+     Each test must have given a Bool, which can be false.
    - A step: what it gives is of the program's type and has no static error.
      Looked at are the first ones and then some of them.
    - Left out: an operator or a builtin that has no value for some arguments of
@@ -35,7 +36,7 @@
      of Programs do end, but an edit can make a recursive call go on. The stepper
      takes the first steps only.
    - A program that names a builtin function is evaluated and not stepped:
-     `type_of` knows builtins by their names, and a step puts their insides in. */
+     a step can expose a library function's unelaborated body. */
 open Language;
 module Types = Test_Statics_ElabTypes;
 
@@ -64,7 +65,16 @@ let read = (e: Exp.t): said => {
         )
       )
     | Cast(from, to_) =>
-      if (!Typ.is_consistent(Ctx.empty, from, to_)) {
+      /* As in Ascriptions.with_variables, a type variable under a
+         typfun stands for its own type, not for an unknown. */
+      let ctx =
+        List.fold(
+          Typ.free_vars(from) @ Typ.free_vars(to_),
+          ~init=Ctx.empty,
+          ~f=(ctx, x) =>
+          Typ.bind_apart(ctx, Var(x) |> TPat.temp)
+        );
+      if (!Typ.is_consistent(ctx, from, to_)) {
         note(() =>
           Printf.sprintf(
             "a cast from %s to %s can only fail: %s",
@@ -73,7 +83,7 @@ let read = (e: Exp.t): said => {
             Types.text(e),
           )
         );
-      }
+      };
     };
   let typ = Types.type_of(~at, Lazy.force(Types.builtins), e);
   {
@@ -98,10 +108,31 @@ let not_of_type = (e: Exp.t, typ: Typ.t): option(string) =>
         )
   };
 
+/* What can take an argument. A cast to an arrow says what to do with
+   that argument, but its operand must still be callable. */
+let rec callable = fn =>
+  switch (Ascriptions.cast_function(fn)) {
+  | Some((inner, _, _)) => callable(inner)
+  | None =>
+    switch (Unboxing.unbox(Fun, fn)) {
+    | Matches(Constructor(_)) =>
+      Option.exists(DHExp.constructor_type(fn), ~f=t =>
+        switch (Types.head(t)) {
+        | Arrow(_) => true
+        /* A nullary constructor takes nothing, a polymorphic one a type. */
+        | _ => false
+        }
+      )
+    | Matches(_) => true
+    | IndetMatch
+    | DoesNotMatch => false
+    }
+  };
+
 /* Why `e` is not a value, if it is not */
 let not_a_value = (e: Exp.t): option(string) => {
-  /* ValueChecker takes a cast that is stuck for done with, and only a function
-     is a value under one. */
+  /* ValueChecker considers even a stuck cast or partial application done.
+     Check their parts too, including casts inside supplied arguments. */
   let stuck = ref(None);
   let f_exp = (continue, e: Exp.t) =>
     switch (e.term) {
@@ -109,14 +140,26 @@ let not_a_value = (e: Exp.t): option(string) => {
     | Fun(_)
     | TypFun(_)
     | FixF(_) => e
-    | Asc(_, t) =>
-      switch (Types.head(t)) {
-      | Arrow(_)
-      | Poly(_) => ()
-      /* No value of any other type keeps a cast. */
-      | _ => stuck := Some("a cast is stuck: " ++ Types.text(e))
-      };
-      continue(e);
+    | Asc(_)
+        when !callable(e) && Option.is_none(Ascriptions.cast_constructor(e)) =>
+      stuck := Some("a cast is stuck: " ++ Types.text(e));
+      e;
+    | DeferredAp(fn, args)
+        when
+          !callable(fn)
+          || !ValueChecker.is_value(fn)
+          || List.exists(
+               args,
+               ~f=entry => {
+                 let arg = TupleEntry.value(entry);
+                 !Exp.is_deferral(arg) && !ValueChecker.is_value(arg);
+               },
+             ) =>
+      stuck := Some("a partial application is stuck: " ++ Types.text(e));
+      e;
+    | DrvQuote(drv, _) when !Types.check_quotes(drv) =>
+      stuck := Some("a quotation is stuck");
+      e;
     /* Any other form is what its parts are. */
     | _ => continue(e)
     };
@@ -245,14 +288,21 @@ let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =
     continue(e);
   };
   /* A member with the name of its value's only field is taken out of the
-     tuple. */
+     tuple. ModuleHelpers reclassifies these bindings in the statics map,
+     so an ordinary let with the same pattern does not count. */
+  let member = e =>
+    switch (info(e)) {
+    | Some({ cls: Mod(ModLet | ModuleMod), _ }) => true
+    | _ => false
+    };
   let takes_out_of_label = (continue, e: Exp.t) => {
     switch (e.term) {
     | Let(
         { term: Tuple([Labeled(_, { term: Label(l), _ }, p)]), _ },
         _,
         _,
-      ) =>
+      )
+        when member(e) =>
       switch (Pat.strip_wrappers(p).term) {
       | Var(x) when String.equal(x, l) => found := true
       /* No other pattern is a name. */
@@ -302,6 +352,17 @@ let stuck_sample = state =>
            Programs.has_vacant_slot(value)
              ? None : Option.map(not_a_value(value), ~f=why => (value, why));
          }),
+     );
+
+/* Each test steps to (), even when its body did not give a Bool.
+   A failing assertion in the same test can hide Indet in the joint status. */
+let indeterminate_test = state =>
+  EvaluatorState.get_tests(state)
+  |> TestMap.to_list
+  |> List.find_map(~f=((_, instances)) =>
+       List.find_map(instances, ~f=(r: TestMap.instance_report) =>
+         Poly.equal(r.status, Indet) ? Some(r.exp) : None
+       )
      );
 
 /* Which steps are looked at. A step that went wrong mostly shows in the next
@@ -361,13 +422,19 @@ let run =
     ) {
     | StepLimitExceeded => Too_long
     | LimitedCompleted((v, state)) =>
-      switch (wrong_result(v), stuck_sample(state)) {
-      | (Some(why), _) => breaks("the result", v, why)
-      | (None, Some((value, why))) => breaks("at a probe", value, why)
-      /* `type_of` does not know the builtins as the stepper puts them in. */
-      | (None, None) when !List.is_empty(Exp.free_vars(elab)) =>
+      switch (
+        wrong_result(v),
+        stuck_sample(state),
+        indeterminate_test(state),
+      ) {
+      | (Some(why), _, _) => breaks("the result", v, why)
+      | (None, Some((value, why)), _) => breaks("at a probe", value, why)
+      | (None, None, Some(body)) =>
+        breaks("in a test", body, "it did not give a Bool")
+      /* The stepper can unfold a builtin into unelaborated code. */
+      | (None, None, None) when !List.is_empty(Exp.free_vars(elab)) =>
         Safe(0, false)
-      | (None, None) => steps(0, elab)
+      | (None, None, None) => steps(0, elab)
       }
     };
   };
@@ -618,6 +685,22 @@ let holds_of = src =>
     }
   );
 
+/* The result of option_bind has an unknown payload type. Its caller can
+   use the string as a number, a Bool or a function without a static error. */
+let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some("s") : Option(String))) | None => |};
+let option_bind_fault = (name, src) =>
+  Test_Evaluator_Prelude.known_fault(name, () =>
+    switch (law_of(src)) {
+    | Marked
+    | Safe(_) => true
+    | Breaks(_) => false
+    | With_hole
+    | With_unknown_type
+    | Known_fault
+    | Too_long => Alcotest.fail("the law says nothing of it")
+    }
+  );
+
 let tests = (
   "TypeSafety",
   [
@@ -636,24 +719,25 @@ let tests = (
     holds_of(
       "(fun f : (Void -> Int) -> fun y : Void -> f(y) + 1)(fun x -> case x end)",
     ),
-    /* The type of `option_bind` has a `?` for what the option holds that its
-       function returns, so nothing says that it is no Int. A question of design:
-       it could be a type function, or its result be of its function's type. */
-    Test_Evaluator_Prelude.known_fault(
-      "what the function given to option_bind returns", () =>
-      switch (
-        law_of(
-          {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some("s") : Option(String))) | None => 0 | Some(y) => y + 1 end|},
-        )
-      ) {
-      | Marked
-      | Safe(_) => true
-      | Breaks(_) => false
-      | With_hole
-      | With_unknown_type
-      | Known_fault
-      | Too_long => Alcotest.fail("the law says nothing of it")
-      }
+    /* A punning let is not the known fault with module members. */
+    option_bind_fault(
+      "what the function given to option_bind returns",
+      "let a = (a=1) in " ++ bound_string ++ "0 | Some(y) => y + 1 end",
+    ),
+    option_bind_fault(
+      "a non-Boolean test body from option_bind",
+      bound_string ++ "() | Some(y) => test y end end",
+    ),
+    option_bind_fault(
+      "a discarded cast of a string to a function from option_bind",
+      "let _ = "
+      ++ bound_string
+      ++ "(fun x : Int -> x) | Some(f) => (f : Int -> Int) end in 0",
+    ),
+    option_bind_fault(
+      "a partial application of a string from option_bind",
+      bound_string
+      ++ "(fun (x : Int, y : Int) -> x + y)(_, 1) | Some(f) => f(_, 1) end",
     ),
     /* It takes any argument then. Repaired by the new modules. */
     Test_Evaluator_Prelude.known_fault(
