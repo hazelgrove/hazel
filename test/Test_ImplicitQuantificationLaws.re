@@ -1674,6 +1674,11 @@ let gen_unknown_constructor = rs => {
   ++ Gen.oneof_list(
        [
          dynamic("Some@<?>(u)", value),
+         "let o : ? = Some@<?>((x="
+         ++ n
+         ++ ",y=true)) in "
+         ++ "let q : Option((y=Bool,x=Int)) = o in "
+         ++ "case q | Some(r) => r | None => (y=false,x=0) end",
          dynamic(
            "if true then u else " ++ empty,
            "Some@<?>(" ++ value ++ ")",

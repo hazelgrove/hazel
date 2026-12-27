@@ -31,7 +31,7 @@ let tests = (
       "and is cast to another order, through ?",
       "(y=true, x=1)",
       opt
-      ++ "let o : ? = S@<?>((x=1, y=true)) in let q : O((y=Bool, x=Int)) = o in case q | S(r) => r | N => (y=false, x=0) end",
+      ++ "let o : ? = S((x=1, y=true)) in let q : O((y=Bool, x=Int)) = o in case q | S(r) => r | N => (y=false, x=0) end",
     ),
     evaluates_to(
       "a poly over a labeled tuple",

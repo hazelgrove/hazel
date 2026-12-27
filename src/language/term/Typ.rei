@@ -811,8 +811,10 @@ let recursive_def: (TPat.t, t) => alias_def;
    (TupleEntry.line_up_all, `shared_holes`). Two signatures meet when they
    have the same members, in any order, but for those a hole among the other's
    items stands for, and the types of each meet, read on their own; the meet
-   lists the first one's members in its order. */
-let meet: (~labels_known: bool=?, Ctx.t, t, t) => option(t);
+   lists the first one's members in its order. With [reorder_payload],
+   a constructor cast may put named tuples in the second type's order. */
+let meet:
+  (~labels_known: bool=?, ~reorder_payload: bool=?, Ctx.t, t, t) => option(t);
 
 /* Each `?` that asks for synthesis made one that is not known */
 let has_synswitch: t => bool;

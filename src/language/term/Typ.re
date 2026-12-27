@@ -6040,6 +6040,8 @@ let steps_to_settle = 100;
 type known = {
   /* Whether a pair of tuples whose labels only may fit does not meet. */
   labels_known: bool,
+  /* A constructor cast can rearrange its payload into the target order. */
+  reorder_payload: bool,
   /* Told of each `?` of one type and what the other has there, the first type's
      part first ([meet_parts]). */
   on_hole: (Ctx.t, t, t) => unit,
@@ -7167,26 +7169,43 @@ and meet_terms =
         );
       let (entries1, entries2) = (dedup(entries1), dedup(entries2));
       let claims = List.map(~f=label_claim);
-      /* Entries meet in place: products are not reordered by label here. A
-         label not known yet meets any, or with `labels_known` only itself. */
-      switch (
+      /* Casts can put fully named fields in target order, just as
+         the tuple transition does. Compare the resulting claims with
+         the original entries below, so a permutation cannot keep ty1. */
+      let align = xs =>
         TupleEntry.line_up_all(
           ~shared_holes=known.labels_known,
-          claims(entries1),
+          claims(xs),
           claims(entries2),
-        )
-      ) {
+        );
+      let (ordered, fit) =
+        switch (align(entries1)) {
+        | Misfit when known.reorder_payload =>
+          switch (
+            TupleEntry.in_order_of_names(
+              ~place=label_claim,
+              ~entry=label_claim,
+              entries2,
+              entries1,
+            )
+          ) {
+          | Some(xs) => (xs, align(xs))
+          | None => (entries1, Misfit)
+          }
+        | fit => (entries1, fit)
+        };
+      switch (fit) {
       | Misfit => None
       | MayFit(_) when known.labels_known => None
       | Fit(slots)
       | MayFit(slots) =>
         let+ tys =
-          List.map2_exn(entries1, entries2, ~f=(e1, e2) =>
+          List.map2_exn(ordered, entries2, ~f=(e1, e2) =>
             part(TupleEntry.value(e1), TupleEntry.value(e2))
           )
           |> Option.all;
         let closed =
-          List.map2_exn(entries1, entries2, ~f=(e1, e2) =>
+          List.map2_exn(ordered, entries2, ~f=(e1, e2) =>
             is_closed(e1) || is_closed(e2)
           );
         let met =
@@ -7238,6 +7257,7 @@ and meet_terms =
 let found_meet =
     (
       ~labels_known=false,
+      ~reorder_payload=false,
       ~on_hole=(_, _, _) => (),
       ~on_pair=?,
       ctx: Ctx.t,
@@ -7248,6 +7268,7 @@ let found_meet =
   let find = (~by_definitions) => {
     let known = {
       labels_known,
+      reorder_payload,
       on_hole,
       on_pair,
       settled: lazy(Hashtbl.Poly.create()),
@@ -7294,8 +7315,12 @@ let found_meet =
   | (met, _) => met
   };
 };
-let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
-  Option.map(found_meet(~labels_known?, ctx, ty1, ty2), ~f=({ ty, _ }: met) =>
+let meet =
+    (~labels_known=?, ~reorder_payload=?, ctx: Ctx.t, ty1: t, ty2: t)
+    : option(t) =>
+  Option.map(
+    found_meet(~labels_known?, ~reorder_payload?, ctx, ty1, ty2),
+    ~f=({ ty, _ }: met) =>
     ty
   );
 
