@@ -194,6 +194,84 @@ let require_settled = (~root, z: Zipper.t) => {
   );
 };
 
+/* Beside the usual edits, the text on which the mold of something further
+   off depends: an `=`, a `;`, an opener without its closer, a comment, and a
+   keyword or its prefix at the start of a line. */
+let settling_edit = {
+  let texts = [|
+    "= ",
+    "; ",
+    "(",
+    ")",
+    "{",
+    "}",
+    ": ",
+    ",",
+    "| ",
+    "=>",
+    "-> ",
+    "#c#",
+    "\n",
+    "\n  ",
+    "\nth",
+    "th",
+    "te",
+    "el",
+    "then ",
+    "else ",
+    "in ",
+    "end",
+    "let ",
+    "type ",
+    "module ",
+    "fun ",
+    "if ",
+    "case ",
+  |];
+  n =>
+    n mod 2 == 0
+      ? Fuzz.wide_edit(n / 2)
+      : texts[n / 2 mod Array.length(texts)]
+        |> String.to_list
+        |> List.map(~f=c => Action.Insert(String.of_char(c)));
+};
+
+let settled = (~root) => {
+  let programs = Array.append(Fuzz.forms, Fuzz.item_programs(~root));
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=600,
+    "after each edit, whole mold and hole passes change nothing at "
+    ++ Sort.show(root),
+    Fuzz.edits_of(programs),
+    ((start, left, _) as case) => {
+      let observe = (action, z) =>
+        try(require_settled(~root, z)) {
+        | exn =>
+          QCheck.Test.fail_reportf(
+            "%s\n%d tokens left, after %s\n%s\n%s",
+            programs[start],
+            left,
+            Option.value_map(action, ~default="loading", ~f=Action.show),
+            EditingPrelude.print_seg(Zipper.zip(z)),
+            Exn.to_string(exn),
+          )
+        };
+      ignore(
+        Fuzz.edited(
+          ~root,
+          ~load,
+          ~observe,
+          programs,
+          ~edit=settling_edit,
+          case,
+        ),
+      );
+      true;
+    },
+  );
+};
+
 /* Edits that change the mold of something else than what they touch. Each
    has the code, where the caret goes, the edit, and then the completed code. */
 let settled_cases = {
@@ -1129,6 +1207,8 @@ let tests = (
   [Alcotest.test_case("deleted module equals", `Quick, deleted_equals)]
   @ after_edits(~root=Exp)
   @ after_edits(~root=Mod)
+  @ settled(~root=Exp)
+  @ settled(~root=Mod)
   @ settled_cases
   @ operators
   @ drawers
