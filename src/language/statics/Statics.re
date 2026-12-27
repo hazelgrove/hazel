@@ -468,14 +468,23 @@ and drv_to_info_map =
     };
   }
   /* What is quoted in the parts of a malformed term is read too. An expression
-     among them is taken to be of the sort of the place, SORT, as an expression
-     can be a judgement, a context or a proposition too. */
+     among them is taken to be of the sort of the place, SORT, where that is one
+     that expressions have: a judgement, a context or a proposition too. */
   and go_hole = (hole: DrvTermBase.type_hole, m, ~sort: DrvSort.t) =>
     switch (hole) {
     | MultiHole(parts) =>
       let sort_of = (part: Drv.Any.t) =>
         switch (part) {
-        | Exp(_) => sort
+        | Exp(_) =>
+          switch (sort) {
+          | Jdmt
+          | Ctx
+          | Prop
+          | Exp => sort
+          | Pat
+          | Typ
+          | TPat => Exp
+          }
         | Pat(_)
         | Typ(_)
         | TPat(_) => Drv.Any.sort(part)

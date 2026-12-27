@@ -128,9 +128,14 @@ let marks_in_panel = (exp: Exp.t) => {
 
 let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
-let offered_steps =
-    (~settings=CoreSettings.on, exp: Exp.t): list(EvaluatorStep.step) =>
-  switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
+let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
+  switch (
+    EvaluatorStep.get_status(
+      ~settings=CoreSettings.on,
+      exp,
+      Environment.empty,
+    )
+  ) {
   | AutoStep(step) => [step]
   | AvailableSteps(steps) => steps
   };
@@ -861,6 +866,23 @@ m.two@<Int>(4)|},
             "let $x = y in (fun z -> of_alfa_exp $x + 1 end)(1)",
             "of_alfa_exp Error: Abbreviation not found + 1 end",
           ),
+          /* An annotation on the name changes nothing. */
+          (
+            "let $x : ALFAExp = y in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x : ALFAExp = $u in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x : ALFAExp = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+            "of_alfa_exp 2 + 1 end",
+          ),
+          (
+            "let $x : Int = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not a drv term + 1 end",
+          ),
         ],
         ~f=((src, expected)) => {
           let elaborated = elaborate(parse_exp(src));
@@ -939,9 +961,20 @@ m.two@<Int>(4)|},
             show_case_steps: true,
           },
         };
+        /* Past the steps that are taken without asking, such as the one that
+           removes the parentheses around a function. */
+        let rec first_choice = exp =>
+          switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
+          | AvailableSteps(steps) => steps
+          | AutoStep(step) =>
+            switch (EvaluatorStep.take_step(step)) {
+            | Some(exp) => first_choice(exp)
+            | None => fail("take_step failed")
+            }
+          };
         let offers = (kind, src) =>
           elaborate(parse_exp(src))
-          |> offered_steps(~settings)
+          |> first_choice
           |> List.exists(~f=step =>
                String.equal(
                  Transition.show_step_kind(
@@ -956,6 +989,19 @@ m.two@<Int>(4)|},
             (LetBind("$x"), "let $x = 1 + 1 in of_alfa_exp $x end", false),
             (CaseApply, "case 1 + 1 | $x => 2 end", true),
             (CaseApply, "case 1 + 1 | $x => of_alfa_exp $x end end", false),
+            (
+              CaseApply,
+              "case [1 + 1] | [] => 2 | [$x] => of_alfa_exp $x end end",
+              false,
+            ),
+            (FunAp, "(fun $x -> 2)(1 + 1)", true),
+            (FunAp, "(fun $x -> of_alfa_exp $x end)(1 + 1)", false),
+            /* What is quoted here is the inner `$x`. */
+            (
+              LetBind("$x"),
+              "let $x = 1 + 1 in let $x = of_alfa_exp 2 end in of_alfa_exp $x end",
+              true,
+            ),
           ],
           ~f=((kind, src, expected)) =>
           check(bool, src, expected, offers(kind, src))

@@ -178,6 +178,13 @@ and in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t => {
       String.is_prefix(y, ~prefix="$") ? Name(y) : NoTerm(AbbrNotFound)
     /* The evaluator has one around a variable without a definition. */
     | Closure(_, d) => unquoted(d)
+    /* Such a variable keeps the annotation of the name. A derivation term does
+       so only where it is not of that type. */
+    | Asc(d, _) =>
+      switch (unquoted(d)) {
+      | Term(_) => NoTerm(AbbrNotDrvTerm)
+      | (Name(_) | NoTerm(_)) as variable => variable
+      }
     /* Only what is final comes here, as the stepper does not offer to bind a
        quoted name before that (EvaluatorStep.binds_quoted). So any other form
        is no derivation term and does not become one. */

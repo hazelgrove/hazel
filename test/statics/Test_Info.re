@@ -484,6 +484,17 @@ let error_tests = [
             "let $e = of_alfa_exp 1 end in of_prop $e $e end",
             ["malformed", "no Prop", "no Prop"],
           ),
+          /* No expression has the sort of a pattern: there it is one of ALFA. */
+          ("of_alfa_exp fun x - 1 -> x end", ["malformed"]),
+          (
+            "let $e = of_alfa_exp 1 end in of_alfa_exp fun $e + $e -> x end",
+            ["malformed"],
+          ),
+          (
+            "let $e = of_alfa_exp 1 end in of_alfa_exp case $e | L(x) -> $e end end",
+            ["malformed", "malformed", "malformed"],
+          ),
+          ("of_alfa_exp fun case 1 end -> 2 end", ["malformed"]),
         ],
         ~f=((code, expected)) =>
         check(list(string), code, expected, errors(code))
