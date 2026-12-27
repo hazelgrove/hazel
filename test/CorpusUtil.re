@@ -67,6 +67,17 @@ let seg_of = (~root: Sort.t=Exp, src: string): Segment.t =>
     }
   };
 
+/* The editor loader restores a trailing hole where a fragment needs
+   one. Keep even a final blank line and start the moves at the end. */
+let load_at_end = (~root, ~source, src) =>
+  PersistentZipper.parse_text(~root, ~source, src ++ "\n")
+  |> Option.map(~f=z =>
+       {
+         ...Zipper.unzip(Zipper.zip(z)),
+         refractors: z.refractors,
+       }
+     );
+
 /* typed into an empty editor key by key, as the editor reads it */
 let typed_zipper = (~root: Sort.t=Exp, src: string): Zipper.t =>
   switch (Parser.to_zipper(~root, src)) {
