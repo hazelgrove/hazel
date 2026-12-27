@@ -19,12 +19,27 @@ let parse_exp = (s: string) => {
 let exp_check = (expected, actual) =>
   check(exp_typ, actual, expected, parse_exp(actual));
 
-/* Whether each id of [term] that `terms` knows is there for a term of a sort
-   that [term] has under it: the parse can turn a piece it has registered into a
-   term of another sort, as it does with a stray `?` between module items. Terms
-   can share an id, as a module's item does that is an expression. */
+/* The ids of the tiles of [seg], those in tiles and projectors included. */
+let rec tile_ids = (seg: Haz3lcore.Segment.t): list(Util.Id.t) =>
+  List.concat_map(
+    ~f=
+      (p: Haz3lcore.Piece.t) =>
+        switch (p) {
+        | Tile(t) => [t.id, ...List.concat_map(~f=tile_ids, t.children)]
+        | Projector(pr) => tile_ids([pr.syntax])
+        | Grout(_)
+        | Secondary(_) => []
+        },
+    seg,
+  );
+
+/* `terms` has, for each tile's id under which [term] has a term, a term of one
+   of the sorts [term] has there: the parse can turn a piece it has registered
+   into a term of another sort, as it does with a stray `?` between module
+   items. Terms can share an id, as a module's item does that is an
+   expression. */
 let terms_have_right_sorts =
-    (terms: Haz3lcore.TermMap.t, term: Language.Exp.t): bool => {
+    (~tiles, terms: Haz3lcore.TermMap.t, term: Language.Exp.t): bool => {
   open Language;
   let sort: Any.t => string =
     fun
@@ -66,7 +81,7 @@ let terms_have_right_sorts =
     | Some(registered) =>
       List.mem(sorts, sort(registered), ~equal=String.equal)
     /* a term the parse built itself, which has no tile */
-    | None => true
+    | None => !List.mem(tiles, id, ~equal=Util.Id.equal)
     }
   );
 };
@@ -99,7 +114,10 @@ let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
   [
     ("term", Poly.equal(a.term, b.term)),
     ("terms", Poly.equal(a.terms, b.terms)),
-    ("terms at their sorts", terms_have_right_sorts(a.terms, a.term)),
+    (
+      "terms at their sorts",
+      terms_have_right_sorts(~tiles=tile_ids(seg), a.terms, a.term),
+    ),
     ("term_data", Poly.equal(a.term_data, b.term_data)),
     ("projectors", Poly.equal(a.projectors, b.projectors)),
     ("projector_list", Poly.equal(a.projector_list, b.projector_list)),
