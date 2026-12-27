@@ -851,13 +851,30 @@ let shared_scope_test = () =>
   within_budget(
     "Cache after edits with shared scopes",
     ~what=Bytes,
-    ~budget=18500,
+    ~budget=11500,
     cache_after_edits(~definitions=8, ~edits=6, ~reads="(x0 + x1 + x2)"),
   );
+
+/* Each partial sum has the same three free names. Keeping all their
+   use sites in every cache entry makes the worker reply quadratic. */
+let reads_size_test = () => {
+  let reads = List.init(80, ~f=_ => "a + b + c + ") |> String.concat;
+  let exp =
+    AtOnce.exp("let a = 1 in let b = 2 in let c = 3 in " ++ reads ++ "7000");
+  let (value, state, _) = Test_Evaluator_Incremental.eval_incr(exp);
+  check(dhexp_typ, "sum", parse_exp("7480"), value);
+  within_budget(
+    "Worker answer with 240 reads",
+    ~what=Bytes,
+    ~budget=70000,
+    String.length(Stdlib.Marshal.to_string((value, state), [])),
+  );
+};
 
 let tests = (
   "PerfBudgets",
   [
+    test_case("Worker answer with 240 reads", `Quick, reads_size_test),
     test_case("Cache size after edits", `Quick, cache_size_test),
     test_case("Cache releases shared scopes", `Quick, shared_scope_test),
     test_case("Cache with two names", `Quick, two_names_test),
