@@ -790,15 +790,16 @@ let stops_at_the_first_step_past_the_limit = text => {
   };
 };
 
+/* What is inside a string, a comment or a quoted label is read in one step. */
+let has_text_token =
+  String.exists(~f=c => Token.is_string_or_comment_delim(String.of_char(c)));
+
 /* The assistant's reader looks at its limit before the first key and after each
-   one. What is inside a string, a comment or a quoted label is one step, so a
-   text with a quote in it says nothing here. */
+   one, if the text has no string, comment or quoted label. */
 let looks_at_the_limit_after_each_key = text => {
   let keys = List.length(Token.to_list(text));
   let (_, steps) = recovered_in_steps(text);
-  String.exists(text, ~f=c =>
-    Token.is_string_or_comment_delim(String.of_char(c))
-  )
+  has_text_token(text)
   || List.length(steps) > keys
   || QCheck.Test.fail_reportf(
        "looks_at_the_limit_after_each_key fails for %S: %d looks for %d keys",
@@ -824,17 +825,26 @@ let quadratic_blank_work = n => {
 };
 
 let recovery_laws = {
-  let law = (name, holds) =>
-    QuickAndSlow.law(~quick=8, ~count=200, name, arb_tokens, tokens =>
+  let each_key =
+    QuickAndSlow.aim(~minimum=60, "had each key counted, without a string");
+  let law = (~aims=[], name, holds) =>
+    QuickAndSlow.law(~quick=8, ~count=200, ~aims, name, arb_tokens, tokens =>
       holds(tokens_text(tokens))
     );
   law(
     "the assistant's reader gives what typing the text as a file gives",
     recovers_as_a_file,
   )
-  @ law("the assistant's reader stops at the first step past its limit", text =>
-      looks_at_the_limit_after_each_key(text)
-      && stops_at_the_first_step_past_the_limit(text)
+  @ law(
+      ~aims=[each_key],
+      "the assistant's reader stops at the first step past its limit",
+      text => {
+        if (!has_text_token(text)) {
+          QuickAndSlow.reach(each_key);
+        };
+        looks_at_the_limit_after_each_key(text)
+        && stops_at_the_first_step_past_the_limit(text);
+      },
     );
 };
 
