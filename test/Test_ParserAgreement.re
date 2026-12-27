@@ -593,6 +593,7 @@ let found = [
       "\tx\t+\t1",
       "case !!true\n\t| true => 1\n\t| false => 2\nend",
       "x=-\"a\tb\"",
+      "x=-\"\t\"",
       "x=-1 #a\tb#",
     ],
   ),

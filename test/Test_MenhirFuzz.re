@@ -99,26 +99,31 @@ let arb_fuzzed = {
   open QCheck;
   let gen = {
     open Gen;
-    let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 6).gen;
+    let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 7).gen;
     let+ choices = array_size(int_bound(24), int_bound(4));
     (print_core(core_exp), choices);
   };
   make(~print=((txt, _)) => txt, gen);
 };
 
-let qcheck_fuzz_test =
-  QCheck.Test.make(
-    ~name="Menhir and MakeTerm agree on whitespace-fuzzed text",
-    ~count=300,
-    arb_fuzzed,
-    ((txt, choices)) => {
-      let fuzzed = fuzz_whitespace(choices, txt);
-      switch (make_term_parse(fuzzed), menhir_parse(fuzzed)) {
-      | (Some(mk), Some(mh)) => equal_terms(mk, mh)
-      | (Some(_), None) => false /* menhir must accept what the editor accepts here */
-      | (None, _) => QCheck.assume_fail() /* printer artifact; not this test's business */
-      };
-    },
-  );
+/* The grammar reads a printed program, with any blanks between its tokens, as
+   the program that the editor makes of it. It may not give up: programs are
+   saved as they are printed. */
+let parses_the_printed_program = text =>
+  switch (make_term_parse(text), menhir_parse(text)) {
+  | (Some(editor), Some(grammar)) => equal_terms(editor, grammar)
+  | (None, _)
+  | (_, None) => false
+  };
 
-let tests = ("MenhirFuzz", [QCheck_alcotest.to_alcotest(qcheck_fuzz_test)]);
+let tests = (
+  "MenhirFuzz",
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=1000,
+    "Menhir reads a printed program as the editor does",
+    arb_fuzzed,
+    ((text, choices)) =>
+    parses_the_printed_program(fuzz_whitespace(choices, text))
+  ),
+);

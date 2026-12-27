@@ -161,42 +161,6 @@ let agrees_on_each_test = (name: string, texts: list(string)) =>
     )
   );
 
-/* Menhir and MakeTerm read the same printed term the same way. */
-let qcheck_menhir_maketerm_equivalent_test =
-  QCheck.Test.make(
-    ~name="Menhir and maketerm are equivalent",
-    ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=false, 7),
-    core_exp => {
-      let segment =
-        Haz3lcore.ExpToSegment.(
-          exp_to_segment(~settings=Settings.editable(~inline=true), core_exp)
-        );
-
-      let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
-      switch (
-        {
-          let make_term_parsed = make_term_parse(serialized);
-          let menhir_parsed = Interface.parse_program(serialized);
-          let menhir_parsed_converted =
-            Conversion.Exp.of_menhir_ast(menhir_parsed);
-          same_reading(
-            make_term_parsed,
-            Grammar.map_exp_annotation(
-              _ => IdTagged.IdTag.fresh(),
-              menhir_parsed_converted,
-            ),
-          );
-        }
-      ) {
-      | true => true
-      | false => QCheck.Test.fail_reportf("Mismatch on: %s", serialized)
-      | exception e =>
-        QCheck.Test.fail_reportf("%s on: %s", Exn.to_string(e), serialized)
-      };
-    },
-  );
-
 /**
  * QCheck Test to check that menhir parses out what ExpToSegment serializes.
  * We generate an expression, convert it to the core representation, convert it to a segment,
@@ -2313,7 +2277,6 @@ let ex5 = list_of_mylist(x) in
           ),
           {|{ module ? = 1 }|},
         ),
-        QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       ],
       [
         menhir_roundtrip_test(

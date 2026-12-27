@@ -68,6 +68,7 @@ let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
+let keeps_holes: (~before: Base.segment, Base.segment) => bool;
 let ids: t => list(Util.Id.t);
 let first_string: list(Piece.piece) => Token.t;
 let last_string: list(Piece.piece) => Language.Token.t;
