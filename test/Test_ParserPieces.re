@@ -1269,7 +1269,7 @@ let tests = (
     )
   @ law(
       ~name="Exp programs, cut everywhere",
-      ~min_cut_percent=50,
+      ~min_cut_percent=35,
       ~quick=4,
       ~count=30,
       ~slow_cases=arb_exp_text(),

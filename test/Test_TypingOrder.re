@@ -892,6 +892,31 @@ let example_case = (~speed=`Slow, { name, covers, examples, _ }: exception_) =>
     )
   );
 
+/* KNOWN: a program that does not read as its text read whole, and that no
+   exception excuses, so the law finds such ones at some seeds (99). Typed after
+   `::` with code to its right, `^x` becomes the two tokens `^` and `x`. It takes
+   a look at how the keys of `::^` join, one by one (Insert). */
+let known_failure = {
+  let (case, failure) = reversed("^x::^x ", "!", "^x");
+  let shown = show_case(case);
+  Alcotest.test_case(
+    "known to fail: " ++ shown,
+    `Slow,
+    () => {
+      Alcotest.(check(option(string)))(
+        "fails so, or strike it out if it does not",
+        Some(show_failure(failure)),
+        Option.map(check(case), ~f=show_failure),
+      );
+      Alcotest.(check(bool))(
+        "is not excused",
+        false,
+        excused(case, failure),
+      );
+    },
+  );
+};
+
 /* --- Edits to a program that may be broken --- */
 
 type folded =
@@ -4947,7 +4972,7 @@ let tests = [
   ("Typing Order: Any Order", any_order),
   (
     "Typing Order: Known Exceptions",
-    List.map(known_exceptions, ~f=e => example_case(e))
+    [known_failure, ...List.map(known_exceptions, ~f=e => example_case(e))]
     @ [
       crossing_case(Type(16, " (")),
       crossing_case(Over(Pasted, 16, 16, " (")),
