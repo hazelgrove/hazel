@@ -554,12 +554,6 @@ let attempt =
 let as_typed =
     (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
   open OptUtil.Syntax;
-  let joins = (before: option(Token.t), t: Token.t) =>
-    Option.exists(before, ~f=before =>
-      Token.is_potential_token(
-        Token.append(before, fst(Token.split_nth(t, 1))),
-      )
-    );
   /* `before` is the token that the next one would stand against, if any; and
      `place.local` what comes after the last tile, as in Relatives.sort */
   let rec go =
@@ -584,16 +578,13 @@ let as_typed =
             let token = Tile.token(t, i);
             let is_token =
               Tile.arity(t) > 1 || Token.is_potential_token(token);
-            joins(before, token)
+            Option.exists(before, ~f=prev =>
+              SpaceNormalize.joins(prev, token)
+            )
             || !is_token
             || i == 0
             && !opens_the_same(token)
               ? None : Some(Some(token));
-          };
-          let inside = i => {
-            ...place,
-            Form.Expansion.local: Mold.child_sort(mold, i),
-            in_case: Tile.is_case(t) ? lazy(true) : place.in_case,
           };
           let+ (before, _) =
             Aba.mk(t.shards, t.children)
@@ -604,7 +595,8 @@ let as_typed =
                  },
                  (state, child, i) => {
                    let* (before, last) = state;
-                   let inside = inside(last);
+                   let inside =
+                     Form.Expansion.inside(place, t.form, mold, last);
                    let* (before, _) = go((before, inside), child);
                    let+ before = shard(before, i);
                    (before, i);

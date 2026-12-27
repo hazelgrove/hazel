@@ -81,6 +81,10 @@ let wrapped_items = {
   ++ " in xs";
 };
 
+/* A row occupied by an editor hole is not blank. */
+let marked_text = seg =>
+  Printer.of_segment(~holes="?", ~concave_holes="~", seg);
+
 let progress = {
   let cases = QCheck.make(~print=Printf.sprintf("%S"));
   QuickAndSlow.law(
@@ -96,12 +100,7 @@ let progress = {
       let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
       let pretty = format(z);
       /* Printing an operator hole as a space would count it as padding. */
-      let out =
-        Printer.of_segment(
-          ~holes="?",
-          ~concave_holes="~",
-          MakeTerm.semantic_source(pretty),
-        );
+      let out = marked_text(MakeTerm.semantic_source(pretty));
       let lines = String.split_lines(out);
       let clean =
         lines
@@ -165,9 +164,25 @@ let programs = (~size, ~fuel) => {
     ++ String.concat(~sep=" + ", terms)
     ++ " in f";
   };
+  /* Let the enclosing delimiter own the last line, with or without an
+     unfinished tile before it. Also try the same input on one line. */
+  let delimited = {
+    let* (left, right) =
+      oneof_list([
+        ("case x | a => ", "end"),
+        ("{let a = ", "}"),
+        ("[", "]"),
+        ("(", ")"),
+      ]);
+    let* start = oneof_list(["", String.equal(right, ")") ? "[" : "("]);
+    let* atom = Test_Printed.Law.exp(0);
+    let+ gap = oneof_list([" ", "\n"]);
+    left ++ start ++ String.concat(atom) ++ "+1" ++ gap ++ right;
+  };
   let inputs =
     oneof_weighted([
       (2, binding),
+      (3, delimited),
       (1, printed),
       (2, changed),
       (1, prefix),
@@ -206,6 +221,32 @@ let contents = z =>
        ),
      );
 
+/* Locate blank lines by the amount of non-whitespace before them.
+   This also detects a blank line moved from another position. */
+let no_new_blanks = (before, after) => {
+  let positions = seg => {
+    let offset = ref(0);
+    String.split_lines(marked_text(seg))
+    |> List.filter_map(~f=line => {
+         let n = String.count(line, ~f=c => !Char.is_whitespace(c));
+         if (n == 0) {
+           Some(offset^);
+         } else {
+           offset := offset^ + n;
+           None;
+         };
+       });
+  };
+  let rec included = (old, fresh) =>
+    switch (old, fresh) {
+    | (_, []) => true
+    | ([], [_, ..._]) => false
+    | ([x, ...xs], [y, ...ys]) =>
+      x == y ? included(xs, ys) : included(xs, fresh)
+    };
+  included(positions(before), positions(after));
+};
+
 let check_format = (format, z) => {
   let once = format(z);
   let twice = format(once);
@@ -218,6 +259,13 @@ let check_format = (format, z) => {
       text(twice),
     );
   (same(read(z), read(once)) || fail("reading"))
+  && (
+    no_new_blanks(
+      MakeTerm.semantic_source(z),
+      MakeTerm.semantic_source(once),
+    )
+    || fail("added blank line")
+  )
   && (Segment.equal(contents(z), contents(once)) || fail("pieces"))
   && (
     EditingPrelude.equal_segment(
@@ -251,7 +299,7 @@ let law =
     ~quick=4,
     ~count=400,
     ~slow_cases=programs(~size=3, ~fuel=3),
-    "pretty keeps the reading and settles in one pass",
+    "pretty keeps the reading, adds no blank lines and settles in one pass",
     programs(~size=1, ~fuel=1),
     holds,
   );
@@ -276,6 +324,9 @@ let corpus = () => {
         |> Zipper.unselect_and_zip(~erase_buffer=true);
       let once = PrettySegment.prettify(seg);
       let twice = PrettySegment.prettify(once);
+      if (!no_new_blanks(seg, once)) {
+        fail("formatting added a blank line in " ++ path);
+      };
       if (!EditingPrelude.equal_segment(once, twice)) {
         fail("formatting twice changed " ++ path);
       };
@@ -287,6 +338,24 @@ let tests = [
   (
     "Format reading",
     [
+      example(
+        ~auto_indent=false,
+        ~expected="case 1\n| 0 => ( 2\n| n => 3\nend",
+        "the closing end owns its break",
+        "case 1\n| 0 => (2\n| n => 3\nend",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="case 1\n| x => ( 2 + 3\nend",
+        "a one-line unfinished rule still formats",
+        "case 1 | x => (2+3 end",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="{let a = ( 2}",
+        "closing brace after an unfinished pair",
+        "{let a=(2\n}",
+      ),
       test_case(
         "format a substitution missing its opening bracket",
         `Quick,

@@ -241,9 +241,22 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   key it checks that the text is
   right, that there is a term, that every tile has the mold of its place, and,
   where no form is broken, that it reads like its text read whole.
-  The same law follows sequences of actions in expressions and modules.
-  After each action it reruns molding and hole placement and checks that
-  only fresh hole IDs can differ.
+  The same law follows action sequences in expressions and modules. It
+  checks for duplicate tile IDs, lost printed keys and missing probes,
+  and reruns molding and hole placement after every action. A probe on
+  an empty operand keeps the hole explicit. The history law compares
+  the text, segment and term after each step of edits that displace a
+  delimiter twice. The selection laws check copied text after wrapping,
+  indenting and formatting, and the selected lines after commenting.
+  Trigger names can be finished before or after their arguments, and
+  Tab can supply the closing delimiter. Suggestions are read while
+  shown and after accepting a prefix or dismissing the rest.
+  The paste laws continue typing after an open quote, put a probe before
+  another operand, and compare typing with cached and uncached pastes
+  from another sort. The assistant laws insert large members on either
+  side of a binding and check that retyping an edit preserves the text
+  parser's reading of adjacent operators. Diff previews must show the
+  original fragment, including its spacing.
   The full suite also reads a sample of every template and checks the resulting
   tiles against the compound and atomic forms registered for each sort.
 
