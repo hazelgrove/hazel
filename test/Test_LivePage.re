@@ -134,9 +134,11 @@ let gen_steps = (~log_imports: bool): QCheck.Gen.t(list(step)) => {
 
 let empty_slide =
   lazy(
-    (0, [ScratchMode.Scratchpad.(persist(blank_code("empty")))])
-    |> ScratchMode.Model.sexp_of_persistent
-    |> Sexplib.Sexp.to_string
+    ScratchMode.Persist.export_all(
+      "scratch",
+      ~default_names=["empty"],
+      ~default_current=0,
+    )
   );
 
 /* A small saved state, with an empty slide each in Scratch and Documentation.
