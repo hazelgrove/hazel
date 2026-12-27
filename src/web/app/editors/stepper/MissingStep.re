@@ -235,7 +235,7 @@ module Update = {
             ~is_dynamic_term=true,
             ~dynamics=Dynamics.Map.empty,
             ~stitch=Fn.id,
-            ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
+            ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
             editor,
           );
         // Extract an exp from the editor
@@ -516,7 +516,7 @@ module View = {
             DecUtil.position(
               ~width=right - left,
               ~height=bottom - top,
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               Point.{
                 col: left,
                 row: top,
@@ -604,6 +604,7 @@ module View = {
                           [
                             CodeEditable.View.view(
                               ~globals,
+                              ~shown=false,
                               ~signal=
                                 fun
                                 | MakeActive =>
@@ -620,6 +621,7 @@ module View = {
                                     | _ => None
                                     },
                                 }),
+                              ~lines=false,
                               ~dynamics=Dynamics.Map.empty,
                               editor,
                             ),

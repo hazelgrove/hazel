@@ -109,8 +109,7 @@ let mk_data =
        )
        |> Option.map(~f=measurement => (id, entry, measurement))
      )
-  |> ProjectorView.filter_by_visibility(
-       visible, _, ((id, entry, measurement)) =>
+  |> Globals.VisibleRows.filter(visible, _, ((id, entry, measurement)) =>
        row_range(
          ~refractor_rows,
          ~term_data,
@@ -192,7 +191,7 @@ let all =
     );
   let (base_views, overlay_views) =
     refractor_data
-    |> ProjectorView.filter_by_visibility(visible, _, get_row_range)
+    |> Globals.VisibleRows.filter(visible, _, get_row_range)
     |> List.sort(~compare=ProjectorView.by_measurement)
     |> List.map(~f=data =>
          ProjectorView.split_views(

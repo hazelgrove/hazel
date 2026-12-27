@@ -160,21 +160,21 @@ let rec matches =
       | Parens(ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Parens(ctx) |> rewrap;
-      | ListLit(ctx, ds) =>
+      | ListLit(ctx, ds, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListLit(ctx, ds) |> rewrap;
-      | Cons1(ctx, d2) =>
+        ListLit(ctx, ds, ty) |> rewrap;
+      | Cons1(ctx, d2, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Cons1(ctx, d2) |> rewrap;
-      | Cons2(d1, ctx) =>
+        Cons1(ctx, d2, ty) |> rewrap;
+      | Cons2(d1, ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Cons2(d1, ctx) |> rewrap;
-      | ListConcat1(ctx, d2) =>
+        Cons2(d1, ctx, ty) |> rewrap;
+      | ListConcat1(ctx, d2, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListConcat1(ctx, d2) |> rewrap;
-      | ListConcat2(d1, ctx) =>
+        ListConcat1(ctx, d2, ty) |> rewrap;
+      | ListConcat2(d1, ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListConcat2(d1, ctx) |> rewrap;
+        ListConcat2(d1, ctx, ty) |> rewrap;
       | MultiHole(ctx, (dl, dr)) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         MultiHole(ctx, (dl, dr)) |> rewrap;

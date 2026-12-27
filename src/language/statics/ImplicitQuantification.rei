@@ -61,9 +61,6 @@ type quantified =
   | Definition(list(TyVar.t));
 let bound_here: (~ctx: Ctx.t, ~def: option(Exp.t), Pat.t) => quantified;
 
-/* A name that `module` binds, marked so that rule 1 passes over it. */
-let mark_module_name: Pat.t => Pat.t;
-
 /* Rule 1, done: the pattern with its annotation quantified, and the names that
    the definition is quantified over. */
 let quantify_pat:

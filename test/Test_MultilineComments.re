@@ -687,14 +687,15 @@ let tests = (
           z,
         )
         |> Option.value_exn;
-      let text = Printer.selected_text(~holes="", z);
+      let Printer.{ segment, text, _ } =
+        Printer.copied(~holes="", ~shown=false, z);
       check(string, "clipboard", "# a\nb #", text);
       let expected = "let z = 1 in # a\n             b #z";
       let target = at("let z = 1 in z", 0, 13);
       let pasted =
         perform(target, [Paste(Parser.prepare_clipboard(target, text))]);
       check(string, "text paste", expected, printed(pasted));
-      Parser.set_segment_cache(Some(Printer.copied_segment(z)), text);
+      Parser.set_segment_cache(Some(segment), text);
       let pasted = perform(target, [Paste(text)]);
       Parser.set_segment_cache(None, "");
       check(string, "segment paste", expected, printed(pasted));
@@ -705,18 +706,19 @@ let tests = (
       let source = "x +\n  # a\n  b\n  c #\n  y";
       let copy = ((row, col), (row', col')) => {
         let z = at(source, row, col);
-        Select.to_point(
-          ~measured=measure(z),
-          ~goal=
-            Point.{
-              row: row',
-              col: col',
-            },
-          ~chunkiness=ByChar,
-          z,
-        )
-        |> Option.value_exn
-        |> Printer.selected_text(~holes="");
+        let z =
+          Select.to_point(
+            ~measured=measure(z),
+            ~goal=
+              Point.{
+                row: row',
+                col: col',
+              },
+            ~chunkiness=ByChar,
+            z,
+          )
+          |> Option.value_exn;
+        Printer.copied(~holes="", ~shown=false, z).text;
       };
       check(
         string,

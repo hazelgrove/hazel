@@ -133,7 +133,7 @@ let rec uncounted = (abbreviated: Exp.t): option(int) => {
   | Var(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
     Some(0)
   | Parens(e) => uncounted(e)
-  | ListLit(es) => all(es)
+  | ListLit((es, _)) => all(es)
   | Tuple(es) =>
     Option.map(all(List.map(es, ~f=TupleEntry.value)), ~f=(+)(2))
   | _ => None
@@ -250,7 +250,7 @@ let rec normalize_row = (e: Exp.t): Exp.t =>
 
 let parse_table = (exp: Exp.t): option(table_data) =>
   switch (exp.term) {
-  | ListLit(es) =>
+  | ListLit((es, _)) =>
     let data =
       List.map(
         ~f=

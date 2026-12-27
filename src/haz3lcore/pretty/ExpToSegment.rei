@@ -27,6 +27,7 @@ module Settings: {
     use_literal_lexemes: bool,
     hole_tiles: bool,
     show_implicit_quantifiers: bool,
+    cut_types: bool,
   };
   let of_core:
     (

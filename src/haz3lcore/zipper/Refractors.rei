@@ -31,6 +31,9 @@ type t = {
   drawer_rows: Util.Id.Map.t(int),
 };
 let init: t;
+let kind_at: (Id.t, t) => option(ProjectorCore.Kind.t);
+let chooses_focus: (Id.t, t) => bool;
+let focus_probe_ids: t => list(Id.t);
 let for_serialization: t => t;
 let mk_entry:
   (~model: string=?, ~test_drawer: bool=?, ProjectorCore.Kind.t) => entry;

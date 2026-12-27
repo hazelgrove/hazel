@@ -86,6 +86,7 @@ let statics = (z: Zipper.t) =>
 let targets = (~full, z: Zipper.t): Sample.targets => {
   let (info_map, _) = statics(z);
   CachedStatics.compute_targets(
+    ~term=term(z),
     ~settings=CoreSettings.on,
     ~info_map,
     ~probe_ids=CachedStatics.probe_ids_of_zipper(z),

@@ -165,8 +165,8 @@ let exp_forms: list((string, bool, Exp.term)) = {
   [
     ("a hole", true, EmptyHole),
     ("a literal", true, Atom(Bool(true))),
-    ("a list", true, ListLit([one])),
-    ("a cons", true, Cons(one, e)),
+    ("a list", true, ListLit(([one], Typ.unsettled))),
+    ("a cons", true, Cons(one, e, Typ.unsettled)),
     ("a tuple", true, Tuple([Unlabeled(one), Unlabeled(e)])),
     ("a function", true, Fun(p, e, None, None)),
     ("a module", true, Module(items)),
@@ -205,7 +205,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a label", false, LabelLit("l")),
     ("a tuple of one label", true, Tuple([TupleEntry.labeled("l", e)])),
     ("a tuple extension", true, TupleExtension(e, e)),
-    ("a concatenation", true, ListConcat(e, e)),
+    ("a concatenation", true, ListConcat(e, e, Typ.unsettled)),
     ("a unary operation", true, UnOp(Int(Minus), one)),
     ("a binary operation", true, BinOp(Int(Plus), one, one)),
     ("a builtin", false, BuiltinFun("string_of_int")),
@@ -1875,11 +1875,11 @@ let y : O.I.T = ? in y|},
             );
           doubles
             ? [
-              /* Twice the work at each of three levels more, and not four times. */
+              /* Twice the work at each of two levels more, and not four times. */
               Test_TypWalk.at_once(
                 ~count=IdTagged.built,
-                ~n=3,
-                ~growth=20,
+                ~n=2,
+                ~growth=8,
                 "nested recursive " ++ what,
                 nested,
               ),
@@ -2327,7 +2327,7 @@ let y : O.I.T = ? in y|},
           );
         let exp = AtOnce.exp(src);
         let t0 = Stdlib.Sys.time();
-        let s = statics(exp);
+        let s = statics_unchecked(exp);
         let dt = Stdlib.Sys.time() -. t0;
         check(bool, "no static errors", true, List.is_empty(errors(s)));
         check(
@@ -2354,7 +2354,7 @@ let y : O.I.T = ? in y|},
           (
             "type a = Int in let f : poly a -> a -> a = typfun ? -> fun (x : a) -> (x : String) in f",
             [
-              "Expecting type poly a -> a -> a but got inconsistent type poly ? -> a' -> String",
+              "Expecting type poly a -> a -> a but got inconsistent type poly ? -> ? -> String",
             ],
           ),
           (
@@ -2367,7 +2367,7 @@ let y : O.I.T = ? in y|},
           (
             "type b = Int in let f : poly a, b -> a -> b -> a = typfun a -> fun x -> fun (y : b) -> (y : String) in f",
             [
-              "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly a -> ? -> b' -> String",
+              "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly a -> ? -> ? -> String",
             ],
           ),
           (

@@ -72,24 +72,6 @@ let tests = (
       )
     ),
     test_case(
-      "add_all keeps both maps' keys and combines (existing, added) on a shared key",
-      `Quick,
-      () =>
-      check(
-        list(pair(string, string)),
-        "bindings",
-        [("a", "a1"), ("b", "b1+b2"), ("c", "c2")],
-        Maps.StringMap.to_alist(
-          Maps.StringMap.add_all(
-            Maps.StringMap.of_alist_exn([("a", "a1"), ("b", "b1")]),
-            Maps.StringMap.of_alist_exn([("b", "b2"), ("c", "c2")]),
-            ~combine=(~key as _, existing, added) =>
-            existing ++ "+" ++ added
-          ),
-        ),
-      )
-    ),
-    test_case(
       "Id.Map iterates keys in Id.compare order, whatever the insertion order",
       `Quick,
       () => {
@@ -120,28 +102,6 @@ let tests = (
           "min_elt_exn",
           true,
           Id.equal(List.hd_exn(sorted), fst(Id.Map.min_elt_exn(map))),
-        );
-      },
-    ),
-    test_case(
-      "Id.Map.add_all combines (existing, added) on a shared id",
-      `Quick,
-      () => {
-        let a = Id.mk_str("a");
-        let b = Id.mk_str("b");
-        let c = Id.mk_str("c");
-        let merged =
-          Id.Map.add_all(
-            Id.Map.of_alist_exn([(a, "a1"), (b, "b1")]),
-            Id.Map.of_alist_exn([(b, "b2"), (c, "c2")]),
-            ~combine=(~key as _, existing, added) =>
-            existing ++ "+" ++ added
-          );
-        check(
-          list(string),
-          "values by id",
-          ["a1", "b1+b2", "c2"],
-          List.map([a, b, c], ~f=id => Id.Map.find_exn(merged, id)),
         );
       },
     ),

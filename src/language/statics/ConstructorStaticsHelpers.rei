@@ -36,6 +36,10 @@ let typ_if_unsaid: (Ctx.t, Constructor.t, Typ.t) => option(Typ.t);
 let exp_typ:
   (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
+/* The type exp_typ gives, where syn_marks_ctr has given [syn] already: finding
+   that goes through the whole of a recorded type. */
+let exp_typ_of_syn:
+  (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t)), ~syn: Typ.t) => Typ.t;
 let pat_typ:
   (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));

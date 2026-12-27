@@ -62,8 +62,14 @@ module Settings = {
        quantification inserts (ImplicitQuantification); off removes them,
        showing types and terms as written. */
     show_implicit_quantifiers: bool,
+    /* Put `…` for what lies deep in a type that written out is far longer than
+       what is held of it (Typ.cut_to_show). On where a term is shown to
+       somebody. Never on where the segment goes into a program, as with the `…`
+       in it that is another program. */
+    cut_types: bool,
   };
 
+  /* For showing a term. */
   let of_core = (~inline, ~fold_fn_bodies=?, settings: CoreSettings.t) => {
     secondary: AutoFormat,
     use_literal_lexemes: false,
@@ -83,8 +89,10 @@ module Settings = {
     show_unknown_as_hole: true,
     hole_tiles: false,
     show_implicit_quantifiers: settings.show_implicit_quantifiers,
+    cut_types: true,
   };
 
+  /* For a term that goes into a program. */
   let editable = (~inline) => {
     {
       secondary: AutoFormat,
@@ -101,6 +109,7 @@ module Settings = {
       show_unknown_as_hole: true,
       hole_tiles: false,
       show_implicit_quantifiers: true,
+      cut_types: false,
     };
   };
 };
@@ -726,12 +735,13 @@ let rec parenthesize =
       parenthesize(r) |> paren_assoc_at(Precedence.dot),
     )
     |> rewrap
-  | ListLit(es) =>
-    ListLit(
+  | ListLit((es, ty)) =>
+    ListLit((
       es
       |> List.map(~f=parenthesize)
       |> List.map(~f=paren_at(Precedence.comma)),
-    )
+      ty,
+    ))
     |> rewrap
   | Let(p, e1, e2) =>
     Let(
@@ -832,16 +842,18 @@ let rec parenthesize =
     |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
-  | Cons(e1, e2) =>
+  | Cons(e1, e2, ty) =>
     Cons(
       parenthesize(e1) |> paren_at(Precedence.cons),
       parenthesize(e2) |> paren_assoc_at(Precedence.cons),
+      ty,
     )
     |> rewrap
-  | ListConcat(e1, e2) =>
+  | ListConcat(e1, e2, ty) =>
     ListConcat(
       parenthesize(e1) |> paren_at(Precedence.concat),
       parenthesize(e2) |> paren_assoc_at(Precedence.concat),
+      ty,
     )
     |> rewrap
   | UnOp(Bool(Not), e) =>
@@ -2410,11 +2422,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, e);
   // @ [mk_form("typeasc", id, [])]
   // @ (t |> fold_if(settings.fold_cast_types));
-  | ListLit([]) =>
+  | ListLit(([], _)) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.empty_list))
   | Deferral(_) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.wild))
-  | ListLit([x, ...xs]) =>
+  | ListLit(([x, ...xs], _)) =>
     /* ID order: [bracket_id] @ comma_ids (outer first, then adopted).
        IMPORTANT: Must align with MakeTerm.exp_term ListLit case,
        which produces IDs in this order during absorption. */
@@ -2790,13 +2802,13 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
-  | Cons(e1, e2) =>
+  | Cons(e1, e2, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)
     and+ e2 = go(e2);
     wrap(exp, e1 @ [mk_form(Cons, id, [])] @ e2);
-  | ListConcat(e1, e2) =>
+  | ListConcat(e1, e2, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)
@@ -3463,12 +3475,9 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ t = go_constructor(t);
     wrap(typ, [mk_form(SumSingle, id, [])] @ t);
   | Sum([t, ...ts]) =>
-    /* A leading-plus parse absorbs the inner sum's separator ids after
-       the leading + tile, yielding n ids for n variants; a bare binary
-       sum (A + B) carries only the n-1 separators. Evaluator-built sums
-       (single id, n >= 2) print bare, which reparses to the same Sum. */
     let n = PadIds.necessary_ids(typ);
-    let has_leading = List.length(IdTagged.ids(typ)) >= n;
+    let has_leading =
+      ConstructorMap.has_leading_plus(~ids=IdTagged.ids(typ), [t, ...ts]);
     let+ t = go_constructor(t)
     and+ ts = ts |> List.map(~f=go_constructor) |> all;
     if (has_leading) {
@@ -3943,7 +3952,8 @@ let collect_shard_masks =
     Any.map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=f,
+      /* A list or cast holds a whole type, one object at many of them. */
+      ~f_typ=TypWalk.once_in_term(f),
       ~f_tpat=f,
       ~f_rul=f,
       ~f_mod=f,
@@ -4118,34 +4128,15 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
-let exp_to_segment =
-    (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
-  let exp =
-    settings.show_implicit_quantifiers
-      ? exp : ImplicitQuantification.strip_exp(exp);
-  let exp =
-    exp
-    |> Exp.written_apart
-    |> parenthesize(
-         ~parenthesization=settings.parenthesization,
-         ~already_paren,
-         ~show_filters=settings.show_filters,
-         ~show_ascriptions=settings.show_ascriptions,
-       );
-  let p = exp_to_pretty(~settings, exp);
-  p
-  |> PrettySegment.select
-  |> strip_if_incomplete(Exp(exp))
-  |> uniquify_repeated_tiles;
-};
-
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
   let any =
     settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
   let any =
-    any
+    /* Cut before anything else goes through the term, as all of that does so
+       place by place. */
+    (settings.cut_types ? Any.with_types_cut(any) : any)
     |> Any.written_apart
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,
@@ -4159,3 +4150,7 @@ let any_to_segment =
   |> strip_if_incomplete(any)
   |> uniquify_repeated_tiles;
 };
+
+let exp_to_segment =
+    (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t =>
+  any_to_segment(~already_paren, ~settings, Exp(exp));

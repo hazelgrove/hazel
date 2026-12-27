@@ -10,10 +10,29 @@ type label_inference('a) =
       reordered: bool,
       introduced_labels: list(LabeledTuple.label),
     });
+
+/* That of a value lifted into a tuple of each of these labels, one in the other,
+   outermost first. [entry] gives the info of the value for another inference
+   than its own, which is [within]. */
+let singleton_label_inferences:
+  (
+    list(LabeledTuple.label),
+    ~within: option(label_inference('a)),
+    ~entry: option(label_inference('a)) => 'a
+  ) =>
+  option(label_inference('a));
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type program = {
+  program_term: Exp.t,
+  inserted: list(Exp.t),
+  co_ctx: CoCtx.t,
+  probe_targets: SubexpProbeTargets.t,
+};
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t,
   elab_term: Exp.t,
+  program,
   ancestors,
   ctx: Ctx.t,
   typ_ctx: Ctx.t,

@@ -242,7 +242,7 @@ let edit_to_pass = () => {
         list(option(string)),
         "the test report retains the hint",
         [Some("Try again")],
-        EvaluatorState.get_tests(state) |> TestMap.hints,
+        EvaluatorState.get_tests(state) |> TestMap.to_list |> TestMap.hints,
       )
     | _ => fail("Expected completed test results")
     };

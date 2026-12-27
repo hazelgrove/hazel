@@ -173,6 +173,24 @@ let trailing_var_after_let = () => {
   check(bool, "has multihole error", true, has_multihole_error(problems));
 };
 
+/* A syntax error that is an item of a module is listed as what it is, and not
+   as a static error of a module expression, with or without the `;` before it */
+let syntax_error_as_module_item = ((src, wrong)) => {
+  let (_, problems) = from_string_exn(src);
+  check(int, src ++ ": static", 0, count_by_category(Static, problems));
+  check(
+    list(string),
+    src ++ ": syntax",
+    [wrong],
+    List.filter_map(problems, ~f=(p: ProblemCollection.problem) =>
+      switch (p.category, p.source) {
+      | (Syntax, FromInfo(ci)) => Some(Language.Info.cls_label(ci))
+      | (_, FromInfo(_) | Structural(_) | FromProjector(_)) => None
+      }
+    ),
+  );
+};
+
 /* ---------- Helpers for source/collection tests ---------- */
 
 let source_from_string = (s: string): ProblemCollection.editor_source => {
@@ -859,6 +877,17 @@ let other_sorts_no_syntax_error = () =>
   );
 
 let is_syntax_error_cases = [
+  test_case("Syntax errors as items of a module", `Quick, () =>
+    List.iter(
+      ~f=syntax_error_as_module_item,
+      [
+        ("{ let x = 1 1abc }", "Invalid expression"),
+        ("{ let x = 1 1 @@ 2 }", "Broken expression"),
+        ("{ let x = 1; 1 @@ 2 }", "Broken expression"),
+        ("{ let x = 1; 1 @@ 2; let y = 3 }", "Broken expression"),
+      ],
+    )
+  ),
   test_case("Exp: highest mark decides", `Quick, exp_pat_syntax_error(Exp)),
   test_case("Pat: highest mark decides", `Quick, exp_pat_syntax_error(Pat)),
   test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),

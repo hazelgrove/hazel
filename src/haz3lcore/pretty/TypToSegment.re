@@ -24,6 +24,7 @@ let prepare =
     };
   let (typ, _) =
     (as_shown ? Typ.as_shown(shown) : shown)
+    |> Typ.cut_to_show
     |> Typ.forget_tokens
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,

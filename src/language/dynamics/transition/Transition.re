@@ -187,6 +187,69 @@ let provenance_of_kind: step_kind => provenance =
   | Ascription
   | AscriptionAp => Administrative({ may_delegate: true });
 
+/* Whether what a step goes on with is evaluated in its place: as it stands
+   in the program, in the environment that the binders above it make. The
+   incremental cache works only there (see IncrEval.reuse_check): an entry
+   is kept under a program id and checked against the program, so it must
+   not depend on anything else.
+
+   The body of a function depends on the argument. The body of a type
+   function depends on the type argument, which is substituted into it, and
+   on the environment its closure carries, which is not the one at the
+   application. The same goes for a value already computed, when a step
+   builds an expression around it that evaluates it once more: its closures
+   are the program's functions, but their environments come from wherever
+   it was computed. An application through an ascribed function, or of an
+   ascribed constructor to a type, a projection from a list of labeled tuples
+   and the lookup of a fixpoint do that. For the steps that end in a value the
+   answer is not used. */
+let stays_in_place: step_kind => bool =
+  fun
+  | FunAp
+  | DeferredAp
+  | BuiltinAp(_)
+  | TypFunAp
+  | AscriptionAp
+  | Dot
+  | VarLookup => false
+  | InvalidStep
+  | Seq
+  | LetBind(_)
+  | TheoremBind
+  | RecordTheorem
+  | WrapClosure
+  | FixUnwrap
+  | FixClosure
+  | UpdateTest
+  | BuiltinWrap
+  | UnOp(_)
+  | BinOp(_)
+  | MarkIncomparable
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CaseApply
+  | CompleteClosure
+  | CompleteFilter
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
+
+/* The type of the ascription that a step of `d` pushes into the expression
+   under it. What the step goes on with has that expression's id, but not
+   only its content (see Ascriptions). */
+let pushed_ascription = (kind: step_kind, d: DHExp.t): option(Typ.t) =>
+  switch (kind, DHExp.term_of(d)) {
+  | (Ascription, Asc(_, t)) => Some(t)
+  /* This is about one rule of the transitions, the one for an ascription.
+     Any other pair, of a new kind or form too, is not that rule. */
+  | _ => None
+  };
+
 type rule =
   | Step({
       expr: DHExp.t,
@@ -731,11 +794,18 @@ module Transition = (EV: EV_MODE) => {
           switch (Pat.is_var(dp)) {
           | Some(v) => [(v, d)]
           | None =>
-            // If the pattern is not a single variable, we need to unpack the results of inner evaulations
+            /* A pattern of several variables: each is unpacked from the
+               fixpoint. Its body already has the types on the binder
+               (elaboration casts it), so the unpacking pattern leaves them
+               out: with them, each projection would cast every function again
+               at every call. */
+            let unpack = Pat.without_types(dp);
             List.map(
-              ~f=(Binding.{ name: v, id: _ }) => (v, let_(dp, d, var(v))),
+              ~f=
+                (Binding.{ name: v, id: _ }) =>
+                  (v, let_(unpack, d, var(v))),
               Pat.bindings(dp),
-            )
+            );
           },
         );
       /* The body runs where the fixpoint was closed, not where it was looked
@@ -1297,7 +1367,7 @@ module Transition = (EV: EV_MODE) => {
             })
           | _ => Indet
           };
-        | Matches(Elements(ds)) =>
+        | Matches(Elements(ds, row)) =>
           /* Each projection gets its own copy of the label, made as
              generated makes the projection: no two terms share an id */
           let copy_label = () =>
@@ -1307,7 +1377,16 @@ module Transition = (EV: EV_MODE) => {
             );
           let mapped =
             List.map(~f=d => generated(Dot(d, copy_label())), ds);
-          let ls = generated(ListLit(mapped));
+          let ty =
+            (
+              switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+              | Entries(entries) => TupleEntry.find(name, entries)
+              | MayBeTuple
+              | NoTuple => None
+              }
+            )
+            |> Option.value(~default=Unknown(Internal) |> Typ.temp);
+          let ls = generated(ListLit((mapped, ty)));
           Step({
             expr: ls,
             side_effects: [],
@@ -1385,14 +1464,22 @@ module Transition = (EV: EV_MODE) => {
           is_value: true,
         });
       };
-    | Cons(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => Cons(d1, d2) |> rewrap)
-      and. d1' = req_final(req(env), d1 => Cons1(d1, d2) |> wrap_ctx, d1)
-      and. d2' = req_final(req(env), d2 => Cons2(d1, d2) |> wrap_ctx, d2);
+    | Cons(d1, d2, ty) =>
+      let. _ = otherwise(env, (d1, d2) => Cons(d1, d2, ty) |> rewrap)
+      and. d1' =
+        req_final(req(env), d1 => Cons1(d1, d2, ty) |> wrap_ctx, d1)
+      and. d2' =
+        req_final(req(env), d2 => Cons2(d1, d2, ty) |> wrap_ctx, d2);
       switch (Unboxing.unbox(ListLit, d2')) {
-      | Matches(ds) =>
+      /* The new list has the type statics gives it. The other list may carry
+         one that says more, which the head need not have. */
+      | Matches((ds, from)) =>
         Step({
-          expr: list_lit([d1', ...ds]),
+          expr:
+            list_lit(
+              ~ty,
+              [d1', ...Ascriptions.cast_elements(ds, ~from, ty)],
+            ),
           side_effects: [],
           kind: ListCons,
           is_value: true,
@@ -1400,26 +1487,31 @@ module Transition = (EV: EV_MODE) => {
       | DoesNotMatch => Indet
       | IndetMatch => Constructor // Treat list cons with indet tail as constructors
       };
-    | ListConcat(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => ListConcat(d1, d2) |> rewrap)
+    | ListConcat(d1, d2, ty) =>
+      let. _ = otherwise(env, (d1, d2) => ListConcat(d1, d2, ty) |> rewrap)
       and. d1' =
-        req_final(req(env), d1 => ListConcat1(d1, d2) |> wrap_ctx, d1)
+        req_final(req(env), d1 => ListConcat1(d1, d2, ty) |> wrap_ctx, d1)
       and. d2' =
-        req_final(req(env), d2 => ListConcat2(d1, d2) |> wrap_ctx, d2);
-      let-unbox ds1 = (ListLit, d1');
-      let-unbox ds2 = (ListLit, d2');
+        req_final(req(env), d2 => ListConcat2(d1, d2, ty) |> wrap_ctx, d2);
+      let-unbox (ds1, ty1) = (ListLit, d1');
+      let-unbox (ds2, ty2) = (ListLit, d2');
       Step({
-        expr: list_lit(ds1 @ ds2),
+        expr:
+          list_lit(
+            ~ty,
+            Ascriptions.cast_elements(ds1, ~from=ty1, ty)
+            @ Ascriptions.cast_elements(ds2, ~from=ty2, ty),
+          ),
         side_effects: [],
         kind: ListConcat,
         is_value: true,
       });
-    | ListLit(ds) =>
-      let. _ = otherwise(env, ds => ListLit(ds) |> rewrap)
+    | ListLit((ds, ty)) =>
+      let. _ = otherwise(env, ds => ListLit((ds, ty)) |> rewrap)
       and. _ =
         req_all_final(
           req(env),
-          (d1, ds) => ListLit(d1, ds) |> wrap_ctx,
+          (d1, ds) => ListLit(d1, ds, ty) |> wrap_ctx,
           ds,
         );
       Constructor;
@@ -1511,8 +1603,12 @@ module Transition = (EV: EV_MODE) => {
       | None =>
         let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
         and. d' = req_final(req(env), d => Asc(d, t) |> wrap_ctx, d');
-        switch (Ascriptions.transition(Asc(d', t) |> rewrap)) {
-        | Some(_) =>
+        /* ~recursive, since the operand is evaluated: a cast in it is stuck
+           for good. */
+        switch (
+          Ascriptions.transition(~recursive=true, Asc(d', t) |> rewrap)
+        ) {
+        | Some(d'') =>
           /* Use transition_multiple to fully resolve all Asc layers in one
            * step, and is_value: true to prevent re-evaluation. This is critical
            * because d' was already fully evaluated by req_final above — probes
@@ -1521,7 +1617,7 @@ module Transition = (EV: EV_MODE) => {
            * probe targets a second time with a different (shorter) call_stack,
            * producing duplicate samples that bypass dedup. */
           Step({
-            expr: Ascriptions.transition_multiple(Asc(d', t) |> rewrap),
+            expr: Ascriptions.transition_multiple(d''),
             side_effects: [],
             kind: Ascription,
             is_value: true,

@@ -44,6 +44,9 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
+/* The element type of a list as the user writes it, which statics settles. */
+let unsettled: t = temp(Unknown(SynSwitch));
+
 let all_ids_temp = {
   let f
       :
@@ -771,10 +774,6 @@ let forget_tokens = (ty: t): t =>
     ty,
   );
 
-let unshadow = (ctx: Ctx.t, name: TyVar.t): option(TyVar.t) =>
-  is_bound(ctx, name)
-    ? Some(TyVar.fresh(~taken=is_bound(ctx), name)) : None;
-
 let bind =
     (
       ctx: Ctx.t,
@@ -812,6 +811,25 @@ let bind_binders =
     }
   );
 
+let bind_unseen = (ctx: Ctx.t, binders: list(TPat.t)): Ctx.t =>
+  List.fold(binders, ~init=ctx, ~f=(ctx, tp) =>
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | Some(name) =>
+      let taken = x => Option.is_some(Ctx.lookup_in_term(ctx, x));
+      let in_term = TyVar.fresh(~taken, name);
+      bind(ctx, ~name, ~in_term, tp, Abstract);
+    | None => ctx
+    }
+  );
+
+/* [name] renamed apart from everything ctx binds, if it binds [name]. */
+let unshadowed = (ctx: Ctx.t, name: TyVar.t): TyVar.t =>
+  is_bound(ctx, name) ? TyVar.fresh(~taken=is_bound(ctx), name) : name;
+
+/* A binder already given its name keeps it, as a copy of an expression has the
+   names the elaborator gave its original. Inside another copy of the same
+   binder it is renamed, or it would capture types of ctx that mention the
+   outer one. */
 let bind_tvar =
     (
       ctx: Ctx.t,
@@ -821,39 +839,35 @@ let bind_tvar =
       kind: Ctx.kind,
     )
     : (Ctx.t, TyVar.t, TPat.t) => {
-  let (name, tp) =
-    switch (unshadow(ctx, in_term)) {
-    | None => (in_term, tp)
-    | Some(renamed) => (renamed, TPat.rename(renamed, tp))
-    };
+  let name = unshadowed(ctx, TyVar.named_at(in_term, TPat.rep_id(tp)));
+  let tp = TPat.rename(name, tp);
   (bind(ctx, ~name, ~in_term, ~typ_kind, tp, kind), name, tp);
 };
 
-/* Bind each variable in [tp] (a single binder, parenthesized binder, or
-   multi-binder tuple `a, b`) as an abstract type parameter through
-   [bind_tvar], returning the extended context and renamed pattern. */
 let rec bind_tpat_abstract =
-        (~skip_base=false, ctx: Ctx.t, tp: TPat.t): (Ctx.t, TPat.t) => {
+        (~site: bool, ~skip_base=false, ctx: Ctx.t, tp: TPat.t)
+        : (Ctx.t, TPat.t) => {
   let (term, rewrap) = IdTagged.unwrap(tp);
   switch (term) {
   | Var(name) when skip_base && Ctx.is_base_typ(name) => (ctx, tp)
-  | Var(name) =>
+  | Var(name) when site =>
     let (ctx, _, tp) = bind_tvar(ctx, ~name, tp, Abstract);
     (ctx, tp);
+  | Var(in_term) =>
+    let name = unshadowed(ctx, in_term);
+    let tp = TPat.rename(name, tp);
+    (bind(ctx, ~name, ~in_term, tp, Abstract), tp);
   | Parens(inner) =>
-    let (ctx, inner) = bind_tpat_abstract(~skip_base, ctx, inner);
+    let (ctx, inner) = bind_tpat_abstract(~site, ~skip_base, ctx, inner);
     (ctx, (Parens(inner): TPat.term) |> rewrap);
   | Tuple(tps) =>
-    let (ctx, rev_tps) =
-      List.fold_left(
+    let (ctx, tps) =
+      List.fold_map(
         tps,
-        ~init=(ctx, []),
-        ~f=((ctx, acc), b) => {
-          let (ctx, b) = bind_tpat_abstract(~skip_base, ctx, b);
-          (ctx, [b, ...acc]);
-        },
+        ~init=ctx,
+        ~f=bind_tpat_abstract(~site, ~skip_base),
       );
-    (ctx, (Tuple(List.rev(rev_tps)): TPat.term) |> rewrap);
+    (ctx, (Tuple(tps): TPat.term) |> rewrap);
   | Param(_, _)
   | Invalid(_)
   | EmptyHole
@@ -1111,12 +1125,559 @@ let shared_binders =
   };
 };
 
-let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
+/* ctx where the names [tp] binds stay as they are written. */
+let keep_written =
+    (~arity=0, ~kind=Ctx.Abstract, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+  List.fold(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
+    switch (TPat.tyvar_of_utpat(b)) {
+    | Some(name) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          name,
+          in_term: name,
+          id: TPat.rep_id(TPat.unwrap_parens(b)),
+          kind,
+          typ_kind: TypKind.of_param_count(arity),
+        },
+      )
+    | None => ctx
+    }
+  );
+
+/* The parameters of the declaration that [tp] is the head of, and its name. */
+let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
+  switch (TPat.unwrap_parens(tp).term) {
+  | Param(head, params) => (head, params)
+  | Var(_)
+  | Tuple(_)
+  | Parens(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => (tp, [])
+  };
+
+let rec is_syn = (ty: t): bool =>
+  switch (ty |> term_of) {
+  | Parens(x)
+  | Projector(_, x) => is_syn(x)
+  | Unknown(SynSwitch) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Deferral
+  | Label(_)
+  | Var(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
+/* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
+   each binder can be named, and the body says something. */
+let puts_under_typfun = (tp: TPat.t, body: t): bool => {
+  let names = TPat.tyvars_of(tp);
+  List.length(names) == List.length(TPat.binders_of(tp))
+  && !List.contains_dup(names, ~compare=TyVar.compare)
+  && !List.exists(names, ~f=Ctx.is_base_typ)
+  && !is_syn(body);
+};
+
+/* Where the types come from that a definition gives the name it is bound to. */
+type module_types =
+  /* A module written out, whose items may declare some. */
+  | Items(list(TermBase.Mod.t))
+  /* Another name of a module, with its types. */
+  | Types_of(t);
+
+/* The one rule for when the name of a definition [def] is a type besides a
+   value: statics asks it for the type (ModuleHelpers.definition_type_exports),
+   and the types in an expression that is part of a type are named by it
+   (map_types_in_exp). [under_typfun]: whether a module written out there is put
+   under a `typfun`, implicit or not, where it gives no types. */
+let rec module_types =
+        (ctx: Ctx.t, ~under_typfun: Lazy.t(bool), def: TermBase.Exp.t)
+        : option(module_types) => {
+  /* A module's types are bound under its name as written. A `type` of that
+     name, which a term that is walked binds as written too
+     (resolve_vars_in_decl), is none of them, and does not hide them. */
+  let of_module: Ctx.kind => option(module_types) =
+    fun
+    | Singleton({ term: Poly(_), _ })
+    | Abstract
+    | Called(_) => None
+    | Singleton(ty) => Some(Types_of(ty));
+  let types_of = name => {
+    let name = TyVar.of_written(name);
+    switch (Ctx.lookup_tvar(ctx, name)) {
+    | None => None
+    | Some(kind) =>
+      switch (of_module(kind)) {
+      | Some(types) => Some(types)
+      | None =>
+        List.find_map(
+          ctx.entries,
+          ~f=
+            fun
+            | Ctx.TVarEntry(entry) when TyVar.equal(entry.name, name) =>
+              of_module(entry.kind)
+            | TVarEntry(_)
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | LivelitEntry(_) => None,
+        )
+      }
+    };
+  };
+  switch (def.term) {
+  | Parens(def)
+  | Projector(_, def) => module_types(ctx, ~under_typfun, def)
+  | Module(items) => Lazy.force(under_typfun) ? None : Some(Items(items))
+  | Var(name) => types_of(name)
+  /* A capitalized name is a module only where it stands for a variable; a
+     constructor may share its name with a type. */
+  | Constructor(name, _) =>
+    switch (Ctx.lookup_value(ctx, name)) {
+    | Some(Variable(_)) => types_of(name)
+    | Some(Constructor(_))
+    | None => None
+    }
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Fun(_)
+  | Tuple(_)
+  | TupleExtension(_)
+  | LabelLit(_)
+  | LivelitName(_)
+  | Dot(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | Asc(_)
+  | TypFun(_)
+  | TyAlias(_)
+  | Let(_)
+  | ModuleExp(_) => None
+  };
+};
+
+/* ctx below `module name = ...`, as far as the value goes: the name is a
+   variable's, and no constructor's. */
+let bind_module_value = (ctx: Ctx.t, name: Var.t, id: Id.t): Ctx.t =>
+  Ctx.extend(
+    ctx,
+    VarEntry({
+      name,
+      id,
+      typ: Unknown(Internal) |> temp,
+      custom_statics: None,
+    }),
+  );
+
+/* The `poly` type that [ty] is, if it is one, through the names of aliases.
+   [ty] is read as written. [in_term]: whether its names are the term's
+   (Ctx.lookup_in_term); in an alias's definition they are those of [ctx]'s
+   entries. */
+let rec polytype = (~in_term=true, ctx: Ctx.t, ty: t): option(t) =>
+  switch (ty.term) {
+  | Parens(ty)
+  | Projector(_, ty) => polytype(~in_term, ctx, ty)
+  | Poly(_) => Some(ty)
+  | Var(x) =>
+    let x =
+      in_term ? Ctx.lookup_in_term(ctx, x) |> Option.value(~default=x) : x;
+    switch (Ctx.lookup_tvar(ctx, x)) {
+    /* A name by its definition, which names only earlier ones or itself. */
+    | Some(Singleton({ term: Var(y), _ })) when TyVar.equal(x, y) => None
+    | Some(Singleton(ty)) => polytype(~in_term=false, ctx, ty)
+    | Some(Abstract | Called(_))
+    | None => None
+    };
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Rec(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  };
+
+/* Whether [ty], the annotation of a definition, puts it under a `typfun`. */
+let annotation_puts_under_typfun = (ctx: Ctx.t, ty: t): bool =>
+  switch (polytype(ctx, ty)) {
+  | Some({ term: Poly(tp, body), _ }) => puts_under_typfun(tp, body)
+  | Some(_)
+  | None => false
+  };
+
+/* What the walk below has to know of the definitions in an expression to tell
+   which names they bind to a type (module_types). [quantify] gives a pattern's
+   annotation the names that it quantifies
+   (ImplicitQuantification.quantify_pat), which is decided above this file. */
+type quantify = (Ctx.t, Pat.t) => Pat.t;
+
+let is_under_typfun =
+    (~quantify: quantify, ctx: Ctx.t, p: Pat.t): Lazy.t(bool) =>
+  lazy(
+    switch (Pat.strip_wrappers(quantify(ctx, p)).term) {
+    | Asc(_, ty) => annotation_puts_under_typfun(ctx, ty)
+    /* Any other pattern has no annotation of its own. */
+    | _ => false
+    }
+  );
+
+/* ctx below `let p = def` or `module p = def`: with the name of a module, if it
+   is a type there. It is bound as it is written. What the type is, is left to
+   statics: here it is only told apart from the name of a type item
+   (keep_written). */
+let rec below_binding =
+        (~quantify: quantify, ctx: Ctx.t, p: Pat.t, def: TermBase.Exp.t)
+        : Ctx.t =>
+  switch (Pat.only_binding(p)) {
+  | Some({ name, id }) =>
+    let gives_types =
+      gives_types(
+        ~quantify,
+        ctx,
+        ~under_typfun=is_under_typfun(~quantify, ctx, p),
+        def,
+      );
+    let ctx = Token.is_ctr(name) ? bind_module_value(ctx, name, id) : ctx;
+    gives_types
+      ? {
+        let name = TyVar.of_written(name);
+        Ctx.extend_tvar(
+          ctx,
+          {
+            name,
+            in_term: name,
+            id,
+            kind: Singleton(Unknown(Internal) |> temp),
+            typ_kind: TypKind.Type,
+          },
+        );
+      }
+      : ctx;
+  | None => ctx
+  }
+/* Whether module_types finds any, going through the items as statics does
+   (ModuleHelpers.collect_type_exports). */
+and gives_types = (~quantify, ctx, ~under_typfun, def: TermBase.Exp.t): bool =>
+  switch (module_types(ctx, ~under_typfun, def)) {
+  | None => false
+  | Some(Types_of(_)) => true
+  | Some(Items(items)) =>
+    List.fold_until(
+      items,
+      ~init=ctx,
+      ~finish=_ => false,
+      ~f=
+        (ctx, item: TermBase.Mod.t) =>
+          switch (item.term) {
+          | ModType(tp, _) =>
+            Option.is_some(TPat.head_name_of(tp))
+              ? Stop(true) : Continue(ctx)
+          | ModuleMod(mp, def) =>
+            let p = MPat.to_pat(mp);
+            let under_typfun = is_under_typfun(~quantify, ctx, p);
+            gives_types(~quantify, ctx, ~under_typfun, def)
+              ? Stop(true) : Continue(below_binding(~quantify, ctx, p, def));
+          | ModLet(_)
+          | ModExp(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => Continue(ctx)
+          },
+    )
+  };
+
+/* ctx with the constructors of `type tp = def`, declared in it already: those of
+   a sum, or of the type that def is another name for. */
+let rec below_constructors = (ctx: Ctx.t, tp: TPat.t, def: t): Ctx.t =>
+  switch (TPat.head_name_of(tp), def.term) {
+  | (None, _) => ctx
+  | (_, Parens(def) | Projector(_, def) | TypAbs(_, def) | Rec(_, def)) =>
+    below_constructors(ctx, tp, def)
+  | (Some(name), Sum(ctrs)) =>
+    Ctx.add_ctrs_with_params(ctx, name, [], ctrs)
+  | (Some(name), Var(_) | TypParamAp(_)) =>
+    switch (Ctx.result_head_name_of(def)) {
+    | None => ctx
+    | Some(other) =>
+      List.fold_right(ctx.entries, ~init=ctx, ~f=(entry, ctx) =>
+        switch (entry) {
+        | ConstructorEntry(c)
+            when
+              Option.equal(
+                TyVar.equal,
+                Ctx.result_head_name_of(c.typ),
+                Some(other),
+              ) =>
+          Ctx.extend(
+            ctx,
+            ConstructorEntry({
+              ...c,
+              typ: Var(name) |> temp,
+            }),
+          )
+        | ConstructorEntry(_)
+        | VarEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => ctx
+        }
+      )
+    }
+  | (
+      Some(_),
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Prod(_) |
+      Deferral |
+      Label(_) |
+      Poly(_) |
+      TypTuple(_) |
+      ProofOf(_) |
+      ProdProjection(_) |
+      ProdExtension(_) |
+      Sig(_),
+    ) => ctx
+  };
+
+/* The field a signature's `let` item declares: `let x : T` gives
+   ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
+   Projector on both the item and the bound variable. Other patterns
+   declare no field. */
+let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
+  let var_of = (p: Pat.t): option(Var.t) =>
+    switch (Pat.strip_wrappers(p).term) {
+    | Var(name) => Some(name)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Parens(_)
+    | Projector(_)
+    | Ap(_)
+    | Asc(_) => None
+    };
+  switch (Pat.strip_wrappers(pat).term) {
+  | Var(name) => Some((name, None))
+  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_) => None
+  };
+};
+
+/* What is done with the types in an expression, each where ctx has the names
+   that the expression itself binds above it. */
+type in_exp = {
+  f_typ: (Ctx.t, t) => t,
+  /* The name of a `typfun`. */
+  f_binder: (Ctx.t, TPat.t) => Ctx.t,
+  /* The declaration `type tp = def`, and ctx below it. */
+  f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
+};
+let map_types_in_exp =
+    (
+      ~quantify: quantify=(_, p) => p,
+      { f_typ, f_binder, f_decl }: in_exp,
+      ctx: Ctx.t,
+      exp: TermBase.Exp.t,
+    )
+    : TermBase.Exp.t => {
+  let below = (ctx, p, def) => {
+    /* What `let f(m) = ...` defines is a function. */
+    let (p, def) = SugaredLet.desugar(p, def);
+    below_binding(~quantify, ctx, p, def);
+  };
+  let decl = (ctx, tp, def) => {
+    let (ctx, tp, def) = f_decl(ctx, tp, def);
+    (below_constructors(ctx, tp, def), tp, def);
+  };
+  let rec go = (ctx, exp) =>
+    TermBase.Exp.map_term(
+      ~f_exp=node(ctx),
+      ~f_typ=(_, ty) => f_typ(ctx, ty),
+      exp,
+    )
+  and node = (ctx, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
+    let (term, rewrap) = IdTagged.unwrap(exp);
+    switch (term) {
+    | TypFun(tp, body, name) =>
+      let ctx = f_binder(ctx, tp);
+      (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
+    | TyAlias(tp, def, body) =>
+      let (ctx, tp, def) = decl(ctx, tp, def);
+      (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
+    | Let(p, def, body) =>
+      let below = below(ctx, p, def);
+      let p =
+        TermBase.Pat.map_term(
+          ~f_exp=node(ctx),
+          ~f_typ=(_, ty) => f_typ(ctx, ty),
+          p,
+        );
+      (Let(p, go(ctx, def), go(below, body)): TermBase.Exp.term) |> rewrap;
+    | ModuleExp(mp, def, body) =>
+      let below = below(ctx, MPat.to_pat(mp), def);
+      let mp =
+        TermBase.MPat.map_term(
+          ~f_exp=node(ctx),
+          ~f_typ=(_, ty) => f_typ(ctx, ty),
+          mp,
+        );
+      (ModuleExp(mp, go(ctx, def), go(below, body)): TermBase.Exp.term)
+      |> rewrap;
+    | Module(items) =>
+      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item);
+      (Module(items): TermBase.Exp.term) |> rewrap;
+    /* The forms above are the ones that bind a name to a type. */
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | Tuple(_)
+    | TupleExtension(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Dot(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | Asc(_)
+    | Var(_)
+    | Constructor(_)
+    | Parens(_)
+    | Projector(_) => continue(exp)
+    };
+  }
+  and item = (ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
+    let (term, rewrap) = IdTagged.unwrap(item);
+    let map = () =>
+      TermBase.Mod.map_term(
+        ~f_exp=node(ctx),
+        ~f_typ=(_, ty) => f_typ(ctx, ty),
+        item,
+      );
+    switch (term) {
+    | ModType(tp, def) =>
+      let (ctx, tp, def) = decl(ctx, tp, def);
+      (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
+    | ModLet(p, def) => (below(ctx, p, def), map())
+    | ModuleMod(mp, def) => (below(ctx, MPat.to_pat(mp), def), map())
+    | ModExp(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => (ctx, map())
+    };
+  };
+  go(ctx, exp);
+};
+
+/* Expressions in types as resolve_vars left them, each with the type names that
+   were in scope. VALID in that scope (Ctx.type_scope), which is all that
+   resolving asks of a ctx, and so only the newest is kept. */
+let resolved_exps:
+  ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
+  ObjectTable.create();
+
+let rec resolve_vars =
+        (
+          ~on_line: quantify=(_, p) => p,
+          ~quantify=on_line,
+          ctx: Ctx.t,
+          ty: t,
+        )
+        : t => {
   let under = (tp, body) => {
-    let (ctx, tp) = bind_tpat_abstract(ctx, tp);
-    (tp, resolve_vars(~on_line, ctx, body));
+    let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
+    (tp, resolve_vars(~on_line, ~quantify, ctx, body));
   };
   map_term(
+    /* An expression in a type hole: it binds names, as a proof type's does. */
+    ~f_exp=(_, e) => resolve_vars_in_exp(~quantify, ctx, e),
     ~f_typ=
       TypWalk.once((continue, ty) => {
         let (term, rewrap) = unwrap(ty);
@@ -1136,8 +1697,9 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           let (tp, body) = under(tp, body);
           Rec(tp, body) |> rewrap;
         | Sig(items) =>
-          Sig(resolve_vars_in_sig(~on_line, ctx, items)) |> rewrap
-        | ProofOf(_) => ty
+          Sig(resolve_vars_in_sig(~on_line, ~quantify, ctx, items)) |> rewrap
+        | ProofOf(e) =>
+          ProofOf(resolve_vars_in_exp(~quantify, ctx, e)) |> rewrap
         /* Leaves: no type variables in them. */
         | Deferral
         | Atom(_)
@@ -1160,57 +1722,71 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
     ty,
   );
 }
+/* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
+   leave to what the declaration is part of. */
+and resolve_vars_in_decl =
+    (
+      ~on_line: quantify=(_, p) => p,
+      ~quantify,
+      ctx: Ctx.t,
+      tp: TPat.t,
+      def: t,
+    )
+    : (Ctx.t, TPat.t, t) => {
+  let (head, params) = head_and_params(tp);
+  let ctx =
+    keep_written(~arity=List.length(params), ctx, TPat.unwrap_parens(head));
+  let (def_ctx, params) =
+    List.fold_map(params, ~init=ctx, ~f=(ctx, p) =>
+      bind_tpat_abstract(~site=false, ctx, p)
+    );
+  let rec with_params = (tp: TPat.t): TPat.t =>
+    switch (tp.term) {
+    | Parens(inner) => {
+        ...tp,
+        term: Parens(with_params(inner)),
+      }
+    | Param(head, _) => {
+        ...tp,
+        term: Param(head, params),
+      }
+    | Var(_)
+    | Tuple(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => tp
+    };
+  let def = resolve_vars(~on_line, ~quantify, def_ctx, def);
+  /* Of the definition, only what an annotation that names it asks is kept. Its
+     names are resolved, so it is read by the entries' own. */
+  let ctx =
+    switch (params, polytype(~in_term=false, ctx, def)) {
+    | ([], Some(poly)) =>
+      keep_written(~kind=Singleton(poly), ctx, TPat.unwrap_parens(head))
+    | ([], None)
+    | ([_, ..._], _) => ctx
+    };
+  (ctx, with_params(tp), def);
+}
 and resolve_vars_in_sig =
-    (~on_line, ctx: Ctx.t, items: list(TermBase.Sig.t))
+    (~on_line, ~quantify, ctx: Ctx.t, items: list(TermBase.Sig.t))
     : list(TermBase.Sig.t) =>
-  switch (items) {
-  | [] => []
-  | [item, ...items] =>
-    let (ctx, item) =
-      switch (item.term) {
-      | SigType(tp, ty) =>
-        switch (TPat.head_of(tp)) {
-        | Some((name, head, params)) =>
-          let typ_kind =
-            switch (params) {
-            | [] => TypKind.Type
-            | [_, ..._] => TypKind.of_param_count(List.length(params))
-            };
-          let (ctx, name, _) =
-            bind_tvar(ctx, ~name, ~typ_kind, head, Abstract);
-          let (ctx_def, params) =
-            List.fold_map(
-              params,
-              ~init=ctx,
-              ~f=bind_tpat_abstract(~skip_base=true),
-            );
-          (
-            ctx,
-            {
-              ...item,
-              term:
-                SigType(
-                  TPat.rename_head(name, params, tp),
-                  resolve_vars(~on_line, ctx_def, ty),
-                ),
-            }: TermBase.Sig.t,
-          );
-        | None => (
-            ctx,
-            {
-              ...item,
-              term: SigType(tp, resolve_vars(~on_line, ctx, ty)),
-            }: TermBase.Sig.t,
-          )
-        }
+  List.fold_map(
+    items,
+    ~init=ctx,
+    ~f=(ctx, item) => {
+      let (term, rewrap) = IdTagged.unwrap(item);
+      switch (term) {
+      | SigType(tp, def) =>
+        let (ctx, tp, def) =
+          resolve_vars_in_decl(~on_line, ~quantify, ctx, tp, def);
+        (ctx, (SigType(tp, def): TermBase.Sig.term) |> rewrap);
       | SigLet(p) => (
           ctx,
           TermBase.Sig.map_term(
-            ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
-            {
-              ...item,
-              term: SigLet(on_line(ctx, p)),
-            },
+            ~f_exp=(_, e) => resolve_vars_in_exp(~quantify, ctx, e),
+            ~f_typ=(_, ty) => resolve_vars(~on_line, ~quantify, ctx, ty),
+            (SigLet(on_line(ctx, p)): TermBase.Sig.term) |> rewrap,
           ),
         )
       | Invalid(_)
@@ -1218,13 +1794,48 @@ and resolve_vars_in_sig =
       | MultiHole(_) => (
           ctx,
           TermBase.Sig.map_term(
-            ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
+            ~f_exp=(_, e) => resolve_vars_in_exp(~quantify, ctx, e),
+            ~f_typ=(_, ty) => resolve_vars(~on_line, ~quantify, ctx, ty),
             item,
           ),
         )
       };
-    [item, ...resolve_vars_in_sig(~on_line, ctx, items)];
+    },
+  )
+  |> snd
+/* resolve_vars in the types of an expression that is part of a type. A name
+   that the expression binds itself is left to statics, which names it when it
+   checks the expression, as are the names that a signature's line in it
+   quantifies. [quantify] only tells which definitions are under a `typfun`
+   (is_under_typfun).
+
+   Statics resolves an annotation each time it looks at it, and an expression
+   nested in types once more for each type around it. What is resolved already
+   is taken as it is, so that this does not grow with the nesting. */
+and resolve_vars_in_exp =
+    (~quantify, ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
+  let scope = Ctx.type_scope(ctx);
+  switch (ObjectTable.find(resolved_exps, exp)) {
+  | Some((known, resolved)) when phys_equal(known, scope) => resolved
+  | Some(_)
+  | None =>
+    let resolved =
+      map_types_in_exp(
+        ~quantify,
+        {
+          f_typ: (ctx, ty) => resolve_vars(~quantify, ctx, ty),
+          f_binder: (ctx, tp) => keep_written(ctx, tp),
+          f_decl: (ctx, tp, def) =>
+            resolve_vars_in_decl(~quantify, ctx, tp, def),
+        },
+        ctx,
+        exp,
+      );
+    ObjectTable.set(resolved_exps, exp, (scope, resolved));
+    ObjectTable.set(resolved_exps, resolved, (scope, resolved));
+    resolved;
   };
+};
 
 type shown_var = {
   written: string,
@@ -1293,6 +1904,12 @@ let show_vars_in_displayed =
            }
          )
     );
+  let bind = (ctx, tp: TPat.t) => bind_binders(ctx, TPat.binders_of(tp));
+  let collect = (f: (list(var_occurrence) => unit) => unit) => {
+    let found = ref([]);
+    f(xs => found := [xs, ...found^]);
+    List.concat(List.rev(found^));
+  };
   /* The type variables of [ty], read where ctx is in scope. */
   let rec occurrences = (ctx: Ctx.t, ty: t): list(var_occurrence) =>
     switch (term_of(ty)) {
@@ -1308,13 +1925,11 @@ let show_vars_in_displayed =
     | Atom(_)
     | DrvQuoteTy(_)
     | Deferral
-    | Label(_)
-    | ProofOf(_) => []
+    | Label(_) => []
+    | ProofOf(e) => occurrences_in_exp(ctx, e)
     | Rec(tp, body)
     | Poly(tp, body)
-    | TypAbs(tp, body) =>
-      binders(tp)
-      @ occurrences(bind_binders(ctx, TPat.binders_of(tp)), body)
+    | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
     | Parens(ty)
     | Projector(_, ty)
     | List(ty)
@@ -1328,9 +1943,70 @@ let show_vars_in_displayed =
         occurrences(ctx, TupleEntry.value(entry))
       )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
-    /* Displayed as the labeled tuple it describes (as_displayed) */
-    | Sig(_) => []
-    };
+    | Sig(items) =>
+      List.fold_map(items, ~init=ctx, ~f=(ctx, item: TermBase.Sig.t) =>
+        switch (item.term) {
+        | SigType(tp, def) => in_decl(ctx, tp, def)
+        | SigLet(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => (
+            ctx,
+            collect(note =>
+              TermBase.Sig.map_term(
+                ~f_exp=
+                  (_, e) => {
+                    note(occurrences_in_exp(ctx, e));
+                    e;
+                  },
+                ~f_typ=
+                  (_, ty) => {
+                    note(occurrences(ctx, ty));
+                    ty;
+                  },
+                item,
+              )
+              |> ignore
+            ),
+          )
+        }
+      )
+      |> snd
+      |> List.concat
+    }
+  /* Those of `type tp = def`, and ctx below it. */
+  and in_decl = (ctx, tp, def) => {
+    let (head, params) = head_and_params(tp);
+    let ctx = bind(ctx, head);
+    (
+      ctx,
+      List.concat_map([head, ...params], ~f=binders)
+      @ occurrences(List.fold(params, ~init=ctx, ~f=bind), def),
+    );
+  }
+  and occurrences_in_exp = (ctx, exp) =>
+    collect(note =>
+      map_types_in_exp(
+        {
+          f_typ: (ctx, ty) => {
+            note(occurrences(ctx, ty));
+            ty;
+          },
+          f_binder: (ctx, tp) => {
+            note(binders(tp));
+            bind(ctx, tp);
+          },
+          f_decl: (ctx, tp, def) => {
+            let (ctx, found) = in_decl(ctx, tp, def);
+            note(found);
+            (ctx, tp, def);
+          },
+        },
+        ctx,
+        exp,
+      )
+      |> ignore
+    );
   let in_all_types = lazy(List.concat_map(tys, ~f=occurrences(ctx)));
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. */
@@ -1557,6 +2233,23 @@ let rec past_ctrs =
     ty,
   );
 
+/* Whether a variable is used or bound in [ty], or may be: not looked at where it
+   holds other terms. */
+let names_vars: t => bool =
+  somewhere(ty =>
+    TermBase.holds_other_terms(ty)
+    || (
+      switch (term_of(ty)) {
+      | Var(_)
+      | Rec(_)
+      | Poly(_)
+      | TypAbs(_) => true
+      /* No other form uses or binds one itself. */
+      | _ => false
+      }
+    )
+  );
+
 let written_apart_by =
     (
       ~exp_binder: TermBase.Exp.t => option(TPat.t),
@@ -1573,6 +2266,9 @@ let written_apart_by =
       x: 'a,
     )
     : 'a => {
+  /* A type with no variable prints as it is, wherever it is. */
+  let if_vars = (walk, continue, ty) =>
+    names_vars(ty) ? walk(continue, ty) : ty;
   /* Every type variable in a node, each use and each binder, as [map]
      walks a node of its sort. */
   let vars_by = (map, node) => {
@@ -1588,10 +2284,10 @@ let written_apart_by =
           past_ctrs(
             ~f_exp=(continue, exp) => continue(exp),
             ~f_tpat,
-            (continue, ty) => {
+            if_vars((continue, ty) => {
               Option.iter(var_of(ty), ~f=note);
               continue(ty);
-            },
+            }),
           ),
         ~f_tpat,
         node,
@@ -1672,14 +2368,14 @@ let written_apart_by =
           past_ctrs(
             ~f_exp,
             ~f_tpat=(continue, tp) => continue(tp),
-            (continue, ty) => {
+            if_vars((continue, ty) => {
               Option.iter(var_of(ty), ~f=y =>
                 if (!List.mem(bound^, y, ~equal=TyVar.equal)) {
                   free := [y, ...free^];
                 }
               );
               under(typ_binders(ty), () => continue(ty));
-            },
+            }),
           ),
         node,
       );
@@ -1759,18 +2455,22 @@ let written_apart_by =
       map(
         ~f_exp,
         ~f_typ=
-          past_ctrs(~f_exp, ~f_tpat, (continue, ty) =>
-            switch (var_of(ty)) {
-            | Some(x) =>
-              let (_, rewrap) = Annotated.unwrap(ty);
-              continue(
-                (Var(TyVar.of_written(printed(x))): term) |> rewrap,
-              );
-            | None =>
-              within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
-                continue(ty)
-              )
-            }
+          past_ctrs(
+            ~f_exp,
+            ~f_tpat,
+            if_vars((continue, ty) =>
+              switch (var_of(ty)) {
+              | Some(x) =>
+                let (_, rewrap) = Annotated.unwrap(ty);
+                continue(
+                  (Var(TyVar.of_written(printed(x))): term) |> rewrap,
+                );
+              | None =>
+                within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
+                  continue(ty)
+                )
+              }
+            ),
           ),
         ~f_tpat,
         x,
@@ -1785,7 +2485,7 @@ let written_apart =
   );
 
 /* ctx extended with type variable `entry`, keeping type resolution
-   lexical for a name that cannot be renamed instead (see `unshadow`).
+   lexical for a name that has no site (see `bind_tvar`).
    Types are expanded by name in the context of use, so a type already in
    ctx that mentions the name would come to mean the new binding. Such
    types are rewritten to what the name meant before: the alias it
@@ -1827,52 +2527,39 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
       | Some(Called(_))
       | None => Unknown(Hole(Invalid(TyVar.written(entry.name)))) |> temp
       };
-    let refresh_typ = ty =>
+    /* What TY becomes, if it mentions the name. */
+    let refreshed = ty =>
       mentions_typ(ty)
-        ? subst(meant, Var(entry.name) |> TPat.fresh, ty) : ty;
-    let refresh = (e: Ctx.tvar_entry): Ctx.tvar_entry =>
-      switch (e.kind) {
-      | Singleton(ty) when mentions(e.kind) => {
-          ...e,
-          kind: Singleton(refresh_typ(ty)),
-        }
-      | Singleton(_)
+        ? Some(subst(meant, Var(entry.name) |> TPat.fresh, ty)) : None;
+    let refreshed_kind: Ctx.kind => option(t) =
+      fun
+      | Singleton(ty) => refreshed(ty)
       | Abstract
-      | Called(_) => e
-      };
-    let (_, entries) =
-      List.fold_map(
-        ctx.entries, ~init=shadows_alias, ~f=(since_shadowed, e: Ctx.entry) =>
+      | Called(_) => None;
+    let ctx =
+      Ctx.retype(ctx, ~init=shadows_alias, ~f=(since_shadowed, e) =>
         switch (e) {
         | TVarEntry(t) => (
             since_shadowed && !TyVar.equal(t.name, entry.name),
-            mentions(t.kind) ? Ctx.TVarEntry(refresh(t)) : e,
+            refreshed_kind(t.kind),
           )
-        | VarEntry(v) when since_shadowed && mentions_typ(v.typ) => (
+        | VarEntry({ typ, _ })
+        | ConstructorEntry({ typ, _ }) => (
             since_shadowed,
-            VarEntry({
-              ...v,
-              typ: refresh_typ(v.typ),
-            }),
+            since_shadowed ? refreshed(typ) : None,
           )
-        | ConstructorEntry(c) when since_shadowed && mentions_typ(c.typ) => (
-            since_shadowed,
-            ConstructorEntry({
-              ...c,
-              typ: refresh_typ(c.typ),
-            }),
-          )
-        | VarEntry(_)
-        | ConstructorEntry(_)
-        | LivelitEntry(_) => (since_shadowed, e)
+        | LivelitEntry(_) => (since_shadowed, None)
         }
       );
     Ctx.extend_tvar(
-      {
-        ...ctx,
-        entries,
+      ctx,
+      switch (refreshed_kind(entry.kind)) {
+      | Some(ty) => {
+          ...entry,
+          kind: Singleton(ty),
+        }
+      | None => entry
       },
-      refresh(entry),
     );
   };
 };
@@ -2038,6 +2725,155 @@ let rec apply_written_abs = (ty: t): t =>
     ty,
   );
 
+/* How many parts of a type are shown, and how many times longer than what is
+   held of it a type may be written out before it is cut to that. */
+let max_shown = 200;
+let max_unfolding = 4;
+
+/* A multi-argument list `TypTuple` is part of its enclosing `TypParamAp`,
+   not a type of its own: cutting it to a single `…` changes the arity. */
+let is_arg_bundle = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | TypTuple(_) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | ProofOf(_)
+  | Sig(_)
+  | Var(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | ProdProjection(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | ProdExtension(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_) => false
+  };
+
+/* The types [ty] is made of, itself included, one object once, however often it
+   is held, counted no further than [limit].
+
+   What goes through a type below a growing call has to take each object once
+   too. An argument that doubles at each step, `P((a, a))`, is one object more
+   at each, and too much to walk through as a tree after a few. */
+let size_up_to = (~parts=parts, limit: int, ty: t): int => {
+  let count = ref(0);
+  let seen = ObjectTable.create();
+  let rec go = ty =>
+    if (count^ < limit) {
+      ObjectTable.find_or_add(
+        seen,
+        ty,
+        () => {
+          count := count^ + 1;
+          List.iter(parts(ty), ~f=go);
+        },
+      );
+    };
+  go(ty);
+  count^;
+};
+
+/* What [ty] is made of as it is shown. Parens and multi-argument bundles are
+   neither a level nor a part, so that a type is cut the same with parens and
+   without, and a multi-argument application keeps its arity. */
+let rec shown_parts = (ty: t): list(t) =>
+  List.concat_map(
+    parts(ty),
+    ~f=child => {
+      let child = strip_wrappers(child);
+      is_arg_bundle(child) ? shown_parts(child) : [child];
+    },
+  );
+
+/* Whether [ty] has at most [limit] parts written out, at every place that holds
+   one. Looks at no more than that many. */
+let is_written_within = (limit: int, ty: t): bool => {
+  let written = ref(0);
+  let rec go = ty => {
+    incr(written);
+    written^ <= limit && List.for_all(shown_parts(ty), ~f=go);
+  };
+  go(strip_wrappers(ty));
+};
+
+/* How many levels of [ty] to show, if it is to be cut. */
+let shown_levels = (ty: t): option(int) => {
+  let ty = strip_wrappers(ty);
+  let objects = () => size_up_to(~parts=shown_parts, Int.max_value, ty);
+  if (is_written_within(max_shown, ty)
+      || is_written_within(max_unfolding * objects(), ty)) {
+    None;
+  } else {
+    /* Ends, as there are more than [max_shown] parts. */
+    let rec levels = (n, written, level: list(t)) => {
+      let written = written + List.length(level);
+      written > max_shown
+        ? n - 1
+        : levels(n + 1, written, List.concat_map(level, ~f=shown_parts));
+    };
+    /* At least the form of the type itself. */
+    Some(max(1, levels(0, 0, [ty])));
+  };
+};
+
+let cut_mark = TyVar.of_written("…");
+
+/* [ty] with [cut_mark] for what is made of parts below that many levels. */
+let rec cut_below = (levels: int, ty: t): t => {
+  let bare = strip_wrappers(ty);
+  if (is_arg_bundle(bare)) {
+    TypWalk.map_parts(cut_below(levels), ty);
+  } else if (List.is_empty(parts(bare))) {
+    ty;
+  } else if (levels <= 0) {
+    Var(cut_mark) |> temp;
+  } else {
+    let is_level = phys_equal(bare, ty);
+    TypWalk.map_parts(cut_below(is_level ? levels - 1 : levels), ty);
+  };
+};
+
+let fewest_levels = (tys: list(t)): option(int) =>
+  List.filter_map(tys, ~f=shown_levels) |> List.min_elt(~compare=Int.compare);
+
+let cut_outer = (~among: list(t)=[], ty: t): t =>
+  switch (shown_levels(ty)) {
+  | None => ty
+  | Some(levels) =>
+    let levels =
+      Option.value_map(
+        fewest_levels(among),
+        ~default=levels,
+        ~f=min(levels),
+      );
+    cut_below(levels, ty);
+  };
+
+/* Types nested inside non-type terms (Sig, ProofOf, MultiHole) are skipped by
+   parts/cut_below; cut them too once the outer type itself is small. */
+let cut_nested_terms = (ty: t): t =>
+  TermBase.holds_other_terms(ty)
+    ? map_term(
+        ~f_typ=
+          (continue, t) => {
+            let t = phys_equal(t, ty) ? t : cut_outer(t);
+            TermBase.holds_other_terms(t) ? continue(t) : t;
+          },
+        ty,
+      )
+    : ty;
+
+let cut_to_show = (~among: list(t)=[], ty: t): t =>
+  cut_outer(~among, ty) |> cut_nested_terms;
+
 /* What a type application is of, under all its arguments, and these, the first
    given first: `T` and `[(a, b), c]` for `T(a, b)(c)`. Argument groups stay
    whole, as each is a beta step of its own. A type that is no application is its
@@ -2163,48 +2999,6 @@ let remove_duplicate_labels =
   List.rev(rev_deduplicated);
 };
 
-/* The field a signature's `let` item declares: `let x : T` gives
-   ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
-   Projector on both the item and the bound variable. Other patterns
-   declare no field. */
-let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
-  let var_of = (p: Pat.t): option(Var.t) =>
-    switch (Pat.strip_wrappers(p).term) {
-    | Var(name) => Some(name)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Cons(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Parens(_)
-    | Projector(_)
-    | Ap(_)
-    | Asc(_) => None
-    };
-  switch (Pat.strip_wrappers(pat).term) {
-  | Var(name) => Some((name, None))
-  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Parens(_)
-  | Projector(_)
-  | Ap(_) => None
-  };
-};
-
 [@deriving show({ with_path: false })]
 type alias_def =
   | Plain
@@ -2231,34 +3025,65 @@ let holds_sig =
     | Sig(_)
     | Projector(_) => true
     /* No other form is changed by itself. */
-    | _ => false
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Deferral
+    | Label(_)
+    | ProofOf(_)
+    | Parens(_)
+    | Arrow(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Prod(_)
+    | List(_)
+    | TypAbs(_)
+    | Sum(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_) => false
     }
   );
-
-let rec desugar_sig = (ctx: Ctx.t, ty: t): t =>
-  holds_sig(ty) ? desugar_within(ctx, ty) : ty
-and desugar_within = (ctx: Ctx.t, ty: t): t => {
+/* Once for each object: a type with a signature at its leaves can have one of
+   them in many places, and is cut to be shown only after this ([as_displayed]). */
+let rec desugar_sig_in = (visits: TypWalk.visits(t), ctx: Ctx.t, ty: t): t =>
+  holds_sig(ty)
+    ? TypWalk.visit(visits, ty, () => desugar_within(visits, ctx, ty)) : ty
+and desugar_within = (visits, ctx, ty) => {
   let (term, rewrap) = unwrap(ty);
   switch (term) {
-  | Sig(items) => Prod(sig_fields(ctx, [], items)) |> rewrap
-  | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
-  | Projector(_, t) => desugar_sig(ctx, t)
+  | Sig(items) => Prod(sig_fields(visits, ctx, [], items)) |> rewrap
+  | Parens(t) => Parens(desugar_sig_in(visits, ctx, t)) |> rewrap
+  | Projector(_, t) => desugar_sig_in(visits, ctx, t)
   | Arrow(t1, t2) =>
-    Arrow(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+    Arrow(desugar_sig_in(visits, ctx, t1), desugar_sig_in(visits, ctx, t2))
+    |> rewrap
   | TypParamAp(t1, t2) =>
-    TypParamAp(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+    TypParamAp(
+      desugar_sig_in(visits, ctx, t1),
+      desugar_sig_in(visits, ctx, t2),
+    )
+    |> rewrap
   | Prod(ts) =>
-    Prod(List.map(~f=TupleEntry.map_type(desugar_sig(ctx)), ts)) |> rewrap
-  | List(t) => List(desugar_sig(ctx, t)) |> rewrap
-  | TypAbs(tp, t) => TypAbs(tp, desugar_sig(ctx, t)) |> rewrap
+    Prod(List.map(~f=TupleEntry.map_type(desugar_sig_in(visits, ctx)), ts))
+    |> rewrap
+  | List(t) => List(desugar_sig_in(visits, ctx, t)) |> rewrap
+  | TypAbs(tp, t) => TypAbs(tp, desugar_sig_in(visits, ctx, t)) |> rewrap
   | Sum(sm) =>
-    Sum(ConstructorMap.map_preserving(desugar_sig(ctx), sm)) |> rewrap
-  | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
-  | Poly(tpat, t) => Poly(tpat, desugar_sig(ctx, t)) |> rewrap
+    Sum(ConstructorMap.map_preserving(desugar_sig_in(visits, ctx), sm))
+    |> rewrap
+  | Rec(tpat, t) => Rec(tpat, desugar_sig_in(visits, ctx, t)) |> rewrap
+  | Poly(tpat, t) => Poly(tpat, desugar_sig_in(visits, ctx, t)) |> rewrap
   | ProdProjection(t, label) =>
-    ProdProjection(desugar_sig(ctx, t), label) |> rewrap
+    ProdProjection(desugar_sig_in(visits, ctx, t), label) |> rewrap
   | ProdExtension(t1, t2) =>
-    ProdExtension(desugar_sig(ctx, t1), desugar_sig(ctx, t2)) |> rewrap
+    ProdExtension(
+      desugar_sig_in(visits, ctx, t1),
+      desugar_sig_in(visits, ctx, t2),
+    )
+    |> rewrap
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -2266,7 +3091,8 @@ and desugar_within = (ctx: Ctx.t, ty: t): t => {
   | Deferral
   | Label(_)
   | ProofOf(_) => ty
-  | TypTuple(ts) => TypTuple(List.map(~f=desugar_sig(ctx), ts)) |> rewrap
+  | TypTuple(ts) =>
+    TypTuple(List.map(~f=desugar_sig_in(visits, ctx), ts)) |> rewrap
   };
 }
 /* The fields a signature's items declare. [members] are the type members
@@ -2274,7 +3100,12 @@ and desugar_within = (ctx: Ctx.t, ty: t): t => {
    mentions no member. They are substituted all at once: an earlier member's
    definition may name an outer type that a later member shadows. */
 and sig_fields =
-    (ctx: Ctx.t, members: list((TPat.t, t)), items: list(TermBase.Sig.t))
+    (
+      visits: TypWalk.visits(t),
+      ctx: Ctx.t,
+      members: list((TPat.t, t)),
+      items: list(TermBase.Sig.t),
+    )
     : list(TupleEntry.t(t)) =>
   switch (items) {
   | [] => []
@@ -2283,24 +3114,25 @@ and sig_fields =
       let (binders, defs) = List.unzip(members);
       subst_many(defs, binders, ty);
     };
+    let field = declared =>
+      declared
+      |> Option.map(~f=((name, typ)) =>
+           labeled_entry(
+             name,
+             switch (typ) {
+             | Some(typ) => expand(desugar_sig_in(visits, ctx, typ))
+             | None => Unknown(Internal) |> temp
+             },
+           )
+         )
+      |> Option.to_list;
     switch (item.term) {
     | SigLet(pat) =>
-      let field =
-        sig_let_field(pat)
-        |> Option.map(~f=((name, typ)) =>
-             labeled_entry(
-               name,
-               switch (typ) {
-               | Some(typ) => expand(desugar_sig(ctx, typ))
-               | None => Unknown(Internal) |> temp
-               },
-             )
-           );
-      Option.to_list(field) @ sig_fields(ctx, members, items);
+      field(sig_let_field(pat)) @ sig_fields(visits, ctx, members, items)
     | SigType(tp, def) =>
       switch (TPat.head_of(tp)) {
       | Some((name, binder, params)) =>
-        let def = type_function(params, desugar_sig(ctx, def));
+        let def = type_function(params, desugar_sig_in(visits, ctx, def));
         let def =
           switch (recursive_def(binder, def)) {
           | Plain => def
@@ -2309,6 +3141,7 @@ and sig_fields =
         let shadowed = ((b, _)) =>
           Option.exists(TPat.tyvar_of_utpat(b), ~f=TyVar.equal(name));
         sig_fields(
+          visits,
           ctx,
           [
             (binder, expand(def)),
@@ -2316,13 +3149,14 @@ and sig_fields =
           ],
           items,
         );
-      | None => sig_fields(ctx, members, items)
+      | None => sig_fields(visits, ctx, members, items)
       }
     | Invalid(_)
     | EmptyHole
-    | MultiHole(_) => sig_fields(ctx, members, items)
+    | MultiHole(_) => sig_fields(visits, ctx, members, items)
     };
   };
+let desugar_sig = ctx => desugar_sig_in(TypWalk.visits(), ctx);
 
 let as_displayed = (ty: t): t =>
   ty |> desugar_sig(Ctx.empty) |> apply_written_abs;
@@ -2332,8 +3166,10 @@ let as_displayed = (ty: t): t =>
    which is to have ids of its own. */
 let show_vars_in =
     (~ctx: option(Ctx.t)=?, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
-  let show = show_vars_in_displayed(~ctx?, List.map(tys, ~f=as_displayed));
-  ty => show(as_displayed(ty));
+  let among = List.map(tys, ~f=as_displayed);
+  let show =
+    show_vars_in_displayed(~ctx?, List.map(among, ~f=cut_to_show(~among)));
+  ty => show(cut_to_show(~among, as_displayed(ty)));
 };
 
 /* The normal forms [normalize] has found, by the type object: what a name
@@ -2363,7 +3199,19 @@ type normal_forms = {
   steps: ref(int),
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
-  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list((t, t)))),
+  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list(applied))),
+  /* How often a type was nested past the limit on the way, and came back as it
+     is, or one around such a type was found again. What is found while this
+     grows is no normal form. It is kept apart, for one call only (for_one_call):
+     from another place, the limit is further down. */
+  cuts: ref(int),
+  cut_reduced: TypWalk.visits(t),
+  cut_kept: TypWalk.visits(t),
+}
+and applied = {
+  arg: t,
+  given: t,
+  is_cut: bool,
 };
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
@@ -2372,6 +3220,20 @@ let new_normal_forms = (~all_names=true, ()): normal_forms => {
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
   applied: ObjectTable.create(),
+  cuts: ref(0),
+  cut_reduced: TypWalk.visits(),
+  cut_kept: TypWalk.visits(),
+};
+
+/* Those to pass on in one call, of [forms] that outlive it. Applications are
+   found again by the hash of their arguments, which nothing drops, so they are
+   kept for one call too. */
+let for_one_call = (forms: normal_forms): normal_forms => {
+  ...forms,
+  applied: ObjectTable.create(),
+  cuts: ref(0),
+  cut_reduced: TypWalk.visits(),
+  cut_kept: TypWalk.visits(),
 };
 
 /* In the scope of a binder of these names. */
@@ -2380,6 +3242,8 @@ let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   reduced: TypWalk.under(names, forms.reduced),
   kept: TypWalk.under(names, forms.kept),
   applied: ObjectTable.create(),
+  cut_reduced: TypWalk.under(names, forms.cut_reduced),
+  cut_kept: TypWalk.under(names, forms.cut_kept),
 };
 
 /* Whether [ty] has a projection or an extension in it, or an application, which
@@ -2735,18 +3599,28 @@ and normalize =
   | ProofOf(_)
   | Sig(_) => normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
   }
-/* The normal form of [ty], found once. */
+/* The normal form of [ty], or what the limit leaves of it, found once. */
 and normalize_kept =
     (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
   let table = TypWalk.table_for([ty], apply ? forms.reduced : forms.kept);
+  let cut_table = () =>
+    TypWalk.table_for([ty], apply ? forms.cut_reduced : forms.cut_kept);
+  let before = forms.cuts^;
   switch (ObjectTable.find(table, ty)) {
   | Some(normal) => normal
   | None =>
-    let normal =
-      normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
-    ObjectTable.set(table, ty, normal);
-    ObjectTable.set(table, normal, normal);
-    normal;
+    switch (before > 0 ? ObjectTable.find(cut_table(), ty) : None) {
+    | Some(cut) =>
+      incr(forms.cuts);
+      cut;
+    | None =>
+      let normal =
+        normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
+      let table = forms.cuts^ == before ? table : cut_table();
+      ObjectTable.set(table, ty, normal);
+      ObjectTable.set(table, normal, normal);
+      normal;
+    }
   };
 }
 /* [arg], which the normal form [fn] is applied to, with what [fn] uses of it
@@ -2817,13 +3691,33 @@ and applied_once =
     let found = Hashtbl.find(of_fn, key) |> Option.value(~default=[]);
     /* The hash does not tell how a `?` came about. */
     switch (
-      List.find(found, ~f=((arg, _)) => Equality.syntactic.typ(arg, t2))
+      List.find(found, ~f=({ arg, _ }) => Equality.syntactic.typ(arg, t2))
     ) {
-    | Some((_, normal)) => Some(normal)
+    | Some({ given, is_cut, _ }) =>
+      if (is_cut) {
+        incr(forms.cuts);
+      };
+      Some(given);
     | None =>
+      let before = forms.cuts^;
       let given = give();
-      Option.iter(given, ~f=normal =>
-        Hashtbl.set(of_fn, ~key, ~data=[(t2, normal), ...found])
+      Option.iter(
+        given,
+        ~f=given => {
+          let is_cut = forms.cuts^ > before;
+          Hashtbl.set(
+            of_fn,
+            ~key,
+            ~data=[
+              {
+                arg: t2,
+                given,
+                is_cut,
+              },
+              ...found,
+            ],
+          );
+        },
       );
       given;
     };
@@ -2847,7 +3741,9 @@ and normalize_term =
   let (term, rewrap) = unwrap(ty);
   switch (term) {
   /* as in weak_head_normalize */
-  | _ when rec_counter > 1000 => ty
+  | _ when rec_counter > 1000 =>
+    incr(forms.cuts);
+    ty;
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
     | Some(ty) =>
@@ -2949,11 +3845,20 @@ let weak_head_normalize =
     ~apply?,
     ~recursive_names?,
     ~on_variable?,
-    ~forms?,
+    ~forms=?Option.map(forms, ~f=for_one_call),
     ctx,
     ty,
   );
 
+let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t =>
+  normalize_kept(
+    ~rec_counter=0,
+    ~expand=_ => true,
+    ~apply=true,
+    ~forms=for_one_call(forms),
+    ctx,
+    ty,
+  );
 let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
   normalize(
     ~expand?,
@@ -3785,30 +4690,6 @@ let without_idle_calls = (used: usage, fn: t): t =>
   /* Only a `rec` calls itself. */
   | _ => fn
   };
-
-/* The types [ty] is made of, itself included, one object once, however often it
-   is held, counted no further than [limit].
-
-   What goes through a type below a growing call has to take each object once
-   too. An argument that doubles at each step, `P((a, a))`, is one object more
-   at each, and too much to walk through as a tree after a few. */
-let size_up_to = (limit: int, ty: t): int => {
-  let count = ref(0);
-  let seen = ObjectTable.create();
-  let rec go = ty =>
-    if (count^ < limit) {
-      ObjectTable.find_or_add(
-        seen,
-        ty,
-        () => {
-          count := count^ + 1;
-          List.iter(parts(ty), ~f=go);
-        },
-      );
-    };
-  go(ty);
-  count^;
-};
 
 /* The most work a meet does below a recursive function called again in another
    pair: all that TypWalk.work counts, which is types met, gone through,
@@ -5051,7 +5932,10 @@ and meet_terms =
       };
     | (Prod(_), _) => None
     | (Sum(sm1), Sum(sm2)) =>
-      let+ sm = ConstructorMap.meet(equal, part, sm1, sm2);
+      /* Below a growing call only: before the first one no limit can run out. Not
+         [spend]: it goes through no more than the arguments counted there. */
+      let size = ty => growing > 0 ? size_up_to(max_growing_work, ty) : 0;
+      let+ sm = ConstructorMap.meet(~size, equal, part, sm1, sm2);
       whole(Sum(sm) |> temp);
     | (Sum(_), _) => None
     | (List(ty1), List(ty2)) =>
@@ -5407,32 +6291,6 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
   );
 };
 
-let rec is_syn = (ty: t): bool =>
-  switch (ty |> term_of) {
-  | Parens(x)
-  | Projector(_, x) => is_syn(x)
-  | Unknown(SynSwitch) => true
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Deferral
-  | Label(_)
-  | Var(_)
-  | Rec(_)
-  | Poly(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | ProofOf(_)
-  | List(_)
-  | Arrow(_)
-  | Prod(_)
-  | Sum(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => false
-  };
-
 /* Exactly a synthetic unknown, with no look-through (cf. is_syn). */
 let is_syn_switch = (ty: t): bool =>
   switch (ty |> term_of) {
@@ -5458,31 +6316,6 @@ let is_syn_switch = (ty: t): bool =>
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => false
-  };
-
-let rec is_ana_atom = (ty: t) =>
-  switch (ty |> term_of) {
-  | Parens(x)
-  | Projector(_, x) => is_ana_atom(x)
-  | Atom(a) => Some(a)
-  | DrvQuoteTy(_)
-  | Unknown(_)
-  | Deferral
-  | Label(_)
-  | Var(_)
-  | Rec(_)
-  | Poly(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | ProofOf(_)
-  | List(_)
-  | Arrow(_)
-  | Prod(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sum(_)
-  | Sig(_) => None
   };
 
 let rec is_syn_plus = (ty: t): bool =>
@@ -5749,19 +6582,11 @@ and print_written_entry = (entry: TupleEntry.t(t)): string =>
   | Unlabeled(t) => print_written(t)
   };
 
-let pretty_print = (ty: t): string => print_written(written_apart(ty));
+let pretty_print = (ty: t): string =>
+  print_written(written_apart(cut_to_show(ty)));
 
-/* Written out at every place that holds it, a type of a few objects can be a text
-   without end. */
-let max_short = 200;
-let pretty_print_short = (ty: t): string => {
-  let written = ref(0);
-  let rec is_short = ty => {
-    written := written^ + 1;
-    written^ <= max_short && List.for_all(parts(ty), ~f=is_short);
-  };
-  is_short(ty) ? pretty_print(ty) : "…";
-};
+let pretty_print_short = (ty: t): string =>
+  is_written_within(max_shown, ty) ? pretty_print(ty) : "…";
 
 let as_shown = (ty: t): t =>
   map_term(
@@ -5855,6 +6680,43 @@ let rec diff =
     } else {
       ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
     };
+  /* Whether [ty] can stand for a type made of parts: a compound type, an
+     abstract type variable, an unknown, or an alias that expands to one. */
+  let rec may_have_parts = (~seen=expanded_aliases, ty: t): bool => {
+    let ty = strip_wrappers(ty);
+    switch (term_of(ty)) {
+    | Unknown(_) => true
+    | Var(name) =>
+      if (List.mem(seen, name, ~equal=TyVar.equal)) {
+        true;
+      } else {
+        switch (ctx |> Option.bind(~f=Ctx.lookup_alias(_, name))) {
+        | Some({ term: Unknown(Hole(Invalid(_))), _ })
+        | None => true
+        | Some(expanded) => may_have_parts(~seen=[name, ...seen], expanded)
+        };
+      }
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | ProofOf(_)
+    | Sig(_) => false
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Parens(_)
+    | Projector(_)
+    | Prod(_)
+    | Sum(_) => !List.is_empty(parts(ty))
+    };
+  };
   switch (term_of(ty), term_of(ty')) {
   | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
   | (_, Projector(_, t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)
@@ -5883,6 +6745,13 @@ let rec diff =
   | (Deferral, Deferral) => []
   | (Deferral, _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
+  /* What is cut is made of parts. Whether it differs from a compound type, an
+     abstract type variable, or an alias for one is not known; an atom or other
+     partless type definitely differs. */
+  | (Var(cut), _) when TyVar.equal(cut, cut_mark) =>
+    may_have_parts(ty') ? [] : get_ids()
+  | (_, Var(cut)) when TyVar.equal(cut, cut_mark) =>
+    may_have_parts(ty) ? [] : get_ids()
   | (Var(name), _) =>
     switch (expand(name)) {
     | Some(expanded) =>

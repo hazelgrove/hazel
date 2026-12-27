@@ -1756,5 +1756,176 @@ let tests = (
         );
       },
     ),
+    /* The value's own type comes first (and the field's, where it says more
+       or disagrees), then the type the value is lifted to, then the labels
+       added. */
+    test_case(
+      "a value lifted into a one-field labeled tuple shows the tuple's type",
+      `Quick,
+      () => {
+        let words = String.split(~on=' ');
+        let lifted = (info: Info.t): bool =>
+          switch (info) {
+          | InfoExp({ label_inference: Some(SingletonLabelInference(_)), _ })
+          | InfoPat({ label_inference: Some(SingletonLabelInference(_)), _ }) =>
+            true
+          | _ => false /* filter predicate: only the target case; all else is false */
+          };
+        List.iter(
+          [
+            (
+              "let r : (a=Int) = 1 in r.a",
+              ["Int", "(", "a", "=", "Int", ")", "a"],
+            ),
+            /* the field's expectation refines the value's type */
+            (
+              "let r : (a=[Int]) = [] in r.a",
+              [
+                "[",
+                "]",
+                "[",
+                "Int",
+                "]",
+                "(",
+                "a",
+                "=",
+                "[",
+                "Int",
+                "]",
+                ")",
+                "a",
+              ],
+            ),
+            (
+              "let r : (a=(b=Int)) = 1 in r.a",
+              [
+                "Int",
+                "(",
+                "a",
+                "=",
+                "(",
+                "b",
+                "=",
+                "Int",
+                ")",
+                ")",
+                "a",
+                "b",
+              ],
+            ),
+            /* the pair's own labels are not lifted into */
+            (
+              "let r : (a=(b=Int, c=Int)) = (1, 2) in r.a",
+              [
+                "(",
+                "b",
+                "=",
+                "Int",
+                ",",
+                "c",
+                "=",
+                "Int",
+                ")",
+                "(",
+                "a",
+                "=",
+                "(",
+                "b",
+                "=",
+                "Int",
+                ",",
+                "c",
+                "=",
+                "Int",
+                ")",
+                ")",
+                "a",
+              ],
+            ),
+            (
+              "let r : (a=Int) = true in r.a",
+              ["Bool", "Int", "(", "a", "=", "Int", ")", "a"],
+            ),
+            (
+              "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
+              ["Int", "(", "a", "=", "Int", ")", "a"],
+            ),
+            /* Every label missing around a literal with one of its own */
+            (
+              "let r : (a=(c=Int)) = (c=1) in r",
+              words("( c = Int ) ( a = ( c = Int ) ) a"),
+            ),
+            (
+              "let r : (a=(b=(c=Int))) = (c=1) in r",
+              words("( c = Int ) ( a = ( b = ( c = Int ) ) ) a b"),
+            ),
+            (
+              "let r : (a=(b=(d=(c=Int)))) = (c=1) in r",
+              words("( c = Int ) ( a = ( b = ( d = ( c = Int ) ) ) ) a b d"),
+            ),
+            (
+              "(fun (c=1) -> 1) : (a=(c=Int)) -> Int",
+              words("( c = Int ) ( a = ( c = Int ) ) a"),
+            ),
+            (
+              "(fun (c=1) -> 1) : (a=(b=(c=Int))) -> Int",
+              words("( c = Int ) ( a = ( b = ( c = Int ) ) ) a b"),
+            ),
+            (
+              "(fun (c=1) -> 1) : (a=(b=(d=(c=Int)))) -> Int",
+              words("( c = Int ) ( a = ( b = ( d = ( c = Int ) ) ) ) a b d"),
+            ),
+          ],
+          ~f=((code, expected)) => {
+            let program = parse_exp(code);
+            /* Where the cursor can be. Statics also records the values that
+               it copies into the tuples. */
+            let written = ref([]);
+            let _: Exp.t =
+              Exp.map_term(
+                ~f_exp=
+                  (continue, e: Exp.t) => {
+                    written := [Exp.rep_id(e), ...written^];
+                    continue(e);
+                  },
+                ~f_pat=
+                  (continue, p: Pat.t) => {
+                    written := [Pat.rep_id(p), ...written^];
+                    continue(p);
+                  },
+                program,
+              );
+            let map = statics(program);
+            check(
+              list(string),
+              code,
+              expected,
+              find(
+                List.filter_map(written^, ~f=Id.Map.find(map)),
+                ~f=lifted,
+              )
+              |> inspect
+              |> List.map(~f=t => t.text),
+            );
+          },
+        );
+        /* The error is the value's, and not also that of the copy in the tuple. */
+        List.iter(
+          [
+            "let r : (a=Int) = true in r.a",
+            "let r : (a=(b=Int)) = true in r",
+          ],
+          ~f=code =>
+          check(
+            int,
+            code ++ ": errors",
+            1,
+            List.length(
+              Haz3lcore.ErrorPrint.all(statics(parse_exp(code))),
+            ),
+          )
+        );
+      },
+    ),
   ],
 );

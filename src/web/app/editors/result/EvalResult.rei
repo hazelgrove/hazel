@@ -27,13 +27,12 @@ module Model: {
       Util.Calc.t(Language.ProgramResult.t(Language.ProgramResult.inner)),
     dynamics: Util.Calc.saved(option(Language.Dynamics.t)),
     incr_eval: Util.Calc.saved(Language.EvaluatorState.incr_eval),
-    predicted_reuse: Language.EvaluatorState.incr_eval,
     streaming_outbox:
       Util.Calc.saved(
         option(Language.IncrEval.outbox(Language.EvaluatorState.t)),
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
-    pending_eval_ids: list(Language.Id.t),
+    pending_eval_ids: Language.EvalWorklist.t,
     settled: option(settled),
     display,
     theorems: Theorems.Model.t,
@@ -54,9 +53,19 @@ module Model: {
     | Failed(Language.ProgramResult.error);
   let stopped: (~tail: option(Util.Id.t), t) => option(stop);
   let dynamics: (~tail: option(Util.Id.t)=?, t) => Language.Dynamics.Map.t;
-  let predicted_reuse: t => Language.EvaluatorState.incr_eval;
+  type shown =
+    | Nothing
+    | Message(Language.ProgramResult.error)
+    | Editor(option(Language.ProgramResult.pending_phase));
+  let shown:
+    (
+      ~dynamics: bool,
+      Language.ProgramResult.t(Language.ProgramResult.inner)
+    ) =>
+    shown;
+  let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
-  let pending_eval_ids: t => list(Language.Id.t);
+  let pending_eval_ids: t => Language.EvalWorklist.t;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
 };
@@ -69,9 +78,7 @@ module Update: {
     | ProbeStepperFocus(option(StepperView.Focus.t))
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
-    | UpdateStreamingEval(
-        Language.IncrEval.outbox(Language.EvaluatorState.t),
-      )
+    | StartStreamingEval
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;
