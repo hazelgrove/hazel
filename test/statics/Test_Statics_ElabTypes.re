@@ -15,9 +15,8 @@
    statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
    theorems and proofs, a partial application that a labeled argument is still to
-   come for. Modules
-   are only in the programs of the documentation, and type definitions in the
-   random ones introduce the program or a recursive binding. */
+   come for. Modules are only in the programs of the documentation, and type
+   definitions in the random ones introduce the program or a recursive binding. */
 
 open Language;
 open Test_Statics_TypeEquality;
