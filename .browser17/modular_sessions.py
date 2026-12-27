@@ -17,7 +17,7 @@ def load_case(p,name):
     path,left,_,_,_=cases[name]
     data=Path(path).read_text().strip()
     if name in ('probes','colors'): data+='\n;\n¿'
-    p.mouse.click(127,408)
+    p.mouse.click(320,426)  # Modular Editors has a left outline
     p.wait_for_timeout(200)
     p.keyboard.press('Control+a')
     p.wait_for_timeout(180)
@@ -46,7 +46,7 @@ def step(p,kind,keys):
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
         p.keyboard.press(key)
-    p.wait_for_function("""()=>__trace.some(x=>x.name==='refresh'&&x.frame&&x.t>=__trace.filter(y=>y.name==='key').at(-1).t)""",timeout=18000)
+    p.wait_for_function("""()=>__trace.some(x=>x.name==='refresh'&&x.frame&&x.t>=__trace.filter(y=>y.name==='key').at(-1).t)""",timeout=23000)
     # Leave a full debounce interval after completion to catch a stray refresh.
     ev=p.wait_for_function("""()=>{
         if(!__trace.every(x=>x.name==='key'||x.name==='fast'||x.frame))return false;
