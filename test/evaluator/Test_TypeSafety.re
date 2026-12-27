@@ -691,22 +691,8 @@ let tests = (
     export_fault(
       "module M : { let f : ? } = { let f = fun x:Int -> x } in M.f(true)",
     ),
-    /* Test_LabelSoundness describes the absent cast. A pattern demands
-       a label where the type of the value left it open. */
-    Test_Evaluator_Prelude.known_fault(
-      "a missing label with no cast on the scrutinee", () => {
-      let src = "let t : (?,?) = (1,2) in let (a=_,_) = t in 1";
-      let (info, elab) =
-        StandaloneProgram.statics_and_elab(
-          Test_Evaluator_Prelude.parse_exp(src),
-        );
-      let v = Test_Evaluator_Prelude.evaluate(elab);
-      switch (Final.unexplained(~probe=false, info, v)) {
-      | Some({ term: Let(_), _ }) => false
-      | Some(e) => Alcotest.fail(Types.text(e))
-      | None => true
-      };
-    }),
+    holds_of("let t : (?,?) = (1,2) in let (a=_,_) = t in 1"),
+    holds_of("let t : (?,?) = (a=1,2) in let (a=x,_) = t in x"),
     /* It takes any argument then. Repaired by the new modules. */
     Test_Evaluator_Prelude.known_fault(
       "a parameter's type is unknown outside of the module that has it",

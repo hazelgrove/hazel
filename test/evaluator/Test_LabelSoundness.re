@@ -35,7 +35,7 @@
    These are the exceptions, all of them:
 
    - Soundness, precision: `let t : (a=Int, ?) = (a=1, c=2) in
-     let (a=_, b=x : Int) = t in x` stops at the pattern and does not say why.
+     case t | (a=_, b=x : Int) => x end` stops at the pattern with no cast.
      Where a value's type leaves a label or a size open, no cast asks for it.
    - Soundness: `type T = + C(a=Int, b=Int) in map([(1, 2)], C)` gives
      [C(1, 2)], without the labels, and does not say why. A function's argument is
@@ -3130,10 +3130,10 @@ let tests = (
         "let f = fun (a=x : (a=Int), b=y : Int) -> x.a - y in let v = (a=10) in f(_, 3)((a=v))",
       )
     ),
-    /* 2782/F122: the exception to soundness, by the smallest program first */
-    stops(
-      "A let stops at a label that its value's type leaves open",
-      "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
+    holds("A let shows the label that its value's type leaves open", () =>
+      soundness(
+        "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
+      )
     ),
     holds("A function that another calls shows the labels it asks for", () =>
       switch (result("map([(1, 2)], fun (a=x : Int, b=y : Int) -> x)")) {
@@ -3296,8 +3296,9 @@ let tests = (
         "let f : (a=Int, ?) -> Int = fun (a=_, b=x : Int) -> x in f(a=1, c=2)",
       )
     ),
+    /* 2782/F122: the exception to soundness for case patterns. */
     stops(
-      "And a case",
+      "A case stops at a label its value's type leaves open",
       "let t : (a=Int, ?) = (a=1, c=2) in case t | (a=_, b=x : Int) => x end",
     ),
     stops(

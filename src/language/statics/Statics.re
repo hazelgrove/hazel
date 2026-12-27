@@ -3177,6 +3177,22 @@ and uexp_to_info_map_core =
         if (!requires_fixf) {
           let (def_elab, m) =
             in_program(Exp.add_name(Pat.get_var(p)), def_elab, m);
+          /* A tuple pattern can require a label left open by the
+             definition's type. Show that demand on the value, as for
+             an argument passed to a function. */
+          let (def_elab, m) =
+            if (Option.is_some(
+                  LabeledTupleStaticsHelpers.labeled_pattern(p_elab),
+                )) {
+              cast_in_program(
+                ascribe_argument(ctx, p_ana.ty),
+                def_elab,
+                def.elab_syn_ty,
+                m,
+              );
+            } else {
+              (def_elab, m);
+            };
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let to_fixpoint = def_elab => {
