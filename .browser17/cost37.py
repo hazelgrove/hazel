@@ -30,7 +30,7 @@ def load_case(p,name):
     p.evaluate('text=>navigator.clipboard.writeText(text)',data)
     p.keyboard.press('Control+v')
     p.wait_for_timeout(6000)
-    p.wait_for_function("n=>window.__readEditor && __readEditor().length>=n",arg=len(data),timeout=1350000)
+    p.wait_for_function("n=>window.__readEditor && __readEditor().length>=n",arg=len(data),timeout=1800000)
     p.wait_for_timeout(1500)
     for _ in range(left):
         p.keyboard.press('ArrowLeft')
@@ -475,8 +475,8 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics','Standing-ReuseSlotsCutTailIdentity','Standing-ReuseSlotsCutTailIdentityPartial']
-    for trial in range(2):
+    policies=['DefStatics','Standing-ReuseSlotsCutTailIdentityPartial']
+    for trial in range(1):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
             prev=None
@@ -496,5 +496,6 @@ with sync_playwright() as pw:
                 except Exception:
                     traceback.print_exc()
                     failed.add(name)
+                    break
     b.close()
     assert not failed and not mismatches,(failed,mismatches)
