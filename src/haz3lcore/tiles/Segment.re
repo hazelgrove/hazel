@@ -1977,6 +1977,15 @@ let rec holes = (segment: t): list(Grout.t) =>
     segment,
   );
 
+/* Remolding looks past a hole, and regrouting takes one away that it sees no
+   need for: `¿(x)` becomes `(x)`, and `x ⧖ ¿` just `x`. Whether that spared each
+   hole of `before`, as one that was written has to stay. */
+let keeps_holes = (~before: t, after: t): bool => {
+  let kept =
+    holes(after) |> List.map(~f=(g: Grout.t) => g.id) |> Id.Set.of_list;
+  List.for_all(holes(before), ~f=g => Id.Set.mem(kept, g.id));
+};
+
 let rec ids = (s: t): list(Id.t) => List.concat_map(~f=ids_of_piece, s)
 and ids_of_piece = (p: Piece.t): list(Id.t) =>
   switch (p) {

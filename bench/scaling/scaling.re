@@ -128,6 +128,7 @@ let known: list(exception_) = {
         "nested signatures",
         "nested derivations",
         "nested proof types",
+        "nested proof types with types",
       ],
     ),
     hold(
@@ -149,6 +150,7 @@ let known: list(exception_) = {
         "nested signatures",
         "nested derivations",
         "nested proof types",
+        "nested proof types with types",
       ],
     ),
     /* Every level of nesting goes through all the definition holds again:
@@ -168,11 +170,17 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
-    /* The fast parser (menhirParser) has no proof types or derivations, so
+    /* The fast parser (menhirParser) has no derivations, so
        these are typed in a character at a time. */
-    hold(2., Parse, ["nested proof types", "nested derivations"]),
+    hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
+    /* Two proof types are compared by the whole expressions in them, at each
+       level again: Equality remembers no type that holds an expression. */
+    hold(1.5, Statics, ["nested proof types"]),
+    /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
+       resolve the inner expressions in each enclosing scope. */
+    hold(2., Statics, ["nested proof types with types"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -180,10 +188,10 @@ let known: list(exception_) = {
 };
 
 /* Families of which only the statics is measured. The fast parser reads no
-   expression in a type, so each program is typed in a character at a time,
+   type hole with an expression in it, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+let statics_only = ["nested type holes"];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */
@@ -283,7 +291,7 @@ let with_caret_at =
 
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
-let measure = (family: Families.t, n: int): list((stage, float)) => {
+let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
   let settings = {
     ...EditorWork.settings,
     probe_all: family.probed,
@@ -368,6 +376,21 @@ let measure = (family: Families.t, n: int): list((stage, float)) => {
     };
   };
 };
+
+/* Count just Menhir here. Loading a zipper would hide the cost of
+   checking each operand under the cost of building the editor model. */
+let measure = (family: Families.t, n: int) =>
+  if (List.exists(
+        (f: Families.t) => f.name == family.name,
+        Families.menhir_only,
+      )) {
+    let text = family.text(n);
+    skip_uncounted();
+    let (_, work) = count(() => MenhirParser.Interface.parse_program(text));
+    [(Parse, work)];
+  } else {
+    measure_editor(family, n);
+  };
 
 /* --- Checking --- */
 

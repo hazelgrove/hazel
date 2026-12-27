@@ -995,10 +995,10 @@ let pasted_tests = {
       ~budget=n => 5 * n,
       n => "let s = \"hello (\\nworld\" in " ++ lets(n) ++ " s",
     ),
-    /* A real one breaks the string, so it is as with the escaped quote. */
+    /* A real one, which a loaded or pasted program can have */
     pasted(
-      "a string broken by a linebreak",
-      ~budget=_ => 56,
+      "a string over a linebreak",
+      ~budget=n => 5 * n,
       n => "let s = \"hello (\nworld\" in " ++ lets(n) ++ " s",
     ),
   ];

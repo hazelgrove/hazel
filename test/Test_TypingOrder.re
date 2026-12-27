@@ -3171,18 +3171,15 @@ let compact_source = {
     | [] => ""
     | [a] => a
     | [a, b, ...rest] =>
-      let space = is_word(a.[String.length(a) - 1]) && is_word(b.[0]);
+      let space = SpaceNormalize.joins(a, b);
       a ++ (space ? " " : "") ++ compact([b, ...rest]);
     };
-  let item = Node(E, [Text("let x="), Sub(tree), Text(" in x")]);
-  return((
-    String.is_substring(around, ~substring="{")
-      ? Node(M, [Sub(item)]) : tree,
+  return(
     around
     ++ (String.is_empty(around) ? "" : op)
     ++ compact(tokens_in(read_whole(text)))
     ++ tail,
-  ));
+  );
 };
 /* A child has the same pieces and term on load and paste as when typed,
    including the syntax inside a projector. */
@@ -3232,10 +3229,10 @@ let annotated_child = {
       ("let x = ", " in x"),
       ("^^fold(", ")"),
     ]);
-  (term, l ++ child ++ r);
+  let atom = !String.equal(term, "f()");
+  (atom && !String.equal(annotation, "+ A"), l ++ child ++ r);
 };
 
-/* The fast reader must handle annotated atoms even inside a projector. */
 let fast_reader_accepts = text =>
   Result.is_ok(
     FastParse.parsed_of_text(
@@ -3246,64 +3243,15 @@ let fast_reader_accepts = text =>
     ),
   );
 
-let annotated_child_reads_as_typed = ((term, text)) => {
-  /* A call to f with no arguments in a fold can require the fallback. */
-  let atom = !String.equal(term, "f()");
+/* The fast reader must handle an annotated atom even inside a projector. It may
+   leave the annotation `+ A` to the editor, and a call in a fold. */
+let annotated_child_reads_as_typed = ((must_be_fast, text)) => {
   reads_as_typed(text)
   && (
-    !atom
+    !must_be_fast
     || fast_reader_accepts(text)
     || QCheck.Test.fail_reportf("fast_reader_accepts: %s", text)
   );
-};
-
-/* Typed, a name goes on over `^` and `?` and a number over dots. In a file they
-   are apart: `in^x`, `?in`, `1.2...()`. */
-let has_longer_word_when_typed = text => {
-  let at = i => i < String.length(text) ? text.[i] : ' ';
-  let in_name = c => is_word(c) || String.mem("^?", c);
-  List.range(0, String.length(text))
-  |> List.exists(~f=i =>
-       in_name(at(i))
-       && in_name(at(i + 1))
-       && !(is_word(at(i)) && is_word(at(i + 1)))
-       || (Char.is_digit(at(i)) || Char.equal(at(i), '_'))
-       && Char.equal(at(i + 1), '.')
-       && Char.equal(at(i + 2), '.')
-     );
-};
-
-/* Typed, `let x = 1 in x` as an item of a module is a definition with a stray
-   `in`, for its `in` comes last. In a file it is an expression. */
-let has_definition_with_in_as_item = (tree: tree): bool => {
-  let rec is_definition = (Node(kind, parts): tree) =>
-    Poly.equal(kind, E)
-    && (
-      switch (parts) {
-      | [Text(s), Sub(_), ..._] when !String.is_empty(s) =>
-        List.exists(["let ", "type ", "module "], ~f=prefix =>
-          String.is_prefix(s, ~prefix)
-        )
-      /* An item too in `{a; let x = a in a}`. */
-      | _ =>
-        List.exists(
-          parts,
-          ~f=
-            fun
-            | Text(_) => false
-            | Sub(t) => is_definition(t),
-        )
-      }
-    );
-  let rec has = (Node(kind, parts): tree) =>
-    List.exists(
-      parts,
-      ~f=
-        fun
-        | Text(_) => false
-        | Sub(t) => Poly.equal(kind, M) && is_definition(t) || has(t),
-    );
-  has(tree);
 };
 
 /* What is loaded, pasted or read is what was in the text. */
@@ -3335,16 +3283,16 @@ let reads_as_in_a_file = (enter, text) => {
 };
 
 let compact_code = {
-  let law = (~outside=_ => false, name, enter) => {
-    let skipped =
-      QuickAndSlow.aim("incomplete, rejected by file parser or outside");
+  let law = (name, enter) => {
+    let compared = QuickAndSlow.aim(~minimum=480, "compared");
+    let skipped = QuickAndSlow.aim("incomplete or rejected by file parser");
     QuickAndSlow.law(
       ~quick=8,
       ~count=800,
-      ~aims=[skipped],
+      ~aims=[compared, skipped],
       name,
-      QCheck.make(~print=snd, compact_source),
-      ((_, text) as source) =>
+      QCheck.make(~print=Fn.id, compact_source),
+      text =>
       switch (
         Test_MenhirFuzz.menhir_parse(text),
         FastParse.of_text(~root=Exp, text),
@@ -3354,11 +3302,9 @@ let compact_code = {
         QuickAndSlow.reach(skipped);
         QCheck.assume(false);
         true;
-      | (Some(_), Some(_)) when outside(source) =>
-        QuickAndSlow.reach(skipped);
-        QCheck.assume(false);
-        true;
-      | (Some(_), Some(_)) => reads_as_in_a_file(enter, text)
+      | (Some(_), Some(_)) =>
+        QuickAndSlow.reach(compared);
+        reads_as_in_a_file(enter, text);
       }
     );
   };
@@ -3366,13 +3312,8 @@ let compact_code = {
     "paste reads complete compact code as a file",
     enter(Pasted, Zipper.init()),
   )
-  @ law(
-      ~outside=
-        ((tree, text)) =>
-          has_longer_word_when_typed(text)
-          || has_definition_with_in_as_item(tree),
-      "typing reads compact code whose words are apart as a file",
-      text => Zipper.unzip(read_whole(text)),
+  @ law("typing reads complete compact code as a file", text =>
+      Zipper.unzip(read_whole(text))
     );
 };
 
@@ -3542,8 +3483,7 @@ let read_at_once = text =>
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let keys =
-        Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
+      let keys = Token.to_list(Util.StringUtil.unix_linebreaks(text));
       let z =
         Settle.type_text(~auto_indent=false, keys, Zipper.init(), ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
@@ -3644,7 +3584,7 @@ let agent_members = {
         list
           ? "["
             ++ String.concat(
-                 ~sep=",",
+                 ~sep=", ",
                  List.init(size / 5 + 1, ~f=i => Int.to_string((-100) - i)),
                )
             ++ "]"
@@ -3670,8 +3610,8 @@ let agent_members = {
   );
 };
 
-/* Form an expression with a junction between two operators. Menhir reads
-   each operator on its own even with no space there. */
+/* Menhir now rejects adjacent operators that typing joins. Supply
+   the gap required to read both operators in an agent edit. */
 let agent_expression = {
   open QCheck.Gen;
   let* i = int_bound(99);
@@ -3681,9 +3621,9 @@ let agent_expression = {
   let left = Int.to_string(i);
   let right = "-" ++ Int.to_string(j);
   switch (op) {
-  | "," => "[" ++ left ++ "," ++ right ++ "]"
-  | "!" => "!!" ++ Bool.to_string(flag)
-  | _ => left ++ op ++ right
+  | "," => "[" ++ left ++ ", " ++ right ++ "]"
+  | "!" => "! !" ++ Bool.to_string(flag)
+  | _ => left ++ op ++ " " ++ right
   };
 };
 
@@ -4216,18 +4156,18 @@ let probe_edits = {
 };
 
 /* File decoration is transparent, including in ambiguous handwritten
-   input. The second column is the program as read on dev. */
+   input. The second column is the program without its decoration. */
 let probe_files = [
   ("[^^probe(1, 2)]", "[1, 2]"),
   ("[^^probe(a=1, b=2)]", "[a=1, b=2]"),
   ("1 : ^^probe(A + B)", "1 : A + B"),
   (
     "let g = fun f : ^^probe(Int -> Int) -> f(1) in g(fun x -> x)",
-    "let g = fun f : ^^probe(Int -> Int) -> f(1) in g(fun x -> x)",
+    "let g = fun f : Int -> Int -> f(1) in g(fun x -> x)",
   ),
   ("let ^^probe(a=x, b=y) = 1 in 2", "let a=x, b=y = 1 in 2"),
-  ("let x = 1 in^^probe(x + 1)", "let x = 1 inx + 1"),
-  ("if^^probe(a && b)then 1 else 2", "ifa && bthen 1 else 2"),
+  ("let x = 1 in^^probe(x + 1)", "let x = 1 in^^probe(x + 1)"),
+  ("if^^probe(a && b)then 1 else 2", "if^^probe(a && b)then 1 else 2"),
   ("-^^probe(1 + 2)", "-1 + 2"),
   ("let a = 1 in (a) * ^^probe(a + a)", "let a = 1 in (a) * a + a"),
   ("^^fold(^^probe(1 + 2))", "^^fold(1 + 2)"),
@@ -4889,7 +4829,7 @@ let tests = [
         () => {
           let z = load_probe(text) |> perform(_, Probe(RemoveAll));
           Alcotest.(check(string))(
-            "read as on dev",
+            "plain program",
             plain,
             Printer.of_zipper(~holes="", ~concave_holes="", z),
           );
@@ -4912,13 +4852,17 @@ let tests = [
           );
         },
       ),
-      /* A lexical prefix such as if^^probe is a single name when typed.
-         The file parser can separate the trigger when pasting. */
+      /* A space after the keyword lets the trigger stand on its own. */
       Alcotest.test_case("paste a probe beside a keyword", `Quick, () =>
         List.iter(
           [
-            ("let x = 1 in^^probe(x + 1)", "let x = 1 in(x + 1)"),
-            ("if^^probe(a && b)then 1 else 2", "if(a && b)then 1 else 2"),
+            ("let x = 1 in^^probe(x + 1)", "let x = 1 in^^probe(x + 1)"),
+            ("let x = 1 in ^^probe(x + 1)", "let x = 1 in (x + 1)"),
+            (
+              "if^^probe(a && b)then 1 else 2",
+              "if^^probe(a && b)then 1 else 2",
+            ),
+            ("if ^^probe(a && b)then 1 else 2", "if (a && b)then 1 else 2"),
           ],
           ~f=((text, expected)) => {
             let z = enter(Pasted, Zipper.init(), text);
@@ -5434,25 +5378,30 @@ let tests = [
     )
     @ List.map(
         [
-          "(1 : + ?)",
-          "(1 : A + B)",
-          "(a:A ... b)",
-          "f(1 : A + B)",
-          "let x = (1 : A + B) in x",
-          "^^fold(1 : A + B)",
-          "(^^fold(a:A ... b))",
-          "(^^fold(1 : + A))",
-          "(^^table([(x = a:A ... b, y = 2)]))",
-          "type A = Int in let B = 2 in let x = ^^fold(1 : A + B) in x",
+          /* #2884 ends an expression ascription before +. With no type
+             before it the typing fallback supplies the missing operand. */
+          ("(1 : + ?)", false),
+          ("(1 : A + B)", true),
+          ("(a:A ... b)", true),
+          ("f(1 : A + B)", true),
+          ("let x = (1 : A + B) in x", true),
+          ("^^fold(1 : A + B)", true),
+          ("(^^fold(a:A ... b))", true),
+          ("(^^fold(1 : + A))", false),
+          ("(^^table([(x = a:A ... b, y = 2)]))", true),
+          (
+            "type A = Int in let B = 2 in let x = ^^fold(1 : A + B) in x",
+            true,
+          ),
         ],
-        ~f=text =>
+        ~f=((text, fast)) =>
         Alcotest.test_case(
           text,
           `Quick,
           () => {
             Alcotest.(check(bool))(
               "fast reader",
-              true,
+              fast,
               fast_reader_accepts(text),
             );
             Alcotest.(check(bool))(

@@ -36,15 +36,19 @@ type tok = {
   text: string,
 };
 
+let is_potential_token = Form.is_potential_token;
+let token = MenhirParser.Lexer.token(~is_potential_token);
+let parse_program = MenhirParser.Interface.parse_program(~is_potential_token);
+
 /* Tokenize with the SAME lexer the Menhir parse uses, so tokenization
    can not disagree with the parse. */
 let lex_with_gaps = (src: string): option((list(tok), string)) => {
-  MenhirParser.Lexer.reset_delims();
+  MenhirParser.Lexer.reset();
   let lexbuf = Lexing.from_string(src);
   let toks = ref([]);
   let prev_end = ref(0);
   let rec go = () => {
-    switch (MenhirParser.Lexer.token(lexbuf)) {
+    switch (token(lexbuf)) {
     | MenhirParser.Parser.EOF =>
       Some((
         List.rev(toks^),
@@ -548,7 +552,7 @@ let attempt =
   switch (lex_with_gaps(text)) {
   | None => None
   | Some((tokens, trailing_gap)) =>
-    switch (MenhirParser.Interface.parse_program(text)) {
+    switch (parse_program(text)) {
     | exception e =>
       note("menhir: " ++ Exn.to_string(e));
       None;
@@ -595,8 +599,7 @@ let attempt =
    What a symbol is where, remolding says: Menhir has another `+` in
    `(1 : A + B)`. */
 let as_typed =
-    (~as_file=false, ~place: Form.Expansion.place, seg: Segment.t)
-    : option(Segment.t) => {
+    (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
   open OptUtil.Syntax;
   /* `before` is the token that the next one would stand against, if any; and
      `place.local` what comes after the last tile, as in Relatives.sort */
@@ -621,11 +624,7 @@ let as_typed =
               Option.exists(before, ~f=prev =>
                 SpaceNormalize.joins(prev, token)
               );
-            fused
-            && !as_file
-            || !is_token
-            || i == 0
-            && !Segment.opens_as_typed(place, t)
+            fused || !is_token || i == 0 && !Segment.opens_as_typed(place, t)
               ? None : Some(Some(token));
           };
           let+ (before, _) =

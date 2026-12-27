@@ -1364,10 +1364,15 @@ x",
              or Sig reads as an item separator: the one recorded at Exp must
              not be reused there. */
           check_mod("{ let x = 1 let y = 2 }", [ModLet, ModExp]);
+          let broken = "{ let x = 1; type T = Int; module M = {}; ?; 1abc }";
           check_mod(
-            "{ let x = 1; type T = Int; module M = {}; ?; 1abc }",
+            broken,
             [ModLet, ModType, ModuleMod, EmptyHole, Invalid],
           );
+          switch (parse_exp(broken).term) {
+          | Module([_, _, _, _, { term: Invalid("1abc"), _ }]) => ()
+          | _ => Alcotest.fail("expected the invalid item to keep its text")
+          };
           let misplaced = bracket_at(ModBody, Typ);
           switch (
             parse_seg([tile_at(Exp, ["{", "}"], [[misplaced]])]).term

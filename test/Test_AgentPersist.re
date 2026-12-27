@@ -176,6 +176,22 @@ let tests = (
       },
     ),
     test_case(
+      "a diff keeps the holes written before what could take them in",
+      `Quick,
+      () =>
+      List.iter(["x ⧖ (y)", "¿(x)", "5 ⧖ ¿"], ~f=text =>
+        check(
+          string,
+          "diff preview",
+          text,
+          Haz3lcore.(
+            AgentToolResult.segment_of_diff_text(text)
+            |> MarkerParse.seg_to_text
+          ),
+        )
+      )
+    ),
+    test_case(
       "fresh agent persists small",
       `Quick,
       () => {

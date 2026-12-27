@@ -87,7 +87,7 @@ let check_file = (path: string): unit => {
      DocSlides.ReparseBackuptext, which checks the same programs. */
   let txt = In_channel.read_all(path) |> ParsedCorpus.normalize;
   let mh =
-    switch (MenhirParser.Interface.parse_program(txt)) {
+    switch (FastParse.parse_program(txt)) {
     | ast =>
       Ok(
         Grammar.map_exp_annotation(

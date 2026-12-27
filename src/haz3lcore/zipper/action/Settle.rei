@@ -40,6 +40,8 @@ let type_text:
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~auto_indent: bool=?,
+    /* They join nothing that is there. */
+    ~apart: bool=?,
     list(string),
     Zipper.t,
     ~root: Sort.t
