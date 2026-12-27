@@ -50,7 +50,7 @@ def cpu():
 
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
-    p.evaluate('window.__hits37=0;window.__why37={};window.__cuts37=0;window.__audit37={}')
+    p.evaluate('window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__audit37={}')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -74,7 +74,7 @@ def step(p,kind,keys):
     early=[r for r in refresh if r['t']<t[-1]]
     w=p.evaluate('__work.slice()')
     s=source(p)
-    return dict(cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
+    return dict(tails=p.evaluate('__tailsHit37'),cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
                 lost=len(pre.keys()-post.keys()),delays=p.evaluate('__delays.slice()'),
                 early=len(early),repeat=len(refresh)-1-len(early),
                 early_runs=sum(0 for x in early),
@@ -91,6 +91,7 @@ def session(b,policy,name,trial):
     cap=0
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
+       window.__tails37=v.includes('Tail')?new Map():null;
        window.__cut37=v.includes('Cut');
        window.__audit37={};
        window.__chain37=v.includes('Chain');
@@ -117,7 +118,7 @@ def session(b,policy,name,trial):
         rows=[]
         def run(kind,keys):
             r=step(p,kind,keys)
-            if policy!='DefStatics':
+            if policy!='DefStatics' and not trial:
                 r['audit']=p.evaluate("Object.fromEntries(Object.entries(__audit37).map(([k,f])=>[k,f()]))")
                 print('AUDIT',policy,kind,r['cuts'],r['evaluated'],r['audit'])
             rows.append(r)
@@ -145,7 +146,10 @@ def session(b,policy,name,trial):
         checked('first undo',[undo],first('12'))
         checked('first redo',[redo],first('123'))
         checked('first',['4'],first('1234'))
-        for r in rows: print('RESULT',policy,r['kind'],round(sum(r['checks']),2),r['evaluated'],r['reuses'],round(r['settled']))
+        if name=='chain400':
+            checked('invalid',['x'],first('1234x'))
+            checked('recover',[undo],first('1234'))
+        for r in rows: print('RESULT',policy,r['kind'],round(sum(r['checks']),2),r['evaluated'],r['reuses'],r['tails'],round(r['settled']))
         assert all(int(policy=='DefStatics') in r['paths'] for r in rows)
         p.wait_for_timeout(1050)
         assert 'Exception during' not in p.locator('body').inner_text()[:240]
@@ -284,30 +288,57 @@ if(globalThis.__audit37 && EX[1] && a[1]){
 }
 return m''')
 
+
+# Cache just the immediate tail of each top-level spine. The changed
+# literal can be replaced directly on both the final and finished maps.
+patch('bN=u,bM=0;for(;;){var','''tailKey37=EX[1]+"/"+aL(0,X(u)),cache37=globalThis.__tails37,
+prevTail37=cache37&&cache37.get(tailKey37),fast37=prevTail37 && prevTail37.body===ko,
+bN=u,bM=0;for(;;){var''')
+patch('bN=iz;bM=iC}}var','''bN=iz;bM=iC;if(fast37)break}}var''')
+patch('bO=aT.length-1,pp=', 'bO=fast37?prevTail37.size:aT.length-1,pp=')
+patch('if(y)return r(y[1][2],aV,aT);','''if(y)return r(y[1][2],aV,aT);
+if(fast37)throw Error("missing schedule");''')
+patch('globalThis.__cuts37++;','''globalThis.__cuts37++;
+  slots37[0].delta37=[old37.ops,memo37[c].ops];''')
+patch('bRe(z,a);$d(b,','''slots37[0].delta37=null;bRe(z,a);$d(b,''')
+patch('ct=c1i(bc[6],[0,t],[0,Y],n,[0,E],0,cs,ko,cr),cu=ct[1]', '''ct=(function(){
+  var delta=bb&&bb.delta37,answer;
+  if(fast37 && delta && XD(prevTail37.ana,t)){
+    var dst=prevTail37.answer[3];
+    for(var pair of delta[0])for(var ids=pair[0];ids;ids=ids[2])dst=ve(ids[1],dst);
+    for(var pair of delta[1])dst=mp(pair[0],pair[1],dst);
+    answer=[0,prevTail37.answer[1],prevTail37.answer[2],dst];
+    globalThis.__tailsHit37++
+  }else answer=c1i(bc[6],[0,t],[0,Y],n,[0,E],0,cs,ko,cr);
+  if(cache37 && bb)cache37.set(tailKey37,{body:ko,size:bO,ana:t,answer});
+  return answer
+})(),cu=ct[1]''')
+
 js.chmod(0o644)
 js.write_text(src)
 Path("rows.jsonl").write_text("")
 with sync_playwright() as pw:
-    b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--js-flags=--stack-size=12000','--disable-background-timer-throttling','--disable-renderer-backgrounding'])
+    b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--js-flags=--stack-size=16000','--disable-background-timer-throttling','--disable-renderer-backgrounding'])
     browser_cdp=b.new_browser_cdp_session()
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics','Standing-ReuseSlotsCut','Standing-ReuseSlots']
-    for trial in range(1):
+    policies=['DefStatics','Standing-ReuseSlotsCutTail','Standing-ReuseSlots']
+    for trial in range(2):
         for idx,name in enumerate(cases):
-            if name in failed or not name.startswith('chain'): continue
-            try:
-                prev=None
+            if not name.startswith('chain'): continue
+            prev=None
+            for policy in (policies if trial else policies[::-1]):
+              try:
                 off=(trial+idx+[25,65,140,260].index(gap))%len(policies)
-                for policy in policies[off:]+policies[:off]:
+                if True:
                     result=session(b,policy,name,trial)
                     with open('rows.jsonl','a') as out: print(json.dumps(result),file=out)
                     print('SUMMARY',name,trial,policy,round(sum(r['elapsed'] for r in result['rows'])),[r['hit'] for r in result['rows']])
                     check=(result['original'],[(r['sha'],r['diag']) for r in result['rows']])
                     if prev is not None and prev!=check: mismatches.append((name,trial,policy))
                     prev=check
-            except Exception:
+              except Exception:
                 traceback.print_exc()
                 failed.add(name)
     b.close()
