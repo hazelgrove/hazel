@@ -130,6 +130,11 @@ let keep_probe_groups = (~was=[], before: t, z: t) =>
               switch (Segment.find_ctx(was, id)) {
               | Some((_, _, Tile({ form: Compound(Ap | ApEmpty), _ }))) =>
                 true
+              /* A stray closer is not a group. Retyping its opener
+                 in f() restores an application, even with the same id. */
+              | Some((_, _, Tile(previous)))
+                  when !Tile.has_end(Left, previous) =>
+                true
               | Some(_) =>
                 Option.exists(
                   Segment.prev_content(
