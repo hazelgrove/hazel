@@ -1000,8 +1000,9 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
         )
       | Value(l, _, Too_many) => (types, item(l, "1"))
       | Value(l, ty, Right) => (types, item(l, value(types, ty)))
+      /* The text names the member, so that its error is told from another's. */
       | Value(l, _, Wrong_type)
-      | Module(l, _, Wrong_type) => (types, item(l, "\"\""))
+      | Module(l, _, Wrong_type) => (types, item(l, "\"" ++ l.name ++ "\""))
       | Module(l, members, Right | Too_many) => (
           types,
           item(l, module_text(~order, types, members)),
@@ -1066,7 +1067,8 @@ let gen_members: QCheck.Gen.t(list(member)) = {
       typed,
     };
   };
-  /* A type may be declared again: the names below then mean the last. */
+  /* A type may be declared again: the names below then mean the last. No two
+     lines have one number, also in different modules. */
   let rec members = (~depth, ~types, ~i, n) =>
     n == 0
       ? return([])
@@ -1109,7 +1111,8 @@ let gen_members: QCheck.Gen.t(list(member)) = {
               depth == 0 ? 0 : 1,
               map(
                 members => (Module(line, members, fault), types),
-                int_range(1, 3) >>= members(~depth=depth - 1, ~types, ~i=10),
+                int_range(1, 3)
+                >>= members(~depth=depth - 1, ~types, ~i=10 * (i + 1)),
               ),
             ),
           ]);
@@ -1303,8 +1306,10 @@ let rec errors_of_faults = (members: list(member)): list(string) => {
       | Value({ typed: false, _ }, _, _)
       | Module({ typed: false, _ }, _, _) => []
       | Module(_, members, Wrong_type) when takes_any_value(members) => []
-      | Value(_, _, Wrong_type)
-      | Module(_, _, Wrong_type) => ["\"\": ExpectationMismatch"]
+      | Value({ name, _ }, _, Wrong_type)
+      | Module({ name, _ }, _, Wrong_type) => [
+          "\"" ++ name ++ "\": ExpectationMismatch",
+        ]
       | Module(_, members, Right) => errors_of_faults(members)
       | Value(_)
       | Module(_)
@@ -1389,7 +1394,7 @@ let faults_are_errors =
          itself and as the tuple's entry. */
       let sorted = errors => {
         let (at_value, others) =
-          List.partition_tf(errors, ~f=String.is_prefix(~prefix="\"\":"));
+          List.partition_tf(errors, ~f=String.is_prefix(~prefix="\""));
         List.dedup_and_sort(at_value, ~compare=String.compare)
         @ List.sort(others, ~compare=String.compare);
       };
