@@ -1231,12 +1231,31 @@ let count = ({ alike, excused }, verdict: Reading.verdict) =>
   | Otherwise(_) => ()
   };
 
+/* What Misreadings names; but in code without an unfinished form, a bar that the
+   text read whole has as a rule is a rule (#1955). */
+let exceptions_in = (read: Segment.t) => {
+  let is_rule = (t: Reading.token) =>
+    Poly.equal(t.form, Form.Compound(Rule));
+  let rule_stays: Reading.exception_ = {
+    ...Misreadings.rule_of_a_case,
+    covers: dispute =>
+      Misreadings.rule_of_a_case.covers(dispute)
+      && !List.exists(dispute.fresh, ~f=is_rule),
+  };
+  List.is_empty(Segment.incomplete_tiles_deep(read))
+    ? List.map(Misreadings.all, ~f=e =>
+        String.equal(e.name, rule_stays.name) ? rule_stays : e
+      )
+    : Misreadings.all;
+};
+
 /* What is there reads like the same text read whole, but for the disputes that
    Misreadings names; every sort and hole is up to date even then. */
 let reads_whole = (~tally, ~property, text, z) => {
   let fail = QCheck.Test.fail_reportf("%s: %s in %S", property);
+  let read = read_whole(text);
   let verdict =
-    against_whole(~exceptions=Misreadings.all, text, read_whole(text), z);
+    against_whole(~exceptions=exceptions_in(read), text, read, z);
   count(tally, verdict);
   switch (verdict) {
   | Alike => true
@@ -1319,7 +1338,7 @@ let edit_reads_whole = (~before, edit, text, z): Reading.verdict => {
     let got = reading(Zipper.unselect_and_zip(~erase_buffer=true, z));
     Reading.leaves_owners(~before, ~fresh=reading(read), ~got)
       ? verdict
-      : against_whole(~exceptions=Misreadings.all, ~folds, text, read, z);
+      : against_whole(~exceptions=exceptions_in(read), ~folds, text, read, z);
   };
 };
 
@@ -1438,11 +1457,80 @@ let tokens_of = (text): list(string) =>
      )
   |> List.map(~f=String.of_char_list);
 
+/* No quoted label or string: an edit in one is an edit of its quotes (see `at`). */
+let without_quotes = tree =>
+  text_of(tree)
+  |> String.substr_replace_all(~pattern="`a-b`", ~with_="c")
+  |> String.substr_replace_all(~pattern={|"b"|}, ~with_="b");
+
+/* Typed, `let x = 1 in x` as an item of a module is a definition with a stray
+   `in`, for its `in` comes last. In a file it is an expression. */
+let has_definition_with_in_as_item = (tree: tree): bool => {
+  let rec is_definition = (Node(kind, parts): tree) =>
+    Poly.equal(kind, E)
+    && (
+      switch (parts) {
+      | [Text(s), Sub(_), ..._] when !String.is_empty(s) =>
+        List.exists(["let ", "type ", "module "], ~f=prefix =>
+          String.is_prefix(s, ~prefix)
+        )
+      /* An item too in `{a; let x = a in a}`. */
+      | _ =>
+        List.exists(
+          parts,
+          ~f=
+            fun
+            | Text(_) => false
+            | Sub(t) => is_definition(t),
+        )
+      }
+    );
+  let rec has = (Node(kind, parts): tree) =>
+    List.exists(
+      parts,
+      ~f=
+        fun
+        | Text(_) => false
+        | Sub(t) => Poly.equal(kind, M) && is_definition(t) || has(t),
+    );
+  has(tree);
+};
+
+/* A bracket, a constructor's or not, or a keyword typed into a module's body, also
+   into a word of it. Not where a member has an `in`: see `in_of_a_member`. */
+let gen_edit_of_member = (~size): QCheck.Gen.t((string, edit)) => {
+  open QCheck.Gen;
+  let rec members = () => {
+    let* tree = gen_tree(M, size);
+    has_definition_with_in_as_item(tree)
+      ? members() : return(without_quotes(tree));
+  };
+  let* body = members();
+  let* typed = oneof_list(["(", "+A(", " if", "case "]);
+  let+ i = int_bound(String.length(body));
+  let start = "module M = {";
+  (start ++ body ++ "} in 1", Type(String.length(start) + i, typed));
+};
+
+/* `case ` typed before its rules, or the space alone that makes it a word, but
+   that not before a derivation: see `ends_of_a_derivation`. */
+let gen_case_before_rules = (~size): QCheck.Gen.t((string, edit)) => {
+  open QCheck.Gen;
+  let part = kind => gen_tree(kind, size / 3) >|= without_quotes;
+  let* scrutinee = part(E);
+  let* pattern = part(P);
+  let* body = part(E);
+  let+ space_alone = bool;
+  let joined = space_alone && !String.is_prefix(scrutinee, ~prefix="of_");
+  let rest = scrutinee ++ " | " ++ pattern ++ " => " ++ body ++ " end";
+  joined ? ("case" ++ rest, Type(4, " ")) : (rest, Type(0, "case "));
+};
+
 /* A program with, more often than not, two of its delimiters swapped or one of
    them missing; then a form opened in it, or a part of it, whole tokens or not,
    wrapped, deleted, typed or pasted over, copied, or folded, with something done
    to the projector; or a completion or a suggestion accepted. */
-let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
+let gen_edit_anywhere = (~size): QCheck.Gen.t((string, edit)) => {
   open QCheck.Gen;
   let is_delimiter = t => String.length(t) > 1 || !is_word(t.[0]);
   let break_ = (tokens): t(list(string)) => {
@@ -1465,12 +1553,7 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
     };
   };
   let* tree = int_bound(size) >>= gen_tree(E);
-  /* No quoted label or string: an edit in one is an edit of its quotes (see `at`). */
-  let tokens =
-    text_of(tree)
-    |> String.substr_replace_all(~pattern="`a-b`", ~with_="c")
-    |> String.substr_replace_all(~pattern={|"b"|}, ~with_="b")
-    |> tokens_of;
+  let tokens = tokens_of(without_quotes(tree));
   let* times = int_bound(2);
   let* tokens =
     List.fold(List.range(0, times), ~init=return(tokens), ~f=(tokens, _) =>
@@ -1578,6 +1661,13 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
         ]);
   (text, edit);
 };
+
+let gen_edit = (~size) =>
+  QCheck.Gen.oneof_weighted([
+    (8, gen_edit_anywhere(~size)),
+    (1, gen_edit_of_member(~size)),
+    (1, gen_case_before_rules(~size)),
+  ]);
 
 /* A later edit can change a tile before the caret. Start some runs
    beside such a tile, then allow further edits on the same zipper. */
@@ -1880,7 +1970,7 @@ let single_edits = {
   let tally = tally();
   let cases = size => QCheck.make(gen_edit(~size), ~print=show_edit);
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=4,
     ~count=5000,
     ~aims=aims(tally) @ [blank_is_deselected],
     ~slow_cases=cases(6),
@@ -2011,6 +2101,95 @@ let rules_outlive_their_case = {
     )
   );
 };
+
+/* The other way round, in unfinished code: a `case` that loses its `end` does not
+   take the bar and the arrow after it. Once this fails, the fault is repaired:
+   strike it, and put the edit among `edits_of_delimiters`. */
+let bar_after_an_open_case =
+  Alcotest.test_case(
+    "known fault: a bar after a `case` that lost its `end` is no rule",
+    `Quick,
+    () => {
+      let (text, z) =
+        List.last_exn(steps("case end | c => 1", Over(Typed, 5, 8, "x")));
+      let is_rule = seg =>
+        List.exists(reading(seg).tokens, ~f=(t: Reading.token) =>
+          String.equal(t.word, "|")
+          && Poly.equal(t.form, Form.Compound(Rule))
+        );
+      Alcotest.(check(string))("text", "case x | c => 1", text);
+      Alcotest.(check(pair(bool, bool)))(
+        "a rule after the edit, and read whole",
+        (false, true),
+        (
+          is_rule(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+          is_rule(read_whole(text)),
+        ),
+      );
+    },
+  );
+
+/* From the edits before rules. Once this fails, the fault is repaired: strike it, and
+   let gen_case_before_rules draw this. */
+let ends_of_a_derivation =
+  Alcotest.test_case(
+    "known fault: a space after `case` leaves its rules out, before a derivation with two `end`s",
+    `Quick,
+    () => {
+      let (text, z) =
+        List.last_exn(
+          steps("caseof_alfa_exp val 1 end end | 1 => 2 end", Type(4, " ")),
+        );
+      let ends_of_case = seg =>
+        List.filter_map(reading(seg).tokens, ~f=(t: Reading.token) =>
+          String.equal(t.word, "end")
+          && Poly.equal(t.form, Form.Compound(Case))
+            ? Some(t.at) : None
+        );
+      let check = Alcotest.(check(list(int)));
+      check(
+        "after the edit, the `case` ends before its bar",
+        [27],
+        ends_of_case(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+      );
+      check(
+        "read whole, after its rule",
+        [40],
+        ends_of_case(read_whole(text)),
+      );
+    },
+  );
+
+/* From the edits of a member. Once this fails, the fault is repaired: strike it, and
+   let gen_edit_of_member draw such members. */
+let in_of_a_member =
+  Alcotest.test_case(
+    "known fault: a member's `in` after an edit before it",
+    `Quick,
+    () => {
+      let (text, z) =
+        List.last_exn(
+          steps("module M = {let x = 1 in c} in 1", Type(20, "+")),
+        );
+      let owned = seg =>
+        List.filter_map(reading(seg).tokens, ~f=(t: Reading.token) =>
+          String.equal(t.word, "in")
+          && Poly.equal(t.form, Form.Compound(ModuleExp))
+            ? Some(t.at) : None
+        );
+      let check = Alcotest.(check(list(int)));
+      check(
+        "after the edit, each `in` is a module's",
+        [23, 29],
+        owned(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+      );
+      check(
+        "read whole, the module takes the first",
+        [23],
+        owned(read_whole(text)),
+      );
+    },
+  );
 
 /* From action sequences at seed 8. Once this fails, the fault is repaired:
    strike it and deselects_a_blank. */
@@ -3339,39 +3518,6 @@ let has_longer_word_when_typed = text => {
        && Char.equal(at(i + 1), '.')
        && Char.equal(at(i + 2), '.')
      );
-};
-
-/* Typed, `let x = 1 in x` as an item of a module is a definition with a stray
-   `in`, for its `in` comes last. In a file it is an expression. */
-let has_definition_with_in_as_item = (tree: tree): bool => {
-  let rec is_definition = (Node(kind, parts): tree) =>
-    Poly.equal(kind, E)
-    && (
-      switch (parts) {
-      | [Text(s), Sub(_), ..._] when !String.is_empty(s) =>
-        List.exists(["let ", "type ", "module "], ~f=prefix =>
-          String.is_prefix(s, ~prefix)
-        )
-      /* An item too in `{a; let x = a in a}`. */
-      | _ =>
-        List.exists(
-          parts,
-          ~f=
-            fun
-            | Text(_) => false
-            | Sub(t) => is_definition(t),
-        )
-      }
-    );
-  let rec has = (Node(kind, parts): tree) =>
-    List.exists(
-      parts,
-      ~f=
-        fun
-        | Text(_) => false
-        | Sub(t) => Poly.equal(kind, M) && is_definition(t) || has(t),
-    );
-  has(tree);
 };
 
 /* What is loaded, pasted or read is what was in the text. */
@@ -5512,6 +5658,7 @@ let tests = [
     @ single_edits
     @ action_sequences
     @ rules_outlive_their_case
+    @ [bar_after_an_open_case, ends_of_a_derivation, in_of_a_member]
     @ [wrapped_blank]
     @ digit_edits,
   ),
