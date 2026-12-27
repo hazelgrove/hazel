@@ -909,11 +909,28 @@ let nameless_module =
      )
   |> List.append([
        line(
+         "a number for a declared module's name",
+         "type S = { module 3 : Int; let y : Int } in let m : S = { let y = 1 } in m.y",
+         Unread(["Broken expression"]),
+       ),
+     ])
+  |> List.append([
+       line(
          "a hole for a declared module's name",
          "type S = { module ? : Int } in ()",
          Runs("()"),
        ),
      ]);
+
+/* The inner type is held to the outer one, which is the item's. */
+let two_types =
+  List.map(["let x", "module x"], ~f=item =>
+    line(
+      "a signature's item with two types, " ++ item,
+      "type S = { " ++ item ++ " : Bool : Int } in 1",
+      Errors(["Bool: Expecting type Int but got inconsistent type Bool"]),
+    )
+  );
 
 /* A signature and a module for it, drawn member by member: the module's is the
    right one or has a fault. */
@@ -1526,6 +1543,7 @@ let tests = (
   @ one_value
   @ module_for_a_value
   @ nameless_module
+  @ two_types
   @ [
     nested_in_modules("a module with a type", inner =>
       "{ type T = Int; let v : T; let w : T } = { type T = Int; let v = "

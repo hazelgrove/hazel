@@ -1585,10 +1585,10 @@ let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
   switch (Mark.highest(marks)) {
   | None => div_ok([text(Cls.show(cls))])
   | Some(DuplicateLabel(name, _)) => div_err(duplicate_label_view(name))
-  | Some(BadToken(_)) => div_err([text("Invalid module name")])
+  | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
   /* Not marks statics puts on a module's name. */
   | Some(
-      IsMulti | InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) |
+      InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) |
       BuiltinError(_) |
       Free(_) |
       IsBadPartialAp(_) |
