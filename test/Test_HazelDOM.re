@@ -243,12 +243,17 @@ let render_table: list((string, string)) = [
     "div(header footer nav main section article aside)",
   ),
   ({|Node("x-widget", [], [Text("w")])|}, "x-widget('w')"),
+  ({|Input([Type("file"), Value("x")])|}, "input[type=file]"),
+  (
+    {|Node("input", [Value("x"), Create("type", "file")], [])|},
+    "input[type=file]",
+  ),
   /* A Select's Value picks its option by the option's own property, and is
      not set on the select, where it would come before the options are drawn.
      An option without a Value has its text as its value. */
   (
     {|Select([Value("b")], [Option([Value("a")], "A"), Option([Value("b")], "B"), Option([], "b")])|},
-    "select(option{selected=false,value=a}('A') option{selected=true,value=b}('B') option{selected=true}('b'))",
+    "select(option{selected=false,value=a}('A') option{selected=true,value=b}('B') option{selected=false}('b'))",
   ),
   /* In an optgroup too. */
   (
@@ -989,6 +994,7 @@ let livelit_tests = [
         let only = selector =>
           switch (H.select(node, ~selector)) {
           | [Element(e)] => e
+          /* Require a single element, excluding text and widgets. */
           | _ => fail("expected one " ++ selector)
           };
         check(

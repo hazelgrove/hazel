@@ -620,18 +620,52 @@ let value_in = (attrs: DHExp.t): option(string) => {
   );
 };
 
+/* A file input's value is owned by the browser. Assigning any nonempty
+   string throws, even when the control is changing from another type. */
+let file_type = d =>
+  switch (constructor_of(d)) {
+  | Some(("Type", Some(arg))) =>
+    Option.exists(str(arg), ~f=String.Caseless.equal("file"))
+  | Some(("Create", Some(arg))) =>
+    Option.exists(pair(arg), ~f=((key, value)) =>
+      String.Caseless.equal(key, "type")
+      && String.Caseless.equal(value, "file")
+    )
+  /* Only attributes setting type can make an input a file picker. */
+  | _ => false
+  };
+
+/* A select's value names its first matching option in tree order. Each
+   select owns a fresh predicate, shared with the options in its groups. */
+let first_match = wanted => {
+  let found = ref(false);
+  value => {
+    let matches = ! found^ && String.equal(wanted, value);
+    if (matches) {
+      found := true;
+    };
+    matches;
+  };
+};
+
 /* ~parent is the namespace d's parent makes its children in; ~chosen the
    Value of the Select that d is under, if any. */
 let rec read_elem =
-        (dom: t, ~parent: namespace, ~chosen: option(string), d: DHExp.t)
+        (
+          dom: t,
+          ~parent: namespace,
+          ~chosen: option(string => bool),
+          d: DHExp.t,
+        )
         : option(Node.t) => {
-  let attrs_of = (~without_value=false, d) =>
+  let attrs_of = (~without_value=false, ~input=false, d) =>
     Option.map(
       items(d),
       ~f=items => {
         let (values, others) = List.partition_tf(items, ~f=is_value_attr);
         List.map(
-          without_value ? others : others @ values,
+          without_value || input && List.exists(others, ~f=file_type)
+            ? others : others @ values,
           ~f=render_attr(dom),
         );
       },
@@ -643,7 +677,8 @@ let rec read_elem =
   switch (kind, arg) {
   | (Text, Some(arg)) => Option.map(str(arg), ~f=s => Node.text(s))
   | (Break, None) => Some(Node.br())
-  | (Leaf(mk), Some(arg)) => Option.map(attrs_of(arg), ~f=mk)
+  | (Leaf(mk), Some(arg)) =>
+    Option.map(attrs_of(~input=String.equal(name, "Input"), arg), ~f=mk)
   | (Parent(mk), Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
@@ -663,7 +698,7 @@ let rec read_elem =
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, k] =>
-      let chosen = value_in(a);
+      let chosen = Option.map(value_in(a), ~f=first_match);
       let+ a = attrs_of(~without_value=Option.is_some(chosen), a)
       and+ k = kids_of(~parent=Html, ~chosen, k);
       Node.select(~attrs=a, k);
@@ -679,8 +714,8 @@ let rec read_elem =
       /* An option without a Value has its text as its value. */
       let value = Option.value(value_in(a), ~default=s);
       let picked =
-        Option.map(chosen, ~f=v =>
-          bool_property("selected", String.equal(value, v))
+        Option.map(chosen, ~f=pick =>
+          bool_property("selected", pick(value))
         );
       Node.option(~attrs=attrs @ Option.to_list(picked), [Node.text(s)]);
     /* Tuple(2) unboxes only to two parts. */
@@ -706,7 +741,7 @@ let rec read_elem =
          made as HTML, a formula loses its layout, so it is a marked hole. */
       let* _ = String.equal(tag, "math") ? None : Some();
       let ns = namespace_of(~parent, tag);
-      let+ a = attrs_of(a)
+      let+ a = attrs_of(~input=String.Caseless.equal(tag, "input"), a)
       and+ k = kids_of(~parent=kids_namespace(ns, tag), ~chosen, k);
       switch (ns) {
       | Html => html_element(tag, a, k)
@@ -720,7 +755,8 @@ let rec read_elem =
   };
 }
 and render_in =
-    (dom: t, ~parent: namespace, ~chosen: option(string), d: DHExp.t): Node.t =>
+    (dom: t, ~parent: namespace, ~chosen: option(string => bool), d: DHExp.t)
+    : Node.t =>
   switch (read_elem(dom, ~parent, ~chosen, d)) {
   | Some(node) => node
   | None => error_node(~parent)
