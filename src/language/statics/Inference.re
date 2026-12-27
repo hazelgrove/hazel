@@ -3,9 +3,8 @@ open Util;
 /* What is known of the unknowns of a definition, and the uses that have been
    refused, by the id of the expression. */
 type known = {
-  /* A solved argument with no evidence (None) stays distinct from
-     one given a ? (Some(?)), also across walks. Both run at ?. */
-  types: Id.Map.t(option(Typ.t)),
+  /* An absent argument is still open. A defaulted one is known at `?`. */
+  types: Id.Map.t(Typ.t),
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
 let nothing_known = {
@@ -226,7 +225,7 @@ let next = (t: t): known => {
     let types =
       List.fold(answers, ~init=t.known.types, ~f=(types, (id, answer)) =>
         switch (answer) {
-        | Found(ty) => Id.Map.set(types, ~key=id, ~data=Some(ty))
+        | Found(ty) => Id.Map.set(types, ~key=id, ~data=ty)
         | Waits
         | Nothing
         | Clash(_)
@@ -286,7 +285,7 @@ let next = (t: t): known => {
         /* Nothing more can be learned. */
         let types =
           List.fold(answers, ~init=types, ~f=(types, (id, _)) =>
-            Id.Map.set(types, ~key=id, ~data=None)
+            Id.Map.set(types, ~key=id, ~data=Typ.temp(Unknown(Internal)))
           );
         {
           ...t.known,
@@ -443,13 +442,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
           binders,
           ~f=(j, binder) => {
             let id = unknown_id(site, i + j);
-            let found =
-              Id.Map.find(t.known.types, id)
-              |> Option.map(~f=ty =>
-                   Option.value_or_thunk(ty, ~default=() =>
-                     Typ.temp(Unknown(Internal))
-                   )
-                 );
+            let found = Id.Map.find(t.known.types, id);
             unknowns := [(id, binder, found), ...unknowns^];
             Option.value_or_thunk(found, ~default=() =>
               Unknown(Open(id, [])) |> Typ.temp

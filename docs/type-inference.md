@@ -22,8 +22,8 @@ stepper and the printer see an ordinary type application, and the setting
 
 When nothing more can be learned, a type argument with no evidence
 becomes `?`. For example, with `mk : a -> [b]`, `mk(1)` runs as
-`mk@<Int, ?>(1)`. The solver distinguishes this open `b` from one that
-was given a `?`. Both elaborate to `?` for now.
+`mk@<Int, ?>(1)`. While solving, an open `b` can still take evidence.
+Once defaulted, it is stored just like a supplied `?`.
 
 If an argument cannot fit even then, the ordinary error stands at the
 argument, as in `len@<?>(3)` for `len : [a] -> Int`. Two incompatible
