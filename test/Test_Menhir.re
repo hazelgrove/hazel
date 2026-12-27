@@ -951,6 +951,28 @@ let (parse_cases, agreement_cases, read_back_cases) =
           if_(bool(true), int(8), int(6)),
           "if true then 8 else 6",
         ),
+        test_case(
+          "A marked type slot keeps its deferral",
+          `Quick,
+          () => {
+            let slot = arg => {
+              let text = "type t = T(" ++ arg ++ ") in x";
+              let ast = Interface.parse_program(text);
+              switch (Conversion.Exp.of_menhir_ast(ast).term) {
+              | TyAlias(_, { term: TypParamAp(_, arg), _ }, _) => arg
+              | _ => fail(text)
+              };
+            };
+            switch (slot("{{{_}}}")) {
+            | { term: Deferral, annotation: true } => ()
+            | _ => fail("T({{{_}}}) should mark a deferral")
+            };
+            switch (slot("(_)").term) {
+            | Parens({ term: Unknown(Hole(Invalid("_"))), _ }) => ()
+            | _ => fail("T((_)) should keep an invalid type in parentheses")
+            };
+          },
+        ),
         test_case("A marked deferral keeps its indication", `Quick, () =>
           List.iter(["f({{{_}}})", "f(1, {{{_}}})"], ~f=text =>
             switch (
