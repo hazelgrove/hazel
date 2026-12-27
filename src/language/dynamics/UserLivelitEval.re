@@ -33,7 +33,7 @@ module F = IdTagged.FreshGrammar;
    it stops much sooner than a program's run would (grading allows a
    million steps), and the use's box says so. Running it in the evaluation
    worker instead would make drawing a use wait on a reply. */
-let step_limit = 100000000; /* BISECT */
+let step_limit = 100000;
 
 /* e run within the steps left in [budget], which loses the steps it took.
    A member's run and the walk of its command share one budget (run), so a
@@ -58,19 +58,6 @@ let evaluate_within = (~budget: ref(int), e: Exp.t): result(Exp.t, string) =>
       )
     ) {
     | Some(((value, _), steps)) =>
-      /* BISECT SCAFFOLDING */
-      let n = ref(0);
-      ignore(
-        Exp.map_term(
-          ~f_exp=
-            (k, e) => {
-              incr(n);
-              k(e);
-            },
-          value,
-        ),
-      );
-      Printf.eprintf("BISECT eval steps=%d size=%d\n%!", steps, n^);
       /* At least one, so every continuation applied costs a step. */
       budget := budget^ - Int.max(steps, 1);
       Ok(value);
@@ -658,7 +645,7 @@ let update_step =
       | None => Error("foreign_set expects (ForeignRef, a value)")
       | Some((r, v)) =>
         switch (of_foreign_ref(r)) {
-        | None => Error("foreign_set expects a ForeignRef BISECT " ++ Exp.show(r))
+        | None => Error("foreign_set expects a ForeignRef")
         | Some((id, _)) =>
           Stdlib.Hashtbl.replace(foreign_now, id, v);
           Ok((F.Exp.tuple([]), []));
