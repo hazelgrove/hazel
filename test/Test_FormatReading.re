@@ -296,7 +296,7 @@ let holds = ((input, width)) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=6,
     ~count=400,
     ~slow_cases=programs(~size=3, ~fuel=3),
     "pretty keeps the reading, adds no blank lines and settles in one pass",

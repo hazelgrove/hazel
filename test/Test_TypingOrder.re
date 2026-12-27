@@ -16,6 +16,7 @@ type kind =
   | P
   | T
   | TP
+  | MP
   | M
   | S
   | DE
@@ -59,6 +60,7 @@ let leaves = {
   | P => ["x", "_", "1"] @ literals @ ["A"]
   | T => ["Int", "a", "?", "??", "_", "`a-b`", "()", "{}"]
   | TP => ["t", "?", "??"]
+  | MP => ["M", "?", "??", "_"]
   | M => ["1", "let x = 1"]
   | S => ["let x : Int", "type t = Int"]
   | DE => ["a", "1", "true", "_", "[]", "()"]
@@ -101,7 +103,7 @@ let forms =
       "proof_object %e end",
       "forall %p -> %e",
       "theorem %p = %e in %e",
-      "module M : %t = {%m} in %e",
+      "module %n : %t = {%m} in %e",
       "of_alfa_tpat a end",
       "(? = %e)",
       "(?? = %e)",
@@ -149,7 +151,7 @@ let forms =
       "hint a test %e end",
       "{%m}",
       "{%m; %m}",
-      "module M = {%m} in %e",
+      "module %n = {%m} in %e",
       "use %t in %e",
       "of_alfa_exp %d end",
       "of_alfa_typ %u end",
@@ -186,14 +188,15 @@ let forms =
       "{%s; %s}",
     ]
   | TP => ["(%q)", "%q, %q", "T(%q)"]
+  | MP => []
   | M => [
-      "module M : %t = {%m}",
+      "module %n : %t = {%m}",
       "let %p = %e",
       "type %q = %t",
-      "module M = {%m}",
+      "module %n = {%m}",
       "%e",
     ]
-  | S => ["module M : %t", "let %p : %t", "type %q = %t"]
+  | S => ["module %n : %t", "let %p : %t", "type %q = %t"]
   | DE => [
       "%d - %d",
       "%d * %d",
@@ -243,6 +246,7 @@ let kind_of_letter =
   | 'p' => P
   | 't' => T
   | 'q' => TP
+  | 'n' => MP
   | 'm' => M
   | 's' => S
   | 'd' => DE
@@ -855,6 +859,7 @@ let chosen_when_typed = (case: case): bool =>
           }
         | P
         | TP
+        | MP
         | DP => ([], [])
         };
       List.exists(chosen, ~f=c =>
@@ -1063,6 +1068,7 @@ let generated_tiles = () =>
       (P, Pat),
       (T, Typ),
       (TP, TPat),
+      (MP, MPat),
       (M, Mod),
       (S, Sig),
       (DE, Drv(Exp)),
