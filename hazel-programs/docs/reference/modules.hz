@@ -191,7 +191,7 @@ module M : {
   let y = true
 } in
 
-# Limitation: the module is not checked to declare the signature's types #
+# Limitation: the module is not checked to define the signature's types #
 module M : {
   type T = Int;
   let x : T

@@ -11,7 +11,7 @@ open Test_Statics_Prelude;
    says nothing.
 
    Generated: declarations with several parameters, recursive ones too, modules
-   of such declarations, `rec`, `abs` and `poly`, applications in full, with
+   of such definitions, `rec`, `abs` and `poly`, applications in full, with
    deferred slots, and curried, sums, records, and entries of modules and of
    records. Not generated: signatures, extensions of tuple types, and the types
    of proofs. */

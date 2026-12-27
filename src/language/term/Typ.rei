@@ -297,7 +297,7 @@ let puts_under_typfun: (TPat.t, t) => bool;
 
 /* Where the types come from that a definition gives the name it is bound to. */
 type module_types =
-  /* A module written out, whose items may declare some. */
+  /* A module written out, whose items may define some. */
   | Items(list(TermBase.Mod.t))
   /* Another name of a module, with its types. */
   | Types_of(t);

@@ -1731,17 +1731,19 @@ let tests = (
       },
     ),
     test_case(
-      "a signature's items and a module's name are called what they are",
-      `Quick,
-      () =>
+      "a signature's and a module's items are called what they are", `Quick, () =>
       List.iter(
         [
+          ("type S = { le¦t x : Int } in 1", "Let declaration"),
           ("type S = { ty¦pe T = Int } in 1", "Type declaration"),
           (
             "type S = { mod¦ule M : { let x : Int } } in 1",
             "Module declaration",
           ),
           ("type S = { module M¦ : { let x : Int } } in 1", "Module name"),
+          ("let m = { le¦t x = 1 } in m", "Let definition"),
+          ("let m = { ty¦pe T = Int } in m", "Type definition"),
+          ("let m = { mod¦ule M = { let x = 1 } } in m", "Module definition"),
         ],
         ~f=((code, called)) => {
           let shown = at_caret(code);
