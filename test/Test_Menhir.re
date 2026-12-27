@@ -173,7 +173,7 @@ let negative_pattern_test = (text: string) =>
   );
 
 let agrees_on_each_test = (name: string, texts: list(string)) =>
-  test_case(name, `Slow, () =>
+  test_case(name, `Quick, () =>
     List.iter(texts, ~f=text =>
       alco_check(
         text,
@@ -435,8 +435,8 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
   found^;
 };
 
-/* Every program has the print_properties. The quick run draws every other one
-   from the rare forms. */
+/* Every program has the print_properties. The quick run draws most from the
+   rare forms. */
 let printed_programs_read_back = {
   let given_up = QuickAndSlow.aim("left to the editor");
   let aims =
@@ -447,14 +447,14 @@ let printed_programs_read_back = {
       (FieldNoName, aim(~minimum=30, "with a field that is no name")),
     ];
   QuickAndSlow.law(
-    ~quick=60,
+    ~quick=50,
     ~slow_cases=QCheck_Util.arb_exp_full(),
     ~count=1000,
     ~aims=[given_up, ...List.map(aims, ~f=snd)],
     "Printed programs read back, alike in both parsers",
-    QCheck.oneof([
-      QCheck_Util.core_exps(AST.arb_exp_rare_forms),
-      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+    QCheck.oneof_weighted([
+      (3, QCheck_Util.core_exps(AST.arb_exp_rare_forms)),
+      (2, QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ())),
     ]),
     program => {
       let program = unmark_fields(program);
@@ -4171,16 +4171,12 @@ let tests = [
      disagreement, pinned. */
   (
     "MenhirParser: agrees with MakeTerm",
-    agreement_cases
-    @ label_tests
-    @ found_agreement,
+    agreement_cases @ label_tests @ found_agreement,
   ),
   /* A term printed by ExpToSegment reads back through Menhir (and MakeTerm)
      as the term printed. */
   (
     "MenhirParser: printed terms read back",
-    read_back_cases
-    @ found_read_back
-    @ printed_programs_read_back,
+    read_back_cases @ found_read_back @ printed_programs_read_back,
   ),
 ];
