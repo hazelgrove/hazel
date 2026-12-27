@@ -5202,6 +5202,8 @@ let rec strip_synthesized_shards =
     | [] => []
     };
   let seg = is_exact || !on_one_line ? seg : List.map(~f=as_space, seg);
+  /* Whether a token can also be one that takes an operand on its left
+     ([infix]), or one that does not. */
   let has_mold = (~sort=?, ~infix: bool, t: Tile.t): bool =>
     List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
       Option.for_all(sort, ~f=Sort.equal(mold.out))
@@ -5209,14 +5211,7 @@ let rec strip_synthesized_shards =
     );
   /* the `;` after an item of a module or a signature ends the item */
   let ends_item = (t: Tile.t): bool =>
-    Tile.is_semi(t)
-    && (
-      switch (t.sort) {
-      | Mod
-      | Sig => true
-      | _ => false
-      }
-    );
+    Tile.is_semi(t) && List.mem([Sort.Mod, Sig], t.sort, ~equal=Sort.equal);
   let last_line =
     List.take_while(~f=(p: Piece.t) =>
       switch (p) {
@@ -5230,6 +5225,10 @@ let rec strip_synthesized_shards =
     List.find(acc, ~f=p => !Piece.is_secondary(p))
     |> Option.bind(~f=Piece.shapes)
     |> Option.exists(~f=((_, right)) => Nib.Shape.equal(right, Convex));
+  /* Whether a line that starts with [next] would be read as more of the
+     [unfinished] forms above it: `+ 2`, a `(2)`, which an operand before it
+     would be applied to, or the `i` of a missing `in`. A blank line keeps it
+     from them. */
   let goes_on = (unfinished: list(Tile.t), next: Segment.t): bool =>
     switch (next) {
     | [Tile(t), ..._] when ends_item(t) => false
@@ -5252,6 +5251,11 @@ let rec strip_synthesized_shards =
       : List.init(blank ? 2 : 1, ~f=_ =>
           Piece.Secondary(mk_newline(Id.mk()))
         );
+  /* What follows a form whose last delimiter is missing: the form's last
+     operand, if it takes one there, or else another piece of the hole that
+     the form is in. Either starts the next line, or it would be read before
+     that delimiter: `if true` and `1` below it is an `else`, `if true 1` a
+     `then`. */
   let after_missing_end =
       (
         acc: Segment.t,
