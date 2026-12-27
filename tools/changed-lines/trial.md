@@ -3,7 +3,7 @@
 I resolved the GitHub PR heads against dev at cf00c94ecb. The merge bases below
 also match the base SHAs returned by GitHub. I did not merge, repair or push
 any PR branch. These are different historical test programs, all run on batcat
-with the hazel-js-upgrade switch, seed 42, cap 60, four build cores and two
+with the hazel-js-upgrade switch, seed 42, cap 60 unless marked full, four build cores and two
 concurrent Node processes. No CI job or permanent test was added.
 
 Lines count added or replaced lines with source tokens in tracked `src/**/*.re`
@@ -25,10 +25,11 @@ selection and the mutant processes.
 | #3159 | ca520b175a | 20b0331067 | 532 | 66 | 55 | 48 | 2 | 7 | 5 | 6 | 4 | 3 | 234 | 877 | 8.12 |
 | #3053 | f6d38be717 | 895813ef50 | 1359 | — | — | — | — | — | — | — | — | — | 6 | — | 0.1 |
 | #3036 | 8f5d71b3f0 | ef2cd48f0c | 1152 | 239 | 26 | 21 | 0 | 5 | 34 | 179 | 5 | 0 | 39 | 165 | 1.75 |
+| #3036 full | 8f5d71b3f0 | ef2cd48f0c | 1152 | 239 | 156 | 128 | 0 | 28 | 83 | 0 | 28 | 0 | 47 | 512 | 3.72 |
 | #3076 | a05f3df0da | 591c14cfb7 | 91 | 11 | 11 | 6 | 0 | 5 | 0 | 0 | 2 | 3 | 71 | 111 | 1.25 |
 | #3141 | d456ee53d3 | e55e743611 | 500 | — | — | — | — | — | — | — | — | — | 6 | — | 0.11 |
 
-Across the six successful runs, 1,919 source lines gave 331 candidates.
+Across the six successful runs at cap 60, 1,919 source lines gave 331 candidates.
 The cap left out 185. Quick cases missed 39 entirely and reached 107.
 Of those, 87 were noticed, including two hangs and ten startup failures.
 The six runs used 1,011 build and 1,459 test CPU seconds in 16.64 wall minutes.
@@ -41,7 +42,23 @@ The six runs used 1,011 build and 1,459 test CPU seconds in 16.64 wall minutes.
 * #3036 hit ten duplicate keys in the startup map after builtin names were merged. Those ten count as noticed, alongside eleven test failures. The first attempt stopped because Core printed an exception in a different format. After adding a check for Core's printer, I repeated the measurement in a new clone with the same 60 IDs. The table gives the completed run with a warm build cache. Setup alone does not give coverage to a case, so the 34 unreached edits include code to construct cached builtins.
 * #3663 was only a smoke test. Its two edits were caught by Pattern Coverage case 7650 in the temporary numbering. The unchanged controls passed. I did not score it with the backlog.
 
-## Review of all 20 survivors
+## How much did the cap miss on #3036?
+
+The full run at cap 240 confirmed the status of every original ID. Of the 179
+additional edits, 49 were unreached, 76 produced duplicate keys at startup,
+31 failed a test and **23 exposed a missing check**. Test CPU rose by 347.6
+seconds, build CPU by 8.0 and wall time by 1.97 minutes. Both runs instrumented
+all 239 edits. The cap affects testing, so the build difference is incidental.
+The full run checked 71 distinct filtered controls.
+
+Those 23 edits add just **two new test ideas**. The other 21 expose more
+instances of the conversion gap that the sample already found. Replaying the
+sampler on the complete manifest at seed 42 reproduced the first 60 IDs in
+order. The two extra ideas appeared at picks 86 and 126. Thus 60 of 239
+found three of five ideas, 120 found four, and 126 found all five. This
+is one ordering on one PR, insufficient to set a general line threshold.
+
+## Review of the original 20 survivors
 
 Eleven were worth reading, representing nine distinct test ideas. I checked each of the eleven against a focused example in the disposable builds, comparing the control with that one mutation at QCheck seed 42. The probes are outside the timings. They show what an edit would change. They do not establish bugs in the PRs. Numbers in parentheses are Mutaml's local IDs. In the selection examples `¦` marks the caret and `§` the anchor.
 
@@ -69,13 +86,47 @@ Eleven were worth reading, representing nine distinct test ideas. I checked each
 * CaretPreserving.re:295 (7) is not worth a formatting test. The primary place already wins for a surviving token with an inner caret. A transform that deletes the token could expose an invalid offset on its neighbor.
 * CaretPreserving.re:277 (4) is a gap. Spacing `if (x)¦then 1 else 2` kept the caret after `)`. The mutant moved it past the new space.
 
-### #3036
+### #3036 at cap 60
 
 * Transition.re:272 (0) is a gap. Calling `string_sub("hello", 1, _)` through `apply` with a probe on `f(x)` produced a frame named `string_sub`. The mutant left it unnamed. Check the name directly, since CallStack.equal_frame compares only ids.
 * Atom.re:365 (19) is a gap. From String, the probe found two conversions to Bool and none to Float. Check exactly one target of every other class for every source class.
 * Atom.re:352 (32) is a gap. The same check found two Float to SInt conversions and none to Int.
 * Atom.re:347 (37) is a gap. The same check found two Nat to SInt conversions and none to Int.
 * BuiltinsTupleOperations.re:123 (1) is a gap. The existing `from_lvs` label-hole example returned a MultiHole containing an EmptyHole instead of an EmptyHole. Inspect the label constructor because the evaluator test helper ignores hole provenance.
+
+### #3036 beyond 60
+
+* Operators.re:415 (0) is a gap. Check `bool_and(true, false)`. It returned true. Infix `&&` has its own short-circuit rule and misses this defect.
+* Operators.re:404 (9) is a gap. Check `2.0 **. 3.0`. It returned 0.6667 instead of 8. The old case used variables and checked the residual expression.
+
+I ran both examples and a property over `Atom.all_of_cls` in the disposable
+build. For every source, count each other target once and itself zero times
+using `Test_Atom.targets`. This checks the menu labels built at
+`TableRenderer.re:154`. Both controls passed and the probes failed for the
+two operators and all 24 affected conversions individually, including the
+three conversions above. The additional conversion findings follow.
+
+* Atom.re:364 (20) is a gap. String to Nat disappears and String to Float occurs twice.
+* Atom.re:363 (21) is a gap. String to SInt disappears and String to Nat occurs twice.
+* Atom.re:362 (22) is a gap. String to Int disappears and String to SInt occurs twice.
+* Atom.re:361 (23) is a gap. Bool to String disappears and String to Int occurs twice.
+* Atom.re:360 (24) is a gap. Bool to Float disappears and Bool to String occurs twice.
+* Atom.re:359 (25) is a gap. Bool to Nat disappears and Bool to Float occurs twice.
+* Atom.re:358 (26) is a gap. Bool to SInt disappears and Bool to Nat occurs twice.
+* Atom.re:357 (27) is a gap. Bool to Int disappears and Bool to SInt occurs twice.
+* Atom.re:356 (28) is a gap. Float to String disappears and Bool to Int occurs twice.
+* Atom.re:355 (29) is a gap. Float to Bool disappears and Float to String occurs twice.
+* Atom.re:354 (30) is a gap. Float to Nat disappears and Float to Bool occurs twice.
+* Atom.re:353 (31) is a gap. Float to SInt disappears and Float to Nat occurs twice.
+* Atom.re:351 (33) is a gap. Nat to String disappears and Float to Int occurs twice.
+* Atom.re:350 (34) is a gap. Nat to Bool disappears and Nat to String occurs twice.
+* Atom.re:349 (35) is a gap. Nat to Float disappears and Nat to Bool occurs twice.
+* Atom.re:348 (36) is a gap. Nat to SInt disappears and Nat to Float occurs twice.
+* Atom.re:346 (38) is a gap. SInt to String disappears and Nat to Int occurs twice.
+* Atom.re:345 (39) is a gap. SInt to Bool disappears and SInt to String occurs twice.
+* Atom.re:344 (40) is a gap. SInt to Float disappears and SInt to Bool occurs twice.
+* Atom.re:343 (41) is a gap. SInt to Nat disappears and SInt to Float occurs twice.
+* Atom.re:342 (42) is a gap. SInt to Int disappears and SInt to Nat occurs twice.
 
 ## What I reused and checked
 
