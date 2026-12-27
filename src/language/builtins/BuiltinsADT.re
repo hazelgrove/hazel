@@ -586,6 +586,21 @@ let livelit_command_names: list(string) =
   )
   |> List.dedup_and_sort(~compare=String.compare);
 
+/* Query(T): a live read of foreign data from outside its livelit, the ref,
+   how stale the answer may be (seconds), and the projection to T. Only a
+   value of this type is a query (Statics.query_answer_typ): a record that
+   just has these fields is a record. */
+module Query = {
+  let params: list(TPat.t) = [var_tpat("a")];
+  let body: Typ.t =
+    prod_entries([
+      labeled("foreign_ref", LivelitCmd.builtin("ForeignRef")),
+      labeled("period", float()),
+      labeled("project", arrow(unknown(Internal), var_typ("a"))),
+    ]);
+  let t: Typ.t = TypAbs(List.hd_exn(params), body) |> Typ.fresh;
+};
+
 /* The types a command names. */
 module Splices = {
   /* A type, as a value: enough to name the type a splice holds. AnyT
@@ -1447,6 +1462,7 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
     LivelitCmd.update_body,
   ),
   ("ViewCmd", LivelitCmd.params, LivelitCmd.view_t, LivelitCmd.view_body),
+  ("Query", Query.params, Query.t, Query.body),
   ("Typ", [], Splices.typ, Splices.typ),
   ("Dim", [], Splices.dim, Splices.dim),
   ("Result", [], Splices.result, Splices.result),
