@@ -3475,7 +3475,17 @@ let tests = [
     /* Losing the keyword frees the delimiters. Retyping it finds them again. */
     [changed_case(`Quick, ("type t = Int in 1", "type", "types"))]
     @ List.map(changed_words, ~f=changed_case(`Slow, _))
-    @ changed_word,
+    @ changed_word
+    @ List.map(["matched_prod", "matched_arrow", "matched_sum"], ~f=name =>
+        changed_case(
+          `Quick,
+          (
+            "of_jdmt matched_prod with == " ++ name ++ " with end",
+            "with",
+            "types",
+          ),
+        )
+      ),
   ),
   ("Typing Order: Typed Last", List.map(typed_last, ~f=typed_last_case)),
   (

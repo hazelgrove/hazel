@@ -419,8 +419,20 @@ and remold_template = (sort: Sort.t, acc: t, shape, seg: t): t => {
       remold_template(sort, [hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
-      /* Such as a `let` typed after a derivation whose `end` is missing. */
-      | None => remold_after_tile(sort, acc, remold_stray(shape, t), tl)
+      | None =>
+        /* Inside an unfinished derivation, a stray operator like == after
+           matched_prod still takes a derivation expression on its right.
+           Otherwise a following matched_sum cannot open its own with. */
+        let stray =
+          switch (sort) {
+          | Drv(Typ) =>
+            switch (remold_tile(Drv(Exp), shape, t)) {
+            | Some(t) => t
+            | None => remold_stray(shape, t)
+            }
+          | _ => remold_stray(shape, t)
+          };
+        remold_after_tile(sort, acc, stray, tl);
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(sort, acc, t, tl)
       | Some(t) =>
