@@ -543,6 +543,7 @@ let mpat_view = (~globals, ~raw, m: Info.mpat): list(Node.t) =>
     [
       field_str("id", id_str(m.id)),
       field_str("cls", Cls.show(m.cls)),
+      field_str("marks", marks_str(m.marks)),
       field_str("sort", Sort.show(m.sort)),
       field_str("ancestors", ancestors_str(m.ancestors)),
       field_ctx(~globals, ~raw, "ctx", m.ctx),

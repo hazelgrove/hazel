@@ -11,7 +11,7 @@ open Test_Statics_Prelude;
    says nothing.
 
    Generated: declarations with several parameters, recursive ones too, modules
-   of such declarations, `rec`, `abs` and `poly`, applications in full, with
+   of such definitions, `rec`, `abs` and `poly`, applications in full, with
    deferred slots, and curried, sums, records, and entries of modules and of
    records. In wild programs a label can repeat. Not generated: signatures,
    extensions of tuple types, and the types of proofs. */
@@ -799,7 +799,229 @@ let repeated_fields =
     },
   );
 
+/* Types that take something from a parameter `p`. Each way to write a type
+   around another leaves it what it is, so `p` is a parameter still, and a `?` is
+   one still. */
+let taking_from_a_parameter = {
+  let around = [
+    ("", ""),
+    ("(", ")"),
+    ("(b=", ").b"),
+    ("(c=Int, b=", ").b"),
+    ("((b=", ") ... (c=Int)).b"),
+    ("((c=Int) ... (b=", ")).b"),
+    ("{ type Q = ", "; let b : Q }.b"),
+    ("Id(", ")"),
+    ("First(", ", Int)"),
+    ("At(", ").b"),
+  ];
+  let takes = [("", ".a"), ("(", " ... (a=Int))"), ("((a=Int) ... ", ")")];
+  let programs = [
+    ty => "type F(p) = " ++ ty ++ " in let x : F((a=Int)) = true in x",
+    ty => "let x : poly p -> [" ++ ty ++ "] = ? in x",
+    ty => "typfun p -> (? : " ++ ty ++ ")",
+    /* Would unfold for ever. */
+    ty =>
+      "module D = { type F(p) = (b="
+      ++ ty
+      ++ ", c=Int) } in let x : D.F(D) = ? in x",
+  ];
+  let wrap = (ty, (before, after)) => before ++ ty ++ after;
+  let gen =
+    QCheck.Gen.(
+      let ways = list_size(int_range(0, 3), oneof_list(around));
+      let* inside = ways;
+      let* take = oneof_list(takes);
+      let* outside = ways;
+      /* What is taken is a `?`, and to take from that is no other error. */
+      let* again = oneof_list([("", ""), ...takes]);
+      let+ program = oneof_list(programs);
+      "type Id(q) = q in type First(q, r) = q in type At(q) = (b=q) in "
+      ++ program(
+           List.fold(
+             inside @ [take] @ outside @ [again],
+             ~init="p",
+             ~f=wrap,
+           ),
+         )
+    );
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=1000,
+    "What is taken from a parameter is one error, however the parameter is written",
+    QCheck.make(gen, ~print=Fn.id),
+    program => {
+      /* Parentheses show the marks of what is in them too. */
+      let before = TypWalk.work^;
+      let errors =
+        List.filter(
+          Test_Statics_AlphaRenaming.errors(
+            Test_Statics_ParameterizedTypes.parse_menhir_exp(program),
+          ),
+          ~f=error =>
+          !String.is_prefix(error, ~prefix="Parenthesized type: ")
+        );
+      let work = TypWalk.work^ - before;
+      if (work > 20_000) {
+        QCheck.Test.fail_reportf("takes %d steps", work);
+      };
+      switch (errors) {
+      | [error] when String.is_suffix(error, ~suffix=": TypWantProduct") =>
+        true
+      | _ =>
+        QCheck.Test.fail_reportf(
+          "errors: %s",
+          String.concat(~sep="; ", errors),
+        )
+      };
+    },
+  );
+};
+
+/* The parser of the law above leaves folds out. */
+let through_a_fold =
+  Alcotest.test_case(
+    "What is taken from a parameter in a fold is an error", `Quick, () =>
+    List.iter(
+      [
+        "type Fst(p) = (b=p).b.a in let x : Fst((a=Int)) = true in x",
+        "type Fst(p) = (b=^^fold(p)).b.a in let x : Fst((a=Int)) = true in x",
+        "type Fst(p) = (^^fold((b=p)).b ... (a=Int)).a in let x : Fst((a=Int)) = true in x",
+      ],
+      ~f=program =>
+      Alcotest.(check(list(string)))(
+        program,
+        ["Tuple projection: TypWantProduct"],
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
+/* It is unknown what it is, too, but it is no type that may have entries. */
+let through_a_type_function =
+  Alcotest.test_case(
+    "What is taken from a type function that is not applied is an error",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "type M(a) = { type T = a } in (1 : M.T)",
+        "type P(a) = (b=a) in (1 : P.b)",
+      ],
+      ~f=program =>
+      Alcotest.(check(list(string)))(
+        program,
+        ["Type variable: TypKindMismatch"],
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
+/* So are these, but that is not what is wrong with them. */
+let from_an_unknown_type =
+  Alcotest.test_case(
+    "Only a hole may have entries: what is unknown for an error has that error",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "1 : Int(Int).a",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "type P(a) = (b=a) in type T = P(Int, Int) ... (c=Int) in 1",
+          ["Type parameter application: TypParamApplyArityMismatch"],
+        ),
+        (
+          "type F(p) = p(Int).b in 1",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "type Q = Int in let x : Q(Int).b = 1 in x",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "type P(a, b) = (x=a) in (1 : P(Int, _).x)",
+          ["Type parameter application: TypKindMismatch"],
+        ),
+        ("type A = A.b in 1", ["Type variable: TypWantProduct"]),
+        (
+          "type A(p) = A(Int).b in 1",
+          ["Type parameter application: TypWantProduct"],
+        ),
+        (
+          "let a : (Int Bool).x = 1 in a",
+          [
+            "Broken type: TypParseFailure",
+            "Parenthesized type: TypParseFailure",
+          ],
+        ),
+        ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
+        /* A use has no error of its own. */
+        (
+          "type A = (A.b ... (c=Int)) in 1 : A.d",
+          ["Type variable: TypWantProduct"],
+        ),
+        ("type T = (a=T).c in 1 : T.d", ["Label: InvalidLabel"]),
+        ("type T = (a=T) ... ? in 1 : T.a", []),
+        ("type T = (a=T).? in 1 : T.d", []),
+        ("1 : ?.a", []),
+        ("1 : ?(Int).a", []),
+      ],
+      ~f=((program, errors)) =>
+      Alcotest.(check(list(string)))(
+        program,
+        errors,
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
+let extension_is_explained =
+  Alcotest.test_case(
+    "What keeps an extension from being determined is said under a projection too",
+    `Quick,
+    () =>
+    Alcotest.(check(int))(
+      "(? ... (b=Int)).b",
+      1,
+      Id.Map.data(
+        Test_Statics_Prelude.statics(parse_exp("1 : (? ... (b=Int)).b")),
+      )
+      |> List.filter_map(~f=(info: Info.t) =>
+           switch (info) {
+           | InfoTyp({
+               user_term: { term: ProdExtension(_), _ } as ty,
+               message:
+                 Some(
+                   TypOk(
+                     TypeUnderdetermined(ProdExtensionUnderdetermined([_])),
+                   ),
+                 ),
+               _,
+             }) =>
+             Some(Typ.rep_id(ty))
+           /* Only the extension is sought. */
+           | _ => None
+           }
+         )
+      |> List.dedup_and_sort(~compare=Id.compare)
+      |> List.length,
+    )
+  );
+
 let tests = (
   "Statics.Kinds",
-  qcheck_well_kinded @ qcheck_recorded @ qcheck_one_mark @ [repeated_fields],
+  qcheck_well_kinded
+  @ qcheck_recorded
+  @ qcheck_one_mark
+  @ taking_from_a_parameter
+  @ [
+    repeated_fields,
+    through_a_fold,
+    through_a_type_function,
+    from_an_unknown_type,
+    extension_is_explained,
+  ],
 );

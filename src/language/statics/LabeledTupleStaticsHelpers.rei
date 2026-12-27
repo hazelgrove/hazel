@@ -5,6 +5,7 @@ module Info = StaticsBase.Info;
 type first_labels;
 let no_labels: first_labels;
 let first_labels: list(TupleEntry.t('e)) => first_labels;
+let first_of_labels: list(Label.t) => first_labels;
 /* How many of a tuple's entries repeat no label */
 let count_distinct: list(TupleEntry.t('e)) => int;
 /* The labels a tuple may have, in the order of its type and as a set */
@@ -59,7 +60,8 @@ let value_positions: Exp.t => list(Exp.t);
 let labeled_literal: Exp.t => option(list(TupleEntry.t(Exp.t)));
 /* The same for a tuple pattern with labels of its own */
 let labeled_pattern: Pat.t => option(list(TupleEntry.t(Pat.t)));
-/* Whether an expression is such a literal, or has one in a value position */
+/* Whether an expression is such a literal or a module that is written out, or
+   has one in a value position */
 let gives_labeled_literal: Exp.t => bool;
 /* The labels that are missing around such a literal for it to be of a type,
    outermost first, and the type expected within them. None if its own labels are

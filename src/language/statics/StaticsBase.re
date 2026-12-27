@@ -75,7 +75,7 @@ module Map = {
      the carrier through the cursor's ctx to recover the labeled-tuple
      exports type, find the matching entry, and read its label's id, which
      `ModuleHelpers.type_exports_type` sets to the original type-alias
-     declaration's tile id. */
+     definition's tile id. */
   let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
     /* Each `_ => None` below: only a label projected out of a labeled type
        has a declaring label to point to, so any other shape has none. */
@@ -490,11 +490,30 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
       )
     | None => m
     }
+  | MPat(mp) =>
+    switch (Map.lookup(MPat.rep_id(mp), m)) {
+    | Some(Info.InfoMPat(info)) =>
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoMPat({
+          ...info,
+          marks: info.marks @ extra,
+        }),
+        m,
+      )
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+        InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
   | Rul(_)
   | Drv(_)
   | Mod(_)
   | Sig(_)
-  | MPat(_)
   | Any(_) => m
   };
 

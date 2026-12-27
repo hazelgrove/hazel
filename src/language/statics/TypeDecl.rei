@@ -42,6 +42,10 @@ let bind_in_def: (Ctx.t, t) => Ctx.t;
    give it. */
 let bind_constructors: (Ctx.t, t) => Ctx.t;
 
+/* Where the definition takes entries from the declared type itself, to find out
+   what that is: `A` in `type A = A.b`, but not in `type A = (a=A.b)`. */
+let needs_entries_of_itself: t => list(Typ.t);
+
 /* [ctx] extended with the type member a signature's item declares, if any:
    it is in scope in the items after it. */
 let bind_sig_item: (Ctx.t, Sig.t) => Ctx.t;
