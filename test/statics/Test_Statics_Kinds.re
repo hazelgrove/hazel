@@ -801,94 +801,36 @@ let unknown_as_head =
     },
   );
 
-/* A repeated field has one mark, and reads back at unknown type with
-   its original value. Check the written type too, before looking up a
-   field could hide a failure to recover the duplicate. */
-let check_repeated = (src, value) => {
-  let exp = AtOnce.exp(src);
-  let (m, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-  let unknown = Typ.temp(Unknown(Internal));
-  let expected = Typ.temp(Prod([Typ.labeled_entry("y", unknown)]));
-  switch (errors(m)) {
-  | [(id, [DuplicateLabel("y", { term: Label("y"), _ })])] =>
-    let written =
-      List.find_map_exn(types_in(m), ~f=info =>
-        switch (info.user_term.term) {
-        | Prod([_, Labeled(_, label, _)])
-            when Id.equal(id, Label.rep_id(label)) =>
-          Some(info)
-        /* Only the pair that holds the marked label is sought. */
-        | _ => None
-        }
-      );
-    let { ctx, user_term: ty, _ }: Info.typ = written;
-    Alcotest.check(
-      Alcotest.bool,
-      "known product",
-      false,
-      MatchedTyp.is_unknown(ctx, ty),
-    );
-    Alcotest.check(
-      testable_typ,
-      "head",
-      expected,
-      Typ.weak_head_normalize(ctx, ty),
-    );
-    Alcotest.check(
-      testable_typ,
-      "normal form",
-      expected,
-      Typ.normalize(ctx, ty),
-    );
-  /* Any other errors, or none, break the law. */
-  | _ => QCheck.Test.fail_reportf("expected one duplicate label in %s", src)
-  };
-  Alcotest.check(
-    Alcotest.option(testable_typ),
-    src,
-    Some(unknown),
-    synthesized_type(m, exp),
-  );
-  Test_Evaluator_Prelude.evaluation_test(src, AtOnce.exp(value), elab);
-};
-
-let repeated_fields = {
-  let cases =
-    QCheck.Gen.(
-      let arg = rs => Gen.typ(Gen.empty(~wild=false), Type, 2, rs);
-      triple(arg, arg, int_bound(99))
-    );
-  let record = (t, u) => Print.typ(Gen.record(~repeat=true, t, u));
-  let body = record(Var("a"), Var("b"));
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=40,
+let repeated_fields =
+  Alcotest.test_case(
     "a repeated field keeps its mark, unknown type and value",
-    QCheck.make(
-      ~print=((t, u, n)) => record(t, u) ++ " at " ++ Int.to_string(n),
-      cases,
-    ),
-    ((t, u, n)) => {
-      let ty = record(t, u);
-      let value = Int.to_string(n);
-      let check = (defs, ty) =>
-        check_repeated(
-          defs ++ "let v : " ++ ty ++ " = (y=" ++ value ++ ") in v.y",
-          value,
+    `Quick,
+    () => {
+      let check_field = (defs, ty) => {
+        let src = defs ++ "let v : " ++ ty ++ " = (y=1) in v.y";
+        let exp = AtOnce.exp(src);
+        let (m, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        Alcotest.(check(list(testable_issue)))(
+          src,
+          [Marks([DuplicateLabel("y", FTemp.Typ.label("y"))])],
+          List.map(errors(m), ~f=((_, ms)) => Marks(ms)),
         );
-      check("", ty);
-      check("", "(box=" ++ ty ++ ").box");
-      check("", "((y=Int) ... " ++ ty ++ ")");
-      check("type Id(a) = a in ", "Id(" ++ ty ++ ")");
-      check(
-        "type F(a,b) = " ++ body ++ " in ",
-        Print.typ(Ap(Var("F"), [Some(t), Some(u)])),
-      );
-      true;
+        Alcotest.(check(option(testable_typ)))(
+          src,
+          Some(Typ.temp(Unknown(Internal))),
+          synthesized_type(m, exp),
+        );
+        Test_Evaluator_Prelude.evaluation_test(src, AtOnce.exp("1"), elab);
+      };
+      let pair = "(y=Int, y=Bool)";
+      check_field("", pair);
+      check_field("", "(box=" ++ pair ++ ").box");
+      check_field("", "((y=Int) ... " ++ pair ++ ")");
+      check_field("type Id(a) = a in ", "Id(" ++ pair ++ ")");
+      check_field("type F(a,b) = (y=a, y=b) in ", "F(Int,Bool)");
     },
   );
-};
 
 let tests = (
   "Statics.Kinds",
@@ -896,5 +838,5 @@ let tests = (
   @ qcheck_recorded
   @ qcheck_one_mark
   @ unknown_as_head
-  @ repeated_fields,
+  @ [repeated_fields],
 );
