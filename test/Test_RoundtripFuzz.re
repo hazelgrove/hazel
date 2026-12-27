@@ -1342,7 +1342,34 @@ let unfinished_programs =
     },
   );
 
-/* Faults that dev has too, each with its text. Such a test passes while a print
+/* A type whose parentheses the term lacks gets them back where the text needs
+   them. */
+let needed_parentheses =
+  List.map(
+    ~f=
+      text =>
+        Alcotest.test_case(
+          "parentheses that a type needs, " ++ text, `Quick, () =>
+          Alcotest.(check(option(string)))(
+            "the broken promise",
+            None,
+            broken_promise(typed(text)),
+          )
+        ),
+    [
+      /* A `;` would start another item. */
+      "{ type t = (poly t -> a ; b) ; x }",
+      "{ let x = 1 : (a -> poly t -> b ; c) ; x }",
+      "1 : { let x : (poly t -> a ; b) ; type u = a }",
+      /* The `in` or the `>` would come before the operator. */
+      "( type t = ( a : a ) ; x",
+      "f @< ( rec t -> a > b )",
+      "f @< ( a > b ) >",
+    ],
+  );
+
+/* Faults that are left, each with its text. Dev has them too, but for the space
+   in a sum's entry, which only an exact print is asked for. Such a test passes while a print
    of the program breaks a promise: once none does, take it out, and with it what
    the laws excuse or leave out for it. */
 let known_to_fail =
@@ -1373,6 +1400,7 @@ let known_to_fail =
       ("a signature taken out of its type", "type t = ? { let x : a }"),
       /* The print writes a `;` between them, which another test asks for. */
       ("two items side by side", "{ let x = 1 y }"),
+      ("two words side by side in an item", "{ type u = a |> rec u -> a }"),
     ],
   );
 
@@ -1423,7 +1451,8 @@ let tests = [
   replay_regressions,
   (
     "Round-Trip: Printed Programs",
-    [stray_operators, ...known_to_fail]
+    [stray_operators, ...needed_parentheses]
+    @ known_to_fail
     @ printed_programs
     @ unfinished_programs,
   ),

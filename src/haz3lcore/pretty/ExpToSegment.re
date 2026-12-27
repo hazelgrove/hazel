@@ -836,15 +836,53 @@ let paren_typ_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
+/* The hole made of pieces that a type is, or that its last part is: the `a ; b`
+   of `poly t -> a ; b`. */
+let rec last_pieces = (typ: Typ.t): option((IdTagged.IdTag.t, list(Any.t))) =>
+  switch (typ.term) {
+  | Unknown(Hole(MultiHole(pieces))) => Some((typ.annotation, pieces))
+  | Rec(_, t)
+  | Poly(_, t)
+  | TypAbs(_, t)
+  | Arrow(_, t)
+  | ProdExtension(_, t) => last_pieces(t)
+  /* no other type ends in one that takes no parentheses */
+  | _ => None
+  };
+
+/* Whether a type ends in what would be items of its own in a module or a
+   signature. */
+let ends_in_items = (typ: Typ.t): bool =>
+  Option.exists(last_pieces(typ), ~f=((ann, pieces)) =>
+    reads_as_items(ann, pieces)
+  );
+
 /* The type of a `type` item. No delimiter ends it, so `{ type t = (a  b) }`
    keeps its parens. */
 let paren_item_typ =
     (~parenthesization: Settings.parenthesization, typ: Typ.t) =>
-  switch (parenthesization, typ.term) {
-  | (Defensive, Unknown(Hole(MultiHole(pieces))))
-      when reads_as_items(typ.annotation, pieces) =>
-    Typ.fresh(Parens(typ))
+  switch (parenthesization) {
+  | Defensive when ends_in_items(typ) => Typ.fresh(Parens(typ))
   /* what `paren_typ_at` does at any place that is a type's own */
+  | _ => paren_typ_at(~parenthesization, Precedence.min, typ)
+  };
+
+/* The type that a form of an expression closes with `closer`. Pieces are safe at
+   its end only where that delimiter is written, and is not what joins them:
+   `type t = (a : a)` that lacks its `in`, and `f @< (a > b) >`. */
+let paren_closed_typ =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~closer: string,
+      form: IdTagged.IdTag.t,
+      typ: Typ.t,
+    )
+    : Typ.t =>
+  switch (parenthesization, last_pieces(typ)) {
+  | (Defensive, Some((ann, _)))
+      when !List.is_empty(form.incomplete) || op_lexeme(ann) == Some(closer) =>
+    Typ.fresh(Parens(typ))
+  /* the delimiter is where the type ends */
   | _ => paren_typ_at(~parenthesization, Precedence.min, typ)
   };
 
@@ -1271,7 +1309,8 @@ let rec parenthesize =
   | TyAlias(tp, t, e) =>
     TyAlias(
       parenthesize_tpat(tp),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.min),
+      parenthesize_typ(t)
+      |> paren_closed_typ(~parenthesization, ~closer="in", exp.annotation),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
@@ -1313,7 +1352,8 @@ let rec parenthesize =
   | TypAp(e, tp) =>
     TypAp(
       parenthesize(e) |> paren_assoc_at(Precedence.ap),
-      parenthesize_typ(tp) |> paren_typ_at(Precedence.min),
+      parenthesize_typ(tp)
+      |> paren_closed_typ(~parenthesization, ~closer=">", exp.annotation),
     )
     |> rewrap
   | DeferredAp(e, es) =>
@@ -1512,6 +1552,7 @@ and parenthesize_mod_item =
     | If(_, _, body)
     | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
     | MultiHole(pieces) when reads_as_items(e.annotation, pieces) => true
+    | Asc(_, t) => ends_in_items(t)
     /* If a hole's last piece stays bare, a `;` inside it still ends the item. */
     | MultiHole(pieces) =>
       switch (List.last(pieces)) {
@@ -1541,7 +1582,6 @@ and parenthesize_mod_item =
     | LivelitName(_)
     | Var(_)
     | ProofObject(_)
-    | Asc(_)
     | Ap(_)
     | TypAp(_)
     | DeferredAp(_)
@@ -2056,7 +2096,22 @@ and parenthesize_sig_item =
      parens (`{ let x y }` would read as two items). */
   | SigLet(p) =>
     let p =
-      parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
+      (
+        switch (
+          parenthesize_pat(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+            p,
+          )
+        ) {
+        | { term: Asc(x, t), _ } as p => {
+            ...p,
+            term: Asc(x, paren_item_typ(~parenthesization, t)),
+          }
+        | p => p
+        }
+      )
       |> paren_pat_at(~parenthesization, Precedence.concave_grout);
     {
       ...item,
