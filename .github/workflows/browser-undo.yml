@@ -1,0 +1,22 @@
+name: Browser undo build
+on:
+  pull_request:
+    paths: ['.browser17/instrument.py', '.github/workflows/browser-undo.yml']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - run: |
+          python3 .browser17/instrument.py
+          dune build src --profile release
+          tar -C _build/default/src/web/www -czf bundle.tgz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser
+          path: bundle.tgz

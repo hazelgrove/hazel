@@ -1,0 +1,81 @@
+"""Instrument a disposable release build. All conditions share one bundle."""
+from pathlib import Path
+
+def change(path, edits):
+    p = Path(path)
+    s = p.read_text()
+    for before, after in edits:
+        assert s.count(before) == 1, before
+        s = s.replace(before, after)
+    p.write_text(s)
+
+change('src/haz3lcore/derived/CachedStatics.re', [
+    ('let last_inits:', '''/* Only ordinary top-level unstitched expressions enter recent. */
+let recent: ref(list((Zipper.t, cache_entry))) = ref([]);
+let capacity = (): int => Js_of_ocaml.Js.Js_of_ocaml.Js.Unsafe.js_expr("(globalThis.__capacity || 0)");
+let observed = (kind: int, st: t) => {
+  
+  let _ = Js_of_ocaml.Js.Unsafe.fun_call(
+    Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__stat || function(){}"),
+    [|Js_of_ocaml.Js.Unsafe.inject(kind), Js_of_ocaml.Js.Unsafe.inject(List.length(st.error_ids)),
+      Js_of_ocaml.Js.Unsafe.inject(List.length(st.warning_ids))|],
+  );
+  st;
+};
+let keep = (n, z, e) =>
+  recent := [(z, e), ...List.take(List.filter(recent^, ~f=((old, _)) =>
+    !phys_equal(old, z)), n - 1)];
+
+let last_inits:'''),
+    ('remember(entry(~settings, z, st));', '''let e = entry(~settings, z, st);
+    remember(e);
+    let n = Int.abs(capacity());
+    if (n > 0) {keep(n, z, e)};'''),
+    ('''  settings.statics
+    ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
+    : empty;''', '''  if (!settings.statics) {empty} else {
+    let cap = capacity();
+    let found =
+      if (cap == 0 || is_dynamic_term || !Sort.equal(root, Sort.Exp)
+          || Option.is_some(ctx) || Option.is_some(ana)) {
+        None;
+      } else {
+        List.find(recent^, ~f=((old, e)) =>
+          (phys_equal(z, old) && phys_equal(e.settings, settings)
+           || cap < 0 && matches(~settings, z, e))
+          && phys_equal(stitch(e.statics.term), e.statics.term)
+        );
+      };
+    switch (found) {
+    | Some((old, e)) =>
+      keep(Int.abs(cap), old, e);
+      observed(phys_equal(z, old) ? 1 : 2, e.statics);
+    | None =>
+      observed(0, init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z))
+    };
+  };''')])
+
+change('src/web/app/History.re', [
+    ('module Update = {', '''let mark = (k: int) => {
+  
+  let _ = Js_of_ocaml.Js.Unsafe.fun_call(Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__edit || function(){}"), [|Js_of_ocaml.Js.Unsafe.inject(k)|]);
+  ();
+};
+module Update = {'''),
+    ('| Globals(Undo) =>', '| Globals(Undo) => mark(1);'),
+    ('| Globals(Redo) =>', '| Globals(Redo) => mark(2);'),
+    ('if (current.historic) {','if (current.historic) {mark(0);')])
+
+change('src/web/Main.re', [
+    ("  latest_page := Some(model'.model.current.current);", """  latest_page := Some(model'.model.current.current);
+  {
+    
+    Js_of_ocaml.Js.Unsafe.set(Js_of_ocaml.Js.Unsafe.global, "__readEditor", Js_of_ocaml.Js.wrap_callback(() => {
+      let page = Option.value_exn(latest_page^);
+      let editor = Page.Update.get_editor(page);
+      let source = editor.editor.state.zipper
+        |> Haz3lcore.Zipper.zip
+        |> Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[]);
+      Js_of_ocaml.Js.string(source);
+    }));
+  };""")])
