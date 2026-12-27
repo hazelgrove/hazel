@@ -11,10 +11,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: cf00c94ecb05d662b7169ce8bd24511375e66fdf
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .inputs/experiment
+          sparse-checkout: .browser17
           persist-credentials: false
       - uses: ./.github/actions/setup-hazel-toolchain
       - run: |
-          echo "Hazel dev base ${{ github.event.pull_request.base.sha }}"
+          echo "Hazel dev base $(git rev-parse HEAD)"
+          cp -R .inputs/experiment/.browser17 .
           python3 .browser17/instrument.py
           dune build src --profile release
           tar -C _build/default/src/web/www -czf bundle.tgz .
