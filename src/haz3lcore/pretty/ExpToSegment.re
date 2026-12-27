@@ -5062,60 +5062,109 @@ let append_spaced =
   | (_, []) => List.rev_append(after, before)
   };
 
-/* Parentheses the printer put around a part that turns out to lack a first or
-   last delimiter, its own or one of a form inside it, come off again: they
-   would pair with the delimiter that is there (`(1 : (a > b, c)` closes the
-   type and not the tuple, `(module M = { let x = 1 in x); 2 }` crosses the
-   braces). [written] are the ids of the term as it was before any were added. */
-let rec drop_crossed_parens =
-        (~secondary: Settings.secondary_handling, ~written: Id.Set.t, seg)
-        : Segment.t => {
-  let rec is_open = (p: Piece.t) =>
+/* The tiles in a segment that lack their first delimiter, at any depth. */
+let rec unopened = (seg: Segment.t): list(Tile.t) =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
-      !Tile.has_end(Left, t)
-      /* An unfinished definition with an equals sign needs grouping
-         in a module, or it turns into a declaration. Its missing `in`
-         cannot take the closing paren. */
-      || !Tile.has_end(Right, t)
-      && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1)
-      || List.exists(t.children, ~f=List.exists(~f=is_open))
+      let inside = List.concat_map(t.children, ~f=unopened);
+      Tile.has_end(Left, t) ? inside : [t, ...inside];
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => []
+    }
+  );
+
+/* Parentheses the printer put around a part come off again if they would pair
+   with a delimiter that is there. The part can lack a first or last delimiter
+   itself (`(1 : (a > b, c)` closes the type and not the tuple), or a form in it
+   can lack one that stands outside (`(module M = { let x = 1 in x); 2 }`
+   crosses the braces). One that is missing altogether inside a form is no
+   matter: the last `)` of `(1 + [2 + (3]) * 4` closes the first `(`.
+   [written] are the ids of the term as it was before any were added. */
+let drop_crossed_parens =
+    (~secondary: Settings.secondary_handling, ~written: Id.Set.t, seg)
+    : Segment.t => {
+  /* An unfinished definition with an equals sign needs grouping in a module, or
+     it turns into a declaration. Its missing `in` cannot take the closing
+     paren. */
+  let is_unclosed = (t: Tile.t) =>
+    !Tile.has_end(Right, t)
+    && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1);
+  let is_open = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => !Tile.has_end(Left, t) || is_unclosed(t)
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
     };
-  List.fold_left(seg, ~init=([], false), ~f=((before, dropped), p: Piece.t) =>
-    switch (p) {
-    | Tile(t) =>
-      let children =
-        List.map(t.children, ~f=drop_crossed_parens(~secondary, ~written));
-      switch (t.form, children) {
-      | (Compound(Parens), [child])
-          when !Id.Set.mem(written, t.id) && List.exists(child, ~f=is_open) => (
-          append_spaced(~secondary, before, child),
-          true,
-        )
-      | _ =>
-        let p =
-          Piece.Tile({
-            ...t,
-            children,
-          });
-        (
+  /* Those a delimiter further right could close: none inside a form that ends
+     in a closing one, as a list does. `module M = { … in` ends in none. */
+  let rec unclosed = (seg: Segment.t): list(Tile.t) =>
+    List.concat_map(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        let inside =
+          switch (snd(Tile.shapes(t))) {
+          | Convex => []
+          | Concave(_) => List.concat_map(t.children, ~f=unclosed)
+          };
+        is_unclosed(t) ? [t, ...inside] : inside;
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => []
+      }
+    );
+  let all_unopened = unopened(seg);
+  let crosses = (child: Segment.t) =>
+    !List.is_empty(all_unopened)
+    && {
+      let inside = unopened(child);
+      let outside =
+        List.filter(all_unopened, ~f=t =>
+          !List.exists(inside, ~f=t' => Id.equal(t.id, t'.id))
+        );
+      List.exists(unclosed(child), ~f=t =>
+        List.exists(outside, ~f=t' => Poly.equal(t.form, t'.form))
+      );
+    };
+  let rec go = (seg: Segment.t): Segment.t =>
+    List.fold_left(
+      seg, ~init=([], false), ~f=((before, dropped), p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        let children = List.map(t.children, ~f=go);
+        switch (t.form, children) {
+        | (Compound(Parens), [child])
+            when
+              !Id.Set.mem(written, t.id)
+              && (List.exists(child, ~f=is_open) || crosses(child)) => (
+            append_spaced(~secondary, before, child),
+            true,
+          )
+        | _ =>
+          let p =
+            Piece.Tile({
+              ...t,
+              children,
+            });
+          (
+            dropped
+              ? append_spaced(~secondary, before, [p]) : [p, ...before],
+            false,
+          );
+        };
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => (
           dropped ? append_spaced(~secondary, before, [p]) : [p, ...before],
           false,
-        );
-      };
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => (
-        dropped ? append_spaced(~secondary, before, [p]) : [p, ...before],
-        false,
-      )
-    }
-  )
-  |> fst
-  |> List.rev;
+        )
+      }
+    )
+    |> fst
+    |> List.rev;
+  go(seg);
 };
 
 /* `Segment.remold` overlooks grout, which an edit leaves where it was. What is
@@ -5714,10 +5763,17 @@ let any_to_segment =
     | _ => p
     };
   };
-  let f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
+  let rec f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
     switch (item.term) {
-    /* its types are its own: see parenthesize_sig_item */
-    | SigLet(_) => item
+    /* The types its pattern ascribes are the item's own (see
+       parenthesize_sig_item), so f_pat is not for that pattern. What is in
+       these types is as in any other. */
+    | SigLet(_) =>
+      Sig.map_term(
+        ~f_exp=(_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_sig, e),
+        ~f_typ=(_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_sig, t),
+        item,
+      )
     | SigModule(_)
     | SigType(_)
     | Invalid(_)

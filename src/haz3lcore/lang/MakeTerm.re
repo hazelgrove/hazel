@@ -522,6 +522,27 @@ let hosted_exp = (e: Exp.t): Any.t =>
     },
   });
 
+/* The items of a signature's body. A stray form was in a hole with its ids
+ * (hosted_exp), as an item; flatten_sig puts it into one with an id of its
+ * own, so the ids are the form's again. */
+let split_sig = (body: Sig.t): list(Sig.t) => {
+  let items = flatten_sig(body);
+  List.iter(items, ~f=item =>
+    switch (item.term) {
+    | MultiHole(kids) =>
+      List.iter(kids, ~f=kid =>
+        map := TermMap.set_all(Any.ids(kid), kid, map^)
+      )
+    | SigLet(_)
+    | SigType(_, _)
+    | SigModule(_)
+    | EmptyHole
+    | Invalid(_) => ()
+    }
+  );
+  items;
+};
+
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
  *
  * PROBLEM: List literals and case expressions are multi-tile forms where the
@@ -1447,7 +1468,13 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | { term: EmptyHole, _ } => ret(Module([body]))
         | { annotation: { ids, _ }, term: MultiHole(_) } =>
           adopted_ids := ids @ adopted_ids^;
-          (Module(flatten_mod(body)), ids);
+          let items = flatten_mod(body);
+          /* An item that was a piece of the hole until now, a stray `?`
+             or token, is still there as the expression it was. */
+          List.iter(items, ~f=item =>
+            map := TermMap.set_all(IdTagged.ids(item), Mod(item), map^)
+          );
+          (Module(items), ids);
         | _ => ret(Module(flatten_mod(body)))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
@@ -1456,7 +1483,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
            each item is one of the module, as a hole; see the cross-sort parens
            case, and the module's above for the ids of the `;`s. */
         let items =
-          List.map(flatten_sig(body), ~f=s => cross_sort_item(Sig(s)));
+          List.map(split_sig(body), ~f=s => cross_sort_item(Sig(s)));
         switch (body) {
         | { annotation: { ids, _ }, term: MultiHole(_) }
             when List.length(items) > 1 =>
@@ -1966,8 +1993,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             && List.for_all(kids, ~f=kid => Option.is_some(Any.is_sig(kid))) =>
         let ids = body.annotation.ids;
         adopted_ids := ids @ adopted_ids^;
-        (Sig(flatten_sig(body)), ids);
-      | MultiHole(_) => ret(Sig(flatten_sig(body)))
+        (Sig(split_sig(body)), ids);
+      | MultiHole(_) => ret(Sig(split_sig(body)))
       | SigLet(_)
       | SigType(_)
       | SigModule(_)

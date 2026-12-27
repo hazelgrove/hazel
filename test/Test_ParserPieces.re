@@ -566,14 +566,14 @@ let tests = (
       },
     ),
     Alcotest.test_case(
-      "a size limit between cuts inside a form",
+      "one recovery budget across cuts inside a form",
       `Quick,
       () => {
-        let fits = text =>
+        let fits = (~max_uncut=10, text) =>
           Option.is_some(
             Haz3lcore.Parser.to_segment(
               ~min_segment_size=1,
-              ~max_uncut=10,
+              ~max_uncut,
               text,
               ~root=Exp,
             ),
@@ -584,6 +584,45 @@ let tests = (
           fits("[1, 2, 3, 4, 5, 6]"),
         );
         Alcotest.(check(bool))("at the limit", true, fits("1+2+3+4+55"));
+        /* Six keys to the first cut leave room for eight more. */
+        Alcotest.(check(bool))(
+          "at the limit in two pieces",
+          true,
+          fits("[111, 2222222]"),
+        );
+        Alcotest.(check(bool))(
+          "blanks without cuts spend the same budget",
+          false,
+          fits("[111, (((( (((( "),
+        );
+        Alcotest.(check(bool))(
+          "a blank before the separator does not make another cut",
+          false,
+          fits("1+2+3+4 ; 5+6+7"),
+        );
+        /* Opening quote, text, closing quote. */
+        let literal = {|"a b c d e"|};
+        Alcotest.(check(bool))(
+          "text takes one step",
+          true,
+          fits(~max_uncut=3, literal),
+        );
+        Alcotest.(check(bool))(
+          "the closing quote still counts",
+          false,
+          fits(~max_uncut=2, literal),
+        );
+        let before = Segment.tiles_remolded^;
+        Alcotest.(check(bool))(
+          "two pieces over budget together",
+          false,
+          fits("[111, 22222222]"),
+        );
+        Alcotest.(check(int))(
+          "refused before typing either piece",
+          before,
+          Segment.tiles_remolded^,
+        );
         Alcotest.(check(bool))(
           "a blank between openers leaves no settled piece",
           false,

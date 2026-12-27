@@ -656,13 +656,9 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Only recovery is capped. Before typing, reject runs too long to
-       reach a blank (6,406 chars in 62 ms, JS, #3585). Keep the limit
-       between actual cuts too. Several long runs can still stall the page.
-       The longest waits measured were 17 s to refuse a malformed
-       module with blanks but no cut and 194 s
-       to accept five compact sums just under 3,000 chars each followed
-       by a module. Each such sum still takes quadratic work. */
+    /* Only recovery is capped. Long definitions with frequent cuts
+       can fit, but all stretches together must cost at most as much
+       as 3,000 typing steps without a cut (Parser.read). */
     let max_chunk_chars = 18000;
     let max_uncut = 3000;
     /* When the batch parser rejected the chunk, its position-bearing

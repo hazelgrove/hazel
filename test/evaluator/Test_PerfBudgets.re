@@ -54,7 +54,8 @@ type work_kind =
   | Nodes
   | Tiles
   | Printed
-  | Searched;
+  | Searched
+  | Bytes;
 
 let within_budget =
     (name: string, ~what=Steps, ~budget: int, count: int): unit => {
@@ -65,6 +66,7 @@ let within_budget =
     | Tiles => "tiles remolded"
     | Printed => "pieces printed"
     | Searched => "pieces searched"
+    | Bytes => "bytes"
     };
   /* in the test's log, so a run shows where each count stands */
   Printf.printf("PERF %s: %d %s (budget %d)\n", name, count, what, budget);
@@ -767,6 +769,39 @@ let typed = (text): list(Haz3lcore.Action.t) =>
 let parts = (~sep, n, part) =>
   String.concat(~sep, List.init(n, ~f=i => part(string_of_int(i))));
 
+/* The worker sends the cache both ways. Leave a new entry behind at
+   each edit, including descendants of a result reused as a whole. */
+let cache_size_test = () => {
+  let bytes = cache => String.length(Stdlib.Marshal.to_string(cache, []));
+  let exp =
+    AtOnce.exp(
+      parts(~sep=" ", 60, i => "let x" ++ i ++ " = " ++ i ++ " + 1 in") ++ " 0",
+    );
+  let (_, first, _) = work(exp);
+  let rec edit = (n, exp, prev) =>
+    if (n == 0) {
+      prev;
+    } else {
+      let line = Printf.sprintf("let y%d = x0 + %d in 0", n, n);
+      let exp = Test_Evaluator_Incremental.replace_last_line(~line, exp);
+      let (_, cache, _) = work(~prev, exp);
+      edit(n - 1, exp, cache);
+    };
+  let last = edit(20, exp, first);
+  check(
+    bool,
+    "definitions reused",
+    true,
+    Test_Evaluator_Incremental.has_reuse(last),
+  );
+  within_budget(
+    "Cache after edits",
+    ~what=Bytes,
+    ~budget=60000,
+    bytes(last),
+  );
+};
+
 /* An edit remolds what it may have changed, not a branch it did not touch
    (2888/F22): the tiles remolded while typing in an unfinished form must be as
    few whatever the size of the form around it. */
@@ -1043,6 +1078,7 @@ let tests = (
   "PerfBudgets",
   [
     test_case("Probe candidates stay small", `Quick, probe_test),
+    test_case("Cache size after edits", `Quick, cache_size_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,
