@@ -171,6 +171,51 @@ class Suppressions(unittest.TestCase):
                 rows, _ = analyzer.run()
                 self.assertEqual([r["sup"] for r in rows], [expected])
 
+    def test_nested_bindings(self):
+        path = "src/haz3lcore/projectors/implementations/ProbeProj.re"
+        analyzer = dead.Analyzer({
+            "ProbeProj.1": {dead.Occurrence(path, 2, 6, 2, 9, "str")},
+            "ProbeProj.2": {dead.Occurrence(path, 4, 8, 4, 11, "str")},
+        }, {"ProbeProj": [path]})
+        analyzer._src = {path + "i": None, path: [
+            "module Debug = {", "  let str = 1;", "  module Inner = {",
+            "    let str = 2;", "  };", "};",
+        ]}
+        analyzer._contracted = set()
+        rows, _ = analyzer.run()
+        self.assertEqual({r["qual"]: r["sup"] for r in rows}, {
+            "Debug.str": ["kept-on-purpose"], "Debug.Inner.str": [],
+        })
+
+    def test_check_rejects_used_and_missing_entries_even_with_baseline(self):
+        path = "src/A.re"
+        for client in (None, "test/B.re", "src/B.re", "missing"):
+            with self.subTest(client=client), contextlib.ExitStack() as stack:
+                occ = {dead.Occurrence(path, 1, 4, 1, 5, "x")}
+                if client == "missing":
+                    occ.clear()
+                elif client:
+                    occ.add(dead.Occurrence(client, 1, 8, 1, 11, "A.x"))
+                analyzer = dead.Analyzer({"A.1": occ}, {"A": [path]})
+                analyzer._src = {path: ["let x = 1"], client: ["let y = A.x"]}
+                analyzer._contracted = set()
+                stack.enter_context(mock.patch.object(dead, "KEPT_ON_PURPOSE", {path: {"x"}}))
+                for name in ("find_indexes", "check_freshness", "load_occurrences", "build_module_map"):
+                    stack.enter_context(mock.patch.object(dead, name))
+                stack.enter_context(mock.patch.object(dead, "Analyzer", return_value=analyzer))
+                stack.enter_context(mock.patch.object(sys, "argv", [
+                    "dead", "--no-build", "--check", "--baseline", os.devnull,
+                ]))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                err = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+                if client is None:
+                    dead.main()
+                else:
+                    with self.assertRaises(SystemExit) as ex:
+                        dead.main()
+                    self.assertEqual(ex.exception.code, 1)
+                    self.assertIn("src/A.re::x", err.getvalue())
+
     def test_only_the_blank_exercise_templates_are_suppressed(self):
         for module, expected in [
             ("BlankCodeExercise", ["exercise-template"]),
