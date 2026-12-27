@@ -1477,6 +1477,11 @@ let test_sig_let_name =
         "type S = { let f(x) : Int } in 1",
         [Marks([ExpectedConstructor])],
       );
+      check_marks(
+        "type S = { let 1abc } in 1",
+        [Marks([BadToken("1abc")])],
+      );
+      check_marks("type S = { let (x y) : Int } in 1", [Marks([IsMulti])]);
       check_marks("type S = { let (x) : Int; let ? : Int } in 1", []);
       check_marks("let (x, y) = (1, 2) in x", []);
     },

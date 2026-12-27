@@ -889,6 +889,15 @@ let is_syntax_error_cases = [
       ],
     )
   ),
+  test_case(
+    "A wildcard is valid syntax but cannot name a signature field",
+    `Quick,
+    () => {
+      let (_, problems) = from_string_exn("type S = { let _ : Int } in ()");
+      check(int, "static", 1, count_by_category(Static, problems));
+      check(int, "syntax", 0, count_by_category(Syntax, problems));
+    },
+  ),
   test_case("Exp: highest mark decides", `Quick, highest_decides(Exp)),
   test_case("Pat: highest mark decides", `Quick, highest_decides(Pat)),
   test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),

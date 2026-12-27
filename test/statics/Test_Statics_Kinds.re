@@ -1093,6 +1093,18 @@ let recursive_entries =
   check_type_errors(
     "An alias may contain a recursive field but cannot depend on it for its shape",
     [
+      /* Each rec and its parentheses report that t need not be a tuple.
+         Both uses of t demand A's entries, but A is written just once. */
+      (
+        "type Twice(t) = (rec R -> t) ... (rec S -> t) in type A = Twice(A) in 1",
+        [
+          "Parenthesized type: TypWantProduct",
+          "Parenthesized type: TypWantProduct",
+          "Recursive type: TypWantProduct",
+          "Recursive type: TypWantProduct",
+          "Type variable: TypWantProduct",
+        ],
+      ),
       ("type A = (a=A.b).a in 1", ["Type variable: TypWantProduct"]),
       (
         "type A(t) = (a=A(t).b).a in 1",
