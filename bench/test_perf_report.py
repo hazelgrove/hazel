@@ -163,7 +163,7 @@ class Verdict(unittest.TestCase):
 
     def test_significant_report_names_what_was_not_compared(self):
         rep = report(work=pr.compare_work(work_side(a=1000), failed()),
-                     blocks=pr.compare_blocks(NOT_RUN, NOT_RUN))
+                     blocks=pr.compare_blocks({"status": "unsupported"}, NOT_RUN))
         self.assertEqual(pr.verdict(rep), "true")
         self.assertIn("ran.** Not compared: stage work. Advisory", opening(rep))
 
@@ -839,7 +839,6 @@ class CompareIncr(unittest.TestCase):
         i = pr.compare_incr(base, head)
         self.assertEqual(i["round_statuses"]["head"]["base.hz"], ["absent"] * 5)
         self.assertEqual(i["round_medians"], {"base": [0.5] * 5, "head": [0.5] * 5})
-        self.assertEqual(i["ratio_pct"], 0)
 
     def test_zero_scratch_time_removes_ratio_from_both_sides(self):
         common = incr_program("both.hz", [10.0], [5.0])

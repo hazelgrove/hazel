@@ -438,9 +438,6 @@ def compare_incr(base, head):
     for side in ("base", "head"):
         agg[side]["round_ratio"] = (statistics.median(ranges[side])
                                     if ranges[side] else None)
-    b_med, h_med = agg["base"]["round_ratio"], agg["head"]["round_ratio"]
-    ratio_pct = (100.0 * (h_med - b_med) / b_med
-                 if b_med and h_med is not None else None)
     return {
         # A wrong result is something found, even if no program could be timed.
         "available": any(r["base"] for r in rows) or bool(stale["head"]),
@@ -452,7 +449,6 @@ def compare_incr(base, head):
         "aggregate": agg,
         "ratio_programs": len(paired),
         "round_medians": ranges,
-        "ratio_pct": ratio_pct,
         # A wrong result on the head counts even if the base has it too.
         "significant": (bool(stale["head"])
                         or any(r["significant"] for r in rows)),
@@ -705,7 +701,7 @@ HARNESS_FILE = {"blocks": "bench/hazel_bench.re", "work": "bench/perf_work.re",
 NAME = {"blocks": "stage work", "work": "evaluator work",
         "incr": "incremental re-evaluation"}
 NOUN = {"blocks": "block counter", "work": "work counter",
-        "incr": "incremental harness", "time": "timing harness"}
+        "incr": "incremental harness"}
 
 
 def unavailable(m, harness):
@@ -733,7 +729,7 @@ def unavailable(m, harness):
     elif base["status"] == "unsupported":
         why = "the base's harness has no block counters"
     else:
-        why = "it is measured only once the work counter has run on both sides"
+        raise ValueError(f"no reason for {base['status']!r} and {head['status']!r}")
     return f"**⚠️ Not compared:** {why}.{last_line}"
 
 
