@@ -986,6 +986,12 @@ let probe_test = () => {
       ])
     );
   display("three records", ~budget=29, 12, list(rows));
+  /* A short list of options costs what a long one does. */
+  let some = x => E.ap(Forward, E.constructor("Some", None), x);
+  let none = E.constructor("None", None);
+  let options = list([some(E.int(1)), none, some(E.int(3)), none]);
+  display("four options in 12 columns", ~budget=49, 12, options);
+  display("four options in 20 columns", ~budget=32, 20, options);
   /* The outer list is short enough to try whole. Neither inner list
      should reach the printer whole, even in a rejected candidate. */
   let big = () => list(List.init(20000, ~f=E.int));

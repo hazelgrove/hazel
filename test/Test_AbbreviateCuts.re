@@ -125,6 +125,17 @@ let parts = (shown: Exp.t, whole: Exp.t): list(part) => {
   };
 };
 
+/* The displays with one `…` more filled: with the whole part it stands for. */
+let rec one_more_part = (shown: Exp.t, whole: Exp.t): list(Exp.t) =>
+  parts(shown, whole)
+  |> List.concat_map(~f=part =>
+       (
+         Option.exists(mark(part.shown), ~f=String.equal(ellipsis))
+           ? [part.whole] : one_more_part(part.shown, part.whole)
+       )
+       |> List.map(~f=part.put)
+     );
+
 /* `…+3` stands for three items, at every depth; with no mark none is missing. */
 let rec counts_are_right = (shown: Exp.t, whole: Exp.t): bool => {
   let here = (n, last, all) =>
@@ -149,6 +160,21 @@ let rec counts_are_right = (shown: Exp.t, whole: Exp.t): bool => {
   && List.for_all(parts(shown, whole), ~f=p =>
        counts_are_right(p.shown, p.whole)
      );
+};
+
+/* All that the printer writes to cut a value: the pieces of every try. */
+let pieces_printed = (width: int, value: Exp.t): int => {
+  let pieces = ref(0);
+  let counting = {
+    ...utility,
+    exp_to_seg: (~inline, e) => {
+      let seg = utility.exp_to_seg(~inline, e);
+      pieces := pieces^ + List.length(Segment.ids(seg));
+      seg;
+    },
+  };
+  ignore(ProbeUtil.abbreviated_seg_of(counting, width, value));
+  pieces^;
 };
 
 /* ===== The values ===== */
@@ -212,5 +238,84 @@ let tests = (
       "a count is the number of items left out",
       (~width as _, ~shown, ~whole) =>
       counts_are_right(shown, whole)
+    )
+  @ law(
+      ~quick=20,
+      "a cut pattern or type is itself with marks for parts",
+      (x, whole, _, width) => {
+        let shown = show(fst(shorten(width, x)));
+        is_a_cut_of(~shown, whole)
+        || QCheck.Test.fail_reportf("%s is shown as %s", whole, shown);
+      },
+    )
+  @ cut_law(
+      ~quick=20,
+      ~count=1000,
+      "no part is left out that fits whole",
+      (~width, ~shown, ~whole) =>
+      !
+        List.exists(one_more_part(shown, whole), ~f=e =>
+          display_width(probe_render(e)) <= width
+        )
+    )
+  @ QuickAndSlow.law(
+      ~quick=20,
+      ~count=500,
+      "a list has as many whole items as fit",
+      QCheck.make(
+        ~print=((xs, n)) => sprintf("%s, %d", render_exp(values(xs)), n),
+        QCheck.Gen.(pair(gen_items, int_range(1, 11))),
+      ),
+      ((xs, n)) => {
+        let n = min(n, List.length(xs) - 1);
+        let first = List.take(xs, n);
+        let example =
+          values(first @ [count_mark(List.length(xs) - n)]) |> probe_render;
+        let shown =
+          fst(
+            ProbeUtil.abbreviate(
+              utility,
+              display_width(example),
+              values(xs),
+            ),
+          );
+        switch (shown.term) {
+        | ListLit((ys, _))
+            when List.equal(Exp.fast_equal, first, List.take(ys, n)) =>
+          true
+        | _ =>
+          QCheck.Test.fail_reportf(
+            "%s fits, saw %s",
+            example,
+            probe_render(shown),
+          )
+        };
+      },
+    )
+  @ QuickAndSlow.law(
+      ~quick=20,
+      ~count=500,
+      "a list costs no more than a longer one",
+      QCheck.make(
+        ~print=
+          ((xs, width)) =>
+            sprintf("%s at %d", render_exp(values(xs)), width),
+        QCheck.Gen.(pair(gen_items, int_range(8, 60))),
+      ),
+      ((xs, width)) => {
+        let longer = List.concat(List.init(4, ~f=_ => xs));
+        let short = pieces_printed(width, values(xs));
+        let long = pieces_printed(width, values(longer));
+        short <= 3
+        * long
+        + 100
+        || QCheck.Test.fail_reportf(
+             "%d pieces printed for %d items, %d for %d",
+             short,
+             List.length(xs),
+             long,
+             List.length(longer),
+           );
+      },
     ),
 );
