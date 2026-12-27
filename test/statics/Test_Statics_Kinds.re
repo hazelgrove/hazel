@@ -642,6 +642,134 @@ module Shrink = {
 let arb_program = gen =>
   QCheck.make(gen, ~print=Print.program, ~shrink=Shrink.program);
 
+/* The entries of one type A, each made of others. */
+module Entries = {
+  type entry =
+    | Given
+    /* Another entry: what its head is, that of this one is. */
+    | Same(int)
+    /* Lists of entries: it has a head, whatever these are. */
+    | Lists(list(int));
+  type t = {
+    entries: list(entry),
+    /* With a parameter, which grows from each entry to the next. */
+    family: bool,
+    extends: bool,
+  };
+
+  /* In a random order, chains of entries that are each the next one. A chain
+     goes on for any length, and ends with a type, with lists, or, for a circle,
+     by coming back to its start or any other entry before it. */
+  let gen = (~circles, ~most, rs) => {
+    open QCheck.Gen;
+    let n = int_range(1, most, rs);
+    let order = shuffle_list(List.init(n, ~f=Fn.id), rs);
+    let at = List.nth_exn(order);
+    let mean = int_range(1, n, rs);
+    let any = map(at, int_bound(n - 1));
+    let end_ = (start, k) =>
+      switch (int_bound(circles ? 3 : 1, rs)) {
+      | 0 => Given
+      | 1 => Lists(list_size(int_range(1, 3), any, rs))
+      | 2 => Same(at(start))
+      | _ => Same(at(int_bound(k, rs)))
+      };
+    let rec from = (start, k) =>
+      if (k == n) {
+        [];
+      } else if (k == n - 1 || int_bound(mean - 1, rs) == 0) {
+        [(at(k), end_(start, k)), ...from(k + 1, k + 1)];
+      } else {
+        [(at(k), Same(at(k + 1))), ...from(start, k + 1)];
+      };
+    {
+      entries:
+        from(0, 0)
+        |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
+        |> List.map(~f=snd),
+      family: bool(rs),
+      extends: bool(rs),
+    };
+  };
+
+  let label = i => "x" ++ Int.to_string(i);
+  /* A, and a use of each entry. */
+  let program = ({ entries, family, extends }): list(item) => {
+    let at = arg => family ? Ap(Var("A"), [Some(arg)]) : Var("A");
+    let ty =
+      fun
+      | Given => family ? Var("t") : Int
+      | Same(j) => Entry(at(List(Var("t"))), label(j))
+      | Lists(js) =>
+        List.map(js, ~f=j => List(Entry(at(Var("t")), label(j))))
+        |> List.reduce_exn(~f=(t1, t2) => Tuple(t1, t2));
+    let fields =
+      List.mapi(entries, ~f=(i, entry) => (label(i), ty(entry)));
+    let def =
+      switch (extends, fields) {
+      | (true, [first, ...[_, ..._] as rest]) =>
+        Extend(Record([first]), Record(rest))
+      | (true, [] | [_])
+      | (false, _) => Record(fields)
+      };
+    [
+      Alias({
+        name: "A",
+        params: family ? ["t"] : [],
+        def,
+        kind: family ? TypKind.arrows([Type], Type) : Type,
+      }),
+      ...List.mapi(entries, ~f=(i, _) =>
+           Annotation(Entry(at(Int), label(i)))
+         ),
+    ];
+  };
+
+  /* The entries that finding the head of entry [i] comes to after it. */
+  let on_the_way = ({ entries, _ }, i): list(int) => {
+    let rec go = (seen, i) =>
+      switch (List.nth_exn(entries, i)) {
+      | Same(j) when !List.mem(seen, j, ~equal=Int.equal) =>
+        go([j, ...seen], j)
+      | Same(_)
+      | Given
+      | Lists(_) => seen
+      };
+    go([], i);
+  };
+  /* Each circle, as the entries on it. */
+  let circles = ({ entries, _ } as t): list(list(int)) =>
+    List.mapi(entries, ~f=(i, _) => (i, on_the_way(t, i)))
+    |> List.filter_map(~f=((i, way)) =>
+         List.mem(way, i, ~equal=Int.equal)
+           ? Some(List.sort(way, ~compare=Int.compare)) : None
+       )
+    |> List.dedup_and_sort(~compare=List.compare(Int.compare));
+
+  /* One of them becomes a type. */
+  let shrink = ({ entries, _ } as t) =>
+    QCheck.Iter.(
+      of_list(List.mapi(entries, ~f=(i, _) => i))
+      >>= (
+        i =>
+          switch (List.nth_exn(entries, i)) {
+          | Given => empty
+          | Same(_)
+          | Lists(_) =>
+            return({
+              ...t,
+              entries:
+                List.mapi(entries, ~f=(j, entry) => i == j ? Given : entry),
+            })
+          }
+      )
+    );
+  let arb = (~circles, ~most) =>
+    QCheck.make(gen(~circles, ~most), ~shrink, ~print=t =>
+      Print.program(program(t))
+    );
+};
+
 let parse = items =>
   Test_Statics_ParameterizedTypes.parse_menhir_exp(Print.program(items));
 
@@ -740,6 +868,15 @@ let no_silent_unknown = (info: Info.typ) => {
   || says(info, "reduced to a type containing ?");
 };
 
+/* A normal form is the type it is of, and is its own normal form. */
+let normal_form_is_final = (info: Info.typ) => {
+  let t = judged(info);
+  let normal = Typ.normalize(info.ctx, t);
+  Typ.equal_up_to_aliases(info.ctx, t, normal)
+  && Typ.fast_equal(Typ.normalize(info.ctx, normal), normal)
+  || says(info, "has a normal form that is not final");
+};
+
 /* Taking an entry commutes with unrolling its recursive operand once. */
 let entry_is_entry_of_unrolling = ((ctx, recursive, label)) => {
   let body = Option.value_exn(Typ.unroll(ctx, recursive));
@@ -764,7 +901,13 @@ let alias_has_error_iff_head_needs_itself = ((depends, items)) =>
   );
 
 let entries = {
-  let draw = Gen.entry_program;
+  let with_entries = most =>
+    QCheck.Gen.(
+      oneof([
+        Gen.entry_program,
+        map(Entries.program, Entries.gen(~circles=false, ~most)),
+      ])
+    );
   let check = items => {
     let projections =
       List.filter_map(checked_types(items), ~f=info =>
@@ -783,18 +926,33 @@ let entries = {
     ~quick=12,
     ~count=500,
     "entry_is_entry_of_unrolling",
-    arb_program(draw),
+    ~slow_cases=arb_program(with_entries(12)),
+    arb_program(with_entries(5)),
     check,
   )
-  @ QuickAndSlow.law(
-      ~quick=18,
-      ~count=500,
-      "no_silent_unknown",
-      ~slow_cases=
-        arb_program(QCheck.Gen.oneof([draw, Gen.program(~wild=false)])),
-      arb_program(QCheck.Gen.oneof([draw, Gen.short_program(~wild=false)])),
-      items =>
-      List.for_all(checked_types(items), ~f=no_silent_unknown)
+  @ List.concat_map(
+      [
+        ("no_silent_unknown", no_silent_unknown),
+        ("normal_form_is_final", normal_form_is_final),
+      ],
+      ~f=((name, holds)) =>
+      QuickAndSlow.law(
+        ~quick=18,
+        ~count=500,
+        name,
+        ~slow_cases=
+          arb_program(
+            QCheck.Gen.oneof([with_entries(12), Gen.program(~wild=false)]),
+          ),
+        arb_program(
+          QCheck.Gen.oneof([
+            with_entries(5),
+            Gen.short_program(~wild=false),
+          ]),
+        ),
+        items =>
+        List.for_all(checked_types(items), ~f=holds)
+      )
     );
 };
 
@@ -829,105 +987,50 @@ let alias_needs_itself = {
   );
 };
 
-/* What an entry of A is: a type, another entry, or a list of one. */
-type link =
-  | Given
-  | Next(int)
-  | Guarded(int);
-
-/* An entry has the error if and only if finding its head comes back to it.
-   Each circle is marked once, however its arguments grow, and neither an
-   entry that leads to a circle nor a use of one is marked. */
-let entry_has_error_iff_head_needs_itself = {
-  let label = i => "x" ++ string_of_int(i);
-  let draw =
-    QCheck.Gen.(
-      int_range(1, 5)
-      >>= (
-        n =>
-          triple(
-            bool,
-            bool,
-            list_size(
-              return(n),
-              oneof([
-                return(Given),
-                map(i => Next(i), int_bound(n - 1)),
-                map(i => Next(i), int_bound(n - 1)),
-                map(i => Guarded(i), int_bound(n - 1)),
-              ]),
-            ),
+/* The entries whose projections are marked as depending on themselves. There is
+   no other error. */
+let marked_entries = (entries: Entries.t): list(int) => {
+  let m = statics(parse(Entries.program(entries)));
+  let marked =
+    List.filter_map(types_in(m), ~f=info =>
+      switch (info.user_term.term, info.marks) {
+      | (ProdProjection(_, l), [TypEntryDependsOnItself(_)]) =>
+        Option.bind(Label.name(l), ~f=l =>
+          List.findi(entries.entries, ~f=(i, _) =>
+            String.equal(Entries.label(i), l)
           )
-      )
-    );
-  let program = ((family, extends, links)) => {
-    let at = arg => family ? Ap(Var("A"), [Some(arg)]) : Var("A");
-    let fields =
-      List.mapi(links, ~f=(i, link) =>
-        (
-          label(i),
-          switch (link) {
-          | Given => family ? Var("t") : Int
-          | Next(j) => Entry(at(List(Var("t"))), label(j))
-          | Guarded(j) => List(Entry(at(Var("t")), label(j)))
-          },
+          |> Option.map(~f=fst)
         )
-      );
-    let def =
-      switch (extends, fields) {
-      | (true, [first, ...[_, ..._] as rest]) =>
-        Extend(Record([first]), Record(rest))
-      | (true, [] | [_])
-      | (false, _) => Record(fields)
-      };
-    [
-      Alias({
-        name: "A",
-        params: family ? ["t"] : [],
-        def,
-        kind: family ? TypKind.arrows([Type], Type) : Type,
-      }),
-      ...List.mapi(links, ~f=(i, _) =>
-           Annotation(Entry(at(Int), label(i)))
-         ),
-    ];
-  };
-  /* The least entry of a circle stands for it. */
-  let circles = links => {
-    let next = i =>
-      switch (List.nth_exn(links, i)) {
-      | Next(j) => Some(j)
-      | Given
-      | Guarded(_) => None
-      };
-    /* A circle whose least entry is [start] is back within all the links. */
-    let rec comes_back = (~fuel, start, i) =>
-      switch (next(i)) {
-      | Some(j) when j == start => true
-      | Some(j) when j > start && fuel > 0 =>
-        comes_back(~fuel=fuel - 1, start, j)
-      | Some(_)
-      | None => false
-      };
-    List.count(List.mapi(links, ~f=(i, _) => i), ~f=i =>
-      comes_back(~fuel=List.length(links), i, i)
+      /* Any other mark is counted below. */
+      | _ => None
+      }
     );
+  if (List.length(errors(m)) != List.length(marked)) {
+    QCheck.Test.fail_report("another error");
   };
+  marked;
+};
+
+/* An entry has the error if and only if finding its head comes back to it: each
+   circle of entries has one mark, on a projection that is part of the circle. */
+let entry_has_error_iff_head_needs_itself = (entries: Entries.t) => {
+  let marked = marked_entries(entries);
+  let circles = Entries.circles(entries);
+  List.length(marked) == List.length(circles)
+  && List.for_all(circles, ~f=circle =>
+       List.exists(marked, ~f=List.mem(circle, ~equal=Int.equal))
+     );
+};
+
+let circles =
   QuickAndSlow.law(
     ~quick=40,
     ~count=1000,
     "entry_has_error_iff_head_needs_itself",
-    QCheck.make(draw, ~print=case => Print.program(program(case))),
-    ((_, _, links) as case) =>
-    List.equal(
-      String.equal,
-      Test_Statics_AlphaRenaming.errors(parse(program(case))),
-      List.init(circles(links), ~f=_ =>
-        "Tuple projection: TypEntryDependsOnItself"
-      ),
-    )
+    Entries.arb(~circles=true, ~most=8),
+    ~slow_cases=Entries.arb(~circles=true, ~most=40),
+    entry_has_error_iff_head_needs_itself,
   );
-};
 
 let qcheck_well_kinded =
   QuickAndSlow.law(
@@ -1487,7 +1590,7 @@ let tests = (
   "Statics.Kinds",
   entries
   @ alias_needs_itself
-  @ entry_has_error_iff_head_needs_itself
+  @ circles
   @ qcheck_well_kinded
   @ qcheck_recorded
   @ qcheck_one_mark

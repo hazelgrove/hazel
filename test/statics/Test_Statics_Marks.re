@@ -155,12 +155,14 @@ let wrong = (~proper, rs) => {
     let (params, def) = own_entry(rs);
     ("own entry", read(Signature(TypeMember(params, None), def)));
   | 11 =>
-    let entry = l => K.Entry(Var("R"), l);
-    let fields =
-      QCheck.Gen.bool(rs)
-        ? [("a", entry("a"))]
-        : [("a", entry("b")), ("b", entry("a")), ("c", x)];
-    ("circular entry", read(Entry(Rec("R", Record(fields)), "a")));
+    let n = QCheck.Gen.int_range(1, 6, rs);
+    let label = K.Entries.label;
+    let circle =
+      List.init(n, ~f=i =>
+        (label(i), K.Entry(Var("R"), label((i + 1) % n)))
+      );
+    let fields = circle @ [("c", x)];
+    ("circular entry", read(Entry(Rec("R", Record(fields)), label(0))));
   | _ => (
       "malformed",
       G.Typ.unknown(
@@ -191,6 +193,7 @@ let type_case = rs => {
   (error, form(around), bad, inside);
 };
 
+/* Each mark of [alone] is at the same place in [within]. */
 let keeps_marks = (alone, within) => {
   /* Keeping the location alone would let a product error hide
      the unbound name in Nope.b. Check the marks themselves too. */
