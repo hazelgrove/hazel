@@ -12,25 +12,23 @@ let alias_view = (s: string): Node.t =>
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
-/* The types that the panel shows of these entries, in whose rows a name is to
-   mean one variable. */
-let types_of = (ctx: Language.Ctx.t, entries: list(Language.Ctx.entry)) =>
-  List.filter_map(entries, ~f=entry =>
-    switch (entry) {
-    | VarEntry({ typ, _ })
-    | LivelitEntry({ expansion_t: typ, _ })
-    | TVarEntry({ kind: Singleton(typ), _ }) => Some(typ)
-    | ConstructorEntry({ typ, _ }) =>
-      Some(
-        Language.ImplicitQuantification.shown_type(
-          ~of_constructor=true,
-          ctx,
-          typ,
-        ),
-      )
-    | TVarEntry({ kind: Abstract | Called(_), _ }) => None
-    }
-  );
+/* The type that an entry's row shows, if it has one. */
+let typ_of = (entry: Language.Ctx.entry): option(CodeViewable.own_typ) =>
+  switch (entry) {
+  | VarEntry({ typ, _ })
+  | LivelitEntry({ expansion_t: typ, _ })
+  | TVarEntry({ kind: Singleton(typ), _ }) =>
+    Some({
+      typ,
+      of_constructor: false,
+    })
+  | ConstructorEntry({ typ, _ }) =>
+    Some({
+      typ,
+      of_constructor: true,
+    })
+  | TVarEntry({ kind: Abstract | Called(_), _ }) => None
+  };
 
 /* [ctx]: the context that the panel shows, which [entry] is in. [beside]: the
    names in all its rows. */
@@ -143,26 +141,25 @@ let context_entry_view =
     Attr.on_click_js_of_ocaml(_ => globals.inject_global(jump_to(entry))),
     clss(["context-entry", "code"]),
   ];
+  let own_type = () =>
+    typ_of(entry)
+    |> Option.map(~f=({ typ, of_constructor }: CodeViewable.own_typ) =>
+         view_type(~of_constructor, typ)
+       )
+    |> Option.to_list;
   switch (entry) {
-  | VarEntry({ name, typ, _ })
-  | ConstructorEntry({ name, typ, _ }) =>
-    let of_constructor =
-      switch (entry) {
-      | ConstructorEntry(_) => true
-      | VarEntry(_)
-      | TVarEntry(_)
-      | LivelitEntry(_) => false
-      };
+  | VarEntry({ name, _ })
+  | ConstructorEntry({ name, _ }) =>
     div(
       ~attrs,
       [
         div_name([text(name)]),
         div_c("seperator", [text(":")]),
-        view_type(~of_constructor, typ),
+        ...own_type(),
       ],
-    );
+    )
   | TVarEntry(tvar_entry) => div(~attrs, view_tvar_entry(tvar_entry))
-  | LivelitEntry({ name, expansion_t, _ }) =>
+  | LivelitEntry({ name, _ }) =>
     div(
       ~attrs=[
         Attr.on_click_js_of_ocaml(_ =>
@@ -173,7 +170,7 @@ let context_entry_view =
       [
         div_name([text("^" ++ name)]),
         div_c("seperator", [text(":")]),
-        view_type(expansion_t),
+        ...own_type(),
       ],
     )
   };
@@ -189,7 +186,11 @@ let ctx_sorts_view = (~globals, ctx: Language.Ctx.t): list(Node.t) => {
       entries
     |> List.rev;
   let beside =
-    CodeViewable.names_beside(~globals, ctx, types_of(ctx, entries));
+    CodeViewable.names_beside(
+      ~globals,
+      ctx,
+      List.filter_map(entries, ~f=typ_of),
+    );
   List.map(entries, ~f=context_entry_view(~globals, ~ctx, ~beside));
 };
 

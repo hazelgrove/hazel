@@ -217,7 +217,7 @@ let view_any = (~globals, any: Any.t) =>
    [together] (by default just itself; see Typ.show_vars_in). Each type
    variable the program binds is a link to where it is bound.
    [~of_constructor]: for a constructor's own type
-   (CodeViewable.view_typ_with). */
+   (CodeViewable.own_typ). */
 let view_type =
     (
       ~globals: Globals.t,
@@ -238,18 +238,13 @@ let view_type =
       ])
     ),
   ];
-  CodeViewable.view_typ_with(
+  CodeViewable.view_typ(
     ~globals,
+    ~settings=code_view_settings,
     ~ctx,
+    ~together?,
+    ~link,
     ~of_constructor,
-    ~plain=
-      CodeViewable.view_typ_shown(
-        ~globals,
-        ~settings=code_view_settings,
-        ~together=Option.value(together, ~default=[typ]),
-        ~beside=?None,
-        ~link,
-      ),
     typ,
   )
   |> code_box_container;
