@@ -1536,13 +1536,17 @@ and uexp_to_info_map_core =
        nested modules. Never publish or reuse one of these in isolation. */
     let reuse =
       switch (settling) {
-      | Unsettled => standalone(~only_type, pass, def)
+      | Unsettled => only_type ? None : pass
       | Trying(_)
       | Settled(_) => None
       };
     switch (reuse) {
     | None =>
       let (b, m) = compute(m);
+      (b, m, finish(b));
+    | Some(pass) when has_items(def) =>
+      let (b, m) = compute(m);
+      let b = DefinitionWalk.container(~pass, ~ctx, ~key=Pat.rep_id(p), b);
       (b, m, finish(b));
     | Some(pass) =>
       let key = Pat.rep_id(p);

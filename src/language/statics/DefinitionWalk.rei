@@ -54,6 +54,10 @@ type source = {
 let has_items: Exp.t => bool;
 let standalone: (~only_type: bool, option(pass), Exp.t) => option(pass);
 
+/* Share an unchanged scope after rechecking a container and its exports. */
+let container:
+  (~pass: pass, ~ctx: Ctx.t, ~key: Id.t, let_binding) => let_binding;
+
 /* A binding's definition is checked on descent. Its pattern is finished
    with the actual uses in its scope on return. Only the latter needs to
    run again if the uses alone changed. */

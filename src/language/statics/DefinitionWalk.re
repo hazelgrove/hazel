@@ -70,6 +70,7 @@ type cache = {
   bindings: Id.Map.t(saved),
   statements: Id.Map.t(down(statement)),
   declarations: Id.Map.t(down(declaration)),
+  containers: Id.Map.t((Ctx.t, Ctx.t)),
   merged: Map.t,
   probes: Id.Map.t(unit),
 };
@@ -83,6 +84,7 @@ type pass = {
   mutable changed: list(Id.t),
   mutable statements: Id.Map.t(down(statement)),
   mutable declarations: Id.Map.t(down(declaration)),
+  mutable containers: Id.Map.t((Ctx.t, Ctx.t)),
   parents: PhysMemo.t(Info.ancestors, (Info.ancestors, bool)),
 };
 
@@ -329,22 +331,36 @@ let map_declaration = (~parents, retail, a: declaration) => {
 
 /* If a new analysis exported the same entries, keep the context itself.
    This is what lets the next item skip even looking at its dependencies. */
-let share_scope = (old: saved, ctx: Ctx.t, b: let_binding) => {
-  let prior = old.down;
-  if (phys_equal(ctx.entries, prior.ctx.entries)
-      && Poly.equal(ctx.use_mode, prior.ctx.use_mode)
+let share_scope = (before: Ctx.t, scope: Ctx.t, ctx: Ctx.t, b: let_binding) =>
+  if (phys_equal(ctx.entries, before.entries)
+      && Poly.equal(ctx.use_mode, before.use_mode)
       && List.equal(
            FloatLitBits.same_entry,
            Ctx.added_bindings(b.ctx_scope, ctx).entries,
-           Ctx.added_bindings(prior.binding.ctx_scope, prior.ctx).entries,
+           Ctx.added_bindings(scope, before).entries,
          )) {
     {
       ...b,
-      ctx_scope: prior.binding.ctx_scope,
+      ctx_scope: scope,
     };
   } else {
     b;
   };
+
+/* A container is always recomputed. If its exports agree, keep their
+   identity too: otherwise each following member has to trace every type
+   alias back through all the preceding modules. */
+let container = (~pass, ~ctx, ~key, binding: let_binding) => {
+  let b =
+    Option.value_map(
+      Id.Map.find(pass.previous.containers, key),
+      ~default=binding,
+      ~f=((before, scope)) =>
+      share_scope(before, scope, ctx, binding)
+    );
+  pass.containers =
+    Id.Map.set(pass.containers, ~key, ~data=(ctx, b.ctx_scope));
+  b;
 };
 
 /* A chain's pending rules live on the heap. Each step asks for the
@@ -403,7 +419,7 @@ let prepare = (~pass, ~ctx, ~ancestors, ~key, source, m, compute, finish) => {
         let (binding, infos) = compute(m);
         let binding =
           Option.value_map(old, ~default=binding, ~f=s =>
-            share_scope(s, ctx, binding)
+            share_scope(s.down.ctx, s.down.binding.ctx_scope, ctx, binding)
           );
         (binding, infos);
       },
@@ -492,6 +508,7 @@ let start = (~previous, ~probe_ids) => {
         bindings: Id.Map.empty,
         statements: Id.Map.empty,
         declarations: Id.Map.empty,
+        containers: Id.Map.empty,
         merged: Map.empty,
         probes: probe_ids,
       }
@@ -513,6 +530,7 @@ let start = (~previous, ~probe_ids) => {
     changed: [],
     statements: Id.Map.empty,
     declarations: Id.Map.empty,
+    containers: Id.Map.empty,
     parents: PhysMemo.create(),
   };
   pass;
@@ -526,6 +544,7 @@ let finish = (~probe_ids, pass, m) => {
       bindings: pass.bindings,
       statements: pass.statements,
       declarations: pass.declarations,
+      containers: pass.containers,
       merged,
       probes: probe_ids,
     },
