@@ -1658,9 +1658,22 @@ let gen_unknown_constructor = rs => {
     Gen.bool(rs) ? ("let n = None@<?> in ", "n") : ("", "None@<?>");
   let some = "Some@<?>(" ++ payload ++ ")";
   let (x, y) = Gen.bool(rs) ? (empty, some) : (some, empty);
+  /* Both branches typecheck at ?. Run the one that fits the actual
+     argument, so whichever use is checked first cannot fix its type. */
+  let n = Int.to_string(Gen.int_bound(20, rs));
+  let (k, value) = Gen.bool(rs) ? ("true", n) : ("false", "\"text\"");
+  let dynamic = (scrutinee, arg) =>
+    "let f = fun (k, u) -> case "
+    ++ scrutinee
+    ++ " | Some(v) => if k then string_of_int(v) else v ++ \"!\" | None => \"\" end in f("
+    ++ k
+    ++ ", "
+    ++ arg
+    ++ ")";
   prefix
   ++ Gen.oneof_list(
        [
+         dynamic("Some@<?>(u)", value),
          x ++ " :: [" ++ y ++ "]",
          "[" ++ x ++ "] @ [" ++ y ++ "]",
          "[[" ++ x ++ "], [" ++ y ++ "]]",

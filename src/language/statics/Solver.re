@@ -711,6 +711,9 @@ let solve =
     switch (find(id)) {
     | None
     | Some((_, { is: Failed(_) | SameAs(_), _ })) => ()
+    /* A given ? is already an answer. Uses of the result (including
+       pattern variables) cannot specialize the argument it came from. */
+    | Some((_, { is: Bound(given), _ })) when is_unsought(given) => ()
     | Some((id, { is: Free | Bound(_), _ } as cell)) =>
       switch (ty.term) {
       | Unknown(Open(other, [])) when Option.is_some(find(other)) =>
