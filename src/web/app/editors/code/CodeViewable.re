@@ -49,30 +49,33 @@ let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   );
 };
 
+let shown_types = (~globals: Globals.t, ctx, tys: list(Language.Typ.t)) =>
+  globals.settings.core.show_implicit_quantifiers
+    ? tys : List.map(tys, ~f=Language.ImplicitQuantification.shown_type(ctx));
+
+let names_beside = (~globals, ctx, tys: list(Language.Typ.t)) =>
+  Language.Typ.names_beside(ctx, shown_types(~globals, ctx, tys));
+
 let view_typ_shown =
     (
       ~globals: Globals.t,
       ~settings: ExpToSegment.Settings.t,
       ~ctx: Language.Ctx.t,
       ~together: list(Language.Typ.t),
-      ~beside: Lazy.t(list(Language.Typ.t))=lazy([]),
+      ~beside: option(Language.Typ.names)=?,
       ~link: Id.t => list(Virtual_dom.Vdom.Attr.t)=_ => [],
       ~left_out: list(Language.TyVar.t),
       typ: Language.Typ.t,
     )
     : Node.t => {
-  let shown_types = tys =>
-    globals.settings.core.show_implicit_quantifiers
-      ? tys
-      : List.map(tys, ~f=Language.ImplicitQuantification.shown_type(ctx));
   let (segment, vars) =
     TypToSegment.typ_to_segment_shown(
       ~settings,
       ~show=
         Language.Typ.show_vars_in(
           ~ctx,
-          ~beside=Lazy.map(beside, ~f=shown_types),
-          shown_types(together),
+          ~beside?,
+          shown_types(~globals, ctx, together),
         ),
       typ,
     );

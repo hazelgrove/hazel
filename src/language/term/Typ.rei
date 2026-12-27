@@ -327,6 +327,10 @@ type shown_var = {
   site: option(Id.t),
 };
 
+/* The names of the type variables in types that are shown near each other
+   (names_beside). */
+type names;
+
 /* [ty] as it is shown to somebody, in an error message, the inspector, a probe or
    a result: with `…` in place of what lies deep in it, if it is far longer
    written out than what is held of it. A type is held as a graph, and one that
@@ -354,12 +358,17 @@ let cut_mark: TyVar.t;
    replace_temp gives them, and of ids an earlier node holds, as
    uniquify_ids does: the function returns the type with them, which the
    map names. No two variables of ctx look alike in [tys], nor one of them and one
-   that nothing binds. [beside]: types that are shown near them, each by itself,
-   as the rows of the context panel: they are not cut at one level, but their
-   variables are told apart as well, alike for each of them. */
+   that nothing binds. [beside]: the names of all that is shown near them, which
+   the variables are told apart from as well. Given [tys], it works that out
+   once for all the types that it then shows. */
 let show_vars_in:
-  (~ctx: Ctx.t=?, ~beside: Lazy.t(list(t))=?, list(t), t) =>
-  (t, Id.Map.t(shown_var));
+  (~ctx: Ctx.t=?, ~beside: names=?, list(t), t) => (t, Id.Map.t(shown_var));
+
+/* The names of types that are shown near each other where the ctx is in scope,
+   each by itself, as the rows of the context panel: they are not cut at one
+   level, but a variable is told apart from those of the others, and alike in
+   each. Worked out once, when a type first needs it. */
+let names_beside: (Ctx.t, list(t)) => names;
 
 /* The variable a type is, if it is one. */
 let var_of: t => option(TyVar.t);

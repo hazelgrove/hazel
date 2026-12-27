@@ -1846,10 +1846,10 @@ type var_occurrence = {
   shadowed: bool,
 };
 
-/* show_vars_in, for types in the form they are displayed in. */
-let show_vars_in_displayed =
-    (~ctx: Ctx.t=Ctx.empty, ~beside: Lazy.t(list(t)), tys: list(t))
-    : (t => (t, Id.Map.t(shown_var))) => {
+/* The type variables of a type that is shown together with [tys] where [ctx] is
+   in scope, all in the form they are displayed in. */
+let occurrences_among =
+    (ctx: Ctx.t, tys: list(t)): (t => list(var_occurrence)) => {
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
   /* The names in the types that nothing binds. */
@@ -2001,111 +2001,220 @@ let show_vars_in_displayed =
       )
       |> ignore
     );
-  let in_all_types =
-    lazy(List.concat_map(Lazy.force(beside) @ tys, ~f=occurrences(ctx)));
-  /* A tag shows the start of its site's id: three characters, or as many
-     more as tell apart the sites tagged under one written name. */
-  let site_tag =
+  occurrences(ctx);
+};
+
+/* A variable, and the id that it is bound under. */
+type binding = (TyVar.t, option(Id.t));
+
+/* The tags of shadowed bindings that have no site. */
+type primes = {
+  /* By the written name of the variable. */
+  tags: String.Map.t(list((binding, string))),
+  /* The names with their tags. */
+  given: String.Set.t,
+};
+
+/* What tells the variables apart in types that are shown near each other. Each
+   part is found when it is first needed, and once for all of them. */
+type names = {
+  /* The names in the types and in ctx, which none with primes may be. */
+  taken: Lazy.t(String.Set.t),
+  /* The primes of what the types do not bind themselves. */
+  primes: Lazy.t(primes),
+  /* The sites that tags show, each with its written name. */
+  tagged: Lazy.t(Id.Map.t(string)),
+  site_tag: Lazy.t(Id.t => string),
+};
+
+let binding_of = ({ var, bound_at, _ }: var_occurrence): binding => (
+  var,
+  bound_at,
+);
+
+let find_primes = (primes: primes, (x, id): binding): option(string) =>
+  Option.bind(Map.find(primes.tags, TyVar.written(x)), ~f=tags =>
+    List.Assoc.find(tags, (x, id), ~equal=((x, id), (x', id')) =>
+      TyVar.equal(x, x') && Option.equal(Id.equal, id, id')
+    )
+  );
+
+/* [primes], and those of each of these occurrences that has none yet and is
+   shadowed without a [site]. */
+let add_primes =
+    (
+      ~taken: string => bool,
+      ~site: Id.t => option(Id.t),
+      primes: primes,
+      occurrences: list(var_occurrence),
+    )
+    : primes =>
+  List.fold(
+    occurrences,
+    ~init=primes,
+    ~f=(primes, occurrence) => {
+      let binding = binding_of(occurrence);
+      if (!occurrence.shadowed
+          || Option.is_some(Option.bind(occurrence.bound_at, ~f=site))
+          || Option.is_some(find_primes(primes, binding))) {
+        primes;
+      } else {
+        let written = TyVar.written(occurrence.var);
+        let rec free_tag = tag =>
+          taken(written ++ tag) || Set.mem(primes.given, written ++ tag)
+            ? free_tag(tag ++ "'") : tag;
+        let tag = free_tag("'");
+        {
+          tags:
+            Map.add_multi(primes.tags, ~key=written, ~data=(binding, tag)),
+          given: Set.add(primes.given, written ++ tag),
+        };
+      };
+    },
+  );
+
+/* A tag shows the start of its site's id: three characters, or as many
+   more as tell apart the sites tagged under one written name. */
+let tag_of_sites = (tagged: Id.Map.t(string)): (Id.t => string) => {
+  let start = (len, id) => String.prefix(Id.to_string(id), len);
+  let tells_apart = len =>
+    !
+      List.contains_dup(
+        List.map(Id.Map.to_alist(tagged), ~f=((id, written)) =>
+          written ++ "~" ++ start(len, id)
+        ),
+        ~compare=String.compare,
+      );
+  let rec from = len => tells_apart(len) ? len : from(len + 1);
+  start(from(3));
+};
+
+let no_names: names = {
+  taken: lazy(String.Set.empty),
+  primes:
     lazy({
-      let tagged =
-        Lazy.force(in_all_types)
-        |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
-             switch (bound_at) {
-             | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
-               Some((TyVar.written(var), id))
-             | Some(_)
-             | None => None
-             }
-           )
-        |> List.dedup_and_sort(~compare=((_, id), (_, id')) =>
-             Id.compare(id, id')
-           );
-      let start = (len, id) => String.prefix(Id.to_string(id), len);
-      let tells_apart = len =>
-        !
-          List.contains_dup(
-            List.map(tagged, ~f=((written, id)) =>
-              written ++ "~" ++ start(len, id)
-            ),
-            ~compare=String.compare,
-          );
-      let rec from = len => tells_apart(len) ? len : from(len + 1);
-      start(from(3));
+      tags: String.Map.empty,
+      given: String.Set.empty,
+    }),
+  tagged: lazy(Id.Map.empty),
+  site_tag: lazy(tag_of_sites(Id.Map.empty)),
+};
+
+/* A binder's id is a site only if the program holds it: not the temporary id,
+   nor a builtin's, nor an implicit quantifier's. */
+let site_of_id = (id: Id.t): option(Id.t) =>
+  Option.some_if(!Id.equal(id, Id.invalid) && !Id.is_implicit(id), id);
+
+/* The names of types with these occurrences where [ctx] is in scope, which are
+   shown near those of [beside]. */
+let names_of_occurrences =
+    (~beside: names, ctx: Ctx.t, occurrences: Lazy.t(list(var_occurrence)))
+    : names => {
+  let taken =
+    lazy({
+      let of_ctx =
+        List.filter_map(
+          ctx.entries,
+          ~f=
+            fun
+            | Ctx.TVarEntry({ name, _ }) => Some(TyVar.written(name))
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | LivelitEntry(_) => None,
+        );
+      let of_types =
+        List.map(Lazy.force(occurrences), ~f=({ var, _ }) =>
+          TyVar.written(var)
+        );
+      List.fold(
+        of_ctx @ of_types,
+        ~init=Lazy.force(beside.taken),
+        ~f=Set.add,
+      );
     });
+  /* What a type does not bind itself is one variable in all the types, by its id
+     in ctx. A binder in a type is not: its id can have been lost, and then
+     differs each time it is shown (minted). */
+  let is_from_outside = ({ var, bound_at, _ }) =>
+    Option.equal(Id.equal, bound_at, Ctx.lookup_tvar_id(ctx, var));
+  let own_tagged =
+    lazy(
+      List.filter_map(
+        Lazy.force(occurrences), ~f=({ var, bound_at, shadowed, _ }) =>
+        switch (bound_at) {
+        | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
+          Some((id, TyVar.written(var)))
+        | Some(_)
+        | None => None
+        }
+      )
+    );
+  let tagged =
+    lazy(
+      List.fold(
+        Lazy.force(own_tagged),
+        ~init=Lazy.force(beside.tagged),
+        ~f=(tagged, (id, written)) =>
+        Id.Map.set(tagged, ~key=id, ~data=written)
+      )
+    );
+  {
+    taken,
+    /* What ctx binds before what nothing does. */
+    primes:
+      lazy({
+        let (of_ctx, free) =
+          List.filter(Lazy.force(occurrences), ~f=is_from_outside)
+          |> List.partition_tf(~f=({ bound_at, _ }) =>
+               Option.is_some(bound_at)
+             );
+        add_primes(
+          ~taken=name => Set.mem(Lazy.force(taken), name),
+          ~site=site_of_id,
+          Lazy.force(beside.primes),
+          of_ctx @ free,
+        );
+      }),
+    tagged,
+    site_tag:
+      lazy(
+        List.for_all(Lazy.force(own_tagged), ~f=((id, _)) =>
+          Id.Map.mem(Lazy.force(beside.tagged), id)
+        )
+          ? Lazy.force(beside.site_tag) : tag_of_sites(Lazy.force(tagged))
+      ),
+  };
+};
+
+/* show_vars_in, for types in the form they are displayed in. */
+let show_vars_in_displayed =
+    (~ctx: Ctx.t, ~beside: names, tys: list(t))
+    : (t => (t, Id.Map.t(shown_var))) => {
+  let occurrences = occurrences_among(ctx, tys);
+  let names =
+    names_of_occurrences(
+      ~beside,
+      ctx,
+      lazy(List.concat_map(tys, ~f=occurrences)),
+    );
   /* How each of a type's variables shows, [site] giving where the program
      binds what the type or ctx binds under an id. */
   let show =
       (~site: Id.t => option(Id.t), occurrences: list(var_occurrence))
       : list((Id.t, shown_var)) => {
-    let site_of = ({ bound_at, _ }) => Option.bind(bound_at, ~f=site);
-    let binding = ({ var, bound_at, _ }) => (var, bound_at);
-    let same_binding = ((x, id), (x', id')) =>
-      TyVar.equal(x, x') && Option.equal(Id.equal, id, id');
-    /* Whether a name, which can have primes of its own, is taken: by a
-       variable in the types shown, or by one in ctx. */
-    let is_taken = (name: string): bool => {
-      let is_name = x => String.equal(TyVar.written(x), name);
-      List.exists(occurrences @ Lazy.force(in_all_types), ~f=({ var, _ }) =>
-        is_name(var)
-      )
-      || List.exists(
-           ctx.entries,
-           ~f=
-             fun
-             | Ctx.TVarEntry({ name, _ }) => is_name(name)
-             | VarEntry(_)
-             | ConstructorEntry(_)
-             | LivelitEntry(_) => false,
+    let taken = name =>
+      Set.mem(Lazy.force(names.taken), name)
+      || List.exists(occurrences, ~f=({ var, _ }) =>
+           String.equal(TyVar.written(var), name)
          );
-    };
-    let rec free_tag = (written: string, given: list(string), tag: string) =>
-      is_taken(written ++ tag)
-      || List.mem(given, written ++ tag, ~equal=String.equal)
-        ? free_tag(written, given, tag ++ "'") : tag;
-    let has_primes = occurrence =>
-      occurrence.shadowed && Option.is_none(site_of(occurrence));
-    /* What a type does not bind itself is one variable in all the types shown
-       together, by its id in ctx. A binder in a type is not: its id can have been
-       lost, and then differs each time it is shown (minted). */
-    let is_from_outside = ({ var, bound_at, _ }) =>
-      Option.equal(Id.equal, bound_at, Ctx.lookup_tvar_id(ctx, var));
-    /* The tag of each shadowed binding with no site: first of those that all the
-       types share, so that they have the same tag in each and no two have one
-       (what ctx binds before what nothing does), and then of those of this type. */
-    let primed =
-      List.exists(occurrences, ~f=has_primes)
-        ? {
-          let (of_ctx, free) =
-            List.filter(Lazy.force(in_all_types), ~f=is_from_outside)
-            |> List.partition_tf(~f=({ bound_at, _ }) =>
-                 Option.is_some(bound_at)
-               );
-          of_ctx @ free @ occurrences;
-        }
-        : [];
+    /* First those that all the types share, so that they have the same tag in
+       each and no two have one, and then those of this type's own binders. */
     let primes =
-      List.fold(primed, ~init=[], ~f=(primes, occurrence) =>
-        !has_primes(occurrence)
-        || List.Assoc.mem(primes, binding(occurrence), ~equal=same_binding)
-          ? primes
-          : [
-            (
-              binding(occurrence),
-              free_tag(
-                TyVar.written(occurrence.var),
-                List.map(primes, ~f=(((x, _), tag)) =>
-                  TyVar.written(x) ++ tag
-                ),
-                "'",
-              ),
-            ),
-            ...primes,
-          ]
-      );
+      lazy(add_primes(~taken, ~site, Lazy.force(names.primes), occurrences));
     List.map(
       occurrences,
       ~f=occurrence => {
-        let site = site_of(occurrence);
+        let site = Option.bind(occurrence.bound_at, ~f=site);
         (
           occurrence.node,
           {
@@ -2114,13 +2223,10 @@ let show_vars_in_displayed =
             tag:
               switch (occurrence.shadowed, site) {
               | (false, Some(_) | None) => None
-              | (true, Some(id)) => Some("~" ++ Lazy.force(site_tag, id))
+              | (true, Some(id)) =>
+                Some("~" ++ Lazy.force(names.site_tag, id))
               | (true, None) =>
-                List.Assoc.find(
-                  primes,
-                  binding(occurrence),
-                  ~equal=same_binding,
-                )
+                find_primes(Lazy.force(primes), binding_of(occurrence))
               },
             site,
           },
@@ -2155,19 +2261,12 @@ let show_vars_in_displayed =
         ty,
       )
       |> uniquify_ids;
-    /* A binder's id is a site only if the program holds it: not the
-       temporary id, nor a builtin's, nor an implicit quantifier's. A
-       repeated binder's site is that of the binder it repeats. */
+    /* A repeated binder's site is that of the binder it repeats. */
     let site = id => {
       let id = Option.value(Id.Map.find(repeats, id), ~default=id);
-      Option.some_if(
-        !Id.equal(id, Id.invalid)
-        && !Id.is_implicit(id)
-        && !Id.Set.mem(minted^, id),
-        id,
-      );
+      Id.Set.mem(minted^, id) ? None : site_of_id(id);
     };
-    (ty, Id.Map.of_list(show(~site, occurrences(ctx, ty))));
+    (ty, Id.Map.of_list(show(~site, occurrences(ty))));
   };
 };
 
@@ -2861,18 +2960,23 @@ let rec cut_below = (levels: int, ty: t): t => {
 let fewest_levels = (tys: list(t)): option(int) =>
   List.filter_map(tys, ~f=shown_levels) |> List.min_elt(~compare=Int.compare);
 
-let cut_outer = (~among: list(t)=[], ty: t): t =>
-  switch (shown_levels(ty)) {
-  | None => ty
-  | Some(levels) =>
-    let levels =
-      Option.value_map(
-        fewest_levels(among),
-        ~default=levels,
-        ~f=min(levels),
-      );
-    cut_below(levels, ty);
-  };
+/* Given [among], looks at those types once for all that it then cuts. */
+let cut_outer = (~among: list(t)): (t => t) => {
+  let fewest = lazy(fewest_levels(among));
+  ty =>
+    switch (shown_levels(ty)) {
+    | None => ty
+    | Some(levels) =>
+      cut_below(
+        Option.value_map(
+          Lazy.force(fewest),
+          ~default=levels,
+          ~f=min(levels),
+        ),
+        ty,
+      )
+    };
+};
 
 /* Types nested inside non-type terms (Sig, ProofOf, MultiHole) are skipped by
    parts/cut_below; cut them too once the outer type itself is small. */
@@ -2881,15 +2985,17 @@ let cut_nested_terms = (ty: t): t =>
     ? map_term(
         ~f_typ=
           (continue, t) => {
-            let t = phys_equal(t, ty) ? t : cut_outer(t);
+            let t = phys_equal(t, ty) ? t : cut_outer(~among=[], t);
             TermBase.holds_other_terms(t) ? continue(t) : t;
           },
         ty,
       )
     : ty;
 
-let cut_to_show = (~among: list(t)=[], ty: t): t =>
-  cut_outer(~among, ty) |> cut_nested_terms;
+let cut_to_show = (~among: list(t)=[]): (t => t) => {
+  let cut = cut_outer(~among);
+  ty => cut_nested_terms(cut(ty));
+};
 
 /* What a type application is of, under all its arguments, and these, the first
    given first: `T` and `[(a, b), c]` for `T(a, b)(c)`. Argument groups stay
@@ -3186,19 +3292,28 @@ let as_displayed = (ty: t): t =>
    under a binder that shadows it, and as both steps repeat nodes, each copy of
    which is to have ids of its own. */
 let show_vars_in =
-    (~ctx: option(Ctx.t)=?, ~beside=lazy([]), tys: list(t))
+    (~ctx: Ctx.t=Ctx.empty, ~beside=no_names, tys: list(t))
     : (t => (t, Id.Map.t(shown_var))) => {
   let among = List.map(tys, ~f=as_displayed);
-  let beside =
-    Lazy.map(beside, ~f=List.map(~f=ty => cut_to_show(as_displayed(ty))));
-  let show =
-    show_vars_in_displayed(
-      ~ctx?,
-      ~beside,
-      List.map(among, ~f=cut_to_show(~among)),
-    );
-  ty => show(cut_to_show(~among, as_displayed(ty)));
+  let cut = cut_to_show(~among);
+  let show = show_vars_in_displayed(~ctx, ~beside, List.map(among, ~f=cut));
+  ty => show(cut(as_displayed(ty)));
 };
+
+let names_beside = (ctx: Ctx.t, tys: list(t)): names =>
+  names_of_occurrences(
+    ~beside=no_names,
+    ctx,
+    lazy(
+      List.concat_map(
+        tys,
+        ~f=ty => {
+          let ty = cut_to_show(as_displayed(ty));
+          occurrences_among(ctx, [ty], ty);
+        },
+      )
+    ),
+  );
 
 /* The normal forms [normalize] has found, by the type object: what a name
    stands for is one object, and so is an argument wherever it was put. Each is

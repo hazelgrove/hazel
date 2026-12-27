@@ -15,27 +15,25 @@ let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 /* The types that the panel shows of these entries, in whose rows a name is to
    mean one variable. */
 let types_of = (ctx: Language.Ctx.t, entries: list(Language.Ctx.entry)) =>
-  lazy(
-    List.filter_map(entries, ~f=entry =>
-      switch (entry) {
-      | VarEntry({ typ, _ })
-      | LivelitEntry({ expansion_t: typ, _ })
-      | TVarEntry({ kind: Singleton(typ), _ }) => Some(typ)
-      | ConstructorEntry({ typ, _ }) =>
-        Some(
-          Language.ImplicitQuantification.shown_type(
-            ~of_constructor=true,
-            ctx,
-            typ,
-          ),
-        )
-      | TVarEntry({ kind: Abstract | Called(_), _ }) => None
-      }
-    )
+  List.filter_map(entries, ~f=entry =>
+    switch (entry) {
+    | VarEntry({ typ, _ })
+    | LivelitEntry({ expansion_t: typ, _ })
+    | TVarEntry({ kind: Singleton(typ), _ }) => Some(typ)
+    | ConstructorEntry({ typ, _ }) =>
+      Some(
+        Language.ImplicitQuantification.shown_type(
+          ~of_constructor=true,
+          ctx,
+          typ,
+        ),
+      )
+    | TVarEntry({ kind: Abstract | Called(_), _ }) => None
+    }
   );
 
 /* [ctx]: the context that the panel shows, which [entry] is in. [beside]: the
-   types in all its rows. */
+   names in all its rows. */
 let context_entry_view =
     (~globals, ~ctx: Language.Ctx.t, ~beside, entry: Language.Ctx.entry)
     : Node.t => {
@@ -190,7 +188,8 @@ let ctx_sorts_view = (~globals, ctx: Language.Ctx.t): list(Node.t) => {
     ).
       entries
     |> List.rev;
-  let beside = types_of(ctx, entries);
+  let beside =
+    CodeViewable.names_beside(~globals, ctx, types_of(ctx, entries));
   List.map(entries, ~f=context_entry_view(~globals, ~ctx, ~beside));
 };
 

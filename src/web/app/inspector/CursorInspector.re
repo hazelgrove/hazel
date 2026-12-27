@@ -247,7 +247,7 @@ let view_type =
         ~globals,
         ~settings=code_view_settings,
         ~together=Option.value(together, ~default=[typ]),
-        ~beside=lazy([]),
+        ~beside=?None,
         ~link,
       ),
     typ,
