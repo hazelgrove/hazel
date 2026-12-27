@@ -660,8 +660,8 @@ module Local = {
        full remold/regrout each), so cost is quadratic in chunk size:
        ~0.3s at 500 chars, ~0.8s at 1000, ~8s at 3700 (measured on the
        graph-livelit module). It runs on the UI thread, so an oversized
-       chunk reads as a hung editor. Only menhir-refused chunks land here
-       (the fast path is uncapped), so the cap trades a rare multi-second
+       chunk reads as a hung editor. Only the typing path is capped
+       (even a successful parse can give other forms), trading a multi-second
        stall against refusing the edit outright; 3000 chars is a ~5s
        worst case. */
     let max_chunk_chars = 3000;
@@ -832,12 +832,19 @@ module Local = {
               ~root,
               String.strip(core),
             )
-            |> Option.bind(
-                 ~f=
-                   FastParse.as_typed(
-                     ~place=Insert.place(z, ~root=splice_root),
-                   ),
-               )
+            |> Option.bind(~f=segment => {
+                 let place = Insert.place(z, ~root=splice_root);
+                 /* The core starts after the removed separator, where
+                    the next member starts, outside the previous body. */
+                 let place =
+                   Option.is_none(lead_sep)
+                     ? place
+                     : {
+                       ...place,
+                       local: root,
+                     };
+                 FastParse.as_typed(~place, SpaceNormalize.go(segment));
+               })
           : None
       ) {
       | Some(segment)
@@ -849,8 +856,8 @@ module Local = {
           ),
         )
       | Some(segment) =>
-        /* Source tokens + formatting verbatim, molds from ExpToSegment +
-           splice-time remold. No size cap needed on this path. */
+        /* Keep the parsed tokens, separating any that typing would join.
+           No size cap needed on this path. */
         let sep_tile = (): Piece.t =>
           Tile({
             id: Id.mk(),
@@ -910,7 +917,7 @@ module Local = {
             ++ string_of_int(String.length(code))
             ++ " chars; limit "
             ++ string_of_int(max_chunk_chars)
-            ++ "): it failed the batch parse, and chunks this size stall the editor in the recovering parser."
+            ++ "). Recovering chunks this size can stall the editor."
             ++ parse_hint()
             ++ " Fix the syntax if the code was meant to be complete, or split the edit: insert a skeleton whose complex parts are holes (?), then fill each part with its own update_definition call — nested paths (\"f/helper\") and module member paths (\"M/view\") address the parts directly.",
           ),
