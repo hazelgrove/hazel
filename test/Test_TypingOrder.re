@@ -190,13 +190,17 @@ let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
 let settings = CoreSettings.on;
 let syntax = lazy(CachedSyntax.init(Zipper.init()));
 
-let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
+let perform_at = (~root, z: Zipper.t, a: Action.t): Zipper.t =>
   switch (
     Perform.go(
       ~settings,
       ~statics=CachedStatics.empty,
-      ~syntax=Lazy.force(syntax),
-      ~root=Exp,
+      ~syntax=
+        switch (a) {
+        | Move(Point(_)) => CachedSyntax.init(z)
+        | _ => Lazy.force(syntax)
+        },
+      ~root,
       a,
       {
         zipper: z,
@@ -207,6 +211,8 @@ let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
   | Ok(z) => z
   | Error(_) => z
   };
+
+let perform = perform_at(~root=Exp);
 
 /* What is projected, as its code. */
 let print =
@@ -1520,26 +1526,44 @@ type fault =
   | Stale_holes
   | Read_otherwise;
 
-/* What is wrong with a program just edited, whatever it says: broken or not,
-   it has the text it should have, a term, and every tile the mold of its
-   place. */
-let fault_of = (text, z): option(fault) => {
-  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let remolded = Segment.remold_deep(seg, Exp);
-  let concave = Nib.Shape.concave();
-  if (!String.equal(print(seg), text)) {
-    Some(Other_text(print(seg)));
-  } else if (!EditingPrelude.equal_segment(seg, remolded)) {
+/* A second pass on the same pieces must preserve even the sorts, the
+   placement of holes among spaces and the spaces owed. Only the IDs of
+   newly made holes can differ. */
+let unsettled = (~root, seg) => {
+  let without_grout_ids =
+    Zipper.MapPiece.of_segment(
+      fun
+      | Grout(g) => [
+          Grout({
+            ...g,
+            id: Id.invalid,
+          }),
+        ]
+      | p => [p],
+    );
+  let outside = Nib.Shape.concave();
+  if (!Poly.equal(seg, Segment.remold_deep(seg, root))) {
     Some(Stale_molds);
   } else if (!
-               EditingPrelude.equal_segment(
-                 holes_first(seg),
-                 holes_first(Segment.regrout((concave, concave), seg)),
+               Poly.equal(
+                 without_grout_ids(seg),
+                 without_grout_ids(
+                   Segment.regrout((outside, outside), seg),
+                 ),
                )) {
     Some(Stale_holes);
   } else {
-    let _: MakeTerm.t = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     None;
+  };
+};
+
+let fault_of = (text, z): option(fault) => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  if (!String.equal(print(seg), text)) {
+    Some(Other_text(print(seg)));
+  } else {
+    let _: MakeTerm.t = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    unsettled(~root=Exp, seg);
   };
 };
 
@@ -1912,16 +1936,115 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
   (text, edit);
 };
 
+/* A later edit can change a tile before the caret. Start some runs
+   beside such a tile, then allow further edits on the same zipper. */
+let before_caret: list((Sort.t, string, list(Action.t))) = {
+  let point = (row, col) =>
+    Action.Move(Point(Util.Point.mk(~row, ~col), None));
+  let delete = Action.Destruct(Local(Right, ByChar));
+  [
+    (Sort.Exp, "(a\n1)", [point(1, 0), Insert("=")]),
+    (Exp, "(a\n= 1)", [point(1, 2), delete]),
+    (
+      Exp,
+      "x\nth 2",
+      [point(1, 0), Insert("#"), Insert("c"), Insert("#")],
+    ),
+    (
+      Exp,
+      "module M : { module N : { type T; let x : T le } }",
+      [point(0, 47), Insert("t")],
+    ),
+    (
+      Mod,
+      "let f = 1 in f(2)",
+      [
+        point(0, 10),
+        Select(Resize(Line(Right))),
+        Select(Resize(Local(Left, ByChar))),
+        delete,
+      ],
+    ),
+  ];
+};
+
+let gen_actions = (~size) => {
+  open QCheck.Gen;
+  let* (root, text, first) =
+    oneof([
+      oneof_list(before_caret),
+      {
+        let* (kind, root) = oneof_list([(M, Sort.Mod), (E, Exp)]);
+        let* tree = gen_tree(kind, size);
+        let+ left = int_bound(12);
+        (
+          root,
+          text_of(tree),
+          List.init(left, ~f=_ => Action.Move(Local(Left, ByToken))),
+        );
+      },
+    ]);
+  let+ edits = list_size(int_range(1, 8), int_bound(1000000));
+  (
+    root,
+    text,
+    first @ List.map(edits, ~f=Test_RoundtripFuzz.wide_action_of),
+  );
+};
+
+let check_actions = ((root, text, actions)) => {
+  let step = (z, a) => {
+    let z = perform_at(~root, z, a);
+    let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+    switch (unsettled(~root, seg)) {
+    | None => z
+    | Some(fault) =>
+      QCheck.Test.fail_reportf(
+        "stale %s after %s in %S",
+        Poly.equal(fault, Stale_molds) ? "molds" : "holes",
+        Action.show(a),
+        print(seg),
+      )
+    };
+  };
+  let z =
+    String.fold(text, ~init=Zipper.init(), ~f=(z, c) =>
+      step(z, Insert(String.of_char(c)))
+    );
+  ignore(List.fold(actions, ~init=z, ~f=step));
+  true;
+};
+
 let no_faults = {
-  let cases = size => QCheck.make(gen_edit(~size), ~print=show_edit);
+  let cases = size => {
+    QCheck.Gen.(
+      QCheck.make(
+        oneof_weighted([
+          (5, gen_edit(~size) >|= (e => `Edit(e))),
+          (1, gen_actions(~size) >|= (a => `Actions(a))),
+        ]),
+        ~print=
+          fun
+          | `Edit(e) => show_edit(e)
+          | `Actions(root, text, actions) =>
+            Printf.sprintf(
+              "%s %S: %s",
+              Sort.show(root),
+              text,
+              Test_RoundtripFuzz.show_actions(actions),
+            ),
+      )
+    );
+  };
   QuickAndSlow.law(
-    ~quick=6,
-    ~count=5000,
+    ~quick=4,
+    ~count=6000,
     ~slow_cases=cases(6),
     "leave no stale molds or holes",
-    cases(4),
-    ((text, edit)) =>
-    Option.is_none(fault_after(text, edit))
+    cases(3),
+    fun
+    | `Edit(text, edit) => Option.is_none(fault_after(text, edit))
+    | `Actions(a) => check_actions(a),
   );
 };
 
