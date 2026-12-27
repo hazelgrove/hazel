@@ -427,6 +427,7 @@ module Update = {
 
   let update =
       (~globals: Globals.t, ~schedule_action, ~schedule_global, action, model) => {
+    let evaluating = Option.is_some(WorkerClient.latest_request^);
     let updated =
       update_model(
         ~globals,
@@ -436,7 +437,21 @@ module Update = {
         model,
       );
     Store.save_left(~from=model, updated.model);
-    updated;
+    /* Slide switches cancel the worker during update, before calculate
+       queues the next batch. Even choosing the same slide can cancel it.
+       Any pending cells kept in this mode must ask again when shown. */
+    if (evaluating && Option.is_none(WorkerClient.latest_request^)) {
+      let retry = (cell: CellEditor.Model.t) => {
+        ...cell,
+        result: EvalResult.Model.ask_again(cell.result),
+      };
+      {
+        ...updated,
+        model: Model.map_editors(~cell=retry, updated.model),
+      };
+    } else {
+      updated;
+    };
   };
 
   let calculate =
