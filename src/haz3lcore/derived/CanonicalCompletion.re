@@ -2998,7 +2998,10 @@ let strip_edge_grout =
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
     : option(Segment.t) =>
-  if (List.exists(item, ~f=p => Option.is_some(Piece.is_tile(p)))) {
+  /* A projector alone is also a new operand. Even with no tiles to
+     remold, remove the junction grout of the old slot (type T then a
+     folded y on the next line). */
+  if (List.exists(item, ~f=p => !Piece.is_secondary(p) && !Piece.is_grout(p))) {
     Some(
       Segment.regrout(
         bounds(~follows),

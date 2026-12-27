@@ -1312,6 +1312,12 @@ let owed_space =
 /* edits after which an item alone was read otherwise than in its member */
 let edits = [
   (
+    "a folded member after an unfinished type",
+    "type T\ny",
+    (1, 1),
+    [Action.Project(SetIndicated(Specific(Fold)))],
+  ),
+  (
     "a `let` typed before the `in` of another, in a member's chain",
     "let b = let y = 1 in let x = 2 in 3;\nlet a = 1;",
     (0, 31),

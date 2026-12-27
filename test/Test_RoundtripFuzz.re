@@ -197,18 +197,19 @@ let wide_edit = n =>
   | _ => [wide_action_of(n)]
   };
 
-/* Edits of one of these programs: which, how many tokens from its end the
-   caret starts, and what each edit is drawn from. */
-let edits_of = (programs: array(string)) =>
+/* A starting program, how many tokens from its end, and a run of
+   edits. Shrink the run, not the arbitrary encoding of a single key. */
+let edits = (~steps=8, starts) =>
   QCheck.(
     triple(
-      int_bound(Array.length(programs) - 1),
+      starts,
       int_bound(24),
-      /* Shrink the list of edits. Shrinking an encoding by one simply
-         changes the action, often to the same one thousands of times. */
-      list_size(Gen.int_range(1, 8), no_shrink(int_bound(1000000))),
+      list_size(Gen.int_range(1, steps), no_shrink(int_bound(1000000))),
     )
   );
+
+let edits_of = (programs: array(string)) =>
+  edits(QCheck.int_bound(Array.length(programs) - 1));
 
 /* Choose the starting caret with the same token move as Move.go.
    No selection or edit yet. Going through [apply] here would compute
@@ -228,7 +229,7 @@ let rec position = (z, n) =>
 let edited =
     (
       ~root=Sort.Exp,
-      ~load=(~root, src) => Option.value_exn(Parser.to_zipper(~root, src)),
+      ~load=(~root, s) => CorpusUtil.typed_zipper(~root, s),
       ~observe=(_, _) => (),
       programs,
       ~edit: int => list(Action.t),
