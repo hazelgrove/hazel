@@ -1175,12 +1175,11 @@ let partition_segment =
          leave suggested indentation between the two breaks. */
       | Some(_)
           when
-            (absorb_empty_lines || List.is_empty(spaces))
-            && Option.value_map(
-                 List.hd(after_spaces),
-                 ~default=false,
-                 ~f=Piece.is_linebreak,
-               ) =>
+            Option.value_map(
+              List.hd(after_spaces),
+              ~default=false,
+              ~f=Piece.is_linebreak,
+            ) =>
         let current = List.rev([p, ...acc]);
         go(
           [(current, List.rev(incomplete_acc)), ...parts],
