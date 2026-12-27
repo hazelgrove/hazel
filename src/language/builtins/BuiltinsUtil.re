@@ -90,18 +90,12 @@ let form_of_builtin:
    the same ids in every process, and v5 so disjoint from Id.mk's v4 ones. */
 let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   let count = ref(0);
-  let stable = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    ...ann,
-    ids:
-      List.map(
-        ~f=
-          _ => {
-            incr(count);
-            Id.mk_str("builtin " ++ name ++ " " ++ string_of_int(count^));
-          },
-        ann.ids,
-      ),
+  let next = _ => {
+    incr(count);
+    Id.mk_str("builtin " ++ name ++ " " ++ string_of_int(count^));
   };
+  let stable = (tag: IdTagged.IdTag.t) =>
+    IdTagged.IdTag.with_ids(tag, List.map(tag.ids, ~f=next));
   TermTags.map(~types=Fn.id, stable, Exp.map_term, imp);
 };
 

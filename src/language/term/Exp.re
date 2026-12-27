@@ -696,10 +696,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       | [_, ..._]
       | [] => Id.mk()
       };
-    {
-      ...IdTagged.IdTag.mk_internal([id]),
-      lexeme: tag.lexeme,
-    };
+    IdTagged.IdTag.with_ids(~keep_source=false, tag, [id]);
   };
   (
     e => TermTags.map(~types=TypWalk.once_in_term, fresh, map_term, e),

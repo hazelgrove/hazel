@@ -846,6 +846,35 @@ let applied_tests = [
 ];
 
 let shown_var_tests = [
+  test_case("Unfinished types keep their missing delimiters", `Quick, () =>
+    List.iter(
+      [
+        (
+          "let p : proof_of (1 == 1 end = ? in (p, p)",
+          "(proof_of(1 == 1 end, proof_of(1 == 1 end)",
+        ),
+        (
+          "let p : proof_of if true then 1 end = ? in (p, p)",
+          "(proof_of if true then 1 end, proof_of if true then 1 end)",
+        ),
+        (
+          "theorem t = (1 == 1 in (t, t)",
+          "(proof_of(1 == 1 end, proof_of(1 == 1 end)",
+        ),
+        ("1 : [test a -> b]", "[test a -> b]"),
+        ("let p : proof_of x.(a end = ? in p", "proof_of x. (a end"),
+        ("let p : [(Int] = ? in (p, p)", "([(Int], [(Int])"),
+      ],
+      ~f=((src, expected)) => {
+        let ty =
+          Test_Statics_Prelude.(type_of(parse_exp(src))) |> Option.value_exn;
+        let show = Typ.show_vars_in([ty]);
+        let (seg, _) =
+          TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
+        check(string, src, expected, Printer.of_segment(~holes="?", seg));
+      },
+    )
+  ),
   test_case(
     "a signature's member is tagged at each of its uses",
     `Quick,

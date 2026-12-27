@@ -42,7 +42,8 @@ module IdTag = {
      copy/re-id operations (fast_copy, Exp.replace_all_ids, replace_temp).
      Two axes decide it:
      - id-bearing? secondary entries and incomplete masks reference ids,
-       so value copies must DROP them (or remap, which nothing needs yet);
+       so value copies drop them. A source copy renames the tiles in
+       incomplete along with the ids they describe (with_ids), since
        naively preserving them would duplicate ids one level down.
      - source- or value-meaning? lexeme is id-free and carries semantics
        into values (hole flavor, stuck unknown ops), so copies KEEP it;
@@ -86,11 +87,41 @@ module IdTag = {
   let is_temp = ({ ids, _ }: t): bool =>
     List.equal(Id.equal, ids, [Id.invalid]);
 
-  /* Replace an invalid temp id with a fresh id, preserving secondary */
-  let replace_temp = (tag: t): t => {
-    ...tag,
-    ids: is_temp(tag) ? [Id.mk()] : tag.ids,
-  };
+  /* Compute the new ids only once. A mask names one of these tiles,
+     or a tile held elsewhere (e.g. a sum argument holds its constructor's
+     parens mask). The latter keeps its key. Prefixes name pieces of the
+     original input, not the tile they complete. */
+  let with_ids = (~keep_source=true, tag: t, ids): t =>
+    if (!keep_source) {
+      {
+        ids,
+        secondary: empty_secondary,
+        incomplete: [],
+        lexeme: tag.lexeme,
+      };
+    } else {
+      let incomplete =
+        switch (tag.incomplete) {
+        | [] => []
+        | masks =>
+          let changes = List.zip_exn(tag.ids, ids);
+          List.map(
+            masks,
+            ~f=((id, mask)) => {
+              let renamed = List.Assoc.find(changes, id, ~equal=Id.equal);
+              (Option.value(renamed, ~default=id), mask);
+            },
+          );
+        };
+      {
+        ...tag,
+        ids,
+        incomplete,
+      };
+    };
+
+  let replace_temp = (tag: t): t =>
+    is_temp(tag) ? with_ids(tag, [Id.mk()]) : tag;
 
   /* Create annotation with specific ids and empty secondary.
      Use for internally-generated terms that don't touch surface syntax. */
@@ -257,23 +288,12 @@ let unwrap = (x: t('a)) => (
 let rep_id = ({ annotation: { ids, _ }, _ }: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 
-/* Copy term with a new id, discarding secondary.
-   Note: This discards secondary (formatting) information. If preserving
-   formatting through evaluation becomes important, this would need to
-   accept a source term and copy its secondary, or we'd need a variant
-   like fast_copy_with_secondary(id, source, term).
-   Also discards shard provenance: the new ids no longer reference the
-   original tiles. */
+/* A value copy, as in Exp.replace_all_ids. */
 let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
   incr(built);
   {
     term,
-    annotation: {
-      ids: [id],
-      secondary: IdTag.empty_secondary,
-      incomplete: [],
-      lexeme: annotation.lexeme,
-    },
+    annotation: IdTag.with_ids(~keep_source=false, annotation, [id]),
   };
 };
 

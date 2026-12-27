@@ -30,10 +30,7 @@ let map = (~types, ~keep_singletons=false, change, map_term, root) => {
   let f = (continue, node) => visit(continue, node, false);
   let f_eq = (tag: IdTagged.IdTag.t) =>
     switch (owner^) {
-    | Some(ids) => {
-        ...tag,
-        ids,
-      }
+    | Some(ids) => IdTagged.IdTag.with_ids(tag, ids)
     | None => change(tag)
     };
   let owns = (node, eq: IdTagged.IdTag.t) =>

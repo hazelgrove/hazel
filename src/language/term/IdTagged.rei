@@ -34,6 +34,10 @@ module IdTag: {
       secondary_runs
     ) =>
     t;
+  /* Replace tile ids in order, including the keys of their incomplete
+     masks. Supply one id per old id. With keep_source=false (a value
+     copy), drop secondary and masks and allow any number of new ids. */
+  let with_ids: (~keep_source: bool=?, t, list(Util.Id.t)) => t;
   let is_temp: t => bool;
   /* Replace an invalid temp id with a fresh id, preserving secondary */
   let replace_temp: t => t;

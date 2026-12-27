@@ -79,10 +79,8 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     seen := Id.Set.add(seen^, distinct);
     distinct;
   };
-  let change = (tag: IdTagged.IdTag.t) => {
-    ...tag,
-    ids: List.map(~f=distinct, tag.ids),
-  };
+  let change = (tag: IdTagged.IdTag.t) =>
+    IdTagged.IdTag.with_ids(tag, List.map(~f=distinct, tag.ids));
   let ty =
     TermTags.map(~types=Fn.id, ~keep_singletons=true, change, map_term, ty);
   (ty, replaced^);
