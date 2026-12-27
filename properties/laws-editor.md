@@ -49,3 +49,26 @@ Locations are relative to `test/`. A pair of counts gives the quick and addition
 **Inputs.** 300 expression or derivation roots, 2–14 token and gap pairs (Test_ParserPieces.re:173–234), random manual probes plus one orphan, plain, attempted left selection or a comment or `+ 2` buffer (758–802).  
 **Exceptions.** Missing selection falls back to plain. Orphans drop out of the expected probes. Printer.re:105–115 under `src/haz3lcore/zipper` erases buffers. Segment.re:1677–85 includes projector syntax.  
 **For us.** Readable no, the observations at 804–835 depend on hidden printer and ID traversal rules | Claims more at 728, disjointness does not establish consistent renaming and no assertion inspects buffer state | Weak against a stale completion flag or merging two unprobed IDs in a plain `a + a` copy.
+
+## History and persistence
+
+### what is off screen is stored as last seen (Test_SaveLeft.re:1079)
+
+**Statement.** After each step, each tracked place's chosen text must match its history snapshot, read from the screen for the current place and by stored key and data for the others. Normal actions record the resulting screen and push prior expectations when the actual undo stack changes identity, while undo and redo restore snapshots.  
+**Inputs.** 10/200 histories of 1–25 steps from Documentation, pasting `zq`, navigating, saving, adding scratch code or derivation slides, switching modes and undoing or redoing (14–34, 796–827, 952–1043).  
+**Exceptions.** Inapplicable steps can do nothing. Initial inventory covers one scratchpad, three docs, three lessons and one exercise per kind. Reads cache by key plus raw data, defaulting missing data to empty (868–905). Only one cell per place is compared (851–865, 909–942).  
+**For us.** Readable no, storage, history and expectations are interleaved | Claims more at 1082 if applied to the whole place | Weak because losing another cell passes, and a bad navigation result can become the new expectation at 970–981 before `check` at 1045.
+
+### every conversation is stored (Test_SaveLeft.re:1209)
+
+**Statement.** After each step and save, each awake code slide must have as many nonoverlapping `zq` substrings in its loaded agent's serialized data as in its current persisted agent.  
+**Inputs.** 20/300 histories starting with one saved notice, then 1–10 notices, renames to one of two names, additions, switches between the first two slides, undo or redo (212–222, 1101–1156, 1191–1206).  
+**Exceptions.** The second prompt cancels, absent history does nothing, dormant and derivation slides are skipped, missing storage counts as zero (1158–1183). The initial save has no separate comparison.  
+**For us.** Readable yes | Claims more at 1089–90 and 1212 | Weak against swapping equally marked conversations, losing metadata or dropping both copies during rename.
+
+### the live page's state is what the page last reported, whatever replaces the rest (Test_LivePage.re:374)
+
+**Statement.** Each step must produce the previous live record updated for font, modifier, filter or scroll reports, with rows cleared on import, lost tracking or editor-key change, and crash recovery releasing Meta and restoring drawn rows on rollback. After certain two-slide transitions, any range returned after following must cover the simulated top viewport.  
+**Inputs.** 20/100 histories from a loaded page with all probes or a waiting-code scratch page, 1–20 report/action pairs including edits, navigation, history, settings, draws, imports and simulated crashes (54–133, 189–250).  
+**Exceptions.** Log imports only in slow cases. Scroll requires tracking. Follow runs only on two-slide scratch results of slide, enlargement or history steps, accepts absent ranges and uses top zero after layout (312–365, 399–414). Scheduling is stubbed.  
+**For us.** Readable no, `run`, `expected` (253–309), `follow` and the fold at 387–440 each decide part | Claims more no, the comparison covers the live record | Weak because the expectation uses production tracking and keys, so disabling tracking everywhere can suppress the scroll checks.
