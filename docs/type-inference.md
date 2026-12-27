@@ -22,8 +22,8 @@ stepper and the printer see an ordinary type application, and the setting
 
 When nothing more can be learned, a type argument with no evidence
 becomes `?`. For example, with `mk : a -> [b]`, `mk(1)` runs as
-`mk@<Int, ?>(1)`. The solver distinguishes this open `b` from one that
-was given a `?`. Both elaborate to `?` for now.
+`mk@<Int, ?>(1)`. While solving, an open `b` can still take evidence.
+Once defaulted, it is stored just like a supplied `?`.
 
 If an argument cannot fit even then, the ordinary error stands at the
 argument, as in `len@<?>(3)` for `len : [a] -> Int`. Two incompatible
@@ -218,8 +218,9 @@ solve only the definition that changed. The rule above is what this needs.
 
 Generalization of unannotated definitions belongs to the next step.
 For now `[None, None]` has type `[Option(?)]` and `length([None, None])`
-returns `2`. The solver keeps track of whether an argument had no
-evidence or was given an explicit `?`.
+returns `2`. During solving, a supplied `?` is already an answer.
+An argument without evidence can still learn from its uses. Once
+inference defaults it, both are stored as `?`.
 
 The planned rule generalizes every unannotated let over its open variables,
 including a computed definition such as `let both = compose(id, id)`.

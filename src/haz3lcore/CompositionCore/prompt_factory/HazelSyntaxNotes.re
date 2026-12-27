@@ -178,7 +178,7 @@ let self = [
   "",
   "## Polymorphism",
   "",
-  "A `typfun a -> e` value has type `poly a -> T` and takes explicit type arguments. For a polymorphic `id`, write `id@<Int>(1)`. Calling `id(1)` is a type error. For constructors like `Some`, Hazel can supply type arguments from the expected type.",
+  "A `typfun a -> e` value has type `poly a -> T` and can be given type arguments, as in `id@<Int>(1)`. Hazel infers omitted type arguments from the function arguments and the expected type, so `id(1)` works too. Any undetermined type argument defaults to `?`. For constructors like `Some`, Hazel can supply type arguments from the expected type.",
   "",
   "```",
   "# The poly annotation pushes a into the body, so x needs no annotation #",

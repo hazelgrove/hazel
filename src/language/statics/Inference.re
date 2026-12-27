@@ -3,9 +3,8 @@ open Util;
 /* What is known of the unknowns of a definition, and the uses that have been
    refused, by the id of the expression. */
 type known = {
-  /* A solved argument with no evidence (None) stays distinct from
-     one given a ? (Some(?)), also across walks. Both run at ?. */
-  types: Id.Map.t(option(Typ.t)),
+  /* An absent argument is still open. A defaulted one is known at `?`. */
+  types: Id.Map.t(Typ.t),
   joined: Id.Map.t(option(Typ.t)),
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
@@ -194,8 +193,9 @@ let is_needed = (t, ctx, ~ana, e) =>
 let unknown_id = (site: Id.t, i: int): Id.t =>
   Id.derive(~salt="type-argument-" ++ Int.to_string(i), site);
 
-/* Every walk but the last finds an argument or refuses a use. That ends if there
-   are finitely many uses, which statics cannot promise here: a type argument can
+/* Every walk but the last finds an argument, refuses a use or defaults
+   the remaining arguments to `?`. This terminates for finitely many uses,
+   which statics cannot promise here: a type argument can
    be a `poly`, and so a use again. So the walk after this many refuses every use
    without its arguments. */
 let max_walks = 50;
@@ -223,7 +223,7 @@ let next = (t: t): known => {
     let types =
       List.fold(answers, ~init=t.known.types, ~f=(types, (id, answer)) =>
         switch (answer) {
-        | Found(ty) => Id.Map.set(types, ~key=id, ~data=Some(ty))
+        | Found(ty) => Id.Map.set(types, ~key=id, ~data=ty)
         | Waits
         | Nothing
         | Clash(_)
@@ -259,7 +259,9 @@ let next = (t: t): known => {
           | Nothing => None
           }
         )
-        |> Id.Map.of_alist_exn;
+        /* A definition that calls itself is walked more than once for its
+           type, so one use can be listed twice. */
+        |> Id.Map.of_alist_reduce(~f=(why, _) => why);
       if (!Id.Map.is_empty(failures)) {
         let refused =
           List.fold(uses, ~init=t.known.refused, ~f=(refused, use) =>
@@ -282,7 +284,7 @@ let next = (t: t): known => {
         /* Nothing more can be learned. */
         let types =
           List.fold(answers, ~init=types, ~f=(types, (id, _)) =>
-            Id.Map.set(types, ~key=id, ~data=None)
+            Id.Map.set(types, ~key=id, ~data=Typ.temp(Unknown(Internal)))
           );
         {
           ...t.known,
@@ -442,13 +444,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
           binders,
           ~f=(j, binder) => {
             let id = unknown_id(site, i + j);
-            let found =
-              Id.Map.find(t.known.types, id)
-              |> Option.map(~f=ty =>
-                   Option.value_or_thunk(ty, ~default=() =>
-                     Typ.temp(Unknown(Internal))
-                   )
-                 );
+            let found = Id.Map.find(t.known.types, id);
             unknowns := [(id, binder, found), ...unknowns^];
             Option.value_or_thunk(found, ~default=() =>
               Unknown(Open(id, [])) |> Typ.temp

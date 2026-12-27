@@ -332,7 +332,7 @@ let rec value_type = (ty: Typ.t) =>
     value_type(
       Typ.subst_many(unknown_arguments(tp), TPat.binders_of(tp), body),
     )
-  /* The instance starts at the first type without another binder. */
+  /* Only a poly is a schema: any other type is a value's own. */
   | _ => ty
   };
 

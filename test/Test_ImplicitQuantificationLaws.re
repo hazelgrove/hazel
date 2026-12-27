@@ -1953,39 +1953,52 @@ let gen_program = (~ill, ~is_said): Gen.t(src) =>
 /* Each callback binds a value or a function whose definition uses
    its argument. Leaving out the applications opens all those inputs
    at once. The written version gives the result type at every depth. */
-let gen_callbacks = rs => {
+let gen_callbacks = (~conflict=false, rs) => {
   let (ty, value) = Gen.bool(rs) ? ("Int", "2") : ("(a=Int)", "(a=2)");
+  let callback = (x, body) => {
+    let recursive = Gen.bool(rs);
+    let (bind, use) =
+      recursive || Gen.bool(rs) ? ("fun (_ : Int) -> ", "y(0)") : ("", "y");
+    let guard = conflict ? "pair(1, true) == [1]" : "true";
+    let body =
+      if (recursive || conflict) {
+        "if " ++ guard ++ " then " ++ body ++ " else " ++ (recursive ? use : x);
+      } else {
+        body;
+      };
+    Printf.sprintf("fun %s -> let y = %s%s in %s", x, bind, body, use);
+  };
   let rec nest = (depth, arg) =>
     if (depth == 0) {
       (ty, arg);
     } else {
       let x = "x" ++ Int.to_string(depth);
       let (result, body) = nest(depth - 1, x);
-      let (bind, use) =
-        Gen.bool(rs) ? ("fun (_ : Int) -> ", "y(0)") : ("", "y");
+      let callback = callback(x, body);
       (
         "[" ++ result ++ "]",
-        Printf.sprintf(
-          "umap@<%s,%s>([%s], fun %s -> let y = %s%s in %s)",
-          ty,
-          result,
-          arg,
-          x,
-          bind,
-          body,
-          use,
-        ),
+        Printf.sprintf("umap@<%s,%s>([%s], %s)", ty, result, arg, callback),
       );
     };
-  cat([
-    definition_of(
-      "umap",
-      "a,b",
-      "([a], a -> b) -> [b]",
-      "fun (xs,f) -> case xs | [] => [] | x :: _ => [f(x)] end",
-    ),
-    same(snd(nest(Gen.int_range(2, 4, rs), value))),
-  ]);
+  if (conflict) {
+    /* Unlike umap, run has no list to settle the input before the
+       solver has to report the conflict. */
+    cat([
+      definition_of("pair", "a", "(a,a) -> [a]", "fun (x,y) -> [x,y]"),
+      definition_of("run", "a,b", "(a -> b) -> (a -> b)", "fun f -> f"),
+      same("run(" ++ callback("x", "x") ++ ")"),
+    ]);
+  } else {
+    cat([
+      definition_of(
+        "umap",
+        "a,b",
+        "([a], a -> b) -> [b]",
+        "fun (xs,f) -> case xs | [] => [] | x :: _ => [f(x)] end",
+      ),
+      same(snd(nest(Gen.int_range(2, 4, rs), value))),
+    ]);
+  };
 };
 
 /* The result parameter has no evidence. The input can be known
@@ -2005,7 +2018,7 @@ let programs = (~ill, ~is_said) =>
       (8, gen_program(~ill, ~is_said)),
       (1, gen_tuples(~ill)),
       (2, gen_constructors),
-      (1, gen_callbacks),
+      (1, gen_callbacks(~conflict=false)),
       (1, gen_open_result),
     ]),
     ~print=p =>

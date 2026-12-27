@@ -589,6 +589,20 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* In a function that calls itself, whose parts are walked repeatedly
+     while the type of x is open. */
+  (
+    pair
+    ++ "let run : (a -> b) -> (a -> b) = fun f -> f in run(fun x -> let f = fun y -> if pair(1, true) == [1] then x else f(y) in f(0))",
+    [
+      "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
+    ],
+  ),
+  /* The parameter is written by an alias of the argument's name. */
+  (
+    "type Q(u) = + Q(Int) in type P(u) = Q(u) in let usep : P(u) -> [u] = fun _ -> [] in let a : Q(Int) = Q(1) in 1 + usep(a)",
+    ["Expecting type Int but got inconsistent type [Int]"],
+  ),
   /* The type of id's argument still contains a ?. Once it settles,
      the first branch is wrong and there is no conflict at p. */
   (
@@ -1782,6 +1796,14 @@ let named_arguments = rs => {
         ++ ") = Q(1) in useq@<"
         ++ ty
         ++ ">([a])",
+        /* The parameter is written by an alias of the argument's name. */
+        "type Q(u) = + Q(Int) in type P(u) = Q("
+        ++ formal
+        ++ ") in let usep : P(u) -> [u] = fun _ -> [] in let a : Q("
+        ++ actual
+        ++ ") = Q(1) in usep@<"
+        ++ ty
+        ++ ">(a)",
         /* The body of Q allows the first argument at Q(Bool). */
         "type Q(u) = + Q(Int) in let second : (Q(u), u) -> u = fun (_,x) -> x in let a : Q("
         ++ ty
@@ -1795,6 +1817,37 @@ let named_arguments = rs => {
 let tests = (
   "Inference",
   List.concat([
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "a conflict in a callback is reported once at the conflicting use",
+      QCheck.make(
+        Written.gen_callbacks(~conflict=true), ~print=(p: Written.src) =>
+        p.implicit
+      ),
+      p => {
+        let (map, _) = checked(program_of(p).left_out);
+        switch (marks_by_id(map)) {
+        | [
+            (
+              id,
+              TypeArgumentsNotFound({
+                arguments: [[{ missing: Some(SaidTwice(_)), _ }]],
+                _,
+              }),
+            ),
+          ] =>
+          switch (Id.Map.find(map, id)) {
+          | Some(InfoExp({ user_term: { term: Var("pair"), _ }, _ })) =>
+            true
+          /* No other term supplies conflicting arguments. */
+          | _ => false
+          }
+        /* A missing, extra or different error. */
+        | _ => false
+        };
+      },
+    ),
     QuickAndSlow.law(
       ~quick=3,
       ~count=30,
