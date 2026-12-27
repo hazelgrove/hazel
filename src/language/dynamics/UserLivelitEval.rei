@@ -33,9 +33,6 @@ type view_handlers = {
   result_view: (Exp.t, Exp.t) => result(Exp.t, string),
 };
 
-/* A use drawn where no splice can be shown: each command says so. */
-let no_splices: view_handlers;
-
 /* `SpliceRef((id, value))`, and the id and value a ref holds. */
 let splice_ref: (string, Exp.t) => Exp.t;
 let of_splice_ref: Exp.t => option((string, Exp.t));

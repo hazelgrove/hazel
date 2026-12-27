@@ -212,19 +212,52 @@ let pattern_var =
   | _ => ([], ctx)
   };
 
-/* Whether [ty] is a SpliceRef: by the name a model's type gives it, or by
-   the sum it stands for. */
+/* `SpliceRef((id, value))`: the ref to the splice id, holding the value
+   given. The one place the term is built: the editor's UserLivelitEval
+   builds it here too. */
+let splice_ref = (id: string, value: Exp.t): Exp.t =>
+  F.Exp.ap(
+    Operators.Forward,
+    F.Exp.constructor("SpliceRef", None),
+    F.Exp.tuple([F.Exp.string(id), value]),
+  );
+
+/* Whether [ty] is the builtin SpliceRef: by the name a model's type gives
+   it, or by the sum it stands for. The name counts only where it refers to
+   the builtin (Builtins.ctx_entries name it by the builtin site), so a
+   program's own `type SpliceRef = ...` is its own type, as it is to the
+   types of the commands (BuiltinsADT.LivelitCmd). */
 let is_splice_ref_ty = (ctx: Ctx.t, ty: Typ.t): bool => {
+  let is_builtin = (v: TyVar.t) =>
+    String.equal(TyVar.written(v), "SpliceRef")
+    && (
+      switch (TyVar.site(v)) {
+      | Some(TyVar.Builtin) => true
+      | Some(TyVar.Binder(_) | TyVar.PathRoot(_))
+      | None => false
+      }
+    );
   let rec named = (t: Typ.t) =>
     switch (Typ.term_of(t)) {
-    | Var(v) => String.equal(TyVar.written(v), "SpliceRef")
+    | Var(v) =>
+      switch (TyVar.site(v)) {
+      | Some(_) => is_builtin(v)
+      /* A name as written: the one it refers to where ctx is. */
+      | None =>
+        switch (Ctx.lookup_in_term(ctx, v)) {
+        | Some(v) => is_builtin(v)
+        | None => false
+        }
+      }
     | Parens(t) => named(t)
+    /* Any other form is not a name; the sum it stands for is read below. */
     | _ => false
     };
   named(ty)
   || (
     switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
     | Sum([ConstructorMap.Variant("SpliceRef", _, Some(_))]) => true
+    /* Only the one-armed sum SpliceRef stands for is a SpliceRef. */
     | _ => false
     }
   );
@@ -235,6 +268,7 @@ let rec splice_id = (e: Exp.t): option(Id.t) =>
   switch (e.term) {
   | Splice(_) => Some(Exp.rep_id(e))
   | Parens(inner) => splice_id(inner)
+  /* A splice is written in parens, and nothing else wraps one. */
   | _ => None
   };
 
@@ -254,14 +288,12 @@ let rec splice_id = (e: Exp.t): option(Id.t) =>
    else is transparent, as a table's cells are. */
 let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
   let mk_ref = (id: Id.t, code: Exp.t): Exp.t =>
-    F.Exp.ap(
-      Operators.Forward,
-      F.Exp.constructor("SpliceRef", None),
-      F.Exp.tuple([F.Exp.string(Id.to_string(id)), code]),
-    );
+    splice_ref(Id.to_string(id), code);
   let label_of = (l: Label.t): option(string) =>
     switch (l.term) {
     | Label(s) => Some(s)
+    /* A label still being written, or a hole for one, names no entry: the
+       entry is read by its position. */
     | _ => None
     };
   let rec expose = (ty: Typ.t, v: Exp.t): Exp.t =>
@@ -311,6 +343,8 @@ let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
               ),
             ),
         };
+      /* Model's type there is not a product of this many entries, so it
+         says nothing of where the tuple's splices are: none are exposed. */
       | _ => v
       }
     | (None, ListLit((xs, t))) =>
@@ -319,6 +353,7 @@ let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
           ...v,
           term: ListLit((List.map(xs, ~f=expose(elt)), t)),
         }
+      /* Not a list type there: as for a tuple, nothing is exposed. */
       | _ => v
       }
     | (None, Ap(dir, { term: Constructor(name, _), _ } as c, payload)) =>
@@ -341,43 +376,13 @@ let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
           }
         | None => v
         }
+      /* Not a sum there: as for a tuple, nothing is exposed. */
       | _ => v
       }
+    /* Any other form carries no parts a model's type gives a SpliceRef
+       to: write_model (SpliceStore) writes refs back into only these
+       forms, so the two agree on where splices are. */
     | (None, _) => v
     };
   expose(model_t, arg);
-};
-
-/* The code of the splice [id] names in a model as expose_splice_refs left
-   it: the value of the ref to it. */
-let splice_code = (model: Exp.t, id: string): option(Exp.t) => {
-  let found = ref(None);
-  let names = (code: Exp.t) =>
-    String.equal(
-      Id.to_string(
-        Option.value(splice_id(code), ~default=Exp.rep_id(code)),
-      ),
-      id,
-    );
-  let _ =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e: Exp.t) =>
-          switch (found^, e.term) {
-          | (
-              None,
-              Ap(
-                _,
-                { term: Constructor("SpliceRef", _), _ },
-                { term: Tuple([_, Grammar.Unlabeled(code)]), _ },
-              ),
-            )
-              when names(code) =>
-            found := Some(code);
-            e;
-          | _ => continue(e)
-          },
-      model,
-    );
-  found^;
 };

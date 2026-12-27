@@ -421,6 +421,33 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
+  /* An update that fails changes nothing in the program, so nothing draws
+     the box again to say so: its message goes in the box itself, under the
+     drawing, in place of the last one, until the box is next drawn. */
+  let show_update_error = (id: Id.t, err: string): Ui_effect.t(unit) =>
+    Effect.of_sync_fun(
+      () =>
+        switch (JsUtil.get_elem_in_selected_cell(Id.cls(id))) {
+        | Some(box) =>
+          open Js_of_ocaml;
+          switch (
+            Js.Opt.to_option(
+              box##querySelector(Js.string(".livelit-update-error")),
+            )
+          ) {
+          | Some(last) => Dom.removeChild(box, last)
+          | None => ()
+          };
+          let note = Dom_html.createDiv(Dom_html.document);
+          note##.className := Js.string("livelit-error livelit-update-error");
+          note##.title := Js.string(err);
+          note##.textContent := Js.some(Js.string(err));
+          Dom.appendChild(box, note);
+        | None => ()
+        },
+      (),
+    );
+
   let error_view = (err: string): Node.t =>
     Node.div(
       ~attrs=[Attr.classes(["livelit-error"]), Attr.title(err)],
@@ -530,7 +557,7 @@ module M: Projector = {
                      )
                    | Error(err) =>
                      prerr_endline("LivelitProj: " ++ err);
-                     Ui_effect.Ignore;
+                     show_update_error(info.id, "update: " ++ err);
                    };
                  (
                    "defined-livelit",
