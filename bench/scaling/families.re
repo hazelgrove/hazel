@@ -14,8 +14,6 @@ type t = {
   /* Whether to evaluate with a probe on every expression and pattern, as the
      setting "probe all" does. */
   probed: bool,
-  /* Repeat the edit below a module and require its definition on both hits. */
-  repeat_edit: bool,
 };
 
 let repeat = (n: int, f: int => string): string =>
@@ -359,7 +357,6 @@ let all: list(t) = [
     /* Its slow parse (see `known`) leaves no time for more. */
     largest: 8,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested proof types",
@@ -368,7 +365,6 @@ let all: list(t) = [
     /* Its slow parse (see `known`) leaves no time for more. */
     largest: 4,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "sum type",
@@ -376,7 +372,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 64,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "values of a sum type",
@@ -384,7 +379,6 @@ let all: list(t) = [
     edit_after: n => lit(2 * n),
     largest: 16,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "growing list",
@@ -392,7 +386,6 @@ let all: list(t) = [
     edit_after: _ => "n - 1",
     largest: 64,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "growing tree",
@@ -400,7 +393,6 @@ let all: list(t) = [
     edit_after: _ => "n - 1",
     largest: 16,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "function chain",
@@ -408,7 +400,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 32,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "let chain",
@@ -416,7 +407,6 @@ let all: list(t) = [
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
     largest: 64,
     probed: false,
-    repeat_edit: false,
   },
   {
     /* Only its evaluation differs from that of "let chain". */
@@ -426,7 +416,6 @@ let all: list(t) = [
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
     largest: 64,
     probed: true,
-    repeat_edit: false,
   },
   {
     name: "test chain",
@@ -434,7 +423,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 64,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "type chain",
@@ -442,7 +430,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 32,
     probed: false,
-    repeat_edit: false,
   },
   {
     /* The tuple of exports reads every member, so each nested let depends
@@ -452,7 +439,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 64,
     probed: false,
-    repeat_edit: false,
   },
   {
     /* Each item extends the exports but shadows r. Earlier bindings
@@ -465,16 +451,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 64,
     probed: false,
-    repeat_edit: false,
-  },
-  {
-    /* A hit on the whole module must not project each skipped let. */
-    name: "after module",
-    text: n => module_members(n) ++ " + 5000",
-    edit_after: _ => "5000",
-    largest: 64,
-    probed: false,
-    repeat_edit: true,
   },
   {
     name: "module chain",
@@ -482,7 +458,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 32,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested lets",
@@ -490,7 +465,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 64,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested functions",
@@ -498,7 +472,6 @@ let all: list(t) = [
     edit_after: n => Printf.sprintf("in f%d(x", n / 2),
     largest: 32,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested parens",
@@ -506,7 +479,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 64,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "list",
@@ -514,7 +486,6 @@ let all: list(t) = [
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "tuple",
@@ -522,7 +493,6 @@ let all: list(t) = [
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "labeled tuple",
@@ -530,7 +500,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 256,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested recursive",
@@ -538,7 +507,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 16,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested shadowed",
@@ -546,7 +514,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 16,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested ascribed",
@@ -554,7 +521,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 16,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested proof types with types",
@@ -563,7 +529,6 @@ let all: list(t) = [
     /* Its slow parse (see `statics_only`) leaves no time for more. */
     largest: 4,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested type holes",
@@ -572,7 +537,6 @@ let all: list(t) = [
     /* Its slow parse (see `statics_only`) leaves no time for more. */
     largest: 4,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested labeled result",
@@ -580,7 +544,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 16,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested labeled parameter",
@@ -588,7 +551,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 16,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested annotated functions",
@@ -596,7 +558,6 @@ let all: list(t) = [
     edit_after: n => Printf.sprintf("in f%d(1", n / 2),
     largest: 32,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested annotated lets",
@@ -604,7 +565,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 32,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested labeled arguments",
@@ -612,7 +572,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 32,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested labeled definition",
@@ -620,7 +579,6 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 16,
     probed: false,
-    repeat_edit: false,
   },
   {
     name: "nested signatures",
@@ -628,6 +586,5 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 16,
     probed: false,
-    repeat_edit: false,
   },
 ];

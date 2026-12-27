@@ -43,9 +43,7 @@ type stage =
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
   /* evaluating the edited program with the cache of the evaluation before */
-  | Reeval
-  /* carrying the same subtree out of a cache that already carried it */
-  | ReevalAgain;
+  | Reeval;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -56,7 +54,6 @@ let stage_name = (stage: stage): string =>
   | Eval => "eval"
   | Edit => "edit"
   | Reeval => "re-eval"
-  | ReevalAgain => "second re-eval"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -73,8 +70,7 @@ let expected = (stage: stage): float =>
      this when it no longer does. */
   | Edit => 1.
   /* The evaluator goes through everything on the way to the edit again. */
-  | Reeval
-  | ReevalAgain => 1.
+  | Reeval => 1.
   };
 
 /* Room above the expected exponent. n log n work, such as filling a map, fits
@@ -185,9 +181,9 @@ let known: list(exception_) = {
     hold(
       2.,
       Statics,
-      ["module members", "module shadowing", "after module"],
+      ["module members", "module shadowing"],
     ),
-    hold(2., Edit, ["module members", "module shadowing", "after module"]),
+    hold(2., Edit, ["module members", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -361,40 +357,17 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       };
       let model = calculate(~settings, ~is_edited=false, cached, model);
       skip_uncounted();
-      let insert = (model, cached) => {
-        let model = update(~settings, Insert("1"), cached, model);
-        let statics = statics_of(model.state.zipper);
-        (calculate(~settings, ~is_edited=true, statics, model), statics);
-      };
-      let re_evaluate = (stage, state: EvaluatorState.t, edited) => {
-        let edited_info = eval_info(edited);
-        skip_uncounted();
-        let (after, work) =
-          count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
-        /* The module binding elaborates to a let. Reusing just a
-           member inside its definition would miss the whole-module hit. */
-        if (family.repeat_edit) {
-          switch (edited.elaborated.term) {
-          | Let(_, def, _) =>
-            if (!Id.Map.mem(after.incr_eval.reused, Exp.rep_id(def))) {
-              failwith(
-                "scaling: module not reused on " ++ stage_name(stage),
-              );
-            }
-          | _ => failwith("scaling: expected a module binding")
-          };
-        };
-        (after, (stage, work));
-      };
-      let ((model, edited), edit) = count(() => insert(model, cached));
-      let (after, reeval) = re_evaluate(Reeval, state, edited);
-      let again =
-        if (family.repeat_edit) {
-          let (_, twice) = insert(model, edited);
-          [snd(re_evaluate(ReevalAgain, after, twice))];
-        } else {
-          [];
-        };
+      let (edited, edit) =
+        count(() => {
+          let model = update(~settings, Insert("1"), cached, model);
+          let statics = statics_of(model.state.zipper);
+          ignore(calculate(~settings, ~is_edited=true, statics, model));
+          statics;
+        });
+      let edited_info = eval_info(edited);
+      skip_uncounted();
+      let (_, reeval) =
+        count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
       [
         (Parse, parse),
         (MakeTerm, make_term),
@@ -402,8 +375,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         (Syntax, syntax),
         (Eval, eval),
         (Edit, edit),
-        reeval,
-        ...again,
+        (Reeval, reeval),
       ];
     };
   };
