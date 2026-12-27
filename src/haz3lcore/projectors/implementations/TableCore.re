@@ -363,7 +363,15 @@ let rec splice_table_cells = (seg: Base.segment): option(Base.segment) => {
   | [Tile({ children: [items], _ } as t)]
       when Tile.has_label(t, ["[", "]"]) =>
     let (rows, commas) = Segment.split_at_commas(items);
-    let+ rows = Util.OptUtil.traverse(wrap_row_cells, rows);
+    /* A row that does not read as cells (unfinished code in one, say) is
+       kept exactly as written, unspliced: the other rows keep their cells,
+       and the text reads back the same. */
+    let+ rows =
+      Some(
+        List.map(rows, ~f=row =>
+          Option.value(wrap_row_cells(row), ~default=row)
+        ),
+      );
     let items =
       Aba.mk(rows, commas) |> Aba.join(Fn.id, p => [p]) |> List.concat;
     lead
