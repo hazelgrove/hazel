@@ -297,7 +297,8 @@ let with_update_cmd_payload =
         Sum(
           List.map(variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
             switch (v) {
-            | Variant("Pure", ann, Some(_)) => Variant("Pure", ann, Some(p))
+            | Variant("Pure", ann, Some(_)) =>
+              ConstructorMap.Variant("Pure", ann, Some(p))
             | Variant(_)
             | BadEntry(_) => v
             }
