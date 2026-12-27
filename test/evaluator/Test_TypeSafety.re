@@ -769,12 +769,23 @@ let holds_of = src =>
    with a `?` in its type. The other types are written, as `Some(1)` in an argument
    of option_bind is `Some@<?>(1)`. */
 let names_unknown_builtin = src =>
-  Alcotest.test_case("Not complete: " ++ src, `Quick, () =>
-    Alcotest.(check(bool))(
-      "a `?` in the type of a builtin",
-      true,
-      Poly.equal(law_of(src), With_unknown_type),
-    )
+  Alcotest.test_case(
+    "Not complete: " ++ src,
+    `Quick,
+    () => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let (_, elab) = StandaloneProgram.statics_and_elab(exp);
+      Alcotest.(check(bool))(
+        "no other `?`",
+        false,
+        has_unknown_type(exp) || has_unknown_type(elab),
+      );
+      Alcotest.(check(bool))(
+        "a `?` in the type of a builtin",
+        true,
+        Poly.equal(judge(~max_steps=100, exp), With_unknown_type),
+      );
+    },
   );
 
 /* A definition of the same name whose type is written in full, and a call */
