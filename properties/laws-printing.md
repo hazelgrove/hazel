@@ -73,3 +73,76 @@ Defined in 108–124, QCheck_Util 12, AtOnce 10, Printed 303–315.
 **Exceptions.** Clear incomplete masks, reread up to six times, stop early on agreement, and avoid disguises inside malformed multi-hole types. Collapse doubled expression, pattern and type parentheses, encode sums as ordered arrow chains, ignore parentheses and projectors, collect hole tokens in five sorts.  
 **For us.** Readable no, preparation and comparison span over 500 lines | Claims more 126–132 qualify equality but omit the input repairs at 495–504,545–565, where settling can also time out | Weak or wrong a fault confined to incomplete masks disappears before comparison. The rationale at 241–43 is stale since syntactic sums already use equal_ordered.  
 Defined in 132–276,297–576,618–653,1408–09, AtOnce 10, Equality 1012–22,1393, ConstructorMap 53.
+
+## Rendering numbers
+
+### Expression results and probe displays
+
+These check different outputs. One evaluates printed programs and the other compares two display paths.
+
+### a float in an expression prints as text that evaluates to it (Test_ExpToSegment:3316)
+**Statement.** Both the original expression and the program parsed from its result-style text must elaborate and evaluate to the context's expected float after stripping ascriptions.  
+**Inputs.** Two gen_float draws including signed zeros, subnormals, infinities and NaN in fixed arithmetic, negation, variable and application contexts.  
+**Exceptions.** Parse failure fails. Exp.fast_equal ignores parentheses and projectors, compares float bits distinguishing signed zero and equates all NaNs.  
+**For us.** Readable yes | Claims more no | Weak or wrong only the result matters, so folding 2.0 -. 1.0 to 1.0 in the printer passes.  
+Defined in 3021–3256,3316–3346, Exp 52–60, Atom 31, FloatUtil 4–7.
+
+### with room, a float shows as in the result (Test_Abbreviate:910)
+**Statement.** For each float, the probe string with budget 400 equals its result-style print.  
+**Inputs.** QCheck.float or an integer from −1000 to 1000 converted to float.  
+**Exceptions.** Only budget 400.  
+**For us.** Readable yes | Claims more no | Weak or wrong a common float spelling bug can affect both paths identically.  
+Defined in 832–859,910–912.
+
+### Width, precision and magnitude
+
+Numbers below come from gen_number (1013–1035), drawing Nat, positive or negated big Int, SInt and finite decimal Float, including powers of ten and neighbours. The five number_law calls use widths 1–40. The probe display uses ProbeUtil.abbreviated_seg_of. Size means the leading nonzero digit's decimal power after splitting off a lowercase exponent and filtering non-digits from the mantissa.
+
+### a cut number fits its width (Test_Abbreviate:1090)
+**Statement.** Every probe display uses at most the requested number of Unicode columns.  
+**Inputs.** number_law, including uncut numbers.  
+**Exceptions.** None.  
+**For us.** Readable yes | Claims more no | Weak or wrong an empty string always fits.  
+Defined in 1037–49,1073–92.
+
+### a cut number shows its sign, its size and its first digits (Test_Abbreviate:1093)
+**Statement.** Unless the display is just an ellipsis it must match the literal's initial minus and size, with a significant digit prefix if ellipsized, equal digits ignoring trailing zeros otherwise, and exact text for zero.  
+**Inputs.** number_law against Atom.to_literal.  
+**Exceptions.** A lone ellipsis passes even for zero or a wide budget.  
+**For us.** Readable no, the permissive number reader changes the meaning of sign and digits | Claims more 1094–95 allow no digits at all | Weak or wrong even 1x2… passes for 12 because non-digits are filtered out.  
+Defined in 1052–1121, Atom 248.
+
+### a number with room is whole (Test_Abbreviate:1122)
+**Statement.** Whenever the literal's byte length fits the budget the probe text must equal that literal exactly.  
+**Inputs.** number_law against Atom.to_literal.  
+**Exceptions.** Longer literals pass unconditionally.  
+**For us.** Readable yes | Claims more no | Weak or wrong always printing the full literal passes this implication even when it overflows.  
+Defined in 1073–86,1122–25.
+
+### a cut number has all the digits that fit (Test_Abbreviate:1127)
+**Statement.** Displays containing …e must have measurable digits on both sides and either keep one fewer than the source's significant count or overflow if another digit and any needed point are added.  
+**Inputs.** number_law, with trailing zeros removed only from the source digit count.  
+**Exceptions.** All other displays pass, and the second digit costs two columns.  
+**For us.** Readable no, the guard, trimming and last-digit exception interact | Claims more 1128–39 exclude ordinary cuts and allow the last digit to be missing | Weak or wrong 1… at width 8 for 123456789 and 1…e2 at width 8 for 120 both pass.  
+Defined in 1052–86,1126–43.
+
+### more room never shows less of a number (Test_Abbreviate:1144)
+**Statement.** The probe display uses at least as many columns at width w+1 as at w.  
+**Inputs.** number_law and a second rendering up to width 41.  
+**Exceptions.** None.  
+**For us.** Readable yes | Claims more 1144–45 measure columns only | Weak or wrong replacing digits by equally wide padding passes even if every digit vanishes.  
+Defined in 1037–50,1073–86,1144–46.
+
+### numbers ten times apart never look alike (Test_Abbreviate:1148)
+**Statement.** For a nonzero number either the first display is just an ellipsis or its text differs from that for scaling by ten to a power from 1 to 20 at the same width.  
+**Inputs.** gen_number and width 1–40, float multiplication or appending zeros and converting to Int.  
+**Exceptions.** Discard zero, accept a lone first ellipsis and change Nat and SInt to Int for the larger number.  
+**For us.** Readable yes | Claims more 1149,1164–82 allow identical ellipses | Weak or wrong width 1 can hide both 12 and 120, and a stray space would count as distinguishing them.  
+Defined in 1052–71,1148–84, Atom 248.
+
+### every number in probe text shows its size (Test_Abbreviate:1386)
+**Statement.** The list's probe text must fit and each nonempty comma field after optional removal of trailing dots and brackets must match its input position's leading decimal power or both must lack a nonzero digit.  
+**Inputs.** Lists of 1–8 gen_number values at width 10–60 through ProbeText.format_value.  
+**Exceptions.** Empty fields are skipped and missing fields are never visited.  
+**For us.** Readable no, text splitting and digit filtering jointly define what counts | Claims more 1387,1422–29 require no visible number and accept junk for zero | Weak or wrong always returning [] passes, as does [9] for [-2].  
+Defined in 1052–71,1264–68,1405–33.
