@@ -21,6 +21,7 @@ let tests = [
   (
     "CaretPreserving: identity round-trips",
     [
+      roundtrip(~name="last child", "f(1¦)"),
       roundtrip(~name="caret only", "1 + ¦2"),
       roundtrip(~name="token selected at EOF, focus left", "1 + ¦2§"),
       roundtrip(~name="token selected at EOF, focus right", "1 + §2¦"),
@@ -31,5 +32,20 @@ let tests = [
       roundtrip(~name="selection at buffer start", "¦1§ + 2"),
       roundtrip(~name="whole buffer selected", "§1 + 2¦"),
     ],
+  ),
+  (
+    "CaretPreserving: formatting",
+    List.map(
+      ["let a = 1 in\nlet b =¦ 2 in b", "a;\nif a then¦ b else c"], ~f=text =>
+      test_case(
+        text,
+        `Quick,
+        () => {
+          let z = Test_Editing.parse_zipper(text);
+          let z = Test_Editing.perform(z, [Format(Spacing)]);
+          check(string, "caret", text, Test_Editing.printer(z));
+        },
+      )
+    ),
   ),
 ];

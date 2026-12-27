@@ -43,10 +43,16 @@ let around_caret =
 
 /* A deletion may have removed one side of a hole. Test
    whether the tokens now join across it. Never cross a typed space. */
-let without_gap = (z: Zipper.t) => {
+let without_gap = (~was, z: Zipper.t) => {
   let gap = (p: Piece.t) =>
     switch (p) {
-    | Grout({ spaces: 0, id, _ }) => !Zipper.has_manual(z, id)
+    /* Only an old gap can have lost a neighbor. Introduce, for
+       example, puts the caret at a new hole inside Wrap(?). */
+    | Grout({ spaces: 0, id, _ }) =>
+      !Zipper.has_manual(z, id)
+      && List.exists(Segment.holes(was), ~f=(g: Grout.t) =>
+           Id.equal(g.id, id)
+         )
     | _ => false
     };
   let (l, r) = z.relatives.siblings;
@@ -62,7 +68,7 @@ let without_gap = (z: Zipper.t) => {
 /* Merge adjacent tokens, if possible, before settling the edit. */
 let merging =
     (~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t => {
-  let seam = deleted ? without_gap(z) : z;
+  let seam = deleted ? without_gap(~was, z) : z;
   switch (Insert.will_merge(seam)) {
   | Some(_) =>
     seam
@@ -113,6 +119,56 @@ let around_selection =
   };
 };
 
+/* The next key can be a tighter operator. If the old argument
+   survives intact beside the caret, keep the probe on those pieces. */
+let keep_argument = (was, z: Zipper.t, (id, _)) => {
+  open OptUtil.Syntax;
+  let keep = () => {
+    let* () = Zipper.has_manual(z, id) ? Some() : None;
+    let* (scope, i, _) = Segment.find_ctx(was, id);
+    /* A selection can leave a fragment without an operand. Only
+       protect an argument that already had a complete range. */
+    let* term =
+      try(Skel.at(i, Segment.skel(scope))) {
+      | Skel.Nonconvex_segment
+      | Failure(_) => None
+      };
+    let (a, b) = Skel.range(term);
+    let* () = a == b ? None : Some();
+    let old = ListUtil.sublist((a, b + 1), scope);
+    let (l, r) = z.relatives.siblings;
+    let (left, from) =
+      List.split_while(l @ r, ~f=p =>
+        !Id.equal(Piece.id(p), Piece.id(List.hd_exn(old)))
+      );
+    let (arg, right) = List.split_n(from, List.length(old));
+    /* A new word on the right may just be the start of a
+       delimiter (the i in in). It is not an operator. */
+    let* () =
+      switch (Segment.shape_affix(Right, right, Nib.Shape.concave())) {
+      | Convex => None
+      | Concave(_) => Some()
+      };
+    let n = List.length(l) - List.length(left);
+    let* () = n > 0 && n < List.length(old) ? None : Some();
+    let* () =
+      List.equal(Piece.equal, old, arg)
+      && snd(Segment.refractor_target(~left, ~right, arg))
+        ? Some() : None;
+    let p = Segment.parenthesize(arg);
+    let offset =
+      n > 0 ? List.length(l) - List.length(arg) + 1 : List.length(l);
+    Some(
+      Zipper.update_siblings(
+        _ => List.split_n(left @ [p, ...right], offset),
+        z,
+      )
+      |> ProjectorPerform.migrate_refractor(id, Piece.id(p)),
+    );
+  };
+  Option.value(keep(), ~default=z);
+};
+
 let go =
     (
       ~was: Zipper.t,
@@ -126,7 +182,16 @@ let go =
     )
     : Zipper.t =>
   if (phys_equal(z.relatives, was.relatives)
-      && List.equal(phys_equal, selected_code(z), selected_code(was))) {
+      && List.equal(phys_equal, selected_code(z), selected_code(was))
+      /* Losing its probe can make an operand hole redundant even
+         when no piece has changed. */
+      && (
+        phys_equal(was.refractors.manuals, z.refractors.manuals)
+        || List.is_empty(was.refractors.manuals)
+        || List.for_all(Segment.holes(program(z)), ~f=(g: Grout.t) =>
+             !Zipper.has_manual(was, g.id) || Zipper.has_manual(z, g.id)
+           )
+      )) {
     z;
   } else {
     /* Removing a probe invocation exposes its argument to a neighbor.
@@ -139,6 +204,7 @@ let go =
         || List.is_empty(z.refractors.manuals)
       );
     let deleted = deleted || !List.is_empty(selected_code(was));
+    let existing = was.refractors.manuals;
     let was = program(was);
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
@@ -149,6 +215,7 @@ let go =
           ...z,
           selection: Selection.empty,
         }
+        |> (z => List.fold(existing, ~init=z, ~f=keep_argument(was)))
         |> (merge_tokens ? merging(~deleted) : around_caret)(
              ~was,
              ~settled,
