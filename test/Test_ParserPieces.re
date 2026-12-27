@@ -234,7 +234,7 @@ let arb_body_text = (~fuel=?, ()) =>
 
 /* The law over texts that are cut: any other is read in one piece, which says
    nothing. So each case is drawn again until it is cut, which takes three draws
-   or so, and fails if it never is. From 500 draws up also check how often
+   or so, and fails if it never is. From 100 draws up also check how often
    a raw draw is cut. On shorter runs that share varies too much by seed.
    Typing a text whole is quadratic, and a few
    long ones take nearly all of the time: the quick tests try [quick] of
@@ -285,7 +285,7 @@ let law =
            cut := 0;
            run(args);
            Printf.printf("%s: %d of %d texts were cut\n", name, cut^, total^);
-           if (total^ >= 500) {
+           if (total^ >= 100) {
              Alcotest.(check(bool))(
                "enough texts were cut",
                true,
