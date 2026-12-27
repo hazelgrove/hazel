@@ -94,9 +94,9 @@ Tried in the base test executable, with the same actions and term printer on a d
 
 I ran the edit again and printed the terms and the token readings on both sides. Of the 52 disagreements with complete editor forms, 47 had different token lists and **five had identical token lists**. Two of those five are the copied and cut module cases above, two are the rejected fast readings of case rules, one is a wrapped rec in a derivation.
 
-* Seed 42, select the text between `use ` and `{let` in `use a in module M={let x=1} in x` and press Backspace. Also works from the shorter starting text on the first page. On this branch the brace contents lose their binding in the resulting term. On dev the shortened case keeps it. Dev **also** loses it in the original longer seed-42 range cut. So the general fault predates the branch and there is a newly failing path. A second pass of the settlement check sees no fault.
+* Seed 42, select the text between `use ` and `{let` in `use a in module M={let x=1} in x` and press Backspace. Also works from the shorter starting text on the first page. On this branch the brace contents lose their binding in the resulting term. On dev the shortened case keeps it. Dev **also** loses it in the original longer seed-42 range cut and when cutting a in module M=. So the general fault predates the branch and there is a newly failing path. A second pass of the settlement check sees no fault.
 * Seed 17 reduces to `{module M:a={let x=1}}`. Delete the u. The fresh term contains `{ let x=1 }` and the edited one `{ x; 1 }`. Dev mishandles the outer damaged module but keeps the inner let, both on this reduction and the original draw.
-* Seed 73 reduces to `{modulemodule M : a={let x=1}}`. Select `modulemodule M : a` and paste `x`. The same text `{x={let x=1}}` now has an ordinary word let before `(x=1)` where fresh typing has a definition. No newline required. On dev a fixed count of selection steps left the final a outside, including in the original example. That run alone is not a like-for-like comparison.
+* Seed 73 reduces to `{modulemodule M : a={let x=1}}`. Select `modulemodule M : a` and paste `x`. The same text `{x={let x=1}}` now has an ordinary word let before `(x=1)` where fresh typing has a definition. No newline required. On dev the first selection stopped one letter early. I repeated both the short and the original case with one more selection step to span the same text. Dev also has a plain let in both. The printed terms differ in the enclosing braces too.
 * Read Form.re 311–320 and Segment.re 310–330, 1286–1417. The first difference is a concrete change of form. In the cut and Delete cases the braces enclose a ModLet with both let and equals after the edit, versus SigLet with only let in the fresh reading. In the paste case the edited let is a plain token instead of ModLet. A pass that only reassigns molds on the existing shards cannot equate those structures. Re-expand the children whose surrounding sort changed and test both directions, including an edit outside the braces. That is a diagnosis of the representation difference. I did not implement a production fix.
 
 ## Which exceptions I would keep
@@ -140,3 +140,77 @@ Tried Round-Trip: Fuzz with the actual filter at 7, 108, 110, 116, 123 and 25. A
 * Any colon excludes 25 walks, including good annotations and unrelated subsequent edits. Open ( or [ plus any newline excludes another 23. Both are too wide. A missing right bracket makes the **position** of its insertion negotiable. Loss of typed punctuation elsewhere is wrong. Compare the original non-hole tokens as an ordered subsequence after completion even when the exact round trip is ambiguous. Ignoring synthesized holes is justified for that check only. A thrown action recorded as no edit can hide a crash. Fail on exceptions, distinguish refusal from success.
 * The label check passes 271 early for unmatched closers. A local sort can be ambiguous after such a closer, but labels before it still count. Compare the intact prefix. The MakeTerm assertion waiver (zero here) can hide the exact inability to finish that the walk is meant to detect. Turn that into a separate failure. Stabilizing a print up to five times is appropriate for equality of settled prints only. Save and compare the first reading too.
 * The compact law discards 530 double rejections. Justified for comparing two accepted parses, too wide as evidence about paste. Check text and continuation for rejected fragments separately. The earlier annotation pardon is gone. Test_MenhirCorpus.re 26–47, 100–124 also drops whole files by basename. Read the list and counted 73 .hz paths. tuples.hz has a deliberate error in a labeled tuple, table-api-properties-header.hz and table-api-properties-ncols.hz have [()] read as []. Tolerable to localize the error exhibit, wrong to lose unit. None justifies ignoring a new discrepancy elsewhere in the file. Pin only the affected terms. This is a file count, not a new corpus run.
+
+## Tried with one mistake at a time
+
+I used isolated copies of the built test program. Each run enabled one changed return value, condition or operation. For the lexer I substituted dev's generated lexer. For the two tests of the judge I damaged the returned state before comparison. The switches are outside git. I ran the affected suites, not a whole CI suite per switch. “Missed” therefore names the law or examples actually tried. Cases below are Alcotest numbers at acfe89069864, not line numbers. Results are for **42, 17, 73**, in that order. Unless a row gives different outcomes its named witness failed all three times. Three runs of one written example count as **one** example. I did not count the unmodified Any Order failure on draw 451 at 73 as a detection.
+
+### Ten likely mistakes
+
+| Single change tried | What noticed, or what to add |
+|---|---|
+| 1. Make Delete do nothing before an unselected multi-digit integer | Edits 120 missed all three, despite 1, 2, 3 hits in 5,000 draws each. Requiring exactly one digit gone catches all three on the first quick draw and in the full law. |
+| 2. Leave an inner caret at the old offset when the last character goes | Changed Words 61 missed it, as did the two clean Any Order runs. Editing.Selections 1 caught it. The term alone cannot show where the next key will go. |
+| 3. Leave selected text in place instead of deleting it | Editing.Selections 1 caught it. The current text oracle rules out the common no-op that the old survey describes. |
+| 4. Leave a later operand with the wrong sort when a delimiter moves | Changed Words 61 and Any Order 1 both let it through. Settlement on disputed states caught both in all three runs. Details below. |
+| 5. Keep the old child forms when a parent changes sort | Edits 24, 52, 54, 57, 100 caught it. Histories 1 and the annotated-child law missed it. These are separate from the actual module fault, which survives remolding. |
+| 6. Drop a manually placed probe on insertion of 3 | Probe Edits 1 and 3 missed all three. Triggers 3 caught a suffix edit. Requiring one live target before the save catches all three in both probe-edit laws. |
+| 7. Forget all new pins in an assistant splice | Probe Files 13 missed all three. All examples reuse the probed code. Changing a to ^^probe(b) instead of ^^probe(a) catches all three. |
+| 8. Lose spaces owed by holes at a successful parser split | All six random laws passed, as did written case 27. Case 26 inserts a blank inside ab before splitting and caught it. Stripping only after joining ordinary parsed pieces passed too. The present comparator expands owed spaces. Generate that editing history, since a literal blank in the input need never be owed. |
+| 9. Paste a cached fragment in its old sort | Paste 7 caught it. This needs a warm copy and a different destination. |
+| 10. Return a cached paste with the source ids | Paste 7 missed it. Histories 1 caught it. Reusing the ids in two live subtrees is observable even when their printouts match. |
+
+For 4, I changed the last still-agreeing expression atom among a, b, c, x, 1, 1.2 to signature sort, strictly after an earlier disagreement. I altered the editor result used by the judge, leaving the fresh reading and the rest of the edit history alone. At seed 42 there were 65 injections in the changed-word comparison and 15 on entry. At 17 there were 74 and 18, at 73 there were 58 and seven before the unrelated stop. For example `- a <. module M = [let x = 1} in 1.2` had the first mismatch on module. The final 1.2 could be nonsense too. Likewise the a in `hint a test a end`. The new check reports stale molds. Without the plant it passed the 3,000 changes at each seed and both complete runs of Any Order. At 73 the original offset failure remains. It will still miss a different **settled** reading. That is why the stronger comparison for complete edits is separate.
+
+### Taking repairs away
+
+I switched off the surviving operations separately where possible. These are behavioral reversals, not a checkout of each historical commit. Several commits replace the same operation. A missing example in this table should not be interpreted as a tested reversal. A = Any Order 1, W = Changed Words 61, H = Histories 1, S = one edit 120, M = action sequences 122. P means the separate suite Pieces In Any Order. P1 is the generated annotation test, P55 compact paste. Other numbers on P below are examples.
+
+| Operation removed or reverted | Witness on all three unless specified |
+|---|---|
+| Perform, keep the edge caret on deletion (c625314644) | W, A and Changed Words 0. A stopped at 6, 60, 36. |
+| Settle, rescan around the caret | H and W. S and M passed. |
+| Settle, merge the exposed tokens | H. S and M passed. |
+| Settle, discard a gap before merging | H. S and M passed. |
+| Settle, preserve and repair a selection | H and M. |
+| Zipper, free stranded delimiters | H and W. |
+| Zipper, normalize partial character selections | H, Editing.Selections 1 and Ranges 5. |
+| Zipper, keep the inner position in bounds | Editing.Selections 1. H passed. |
+| Segment, remold a stray token | H, Edits 47 and P43. |
+| Segment, try the derivation sorts for strays | Changed Words 65–67. H, W and Edits 0–119 passed. |
+| Segment, follow the child sort at an unfinished tile | H and Edits 22. |
+| Segment, restart the suffix without its preceding context | All three failed before the tests, parsing + Yes(Number) + No. This is an initialization check, no property credit. |
+| Segment, split displaced shards before repair | P12, P13 and P30. |
+| Segment, recover a label at the changed boundary | Edits 34–38 and Changed Words 12. |
+| Segment, read the right-hand label after a dot | Editing.LabelSort 22. H, Edits 0–119 and Changed Words 0–60 missed it. |
+| Completion, reclaim released shards in le x = 1 in x | CanonicalCompletion head-restoration 0 and 1. H, W, Edits 0–119 missed it. |
+| Wrapping, freshen ancestor shards | H and Edits 29. |
+| Insert, join fractional digits on a reversed entry (b8a83ac39d) | A and P12, P13, P35. |
+| Insert, look beyond the next sibling for a spare closer (same commit) | P14. A did not distinguish the switch. |
+| Insert, join the prefix before a dot (097859331a) | P15. A did not distinguish it. |
+| Insert, stop at a hole instead of stepping over it | P40. A caught it at 42, passed at 17, stopped at the baseline draw at 73. |
+| Insert, return the spaces carried by a filled hole | A. Even at 73 it failed on a different case, 1.2 before a function with a modules label. |
+| Insert, special treatment at a comment or line break (acfe89069864) | Edits 8–10. H and M passed. |
+| Insert, move into an auto-closed quote | Editing.Insertion 1–3. Paste 1 passed. |
+| Layout, restore the range | Ranges 6, 8, 15, 16. |
+| Follow a pasted comment | Ranges 5. |
+| Buffer, keep a suggestion out of a selection or inner caret | Edits 118. |
+| Buffer, retain the suggested invocation for acceptance | Suggestions 1. |
+| FastParse, remold an ambiguous annotated child (800829db31) | P1. P55 failed only at 42. |
+| FastParse, regrout inside a projector (67689dabdb) | P9. P1 missed all three. It draws A + B and + A, but the witness needs the particular exposed hole. |
+| Paste, check the fast segment as typed | P1, P3, P5. P55 only at 42. |
+| Paste, separate touching symbols | P55. |
+| Paste, respect a merging boundary | H, P13, P16, P41. |
+| Paste, migrate a probed hole (9e80d0005c) | Probe Edits 1, 3, 4. |
+| Paste, apply collected pins | Paste 3 and Triggers 1, 3. |
+| Settle, expand the completed trigger | Probe Edits 3 and Triggers 1, 3. |
+| Zipper, keep the probe group | Triggers 3. |
+| Zipper, protect a probed hole | Triggers 1. |
+| Apply refractors on entry | Probe Edits 3, Probe Files 11, Triggers 1 and 3. |
+| Group a non-atomic invocation argument on entry | Probe Files 12 and Triggers 1, 3. |
+| Read loaded groups as on dev, forcing entry grouping instead | Probe Files 0–8 fail, including the negation. A green file test currently requires retaining the old spelling even at the cost of grouping. |
+| Use the old string lexer | P71. |
+| Assistant, permit a long insertion on the fast path | Agent 1 and 3. |
+| Assistant, restart in the parent's sort beyond the separator | Agent 1. |
+| Assistant, settle the splice | AgentTools.Insert 8. All three TO Agent laws missed it. |
+| Assistant, check fast tokenization at the destination | P86, the proof_of example. All three TO Agent laws missed it. |
