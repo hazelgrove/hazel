@@ -900,6 +900,10 @@ let settle =
        deletes forward, or splits or encloses it. */
     let d: Direction.t =
       switch (a, was.caret, was.selection.content) {
+      /* Deleting from inside to the edge leaves the rest of the token
+         behind the key. Put a new hole on the side just deleted. */
+      | (Destruct(Local(d, ByChar | BySmart)), Inner(_), [])
+          when z.caret == Outer => d
       /* Deleting a selection works like Cut in either direction. */
       | (Destruct(Local(Right, _)), _, [])
       | (Insert(_), Inner(_), []) => Left

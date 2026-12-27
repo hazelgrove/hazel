@@ -878,12 +878,7 @@ let insertion_tests = [
   ),
   /* MERGING */
   test(
-    ~name="Prelude for: Merge across concave grout on insert",
-    ~acts=mk({|if 1 then 2 e¦lse 3|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|if 1 then 2 ¦~lse~ 3|},
-  ),
-  test(
-    ~name="Merge across concave grout on insert",
+    ~name="Retyping the first letter restores else",
     ~acts=
       mk({|if 1 then 2 e¦lse 3|})
       @ [Destruct(Local(Left, ByChar)), Insert("e")],
@@ -1309,7 +1304,7 @@ let destruct_tests = [
   test(
     ~name="Within trailing delimiter: if",
     ~acts=mk({|if 1 then 2 e¦lse 3|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|if 1 then 2 ¦~lse~ 3|},
+    ~goal={|if 1 then 2~ ¦lse~ 3|},
   ),
   test(
     ~name="At end of leading delimiter: if",

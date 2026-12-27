@@ -3,7 +3,8 @@ open Language;
 open MenhirParser;
 
 /* The law of [Parser.to_segment]: parsing a text in pieces gives what typing
-   it whole gives, up to ids. With pieces of one character or more, a short
+   it whole gives, including spaces owed by holes. We ignore ids and the
+   position of a hole among blanks. With pieces of one character or more, a short
    program is cut at every blank where it can be, and counterexamples shrink
    far. */
 
@@ -119,6 +120,21 @@ let zipper_law = (~mistyped, name) =>
     },
   );
 
+let same_pieces = (text, in_pieces, whole) => {
+  let normalize = Option.map(~f=EditingPrelude.holes_first);
+  let (in_pieces, whole) = (normalize(in_pieces), normalize(whole));
+  let show =
+    Option.value_map(~default="no parse", ~f=EditingPrelude.print_seg);
+  Option.equal(EditingPrelude.equal_segment, in_pieces, whole)
+  || QCheck.Test.fail_reportf(
+       "text:      %S\nin pieces: %S\nwhole:     %S",
+       text,
+       show(in_pieces),
+       show(whole),
+     );
+};
+
+/* Reading in pieces preserves the code, including all blanks. */
 let reads_as_whole = (~min_segment_size=?, text, ~root) => {
   let in_pieces =
     Haz3lcore.Parser.to_segment(~min_segment_size?, text, ~root);
@@ -128,16 +144,7 @@ let reads_as_whole = (~min_segment_size=?, text, ~root) => {
       Zipper.unselect_and_zip(~erase_buffer=true, z)
       |> Segment.regrout(Nib.Shape.(concave(), concave()))
     );
-  let show =
-    Option.value_map(~default="no parse", ~f=EditingPrelude.print_seg);
-  same_zipper(text, ~root, typed)
-  && Option.equal(EditingPrelude.equal_segment, in_pieces, whole)
-  || QCheck.Test.fail_reportf(
-       "text:      %S\nin pieces: %S\nwhole:     %S",
-       text,
-       show(in_pieces),
-       show(whole),
-     );
+  same_zipper(text, ~root, typed) && same_pieces(text, in_pieces, whole);
 };
 
 let is_cut = (~min_segment_size=?, text, ~root) =>
@@ -330,6 +337,9 @@ let descent =
     )
   );
 
+let blank_counts = QCheck.int_range(32, 64);
+let minus_with_blanks = n => [("-", String.make(n, ' '))];
+
 /* Texts that no program prints as: strings and quoted labels left open at a
    line's end (the reader then closes them behind the caret), comments side by
    side, projectors, probes on unfinished operands, delimiters without the rest
@@ -458,6 +468,14 @@ let arb_tokens_with = (~often) => {
            (1, operators),
            (2, nested),
            (2, probed),
+           /* A cut before the run keeps it in [that_are_cut]. */
+           (
+             1,
+             Gen.map(
+               n => [("1;", " "), ...minus_with_blanks(n)],
+               gen(blank_counts),
+             ),
+           ),
          ]),
        )
     |> set_print(tokens_text)
@@ -494,6 +512,21 @@ let stops_at_limit = (text, steps) => {
         used,
       )
     };
+  };
+};
+
+/* Each blank may revisit the whole prefix once per typing pass. */
+let blank_limit = n => 8 * (n + 2) * (n + 2);
+
+/* Recovering an operator followed by blanks takes at most quadratic work. */
+let quadratic_blank_work = n => {
+  let limit = blank_limit(n);
+  let text = tokens_text(minus_with_blanks(n));
+  switch (Recovery.recover(~limit, text, ~root=Exp)) {
+  | Ok(_) => true
+  | Error(Budget_exceeded) =>
+    QCheck.Test.fail_reportf("exceeded %d visits", limit)
+  | Error(Typing_failed) => QCheck.Test.fail_report("could not type blanks")
   };
 };
 
@@ -726,7 +759,27 @@ let tests = (
       ~min_segment_size=1,
       "let a = . :\nT\nT ) ",
     ),
-    same("holes that owe a space", ~min_segment_size=1, "a b + + c ; ; d e "),
+    Alcotest.test_case(
+      "a cut preserves the space inserted inside ab",
+      `Quick,
+      () => {
+        let z =
+          Test_Editing.parse_zipper("a¦b ; c ")
+          |> Test_Editing.perform(_, [Insert(" "), Move(Line(Right))]);
+        let (prefix, rest) =
+          Option.value_exn(Haz3lcore.Parser.split_settled(~root=Exp, z));
+        Alcotest.(check(bool))(
+          "a b",
+          true,
+          same_pieces(
+            "a b ; c ",
+            Some(prefix @ Zipper.zip(rest)),
+            Some(Zipper.zip(z)),
+          ),
+        );
+      },
+    ),
+    same("holes among spaces", ~min_segment_size=1, "a b + + c ; ; d e "),
     same(
       "an unfinished form inside another that has its end",
       ~min_segment_size=1,
@@ -894,6 +947,13 @@ let tests = (
       },
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=12,
+      "recovery work after minus is at most quadratic in trailing blanks",
+      blank_counts,
+      quadratic_blank_work,
+    )
   @ budget_law
   @ zipper_law(~mistyped=false, "definitions, as typed key by key")
   @ zipper_law(~mistyped=true, "mistyped definitions, as typed key by key")

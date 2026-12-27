@@ -64,6 +64,9 @@ let ident_or_keyword = function
   | "of_prop" | "of_ctx" | "of_jdmt"
   | "of_alfa_exp" | "of_alfa_typ" | "of_alfa_pat" | "of_alfa_tpat" as k ->
       raise (Failure ("Lex error: derivation keyword: '" ^ k ^ "'"))
+  (* The byte classes overapproximate Unicode names, including spaces. *)
+  | i when Char.equal i.[0] '$' && not (Language.Token.is_unqualified_var i) ->
+      raise (Failure ("Lex error: invalid dollar name: '" ^ i ^ "'"))
   | i -> IDENT i
 
 let advance_line lexbuf =

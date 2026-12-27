@@ -492,6 +492,40 @@ module SavedLists = {
   ];
 };
 
+/* Each expression operand of an infix or postfix form gets half the fuel. */
+let rec operands_fit = (fuel, e: MenhirParser.AST.exp) =>
+  switch (e) {
+  | Dot(left, right)
+  | TupleExtension(left, right)
+  | BinExp(left, _, right)
+  | ApExp(left, right)
+  | PipelineExp(left, right) =>
+    fuel > 0 && operands_fit(fuel / 2, left) && operands_fit(fuel / 2, right)
+  | TypAp(left, _)
+  | Asc(left, _) => fuel > 0 && operands_fit(fuel / 2, left)
+  | _ => true
+  };
+
+let check_exp_fuel = () => {
+  List.iter(
+    [0, 1, 2, 3],
+    ~f=fuel => {
+      let rand = Stdlib.Random.State.make([|42|]);
+      let gen = MenhirParser.AST.gen_exp_full(~size=0, ~fuel, ());
+      for (_i in 1 to 500) {
+        let e = QCheck.Gen.generate1(~rand, gen);
+        if (!operands_fit(fuel, e)) {
+          failf(
+            "Expression operand exceeds fuel %d: %s",
+            fuel,
+            Sexplib.Sexp.to_string_hum(MenhirParser.AST.sexp_of_exp(e)),
+          );
+        };
+      };
+    },
+  );
+};
+
 let tests = (
   "Grammar",
   [
@@ -514,6 +548,11 @@ let tests = (
       "The full type generator reaches every constructor of types, and no other",
       `Slow,
       full_typ_coverage(~until_reached=false),
+    ),
+    test_case(
+      "Generated expression operands fit the fuel",
+      `Quick,
+      check_exp_fuel,
     ),
     test_case(
       "Drawing a type builds no dead generators",

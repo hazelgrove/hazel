@@ -302,10 +302,15 @@ module BinHoleChain = {
   let unsupported = () => raise(Failure("MultiHole not supported"));
 };
 
-/* An expression without the error marks around it, which don't print. */
+/* Error wrappers don't print. When a replacement takes their place,
+   keep an indication on any wrapper or on the expression itself. */
 let rec unmarked = (e: IndicatedG.exp): IndicatedG.exp =>
   switch (e.term) {
-  | Language.Grammar.DynamicErrorHole(e, _) => unmarked(e)
+  | Language.Grammar.DynamicErrorHole(inner, _) =>
+    unmarked({
+      ...inner,
+      annotation: e.annotation || inner.annotation,
+    })
   /* Any other form prints. */
   | _ => e
   };
@@ -381,9 +386,10 @@ module rec Exp: {
          mark around it doesn't print. */
       let f = of_menhir_ast(e1);
       let arg = of_menhir_ast(args);
-      let is_deferral = (e: IndicatedG.exp) =>
-        switch (unmarked(e).term) {
-        | Language.Grammar.Deferral(_) => true
+      let deferral_annotation = (e: IndicatedG.exp) => {
+        let bare = unmarked(e);
+        switch (bare.term) {
+        | Language.Grammar.Deferral(_) => Some(bare.annotation)
         | DynamicErrorHole(_)
         | Tuple(_)
         | EmptyHole
@@ -427,14 +433,18 @@ module rec Exp: {
         | Constructor(_)
         | Ap(_)
         | Module(_)
-        | ModuleExp(_) => false
+        | ModuleExp(_) => None
         };
+      };
       let in_ap = (e: IndicatedG.exp) =>
-        is_deferral(e) ? deferral(~ann=e.annotation, InAp) : e;
+        switch (deferral_annotation(e)) {
+        | Some(ann) => deferral(~ann, InAp)
+        | None => e
+        };
       let entry_is_deferral = (
         fun
         | Language.Grammar.Labeled(_, _, e)
-        | Unlabeled(e) => is_deferral(e)
+        | Unlabeled(e) => Option.is_some(deferral_annotation(e))
       );
       let entry_in_ap = (
         fun
@@ -640,16 +650,8 @@ module rec Exp: {
     | EmptyHole => IndicatedG.Label.empty_hole()
     | InvalidExp(s)
     | LivelitName(s) => IndicatedG.Label.invalid(s)
-    /* one unlabeled entry is no tuple, here as anywhere */
-    | TupleExp([
-        (
-          Var(_) | Label(_) | Constructor(_, None) | InvalidExp(_) |
-          LivelitName(_) |
-          Atom(_) |
-          Undefined
-        ) as e,
-      ]) =>
-      label_of_menhir_ast(e)
+    /* A lone entry stands for itself. A TupLabel still converts to a tuple. */
+    | TupleExp([e]) => label_of_menhir_ast(e)
     | IndicationExp(l) => {
         ...label_of_menhir_ast(l),
         annotation: true,
@@ -938,11 +940,12 @@ and Typ: {
   and param_slot = (arg: AST.typ): IndicatedG.typ =>
     switch (arg) {
     | ExplicitNonlabelType => deferral()
+    | TupleType([t]) => param_slot(t)
     | IndicationTyp(t) => {
+        ...param_slot(t),
         annotation: true,
-        term: param_slot(t).term,
       }
-    /* Only a bare `_` defers its slot. */
+    /* Parentheses, unlike indications, end the slot. */
     | t => of_menhir_ast(t)
     }
   and entry_of_menhir_ast =
@@ -1016,8 +1019,8 @@ and Typ: {
     | InvalidTyp(s) => IndicatedG.Label.invalid(s)
     | TupleType([]) => IndicatedG.Label.invalid("()")
     | Sig([]) => IndicatedG.Label.invalid("{}")
-    /* one unlabeled entry is no tuple, here as anywhere */
-    | TupleType([(TypVar(_) | LabelType(_)) as t]) => label_of_menhir_ast(t)
+    /* As for expression labels, a lone labeled entry stays a product. */
+    | TupleType([t]) => label_of_menhir_ast(t)
     | IndicationTyp(l) => {
         ...label_of_menhir_ast(l),
         annotation: true,
@@ -1380,9 +1383,10 @@ and ModItem: {
       /* MakeTerm reads a module item that is a `?` or an invalid token as a
          Mod-sorted hole, not an expression. */
       let e = Exp.of_menhir_ast(e);
-      switch (unmarked(e).term) {
-      | EmptyHole => empty_hole()
-      | Invalid(s) => invalid(s)
+      let bare = unmarked(e);
+      switch (bare.term) {
+      | EmptyHole => empty_hole(~ann=bare.annotation, ())
+      | Invalid(s) => invalid(~ann=bare.annotation, s)
       /* Any other expression is a member as it is. */
       | _ => mod_exp(e)
       };

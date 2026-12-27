@@ -12,5 +12,4 @@ exception Nonconvex_segment;
 type ip = (int, Piece.t);
 let pending: (~sort: Sort.t, list(ip)) => list(Piece.t);
 let mk: (~sort: Sort.t=?, list(ip)) => t;
-let at: (int, t) => option(t);
 let range: t => (int, int);
