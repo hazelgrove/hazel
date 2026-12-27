@@ -555,6 +555,72 @@ let place_law = {
   );
 };
 
+/* Once a program is long, each further line costs about as much to read as the
+   one before: [lines] more lines after 2 * [lines] take less than three times
+   the work of those before them. Linear work takes twice as much there, and
+   quadratic work four times. */
+let each_line_costs_the_same = (~lines, work: int => int) => {
+  let (first, second, fourth) = (
+    work(lines),
+    work(2 * lines),
+    work(4 * lines),
+  );
+  fourth
+  - second < 3
+  * (second - first)
+  || QCheck.Test.fail_reportf(
+       "visits at %d, %d and %d lines: %d, %d, %d",
+       lines,
+       2 * lines,
+       4 * lines,
+       first,
+       second,
+       fourth,
+     );
+};
+
+let visits_to_read = (~zipper_init=?, text) => {
+  let before = TypingWork.total^;
+  ignore(Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root=Exp));
+  TypingWork.total^ - before;
+};
+
+/* Every surrounding of [lines_text], the unfinished ones and those of a paste
+   too: `lines` puts them around one line, repeated. */
+let growth_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=40,
+    "each further line costs the same to read",
+    QCheck.(
+      pair(
+        make(
+          Gen.map(Test_TypingOrder.text_of, Test_TypingOrder.gen_tree(E, 1)),
+        ),
+        int_bound(9),
+      )
+      |> set_print(((line, surroundings)) => {
+           let (context, text) =
+             lines_text(~mistyped=false, ([line], surroundings));
+           Printf.sprintf(
+             "%S in %S",
+             text,
+             Option.value_map(context, ~default="", ~f=fst),
+           );
+         })
+    ),
+    ((line, surroundings)) =>
+    each_line_costs_the_same(
+      ~lines=8,
+      n => {
+        let lines = List.init(n, ~f=_ => line);
+        let (context, text) =
+          lines_text(~mistyped=false, (lines, surroundings));
+        visits_to_read(~zipper_init=?Option.map(context, ~f=in_child), text);
+      },
+    )
+  );
+
 /* Compare the segment and all manual targets together, so a fresh id
    in the wrong place cannot pass as a harmless renaming. */
 let recovered = ((seg, manuals)) =>
@@ -1005,6 +1071,7 @@ let tests = (
     )
   @ budget_law
   @ place_law
+  @ growth_law
   @ zipper_law(~mistyped=false, "definitions, as typed key by key")
   @ zipper_law(~mistyped=true, "mistyped definitions, as typed key by key")
   @ law(
