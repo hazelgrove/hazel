@@ -978,21 +978,29 @@ let foreign_tests = {
         forget(["q-store"]);
       },
     ),
-    /* (^ticket(1071)) a field read or a case on a query value elaborates
-       to foreign_query, so it reads the store */
+    /* (^ticket(1071)) a field read or a case on a value of type Query(T)
+       elaborates to foreign_query, so it reads the store live */
     test_case(
       "a read of a query elaborates to foreign_query",
       `Quick,
       () => {
-        let q =
-          "let q = (foreign_ref = ForeignRef((\"q-read\", 3)), period = 1., "
-          ++ "project = fun x : Int -> (n = x, m = x + 1)) in ";
-        let calls = src =>
+        let record =
+          "(foreign_ref = ForeignRef((\"q-read\", 3)), period = 1., "
+          ++ "project = fun x : Int -> (n = x, m = x + 1))";
+        let q = "let q : Query((n = Int, m = Int)) = " ++ record ++ " in ";
+        let calls_in = (prefix, src) =>
           String.is_substring(
-            Exp.show(P.elaborate(P.parse_exp(q ++ src))),
+            Exp.show(P.elaborate(P.parse_exp(prefix ++ src))),
             ~substring="foreign_query",
           );
+        let calls = calls_in(q);
         check(bool, "a field read", true, calls("q.n"));
+        check(
+          bool,
+          "a record with a query's fields but not its type is no query",
+          false,
+          calls_in("let q = " ++ record ++ " in ", "q.n"),
+        );
         check(
           bool,
           "a case",

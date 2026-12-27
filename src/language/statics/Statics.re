@@ -16,41 +16,48 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
-/* (^ticket(1071)) A query value is a labeled tuple, by convention:
-     (foreign_ref = ForeignRef, period = Float, project = ? -> T)
-   Foreign data read through T's ordinary syntax: a field read or a case on
-   an expression of such a type elaborates to a call of foreign_query, the
-   read inside the projection. query_answer_typ answers T. */
+/* (^ticket(1071)) A query is a value of the builtin type Query(T)
+   (BuiltinsADT.Query): (foreign_ref = ForeignRef, period = Float,
+   project = ? -> T). Foreign data is read through T's ordinary syntax: a
+   field read or a case on an expression of such a type elaborates to a
+   call of foreign_query, the read inside the projection. Only the type
+   makes a query, read where it is written, before it is expanded, so T is
+   kept: a record that only has these fields is a record.
+   query_answer_typ answers T. */
 let query_labels = ["foreign_ref", "period", "project"];
-let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) =>
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Prod(ts) when List.length(ts) == 3 =>
-    let labs = List.filter_map(ts, ~f=Typ.match_tup_label);
-    let has = l =>
-      List.exists(labs, ~f=((name, _)) => String.equal(name, l));
-    if (List.for_all(query_labels, ~f=has)) {
-      switch (
-        List.find(labs, ~f=((name, _)) => String.equal(name, "project"))
-      ) {
-      | Some((_, project)) =>
-        switch (Typ.weak_head_normalize(ctx, project).term) {
-        | Arrow(_, t) => Some(t)
-        /* A project of unknown type may be a function: its answer is
-           unknown too. */
-        | Unknown(_) => Some(Unknown(Internal) |> Typ.temp)
-        /* Any other project is not a function, so this is no query: a read
-           of it is an ordinary one, and statics says what is wrong with
-           it, before it runs. */
-        | _ => None
-        }
-      | None => None
-      };
-    } else {
-      None;
+let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
+  let is_query = (v: TyVar.t) =>
+    String.equal(TyVar.written(v), "Query")
+    && (
+      switch (TyVar.site(v)) {
+      | Some(TyVar.Builtin) => true
+      | Some(TyVar.Binder(_) | TyVar.PathRoot(_))
+      | None => false
+      }
+    );
+  /* the builtin the name refers to where ctx is */
+  let resolved = (v: TyVar.t): option(TyVar.t) =>
+    switch (TyVar.site(v)) {
+    | Some(_) => Some(v)
+    | None => Ctx.lookup_in_term(ctx, v)
     };
-  /* Only a product of the three labels is a query. */
-  | _ => None
-  };
+  let rec go = (depth: int, t: Typ.t): option(Typ.t) =>
+    switch (Typ.term_of(t)) {
+    | Parens(t) => go(depth, t)
+    | TypParamAp({ term: Var(v), _ }, arg) =>
+      switch (resolved(v)) {
+      | Some(v) when is_query(v) => Some(arg)
+      | Some(_)
+      | None => None
+      }
+    /* a program's alias of a query type, a few deep */
+    | Var(v) when depth < 8 =>
+      Option.bind(Ctx.lookup_alias(ctx, v), ~f=go(depth + 1))
+    /* Any other type is not Query(T) as written. */
+    | _ => None
+    };
+  go(0, ty);
+};
 /* (fun %q -> %foreign_query((%q.foreign_ref,
      fun %v -> read(%q.project(%v)), %q.period)))(q),
    under the read's own ids (rewrap), so the read's probes and marks stay
