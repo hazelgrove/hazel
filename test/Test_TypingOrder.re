@@ -3098,6 +3098,8 @@ let compact_source = {
   let* (around, tail) =
     oneof_list([
       ("let x=", " in x"),
+      /* The inner in belongs to an expression used as a module item. */
+      ("let m={let x=", " in x}in m"),
       ("[1,", "]"),
       ("(1,", ")"),
       ("(fun x->", ")(2)"),
