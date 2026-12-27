@@ -1559,7 +1559,8 @@ let shown_by_scope = (e: Exp.t): list((Ctx.t, list(Typ.t))) =>
   );
 
 /* A variable where it is shown: whether nothing in the type binds it, and which
-   of the types it is a variable of alone, if that has a left-out `poly` for it. */
+   of the types it is read in alone, if that has a left-out `poly` for it, or it
+   is a module there that is out of scope, as `m` in `m.T`. */
 type shown_use = {
   is_free: bool,
   own_of: option(int),
@@ -1583,6 +1584,12 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
     ~f=(i, (left_out, ty)) => {
       let (ty, shown) = show(ty);
       let is_free = List.mem(Typ.free_vars(ty), ~equal=TyVar.equal);
+      let is_type =
+        List.mem(Typ.free_vars(~types_only=true, ty), ~equal=TyVar.equal);
+      let is_lost_module = x =>
+        is_free(x)
+        && !is_type(x)
+        && Option.is_none(Ctx.lookup_tvar(ctx, x));
       let inserted =
         List.filter(vars_in(ty), ~f=((id, _)) => Id.is_implicit(id))
         |> List.map(~f=snd);
@@ -1592,7 +1599,11 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
             is_free: is_free(x),
             of_inserted: List.mem(inserted, x, ~equal=TyVar.equal),
             own_of:
-              Option.some_if(List.mem(left_out, x, ~equal=TyVar.equal), i),
+              Option.some_if(
+                List.mem(left_out, x, ~equal=TyVar.equal)
+                || is_lost_module(x),
+                i,
+              ),
             shown,
           }
         | None =>
@@ -1609,17 +1620,28 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
 /* Two variables that something in scope or a written binder tells apart never
    look alike. The variables of two left-out quantifiers may: each type is read by
    itself, and what nothing binds is quantified at its colon, so `a -> a` beside
-   `a -> Int` is right. For one that a type binds itself, the binder says which it
-   is, or its site. */
-let none_alike = (uses: list(shown_use)): bool => {
+   `a -> Int` is right. So may one of them and a module that is out of scope, in
+   two types: `t -> t` beside `t.T`. For one that a type binds itself, the binder
+   says which it is, or its site. */
+let none_alike = (ctx: Ctx.t, tys: list(Typ.t)): bool => {
   let looks = Hashtbl.Poly.create();
   let may_be_alike = ((x, of_x), (y, of_y)) =>
     TyVar.equal(x, y)
     || Option.is_some(of_x)
     && Option.is_some(of_y)
     && !Option.equal(Int.equal, of_x, of_y);
+  let describe = ((x, own_of)) =>
+    Printf.sprintf(
+      "%s (%s, %s)",
+      TyVar.show(x),
+      Option.is_some(Ctx.lookup_tvar(ctx, x)) ? "in scope" : "out of scope",
+      Option.value_map(own_of, ~default="of all the types", ~f=i =>
+        "of type " ++ Int.to_string(i)
+      ),
+    );
   List.for_all(
-    uses, ~f=({ is_free, own_of, shown: { var, written, tag, _ }, _ }) =>
+    uses_in(ctx, tys),
+    ~f=({ is_free, own_of, shown: { var, written, tag, _ }, _ }) =>
     !is_free
     || {
       let text = written ++ Option.value(tag, ~default="");
@@ -1629,7 +1651,15 @@ let none_alike = (uses: list(shown_use)): bool => {
         Hashtbl.add_multi(looks, ~key=text, ~data=one);
       };
       List.for_all(others, ~f=may_be_alike(one))
-      || QCheck.Test.fail_reportf("two variables are %s", text);
+      || QCheck.Test.fail_reportf(
+           "these variables are %s:\n%s\nin the types:\n%s",
+           text,
+           String.concat(
+             ~sep="\n",
+             List.map([one, ...others], ~f=describe),
+           ),
+           String.concat(~sep="\n", List.map(tys, ~f=Typ.pretty_print)),
+         );
     }
   );
 };
@@ -1822,7 +1852,7 @@ let tests = (
       p =>
       List.for_all([p.implicit, p.explicit], ~f=text =>
         List.for_all(shown_by_scope(AtOnce.exp(text)), ~f=((ctx, tys)) =>
-          none_alike(uses_in(ctx, tys))
+          none_alike(ctx, tys)
         )
       )
     ),
