@@ -438,7 +438,7 @@ skip37=globalThis.__skip37 && local37 && local37.zip===d,
 g=skip37?[0,bZN(e,f)[1],local37.term]:c9$(e,u,f),
 t237=performance.now(),k=g[1],n=p(j,g[2]),t337=performance.now(),
 c=(function(){
-  var val;globalThis.__config37=o;
+  var val;globalThis.__config37=o;globalThis.__pass37=0;
   globalThis.__inHidden37=globalThis.__lane37===2;
   try{val=b0e(o,By(d),n)}finally{globalThis.__inHidden37=false}
   if(globalThis.__audit37 && globalThis.__lane37)saveAudit37(o,d,n,val,globalThis.__lane37);
@@ -511,7 +511,7 @@ patch('function\nb0e(a,b,c){', '''function saveAudit37(a,g,l,m,lane37){
     var first=globalThis.__parsed37.term[1][2],info=wI(X(first),m[3]),typ=info&&info[1][6];
     if(!globalThis.__types37)globalThis.__types37={};
     var initial=globalThis.__types37[lane37]||(globalThis.__types37[lane37]=typ);
-    return {hasType:!!info,sameType:!!XD(typ,initial),diag:compare37(actual,expected),elab:compare37(m[2],ref37[2]),n:actual.length,expected:expected.length,root:m[2][1][0]}
+    return {details:expected.map(item=>[item[3],aL(0,item[2])]),hasType:!!info,sameType:!!XD(typ,initial),diag:compare37(actual,expected),elab:compare37(m[2],ref37[2]),n:actual.length,expected:expected.length,root:m[2][1][0]}
   }
 }
 function
@@ -522,11 +522,11 @@ patch('var todo=[],result=visit37(s,b,c,bP,e,f,g,u,i);','''
   var win=globalThis,parsed=win.__parsed37,method=win.__method37;
   if(win.__inHidden37 && parsed && !win.__inside37 && u[1][0]===16 &&
      r(H,X(u),X(parsed.term))){
-    var start=performance.now(),out,stats={method},oldCounts=[aU0[1],c_w[1]];
+    var pass=++win.__pass37,start=performance.now(),out,stats={method,pass},oldCounts=[aU0[1],c_w[1]];
     win.__inside37=true;
     try{
       if(method==='NestedDS'){
-        var prev=win.__innerDS37,probes=e?e[1]:bD;
+        var caches=win.__innerDS37||(win.__innerDS37=[]),prev=caches[pass],probes=e?e[1]:bD;
         if(prev && (!XD(prev.ctx,s)||!XD(prev.probes,probes)||!XD(prev.expected,b)))prev=null;
         var visits=win.__workDS37.visited;
         var chain=bZ_(win.__config37,probes,function(){return 0},0,1,
@@ -534,13 +534,19 @@ patch('var todo=[],result=visit37(s,b,c,bP,e,f,g,u,i);','''
         var built=bZ7(probes,0,0,prev?[0,[0,prev.summary,prev.map]]:0,chain[1],chain[2]);
         var root=wI(X(u),built[2]);
         if(!root || !built[1] || !built[1][1][6])throw Error('missing nested answer');
-        win.__innerDS37={ctx:s,probes,expected:b,items:chain[1],summary:built[1],map:built[2]};
-        out=[0,root[1],built[1][1][6][1],azC(i,built[2])];
+        caches[pass]={ctx:s,probes,expected:b,items:chain[1],summary:built[1],map:built[2]};
+        // DefStatics checks each let with a synthetic hole for the body.
+        // The enclosing binding needs the final expression's inferred type.
+        var last=azE(chain[1])[1],terminal=wI(last[1],built[2])[1];
+        var info=root[1].slice(),expected=b?b[1]:kM;
+        info[6]=terminal[6];info[5]=expected;info[13]=RP(s,expected,info[6]);
+        var combined=mp(ea(u),[1,info],azC(i,built[2]));
+        out=[0,info,built[1][1][6][1],combined];
         stats.visited=win.__workDS37.visited-visits;
         stats.analyzed=aU0[1]-oldCounts[0];stats.warm=!!prev;
         aU0[1]=oldCounts[0];c_w[1]=oldCounts[1]
       }else if(method==='Prefix'||method==='Standing'){
-        out=ayn(1,function(){return c1i(s,b,c,bP,e,f,g,u,i)})
+        out=ayn(pass===1?1:3,function(){return c1i(s,b,c,bP,e,f,g,u,i)})
       }else out=c1i(s,b,c,bP,e,f,g,u,i);
       stats.ms=performance.now()-start;
       if(win.__nestedCalls)win.__nestedCalls.push(stats);
@@ -558,7 +564,7 @@ with sync_playwright() as pw:
     failed=set()
     mismatches=[]
     suffix='-ReuseSlotsCutTailIdentityPartialStable'
-    policies=[m+suffix for m in ('Original','Prefix','Standing','NestedDS')]
+    policies=[m+suffix for m in ('Prefix','Standing','NestedDS')]
     for trial in range(1):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
@@ -573,6 +579,7 @@ with sync_playwright() as pw:
                     prev=check
                     if not trial and not policy.startswith('DefStatics'):
                         for row in result['rows']:
+                            assert all(c['hasType'] and c['sameType']==(row['kind']!='float') for c in row['audit'].values())
                             assert set(row['audit'])=={'1','2'} and row['nested'],row['nested']
                             for cell in row['audit'].values():
                                 assert cell['elab']['ok'] and cell['diag']['ok'] and cell['root']==16,cell
