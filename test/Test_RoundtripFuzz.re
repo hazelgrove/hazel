@@ -425,9 +425,6 @@ let actions_case = (name, actions: list(Action.t)) =>
 let replay_case = (name, ns) =>
   actions_case(name, List.map(~f=action_of, ns));
 
-/* Typing `inserted` in the middle, between `before` and `after`, holds the
-   same segment as reading the text it makes. What follows a delimiter the
-   insertion completes is remolded, also outside the tile the caret is in. */
 /* Deleting the parens makes both `in`s delimiters at once, with a hole between
    them, and what follows is typed without raising. */
 let hole_between_delimiters =
@@ -474,8 +471,6 @@ let hole_between_delimiters =
     },
   );
 
-/* Deleting the first of two like letters at the start of a keyword makes the
-   form again, beside the caret. */
 /* Once raised in Tile.reassemble: pieces of two forms had one id. */
 let deleted_in_an_unfinished_form =
   Alcotest.test_case(
