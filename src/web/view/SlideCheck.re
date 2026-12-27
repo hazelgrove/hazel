@@ -230,7 +230,8 @@ let deliver = (~refresh, request_id, reply) =>
         after_frame^(show);
       };
     }
-  | _ => ()
+  | None
+  | Some({ answer: Asked(_) | Answered(_) | Retry | Failed, _ }) => ()
   };
 
 /* Receiving a result can reveal a call on the bar. A check can place
@@ -339,7 +340,8 @@ let prepare =
         },
         result,
       )
-    | _ =>
+    | None
+    | Some(_) =>
       let check_only =
         Option.exists(same, ~f=f =>
           Option.exists(f.input.question, ~f=q =>
@@ -358,7 +360,8 @@ let prepare =
           | Retry
           | Failed => None
           }
-        | _ => None
+        | None
+        | Some(_) => None
         };
       let outgoing = {
         ...input,
@@ -435,7 +438,9 @@ let prepare =
                       || (
                         switch (f.answer) {
                         | Asked(_) => true
-                        | _ => false
+                        | Answered(_)
+                        | Retry
+                        | Failed => false
                         }
                       )
                     ) =>
