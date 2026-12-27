@@ -95,7 +95,7 @@ let definition = (text: string, name: string): Exp.t => {
   let statics = Test_Statics_Prelude.statics_unchecked(term);
   let ctx =
     switch (Statics.Map.lookup_exp(body, statics)) {
-    | Some((info: Info.exp)) => info.ctx
+    | Some(info: Info.exp) => info.ctx
     | None => fail("no statics at the definition's body")
     };
   switch (Ctx.lookup_livelit(ctx, name)) {
@@ -210,9 +210,12 @@ let tests = (
         ],
       ),
     ),
+    /* In the quick run this one ran node out of memory (CI, 508f5393e6),
+       where Gnome Dig's passed; it is in the full tests until that is
+       found. */
     test_case(
       "Pinball: init stores a state, updates change it, and the view draws",
-      `Quick,
+      `Slow,
       play(
         ~file="pinball-aside.hz",
         ~name="pinball",
