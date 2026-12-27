@@ -149,11 +149,12 @@ type materialize = (string, Segment.t) => option(Piece.t);
 let weave =
     (
       ~materialize: materialize,
+      ~loading,
       ~collect_refractors: bool,
       tokens: list(tok),
       seg: Segment.t,
     )
-    : (Segment.t, list((Id.t, string, bool))) => {
+    : (Segment.t, list((Id.t, string))) => {
   let toks = Array.of_list(tokens);
   let idx = ref(0);
   /* Refractor triggers (^^probe/^^statics, optionally ^^kind_opt) consumed
@@ -347,8 +348,8 @@ let weave =
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
       /* Use the same grouping and target as typed invocations. */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
-      let (id, inner, grouped) = Segment.probe_argument(inner);
-      refractors := [(id, trigger, grouped), ...refractors^];
+      let (id, inner) = Segment.probe_argument(~loading, inner);
+      refractors := [(id, trigger), ...refractors^];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
@@ -472,11 +473,16 @@ let weave =
    bailed attempt leaves nothing behind for the next one to inherit. */
 type parsed = {
   segment: Segment.t,
-  refractors: list((Id.t, string, bool)),
+  refractors: list((Id.t, string)),
 };
 
 let attempt =
-    (~materialize: materialize, ~collect_refractors: bool, text: string)
+    (
+      ~materialize: materialize,
+      ~loading,
+      ~collect_refractors: bool,
+      text: string,
+    )
     : option(parsed) =>
   switch (lex_with_gaps(text)) {
   | None => None
@@ -504,7 +510,9 @@ let attempt =
       switch (ExpToSegment.exp_to_segment(~settings, term)) {
       | exception _ => None
       | seg =>
-        switch (weave(~materialize, ~collect_refractors, tokens, seg)) {
+        switch (
+          weave(~materialize, ~loading, ~collect_refractors, tokens, seg)
+        ) {
         | exception _ => None
         | (woven, refractors) =>
           Some({
@@ -550,7 +558,13 @@ let as_typed =
           let mold = Tile.mold(t);
           let opens_the_same = token => {
             let (_, label, _) = Form.Expansion.typed(place, token);
-            List.equal(String.equal, label, Tile.label(t));
+            /* A complete expression is also a module member. With its
+               `in` already present, a let need not open a ModLet. */
+            List.equal(String.equal, label, Tile.label(t))
+            || place.local == Mod
+            && t.sort == Exp
+            && Tile.is_complete(t)
+            && Form.is_compound(Tile.label(t), place.local);
           };
           let shard = (before, i) => {
             let token = Tile.token(t, i);
@@ -631,6 +645,7 @@ let strip_appended_hole = (seg: Segment.t): option(Segment.t) =>
 let parsed_of_text =
     (
       ~materialize: materialize=(_, _) => None,
+      ~loading=false,
       ~collect_refractors: bool=false,
       ~root: Sort.t,
       text: string,
@@ -638,7 +653,7 @@ let parsed_of_text =
     : result(parsed, string) => {
   bail_note := None;
   let text = StringUtil.unix_linebreaks(text);
-  let attempt = attempt(~collect_refractors);
+  let attempt = attempt(~loading, ~collect_refractors);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));
   if (root == Sort.Mod) {
