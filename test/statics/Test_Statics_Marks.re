@@ -96,8 +96,14 @@ let wrong = (~proper, rs) => {
     let label = QCheck.Gen.oneof_list(["x", "y"], rs);
     let own: K.ty = Entry(Var("Z"), label);
     let def: K.ty =
-      QCheck.Gen.bool(rs)
-        ? Record([(label, own)]) : Entry(Record([("a", own)]), "a");
+      QCheck.Gen.oneof_list(
+        [
+          K.Record([(label, own)]),
+          Entry(Record([("a", own)]), "a"),
+          Entry(Entry(Record([("a", Var("Z"))]), "a"), label),
+        ],
+        rs,
+      );
     ("own entry", read(Signature(TypeMember, def)));
   | _ => (
       "malformed",
