@@ -1,6 +1,13 @@
-"""PR 3585 diagnostic. Run from repo root, inside steve build.
-self uses the checkout's release bundle. build creates disposable git archives
-under TMPDIR. count, warm and trace use those archives' release bundles.
+"""PR 3585 diagnostic. From repo root, inside steve build, run
+python3 -B bench/plain_probe.py MODE [revision ...] in this order.
+Use opam exec --switch=hazel-js-upgrade -- for builds. Use an empty
+TMPDIR subdirectory for diagnostics. Each build replaces the prior bundle.
+
+self (requires the checkout's release bench/hazel_bench.bc.js)
+build-count, count (recursive calls, effects, entries, trampoline, state)
+build-warm, warm, trace (ms, state steps, scavenges, major GCs)
+build-report, report-trace (ms, scavenges, major GCs in report order)
+Only trace modes enable GC counting.
 """
 import os
 from pathlib import Path
@@ -9,7 +16,8 @@ import sys
 
 import perf_report
 
-tmp = Path(os.environ["TMPDIR"])
+tmp = Path(os.environ["TMPDIR"]) / "plain-probe"
+tmp.mkdir(exist_ok=True)
 refs = ["252532b6fd", "e03630ad49", "48f82004c4", "976ca5ec48", "0c8bb44ad1"]
 target = "bench/hazel_bench.bc.js"
 program = "bench/eval-bench.hz"
@@ -145,12 +153,16 @@ def rounds(mode, builds):
                 print(ref, result, flush=True)
         return
     for i in range(9 if mode == "warm" else 3):
-        for ref in (builds if i % 2 == 0 else reversed(builds)):
-            print(i, ref, run(ref, mode, i), flush=True)
+        slots = list(enumerate(builds))
+        for slot, ref in (slots if i % 2 == 0 else reversed(slots)):
+            result = run(ref, mode, f"{i}-{slot}")
+            print(i, ref, result, slot, flush=True)
 
 
 if __name__ == "__main__":
     mode, *selected = sys.argv[1:]
+    if not set(selected).issubset(refs):
+        sys.exit(f"select from {refs}")
     if mode == "self":
         control()
     elif mode in ("build-count", "build-warm", "build-report"):
