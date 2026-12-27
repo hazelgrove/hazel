@@ -805,10 +805,18 @@ let forms_of = (case: case): list(form) => {
       switch (tokens) {
       | [{ word: "case", _ } as case, ...rest] =>
         let (rules, last) = List.split_n(rest, List.length(rest) - 1);
+        /* A derivation's rule also needs its quotation. Before that,
+           the bar can be read as a token and the arrow as synthesis. */
+        let context =
+          Poly.equal(kind, DE)
+            ? List.filter(deciders, ~f=t =>
+                String.is_prefix(t.word, ~prefix="of_")
+              )
+            : [];
         (
           words_in(["|", "=>"], rules)
           |> List.chunks_of(~length=2)
-          |> List.map(~f=rule => form(Rule, rule, [case])),
+          |> List.map(~f=rule => form(Rule, rule, [case, ...context])),
           [case, ...last],
         );
       | _ => ([], tokens)
@@ -1252,6 +1260,29 @@ let known_exceptions: list(exception_) = [
           ),
           ["case ", "a | b => c end"],
           [2, 1],
+        ),
+        (Entering, In_segment("|")),
+      ),
+      (
+        example(
+          ~entry=Pasted,
+          node(
+            E,
+            "of_alfa_exp %d end",
+            [
+              node(
+                DE,
+                "[a() ==> %d]",
+                [leaf(DE, "case a | L(x) => 1 | R(y) => () end")],
+              ),
+            ],
+          ),
+          [
+            "of_alfa_exp [a() ==>",
+            " case a | L(x) => 1 | R(y) => (",
+            ") end] end",
+          ],
+          [3, 2, 1],
         ),
         (Entering, In_segment("|")),
       ),
@@ -3510,10 +3541,7 @@ let tests = [
         "of_jdmt matched_sum with end",
         Copied(19, 24, 19),
       ),
-      no_fault_case(
-        "of_jdmt matched_prod ? with ? end",
-        Copied(19, 33, 21),
-      ),
+      no_fault_case("of_jdmt matched_prod ? with ? end", Copied(19, 33, 21)),
       keyword_deleted,
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
       subtracts_in_a_derivation("of_alfa_exp 1 : a - 2 end"),
