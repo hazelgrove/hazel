@@ -1619,6 +1619,7 @@ let parameter_binding_nothing =
       List.iter(
         [
           "fun (x, 1) -> x",
+          "(typfun a -> fun (x : a, _ : Int) -> x)@<Bool>(true, 1)",
           "let f : (Int, Int) -> Int = fun (x, 1) -> x in f(2, 1)",
           "let f : (Int, Int) -> Int = fun ((x : Int), 1) -> x in f(2, 1)",
           "let f : (Int, Int) -> Int = fun ((x : Int), _) -> x in f(2, 1)",
