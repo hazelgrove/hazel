@@ -603,7 +603,9 @@ and Exp: {
         | EmptyHole
         | Invalid(_)
         | Atom(_)
+        /* Quoted syntax belongs to DrvTermBase's separate traversal. */
         | DrvQuote(_)
+        /* The stored type is elaboration metadata, not a child ascription. */
         | Constructor(_)
         | LabelLit(_)
         | Deferral(_)
@@ -638,6 +640,7 @@ and Exp: {
           Theorem(pat_map_term(p), exp_map_term(e1), exp_map_term(e2))
         | ProofObject(t) => ProofObject(exp_map_term(t))
         | Forall(p, e) => Forall(pat_map_term(p), exp_map_term(e))
+        /* Captured bindings are runtime state outside the syntax tree. */
         | FixF(p, e, env) => FixF(pat_map_term(p), exp_map_term(e), env)
         | TyAlias(tp, t, e) =>
           TyAlias(tpat_map_term(tp), typ_map_term(t), exp_map_term(e))
@@ -658,6 +661,7 @@ and Exp: {
         | Test(e) => Test(exp_map_term(e))
         | HintedTest(e, h) => HintedTest(exp_map_term(e), exp_map_term(h))
         | Filter(f, e) => Filter(flt_map_term(f), exp_map_term(e))
+        /* As for FixF, leave the captured environment alone. */
         | Closure(env, e) => Closure(env, exp_map_term(e))
         | Parens(e) => Parens(exp_map_term(e))
         | Projector(data, e) => Projector(data, exp_map_term(e))
@@ -820,6 +824,7 @@ and Pat: {
         | Invalid(_)
         | Wild
         | Atom(_)
+        /* The stored type is elaboration metadata, not a child ascription. */
         | Constructor(_)
         | LabelLit(_)
         | Var(_) => term

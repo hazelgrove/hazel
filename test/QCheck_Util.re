@@ -277,6 +277,8 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
    by depth. Give every occurrence (including each "=") its own id. */
 module Terms = {
   open Language;
+  let children = (rs, draw) =>
+    List.init(Gen.int_bound(3, rs), ~f=_ => draw());
   let choose = (rs, depth, leaf, forms) =>
     depth <= 0 ? leaf : Gen.oneof_list(forms, rs, ());
 
@@ -301,7 +303,7 @@ module Terms = {
           AbbrNotDrvTerm,
           Invalid("x"),
           EmptyHole,
-          MultiHole([any_(n - 1)]),
+          MultiHole(children(rs, () => any_(n - 1))),
         ],
         rs,
       )
@@ -316,7 +318,7 @@ module Terms = {
             () => Quote("x"),
             () => Var("x"),
             () => Parens(exp_(n - 1)),
-            () => Tuple([exp_(n - 1)]),
+            () => Tuple(children(rs, () => exp_(n - 1))),
             () => Val(exp_(n - 1)),
             () => Eval(exp_(n - 1), exp_(n - 1)),
             () => Entail(exp_(n - 1), exp_(n - 1)),
@@ -324,7 +326,7 @@ module Terms = {
             () => MatchedArrow(typ_(n - 1), typ_(n - 1)),
             () => MatchedProd(typ_(n - 1), typ_(n - 1)),
             () => MatchedSum(typ_(n - 1), typ_(n - 1)),
-            () => Ctx([exp_(n - 1)]),
+            () => Ctx(children(rs, () => exp_(n - 1))),
             () => Cons(exp_(n - 1), exp_(n - 1)),
             () => Concat(exp_(n - 1), exp_(n - 1)),
             () => Type(typ_(n - 1)),
@@ -425,14 +427,17 @@ module Terms = {
       kind: Fold,
       model: "",
     };
-    let entries = (label, x, y) => [
-      Labeled(IdTagged.IdTag.fresh(), label, x),
-      Unlabeled(y),
-    ];
+
     let env = e => Environment.extend(Empty, ("x", e));
     let variant = () =>
       ConstructorMap.mk_variant_ann(~ids=IdTagged.IdTag.fresh().ids, ());
 
+    let entries = (label, value) =>
+      children(rs, () =>
+        Gen.bool(rs)
+          ? Labeled(IdTagged.IdTag.fresh(), label(), value())
+          : Unlabeled(value())
+      );
     let rec any_ = (n): TermBase.any_t =>
       Gen.oneof_list(
         [
@@ -479,17 +484,17 @@ module Terms = {
           [
             () => Invalid("x"),
             () => EmptyHole,
-            () => MultiHole([any_(n - 1)]),
+            () => MultiHole(children(rs, () => any_(n - 1))),
             () => DynamicErrorHole(exp_(n - 1), DivideByZero),
             () => Deferral(InAp),
             () => Undefined,
             () => Atom(Bool(true)),
             () => DrvQuote(derivation(1, rs), Exp),
-            () => ListLit(([exp_(n - 1)], typ_(n - 1))),
+            () => ListLit((children(rs, () => exp_(n - 1)), typ_(n - 1))),
             () => Constructor("x", Some(Some(typ_(n - 1)))),
             () => Fun(pat_(n - 1), exp_(n - 1), Some(typ_(n - 1)), None),
             () => TypFun(tpat_(n - 1), exp_(n - 1), None),
-            () => Tuple(entries(label_(n - 1), exp_(n - 1), exp_(n - 1))),
+            () => Tuple(entries(() => label_(n - 1), () => exp_(n - 1))),
             () => LabelLit("x"),
             () => Dot(exp_(n - 1), label_(n - 1)),
             () => LivelitName("x"),
@@ -506,7 +511,7 @@ module Terms = {
             () =>
               DeferredAp(
                 exp_(n - 1),
-                entries(label_(n - 1), exp_(n - 1), exp_(n - 1)),
+                entries(() => label_(n - 1), () => exp_(n - 1)),
               ),
             () => If(exp_(n - 1), exp_(n - 1), exp_(n - 1)),
             () => Seq(exp_(n - 1), exp_(n - 1)),
@@ -521,19 +526,15 @@ module Terms = {
             () => UnOp(Bool(Not), exp_(n - 1)),
             () => BinOp(Int(Plus), exp_(n - 1), exp_(n - 1)),
             () => BuiltinFun("x"),
-            () => Match(exp_(n - 1), [(pat_(n - 1), exp_(n - 1))]),
+            () =>
+              Match(
+                exp_(n - 1),
+                children(rs, () => (pat_(n - 1), exp_(n - 1))),
+              ),
             () => TupleExtension(exp_(n - 1), exp_(n - 1)),
             () => Asc(exp_(n - 1), typ_(n - 1)),
-            () => Module([mod_(n - 1)]),
+            () => Module(children(rs, () => mod_(n - 1))),
             () => ModuleExp(mpat_(n - 1), exp_(n - 1), exp_(n - 1)),
-            () =>
-              Filter(
-                Filter({
-                  pat: IdTagged.fresh(Module([mod_(n - 1)])),
-                  act: (Step, One),
-                }),
-                exp_(n - 1),
-              ),
           ],
         ),
       )
@@ -546,14 +547,14 @@ module Terms = {
           [
             () => Invalid("x"),
             () => EmptyHole,
-            () => MultiHole([any_(n - 1)]),
+            () => MultiHole(children(rs, () => any_(n - 1))),
             () => Wild,
             () => Atom(Bool(true)),
-            () => ListLit([pat_(n - 1)]),
+            () => ListLit(children(rs, () => pat_(n - 1))),
             () => Constructor("x", Some(Some(typ_(n - 1)))),
             () => Cons(pat_(n - 1), pat_(n - 1)),
             () => Var("x"),
-            () => Tuple(entries(label_(n - 1), pat_(n - 1), pat_(n - 1))),
+            () => Tuple(entries(() => label_(n - 1), () => pat_(n - 1))),
             () => LabelLit("x"),
             () => Parens(pat_(n - 1)),
             () => Projector(projector, pat_(n - 1)),
@@ -569,7 +570,7 @@ module Terms = {
           n,
           Atom(Int): TermBase.typ_term,
           [
-            () => Unknown(Hole(MultiHole([any_(n - 1)]))),
+            () => Unknown(Hole(MultiHole(children(rs, () => any_(n - 1))))),
             () => Atom(Bool),
             () => DrvQuoteTy(Exp),
             () => Var(TyVar.of_written("A")),
@@ -577,14 +578,14 @@ module Terms = {
             () => Arrow(typ_(n - 1), typ_(n - 1)),
             () => TypAbs(tpat_(n - 1), typ_(n - 1)),
             () => TypParamAp(typ_(n - 1), typ_(n - 1)),
-            () => TypTuple([typ_(n - 1)]),
+            () => TypTuple(children(rs, () => typ_(n - 1))),
             () => Deferral,
             () =>
               Sum([
                 Variant("A", variant(), Some(typ_(n - 1))),
                 BadEntry(typ_(n - 1)),
               ]),
-            () => Prod(entries(label_(n - 1), typ_(n - 1), typ_(n - 1))),
+            () => Prod(entries(() => label_(n - 1), () => typ_(n - 1))),
             () => Label("x"),
             () => Parens(typ_(n - 1)),
             () => Projector(projector, typ_(n - 1)),
@@ -593,7 +594,7 @@ module Terms = {
             () => ProofOf(exp_(n - 1)),
             () => ProdProjection(typ_(n - 1), label_(n - 1)),
             () => ProdExtension(typ_(n - 1), typ_(n - 1)),
-            () => Sig([sig_(n - 1)]),
+            () => Sig(children(rs, () => sig_(n - 1))),
             () => Unknown(SynSwitch),
             () => Unknown(Internal),
             () => Unknown(Hole(Invalid("x"))),
@@ -610,10 +611,10 @@ module Terms = {
           [
             () => Invalid("x"),
             () => EmptyHole,
-            () => MultiHole([any_(n - 1)]),
+            () => MultiHole(children(rs, () => any_(n - 1))),
             () => Var(TyVar.of_written("A")),
-            () => Param(tpat_(n - 1), [tpat_(n - 1)]),
-            () => Tuple([tpat_(n - 1)]),
+            () => Param(tpat_(n - 1), children(rs, () => tpat_(n - 1))),
+            () => Tuple(children(rs, () => tpat_(n - 1))),
             () => Parens(tpat_(n - 1)),
           ],
         ),
@@ -626,8 +627,12 @@ module Terms = {
           Invalid("x"): TermBase.rul_term,
           [
             () => Invalid("x"),
-            () => MultiHole([any_(n - 1)]),
-            () => Rules(exp_(n - 1), [(pat_(n - 1), exp_(n - 1))]),
+            () => MultiHole(children(rs, () => any_(n - 1))),
+            () =>
+              Rules(
+                exp_(n - 1),
+                children(rs, () => (pat_(n - 1), exp_(n - 1))),
+              ),
           ],
         ),
       )
@@ -640,7 +645,7 @@ module Terms = {
           [
             () => Invalid("x"),
             () => EmptyHole,
-            () => MultiHole([any_(n - 1)]),
+            () => MultiHole(children(rs, () => any_(n - 1))),
             () => ModLet(pat_(n - 1), exp_(n - 1)),
             () => ModType(tpat_(n - 1), typ_(n - 1)),
             () => ModExp(exp_(n - 1)),
@@ -657,7 +662,7 @@ module Terms = {
           [
             () => Invalid("x"),
             () => EmptyHole,
-            () => MultiHole([any_(n - 1)]),
+            () => MultiHole(children(rs, () => any_(n - 1))),
             () => SigLet(pat_(n - 1)),
             () => SigType(tpat_(n - 1), typ_(n - 1)),
             () => SigModule(mpat_(n - 1)),
@@ -673,7 +678,7 @@ module Terms = {
           [
             () => Invalid("x"),
             () => EmptyHole,
-            () => MultiHole([any_(n - 1)]),
+            () => MultiHole(children(rs, () => any_(n - 1))),
             () => Var("x"),
             () => Asc(mpat_(n - 1), typ_(n - 1)),
           ],
@@ -688,18 +693,19 @@ module Terms = {
           [
             () => Invalid("x"),
             () => EmptyHole,
-            () => MultiHole([any_(n - 1)]),
+            () => MultiHole(children(rs, () => any_(n - 1))),
             () => Label("x"),
             () => ExplicitNonlabel,
           ],
         ),
       );
 
-    /* Bias towards paths with several changes of sort. A random label or
-       labeled entry is otherwise rare below either kind of binder. */
+    /* Favour labels below binders, types in patterns and modules in
+       filters (#2910). The last two roots exercise the type shortcut
+       with just f_any or just f_exp, respectively. */
     let labeled = () =>
       IdTagged.fresh(
-        Prod(entries(label_(depth), typ_(1), typ_(1))): TermBase.typ_term,
+        Prod([Labeled(IdTagged.IdTag.fresh(), label_(depth), typ_(1))]): TermBase.typ_term,
       );
     let binder = () =>
       IdTagged.fresh(MultiHole([Typ(labeled())]): TermBase.tpat_term);
@@ -722,6 +728,9 @@ module Terms = {
             Filter(filter(depth), exp_(depth)): TermBase.exp_term,
           ),
         )
+      | 4 =>
+        Typ(IdTagged.fresh(Unknown(Hole(MultiHole([Typ(typ_(0))])))))
+      | 5 => Typ(IdTagged.fresh(ProofOf(exp_(depth))))
       | _ => any_(depth)
       };
     (root, filter(depth));

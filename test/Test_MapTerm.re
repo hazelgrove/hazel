@@ -67,8 +67,16 @@ let wrapper = (seen, sexp, cont, node) => {
   seen := [sexp(annotation, node), ...seen^];
   cont(node);
 };
-let core = (seen, map, x) => {
-  let f_exp = Some(visit(seen));
+let core = (~expressions=?, seen, map, x) => {
+  let f_exp =
+    Some(
+      (cont, node) => {
+        Option.iter(expressions, ~f=ids =>
+          ids := [annotation(node.Annotated.annotation), ...ids^]
+        );
+        visit(seen, cont, node);
+      },
+    );
   let f_pat = Some(visit(seen));
   let f_typ = Some(visit(seen));
   let f_tpat = Some(visit(seen));
@@ -111,11 +119,9 @@ let drv = (seen, map, x) => {
   ignore(map(~f_exp?, ~f_pat?, ~f_typ?, ~f_tpat?, ~f_any?, x));
 };
 
-let check = (~wrapped=false, ~only_any=false, name, tree, run) => {
-  let seen = ref([]);
-  run(seen);
+let check_visits = (name, tree, want, seen) => {
   let sorted = List.sort(~compare=Sexp.compare);
-  let want = sorted(expected(~wrapped, ~only_any, tree));
+  let want = sorted(want);
   let got = sorted(seen^);
   /* Report the first discrepancy, without printing every subtree again. */
   let rec compare_visits = (want, got) =>
@@ -139,11 +145,24 @@ let check = (~wrapped=false, ~only_any=false, name, tree, run) => {
     };
   compare_visits(want, got);
 };
+let check = (~wrapped=false, ~only_any=false, name, tree, run) => {
+  let seen = ref([]);
+  run(seen);
+  check_visits(name, tree, expected(~wrapped, ~only_any, tree), seen);
+};
 let holds = (((term, filter), derivation)) => {
   open TermBase;
   let tree = Grammar.sexp_of_any_t(annotation, term);
-  check(~wrapped=true, "Any", tree, seen => core(seen, Any.map_term, term));
-  /* With no type callbacks Typ.map_term can skip whole subtrees. */
+  let expressions = ref([]);
+  check(~wrapped=true, "Any", tree, seen =>
+    core(~expressions, seen, Any.map_term, term)
+  );
+  /* With no type callbacks Typ.map_term can skip whole subtrees.
+     The full walk checked against the sexp above identifies which ids
+     belong to expressions. The shortcut must reach exactly those. */
+  let seen = ref([]);
+  ignore(Any.map_term(~f_exp=visit(seen), term));
+  check_visits("Any (only f_exp)", tree, expressions^, seen);
   check(~wrapped=true, ~only_any=true, "Any (only f_any)", tree, seen =>
     ignore(Any.map_term(~f_any=wrapper(seen, Grammar.sexp_of_any_t), term))
   );
@@ -183,13 +202,86 @@ let holds = (((term, filter), derivation)) => {
   );
   true;
 };
+/* Check the generator itself, without map_term. Compare outer constructors
+   so transparent parentheses and projectors still have to be drawn.
+   Cls enumerates the derivation classes too. Collapse operator and literal
+   payloads, and undo the splits that are only inspector distinctions. */
+let coverage = () => {
+  let missing = Hash_set.create((module String));
+  let tag = (s: Sexp.t) =>
+    switch (s) {
+    | Atom(name)
+    | List([Atom(name), ..._]) => name
+    | _ => failwith(Sexp.to_string(s))
+    };
+  let rec form = (prefix, s: Sexp.t) =>
+    switch (s) {
+    | List([Atom("Drv"), inner]) => form("Drv.", inner)
+    | List([Atom(sort), cls]) => prefix ++ sort ++ "." ++ tag(cls)
+    | _ => failwith(Sexp.to_string(s))
+    };
+  List.iter(Cls.all, ~f=(cls: Cls.t) =>
+    switch (cls) {
+    /* Secondary is trivia. The inspector has a type constructor class
+       and a derivation pattern application class with no term form. */
+    | Secondary(_)
+    | Typ(Constructor)
+    | Drv(Pat(Ap)) => ()
+    /* The single Rule class covers three different grammar forms. */
+    | Rul(_) =>
+      List.iter(
+        ["Rul.Rules", "Rul.MultiHole", "Rul.Invalid"],
+        ~f=Hash_set.add(missing),
+      )
+    | Exp(LivelitAp) => Hash_set.add(missing, "Exp.Ap")
+    | Pat(ApFunc | ApCons) => Hash_set.add(missing, "Pat.Ap")
+    | _ => Hash_set.add(missing, form("", Cls.sexp_of_t(cls)))
+    }
+  );
+  List.iter(["Any", "Drv", "Filter", "Residue"], ~f=Hash_set.add(missing));
+  let draw = (prefix, s: Sexp.t) =>
+    switch (s) {
+    | List([Atom(sort), List([List([Atom("term"), term]), _])]) =>
+      let name =
+        switch (term) {
+        | List([Atom("Unknown"), List([Atom("Hole"), hole])]) => tag(hole)
+        | List([Atom("Unknown"), provenance]) => tag(provenance)
+        | _ => tag(term)
+        };
+      Hash_set.remove(missing, prefix ++ sort ++ "." ++ name);
+    | _ => Hash_set.remove(missing, tag(s))
+    };
+  let rs = Stdlib.Random.State.make([|42|]);
+  let rec loop = n =>
+    if (n > 0 && !Hash_set.is_empty(missing)) {
+      let (root, filter) = Terms.core(1, rs);
+      draw("", Grammar.sexp_of_any_t(annotation, root));
+      draw(
+        "Drv.",
+        DrvGrammar.sexp_of_any_t(annotation, Terms.derivation(1, rs)),
+      );
+      Hash_set.remove(
+        missing,
+        tag(Grammar.sexp_of_stepper_filter_kind_t(annotation, filter)),
+      );
+      loop(n - 1);
+    };
+  loop(12000);
+  Alcotest.(
+    check(list(string), "undrawn forms", [], Hash_set.to_list(missing))
+  );
+};
+
 let tests = (
   "MapTerm",
-  QuickAndSlow.law(
-    ~quick=150,
-    ~count=10000,
-    "one callback per occurrence",
-    QCheck.make(QCheck.Gen.pair(Terms.core(4), Terms.derivation(4))),
-    holds,
-  ),
+  [
+    Alcotest.test_case("The generator draws every form", `Slow, coverage),
+    ...QuickAndSlow.law(
+         ~quick=150,
+         ~count=10000,
+         "one callback per occurrence",
+         QCheck.make(QCheck.Gen.pair(Terms.core(4), Terms.derivation(4))),
+         holds,
+       ),
+  ],
 );
