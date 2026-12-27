@@ -3169,7 +3169,26 @@ let annotated_child = {
       ("let x = ", " in x"),
       ("^^fold(", ")"),
     ]);
-  l ++ child ++ r;
+  (term, l ++ child ++ r);
+};
+
+/* The fast reader must handle annotated atoms even inside a projector. */
+let fast_reader_accepts = text =>
+  Result.is_ok(
+    FastParse.parsed_of_text(
+      ~loading=true,
+      ~materialize=Triggers.invoked_projector,
+      ~root=Exp,
+      text,
+    ),
+  );
+
+let annotated_child_reads_as_typed = ((term, text)) => {
+  /* A call to f with no arguments in a fold can require the fallback. */
+  let atom = !String.equal(term, "f()");
+  reads_as_typed(text)
+  && (!atom || fast_reader_accepts(text)
+      || QCheck.Test.fail_reportf("fast_reader_accepts: %s", text));
 };
 
 let paste_whole = {
@@ -5150,8 +5169,8 @@ let tests = [
       ~quick=4,
       ~count=200,
       "an annotation inside a form or projector loads and pastes as typed",
-      QCheck.make(~print=Fn.id, annotated_child),
-      reads_as_typed,
+      QCheck.make(~print=snd, annotated_child),
+      annotated_child_reads_as_typed,
     )
     @ List.map(
         [
@@ -5174,14 +5193,7 @@ let tests = [
             Alcotest.(check(bool))(
               "fast reader",
               true,
-              Result.is_ok(
-                FastParse.parsed_of_text(
-                  ~loading=true,
-                  ~materialize=Triggers.invoked_projector,
-                  ~root=Exp,
-                  text,
-                ),
-              ),
+              fast_reader_accepts(text),
             );
             Alcotest.(check(bool))(
               "reads_as_typed",
