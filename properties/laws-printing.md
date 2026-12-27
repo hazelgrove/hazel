@@ -146,3 +146,34 @@ Defined in 1052–71,1148–84, Atom 248.
 **Exceptions.** Empty fields are skipped and missing fields are never visited.  
 **For us.** Readable no, text splitting and digit filtering jointly define what counts | Claims more 1387,1422–29 require no visible number and accept junk for zero | Weak or wrong always returning [] passes, as does [9] for [-2].  
 Defined in 1052–71,1264–68,1405–33.
+
+## Parsing printed text
+
+The grammar filter (QCheck_Util 120–169) flags sums with at least two entries, adjacent extensions or extension/arrow combinations, and function or fixpoint parameters with ascriptions found through cons after peeling one outer ascription. The curated expressions come from AST 860 and 2173 via QCheck_Util 47–67. The editor's Parser.to_zipper and to_pieces catch insertion exceptions as failure (Parser 76–94,268–280).
+
+### Menhir versus the editor
+
+Keep both input distributions. The common syntactic comparison could be shared. The two failure policies differ.
+
+### Menhir and maketerm are equivalent (Test_Menhir:145)
+**Statement.** For each unflagged expression the editable inline print must parse through the editor and match converted Menhir syntax, subject to the duplicate-constructor exception.  
+**Inputs.** Size-7 arb_exp, question marks for holes.  
+**Exceptions.** Flagged draws pass outright. Strip wrappers on the editor side and ignore parentheses, projectors and annotations in equality. Editor rejection raises, but Failure with message “Sum type has non-unique constructors” in the Menhir comparison passes.  
+**For us.** Readable no, the filter and asymmetric failure handling are far apart | Claims more 146,150–51,166–70,186–90 excuse entire classes and one failure message | Weak or wrong a disagreement on a two-entry sum is invisible even with distinct names.  
+Defined in 19–50,149–192, Equality 1382.
+
+### Menhir and MakeTerm agree on whitespace-fuzzed text (Test_MenhirFuzz:114)
+**Statement.** For each fuzzed print accepted by the editor, Menhir must succeed and yield the same syntax ignoring parentheses, projectors and annotations.  
+**Inputs.** arb_fuzzed redraws flagged size-6 expressions and cycles up to 24 choices of five whitespace replacements outside double-quoted strings, defaulting to single spaces.  
+**Exceptions.** Discard editor rejection. Any exception from parse_program becomes None and fails on editor success, with conversion outside that catch.  
+**For us.** Readable yes | Claims more 115,120–23 test only one direction of acceptance | Weak or wrong the editor can reject every multiline input without a mismatch on one, and both parsers could change the meaning together.  
+Defined in 10–125, Equality 1382.
+
+### Menhir through the printer
+
+### Menhir through ExpToSegment and back (Test_Menhir:209)
+**Statement.** For each Menhir expression converted to core and defensively printed inline, reparsing must recover the same AST after normalizing both sides through core.  
+**Inputs.** AST.arb_exp(7).  
+**Exceptions.** A parse Failure passes for flagged inputs only. Normalization drops nested expression, pattern and type parentheses, resets annotations and applies both conversions.  
+**For us.** Readable no, the conditional catch and normalization surround a long settings record | Claims more 196–98,239–42,284–90 allow failed reads and compare normalized originals | Weak or wrong losing a redundant parenthesis or a distinction already erased by conversion passes. Lines 246–49 illustrate constructor versus label, though the current curated dot generator already draws labels.  
+Defined in 213–292, AST 860,2173.
