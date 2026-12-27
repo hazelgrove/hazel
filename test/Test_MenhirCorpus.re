@@ -8,12 +8,10 @@ open Language;
    reason; the goal is an empty list. Cases are `Slow: the editor parse
    dominates and the menhir side is negligible.
 
-   Parses via `Parser.to_segment`, not `Parser.to_zipper`. to_zipper is the
-   definitional editor parse — it replays what the editor does per keystroke —
-   and to_segment is an optimization over it, so this pins menhir against the
-   optimized path. They agree corpus-wide today; asserting that invariant costs
-   about as much as using to_zipper here would, so it belongs in a periodic run
-   rather than per-PR.
+   Parses via `Parser.to_segment`, not `Parser.to_zipper`. Both set settled
+   pieces aside, so neither is the definitional editor parse, which settles the
+   whole text after every keystroke. Test_ParserPieces checks both against that,
+   on generated programs.
 
    Runs when the corpus is reachable (repo root or test dir cwd, as with
    `bash test/run_node.sh test MenhirCorpus`); skips silently otherwise

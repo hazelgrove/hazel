@@ -14,8 +14,12 @@ open Test_Evaluator_Prelude;
    to run, too much to fail a build on. What a count cannot see is a step
    that got slower; timings are left to reports.
 
-   One budget is the editor's: the tiles it remolds for a key typed
-   (Segment.tiles_remolded).
+   Probe budgets count every piece the printer builds, including failed
+   trials. This catches both too many trials and a single enormous one.
+
+   The editor budgets include the tiles remolded for a key typed and
+   function calls on cold parses and paste. Allow some headroom for
+   hash table lookups, which depend on the random part of fresh ids.
 
    Each budget is a ratchet. Over it is a regression: find it, or raise the
    budget with the reason in the commit. Well under it (by more than a
@@ -50,6 +54,8 @@ type work_kind =
   | Steps
   | Nodes
   | Tiles
+  | Printed
+  | Calls
   | Searched;
 
 let within_budget =
@@ -59,6 +65,8 @@ let within_budget =
     | Steps => "steps"
     | Nodes => "nodes"
     | Tiles => "tiles remolded"
+    | Printed => "pieces printed"
+    | Calls => "calls"
     | Searched => "pieces searched"
     };
   /* in the test's log, so a run shows where each count stands */
@@ -959,9 +967,175 @@ let pasted_tests = {
   ];
 };
 
+let probe_test = () => {
+  open Haz3lcore;
+  module E = IdTagged.FreshGrammar.Exp;
+  let display = (name, ~budget, width, value) => {
+    let pieces = ref(0);
+    let utility = ProjectorInfo.utility_shown;
+    let meter = {
+      ...utility,
+      exp_to_seg: (~inline, x) => {
+        let seg = utility.exp_to_seg(~inline, x);
+        pieces := pieces^ + List.length(Segment.ids(seg));
+        seg;
+      },
+    };
+    ignore(ProbeUtil.abbreviated_seg_of(meter, width, value));
+    within_budget(name, ~what=Printed, ~budget, pieces^);
+  };
+  let list = xs => E.list_lit(~ty=Typ.unsettled, xs);
+  let rows =
+    List.init(3, ~f=i =>
+      E.tuple_entries([
+        E.labeled("id", E.int(i)),
+        E.labeled("name", E.string("Alexandria")),
+      ])
+    );
+  display("three records", ~budget=29, 12, list(rows));
+  /* The outer list is short enough to try whole. Neither inner list
+     should reach the printer whole, even in a rejected candidate. */
+  let big = () => list(List.init(20000, ~f=E.int));
+  display("two large lists", ~budget=83, 20, list([big(), big()]));
+};
+
+/* After priming `let x = [0, 1, ..., n-1] in x`, moving the caret at the end
+   (`in x|` -> `in |x`) leaves the entire list tile physically shared. MakeTerm
+   must hit its caches without walking or deep-comparing the unchanged list,
+   so call count does not grow between n = 50 (<1000 pieces) and n = 500
+   (>1000 pieces). */
+let caret_move_maketerm_test = () => {
+  let calls_for = (n: int): int => {
+    let text = "let x = " ++ EditorWork.items("[", "]", n) ++ " in x";
+    let z = EditorWork.zipper_of(text);
+    ignore(
+      Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp),
+    );
+    ignore(Haz3lcore.MakeTerm.go(Haz3lcore.Zipper.unselect_and_zip(z)));
+    let moved =
+      Option.value_exn(Haz3lcore.Zipper.move(Util.Direction.Left, z));
+    let seg = Haz3lcore.Zipper.unselect_and_zip(moved);
+    let calls =
+      EditorWork.function_calls(() => {
+        ignore(
+          Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(
+            moved,
+            ~root=Exp,
+          ),
+        );
+        ignore(Haz3lcore.MakeTerm.go(seg));
+      });
+    Printf.printf("PERF caret move MakeTerm (n=%d): %d calls\n", n, calls);
+    calls;
+  };
+  let small = calls_for(50);
+  let large = calls_for(500);
+  check(
+    bool,
+    Printf.sprintf(
+      "n=500 (%d calls) stays near n=50 (%d calls)",
+      large,
+      small,
+    ),
+    true,
+    large <= small * 2,
+  );
+};
+
+/* As in hazel_bench, give each pass fresh ids. After statics the
+   syntax pass on a complete program should reuse the semantic parse.
+   Count the passes separately so a saving in one cannot hide a second
+   parse or print in another. */
+let cold_editor_tests = {
+  open Haz3lcore;
+  open EditorWork;
+  let budget = (name, ~budget, setup) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let calls = function_calls(setup());
+        within_budget(name, ~what=Calls, ~budget, calls);
+      },
+    );
+  let program = () => fresh_copy(zipper_of(let_chain(100)));
+  [
+    budget(
+      "Cold MakeTerm",
+      ~budget=980000,
+      () => {
+        let z = program();
+        () => ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+      },
+    ),
+    budget(
+      "Cold syntax after statics",
+      ~budget=350000,
+      () => {
+        let z = program();
+        let st = statics(z);
+        () => ignore(syntax(z, st));
+      },
+    ),
+    budget(
+      "Paste a list of 64 items",
+      ~budget=323000,
+      () => {
+        let z = Zipper.init();
+        let paste = [Action.Paste(items("[", "]", 64))];
+        /* Prime Form's per-token tables even when this test runs alone.
+           The measured paste builds a new program with fresh ids. */
+        ignore(perform(Zipper.init(), paste));
+        () => ignore(perform(z, paste));
+      },
+    ),
+  ];
+};
+
+/* What the page walks to find which code still waits, while an evaluation of a
+   chain of n definitions runs: over all batches of results, each part of the
+   program once, when it is finished. Walking the rest of the chain again for
+   each `let` that finished froze the page for seconds on 2,000 lines. */
+let waiting_code_test = () =>
+  List.iter(
+    [100, 200],
+    ~f=n => {
+      let (_, batches, _) =
+        Test_Evaluator_Incremental.eval_in_batches(
+          ~step_budget=100,
+          ~prev=IncrEval.empty,
+          EditorWork.statics(EditorWork.zipper_of(EditorWork.let_chain(n))).
+            term,
+        );
+      check(
+        bool,
+        Printf.sprintf("many batches for %d definitions", n),
+        true,
+        List.length(batches) >= n / 10,
+      );
+      let (walked, _) =
+        List.fold(
+          batches,
+          ~init=(0, IncrEval.empty_outbox),
+          ~f=((walked, seen), batch) => {
+            let finished = seen.completed;
+            let ids = IncrEval.visible_ids(~finished, batch.completed);
+            (walked + List.length(ids), IncrEval.merge_outbox(batch, seen));
+          },
+        );
+      within_budget(
+        Printf.sprintf("waiting code: terms walked, %d definitions", n),
+        ~what=Nodes,
+        ~budget=n * 9,
+        walked,
+      );
+    },
+  );
+
 let tests = (
   "PerfBudgets",
   [
+    test_case("Probe candidates stay small", `Quick, probe_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,
@@ -1032,6 +1206,16 @@ let tests = (
       key_nodes_test,
     ),
     test_case(
+      "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
+      `Quick,
+      caret_move_maketerm_test,
+    ),
+    test_case(
+      "Waiting code: a batch walks only what it finished",
+      `Quick,
+      waiting_code_test,
+    ),
+    test_case(
       "Counting under a step limit: same count, or none",
       `Quick,
       limited_test,
@@ -1042,5 +1226,6 @@ let tests = (
       fresh_grammar_test,
     ),
   ]
-  @ pasted_tests,
+  @ pasted_tests
+  @ cold_editor_tests,
 );

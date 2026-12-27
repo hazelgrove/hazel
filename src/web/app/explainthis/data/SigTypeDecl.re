@@ -16,7 +16,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A type declaration in a signature introduces a manifest type member: T stands for the given type, later members may mention T, and a module matching the signature must define T as that type.",
+  explanation: "A type declaration in a signature declares a type that the items below it can use. Note: whether the module defines the type too is not checked. See the Modules documentation for details.",
   examples: [
     {
       sub_id: SigType1,
