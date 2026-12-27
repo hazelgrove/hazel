@@ -1390,7 +1390,8 @@ let left_edge_ends = () =>
   );
 
 /* the price of the rule: with its `} in` deleted, a module on one line keeps
-   what followed it, as a member after a missing `;` */
+   what followed it. On the line of a definition it goes into that definition,
+   as the `2` of `let x = 1 2` does (ItemSpans.grouped_body) */
 let one_line_deleted = () =>
   check(
     list(string),
