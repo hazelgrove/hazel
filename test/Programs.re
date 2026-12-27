@@ -689,13 +689,7 @@ and gen_intro = (scope, t, fuel, st): string => {
     /* A bare Some has no argument to determine its type parameter. */
     !scope.options.unknowns && Option.is_some(of_option(sum))
       ? Printf.sprintf("%s@<%s>", name, show(t1)) : name;
-  /* Pairing the parameter with another argument hides it from the body.
-     That can leave no way to produce a value of its abstract type. */
-  | Arrow(t1, t2)
-      when
-        fuel > 0
-        && (scope.options.unknowns || !mentions(Poly.equal(Param), t1))
-        && percent(20, st) =>
+  | Arrow(t1, t2) when fuel > 0 && percent(20, st) =>
     gen_partial_application(scope, t1, t2, fuel, st)
   | Arrow(t1, t2) =>
     let x = name(scope, t1, st);
@@ -742,6 +736,21 @@ and gen_partial_application = (scope, t1, t2, fuel, st): string => {
   let exp = t => gen_exp(scope, t, fuel - 1, st);
   let other = gen_ty(scope, 0, st);
   switch (t1) {
+  /* A single name for the pair hides the value of the abstract type
+     from the body. Bind both arguments so the body can return it. */
+  | _ when !scope.options.unknowns && mentions(Poly.equal(Param), t1) =>
+    let x = name(scope, t1, st);
+    let inside = bind(scope, x, t1);
+    let y = name(~avoid=x, hide([x], inside), other, st);
+    let body = gen_exp(bind(inside, y, other), t2, fuel - 1, st);
+    let first = percent(50, st);
+    let pair = (a, b) => first ? a ++ ", " ++ b : b ++ ", " ++ a;
+    Printf.sprintf(
+      "(fun (%s) -> %s)(%s)",
+      pair(x ++ " : " ++ show(t1), y ++ " : " ++ show(other)),
+      body,
+      pair("_", exp(other)),
+    );
   | Labeled([(label, t1)])
       when !List.mem(["_", "?"], label, ~equal=String.equal) =>
     let given = String.equal(label, "b") ? "a" : "b";
