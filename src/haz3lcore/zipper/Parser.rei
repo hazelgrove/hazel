@@ -19,9 +19,10 @@ let split_settled:
 /* The pieces [to_segment] reads, in order. Each ends at the last settled place
    at a blank, at least [min_segment_size] characters (100 by default) after
    the blank before; the last is what is left. With [max_uncut], the sum of the
-   squared step counts between cuts (including inner cuts and the final
-   stretch) must fit the cost of one stretch of [max_uncut] steps. A batch
-   of text typed at once inside quotes or a comment takes one step. */
+   squared step counts of all stretches, including the last, must fit
+   one stretch of [max_uncut] steps. An inner cut starts a stretch, but
+   until its opener changes, only cuts at that same opener start another.
+   A batch inside quotes or a comment takes one step. */
 let to_pieces:
   (~min_segment_size: int=?, ~max_uncut: int=?, string, ~root: Sort.t) =>
   option(list(Segment.t));

@@ -642,6 +642,16 @@ let tests = (
         );
         let before = Segment.tiles_remolded^;
         Alcotest.(check(bool))(
+          "a new opener keeps the prefix of the previous cut",
+          false,
+          fits(~max_uncut=6, "(1, (1, x"),
+        );
+        Alcotest.(check(int))(
+          "refused before entering either parenthesis",
+          before,
+          Segment.tiles_remolded^,
+        );
+        Alcotest.(check(bool))(
           "one long piece after a short one",
           false,
           fits("1 ; [1,2,3,4,5,6] ; 7"),
