@@ -261,8 +261,14 @@ let view_typ_name = (~globals, name: string): Node.t =>
 
 /* What follows the types of a message where they do not tell what is at
    fault */
-let unsaid_view = (~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
-  ImplicitQuantification.unsaid_message(ctx, ~ana?, tys)
+let unsaid_view =
+    (~globals: Globals.t, ~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
+  ImplicitQuantification.unsaid_message(
+    ctx,
+    ~polys_shown=globals.settings.core.show_implicit_quantifiers,
+    ~ana?,
+    tys,
+  )
   |> Option.map(~f=parts => parts_view([Message.Text("; "), ...parts]))
   |> Option.to_list;
 
@@ -325,7 +331,8 @@ let core_mark_err_view =
   let expectation_view =
       (~written_size: option(int), ~ana: Typ.t, ~syn: Typ.t) =>
     switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
-    | (Some(message), _, _) => message
+    | (Some(message), _, _) =>
+      message @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
     | (None, Label(syn_l), Label(an_label)) => [
         span([
           label_view(syn_l),
@@ -346,7 +353,7 @@ let core_mark_err_view =
           ~lifted_ty,
           ~introduced_labels,
         )
-      @ unsaid_view(~ctx, ~ana, [syn]);
+      @ unsaid_view(~globals, ~ctx, ~ana, [syn]);
     };
   (
     switch (m) {
@@ -388,7 +395,7 @@ let core_mark_err_view =
              ~sep=text(","),
            ),
       ]
-      @ unsaid_view(~ctx, tys);
+      @ unsaid_view(~globals, ~ctx, tys);
     | NoMeet(wrap, _) =>
       let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
       switch (Typ.meet(ctx, ana, syn)) {
@@ -491,10 +498,11 @@ let common_ok_view =
   /* A constructor whose type arguments nothing says reads as declared, and
      not at the unknown ones it is used at. */
   let view_syn = (~together=?, syn) =>
-    switch (unsaid) {
-    | Some(declared) => view_type(~of_constructor=true, declared)
-    | None => view_type(~together?, syn)
-    };
+    view_type(
+      ~together?,
+      ~of_constructor=Option.is_some(unsaid),
+      Option.value(unsaid, ~default=syn),
+    );
   let is_unknown = ty => Typ.is_unknown(Typ.strip_wrappers(ty));
   let is_label = (ty: Typ.t) =>
     switch (ty.term) {
@@ -575,7 +583,11 @@ let common_ok_view =
         );
       }
     | (_, Ana(Consistent({ ana, syn, _ }))) =>
-      let together = [syn, ana, ...Option.to_list(lifted_ty)];
+      let together = [
+        Option.value(unsaid, ~default=syn),
+        ana,
+        ...Option.to_list(lifted_ty),
+      ];
       let tail =
         introduced_labels_parts(~prefix="by", introduced_labels)
         @ (reordered ? [text(" after reordering by labels")] : []);
@@ -602,13 +614,19 @@ let common_ok_view =
       )
       @ (List.is_empty(tail) ? [] : [span(tail)]);
     | (_, Ana(Inconsistent({ ana, syn }))) =>
+      let together = [syn, ana, ...Option.to_list(lifted_ty)];
       colon_prefix(show_type_colon)
       @ [
-        view_type(~together=[syn, ana], syn),
+        view_type(~together, syn),
         text("inconsistent with expected type"),
-        view_type(~together=[syn, ana], ana),
+        view_type(~together, ana),
       ]
-      @ unsaid_view(~ctx, ~ana, [syn])
+      @ lifted_view(
+          ~view_type=view_type(~together),
+          ~lifted_ty,
+          ~introduced_labels,
+        )
+      @ unsaid_view(~globals, ~ctx, ~ana, [syn]);
     }
   )
   @ for_label_view(inferred_label);
@@ -826,7 +844,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
         text("inconsistent with expected type"),
         view_type(~together=[syn, ana], ana),
       ]
-      @ unsaid_view(~ctx, ~ana, [syn])
+      @ unsaid_view(~globals, ~ctx, ~ana, [syn])
     }
   /* Not marks statics puts on a type. The marks on a label in it are on the
      label's own node. */
@@ -872,8 +890,8 @@ let rec automatic_inserted_labels_exp =
   };
 
 /* The type of the tuple that a value is lifted into, given the info of the value
-   as written */
-let lifted_ty_exp = (info: Info.exp): option(Typ.t) => {
+   as written. [m]: for the message on this mark. */
+let lifted_ty_exp = (~m: option(Mark.t)=?, info: Info.exp): option(Typ.t) => {
   let rec labels = (info: Info.exp) =>
     switch (info.label_inference) {
     | Some(SingletonLabelInference({ label, pre_labeled_info })) => [
@@ -884,15 +902,35 @@ let lifted_ty_exp = (info: Info.exp): option(Typ.t) => {
     | Some(MultiLabelInference(_))
     | None => []
     };
-  switch (labels(info)) {
-  | [] => None
-  | labels =>
+  let rec has = (labels, ty: Typ.t) =>
+    switch (labels, Typ.term_of(Typ.strip_wrappers(ty))) {
+    | ([], _) => true
+    | ([label, ...labels], Prod([Labeled(_, { term: Label(l), _ }, ty)])) =>
+      String.equal(l, label) && has(labels, ty)
+    | ([_, ..._], _) => false
+    };
+  let lift = (labels, ty) =>
+    List.fold_right(labels, ~init=ty, ~f=(label, ty) =>
+      Prod([Typ.labeled_entry(label, ty)]) |> Typ.temp
+    );
+  /* An implicit `typfun` can be around the lifted value. Its type has the labels,
+     and a mark in it says what is expected there. */
+  switch (
+    labels(info),
+    ImplicitQuantification.split_implicit_poly(info.ana),
+  ) {
+  | ([], _) => None
+  | (labels, Some((_, body))) when has(labels, body) =>
     Some(
-      List.fold_right(
-        labels, ~init=Statics.refined_by_ana(info), ~f=(label, ty) =>
-        Prod([Typ.labeled_entry(label, ty)]) |> Typ.temp
-      ),
+      switch (m) {
+      | Some(ExpectationMismatch({ ana, _ }) as m)
+          when !phys_equal(Info.ctx_of_mark(info, m), info.typ_ctx) =>
+        lift(labels, ana)
+      | Some(_)
+      | None => info.ana
+      },
     )
+  | (labels, _) => Some(lift(labels, Statics.refined_by_ana(info)))
   };
 };
 
@@ -914,9 +952,9 @@ let exp_mark_err_view =
       [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
     | _ => []
     };
-  let lifted_ty = lifted_ty_exp(info);
-  let inferred_label = info.inferred_label;
   let ctx = Info.ctx_of_mark(info, m);
+  let lifted_ty = lifted_ty_exp(~m, info);
+  let inferred_label = info.inferred_label;
   let view_type = view_type(~globals, ~ctx);
   let view_any = view_any(~globals);
   let ana = info.ana;
@@ -1009,7 +1047,7 @@ let exp_mark_err_view =
                List.map(~f=ty => view_type(~together=tys, ty), tys),
                ~sep=text(","),
              )
-             @ unsaid_view(~ctx, tys),
+             @ unsaid_view(~globals, ~ctx, tys),
         ])
         |> code_box_container,
         text(

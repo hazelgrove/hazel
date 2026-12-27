@@ -152,6 +152,12 @@ let leave_out_poly:
 /* The type without that `poly`, if it has one. */
 let shown_type: (~of_constructor: bool=?, Ctx.t, Typ.t) => Typ.t;
 
+/* What the reader takes the rest of a type for whose `poly` is left out: with the
+   names that nothing binds quantified in the order in which the text has them.
+   And those names. */
+let read_as:
+  (Ctx.t, ~left_out: list(TyVar.t), Typ.t) => (list(TyVar.t), Typ.t);
+
 /* A type as text that is read again: as it is displayed (Typ.as_displayed),
    without an outermost implicit `poly` where the rest reads as the same type.
    That is so if the names that rule 1 would quantify in it, in [ctx], where the
@@ -187,10 +193,12 @@ let type_arguments_message:
 /* What to add to a message showing these types, [ana] the expected one if any,
    where they do not tell why they do not fit: that a label is at fault
    (LabeledTupleStaticsHelpers.hidden_label_message), or a `poly` that nobody
-   wrote and that is left out, where two of them read the same without it. They
-   take another number of type arguments then, or in another order. */
+   wrote and that is left out, where two of them would fit as they read without
+   it. They take another number of type arguments then, or in another order. With
+   [polys_shown], none is left out. */
 let unsaid_message:
-  (Ctx.t, ~ana: Typ.t=?, list(Typ.t)) => option(list(Message.part));
+  (Ctx.t, ~polys_shown: bool=?, ~ana: Typ.t=?, list(Typ.t)) =>
+  option(list(Message.part));
 
 /* The type variables rule 1 quantifies over. Exported for the tests. */
 let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list(string);

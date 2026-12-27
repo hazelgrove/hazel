@@ -37,7 +37,8 @@ let names_beside:
    name would mean another binding there is tagged (Typ.show_vars_in), with a
    tooltip if the `poly` that is left out binds it, and one that the program
    binds gets the attributes that [~link] gives for its site. Without [~ctx],
-   what the type would read as is not known, so no variable is tagged. */
+   what the type would read as is not known: the `poly` shows, and no variable is
+   tagged. */
 let view_typ:
   (
     ~globals: Globals.t,

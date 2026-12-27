@@ -65,13 +65,14 @@ type what_shows =
    - with it on, an outermost one is shown dimmed, before the type as written;
    - nested ones are always shown, as ordinary `poly`s: hiding one would
      show a different type.
+   Without a ctx there is no saying what the rest means: the whole type shows.
    The `poly` of a constructor's own type ([of_constructor]) is over the
    parameters of its type. Nobody wrote that either, and it is hidden alike. */
 let what_shows =
     (
       ~globals: Globals.t,
       ~of_constructor: bool,
-      ctx: Language.Ctx.t,
+      ctx: option(Language.Ctx.t),
       typ: Language.Typ.t,
     )
     : what_shows => {
@@ -83,10 +84,12 @@ let what_shows =
     };
   } else {
     switch (
-      Language.ImplicitQuantification.leave_out_poly(
-        ~of_constructor,
-        ctx,
-        typ,
+      Option.bind(ctx, ~f=ctx =>
+        Language.ImplicitQuantification.leave_out_poly(
+          ~of_constructor,
+          ctx,
+          typ,
+        )
       )
     ) {
     | Some((left_out, body)) => Poly_left_out(left_out, body)
@@ -111,7 +114,7 @@ let names_beside = (~globals, ctx, typs: list(own_typ)): Language.Typ.names =>
   Language.Typ.names_beside(
     ctx,
     List.map(typs, ~f=({ typ, of_constructor }) =>
-      shown_typ(what_shows(~globals, ~of_constructor, ctx, typ))
+      shown_typ(what_shows(~globals, ~of_constructor, Some(ctx), typ))
     ),
   );
 
@@ -184,8 +187,7 @@ let view_typ =
     ...settings,
     show_implicit_quantifiers: true,
   };
-  let scope = Option.value(ctx, ~default=Language.Ctx.empty);
-  let shown = what_shows(~globals, ~of_constructor, scope, typ);
+  let shown = what_shows(~globals, ~of_constructor, ctx, typ);
   let plain = (~left_out=[], ~part=Fn.id, plain_typ) =>
     switch (ctx) {
     | Some(ctx) =>
@@ -195,7 +197,7 @@ let view_typ =
         | Some(typs) =>
           List.map(typs, ~f=typ =>
             shown_typ(
-              what_shows(~globals, ~of_constructor=false, scope, typ),
+              what_shows(~globals, ~of_constructor=false, Some(ctx), typ),
             )
           )
         };

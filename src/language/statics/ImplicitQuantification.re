@@ -1249,56 +1249,90 @@ let shown_type = (~of_constructor=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   leave_out_poly(~of_constructor?, ctx, ty)
   |> Option.value_map(~default=ty, ~f=snd);
 
-/* A type as it is shown, for the types that read the same: [reading], with the
-   variables that the left-out `poly` bound quantified as the reader finds them,
-   and [whole], what it is. */
+let read_as =
+    (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t)
+    : (list(TyVar.t), Typ.t) => {
+  let found =
+    List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
+      List.mem(left_out, x, ~equal=TyVar.equal)
+      || Option.is_none(Ctx.lookup_tvar(ctx, x))
+      && is_free(ctx, TyVar.written(x))
+    );
+  let ty =
+    switch (List.map(found, ~f=x => TPat.temp(Var(x)))) {
+    | [] => body
+    | [tp] => Poly(tp, body) |> Typ.temp
+    | [_, _, ..._] as tps => Poly(Tuple(tps) |> TPat.temp, body) |> Typ.temp
+    };
+  (found, ty);
+};
+
+/* A type as it is shown, for the types that read the same: [reading], what the
+   reader takes it for, and [whole], what it is. */
 type reading = {
   left_out: list(TyVar.t),
+  /* The variables that the reader finds, and then those left out that the text
+     does not have. */
+  names: list(TyVar.t),
   body: Typ.t,
   reading: Typ.t,
   whole: Typ.t,
 };
 
 let reading_of = (ctx: Ctx.t, ty: Typ.t): reading => {
-  let whole = Typ.normalize(ctx, Typ.as_displayed(ty));
   let (left_out, body) =
     Option.value(leave_out_poly(ctx, ty), ~default=([], ty));
-  let found =
-    List.filter(
-      Typ.free_vars(body),
-      ~f=List.mem(left_out, ~equal=TyVar.equal),
-    )
-    |> List.map(~f=x => TPat.temp(Var(x)));
+  let (found, reading) = read_as(ctx, ~left_out, body);
   {
     left_out,
+    names:
+      found
+      @ List.filter(left_out, ~f=x => !List.mem(found, x, ~equal=TyVar.equal)),
     body,
-    reading:
-      Typ.normalize(
-        ctx,
-        switch (found) {
-        | [] => body
-        | [tp] => Poly(tp, body) |> Typ.temp
-        | [_, _, ..._] => Poly(Tuple(found) |> TPat.temp, body) |> Typ.temp
-        },
-      ),
-    whole,
+    reading: Typ.normalize(ctx, reading),
+    whole: Typ.normalize(ctx, Typ.as_displayed(ty)),
   };
 };
 
-/* Two of these types that differ and read the same. Each is compared with one of
-   those that read alike. */
-let look_the_same = (readings: list(reading)): option((reading, reading)) => {
-  let rec go = (seen, readings) =>
-    switch (readings) {
-    | [] => None
-    | [r, ...rest] =>
-      switch (List.find(seen, ~f=s => Typ.fast_equal(s.reading, r.reading))) {
-      | None => go([r, ...seen], rest)
-      | Some(s) when Typ.fast_equal(s.whole, r.whole) => go(seen, rest)
-      | Some(s) => Some((s, r))
+/* Two of these types that do not fit each other though what they read as does.
+   Each is compared with the meet of those that read alike. */
+let look_the_same =
+    (ctx: Ctx.t, readings: list(reading)): option((reading, reading)) => {
+  let meet = Typ.meet(ctx);
+  let rec put = (r, groups) =>
+    switch (groups) {
+    | [] => Ok([(r.reading, r.whole, [r])])
+    | [(reading, whole, alike) as group, ...groups] =>
+      switch (meet(reading, r.reading), meet(whole, r.whole)) {
+      | (None, _) => Result.map(put(r, groups), ~f=List.cons(group))
+      | (Some(reading), Some(whole)) =>
+        Ok([(reading, whole, [r, ...alike]), ...groups])
+      | (Some(_), None) =>
+        Error(
+          List.find(List.rev(alike), ~f=s =>
+            Option.is_none(meet(s.whole, r.whole))
+          )
+          |> Option.map(~f=s => (s, r)),
+        )
       }
     };
-  go([], readings);
+  switch (List.fold_result(readings, ~init=[], ~f=(gs, r) => put(r, gs))) {
+  | Ok(_) => None
+  | Error(found) => found
+  };
+};
+
+/* How many type arguments a type takes, by each of its outermost `poly`s. */
+let rec arguments_of = (ty: Typ.t): list(int) => {
+  let ty = Typ.strip_wrappers(ty);
+  switch (Typ.term_of(ty)) {
+  | Poly(tp, body) => [
+      List.length(TPat.binders_of(tp)),
+      ...arguments_of(body),
+    ]
+  /* No other form takes any. */
+  | _ => []
+  };
 };
 
 /* What `poly`s that are not shown leave unsaid of these types. */
@@ -1311,76 +1345,105 @@ let left_out_message =
   let readings =
     List.exists(all, ~f=is_implicit)
       ? List.map(all, ~f=reading_of(ctx)) : [];
-  let number = r => List.length(r.left_out);
-  look_the_same(readings)
-  |> Option.map(~f=((first, second)) =>
+  look_the_same(ctx, readings)
+  |> Option.map(~f=((first, second)) => {
+       let total = r =>
+         List.sum((module Int), arguments_of(r.whole), ~f=Fn.id);
+       /* `poly a, b` takes as many as `poly a -> poly b`, but two at once. */
+       let at_once = r =>
+         List.hd(arguments_of(r.whole)) |> Option.value(~default=0);
+       let number = total(first) == total(second) ? at_once : total;
        if (number(first) != number(second)) {
          let numbers = List.map(readings, ~f=number);
-         let count = n =>
-           Int.to_string(n) ++ (n == 1 ? " type argument" : " type arguments");
          switch (ana, numbers) {
          | (Some(_), [expected, got]) => [
              Message.Text(
-               Printf.sprintf("expecting %s, got %d", count(expected), got),
+               Printf.sprintf(
+                 "expecting %d type argument%s, got %d",
+                 expected,
+                 expected == 1 ? "" : "s",
+                 got,
+               ),
              ),
            ]
          | (Some(_) | None, _) => [
              Message.Text(
                Printf.sprintf(
-                 "they take %s type arguments",
+                 "they take %s and %d type arguments",
                  String.concat(
                    ~sep=", ",
                    List.map(List.drop_last_exn(numbers), ~f=Int.to_string),
-                 )
-                 ++ " and "
-                 ++ Int.to_string(List.last_exn(numbers)),
+                 ),
+                 List.last_exn(numbers),
                ),
              ),
            ]
          };
        } else {
-         let show =
-           Typ.show_vars_in(~ctx, List.map(readings, ~f=r => r.body));
-         let order = r => {
-           let shown = Id.Map.data(snd(show(r.body)));
-           let name = x =>
+         /* Both orders in the names of one of the two, which the variables of the
+            other have the places of. A written `poly` has its own order. */
+         let named =
+           List.length(second.names) > List.length(first.names)
+             ? second : first;
+         /* As the type shows them, or alone, one that it does not have. */
+         let names = {
+           let alone = List.map(named.names, ~f=x => Typ.temp(Var(x)));
+           let show =
+             Typ.show_vars_in(
+               ~ctx,
+               List.map(readings, ~f=r => r.body) @ alone,
+             );
+           let shown = ty => Id.Map.data(snd(show(ty)));
+           let in_body = shown(named.body);
+           List.map2_exn(named.names, alone, ~f=(x, ty) =>
              List.find_map(
-               shown, ~f=({ var, written, tag, _ }: Typ.shown_var) =>
+               in_body @ shown(ty),
+               ~f=({ var, written, tag, _ }: Typ.shown_var) =>
                Option.some_if(
                  TyVar.equal(var, x),
                  written ++ Option.value(tag, ~default=""),
                )
              )
-             |> Option.value(~default=TyVar.written(x));
+             |> Option.value(~default=TyVar.written(x))
+           );
+         };
+         let order = r => {
+           let places =
+             switch (r.left_out) {
+             | [] => List.init(at_once(r), ~f=Fn.id)
+             | left_out =>
+               List.filter_map(left_out, ~f=x =>
+                 List.findi(r.names, ~f=(_, y) => TyVar.equal(x, y))
+                 |> Option.map(~f=fst)
+               )
+             };
            Message.Code(
              "<"
-             ++ String.concat(~sep=", ", List.map(r.left_out, ~f=name))
+             ++ String.concat(
+                  ~sep=", ",
+                  List.filter_map(places, ~f=List.nth(names)),
+                )
              ++ ">",
            );
          };
-         Option.is_some(ana)
-           ? [
-             Message.Text("expecting the type arguments in the order "),
-             order(first),
-             Text(", got "),
-             order(second),
-           ]
-           : [
-             Message.Text(
-               "they take the type arguments in different orders, ",
-             ),
-             order(first),
-             Text(" and "),
-             order(second),
-           ];
-       }
-     );
+         let (before, between) =
+           Option.is_some(ana)
+             ? ("expecting the type arguments in the order ", ", got ")
+             : ("they take the type arguments in different orders, ", " and ");
+         [
+           Message.Text(before),
+           order(first),
+           Text(between),
+           order(second),
+         ];
+       };
+     });
 };
 
-let unsaid_message = (ctx: Ctx.t, ~ana=?, tys) =>
+let unsaid_message = (ctx: Ctx.t, ~polys_shown=false, ~ana=?, tys) =>
   Option.first_some(
     LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys),
-    left_out_message(ctx, ~ana?, tys),
+    polys_shown ? None : left_out_message(ctx, ~ana?, tys),
   );
 
 /* Of an implicit `poly` with the binders [tp]. */
