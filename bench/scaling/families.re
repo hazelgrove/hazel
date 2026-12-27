@@ -412,6 +412,21 @@ let all: list(t) = [
     probed: false,
   },
   {
+    /* The tuple of exports reads every member, so each nested let depends
+       on all the members before it. Edit a member halfway through. */
+    name: "module members",
+    text: n =>
+      "module M = {\n"
+      ++ String.concat(
+           ";\n",
+           List.init(n, i => Printf.sprintf("let x%d = %s", i, lit(i))),
+         )
+      ++ "\n} in M.x0",
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
     name: "module chain",
     text: module_chain,
     edit_after: middle_lit,

@@ -174,6 +174,9 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested proof types", "nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
+    /* CoCtx.union looks up each name in the growing association list
+       of a module's members (VarMap.contains). */
+    hold(2., Statics, ["module members"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
