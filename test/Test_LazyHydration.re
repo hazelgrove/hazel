@@ -33,23 +33,12 @@ let tests = (
         if (QuickAndSlow.is_quick_run) {
           List.iter(
             [0, 5],
-            ~f=i => {
-              let editor =
-                CellEditor.Model.from_persistent_zipper(
-                  ~root=Exp,
-                  Haz3lcore.PersistentZipper.of_slide_text(
-                    "let a = 1 in a + 2 + 3",
-                  ),
-                );
-              ScratchMode.Persist.save_slide_kind(
+            ~f=i =>
+              TestStore.save_code_slide(
                 prefix,
                 List.nth_exn(names, i),
-                CodePersist({
-                  editor: Some(editor),
-                  agent: Agent.Persistent.persist(Agent.Utils.init()),
-                }),
-              );
-            },
+                "let a = 1 in a + 2 + 3",
+              ),
           );
         };
         let m =

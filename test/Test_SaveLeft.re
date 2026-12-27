@@ -998,11 +998,17 @@ module Law = {
 
   let start = () => {
     HazelDB.kv_clear();
+    let docs = List.take(snd(Editors.Store.doc_defaults()), 3);
+    /* Each save can make stored read the slide afresh. Keep the three
+       texts distinct, and use the full documentation in the long run. */
+    if (QuickAndSlow.is_quick_run) {
+      List.iteri(docs, ~f=(i, name) =>
+        TestStore.save_code_slide("doc", name, Int.to_string(i))
+      );
+    };
     let places =
       [Slide("scratch", "Scratchpad 1")]
-      @ List.map(List.take(snd(Editors.Store.doc_defaults()), 3), ~f=name =>
-          Slide("doc", name)
-        )
+      @ List.map(docs, ~f=name => Slide("doc", name))
       @ List.init(3, ~f=i => Lesson(i))
       @ List.map(Lazy.force(exercises), ~f=i => Exercise(i));
     let seen = List.map(places, ~f=place => (place, stored(place)));
