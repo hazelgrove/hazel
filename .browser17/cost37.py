@@ -48,6 +48,7 @@ def cpu():
 
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
+    p.evaluate('window.__hits37=0')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -71,7 +72,7 @@ def step(p,kind,keys):
     early=[r for r in refresh if r['t']<t[-1]]
     w=p.evaluate('__work.slice()')
     s=source(p)
-    return dict(parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
+    return dict(reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
                 lost=len(pre.keys()-post.keys()),delays=p.evaluate('__delays.slice()'),
                 early=len(early),repeat=len(refresh)-1-len(early),
                 early_runs=sum(0 for x in early),
@@ -88,6 +89,10 @@ def session(b,policy,name,trial):
     cap=0
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
+       window.__precise37=v.includes('Reuse');
+       window.__slots37=v.includes('Slots');
+       window.__hits37=0;
+       v=v.split('-')[0];
        window.__ds=v==='DefStatics';
        window.__mode37=v==='Standing'?2:v==='Prefix'?1:0;
        window.__profile=true;
@@ -127,17 +132,12 @@ def session(b,policy,name,trial):
         for _ in range(len('let a0 = 1')):p.keyboard.press('ArrowRight')
         p.wait_for_timeout(800)
         first=lambda k:suffix.replace('a0 = 1 in','a0 = '+k+' in',1)
-        p.evaluate("globalThis.__cost37={}")
-        cdp.send('Profiler.enable')
-        cdp.send('Profiler.setSamplingInterval',{'interval':2000})
-        cdp.send('Profiler.start')
         checked('first',['2'],first('12'))
-        prof=cdp.send('Profiler.stop')['profile']
-        Path(policy+'.cpuprofile').write_text(json.dumps(prof))
-        r=rows[-1]
-        print('COST',policy,p.evaluate("window.__cost37"))
-        print('PROFILE',policy,sum(r['checks']),r['evaluated'],r['requests'],[(k,len(a),round(sum(e['elapsed'] for e in a),2)) for k in [1,2,3,4] for a in [[e for e in r['parts'] if e['lane']==k]]])
-        for n in sorted(prof['nodes'],key=lambda n:-n.get('hitCount',0))[:12]:print('SELF',policy,n.get('hitCount',0),n['callFrame']['functionName'],n['callFrame']['lineNumber'])
+        checked('first',['3'],first('123'))
+        checked('first undo',[undo],first('12'))
+        checked('first redo',[redo],first('123'))
+        checked('first',['4'],first('1234'))
+        for r in rows: print('RESULT',policy,r['kind'],round(sum(r['checks']),2),r['evaluated'],r['reuses'],round(r['settled']))
         assert all(int(policy=='DefStatics') in r['paths'] for r in rows)
         p.wait_for_timeout(1050)
         assert 'Exception during' not in p.locator('body').inner_text()[:240]
@@ -149,20 +149,57 @@ def session(b,policy,name,trial):
     finally:
         ctx.close()
 
-js=Path("site/hazel.js")
+# Isolate changes in the exact production JS artifact of run 52132792769.
+# Only the generated integer chain is supported by this write-replay probe.
+js=Path('site/hazel.js')
 src=js.read_text()
-marker="XD(a,b){var\nc=a===b?1:0;if(c)return c;try{var\ne=0===fv(a,b)?1:0;return e}"
-assert src.count(marker)==1
-wrapper="""XD(a,b){
-var out=globalThis.__cost37;
-if(!out || a===b)return compare37original(a,b);
-var t=performance.now(),result=compare37original(a,b),dt=performance.now()-t;
-var key=Array.isArray(a)?("fields"+(a.length-1)):"other";
-var row=out[key]||(out[key]=[0,0,0]);row[0]++;row[1]+=dt;row[2]+=result;
-return result}
-function compare37original"""
+def patch(old,new):
+    global src
+    assert src.count(old)==1,old
+    src=src.replace(old,new)
+
+# Changed step objects always signal. Do not weaken the equality test on inputs.
+patch('XD(a,b){var','XD(a,b){if(a!==b && a && a.step37)return 0;var')
+patch('o=[0,0];function\nC(a,b,c){','''o=[0,0],slots37=[],memo37=[];function
+C(a,b,c){''')
+# Track whether the output map was built exclusively by extending the input.
+patch('mp(a,d,c){return ah(a,c,function(a,b){return L(eD,b,d,a)})}', '''
+mp(a,d,c){
+  var result=ah(a,c,function(a,b){return L(eD,b,d,a)});
+  var log=globalThis.__writes37;
+  if(log && c===log.map){log.map=result;log.ops.push([a,d])}
+  return result
+}''')
+start=src.index('q=bVR([0,iD,0,m,i,n,f,g,p[1],p[2],k])')
+end=src.index('}if(aF(aTb[1],2))',start)
+patch(src[start:end],'''args37=[0,iD,0,m,i,n,f,g,p[1],p[2]],old37=memo37[c],q;
+if(globalThis.__precise37 && old37 && XD(args37,old37.args)){
+  var map37=k;
+  for(var op37 of old37.ops)map37=mp(op37[0],op37[1],map37);
+  q=[0,old37.binding,map37];
+  globalThis.__hits37++;
+}else{
+  var log37={ops:[],map:k};
+  if(globalThis.__precise37)globalThis.__writes37=log37;
+  try{q=bVR(args37.concat([k]))}finally{globalThis.__writes37=null}
+  memo37[c]=globalThis.__precise37 && log37.map===q[2] && log37.ops.length ?
+    {args:args37,binding:q[1],ops:log37.ops}:null;
+}
+var r=q[2],s=q[1],t=0;
+if(globalThis.__slots37){
+  // One reusable cons cell per position. Only the immediate walk consumes it.
+  if(!slots37.length){
+    var tail37=0;
+    for(var idx37=bO-1;idx37>=0;idx37--)tail37=slots37[idx37]=[0,0,tail37];
+    o[1]=tail37
+  }
+  slots37[c][1]=[0,s,r];
+}else{
+  t=[0,[0,s,r],l];if(aF(c,bO-1|0))o[1]=ai(t)
+}
+var step37=[0,[0,s[6],n,f,g,r],t];step37.step37=true;return step37''')
 js.chmod(0o644)
-js.write_text(src.replace(marker,wrapper+marker[2:]))
+js.write_text(src)
 Path("rows.jsonl").write_text("")
 with sync_playwright() as pw:
     b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--js-flags=--stack-size=4096','--disable-background-timer-throttling','--disable-renderer-backgrounding'])
@@ -170,10 +207,10 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics','Combined','Prefix','Standing']
-    for trial in range(1):
+    policies=['DefStatics','Prefix','Standing','Standing-Reuse','Standing-Slots','Standing-ReuseSlots']
+    for trial in range(int(os.environ.get('TRIALS','2'))):
         for idx,name in enumerate(cases):
-            if name in failed or name!=os.environ.get('CASE',name): continue
+            if name in failed or name!='chain400': continue
             try:
                 prev=None
                 off=(trial+idx+[25,65,140,260].index(gap))%len(policies)
