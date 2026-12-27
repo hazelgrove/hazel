@@ -358,13 +358,13 @@ let resizes_to = (width: int, value: Exp.t): bool => {
 };
 
 /* A wrapper that is not shown, such as a closure or an inserted type argument,
-   changes nothing in the text at any width up to 16. */
+   changes nothing in the text at any width up to 24. */
 let hides_the_wrapper = (~wrapped: Exp.t, plain: Exp.t): bool => {
   let hidden = ProjectorInfo.utility_hidden;
   let show = (width, e) =>
     fst(ProbeUtil.abbreviated_seg_of(hidden, width, e))
     |> hidden.seg_to_string;
-  List.for_all(List.range(1, 17), ~f=width =>
+  List.for_all(List.range(1, 25), ~f=width =>
     String.equal(show(width, wrapped), show(width, plain))
   );
 };

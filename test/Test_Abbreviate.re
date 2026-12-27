@@ -2196,8 +2196,19 @@ let hidden_values = {
     let wrapped = ascribe ? E.asc(first, Typ.unsettled) : item(inserted, n);
     (list(wrapped), list(first));
   };
+  let records =
+    map2(
+      (first, others) =>
+        (
+          values([E.closure(Environment.empty, first), ...others]),
+          values([first, ...others]),
+        ),
+      display_record,
+      list_size(int_range(1, 4), display_record),
+    );
   oneof([
     runtime_values,
+    records,
     map2(items, bool, int_range(0, 8)),
     map(constructor, oneof_list(["Some", "LongConstructor"])),
     map(x => (abstract(x, None), x), oneof([gen_value, source_atom])),
