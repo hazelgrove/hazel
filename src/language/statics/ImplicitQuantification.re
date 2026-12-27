@@ -955,7 +955,7 @@ let type_arguments_message =
          LabeledTupleStaticsHelpers.[
            switch (name) {
            | Some(name) => Code(name)
-           | None => Text("The polymorphic value")
+           | None => Text("This")
            },
            Text(
              " needs "

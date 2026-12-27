@@ -661,7 +661,7 @@ let tests = [
           );
           check_has(
             "(typfun a -> fun (x : a) -> x)(1)",
-            "The polymorphic value needs a type argument, e.g. e@<Int>",
+            "This needs a type argument, e.g. e@<Int>",
           );
         },
       ),
