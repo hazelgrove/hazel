@@ -22,9 +22,10 @@ import statistics
 import subprocess
 import sys
 
-# Replaying #2993 added only ~9.6% calls on let500/move despite a much
-# larger time regression. Identical builds varied by less than 0.1%.
-EDITOR_CALL_PCT = 5.0
+# See docs/performance.md for the calibration.
+BLOCK_PCT = 1
+COUNTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scaling", "count_work.js")
+FAMILIES = ("let100", "let500", "rich", "paste/list", "paste/tuple")
 WORK_PCT = 1.0
 WORK_MIN_STEPS = 20
 # Per harness invocation. A full work-count run takes seconds, an
@@ -32,8 +33,8 @@ WORK_MIN_STEPS = 20
 # this is only hit by a hang; three of them (work, incremental and timings)
 # still leave the job inside its 60-minute limit.
 RUN_TIMEOUT_S = 10 * 60
-# Editor profiling takes seconds and runs once a side, so it gets less.
-EDITOR_TIMEOUT_S = 2 * 60
+# Limit each family separately.
+BLOCK_TIMEOUT_S = 2 * 60
 INCR_ROUNDS = 1
 INCR_REPS = 1
 # Per program and round: reps stop once it has taken this long, parsing
@@ -71,8 +72,11 @@ def run_json(cmd, out_path, timeout):
         print(result.stderr[-4000:], file=sys.stderr)
         return None, {"kind": "crash", "exit": result.returncode,
                       "last_line": last_line(result.stderr)}
-    with open(out_path) as f:
-        return json.load(f), None
+    try:
+        with open(out_path) as f:
+            return json.load(f), None
+    except (OSError, ValueError) as error:
+        return None, {"kind": "invalid", "last_line": str(error)}
 
 
 # A side's run of one harness: "unbuilt" (no bundle), "failed" (it crashed or
@@ -87,40 +91,34 @@ def measure_work(js, programs, scratch, side, timeout):
     data, failure = run_json(NODE + [js, "--out", out] + programs, out, timeout)
     if data is None:
         return {"status": "failed", "failure": failure}
-    return {"status": "ok", "programs": {p["program"]: p for p in data["programs"]},
-            "editor_supported": data.get("editor_calls_supported", False)}
+    return {"status": "ok", "programs": {p["program"]: p for p in data["programs"]}}
 
 
-def measure_editor(js, scratch, side, timeout):
-    """One side's editor call counts, in a process of their own so that no
-    failure here touches the evaluator's counts."""
-    out = os.path.join(scratch, f"editor-{side}.json")
-    try:
-        data, failure = run_json(NODE + [js, "--editor-calls", "--out", out], out, timeout)
-        if data is not None:
-            return {"status": "ok", "calls": dict(data["editor_calls"])}
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        # exited 0 without writing usable counts
-        failure = {"kind": "crash", "exit": 0, "last_line": repr(e)}
-    return {"status": "failed", "failure": failure}
-
-
-def editor_sides(base, head, measure):
-    """Both sides' editor counts, measure(side) running one, given both
-    sides' evaluator runs. A head without the counters counts as measuring
-    nothing, so that dropping a counter shows."""
-    if "unbuilt" in (base["status"], head["status"]):
-        return {"status": base["status"]}, {"status": head["status"]}
-    if not (base["status"] == head["status"] == "ok"):
-        return {"status": "not-run"}, {"status": "not-run"}
-    if not base.get("editor_supported"):
-        return {"status": "unsupported"}, {"status": "not-run"}
-    b = measure("base")
-    if b["status"] != "ok":
-        return b, {"status": "not-run"}
-    if not head.get("editor_supported"):
-        return b, {"status": "ok", "calls": {}}
-    return b, measure("head")
+def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=FAMILIES):
+    """A fresh memo table and pinned ids for every family, as in scaling/run.js."""
+    blocks, heap = {}, {}
+    if eval_bench:
+        families = (*families, "eval-bench")
+    for family in families:
+        out = os.path.join(scratch, f"blocks-{side}-{family.replace('/', '-')}.json")
+        cmd = NODE + ["--expose-gc", "-r", COUNTER, js, "--filter", family, "--out", out]
+        if family == "eval-bench":
+            cmd += ["--eval-bench", eval_bench]
+        data, failure = run_json(cmd, out, timeout)
+        if failure:
+            return {"status": "failed", "failure": failure}
+        if "blocks" not in data and side == "base":
+            return {"status": "unsupported"}
+        counts = data.get("blocks", {})
+        if data.get("skipped") or not counts or not all(
+                isinstance(n, (int, float)) and 0 < n < 2**53 and n == int(n)
+                for n in counts.values()):
+            reason = data.get("skipped") or "missing or invalid block counts"
+            return {"status": "failed", "failure": {
+                "kind": "invalid", "last_line": f"{family}: {reason}"}}
+        blocks.update({name: int(n) for name, n in counts.items()})
+        heap.update(data.get("heap", {}))
+    return {"status": "ok", "blocks": blocks, "heap": heap}
 
 
 # Round-validation failure statuses returned by incr_round_status.
@@ -172,19 +170,19 @@ def not_made(base, head):
             "significant": head_failed_where_base_ran(base, head)}
 
 
-def compare_editor(base, head):
+def compare_blocks(base, head):
     if base["status"] != "ok" or head["status"] != "ok":
         return not_made(base, head)
     rows = []
-    for name, b in sorted(base["calls"].items()):
-        h = head["calls"].get(name)
-        pct = 100.0 * (h - b) / b if h is not None else None
-        # Held to the threshold as displayed, so that two rows which read the
-        # same are flagged the same.
-        rows.append(
-            {"name": name, "base": b, "head": h, "pct": pct,
-             "significant": pct is None or abs(float(f"{pct:.1f}")) >= EDITOR_CALL_PCT})
+    for name, b in sorted(base["blocks"].items()):
+        h = head["blocks"].get(name)
+        rows.append({
+            "name": name, "base": b, "head": h,
+            "pct": 100 * (h - b) / b if h is not None else None,
+            "significant": h is None or 100 * abs(h - b) >= BLOCK_PCT * b,
+        })
     return {"available": bool(rows), "passes": rows,
+            "heap": {s: data.get("heap", {}) for s, data in (("base", base), ("head", head))},
             "significant": any(r["significant"] for r in rows)}
 
 
@@ -431,8 +429,7 @@ def compare_incr(base, head):
             else ["absent"] * side["rounds"] for name in names}
         ratios = [programs[name]["round_ratios"] for name in paired]
         ranges[key] = [statistics.median(xs) for xs in zip(*ratios)]
-    # The headline: the median of the rounds' medians, so that it lies in
-    # the range shown beside it.
+    # The headline uses the same program population in every round.
     for side in ("base", "head"):
         agg[side]["round_ratio"] = (statistics.median(ranges[side])
                                     if ranges[side] else None)
@@ -614,12 +611,14 @@ def fmt_ms(x):
 
 
 def failure_kind(f):
-    if f["kind"] not in ("timeout", "crash"):
+    if f["kind"] not in ("timeout", "crash", "invalid"):
         raise ValueError(f"unknown harness failure kind {f['kind']!r}")
     return f["kind"]
 
 
 def fmt_failure(f):
+    if failure_kind(f) == "invalid":
+        return "returned invalid output"
     if failure_kind(f) == "timeout":
         return f"timed out after {f['timeout'] / 60:g} min"
     return f"crashed (exit code {f['exit']})"
@@ -633,14 +632,14 @@ def fmt_last_line(f):
     return f" The last line it wrote: “{md(f['last_line'])}”."
 
 
-HARNESS_FILE = {"editor": "bench/perf_work.re", "work": "bench/perf_work.re",
+HARNESS_FILE = {"blocks": "bench/hazel_bench.re", "work": "bench/perf_work.re",
                 "incr": "bench/perf_incr.re", "time": "bench/hazel_bench.re"}
 
 
 # The comparisons, in the report's order, as the opening line names them.
-NAME = {"editor": "editor work", "work": "evaluator work",
+NAME = {"blocks": "stage work", "work": "evaluator work",
         "incr": "incremental re-evaluation"}
-NOUN = {"editor": "editor profiling", "work": "work counter",
+NOUN = {"blocks": "block counter", "work": "work counter",
         "incr": "incremental harness", "time": "timing harness"}
 
 
@@ -667,7 +666,7 @@ def unavailable(m, harness):
                f"(e.g. the base predates an API it uses), and the base has no "
                f"harness of its own")
     elif base["status"] == "unsupported":
-        why = "the base's harness has no call counters"
+        why = "the base's harness has no block counters"
     else:
         why = "it is measured only once the work counter has run on both sides"
     return f"**⚠️ Not compared:** {why}.{last_line}"
@@ -681,23 +680,33 @@ def harness_note(harness):
             f"Where the two harnesses differ, their numbers may not be comparable.")
 
 
-def render_editor(editor, lines, harness):
-    lines.extend(["### Editor work (V8 function calls)", ""])
-    if not editor["available"]:
-        lines.extend([unavailable(editor, harness), ""])
+def render_blocks(blocks, lines, full, harness):
+    lines.extend(["### Stage work (V8 block counts)", ""])
+    if not blocks["available"]:
+        lines.extend([unavailable(blocks, harness), ""])
         return  # the base has no pass to show
     note = harness_note(harness)
     if note:
         lines.extend([note, ""])
-    lines.extend([f"Cold and primed editor passes. Changes of at least "
-                  f"{EDITOR_CALL_PCT:g}% are significant independently of timing.", "",
+    lines.extend([f"A change of at least {BLOCK_PCT}% in either direction is significant.", "",
                   "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
-    for r in editor["passes"]:
+    for r in blocks["passes"]:
         head = fmt_int(r["head"]) if r["head"] is not None else "absent"
         flag = "⚠️" if r["significant"] else ""
         lines.append(f"| {code(r['name'])} | {fmt_int(r['base'])} | {head} | "
                      f"{fmt_pct(r['pct'])} | {flag} |")
     lines.append("")
+    if full:
+        b, h = blocks["heap"]["base"], blocks["heap"]["head"]
+        names = sorted(b.keys() & h.keys())
+        if names:
+            lines.extend(["### Live JS heap after full collection (bytes)", "",
+                          "Process totals at the end of each stage, for information only.", "",
+                          "| Stage | Base | Head | Δ% |", "|:--|--:|--:|--:|"])
+            for name in names:
+                lines.append(f"| {code(name)} | {fmt_int(int(b[name]))} | {fmt_int(int(h[name]))} | "
+                             f"{fmt_rel(b[name], h[name])} |")
+            lines.append("")
 
 
 def render_work(work, lines, full, harness):
@@ -909,7 +918,7 @@ def render_timings(timings, lines, harness):
     lines.append("### Timings (ms)")
     lines.append("")
     if not timings["available"]:
-        lines.append(unavailable(timings, harness).replace("⚠️ ", ""))
+        lines.append("Timings unavailable. See the harness log for details.")
         lines.append("")
         if "base" in timings:
             return
@@ -963,10 +972,10 @@ def summary(report):
             if wrong:
                 sig.append(f"{NAME[key]} (❌ wrong results in {n_programs(wrong)})")
             if head_failed_where_base_ran(m["base"], m["head"]):
-                how = ("timed out" if failure_kind(m["head"]["failure"]) == "timeout"
-                       else "crashed")
+                how = {"timeout": "timed out", "crash": "crashed", "invalid": "returned invalid output"}[
+                    failure_kind(m["head"]["failure"])]
                 sig.append(f"the head's {NOUN[key]} {how} where the base's ran")
-        elif key == "editor":
+        elif key == "blocks":
             sig.append(NAME[key])
         else:
             # A wrong result also leaves the program without a measurement on
@@ -989,8 +998,8 @@ def not_compared(report):
 
 
 # The harnesses, and the comparisons each one's bundle is needed for.
-TARGETS = {"perf_work": ("editor", "work"), "perf_incr": ("incr",),
-           "hazel_bench": ("time",)}
+TARGETS = {"perf_work": ("work",), "perf_incr": ("incr",),
+           "hazel_bench": ("blocks",)}
 LOG_TAIL_LINES = 30
 
 
@@ -1098,7 +1107,7 @@ def render(report, full=True):
         lines.append("No significant change. " + advisory)
     lines.append("")
     harness = report["harness"]
-    render_editor(report["editor"], lines, harness["editor"])
+    render_blocks(report["blocks"], lines, full, harness["blocks"])
     render_work(report["work"], lines, full, harness["work"])
     render_incr(report["incr"], lines, full, harness["incr"])
     if full:
@@ -1135,7 +1144,7 @@ def main():
     ap.add_argument("--programs", nargs="+", required=True,
                     help="programs or directories of .hz files to count work on")
     ap.add_argument("--eval-bench", help="program to time evaluation of")
-    ap.add_argument("--rounds", type=positive_int, default=5)
+    ap.add_argument("--rounds", type=positive_int, default=1)
     ap.add_argument("--reps", type=positive_int, default=1)
     ap.add_argument("--incr-rounds", type=positive_int, default=INCR_ROUNDS)
     ap.add_argument("--incr-reps", type=positive_int, default=INCR_REPS)
@@ -1155,9 +1164,6 @@ def main():
     base_work, head_work = work_sides(
         work_js, lambda side: measure_work(work_js[side], args.programs, scratch,
                                            side, args.timeout))
-    editor = compare_editor(*editor_sides(
-        base_work, head_work, lambda side: measure_editor(
-            work_js[side], scratch, side, min(args.timeout, EDITOR_TIMEOUT_S))))
     work = compare_work(base_work, head_work)
 
     incr_js = {s: bundle(d, "perf_incr.bc.js") for s, d in dirs.items()}
@@ -1165,6 +1171,8 @@ def main():
                                     args.programs, scratch, args.timeout))
 
     time_js = {s: bundle(d, "hazel_bench.bc.js") for s, d in dirs.items()}
+    blocks = compare_blocks(*work_sides(time_js, lambda side: measure_blocks(
+        time_js[side], scratch, side, min(args.timeout, BLOCK_TIMEOUT_S), args.eval_bench)))
     if time_js["base"] and time_js["head"]:
         sides = measure_timings(time_js, args.rounds, args.reps,
                                 args.eval_bench, scratch, args.timeout)
@@ -1177,11 +1185,11 @@ def main():
         "base_label": args.base_label,
         "head_label": args.head_label,
         "harness": {key: {"key": key, "used": used, "own": bool(args.base_own_harness)}
-                    for key, used in (("editor", args.base_work_harness),
+                    for key, used in (("blocks", args.base_time_harness),
                                       ("work", args.base_work_harness),
                                       ("incr", args.base_incr_harness),
                                       ("time", args.base_time_harness))},
-        "editor": editor,
+        "blocks": blocks,
         "work": work,
         "incr": incr,
         "time": timings,

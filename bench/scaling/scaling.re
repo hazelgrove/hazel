@@ -13,8 +13,7 @@ open Language;
 /* --- Counting --- */
 
 /* The work done since the last call (count_work.js). */
-let take_work = (): int =>
-  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+let take_work = (): int => int_of_float(EditorWork.take_work());
 
 /* The result of RUN, and the work it did, along with any done since the last
    count: call skip_uncounted first unless one count follows another. Taking
@@ -544,6 +543,22 @@ let problem = (row: row): option(string) => {
   };
 };
 
+/* Moving the caret from in x| to in |x leaves the list tile physically
+   shared. MakeTerm should hit both caches without walking the list. */
+let caret_work = n => {
+  let text = "let x = " ++ EditorWork.items("[", "]", n) ++ " in x";
+  let z = EditorWork.zipper_of(text);
+  let make = (z, seg) => {
+    ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
+    ignore(MakeTerm.go(seg));
+  };
+  make(z, Zipper.unselect_and_zip(z));
+  let moved = Option.get(Zipper.move(Util.Direction.Left, z));
+  let seg = Zipper.unselect_and_zip(moved);
+  skip_uncounted();
+  snd(count(() => make(moved, seg)));
+};
+
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
    its rule were wrong. */
@@ -645,6 +660,16 @@ let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
     self_test();
+    let small = caret_work(50);
+    let large = caret_work(500);
+    if (large > 2 * small) {
+      Printf.eprintf(
+        "Caret move: MakeTerm grew from %d blocks (50 items) to %d (500)\n",
+        small,
+        large,
+      );
+      exit(1);
+    };
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

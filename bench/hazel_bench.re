@@ -1,14 +1,6 @@
-/* Editor and evaluator timings for the performance report: whole
-   CachedStatics and CachedSyntax passes on generated let-chains, in the
-   scenarios defined in program_benches, and evaluation of a program as
-   `hazel bench-eval` times it. What each scenario measures, and how the
-   report compares and flags timings: docs/performance.md. Ported from
-   David Moon's harness in #2161, without its per-phase hooks.
-
-   One invocation is one round: each benchmark runs --reps times after one
-   untimed run, and the median of the reps is written, in milliseconds, as
-   JSON. A benchmark that raises is left out of "results" and listed with
-   its exception under "skipped"; the others still run.
+/* The performance report measures the same stages in two ways. Preload
+   scaling/count_work.js to count one family once, or run without coverage
+   to time warmed repetitions. See docs/performance.md.
 
    Run under node with --expose-gc (a collection before each timed run,
    so one run's garbage is not charged to the next) and a large stack:
@@ -28,15 +20,42 @@ let gc = (): unit =>
   };
 
 open EditorWork;
-/* One timed pass: (statics ms, syntax ms). */
-let timed_pass = (z: Zipper.t): (float, float) => {
-  gc();
-  let t0 = now();
-  let st = statics(z);
-  let t1 = now();
-  ignore(syntax(z, st));
-  let t2 = now();
-  (t1 -. t0, t2 -. t1);
+
+/* The preload starts coverage before this bundle loads. A timing process
+   never loads it. Keep the result live until after the heap sample. */
+let counting =
+  Js_of_ocaml.Js.Optdef.test(Js_of_ocaml.Js.Unsafe.global##.takeWork);
+
+type sample = {
+  label: string,
+  value: float,
+  heap: float,
+};
+
+let stage = (samples, label, run) => {
+  if (!counting) {
+    gc();
+  };
+  let start = counting ? take_work() : now();
+  let result = run();
+  let value = counting ? take_work() : now() -. start;
+  let heap =
+    if (counting) {
+      gc();
+      Js_of_ocaml.Js.Unsafe.js_expr("process.memoryUsage().heapUsed");
+    } else {
+      0.;
+    };
+  samples :=
+    [
+      {
+        label,
+        value,
+        heap,
+      },
+      ...samples^,
+    ];
+  result;
 };
 
 /* --- Statistics --- */
@@ -52,79 +71,114 @@ let median = (xs: list(float)): float => {
 
 type bench = {
   name: string,
-  /* one timed run: its (label, ms) measurements */
-  run: unit => list((string, float)),
+  run: ref(list(sample)) => unit,
 };
 
-let pipeline_bench = (name: string, setup: unit => Zipper.t): bench => {
-  name,
-  run: () => {
-    let z = setup();
-    let (st, sy) = timed_pass(z);
-    [("statics", st), ("syntax", sy), ("total", st +. sy)];
+let statics = z => EditorWork.statics(~is_dynamic_term=false, z);
+
+let pipeline = (samples, z) => {
+  let st = stage(samples, "statics", () => statics(z));
+  ignore(stage(samples, "syntax", () => syntax(z, st)));
+  st;
+};
+
+let cold = (label, text) => {
+  name: label ++ "/cold",
+  run: samples => {
+    let z = stage(samples, "read", () => zipper_of(text));
+    ignore(
+      stage(samples, "makeTerm", () =>
+        MakeTerm.from_zip_for_sem(z, ~root=Exp)
+      ),
+    );
+    ignore(pipeline(samples, z));
   },
 };
 
-/* cold: a program no memo table has seen, as when one is loaded. move and
-   edit: a whole pass after one action on a primed program, so most of it
-   is a memo hit; a regression in the memo tables shows there. */
-let program_benches = (label: string, z: Zipper.t): list(bench) => [
-  pipeline_bench(label ++ "/cold", () => fresh_copy(z)),
-  pipeline_bench(
-    label ++ "/move",
-    () => {
-      let z = fresh_copy(z);
-      prime(z);
-      perform(z, move);
-    },
-  ),
-  pipeline_bench(
-    label ++ "/edit",
-    () => {
-      let z = fresh_copy(z);
-      prime(z);
-      perform(z, edit);
-    },
-  ),
-];
-
-let rich_benches = () => {
-  let complete = rich_complete();
-  let partial = zipper_of(rich ++ "Numbers.an");
-  [
-    pipeline_bench("rich/cold", () => fresh_copy(complete)),
-    {
-      name: "rich/tydi",
-      run: () => {
-        let z = fresh_copy(partial);
-        let st = statics(z);
-        gc();
-        let start = now();
-        let ci = Indicated.ci_for_completion(z, st.info_map);
-        let result = TyDi.set_buffer(~ci, z);
-        let elapsed = now() -. start;
-        if (Option.is_none(result)) {
-          failwith("missing module completion");
-        };
-        [("completion", elapsed)];
+let evaluate = (samples, label, ~prev=IncrEval.empty, st: CachedStatics.t) => {
+  let eval_info = StandaloneProgram.eval_info(st.info_map);
+  /* As in perf_incr.timed_evaluation, include the worker's outbox. */
+  let result =
+    stage(
+      samples,
+      label,
+      () => {
+        let evaluation =
+          Evaluator.start_yielding_evaluation(
+            ~prev,
+            ~eval_info,
+            ~env=Builtins.env_init,
+            st.elaborated,
+          );
+        Evaluator.run_yielding_slice(~step_budget=max_int, evaluation);
       },
+    );
+  switch (result) {
+  | EvaluationCompleted((_, state)) => state.incr_eval
+  | EvaluationYielded(_) => failwith("evaluation did not finish")
+  };
+};
+
+/* Keep the primed program's ids through the action and the next pass.
+   Only an edit requires another evaluation. */
+let program_benches = (label, n) => {
+  let text = let_chain(n);
+  let action = (name, actions, edited) => {
+    name: label ++ "/" ++ name,
+    run: samples => {
+      let z = fresh_copy(zipper_of(text));
+      let st = statics(z);
+      ignore(syntax(z, st));
+      let prev = edited ? evaluate(samples, "eval", st) : IncrEval.empty;
+      let changed = stage(samples, "action", () => perform(z, actions));
+      let after = pipeline(samples, changed);
+      if (edited) {
+        ignore(evaluate(samples, "re-eval", ~prev, after));
+      };
     },
+  };
+  [
+    cold(label, text),
+    action("move", move, false),
+    action("edit", edit, true),
   ];
 };
+
+let rich_benches = () => [
+  cold("rich", rich ++ "value11"),
+  {
+    name: "rich/tydi",
+    run: samples => {
+      let z = zipper_of(rich ++ "Numbers.an");
+      let st = statics(z);
+      let result =
+        stage(
+          samples,
+          "completion",
+          () => {
+            let ci = Indicated.ci_for_completion(z, st.info_map);
+            TyDi.set_buffer(~ci, z);
+          },
+        );
+      if (Option.is_none(result)) {
+        failwith("missing module completion");
+      };
+    },
+  },
+];
 
 let paste_bench = (label, left, right, n) => {
   let text = items(left, right, n);
   {
     name: "paste/" ++ label ++ string_of_int(n),
-    run: () => {
+    run: samples => {
       let z = Zipper.init();
-      gc();
-      let start = now();
-      let pasted = perform(z, [Paste(text)]);
-      let mid = now();
-      ignore(MakeTerm.from_zip_for_sem(pasted, ~root=Exp));
-      let finish = now();
-      [("paste", mid -. start), ("makeTerm", finish -. mid)];
+      let pasted = stage(samples, "paste", () => perform(z, [Paste(text)]));
+      ignore(
+        stage(samples, "makeTerm", () =>
+          MakeTerm.from_zip_for_sem(pasted, ~root=Exp)
+        ),
+      );
     },
   };
 };
@@ -146,35 +200,49 @@ let eval_benchmark = (path: string): bench => {
     | None => failwith("hazel_bench: cannot parse " ++ path)
     };
   let (elab, eval_info) = StandaloneProgram.prepare(exp);
-  let timed = (label, f) => {
-    gc();
-    let t0 = now();
-    ignore(f());
-    [(label, now() -. t0)];
-  };
   {
     name: "eval-bench",
-    run: () =>
-      timed("plain", () => Evaluator.evaluate(~env=Builtins.env_init, elab))
-      @ timed("incr", () =>
+    run: samples => {
+      ignore(
+        stage(samples, "plain", () =>
+          Evaluator.evaluate(~env=Builtins.env_init, elab)
+        ),
+      );
+      ignore(
+        stage(samples, "incr", () =>
           Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab)
         ),
+      );
+    },
   };
 };
 
-/* Runs a benchmark reps times after an untimed run; the median of each
-   measurement. */
-let run_bench = (~reps: int, b: bench): list((string, float)) => {
-  ignore(b.run());
-  let runs = List.init(reps, _ => b.run());
-  List.map(
-    ((label, _)) =>
-      (
-        b.name ++ "/" ++ label,
-        median(List.map(run => List.assoc(label, run), runs)),
-      ),
-    List.hd(runs),
-  );
+let run_bench = (~reps, b: bench) => {
+  let once = () => {
+    let samples = ref([]);
+    b.run(samples);
+    List.rev_map(s => (b.name ++ "/" ++ s.label, s), samples^);
+  };
+  if (counting) {
+    once();
+  } else {
+    ignore(once());
+    let runs = List.init(reps, _ => once());
+    List.map(
+      ((name, s)) => {
+        let value =
+          median(List.map(run => List.assoc(name, run).value, runs));
+        (
+          name,
+          {
+            ...s,
+            value,
+          },
+        );
+      },
+      List.hd(runs),
+    );
+  };
 };
 
 let contains = (~sub: string, s: string): bool => {
@@ -216,11 +284,7 @@ let () = {
   let benches =
     List.concat_map(
       ((label, n)) =>
-        guard(
-          label,
-          () => program_benches(label, zipper_of(let_chain(n))),
-          ~default=[],
-        ),
+        guard(label, () => program_benches(label, n), ~default=[]),
       [("let100", 100), ("let500", 500)],
     )
     @ guard("rich", rich_benches, ~default=[])
@@ -255,10 +319,20 @@ let () = {
   let json =
     Yojson.Safe.pretty_to_string(
       `Assoc([
-        ("reps", `Int(reps)),
+        ("reps", `Int(counting ? 1 : reps)),
         (
-          "results",
-          `Assoc(List.map(((name, ms)) => (name, `Float(ms)), results)),
+          counting ? "blocks" : "results",
+          `Assoc(
+            List.map(((name, s)) => (name, `Float(s.value)), results),
+          ),
+        ),
+        (
+          "heap",
+          `Assoc(
+            counting
+              ? List.map(((name, s)) => (name, `Float(s.heap)), results)
+              : [],
+          ),
         ),
         (
           "skipped",

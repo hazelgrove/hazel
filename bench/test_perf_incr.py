@@ -6,10 +6,6 @@ it they run against this checkout's _build/default/bench/perf_incr.bc.js
 (`dune build --profile release ./bench/perf_incr.bc.js`) and are skipped if
 there is none, as in the workflow's first test step, which runs before any
 bundle is built.
-
-With PERF_INCR_BUNDLE set, an editor profiler that crashes or hangs is a
-warning and a skip rather than a failure: the report has already run, and says
-what it did not compare.
 """
 
 import json
@@ -218,36 +214,22 @@ WORK_HARNESS = HARNESS.with_name("perf_work.bc.js")
 
 
 @unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
-class PerfWorkEditor(unittest.TestCase):
-    def calls(self):
+class PerfWork(unittest.TestCase):
+    def test_stage_counts(self):
+        js = str(HARNESS.with_name("hazel_bench.bc.js"))
         with tempfile.TemporaryDirectory() as tmp:
-            run = perf_report.measure_editor(str(WORK_HARNESS), tmp, "smoke",
-                                             perf_report.EDITOR_TIMEOUT_S)
-        if run["status"] == "ok":
-            return run["calls"]
-        failure = run["failure"]
-        message = (f"editor profiling {perf_report.fmt_failure(failure)}: "
-                   f"{failure['last_line']}")
-        if not REQUIRED:
-            self.fail(message)
-        print(f"::warning::{message}", flush=True)
-        self.skipTest(message)
-
-    def test_editor_counts(self):
-        first, second = self.calls(), self.calls()
-        phases = ("cold/statics", "cold/syntax")
-        actions = ("move", "edit", *phases)
-        names = {f"let{n}/{a}" for n in (100, 500) for a in actions}
-        names.update(f"rich/{phase}" for phase in phases)
-        self.assertEqual(set(first), names)
-        self.assertEqual(set(second), names)
-        for name in names:
-            # every binding is visited at least once
-            self.assertGreater(first[name], int(name[3:6]) if name.startswith("let") else 12, name)
-            self.assertLess(abs(second[name] - first[name]), first[name] / 100, name)
-        for action in actions:
-            # a chain five times as long: counts follow the program's size
-            self.assertGreater(first[f"let500/{action}"], 3 * first[f"let100/{action}"])
+            def count(side):
+                result = perf_report.measure_blocks(
+                    js, tmp, side, perf_report.BLOCK_TIMEOUT_S, families=("rich", "let100"))
+                self.assertEqual(result["status"], "ok", result)
+                self.assertEqual(result["blocks"].keys(), result["heap"].keys())
+                return result["blocks"]
+            first = count("base")
+            self.assertEqual(first, count("head"))
+        for name in ["rich/cold/statics", "rich/tydi/completion", "let100/cold/read",
+                     "let100/cold/makeTerm", "let100/cold/syntax", "let100/move/action",
+                     "let100/edit/action", "let100/edit/eval", "let100/edit/re-eval"]:
+            self.assertGreater(first[name], 100, name)
 
     def test_static_errors(self):
         with tempfile.TemporaryDirectory() as tmp:

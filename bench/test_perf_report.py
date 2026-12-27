@@ -8,8 +8,6 @@ Run by the performance report's workflow before it measures anything.
 """
 
 import argparse
-import contextlib
-import io
 import json
 import os
 from pathlib import Path
@@ -22,7 +20,6 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import perf_report as pr  # noqa: E402
-import test_perf_incr as smoke  # noqa: E402
 
 
 def work_side(**programs):
@@ -68,14 +65,14 @@ def incr_side(*rounds_of_programs):
     return side
 
 
-def editor_side(**calls):
-    return {"status": "ok", "calls": calls}
+def block_side(**blocks):
+    return {"status": "ok", "blocks": blocks}
 
 
 UNBUILT, NOT_RUN = {"status": "unbuilt"}, {"status": "not-run"}
 
 
-def report(editor=None, work=None, incr=None, time=None, own=True):
+def report(blocks=None, work=None, incr=None, time=None, own=True):
     """A report on the given comparisons; the others were made and found
     nothing."""
     quiet_incr = incr_side([incr_program("a.hz", [10.0], [5.0])])
@@ -83,7 +80,7 @@ def report(editor=None, work=None, incr=None, time=None, own=True):
     return {"base_label": "abc1234", "head_label": "def5678",
             "harness": {key: {"key": key, "used": "head", "own": own}
                         for key in (*pr.NAME, "time")},
-            "editor": editor or pr.compare_editor(editor_side(m=100), editor_side(m=100)),
+            "blocks": blocks or pr.compare_blocks(block_side(m=100), block_side(m=100)),
             "work": work or pr.compare_work(work_side(a=1), work_side(a=1)),
             "incr": incr or pr.compare_incr(quiet_incr, quiet_incr),
             "time": time or pr.compare_timings(quiet_time, quiet_time, 5, 5)}
@@ -96,40 +93,30 @@ def opening(rep):
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "perf_report.py")
 
 # Stand-ins for the three bundles; CRASH is replaced before writing them.
-WORK_STAND_IN = """
-    const fs = require('fs');
-    const args = process.argv.slice(2);
-    const out = args[args.indexOf('--out') + 1];
-    if (args[0] === '--editor-calls') {
-      if (CRASH) throw new Error('boom');
-      fs.writeFileSync(out, JSON.stringify({editor_calls: {m: 100}}));
-    } else {
-      fs.writeFileSync(out, JSON.stringify({editor_calls_supported: true,
-        programs: [{program: 'a.hz', status: 'ok', steps: 5}]}));
-    }"""
 WRITE_STAND_IN = """
     const args = process.argv.slice(2);
     if (CRASH) throw new Error('boom');
     require('fs').writeFileSync(args[args.indexOf('--out') + 1], '%s');"""
 WITH_CRASH = {
-    "perf_work": WORK_STAND_IN,
+    "perf_work": WRITE_STAND_IN % json.dumps(
+        {"programs": [{"program": "a.hz", "status": "ok", "steps": 5}]}),
     "perf_incr": WRITE_STAND_IN % json.dumps(
         {"programs": [incr_program("a.hz", [10.0], [5.0])]}),
-    "hazel_bench": WRITE_STAND_IN % json.dumps({"results": {"x": 1.0}})}
+    "hazel_bench": WRITE_STAND_IN % json.dumps({"results": {"x": 1.0}, "blocks": {"x": 50}})}
 STAND_INS = {t: js.replace("CRASH", "false") for t, js in WITH_CRASH.items()}
 
 
 class Verdict(unittest.TestCase):
     """The verdict follows from what each comparison says of itself."""
     COMPARE = {
-        "editor": pr.compare_editor, "work": pr.compare_work,
+        "blocks": pr.compare_blocks, "work": pr.compare_work,
         "incr": pr.compare_incr,
         "time": lambda base, head: pr.compare_timings(base, head, 5, 5)}
-    RAN = {"editor": editor_side(m=100), "work": work_side(a=1000),
+    RAN = {"blocks": block_side(m=100), "work": work_side(a=1000),
            "incr": incr_side([incr_program("a.hz", [10.0], [5.0])]),
            "time": time_side({"x/statics": [10.0]})}
     # The base ran, and shares no result with RAN.
-    APART = {"editor": editor_side(), "work": work_side(a="unparsed"),
+    APART = {"blocks": block_side(), "work": work_side(a="unparsed"),
              "incr": incr_side([{"program": "a.hz", "status": "no-literal"}]),
              "time": time_side({"y/statics": [10.0]})}
 
@@ -174,9 +161,9 @@ class Verdict(unittest.TestCase):
 
     def test_significant_report_names_what_was_not_compared(self):
         rep = report(work=pr.compare_work(work_side(a=1000), failed()),
-                     editor=pr.compare_editor(NOT_RUN, NOT_RUN))
+                     blocks=pr.compare_blocks(NOT_RUN, NOT_RUN))
         self.assertEqual(pr.verdict(rep), "true")
-        self.assertIn("ran.** Not compared: editor work. Advisory", opening(rep))
+        self.assertIn("ran.** Not compared: stage work. Advisory", opening(rep))
 
     def test_nothing_compared(self):
         rep = report(**{key: compare(UNBUILT, UNBUILT)
@@ -218,10 +205,10 @@ class Failures(unittest.TestCase):
         rest = ["perf_incr", "hazel_bench"]
         for case, head, base, logs, which, why in (
                 ("head", rest, self.ALL, ["head-perf_work"],
-                 " for editor work, evaluator work",
+                 " for evaluator work",
                  "`bench/perf_work.re` did not build on the head"),
                 ("base", self.ALL, rest, ["base-perf_work", "base-own-perf_work"],
-                 " for editor work, evaluator work",
+                 " for evaluator work",
                  "`bench/perf_work.re` did not build on the base, neither"),
                 ("nothing", [], self.ALL, ["head-" + t for t in self.ALL], "",
                  "`bench/hazel_bench.re` did not build on the head")):
@@ -246,7 +233,7 @@ class Failures(unittest.TestCase):
 
     def test_base_from_before_the_harness(self):
         for base, expected in ((self.ALL, "false"), ([], "unmeasured"),
-                               (["perf_incr"], "incomplete: editor work, "
+                               (["perf_incr"], "incomplete: stage work, "
                                                "evaluator work")):
             with self.subTest(base=base):
                 run, verdict, comment = self.run_script(self.ALL, base, [])
@@ -288,46 +275,19 @@ class Failures(unittest.TestCase):
         self.assertNotIn("in the rest", first)
 
 
-class EditorFailure(unittest.TestCase):
-    OK = editor_side(**{"let100/move": 100})
-    SUPPORTED = dict(work_side(a=1), editor_supported=True)
-
-    def sides(self, outcomes, head=SUPPORTED, base=SUPPORTED):
-        ran = []
-
-        def measure(side):
-            ran.append(side)
-            return outcomes[side]
-
-        return pr.editor_sides(base, head, measure), ran
-
-    def test_head_not_run_when_base_failed(self):
-        (_, head), ran = self.sides({"base": failed()})
-        self.assertEqual((ran, head["status"]), (["base"], "not-run"))
-
-    def test_nothing_to_compare(self):
-        for why, kwargs in (
-                ("the base's harness has no call counters", {"base": work_side(a=1)}),
-                ("only once the work counter has run", {"head": failed()}),
-                ("only once the work counter has run", {"base": failed(), "head": NOT_RUN}),
-                ("the head's `bench/perf_work.re` did not build", {"head": UNBUILT})):
-            with self.subTest(why=why):
-                sides, ran = self.sides({}, **kwargs)
-                self.assertEqual(ran, [])
-                rep = report(editor=pr.compare_editor(*sides))
-                self.assertEqual(pr.verdict(rep), "incomplete: editor work")
-                self.assertIn(why, pr.render(rep))
-
-    def test_head_without_counters_is_flagged(self):
-        sides, ran = self.sides({"base": self.OK}, head=work_side(a=1))
-        self.assertEqual(ran, ["base"])
-        self.assertTrue(pr.compare_editor(*sides)["significant"])
+class BlockFailure(unittest.TestCase):
+    OK = block_side(**{"let100/move": 100})
+    def test_old_harness_has_no_counter(self):
+        result = pr.compare_blocks({"status": "unsupported"}, NOT_RUN)
+        rep = report(blocks=result)
+        self.assertEqual(pr.verdict(rep), "incomplete: stage work")
+        self.assertIn("no block counters", pr.render(rep))
 
     def test_failure_keeps_evaluator_results(self):
         work = pr.compare_work(work_side(a=1000), work_side(a=2000))
         for sides in ((failed(), NOT_RUN), (self.OK, failed())):
-            text = pr.render(report(editor=pr.compare_editor(*sides), work=work))
-            self.assertIn("editor profiling crashed", text)
+            text = pr.render(report(blocks=pr.compare_blocks(*sides), work=work))
+            self.assertIn("block counter crashed", text)
             self.assertIn("evaluator work (1 program)", text)
             self.assertIn("| **Total** | 1,000 | 2,000 |", text)
 
@@ -336,12 +296,12 @@ class EditorFailure(unittest.TestCase):
         is missing on one side."""
         for broken, how, side, expected in (
                 (None, None, None, "false"),
-                ("perf_work", "crash", "base", "incomplete: editor work"),
-                ("perf_work", "crash", "head", "true"),
+                ("hazel_bench", "crash", "base", "incomplete: stage work"),
+                ("hazel_bench", "crash", "head", "true"),
                 ("perf_work", "missing", "head", "unmeasured"),
                 ("perf_incr", "crash", "base", "incomplete: incremental re-evaluation"),
                 ("perf_incr", "crash", "head", "true"),
-                ("hazel_bench", "missing", "base", "false")):
+                ("hazel_bench", "missing", "base", "incomplete: stage work")):
             with self.subTest(broken=broken, how=how, side=side), \
                     tempfile.TemporaryDirectory() as tmp:
                 for s in ("base", "head"):
@@ -361,32 +321,85 @@ class EditorFailure(unittest.TestCase):
                     self.assertEqual((work["total_base"], work["total_head"]), (5, 5))
 
 
+# Keep the number of function entries constant when only a loop bound or
+# the size of each copy changes. The profiler must see both differences.
+BLOCK_FIXTURE = """
+const args = process.argv.slice(2);
+const family = args[args.indexOf('--filter') + 1];
+const change = process.argv[1].split('/').pop();
+function statics(n) {
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += i;
+  return sum;
+}
+const rich = family === 'rich' && change === 'rich.js';
+const input = Array(change === 'copy.js' ? 50 : 5).fill(1);
+takeWork();
+statics(change === 'loop.js' || rich ? 10000 : 1000);
+if (change === 'twice.js') statics(1000);
+const check = takeWork();
+for (let step = 0; step < 100; step++) {
+  const copy = [];
+  for (let i = 0; i < input.length; i++) copy.push(input[i]);
+}
+const blocks = {[family + '/statics']: check, [family + '/eval']: takeWork()};
+require('fs').writeFileSync(args[args.indexOf('--out') + 1], JSON.stringify({blocks}));
+"""
+
+
+class BlockCoverage(unittest.TestCase):
+    def test_one_change_at_a_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def measure(change):
+                js = Path(tmp) / f"{change}.js"
+                js.write_text(BLOCK_FIXTURE)
+                result = pr.measure_blocks(str(js), tmp, change, 10, families=("rich", "let100"))
+                self.assertEqual(result["status"], "ok")
+                return result
+
+            base = measure("base")
+            for change, expected in [
+                ("same", []),
+                ("twice", ["let100/statics", "rich/statics"]),
+                ("loop", ["let100/statics", "rich/statics"]),
+                ("rich", ["rich/statics"]),
+                ("copy", ["let100/eval", "rich/eval"]),
+            ]:
+                with self.subTest(change=change):
+                    blocks = pr.compare_blocks(base, measure(change))
+                    self.assertEqual([r["name"] for r in blocks["passes"] if r["significant"]],
+                                     expected)
+                    self.assertEqual(pr.verdict(report(blocks=blocks)),
+                                     "true" if expected else "false")
+
+
 class CompareWork(unittest.TestCase):
-    def test_editor_work_independent_of_timing(self):
+    def test_block_verdict_independent_of_timing(self):
         timings = pr.compare_timings(time_side({"move": [1, 3]}),
                                      time_side({"move": [2, 4]}), 2, 1)
         for name in ("let100/move", "let500/move", "let100/edit", "let500/edit"):
             def compare(head):
-                return pr.compare_editor(editor_side(**{name: 10000}), editor_side(**head))
+                return pr.compare_blocks(block_side(**{name: 10000}), block_side(**head))
 
-            result = report(editor=compare({name: 15000}), time=timings)
-            self.assertEqual(pr.summary(result), ["editor work"])
+            result = report(blocks=compare({name: 15000}), time=timings)
+            self.assertEqual(pr.summary(result), ["stage work"])
             self.assertIn(name, pr.render(result, full=False))
             self.assertTrue(compare({})["significant"])
             self.assertFalse(compare({name: 10001})["significant"])
 
-    def test_memo_hit_ast_walk(self):
-        # Release builds with and without FloatLitBits.of_key on every hit.
-        editor = pr.compare_editor(
-            editor_side(**{"let100/move": 20782, "let500/move": 97317}),
-            editor_side(**{"let100/move": 26966, "let500/move": 106706}))
-        self.assertEqual([r["significant"] for r in editor["passes"]], [True, True])
+    def test_threshold_uses_unrounded_counts(self):
+        for head, flagged in ((10099, False), (10100, True), (9900, True)):
+            row, = pr.compare_blocks(block_side(m=10000), block_side(m=head))["passes"]
+            self.assertEqual(row["significant"], flagged)
 
-    def test_editor_threshold_matches_display(self):
-        for head, shown, flagged in ((10494, "+4.9%", False), (10499, "+5.0%", True),
-                                     (10500, "+5.0%", True), (9501, "-5.0%", True)):
-            row, = pr.compare_editor(editor_side(m=10000), editor_side(m=head))["passes"]
-            self.assertEqual((pr.fmt_pct(row["pct"]), row["significant"]), (shown, flagged))
+    def test_heap_cannot_raise_or_clear_a_flag(self):
+        base = dict(block_side(m=1000), heap={"m": 10000})
+        for blocks in (1000, 2000):
+            head = dict(block_side(m=blocks), heap={"m": 90000})
+            rep = report(blocks=pr.compare_blocks(base, head))
+            self.assertEqual(pr.verdict(rep), "true" if blocks == 2000 else "false")
+            self.assertIn("90,000", pr.render(rep))
+            self.assertNotIn("90,000", pr.render(rep, full=False))
 
     def test_identical_counts(self):
         w = pr.compare_work(work_side(a=1000, b=5), work_side(a=1000, b=5))
@@ -836,35 +849,6 @@ class CompareIncr(unittest.TestCase):
         self.assertIn("generated early edit,", text("a.hz", "generated/early-literal"))
         self.assertIn("generated early and structural edits",
                       text("generated/early-literal", "generated/structural"))
-
-
-class EditorSmokeCheck(unittest.TestCase):
-    def test_profiler_failure_does_not_fail_the_report_job(self):
-        harnesses = {
-            "crashed": "process.exit(3);",
-            "timed out": "setInterval(() => {}, 1000);",
-            "exit code 0": "",  # no output file
-        }
-        for how, source in harnesses.items():
-            with self.subTest(how=how), tempfile.TemporaryDirectory() as tmp:
-                js = Path(tmp) / "perf_work.bc.js"
-                js.write_text(source)
-                case = smoke.PerfWorkEditor("test_editor_counts")
-                out = io.StringIO()
-                with mock.patch.object(smoke, "WORK_HARNESS", js), \
-                        mock.patch.object(pr, "EDITOR_TIMEOUT_S", 2), \
-                        contextlib.redirect_stdout(out), \
-                        contextlib.redirect_stderr(io.StringIO()):
-                    # in CI: reported, and skipped
-                    with mock.patch.object(smoke, "REQUIRED", str(js)), \
-                            self.assertRaises(unittest.SkipTest):
-                        case.calls()
-                    self.assertIn("::warning::editor profiling", out.getvalue())
-                    self.assertIn(how, out.getvalue())
-                    # run by hand: still a failure
-                    with mock.patch.object(smoke, "REQUIRED", None), \
-                            self.assertRaises(AssertionError):
-                        case.calls()
 
 
 class Rendering(unittest.TestCase):

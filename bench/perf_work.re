@@ -121,58 +121,7 @@ let write_json = (out: option(string), json: Yojson.Safe.t): unit =>
     close_out(oc);
   };
 
-let editor_calls = () =>
-  EditorWork.(
-    let count = (name, run) => {
-      /* so that a crash or hang names the pass */
-      Printf.eprintf("editor calls: %s\n%!", name);
-      (name, `Int(function_calls(run)));
-    };
-    /* Count the two phases separately on one unseen copy, just as
-       timed_pass feeds the result of statics into syntax. */
-    let cold = (label, program) => {
-      let z = fresh_copy(program);
-      let st = ref(CachedStatics.empty);
-      let cold_statics =
-        count(label ++ "/cold/statics", () => st := statics(z));
-      let cold_syntax =
-        count(label ++ "/cold/syntax", () => ignore(syntax(z, st^)));
-      [cold_statics, cold_syntax];
-    };
-    let chains =
-      List.concat_map(
-        n => {
-          let z = zipper_of(let_chain(n));
-          let label = "let" ++ string_of_int(n);
-          let primed = ((action, actions)) => {
-            let copy = fresh_copy(z);
-            prime(copy);
-            let changed = perform(copy, actions);
-            count(label ++ "/" ++ action, () => prime(changed));
-          };
-          cold(label, z)
-          @ List.map(primed, [("move", move), ("edit", edit)]);
-        },
-        [100, 500],
-      );
-    chains @ cold("rich", rich_complete())
-  );
-
 let () = {
-  /* A mode of its own, run as a separate process: a profiling crash or hang
-     cannot take the evaluator's counts with it, and the corpus cannot affect
-     editor ids or memo state. */
-  switch (List.tl(Array.to_list(Sys.argv))) {
-  | ["--editor-calls", "--out", path] =>
-    write_json(
-      Some(path),
-      `Assoc([("editor_calls", `Assoc(editor_calls()))]),
-    );
-    exit(0);
-  /* Wildcard on purpose: command lines are open-ended, and every one but the
-     above is a corpus run, which parse_args below reads and validates. */
-  | _ => ()
-  };
   let rec parse_args = ((step_limit, out, paths)) =>
     fun
     | [] => (step_limit, out, List.rev(paths))
@@ -223,8 +172,6 @@ let () = {
     `Assoc([
       ("step_limit", `Int(step_limit)),
       ("programs", `List(results)),
-      /* tells perf_report.py this harness has --editor-calls */
-      ("editor_calls_supported", `Bool(true)),
     ]),
   );
 };
