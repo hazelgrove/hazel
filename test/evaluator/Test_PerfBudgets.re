@@ -1058,7 +1058,7 @@ let cold_editor_tests = {
   [
     budget(
       "Cold MakeTerm",
-      ~budget=980000,
+      ~budget=800000,
       () => {
         let z = program();
         () => ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
