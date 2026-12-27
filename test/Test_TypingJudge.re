@@ -34,23 +34,75 @@ type verdict =
   /* It is not the program, but typed from left to right it would be. */
   | Other_program
   /* It is neither the program nor what is typed from left to right. */
-  | Unlike_both;
+  | Unlike_both
+  /* The file parser refuses the text, and typed from left to right it is a
+     finished program, which the editor holds or not. */
+  | Held_as_typed
+  | Other_than_typed;
 
-/* If the text reads as a finished program, the editor holds exactly that. */
+let term_of = (seg: Segment.t): Exp.t =>
+  MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+
+/* Reading a text takes long, and most texts of a history are plainly
+   unfinished: a bracket or an `if` has no partner. */
+let may_be_finished = (text: string): bool => {
+  let words = Order.tokens_of(text);
+  let count = w => List.count(words, ~f=String.equal(w));
+  List.for_all(
+    [("(", ")"), ("[", "]"), ("{", "}"), ("if", "then"), ("then", "else")],
+    ~f=((a, b)) =>
+    count(a) == count(b)
+  );
+};
+
+/* Typed from left to right, no delimiter of the text is loose or missing, and
+   nothing is empty, broken or no form of its place. */
+let is_finished = (typed: Segment.t, term: Exp.t): bool => {
+  let { tokens, holes, _ }: Reading.t = Order.reading(typed);
+  let is_broken = (term: Exp.term) =>
+    switch (term) {
+    | MultiHole(_)
+    | Invalid(_) => true
+    /* only what is wrong with the text itself is asked for */
+    | _ => false
+    };
+  List.is_empty(holes)
+  && !List.exists(tokens, ~f=Reading.is_loose)
+  && !Programs.has(is_broken, term);
+};
+
+let is_program = (text): bool =>
+  Option.is_some(program_of(text))
+  || may_be_finished(text)
+  && {
+    let typed = Order.read_whole(text);
+    is_finished(typed, term_of(typed));
+  };
+
+/* If the text reads as a finished program, the editor holds exactly that. The
+   file parser refuses some programs that can be typed, as `let x = y = 1 in 2`.
+   For these the judge is the same text typed from left to right. */
 let judge = (z: Zipper.t): verdict => {
   let text = Order.print(Zipper.unselect_and_zip(~erase_buffer=true, z));
+  let typed = lazy(Order.read_whole(text));
+  let term = lazy(term_of(Lazy.force(typed)));
+  let as_typed = () =>
+    Option.is_none(Order.difference(text, Lazy.force(typed), z));
   switch (program_of(text)) {
-  | None => Unfinished
+  | None =>
+    may_be_finished(text)
+    && is_finished(Lazy.force(typed), Lazy.force(term))
+      ? holds(Lazy.force(term), z) ? Held_as_typed : Other_than_typed
+      : Unfinished
   | Some(program) when holds(program, z) => Held
   | Some(program) =>
-    let typed = Order.read_whole(text);
-    if (holds(program, Zipper.unzip(typed))) {
+    if (holds(program, Zipper.unzip(Lazy.force(typed)))) {
       Other_program;
-    } else if (Option.is_none(Order.difference(text, typed, z))) {
+    } else if (as_typed()) {
       Parsers_disagree;
     } else {
       Unlike_both;
-    };
+    }
   };
 };
 
@@ -350,9 +402,11 @@ let first_other =
        observe(verdict);
        switch (verdict) {
        | Other_program
+       | Other_than_typed
        | Unlike_both => !known(z)
        | Unfinished
        | Held
+       | Held_as_typed
        | Parsers_disagree => false
        };
      });
@@ -470,8 +524,23 @@ let gen_edits = (~upto, texts: list((string, bool, bool)), st): history => {
     let new_ = insert(~before, List.map(run, ~f=w => w.text));
     List.zip_exn(ids_of(run), new_);
   };
+  let wrap = () => {
+      let opening = pick(["(", "[", "{"]);
+      let run = range();
+      let last = List.last_exn(run);
+      let first = insert(~before=Some(List.hd_exn(run).id), [opening]);
+      let after =
+        List.drop_while(there(), ~f=w => w.id != last.id) |> List.tl_exn;
+      let closing =
+        insert(
+          ~before=Option.map(List.hd(after), ~f=w => w.id),
+          [Order.closing(opening)],
+        );
+      do_(Wrap(List.hd_exn(first), List.hd_exn(closing)));
+      (first, closing);
+  };
   let edit_once = () =>
-    switch (int(8)) {
+    switch (int(9)) {
     | 0
     | 1 => remove(ids_of(range()))
     | 2 =>
@@ -495,19 +564,10 @@ let gen_edits = (~upto, texts: list((string, bool, bool)), st): history => {
         do_(Move(moved([w], Some(pick(same).id))));
         set([w.id], false);
       };
-    | 6 =>
-      let opening = pick(["(", "[", "{"]);
-      let run = range();
-      let last = List.last_exn(run);
-      let first = insert(~before=Some(List.hd_exn(run).id), [opening]);
-      let after =
-        List.drop_while(there(), ~f=w => w.id != last.id) |> List.tl_exn;
-      let closing =
-        insert(
-          ~before=Option.map(List.hd(after), ~f=w => w.id),
-          [Order.closing(opening)],
-        );
-      do_(Wrap(List.hd_exn(first), List.hd_exn(closing)));
+    | 6 => ignore(wrap())
+    | 7 =>
+      let (first, last) = wrap();
+      List.iter(int(2) == 0 ? [first, last] : [last, first], ~f=remove);
     | _ =>
       let ids = insert(~before=place(), [" ", some_word().text, " "]);
       do_(Add(typed_or_pasted(), ids));
@@ -600,7 +660,7 @@ let rec gen_history = (~tries=20, ~forms, ~plain, ~size, ~upto, st): history => 
   let last =
     List.filter_map(texts, ~f=((s, _, last)) => last ? Some(s) : None)
     |> String.concat;
-  tries > 0 && Option.is_none(program_of(last))
+  tries > 0 && !is_program(last)
     ? gen_history(~tries=tries - 1, ~forms, ~plain, ~size, ~upto, st)
     : gen_edits(~upto, texts, st);
 };
