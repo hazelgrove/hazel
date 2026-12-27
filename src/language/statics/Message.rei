@@ -8,10 +8,6 @@ type ok_ana =
   | Inconsistent({
       ana: Typ.t,
       syn: Typ.t,
-    })
-  | InternallyInconsistent({
-      ana: Typ.t,
-      nomeet: list(Typ.t),
     });
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_common =
