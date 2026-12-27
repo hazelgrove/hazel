@@ -1132,9 +1132,28 @@ let invalid_input_tests = (
         );
       },
     ),
-    test_case("A missing module name before a stray operator", `Quick, () => {
-      let text = "x:{module !!! x : ?}";
-      check(bool, text, true, print_reads_back(~typed=text, Option.value_exn(Typed.read(text))));
+    test_case(
+      "A missing module name before a stray operator",
+      `Quick,
+      () => {
+        let text = "x:{module !!! x : ?}";
+        check(
+          bool,
+          text,
+          true,
+          print_reads_back(~typed=text, Option.value_exn(Typed.read(text))),
+        );
+      },
+    ),
+    test_case("A comma after an unfinished definition", `Quick, () => {
+      List.iter(["(module ? = x y, x", "module x y,"], ~f=text =>
+        check(
+          bool,
+          text,
+          true,
+          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+        )
+      )
     }),
     ...typed_invalid_forms,
   ],

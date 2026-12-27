@@ -1045,6 +1045,17 @@ let rec parenthesize =
   let paren_assoc_at = paren_assoc_at(~parenthesization);
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
+  /* Without the preceding delimiter a new pair of tuple parentheses
+     looks like a call on the preceding operand. A line break cannot
+     separate them inside another unfinished form. */
+  let after_delimiter = (index, e) => {
+    let missing =
+      List.exists(exp.annotation.incomplete, ~f=((id, mask)) =>
+        Id.equal(id, Exp.rep_id(exp))
+        && !List.mem(mask.present, index, ~equal=Int.equal)
+      );
+    parenthesize(~already_paren=missing, e);
+  };
   /* For tuples: with Structural, don't auto-wrap in parens */
   let should_auto_wrap_tuple = parenthesization == Defensive;
   /* Menhir reads a tuple, also one of a single labeled entry (`a=1`), only
@@ -1178,15 +1189,15 @@ let rec parenthesize =
   | Let(p, e1, e2) =>
     Let(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-      parenthesize(e1) |> paren_at(Precedence.min),
-      parenthesize(e2) |> paren_assoc_at(Precedence.let_),
+      after_delimiter(1, e1) |> paren_at(Precedence.min),
+      after_delimiter(2, e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Theorem(p, thm, e) =>
     Theorem(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-      parenthesize(thm) |> paren_at(Precedence.min),
-      parenthesize(e) |> paren_assoc_at(Precedence.let_),
+      after_delimiter(1, thm) |> paren_at(Precedence.min),
+      after_delimiter(2, e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | ProofObject(t) =>
@@ -1414,8 +1425,8 @@ let rec parenthesize =
         ~show_ascriptions,
         mp,
       ),
-      parenthesize(def) |> paren_at(Precedence.min),
-      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+      after_delimiter(1, def) |> paren_at(Precedence.min),
+      after_delimiter(2, body) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   };
