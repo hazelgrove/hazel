@@ -14,6 +14,15 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
         weak_head_normalize(ctx, ty)
       );
 
+/* A product stays a product even if some labels repeat. Asking only
+   whether its head is unknown must not clean the entries again at every
+   let around a module's closing tuple. */
+let is_unknown = (ctx, ty) =>
+  switch (term_of(ty)) {
+  | Prod(_) => false
+  | _ => Typ.is_unknown(head(ctx, ty))
+  };
+
 let rec atom = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
   | Parens(ty)

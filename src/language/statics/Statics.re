@@ -82,11 +82,7 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   let is_unknown = (branch: Exp.t) =>
     switch (Map.lookup_exp(Exp.rep_id(branch), m)) {
     | Some({ elab_syn_ty, ctx, _ }) =>
-      switch (Typ.tuple_type(MatchedTyp.head(ctx, elab_syn_ty))) {
-      | MayBeTuple => true
-      | Entries(_)
-      | NoTuple => false
-      }
+      MatchedTyp.is_unknown(ctx, elab_syn_ty)
     | None => false
     };
   List.exists(LabeledTupleStaticsHelpers.value_positions(e), ~f=branch =>
@@ -3744,8 +3740,8 @@ and uexp_to_info_map_core =
      it takes a value that has been cast. [only_if] is asked last, as it may go
      through all of ana. */
   let cast_unknown = (~only_if=() => true, (info: Info.exp, elab, m)) =>
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, info.elab_syn_ty))) {
-    | MayBeTuple when !Exp.is_deferral(uexp) && only_if() =>
+    if (MatchedTyp.is_unknown(ctx, info.elab_syn_ty)
+        && !Exp.is_deferral(uexp) && only_if()) {
       let ty = Typ.synswitch_to_internal(ana);
       let (elab, m) =
         in_program(ascribe(ctx, Some(ty), _, info.elab_syn_ty), elab, m);
@@ -3755,9 +3751,8 @@ and uexp_to_info_map_core =
         elab_term: elab,
       };
       (info, elab, Map.replace_exp(ids, info, m));
-    | MayBeTuple
-    | Entries(_)
-    | NoTuple => (info, elab, m)
+    } else {
+      (info, elab, m);
     };
 
   // This is for lifting single values into a singleton labeled tuple when the label is not present
