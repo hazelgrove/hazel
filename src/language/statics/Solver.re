@@ -250,6 +250,23 @@ let solve =
         is_told_later: true,
       },
     );
+  /* Record applications before the meet unfolds them. Arguments,
+     list elements and branches all use these same comparisons. */
+  let named = ref([]);
+  let note = (ctx, a: Typ.t, b) => {
+    let applied =
+      switch (a.term) {
+      | TypParamAp(_) => true
+      | _ => !List.is_empty(IdTagged.called(a))
+      };
+    if (applied && Typ.is_open(a)) {
+      named := [(ctx, a, b), ...named^];
+    };
+  };
+  let on_pair = (ctx, a, b) => {
+    note(ctx, a, b);
+    note(ctx, b, a);
+  };
   /* An unknown is [ty], of [ctx]: what it already is met with that, or the
      answer why it is not. */
   let met = (ctx: Ctx.t, id: Id.t, cell: cell, ty: Typ.t) =>
@@ -259,7 +276,7 @@ let solve =
     | Some(ty) =>
       switch (cell.is) {
       | Bound(before) =>
-        switch (Typ.meet_parts(cell.ctx, before, ty)) {
+        switch (Typ.meet_parts(~on_pair, cell.ctx, before, ty)) {
         | None => Error(Clash(before, ty))
         | Some(met) => Ok(met)
         }
@@ -273,21 +290,19 @@ let solve =
      is given to it or to a type that it is a part of. */
   let unknown_type = Unknown(Internal) |> Typ.temp;
   let is_unsought = (ty: Typ.t) => Typ.is_unknown(ty) && !Typ.is_open(ty);
-  let parts = (ctx, ty1, ty2) =>
+  let parts = (~on_pair=?, ctx, ty1, ty2) =>
     Typ.is_open(ty1) || Typ.is_open(ty2)
-      ? Typ.unknown_parts(ctx, ty1, ty2) : [];
-  /* The two passes below ask for the same parts. Compare the types
-     once, preserving the order of facts for both passes. */
-  let facts =
+      ? Typ.unknown_parts(~on_pair?, ctx, ty1, ty2) : [];
+  let comparisons =
     List.map(
       facts,
       ~f=fact => {
-        let compared =
+        let (ctx, a, b) =
           switch (fact) {
-          | Fits({ ctx, expected, given, _ }) => parts(ctx, expected, given)
-          | Alike(ctx, a, b) => parts(ctx, a, b)
+          | Fits({ ctx, expected, given, _ }) => (ctx, expected, given)
+          | Alike(ctx, ty1, ty2) => (ctx, ty1, ty2)
           };
-        (fact, compared);
+        (fact, parts(~on_pair, ctx, a, b));
       },
     );
   /* A concrete type on either side of a join can give a literal
@@ -307,7 +322,7 @@ let solve =
      type of a tuple entry may be given by a different argument. */
   let given_to =
     List.concat_map(
-      facts,
+      comparisons,
       ~f=
         fun
         | (Alike(_), compared) =>
@@ -760,7 +775,7 @@ let solve =
     /* Neither is an unknown of this definition. */
     | _ => ()
     };
-  List.iter(facts, ~f=((fact, compared)) => {
+  List.iter(comparisons, ~f=((fact, compared)) => {
     List.iter(compared, ~f=((ctx, part1, part2)) =>
       switch (fact, part1.term) {
       /* A ? in a sibling value is given, even when the sum has left
@@ -776,45 +791,27 @@ let solve =
     )
   });
 
-  /* A parameter unused in the body of a type function is invisible
-     to structural comparison. A name beside it may still supply the
-     argument. Only ask about parameters left free by the comparison. */
-  let named = (ctx, ty, other) =>
-    if (Typ.is_open(ty) && !Typ.is_open(other)) {
-      let (head, args) = Typ.head_and_args(ty);
-      Option.iter(
-        Typ.var_of(head),
-        ~f=owner => {
-          let args = List.concat_map(args, ~f=TypDeferral.slots);
-          List.iteri(args, ~f=(i, arg) =>
-            switch (arg.term) {
-            | Unknown(Open(id, [])) =>
-              switch (find(id)) {
-              | Some((_, { is: Free, _ })) =>
-                Option.iter(
-                  part_of(ctx, other, Argument(owner, i)),
-                  ~f=tell(ctx, id),
-                )
-              | Some((_, { is: Bound(_) | Failed(_) | SameAs(_), _ }))
-              | None => ()
-              }
-            /* Only a whole open argument can be supplied by a name. */
-            | _ => ()
-            }
-          );
-        },
-      );
+  /* A name is a hint only where the structure gave no answer.
+     In particular Q(Int) and Q(Bool) can be the very same type. */
+  let hint = ((ctx, x: Typ.t, y)) =>
+    switch (x.term) {
+    | Unknown(Open(id, [])) when !is_unsought(y) =>
+      switch (find(id)) {
+      | Some((_, { is: Free, _ })) => tell(ctx, id, y)
+      | _ => ()
+      }
+    | _ => ()
     };
-  List.iter(
-    facts,
-    ~f=
-      fun
-      | (Alike(ctx, a, b), _) => {
-          named(ctx, a, b);
-          named(ctx, b, a);
-        }
-      | (Fits(_), _) => (),
-  );
+  if (!List.is_empty(named^)
+      && Id.Map.exists(cells^, ~f=cell => Poly.equal(cell.is, Free))) {
+    List.iter(List.rev(named^), ~f=((ctx, a, b)) =>
+      List.iter(
+        ConstructorStaticsHelpers.shared_arguments(ctx, a, b), ~f=((x, y)) =>
+        List.iter(parts(ctx, x, y), ~f=hint)
+      )
+    );
+  };
+
   /* What [ty], of [ctx], is with the unknowns that are found in it. */
   let rec filled = (~within=[], ctx: Ctx.t, ty: Typ.t): Typ.t =>
     replace_opens(

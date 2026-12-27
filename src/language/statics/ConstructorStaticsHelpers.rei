@@ -15,6 +15,9 @@ let is_poly: Typ.t => bool;
    any aliases; of a function of so many [arrows], those of its result. */
 let args_of_owner:
   (~arrows: int=?, Ctx.t, ~owner: TyVar.t, Typ.t) => option(list(Typ.t));
+/* The arguments of an open application paired with those of the
+   same name in the other type. */
+let shared_arguments: (Ctx.t, Typ.t, Typ.t) => list((Typ.t, Typ.t));
 /* A polymorphic declaration, the arguments the expected result gives
    it, and the resulting type. Without arguments this is the declaration. */
 let expected_instance:

@@ -4,9 +4,8 @@
 
    An unknown is `Unknown(Open(id, []))` in a type, and a part of one that
    statics took apart before it was known is `Open(id, path)`. Two types are
-   compared by Typ.meet alone, so what an unknown is next to is what statics
-   itself compares it with: names of types and modules, parameters that do not
-   matter and recursive types are as they are there. */
+   compared by Typ.meet. Where a parameter does not occur in the body of a
+   named type, the name itself can supply the argument. */
 
 /* An unknown, and where its use stands: what it is found to be has to mean
    something there. */
