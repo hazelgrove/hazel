@@ -412,6 +412,30 @@ let refractor_on_hole = [
   ),
 ];
 
+let check_inspector = (source, label) => {
+  let e = editor_of(parse(source));
+  let p = Option.value_exn(shown_projector(e.syntax.segment));
+  let z = caret_at(Left, e.z, p);
+  let cursor = cursor_of(e, z);
+  check_shows(source, inspector(cursor), label);
+  /* Supply the error at the view boundary. Invalid projector invocations
+     can be rejected before they ever reach the editor. */
+  let message = "projector failed";
+  let syntax = {
+    ...e.syntax,
+    projector_errors: Id.Map.set(e.syntax.projector_errors, ~key=Piece.id(p), ~data={message: message}),
+  };
+  let cursor = {...cursor, editor: Some({...Editor.Model.mk(z, ~root=Exp), syntax})};
+  check_shows(source, inspector(cursor), message);
+  let hole_z = Test_ImpliedHole.zipper("if¦");
+  let hole = ImpliedHole.at_caret(~statics=Test_ImpliedHole.checked(hole_z), hole_z) |> Option.value_exn;
+  let globals = {...globals, settings: {...globals.settings, quiver: true}};
+  let at_hole = {...cursor, implied_hole: Lazy.from_val(Some(hole))};
+  check(string, "only the implied hole at " ++ source,
+    inspector(~globals, {...at_hole, indicated_piece: None}),
+    inspector(~globals, at_hole));
+};
+
 let inspector_label =
   test_case(
     "the cursor inspector's label",
@@ -424,34 +448,7 @@ let inspector_label =
           ("let x : ^^fold(Int) = ? in x", "Projector (Fold)"),
           ("type ^^fold(T(a, b)) = Int in ?", "Projector (Fold)"),
         ],
-        ~f=((source, label)) => {
-          let e = editor_of(parse(source));
-          let p = Option.value_exn(shown_projector(e.syntax.segment));
-          let cursor = cursor_of(e, caret_at(Left, e.z, p));
-          check_shows(source, inspector(cursor), label);
-          /* An implied hole that is shown instead is not the projector */
-          let shown =
-            inspector(
-              ~globals={
-                ...globals,
-                settings: {
-                  ...globals.settings,
-                  quiver: true,
-                },
-              },
-              {
-                ...cursor,
-                editor_read_only: false,
-                implied_hole: Lazy.from_val(cursor.info),
-              },
-            );
-          check(
-            bool,
-            "an implied hole at " ++ source ++ ": " ++ shown,
-            false,
-            String.is_substring(shown, ~substring=label),
-          );
-        },
+        ~f=((source, label)) => check_inspector(source, label),
       );
       let e = editor_of(parse("1 + 2"));
       let p = Option.value_exn(tile("+", e.syntax.segment));
