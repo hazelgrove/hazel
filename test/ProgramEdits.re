@@ -259,7 +259,13 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
         | TyAlias(p, t, body) =>
           with_term(TyAlias(p, t, definitions(body)))
         | ModuleExp(p, def, body) =>
-          with_term(ModuleExp(p, def, definitions(body)))
+          let p = TermBase.MPat.map_term(~f_exp, ~f_typ, p);
+          with_term(ModuleExp(p, def, definitions(body)));
+        | Seq(test, body) => with_term(Seq(test, definitions(body)))
+        | Use(t, body) => with_term(Use(t, definitions(body)))
+        | Parens(body) => with_term(Parens(definitions(body)))
+        | Projector(data, body) =>
+          with_term(Projector(data, definitions(body)))
         /* What follows the definitions is an expression, in any form. */
         | _ => e
         };
@@ -445,15 +451,7 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) => {
          /* Only this name changes, whatever forms there are. */
          | _ => continue(p)
          };
-       let f_drv = (continue, e: Drv.Exp.t): Drv.Exp.t =>
-         switch (e.term) {
-         | Quote(x) when uses && is(x) => {
-             ...e,
-             term: Quote(to_),
-           }
-         /* Only this name changes, whatever forms there are. */
-         | _ => continue(e)
-         };
+       let rename = x => DrvTermBase.Name(is(x) ? to_ : x);
        let f_label = (continue, l: Label.t): Label.t =>
          switch (l.term) {
          | Label(x) when uses && is(x) => {
@@ -469,9 +467,9 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) => {
              ...e,
              term: Var(to_),
            }
-         | DrvQuote(drv, sort) => {
+         | DrvQuote(drv, sort) when uses => {
              ...e,
-             term: DrvQuote(Drv.Any.map_term(~f_exp=f_drv, drv), sort),
+             term: DrvQuote(Drv.Any.map_quoted(rename, drv), sort),
            }
          /* Only this name changes, whatever forms there are. */
          | _ => continue(e)
@@ -507,15 +505,18 @@ let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
    under one that is already bound somewhere, which it then may shadow */
 let add_definition = (index, ~shadows: bool, exp: Exp.t): option(Exp.t) => {
   let names = bound_names(exp);
-  let taken = lazy(names @ Exp.free_vars(exp));
-  let rec fresh = n => {
-    let x = "n" ++ Int.to_string(n) ++ "new";
-    List.mem(Lazy.force(taken), x, ~equal=String.equal) ? fresh(n + 1) : x;
-  };
-  let name =
-    shadows && !List.is_empty(names)
-      ? List.nth_exn(names, index mod List.length(names))
-      : fresh(List.length(names));
+  /* The low part chooses the name, the rest the insertion point. */
+  let (name, place) =
+    switch (shadows ? nth_name(index, names) : None) {
+    | Some(x) => (x, index / List.length(names))
+    | None =>
+      let taken = names @ Exp.free_vars(exp);
+      let rec fresh = n => {
+        let x = "n" ++ Int.to_string(n) ++ "new";
+        List.mem(taken, x, ~equal=String.equal) ? fresh(n + 1) : x;
+      };
+      (fresh(List.length(names)), index);
+    };
   let added = body =>
     Exp.fresh(
       Let(
@@ -525,7 +526,7 @@ let add_definition = (index, ~shadows: bool, exp: Exp.t): option(Exp.t) => {
       ),
     );
   change_exp(
-    index,
+    place,
     e =>
       definition(e)
       |> Option.map(~f=((followed_by, body)) => followed_by(added(body))),
@@ -763,7 +764,7 @@ let show =
     )
   | Add(index, shadows) =>
     Printf.sprintf(
-      "a definition added after %d%s",
+      "a definition added (choice %d)%s",
       index,
       shadows ? ", of a name in use" : "",
     )
@@ -775,11 +776,13 @@ let show =
     Printf.sprintf("expression %d replaced by a literal", index);
 
 let gen = (st): edit => {
-  let index = QCheck.Gen.int_range(0, 999, st);
+  /* Add can choose among a thousand names at a thousand places. */
+  let pair = QCheck.Gen.int_range(0, 999999, st);
+  let index = pair mod 1000;
   if (percent(50, st)) {
     switch (QCheck.Gen.int_range(0, 6, st)) {
     | 0 => Rename(index, percent(70, st))
-    | 1 => Add(index, percent(60, st))
+    | 1 => Add(pair, percent(60, st))
     | 2 => Delete(index)
     | 3 => Swap(index)
     | 4 => Spell_out(index)
@@ -850,6 +853,11 @@ let probes_of =
         ~f_pat=
           (continue, p) => {
             ids := [Pat.rep_id(p), ...ids^];
+            continue(p);
+          },
+        ~f_mpat=
+          (continue, p) => {
+            ids := [MPat.rep_id(p), ...ids^];
             continue(p);
           },
         exp,

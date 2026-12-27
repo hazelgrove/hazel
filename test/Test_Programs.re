@@ -155,6 +155,70 @@ let test_fresh_names = () => {
   );
 };
 
+let test_places = () => {
+  let x = "let x = 1 in ";
+  let y = "let y = 2 in ";
+  let body = "(x, y)";
+  edits_reach(
+    x ++ y ++ body,
+    i => ProgramEdits.Add(i, true),
+    List.concat_map(["let x = 5 in ", "let y = 5 in "], ~f=z =>
+      [x ++ z ++ y ++ body, x ++ y ++ z ++ body]
+    ),
+  );
+  let module_ = "module M : { let a : ";
+  let body = " } = { let a = 1 } in let z : ";
+  let src = (a, z) =>
+    "(test true end; use Int in " ++ module_ ++ a ++ body ++ z ++ " = 2 in z)";
+  edits_reach(
+    src("Int", "Int"),
+    i => ProgramEdits.Type(i, Write("String"), Annotation),
+    [
+      src("Int", "String"),
+      src("String", "Int"),
+      "(test true end; use Int in module M : String = { let a = 1 } in let z : Int = 2 in z)",
+    ],
+  );
+};
+
+let test_quoted = () => {
+  let src = x =>
+    Printf.sprintf(
+      "(let %s = of_alfa_typ Num end in of_alfa_typ %s -> %s end)",
+      x,
+      x,
+      x,
+    );
+  let edited =
+    ProgramEdits.apply(Rename(0, true), Programs.parse(src("$t")));
+  Alcotest.(check(string))(
+    "both type uses",
+    Programs.show(AtOnce.exp(src("$tr"))),
+    Programs.show(edited),
+  );
+};
+
+let test_module_name = () => {
+  let exp = Programs.parse("module M = { let a = 1 } in M.a");
+  let id =
+    switch (exp.term) {
+    | ModuleExp(p, _, _) => MPat.rep_id(p)
+    | _ => Alcotest.fail("expected a module")
+    };
+  let st = Stdlib.Random.State.make([|42|]);
+  let rec reached = n =>
+    n > 0
+    && (
+      List.mem(
+        ProgramEdits.probes_of(exp, ProgramEdits.gen_probing(st)).own,
+        id,
+        ~equal=Id.equal,
+      )
+      || reached(n - 1)
+    );
+  Alcotest.(check(bool))("probe on M", true, reached(100));
+};
+
 let tests = (
   "Programs",
   [
@@ -193,6 +257,17 @@ let tests = (
       test_written_types,
     ),
     Alcotest.test_case("New names are fresh", `Quick, test_fresh_names),
+    Alcotest.test_case(
+      "Each name at each place and each annotation",
+      `Quick,
+      test_places,
+    ),
+    Alcotest.test_case("Names quoted inside a type", `Quick, test_quoted),
+    Alcotest.test_case(
+      "A module name gets its own probe",
+      `Quick,
+      test_module_name,
+    ),
     ...promise_law,
   ],
 );
