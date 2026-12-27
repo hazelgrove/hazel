@@ -409,8 +409,7 @@ let typed_in = (src: string, text: string) => {
   (rewrites, fst(message_in(~holding=model, src)));
 };
 
-let echo =
-  {|Div([], [Input([OnInput(fun s -> fun h -> Div([], [Text(s)]))])])|};
+let echo = {|Div([], [Input([OnInput(fun s -> fun h -> Div([], [Text(s)]))])])|};
 
 let string_tests = [
   test_case("a line break typed is written as \\n", `Quick, () =>
@@ -442,21 +441,25 @@ let string_tests = [
   ),
   /* The HTML a msg is applied to uses a name only the program defines:
      the box names it. */
-  test_case("a program name in the HTML is named", `Quick, () => {
-    let (rewrites, model) =
-      click_in(
-        {|Div([], [Text(name), Button([OnClick(fun h -> Div([], [h]))], [Text("x")])])|},
+  test_case(
+    "a program name in the HTML is named",
+    `Quick,
+    () => {
+      let (rewrites, model) =
+        click_in(
+          {|Div([], [Text(name), Button([OnClick(fun h -> Div([], [h]))], [Text("x")])])|},
+        );
+      check(list(string), "rewrites", [], rewrites);
+      check(
+        option(string),
+        "message",
+        Some(
+          "The handler put nothing in the program: handlers can use only builtins and their own parameters for now, not name",
+        ),
+        model,
       );
-    check(list(string), "rewrites", [], rewrites);
-    check(
-      option(string),
-      "message",
-      Some(
-        "The handler put nothing in the program: handlers can use only builtins and their own parameters for now, not name",
-      ),
-      model,
-    );
-  }),
+    },
+  ),
 ];
 
 let program_name_tests = [
