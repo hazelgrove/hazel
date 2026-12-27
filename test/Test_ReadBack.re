@@ -1228,9 +1228,14 @@ let invalid_input_tests = (
         )
       )
     }),
-    test_case("Negation following a signature item", `Quick, () => {
+    test_case("A missing separator after a signature item", `Quick, () => {
       List.iter(
-        ["x:{module x !}", "x:{let x !}", "x:{type t=x !}"],
+        [
+          "x:{module x !}",
+          "x:{let x !}",
+          "x:{type t=x !}",
+          "x:{type T=w abs a -> b}",
+        ],
         ~f=text => {
           let term = Option.value_exn(Typed.read(text));
           check(bool, text, true, print_reads_back(~typed=text, term));

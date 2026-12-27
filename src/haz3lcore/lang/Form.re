@@ -718,7 +718,10 @@ module Expansion = {
             && Option.is_none(in_sort(Exp, expansions))
             && Token.is_typ_var(t) => local
       | [_, ..._] as expansions =>
-        [local, parent, Exp]
+        /* A missing separator after a type definition can leave a type
+           binder as the next item. Keep its expansion after printing
+           the separator, even though its local sort is now Sig. */
+        (local == Sig ? [local, parent, Exp, Typ] : [local, parent, Exp])
         |> List.find(~f=sort => Option.is_some(in_sort(sort, expansions)))
         |> Option.value(~default=parent)
       };
