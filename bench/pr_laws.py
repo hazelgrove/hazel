@@ -81,9 +81,13 @@ def run_laws(root, seed, key=None):
         if key:
             args.append("test")
         log = Path(tmp) / "run.log"
+        # A full draw of all laws took 51 minutes with two workers.
+        # Keep the shorter limit for a single replay. The workflow also
+        # bounds the whole comparison, including builds, at 60 minutes.
+        limit = "15m" if key else "55m"
         # Stop the whole process group, including any Node shards.
         with log.open("w") as out:
-            status = subprocess.run(["timeout", "-k", "30", "15m", *args], cwd=root,
+            status = subprocess.run(["timeout", "-k", "30", limit, *args], cwd=root,
                                     env=env, stdout=out, stderr=subprocess.STDOUT).returncode
         output = log.read_text(errors="replace")
         print(output, flush=True)
