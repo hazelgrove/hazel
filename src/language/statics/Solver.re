@@ -318,15 +318,6 @@ let solve =
     /* Only an open argument can receive labels. */
     | _ => []
     };
-  let from_unknown = (ctx, ty, given) =>
-    List.filter_map(opens(ty), ~f=((id, path)) =>
-      List.is_empty(path)
-        ? Some((id, (path, (PartOfUnknown, (ctx, given))))) : None
-    );
-  /* Either side is a value. A given ? also supplies the parts of
-     the other side, as when a branch has type ? beside None. */
-  let beside = (ctx, a, b) =>
-    is_unsought(a) ? from_unknown(ctx, b, a) : labels(ctx, a, b);
   /* Keep the path where each expression was checked. In particular the
      type of a tuple entry may be given by a different argument. */
   let given_to =
@@ -336,7 +327,7 @@ let solve =
         fun
         | (Alike(_), compared) =>
           List.concat_map(compared, ~f=((ctx, a, b)) =>
-            beside(ctx, a, b) @ beside(ctx, b, a)
+            labels(ctx, a, b) @ labels(ctx, b, a)
           )
         | (Fits({ ctx, expected, source, _ }), compared) => {
             let direct = Typ.is_unknown(MatchedTyp.head(ctx, expected));
@@ -360,7 +351,11 @@ let solve =
                 | _ =>
                   switch (labels(ctx, expected, given), given.term) {
                   | ([_, ..._] as offers, _) => offers
-                  | ([], Unknown(_)) => from_unknown(ctx, expected, given)
+                  | ([], Unknown(_)) =>
+                    List.filter_map(opens(expected), ~f=((id, path)) =>
+                      List.is_empty(path)
+                        ? Some(offer(id, path, PartOfUnknown, given)) : None
+                    )
                   /* Only unknowns can receive an offer here. */
                   | _ => []
                   }
@@ -783,21 +778,50 @@ let solve =
     /* Neither is an unknown of this definition. */
     | _ => ()
     };
-  List.iter(comparisons, ~f=((fact, compared)) => {
-    List.iter(compared, ~f=((ctx, part1, part2)) =>
-      switch (fact, part1.term) {
-      /* A ? in a sibling value is given, even when the sum has left
-         the scope of its name. An expected ? supplies no evidence. */
-      | (Alike(_), _) => agree(ctx, part1, part2)
-      | (Fits({ source: Literal | Together, _ }), Unknown(Open(_, []))) =>
-        ()
-      | (Fits(_), _) =>
-        if (!is_unsought(part1) && !is_unsought(part2)) {
-          agree(ctx, part1, part2);
-        }
+  /* A join first learns what the values say together. In [None, ?,
+     Some(3)] that is Option(Int). Only then can a sibling of type ?
+     supply any remaining parts, before uses of the result tell them
+     what is expected (as in a case on if b then u else None). */
+  let (joins, expectations) =
+    List.partition_map(comparisons, ~f=((fact, parts)) =>
+      switch (fact) {
+      | Alike(_) => First(parts)
+      | Fits({ source, _ }) => Second((source, parts))
+      }
+    );
+  let unknowns_at_joins = ref([]);
+  List.iter(joins, ~f=compared =>
+    List.iter(compared, ~f=((ctx, a, b)) =>
+      if (is_unsought(a) || is_unsought(b)) {
+        let (given, ty) = is_unsought(a) ? (a, b) : (b, a);
+        unknowns_at_joins := [(ctx, given, ty), ...unknowns_at_joins^];
+      } else {
+        agree(ctx, a, b);
       }
     )
-  });
+  );
+  List.iter(unknowns_at_joins^, ~f=((ctx, given, ty)) =>
+    List.iter(opens(ty), ~f=((id, path)) =>
+      switch (find(id)) {
+      | Some((_, { is: Free, _ })) when List.is_empty(path) =>
+        tell(ctx, id, given)
+      /* A known part or a projection already has its own source. */
+      | Some(_)
+      | None => ()
+      }
+    )
+  );
+  List.iter(expectations, ~f=((source, compared)) =>
+    List.iter(compared, ~f=((ctx, part1, part2)) =>
+      if (!is_unsought(part1) && !is_unsought(part2)) {
+        switch (source, part1.term) {
+        | (Literal | Together, Unknown(Open(_, []))) => ()
+        /* Only a literal's whole type is provisional here. */
+        | (Literal | Together | Value, _) => agree(ctx, part1, part2)
+        };
+      }
+    )
+  );
 
   /* A name is a hint only where the structure gave no answer.
      In particular Q(Int) and Q(Bool) can be the very same type. */
