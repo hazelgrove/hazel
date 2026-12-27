@@ -144,6 +144,10 @@ let shapes = (t: t) => {
   (l.shape, r.shape);
 };
 
+/* an unclosed tile whose open interior is a member list (a module's `{`) */
+let opens_members = (t: t): bool =>
+  !has_end(Right, t) && Sort.is_member_list(snd(nibs(t)).sort);
+
 let to_piece = t => Tile(t);
 
 /* Map a tile's children, keeping the tile itself (the same object) when

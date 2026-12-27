@@ -330,12 +330,7 @@ let heads_member_of = (parent_sorts: list(Sort.t), t: Tile.t): bool =>
 let split_member_name = (seg: t): (t, t) => {
   let opens_members = (p: Piece.t) =>
     switch (p) {
-    | Tile(t) =>
-      !Tile.has_end(Right, t)
-      && List.exists(
-           Form.compound_defs(Tile.label(t)), ~f=((_, m: Mold.t)) =>
-           Sort.is_member_list(List.nth_exn(m.in_, Tile.r_shard(t)))
-         )
+    | Tile(t) => Tile.opens_members(t)
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false

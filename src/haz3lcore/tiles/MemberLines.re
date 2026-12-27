@@ -167,10 +167,7 @@ let line_has_content = (rest: Segment.t): bool => {
   scan(rest);
 };
 
-/* an unclosed tile whose open interior is a member list (a module's `{`) */
-let opens_members = (t: Tile.t): bool =>
-  !Tile.has_end(Right, t)
-  && at_members(snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).sort);
+let opens_members = Tile.opens_members;
 
 /* a member list's closer that is a tile by itself, its `{` elsewhere or gone */
 let closes_members = (t: Tile.t): bool =>
