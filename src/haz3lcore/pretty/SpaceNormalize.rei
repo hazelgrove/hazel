@@ -1,6 +1,7 @@
 let tight_after: list(string);
 let tight_before: list(string);
 let spaced: (~sort: Sort.t=?, Token.t) => bool;
+let joins: (Token.t, Token.t) => bool;
 let needs_space:
   (~sort_prev: Sort.t=?, ~sort_next: Sort.t=?, Token.t, Token.t) => bool;
 let space: unit => Piece.piece;

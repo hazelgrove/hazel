@@ -3666,7 +3666,7 @@ let segment_cache_test =
       /* Populate the segment cache */
       let seg = Parser.to_segment(cache_text, ~root=Exp);
       Parser.set_segment_cache(seg, cache_text);
-      let result = Parser.try_segment_paste(paste_text, z);
+      let result = Parser.try_segment_paste(paste_text, z, ~root=Exp);
       let got =
         switch (result) {
         | Some(_) => `Hit
@@ -3721,7 +3721,7 @@ let segment_cache_tests = [
         bool,
         "hit",
         true,
-        Option.is_some(Parser.try_segment_paste("foo", z)),
+        Option.is_some(Parser.try_segment_paste("foo", z, ~root=Exp)),
       );
     },
   ),
@@ -7737,12 +7737,12 @@ let fold_tests = [
           ),
         ),
       );
-      /* By word it opens the fold: it goes to the front of the token first, and
-         would otherwise delete the fold with what is in it. */
+      /* The caret is in &&. Removing that token leaves an operator
+         hole (printed as a space) between the intact fold and u. */
       check(
         string,
-        "by word, the fold's content stays",
-        "t&&u",
+        "by word, both ampersands go and the fold stays closed",
+        "^^fold(t) u",
         Printer.of_segment(
           Zipper.unselect_and_zip(
             perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
