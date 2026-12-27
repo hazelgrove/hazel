@@ -278,72 +278,6 @@ let atom_lexeme =
   };
 };
 
-// Use Precedence.re to work out where your construct goes here.
-let rec external_precedence = (exp: Exp.t): Precedence.t => {
-  switch (Exp.term_of(exp)) {
-  // Forms which we are about to strip, so we just look inside
-  | Closure(_, x)
-  | DynamicErrorHole(x, _) => external_precedence(x)
-
-  // Binary operations are handled in Precedence.re
-  | BinOp(op, _, _) => Precedence.of_bin_op(op)
-
-  // Indivisible forms never need parentheses around them
-  | Var(_)
-  | Invalid(_)
-  | Atom(Bool(_) | Int(_) | SInt(_) | Float(_) | String(_) | Nat(_))
-  | DrvQuote(_)
-  | EmptyHole
-  | Deferral(_)
-  | BuiltinFun(_)
-  | Undefined
-  | LabelLit(_)
-  | Constructor(_)
-  | LivelitName(_) => Precedence.max
-
-  // Same goes for forms which are already surrounded
-  | Parens(_)
-  | Projector(_)
-  | ListLit(_)
-  | Test(_)
-  | HintedTest(_)
-  | ProofObject(_)
-  | Module(_)
-  | Match(_) => Precedence.max
-
-  | Asc(_) => Precedence.asc
-  | Ap(Forward, _, _)
-  | DeferredAp(_)
-  | TypAp(_) => Precedence.ap
-  | UnOp(Bool(Not), _) => Precedence.not_
-  | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), _) => Precedence.neg
-  | Cons(_) => Precedence.cons
-  | Ap(Reverse, _, _) => Precedence.eqs
-  | ListConcat(_) => Precedence.concat
-  | If(_) => Precedence.if_
-  | TypFun(_)
-  | Fun(_)
-  | FixF(_)
-  | Forall(_) => Precedence.fun_
-  | Tuple([]) => Precedence.max // the atomic () token (#2296)
-  | Tuple(_) => Precedence.comma
-  | Seq(_) => Precedence.semi
-  | TupleExtension(_, _) => Precedence.plus
-  | Dot(_) => Precedence.dot
-
-  // Top-level things
-  | Filter(_)
-  | TyAlias(_)
-  | Use(_)
-  | Let(_)
-  | Theorem(_) => Precedence.let_
-
-  // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | MultiHole(_) => Precedence.min
-  | ModuleExp(_) => Precedence.let_
-  };
-};
-
 let external_precedence_pat = (dp: Pat.t) =>
   switch (DHPat.term_of(dp)) {
   // Indivisible forms never need parentheses around them
@@ -426,7 +360,7 @@ let paren_at =
   switch (parenthesization) {
   | Structural => exp
   | Defensive =>
-    external_precedence(exp) >= internal_precedence
+    Precedence.needs_parens(~assoc=false, internal_precedence, exp)
       ? Exp.fresh(Parens(exp)) : exp
   };
 
@@ -440,7 +374,7 @@ let paren_assoc_at =
   switch (parenthesization) {
   | Structural => exp
   | Defensive =>
-    external_precedence(exp) > internal_precedence
+    Precedence.needs_parens(~assoc=true, internal_precedence, exp)
       ? Exp.fresh(Parens(exp)) : exp
   };
 
@@ -523,68 +457,7 @@ let paren_any_at =
   | Any(_) => any
   };
 
-/* Whether `exp` is a float whatever is around it. Statics reads a unary minus
-   as a float's negation when its operand is a float, so `-exp` then reads back
-   as it was. A variable or an application may be a float too, but that depends
-   on types the printer does not have: they count as not. */
-let rec is_float_by_form = (exp: Exp.t): bool =>
-  switch (Exp.term_of(exp)) {
-  | Atom(Float(_)) => true
-  | Parens(e)
-  | Projector(_, e) => is_float_by_form(e)
-  | UnOp(op, _) =>
-    switch (Operators.semantics_of_un_op(op)) {
-    | Defined(_, out, _) => Atom.equal_cls(Atom.cls_of_kind(out), Float)
-    | Undefined(_) => false
-    }
-  | BinOp(op, _, _) =>
-    switch (Operators.semantics_of_bin_op(op)) {
-    | Defined(_, _, out, _) => Atom.equal_cls(Atom.cls_of_kind(out), Float)
-    | DefinedPoly(_)
-    | Undefined(_) => false
-    }
-  | Atom(Bool(_) | Int(_) | SInt(_) | Nat(_) | String(_))
-  | Var(_)
-  | Ap(_)
-  | DeferredAp(_)
-  | TypAp(_)
-  | Closure(_)
-  | DynamicErrorHole(_)
-  | Invalid(_)
-  | DrvQuote(_)
-  | EmptyHole
-  | Deferral(_)
-  | BuiltinFun(_)
-  | Undefined
-  | LabelLit(_)
-  | Constructor(_)
-  | LivelitName(_)
-  | ListLit(_)
-  | Test(_)
-  | HintedTest(_)
-  | ProofObject(_)
-  | Module(_)
-  | Match(_)
-  | Asc(_)
-  | Cons(_)
-  | ListConcat(_)
-  | If(_)
-  | TypFun(_)
-  | Fun(_)
-  | FixF(_)
-  | Forall(_)
-  | Tuple(_)
-  | Seq(_)
-  | TupleExtension(_)
-  | Dot(_)
-  | Filter(_)
-  | TyAlias(_)
-  | Use(_)
-  | Let(_)
-  | Theorem(_)
-  | MultiHole(_)
-  | ModuleExp(_) => false
-  };
+let is_float_by_form = TermPrecedence.is_float_by_form;
 
 let rec parenthesize =
         (
@@ -1538,61 +1411,7 @@ and parenthesize_entry
   | Unlabeled(v) => Unlabeled(f(v))
   };
 
-/* [left_sort] is the sort of the form that [s1] opens. */
-let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
-  switch () {
-  | _ when String.is_suffix(s1, ~suffix="(") => false
-  | _ when String.is_suffix(s1, ~suffix="[") => false
-  | _ when String.is_prefix(s2, ~prefix=")") => false
-  | _ when String.is_prefix(s2, ~prefix="]") => false
-  | _ when String.is_prefix(s2, ~prefix=",") => false
-  | _ when String.is_prefix(s2, ~prefix=";") => false
-  | _ when String.is_prefix(s2, ~prefix=":") => false
-  | _ when String.is_suffix(s1, ~suffix="::") => true
-  | _ when String.is_suffix(s1, ~suffix=":") =>
-    String.is_prefix(s2, ~prefix="$") || String.is_prefix(s2, ~prefix="!")
-  | _ when String.is_suffix(s1, ~suffix=" ") => false
-  | _ when String.is_prefix(s2, ~prefix=" ") => false
-  | _ when String.is_suffix(s1, ~suffix="\n") => false
-  | _ when String.is_prefix(s2, ~prefix="\n") => false
-  | _
-      when
-        String.is_suffix(s1, ~suffix="PROJECTOR")
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _
-      when
-        String.is_suffix(s1, ~suffix=")")
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _
-      when
-        Token.is_potential_operand(s1)
-        && !Token.is_keyword_for_sort(left_sort, s1)
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _ when String.is_suffix(s1, ~suffix="…") =>
-    /* Hack case for probe projector abbreviations */
-    false
-  | _
-      when
-        String.equal(s1, ".")
-        && (
-          Token.is_quoted_label(s2) || Token.is_var(s2) || Token.is_ctr(s2)
-        ) =>
-    false
-  | _
-      when
-        String.equal(s2, ".")
-        && (
-          Token.is_quoted_label(s1)
-          || Token.is_var(s1)
-          || Token.is_ctr(s1)
-          || String.is_suffix(s1, ~suffix=")")
-        ) =>
-    false
-  | _ => true
-  };
+let should_add_space = Token.should_add_space;
 
 let text_to_pretty = (id, sort, str): pretty => {
   let (form, sort) = Form.classify_label(sort, [str]);

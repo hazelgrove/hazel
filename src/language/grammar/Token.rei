@@ -121,3 +121,5 @@ let is_projector_invoke: t => bool;
 let mk_projector_invoke: ProjectorKind.t => string;
 let probe_start: string;
 let probe_end: string;
+
+let should_add_space: (~left_sort: Sort.t=?, t, t) => bool;

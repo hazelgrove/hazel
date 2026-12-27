@@ -680,3 +680,57 @@ let mk_projector_invoke = (kind: ProjectorKind.t): string =>
 /* Unicode probe brackets for CLI text output */
 let probe_start = "⟦";
 let probe_end = "⟧";
+
+/* [left_sort] is the sort of the form that [s1] opens. */
+let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
+  switch () {
+  | _ when String.is_suffix(s1, ~suffix="(") => false
+  | _ when String.is_suffix(s1, ~suffix="[") => false
+  | _ when String.is_prefix(s2, ~prefix=")") => false
+  | _ when String.is_prefix(s2, ~prefix="]") => false
+  | _ when String.is_prefix(s2, ~prefix=",") => false
+  | _ when String.is_prefix(s2, ~prefix=";") => false
+  | _ when String.is_prefix(s2, ~prefix=":") => false
+  | _ when String.is_suffix(s1, ~suffix="::") => true
+  | _ when String.is_suffix(s1, ~suffix=":") =>
+    String.is_prefix(s2, ~prefix="$") || String.is_prefix(s2, ~prefix="!")
+  | _ when String.is_suffix(s1, ~suffix=" ") => false
+  | _ when String.is_prefix(s2, ~prefix=" ") => false
+  | _ when String.is_suffix(s1, ~suffix="\n") => false
+  | _ when String.is_prefix(s2, ~prefix="\n") => false
+  | _
+      when
+        String.is_suffix(s1, ~suffix="PROJECTOR")
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _
+      when
+        String.is_suffix(s1, ~suffix=")")
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _
+      when
+        is_potential_operand(s1)
+        && !is_keyword_for_sort(left_sort, s1)
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _ when String.is_suffix(s1, ~suffix="…") =>
+    /* Hack case for probe projector abbreviations */
+    false
+  | _
+      when
+        String.equal(s1, ".")
+        && (is_quoted_label(s2) || is_var(s2) || is_ctr(s2)) =>
+    false
+  | _
+      when
+        String.equal(s2, ".")
+        && (
+          is_quoted_label(s1)
+          || is_var(s1)
+          || is_ctr(s1)
+          || String.is_suffix(s1, ~suffix=")")
+        ) =>
+    false
+  | _ => true
+  };

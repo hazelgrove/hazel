@@ -88,25 +88,11 @@ module M: Projector = {
        * selector. Must stay in sync with that threshold. */
       let scroll_threshold_rows = 10;
 
-      /* The browser makes each column as wide as its widest cell, which may
-       * be in a different row for each. */
+      /* parse_table requires every row to have the same headings. */
       let content_chars =
-        List.fold(
-          rows,
-          ~init=List.map(~f=heading_width(info.utility), header),
-          ~f=(widths, row) =>
-          List.mapi(widths, ~f=(i, width) =>
-            switch (List.nth(row, i)) {
-            | Some(e) =>
-              max(
-                width,
-                snd(
-                  Abbreviate.abbreviate_exp(~available=max_column_length, e),
-                ),
-              )
-            | None => width
-            }
-          )
+        List.map2_exn(
+          header, column_widths(info.utility, rows), ~f=(label, width) =>
+          max(heading_width(info.utility, label), width)
         )
         |> List.sum((module Int), ~f=Fn.id);
 

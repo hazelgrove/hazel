@@ -551,7 +551,85 @@ let indet_term_typ: Typ.term = Unknown(Internal);
 let indet_term_pat: Pat.term = Invalid("?");
 let indet_term_tpat: TPat.term = Invalid("?");
 
-let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
+module Prec = TermPrecedence;
+
+/* Reserve the following punctuation and the minimum for the next part. */
+let before = (reserve, f, x) =>
+  fst(
+    AbbrevBudget.with_budget(~budget=available^ - reserve, ~run=() => f(x)),
+  );
+
+/* A space can become unnecessary when the adjacent token is cut. */
+let with_space = (~elided, needs_space, abbreviate, value) => {
+  let room = available^;
+  let shown = abbreviate(value);
+  let shown =
+    if (available^ == 0 && needs_space(shown)) {
+      available := room;
+      if (room == 1) {
+        available := 0;
+        elided();
+      } else {
+        before(1, abbreviate, value);
+      };
+    } else {
+      shown;
+    };
+  if (needs_space(shown)) {
+    available := available^ - 1;
+  };
+  shown;
+};
+
+/* A cut label's recorded spelling has no backticks, which its name would
+   need: ExpToSegment prints it as it is, and still as a label. */
+let cut_label = (l: TermBase.Label.t, shown: string): TermBase.Label.t => {
+  term: Label(shown),
+  annotation: {
+    ...l.annotation,
+    lexeme: Some(shown),
+  },
+};
+
+let label_token = (l: TermBase.Label.t) =>
+  switch (l.term) {
+  | Label(s) =>
+    Option.value(
+      l.annotation.lexeme,
+      ~default=Token.quote_label_when_necessary(s),
+    )
+  | Invalid(s) => s
+  | ExplicitNonlabel => Token.wild
+  | EmptyHole
+  | MultiHole(_) => "?"
+  };
+
+/* At the end of a receiver or callee, after precedence has supplied parens. */
+let rec last_token = (e: Exp.t) =>
+  switch (e.term) {
+  | Closure(_, x) => last_token(x)
+  | Atom(a) => Atom.to_literal(a)
+  | Invalid(s)
+  | Var(s)
+  | Constructor(s, _) => s
+  | LabelLit(s) => Token.label_quote(s)
+  | LivelitName(s) => "^" ++ s
+  | EmptyHole => "?"
+  | Deferral(_) => Token.wild
+  | Undefined => Token.undefined
+  | ListLit(_) => "]"
+  | TypAp(_) => ">"
+  | Dot(_, l) => label_token(l)
+  | Test(_)
+  | HintedTest(_)
+  | ProofObject(_)
+  | Match(_) => "end"
+  /* Remaining heads are applications, tuples or parenthesized operands.
+     Functions and errors have already become Var or Invalid. */
+  | _ => ")"
+  };
+
+let rec abbreviate_in = (~already_paren, exp: Exp.t): Exp.t => {
   let initial = available^;
   if (initial <= 0) {
     /* Unit-cost atoms: don't replace with ellipsis (same cost, less informative) */
@@ -584,7 +662,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
       AbbrevSequence.run(
         ~kind=AbbrevSequence.exp_item,
         ~items=xs,
-        ~abbreviate=abbreviate_exp(~already_paren=false),
+        ~abbreviate=abbreviate_exp,
       );
     let abbreviate_tuple_seq =
         (xs: list(TupleEntry.t(Exp.t))): list(TupleEntry.t(Exp.t)) =>
@@ -594,61 +672,71 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         ~abbreviate=abbreviate_entry,
       );
 
-    // Helper to handle cases where we need to check available space and potentially return indet_term
-    let handle_op_indet =
-        (
-          ~cost: int,
-          ~make_term: (Exp.t, Exp.t) => Exp.term,
-          e1: Exp.t,
-          e2: Exp.t,
-        )
-        : Exp.term =>
-      if (available^ <= cost) {
+    /* As in ExpToSegment.parenthesize, compare the *kept* operand. A
+       shortened term may have become a token. Tuples pay for their own
+       parentheses and the printer treats them as atomic afterwards. */
+    let operand = (~assoc, prec, e) => {
+      let room = available^;
+      let shown = abbreviate_exp(e);
+      if (Prec.of_exp(shown) == Prec.comma
+          || !Prec.needs_parens(~assoc, prec, shown)) {
+        shown;
+      } else if (available^ >= 2) {
+        available := available^ - 2;
+        shown;
+      } else {
+        available := room - ellipsis_cost;
+        flat_ellipses_term();
+      };
+    };
+
+    let infix = (~cost, ~prec, ~right, make: (Exp.t, Exp.t) => Exp.term, l, r) =>
+      if (available^ < cost + 2) {
         short(flat_ellipses);
       } else {
         available := available^ - cost;
-        let e1' = abbreviate_exp(e1);
-        if (available^ > 0) {
-          let e2' = abbreviate_exp(e2);
-          make_term(e1', e2');
-        } else {
-          e1'.term;
-        };
+        let l = before(1, operand(~assoc=!right, prec), l);
+        let r = operand(~assoc=right, prec, r);
+        make(l, r);
       };
 
-    // Helper for unary operations
-    let handle_unary =
-        (~cost: int, ~make_term: Exp.t => Exp.term, e: Exp.t): Exp.term =>
-      if (available^ <= cost) {
-        short(flat_ellipses);
-      } else {
-        available := available^ - cost;
-        make_term(abbreviate_exp(e));
-      };
+    /* Both projections and calls can need a space after their head. */
+    let head = (~reserve, ~next, ~assoc, prec, e) => {
+      let spaced = x =>
+        !Prec.needs_parens(~assoc, prec, x)
+        && Token.should_add_space(last_token(x), next);
+      before(
+        reserve,
+        with_space(
+          ~elided=flat_ellipses_term,
+          spaced,
+          operand(~assoc, prec),
+        ),
+        e,
+      );
+    };
 
-    /* `e(…)`: the name comes first, and leaves a column for the argument. */
-    let abbreviate_ap = (~nullary=false, e, make: Exp.t => Exp.term) => {
+    let abbreviate_ap = (~nullary, e, make: Exp.t => Exp.term) => {
       let reserve = nullary ? 2 : 3;
       if (available^ <= reserve) {
         short(flat_ellipses);
       } else {
-        let (e, _) =
-          AbbrevBudget.with_budget(~budget=available^ - reserve, ~run=() =>
-            abbreviate_exp(e)
-          );
-        /* ExpToSegment.should_add_space: `<name> (…)`, but `<na…(…)` */
-        let rec spaced = (e: Exp.t) =>
-          switch (e.term) {
-          | Closure(_, e) => spaced(e)
-          | Var(name)
-          | Invalid(name) =>
-            !String.is_suffix(name, ~suffix=flat_ellipses)
-            && !Token.is_potential_operand(name)
-          | _ => false
-          };
-        available := available^ - (spaced(e) ? 3 : 2); /* parentheses */
+        let e = head(~reserve, ~next="(", ~assoc=true, Prec.ap, e);
+        available := available^ - 2;
         make(e);
       };
+    };
+
+    let binder = (cost, make: (Pat.t, Exp.t) => Exp.term, p, e) => {
+      available := available^ - cost;
+      let p = before(1, abbreviate_pat, p);
+      make(p, operand(~assoc=true, Prec.fun_, e));
+    };
+    let binding = (cost, make: (Pat.t, Exp.t, Exp.t) => Exp.term, p, e1, e2) => {
+      available := available^ - cost;
+      let p = before(2, abbreviate_pat, p);
+      let e1 = before(1, abbreviate_exp, e1);
+      make(p, e1, abbreviate_exp(e2));
     };
 
     /* ExpToSegment.parenthesize supplies parentheses for nonempty tuples
@@ -695,7 +783,13 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         | `Cut(s) => Var(s)
         }
       | Constructor(c, t) => Constructor(abbreviate_str(available^, c), t)
-      | LivelitName(v) => LivelitName(abbreviate_str(available^, v))
+      | LivelitName(v) =>
+        if (available^ < 2) {
+          short(flat_ellipses);
+        } else {
+          available := available^ - 1;
+          LivelitName(abbreviate_str(available^, v));
+        }
 
       // Other atomic cases
       | EmptyHole =>
@@ -756,168 +850,132 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
           short(flat_ellipses);
         } else {
           available := available^ - 1; /* "." */
-          let (e, _) =
-            AbbrevBudget.with_budget(~budget=available^ - 1, ~run=() =>
-              abbreviate_exp(e)
+          let e = head(~reserve=1, ~next=".", ~assoc=false, Prec.dot, e);
+          let label =
+            with_space(
+              ~elided=() => cut_label(l, flat_ellipses),
+              l => Token.should_add_space(".", label_token(l)),
+              abbreviate_label_term,
+              l,
             );
-          Dot(e, abbreviate_label_term(l));
+          Dot(e, label);
         }
       | Ap(Forward, e, { term: Tuple([]), _ } as arg)
           when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
         abbreviate_ap(~nullary=true, e, e => Ap(Forward, e, arg))
       | Ap(Forward, e, arg) =>
-        abbreviate_ap(e, e =>
-          Ap(Forward, e, abbreviate_exp(~already_paren=true, arg))
+        abbreviate_ap(~nullary=false, e, e =>
+          Ap(Forward, e, abbreviate_in(~already_paren=true, arg))
         )
       | DeferredAp(e, args) =>
-        abbreviate_ap(e, e => DeferredAp(e, abbreviate_tuple_seq(args)))
+        abbreviate_ap(~nullary=false, e, e =>
+          DeferredAp(e, abbreviate_tuple_seq(args))
+        )
       | Parens(e) =>
         if (available^ < 3) {
           /* Min: ( + 1 content + ) = 3 */
           short(flat_ellipses);
         } else {
           available := available^ - 2;
-          Parens(abbreviate_exp(~already_paren=true, e));
+          Parens(abbreviate_in(~already_paren=true, e));
         }
 
-      // Ascriptions
-
-      | Asc(e, t1) =>
-        handle_op_indet(
-          ~cost=3, // " : "
-          ~make_term=(e', _) => Asc(e', t1),
-          e,
-          e // dummy second arg since Asc only has one expression
+      /* ProbeUtil and the probe printer erase ascriptions. */
+      | Asc(e, _) => abbreviate_exp(e).term
+      | Cons(l, r, t) =>
+        infix(
+          ~cost=3,
+          ~prec=Prec.cons,
+          ~right=true,
+          (l, r) => Cons(l, r, t),
+          l,
+          r,
         )
-      // Indeterminant forms
-
-      // List operations
-      | Cons(e1, e2, t) =>
-        handle_op_indet(
-          ~cost=3, // ":: " and the space before it is not printed
-          ~make_term=(e1', e2') => Cons(e1', e2', t),
-          e1,
-          e2,
+      | ListConcat(l, r, t) =>
+        infix(
+          ~cost=3,
+          ~prec=Prec.concat,
+          ~right=true,
+          (l, r) => ListConcat(l, r, t),
+          l,
+          r,
         )
-      | ListConcat(e1, e2, t) =>
-        handle_op_indet(
-          ~cost=3, // " @ "
-          ~make_term=(e1', e2') => ListConcat(e1', e2', t),
-          e1,
-          e2,
-        )
-
-      // Unary operations
-      | UnOp(Bool(Not), e) =>
-        handle_unary(
-          ~cost=2, // "! " (op + space)
-          ~make_term=e' => UnOp(Bool(Not), e'),
-          e,
-        )
-      | UnOp(SInt(Minus), e) =>
-        handle_unary(
-          ~cost=2, // "- " (op + space)
-          ~make_term=e' => UnOp(SInt(Minus), e'),
-          e,
-        )
-      | UnOp(Float(Minus), e) =>
-        handle_unary(
-          ~cost=2, // "~. " (op + space) -- actually "-. " is 3 chars
-          ~make_term=e' => UnOp(Float(Minus), e'),
-          e,
-        )
-      | UnOp(Nat(Minus), e) =>
-        handle_unary(
-          ~cost=2, // "- " (op + space)
-          ~make_term=e' => UnOp(Nat(Minus), e'),
-          e,
-        )
-      | UnOp(Int(Minus), e) =>
-        handle_unary(
-          ~cost=2, // "- " (op + space)
-          ~make_term=e' => UnOp(Int(Minus), e'),
-          e,
-        )
-      // Binary operations
-      | BinOp(op, e1, e2) =>
-        let op_str = FormId.bin_op_to_string(op);
-        /* Display cost: " op " = op_len + 2 spaces */
-        let op_cost = String.length(op_str) + 2;
-
-        if (available^ < op_cost + 2) {
-          /* Not enough for op + minimum 1-char operands */
-          short(
-            flat_ellipses,
-          );
-        } else {
-          available := available^ - op_cost;
-          let e1' = abbreviate_exp(e1);
-          if (available^ > 0) {
-            let e2' = abbreviate_exp(e2);
-            BinOp(op, e1', e2');
-          } else {
-            e1'.term;
-          };
-        };
-
-      | TupleExtension(e1, e2) =>
-        if (available^ <= 3) {
+      | UnOp(op, e) =>
+        if (available^ < 3) {
           short(flat_ellipses);
         } else {
-          available := available^ - 3; // "..."
-          let e1' = abbreviate_exp(e1);
-          if (available^ > 0) {
-            let e2' = abbreviate_exp(e2);
-            TupleExtension(e1', e2');
-          } else {
-            e1'.term;
+          available := available^ - 2;
+          let e = operand(~assoc=false, Prec.of_exp(exp), e);
+          switch (op) {
+          | Float(Minus) when !Prec.is_float_by_form(e) =>
+            /* The printer disambiguates this as "-0.0 -. e". */
+            available := available^ - 6;
+            BinOp(Float(Minus), IdTagged.FreshGrammar.Exp.float(-0.0), e);
+          | _ => UnOp(op, e)
           };
         }
-      | Test(e) =>
-        handle_unary(
-          ~cost=9, // "test " + " end"
-          ~make_term=e' => Test(e'),
-          e,
+      | BinOp(op, l, r) =>
+        let prec = Prec.of_bin_op(op);
+        let right =
+          switch (Prec.associativity(prec)) {
+          | Some(Right) => true
+          | Some(Left)
+          | None => false
+          };
+        let cost =
+          Unicode.Width.columns_of_string(FormId.bin_op_to_string(op)) + 2;
+        infix(~cost, ~prec, ~right, (l, r) => BinOp(op, l, r), l, r);
+      | TupleExtension(l, r) =>
+        infix(
+          ~cost=5,
+          ~prec=Prec.dot,
+          ~right=true,
+          (l, r) => TupleExtension(l, r),
+          l,
+          r,
         )
+      | Test(e) =>
+        if (available^ < 10) {
+          short(flat_ellipses);
+        } else {
+          available := available^ - 9;
+          Test(abbreviate_exp(e));
+        }
       | HintedTest(e, hint) =>
-        handle_op_indet(
-          ~cost=15, // "hint " + " test " + " end"
-          ~make_term=(e', hint') => HintedTest(e', hint'),
+        infix(
+          ~cost=15,
+          ~prec=Prec.min,
+          ~right=false,
+          (e, hint) => HintedTest(e, hint),
           e,
           hint,
         )
-      | Seq(e1, e2) =>
-        handle_op_indet(
-          ~cost=2, // "; "
-          ~make_term=(e1', e2') => Seq(e1', e2'),
-          e1,
-          e2,
+      | Seq(l, r) =>
+        infix(
+          ~cost=2,
+          ~prec=Prec.semi,
+          ~right=true,
+          (l, r) => Seq(l, r),
+          l,
+          r,
         )
       | If(e1, e2, e3) =>
-        if (available^ <= 15) {
-          // "if  then  else "
+        if (available^ < 18) {
           short(flat_ellipses);
         } else {
-          available := available^ - 15;
-          let e1' = abbreviate_exp(e1);
-          if (available^ > 0) {
-            let e2' = abbreviate_exp(e2);
-            if (available^ > 0) {
-              let e3' = abbreviate_exp(e3);
-              If(e1', e2', e3');
-            } else {
-              e2'.term;
-            };
-          } else {
-            e1'.term;
-          };
+          available := available^ - 15; /* "if " " then " " else " */
+          let e1 = before(2, abbreviate_exp, e1);
+          let e2 = before(1, abbreviate_exp, e2);
+          If(e1, e2, operand(~assoc=true, Prec.if_, e3));
         }
-      | Ap(Reverse, e1, e2) =>
-        handle_op_indet(
-          ~cost=1, // space between terms
-          ~make_term=(e1', e2') => Ap(Reverse, e1', e2'),
-          e1,
-          e2,
+      | Ap(Reverse, f, arg) =>
+        infix(
+          ~cost=4,
+          ~prec=Prec.eqs,
+          ~right=false,
+          (arg, f) => Ap(Reverse, f, arg),
+          arg,
+          f,
         )
 
       | Let(p, e1, e2) =>
@@ -932,27 +990,8 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         } else if (available^ < 14) {
           short("let…in…");
         } else {
-          /* Full form: "let " (4) + p + " = " (3) + e1 + " in " (4) + e2 */
-          available := available^ - 11; /* 4 + 3 + 4 overhead */
-          let pool = available^;
-          let budgets = AbbrevBudget.split_evenly(~total=pool, ~parts=3);
-          let (p', _) =
-            AbbrevBudget.with_budget(~budget=List.hd_exn(budgets), ~run=() =>
-              abbreviate_pat(p)
-            );
-          let (e1', _) =
-            AbbrevBudget.with_budget(
-              ~budget=List.nth_exn(budgets, 1), ~run=() =>
-              abbreviate_exp(e1)
-            );
-          let (e2', _) =
-            AbbrevBudget.with_budget(
-              ~budget=List.nth_exn(budgets, 2), ~run=() =>
-              abbreviate_exp(e2)
-            );
-          Let(p', e1', e2');
+          binding(11, (p, x, y) => Let(p, x, y), p, e1, e2);
         }
-
       | Theorem(p, e1, e2) =>
         if (available^ < 3) {
           short(flat_ellipses);
@@ -965,27 +1004,8 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         } else if (available^ < 18) {
           short("theorem…in…");
         } else {
-          /* Full: "theorem " (8) + p + " = " (3) + e1 + " in " (4) + e2 */
-          available := available^ - 15;
-          let pool = available^;
-          let budgets = AbbrevBudget.split_evenly(~total=pool, ~parts=3);
-          let (p', _) =
-            AbbrevBudget.with_budget(~budget=List.hd_exn(budgets), ~run=() =>
-              abbreviate_pat(p)
-            );
-          let (e1', _) =
-            AbbrevBudget.with_budget(
-              ~budget=List.nth_exn(budgets, 1), ~run=() =>
-              abbreviate_exp(e1)
-            );
-          let (e2', _) =
-            AbbrevBudget.with_budget(
-              ~budget=List.nth_exn(budgets, 2), ~run=() =>
-              abbreviate_exp(e2)
-            );
-          Theorem(p', e1', e2');
+          binding(15, (p, x, y) => Theorem(p, x, y), p, e1, e2);
         }
-
       | ProofObject(t) =>
         if (available^ < 8) {
           short(flat_ellipses);
@@ -993,7 +1013,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
           short("proof_object");
         } else if (available^ <= 13) {
           short("proof_object…");
-        } else if (available^ <= 18) {
+        } else if (available^ < 18) {
           short("proof_object…end");
         } else {
           available := available^ - 17; /* "proof_object " " end" */
@@ -1010,25 +1030,12 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
           short("use…");
         } else if (available^ <= 6) {
           short("use…in");
-        } else if (available^ <= 8) {
+        } else if (available^ < 10) {
           short("use…in…");
         } else {
-          available := available^ - 8;
-          let t1' = abbreviate_typ(t1);
-          if (available^ > 3) {
-            // " = "
-            available := available^ - 3;
-            let e1' = abbreviate_exp(e1);
-            Use(t1', e1');
-          } else {
-            Use(
-              t1',
-              {
-                ...e1,
-                term: invalid("?"),
-              },
-            );
-          };
+          available := available^ - 8; /* "use " " in " */
+          let t = before(1, abbreviate_typ, t1);
+          Use(t, abbreviate_exp(e1));
         }
 
       | TyAlias(tp, t, e) =>
@@ -1061,63 +1068,34 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
           short("fix…");
         } else if (available^ <= 6) {
           short("fix…→");
-        } else if (available^ <= 7) {
+        } else if (available^ < 10) {
           short("fix…→…");
         } else {
-          available := available^ - 7;
-          let p' = abbreviate_pat(p);
-          if (available^ > 4) {
-            // " -> "
-            available := available^ - 4;
-            let e' = abbreviate_exp(e);
-            FixF(p', e', t);
-          } else {
-            FixF(
-              p',
-              {
-                ...e,
-                term: invalid("?"),
-              },
-              t,
-            );
-          };
+          binder(8, (p, e) => FixF(p, e, t), p, e);
         }
 
-      | Match(exp, pat_exp_pairs) =>
-        if (available^ <= 3) {
+      | Match(scrutinee, rules) =>
+        if (available^ < 4) {
           short(flat_ellipses);
-        } else if (available^ <= 4) {
+        } else if (available^ == 4) {
           short("case");
-        } else if (available^ <= 7) {
+        } else if (available^ < 8) {
           short("case…");
-        } else if (available^ <= 8) {
+        } else if (available^ < 10) {
           short("case…end");
         } else {
-          available := available^ - 8;
-          let exp' = abbreviate_exp(exp);
-          let abbreviate_pair = ((p, e)) => (
-            abbreviate_pat(p),
-            abbreviate_exp(e),
-          );
-          let rec go = pairs =>
-            switch (pairs) {
-            | [] => []
-            | [pair, ...pairs] =>
-              let hd = abbreviate_pair(pair);
-              if (available^ > 12) {
-                available := available^ - 6; // "| " " => "
-                [hd, ...go(pairs)];
-                // } else if (available^ > 6) {
-                //   available := available^ - 6; // "| " " => "
-                //   [hd, (flat_ellipses_term_pat(), flat_ellipses_term())];
-              } else if (available^ > 6) {
-                [hd];
-              } else {
-                [];
-              };
+          available := available^ - 9; /* "case " " end" */
+          let scrutinee = abbreviate_exp(scrutinee);
+          let rec keep = rules =>
+            switch (rules) {
+            | [(p, e), ...rest] when available^ >= 9 =>
+              available := available^ - 7; /* " | " " => " */
+              let p = before(1, abbreviate_pat, p);
+              let e = operand(~assoc=true, Prec.case_, e);
+              [(p, e), ...keep(rest)];
+            | _ => []
             };
-          let pairs = go(pat_exp_pairs);
-          Match(exp', pairs);
+          Match(scrutinee, keep(rules));
         }
 
       | TypAp(e, t) =>
@@ -1129,7 +1107,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         } else {
           /* " @< " " >", and a column for the type */
           available := available^ - 7;
-          let e' = abbreviate_exp(e);
+          let e' = operand(~assoc=true, Prec.ap, e);
           available := available^ + 1;
           TypAp(e', abbreviate_typ(t));
         }
@@ -1146,11 +1124,9 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         } else if (available^ < 13) {
           short("typfun…→…");
         } else {
-          /* "typfun " " -> ", and a column for the body */
-          available := available^ - 12;
-          let tp' = abbreviate_tpat(tpat);
-          available := available^ + 1;
-          TypFun(tp', abbreviate_exp(e), name);
+          available := available^ - 11; /* "typfun " " -> " */
+          let tp = before(1, abbreviate_tpat, tpat);
+          TypFun(tp, operand(~assoc=true, Prec.fun_, e), name);
         }
 
       | Forall(p, e) =>
@@ -1162,25 +1138,10 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
           short("forall…");
         } else if (available^ <= 8) {
           short("forall…→");
-        } else if (available^ <= 9) {
+        } else if (available^ < 13) {
           short("forall…→…");
         } else {
-          available := available^ - 7;
-          let p' = abbreviate_pat(p);
-          if (available^ > 4) {
-            // " -> "
-            available := available^ - 4;
-            let e' = abbreviate_exp(e);
-            Forall(p', e');
-          } else {
-            Forall(
-              p',
-              {
-                ...e,
-                term: invalid("?"),
-              },
-            );
-          };
+          binder(11, (p, e) => Forall(p, e), p, e);
         }
 
       | Closure(env, exp) =>
@@ -1191,8 +1152,17 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         if (available^ <= 1) {
           short(flat_ellipses);
         } else {
-          available := available^ - 1; // space
-          MultiHole(List.map(~f=abbreviate_any, things));
+          available := available^ - 2 * max(0, List.length(things) - 1);
+          MultiHole(
+            List.map(
+              things,
+              ~f=
+                fun
+                | Grammar.Exp(e) =>
+                  Grammar.Exp(operand(~assoc=false, Prec.concave_grout, e))
+                | other => abbreviate_any(other),
+            ),
+          );
         }
       | Filter(_) => short(flat_ellipses)
       | Projector(data, e) => Projector(data, abbreviate_exp(e))
@@ -1231,7 +1201,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
       } else {
         let (retried, _) =
           AbbrevBudget.with_budget(~budget=retry_budget, ~run=() =>
-            abbreviate_exp(~already_paren, exp)
+            abbreviate_in(~already_paren, exp)
           );
         retried;
       };
@@ -1240,6 +1210,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
     };
   };
 }
+and abbreviate_exp = (exp: Exp.t) => abbreviate_in(~already_paren=false, exp)
 and abbreviate_mod_item = (item: Mod.t): Mod.t => {
   let rewrap = (term: Mod.term): Mod.t => {
     ...item,
@@ -1355,8 +1326,9 @@ and abbreviate_field = (value: Exp.t): Exp.t => {
     | UnOp(_, _)
     | LivelitName(_) => true
     /* These print this part first. */
+    | Dot(first, _) =>
+      !Prec.needs_parens(~assoc=false, Prec.dot, first) && needs_space(first)
     | Closure(_, first)
-    | Dot(first, _)
     | Ap(Forward, first, _)
     | Ap(Reverse, _, first)
     | TypAp(first, _)
@@ -1367,25 +1339,11 @@ and abbreviate_field = (value: Exp.t): Exp.t => {
     | TupleExtension(first, _)
     | Seq(first, _)
     | Asc(first, _) => needs_space(first)
+    /* All remaining abbreviated forms start with a word, a literal,
+       a hole or an opening delimiter, never an operator. */
     | _ => false
     };
-  let budget = available^;
-  let shown = abbreviate_exp(value);
-  let shown =
-    if (available^ == 0 && needs_space(shown)) {
-      available := budget;
-      fst(
-        AbbrevBudget.with_budget(~budget=budget - 1, ~run=() =>
-          abbreviate_exp(value)
-        ),
-      );
-    } else {
-      shown;
-    };
-  if (needs_space(shown)) {
-    available := available^ - 1;
-  };
-  shown;
+  with_space(~elided=flat_ellipses_term, needs_space, abbreviate_exp, value);
 }
 and abbreviate_entry = (entry: TupleEntry.t(Exp.t)): TupleEntry.t(Exp.t) =>
   switch (entry) {
@@ -1412,15 +1370,7 @@ and abbreviate_entry = (entry: TupleEntry.t(Exp.t)): TupleEntry.t(Exp.t) =>
     }
   }
 and abbreviate_label_term = (l: TermBase.Label.t): TermBase.Label.t => {
-  /* A cut label's recorded spelling has no backticks, which its name would
-     need: ExpToSegment prints it as it is, and still as a label. */
-  let cut = (shown: string): TermBase.Label.t => {
-    term: Label(shown),
-    annotation: {
-      ...l.annotation,
-      lexeme: Some(shown),
-    },
-  };
+  let cut = cut_label(l);
   let rewrap = (term: TermBase.Label.term): TermBase.Label.t => {
     ...l,
     term,

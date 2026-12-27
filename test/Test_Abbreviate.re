@@ -335,16 +335,19 @@ let budget_tests = [
 
 /* ===== Hard cap tests: rendered width must never exceed budget ===== */
 
-/* Zero cannot fit even the ellipsis. Values also have to give the table
-   the exact width of the rendered cell. */
+/* Each cut fits its room, never undercounts, and counts values exactly. */
+let printed_width_law = (~exact, ~available, ~reported, actual) =>
+  actual <= available && actual <= reported && (!exact || actual == reported);
+
 let check_widths = (~render=render_exp, ~exact, ~max_budget, term) => {
   for (available in 1 to max_budget) {
     let (abbr, reported) = Abbreviate.abbreviate_exp(~available, term);
     let shown = render(abbr);
     let actual = display_width(shown);
-    if (actual > available || exact && actual != reported) {
+    if (!printed_width_law(~exact, ~available, ~reported, actual)) {
       failf(
-        "budget %d, printed %s in %d columns, reported %d",
+        "printed width law for %s: budget %d, printed %s in %d columns, reported %d",
+        render(term),
         available,
         shown,
         actual,
@@ -1452,9 +1455,6 @@ let value_hard_cap_tests = {
   let closed = Exp.closure(Environment.empty, fn);
   List.map(
     [
-      ("function", fn),
-      ("named function", identity(Some("f"))),
-      ("closure", closed),
       (
         "functions in a list",
         Exp.list_lit(
@@ -1463,10 +1463,12 @@ let value_hard_cap_tests = {
         ),
       ),
       ("function field", Exp.tuple_entries([Exp.labeled("f", closed)])),
-      ("parenthesized pair", Exp.parens(Exp.tuple([fn, closed]))),
       ("builtin", Exp.builtin_fun("string_of_float")),
       ("failed operation", failed_operation()),
       ("derivation", parse("of_alfa_exp fun x -> x end")),
+      ("application under a closure", Exp.ap(Forward, closed, Exp.int(1))),
+      ("nested projection", parse("?.foo.bar")),
+      ("projection with quoted label", parse("x.`a b`")),
       ("nullary application", parse("f()")),
       ("application", parse("f(1)")),
       ("application to a pair", parse("f((1, 2))")),
@@ -1482,33 +1484,114 @@ let value_hard_cap_tests = {
   );
 };
 
-/* These may be cut to less than is reported, but whole they are counted as
-   printed. */
-let whole_form_tests =
-  List.map(
-    [
-      "1::x",
-      "if x then 1 else 2",
-      "proof_object 1 end",
-      "x.foo",
-      "f()",
-      "f(1)",
-      "f(_, 1)",
-    ],
-    ~f=src =>
+/* Every cut fits and accounts for at least the columns the printer uses. */
+let check_form_width = (~whole, term) => {
+  let text = render_exp_unfolded(term);
+  let width = display_width(text);
+  check_widths(
+    ~render=render_exp_unfolded,
+    ~exact=false,
+    ~max_budget=width,
+    term,
+  );
+  if (whole) {
+    let (kept, reported) = Abbreviate.abbreviate_exp(~available=width, term);
+    check(
+      string,
+      "whole at its printed width: " ++ text,
+      text,
+      render_exp_unfolded(kept),
+    );
+    check(int, "whole width: " ++ text, width, reported);
+  };
+};
+
+/* Fill the grammar samples' expression holes. Give empty containers an
+   element, and use a real label and a rule for the projection and case. */
+let form_sample = (cls: Exp.cls, inner: Exp.t) => {
+  module G = IdTagged.FreshGrammar;
+  let sample =
+    Test_Grammar.sample_expression(cls)
+    |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+  switch (cls) {
+  | ListLit => G.Exp.list_lit(~ty=Typ.unsettled, [inner])
+  | Tuple => G.Exp.tuple([inner, G.Exp.int(1)])
+  | Dot => G.Exp.dot(inner, G.Label.label("foo"))
+  | Match => G.Exp.match(inner, [(G.Pat.var("x"), G.Exp.int(2))])
+  | TyAlias => G.Exp.ty_alias(G.TPat.var("a"), G.Typ.int(), inner)
+  | Fun => G.Exp.fn(G.Pat.var("x"), inner, None, None)
+  | LivelitAp =>
+    G.Exp.livelit_ap(Forward, G.Exp.livelit_name("slider"), inner)
+  | DeferredAp =>
+    G.Exp.deferred_ap(G.Exp.var("f"), [G.Exp.deferral(InAp), inner])
+  | EmptyHole => sample
+  | _ =>
+    Exp.map_term(
+      ~f_exp=
+        (go, e: Exp.t) =>
+          switch (e.term) {
+          | EmptyHole => inner
+          | _ => go(e)
+          },
+      sample,
+    )
+  };
+};
+
+let form_tests = {
+  module E = IdTagged.FreshGrammar.Exp;
+  let examples = (name, ~whole, make) =>
     test_case(
-      "counted as printed: " ++ src,
+      "cuts fit and never undercount: " ++ name,
       `Quick,
       () => {
-        let term = parse(src);
-        let (whole, reported) =
-          Abbreviate.abbreviate_exp(~available=80, term);
-        check(string, "whole", render_exp(term), render_exp(whole));
-        check(int, "columns", display_width(render_exp(whole)), reported);
-        check_widths(~exact=false, ~max_budget=reported, term);
+        let term = make(E.var("x"));
+        let check = check_form_width(~whole);
+        check(term);
+        check(make(term));
+        check(E.bin_op(Int(Plus), term, E.int(1)));
+        check(E.bin_op(Int(Plus), E.int(1), term));
       },
-    )
-  );
+    );
+  List.filter_map(Exp.all_of_cls, ~f=(cls: Exp.cls) =>
+    switch (cls) {
+    /* Module items need their own elision rule. Projectors are stripped
+       by ProbeUtil before abbreviation and have a separate visual width. */
+    | Module
+    | ModuleExp
+    | Projector => None
+    | _ =>
+      let whole =
+        switch (cls) {
+        /* The display deliberately substitutes text or strips the wrapper. */
+        | Fun
+        | BuiltinFun
+        | DynamicErrorHole
+        | DrvQuote
+        | Filter => false
+        | _ => true
+        };
+      Some(examples(Exp.show_cls(cls), ~whole, form_sample(cls)));
+    }
+  )
+  @ [
+    examples("pipeline", ~whole=true, e => E.ap(Reverse, E.var("f"), e)),
+    examples("call with no arguments", ~whole=true, _ => parse("f()")),
+    examples("projection with long receiver", ~whole=true, _ =>
+      parse("longname.b")
+    ),
+    examples("type-applied function", ~whole=true, e =>
+      E.ap(
+        Forward,
+        E.typ_ap(E.var("f"), IdTagged.FreshGrammar.Typ.int()),
+        e,
+      )
+    ),
+    examples("field of a hole", ~whole=true, _ => parse("?.foo.bar")),
+    examples("nested fields", ~whole=true, _ => parse("x.a.b")),
+    examples("cons with case", ~whole=true, _ => parse("[]:: case 77 end")),
+  ];
+};
 
 let gen_value = {
   open QCheck.Gen;
@@ -1531,6 +1614,9 @@ let gen_value = {
       map(_ => failed_operation(), unit),
       map(_ => E.constructor("None", None), unit),
       map(_ => E.tuple([]), unit),
+      map(E.empty_hole, unit),
+      map(E.label_lit, oneof_list(["a b", "let", "界"])),
+      return(parse("f()")),
     ]);
   let labels = ["field", "b", "界"];
   let rec value = depth =>
@@ -1547,6 +1633,18 @@ let gen_value = {
         ),
         map(E.tuple, list_size(int_range(1, 4), inner)),
         map(E.parens, inner),
+        map2(
+          (e, name) => E.dot(e, IdTagged.FreshGrammar.Label.label(name)),
+          inner,
+          oneof_list(["foo", "a b"]),
+        ),
+        map(e => E.ap(Forward, E.var("f"), e), inner),
+        map2(
+          (x, y) =>
+            E.tuple_entries([E.labeled("a b", x), Grammar.Unlabeled(y)]),
+          inner,
+          inner,
+        ),
         map(e => E.ap(Forward, E.constructor("Some", None), e), inner),
         map(
           es =>
@@ -1754,7 +1852,12 @@ let colour_tests = [
       check(list(string), "whole", ["1bcdefghij"], red_at(12, invalid));
       check(list(string), "cut", ["1bcd…"], red_at(5, invalid));
       let error = failed_operation();
-      check(int, "cut operation", 1, List.length(red_at(2, error)));
+      check(
+        int,
+        "a runtime error stays red in two columns",
+        1,
+        List.length(red_at(2, error)),
+      );
       check(int, "failed operation", 1, List.length(red_at(40, error)));
     },
   ),
@@ -1773,6 +1876,14 @@ let closure_tests = [
       check(string, "whole", "<function>", shown(10, None));
       check(string, "named", "<f>", shown(3, Some("f")));
     },
+  ),
+  test_case("a projection keeps room for its label", `Quick, () =>
+    check(
+      string,
+      "label after the dot",
+      "l….b",
+      abbreviate_and_render(~available=4, "longname.b"),
+    )
   ),
   test_case("a closure takes no room", `Quick, () =>
     List.iter(
@@ -1799,7 +1910,7 @@ let closure_tests = [
 let tests = (
   "Abbreviate",
   value_hard_cap_tests
-  @ whole_form_tests
+  @ form_tests
   @ value_width_law
   @ closure_tests
   @ number_tests
