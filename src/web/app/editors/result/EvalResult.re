@@ -946,8 +946,11 @@ module View = {
     div(
       ~attrs=[Attr.id("dynamics"), Attr.classes([outcome] @ running)],
       [
-        div(
+        Node.button(
           ~attrs=[
+            Attr.create("type", "button"),
+            Attr.create("aria-label", "Show the program's value"),
+            Attr.create("aria-pressed", string_of_bool(tail)),
             Attr.classes(["dyn-glyph"] @ (tail ? ["on"] : [])),
             Attr.title(
               tail

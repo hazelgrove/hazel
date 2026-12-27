@@ -865,7 +865,15 @@ let go =
    probe; probe actions on other probes leave it open */
 let settle_selection = (~source_edit, z: Zipper.t) =>
   switch (z.refractors.stepping) {
-  | Some(span) when source_edit || !has_probe(span.probe_id, z) =>
+  | Some(span)
+      when
+        source_edit
+        || !
+             Option.equal(
+               ProjectorCore.Kind.equal,
+               Refractors.kind_at(span.probe_id, z.refractors),
+               Some(Probe),
+             ) =>
     hide_steps(z)
   | Some(_)
   | None => z

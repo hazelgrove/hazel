@@ -2509,6 +2509,12 @@ let failed_test_view = (~parent, ~drawers, info: info): View.t => {
              Attr.on_mousedown(_ => Effect.Stop_propagation),
              Attr.on_keydown_js_of_ocaml(evt =>
                switch (Key.mk(KeyDown, evt).key) {
+               | D("Escape") when open_ =>
+                 Effect.Many([
+                   Effect.Stop_propagation,
+                   Effect.Prevent_default,
+                   parent(Probe(HideSteps)),
+                 ])
                | D("Enter" | " ") =>
                  Effect.Many([
                    Effect.Stop_propagation,

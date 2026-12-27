@@ -142,6 +142,8 @@
 }
 
 #dynamics .dyn-glyph {
+  padding: 0;
+  border: 0;
   order: 1;
   display: flex;
   align-items: center;
@@ -158,6 +160,11 @@
   border-left: 0.6px solid var(--border-default);
   cursor: pointer;
   user-select: none;
+}
+
+#dynamics .dyn-glyph:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
 }
 
 /* on: the program's value shows in a drawer below its last line */

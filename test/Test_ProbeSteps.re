@@ -69,6 +69,18 @@ let closes = () => {
   check(bool, "closed by an edit", true, stepping(edited) == None);
   let removed = act(Probe(RemoveAll), ed);
   check(bool, "closed with its probe", true, stepping(removed) == None);
+  let id = probe_id(z);
+  let replacement =
+    ed.state.zipper
+    |> ProbePerform.rm_manual([id])
+    |> Zipper.add_manual(id, Statics)
+    |> ProbePerform.settle_selection(~source_edit=false);
+  check(
+    bool,
+    "switching to a type probe closes replay",
+    true,
+    Option.is_none(replacement.refractors.stepping),
+  );
 };
 
 let term = (z: Zipper.t): Exp.t =>
