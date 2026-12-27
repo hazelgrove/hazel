@@ -86,6 +86,75 @@ I would leave the remaining cold paths alone.
   event tables already exercise the resulting data. DHExp.re 21–68 had
   no missed executable span. I found no further gap from these lines.
 
+## #3452 · HTML projector
+
+**Three of five survivors merit tests.** In particular the counter still
+parses and draws the right number after the edit at 176. Inspect the
+actual text sent to the editor. I would start with that and the public menu
+test. The line pass found one more editor gap and two useful checks on
+values assembled at startup.
+
+| File and lines | What survived and which suite ran | Checked test |
+|---|---|---|
+| HTMLProj.re 154–155 | SlideErrors tolerated 40 to 41 columns and Block(11) to Block(12). Both affect the default size. | Low value. No requirement fixes these exact dimensions. Check the renderer's response to a supplied size below. |
+| HTMLProj.re 176 | HTMLProj tolerated `inline=false`. The rewrite split the handler after `case h`. | In Test_HTMLProj set `after = only("click", click(counter))`. Require no newline in `after`. ID 4 failed. |
+| HTMLProj.re 202 | HTMLProj checked the explanation but missed the lost error flag. | Get `(args,_,_)` from `view_args("Text(1)")` and require `HTMLProj.M.view(args).error`. ID 6 failed. |
+| ContextMenu.re 317, 320, 335 | Autoprobe.Pause visited the Slider path. Always returning None removed the selected livelit's shortcut. | In Test_Autoprobe calculate `cell_of("Br¦")` with `is_edited=true`, toggle the menu as in `menu_on_new_term`, and require `menu_text` to include “Add HTML Alt+L” or “Add HTML ⌥L”. ID 0 left just “Add HTML”. |
+
+### Lines the quick cases missed
+
+* **Code.re 214–227, especially 225.** No case drew a projector through
+  this branch. Load `^^html(Text("hi"))` with `PersistentZipper.parse_text`
+  and call `CachedSyntax.init`. Set that projector ID's shape to
+  `ProjectorCore.Shape.inline(7)`. Use `Web.Code.view` as in
+  Test_CodeColors.re 13 and check the first text node is seven spaces.
+  Skipping the HTML reservation produced an empty string. This tests
+  the shared rendering rule once for all the regrouped kinds.
+* **ContextMenu.re 308–309, 311–319, the unchosen arm at 320, and 335.**
+  These kinds share one shortcut rule. The public menu test above covers
+  the new kind and its label. I also temporarily exposed `Projectors` in
+  the clone and checked `shortcut_of` for HTML with HTML chosen (Some)
+  and Slider chosen (None). No separate test per old kind is needed.
+* **HTMLProj.re 147.** The syntax-only setting is read at startup.
+  Use `MakeTerm.for_projection(segment("x"))` to get expression `e`.
+  Supply `{...e, term: parse("Br").term}` to `ProjectorPerform.init`
+  as the elaborated expression for the same segment. Expect None for
+  HTML. Startup ID 1 accepted it. This isolates the API contract with a
+  synthetic elaboration. I did not see an ordinary variable elaborate to Br.
+* **ProjectorCatalog.re 26–28, 45–54, 70–81 and SyntaxProjectorTools.re
+  4–6, 53–55, 165–167.** Check for the heading `- **html**` in
+  `blurb_for_composition_prompt` and for `html` in
+  `function.parameters.properties.kind.description` in both the place and
+  toggle tool definitions. Removing HTML from the advertised menu kinds
+  failed the latter check. This catches disagreement across the interfaces
+  without pinning all the prose.
+
+I would leave three groups out of the proposed quick tests. I checked
+each in the clone to separate low value from equivalence.
+
+* ProjectorCatalog.re 16–19 has three startup edits. IDs 2, 1 and 0 give
+  check, slider and sliderf the next description respectively. Matching
+  each heading's line against “boolean”, “integer” and “floating-point”
+  caught all three. These are real differences in existing copy that was
+  reformatted. A test tied to those words would hinder harmless rewording.
+  The other startup text at 10, 14, 21–24, 32, 36, 56–68, 113–115 and
+  129–131 needs no further assertion.
+* HTMLProj.re 90 is a defensive fallback. Hold the model from
+  `view_args("Br")` over `"x"` with `message_in`. It returns a generic
+  non-HTML explanation and an error mark. Blanking the message failed
+  this check. Normally init rejects the variable.
+* LivelitProj.re 237 ignores a failed payload. Fire input text `bad`
+  at the slider in `^^livelit(^slider(50))` using Test_LivelitProj's
+  `view_of` and require zero syntax writes. Sending the old syntax failed
+  this check. The simulated text bypasses the range input's constraints.
+
+The remaining uncounted lines are imports, type and module declarations,
+binding delimiters and registration data in HazelDOM.re 18–21, HTMLProj.re
+1–4, 119, 123–128, 146, 164, 210 and ProjectorKind.re 21, 35. The menu
+test exercises registration. No other executable span was cold.
+ExhaustiveEditorCore reached Triggers.re 50, 69 and 213, and HTMLProj
+reached 295 and CompositionView.re 137.
+
 # Changed-line trial on the backlog
 
 I resolved the GitHub PR heads against dev at cf00c94ecb. The merge bases below
