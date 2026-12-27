@@ -10,17 +10,21 @@ type visit =
   | Wrapper(Sexp.t);
 
 /* We serialize the same tree for every choice of callbacks. A tag is
-   immutable, so we can reuse its sexp across these comparisons. */
+   immutable, so we can reuse its sexp across these comparisons. Each is marked,
+   so that one that annotates no term is found too, wherever a form holds it. */
 let annotation = {
   let tags = ObjectTable.create();
   (tag: IdTagged.IdTag.t) =>
     ObjectTable.find_or_add(tags, tag, () =>
-      switch (tag) {
-      /* Keep fresh tags short, including in failure reports. */
-      | { ids: [id], secondary: ([], []), incomplete: [], lexeme: None } =>
-        Id.sexp_of_t(id)
-      | _ => IdTagged.IdTag.sexp_of_t(tag)
-      }
+      Sexp.List([
+        Atom("tag"),
+        switch (tag) {
+        /* Keep fresh tags short, including in failure reports. */
+        | { ids: [id], secondary: ([], []), incomplete: [], lexeme: None } =>
+          Id.sexp_of_t(id)
+        | _ => IdTagged.IdTag.sexp_of_t(tag)
+        },
+      ])
     );
 };
 
@@ -38,11 +42,9 @@ let expected = (~wrapped, sexp) => {
       }
     | List([Atom("MultiHole"), List(pieces)]) =>
       List.iter(pieces, ~f=wrapper)
-    | List([Atom("Labeled"), eq, label, value]) => {
-        add(Equals(eq));
-        walk(label);
-        walk(value);
-      }
+    /* A tag that annotates no term. Only a labeled entry has one, its `=`: any
+       other that a form gets is wanted here, and so has to be visited. */
+    | List([Atom("tag"), _]) as tag => add(Equals(tag))
     /* A sum's constructor name is presented as a type variable so its tile
        can be renamed along with the types. */
     | List([Atom("Variant"), _, ann, payload]) => {
