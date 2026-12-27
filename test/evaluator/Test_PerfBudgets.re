@@ -832,7 +832,7 @@ let cache_size_test = () =>
   within_budget(
     "Cache after edits",
     ~what=Bytes,
-    ~budget=42000,
+    ~budget=41300,
     cache_after_edits(~definitions=60, ~edits=20, ~reads="x0"),
   );
 
@@ -851,7 +851,7 @@ let shared_scope_test = () =>
   within_budget(
     "Cache after edits with shared scopes",
     ~what=Bytes,
-    ~budget=11500,
+    ~budget=11200,
     cache_after_edits(~definitions=8, ~edits=6, ~reads="(x0 + x1 + x2)"),
   );
 

@@ -2511,13 +2511,13 @@ let qcheck_dependencies = {
   let root = Exp.fresh(Seq(expression, sibling));
   let targets = EvalInfo.ProbeTargets(SubexpProbeTargets.empty);
   let same = Equality.syntactic_with_annotations;
-  let cache = (map, co_ctx) =>
+  let cache = (~parent=None, map, co_ctx) =>
     add_entry(
       id,
       {
         prev_program_term: expression,
         prev_ascribed: None,
-        prev_reuse_map: IncrEval.bindings(project(map, co_ctx)),
+        prev_reuse_map: IncrEval.bindings(project(~parent, map, co_ctx)),
         prev_probe_targets: targets,
         value: expression,
         state: (),
@@ -2560,11 +2560,16 @@ let qcheck_dependencies = {
       let current = context(aligned ? xs : ys);
       let now = env(b);
       let agrees_on = (before, now, current, cache) => {
+        /* These generated paths contain only ConsHead or an ascription.
+           Equal types here are the very same object. Compare the records
+           directly, independently of projection and provenance equality. */
+        let visible = (map, names) =>
+          Util.Maps.StringMap.filteri(map, ~f=(~key, ~data as _) =>
+            Util.VarMap.contains(names, key)
+          );
         let expected =
-          equal_reuse_map(
-            ~same_typ=same.typ,
-            restrict_to_co_ctx(before, previous),
-            restrict_to_co_ctx(now, current),
+          Util.Maps.StringMap.equal(
+            Poly.equal, visible(before, previous), visible(now, current),
           );
         let agrees = parent =>
           Bool.equal(
@@ -2572,16 +2577,10 @@ let qcheck_dependencies = {
             expected,
           );
         agrees(None)
-        && (
-          switch (current) {
-          | [] => true
-          | [_, ...tail] =>
-            /* Growing a module shares the tail. Try both an unchanged
-               scope and one in which a binding in the tail may differ. */
-            agrees(Some(project(now, tail)))
-            && agrees(Some(project(before, tail)))
-          }
-        );
+        && List.for_all([0, 1, 2], ~f=n => {
+          let tail = List.drop(current, n);
+          agrees(Some(project(now, tail))) && agrees(Some(project(before, tail)));
+        });
       };
       let agrees = agrees_on(clean, now, current);
       /* Independent environments rarely differ in just one flag or type.
@@ -2599,6 +2598,14 @@ let qcheck_dependencies = {
                   flag: Dirty,
                 },
               );
+            /* Store a dirty new binding via a parent. It must be
+               clean when the next evaluation looks it up. */
+            let tail = List.filter(previous, ~f=((x, _)) => !String.equal(x, key));
+            let names = [(key, []), ...tail];
+            let parent = Some(project(Util.Maps.StringMap.remove(clean, key), tail));
+            let extended = cache(~parent, dirty, names);
+            let changed = (data: provenance) =>
+              Util.Maps.StringMap.set(clean, ~key, ~data);
             let ascribed = t =>
               Util.Maps.StringMap.set(
                 clean,
@@ -2610,7 +2617,12 @@ let qcheck_dependencies = {
               );
             let before = ascribed(Int);
             let typed = cache(before, previous);
-            agrees_on(clean, dirty, previous, prev)
+            let source = sources[Id.equal(data.source, sources[0]) ? 1 : 0];
+            let path = List.is_empty(data.path) ? [ConsHead] : [];
+            Option.is_some(hit(extended, clean, names))
+            && agrees_on(clean, changed({...data, source}), previous, prev)
+            && agrees_on(clean, changed({...data, path}), previous, prev)
+            && agrees_on(clean, dirty, previous, prev)
             && agrees_on(before, before, previous, typed)
             && agrees_on(before, ascribed(String), previous, typed)
             && agrees_on(
