@@ -412,7 +412,7 @@ let refractor_on_hole = [
   ),
 ];
 
-let check_inspector = (source, label) => {
+let check_inspector = (hole, (source, label)) => {
   let e = editor_of(parse(source));
   let p = Option.value_exn(shown_projector(e.syntax.segment));
   let z = caret_at(Left, e.z, p);
@@ -420,20 +420,48 @@ let check_inspector = (source, label) => {
   check_shows(source, inspector(cursor), label);
   /* Supply the error at the view boundary. Invalid projector invocations
      can be rejected before they ever reach the editor. */
-  let message = "projector failed";
+  let error = "projector failed";
   let syntax = {
     ...e.syntax,
-    projector_errors: Id.Map.set(e.syntax.projector_errors, ~key=Piece.id(p), ~data={message: message}),
+    projector_errors:
+      Id.Map.set(
+        e.syntax.projector_errors,
+        ~key=Piece.id(p),
+        ~data={ message: error },
+      ),
   };
-  let cursor = {...cursor, editor: Some({...Editor.Model.mk(z, ~root=Exp), syntax})};
-  check_shows(source, inspector(cursor), message);
-  let hole_z = Test_ImpliedHole.zipper("if¦");
-  let hole = ImpliedHole.at_caret(~statics=Test_ImpliedHole.checked(hole_z), hole_z) |> Option.value_exn;
-  let globals = {...globals, settings: {...globals.settings, quiver: true}};
-  let at_hole = {...cursor, implied_hole: Lazy.from_val(Some(hole))};
-  check(string, "only the implied hole at " ++ source,
-    inspector(~globals, {...at_hole, indicated_piece: None}),
-    inspector(~globals, at_hole));
+  let cursor = {
+    ...cursor,
+    editor:
+      Some({
+        ...Editor.Model.mk(z, ~root=Exp),
+        syntax,
+      }),
+  };
+  check_shows(source, inspector(cursor), error);
+  let globals = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      quiver: true,
+    },
+  };
+  let at_hole = {
+    ...cursor,
+    implied_hole: Lazy.from_val(Some(hole)),
+  };
+  check(
+    string,
+    "only the implied hole at " ++ source,
+    inspector(
+      ~globals,
+      {
+        ...at_hole,
+        indicated_piece: None,
+      },
+    ),
+    inspector(~globals, at_hole),
+  );
 };
 
 let inspector_label =
@@ -441,6 +469,13 @@ let inspector_label =
     "the cursor inspector's label",
     `Quick,
     () => {
+      let hole_z = Test_ImpliedHole.zipper("if¦");
+      let hole =
+        ImpliedHole.at_caret(
+          ~statics=Test_ImpliedHole.checked(hole_z),
+          hole_z,
+        )
+        |> Option.value_exn;
       List.iter(
         [
           ("^^fold(1 + 2)", "Projector (Fold)"),
@@ -448,7 +483,7 @@ let inspector_label =
           ("let x : ^^fold(Int) = ? in x", "Projector (Fold)"),
           ("type ^^fold(T(a, b)) = Int in ?", "Projector (Fold)"),
         ],
-        ~f=((source, label)) => check_inspector(source, label),
+        ~f=check_inspector(hole),
       );
       let e = editor_of(parse("1 + 2"));
       let p = Option.value_exn(tile("+", e.syntax.segment));
@@ -550,6 +585,8 @@ let programs = [|
   "let m = { let x = 1; type T = Int; let y = x } in m.y",
   "type ^^fold(P(a, b)) = a in typfun ^^fold((a, b)) -> fun x : a -> x",
   "module M : { let x : Int } = { let x = ^^probe(1) } in M.x",
+  "of_alfa_exp 1 end",
+  "fun ^^fold((a, b)) -> ^^statics(1)",
 |];
 
 /* Any edit of the editor's laws, and often a fold */
@@ -615,9 +652,23 @@ let faults = (e: editor): option((Piece.t, string)) => {
   List.find_map(pieces, ~f=p => Option.map(fault(p), ~f=what => (p, what)));
 };
 
+/* Check every starting program before edits can remove a projector or
+   its enclosing form. A short random run need not draw every program. */
+let unedited =
+  Array.to_list(programs)
+  |> List.map(~f=source =>
+       test_case("before edits: " ++ source, `Quick, () =>
+         switch (faults(editor_of(parse(source)))) {
+         | None => ()
+         | Some((p, what)) =>
+           failf("at `%s`: %s", EditingPrelude.print_seg([p]), what)
+         }
+       )
+     );
+
 let random =
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=2,
     ~count=400,
     "every term is explained, and nothing hidden is colored",
     Fuzz.edits_of(programs),
@@ -646,5 +697,6 @@ let tests = (
   @ in_parentheses
   @ refractor_on_hole
   @ List.map(toggles, ~f=every_refractor)
-  @ random,
+  @ random
+  @ unedited,
 );
