@@ -248,7 +248,12 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
       };
       let before = () => {
         let forms = ["type T = Int in", "use Int in", "test true end;"];
-        sp("%s\n%s", Gen.oneof_list(forms, rs), rest(scope));
+        let body = rest(scope);
+        let prefix = Gen.oneof_list(forms, rs);
+        /* A bare semicolon in a module separates members. Keep the test
+           and its continuation together even inside a member's body. */
+        let text = sp("%s\n%s", prefix, body);
+        String.equal(prefix, "test true end;") ? sp("(%s)", text) : text;
       };
       fuel <= 1
         ? pick([(9, leaf), (stuck ? 1 : 0, never)])
