@@ -129,6 +129,9 @@ let types_at =
   );
 };
 
+/* Each row with its tags without the start of an id, which differs by the run. */
+let kinds_of_tag = List.map(~f=text_without_tag_ids);
+
 let tests = (
   "ContextInspector",
   [
@@ -310,13 +313,14 @@ let tests = (
           [
             "Bad:err -> Res(err, ok)",
             "Good:ok -> Res(err, ok)",
-            "Nope:Opt(a')",
+            "Nope:Opt(a~)",
           ],
           types_at(
             "type Res(err, ok) = + Bad(err) + Good(ok) in type Opt(a) = + Nope + Has(a) in type a = Int in let z = 1 in z",
             ~at="z",
             ["Bad:", "Good:", "Nope:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
         check(
           bool,
