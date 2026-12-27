@@ -16,6 +16,7 @@ jobs:
       - run: |
           python3 .browser17/instrument.py
           dune build src --profile release
+          tar -C _build/default/src/web/www -czf bundle.tgz .
           ln -s _build/default/src/web/www site
           python3 -m venv .pw
           .pw/bin/pip -q install playwright==1.55.0
@@ -28,6 +29,7 @@ jobs:
         with:
           name: measurements
           path: |
+            bundle.tgz
             browser.log
-            probe.png
+            probe*.png
             rows.jsonl

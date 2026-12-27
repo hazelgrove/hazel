@@ -79,8 +79,8 @@ def action(p,key):
     assert len(edit)==1 and edit[0]['args'][0]=={'Control+z':1,'Control+Shift+z':2}.get(key,0), (key,ev)
     text = source(p)
     return dict(key=key, first=edit[0]['frame']-start, settled=done[-1]['frame']-start,
-                stat=done[-1]['t']-start, hit=max(x['args'][0] for x in done), events=ev,
-                diagnostics=done[-1]['args'][1:], count=len(done),
+                stat=done[-1]['t']-start, hit=done[-1]['args'][0], events=ev,
+                diagnostics=[x['args'][1:] for x in done], count=len(done),
                 sha=hashlib.sha256(text.encode()).hexdigest()[:16])
 
 undo='Control+z'
@@ -92,6 +92,7 @@ def trace(b,cap,n,trial,keys):
         paste(p,n)
         p.wait_for_function("()=>typeof __readEditor==='function' && __readEditor().includes('b'+("+str(n//2-1)+"))",timeout=30000)
         p.wait_for_timeout(700)
+        assert 'Exception during' not in p.locator('body').inner_text()[:250]
         original=source(p)
         print('loaded',n,len(original),repr(original[-40:]))
         assert original.count('let ')==n and original.rstrip().endswith('+ 5'), original[-50:]
@@ -122,27 +123,34 @@ def trace(b,cap,n,trial,keys):
         ctx.close()
 
 with sync_playwright() as pw:
-    b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=['--disable-background-timer-throttling','--disable-renderer-backgrounding'])
-    for n in [100,1000]:
-        variant=3
-        for trial in range(4):
-            previous=None
-            for cap in ([0,variant] if trial%2==0 else [variant,0]):
-                keys=['1',undo,redo,undo,'2','3',undo,undo,redo,redo,undo,undo,'4',undo]
-                run=trace(b,cap,n,trial,keys)
-                if cap==3 and trial==0 and not any(r['hit'] for r in run['rows'] if r['key']==undo):
-                    print("No identity hits",n)
-                    variant=-3
-                    cap=variant
+    for n,stack_kib in [(400,None),(1000,4096)]:
+        opts=['--disable-background-timer-throttling','--disable-renderer-backgrounding']
+        if stack_kib:
+            opts.append(f'--js-flags=--stack-size={stack_kib}')
+        b=pw.chromium.launch(executable_path=shutil.which('google-chrome'),args=opts)
+        try:
+            variant=-3
+            for trial in range(4):
+                previous=None
+                for cap in ([0,variant] if trial%2==0 else [variant,0]):
+                    keys=['1',undo,redo,undo,'2','3',undo,undo,redo,redo,undo,undo,'4',undo]
                     run=trace(b,cap,n,trial,keys)
-                with open('rows.jsonl','a') as out:
-                    print(json.dumps(run),file=out)
-                check=[(r['sha'],r['diagnostics']) for r in run['rows']]
-                if previous:
-                    assert previous==check,(previous,check)
-                previous=check
-                print('SUMMARY',n,trial,cap,round(run['before']['MiB'],2),round(run['after']['MiB'],2),
-                      ''.join(str(r['hit']) for r in run['rows']),
-                      [(k,*[round(statistics.median(r[col] for r in run['rows'] if r['key']==k),1)
-                              for col in ['first','stat','settled']]) for k in [undo,redo]])
-    b.close()
+                    run['stack']=stack_kib
+                    with open('rows.jsonl','a') as out:
+                        print(json.dumps(run),file=out)
+                    check=[(r['sha'],r['diagnostics']) for r in run['rows']]
+                    if previous:
+                        assert previous==check,(previous,check)
+                    previous=check
+                    print('SUMMARY',n,trial,cap,round(run['before']['MiB'],2),round(run['after']['MiB'],2),
+                          ''.join(str(r['hit']) for r in run['rows']),
+                          [(k,*[round(statistics.median(r[col] for r in run['rows'] if r['key']==k),1)
+                                  for col in ['first','stat','settled']]) for k in [undo,redo]])
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            print("FAILED SIZE",n)
+            Path('probe.png').rename(f'probe{n}.png')
+        finally:
+            b.close()
+    assert Path('rows.jsonl').exists() and len(Path('rows.jsonl').read_text().splitlines())==16
