@@ -10,10 +10,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [chain80, chain200, chain400]
-        gap: [65]
+        case: [chain400, chain1000]
+        order: [forward, reverse]
     env:
-      GAP: ${{ matrix.gap }}
+      GAP: 65
+      ORDER: ${{ matrix.order }}
       CASE: ${{ matrix.case }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
@@ -46,7 +47,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sessions-${{ matrix.case }}-${{ matrix.gap }}
+          name: sessions-${{ matrix.case }}-${{ matrix.order }}
           path: |
             *.cpuprofile
             browser.log

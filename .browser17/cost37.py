@@ -1,4 +1,4 @@
-"""Paired, scripted editing sessions on repository programs."""
+"""Compare DefStatics, ordinary repair and Standing inside the hidden answer binding."""
 from measure import start, source, heap, undo, redo, sync_playwright
 import json, hashlib, shutil, time, traceback, os
 from pathlib import Path
@@ -52,7 +52,6 @@ def cpu():
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
     p.evaluate('window.__nestedCalls=[];window.__cells37=[];window.__phases37=[];window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__parseChecks37=[];window.__checkSyntax37=null;window.__assertions37=[];window.__audit37=window.__verify37?{}:null')
-    p.evaluate("v=>window.__allowTail37=v",kind=='preserve')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -195,8 +194,7 @@ patch(src[step_start:end],'''args37=[0,iD,0,m,i,n,f,g,p[1],p[2]],old37=memo37[c]
 if(c===0)zSeed37=[0,i,j,f,g];
 var why37=globalThis.__why37||{},valid37=false;
 if(old37){
-  // Fixed numeric chain only: a literal edit preserves the exported integer
-  // types. Require an unchanged root, binder identities and local syntax.
+  // Fixed numeric chain only: check the incoming context and local syntax.
   var key37=args37.slice(),prev37=old37.args.slice();
   if(globalThis.__chain37){key37[4]=zSeed37;prev37[4]=old37.seed}
   valid37=XD(key37,prev37);
@@ -238,7 +236,7 @@ if(globalThis.__slots37){
 }
 var step37=[0,[0,s[6],n,f,g,r],t];step37.step37=true;return step37''')
 
-# One changed first literal, unchanged binding scope. Keep the previous
+# When the first literal changes but the binding scope agrees, Keep the previous
 # dependency output and refresh the map handed to the final expression.
 patch('step37.step37=true;return step37','''step37.step37=true;
 if(memo37[c])memo37[c].out=step37;
@@ -268,7 +266,7 @@ return m''')
 patch('bN=u,bM=0;for(;;){var','''tailKey37=EX[1]+"/"+aL(0,X(u)),cache37=globalThis.__tails37,
 prevTail37=cache37&&cache37.get(tailKey37),source37=globalThis.__source37,
 same37=prevTail37 && source37 && source37===prevTail37.source && globalThis.__idStats37.preserved,
-fast37=globalThis.__allowTail37 && prevTail37 && (prevTail37.body===ko?(globalThis.__idStats37.identity++,true):same37?(globalThis.__idStats37.key=(globalThis.__idStats37.key||0)+1,true):(globalThis.__idStats37.fallback++,XD(prevTail37.body,ko))),
+fast37=prevTail37 && (prevTail37.body===ko?(globalThis.__idStats37.identity++,true):same37?(globalThis.__idStats37.key=(globalThis.__idStats37.key||0)+1,true):(globalThis.__idStats37.fallback++,XD(prevTail37.body,ko))),
 bN=u,bM=0;
 if(same37 && globalThis.__audit37)globalThis.__assertions37.push(function(){return !!XD(prevTail37.body,ko)});
 for(;;){var''')
@@ -511,7 +509,7 @@ patch('function\nb0e(a,b,c){', '''function saveAudit37(a,g,l,m,lane37){
     var first=globalThis.__parsed37.term[1][2],info=wI(X(first),m[3]),typ=info&&info[1][6];
     if(!globalThis.__types37)globalThis.__types37={};
     var initial=globalThis.__types37[lane37]||(globalThis.__types37[lane37]=typ);
-    return {details:expected.map(item=>[item[3],aL(0,item[2])]),hasType:!!info,sameType:!!XD(typ,initial),diag:compare37(actual,expected),elab:compare37(m[2],ref37[2]),n:actual.length,expected:expected.length,root:m[2][1][0]}
+    return {hasType:!!info,sameType:!!XD(typ,initial),diag:compare37(actual,expected),elab:compare37(m[2],ref37[2]),n:actual.length,expected:expected.length,root:m[2][1][0]}
   }
 }
 function
@@ -566,12 +564,12 @@ with sync_playwright() as pw:
     failed=set()
     mismatches=[]
     suffix='-ReuseSlotsCutTailIdentityPartialStable'
-    policies=[m+suffix for m in ('Prefix','Standing','NestedDS')]
+    policies=[m+suffix for m in ('Original','Prefix','Standing','NestedDS')]
     for trial in range(1):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
             prev=None
-            for policy in (policies if trial else policies[::-1]):
+            for policy in (policies if os.environ["ORDER"]=="forward" else policies[::-1]):
                 try:
                     result=session(b,policy,name,trial)
                     with open('rows.jsonl','a') as out: print(json.dumps(result),file=out)
@@ -582,7 +580,11 @@ with sync_playwright() as pw:
                     if not trial and not policy.startswith('DefStatics'):
                         for row in result['rows']:
                             assert all(c['hasType'] and c['sameType']==(row['kind']!='float') for c in row['audit'].values())
-                            assert set(row['audit'])=={'1','2'} and row['nested'],row['nested']
+                            assert set(row['audit'])=={'1','2'} and [c['pass'] for c in row['nested']]==[1,2]
+                            if policy.startswith(('Prefix','Standing')):
+                                assert row['tails']==row['cuts']==(2 if row['kind']=='preserve' else 0)
+                            if policy.startswith('NestedDS'):
+                                assert all(c['warm'] and c['analyzed']==(1 if row['kind']=='preserve' else 3) for c in row['nested'])
                             for cell in row['audit'].values():
                                 assert cell['elab']['ok'] and cell['diag']['ok'] and cell['root']==16,cell
                 except Exception:
