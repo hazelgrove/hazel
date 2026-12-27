@@ -48,7 +48,7 @@ let unselect_at_focus: Zipper.t => Zipper.t;
 let skip_indent: (~fuel: int=?, Util.Direction.t, Zipper.t) => Zipper.t;
 let go:
   (
-    ~statics: Language.Statics.Map.t,
+    ~statics: PageStatics.t,
     ~problem_ids: Core.Sequence.t(Util.Id.t),
     ~col_target: int,
     ~measured: Measured.t,

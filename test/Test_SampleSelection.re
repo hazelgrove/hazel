@@ -312,6 +312,7 @@ let many_samples_tests = {
            }
          );
     },
+    checking: None,
     elaborated: None,
     program_value: false,
     utility: Haz3lcore.ProjectorInfo.utility_shown,

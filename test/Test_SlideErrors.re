@@ -143,7 +143,7 @@ let errors_of = (src: string): list(error) => {
     );
   let line_of = (id: Language.Id.t) =>
     ProblemCollection.nearest_measured_id(
-      ~info_map=statics.info_map,
+      ~info_map=PageStatics.of_cache(statics),
       ~measured=unfolded,
       id,
     )

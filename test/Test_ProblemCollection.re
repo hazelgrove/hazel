@@ -357,7 +357,7 @@ let tuple_mark_drawn_over_parens = (src: string, ()) => {
   );
   let drawn =
     Haz3lcore.ErrorSites.drawn(
-      ~info_map=statics.info_map,
+      ~info_map=Haz3lcore.PageStatics.of_cache(statics),
       ~measured=editor.syntax.measured,
       statics.error_ids,
     );
@@ -384,7 +384,11 @@ let parens_of_an_item = () => {
   let found =
     List.filter_map(Haz3lcore.Id.Map.keys(info_map), ~f=id =>
       Option.map(
-        Haz3lcore.ErrorSites.enclosing_parens(~info_map, id), ~f=parens =>
+        Haz3lcore.ErrorSites.enclosing_parens(
+          ~info_map=Haz3lcore.PageStatics.local(info_map),
+          id,
+        ),
+        ~f=parens =>
         (id, parens)
       )
     );
@@ -406,7 +410,7 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
   | [error] =>
     let shown =
       Haz3lcore.ErrorSites.located(
-        ~info_map=statics.info_map,
+        ~info_map=Haz3lcore.PageStatics.of_cache(statics),
         ~measured=editor.syntax.measured,
         error,
       );
@@ -456,6 +460,38 @@ let each_error_style = f =>
       f(~is_warning, ~simple_indication)
     )
   );
+
+/* An empty attribute does not change an SVG. Attributes bypass the
+   drawing memo, so compare with that path as each input changes. */
+let mark_svg = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let html = node => node |> H.unsafe_convert_exn |> H.to_string_html;
+  let draw = (~absolute=true, ~tip=None, ~col=5, ~width=10., cls) => {
+    let font_metrics: Web.FontMetrics.t = {
+      ...Web.FontMetrics.init,
+      col_width: width,
+    };
+    let origin = Util.Point.mk(~row=3, ~col=1);
+    let last = Util.Point.mk(~row=3, ~col);
+    let dims: Web.ShardDec.shard_dims = {
+      font_metrics,
+      measurement: {
+        origin,
+        last,
+      },
+      tips: (tip, None),
+    };
+    let f = attr =>
+      html(Web.ShardDec.simple(dims, ~absolute, ~attr, [cls]));
+    check(string, "same mark", f([Virtual_dom.Vdom.Attr.empty]), f([]));
+  };
+  draw("warning");
+  draw("error");
+  draw(~absolute=false, "error");
+  draw(~tip=Some(Convex), "error");
+  draw(~width=15., "error");
+  draw(~col=6, "error");
+};
 
 /* a measured error draws an arm (the control for the test below) */
 let error_arms_measured = () => {
@@ -1072,6 +1108,11 @@ let nearest_measured_id_cases = [
     `Quick,
     error_arms_inside_fold,
   ),
+  test_case(
+    "retained marks use the current geometry and colour",
+    `Quick,
+    mark_svg,
+  ),
   test_case("a measured module semicolon draws", `Quick, semi_arm_measured),
   test_case(
     "a module semicolon inside a fold draws no arm",
@@ -1235,8 +1276,16 @@ let test_active_row = () =>
             Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
           ~cursor={
             ...Web.Cursor.empty,
-            info: Haz3lcore.Indicated.ci_of(z, statics.info_map),
-            inspected: Haz3lcore.Indicated.presented_ci(z, statics.info_map),
+            info:
+              Haz3lcore.Indicated.ci_of(
+                z,
+                Haz3lcore.PageStatics.of_cache(statics),
+              ),
+            inspected:
+              Haz3lcore.Indicated.presented_ci(
+                z,
+                Haz3lcore.PageStatics.of_cache(statics),
+              ),
           },
           ~collection,
         )

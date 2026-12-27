@@ -28,9 +28,8 @@ let infos_of_projectors = (source: string) => {
           ~show_implicit_quantifiers=CoreSettings.on.show_implicit_quantifiers,
           p,
           ~sample_focus=Sample.Focus.init,
-          ~statics=statics.info_map,
+          ~statics=PageStatics.of_cache(statics),
           ~dynamics=Dynamics.Map.empty,
-          ~elaborated=None,
         );
       (p, info);
     },

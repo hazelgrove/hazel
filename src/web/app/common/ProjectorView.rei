@@ -17,10 +17,9 @@ module Model: {
     measurement: Haz3lcore.Measured.measurement,
     offside_base: int,
     status,
-    statics_map: Language.Statics.Map.t,
+    statics_map: Haz3lcore.PageStatics.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
   };
   type t = list(projector_data);
   let indication:
@@ -46,14 +45,11 @@ module Model: {
       ~owner: int,
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~indicated: option(Haz3lcore.Indicated.piece),
-      ~statics: Language.Statics.Map.t,
+      ~statics: Haz3lcore.PageStatics.t,
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
-      ~read_only: bool,
-      ~elaborated: option(Language.Exp.t),
-      ~error_ids: list(Util.Id.t),
-      ~warning_ids: list(Util.Id.t)
+      ~read_only: bool
     ) =>
     list(projector_data);
 };

@@ -95,7 +95,7 @@ let path = ((d_l, d_r), length: int, height: int): list(SvgUtil.Path.cmd) =>
     float_of_int(height),
   );
 
-let simple =
+let render =
     (
       { font_metrics, tips: (l, r), measurement }: shard_dims,
       ~absolute=true,
@@ -119,6 +119,23 @@ let simple =
       measurement.last.row - measurement.origin.row,
     ),
   );
+
+/* Unchanged marks use exactly the same SVG while a check waits.
+   Like EmptyHoleDec, keep a bounded memo of the drawing inputs.
+   Attributes can carry callbacks and must never enter the memo. */
+let simple = {
+  let plain =
+    Core.Memo.general(
+      ~hashable=Core.Hashtbl.Hashable.poly,
+      ~cache_size_bound=512,
+      ((dims, absolute, classes)) =>
+      render(dims, ~absolute, classes)
+    );
+  (dims, ~absolute=true, ~attr=[], classes) =>
+    List.is_empty(attr)
+      ? plain((dims, absolute, classes))
+      : render(dims, ~absolute, ~attr, classes);
+};
 
 let relative = (shard_dims: shard_dims) =>
   simple(~absolute=false, shard_dims, []);

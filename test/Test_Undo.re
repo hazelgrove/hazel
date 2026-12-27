@@ -556,9 +556,8 @@ let probe_action =
       ~show_implicit_quantifiers=false,
       p,
       ~sample_focus=focus_of(model),
-      ~statics=Language.Statics.Map.empty,
+      ~statics=Haz3lcore.PageStatics.empty,
       ~dynamics=Language.Dynamics.Map.empty,
-      ~elaborated=None,
     );
   let action =
     Haz3lcore.ProbeProj.sexp_of_action(a) |> Sexplib.Sexp.to_string;
@@ -1141,7 +1140,7 @@ let tests = (
         let editor = Page.Update.get_editor(start.current);
         let target =
           Haz3lcore.Rename.target(
-            editor.statics.info_map,
+            Haz3lcore.PageStatics.of_cache(editor.statics),
             editor.editor.state.zipper,
           )
           |> Result.ok_or_failwith;

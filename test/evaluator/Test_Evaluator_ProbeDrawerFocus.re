@@ -39,9 +39,8 @@ let info_of = (id, t): ProjectorBase.info => {
       entry_of(id, t),
     ),
     ~sample_focus=ed.z.refractors.sample_focus,
-    ~statics=ed.info_map,
+    ~statics=PageStatics.local(ed.info_map),
     ~dynamics=ed.dynamics,
-    ~elaborated=None,
   );
 };
 

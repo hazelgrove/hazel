@@ -4,8 +4,7 @@ type target = {
   name: string,
 };
 let target:
-  (~id: Util.Id.t=?, Language.Statics.Map.t, Zipper.t) =>
-  Result.t(target, string);
+  (~id: Util.Id.t=?, PageStatics.t, Zipper.t) => Result.t(target, string);
 /* Check the proposed change in a program containing the edited cell. */
 let verify:
   (

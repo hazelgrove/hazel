@@ -7,6 +7,9 @@
    was seen, not what the expression can produce. */
 
 open Language;
+/* The synthesized type of an isolated value or suggestion token, checked
+   in its own context. The supplied context determines literal handling. */
+let standalone_type: (~ctx: Ctx.t, Exp.t) => option(Typ.t);
 
 /* The meet of the types of every sample: None when there are no samples, or
    when the sample types disagree. Statics is total, so a sample it marks

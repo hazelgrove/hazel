@@ -153,7 +153,7 @@ let tests = (
           CachedSyntax.mk(
             ~root=Exp,
             ~show_implicit_quantifiers=false,
-            ~info_map=Id.Map.empty,
+            ~info_map=PageStatics.empty,
             ~dyn_map=Id.Map.empty,
             z,
           );

@@ -577,7 +577,7 @@ let signs = (~root) => {
           draw(
             {
               ...old.checked,
-              outdated: true,
+              requested: CachedStatics.fresh_revision(),
             },
             old.evaluation,
             old.marks,

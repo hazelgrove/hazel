@@ -389,6 +389,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
 
       let caret = point_after(~sub=family.edit_after(n), text);
       let model: Editor.Model.t = {
+        awaiting_offer: false,
         root: Exp,
         state: {
           zipper: with_caret_at(caret, syntax_cache.measured, zipper),
@@ -850,6 +851,7 @@ let definition_counts = (n, name) => {
       let point = point_after(~sub=EditorWork.literal(i), text);
       let model: Editor.Model.t = {
         root: Exp,
+        awaiting_offer: false,
         syntax,
         state: {
           zipper: with_caret_at(point, syntax.measured, z),

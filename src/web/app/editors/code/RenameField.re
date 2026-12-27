@@ -23,7 +23,13 @@ let start = (row, editor: Editor.t, statics: CachedStatics.t) => {
     | Some(_) => row
     | None => OutlineFollow.focused_row()
     };
-  switch (Rename.target(~id=?row, statics.info_map, editor.state.zipper)) {
+  switch (
+    Rename.target(
+      ~id=?row,
+      PageStatics.of_cache(statics),
+      editor.state.zipper,
+    )
+  ) {
   | Error(error) => {
       site: None,
       row,

@@ -10,11 +10,11 @@ open Language;
  * walked into, so a member's def is picked as a top-level one is. A Test
  * target is rewritten to its body (unwrap_test) to probe the boolean
  * condition. */
-let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) => {
+let toplevel_def_body_id = (~statics: PageStatics.t, ~id: Id.t): option(Id.t) => {
   open Language;
 
   let unwrap_test = (id: Id.t): Id.t =>
-    switch (Statics.Map.lookup(id, statics)) {
+    switch (PageStatics.optional(PageStatics.lookup(id, statics))) {
     | Some(
         InfoExp({
           user_term: { term: Test(body) | HintedTest(body, _), _ },
@@ -26,7 +26,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
     };
 
   let probe_for_piece = (id: Id.t): option(Id.t) =>
-    switch (Statics.Map.lookup(id, statics)) {
+    switch (PageStatics.optional(PageStatics.lookup(id, statics))) {
     | Some(
         InfoExp({
           user_term: { term: Let(_, def, _) | ModuleExp(_, def, _), _ },
@@ -82,7 +82,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
         let anc_id = ancestors[idx];
         let child_id = idx == 0 ? starting_id : ancestors[idx - 1];
         let at = e => Id.equal(child_id, IdTagged.rep_id(e));
-        switch (Statics.Map.lookup(anc_id, statics)) {
+        switch (PageStatics.optional(PageStatics.lookup(anc_id, statics))) {
         | Some(InfoExp({ user_term, _ })) =>
           let rest = Exp.item_rest(user_term);
           if (Option.exists(rest, ~f=at)) {
@@ -147,7 +147,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
   let dedup_adjacent = ids =>
     List.remove_consecutive_duplicates(~equal=Id.equal, ids);
 
-  switch (Statics.Map.lookup(id, statics)) {
+  switch (PageStatics.optional(PageStatics.lookup(id, statics))) {
   | Some(info) =>
     let ancestors = dedup_adjacent(Info.ancestors_of(info));
     let target =
@@ -161,7 +161,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
 };
 
 let clear_autoprobe =
-    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+    (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.autoprobe_target) {
   | [] => z
   | old_ids =>
@@ -184,7 +184,7 @@ let clear_autoprobe =
  * cursor-on-tile case; (2) left-bias fallback past secondaries (keeps the probe
  * sticky after a trailing space); (3) the enclosing tile (cursor on a blank line). */
 let current_toplevel_def =
-    (info_map: Statics.Map.t, z: Zipper.t): option(Id.t) => {
+    (info_map: PageStatics.t, z: Zipper.t): option(Id.t) => {
   let try_id = id => toplevel_def_body_id(~statics=info_map, ~id);
 
   let from_indicated = () => Option.bind(Indicated.index(z), ~f=try_id);
@@ -247,7 +247,7 @@ let update_autoprobe =
     (
       ~mode: AutoProbe.t,
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       ~has_focus: Id.t => bool,
       z: Zipper.t,
     )
@@ -321,7 +321,7 @@ let update_autoprobe =
     switch (prev_anchors, current_anchors) {
     | ([_, ..._], [_, ..._]) when !same_mode => false
     | ([prev, ..._], [current, ..._]) =>
-      switch (Statics.Map.lookup(prev, info_map)) {
+      switch (PageStatics.optional(PageStatics.lookup(prev, info_map))) {
       | None => true
       | Some(info) =>
         List.mem(Info.ancestors_of(info), current, ~equal=Id.equal)
@@ -396,7 +396,7 @@ let update_tail =
     (
       ~on: bool,
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       z: Zipper.t,
     )
     : Zipper.t => {

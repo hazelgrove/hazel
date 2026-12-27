@@ -12,20 +12,25 @@ let zipper = (src: string): Zipper.t =>
   | None => Alcotest.fail("untypeable: " ++ src)
   };
 
-let analysed = (z: Zipper.t) => {
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  (
-    info_map,
-    CachedSyntax.mk(
-      ~root=Exp,
-      ~show_implicit_quantifiers=false,
-      ~info_map,
-      ~dyn_map=Id.Map.empty,
-      z,
-    ),
+let checked = z =>
+  CachedStatics.init(
+    ~settings=CoreSettings.on,
+    ~root=Exp,
+    ~stitch=Fn.id,
+    ~is_dynamic_term=false,
+    z,
   );
+let syntax_of = (z, info_map) =>
+  CachedSyntax.mk(
+    ~root=Exp,
+    ~show_implicit_quantifiers=false,
+    ~info_map,
+    ~dyn_map=Id.Map.empty,
+    z,
+  );
+let analysed = z => {
+  let info_map = PageStatics.of_cache(checked(z));
+  (info_map, syntax_of(z, info_map));
 };
 
 let text = (syntax: CachedSyntax.t, id: Id.t): string =>
@@ -47,14 +52,7 @@ let update = (~on, z: Zipper.t): Zipper.t => {
   AutoProbePerform.update_tail(~on, ~syntax, ~info_map, z);
 };
 
-let evaluate = z => {
-  let s =
-    CachedStatics.init_from_term(
-      ~settings=CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
-      MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
-    );
+let evaluate_checked = (s: CachedStatics.t) => {
   let eval_info =
     EvalInfo.of_info_map(
       ~probe_all=false,
@@ -67,12 +65,16 @@ let evaluate = z => {
   (value, EvaluatorState.get_probes(state));
 };
 
+let evaluate = z => evaluate_checked(checked(z));
+
 /* the rows [z]'s drawers reserve under the code */
 let with_samples = z => {
-  let (info_map, syntax) = analysed(z);
-  let (_, probes) = evaluate(z);
+  let statics = checked(z);
+  let info_map = PageStatics.of_cache(statics);
+  let syntax = syntax_of(z, info_map);
+  let (_, probes) = evaluate_checked(statics);
   (
-    info_map,
+    statics,
     probes,
     CachedSyntax.calculate(
       ~root=Exp,
@@ -335,7 +337,8 @@ let promoted_reserves_nothing = () => {
    refractor entry changed */
 let rows_follow_role = () => {
   let (z, _) = promoted();
-  let (info_map, probes, syntax) = with_samples(z);
+  let (statics, probes, syntax) = with_samples(z);
+  let info_map = PageStatics.of_cache(statics);
   check(
     bool,
     "none as the ⇓ probe",
@@ -347,7 +350,6 @@ let rows_follow_role = () => {
     CachedSyntax.calculate(
       ~root=Exp,
       ~show_implicit_quantifiers=false,
-      ~elaborated=None,
       off,
       info_map,
       probes,

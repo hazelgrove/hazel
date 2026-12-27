@@ -1,6 +1,5 @@
-let introduced_type: (Language.Ctx.t, Language.Typ.t) => Language.Typ.t;
-let can_introduce_exp_type: Language.Typ.t => bool;
-let can_introduce_pat_type: Language.Typ.t => bool;
+/* Whether the indicated hole offers Introduce in the menu. */
+let can_introduce: option(Language.Info.t) => bool;
 module type Introducable = {
   type t;
   let parse: Segment.t => t;

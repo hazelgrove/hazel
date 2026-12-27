@@ -60,8 +60,7 @@ let rename_menu = () => {
     Web.ContextMenu.get_all_items(
       ~overrides,
       ~takes=Web.CellEditor.Update.takes(Editable),
-      ~info_map=st.info_map,
-      ~elaborated=st.elaborated,
+      ~info_map=Haz3lcore.PageStatics.of_cache(st),
       Haz3lcore.Zipper.init(),
     )
     |> List.find_map(

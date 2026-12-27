@@ -3,6 +3,7 @@ open Language;
 type cursor('update) = {
   info: option(Info.t),
   /* What the bottom inspector describes when there is no implied hole. */
+  checking: option(string),
   inspected: option(Info.t),
   /* The value of the tuple entry whose label is inspected, if it is one. */
   entry_value: option(Info.t),
@@ -16,8 +17,6 @@ type cursor('update) = {
   editor_action: Action.t => option('update),
   undo_action: option('update),
   redo_action: option('update),
-  /* Global statics summary for status indicator */
-  error_ids: list(Util.Id.t),
   /* Context-sensitive actions for command palette and keyboard shortcuts */
   contextual_actions: list(ContextualAction.t),
 };
@@ -40,6 +39,7 @@ let map_opt = (f: 'a => option('b), cursor) => {
 
 let empty = {
   info: None,
+  checking: None,
   inspected: None,
   entry_value: None,
   implied_hole: Lazy.from_val(None),
@@ -50,7 +50,6 @@ let empty = {
   editor_action: _ => None,
   undo_action: None,
   redo_action: None,
-  error_ids: [],
   contextual_actions: [],
 };
 

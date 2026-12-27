@@ -98,7 +98,7 @@ let chunked_view =
     ~refractor_rows=rows,
     ~font_metrics,
     ~term_data,
-    ~info_map,
+    ~info_map=PageStatics.local(info_map),
     ~buffer_ids,
   );
 

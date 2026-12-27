@@ -185,14 +185,11 @@ module Map = {
 
   /* As own_binding_site_of, where a projected type (`M.T`) has the binding site
      of its label: at the label, the caret indicates the projection. */
-  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+  let indicated_name = (m: t, info: Info.t): option(Info.t) =>
     switch (info) {
     | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
     | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
-      Option.bind(
-        lookup(Label.rep_id(label), m),
-        ~f=own_binding_site_of(m),
-      )
+      lookup(Label.rep_id(label), m)
     | InfoTyp(_)
     | InfoExp(_)
     | InfoPat(_)
@@ -202,8 +199,10 @@ module Map = {
     | InfoSig(_)
     | InfoMPat(_)
     | InfoLabel(_)
-    | Secondary(_) => own_binding_site_of(m, info)
+    | Secondary(_) => Some(info)
     };
+  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+    Option.bind(indicated_name(m, info), ~f=own_binding_site_of(m));
 
   /* A module expression checked against a signature has two declarations
      for a member. Its elaborated type keeps the implementation's ids and
@@ -315,8 +314,8 @@ module Map = {
       };
   };
 
-  let symbol_id = (m: t, ci: Info.t) =>
-    switch (binding_site_of(m, ci)) {
+  let symbol_of_name = (m: t, ci: Info.t) =>
+    switch (own_binding_site_of(m, ci)) {
     | Some(_) as b => b
     | None =>
       switch (ci) {
@@ -343,9 +342,15 @@ module Map = {
       | Secondary(_) => None
       }
     };
+  let symbol_id = (m, ci) =>
+    Option.bind(indicated_name(m, ci), ~f=symbol_of_name(m));
+
   let var_highlight_ids = (m: t, ci: Info.t): list(Id.t) => {
-    Option.value_map(symbol_id(m, ci), ~default=[], ~f=binding_id =>
-      Id.Set.to_list(ids_referencing_binding(m, binding_id))
+    Option.value_map(indicated_name(m, ci), ~default=[], ~f=ci =>
+      Option.value_map(symbol_of_name(m, ci), ~default=[], ~f=binding_id =>
+        Id.Set.to_list(ids_referencing_binding(m, binding_id))
+        |> List.filter(~f=id => !Id.equal(id, Info.id_of(ci)))
+      )
     );
   };
 

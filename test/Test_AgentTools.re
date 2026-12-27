@@ -3801,14 +3801,36 @@ let statics_refractor_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "x")) {
           | None => Alcotest.fail("expected path x")
           | Some(id) =>
-            let z2 = ProbePerform.place_statics_at(id, info_map, z);
-            switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
+            let z2 =
+              ProbePerform.place_statics_at(
+                id,
+                PageStatics.local(info_map),
+                z,
+              );
+            switch (
+              ProbeTargets.probe_status(
+                id,
+                PageStatics.local(info_map),
+                z2.refractors,
+              )
+            ) {
             | Statics(_) => ()
             | _ =>
               Alcotest.fail("expected Statics status after place_statics_at")
             };
-            let z3 = ProbePerform.remove_statics_at(id, info_map, z2);
-            switch (ProbeTargets.probe_status(id, info_map, z3.refractors)) {
+            let z3 =
+              ProbePerform.remove_statics_at(
+                id,
+                PageStatics.local(info_map),
+                z2,
+              );
+            switch (
+              ProbeTargets.probe_status(
+                id,
+                PageStatics.local(info_map),
+                z3.refractors,
+              )
+            ) {
             | Non => ()
             | _ =>
               Alcotest.fail(
@@ -3833,13 +3855,36 @@ let statics_refractor_tests = (
           | None => Alcotest.fail("expected path x")
           | Some(id) =>
             let syntax = CachedSyntax.init(~root=Exp, z);
-            let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
-            switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
+            let z2 =
+              ProbePerform.add_manual(
+                ~syntax,
+                id,
+                PageStatics.local(info_map),
+                z,
+              );
+            switch (
+              ProbeTargets.probe_status(
+                id,
+                PageStatics.local(info_map),
+                z2.refractors,
+              )
+            ) {
             | Manual(_) => ()
             | _ => Alcotest.fail("expected Manual probe after add_manual")
             };
-            let z3 = ProbePerform.remove_statics_at(id, info_map, z2);
-            switch (ProbeTargets.probe_status(id, info_map, z3.refractors)) {
+            let z3 =
+              ProbePerform.remove_statics_at(
+                id,
+                PageStatics.local(info_map),
+                z2,
+              );
+            switch (
+              ProbeTargets.probe_status(
+                id,
+                PageStatics.local(info_map),
+                z3.refractors,
+              )
+            ) {
             | Manual(_) => ()
             | _ =>
               Alcotest.fail(
@@ -3928,8 +3973,19 @@ let agent_tools_with_projectors_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "v")) {
           | None => Alcotest.fail("expected path v")
           | Some(id) =>
-            let z2 = ProbePerform.place_statics_at(id, info_map, z);
-            switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
+            let z2 =
+              ProbePerform.place_statics_at(
+                id,
+                PageStatics.local(info_map),
+                z,
+              );
+            switch (
+              ProbeTargets.probe_status(
+                id,
+                PageStatics.local(info_map),
+                z2.refractors,
+              )
+            ) {
             | Statics(_) => ()
             | _ =>
               Alcotest.fail(
@@ -3954,8 +4010,20 @@ let agent_tools_with_projectors_tests = (
           | None => Alcotest.fail("expected path rows")
           | Some(id) =>
             let syntax = CachedSyntax.init(~root=Exp, z);
-            let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
-            switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
+            let z2 =
+              ProbePerform.add_manual(
+                ~syntax,
+                id,
+                PageStatics.local(info_map),
+                z,
+              );
+            switch (
+              ProbeTargets.probe_status(
+                id,
+                PageStatics.local(info_map),
+                z2.refractors,
+              )
+            ) {
             | Manual(_) => ()
             | _ =>
               Alcotest.fail(
@@ -4412,7 +4480,13 @@ fib(10)|};
           | None => Alcotest.fail("expected path fib to resolve")
           | Some(id) =>
             let syntax = CachedSyntax.init(~root=Exp, z);
-            let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
+            let z2 =
+              ProbePerform.add_manual(
+                ~syntax,
+                id,
+                PageStatics.local(info_map),
+                z,
+              );
             let info_map2 = mk_statics(z2);
             check(
               bool,
@@ -5232,8 +5306,20 @@ let fn_sugar_tests = (
           | None => Alcotest.fail("expected path f")
           | Some(id) =>
             let syntax = CachedSyntax.init(~root=Exp, z);
-            let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
-            switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
+            let z2 =
+              ProbePerform.add_manual(
+                ~syntax,
+                id,
+                PageStatics.local(info_map),
+                z,
+              );
+            switch (
+              ProbeTargets.probe_status(
+                id,
+                PageStatics.local(info_map),
+                z2.refractors,
+              )
+            ) {
             | Manual(_) => ()
             | _ => Alcotest.fail("expected Manual probe on sugared fn")
             };

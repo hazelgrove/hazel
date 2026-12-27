@@ -2,6 +2,7 @@
 type sources =
   ProbeProj.sources(
     (Refractors.RefractorList.t, Refractors.Map.t, option(Id.t)),
+    PageStatics.t,
   );
 /* A proof belongs to its theorem tile. Steps belong to one sample of
    the entire term. A probe on a theorem can have both at once. */
@@ -48,9 +49,8 @@ let mk:
   (
     ~root: Sort.t,
     ~show_implicit_quantifiers: bool,
-    ~info_map: Language.Statics.Map.t,
+    ~info_map: PageStatics.t,
     ~dyn_map: Language.Dynamics.Map.t,
-    ~elaborated: option(Language.Exp.t)=?,
     Zipper.t
   ) =>
   t;
@@ -63,9 +63,8 @@ let calculate:
     ~segment: Segment.t=?,
     ~show_implicit_quantifiers: bool,
     Zipper.t,
-    Language.Statics.Map.t,
+    PageStatics.t,
     Language.Dynamics.Map.t,
-    ~elaborated: option(Language.Exp.t)=?,
     t
   ) =>
   t;

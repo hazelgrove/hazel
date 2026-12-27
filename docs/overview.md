@@ -185,7 +185,8 @@ flowchart TD
    info map (types, errors) and the elaborated expression. This is debounced
    while typing (`CodeWithStatics.StaticsDebounce`): an edit returns
    `StaticsMode.Defer` and keeps the previous statics and snapshot until
-   a 225 ms timer forces a refresh, so types can lag the text briefly.
+   a 225 ms timer forces a refresh. Commands need current types.
+   `PageStatics` lets views retain layout and marks in untouched definitions.
    Projector commits and changes to the set of probed ids refresh at once.
    When the AI assistant's tool path has already computed statics for the
    same program, they are reused (`CachedStatics.offered_for`). Then

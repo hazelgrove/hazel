@@ -24,9 +24,19 @@ type t = {
      Only the editor's owner can, which knows what surrounds its program. */
   [@opaque] [@sexp.opaque] [@yojson.opaque]
   catch_up: option((t, Zipper.t) => t),
-  outdated: bool /* See CachedStatics.rei */
+  revision: int,
+  requested: int,
+  touched: option(Util.Id.Map.t(unit)),
 };
 
+let fresh_revision = {
+  let serial = ref(0);
+  () => {
+    incr(serial);
+    serial^;
+  };
+};
+let outdated = (s: t) => !Int.equal(s.requested, s.revision);
 let empty: t = {
   definitions: None,
   term: {
@@ -46,13 +56,27 @@ let empty: t = {
   probe_ids: Id.Map.empty,
   probe_all: false,
   catch_up: None,
-  outdated: false,
+  touched: None,
+  revision: 0,
+  requested: 0,
+};
+
+/* Both paths out of the debounce (the timer and an action that cannot
+   wait for it) check the requested program synchronously. Never use this
+   to attach the current revision to a reply from another request. */
+let finish = (pending: t, check) => {
+  let checked: t = check();
+  {
+    ...checked,
+    revision: pending.requested,
+    requested: pending.requested,
+  };
 };
 
 /* Statics for the text of [z]: [s] itself unless an edit has outrun it */
 let up_to_date = (z: Zipper.t, s: t): t =>
   switch (s.catch_up) {
-  | Some(catch_up) => catch_up(s, z)
+  | Some(catch_up) => finish(s, () => catch_up(s, z))
   | None => s
   };
 
@@ -206,6 +230,7 @@ let init_from_term =
     is_dynamic_term
       ? Sample.no_targets
       : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
+  let revision = fresh_revision();
   {
     definitions,
     term,
@@ -219,7 +244,9 @@ let init_from_term =
     probe_ids,
     probe_all: settings.probe_all,
     catch_up: None,
-    outdated: false,
+    touched: None,
+    revision,
+    requested: revision,
   };
 };
 
