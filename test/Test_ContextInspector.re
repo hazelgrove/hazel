@@ -233,6 +233,7 @@ let tests = (
             name: TyVar.of_written("a"),
             in_term: TyVar.of_written("a"),
             id: Util.Id.mk(),
+            written_at: IdTagged.place_of_id(Util.Id.mk()),
             kind: Called("b"),
             typ_kind: Unknown,
           }),
@@ -300,12 +301,13 @@ let tests = (
         check(
           list(string),
           "one that an implicit poly binds",
-          ["x:a", "y:b'", "z:b"],
+          ["x:a", "y:b~", "z:b"],
           types_at(
             "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
             ~at="z",
             ["x:", "y:", "z:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
         check(
           list(string),
@@ -325,22 +327,33 @@ let tests = (
         check(
           list(string),
           "and one that nothing binds",
-          ["f:a' -> b'' -> a'", "y:b'"],
+          ["f:a' -> b' -> a'", "y:b~"],
           types_at(
             "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
             ~at="z",
             ["f:", "y:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
-        check(
-          list(string),
-          "two of one name",
-          ["x:a'", "y:a''"],
+        let two =
           types_at(
             "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in let z = 1 in z in 1 in f",
             ~at="z",
             ["x:", "y:"],
-          ),
+          );
+        check(
+          list(string),
+          "two of one name",
+          ["x:a~", "y:a~"],
+          kinds_of_tag(two),
+        );
+        check(
+          bool,
+          "with a tag each",
+          false,
+          two
+          |> List.map(~f=String.drop_prefix(_, 2))
+          |> List.contains_dup(~compare=String.compare),
         );
         check(
           bool,
@@ -357,13 +370,14 @@ let tests = (
         check(
           list(string),
           "but not an alias's parameter",
-          ["type R(b)=+ C(b)", "y:b'"],
+          ["type R(b)=+ C(b)", "y:b~"],
           types_at(
             "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
             ++ inner,
             ~at="z",
             ["type R", "y:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
       },
     ),

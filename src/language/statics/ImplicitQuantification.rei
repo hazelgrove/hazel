@@ -51,21 +51,27 @@
    type ([type_arguments_message]). A nested `poly` is kept. With the setting on, all
    are shown in the editor, dimmed. */
 
+/* A variable to quantify, and where the program writes its name: for one that an
+   annotation quantifies, the first place in it, and for one that the implicit
+   `typfun` of an expected `poly` binds, where the name of that is written. The
+   inserted binder carries it (IdTagged.place). */
+type variable = (TyVar.t, option(Id.t));
+
 /* Rule 1: what a binding with this pattern quantifies over, and where. It looks
    only at what is written and what is in scope. [def] is the definition, which
    a line of a signature has none of. */
 type quantified =
   | Nothing
   /* A `poly` around the annotation. */
-  | Annotation(list(TyVar.t))
+  | Annotation(list(variable))
   /* A `typfun` around the definition. */
-  | Definition(list(TyVar.t));
+  | Definition(list(variable));
 let bound_here: (~ctx: Ctx.t, ~def: option(Exp.t), Pat.t) => quantified;
 
 /* Rule 1, done: the pattern with its annotation quantified, and the names that
    the definition is quantified over. */
 let quantify_pat:
-  (~ctx: Ctx.t, ~def: Exp.t=?, Pat.t) => (Pat.t, list(TyVar.t));
+  (~ctx: Ctx.t, ~def: Exp.t=?, Pat.t) => (Pat.t, list(variable));
 
 /* Typ.resolve_vars for a type that the user wrote, in which each `let` line of
    a signature quantifies its own names. */
@@ -108,7 +114,7 @@ let wrap_exp:
   (
     ~ctx: Ctx.t,
     ~ana: Typ.t,
-    ~own: list(TyVar.t),
+    ~own: list(variable),
     ~scope: scope,
     ~chain: chain,
     Exp.t
@@ -204,4 +210,4 @@ let unsaid_message:
   option(list(Message.part));
 
 /* The type variables rule 1 quantifies over. Exported for the tests. */
-let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list(string);
+let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list((string, option(Id.t)));

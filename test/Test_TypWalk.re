@@ -832,6 +832,7 @@ let shown_together = {
           name,
           in_term: a,
           id: Id.invalid,
+          written_at: None,
           kind: Abstract,
           typ_kind: TypKind.Type,
         },

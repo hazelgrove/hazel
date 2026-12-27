@@ -818,6 +818,7 @@ let bind_tvar_tests = {
     in_term:
       Option.value(in_term, ~default=TyVar.of_written(TyVar.written(name))),
     id,
+    written_at: IdTagged.place_of_id(id),
     kind: Abstract,
     typ_kind: TypKind.Type,
   };
@@ -1259,7 +1260,7 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
-        "a name a binder inside the type shadows is tagged, the binder is not",
+        "a name a binder inside the type shadows has a prime, the binder has not",
         `Quick,
         () => {
           let (outer, inner, use) = (Id.mk(), Id.mk(), Id.mk());
@@ -1275,7 +1276,7 @@ let bind_tvar_tests = {
           check(
             list(option(string)),
             "T's binder, T/1's binder, T under it",
-            [Some("T"), Some("T"), Some("T~" ++ Id.str3(outer))],
+            [Some("T"), Some("T"), Some("T'")],
             shown_at([outer, inner, use], ty),
           );
         },
@@ -1344,7 +1345,7 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
-        "a type variable is linked to its binder in the type, else in ctx",
+        "a type variable is linked to its binder in ctx, and not to one in the type",
         `Quick,
         () => {
           let (outer, inner) = (Id.mk(), Id.mk());
@@ -1364,7 +1365,7 @@ let bind_tvar_tests = {
           check(
             list(option(testable_id)),
             "T, B, U, U's binder",
-            [Some(outer), None, Some(inner), Some(inner)],
+            [Some(outer), None, None, None],
             sites_at(~ctx, [use_t, use_b, use_u, inner], ty),
           );
         },
@@ -1399,7 +1400,7 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
-        "sibling binders of one name each link as their own and show as written",
+        "sibling binders of one name each show as written, and link nowhere",
         `Quick,
         () => {
           let outer = Id.mk();
@@ -1414,8 +1415,8 @@ let bind_tvar_tests = {
             |> Typ.temp;
           check(
             list(option(testable_id)),
-            "each use, its own binder",
-            [Some(first), Some(second)],
+            "each use",
+            [None, None],
             sites_at(~ctx, [use_first, use_second], ty),
           );
           check(
@@ -1648,6 +1649,46 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "variables of two inserted binders for one name have one site, and a tag each",
+        `Quick,
+        () => {
+          let place = Id.mk();
+          let inserted = (salt, x) =>
+            IdTagged.mk_internal(
+              [Id.derive_implicit(~salt, place), place],
+              Var(x): TPat.term,
+            );
+          let ctx =
+            Typ.bind_binders(
+              Ctx.empty,
+              [inserted("outer", t), inserted("inner", renamed("T", 1))],
+            )
+            |> Ctx.extend_tvar(_, abstract(renamed("T", 2)));
+          let (first, second, again) = (Id.mk(), Id.mk(), Id.mk());
+          let uses = [first, second, again];
+          let ty =
+            Prod([
+              Unlabeled(var_at(first, t)),
+              Unlabeled(var_at(second, renamed("T", 1))),
+              Unlabeled(var_at(again, t)),
+            ])
+            |> Typ.temp;
+          check(
+            list(option(testable_id)),
+            "one site",
+            List.map(uses, ~f=_ => Some(place)),
+            sites_at(~ctx, uses, ty),
+          );
+          let tag = "T~" ++ Id.str3(place);
+          check(
+            list(option(string)),
+            "a tag for each variable",
+            [Some(tag), Some(tag ++ "/2"), Some(tag)],
+            shown_at(~ctx, uses, ty),
+          );
+        },
+      ),
+      test_case(
         "a builtin shadowed in ctx is tagged with a prime, not an id",
         `Quick,
         () => {
@@ -1861,6 +1902,7 @@ let show_vars_in_tests = {
           name,
           in_term: TyVar.of_written(TyVar.written(name)),
           id: Id.mk(),
+          written_at: Some(Id.mk()),
           kind: Abstract,
           typ_kind: TypKind.Type,
         },
@@ -2334,6 +2376,7 @@ let diff_tests = (
               name: TyVar.of_written("MyList"),
               in_term: TyVar.of_written("MyList"),
               id: Id.mk(),
+              written_at: None,
               kind: Singleton(Typ.fresh(List(Typ.fresh(Atom(Atom.Int))))),
               typ_kind: TypKind.Type,
             },
@@ -2359,6 +2402,7 @@ let diff_tests = (
               name: TyVar.of_written("Pair"),
               in_term: TyVar.of_written("Pair"),
               id: Id.mk(),
+              written_at: None,
               typ_kind: TypKind.Type,
               kind:
                 Singleton(
@@ -2426,6 +2470,7 @@ let diff_tests = (
               name: TyVar.of_written(name),
               in_term: TyVar.of_written(name),
               id: Id.mk(),
+              written_at: None,
               typ_kind: TypKind.Type,
               kind,
             },
@@ -2463,6 +2508,7 @@ let diff_tests = (
               name: TyVar.of_written(name),
               in_term: TyVar.of_written(name),
               id: Id.mk(),
+              written_at: None,
               typ_kind: TypKind.Type,
               kind,
             },
@@ -3267,6 +3313,7 @@ let type_function_tests = {
                 name: TyVar.of_written("F"),
                 in_term: TyVar.of_written("F"),
                 id: Id.invalid,
+                written_at: None,
                 kind: Abstract,
                 typ_kind: TypKind.Type,
               },

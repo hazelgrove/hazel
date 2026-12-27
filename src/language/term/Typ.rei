@@ -241,8 +241,7 @@ let bind_named:
   (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) => Ctx.t;
 
 /* ctx extended with each of [binders] as an abstract type by bind_named, that is
-   under its id, which links go to, and its written name (bind_apart keeps
-   neither). [skip_base]: but not one with the name of a base type. */
+   under its id and its written name (bind_apart keeps neither). [skip_base]: but not one with the name of a base type. */
 let bind_binders:
   (~skip_base: bool=?, ~typ_kind: TypKind.t=?, Ctx.t, list(TPat.t)) => Ctx.t;
 
@@ -316,14 +315,19 @@ type shown_var = {
   /* Set when [written], read where the variable occurs, would mean
      another binding: text to show after it, telling the two apart. For a
      variable with a site, `~` and the start of the site's id, as much of
-     it as tells apart the sites of that name in the types shown together;
-     otherwise primes, one more for each such binding of the name in the
-     type, and as many as make a name that nothing there has. */
+     it as tells apart the sites of that name in the types shown together, and
+     `/2` for the second variable that has the same site there (two inserted
+     `typfun`s for one `poly`, one in the other); otherwise primes, one more for
+     each such binding of the name in the type, and as many as make a name that
+     nothing there has. */
   tag: option(string),
-  /* Where it is bound in the program: by a binder in the type, whose id is
-     that of the `typfun`, alias or annotation it came from, or in the
-     context. None for a builtin, for an unbound name, and for a binder
-     whose id was lost (see all_ids_temp). */
+  /* Where the program writes its name, if it is bound around the type: at its
+     binder, or, if that was inserted, where the annotation first has it
+     (Ctx.tvar_entry's written_at). Also for what a `rec`, an `abs` or a `type`
+     in the type binds. None for what a `poly` binds, in the type or left out
+     of it: that name is arbitrary, and stands for no place. None too for a
+     builtin, for an unbound name, and for a binder whose id was lost (see
+     all_ids_temp). */
   site: option(Id.t),
 };
 

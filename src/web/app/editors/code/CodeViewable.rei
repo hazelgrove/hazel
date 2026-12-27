@@ -38,7 +38,8 @@ let names_beside:
    tooltip if the `poly` that is left out binds it, and one that the program
    binds gets the attributes that [~link] gives for its site. Without [~ctx],
    what the type would read as is not known: the `poly` shows, and no variable is
-   tagged. */
+   tagged. The stepper, probes and results have none, and print two variables of
+   one name with numbers instead (Typ.written_apart). */
 let view_typ:
   (
     ~globals: Globals.t,

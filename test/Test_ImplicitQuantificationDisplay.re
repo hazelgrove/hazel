@@ -690,7 +690,8 @@ let tests = (
           |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
           |> String.split(~on=' ')
           |> List.filter(~f=word => !String.is_empty(word))
-          |> String.concat(~sep=" ");
+          |> String.concat(~sep=" ")
+          |> text_without_tag_ids;
         List.iter(
           [
             (
@@ -720,7 +721,8 @@ let tests = (
               ": [ Int ] consistent with expected type [ ? ]",
             ),
             /* A name that means another binding there is tagged (a tag is text
-               of its own), by primes that make no name that is there. */
+               of its own): one that the type binds, by primes, and one from
+               outside, by the place where it is written. */
             (
               "id",
               "let id : a -> a = fun x -> x in type a = Int in id",
@@ -734,7 +736,7 @@ let tests = (
             (
               "p",
               "let f : (b, b') -> Int = fun p -> let g : poly b -> b -> Int = typfun b -> fun z -> let w = p in 1 in 1 in f",
-              ": ( b '' , b' )",
+              ": ( b ~ , b' )",
             ),
             /* The holes of `? -> ?` are drawn, and have no text. */
             (
@@ -881,11 +883,12 @@ let g : b -> a -> ? = f in g|},
         let shown = (~show_implicit_quantifiers, src, f) =>
           words(
             inspect_exp(~show_implicit_quantifiers, find_exp_info(src, ~f)),
-          );
+          )
+          |> text_without_tag_ids;
         check(
           string,
           "a dimmed poly among other types",
-          "Elements have inconsistent types: a , a ' , poly a -> a -> ( a , a ' )",
+          "Elements have inconsistent types: a , a ~ , poly a -> a -> ( a , a ~ )",
           shown(
             ~show_implicit_quantifiers=true,
             "let mk = typfun u -> (let h : a -> (a, u) = ? in h) in let f : a -> Int = fun x -> let p = mk@<a> in let g : poly a -> a -> Int = fun y -> let _ = [y, x, p] in 1 in 1 in f",
@@ -896,7 +899,7 @@ let g : b -> a -> ? = f in g|},
         check(
           string,
           "a constructor as declared, beside the expected type",
-          ": a '' -> Option ( a '' ) consistent with expected type ( a ' -> Option ( ? ) )",
+          ": a ' -> Option ( a ' ) consistent with expected type ( a ~ -> Option ( ? ) )",
           shown(
             ~show_implicit_quantifiers=false,
             "let f : ((a -> Option(?)) -> Int) -> a -> Int = fun k -> fun x -> type a = Bool in k(Some) in f",

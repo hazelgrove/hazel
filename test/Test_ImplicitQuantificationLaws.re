@@ -1470,14 +1470,23 @@ let shown_without_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
   );
 };
 
-/* The names that a program binds, by the id of each. A `let` can bind a module,
-   whose name is one in types too. */
+/* The names that a program writes, but for the uses of values, by the id of each.
+   A `let` can bind a module, whose name is one in types too. */
 let names_written = (e: Exp.t): Id.Map.t(string) => {
   let found = ref(Id.Map.empty);
   let note = (id, x) =>
     found := Id.Map.set(found^, ~key=id, ~data=TyVar.written(x));
   let _ =
     Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          switch (t.term) {
+          | Var(x) => note(Typ.rep_id(t), x)
+          /* No other form is a name. */
+          | _ => ()
+          };
+          continue(t);
+        },
       ~f_tpat=
         (continue, tp) => {
           switch (tp.term) {
@@ -1558,70 +1567,103 @@ let shown_by_scope = (e: Exp.t): list((Ctx.t, list(Typ.t))) =>
     },
   );
 
-/* A variable where it is shown. */
+/* What binds a variable that is shown. */
+type bound_by =
+  /* A binder in the shown type, or the `poly` that is left out of it. */
+  | Type
+  /* A definition of the program around the place where it is shown. */
+  | Program
+  | Builtin
+  /* Nothing there: a module that is out of scope. It has no site, which each
+     type variable of a definition has. */
+  | Nothing;
+
+/* A variable where it is shown, [nth] being the type. */
 type shown_use = {
-  /* Whether nothing in the type binds it. */
-  is_free: bool,
-  /* Whether it is one of a `poly` in the type that nobody wrote. */
-  of_inserted: bool,
+  nth: int,
+  bound_by,
   shown: Typ.shown_var,
 };
 
 /* Each use in these types, which are shown together in ctx. */
 let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
+  let left_out =
+    List.map(tys, ~f=ty =>
+      ImplicitQuantification.leave_out_poly(ctx, ty)
+      |> Option.value_map(~default=[], ~f=fst)
+    );
   let tys = List.map(tys, ~f=ImplicitQuantification.shown_type(ctx));
   let show = Typ.show_vars_in(~ctx, tys);
-  List.concat_map(
-    tys,
-    ~f=ty => {
-      let (ty, shown) = show(ty);
-      let is_free = List.mem(Typ.free_vars(ty), ~equal=TyVar.equal);
-      let inserted =
-        List.filter(vars_in(ty), ~f=((id, _)) => Id.is_implicit(id))
-        |> List.map(~f=snd);
-      List.map(vars_in(ty), ~f=((id, x)) =>
-        switch (Id.Map.find(shown, id)) {
-        | Some(shown) => {
-            is_free: is_free(x),
-            of_inserted: List.mem(inserted, x, ~equal=TyVar.equal),
-            shown,
-          }
-        | None =>
-          QCheck.Test.fail_reportf(
-            "nothing says how %s shows",
-            TyVar.show(x),
-          )
-        }
-      );
-    },
-  );
+  List.map2_exn(tys, left_out, ~f=(ty, left_out) => (ty, left_out))
+  |> List.concat_mapi(~f=(nth, (ty, left_out)) => {
+       let (ty, shown) = show(ty);
+       let is_in = List.mem(~equal=TyVar.equal);
+       let free = Typ.free_vars(ty);
+       List.map(vars_in(ty), ~f=((id, x)) =>
+         switch (Id.Map.find(shown, id)) {
+         | Some(shown) => {
+             nth,
+             bound_by:
+               !is_in(free, x) || is_in(left_out, x)
+                 ? Type
+                 : TyVar.equal(x, TyVar.at(TyVar.written(x), Builtin))
+                     ? Builtin
+                     : Option.is_none(TyVar.site(x))
+                       && Option.is_none(Ctx.lookup_tvar(ctx, x))
+                         ? Nothing : Program,
+             shown,
+           }
+         | None =>
+           QCheck.Test.fail_reportf(
+             "nothing says how %s shows",
+             TyVar.show(x),
+           )
+         }
+       );
+     });
 };
 
-/* Whether each leads to where the program writes its name. */
-let lead_to = (written: Id.Map.t(string), ctx, uses: list(shown_use)): bool =>
-  List.for_all(
-    uses,
-    ~f=({ is_free, of_inserted, shown: { var, written: name, site, _ }, _ }) =>
+let text_of_var = ({ written, tag, _ }: Typ.shown_var): string =>
+  written ++ Option.value(tag, ~default="");
+
+/* A shown type variable that the program binds around the type leads to where
+   the program writes its name. */
+let leads_to_its_name =
     (
-      switch (site) {
-      | Some(site) =>
-        Id.Map.find(written, site) |> Option.equal(String.equal, Some(name))
-      /* A builtin, one that a quantifier binds which nobody wrote, or a module
-         that is out of scope there. */
-      | None =>
-        TyVar.equal(var, TyVar.at(name, Builtin))
-        || Option.exists(Ctx.lookup_tvar_id(ctx, var), ~f=Id.is_implicit)
-        || of_inserted
-        || is_free
-        && Option.is_none(Ctx.lookup_tvar(ctx, var))
-      }
+      written: Id.Map.t(string),
+      { bound_by, shown: { site, _ } as shown, _ },
     )
-    || QCheck.Test.fail_reportf(
-         "%s leads to no such name: %s",
-         TyVar.show(var),
-         Option.value_map(site, ~default="nowhere", ~f=Id.to_string),
-       )
-  );
+    : bool =>
+  switch (bound_by) {
+  | Program =>
+    Option.bind(site, ~f=Id.Map.find(written))
+    |> Option.equal(String.equal, Some(shown.written))
+  | Type
+  | Builtin
+  | Nothing => true
+  };
+
+/* Two different variables never look alike in types that are shown together,
+   but for those that types bind themselves: each type is read by itself. */
+let look_apart = (a: shown_use, b: shown_use): bool =>
+  switch (a.bound_by, b.bound_by) {
+  | (Type, _)
+  | (_, Type) => true
+  | (Program | Builtin | Nothing, Program | Builtin | Nothing) =>
+    TyVar.equal(a.shown.var, b.shown.var)
+    || !String.equal(text_of_var(a.shown), text_of_var(b.shown))
+  };
+
+/* No primed name is free in the shown type: a prime is for a variable that the
+   type binds itself. */
+let has_no_free_prime = ({ bound_by, shown: { tag, _ }, _ }): bool =>
+  switch (bound_by) {
+  | Program => !Option.exists(tag, ~f=String.mem(_, '\''))
+  | Type
+  /* No type variables, and in scope there is no place of their names. */
+  | Builtin
+  | Nothing => true
+  };
 
 /* Whether each variable of [ty] reads as itself, and none has a tag, which is
    not in the text. */
@@ -1656,6 +1698,8 @@ let in_message = (ctx: Ctx.t, ty: Typ.t): option((string, Typ.t, Typ.t)) => {
 };
 
 let with_primes = QuickAndSlow.aim("types that need primes");
+let with_tags =
+  QuickAndSlow.aim(~minimum=100, "variables from outside that need a tag");
 
 let quantify = p => fst(ImplicitQuantification.quantify_pat(~ctx, p));
 
@@ -1757,7 +1801,8 @@ let tests = (
     ),
     law(
       ~quick=1,
-      "a shown type variable leads to where its name is written, if its binder is",
+      ~aims=[with_tags],
+      "a shown type variable leads to where its name is written, two never look alike, and none that is free has a prime",
       ~ill=false,
       p =>
       List.for_all(
@@ -1765,8 +1810,52 @@ let tests = (
         ~f=text => {
           let e = AtOnce.exp(text);
           let written = names_written(e);
-          List.for_all(shown_by_scope(e), ~f=((ctx, tys)) =>
-            lead_to(written, ctx, uses_in(ctx, tys))
+          let says = (property, use, holds) =>
+            holds
+            || QCheck.Test.fail_reportf(
+                 "%s: %s (%s)",
+                 property,
+                 text_of_var(use.shown),
+                 TyVar.show(use.shown.var),
+               );
+          List.for_all(
+            shown_by_scope(e),
+            ~f=((ctx, tys)) => {
+              let uses = uses_in(ctx, tys);
+              /* One of each look, to compare the others with. */
+              let looks = Hashtbl.create((module String));
+              List.for_all(
+                uses,
+                ~f=use => {
+                  if (Poly.equal(use.bound_by, Program)
+                      && Option.is_some(use.shown.tag)) {
+                    QuickAndSlow.reach(with_tags);
+                  };
+                  let alike =
+                    switch (use.bound_by) {
+                    | Type => use
+                    | Program
+                    | Builtin
+                    | Nothing =>
+                      Hashtbl.find_or_add(
+                        looks, text_of_var(use.shown), ~default=() =>
+                        use
+                      )
+                    };
+                  says(
+                    "leads to no such name",
+                    use,
+                    leads_to_its_name(written, use),
+                  )
+                  && says("looks like another", use, look_apart(use, alike))
+                  && says(
+                       "is free and has a prime",
+                       use,
+                       has_no_free_prime(use),
+                     );
+                },
+              );
+            },
           );
         },
       )

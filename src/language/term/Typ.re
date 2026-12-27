@@ -790,6 +790,7 @@ let bind =
       name,
       in_term,
       id: TPat.rep_id(tp),
+      written_at: IdTagged.place(tp),
       kind,
       typ_kind,
     },
@@ -901,17 +902,22 @@ let shadows = (ctx: Ctx.t, tp: TPat.t, body: t): bool =>
    mention the name it shadows. */
 let bind_apart =
     (~typ_kind: TypKind.t=TypKind.Type, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
-  List.fold_left(TPat.tyvars_of(tp), ~init=ctx, ~f=(ctx, name) =>
-    Ctx.extend_tvar(
-      ctx,
-      {
-        kind: Abstract,
-        typ_kind,
-        name,
-        in_term: name,
-        id: Id.invalid,
-      },
-    )
+  List.fold_left(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
+    switch (TPat.tyvar_of_utpat(b)) {
+    | Some(name) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          kind: Abstract,
+          typ_kind,
+          name,
+          in_term: name,
+          id: Id.invalid,
+          written_at: IdTagged.place(b),
+        },
+      )
+    | None => ctx
+    }
   );
 
 /* ctx extended to read [body] under its binder [tp], with the binder and
@@ -1126,6 +1132,7 @@ let keep_written =
           name,
           in_term: name,
           id: TPat.rep_id(TPat.unwrap_parens(b)),
+          written_at: IdTagged.place(TPat.unwrap_parens(b)),
           kind,
           typ_kind: TypKind.of_param_count(arity),
         },
@@ -1385,6 +1392,7 @@ let rec below_binding =
             name,
             in_term: name,
             id,
+            written_at: IdTagged.place_of_id(id),
             kind: Singleton(Unknown(Internal) |> temp),
             typ_kind: TypKind.Type,
           },
@@ -1824,6 +1832,9 @@ type var_occurrence = {
   /* The id it is bound under there, a binder's being its own node's. None
      when nothing binds it. */
   bound_at: option(Id.t),
+  /* Where to look its name up in the program, if anywhere. None for one that a
+     `poly` in the type binds: its name is arbitrary, and stands for no place. */
+  written_at: option(Id.t),
   /* Whether nothing in the type binds it. */
   from_outside: bool,
   /* Whether its written name, read there, means another binding. */
@@ -1887,12 +1898,29 @@ let occurrences_among =
              node: TPat.rep_id(b),
              var,
              bound_at: Some(TPat.rep_id(b)),
+             written_at: IdTagged.place(b),
              from_outside: false,
              shadowed: false,
            }
          )
     );
   let bind = (ctx, tp: TPat.t) => bind_binders(ctx, TPat.binders_of(tp));
+  /* What the `poly` of these binders binds stands for no place. */
+  let quantified = (tp: TPat.t, found: list(var_occurrence)) => {
+    let ids = List.map(TPat.binders_of(tp), ~f=TPat.rep_id);
+    List.map(found, ~f=occurrence =>
+      !occurrence.from_outside
+      && Option.exists(
+           occurrence.bound_at,
+           ~f=List.mem(ids, ~equal=Id.equal),
+         )
+        ? {
+          ...occurrence,
+          written_at: None,
+        }
+        : occurrence
+    );
+  };
   let collect = (f: (list(var_occurrence) => unit) => unit) => {
     let found = ref([]);
     f(xs => found := [xs, ...found^]);
@@ -1912,6 +1940,8 @@ let occurrences_among =
           node: rep_id(ty),
           var,
           bound_at: Option.map(entry, ~f=({ id, _ }) => id),
+          written_at:
+            Option.bind(entry, ~f=({ written_at, _ }) => written_at),
           /* By the entry and not by its id, which can have been lost. */
           from_outside:
             Option.equal(
@@ -1928,8 +1958,9 @@ let occurrences_among =
     | Deferral
     | Label(_) => []
     | ProofOf(e) => occurrences_in_exp(ctx, e)
+    | Poly(tp, body) =>
+      quantified(tp, binders(tp) @ occurrences(bind(ctx, tp), body))
     | Rec(tp, body)
-    | Poly(tp, body)
     | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
     | Parens(ty)
     | Projector(_, ty)
@@ -2052,9 +2083,9 @@ type names = {
   taken: Lazy.t(String.Set.t),
   /* The primes of what the types do not bind themselves. */
   primes: Lazy.t(primes),
-  /* The sites that tags show, each with its written name. */
-  tagged: Lazy.t(Id.Map.t(string)),
-  site_tag: Lazy.t(Id.t => string),
+  /* The variables with tags, by the places that the tags show. */
+  tagged: Lazy.t(Id.Map.t(list(TyVar.t))),
+  site_tag: Lazy.t((TyVar.t, Id.t) => string),
 };
 
 let binding_of = ({ var, bound_at, _ }: var_occurrence): binding => (
@@ -2070,7 +2101,7 @@ let find_primes = (primes: primes, (x, id): binding): option(string) =>
   );
 
 /* [primes], and those of each of these occurrences that has none yet and is
-   shadowed without a [site]. */
+   shadowed and written nowhere, [site] giving the place of each. */
 let add_primes =
     (
       ~taken: string => bool,
@@ -2085,7 +2116,7 @@ let add_primes =
     ~f=(primes, occurrence) => {
       let binding = binding_of(occurrence);
       if (!occurrence.shadowed
-          || Option.is_some(Option.bind(occurrence.bound_at, ~f=site))
+          || Option.is_some(Option.bind(occurrence.written_at, ~f=site))
           || Option.is_some(find_primes(primes, binding))) {
         primes;
       } else {
@@ -2103,20 +2134,36 @@ let add_primes =
     },
   );
 
+let has_tag = (tagged: Id.Map.t(list(TyVar.t)), x: TyVar.t, id: Id.t): bool =>
+  Id.Map.find(tagged, id)
+  |> Option.exists(~f=List.mem(~equal=TyVar.equal, _, x));
+
 /* A tag shows the start of its site's id: three characters, or as many
-   more as tell apart the sites tagged under one written name. */
-let tag_of_sites = (tagged: Id.Map.t(string)): (Id.t => string) => {
+   more as tell apart the sites tagged under one written name. Two variables can
+   have one site: those of two `typfun`s that were inserted for one `poly`, one
+   in the other. The second has its number after the id, `a~441/2`. */
+let tag_of_sites =
+    (tagged: Id.Map.t(list(TyVar.t))): ((TyVar.t, Id.t) => string) => {
   let start = (len, id) => String.prefix(Id.to_string(id), len);
   let tells_apart = len =>
     !
       List.contains_dup(
-        List.map(Id.Map.to_alist(tagged), ~f=((id, written)) =>
-          written ++ "~" ++ start(len, id)
+        List.concat_map(Id.Map.to_alist(tagged), ~f=((id, xs)) =>
+          List.map(xs, ~f=TyVar.written)
+          |> List.dedup_and_sort(~compare=String.compare)
+          |> List.map(~f=written => written ++ "~" ++ start(len, id))
         ),
         ~compare=String.compare,
       );
   let rec from = len => tells_apart(len) ? len : from(len + 1);
-  start(from(3));
+  let start = start(from(3));
+  (x, id) => {
+    let earlier =
+      Id.Map.find(tagged, id)
+      |> Option.bind(~f=List.findi(~f=(_, y) => TyVar.equal(x, y)))
+      |> Option.value_map(~default=0, ~f=fst);
+    start(id) ++ (earlier == 0 ? "" : "/" ++ Int.to_string(earlier + 1));
+  };
 };
 
 let no_names: names = {
@@ -2129,11 +2176,6 @@ let no_names: names = {
   tagged: lazy(Id.Map.empty),
   site_tag: lazy(tag_of_sites(Id.Map.empty)),
 };
-
-/* A binder's id is a site only if the program holds it: not the temporary id,
-   nor a builtin's, nor an implicit quantifier's. */
-let site_of_id = (id: Id.t): option(Id.t) =>
-  Option.some_if(!Id.equal(id, Id.invalid) && !Id.is_implicit(id), id);
 
 /* The names of types with these occurrences where [ctx] is in scope, which are
    shown near those of [beside]. */
@@ -2165,10 +2207,9 @@ let names_of_occurrences =
   let own_tagged =
     lazy(
       List.filter_map(
-        Lazy.force(occurrences), ~f=({ var, bound_at, shadowed, _ }) =>
-        Option.bind(bound_at, ~f=site_of_id)
-        |> Option.filter(~f=_ => shadowed)
-        |> Option.map(~f=id => (id, TyVar.written(var)))
+        Lazy.force(occurrences), ~f=({ var, written_at, shadowed, _ }) =>
+        Option.filter(written_at, ~f=_ => shadowed)
+        |> Option.map(~f=id => (id, var))
       )
     );
   let tagged =
@@ -2176,8 +2217,12 @@ let names_of_occurrences =
       List.fold(
         Lazy.force(own_tagged),
         ~init=Lazy.force(beside.tagged),
-        ~f=(tagged, (id, written)) =>
-        Id.Map.set(tagged, ~key=id, ~data=written)
+        ~f=(tagged, (id, x)) =>
+        has_tag(tagged, x, id)
+          ? tagged
+          : Id.Map.update(tagged, id, ~f=xs =>
+              Option.value(xs, ~default=[]) @ [x]
+            )
       )
     );
   {
@@ -2194,7 +2239,7 @@ let names_of_occurrences =
              );
         add_primes(
           ~taken=name => Set.mem(Lazy.force(taken), name),
-          ~site=site_of_id,
+          ~site=Option.some,
           Lazy.force(beside.primes),
           of_ctx @ free,
         );
@@ -2202,8 +2247,8 @@ let names_of_occurrences =
     tagged,
     site_tag:
       lazy(
-        List.for_all(Lazy.force(own_tagged), ~f=((id, _)) =>
-          Id.Map.mem(Lazy.force(beside.tagged), id)
+        List.for_all(Lazy.force(own_tagged), ~f=((id, x)) =>
+          has_tag(Lazy.force(beside.tagged), x, id)
         )
           ? Lazy.force(beside.site_tag) : tag_of_sites(Lazy.force(tagged))
       ),
@@ -2221,8 +2266,8 @@ let show_vars_in_displayed =
       ctx,
       lazy(List.concat_map(tys, ~f=occurrences)),
     );
-  /* How each of a type's variables shows, [site] giving where the program
-     binds what the type or ctx binds under an id. */
+  /* How each of a type's variables shows, [site] giving the place that an id in
+     the type stands for. */
   let show =
       (~site: Id.t => option(Id.t), occurrences: list(var_occurrence))
       : list((Id.t, shown_var)) => {
@@ -2238,7 +2283,7 @@ let show_vars_in_displayed =
     List.map(
       occurrences,
       ~f=occurrence => {
-        let site = Option.bind(occurrence.bound_at, ~f=site);
+        let site = Option.bind(occurrence.written_at, ~f=site);
         (
           occurrence.node,
           {
@@ -2248,7 +2293,7 @@ let show_vars_in_displayed =
               switch (occurrence.shadowed, site) {
               | (false, Some(_) | None) => None
               | (true, Some(id)) =>
-                Some("~" ++ Lazy.force(names.site_tag, id))
+                Some("~" ++ Lazy.force(names.site_tag, occurrence.var, id))
               | (true, None) =>
                 find_primes(Lazy.force(primes), binding_of(occurrence))
               },
@@ -2288,7 +2333,7 @@ let show_vars_in_displayed =
     /* A repeated binder's site is that of the binder it repeats. */
     let site = id => {
       let id = Option.value(Id.Map.find(repeats, id), ~default=id);
-      Id.Set.mem(minted^, id) ? None : site_of_id(id);
+      Option.some_if(!Id.Set.mem(minted^, id), id);
     };
     (ty, Id.Map.of_list(show(~site, occurrences(ty))));
   };
@@ -2719,6 +2764,7 @@ let extend_alias =
       name,
       in_term: name,
       id,
+      written_at: IdTagged.place_of_id(id),
       kind: Singleton(ty),
       typ_kind,
     },

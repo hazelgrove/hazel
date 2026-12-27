@@ -2695,6 +2695,7 @@ let renamed_binder_tests = (
                           name: TyVar_Util.renamed("y", 1),
                           in_term: TyVar.of_written("y"),
                           id: TPat.rep_id(tp),
+                          written_at: IdTagged.place_of_id(TPat.rep_id(tp)),
                           kind: Abstract,
                           typ_kind: TypKind.Type,
                         },

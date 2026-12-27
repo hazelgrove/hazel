@@ -410,16 +410,12 @@ let tests = [
         )
       ),
       test_case(
-        "each binding shadowed inside a type is tagged where it is shadowed",
+        "each binding shadowed inside a type has primes where it is shadowed",
         `Quick,
         () =>
         reports(
           "(typfun T -> fun (a : T) -> typfun T -> fun (b : T) -> typfun T -> fun (c : T) -> (a, b, c)) : Int",
-          "inconsistent type poly T -> T -> (poly T -> T -> (poly T -> T -> (T"
-          ++ tag
-          ++ ", T"
-          ++ tag
-          ++ ", T)))$",
+          "inconsistent type poly T -> T -> (poly T -> T -> (poly T -> T -> (T', T'', T)))$",
         )
       ),
       test_case(
@@ -715,10 +711,6 @@ let tests = [
             "Expecting elements to have consistent types but got types: a -> a, ? -> ?",
           );
           says(
-            "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in h(x) in 1 in f",
-            "Expecting type a' but got inconsistent type a''",
-          );
-          says(
             "(typfun a -> fun (x : a) -> x)(1)",
             "This has type poly a -> a -> a; it needs a type argument, e.g. e@<Int>",
           );
@@ -852,12 +844,30 @@ let tests = [
         ),
       ),
       test_case(
-        "a tag has three characters beside a variable that nobody bound",
+        "variables of the definitions around have tags, and no primes",
+        `Quick,
+        () => {
+          reports(
+            "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in h(x) in 1 in f",
+            "Expecting type a"
+            ++ tag
+            ++ " but got inconsistent type a"
+            ++ tag
+            ++ "$",
+          );
+          reports(
+            "let f = fun (x : a) -> type a = Bool in let n : Int = x in n in f",
+            "Expecting type Int but got inconsistent type a" ++ tag ++ "$",
+          );
+        },
+      ),
+      test_case(
+        "variables of three definitions have tags of three characters",
         `Quick,
         () =>
         reports(
           "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> let h : poly b -> b -> Int = typfun b -> fun u -> type a = Bool in type b = Bool in let z : Int = (x, y, u) in z in 1 in 1 in f",
-          "(a', a'', b~[0-9a-f][0-9a-f][0-9a-f])$",
+          "(a~[0-9a-f][0-9a-f][0-9a-f], a~[0-9a-f][0-9a-f][0-9a-f], b~[0-9a-f][0-9a-f][0-9a-f])$",
         )
       ),
     ],
