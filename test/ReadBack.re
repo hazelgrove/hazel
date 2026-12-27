@@ -5,7 +5,6 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
-open Base;
 open EditingPrelude;
 
 let exp_to_segment_settings = ExpToSegment.Settings.editable(~inline=true);
@@ -62,101 +61,9 @@ let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {
 /* Whether some tile in the term is missing a shard. */
 let is_incomplete = some_annotation(~f=ann => !List.is_empty(ann.incomplete));
 
-/* Whether a hole is joined by a keyword that continues a form (`in`,
-   `then`, `end`). The reader pairs it with an enclosing form that uses
-   it, even across parens (`let _ = (1 in 2) in 3` reads as an unfinished
-   `let`), so no text reads back as the hole.
-   TODO(#2856): check that these read back, not only that they don't
-   crash. */
-let has_stray_keyword = {
-  let keywords =
-    List.concat_map(Form.forms, ~f=((_, def: Form.def)) =>
-      switch (def.label) {
-      | [_, ...rest] => List.filter(rest, ~f=Token.is_potential_operand)
-      | [] => []
-      }
-    );
-  some_annotation(~f=ann =>
-    switch (ann.lexeme) {
-    | Some(l) => List.mem(keywords, l, ~equal=String.equal)
-    | None => false
-    }
-  );
-};
-
 /* Load text through PersistentZipper, trying the fast parser first. */
 let reprint = (text: string): option(string) =>
   Typed.read(text) |> Option.map(~f=defensive_print);
-
-/* Whether a hole's later piece prints opening with `(`. The reader takes
-   that paren as an argument to the piece before it, on any line, so no
-   text reads back as the hole. Evaluation makes these: it substitutes
-   `(1, 2)` for `x` in a hole `w x`.
-   TODO(#2856): check that these read back, not only that they don't
-   crash. */
-let rec paren_after_hole_piece = (seg: Segment.t): bool =>
-  switch (seg) {
-  | [] => false
-  | [Grout({ shape: Concave, _ }), ...rest] =>
-    let opens_paren =
-      switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
-      | [Tile(t), ..._] =>
-        switch (Tile.label(t)) {
-        | [token, ..._] => String.is_prefix(token, ~prefix="(")
-        | [] => false
-        }
-      | []
-      | [Grout(_) | Secondary(_) | Projector(_), ..._] => false
-      };
-    opens_paren || paren_after_hole_piece(rest);
-  | [Tile(t), ...rest] =>
-    List.exists(t.children, ~f=paren_after_hole_piece)
-    || paren_after_hole_piece(rest)
-  | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
-    paren_after_hole_piece(rest)
-  };
-
-/* Whether a module has an item that is a hole without an expression in it. The reader splits a hole that holds items into its items, so
-   that they still bind (MakeTerm.flatten_mod), and a piece of another sort
-   left between them (the type `SInt` of `{ let x = 9 : w SInt }`) becomes
-   an item of its own, as `Void ... ()` does in `{ type t = w Void ... () }`.
-   Alone after a `;` its print reads back as an expression, so no text reads
-   back as that item. In a signature it is a labeled entry (`x !!! = ()` in
-   `{ a x !!! = () }`), whose `=` after a `;` is no entry's.
-   TODO: check that these read back, not only that they don't crash. */
-/* Only the two shapes above lose their sort here. For every other item
-   continue into its children to check nested modules and signatures. */
-let has_split_piece = (e: Exp.t): bool => {
-  let found = ref(false);
-  let _ =
-    Exp.map_term(
-      ~f_mod=
-        (continue, item: Mod.t) => {
-          switch (item.term) {
-          | ModExp({ term: MultiHole([_, ..._] as pieces), _ })
-              when
-                !
-                  List.exists(pieces, ~f=piece =>
-                    Option.is_some(Any.is_exp(piece))
-                  ) =>
-            found := true
-          | _ => ()
-          };
-          continue(item);
-        },
-      ~f_sig=
-        (continue, item: Sig.t) => {
-          switch (item.term) {
-          | MultiHole([Exp({ term: Tuple([Labeled(_)]), _ })]) =>
-            found := true
-          | _ => ()
-          };
-          continue(item);
-        },
-      e,
-    );
-  found^;
-};
 
 /* Whether what was typed is still there in the print of what was read: the
    typed text's characters, in order, all occur in it. Spaces, parens and
@@ -191,18 +98,15 @@ let typed_text_survives = (~typed: string, printed: string): bool => {
    A form missing a delimiter is completed by where its line breaks and
    indentation put the closer, and Defensive printing doesn't keep layout,
    so its first print may group it otherwise: that is the completion
-   reading layout as it should. For these, and the kinds of hole above
-   that don't read back, only the no-crash half is checked. */
+   reading layout as it should. For these only the no-crash half is
+   checked. */
 let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
   let text = defensive_print(term);
   switch (Typed.read(text)) {
   | None => QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
   | Some(reread) =>
     let text' = defensive_print(reread);
-    if (is_incomplete(term)
-        || has_stray_keyword(term)
-        || paren_after_hole_piece(exp_to_segment(term))
-        || has_split_piece(term)) {
+    if (is_incomplete(term)) {
       /* TODO(#2856): from the first print on, check that reading and
          printing again holds still. Case rules in an unclosed paren don't
          yet. */
@@ -240,14 +144,12 @@ let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
            )
       )
       /* From the reprint on, the text holds still exactly, unless the
-         second read is itself of a kind whose reprints don't yet (above). */
+         second read is itself missing a delimiter (above). */
       && (
         switch (reprint(text')) {
         | Some(text'') =>
           String.equal(text', text'')
           || is_incomplete(reread)
-          || has_stray_keyword(reread)
-          || paren_after_hole_piece(exp_to_segment(reread))
           || QCheck.Test.fail_reportf(
                "Reprinted %s a second time as %s",
                text',
