@@ -119,18 +119,53 @@ let evaluate = (samples, label, ~prev=IncrEval.empty, st: CachedStatics.t) => {
   };
 };
 
-/* Keep the primed program's ids through the action and the next pass.
-   Only an edit requires another evaluation. */
+/* Editor.Update.update already has both caches when it calls Perform.go.
+   In particular, refresh them between the two keystrokes outside the count. */
+let perform = (samples, label, z, statics, syntax, action) =>
+  stage(samples, label, () =>
+    switch (
+      Perform.go(
+        ~settings,
+        ~statics,
+        ~syntax,
+        ~root=Exp,
+        action,
+        {
+          zipper: z,
+          col_target: None,
+        },
+      )
+    ) {
+    | Ok(z) => z
+    | Error(_) => failwith("hazel_bench: an editor action failed")
+    }
+  );
+
 let program_benches = (label, n) => {
   let text = let_chain(n);
-  let action = (name, actions, edited) => {
+  let action = (name, ~edited) => {
     name: label ++ "/" ++ name,
     run: samples => {
       let z = fresh_copy(zipper_of(text));
       let st = statics(z);
-      ignore(syntax(z, st));
+      let syn = syntax(z, st);
       let prev = edited ? evaluate(samples, "eval", st) : IncrEval.empty;
-      let changed = stage(samples, "action", () => perform(z, actions));
+      let changed =
+        if (edited) {
+          let z =
+            perform(
+              samples,
+              "delete",
+              z,
+              st,
+              syn,
+              Destruct(Local(Left, ByChar)),
+            );
+          let st = statics(z);
+          perform(samples, "insert", z, st, syntax(z, st), Insert("1"));
+        } else {
+          perform(samples, "action", z, st, syn, Move(Local(Left, ByChar)));
+        };
       let after = pipeline(samples, changed);
       if (edited) {
         ignore(evaluate(samples, "re-eval", ~prev, after));
@@ -139,8 +174,8 @@ let program_benches = (label, n) => {
   };
   [
     cold(label, text),
-    action("move", move, false),
-    action("edit", edit, true),
+    action("move", ~edited=false),
+    action("edit", ~edited=true),
   ];
 };
 
@@ -185,7 +220,15 @@ let paste_bench = (label, left, right, n) => {
     name: "paste/" ++ label ++ string_of_int(n),
     run: samples => {
       let z = Zipper.init();
-      let pasted = stage(samples, "paste", () => perform(z, [Paste(text)]));
+      let pasted =
+        perform(
+          samples,
+          "paste",
+          z,
+          CachedStatics.empty,
+          CachedSyntax.init(z),
+          Paste(text),
+        );
       ignore(
         stage(samples, "makeTerm", () =>
           MakeTerm.from_zip_for_sem(pasted, ~root=Exp)
@@ -320,6 +363,12 @@ let () = {
     | Some(sub) => List.filter(b => contains(~sub, b.name), benches)
     | None => benches
     };
+  /* As in scaling.check, let a tiny program pay for process-wide setup.
+     The measured programs still have fresh ids and cold memo tables. */
+  if (counting) {
+    let tiny = cold("warmup", let_chain(2));
+    tiny.run(ref([]));
+  };
   let results =
     List.concat_map(
       b => {

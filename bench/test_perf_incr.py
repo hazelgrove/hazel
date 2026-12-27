@@ -227,9 +227,19 @@ class PerfWork(unittest.TestCase):
                 return result["blocks"]
             first = count("base")
             self.assertEqual(first, count("head"))
+            # Preparing an unrelated program first used to remove 39% of
+            # rich statics. Allow for different syntax ids and hash paths.
+            prepared = subprocess.run(
+                ["node", "--expose-gc", "--stack-size=8192", "-r", perf_report.COUNTER,
+                 js, "--filter", "rich", "--eval-bench", str(Path(__file__).with_name("eval-bench.hz"))],
+                capture_output=True, check=True)
+            warm = json.loads(prepared.stdout)["blocks"]
+            for stage in ("rich/cold/read", "rich/cold/statics"):
+                self.assertAlmostEqual(first[stage], warm[stage], delta=first[stage] * 0.1)
         for name in ["rich/cold/statics", "rich/tydi/completion", "let100/cold/read",
                      "let100/cold/makeTerm", "let100/cold/syntax", "let100/move/action",
-                     "let100/edit/action", "let100/edit/eval", "let100/edit/re-eval"]:
+                     "let100/edit/delete", "let100/edit/insert",
+                     "let100/edit/eval", "let100/edit/re-eval"]:
             self.assertGreater(first[name], 100, name)
 
     @unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")

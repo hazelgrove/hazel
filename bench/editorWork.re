@@ -81,33 +81,6 @@ let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
     z,
   );
 
-let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
-  List.fold_left(
-    (z, a) =>
-      switch (
-        Perform.go(
-          ~settings,
-          ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
-          ~root=Exp,
-          a,
-          {
-            zipper: z,
-            col_target: None,
-          },
-        )
-      ) {
-      | Ok(z) => z
-      | Error(_) => failwith("editorWork: an editor action failed")
-      },
-    z,
-    actions,
-  );
-
-let move: list(Action.t) = [Move(Local(Left, ByChar))];
-/* the trailing `+ 0` becomes `+ 1` */
-let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
-
 /* Preload scaling/count_work.js before the bundle. Use a JS number here
    so a long evaluation cannot wrap at the OCaml integer limit. */
 let take_work = (): float =>

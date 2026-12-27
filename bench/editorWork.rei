@@ -9,7 +9,4 @@ let statics:
   (~settings: Language.CoreSettings.t=?, ~is_dynamic_term: bool=?, Zipper.t) =>
   CachedStatics.t;
 let syntax: (Zipper.t, CachedStatics.t) => CachedSyntax.t;
-let perform: (Zipper.t, list(Action.t)) => Zipper.t;
-let move: list(Action.t);
-let edit: list(Action.t);
 let take_work: unit => float;
