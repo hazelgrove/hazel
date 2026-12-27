@@ -172,9 +172,10 @@ let folded_entry_or_label = (text: string): bool => {
 };
 
 /* `editor_keeps_the_text`, where a line ends inside a string or a quoted label.
-   KNOWN FAILURE, on dev too: the editor closes each quote as it is typed, so
-   `"a`, a new line and `b"` gets quotes that are not in the text. The editor
-   itself writes no such text. */
+   KNOWN FAILURE: the editor closes each quote as it is typed, and has no string
+   over two lines, so `"a`, a line end and `b"` get quotes that are not in the
+   text. The editor writes such a line end as `\n`. On dev the fast parser read
+   one string there; since #2888 it leaves the text to the editor. */
 let quote_left_open = (text: string): bool => {
   let quote =
     List.fold(
@@ -515,7 +516,16 @@ let arb_text = (~fuel=?, ()) => {
         (1, pure("")),
         (
           1,
-          oneof_list(["\n", "\r\n", "  ", "\t", "\n\t", " # c # ", "#c#"]),
+          oneof_list([
+            "\n",
+            "\r",
+            "\r\n",
+            "  ",
+            "\t",
+            "\n\t",
+            " # c # ",
+            "#c#",
+          ]),
         ),
       ]);
     let+ gaps = list_size(pure(List.length(tokens)), gap);
@@ -585,6 +595,10 @@ let found = [
       "x=-\"a\tb\"",
       "x=-1 #a\tb#",
     ],
+  ),
+  (
+    "every kind of line end",
+    ["let x=-1 in\rx + 2", "let x=-1 in\r\nx + 2", "x\r+ 1"],
   ),
   (
     "a name with a character that the editor takes for no letter",
@@ -698,16 +712,6 @@ let found = [
     ],
   ),
   (
-    "an invalid token before an argument or `-`",
-    [
-      "case 1 | y => ^o^(1) end",
-      "case 1 | y => ^o^() end",
-      "case 1 | y => 2 + ^o^(1) end",
-      "case x . ^o^ (1) | y => 1 end",
-      "case ^o^ - 1 end",
-    ],
-  ),
-  (
     "tokens the editor joins without a gap",
     [
       "x=-1",
@@ -813,6 +817,16 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "an invalid token before an argument or `-`",
+    [
+      "case 1 | y => ^o^(1) end",
+      "case 1 | y => ^o^() end",
+      "case 1 | y => 2 + ^o^(1) end",
+      "case x . ^o^ (1) | y => 1 end",
+      "case ^o^ - 1 end",
+    ],
+  ),
   (
     "names of other alphabets, of either case",
     ["let é = 1 in é", "Ćtr", "Été(1)", "let 日本 = 1 in 日本", "^é"],

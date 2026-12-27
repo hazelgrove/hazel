@@ -185,12 +185,10 @@ let left_pat = function
 type exp_end =
   | Ascription of typ
   | BodyAfterIn (* of `let`, and of every other form with an `in` *)
-  | InvalidOperand
   | OtherExp
 
 let rec exp_end = function
   | Asc (_, t) -> Ascription t
-  | InvalidExp _ -> InvalidOperand
   | Let (_, _, _) | Theorem (_, _, _) | Use (_, _) | TyAlias (_, _, _)
   | ModuleExp (_, _, _) | Filter (_, _, _) -> BodyAfterIn
   | BinExp (_, _, e) | BinHole (_, e) | UnOp (_, e) | Cons (_, e)
@@ -201,46 +199,27 @@ let rec exp_end = function
   | ListExp _ | TupleExp _ | ProofObject _ | CaseExp (_, _) | Label _
   | ExplicitNonlabel | ApExp (_, _) | EmptyHole | BuiltinFun _ | Undefined
   | Test _ | HintedTest (_, _) | Deferral | TypAp (_, _)
-  | DynamicErrorHole (_, _) | IndicationExp _ | Module _ -> OtherExp
+  | InvalidExp _ | DynamicErrorHole (_, _) | IndicationExp _ | Module _ -> OtherExp
 
 (* An expression left of an infix operator: as left_pat. *)
 let left_exp e =
   match exp_end e with
   | Ascription t when open_for_colon t -> give_up ()
-  | Ascription _ | BodyAfterIn | InvalidOperand | OtherExp -> e
+  | Ascription _ | BodyAfterIn | OtherExp -> e
 
-(* An expression before a type argument. After a bare ascription the editor
-   reads that as more of the type: `x : A@<B>`. *)
+(* An expression before an argument. After a bare ascription the editor reads
+   that as more of the type: `x : A@<B>`, `x : A(1)`. *)
 let after_asc e =
   match exp_end e with
   | Ascription _ -> give_up ()
-  | BodyAfterIn | InvalidOperand | OtherExp -> e
-
-(* An expression before `-`. An invalid token and what follows it are one
-   operand or two to the editor, by where they stand. *)
-let before_minus e =
-  match exp_end e with
-  | InvalidOperand -> give_up ()
-  | Ascription _ | BodyAfterIn | OtherExp -> left_exp e
-
-(* An expression before an argument: as before `-` and a type argument. *)
-let before_arg e = after_asc (before_minus e)
-
-let bin_exp e1 op e2 =
-  match op with
-  | IntOp Minus -> BinExp (before_minus e1, op, e2)
-  | IntOp
-      ( Plus | Times | Power | Divide | LessThan | LessThanOrEqual
-      | GreaterThan | GreaterThanOrEqual )
-  | FloatOp _ | StringOp _ | BoolOp _ | PolyOp _ ->
-      BinExp (left_exp e1, op, e2)
+  | BodyAfterIn | OtherExp -> e
 
 (* Expressions around a `⧖`. After a bare ascription the editor reads what
    follows as a type, `1 : Int ⧖ y`. *)
 let hole_exp e1 e2 =
   match exp_end e1 with
   | Ascription _ -> give_up ()
-  | BodyAfterIn | InvalidOperand | OtherExp -> BinHole (e1, e2)
+  | BodyAfterIn | OtherExp -> BinHole (e1, e2)
 
 (* The entries of a list or tuple. A body after `in` takes in the comma after
    it: `[let x = 1 in x, 2]` holds one element. *)
@@ -248,7 +227,7 @@ let entries es =
   List.iter (List.drop_last es |> Option.value ~default:[]) ~f:(fun e ->
       match exp_end e with
       | BodyAfterIn -> give_up ()
-      | Ascription _ | InvalidOperand | OtherExp -> ());
+      | Ascription _ | OtherExp -> ());
   es
 
 (* An expression as a module's member. The editor reads a member that starts
@@ -514,7 +493,7 @@ program:
     | s = stringOp { s }
 
 binExp:
-    | e1 = exp; b = binOp; e2 = exp { bin_exp e1 b e2 }
+    | e1 = exp; b = binOp; e2 = exp { BinExp (left_exp e1, b, e2) }
 
 /* Identifiers in expression, pattern, and expression/pattern-label positions:
    type-position-only keywords (`abs`, `poly`, `rec`) lex as their own tokens
@@ -906,11 +885,11 @@ exp:
     | UNIT { TupleExp([]) }
     | c = case { c }
     | OPEN_SQUARE_BRACKET; e = separated_list(COMMA, exp); CLOSE_SQUARE_BRACKET { ListExp(entries e) }
-    | f = exp; OPEN_PAREN; a = exp; CLOSE_PAREN { ApExp(before_arg f, a) }
-    | f = exp; OPEN_PAREN; a = tupExpEntry; COMMA; tl = separated_nonempty_list(COMMA, tupExpEntry); CLOSE_PAREN { ApExp(before_arg f, TupleExp(entries (a :: tl))) }
+    | f = exp; OPEN_PAREN; a = exp; CLOSE_PAREN { ApExp(after_asc f, a) }
+    | f = exp; OPEN_PAREN; a = tupExpEntry; COMMA; tl = separated_nonempty_list(COMMA, tupExpEntry); CLOSE_PAREN { ApExp(after_asc f, TupleExp(entries (a :: tl))) }
     | e1 = exp; PIPELINE; e2 = exp { PipelineExp(left_exp e1, e2) }
-    | f = exp; UNIT { ApExp(before_arg f, TupleExp([])) }
-    | f = exp; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(before_arg f, TupleExp([TupLabel(exp_label(l), e)])) }
+    | f = exp; UNIT { ApExp(after_asc f, TupleExp([])) }
+    | f = exp; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(after_asc f, TupleExp([TupLabel(exp_label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
     | THEOREM; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Theorem(i, e1, e2) } %prec LET_EXP
     | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP

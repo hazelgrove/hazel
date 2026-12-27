@@ -1505,17 +1505,6 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "an ascribed expression as a module's member",
           ["{ let y = 1; x : A }"],
         ),
-        /* In a case rule the editor makes a hole of two pieces of the token and
-           its argument, though elsewhere it reads an application. #2888 has it
-           read one here too. */
-        gives_up_on_each_test(
-          "an invalid token applied",
-          [
-            "case 1 | y => ^o^(1) end",
-            "case 1 | y => ^o^() end",
-            "case 1 | y => 2 + ^o^(1) end",
-          ],
-        ),
         agrees_on_each_test(
           "a type function applied",
           [
