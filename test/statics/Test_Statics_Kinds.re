@@ -471,9 +471,8 @@ module Gen = {
     entries: [],
   };
 
-  /* In a quick case concentrate on one declaration or annotation.
-     A signature puts both uses of a member in that single annotation.
-     Exercise erasure in each proper position also when little is drawn. */
+  /* Exercise an earlier binding at its declared kind, including
+     parameterized exports whose kind comes from a projection. */
   let short_program = (~wild, rs) => {
     let env = empty(wild);
     let t = typ(env, Type, 2 + int_bound(4, rs), rs);
@@ -482,10 +481,23 @@ module Gen = {
     | 0 when wild => [Annotation(List(ill))]
     | 1 when wild => [Annotation(Arrow(Int, ill))]
     | 2 when wild => [Annotation(Tuple(ill, Int))]
-    | 3 when wild => [Annotation(Sum([ill]))]
+    | 3
+    | 8 when wild => [Annotation(Sum([ill]))]
     | 4 => [Annotation(family(t, rs))]
-    | 5
-    | 6 => [fst(item(env, rs))]
+    | (5 | 6 | 7) as choice =>
+      let (d, _) = decl(~pool=["T"], env, rs);
+      let (first, fn): (item, ty) =
+        choice == 5
+          ? (Alias(d), Var(d.name))
+          : (Module("M", [d]), Entry(Var("M"), d.name));
+      let rec use = (fn: ty, kind: TypKind.t) =>
+        switch (kind) {
+        | Arrow(ks, result) =>
+          use(Ap(fn, List.map(ks, ~f=_ => Some(Int))), result)
+        | Type => [Annotation(fn)]
+        | Unknown => [] /* The kind of a loop is not known. */
+        };
+      [first, ...use(fn, d.kind)];
     | _ => [Annotation(t)]
     };
   };
