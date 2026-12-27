@@ -1195,6 +1195,17 @@ let invalid_input_tests = (
         );
       },
     ),
+    test_case("A literal after an ascribed pattern stays separate", `Quick, () =>
+      List.iter(
+        ["fun x y:Int 1 -> x", "case x | ^_^ true:() \"s\" => x"], ~f=text =>
+        check(
+          bool,
+          text,
+          true,
+          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+        )
+      )
+    ),
     ...typed_invalid_forms,
   ],
 );

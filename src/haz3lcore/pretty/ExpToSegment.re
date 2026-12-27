@@ -805,6 +805,19 @@ let paren_typ_assoc_at =
 let rec starts_in_type = (piece: Any.t): bool =>
   switch (piece) {
   | Typ(_) => true
+  /* A literal that cannot be a type reads the same after one, in
+     patterns as in expressions. A leading minus can still bind. */
+  | Exp({ term: Atom(a), _ })
+  | Pat({ term: Atom(a), _ })
+      when external_precedence(piece) == Precedence.max =>
+    switch (a) {
+    | Bool(_) => false
+    | Int(_)
+    | SInt(_)
+    | Nat(_)
+    | Float(_)
+    | String(_) => true
+    }
   | Exp(e) =>
     switch (e.term) {
     | BinOp(_, l, _)
@@ -822,16 +835,13 @@ let rec starts_in_type = (piece: Any.t): bool =>
     /* A list molded at type sort keeps its body as a single type
        inside an expression hole (MakeTerm.exp_term). */
     | ListLit(([{ term: MultiHole([Typ(_)]), _ }], _)) => true
-    /* A literal is no type, so it reads the same after one (`x:Int  2`). */
-    | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | String(_)) =>
-      external_precedence(Exp(e)) == Precedence.max
     | MultiHole([])
     | ListLit(_)
     | Invalid(_)
     | EmptyHole
     | Deferral(_)
     | Undefined
-    | Atom(Bool(_))
+    | Atom(_)
     | DrvQuote(_)
     | Constructor(_)
     | LabelLit(_)
