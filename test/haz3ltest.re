@@ -10,6 +10,9 @@ Stdlib.Printexc.register_printer(exn => {
 let suites =
   SuiteRunner.prepare(
     [
+      /* Starting precise call counts makes V8 discard optimized code.
+         Count before the other suites have warmed up the whole bundle. */
+      ("Statics.Modules.Work", [Test_Statics_Modules.export_calls]),
       Test_LazyHydration.tests,
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,

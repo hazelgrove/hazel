@@ -1546,7 +1546,6 @@ let tests = (
   last_bindings
   @ [
     /* Well-typed tests (Sections A, B) */
-    export_calls,
     test_empty_module,
     test_single_binding,
     test_multiple_bindings,
