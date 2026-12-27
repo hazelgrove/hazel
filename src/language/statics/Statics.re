@@ -2036,12 +2036,14 @@ and uexp_to_info_map_core =
                );
           let (hint_elab, m) =
             in_program(
-              hint_elab =>
+              /* Replace the whole hint at its own id, including any cast
+                 that statics inserted around it. */
+              hint =>
                 {
-                  ...hint_elab,
+                  ...hint,
                   term: EmptyHole,
                 },
-              hint_elab,
+              hint.user_term,
               m,
             );
           (

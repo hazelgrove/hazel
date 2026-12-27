@@ -69,6 +69,7 @@ let forms = () =>
   List.iter(
     [
       "1 2 3",
+      "hint ?=(), ^x test _ end",
       "hint \"a\" ++ \"b\" test true end",
       "let y = 1 in proof_object y == 3 end",
       "let f = ((fun x -> x) : Int -> Int) in f",
