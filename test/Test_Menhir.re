@@ -1394,6 +1394,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           ],
         ),
         gives_up_on_each_test(
+          "a later hole still sees an earlier ascription",
+          [
+            "x : A ⧖ y ⧖ (x)",
+            "let x : ^o^ ⧖ 1 ⧖ y = 1 in x",
+            "fun x : ^o^ ⧖ 1 ⧖ y -> x",
+          ],
+        ),
+        gives_up_on_each_test(
           "a hole after an invalid token in a type",
           [
             "let x : ^o^ ⧖ C = 1 in 2",
