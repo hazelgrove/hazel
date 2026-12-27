@@ -339,7 +339,7 @@ and drv_to_info_map =
   let quoted = ref([]);
   let rec go = (drv: Drv.Any.t, m, ~sort: DrvSort.t) => {
     let add = info => add_info(Drv.Any.ids(drv), InfoDrv(info));
-    let info = DrvInfo.derived(drv, ~ancestors, ~sort);
+    let info = DrvInfo.derived(drv, ~ctx, ~ancestors, ~sort);
     let add_quote = (x, m) => {
       quoted :=
         [
@@ -1440,6 +1440,8 @@ and uexp_to_info_map_core =
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
         ~syn_ty=e.syn_ty,
+        /* What is inside is marked. */
+        ~mark_mismatch=false,
         ~marks=[],
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
@@ -1451,6 +1453,8 @@ and uexp_to_info_map_core =
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
         ~syn_ty=e.syn_ty,
+        /* What is inside is marked. */
+        ~mark_mismatch=false,
         ~marks=[],
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
@@ -3126,9 +3130,9 @@ and uexp_to_info_map_core =
         };
       /* Inject module type exports into body context */
       let p_ana_ctx =
-        switch (ModuleHelpers.single_bound_var(p)) {
+        switch (Pat.only_binding(p)) {
         | None => p_ana_ctx
-        | Some(name) =>
+        | Some({ name, id }) =>
           switch (
             ModuleHelpers.definition_type_exports(
               ctx,
@@ -3141,7 +3145,7 @@ and uexp_to_info_map_core =
             Typ.extend_alias(
               p_ana_ctx,
               TyVar.of_written(name),
-              Pat.rep_id(p),
+              id,
               exports_ty,
             )
           }
@@ -5821,7 +5825,7 @@ and utpat_to_info_map =
      `duplicate_binders`: names bound more than once by the enclosing
      binder list (`poly a, a`) or alias head (`type E(a, a)`); a `Var`
      among them is marked, as duplicate pattern variables are. */
-  let ids = IdTagged.ids(utpat);
+  let ids = IdTagged.(own_ids(ids(utpat)));
   let term = IdTagged.term_of(utpat);
   let rec status_for_node =
           (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
@@ -5983,6 +5987,7 @@ and utpat_to_info_map =
                   name,
                   in_term: name,
                   id: TPat.rep_id(param),
+                  written_at: TPat.place_of_name(param),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
@@ -6027,6 +6032,7 @@ and utpat_to_info_map =
                   name,
                   in_term: name,
                   id: TPat.rep_id(tp),
+                  written_at: TPat.place_of_name(tp),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
