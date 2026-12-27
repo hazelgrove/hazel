@@ -1144,19 +1144,22 @@ let match_entries =
   (matched, tys, fits_without_unexpected);
 };
 
-/* Apply inferred_label to an info record and update the map if needed.
-   Works for both exp and pat by taking updater functions. */
+/* Record the label inferred for an entry, in its info and in the map. */
 let apply_inferred_label_exp =
     (~inferred_label: option(string), info: Info.exp, m: Map.t)
     : (Info.exp, Map.t) =>
   switch (inferred_label) {
   | Some(_) =>
-    let info = {
+    let labeled = (info: Info.exp) => {
       ...info,
       inferred_label,
     };
-    let m = Map.replace_exp(Exp.info_ids(info.user_term), info, m);
-    (info, m);
+    /* An entry that was lifted into a tuple of one label is recorded as
+       written, with its marks, which `info`, of the tuple, does not have. */
+    (
+      labeled(info),
+      Map.update_exp(~default=info, Exp.rep_id(info.user_term), labeled, m),
+    );
   | None => (info, m)
   };
 

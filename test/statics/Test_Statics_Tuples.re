@@ -837,6 +837,11 @@ module OpenEntries = {
       "Pattern entries go where their labels let them",
       "fun ((b=x, y) : (Int, ?)) -> (x, y)",
     ),
+    LetPatternLabels.marks(
+      "An entry that takes two labels keeps its error",
+      "let x : (a=(a=Int), b=Int) = (true, 1) in x.a.a + 1",
+      ["Expecting type Int but got inconsistent type Bool"],
+    ),
     LetPatternLabels.no_marks(
       "Arguments go where their labels let them",
       "let f = fun (x : (a=Int, Int)) -> x in (f(_=1, 2), f(_=1, _))",
