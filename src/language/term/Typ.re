@@ -6517,10 +6517,13 @@ let rec print_written = (ty: t): string =>
     ++ String.concat(~sep="; ", List.map(~f=sig_item_str, items))
     ++ " }";
   }
-and mpat_pretty_print = (mp: TermBase.MPat.t) =>
+/* In `M : A : B`, A ends where the next `:` begins, so it is written as the head
+   of a postfix form is. */
+and mpat_pretty_print = (~print_type=print_written, mp: TermBase.MPat.t) =>
   switch (IdTagged.term_of(mp)) {
   | Var(x) => x
-  | Asc(mp, t) => mpat_pretty_print(mp) ++ " : " ++ print_written(t)
+  | Asc(mp, t) =>
+    mpat_pretty_print(~print_type=print_head, mp) ++ " : " ++ print_type(t)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => "?"
