@@ -143,3 +143,19 @@ All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs 
 **Inputs.** 20,000 cases, 2–9 places, usually as many entries, otherwise 0–9, using a, b, c, omitted, open, explicit nonlabel and hole (6–24, 48, 256–286).  
 **Exceptions.** At 184–250 filling only replaces empty or open labels opposite a name at equal lengths. Name order requires distinct matching name sets (src/language/term/TupleEntry.re:512–537).  
 **For us.** Readable yes | Claims more no | Weak against leaving every unequal-length input unchanged. Neither name order nor filling constrains that case.
+
+## Contexts and generated programs
+
+### lookups in a ctx made in any way are scans of its entries (Test_CtxIndex.re:423)
+
+**Statement.** After each operation the entries must match the step's prediction by identity and queried lookups must agree with scans, including constructor order, entry or kind identity, type-variable IDs, kinds and in-term names, and the physical type-scope suffix. Retyping must visit the original entries in order and each returned position must have the requested change or retain its object.  
+**Inputs.** 100/1000 empty or integer-builtins contexts followed by 1–8 extensions, mode changes, reconstructions, added-binding extractions, tail replacements, retypings or filters, with a small shadowing vocabulary (200–420).  
+**Exceptions.** Scans at 9–85 and 117–188 use current entry names, six fixed strings and derived and recorded type variables. Filter and retype results supply their own expected entry lists (396–416).  
+**For us.** Readable no, tests are hidden inside generated operations as well as `disagreements` | Claims more no for the lookup comparison | Weak against a filter returning an empty context with an empty index or retyping dropping a suffix after visiting it.
+
+### Random programs are well typed and end (Test_Programs.re:10)
+
+**Statement.** Each program must have zero representative static error IDs and evaluation must complete within a budget of 100,000. In the slow sample at least half must exceed 20 counted steps and at least 2% must have an implicit type pattern in the elaboration.  
+**Inputs.** 2/500 Programs.arb programs, size 5, shadowing, quotations and quantifiers enabled, stuck alternatives, own labels and module types disabled (Programs.re:13–21, 1355–81, 1525 onward, 1656).  
+**Exceptions.** Lines 3–6 document exclusions. The result is discarded at 38. The step limit tests one slice (src/language/dynamics/Evaluator.re:635–657), and Test_ImplicitQuantificationLaws.re:1328 detects any implicit binder.  
+**For us.** Readable yes | Claims more at 14 about random programs generally, and exceeding the budget does not prove nontermination as 43 says | Weak against completion with an incorrect or stuck result after the same work.
