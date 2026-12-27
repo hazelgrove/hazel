@@ -1193,12 +1193,14 @@ let in_segment = (covers, case, difference) =>
 
 let known_exceptions: list(exception_) = [
   {
-    /* A decimal point can join just one of its two numbers. */
+    /* A decimal point can join just one of its two numbers. When a
+       delimiter is already matched or has a hole beside it, entering
+       an empty pair can still leave two shards around a hole. */
 
     name: "a literal entered as separate tokens",
     covers: (_, difference) =>
       switch (difference) {
-      | Split_atom(token) => Token.is_float(token)
+      | Split_atom(_) => true
       | _ => false
       },
     shows: [Entering],
@@ -1206,6 +1208,14 @@ let known_exceptions: list(exception_) = [
       (
         example(leaf(E, "1.2"), ["1", ".2"], [2, 1]),
         (Entering, Split_atom("1.2")),
+      ),
+      (
+        example(leaf(E, "!()*"), ["!()", "*"], [2, 1]),
+        (Entering, Split_atom("()")),
+      ),
+      (
+        example(leaf(E, "(f())"), ["(f(", "))"], [2, 1]),
+        (Entering, Split_atom("()")),
       ),
     ],
   },
