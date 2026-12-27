@@ -123,6 +123,8 @@ let is_first_shard_delimiter = (t: Tile.t): bool =>
     | ModType
     | ModuleExp
     | ModuleMod
+    | TypAbs
+    | SigModule
     | SigLet => false
     }
   };
