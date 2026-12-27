@@ -28,21 +28,24 @@ let rec holes_first = (seg: Segment.t): Segment.t => {
   |> List.group(~break=(p, q) => is_token(p) || is_token(q))
   |> List.concat_map(~f=run => {
        let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
-       holes
-       @ List.map(rest, ~f=(p: Piece.t) =>
-           switch (p) {
-           | Tile(t) =>
-             Piece.Tile({
-               ...t,
-               children: List.map(t.children, ~f=holes_first),
-             })
-           | Grout(_)
-           | Secondary(_)
-           | Projector(_) => p
-           }
-         );
+       holes @ List.map(rest, ~f=normalize_piece);
      });
-};
+}
+and normalize_piece = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) =>
+    Piece.Tile({
+      ...t,
+      children: List.map(t.children, ~f=holes_first),
+    })
+  | Projector(pr) =>
+    Piece.Projector({
+      ...pr,
+      syntax: normalize_piece(pr.syntax),
+    })
+  | Grout(_)
+  | Secondary(_) => p
+  };
 
 // Id ignoring equality for tiles
 let rec equal_segment = (a: segment, b: segment) => {
