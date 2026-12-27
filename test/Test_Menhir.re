@@ -3375,6 +3375,7 @@ let shrink_and_convert_group = {
           let members = t =>
             AST.(
               Sig([
+                SigItemHole,
                 SigItemLet(AscPat(VarPat("x"), t)),
                 SigItemType(VarTPat("T"), t),
                 SigItemModule(AscMPat(VarMPat("M"), t)),

@@ -535,6 +535,10 @@ let analytic_expectation_regressions =
         "() : (rec y -> ?)({}, _)",
         "theorem y = () in y",
         "proof_object () end",
+        "theorem y = B in y",
+        "proof_object B end",
+        "type S = + B in theorem y = B in y",
+        "theorem y = (B == B) in y",
       ],
       ~f=code =>
       check_no_violations(
