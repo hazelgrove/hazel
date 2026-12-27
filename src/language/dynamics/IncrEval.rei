@@ -28,11 +28,7 @@ type entry('state) = {
      was. That rebuilds it under its own id (Ascriptions), so the result
      depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
-  /* Share the persistent map and the co-context until a reuse check needs
-     their projection. A module expands into nested lets, each depending on
-     all the members in scope. Copying each projection costs quadratic work. */
   prev_reuse_map: reuse_map,
-  prev_co_ctx: CoCtx.t,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,
@@ -73,7 +69,7 @@ let merge_outbox: (outbox('state), outbox('state)) => outbox('state);
 let copy_descendant_entries:
   (~root_id: Util.Id.t, ~root: Exp.t, ~prev: t('state), t('state)) =>
   t('state);
-let visible_ids: t('state) => list(Util.Id.t);
+let visible_ids: (~finished: t('state), t('state)) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
 let equal_provenance:
   (~same_typ: (Typ.t, Typ.t) => bool, provenance, provenance) => bool;

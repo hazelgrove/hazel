@@ -786,12 +786,7 @@ let act =
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id)
     |> Result.of_option(~error=Action.Failure.Cant_put_down)
-  | Put_down =>
-    Zipper.put_down(z)
-    /* Settled first: where a hole goes, no space is needed. */
-    |> Option.map(~f=Settle.go(~was=z, ~root))
-    |> Option.map(~f=space_put_down_boundary)
-    |> return(Cant_put_down)
+  | Put_down => Zipper.put_down(z) |> return(Cant_put_down)
   | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
   | Format(Indent) => Ok(reindent_zipper(z))
   | ToggleLineComment => Comment.go(z, ~root) |> return(Cant_destruct)
@@ -889,6 +884,18 @@ let settle =
   /* Settled there already, to compute its statics */
   | Structural(_) => z
   | _ when !Action.is_edit(a) => z
+  | Put_down =>
+    /* Keep the delimiter whole. If end joins 2, spacing can put a space
+       between the inner caret and end2. Settle before spacing, since a
+       hole between the tokens already keeps them apart. */
+    Settle.go(
+      ~was,
+      ~merge_tokens=false,
+      ~reassociate=Reassociate.go(~root),
+      z,
+      ~root,
+    )
+    |> space_put_down_boundary
   | Paste(_) =>
     /* Paste is a rare bulk edit that can leave incomplete delimiter forms
        anywhere in the pasted region, so it gets the thorough (full-relatives)

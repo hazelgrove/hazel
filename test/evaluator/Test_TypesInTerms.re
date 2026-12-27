@@ -222,7 +222,10 @@ let tests = (
       ~objects=0,
       exp => {
         let incr = cache_of(exp);
-        () => ignore(IncrEval.visible_ids(incr): list(Id.t));
+        () =>
+          ignore(
+            IncrEval.visible_ids(~finished=IncrEval.empty, incr): list(Id.t),
+          );
       },
     ),
     keeps_objects("Exp.replace_all_ids", Exp.replace_all_ids),

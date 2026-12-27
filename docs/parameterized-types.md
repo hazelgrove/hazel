@@ -733,7 +733,7 @@ Parameterized type aliases inside modules export their full representation
 through the module's labeled-tuple type. See `docs/modules.md` for the full
 mechanics; the parameterized-types specifics:
 
-- A declaration means the same inside a module as in an expression:
+- A type definition means the same inside a module as in an expression:
   `TypeDecl.resolve` gives both `TyAlias` and
   `ModuleHelpers.collect_type_exports` the alias's type function (a
   `TypAbs`-chain over the parameters of a `Param(head, params)` tpat, wrapped

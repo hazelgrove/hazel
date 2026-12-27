@@ -1693,7 +1693,10 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             bool,
             name ++ ": the elaboration has a type to compare",
             true,
-            Test_Statics_Properties.check_elaboration_preserves_type(exp),
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
           );
         };
         check_closed_elab(
@@ -1840,7 +1843,10 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             bool,
             name ++ ": the elaboration has a type to compare",
             true,
-            Test_Statics_Properties.check_elaboration_preserves_type(exp),
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
           );
         };
         check_ok_and_restatics(
@@ -1968,7 +1974,10 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             bool,
             name ++ ": the elaboration has a type to compare",
             true,
-            Test_Statics_Properties.check_elaboration_preserves_type(exp),
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
           );
         };
         check_pat_elab(
