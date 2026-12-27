@@ -213,7 +213,14 @@ module Update = {
           ...settings,
           assist: false,
         },
-        ~queue_worker,
+        /* Every mode can queue an evaluation. If startup failed, use
+           EvalResult's synchronous path for every cell in the batch. */
+        ~queue_worker=
+          switch (WorkerClient.slide_mode^) {
+          | Unavailable => None
+          | Local
+          | Slides => queue_worker
+          },
         ~pinned=editor.editor.state.zipper.refractors.sample_focus.pinned,
         editor |> CodeEditable.Model.get_statics,
         result,

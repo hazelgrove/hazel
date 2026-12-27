@@ -1474,6 +1474,43 @@ let bad_answer = repair => {
       },
   );
 };
+let without_worker = () => {
+  let saved = WorkerClient.slide_mode^;
+  WorkerClient.slide_mode := Unavailable;
+  Exn.protect(
+    ~finally=() => WorkerClient.slide_mode := saved,
+    ~f=
+      () =>
+        with_page(
+          ~transmit=(_, _) => fail("requested an unavailable worker"),
+          (page, ~run as _, ~finish as _) => {
+            /* Each nonzero step around the five modes visits every mode. */
+            let modes: array(Editors.Model.mode) = [|
+              Scratch,
+              Tutorial,
+              Documentation,
+              Exercises,
+              Config,
+            |];
+            for (step in 1 to 4) {
+              for (i in 1 to 5) {
+                let mode = modes[i * step mod 5];
+                act(page, Editors(SwitchMode(mode)));
+                check(
+                  bool,
+                  Editors.Model.show_mode(mode),
+                  true,
+                  Poly.equal(
+                    mode,
+                    Editors.Model.mode_of(history(page).current.editors),
+                  ),
+                );
+              };
+            };
+          },
+        ),
+  );
+};
 let tests = (
   "Undo during a run",
   [
@@ -1497,6 +1534,7 @@ let tests = (
     ),
   ]
   @ [
+    test_case("every mode switch without a worker", `Slow, without_worker),
     test_case("turning evaluation off after placing a probe", `Slow, () =>
       ignore(ordered((2, [14, 19], 16)))
     ),

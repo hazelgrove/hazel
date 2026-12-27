@@ -1285,9 +1285,7 @@ module Update = {
           ~autoprobe_mode,
           ~is_edited,
           ~statics_mode,
-          ~queue_worker=
-            Poly.equal(WorkerClient.slide_mode^, Unavailable)
-              ? None : Some(EvalRequest.queue(requests, "")),
+          ~queue_worker=Some(EvalRequest.queue(requests, "")),
           ~stitch=Fn.id,
           editor,
         );
