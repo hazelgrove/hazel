@@ -142,16 +142,16 @@ All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs 
 **Statement.** Arranging numbered entries must agree with name order whenever that returns a result, and arranging again must leave both the first result and its label-filled version unchanged.
 **Inputs.** 20,000 cases, 2–9 places, usually as many entries, otherwise 0–9, using a, b, c, omitted, open, explicit nonlabel and hole (6–24, 48, 256–286).
 **Exceptions.** At 184–250 filling only replaces empty or open labels opposite a name at equal lengths. Name order requires distinct matching name sets (src/language/term/TupleEntry.re:512–537).
-**For us.** Readable yes | Claims more no | Weak against leaving every unequal-length input unchanged. Neither name order nor filling constrains that case.
+**For us.** Readable yes | Claims more no | Weak against dropping one of two entries with the same label if the shortened result then stays put. The fixed case at 462–467 checks both positions. Lines 358–392 also run this predicate on small tuples without QCheck, complementing the larger random cases.
 
 ## Contexts and generated programs
 
 ### lookups in a ctx made in any way are scans of its entries (Test_CtxIndex.re:423)
 
-**Statement.** After each operation the entries must match the step's prediction by identity and queried lookups must agree with scans, including constructor order, entry or kind identity, type-variable IDs, kinds and in-term names, and the physical type-scope suffix. Retyping must visit the original entries in order and each returned position must have the requested change or retain its object.
+**Statement.** After each operation, the binding list must contain the expected objects, and looking up names, constructors and type variables must agree with scanning that list, including object identity where checked, constructor order and the tail where type scope begins. Retyping must visit bindings in order and change only the requested types in the entries returned.
 **Inputs.** 100/1000 empty or integer-builtins contexts followed by 1–8 extensions, mode changes, reconstructions, added-binding extractions, tail replacements, retypings or filters, with a small shadowing vocabulary (200–420).
 **Exceptions.** Scans at 9–85 and 117–188 use current entry names, six fixed strings and derived and recorded type variables. Filter and retype results supply their own expected entry lists (396–416).
-**For us.** Readable no, tests are hidden inside generated operations as well as `disagreements` | Claims more no for the lookup comparison | Weak against a filter returning an empty context with an empty index or retyping dropping a suffix after visiting it.
+**For us.** Readable no, tests are hidden inside generated operations as well as `disagreements` | Claims more no for the lookup comparison | Weak against a stale index entry for a filtered-out `$y` when that name disappears from the list. The extra queries at 156–170 omit `$y`.
 
 ### Random programs are well typed and end (Test_Programs.re:10)
 
