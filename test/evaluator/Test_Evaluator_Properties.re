@@ -123,8 +123,10 @@ let evaluated_and_stepped = (~max_steps, ~choose=?, uexp: Exp.t): stepped => {
      definition that runs on may not be needed. */
   | StepLimitExceeded when Option.is_some(choose) => too_long
   | StepLimitExceeded =>
-    /* Fewer steps, as most of these programs have no end, and many grow. */
-    switch (step(~max_size=10000, ~step_limit=max_steps, ())) {
+    /* After the evaluator has exhausted its budget, check for a short
+       terminating reduction. Repeatedly substituting a recursive tuple
+       can make even one more step take minutes (seed 858412). */
+    switch (step(~max_size=1000, ~step_limit=max_steps, ())) {
     | None => too_long
     | Some(_) as stepped =>
       /* It may only have needed more bounces for a step than most. */
