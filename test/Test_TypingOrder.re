@@ -459,18 +459,23 @@ let rec readings =
     }
   );
 
-let read_otherwise = (read, seg): string =>
+let read_otherwise = (read, seg) =>
   fst(List.zip_with_remainder(readings(read), readings(seg)))
-  |> List.find(~f=((a, b)) => !Poly.equal(a, b))
-  |> Option.value_map(~default="", ~f=(((token, _), _)) => token);
+  |> List.find(~f=((a, b)) => !Poly.equal(a, b));
 
-let difference = (text, read: Segment.t, z: Zipper.t): option(difference) => {
+let difference =
+    (~except=_ => false, text, read: Segment.t, z: Zipper.t)
+    : option(difference) => {
   let read = holes_first(read);
   let seg = holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z));
   if (!String.equal(print(seg), text)) {
     Some(In_text);
   } else if (!EditingPrelude.equal_segment(read, seg)) {
-    Some(In_segment(read_otherwise(read, seg)));
+    switch (read_otherwise(read, seg)) {
+    | Some(pair) when except(pair) => None
+    | Some(((token, _), _)) => Some(In_segment(token))
+    | None => Some(In_segment(""))
+    };
   } else {
     let term = seg =>
       MakeTerm.from_zip_for_sem(Zipper.unzip(canonical_ids(seg)), ~root=Exp).
@@ -1981,13 +1986,54 @@ let retype_word = (z, ~at, ~word, ~into): Zipper.t => {
   |> enter(Typed, _, String.drop_prefix(into, same));
 };
 
+let replacements =
+  fun
+  | ")" => ["]", "}"]
+  | "]" => [")", "}"]
+  | "}" => [")", "]"]
+  | "(" => ["[", "{"]
+  | "[" => ["(", "{"]
+  | "{" => ["(", "["]
+  | "->" => ["=>"]
+  | "=" => ["=="]
+  | _ => [];
+
+/* With a wrong bracket a form may keep its delimiter where a fresh
+   read leaves it open (the `let` in `let x : [a} = 1 in x`), or another
+   form takes it (the outer parens in `((1])`). Check the shards of the
+   first token read otherwise. An unmatched bracket, arrow or `=` can also put
+   a module item or a type binder in a different sort of place. */
+let delimiter_taken_for_change =
+    (
+      { text, word, into, _ }: change,
+      ((token, (_, sort, shards)), (other, (_, kept_sort, kept))),
+    ) =>
+  !is_word(word.[0])
+  && String.equal(token, other)
+  && (
+    !Poly.equal(shards, kept)
+    || !Sort.equal(sort, kept_sort)
+    && (
+      switch (token) {
+      | "let"
+      | "module"
+      | "type" => String.mem(text, '{') || String.equal(into, "{")
+      | "rec"
+      | "poly" => String.equal(word, "=") || String.equal(word, "->")
+      | _ => false
+      }
+    )
+  );
+
+let changed_text = ({ text, at, word, into }: change) =>
+  String.prefix(text, at)
+  ++ into
+  ++ String.drop_prefix(text, at + String.length(word));
+
 /* The program with the other word, and then with its own again, each with what
    differs from its text read whole. */
-let differences = ({ text, at, word, into }: change) => {
-  let changed =
-    String.prefix(text, at)
-    ++ into
-    ++ String.drop_prefix(text, at + String.length(word));
+let differences = ({ text, at, word, into } as change: change) => {
+  let changed = changed_text(change);
   let z = retype_word(enter(Typed, Zipper.init(), text), ~at, ~word, ~into);
   let back = retype_word(z, ~at, ~word=into, ~into=word);
   /* A keyword leaves its `in` or `end`, and what was read for the place that
@@ -2009,8 +2055,14 @@ let differences = ({ text, at, word, into }: change) => {
     );
   };
   let there =
-    Form.Expansion.is_leading(word)
-      ? left_over(z) : difference(changed, read_whole(changed), z);
+    is_word(word.[0]) && Form.Expansion.is_leading(word)
+      ? left_over(z)
+      : difference(
+          ~except=delimiter_taken_for_change(change),
+          changed,
+          read_whole(changed),
+          z,
+        );
   (there, difference(text, read_whole(text), back));
 };
 
@@ -2026,6 +2078,23 @@ let changed_case = ((text, word, into)) => {
     `Slow,
     () => {
       let (there, back) = differences(change);
+      /* Also type the mistake in the first place. The round trip starts
+         with the let already complete, so its delimiters can stay paired. */
+      if (!is_word(into.[0])) {
+        let wrong = changed_text(change);
+        let corrected =
+          retype_word(
+            enter(Typed, Zipper.init(), wrong),
+            ~at=change.at,
+            ~word=into,
+            ~into=word,
+          );
+        Alcotest.(check(bool))(
+          "correct the typed mistake",
+          true,
+          Option.is_none(difference(text, read_whole(text), corrected)),
+        );
+      };
       Alcotest.(check(pair(bool, bool)))(
         "each reads as its text read whole",
         (true, true),
@@ -2057,6 +2126,7 @@ let changed_words =
     )
   )
   @ [
+    ("a:rec t->a->a", "->", "=>"),
     ("let map : (a -> b, [a]) -> [b] = fun (f, xs) -> x in", "[b]", "[b}"),
     ("let x = 1 in x", "let", "lett"),
     ("let x = 1 in x", "let", "le"),
@@ -2071,17 +2141,6 @@ let changed_words =
     ("test 1 end", "test", "tests"),
     ("case 1 | a => 2 end", "case", "cases"),
   ];
-
-let replacements = fun
-  | ")" => ["]", "}"]
-  | "]" => [")", "}"]
-  | "}" => [")", "]"]
-  | "(" => ["[", "{"]
-  | "[" => ["(", "{"]
-  | "{" => ["(", "["]
-  | "->" => ["=>"]
-  | "=" => ["=="]
-  | _ => [];
 
 /* Choose the kind of edit first, so that programs without a delimiter
    don't make delimiter edits rarer. */
@@ -2100,8 +2159,16 @@ let gen_change = (~size): QCheck.Gen.t((tree, change)) => {
            delimiter
              ? !List.is_empty(replacements(t))
              : (Char.is_lowercase(t.[0]) || Char.equal(t.[0], '1'))
-               && !List.mem(["in", "then", "else", "end"], t, ~equal=String.equal)
-               && String.count(String.prefix(text, start), ~f=Char.equal('`'))
+               && !
+                    List.mem(
+                      ["in", "then", "else", "end"],
+                      t,
+                      ~equal=String.equal,
+                    )
+               && String.count(
+                    String.prefix(text, start),
+                    ~f=Char.equal('`'),
+                  )
                % 2 == 0
          );
     /* A known exception, in whatever order. */
@@ -2109,13 +2176,31 @@ let gen_change = (~size): QCheck.Gen.t((tree, change)) => {
       draw();
     } else {
       let* (at, word) = oneof_list(words);
-      let+ into = oneof_list(
-        delimiter ? replacements(word) :
-        Form.Expansion.is_leading(word)
-          ? [word ++ "s", word ++ "ter"]
-          : ["letter", "types", "modules", "theorems", "funny", "iffy", "tests"]
+      let+ into =
+        oneof_list(
+          delimiter
+            ? replacements(word)
+            : Form.Expansion.is_leading(word)
+                ? [word ++ "s", word ++ "ter"]
+                : [
+                  "letter",
+                  "types",
+                  "modules",
+                  "theorems",
+                  "funny",
+                  "iffy",
+                  "tests",
+                ],
+        );
+      (
+        tree,
+        {
+          text,
+          at,
+          word,
+          into,
+        },
       );
-      (tree, {text, at, word, into});
     };
   };
   draw();
@@ -2167,12 +2252,14 @@ let changed_word = {
     cases(4),
     ((tree, change)) =>
     switch (differences(change)) {
+    | (None, None) => true
     | (there, back)
-        when (Option.is_none(there) && Option.is_none(back)) ||
-          List.is_empty(replacements(change.word)) && List.for_all(
-            [there, back],
-            ~f=delimiter_taken_for_word(tree, change),
-          ) =>
+        when
+          is_word(change.word.[0])
+          && List.for_all(
+               [there, back],
+               ~f=delimiter_taken_for_word(tree, change),
+             ) =>
       true
     | (there, back) =>
       let show =
