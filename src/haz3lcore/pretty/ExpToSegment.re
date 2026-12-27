@@ -5002,8 +5002,9 @@ let iter_annotations =
   ();
 };
 
-/* The masks, and whether the term has a hole made of pieces: they are the only
-   `Any` in it but the whole. One walk for both, as every print asks both. */
+/* Collect masks and look for pieces of holes in the same walk. The root
+   accounts for one Any. A nested Any can also be the type inside
+   Typ.ill_kinded, so we conservatively remold those prints too. */
 let shard_masks_and_pieces =
     (any: Any.t): (Id.Map.t(IdTagged.IdTag.incomplete_mask), bool) => {
   let acc = ref(Id.Map.empty);
@@ -5097,7 +5098,9 @@ let rec drop_crossed_parens =
         List.map(t.children, ~f=drop_crossed_parens(~secondary, ~written));
       switch (t.form, children) {
       | (Compound(Parens), [child])
-          when !Id.Set.mem(written, t.id) && Segment.exists_deep(child, ~f=is_open) => (
+          when
+            !Id.Set.mem(written, t.id)
+            && Segment.exists_deep(child, ~f=is_open) => (
           append_spaced(~secondary, before, child),
           true,
         )

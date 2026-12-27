@@ -2411,12 +2411,11 @@ let rec complete_segment =
         shard_records: shard_records @ rest.shard_records,
         insertions: coalesce_insertions(insertions @ rest_insertions),
       };
-    | None =>
-      {
+    | None => {
         completed_seg,
         shard_records,
         insertions,
-      };
+      }
     };
   };
 }

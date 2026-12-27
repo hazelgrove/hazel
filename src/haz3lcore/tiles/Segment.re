@@ -1770,7 +1770,7 @@ let exists_deep = (~f: Piece.t => bool) => {
       f(p)
       || (
         switch (p) {
-        | Tile({children: [child], _}) => search(child)
+        | Tile({ children: [child], _ }) => search(child)
         | Tile(t) => List.exists(t.children, ~f=search)
         | Grout(_)
         | Projector(_)

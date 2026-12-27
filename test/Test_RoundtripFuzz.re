@@ -146,11 +146,9 @@ let edits_of = (programs: array(string)) =>
       list_size(Gen.int_range(1, 8), int_bound(1000000)),
     )
   );
-let edit_program = (source, ~left, edits)
-    : (list(Action.t), Zipper.t) => {
+let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {
   let actions =
-    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-    @ edits;
+    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken))) @ edits;
   let z = Option.value_exn(Parser.to_zipper(~root=Exp, source));
   (actions, List.fold_left(~f=apply, ~init=z, actions));
 };

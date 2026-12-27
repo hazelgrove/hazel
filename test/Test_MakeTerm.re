@@ -88,7 +88,8 @@ let completion_faults = seg => {
   if (Segment.equal(seg, deep)) {
     [];
   } else {
-    let show = Printer.of_segment(~holes="?", ~concave_holes="⧖", ~refractors=[]);
+    let show =
+      Printer.of_segment(~holes="?", ~concave_holes="⧖", ~refractors=[]);
     ["regrout: " ++ show(seg) ++ " becomes " ++ show(deep)];
   };
 };
@@ -463,15 +464,23 @@ let tests =
           );
         },
       ),
-      test_case("Completion restores holes inside a signature", `Quick, () => {
-        open Haz3lcore;
-        let source = "let t : { let a : (b=Int); type T = (c=Int) } = ? in t";
-        let (_, z) =
-          Test_RoundtripFuzz.edit_program(source, ~left=9, [Insert("}")]);
-        let (_, seg) =
-          Test_RoundtripFuzz.complete(Zipper.unselect_and_zip(~erase_buffer=true, z));
-        Alcotest.(check(list(string), source, [], completion_faults(seg)));
-      }),
+      test_case(
+        "Completion restores holes inside a signature",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let source = "let t : { let a : (b=Int); type T = (c=Int) } = ? in t";
+          let (_, z) =
+            Test_RoundtripFuzz.edit_program(source, ~left=9, [Insert("}")]);
+          let (_, seg) =
+            Test_RoundtripFuzz.complete(
+              Zipper.unselect_and_zip(~erase_buffer=true, z),
+            );
+          Alcotest.(
+            check(list(string), source, [], completion_faults(seg))
+          );
+        },
+      ),
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
       /* Text over 100 characters is parsed in pieces split at whitespace; a
          split must not separate a type's `...` from its operand. */

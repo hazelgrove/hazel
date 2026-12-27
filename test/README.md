@@ -250,11 +250,11 @@ code around it, and while the caret moves, which remolds none. And it counts the
 pieces that `Segment.rescan` searches (`Segment.pieces_searched`) at a key after
 many unfinished forms, which must grow with their number and not its square.
 
-The editor also counts function calls with `EditorWork.function_calls` on
-a fresh 100-binding program, separately for MakeTerm and for the syntax
-pass after statics, and when pasting a 64-item list. These budgets catch
-extra passes that leave the number of remolded tiles unchanged. They allow
-some variation in hash table work with fresh ids.
+The budgets use `EditorWork.function_calls` to count the editor's calls in
+MakeTerm and in the syntax pass after statics on fresh 100-binding programs,
+and when pasting a 64-item list. These budgets catch extra passes that leave
+the number of remolded tiles unchanged. They allow some variation in hash
+table work with fresh ids.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 
