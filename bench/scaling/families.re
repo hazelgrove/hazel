@@ -74,6 +74,7 @@ let module_members = (n: int): string =>
        List.init(n, i =>
          switch (i mod 8) {
          | 0
+         | 2
          | 4 => Printf.sprintf("let (x%d, y%d) = (%s, 1)", i, i, lit(i))
          | 1 => "let _ = " ++ lit(i)
          | 3 => "test " ++ lit(i) ++ " > 0 end"

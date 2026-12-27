@@ -851,7 +851,7 @@ let shared_scope_test = () =>
   within_budget(
     "Cache after edits with shared scopes",
     ~what=Bytes,
-    ~budget=11200,
+    ~budget=11100,
     cache_after_edits(~definitions=8, ~edits=6, ~reads="(x0 + x1 + x2)"),
   );
 

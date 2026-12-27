@@ -74,7 +74,6 @@ let frozen_ids: t('state) => list(Util.Id.t);
 /* Whether two reuse maps bind the same names in the same way. */
 let equal_reuse_map:
   (~same_typ: (Typ.t, Typ.t) => bool, reuse_map, reuse_map) => bool;
-let restrict_to_co_ctx: (reuse_map, CoCtx.t) => reuse_map;
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
 let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
