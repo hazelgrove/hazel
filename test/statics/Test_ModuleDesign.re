@@ -1836,6 +1836,9 @@ and is_unknown_at = (scope, path) =>
     is_unknown_at(before, path)
   };
 
+let type_mismatch = (name, term) =>
+  name ++ " = " ++ term ++ ": ModuleTypeMemberMismatch";
+
 /* What a module's faults are to give, each once: a member too many at its name,
    one of the wrong type at its definition, and those that are missing at the
    module. [around]: the members before the module, the nearest first. */
@@ -1866,6 +1869,10 @@ let rec errors_of_faults =
         /* Nothing is asked of its type. */
         | Value({ typed: false, _ }, _, _)
         | Module({ typed: false, _ }, _, _) => []
+        | Type(_, ty, Wrong_type | Wrong_kind) when is_unknown(scope, ty) =>
+          []
+        | Type(name, _, Wrong_type) => [type_mismatch(name, "String")]
+        | Type(name, _, Wrong_kind) => [type_mismatch(name, "a")]
         | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => []
         | Value(_, _, Wrong_type)
         | Module(_, _, Wrong_type) => ["\"\": ExpectationMismatch"]
@@ -1879,72 +1886,67 @@ let rec errors_of_faults =
     );
 };
 
-/* The errors at each term, each as often as it is there. Those on types are left
-   out: a module's types are not compared with the signature's yet, but one that
-   is missing may be named by another. */
-let errors_by_term = (program: string): list(string) => {
-  let seen = Hash_set.create((module Id));
-  Id.Map.fold(
-    Test_Statics_Prelude.statics(read(program)),
-    ~init=[],
-    ~f=(~key as _, ~data as info: Info.t, acc) => {
-      let marks = Info.marks_of(info);
-      let id = Info.id_of(info);
-      let on_type =
-        switch (Info.sort_of(info)) {
-        | Typ => true
-        /* Only types are left out. */
-        | _ => false
-        };
-      if (on_type || List.is_empty(marks) || Hash_set.mem(seen, id)) {
-        acc;
-      } else {
-        Hash_set.add(seen, id);
-        let term = on_one_line(Haz3lcore.ErrorPrint.term_string_of(info));
-        let term = String.is_prefix(term, ~prefix="{") ? "module" : term;
-        List.filter_map(
-          marks,
-          ~f=
-            fun
-            /* On the label in a type's path, `T` in `M.T`. */
-            | Mark.ModuleTypeMemberNotFound(_) => None
-            | mark => Some(term ++ ": " ++ Mark.Variants.to_name(mark)),
-        )
-        @ acc;
-      };
-    },
+/* A use of a preceding member may fail because of that member.
+   In these programs only the parameter a is local to the definition.
+   The model counts direct faults, the recursive comparison counts both. */
+let uses_another_member = (info, mark) =>
+  switch (info, mark) {
+  | (_, Mark.ModuleTypeMemberNotFound(_)) => true
+  | (Info.InfoTyp({ user_term, _ }), _) =>
+    !
+      List.is_empty(
+        Typ.free_vars(~bound=[TyVar.of_written("a")], user_term),
+      )
+  | _ => false
+  };
+
+/* Count a mark once at its term even when several tiles share that term. */
+let errors_by_term = (~direct=false, map) =>
+  Test_Statics_Prelude.marked(map)
+  |> List.concat_map(~f=info => {
+       let term = on_one_line(Haz3lcore.ErrorPrint.term_string_of(info));
+       let term = String.is_prefix(term, ~prefix="{") ? "module" : term;
+       List.filter_map(Info.marks_of(info), ~f=mark =>
+         switch (mark) {
+         | _ when direct && uses_another_member(info, mark) => None
+         | Mark.ModuleTypeMemberMismatch({ name, _ }) =>
+           Some(type_mismatch(name, term))
+         | _ => Some(term ++ ": " ++ Mark.Variants.to_name(mark))
+         }
+       );
+     })
+  |> List.sort(~compare=String.compare);
+
+let module_program = (((members, order), (_, program))) =>
+  program(signature_text(members), "", module_text(~order, [], members));
+let module_problems =
+  QCheck.make(
+    QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
+    ~print=module_program,
   );
-};
 
 let faults_are_errors =
   QuickAndSlow.law(
     ~quick=20,
     ~count=1000,
-    "Each fault of a module is one error, at the member, in any order",
-    QCheck.make(
-      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
-      ~print=(((members, order), (_, program))) =>
-      program(signature_text(members), "", module_text(~order, [], members))
-    ),
-    (((members, order), (_, program))) => {
+    "Each directly introduced fault is one error, at the member, in any order",
+    module_problems,
+    (((members, _), _) as problem) => {
       QCheck.assume(names_no_type_in_itself(members));
       /* A type declared twice is an error of the signature. */
       QCheck.assume(declares_types_once(members));
       let expected = errors_of_faults(members);
       let found =
         errors_by_term(
-          program(
-            signature_text(members),
-            "",
-            module_text(~order, [], members),
-          ),
+          ~direct=true,
+          Test_Statics_Prelude.statics(read(module_program(problem))),
         );
       let sorted = List.sort(~compare=String.compare);
-      List.equal(String.equal, sorted(expected), sorted(found))
+      List.equal(String.equal, sorted(expected), found)
       || QCheck.Test.fail_report(
            String.concat(
              ~sep="\n",
-             ["expected:"] @ sorted(expected) @ ["found:"] @ sorted(found),
+             ["expected:"] @ sorted(expected) @ ["found:"] @ found,
            ),
          );
     },
@@ -1957,32 +1959,21 @@ let in_a_recursive_function =
     ~quick=7,
     ~count=1000,
     "A module in a recursive function has the type and errors it has alone",
-    QCheck.make(
-      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
-      ~print=(((members, order), (_, program))) =>
-      program(signature_text(members), "", module_text(~order, [], members))
-    ),
-    (((members, order), (_, program))) => {
-      let alone =
-        program(
-          signature_text(members),
-          "",
-          module_text(~order, [], members),
-        );
+    module_problems,
+    problem => {
+      let alone = module_program(problem);
       let inside =
         "let k = fun n : Int -> if n < 1 then ("
         ++ alone
         ++ ") else k(n - 1) in k(1)";
       let type_and_errors = program => {
         let exp = read(program);
+        let map = Test_Statics_Prelude.statics(exp);
         let ty =
-          Test_Statics_Prelude.(synthesized_type(statics(exp), exp))
+          Test_Statics_Prelude.synthesized_type(map, exp)
           |> Option.value_map(~default="no type", ~f=Typ.pretty_print)
           |> on_one_line;
-        [
-          ty,
-          ...List.sort(errors_by_term(program), ~compare=String.compare),
-        ];
+        [ty, ...errors_by_term(map)];
       };
       let expected = type_and_errors(alone);
       let found = type_and_errors(inside);
