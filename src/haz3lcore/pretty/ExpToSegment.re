@@ -5069,24 +5069,53 @@ let append_spaced =
   | (_, []) => List.rev_append(after, before)
   };
 
+let missing_shards =
+    (masks: Id.Map.t(IdTagged.IdTag.incomplete_mask), t: Tile.t) => {
+  let rec is_subsequence = (xs: list(int), ys: list(int)) =>
+    switch (xs, ys) {
+    | ([], _) => true
+    | (_, []) => false
+    | ([x, ...xs'], [y, ...ys']) =>
+      x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
+    };
+  switch (Id.Map.find(masks, t.id)) {
+  | Some({ present, _ }) as mask
+      when present != t.shards && is_subsequence(present, t.shards) => mask
+  | _ => None
+  };
+};
+
 /* Parentheses the printer put around a part that turns out to lack a first or
    last delimiter, its own or one of a form inside it, come off again: they
    would pair with the delimiter that is there (`(1 : (a > b, c)` closes the
    type and not the tuple, `(module M = { let x = 1 in x); 2 }` crosses the
    braces). [written] are the ids of the term as it was before any were added. */
 let rec drop_crossed_parens =
-        (~secondary: Settings.secondary_handling, ~written: Id.Set.t, seg)
+        (
+          ~secondary: Settings.secondary_handling,
+          ~written: Id.Set.t,
+          ~masks,
+          seg,
+        )
         : Segment.t => {
   let rec is_open = (p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
+      let t =
+        switch (missing_shards(masks, t)) {
+        | Some({ IdTagged.IdTag.present: [_, ..._] as shards, _ }) => {
+            ...t,
+            shards,
+          }
+        | _ => t
+        };
       !Tile.has_end(Left, t)
       /* An unfinished definition with an equals sign needs grouping
          in a module, or it turns into a declaration. Its missing `in`
          cannot take the closing paren. */
       || !Tile.has_end(Right, t)
       && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1)
-      || List.exists(t.children, ~f=List.exists(~f=is_open))
+      || List.exists(t.children, ~f=List.exists(~f=is_open));
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
@@ -5095,7 +5124,10 @@ let rec drop_crossed_parens =
     switch (p) {
     | Tile(t) =>
       let children =
-        List.map(t.children, ~f=drop_crossed_parens(~secondary, ~written));
+        List.map(
+          t.children,
+          ~f=drop_crossed_parens(~secondary, ~written, ~masks),
+        );
       switch (t.form, children) {
       | (Compound(Parens), [child])
           when !Id.Set.mem(written, t.id) && List.exists(child, ~f=is_open) => (
@@ -5330,14 +5362,7 @@ let rec strip_synthesized_shards =
           ~f=strip_synthesized_shards(~secondary, ~written_holes, masks),
           t.children,
         );
-      let rec is_subsequence = (xs: list(int), ys: list(int)) =>
-        switch (xs, ys) {
-        | ([], _) => true
-        | (_, []) => false
-        | ([x, ...xs'], [y, ...ys']) =>
-          x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
-        };
-      switch (Id.Map.find(masks, t.id)) {
+      switch (missing_shards(masks, t)) {
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
@@ -5349,8 +5374,7 @@ let rec strip_synthesized_shards =
           ),
           rest,
         )
-      | Some({ present: orig, prefixes })
-          when orig != t.shards && is_subsequence(orig, t.shards) =>
+      | Some({ present: orig, prefixes }) =>
         /* General mask (prefix = trailing completion, suffix = leading,
            subsequence = middle): keep the originally-present shards.
            The printed tile is complete, so child i sits between shards
@@ -5472,8 +5496,7 @@ let rec strip_synthesized_shards =
               );
         go(acc, rest);
       /* no mask, or one that drops nothing: the tile prints whole */
-      | None
-      | Some({ present: [_, ..._], _ }) =>
+      | None =>
         go(
           [
             Piece.Tile({
@@ -5522,22 +5545,25 @@ let finish =
     if (Id.Map.is_empty(masks)) {
       seg;
     } else {
+      /* Drop crossing parens before placing line breaks. Otherwise the
+         end of a child hides the text after a missing delimiter. */
       let seg =
-        strip_synthesized_shards(
-          ~secondary=settings.secondary,
-          ~written_holes=collect_written_holes(any),
-          masks,
-          seg,
-        );
-      switch (written) {
-      | None => seg
-      | Some(written) =>
-        drop_crossed_parens(
-          ~secondary=settings.secondary,
-          ~written=collect_ids(written),
-          seg,
-        )
-      };
+        switch (written) {
+        | None => seg
+        | Some(written) =>
+          drop_crossed_parens(
+            ~secondary=settings.secondary,
+            ~written=collect_ids(written),
+            ~masks,
+            seg,
+          )
+        };
+      strip_synthesized_shards(
+        ~secondary=settings.secondary,
+        ~written_holes=collect_written_holes(any),
+        masks,
+        seg,
+      );
     };
   let sort = sort_of_any(any);
   if (Id.Map.is_empty(masks)) {
