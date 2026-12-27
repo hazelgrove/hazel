@@ -765,9 +765,7 @@ let prevent_tests = [
   ),
   /* A handler that gives a hole is said to, not to have run too long. */
   test_case(
-    "a handler that gives a hole is no value, not a timeout",
-    `Quick,
-    () =>
+    "a handler that gives a hole is no value, not a timeout", `Quick, () =>
     check(
       result(Test_Evaluator_Prelude.dhexp_typ, string),
       "error",
@@ -877,10 +875,7 @@ let livelit_tests = [
       );
     },
   ),
-  test_case(
-    "emotion's mouth and slider follow the model",
-    `Quick,
-    () =>
+  test_case("emotion's mouth and slider follow the model", `Quick, () =>
     List.iter(
       [
         (0, "M60 130 Q100 105.0 140 130"),

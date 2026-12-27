@@ -40,7 +40,11 @@ let wrapped_tests = {
   let pair = (k, v) => Exp.tuple([k, v]);
   let list_lit = Exp.list_lit(~ty=Typ.unknown(Internal));
   [
-    test_converts(~name="wrapped value", wrap(ap("Int", Exp.int(7))), `Int(7)),
+    test_converts(
+      ~name="wrapped value",
+      wrap(ap("Int", Exp.int(7))),
+      `Int(7),
+    ),
     test_converts(
       ~name="wrapped constructor",
       Exp.ap(Forward, wrap(ctr("Int")), Exp.int(7)),
