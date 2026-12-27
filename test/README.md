@@ -230,35 +230,21 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
-- `Test_TypingOrder.re` checks that code typed or pasted in any order reads like
-  the same text read whole. The orders in which it does not are its
-  `known_exceptions`, each with its smallest examples; one that starts to pass
-  fails its test, to be taken off the list. It also edits broken programs, by
-  typing an opening delimiter, by Backspace and Delete, by wrapping, deleting,
-  typing over, pasting over (also nothing) or copying a selection of any
-  characters, by folding it and deleting beside the projector or unfolding it,
-  and by accepting a completion or a suggestion of the assistant's. After each
-  key it checks that the text is
-  right, that there is a term, that every tile has the mold of its place, and,
-  where no form is broken, that it reads like its text read whole.
-  The same law follows action sequences in expressions and modules. It
-  checks for duplicate tile IDs, lost printed keys and missing probes,
-  and reruns molding and hole placement after every action. A probe on
-  an empty operand keeps the hole explicit. The history law compares
-  the text, segment and term after each step of edits that displace a
-  delimiter twice. The selection laws check copied text after wrapping,
-  indenting and formatting, and the selected lines after commenting.
-  Trigger names can be finished before or after their arguments, and
-  Tab can supply the closing delimiter. Suggestions are read while
-  shown and after accepting a prefix or dismissing the rest.
-  The paste laws continue typing after an open quote, put a probe before
-  another operand, and compare typing with cached and uncached pastes
-  from another sort. The assistant laws insert large members on either
-  side of a binding and check that retyping an edit preserves the text
-  parser's reading of adjacent operators. Diff previews must show the
-  original fragment, including its spacing.
-  The full suite also reads a sample of every template and checks the resulting
-  tiles against the compound and atomic forms registered for each sort.
+- `Test_TypingOrder.re` compares edits and out-of-order entry with reading
+  the same text whole. Its `known_exceptions` have examples that fail when
+  the exception stops applying. The edit laws also check holes, tile IDs,
+  selections and probes after each action. Paste tests compare complete
+  source with the file reader and incomplete fragments with typing.
+
+Known limits of probe and delimiter editing include these cases.
+
+- A file containing `-^^probe(1 + 2)` reads as `-1 + 2`. Saving the grouped sum writes `-^^probe((1 + 2))`.
+- Typing `let x = ^^probe(a)in x` extends the word to `ain`. Incomplete files such as `let x = ^^probe(1 + 2)in (x, )` can likewise join `2in` in the typing parser. Removing a probe before saving can expose the same boundary.
+- Assistant updates reuse unchanged pieces with their existing probes. Updating `a` to `^^probe(a)` can therefore leave it unprobed.
+- Deleting `)` in `^^probe(1 + 2) * 3` can leave an invocation that reloads as plain code.
+- Entering `let x = 1` before `.2 in x` can leave `1.` and `2` separate.
+- Typing `(` after `g` in `f(g) + h)` can leave a hole in the empty pair.
+- In nested annotations such as `(a : I + A)` and `(a:A ... b)`, the file and editor can assign a different sort to the operator.
 
 ## Performance Budgets
 
@@ -284,11 +270,8 @@ It also holds the editor to no nodes, and no new statics, for a caret move and
 for a key pressed while statics waits, at 100 and at 400 bindings, with and
 without `probe_all`: work at every key that nothing needs.
 
-It also counts the tiles the editor remolds (`Segment.tiles_remolded`) while
-typing in an unfinished form and while closing one, which must not grow with the
-code around it, and while the caret moves, which remolds none. And it counts the
-pieces that `Segment.rescan` searches (`Segment.pieces_searched`) at a key after
-many unfinished forms, which must grow with their number and not its square.
+The editor budgets also bound tiles remolded per key independently of
+surrounding code size and pieces searched linearly in unfinished forms.
 
 The budgets use `EditorWork.function_calls` to count the editor's calls in
 MakeTerm and in the syntax pass after statics on fresh 100-binding programs,

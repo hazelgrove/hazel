@@ -44,17 +44,14 @@ let around_caret =
 /* A deletion may have removed one side of a hole. Test
    whether the tokens now join across it. Never cross a typed space. */
 let without_gap = (~was, z: Zipper.t) => {
-  let gap = (p: Piece.t) =>
-    switch (p) {
-    /* Only an old gap can have lost a neighbor. Introduce, for
-       example, puts the caret at a new hole inside Wrap(?). */
-    | Grout({ spaces: 0, id, _ }) =>
-      !Zipper.has_manual(z, id)
-      && List.exists(Segment.holes(was), ~f=(g: Grout.t) =>
-           Id.equal(g.id, id)
-         )
-    | _ => false
-    };
+  /* Only an old gap can have lost a neighbor. Introduce, for
+     example, puts the caret at a new hole inside Wrap(?). */
+  let gap = p =>
+    Piece.is_gap(p)
+    && !Zipper.has_manual(z, Piece.id(p))
+    && List.exists(Segment.holes(was), ~f=(g: Grout.t) =>
+         Id.equal(g.id, Piece.id(p))
+       );
   let (l, r) = z.relatives.siblings;
   switch (Siblings.neighbors((l, r))) {
   | (Some(p), _) when gap(p) =>
@@ -92,7 +89,8 @@ let around_selection =
     |> around_caret(~was, ~settled=[], ~d=Left, ~root)
     |> reassociate;
   /* A delimiter can change id or even become part of an ancestor.
-     Walk the old and new ranges one token at a time. Only the holes
+     Unlike CaretPreserving.restore_selection, which can rely on stable
+     ids across layout changes, walk the old and new ranges one token at a time. Only the holes
      can change in number. Relatives.pop also crosses a new boundary. */
   let rec take = (old, rs, acc) =>
     switch (Siblings.pop(Right, old), Relatives.pop(Right, rs)) {
@@ -117,56 +115,6 @@ let around_selection =
     },
     relatives,
   };
-};
-
-/* The next key can be a tighter operator. If the old argument
-   survives intact beside the caret, keep the probe on those pieces. */
-let keep_argument = (was, z: Zipper.t, (id, _)) => {
-  open OptUtil.Syntax;
-  let keep = () => {
-    let* () = Zipper.has_manual(z, id) ? Some() : None;
-    let* (scope, i, _) = Segment.find_ctx(was, id);
-    /* A selection can leave a fragment without an operand. Only
-       protect an argument that already had a complete range. */
-    let* term =
-      try(Skel.at(i, Segment.skel(scope))) {
-      | Skel.Nonconvex_segment
-      | Failure(_) => None
-      };
-    let (a, b) = Skel.range(term);
-    let* () = a == b ? None : Some();
-    let old = ListUtil.sublist((a, b + 1), scope);
-    let (l, r) = z.relatives.siblings;
-    let (left, from) =
-      List.split_while(l @ r, ~f=p =>
-        !Id.equal(Piece.id(p), Piece.id(List.hd_exn(old)))
-      );
-    let (arg, right) = List.split_n(from, List.length(old));
-    /* A new word on the right may just be the start of a
-       delimiter (the i in in). It is not an operator. */
-    let* () =
-      switch (Segment.shape_affix(Right, right, Nib.Shape.concave())) {
-      | Convex => None
-      | Concave(_) => Some()
-      };
-    let n = List.length(l) - List.length(left);
-    let* () = n > 0 && n < List.length(old) ? None : Some();
-    let* () =
-      List.equal(Piece.equal, old, arg)
-      && snd(Segment.refractor_target(~left, ~right, arg))
-        ? Some() : None;
-    let p = Segment.parenthesize(arg);
-    let offset =
-      n > 0 ? List.length(l) - List.length(arg) + 1 : List.length(l);
-    Some(
-      Zipper.update_siblings(
-        _ => List.split_n(left @ [p, ...right], offset),
-        z,
-      )
-      |> ProjectorPerform.migrate_refractor(id, Piece.id(p)),
-    );
-  };
-  Option.value(keep(), ~default=z);
 };
 
 let go =
@@ -204,7 +152,6 @@ let go =
         || List.is_empty(z.refractors.manuals)
       );
     let deleted = deleted || !List.is_empty(selected_code(was));
-    let existing = was.refractors.manuals;
     let was = program(was);
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
@@ -215,7 +162,6 @@ let go =
           ...z,
           selection: Selection.empty,
         }
-        |> (z => List.fold(existing, ~init=z, ~f=keep_argument(was)))
         |> (merge_tokens ? merging(~deleted) : around_caret)(
              ~was,
              ~settled,
@@ -230,11 +176,11 @@ let go =
     };
   };
 
-let trigger = (~ci=None, z: Zipper.t, ~root): Zipper.t =>
+let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~ci, z);
+    let expanded = Triggers.insert(~loading, ~ci, z);
     let after = go(~was=z, expanded, ~root);
     /* If removing the parentheses gives the root to an outer form
        (fun x ^^probe(-> 2)), leave the invocation visible. */
@@ -248,12 +194,19 @@ let trigger = (~ci=None, z: Zipper.t, ~root): Zipper.t =>
   };
 
 let type_text =
-    (~was: option(Zipper.t)=?, ~auto_indent=true, cs, z: Zipper.t, ~root)
+    (
+      ~loading=false,
+      ~was: option(Zipper.t)=?,
+      ~auto_indent=true,
+      cs,
+      z: Zipper.t,
+      ~root,
+    )
     : option(Zipper.t) =>
   OptUtil.fold_left_opt(
     (z, c) =>
       Insert.go(~auto_indent, c, z, ~root)
-      |> Option.map(~f=z' => trigger(go(~was=z, z', ~root), ~root)),
+      |> Option.map(~f=z' => trigger(~loading, go(~was=z, z', ~root), ~root)),
     cs,
     Option.value_map(was, ~default=z, ~f=was => go(~was, z, ~root)),
   );
