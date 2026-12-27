@@ -1040,6 +1040,11 @@ let tests = (
       "let a = . :\nT\nT ) ",
     ),
     same(
+      "a hole that only regrouting the whole moves",
+      ~min_segment_size=1,
+      "^^probe() fun ",
+    ),
+    same(
       "operators without their operands",
       ~min_segment_size=1,
       "a b + + c ; ; d e ",
