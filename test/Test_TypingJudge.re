@@ -233,14 +233,28 @@ let steps_of = (words, there: list(word), z, edit): (list(word), list(step)) => 
     let after = with_([first, last]);
     let from = offset_of(after, first);
     switch (List.find(words, ~f=w => w.id == first)) {
-    | Some(opening)
+    | Some({text: ("(" | "[" | "{") as opening, _})
         when
           List.exists(words, ~f=w => w.id == last)
           && !is_there(first)
           && !is_there(last)
           && offset_of(after, last) > from + 1 =>
       let until = offset_of(after, last) - 1;
-      (after, apply(there, [Order.Wrap(from, until, opening.text)]));
+      (
+        after,
+        [
+          {
+            now: text_of(after),
+            z:
+              Order.(
+                z
+                |> move_to(from)
+                |> select_until(from, until)
+                |> perform(_, Insert(opening))
+              ),
+          },
+        ],
+      );
     | Some(_)
     | None => (there, [])
     };
@@ -322,7 +336,8 @@ let show_history = ({ words, edits }: history): string => {
 };
 
 /* The first state, after the first text was typed, that breaks the property */
-let first_other = (~observe=_ => (), history): option(step) => {
+let first_other =
+    (~observe=_ => (), ~known=_ => false, history): option(step) => {
   let typed =
     switch (history.edits) {
     | [Add(Typed, _) as first, ..._] =>
@@ -335,7 +350,7 @@ let first_other = (~observe=_ => (), history): option(step) => {
        observe(verdict);
        switch (verdict) {
        | Other_program
-       | Unlike_both => true
+       | Unlike_both => !known(z)
        | Unfinished
        | Held
        | Parsers_disagree => false
