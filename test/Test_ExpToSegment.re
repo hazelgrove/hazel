@@ -2720,21 +2720,25 @@ let hidden_fixpoint_tests = (
               Builtins.ctx_init(Some(Int)),
               Option.value_exn(Parser.to_term(src, ~root=Exp)),
             );
+          let settings = {
+            ...exp_to_segment_settings,
+            show_ascriptions,
+            hide_fixpoints: true,
+          };
           let printed =
-            ExpToSegment.exp_to_segment(
-              ~settings={
-                ...exp_to_segment_settings,
-                show_ascriptions,
-                hide_fixpoints: true,
-              },
-              elab,
-            )
-            |> print_seg;
+            ExpToSegment.exp_to_segment(~settings, elab) |> print_seg;
           check(
             bool,
             "no fix in " ++ printed,
             false,
             String.is_substring(printed, ~substring="fix"),
+          );
+          let proof = Typ.fresh(ProofOf(elab));
+          check(
+            string,
+            "the type printer hides the same fixpoint in a proposition",
+            ExpToSegment.any_to_segment(~settings, Typ(proof)) |> print_seg,
+            TypToSegment.typ_to_segment(~settings, proof) |> print_seg,
           );
         },
       );

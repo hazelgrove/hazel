@@ -2068,6 +2068,20 @@ let without_fixpoint_mark = (name: string): string => {
   String.chop_suffix_if_exists(name, ~suffix="+") ++ type_arguments;
 };
 
+let hide_matching_fixpoint = (e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Let(p, { term: FixF(bound, def, _), _ }, body)
+      when Pat.fast_equal(
+             StaticsBase.without_inserted_casts(p),
+             StaticsBase.without_inserted_casts(bound),
+           ) => {
+      ...e,
+      term: Let(p, def, body),
+    }
+  /* Other expressions, including explicit fixpoints with a different binder. */
+  | _ => e
+  };
+
 let fold_fun_if = (condition, f_name: string, pieces, exp) =>
   switch (condition) {
   | `Fold =>
@@ -4333,16 +4347,7 @@ let any_to_segment =
     | Asc(x, _) when hidden_asc => x
     /* The fixpoint added by elaboration binds the same pattern, possibly
        with a cast inserted by cast_param. Compare before adding parens. */
-    | Let(p, { term: FixF(bound, def, _), _ }, body)
-        when
-          settings.hide_fixpoints
-          && Pat.fast_equal(
-               StaticsBase.without_inserted_casts(p),
-               StaticsBase.without_inserted_casts(bound),
-             ) => {
-        ...e,
-        term: Let(p, def, body),
-      }
+    | Let(_) when settings.hide_fixpoints => hide_matching_fixpoint(e)
     | Asc(_)
     | Filter(Filter(_), _)
     | Invalid(_)

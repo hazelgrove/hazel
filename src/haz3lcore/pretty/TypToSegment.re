@@ -22,10 +22,20 @@ let prepare =
     | Some(_)
     | None => Typ.as_displayed(typ)
     };
-  let (typ, _) =
+  let typ =
     (as_shown ? Typ.as_shown(shown) : shown)
     |> Typ.cut_to_show
-    |> Typ.forget_tokens
+    |> Typ.forget_tokens;
+  let typ =
+    settings.hide_fixpoints
+      ? Typ.map_term(
+          ~f_exp=(continue, e) =>
+            ExpToSegment.hide_matching_fixpoint(continue(e)),
+          typ,
+        )
+      : typ;
+  let (typ, _) =
+    typ
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,
