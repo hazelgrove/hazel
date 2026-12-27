@@ -206,6 +206,11 @@ let claimed_name = (c: claim): option(LabeledTuple.label) =>
   | Closed => None
   };
 
+/* A name that no label has */
+let no_name = "";
+let nowhere: claim =
+  Written(IdTagged.IdTag.temp(), Label.temp(Label(no_name)));
+
 /* Some of a tuple's labels: its known names, and whether there is a label
    hole among them */
 type some_labels = {
@@ -220,21 +225,18 @@ let is_one_of = (names: unit => list(LabeledTuple.label)) => {
   (name: LabeledTuple.label) => Set.mem(Lazy.force(set), name);
 };
 
-/* Whether a name is on several of the entries that have these names */
-let is_repeated_name = (names: unit => list(LabeledTuple.label)) =>
-  is_one_of(() => LabeledTuple.get_duplicate_labels_base(names()));
-
-let has_repeated_label = (entries: list(t('e))): (t('e) => bool) => {
+/* The claims of the entries of one tuple that have no counterpart by name. A
+   name that several of the tuple's own claims (`all`) make tells none of these
+   apart from the others, so they stand where they are written, as if they had
+   no label. */
+let without_repeated =
+    (~all: list(claim), claims: list(claim)): list(claim) => {
   let is_repeated =
-    is_repeated_name(() => List.filter_map(entries, ~f=known_label_name));
-  entry => Option.exists(known_label_name(entry), ~f=is_repeated);
-};
-
-/* The claims of a tuple's entries, as if those with a repeated label had
-   none */
-let without_repeated = (claims: list(claim)): list(claim) => {
-  let is_repeated =
-    is_repeated_name(() => List.filter_map(claims, ~f=claimed_name));
+    is_one_of(() =>
+      List.filter_map(all, ~f=claimed_name)
+      |> List.filter(~f=name => !LabeledTuple.equal_label(name, no_name))
+      |> LabeledTuple.get_duplicate_labels_base
+    );
   List.map(claims, ~f=c =>
     Option.exists(claimed_name(c), ~f=is_repeated) ? Open : c
   );
@@ -386,8 +388,8 @@ let arrange =
       entries: list('e),
     )
     : list('e) => {
-  let place_claims = without_repeated(List.map(places, ~f=place));
-  let entry_claims = without_repeated(List.map(entries, ~f=entry));
+  let place_claims = List.map(places, ~f=place);
+  let entry_claims = List.map(entries, ~f=entry);
   let freedoms = [AnyLabel, AnyLabelYet, OneName, NoName];
   /* How many entries have no place whatever the order, given how many places
      and entries there are of each freedom: a name fits only where any label
@@ -464,29 +466,64 @@ let arrange =
   | MayFit(_) => entries
   | Misfit when List.length(places) != List.length(entries) => entries
   | Misfit =>
-    /* Entries go to the places of their names first. No name is left that is
-       on several of them. */
+    /* Entries go to the places of their names first. Of a repeated name, one
+       that is at such a place already stays: what is arranged is to stay so
+       when it is arranged again. */
+    let indexed = List.mapi(entries, ~f=(i, e) => (i, e));
+    let staying =
+      List.map3_exn(place_claims, entry_claims, indexed, ~f=(place, claim, e) =>
+        switch (claimed_name(place), claimed_name(claim)) {
+        | (Some(name), Some(name'))
+            when LabeledTuple.equal_label(name, name') =>
+          Some(e)
+        | (Some(_) | None, _) => None
+        }
+      );
     let by_name =
-      List.map2_exn(
-        entry_claims, List.mapi(entries, ~f=(i, e) => (i, e)), ~f=(claim, e) =>
-        claimed_name(claim) |> Option.map(~f=name => (name, e))
+      List.map3_exn(entry_claims, staying, indexed, ~f=(claim, staying, e) =>
+        switch (claimed_name(claim), staying) {
+        | (Some(name), None) => Some((name, e))
+        | (_, Some(_))
+        | (None, _) => None
+        }
       )
       |> List.filter_opt
-      |> String.Map.of_alist_exn;
-    let named =
-      List.map(place_claims, ~f=claim =>
-        claimed_name(claim) |> Option.bind(~f=Map.find(by_name))
+      |> String.Map.of_alist_multi;
+    let (_, named) =
+      List.fold_map(
+        List.zip_exn(place_claims, staying),
+        ~init=by_name,
+        ~f=(by_name, (claim, staying)) =>
+        switch (
+          staying,
+          claimed_name(claim)
+          |> Option.bind(~f=name =>
+               Map.find(by_name, name) |> Option.map(~f=es => (name, es))
+             ),
+        ) {
+        | (Some(_), _) => (by_name, staying)
+        | (None, Some((name, [found, ...rest]))) => (
+            Map.set(by_name, ~key=name, ~data=rest),
+            Some(found),
+          )
+        | (None, Some((_, [])) | None) => (by_name, None)
+        }
       );
     let taken =
       Int.Set.of_list(List.filter_map(named, ~f=Option.map(~f=fst)));
-    let left =
-      List.zip_exn(entry_claims, entries)
-      |> List.filteri(~f=(i, _) => !Set.mem(taken, i));
+    let left = {
+      let (claims, entries) =
+        List.zip_exn(entry_claims, entries)
+        |> List.filteri(~f=(i, _) => !Set.mem(taken, i))
+        |> List.unzip;
+      List.zip_exn(without_repeated(~all=entry_claims, claims), entries);
+    };
     let places_left =
       List.zip_exn(place_claims, named)
       |> List.filter_map(~f=((claim, found)) =>
            Option.is_none(found) ? Some(claim) : None
-         );
+         )
+      |> without_repeated(~all=place_claims);
     let (_, arranged) =
       List.fold_map(named, ~init=fill(places_left, left), ~f=(rest, found) =>
         switch (found, rest) {
