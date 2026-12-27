@@ -32,10 +32,15 @@ runtime outcome. A hit on a shared body cannot prove every possible input
 or subpattern was tested. This covers the tool's Reason and OCaml scope,
 not CSS or browser layout.
 
-The examples below are compact test recipes using the named test modules'
-existing helpers. Each passed on its PR head. I then checked failures
-against the individual surviving edits, or against temporary faults for
-paths with no edit. Those extra faults do not enter the table.
+I found 34 changed lines in unhit spans on #3447 and 28 on #3452,
+plus the unchosen alternative on the otherwise visited line 320 of
+ContextMenu.re. The inventory below groups lines with the same cause.
+Mutation IDs are local to a file.
+
+The 13 examples in the expandable sections use existing test helpers.
+All passed on the corresponding PR head. I checked that each assertion
+group failed against a surviving edit, a startup edit or a temporary
+fault on a path with no edit. These extra checks do not enter the table.
 
 ## #3447 · HTML values and the livelit bridge
 
@@ -68,9 +73,9 @@ I would leave the remaining cold paths alone.
 
 * HazelDOM.re 36, 376, 530, 540, 555 follow successful exact-length
   unboxing (Unboxing.re 138–143). A list of another length cannot get there.
-  Line 151 catches an unexpected OCaml exception. Ordinary Hazel failures
-  are values or limited evaluations. I found no user input needing a
-  separate exception test.
+  Line 151 catches an unexpected OCaml exception. Ordinary handler failures
+  return a non-value or run into the step limit. I found no user input
+  needing a separate exception test.
 * Livelit.re 115 and 208 encode slider and emotion actions on the OCaml
   callback path. Their new HTML views construct the action in Hazel
   instead. The existing slider and emotion tests exercise that path.
@@ -85,6 +90,76 @@ I would leave the remaining cold paths alone.
   (20–22, 33, 58). The existing constructor-name, typing, rendering and
   event tables already exercise the resulting data. DHExp.re 21–68 had
   no missed executable span. I found no further gap from these lines.
+
+<details>
+<summary>Checked Reason tests for #3447</summary>
+
+Insert each list just above the module's `let tests` and prepend
+`review_tests @` to the list of cases. For the pointer test I added
+`let relative_pos: Js_of_ocaml.Js.Unsafe.any => DHExp.t;` to HazelDOM.rei
+in the clone.
+
+**Test_HazelDOM.re**
+
+```reason
+let review_tests = [
+  test_case("handler failure", `Quick, () => {
+    let eval = Test_Evaluator_Prelude.parse_and_evaluate;
+    switch (HazelDOM.msg_of(eval("fun x -> ?"), int_exp(0))) {
+    | Error(s) => check(bool, "non-value", true, String.is_substring(s, ~substring="not a value"))
+    | Ok(_) => fail("handler returned a hole")
+    };
+  }),
+  test_case("custom element namespace", `Quick, () => {
+    let eval = Test_Evaluator_Prelude.parse_and_evaluate;
+    let svg = src => {
+      let raw = HazelDOM.render(ignore_msgs, eval(src)) |> Virtual_dom.Vdom.Node.to_raw;
+      Js.Opt.test(Js.Unsafe.get(raw, "namespace"));
+    };
+    check(bool, "SVG", true, svg({|Node("svg", [], [])|}));
+    check(bool, "HTML", false, svg({|Node("x-widget", [], [])|}));
+  }),
+  test_case("negative JSON", `Quick, () => {
+    let parse = Test_Statics_Prelude.parse_exp;
+    switch (HazelJson.JsonADT.exp_to_yojson(parse("Int(-(3))"))) {
+    | Ok(`Int(-3)) => ()
+    | _ => fail("wrapped negative")
+    };
+  }),
+  test_case("malformed HTML", `Quick, () => {
+    let parse = Test_Statics_Prelude.parse_exp;
+    List.iter(["Text(1)", "f(1)", "Text", "Br(1)"], ~f=src =>
+      check(string, src, "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')", draw(parse(src))));
+  }),
+  test_case("omit the bad attribute", `Quick, () => {
+    let parse = Test_Statics_Prelude.parse_exp;
+    check(string, "keep siblings", "div[id=ok]('x')", draw(parse({|Div([?, Id("ok")], [Text("x")])|})));
+  }),
+  test_case("pointer offsets", `Quick, () => {
+    let evt = Js.Unsafe.obj([|
+      ("currentTarget", Js.Unsafe.inject(Js.null)),
+      ("offsetX", Js.Unsafe.inject(2.6)), ("offsetY", Js.Unsafe.inject(7.1))|]);
+    check(Test_Evaluator_Prelude.dhexp_typ, "offsets", IdTagged.FreshGrammar.Exp.tuple([int_exp(3), int_exp(7)]),
+      HazelDOM.relative_pos(Js.Unsafe.inject(evt)));
+  }),
+];
+```
+
+**Test_LivelitProj.re**
+
+```reason
+let review_tests = [
+  test_case("js button writes the result", `Quick, () => {
+    let (p, info) = info_of_first_projector({|^^livelit(^js("1 + 1", ""))|});
+    let sent = ref([]);
+    let view = view_of(~on_syntax=s => sent := [Printer.of_segment(s), ...sent^], info, p);
+    Virtual_dom_test_helpers.Node_helpers.(User_actions.click_on(select_first_exn(view, ~selector="button")));
+    check(list(string), "compute", [{|^js("1 + 1", "2")|}], sent^);
+  }),
+];
+```
+
+</details>
 
 ## #3452 · HTML projector
 
@@ -154,6 +229,63 @@ binding delimiters and registration data in HazelDOM.re 18–21, HTMLProj.re
 test exercises registration. No other executable span was cold.
 ExhaustiveEditorCore reached Triggers.re 50, 69 and 213, and HTMLProj
 reached 295 and CompositionView.re 137.
+
+<details>
+<summary>Checked Reason tests for #3452</summary>
+
+Insert each list just above the module's `let tests` and prepend
+`review_tests @` to the list of cases. The menu case uses the public view.
+
+**Test_HTMLProj.re**
+
+```reason
+let review_tests = [
+  test_case("editor error mark", `Quick, () => {
+    let (bad, _, _) = view_args("Text(1)");
+    check(bool, "error mark", true, HTMLProj.M.view(bad).error);
+  }),
+  test_case("rewrite stays inline", `Quick, () => {
+    let after = only("click", click(counter));
+    check(bool, "inline: " ++ after, false, String.contains(after, '\n'));
+  }),
+  test_case("public shortcut", `Quick, () => {
+    let cell = Test_Autoprobe.(cell_of("Br¦") |> calculate_cell(~is_edited=true));
+    let menu = Web.CellEditor.Update.update(~settings=Web.Settings.Model.init,
+      MainEditor(ContextMenu(Toggle)), cell).model |> Test_Autoprobe.menu_text;
+    check(bool, menu, true, List.exists(["Add HTML Alt+L", "Add HTML ⌥L"],
+      ~f=substring => String.is_substring(menu, ~substring)));
+  }),
+
+  test_case("editor space", `Quick, () => {
+    let z = PersistentZipper.parse_text(~source="review", ~root=Exp, {|^^html(Text("hi"))|}) |> Option.value_exn;
+    let c = CachedSyntax.init(z);
+    let id = List.hd_exn(c.projector_list);
+    let shape_map = Id.Map.set(c.shape_map, ~key=id, ~data=ProjectorCore.Shape.inline(7));
+    let nodes = Web.Code.view(~measured=c.measured, ~settings=Web.Settings.Model.init, ~shape_map,
+      ~refractor_rows=c.refractor_rows, ~font_metrics=Web.FontMetrics.init, ~term_data=c.term_data, ~buffer_ids=[], c.segment);
+    check(string, "seven spaces", "'       '", Test_HazelDOM.shape(H.unsafe_convert_exn(List.hd_exn(nodes))));
+  }),
+  test_case("catalog", `Quick, () => {
+    let prompt = String.concat(~sep="\n", ProjectorCatalog.blurb_for_composition_prompt);
+    check(bool, "invocation", true, String.is_substring(prompt, ~substring={|- **html**|}));
+    List.iter([SyntaxProjectorTools.place_syntax_projector, SyntaxProjectorTools.toggle_syntax_projector], ~f=tool => {
+      let desc = Yojson.Safe.Util.(
+        tool |> member("function") |> member("parameters") |> member("properties")
+        |> member("kind") |> member("description") |> to_string
+      );
+      check(bool, "html kind", true, String.is_substring(desc, ~substring="html"));
+    });
+  }),
+  test_case("source only", `Quick, () => {
+    let seg = segment("x");
+    let e = switch (MakeTerm.for_projection(seg)) { | Some(Exp(e)) => e | _ => fail("no expression") };
+    let elaborated = {...e, term: parse("Br").term};
+    check(bool, "raw syntax only", false, Option.is_some(ProjectorPerform.init(HTML, seg, ~elaborated)));
+  }),
+];
+```
+
+</details>
 
 # Changed-line trial on the backlog
 
