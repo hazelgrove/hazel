@@ -110,8 +110,9 @@ let rec values = (ty: ty): list(C.t) =>
     |> List.map(~f=vs => C.Tuple(vs))
   };
 
-/* As in PatternMatch.take_branch, a match through a hole is possible,
-   but cannot rule out a later branch. A mismatch elsewhere still wins. */
+/* Whether [p] may match [v], or with [~holes=false], whether it surely does.
+   A hole may match any value and may miss it, so an arm that matches only
+   through one does not rule out a later arm. A mismatch elsewhere still wins. */
 let rec matches = (~holes, p: C.t, v: C.t): bool =>
   switch (p, v) {
   | (Truth, _) => true
