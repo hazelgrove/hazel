@@ -3500,7 +3500,115 @@ let float_text_tests = (
   ],
 );
 
+/* A module body or a signature, read with the parentheses taken out of its
+   term: the printer has to put back the ones it needs. */
+let without_parens = (e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Parens(inner) => continue(inner)
+        /* Every other form is kept, with the same done inside it. */
+        | _ => continue(e)
+        },
+    e,
+  );
+
+/* A module or signature prints as text that reads back as the same program. */
+let prints_and_reads_back = (text: string): unit => {
+  let program = without_parens(AtOnce.exp(text));
+  let printed = print_seg(exp_to_segment(program));
+  if (!Printed.equal.exp(program, AtOnce.exp(printed))) {
+    Alcotest.failf("%s\nprints as\n%s\nwhich reads otherwise", text, printed);
+  };
+};
+
+/* Each member and item beside each neighbour, on both sides. */
+let beside = (items: list(string), neighbours: list(string)): list(string) =>
+  List.concat_map(items, ~f=item =>
+    [item]
+    @ List.concat_map(neighbours, ~f=n =>
+        [item ++ "; " ++ n, n ++ "; " ++ item]
+      )
+  );
+
+/* What a member can be, with the parentheses it takes to type it. */
+let module_members = [
+  "x",
+  "(1; 2)",
+  "(let y = 1 in y)",
+  "(type T = Int in 1)",
+  "(module M = 1 in x)",
+  "fun y -> (1; 2)",
+  "fun y -> (let z = 1 in z)",
+  "if x then 1 else (1; 2)",
+  "use Int in (1; 2)",
+  "typfun A -> (1; 2)",
+  "x : Int",
+  "x !!! x",
+  "?",
+  "1abc",
+  "let v = (1; 2)",
+  "let v = fun y -> (1; 2)",
+  "let y(z) : Int = 1",
+  "type T = Int",
+  "type T = { let y }",
+  "module N = (1; 2)",
+  "module N = (let y = 1 in y)",
+  "module ? = 1",
+  "module 42 = 1",
+  "module ?:Int = 1",
+];
+/* Not `module ?:Int`, which is read as two items (from dev). */
+let signature_items = [
+  "let y",
+  "let y : Int",
+  "let y(z)",
+  "let (y z)",
+  "type T = Int",
+  "type T = { let y }",
+  "module M",
+  "module M : Int",
+  "module ?",
+  "module 42",
+  "?",
+  "1abc",
+];
+
+let module_print_tests = (
+  "ExpToSegment.Modules",
+  [
+    Alcotest.test_case("module bodies print and read back", `Slow, () =>
+      List.iter(beside(module_members, ["x", "let v = 1", "?"]), ~f=body =>
+        prints_and_reads_back("{ " ++ body ++ " }")
+      )
+    ),
+    Alcotest.test_case("signatures print and read back", `Slow, () =>
+      List.iter(beside(signature_items, ["let y", "?"]), ~f=body =>
+        prints_and_reads_back("1 : { " ++ body ++ " }")
+      )
+    ),
+    Alcotest.test_case(
+      "module expressions and braces elsewhere print and read back", `Slow, () =>
+      List.iter(
+        ~f=prints_and_reads_back,
+        [
+          "module M = (1; 2) in x",
+          "module M = 1 in (2; 3)",
+          "module M = (let y = 1 in y) in x",
+          "module ?:Int = 1 in 2",
+          "1 : w { x } + 2",
+          "1 : w { x; y } + 2",
+          "type (a) = Int in 1",
+          "let (x y) = 1 in 2",
+        ],
+      )
+    ),
+  ],
+);
+
 let all = [
+  module_print_tests,
   float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
