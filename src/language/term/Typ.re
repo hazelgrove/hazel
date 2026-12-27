@@ -637,7 +637,9 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | Deferral => ty
       | Unknown(Hole(MultiHole([Typ(ty)]))) =>
         Unknown(Hole(MultiHole([Typ(go(ty))]))) |> rewrap
-      | Unknown(prov) => Unknown(prov) |> rewrap
+      /* A leaf is unchanged. In particular a blocked entry keeps its
+         identity when the recursive name is put back in its siblings. */
+      | Unknown(_) => ty
       | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
       | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
       | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
@@ -3187,6 +3189,11 @@ type normal_forms = {
   /* Whether every name is expanded, as where an entry is taken
      (pick_entries), which then keeps what it finds here too. */
   all_names: bool,
+  /* Only while checking the head of a recursive declaration. Normalizing
+     a recursive entry can visit fields the caller will never select.
+     Keep the operands that blocked each resulting unknown until it is
+     actually demanded. */
+  blocked: option(ObjectTable.t(t, list(t))),
   steps: ref(int),
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
@@ -3205,7 +3212,8 @@ and applied = {
   is_cut: bool,
 };
 let steps_to_keep = 50;
-let new_normal_forms = (~all_names=true, ()): normal_forms => {
+let new_normal_forms = (~all_names=true, ~blocked=?, ()): normal_forms => {
+  blocked,
   all_names,
   steps: ref(0),
   reduced: TypWalk.visits(),
@@ -3277,6 +3285,11 @@ let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
     }
   | Some(_)
   | None => ty
+  };
+
+let report_variable = (on_variable, ty) =>
+  if (Option.is_some(var_of(callee(ty)))) {
+    on_variable(Some(ty));
   };
 
 let rec weak_head_normalize =
@@ -3399,9 +3412,10 @@ let rec weak_head_normalize =
           tuple,
         )
         |> Option.map(~f=go)
-      /* A hole names no entry. It would be better to do this via a more
-         direct error recovery mechanism in statics. */
-      | (_, None) => None
+      /* A missing label selects nothing, but the operand still needs entries. */
+      | (_, None) =>
+        report_variable(on_variable, tuple);
+        None;
       };
     Option.value(projected, ~default=Unknown(Internal) |> rewrap);
   | Prod(ts) =>
@@ -3438,7 +3452,17 @@ let rec weak_head_normalize =
       | _ => Unknown(Internal) |> rewrap
       }
     };
-  | Unknown(_)
+  | Unknown(_) =>
+    switch (forms) {
+    | Some({ blocked: Some(table), _ }) =>
+      Option.iter(
+        ObjectTable.find(table, ty),
+        ~f=List.iter(~f=operand => on_variable(Some(operand))),
+      )
+    | Some({ blocked: None, _ })
+    | None => ()
+    };
+    ty;
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
@@ -3455,14 +3479,10 @@ let rec weak_head_normalize =
   };
 }
 /* A recursive type, or a recursive family at arguments, as it is defined: its
-   body at the arguments, reduced to its head. The type's own name is abstract
-   there, bound in the ctx returned, as the variable returned. */
+   body at the arguments. The type's own name is abstract there. Both
+   callers reduce the head in this context, with their own normal forms. */
 and definition =
-    (
-      ~on_variable=ignore,
-      ctx: Ctx.t,
-      { binder, body, args, _ }: recursive_spine,
-    )
+    (ctx: Ctx.t, { binder, body, args, _ }: recursive_spine)
     : (Ctx.t, TPat.t, t) => {
   /* The arguments are outside the binder's scope and may mention its name, as
      in `C(C(Int))`, so it is renamed apart from them. */
@@ -3486,7 +3506,7 @@ and definition =
   let (ctx, tp, body) = under_binder(ctx, tp, body);
   let applied =
     List.fold(args, ~init=body, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
-  (ctx, tp, weak_head_normalize(~on_variable, ctx, applied));
+  (ctx, tp, applied);
 }
 /* What [pick] takes from the entries of the tuple type [ty]; None if [ty] is
    no tuple. A recursive type's entries are those of its
@@ -3513,12 +3533,10 @@ and pick_entries =
   switch (term_of(ty), recursive_spine(ty)) {
   | (Prod(tys), _) => pick(tys)
   | (_, None) =>
-    if (Option.is_some(var_of(callee(ty)))) {
-      on_variable(Some(ty));
-    };
+    report_variable(on_variable, ty);
     None;
   | (_, Some(spine)) =>
-    let (ctx, tp, ty) = definition(~on_variable, ctx, spine);
+    let (ctx, tp, ty) = definition(ctx, spine);
     let own = TPat.tyvars_of(tp);
     let forms = Option.map(forms, ~f=under_names(own));
     let+ picked = pick_entries(~on_variable, ~forms?, ctx, ~pick, ty);
@@ -3680,10 +3698,21 @@ and applied_once =
         table;
       };
     let found = Hashtbl.find(of_fn, key) |> Option.value(~default=[]);
-    /* The hash does not tell how a `?` came about. */
-    switch (
-      List.find(found, ~f=({ arg, _ }) => Equality.syntactic.typ(arg, t2))
-    ) {
+    /* Two arguments written alike can hold unknowns from different
+       projections. Sharing their result would move a mark between fields. */
+    let same_argument = arg =>
+      phys_equal(arg, t2)
+      || Equality.syntactic.typ(arg, t2)
+      && (
+        switch (forms.blocked) {
+        | None => true
+        | Some(table) =>
+          let blocked =
+            somewhere(t => Option.is_some(ObjectTable.find(table, t)));
+          !blocked(arg) && !blocked(t2);
+        }
+      );
+    switch (List.find(found, ~f=({ arg, _ }) => same_argument(arg))) {
     | Some({ given, is_cut, _ }) =>
       if (is_cut) {
         incr(forms.cuts);
@@ -3712,6 +3741,26 @@ and applied_once =
       );
       given;
     };
+  }
+/* Eager normalization beneath a recursive projection is not itself
+   evidence that the head needs these entries. Report them only if the
+   resulting unknown reaches weak_head_normalize again. */
+and reduce_entry = (~apply, ~forms, ctx, ty) =>
+  switch (forms) {
+  | Some({ blocked: Some(table), _ }) =>
+    let operands = ref([]);
+    let on_variable = operand =>
+      Option.iter(operand, ~f=ty => operands := [ty, ...operands^]);
+    let result = weak_head_normalize(~apply, ~forms?, ~on_variable, ctx, ty);
+    switch (term_of(result), operands^) {
+    | (Unknown(_), [_, ..._] as operands) =>
+      ObjectTable.set(table, result, operands)
+    /* Only a blocked reduction to unknown needs to be remembered. */
+    | _ => ()
+    };
+    result;
+  | Some({ blocked: None, _ })
+  | None => weak_head_normalize(~apply, ~forms?, ctx, ty)
   }
 and normalize_term =
     (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
@@ -3792,12 +3841,12 @@ and normalize_term =
     Prod(ts) |> rewrap;
   /* One that an application blocks comes back as it is. */
   | ProdProjection(tuple, label) =>
-    let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
+    let reduct = reduce_entry(~apply, ~forms=shared, ctx, ty);
     phys_equal(reduct, ty)
       ? ProdProjection(normalize(ctx, tuple), label) |> rewrap
       : normalize(ctx, reduct);
   | ProdExtension(t1, t2) =>
-    let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
+    let reduct = reduce_entry(~apply, ~forms=shared, ctx, ty);
     phys_equal(reduct, ty)
       ? ProdExtension(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
       : normalize(ctx, reduct);
@@ -3858,7 +3907,9 @@ let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
     ctx,
     ty,
   );
-let new_normal_forms = () => new_normal_forms();
+let new_normal_forms = (~track_entries=false, ()) =>
+  track_entries
+    ? new_normal_forms(~blocked=ObjectTable.create(), ()) : new_normal_forms();
 
 /* Bound on nested unfoldings of recursive families, whose arguments may
    grow without end, so that no two unfoldings need be equal. */

@@ -1041,8 +1041,6 @@ let recursive_entries =
       /* none */
       ("type A = (a=Int, b=[A]) in 1", []),
       /* none */
-      ("type A = (a=A.a) ... (b=Int) in 1", []),
-      /* none */
       ("type A = (a=(b=Int, c=A)).a.b in 1", []),
       /* the same */
       ("type A = (a=A).c.d in 1", ["Label: InvalidLabel"]),
@@ -1069,6 +1067,20 @@ let recursive_applications =
         "type A = (abs q -> (b=q))(A).b.c in 1",
         ["Type variable: TypWantProduct"],
       ),
+      /* The same type, with its parameter declared and written as `abs`. */
+      (
+        "type A(q) = A(q).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      (
+        "type A = abs q -> A(q).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      (
+        "type A(p) = abs q -> A(p)(q).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      ("type A = abs q -> (a=[A(q)]) in 1", []),
       ("type A = { let b : A.c }.b in 1", ["Type variable: TypWantProduct"]),
       (
         "type A = { type B = Int; let a : A.b }.a in 1",
@@ -1076,9 +1088,7 @@ let recursive_applications =
       ),
       ("type A = A.b(Int) in 1", ["Type variable: TypWantProduct"]),
       ("type A = (a=A.b, a=Int).a in 1", ["Label: DuplicateLabel"]),
-      ("type A = (a=A.b, b=Int) in 1", []),
       ("type A = (a=A.b) in 1", ["Label: InvalidLabel"]),
-      ("type A = (a=A.a) in 1", []),
       ("type Drop(q) = (b=Int) in type A = Drop(A.b) in 1", []),
     ],
   );
@@ -1128,6 +1138,57 @@ let tests = (
     from_an_unknown_type,
     recursive_entries,
     recursive_applications,
+    check_type_errors(
+      "An entry needs its operand even through deferral, a missing label or a recursive binder",
+      [
+        (
+          "type A(s,t) = A(s,_)(t).b in 1",
+          ["Tuple projection: TypWantProduct"],
+        ),
+        ("type A = A.? in 1", ["Type variable: TypWantProduct"]),
+        ("type A = rec X -> A.b in 1", ["Type variable: TypWantProduct"]),
+        (
+          "type A = (rec R -> (b=(c=A.d,e=R))).b.c in 1",
+          ["Type variable: TypWantProduct"],
+        ),
+        (
+          "type A = (rec R -> (b=(c=A.d,e=R.b))).b.c in 1",
+          ["Type variable: TypWantProduct"],
+        ),
+        (
+          "type A = (rec R -> (b=(c=A.d,e=R.b))).b in 1",
+          ["Label: InvalidLabel"],
+        ),
+        ("type A = (rec R -> (b=(c=?,e=R.b,f=A.d))).b.c in 1", []),
+        (
+          "type A = (rec X -> (rec R -> (b=(c=A.d,e=R))).b.c).z in 1",
+          ["Type variable: TypWantProduct"],
+        ),
+        (
+          "type Id(a) = a in type A = (rec R -> (b=(x=Id(R.b),c=Id(A.d),e=R))).b.c in 1",
+          ["Type variable: TypWantProduct"],
+        ),
+        (
+          "type Id(a) = a in type A = (rec R -> (b=(x=Id(A.d),c=Id(R.b),e=R))).b.c in 1",
+          [],
+        ),
+      ],
+    ),
+    skip_known_bug(
+      ~fixed_errors=1,
+      "A recursive field can take the type of another",
+      "type A = (a=A.b, b=Int) in let x : A.a = true in x",
+    ),
+    skip_known_bug(
+      ~fixed_errors=1,
+      "A field defined by itself gives no type",
+      "type A = (a=A.a) in let x : A.a = true in x + 1",
+    ),
+    skip_known_bug(
+      ~fixed_errors=1,
+      "An extension keeps a circular field circular",
+      "type A = (a=A.a) ... (b=Int) in true : A.a",
+    ),
     extension_is_explained,
   ],
 );

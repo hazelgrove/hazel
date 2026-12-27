@@ -515,7 +515,7 @@ let remove_duplicate_labels:
    recursive tuple type normalizes what is in it. Under a binder of these
    names, [under_names] are those to pass. */
 type normal_forms;
-let new_normal_forms: unit => normal_forms;
+let new_normal_forms: (~track_entries: bool=?, unit) => normal_forms;
 let under_names: (list(TyVar.t), normal_forms) => normal_forms;
 
 /* With [apply] false, only names and projections are followed to the head:
@@ -524,7 +524,9 @@ let under_names: (list(TyVar.t), normal_forms) => normal_forms;
    so `Tree(Int)` is left as it is. [on_variable] is called where a projection
    from a type variable is taken for `?`: another type can come of it once the
    variable is known. It receives the operand, or None when an entry of
-   a recursive type may depend on variables deeper inside it. */
+   a recursive type may depend on variables deeper inside it. With
+   [track_entries], remember which of those dependencies are actually
+   selected, in a fresh table for this reduction. */
 let weak_head_normalize:
   (
     ~rec_counter: int=?,

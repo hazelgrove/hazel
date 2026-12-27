@@ -4959,14 +4959,25 @@ and type_decl_to_info_map =
     );
   /* The definition is where a type that needs its own entries has its error, and
      no use of it: a use cannot tell this from a hole in the definition. */
-  List.fold(decl.needs_entries_of_itself, ~init=m, ~f=(m, ty) =>
-    switch (Map.lookup(Typ.rep_id(ty), m)) {
-    | Some(info) when List.is_empty(Info.marks_of(info)) =>
-      append_mark_typ(m, ty, [TypWantProduct(ty)])
-      |> Option.value(~default=m)
-    | Some(_)
-    | None => m
-    }
+  List.fold(
+    decl.needs_entries_of_itself,
+    ~init=m,
+    ~f=(m, ty) => {
+      /* Applying a deferred slot can build a fresh operand with no
+         written site. Its definition still has one. */
+      let site =
+        switch (Map.lookup_typ(Typ.rep_id(ty), m)) {
+        | Some(_) as written => written
+        | None => Map.lookup_typ(Typ.rep_id(decl.def), m)
+        };
+      switch (site) {
+      | Some({ marks: [], user_term, _ }) =>
+        append_mark_typ(m, user_term, [TypWantProduct(ty)])
+        |> Option.value(~default=m)
+      | Some(_)
+      | None => m
+      };
+    },
   );
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name
