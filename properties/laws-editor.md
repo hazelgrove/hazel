@@ -159,3 +159,19 @@ All four use Test_PendingCode.re:14–59 and QCheck_Util.re:286–365. Programs 
 **Inputs.** 2/500 Programs.arb programs, size 5, shadowing, quotations and quantifiers enabled, stuck alternatives, own labels and module types disabled (Programs.re:13–21, 1355–81, 1525 onward, 1656).  
 **Exceptions.** Lines 3–6 document exclusions. The result is discarded at 38. The step limit tests one slice (src/language/dynamics/Evaluator.re:635–657), and Test_ImplicitQuantificationLaws.re:1328 detects any implicit binder.  
 **For us.** Readable yes | Claims more at 14 about random programs generally, and exceeding the budget does not prove nontermination as 43 says | Weak against completion with an incorrect or stuck result after the same work.
+
+## Elaboration
+
+### Elaboration does not crash (Test_Elaboration.re:1221) and Elaboration does not crash on any form (Test_Elaboration.re:1226)
+
+**Statement.** For each generated expression, statics with core settings on and the integer builtins context must return normally.  
+**Inputs.** 10,000 curated small-name expressions with size parameter 50, then a separate law on 1000 derived Menhir expressions (QCheck_Util.re:47–67, 105–109).  
+**Exceptions.** Neither catches exceptions. The derived generator uses default fuel 5, three levels (src/menhirParser/AST.re:645–658), without the loose-rule extension.  
+**For us.** Readable yes for both | Claims more at 1219 and 1227 about every form, since the second samples a bounded grammar and omits loose rules | Weak because `does_not_crash` (487–499) discards the elaboration and `dhexp_of_uexp` (24–28) discards diagnostics. A constant hole passes both. One predicate already serves both, and dropping either input family loses depth or forms.
+
+### No type in an elaborated term names an alias (Test_Elaboration.re:1795) and No type in an elaborated term names an alias, of every form (Test_Elaboration.re:1801)
+
+**Statement.** After rewriting integer and boolean types to Number and Choice, constructors to Yes, and wrapping with aliases for Int and a Yes/No sum, the elaboration's visited types must have no free type variables outside enclosing type-function binders, including stored constructor types.  
+**Inputs.** 50 quick curated small-name expressions with size parameter 20 and 500 slow derived expressions, same generator distinction as above, rewritten at 1744–1785.  
+**Exceptions.** The check at 1679–1715 uses TypWalk.re:129–181 and TermBase.re:97–131 under `src/language/term`. Proof propositions, signatures and most unknown payloads are leaves, but a single type in a multi-hole is traversed. Neither case rechecks the elaboration.  
+**For us.** Readable no for both, scope handling crosses two traversals | Claims more at 1740, 1798 and 1804, since “the same” omits the earlier recheck and idempotence, and quoted types can hide names | Weak against deleting annotations wholesale. Keep both generators under the shared `names_none` predicate, as either alone loses cases.
