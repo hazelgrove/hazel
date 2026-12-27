@@ -51,7 +51,7 @@ def cpu():
 
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
-    p.evaluate('window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__checkSyntax37=null;window.__assertions37=[];window.__audit37=window.__verify37?{}:null')
+    p.evaluate('window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__parseChecks37=[];window.__checkSyntax37=null;window.__assertions37=[];window.__audit37=window.__verify37?{}:null')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -92,7 +92,7 @@ def session(b,policy,name,trial):
     cap=0
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
-       window.__assertions37=[];
+       window.__partial37=v.includes('Partial');
        window.__identity37=v.includes('Identity');
        window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};
        window.__tails37=v.includes('Tail')?new Map():null;
@@ -126,6 +126,9 @@ def session(b,policy,name,trial):
         def run(kind,keys):
             r=step(p,kind,keys)
             if policy!='DefStatics' and not trial:
+                r['parseChecks']=p.evaluate("window.__parseChecks37.map(f=>f())")
+                print('CHECK',kind,r['identity'],r['parseChecks'])
+                assert all(all(x.values()) for x in r['parseChecks']),r['parseChecks']
                 assert p.evaluate("(!__checkSyntax37 || __checkSyntax37()) && __assertions37.every(f=>f())"),'parser output changed'
                 r['audit']=p.evaluate("Object.fromEntries(Object.entries(__audit37).map(([k,f])=>[k,f()]))")
                 print('AUDIT',policy,kind,r['cuts'],r['evaluated'],r['audit'])
@@ -353,11 +356,50 @@ patch(body37+'return kz;', '''finishBody37=function(ct){
   return {next37:[bc[6],[0,t],[0,Y],n,[0,E],0,cs,ko,cr],finish37:finishBody37};''')
 
 
+# Specialize only the flat integer chain. Keep the semantic completion
+# snapshot for editor consumers, without translating the entire body again.
+patch("b7F(a){return Sc(a[2][1],a[1])[1]}var", """
+b7F(a){return Sc(a[2][1],a[1])[1]}
+function localTerm37(editor){
+  var z=editor[2][1],old=globalThis.__parsed37,stats=globalThis.__idStats37;
+  globalThis.__local37=null;
+  if(!globalThis.__partial37 || !stats || !old)return b7F(editor);
+  var path=z[2][2],prior=old.parent;
+  if(!path || !prior || path[2] || prior[2] || old.term[1][0]!==16)return b7F(editor);
+  var frame=path[1],before=prior[1],right=frame[2][2];
+  if(!right || right!==before[2][2] || !XD(frame[1],before[1]) ||
+     !XD(frame[2][1],before[2][1]) || frame[2][1])return b7F(editor);
+  // Parse the focused group as an expression, excluding every parent.
+  var focus=[0,z[1],[0,z[2][1],0],z[3],z[4]];
+  var rhs=Sc(focus,5)[1],root=old.term;
+  if(rhs[1][0]!==root[1][2][1][0])return b7F(editor);
+  var value=[0,[16,root[1][1],rhs,root[1][3]],root[2]];
+  var rec={zip:z,term:value,snapshot:null};
+  globalThis.__local37=rec;
+  stats.partial=(stats.partial||0)+1;
+  if(globalThis.__audit37 && globalThis.__parseChecks37){
+    globalThis.__parseChecks37.push(function(){
+      var full=p(c_a(z),editor[1]);
+      return {syntax:!!XD(value,full[1][1]),snapshot:!rec.snapshot||!!XD(rec.snapshot,full[2])}
+    });
+  }
+  return value
+}
+function localCompletion37(z,sort){
+  var rec=globalThis.__local37,stats=globalThis.__idStats37;
+  if(!rec || rec.zip!==z || EX[1]!==1)return p(c_a(z),sort);
+  var d=aUT(z),seg=azd(0,0,0,0,eM(sort,6)?6:5,d)[1];
+  rec.snapshot=[0,d,seg];
+  stats.completion=(stats.completion||0)+1;
+  return [0,[0,rec.term],rec.snapshot]
+}
+var""")
+patch("j=p(c_a(g),d),k=j[1]", "j=localCompletion37(g,d),k=j[1]")
 # For this generated chain only: one literal changes per action. The first
 # definition is small. Require unchanged binder/ID, a changed RHS, a long
 # shared right suffix and an unchanged parent path. Never infer a hit from
 # the binding ID alone. Cross-check the original parsed body off the clock.
-patch('b=b7F(a[8]),d=fK.__nested?1:0,h=dsE[1];','''raw37=b7F(a[8]),term37=raw37,zip37=a[8][2][1];
+patch('b=b7F(a[8]),d=fK.__nested?1:0,h=dsE[1];','''zip37=a[8][2][1],raw37=localTerm37(a[8]),term37=raw37;
 if(globalThis.__identity37 && globalThis.__idStats37 && raw37[1][0]===16){
   var old37=globalThis.__parsed37,right37=zip37[2][1][2],parent37=zip37[2][2],stats37=globalThis.__idStats37;
   var rhs37=raw37[1][2],body37=raw37[1][3];
@@ -408,7 +450,7 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics','Standing-ReuseSlotsCutTail','Standing-ReuseSlotsCutTailIdentity']
+    policies=['DefStatics','Standing-ReuseSlotsCutTailIdentity','Standing-ReuseSlotsCutTailIdentityPartial']
     for trial in range(2):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
