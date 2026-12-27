@@ -6,14 +6,13 @@ open Language;
 open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Each info statics gives [code], once. */
-let infos = (code: string): list(Info.t) =>
-  Id.Map.fold(
-    statics(parse_exp(code)),
-    ~init=[],
-    ~f=(~key as id, ~data as info, infos) =>
+/* Each info in the statics map, once. */
+let infos_in = map =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, infos) =>
     Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
   );
+
+let infos = code => infos_in(statics(parse_exp(code)));
 
 /* The one info in [infos] that [f] holds of. Ids are minted at parsing, so
    infos compared by id must come from one call to `infos`. */
@@ -107,10 +106,10 @@ let view_of = (~inject_global, info: Info.t): H.t => {
 /* The tokens of the inspector's view of [info], in order. A link's target
    is read by clicking it, and the click must go no further than the link:
    the view is also shown inside things that are themselves clicked. */
-let inspect = (info: Info.t): list(token) => {
+let inspect = (~render=view_of, ~stop_events=[], info: Info.t): list(token) => {
   let injected = ref([]);
   let view =
-    view_of(
+    render(
       ~inject_global=
         action => {
           injected := [action, ...injected^];
@@ -121,17 +120,23 @@ let inspect = (info: Info.t): list(token) => {
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
     let stopped = ref(false);
-    H.User_actions.click_on(
-      link,
-      ~extra_event_fields=[
-        (
-          "stopPropagation",
-          Js_of_ocaml.Js.Unsafe.inject(
-            Js_of_ocaml.Js.wrap_callback(() => stopped := true),
-          ),
+    let extra_fields = [
+      (
+        "stopPropagation",
+        Js_of_ocaml.Js.Unsafe.inject(
+          Js_of_ocaml.Js.wrap_callback(() => stopped := true),
         ),
-      ],
+      ),
+    ];
+    List.iter(
+      stop_events,
+      ~f=event_name => {
+        H.trigger(link, ~event_name, ~extra_fields);
+        check(bool, event_name ++ " stops at the link", true, stopped^);
+        stopped := false;
+      },
     );
+    H.User_actions.click_on(link, ~extra_event_fields=extra_fields);
     switch (injected^) {
     | [JumpToTileInActiveEditor(site)] when stopped^ => site
     | [JumpToTileInActiveEditor(_)] =>

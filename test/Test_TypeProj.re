@@ -1,4 +1,7 @@
-/* The type probe as rendered: the types it shows. */
+/* The type projector shows each type as the inspector does at the same place.
+   The law checks static readings on generated programs with implicit quantifiers
+   hidden. Runtime samples and the setting that reveals quantifiers have their
+   own examples. */
 
 open Alcotest;
 open Haz3lcore;
@@ -102,6 +105,105 @@ let shows_on_binder =
     )
   );
 
+let globals =
+  Test_ImplicitQuantificationDisplay.mk_globals(
+    ~show_implicit_quantifiers=false,
+    (),
+  );
+
+let reading = (info, model) =>
+  switch (offside(~globals, ~model, info)) {
+  | Element({ children: [mode, cell], _ })
+      when H.has_class(cell, ~cls="type-cell") => (
+      H.inner_text(mode),
+      Test_CursorInspector.text_content(cell),
+    )
+  | _ => fail("expected a reading and its type cell")
+  };
+
+let same_text = (info, ctx, projected, typ) => {
+  let inspected =
+    Web.CursorInspector.view_type(~globals, ~ctx, typ)
+    |> H.unsafe_convert_exn
+    |> Test_CursorInspector.text_content;
+  String.equal(projected, inspected)
+  || QCheck.Test.fail_reportf(
+       "projector_shows_what_the_inspector_shows at %s: %s vs %s",
+       ErrorPrint.term_string_of(info),
+       projected,
+       inspected,
+     );
+};
+
+let readings_match = (info: Info.t) =>
+  switch (info) {
+  | InfoExp({ typ_ctx: ctx, syn_ty, ana, _ })
+  | InfoPat({ ctx, syn_ty, ana, _ }) =>
+    let (glyph, text) = reading(info, "Expected");
+    switch (glyph) {
+    | "⇐" =>
+      same_text(info, ctx, text, ana)
+      && same_text(info, ctx, snd(reading(info, "Self")), syn_ty)
+    /* The ↔ reading displays the self type, which can differ in spelling. */
+    | "⇒"
+    | "↔" => same_text(info, ctx, text, syn_ty)
+    | glyph => failf("unexpected static reading %s", glyph)
+    };
+  /* Only expressions and patterns have type readings. */
+  | _ => true
+  };
+
+/* At every expression and pattern the projector shows the same type text as the inspector there. */
+let projector_shows_what_the_inspector_shows =
+    (program: Test_ImplicitQuantificationLaws.src) =>
+  Test_ImplicitQuantificationLaws.checked(program.implicit)
+  |> fst
+  |> Test_CursorInspector.infos_in
+  |> List.for_all(~f=readings_match);
+
+let linked = (~hidden, code) =>
+  test_case(
+    code,
+    `Quick,
+    () => {
+      open Test_CursorInspector;
+      let info =
+        find(
+          infos(code),
+          ~f=
+            fun
+            | InfoExp({ user_term: { term: Var("x"), _ }, _ }) => true
+            | _ => false,
+        );
+      let project = (~inject_global, info) =>
+        offside(
+          ~globals={
+            ...globals,
+            inject_global,
+          },
+          ~model="Self",
+          info,
+        );
+      let expected =
+        inspect(info) |> List.filter(~f=t => String.equal(t.text, "a"));
+      switch (expected) {
+      | [{ jumps_to: Some(_), tag, _ }] =>
+        check(bool, "tagged", hidden, Option.is_some(tag))
+      | _ => fail("expected one linked a in the inspector")
+      };
+      check(
+        list(token),
+        "projector link and tag",
+        expected,
+        inspect(
+          ~render=project,
+          ~stop_events=["onpointerdown", "ondblclick"],
+          info,
+        ),
+      );
+    },
+  );
+
 let tests = (
   "TypeProj",
   [
@@ -153,5 +255,13 @@ let tests = (
       "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
       "⇒Int -> Int",
     ),
-  ],
+    linked(~hidden=true, "let f = fun (x : a) -> type a = Bool in x in f"),
+    linked(~hidden=false, "let f = fun (x : a) -> x in f"),
+  ]
+  @ Test_ImplicitQuantificationLaws.law(
+      ~quick=1,
+      "projector_shows_what_the_inspector_shows",
+      ~ill=false,
+      projector_shows_what_the_inspector_shows,
+    ),
 );

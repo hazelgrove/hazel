@@ -289,8 +289,6 @@ module Cook = (C: Projector) : Cooked => {
       local: a => args.local(serialize_a(a)),
       parent: args.parent,
       view_seg: args.view_seg,
-      /* An inspector type. For a runtime reading, colour what [against]
-         (the static type) does not account for. */
       view_typ: args.view_typ,
       status: args.status,
       core_settings: args.core_settings,

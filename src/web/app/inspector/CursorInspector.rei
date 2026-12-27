@@ -2,6 +2,17 @@
    class, type and any error. Each sort-specific view renders that
    description for a given info on its own. */
 
+/* One type in an inspector message, without the surrounding prose. */
+let view_type:
+  (
+    ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
+    ~together: list(Language.Typ.t)=?,
+    ~of_constructor: bool=?,
+    Language.Typ.t
+  ) =>
+  Virtual_dom.Vdom.Node.t;
+
 let exp_view:
   (
     ~globals: Globals.t,
