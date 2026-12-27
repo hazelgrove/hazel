@@ -365,7 +365,7 @@ let check_hard_cap = (~render=render_exp, src) => {
 };
 
 let check_value_width =
-  check_widths(~render=render_exp, ~exact=true, ~max_budget=40);
+  check_widths(~render=render_exp_unfolded, ~exact=true, ~max_budget=40);
 
 let unfolded_hard_cap_tests =
   List.map(
@@ -1498,7 +1498,10 @@ let gen_value = {
       map(E.string, oneof_list(["", "abc", "a界bc"])),
       map(E.bool, bool),
       map(_ => failed_operation(), unit),
+      return(E.constructor("None", None)),
+      return(E.tuple([])),
     ]);
+  let deferral = IdTagged.fresh(Deferral(InAp): Exp.term);
   let rec value = depth =>
     if (depth == 0) {
       leaf;
@@ -1514,7 +1517,32 @@ let gen_value = {
         map(E.tuple, list_size(int_range(1, 4), inner)),
         map(E.parens, inner),
         map(e => E.ap(Forward, E.constructor("Some", None), e), inner),
-        map(e => E.tuple_entries([E.labeled("field", e)]), inner),
+        map(
+          es =>
+            E.tuple_entries(
+              List.mapi(es, ~f=(i, e) =>
+                E.labeled(List.nth_exn(["field", "b", "界"], i), e)
+              ),
+            ),
+          list_size(int_range(1, 3), inner),
+        ),
+        map(
+          args =>
+            IdTagged.fresh(
+              DeferredAp(
+                E.builtin_fun("string_sub"),
+                List.map([deferral, ...args], ~f=e => Grammar.Unlabeled(e)),
+              ): Exp.term,
+            ),
+          list_size(int_range(0, 2), inner),
+        ),
+        map(
+          e =>
+            IdTagged.fresh(
+              TypFun(IdTagged.FreshGrammar.TPat.var("a"), e, None): Exp.term,
+            ),
+          inner,
+        ),
       ]);
     };
   value(3);
