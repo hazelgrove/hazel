@@ -770,6 +770,17 @@ x",
       test_case("Let Expression", `Quick, () =>
         exp_check(let_(Pat.var("x"), int(1), var("x")), "let x = 1 in x")
       ),
+      test_case(
+        "A missing operator stays inside the function body in a module",
+        `Quick,
+        () =>
+        check(
+          Alcotest.list(Alcotest.string),
+          "no free variables",
+          [],
+          Language.Exp.free_vars(parse_exp("{let x=fun a -> 1 a}")),
+        )
+      ),
       /* `case`'s `| =>` molds as an expression's inside `{ }`. */
       test_case("Case as a module item", `Quick, () =>
         exp_check(

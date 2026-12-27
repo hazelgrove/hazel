@@ -158,14 +158,29 @@ let layer = (root, f: Any.t => Any.t) => {
   );
 };
 
+/* Inside types keep syntax untouched. Elsewhere follow the probe setting
+   before replacing any child that identifies an inserted wrapper. */
+type cleanup =
+  | Syntax
+  | ShowImplicit
+  | HideImplicit;
+let cleanup_for = show => show ? ShowImplicit : HideImplicit;
+
 /* Values have no source syntax for closures and errors. Keep their usual
    probe names. Projectors and casts don't appear in samples. */
-let rec value = (e: Exp.t): Exp.t =>
+let rec value = (cleanup, e: Exp.t): Exp.t =>
+  switch (cleanup) {
+  | Syntax => e
+  | ShowImplicit => visible(cleanup, e)
+  | HideImplicit =>
+    visible(cleanup, ImplicitQuantification.strip_exp_head(e))
+  }
+and visible = (cleanup, e: Exp.t): Exp.t =>
   switch (e.term) {
   | Filter(_, x)
   | Projector(_, x)
   | Asc(x, _)
-  | Closure(_, x) => value(x)
+  | Closure(_, x) => value(cleanup, x)
   | Fun(_, _, _, name) =>
     Exp.fresh(Var("<" ++ Option.value(name, ~default="function") ++ ">"))
   | BuiltinFun(name) => Exp.fresh(Var("<" ++ name ++ ">"))
@@ -281,13 +296,13 @@ let rec check_syntax = (check, node: Any.t) => {
   };
 };
 
-let prepare = (~check, ~syntax, node) => {
+let prepare = (~cleanup, ~check, ~syntax, node) => {
   let step = (k, x) => {
     check();
     k(x);
   };
   Any.map_term(
-    ~f_exp=(k, x) => step(k, value(x)),
+    ~f_exp=(k, x) => step(k, value(cleanup, x)),
     ~f_pat=(k, x) => step(k, pattern(x)),
     ~f_typ=
       (_, t) => {
@@ -315,15 +330,22 @@ let prepare = (~check, ~syntax, node) => {
   );
 };
 
-let full_value = e =>
-  as_exp(prepare(~check=() => (), ~syntax=_ => (), Exp(e)));
+let full_value = (~show_implicit_quantifiers=true, e) =>
+  as_exp(
+    prepare(
+      ~cleanup=cleanup_for(show_implicit_quantifiers),
+      ~check=() => (),
+      ~syntax=_ => (),
+      Exp(e),
+    ),
+  );
 
 let whole = (~cleanup, limit, node) => {
   let check = guard(limit);
   let syntax = check_syntax(check);
   try(
-    if (cleanup) {
-      Some(prepare(~check, ~syntax, node));
+    if (Poly.(cleanup != Syntax)) {
+      Some(prepare(~cleanup, ~check, ~syntax, node));
     } else {
       syntax(node);
       Some(node);
@@ -499,32 +521,31 @@ type slot = {
   mutable shown: Any.t,
 };
 
-let skeleton = (limit, node) => {
+/* Both prefix selection and slot reservation recognize the application
+   by its visible callee, which can itself have an inserted type argument. */
+let is_constructor = (cleanup, fn) =>
+  switch (value(cleanup, fn).term) {
+  | Constructor(_) => true
+  | _ => false
+  };
+
+let skeleton = (~cleanup, limit, node) => {
   /* A sequence of empty slots says little about a list of strings, lists
      or constructor applications. Reserve their smallest recognizable forms
      before filling the earlier items. A small number no wider
      than a count is more useful whole. Include these in the prefix trial
      together so a row of numbers doesn't cost one print per number. */
   let minimum = (x: Any.t): Any.t =>
-    switch (node: Any.t, x) {
-    | (
-        Exp({ term: ListLit(_), _ }),
-        Exp({ term: Atom((Int(_) | Nat(_) | SInt(_)) as a), _ }),
-      )
+    switch (x) {
+    | Exp({ term: Atom((Int(_) | Nat(_) | SInt(_)) as a), _ })
         when columns(Atom.to_literal(a)) <= columns(count_note(1)) => x
-    | (Exp({ term: ListLit(_), _ }), Exp({ term: Atom(String(_)), _ })) =>
+    | Exp({ term: Atom(String(_)), _ }) =>
       Exp(Exp.fresh(Atom(String(flat_ellipses))))
-    | (
-        Exp({ term: ListLit(_), _ }),
-        Exp({ term: ListLit(([_, ..._], _)), _ }),
-      ) =>
+    | Exp({ term: ListLit(([_, ..._], _)), _ }) =>
       Exp(
         Exp.fresh(ListLit(([as_exp(exp(flat_ellipses))], Typ.unsettled))),
       )
-    | (
-        Exp({ term: ListLit(_), _ }),
-        Exp({ term: Ap(Forward, { term: Constructor(_), _ }, _), _ }),
-      ) =>
+    | Exp({ term: Ap(Forward, fn, _), _ }) when is_constructor(cleanup, fn) =>
       Exp(
         Exp.fresh(
           Ap(
@@ -547,12 +568,14 @@ let skeleton = (limit, node) => {
       original => {
         check();
         let shown =
-          switch (original) {
+          switch (original, node) {
           /* The tail marker already stands for everything omitted. */
-          | Exp({ term: Var(n), _ })
+          | (Exp({ term: Var(n), _ }), _)
               when String.is_prefix(n, ~prefix=flat_ellipses) => original
-          /* Only synthesized expression markers already include a count. */
-          | _ => minimum(original)
+          /* Only lists reserve more than a hole for a child. */
+          | (Exp(e), Exp({ term: ListLit(_), _ })) =>
+            minimum(Exp(value(cleanup, e)))
+          | _ => hole(original)
           };
         pending :=
           [
@@ -636,13 +659,15 @@ let token = (node: Any.t): option(int => Any.t) => {
 let batch_first = (~cleanup, node: Any.t) =>
   switch (node) {
   | Exp({ term: ListLit(([first, ..._] as xs, _)), _ }) =>
-    let first = cleanup ? value(first) : first;
-    switch (first.term) {
-    | Ap(Forward, { term: Constructor(_), _ }, _)
-    | Constructor(_)
-    | ListLit(_) when list_length(xs) <= 8 => None
-    | _ => Some(first)
-    };
+    let first = value(cleanup, first);
+    let reserve =
+      switch (first.term) {
+      | Ap(Forward, fn, _) => is_constructor(cleanup, fn)
+      | Constructor(_)
+      | ListLit(_) => true
+      | _ => false
+      };
+    reserve && list_length(xs) <= 8 ? None : Some(first);
   | _ => None
   };
 
@@ -725,7 +750,7 @@ let batch = (~cleanup, room, budget, width, offer, count, build) => {
 let group = (~cleanup, ~first, room, budget, width, node, offer) => {
   let trial = (~wrap=x => x, ~complete=false, x) => {
     switch (
-      try(Some(skeleton(room, x))) {
+      try(Some(skeleton(~cleanup, room, x))) {
       | Large => None
       }
     ) {
@@ -831,7 +856,7 @@ let in_order = (budget, used, even, seg, slots, visit) => {
 
 /* A successful trial carries the segment along, so the caller doesn't need
    to print the winning candidate again. */
-let shorten = (~render, available, root) => {
+let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
   let limit = max(1, available);
   let best = ref(None);
   let used = ref(0);
@@ -851,9 +876,12 @@ let shorten = (~render, available, root) => {
     /* As in [whole], nothing inside a type is cleaned up. */
     let (cleanup, node) =
       switch ((original: Any.t)) {
-      | Exp(e) => (cleanup, cleanup ? Exp(value(e)) : original)
-      | Pat(p) => (cleanup, cleanup ? Pat(pattern(p)) : original)
-      | Typ(_) => (false, original)
+      | Exp(e) => (cleanup, Exp(value(cleanup, e)))
+      | Pat(p) => (
+          cleanup,
+          Poly.(cleanup != Syntax) ? Pat(pattern(p)) : original,
+        )
+      | Typ(_) => (Syntax, original)
       | TPat(_)
       | Rul(_)
       | Drv(_)
@@ -951,7 +979,16 @@ let shorten = (~render, available, root) => {
       false;
     };
   };
-  ignore(grow(~cleanup=true, ~missed=false, limit, try_show, root, 0));
+  ignore(
+    grow(
+      ~cleanup=cleanup_for(show_implicit_quantifiers),
+      ~missed=false,
+      limit,
+      try_show,
+      root,
+      0,
+    ),
+  );
   switch (best^) {
   | Some(answer) => answer
   | None =>
@@ -961,9 +998,14 @@ let shorten = (~render, available, root) => {
   };
 };
 
-let abbreviate_exp = (~render, ~available=12, e) => {
+let abbreviate_exp = (~show_implicit_quantifiers=?, ~render, ~available=12, e) => {
   let (x, seg, w) =
-    shorten(~render=x => render(as_exp(x)), available, Exp(e));
+    shorten(
+      ~show_implicit_quantifiers?,
+      ~render=x => render(as_exp(x)),
+      available,
+      Exp(e),
+    );
   (as_exp(x), seg, w);
 };
 let abbreviate_pat = (~render, ~available=12, p) => {

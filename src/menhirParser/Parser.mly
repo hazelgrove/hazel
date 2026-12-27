@@ -142,7 +142,11 @@ let sum_of head rest =
    token. *)
 let rec has_invalid = function
   | InvalidPat _ -> true
-  | ConsPat (p1, p2) | BinHolePat (p1, p2) -> has_invalid p1 || has_invalid p2
+  | ConsPat (p1, p2) -> has_invalid p1 || has_invalid p2
+  (* hole_pat already checked both sides. Only the two patOnlyAtom rules
+     build a hole directly, with an unchecked ascription and a literal. *)
+  | BinHolePat ((AscPat _ as p), AtomPat _) -> has_invalid p
+  | BinHolePat _ -> false
   | ApPat (p, _) -> has_invalid p
   | AscPat (p, t) -> (
       match typ_end t with
@@ -160,9 +164,9 @@ let hole_pat p1 p2 =
 
 (* So for a binder, and there an explicit hole too: loading takes the `?` of
    `poly ? ⧖ x -> t` for the grout beside it and drops it. *)
-let rec has_hole_or_invalid = function
+let has_hole_or_invalid = function
   | InvalidTPat _ | EmptyHoleTPat -> true
-  | BinHoleTPat (t1, t2) -> has_hole_or_invalid t1 || has_hole_or_invalid t2
+  | BinHoleTPat _ -> false (* hole_tpat checked both operands *)
   | VarTPat _ | ParamTPat _ | TupleTPat _ | ParenTPat _ -> false
 
 let hole_tpat t1 t2 =
@@ -243,13 +247,6 @@ let bin_exp e1 op e2 =
   | FloatOp _ | StringOp _ | BoolOp _ | PolyOp _ ->
       BinExp (left_exp e1, op, e2)
 
-(* Whether a bare ascription ends one of the operands of a chain of `⧖`. *)
-let rec has_open_asc e =
-  match e, exp_end e with
-  | _, Ascription _ -> true
-  | BinHole (e, _), (BodyAfterIn | InvalidOperand | OtherExp) -> has_open_asc e
-  | _, (BodyAfterIn | InvalidOperand | OtherExp) -> false
-
 (* Whether an expression has no other form after a type: a literal, or a name
    that begins no keyword. *)
 let same_after_typ = function
@@ -270,9 +267,15 @@ let same_after_typ = function
 (* Expressions around a `⧖`. After a bare ascription the editor reads what
    follows as a type, `1 : Int ⧖ y`. Only at the start of a program does loading
    mold Menhir's reading, an expression, so again. *)
-let hole_exp ~at_start e1 e2 =
-  if has_open_asc e1 && not (at_start && same_after_typ e2) then give_up ()
-  else BinHole (e1, e2)
+let hole_exp ~at_start (e1, earlier_asc) e2 =
+  let open_asc =
+    earlier_asc ||
+    match exp_end e1 with
+    | Ascription _ -> true
+    | BodyAfterIn | InvalidOperand | OtherExp -> false
+  in
+  if open_asc && not (at_start && same_after_typ e2) then give_up ()
+  else BinHole (e1, e2), open_asc
 
 (* The entries of a list or tuple. A body after `in` takes in the comma after
    it: `[let x = 1 in x, 2]` holds one element. *)
@@ -546,7 +549,6 @@ program:
 
 binExp:
     | e1 = exp; b = binOp; e2 = exp { bin_exp e1 b e2 }
-    | e1 = exp; CONCAVE_HOLE; e2 = exp { hole_exp ~at_start:($startofs = 0) e1 e2 }
 
 /* Identifiers in expression, pattern, and expression/pattern-label positions:
    type-position-only keywords (`abs`, `poly`, `rec`) lex as their own tokens
@@ -695,12 +697,14 @@ typ_proj:
    other types MakeTerm accepts there (`? + A`, `` `a` + b ``), classified by
    sumterm_of_typ. `+` is tighter than `->` and `...`, so an entry holds neither
    of them bare: `A + B -> C` is `(A + B) -> C`. A binder's body takes in every
-   `+` after it, so a binder is the last entry. *)
-noLeadSumTerm:
+   `+` after it, so a binder is the last entry. Inline the entry so after
+   a constructor's `~`, PLUS shifts into the sum before TYP_END can reduce
+   a plain type or end the sum. *)
+%inline noLeadSumTerm:
     | t = typ_proj { sumterm_of_typ t }
 
 noLeadSumRest:
-    | v = noLeadSumTerm { [v] }
+    | v = noLeadSumTerm { [v] } %prec TYP_END
     | v = noLeadSumTerm; PLUS; rest = noLeadSumRest { v :: rest }
     | t = binderTyp(typ) { [BadEntry t] }
 
@@ -760,7 +764,7 @@ nonAscriptingPat:
     | l = QUOTED_LABEL { LabelPat(l) }
     | OPEN_SQUARE_BRACKET; l = separated_list(COMMA, pat); CLOSE_SQUARE_BRACKET; { ListPat(l) }
     | c = CONSTRUCTOR_IDENT { ConstructorPat(c, None)}
-    | c = CONSTRUCTOR_IDENT; TILDE; t = exp_asc_typ;  { AscPat(ConstructorPat(c, None), t) }
+    | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { AscPat(ConstructorPat(c, None), t) }
     (* Base-type keywords are ordinary constructors in pat position too
        (JSON's Int/Float/Bool/String cases; `let (x : Int) ⧖ Bool` is a
        pattern-level hole beside a constructor pattern) — MakeTerm
@@ -922,7 +926,17 @@ tupExpEntry:
     | e = exp {e}
     | l = expLabel; SINGLE_EQUAL; e = exp {TupLabel(exp_label(l), e)}
 
-exp:
+%inline exp:
+    | e = expChain { fst e }
+
+(* Carry whether any operand before the last ends in a bare ascription.
+   Projectors disappear, so they preserve the chain too. *)
+expChain:
+    | e = plainExp { e, false }
+    | PROJECTOR_INVOKE; OPEN_PAREN; e = expChain; CLOSE_PAREN { e }
+    | e1 = expChain; CONCAVE_HOLE; e2 = exp { hole_exp ~at_start:($startofs = 0) e1 e2 }
+
+plainExp:
     | b = binExp { b }
     | i = INT { Atom (Int i) }
     | f = FLOAT { Atom (Float f) }
@@ -934,9 +948,8 @@ exp:
     | c = CONSTRUCTOR_IDENT { Constructor(c, None)}
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
-    | c = CONSTRUCTOR_IDENT; TILDE; t = exp_asc_typ;  { Constructor(c, Some(Some(t))) }
+    | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { Constructor(c, Some(Some(t))) }
     | e = exp; COLON; t = exp_asc_typ { Asc(left_exp e, t) }
-    | PROJECTOR_INVOKE; OPEN_PAREN; e = exp; CLOSE_PAREN; { e }
     | s = STRING { Atom (String s)}
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }
     | OPEN_PAREN; e = exp; CLOSE_PAREN { ParenExp(e) }
