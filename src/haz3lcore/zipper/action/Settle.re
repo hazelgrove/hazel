@@ -70,8 +70,9 @@ let merging =
   | Some(_) =>
     seam
     |> Insert.merge_or_noop(~root)
+    |> Insert.join_decimal
     |> around_caret(~was, ~settled, ~d=Left, ~root)
-  | None => around_caret(~was, ~settled, ~d, z, ~root)
+  | None => around_caret(~was, ~settled, ~d, Insert.join_decimal(z), ~root)
   };
 };
 

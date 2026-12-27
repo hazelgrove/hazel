@@ -2645,6 +2645,20 @@ let edits_around = [
   ("1 : let x : Int; let y : Int", Wrap(4, 28, "{")),
 ];
 
+/* A decimal after a word is a decimal once it is no longer the word's. */
+let edits_beside_decimals = [
+  ("a1.2", Type(1, " + ")),
+  ("f(a1.2)", Type(3, ", ")),
+  ("a1.2", Over(Pasted, 1, 1, "\"b\"")),
+  ("a1.2.3", Type(1, " ")),
+  ("a1.2", Key(1, Left)),
+  ("a1.2", Key(0, Right)),
+  ("a1.2", Over(Typed, 0, 1, "3")),
+  ("a1.2", Over(Pasted, 0, 1, "b + ")),
+  ("a1.2", Wrap(0, 1, "(")),
+  ("a.2", Over(Typed, 0, 1, "1")),
+];
+
 let edits = [
   ("f(1)b", Cut(1, 4)),
   ("f(1)b", Over(Typed, 1, 4, "o")),
@@ -3011,6 +3025,14 @@ let in_any_order = [
   entered_case(["!()", "*"], [2, 1]),
   entered_case(["f({}", ") != ", "! A"], [2, 3, 1]),
   entered_case(["f(g", "(", ")", ")"], [1, 3, 2, 4]),
+  entered_case(["let x = 1 in ", "1.2"], [2, 1]),
+  entered_case(["l", "et x = 1 in ", "1.2"], [1, 3, 2]),
+  entered_case(["the", "orem () = a in ", "1.2"], [1, 3, 2]),
+  entered_case(
+    ~entry=Pasted,
+    ["t", "heorem 1.2 = ", "1.2 in 1.2"],
+    [1, 3, 2],
+  ),
   /* 2888/F18: a word that gets its form from what is typed around it later. */
   entered_case(["of_jdmt ", "consistent a ~ a end"], [2, 1]),
   entered_case(["case ", "a | b => c end"], [2, 1]),
@@ -4981,7 +5003,10 @@ let tests = [
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]
-    @ List.map(edits_around, ~f=edit_case(`Quick, _))
+    @ List.map(
+        edits_around @ edits_beside_decimals,
+        ~f=edit_case(`Quick, _),
+      )
     @ List.map(edits, ~f=edit_case(`Slow, _))
     @ List.map(edits_out_of_order, ~f=((text, edit)) =>
         no_fault_case(text, edit)
