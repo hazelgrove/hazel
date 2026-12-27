@@ -1223,7 +1223,7 @@ x",
           check_mod("{ let x = 1 let y = 2 }", [ModLet, ModExp]);
           check_mod(
             "{ let x = 1; type T = Int; module M = {}; ?; 1abc }",
-            [ModLet, ModType, ModuleMod, EmptyHole, EmptyHole],
+            [ModLet, ModType, ModuleMod, EmptyHole, Invalid],
           );
           check_mod("{ ^^check(true) }", [ModExp]);
           check_mod("{ let x = 1 ^^check(true) }", [ModLet, ModExp]);
