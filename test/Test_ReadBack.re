@@ -1106,6 +1106,15 @@ let invalid_input_tests = (
         )
       )
     ),
+    test_case("A module annotation keeps its expression pieces", `Quick, () => {
+      let text = {|x:{module x:"s"(x)}|};
+      check(
+        bool,
+        text,
+        true,
+        print_reads_back(~typed=text, Option.value_exn(Typed.read(text))),
+      );
+    }),
     ...typed_invalid_forms,
   ],
 );
