@@ -230,6 +230,18 @@ let has_repeated_label = (entries: list(t('e))): (t('e) => bool) => {
   entry => Option.exists(known_label_name(entry), ~f=is_repeated);
 };
 
+let take_repeated_labels = (entries: list(t('e))): list(t((slot, 'e))) => {
+  let is_repeated = has_repeated_label(entries);
+  List.map(entries, ~f=entry =>
+    switch (entry) {
+    | Grammar.Labeled(eq, l, v) when is_repeated(entry) =>
+      Grammar.Unlabeled((Some((eq, l)), v))
+    | Labeled(_)
+    | Unlabeled(_) => map(v => (None, v), entry)
+    }
+  );
+};
+
 /* The claims of a tuple's entries, as if those with a repeated label had
    none */
 let without_repeated = (claims: list(claim)): list(claim) => {

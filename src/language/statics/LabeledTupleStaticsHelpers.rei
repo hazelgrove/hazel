@@ -79,7 +79,7 @@ let hidden_label_message:
   (Ctx.t, ~ana: Typ.t=?, list(Typ.t)) => option(list(Message.part));
 /* Whether the labels a tuple repeats, marked themselves, already say why it
    does not fit `ana`, given how many entries are `written` and how many of
-   them are `distinct`, those its type has */
+   them are `distinct`, repeating no label */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
 /* Whether an expression is a constructor or its (full or partial) application,
@@ -144,12 +144,6 @@ let match_entries:
     list(TupleEntry.t(Typ.t)),
     bool,
   );
-/* The label that an entry with a repeated one is elaborated with in the place
-   `ty`: Some of the place's, if it has one, where the place does not have the
-   entry's own. None where the entry keeps its own. */
-let label_of_place:
-  (~is_repeated: bool, TupleEntry.t(Typ.t), TupleEntry.t('e)) =>
-  option(option(string));
 let apply_inferred_label_exp:
   (~inferred_label: option(string), Info.exp, Map.t) => (Info.exp, Map.t);
 let apply_inferred_label_pat:

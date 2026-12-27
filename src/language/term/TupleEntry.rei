@@ -106,9 +106,8 @@ let line_up_all:
    many entries as can have a place that fits. Entries once arranged stay as
    they are when they are arranged again, also where nothing fits.
 
-   A label that stands twice in a tuple tells none of its entries apart, so all
-   of them, the first too, are arranged as if they had no label. The same holds
-   of the places. */
+   Repeated labels, of the entries as of the places, count as none
+   (take_repeated_labels). */
 let arrange:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) => list('e);
 
@@ -131,9 +130,14 @@ let with_slot: (slot, 'e) => t('e);
 /* For name lookup only: None does not imply that the entry is unlabeled. */
 let known_label_name: t('e) => option(LabeledTuple.label);
 let get_label: t('e) => option((LabeledTuple.label, t('e)));
-/* Whether an entry of the tuple has a label that another entry of it has too,
-   before or after it */
-let has_repeated_label: (list(t('e)), t('e)) => bool;
+/* The entries without the labels that several of them have, each beside the one
+   it had. A repeated label tells its entries apart no better than no label, so a
+   tuple with one is arranged, typed and elaborated exactly as the same tuple
+   with these labels taken away. Only their error is left of them. An entry with
+   another label may move, as it does there: (x=1, 2, 3) : (Int, ?, Int) gives
+   (2, x=1, 3), as a label that the type does not know fits only the `?`, and so
+   does (x=1, y=2, y=3) : (Int, ?, Int). */
+let take_repeated_labels: list(t('e)) => list(t((slot, 'e)));
 /* The label an entry placed at a field named `name` is inferred to have:
    only an unlabeled entry takes it. One whose label slot was written,
    even as _ or ?, keeps what it wrote. */

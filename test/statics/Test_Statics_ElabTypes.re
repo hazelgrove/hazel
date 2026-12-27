@@ -15,7 +15,7 @@
    statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
    theorems and proofs, a partial application that a labeled argument is still to
-   come for, a label that stands twice on a binder, which no type has. Modules
+   come for. Modules
    are only in the programs of the documentation, and type definitions in the
    random ones introduce the program or a recursive binding. */
 
@@ -138,19 +138,6 @@ let written_over = (p: Pat.t): option(list((Var.t, found))) => {
   conflict^ ? None : Some(names);
 };
 
-/* The entries of a binder, without a label that several of them have */
-let without_repeated_labels = (ps: list(TupleEntry.t(Pat.t))) => {
-  let repeated = LabeledTuple.get_duplicate_labels(TupleEntry.get_label, ps);
-  List.map(ps, ~f=p =>
-    switch (TupleEntry.known_label_name(p)) {
-    | Some(name) when List.mem(repeated, name, ~equal=String.equal) =>
-      Grammar.Unlabeled(TupleEntry.value(p))
-    | Some(_)
-    | None => p
-    }
-  );
-};
-
 /* The type that the pattern of a function that takes a [ty] casts what it binds
    to. What binds nothing needs no cast. */
 let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
@@ -169,7 +156,7 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
       };
     Prod(
       TupleEntry.with_values(
-        without_repeated_labels(ps),
+        ps,
         List.map2_exn(ps, tys, ~f=(p, ty) =>
           cast_by(TupleEntry.value(p), ty)
         ),
@@ -977,13 +964,16 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
       /* One label on both functions, an error that no type has. Beside them
          stands an entry without a label, which their order can be lost to. */
       let doubled = !single && labels && below(3, rs) == 0;
+      /* It can have a label of its own, which the type lacks too. */
+      let label_beside = pick(["", "x="], rs);
+      let ty_beside = pick([Hole, Int], rs);
       let pair = (~beside=f ++ "z", a, b) =>
         doubled
-          ? sp("(y=%s, y=%s, %s)", a, b, beside)
+          ? sp("(y=%s, y=%s, %s%s)", a, b, label_beside, beside)
           : labels ? sp("(x=%s, y=%s)", a, b) : sp("(%s, %s)", a, b);
       let pair_ty = (a, b) =>
         if (doubled) {
-          Tuple([(Unwritten, a), (Unwritten, b), (Unwritten, Hole)]);
+          Tuple([(Unwritten, a), (Unwritten, b), (Unwritten, ty_beside)]);
         } else if (labels) {
           Tuple([(Name("x"), a), (Name("y"), b)]);
         } else {
@@ -1730,6 +1720,8 @@ let label_twice_in_fix =
           "fix (y=(a : Int), y=b, c) -> ?",
           "fix (c, y=(a : Int), y=b, d) -> (0, 1, 2, 3)",
           "fix (y=a, y=(b : Int), y=(c : Bool), d) -> ?",
+          "(fix (x=a, y=b, y=c) -> (1, 2, 3)) : (Int, ?, Int)",
+          "(fix (x=_, x=(a : Bool), y=b) -> ?) : (?, ?, Bool)",
         ],
         ~f=src =>
         check(bool, src, true, holds(src))

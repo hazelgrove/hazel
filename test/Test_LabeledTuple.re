@@ -176,32 +176,40 @@ let arrange_fits_as_many_as_can = every => {
   );
 };
 
-/* A name that several entries have and no place has says nothing of where they
-   go: they are arranged as they are without it. */
+/* A name that a tuple has twice says nothing of where its entries go, be they
+   the places or what is put there: they are arranged as they are without it. */
 let repeated_names_say_nothing = every => {
-  let named = (name, l) => String.equal(l, name);
+  let without_repeated = labels =>
+    List.map(labels, ~f=l =>
+      List.mem(["a", "b"], l, ~equal=String.equal)
+      && List.count(labels, ~f=String.equal(l)) > 1
+        ? any : l
+    );
   let numbers = (places, entries) =>
     arrange(places, List.mapi(entries, ~f=(i, l) => (l, i + 1)));
-  each_pair(~every, all_tuples, (places, entries) =>
-    List.iter(["a", "b"], ~f=name =>
-      if (List.count(entries, ~f=named(name)) > 1
-          && !List.exists(places, ~f=named(name))) {
-        let unlabeled = List.map(entries, ~f=l => named(name, l) ? any : l);
-        if (!
-              List.equal(
-                Int.equal,
-                numbers(places, entries),
-                numbers(places, unlabeled),
-              )) {
-          failf(
-            "(%s) at (%s) goes elsewhere than (%s)",
-            written(entries),
-            written(places),
-            written(unlabeled),
-          );
-        };
-      }
-    )
+  each_pair(
+    ~every,
+    all_tuples,
+    (places, entries) => {
+      let (places', entries') = (
+        without_repeated(places),
+        without_repeated(entries),
+      );
+      if (!
+            List.equal(
+              Int.equal,
+              numbers(places, entries),
+              numbers(places', entries'),
+            )) {
+        failf(
+          "(%s) at (%s) goes elsewhere than (%s) at (%s)",
+          written(entries),
+          written(places),
+          written(entries'),
+          written(places'),
+        );
+      };
+    },
   );
 };
 
@@ -398,7 +406,7 @@ let laws_of_small_tuples =
         23,
       ),
       (
-        "Entries with a repeated name that no place has go as unlabeled ones",
+        "Entries with a repeated name go as unlabeled ones",
         repeated_names_say_nothing,
         17,
       ),
@@ -448,6 +456,19 @@ let tests = (
       ["", any, "", any],
       ["a", "a", any, any],
       [1, 2, 3, 4],
+    ),
+    /* Comment 5068607121 on #3687 */
+    test_arrange(
+      "nor beside two places without a label",
+      ["", "", any],
+      ["a", "a", any],
+      [1, 2, 3],
+    ),
+    test_arrange(
+      "nor one at whose place another entry is written",
+      ["", "", "a"],
+      ["a", "a", any],
+      [1, 2, 3],
     ),
     test_arrange(
       "nor does one that is left over beside its place",
