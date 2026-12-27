@@ -17,8 +17,8 @@ open Language;
      tuple as written, folds,
    - constructors without their argument, functions given one argument of two, by
      its place or its label, and `option_bind`,
-   - the operators of Int, Float, String, Bool and lists, `|>`, and entries that
-     get two labels from an annotation,
+   - the operators of Int, Float, String, Bool and lists, `string_length`,
+     tuple extension, `|>`, and entries that get two labels from an annotation,
    - tests, with a hint or without, that run once or several times: in a
      function, or for each entry of a list,
    - functions from Void, the most of them a `case` without rules,
@@ -30,8 +30,8 @@ open Language;
      labeled tuples, modules of which only a type is used, and values that are
      thrown away.
 
-   The result shows an expression, every variable at the top and sometimes a
-   module. */
+   The result shows an expression, short operations on values in scope, every
+   variable at the top and sometimes a module. */
 
 /* What only some laws can have in a program */
 type options = {
@@ -93,12 +93,18 @@ type typed = {
 };
 let gen_typed: options => QCheck.Gen.t(typed);
 
+/* A vacant argument or the argument tuple of a partial application. */
+let has_vacant_slot: Exp.t => bool;
+
 /* An expression in the program replaced by a part of it (so, a definition left
    out) or by a literal of its type, or one entry, arm or module item less, if
    that gives no more static errors than before and the program still ends. For
    any expression. */
 let shrink: QCheck.Shrink.t(Exp.t);
 let show: Exp.t => string;
+
+/* Whether an expression anywhere in the program has this form. */
+let has: (Exp.term => bool, Exp.t) => bool;
 
 /* Whether a `case` without rules is in it, or a test, for the aims of laws */
 let has_empty_case: Exp.t => bool;
