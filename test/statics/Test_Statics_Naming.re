@@ -933,10 +933,14 @@ let reads_as = (ctx, ty, shown) =>
     switch (tagged(shown)) {
     | [] => reads_as_shown(ctx, ty, shown)
     | [_, ..._] as names =>
-      List.for_all(
-        names,
-        ~f=List.mem(recursive_names(ctx), ~equal=String.equal),
-      )
+      /* A hidden recursive name needs its tag only if reading the
+         untagged name here would give a different type. */
+      let bare = Str.global_replace(Str.regexp("~[0-9a-f]+"), "", shown);
+      !reads_as_shown(ctx, ty, bare)
+      && List.for_all(
+           names,
+           ~f=List.mem(recursive_names(ctx), ~equal=String.equal),
+         );
     }
   )
   && (
@@ -1025,7 +1029,7 @@ let laws =
     ),
     law(
       ~count=200,
-      "names change no result",
+      "erasing type names preserves casts of an integer, a list, a pair and a function",
       ({ before, written, _ }, _, _) => {
         let casts =
           List.concat_map(["1", "[true]", "(1, true)", "fun x -> x"], ~f=v =>
@@ -1259,6 +1263,25 @@ let with_unnameable = (ctx: Ctx.t, ty: Typ.t): Ctx.t =>
     },
   );
 
+/* Each type quoted in an error must read back at the error site,
+   or have a tag justified by a hidden name. */
+let message_type_reads_back = (ctx, text, (shown, ty)) =>
+  switch (tagged(shown)) {
+  | [] =>
+    let ctx = with_unnameable(ctx, ty);
+    reads_as_shown(ctx, ty, shown)
+    || QCheck.Test.fail_reportf(
+         "%s\nshows %s\nwhich is %s\nnot %s",
+         text,
+         shown,
+         Typ.pretty_print(Typ.normalize(ctx, read(ctx, shown))),
+         Typ.pretty_print(Typ.normalize(ctx, ty)),
+       );
+  | [_, ..._] as names =>
+    List.for_all(names, ~f=needs_tag(ctx, ty))
+    || QCheck.Test.fail_reportf("%s\nhas a needless tag", text)
+  };
+
 let read_back = {
   let seen = Hash_set.create((module String));
   let laws =
@@ -1286,28 +1309,7 @@ let read_back = {
               | Some((form, types)) =>
                 Hash_set.add(seen, form);
                 let ctx = Info.ctx_of(info);
-                List.for_all(types, ~f=((shown, ty)) =>
-                  switch (tagged(shown)) {
-                  | [] =>
-                    let ctx = with_unnameable(ctx, ty);
-                    reads_as_shown(ctx, ty, shown)
-                    || QCheck.Test.fail_reportf(
-                         "%s\nshows %s\nwhich is %s\nnot %s",
-                         text,
-                         shown,
-                         Typ.pretty_print(
-                           Typ.normalize(ctx, read(ctx, shown)),
-                         ),
-                         Typ.pretty_print(Typ.normalize(ctx, ty)),
-                       );
-                  | [_, ..._] as names =>
-                    List.for_all(names, ~f=needs_tag(ctx, ty))
-                    || QCheck.Test.fail_reportf(
-                         "%s\nhas a needless tag",
-                         text,
-                       )
-                  }
-                );
+                List.for_all(types, ~f=message_type_reads_back(ctx, text));
               };
             },
           )
