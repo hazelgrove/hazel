@@ -364,8 +364,7 @@ let known_faults = {
     known_fault("a member with the name of its value's only field", () =>
       gives("3", "module M = { let a = (a=3) } in M.a.a")
     ),
-    /* Test_TypeSafety has the law that a step keeps the type, for programs
-       without `?`. */
+    /* Test_TypeSafety has preservation for complete programs, without `?`. */
     known_fault("a step drops the explicit nonlabel of a hole", () =>
       keeps_type("_=?, ()")
     ),
