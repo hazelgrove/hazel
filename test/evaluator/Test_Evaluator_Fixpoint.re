@@ -67,8 +67,13 @@ let stops_at_the_cast = {
         two,
       ),
       recursive("of one name, inside a `?`", "(f : Int -> Int) : ?", f),
-      recursive("around one that says less", "(f : ?) : Int -> Int", f),
-      recursive("in two halves", "((f : Int -> ?) : ?) : ? -> Int", f),
+      recursive("inside one that says less", "(f : Int -> Int) : ? -> ?", f),
+      recursive("inside a fold", "^^fold((f : Int -> Int)) : ?", f),
+      (
+        "inside a type alias",
+        "type T = Int -> Int in let ((f : Int -> ?) : ?) : T = " ++ f ++ " in f(1)",
+      ),
+      recursive("in two halves", "((f : ? -> Int) : ?) : Int -> ?", f),
       recursive(
         "inside a `?`, in conflict with one around that",
         "((f : Int -> Int) : ?) : Int -> String",
