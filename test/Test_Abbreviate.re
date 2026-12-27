@@ -1945,14 +1945,25 @@ let first_law =
         E.tuple_entries(
           omitted == 0 ? [field] : [field, Unlabeled(count_mark(omitted))],
         );
-      let witness = values([first, count_mark(List.length(tail))]);
-      let shown = displayed(display_width(render_exp(witness)), xs);
-      String.contains(shown, '=')
-      || QCheck.Test.fail_reportf(
-           "%s fits, saw %s",
-           render_exp(witness),
-           shown,
-         );
+      let plain =
+        E.tuple_entries(
+          omitted == 0 ? [field] : [field, Unlabeled(E.var(ellipsis))],
+        );
+      List.for_all(
+        [
+          values([first, count_mark(List.length(tail))]),
+          values([plain, E.var(ellipsis)]),
+        ],
+        ~f=witness => {
+          let shown = displayed(display_width(render_exp(witness)), xs);
+          String.contains(shown, '=')
+          || QCheck.Test.fail_reportf(
+               "%s fits, saw %s",
+               render_exp(witness),
+               shown,
+             );
+        },
+      );
     | _ => assert(false)
     }
   );
@@ -2058,8 +2069,10 @@ let wider_law =
       let full = width(256);
       let start = width(full - 1);
       let next = ProbeUtil.wider_budget(utility, ~budget=full - 1, pair);
-      String.equal(displayed(6, wrapped), displayed(6, x))
-      && (start == full || width(next) > start)
+      let cut = e => fst(ProbeUtil.abbreviate(utility, 6, e));
+      Equality.syntactic.exp(cut(wrapped), cut(x))
+      && start < full
+      && width(next) > start
       || QCheck.Test.fail_reportf(
            "before %s, next %s, full %s",
            displayed(full - 1, pair),
@@ -2240,6 +2253,37 @@ let item_tests = [
 
 let annotation_tests = [
   test_case(
+    "the type guard counts places without copying a shared arrow",
+    `Quick,
+    () => {
+      let arrows = depth =>
+        Test_TypWalk.functions(depth, Typ.fresh(Atom(Int)));
+      let small = arrows(4);
+      let before = IdTagged.built^;
+      let render = t => {
+        check(
+          int,
+          "no type rebuilt for the trial",
+          0,
+          IdTagged.built^ - before,
+        );
+        measure(Typ(t));
+      };
+      let (kept, _) =
+        Abbreviate.abbreviate_typ(~render, ~available=256, small);
+      check(bool, "original type", true, phys_equal(kept, small));
+      let big = arrows(20);
+      let render = t => {
+        if (phys_equal(t, big)) {
+          fail("the shared type reached the printer whole");
+        };
+        measure(Typ(t));
+      };
+      let (_, width) = Abbreviate.abbreviate_typ(~render, ~available=8, big);
+      check(bool, "limited", true, width <= 8);
+    },
+  ),
+  test_case(
     "a signature in a value keeps its types, cut or whole",
     `Quick,
     () => {
@@ -2350,13 +2394,21 @@ let laws =
     )
   /* Raw budgets can trade a later field for an earlier one. A resize
      must find an actual crossing even if the widths dip on the way. */
-  @ law(
-      ~quick=6,
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=500,
       "resizing crosses from fitting to wider",
-      (x, _, w, b) => {
-        let at = n => display_width(show(fst(shorten(n, x))));
-        let boundary = ProbeUtil.passing_boundary(n => at(n) <= b, b, w);
-        at(boundary) <= b && (w <= b || boundary < w && at(boundary + 1) > b);
+      QCheck.make(
+        ~print=((x, b)) => sprintf("%s at %d", render_exp(x), b),
+        QCheck.Gen.(pair(display_values(display_atom), int_range(1, 32))),
+      ),
+      ((x, width)) => {
+        let at = n => display_width(displayed(n, x));
+        let boundary = ProbeUtil.budget_for_width(utility, ~width, x);
+        at(boundary) <= width
+        && (
+          display_width(render_exp(x)) <= width || at(boundary + 1) > width
+        );
       },
     )
   @ law(

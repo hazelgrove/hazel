@@ -162,6 +162,7 @@ let layer = (root, f: Any.t => Any.t) => {
    probe names. Projectors and casts don't appear in samples. */
 let rec value = (e: Exp.t): Exp.t =>
   switch (e.term) {
+  | Filter(_, x)
   | Projector(_, x)
   | Asc(x, _)
   | Closure(_, x) => value(x)
@@ -189,9 +190,40 @@ let rec value = (e: Exp.t): Exp.t =>
       ...e,
       term: Constructor(c, None),
     }
-  /* Preserve syntax by default. The projector printer already knows how
-     to render every source form. Only runtime wrappers need removal. */
-  | _ => e
+  /* All other forms keep their source syntax. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | TypFun(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Parens(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => e
   };
 
 let rec pattern = (p: Pat.t) =>
@@ -214,50 +246,89 @@ let guard = limit => {
     };
   };
 };
-let whole = (~cleanup, limit, node) => {
-  let check = guard(limit);
+/* Nothing under a type is probe data. In particular, signatures keep
+   their pattern ascriptions. Count occurrences (even in a shared type)
+   without preparing a replacement tree. For mixed sorts and sums use
+   the regular walk so binders, variant names and pieces count too. */
+let rec check_syntax = (check, node: Any.t) => {
+  check();
+  switch (node) {
+  | Typ(
+      {
+        term:
+          List(_) | Arrow(_) | TypTuple(_) | TypParamAp(_) | ProdExtension(_) |
+          Parens(_) |
+          Projector(_) |
+          Atom(_) |
+          Label(_) |
+          Deferral |
+          DrvQuoteTy(_) |
+          Var(_),
+        _,
+      } as t,
+    ) =>
+    List.iter(TypWalk.parts(t), ~f=t => check_syntax(check, Typ(t)))
+  | _ =>
+    ignore(
+      layer(
+        node,
+        x => {
+          check_syntax(check, x);
+          x;
+        },
+      ),
+    )
+  };
+};
+
+let prepare = (~check, ~syntax, node) => {
   let step = (k, x) => {
     check();
     k(x);
   };
-  /* Probe cleanup applies to values. In particular a signature's
-     ascribed patterns belong to the type and must keep their types,
-     also where the type is part of a value. */
-  let cleaning = ref(cleanup);
-  let step_typ = (k, x) => {
-    let outside = cleaning^;
-    cleaning := false;
-    let x = step(k, x);
-    cleaning := outside;
-    x;
-  };
-  try({
-    let prepared =
-      Any.map_term(
-        ~f_exp=(k, x) => step(k, cleaning^ ? value(x) : x),
-        ~f_pat=(k, x) => step(k, cleaning^ ? pattern(x) : x),
-        ~f_typ=step_typ,
-        ~f_tpat=step,
-        ~f_mod=step,
-        ~f_mpat=step,
-        ~f_sig=step,
-        ~f_rul=step,
-        ~f_label=
-          (k, x) =>
-            step(
-              k,
-              {
-                ...x,
-                annotation: {
-                  ...x.annotation,
-                  lexeme: None,
-                },
-              },
-            ),
-        node,
-      );
-    Some(cleanup ? prepared : node);
-  }) {
+  Any.map_term(
+    ~f_exp=(k, x) => step(k, value(x)),
+    ~f_pat=(k, x) => step(k, pattern(x)),
+    ~f_typ=
+      (_, t) => {
+        syntax(Typ(t));
+        t;
+      },
+    ~f_tpat=step,
+    ~f_mod=step,
+    ~f_mpat=step,
+    ~f_sig=step,
+    ~f_rul=step,
+    ~f_label=
+      (k, x) =>
+        step(
+          k,
+          {
+            ...x,
+            annotation: {
+              ...x.annotation,
+              lexeme: None,
+            },
+          },
+        ),
+    node,
+  );
+};
+
+let full_value = e =>
+  as_exp(prepare(~check=() => (), ~syntax=_ => (), Exp(e)));
+
+let whole = (~cleanup, limit, node) => {
+  let check = guard(limit);
+  let syntax = check_syntax(check);
+  try(
+    if (cleanup) {
+      Some(prepare(~check, ~syntax, node));
+    } else {
+      syntax(node);
+      Some(node);
+    }
+  ) {
   | Large => None
   };
 };

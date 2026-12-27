@@ -5660,8 +5660,8 @@ let rec complete_data = (e: Exp.t) =>
   && (
     switch (e.term) {
     | Atom(_)
-    | Var(_)
-    | Constructor(_, None) => true
+    | Var(_) => true
+    | Constructor(c, None) => Token.is_ctr(c)
     | Ap(Forward, f, x) => complete_data(f) && complete_data(x)
     | Parens(x) => complete_data(x)
     | ListLit((xs, { term: Unknown(_), annotation })) =>
