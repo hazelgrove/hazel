@@ -7313,51 +7313,6 @@ let legacy_token_test =
     },
   );
 
-/* Typing a run left to right and right to left (insert, move left,
- * insert) gives the same tokens, for runs without `>`, `@` or `|`, and
- * without a `++` before a symbol that its second `+` could join instead (see
- * Form.is_potential_token for those). */
-let order_independence_test =
-  test_case(
-    "runs come apart the same whichever order they're typed in",
-    `Quick,
-    () => {
-      let chars = ["=", "-", "!", "<", ",", ":", ".", "+", "&"];
-      let runs1 = List.map(chars, ~f=c => [c]);
-      let extend = runs =>
-        List.concat_map(runs, ~f=r => List.map(chars, ~f=c => r @ [c]));
-      let runs2 = extend(runs1);
-      let runs =
-        runs1
-        @ runs2
-        @ extend(runs2)
-        |> List.filter(~f=run =>
-             !
-               List.exists(["=", "<", ":", ".", "+", "&"], ~f=next =>
-                 String.is_substring(
-                   String.concat(run),
-                   ~substring="++" ++ next,
-                 )
-               )
-           );
-      let typed = acts =>
-        mk("a ¦ b") @ acts |> perform(Zipper.init()) |> tokens_of;
-      List.iter(
-        runs,
-        ~f=run => {
-          let ltr = typed(List.map(run, ~f=c => Action.Insert(c)));
-          let rtl =
-            typed(
-              List.concat_map(List.rev(run), ~f=c =>
-                [Action.Insert(c), Action.Move(Local(Left, ByChar))]
-              ),
-            );
-          check(list(string), String.concat(run), ltr, rtl);
-        },
-      );
-    },
-  );
-
 let token_splitting_tests = [
   /* annotating `f` in `map(f, xs)` */
   test_tokens(
@@ -7566,22 +7521,7 @@ let token_splitting_tests = [
     ~acts=mk("id@¦>5") @ [Insert("<"), Insert("A")],
     ~goal={|id@<A¦>~5|},
   ),
-  order_independence_test,
   /* Known leftovers, pinned so a change to them is deliberate */
-  test_tokens(
-    ~name="leftover: => then > depends on typing order",
-    ~acts=
-      mk("a ¦ b")
-      @ List.concat_map([">", ">", "="], ~f=c =>
-          [Action.Insert(c), Action.Move(Local(Left, ByChar))]
-        ),
-    ~goal=["a", "=>", ">", "b"],
-  ),
-  test_tokens(
-    ~name="leftover: =>> typed left to right is one token",
-    ~acts=mk("a ¦ b") @ string_to_ltr_actions("=>>"),
-    ~goal=["a", "=>>", "b"],
-  ),
   test_tokens(
     ~name="leftover: > after type application joins a following ==",
     ~acts=string_to_ltr_actions("map@<a>==1"),
@@ -7591,20 +7531,6 @@ let token_splitting_tests = [
     ~name="leftover: |- before an operand reads as the turnstile",
     ~acts=string_to_ltr_actions("case x |-1"),
     ~goal=["case", "x", "|-", "1"],
-  ),
-  test_tokens(
-    ~name="leftover: +++ typed left to right is ++ +",
-    ~acts=mk("a ¦ b") @ string_to_ltr_actions("+++"),
-    ~goal=["a", "++", "+", "b"],
-  ),
-  test_tokens(
-    ~name="leftover: +++ typed right to left is + ++",
-    ~acts=
-      mk("a ¦ b")
-      @ List.concat_map(["+", "+", "+"], ~f=c =>
-          [Action.Insert(c), Action.Move(Local(Left, ByChar))]
-        ),
-    ~goal=["a", "+", "++", "b"],
   ),
 ];
 

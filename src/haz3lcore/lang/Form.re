@@ -413,13 +413,8 @@ let prefix_operators: list(Token.t) =
  *   an unknown run like `===` or `@@@` stays one token rather than splitting
  *   into operators with holes between them (except around type application
  *   brackets).
- * Splits at `,`/`;` and before `-`/`!` come out the same whichever order
- * a run is typed in. Others need not: the accepted set is closed under
- * prefixes but not suffixes, so runs with `>`, `@<`, `|-` or `++` can differ
- * (`=>>` typed left to right is one token, right to left `=>` `>`; `+++` is
- * `++` `+` or `+` `++`).
- * Insertion, deletion, paste, and the fallback typing parser ask this;
- * FastParse's Menhir lexer has its own rules. */
+ * The accepted set is closed under prefixes but not under suffixes, so what
+ * a run is cut into goes from left to right: see tokens_of_run. */
 let is_potential_token = (t: Token.t): bool =>
   if (Token.is_potential_operator(t)) {
     let operand_may_start_after_first = () => {
@@ -451,6 +446,22 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_comment(t)
     || Token.is_quoted_label(t);
   };
+
+/* What symbols and words that touch come apart into, typed from left to right:
+ * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
+ * another order, Settle cuts them like this too. */
+let tokens_of_run = (run: string): list(Token.t) =>
+  Token.to_list(run)
+  |> List.fold(~init=[], ~f=(tokens, char) =>
+       switch (tokens) {
+       | [last, ...before] when is_potential_token(Token.append(last, char)) => [
+           Token.append(last, char),
+           ...before,
+         ]
+       | _ => [char, ...tokens]
+       }
+     )
+  |> List.rev;
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard

@@ -62,17 +62,140 @@ let without_gap = (~was, z: Zipper.t) => {
   };
 };
 
+/* A symbol, or what is left of a number that was split (`.5`). Not `^x`. */
+let is_symbol = (t: Token.t): bool =>
+  Token.is_potential_operator(fst(Token.split_nth(t, 1)));
+
+/* The tokens that touch at the caret on its `d` side, the nearest first: the
+ * symbols, and the word where they end, if any. A hole that only stands for a
+ * missing operand or operator does not keep symbols apart. */
+let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
+  switch (Relatives.pop(d, z.relatives)) {
+  | None => []
+  | Some((p, relatives)) =>
+    let rest = () =>
+      touching(
+        d,
+        {
+          ...z,
+          relatives,
+        },
+      );
+    switch (Piece.token_of(p)) {
+    | Some(t) when is_symbol(t) => [t, ...rest()]
+    | Some(t) when Token.is_potential_operand(t) => [t]
+    | None when Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p)) =>
+      rest()
+    | Some(_)
+    | None => []
+    };
+  };
+
+/* Move the caret over `n` characters of the tokens that touch it, to between
+ * two tokens or into one. */
+let rec move_over = (d: Direction.t, n: int, z: Zipper.t): option(Zipper.t) =>
+  if (n == 0) {
+    Some(z);
+  } else {
+    let length =
+      Zipper.neighbor_token(d, z)
+      |> Option.value_map(~default=0, ~f=Token.length);
+    if (length <= n) {
+      Option.bind(Zipper.move(d, z), ~f=move_over(d, n - length));
+    } else {
+      switch (d) {
+      | Right => Some(Zipper.Caret.set(Inner(n - 1), z))
+      | Left =>
+        Zipper.move(Left, z)
+        |> Option.map(~f=Zipper.Caret.set(Inner(length - n - 1)))
+      };
+    };
+  };
+
+/* The symbols that touch at the caret come apart as they would typed from left
+ * to right, whatever was typed first and whatever a deletion left: `|` typed
+ * before `|-` makes `||` `-`. Where they do not, type them again. */
+let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
+  let (left, right) = (List.rev(touching(Left, z)), touching(Right, z));
+  let tokens = left @ right;
+  let is_run =
+    switch (tokens) {
+    | [] => false
+    /* `.5` waits for the digit before it, `.a` for nothing. */
+    | [t] => is_symbol(t) && !Token.is_float(t)
+    | [_, _, ..._] => List.exists(tokens, ~f=is_symbol)
+    };
+  let wanted = is_run ? Form.tokens_of_run(String.concat(tokens)) : tokens;
+  if (List.equal(String.equal, tokens, wanted)) {
+    z;
+  } else {
+    let length = List.sum((module Int), ~f=Token.length);
+    let rec from_first_difference = (kept, olds, news) =>
+      switch (olds, news) {
+      | ([old, ...olds], [new_, ...news]) when String.equal(old, new_) =>
+        from_first_difference(kept + Token.length(old), olds, news)
+      | _ => (kept, olds, news)
+      };
+    let (kept, olds, news) = from_first_difference(0, tokens, wanted);
+    let before_caret =
+      length(left)
+      + (
+        switch (z.caret) {
+        | Inner(i) => i + 1
+        | Outer => 0
+        }
+      );
+    let type_ = (z, char) =>
+      Insert.go(~auto_indent=false, char, z, ~root)
+      |> Option.map(~f=z' =>
+           around_caret(~was=program(z), ~settled=[], ~d=Right, z', ~root)
+         );
+    let rec delete = (n, z) =>
+      n == 0
+        ? Some(z)
+        : Option.bind(Zipper.delete(Right, z), ~f=z' =>
+            delete(
+              Option.is_some(Zipper.neighbor_token(Right, z)) ? n - 1 : n,
+              z',
+            )
+          );
+    let z = {
+      ...z,
+      caret: Outer,
+    };
+    let result = {
+      open OptUtil.Syntax;
+      let to_start = length(left) - kept;
+      let* z = move_over(to_start < 0 ? Right : Left, Int.abs(to_start), z);
+      let* z = delete(List.length(olds), z);
+      let* z =
+        OptUtil.fold_left_opt(type_, Token.to_list(String.concat(news)), z);
+      let+ z = move_over(Left, length(tokens) - before_caret, z);
+      /* A hole goes to the `d` side of the caret, as in go. */
+      switch (d, z.caret, Siblings.neighbor(Left, z.relatives.siblings)) {
+      | (Right, Outer, Some(p)) when Piece.is_gap(p) =>
+        Zipper.move(Left, z) |> Option.value(~default=z)
+      | (Left | Right, Outer | Inner(_), _) => z
+      };
+    };
+    Option.value(result, ~default=z);
+  };
+};
+
 /* Merge adjacent tokens, if possible, before settling the edit. */
 let merging =
     (~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
-  switch (Insert.will_merge(seam)) {
-  | Some(_) =>
-    seam
-    |> Insert.merge_or_noop(~root)
-    |> around_caret(~was, ~settled, ~d=Left, ~root)
-  | None => around_caret(~was, ~settled, ~d, z, ~root)
-  };
+  (
+    switch (Insert.will_merge(seam)) {
+    | Some(_) =>
+      seam
+      |> Insert.merge_or_noop(~root)
+      |> around_caret(~was, ~settled, ~d=Left, ~root)
+    | None => around_caret(~was, ~settled, ~d, z, ~root)
+    }
+  )
+  |> recut(~d, ~root);
 };
 
 /* Settle with nothing selected, and select again what is left of what was. */

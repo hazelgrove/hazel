@@ -138,6 +138,19 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
   };
 };
 
+/* Without the spaces beside symbols, so that symbols come to touch: the
+   `let x=-1 in x` that people write. */
+let tight = (form: string): string => {
+  let is_symbol = i =>
+    i >= 0
+    && i < String.length(form)
+    && !Char.equal(form.[i], '%')
+    && Token.is_potential_operator(String.of_char(form.[i]));
+  String.filteri(form, ~f=(i, c) =>
+    !(Char.equal(c, ' ') && (is_symbol(i - 1) || is_symbol(i + 1)))
+  );
+};
+
 let forms = {
   let by_sort =
     List.map(
@@ -178,7 +191,8 @@ let forms = {
           | M => ["%e"]
           | _ => []
           };
-        (kind, List.concat_map(rows, ~f=template) @ more);
+        let spaced = List.concat_map(rows, ~f=template) @ more;
+        (kind, spaced @ List.map(spaced, ~f=tight));
       },
     );
   kind => List.Assoc.find_exn(by_sort, kind, ~equal=Poly.equal);
@@ -872,6 +886,95 @@ let any_order = {
     typed_in_any_order(~skipped),
   );
 };
+
+/* Symbols that touch, typed one by one in the order that `ranks` gives them,
+   with what is around them already there. */
+type run = {
+  symbols: list(string),
+  ranks: list(int),
+  around: (string, string),
+};
+
+let run_text = ({ symbols, around: (left, right), _ }: run) =>
+  left ++ String.concat(symbols) ++ right;
+
+let typed_by_rank = ({ symbols, ranks, around: (left, right) }: run) => {
+  let ranked = List.zip_exn(ranks, symbols);
+  List.sort(ranked, ~compare=((r, _), (r', _)) => Int.compare(r, r'))
+  |> List.fold(
+       ~init=enter(Typed, Zipper.init(), left ++ right),
+       ~f=(z, (rank, symbol)) => {
+         let there =
+           List.take_while(ranked, ~f=((r, _)) => r != rank)
+           |> List.count(~f=((r, _)) => r < rank);
+         move_to(String.length(left) + there, z)
+         |> perform(_, Insert(symbol));
+       },
+     );
+};
+
+let gen_run = {
+  open QCheck.Gen;
+  let* n = int_range(2, 4);
+  let* symbols =
+    list_size(
+      return(n),
+      oneof_list(String.to_list("=-!><@,|:.+&~/")) >|= String.of_char,
+    );
+  let* ranks = shuffle_list(List.init(n, ~f=Fn.id));
+  let+ around =
+    oneof_list([
+      ("a", "b"),
+      ("a ", " b"),
+      ("1", "2"),
+      ("a+", ".5"),
+      ("f@<A", "b"),
+      ("type T = A", "B in 1"),
+      ("type T ", "A in 1"),
+      ("let x ", "b in x"),
+      ("fun x", "b"),
+      ("case 1|x", "b end"),
+      ("of_jdmt a", "b end"),
+    ]);
+  {
+    symbols,
+    ranks,
+    around,
+  };
+};
+
+/* Symbols that touch are the same tokens and the same term in whatever order
+   they were typed: those that their text has. */
+let touching_symbols_read_as_text = run =>
+  switch (
+    difference(
+      run_text(run),
+      read_whole(run_text(run)),
+      typed_by_rank(run),
+    )
+  ) {
+  | None => true
+  | Some(d) =>
+    QCheck.Test.fail_reportf(
+      "touching_symbols_read_as_text: %s",
+      show_failure((Entering, d)),
+    )
+  };
+
+let any_order_of_symbols =
+  QuickAndSlow.law(
+    ~quick=25,
+    ~count=4000,
+    "symbols that touch, typed in any order, agree with their text",
+    QCheck.make(gen_run, ~print=run =>
+      Printf.sprintf(
+        "%S, its symbols typed in the order %s",
+        run_text(run),
+        String.concat(~sep=" ", List.map(run.ranks, ~f=Int.to_string)),
+      )
+    ),
+    touching_symbols_read_as_text,
+  );
 
 let example_case = (~speed=`Quick, { name, covers, examples, _ }: exception_) =>
   Alcotest.test_case(name, speed, () =>
@@ -5125,6 +5228,7 @@ let tests = [
   (
     "Typing Order: Any Order",
     any_order
+    @ any_order_of_symbols
     @ [
       Alcotest.test_case("a leaf for every atomic form", `Quick, check_atoms),
     ],

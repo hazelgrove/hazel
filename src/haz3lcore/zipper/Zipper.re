@@ -410,9 +410,12 @@ let place = (z: t, ~root): Form.Expansion.place => {
             },
         fst(z.relatives.siblings),
       )
-      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a =>
-           Form.has_label_of(a.form, Case)
-         )
+      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a
+           /* In a rule's pattern too, as while its `=>` is not there. */
+           =>
+             Form.has_label_of(a.form, Case)
+             || Form.has_label_of(a.form, Rule)
+           )
     ),
 };
 

@@ -469,7 +469,7 @@ let merge_or_noop = (z: t, ~root): t =>
       switch (r, snd(z.relatives.siblings)) {
       | (".", [Tile(dot), Tile({ form: Tok(n), id, _ }), ..._])
           when
-            Token.is_float(l ++ "." ++ n)
+            Form.is_potential_token(l ++ "." ++ n)
             && !Zipper.has_manual(z, dot.id)
             && !Zipper.has_manual(z, id) => (
           l ++ "." ++ n,
