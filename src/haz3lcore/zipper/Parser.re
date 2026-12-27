@@ -192,8 +192,12 @@ let type_keys =
 let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
   let rec first_piece = (seg: Segment.t) =>
     switch (seg) {
-    | [Secondary(_) | Grout(_), ...rest] => first_piece(rest)
-    | [(Tile(_) | Projector(_)) as p, ...rest] => Some((p, rest))
+    | [Secondary(_) | Grout(_), ...rest] =>
+      TypingWork.add(1);
+      first_piece(rest);
+    | [(Tile(_) | Projector(_)) as p, ...rest] =>
+      TypingWork.add(1);
+      Some((p, rest));
     | [] => None
     };
   Segment.label_fits_after(shape)
@@ -233,8 +237,10 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
     );
   /* [before] is what is left of [seg], reversed. [cut] is the last place that
      has a blank or a comment after it, and [next] a later one still without.
-     [at_root]: the state's sort is the root's. [due]: its shape is also
-     concave, with no hole since. [shape]: that shape. */
+     [at_root]: the state's sort is the root's. [shape]: the preceding
+     shape. [due]: we can cut after each following blank until a hole
+     or another primary piece. [reads_alike] skips secondary pieces,
+     so its answer holds throughout that run. */
   let rec go =
           (
             ~cut,
@@ -251,7 +257,7 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
       let before = [p, ...before];
       go(
         ~cut=Option.is_some(next) ? next : cut,
-        ~next=due && reads_alike(shape, rest) ? Some((before, rest)) : None,
+        ~next=due ? Some((before, rest)) : None,
         ~at_root,
         ~due,
         ~shape,
@@ -286,9 +292,10 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
         | Some(a) =>
           Sort.equal(t.sort, root) && t.form == a.form && Tile.is_complete(t)
         };
+      let due = due && reads_alike(shape, rest);
       go(
         ~cut,
-        ~next=due && reads_alike(shape, rest) ? Some((before, rest)) : next,
+        ~next=due ? Some((before, rest)) : next,
         ~at_root,
         ~due,
         ~shape,
