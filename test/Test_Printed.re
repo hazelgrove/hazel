@@ -232,7 +232,7 @@ module Law = {
      made one, or the text would grow each time it is read and printed. Keep
      the outer annotation so postfix hole parens keep their opening token
      and stay attached to their head on reprint. */
-  let read_back = (e: Language.Exp.t): Language.Exp.t =>
+  let one_pair = (e: Language.Exp.t): Language.Exp.t =>
     Language.Exp.map_term(
       ~f_exp=
         (continue, e) =>
@@ -261,8 +261,10 @@ module Law = {
             }
           | t => t
           },
-      read(show(e)),
+      e,
     );
+  let read_back = (e: Language.Exp.t): Language.Exp.t =>
+    one_pair(read(show(e)));
 
   /* Syntactic equality compares every sum entry in order, even repeated
      constructors. Only the hole tokens need a separate comparison. */
@@ -582,6 +584,14 @@ module Law = {
     String.concat(~sep=" ", List.fold(changes, ~init=tokens, ~f=apply)),
   );
 
+  let without_marks_of_unfinished =
+    Grammar.map_exp_annotation((ann: IdTagged.IdTag.t) =>
+      {
+        ...ann,
+        incomplete: [],
+      }
+    );
+
   /* The program of a text, printed and read until its reading stays the same.
      A malformed text reads as a term that lacks a part of it: missing
      delimiters are only in the annotations, `type (a) = Int in a` has a hole
@@ -593,14 +603,23 @@ module Law = {
       rounds == 0 || same_reading(e, again)
         ? again : settled(rounds - 1, again);
     };
-    read(text)
-    |> Grammar.map_exp_annotation((ann: IdTagged.IdTag.t) =>
-         {
-           ...ann,
-           incomplete: [],
-         }
-       )
-    |> settled(5);
+    read(text) |> without_marks_of_unfinished |> settled(5);
+  };
+
+  /* The first print of a program loses nothing: read again, it prints the same
+     text. [program] cannot tell, as it takes a text only once its prints have
+     come to rest, when what the first one lost is gone from both sides. */
+  let first_print_is_kept = (text: string): bool => {
+    let e = read(text) |> without_marks_of_unfinished |> one_pair;
+    let printed = show(e);
+    let again = show(read_back(e));
+    String.equal(printed, again)
+    || QCheck.Test.fail_reportf(
+         "the first print is not kept\n%s\nprints:\n%s\nread and printed again:\n%s",
+         text,
+         printed,
+         again,
+       );
   };
 
   let programs = case => {
@@ -699,7 +718,16 @@ module Law = {
           || agrees("postfix vs separate piece", applied, apart)
         );
       },
-    );
+    )
+    @ QuickAndSlow.law(
+        ~quick=20,
+        ~count=2000,
+        ~slow_cases=cases([1, 2, 3, 4]),
+        "the first print of a program is kept",
+        cases([1, 2]),
+        case =>
+        first_print_is_kept(fst(texts(case)))
+      );
   };
 };
 
