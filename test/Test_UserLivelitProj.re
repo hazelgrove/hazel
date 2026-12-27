@@ -374,6 +374,7 @@ let rows = (shape: ProjectorCore.Shape.t): int =>
   };
 
 let too_long = "The definition, the lets it uses and the commands it answered took more than 100000 steps, too long to run in the editor";
+let too_long_update = "The update (or init) and the commands it answered took more than 1000000 steps, the limit for an update, too long to run in the editor";
 
 /* Uses that can't be drawn, and what their boxes say. */
 let error_shape_table: list((string, string, string)) = [
@@ -759,7 +760,7 @@ let effect_tests = {
     test_case("an endless command stops at the step limit", `Quick, () =>
       switch (UserLivelitEval.init_effects(defined_value(endless, "lp"))) {
       | Ok(_) => fail("an endless command answered")
-      | Error(err) => check(string, "the message", too_long, err)
+      | Error(err) => check(string, "the message", too_long_update, err)
       }
     ),
   ];
