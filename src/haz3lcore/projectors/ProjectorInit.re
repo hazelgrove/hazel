@@ -27,7 +27,7 @@ let to_module = (kind: ProjectorCore.Kind.t): (module Cooked) =>
  * cannot depend on, as ExpToSegment reaches it (by MakeTerm, Refractors
  * and on). ProjectorPerform is above both, and sets the printer SetTerm
  * uses, which reuses the selected syntax's splices by id. Until it is
- * set, a Term override keeps the selected syntax. From #2415. */
+ * set, a Term override keeps the selected syntax. */
 let term_printer:
   ref((~original_syntax: Base.segment, Language.Any.t) => Base.segment) =
   ref((~original_syntax, _) => original_syntax);

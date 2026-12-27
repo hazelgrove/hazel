@@ -337,7 +337,7 @@ let keep_textarea_focus = (): unit => {
  * the wrapper's id (CodeEditable.render_splice). Focus on the main editor
  * would not do: keys would reach it, but the caret is drawn in the
  * splice, where focus shows it. As for a probe, a press elsewhere is a
- * deliberate blur. Ported from core2. */
+ * deliberate blur. */
 let enclosing_splice = (el: Js.t(Dom_html.element)): option(string) =>
   Js.Opt.to_option(el##closest(Js.string(".splice-editor")))
   |> Option.map(~f=(w: Js.t(Dom_html.element)) => Js.to_string(w##.id))

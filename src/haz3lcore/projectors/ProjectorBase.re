@@ -138,7 +138,7 @@ type error = {message: string};
  * menu is opened with the caret in one of the projector's own splices
  * (e.g. a table's row and column operations). Only the innermost projector
  * holding the splice is asked, so for a table in a table's cell the menu
- * shows the inner table's items. From #2415. */
+ * shows the inner table's items. */
 type context_action = {
   label: string,
   action: external_action,
@@ -148,7 +148,7 @@ type context_action = {
  * A projector that changes its syntax as it is projected should prefer
  * [Term]: the term it wants (e.g. list items in splices), which is printed
  * to a segment as SetTerm does for later edits. [Syntax] is for a
- * projector that needs to say which pieces. From #2415. */
+ * projector that needs to say which pieces. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type init_override =
   | Term(Any.t)

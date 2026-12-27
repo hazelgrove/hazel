@@ -10,8 +10,8 @@ open Haz3lcore;
  * content in a frame of its own, from (0,0) (CachedSyntax.splice). A caret
  * in the splice is in that frame (Zipper.splice_context), and an action
  * there acts on the splice's content as on a program of its own
- * (Perform.go). Ported from core2's SubEditor, for splices only: its
- * regions carved out of a host tile are for the proof stepper. */
+ * (Perform.go). For splices only: regions carved out of a host tile,
+ * which the proof stepper would need, are left out. */
 
 type t = {
   /* The splice's id, which stays put while its content is edited. */
