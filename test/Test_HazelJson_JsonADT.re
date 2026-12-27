@@ -38,6 +38,7 @@ let wrapped_tests = {
   let ctr = name => Exp.constructor(name, None);
   let ap = (name, arg) => Exp.ap(Forward, ctr(name), arg);
   let pair = (k, v) => Exp.tuple([k, v]);
+  let list_lit = Exp.list_lit(~ty=Typ.unknown(Internal));
   [
     test_converts(~name="wrapped value", wrap(ap("Int", Exp.int(7))), `Int(7)),
     test_converts(
@@ -64,7 +65,7 @@ let wrapped_tests = {
       ~name="wrapped pair",
       ap(
         "Assoc",
-        Exp.list_lit([wrap(pair(Exp.string("k"), ap("Int", Exp.int(1))))]),
+        list_lit([wrap(pair(Exp.string("k"), ap("Int", Exp.int(1))))]),
       ),
       `Assoc([("k", `Int(1))]),
     ),
@@ -72,7 +73,7 @@ let wrapped_tests = {
       ~name="wrapped key",
       ap(
         "Assoc",
-        Exp.list_lit([pair(wrap(Exp.string("k")), ap("Int", Exp.int(1)))]),
+        list_lit([pair(wrap(Exp.string("k")), ap("Int", Exp.int(1)))]),
       ),
       `Assoc([("k", `Int(1))]),
     ),
@@ -92,7 +93,7 @@ let wrapped_tests = {
       ~name="escaped key and value",
       ap(
         "Assoc",
-        Exp.list_lit([
+        list_lit([
           pair(Exp.string("a\\nb"), ap("String", Exp.string("a\\nb"))),
         ]),
       ),

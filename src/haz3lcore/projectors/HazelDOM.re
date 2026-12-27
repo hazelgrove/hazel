@@ -25,6 +25,8 @@ let unbox = (request: Unboxing.unbox_request('a), d: DHExp.t): option('a) =>
   };
 
 let str = d => unbox(Atom(String), d);
+/* A list literal's items; its type is not drawn. */
+let items = d => Option.map(unbox(ListLit, d), ~f=fst);
 let pair = d => {
   let* parts = unbox(Tuple(2), d);
   switch (parts) {
@@ -37,7 +39,7 @@ let pair = d => {
   };
 };
 let each = (read, d) => {
-  let* items = unbox(ListLit, d);
+  let* items = items(d);
   Option.all(List.map(items, ~f=read));
 };
 
@@ -588,7 +590,7 @@ let is_value_attr = (d: DHExp.t): bool =>
 
 /* The string a list of attributes gives as its Value, if any. */
 let value_in = (attrs: DHExp.t): option(string) => {
-  let* items = unbox(ListLit, attrs);
+  let* items = items(attrs);
   List.find_map(items, ~f=d =>
     switch (constructor_of(d)) {
     | Some(("Value", Some(arg))) => str(arg)
@@ -601,14 +603,14 @@ let value_in = (attrs: DHExp.t): option(string) => {
 let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => {
   let attrs_of = d =>
     Option.map(
-      unbox(ListLit, d),
+      items(d),
       ~f=items => {
         let (values, others) = List.partition_tf(items, ~f=is_value_attr);
         List.map(others @ values, ~f=render_attr(dom));
       },
     );
   let kids_of = (~parent, d) =>
-    Option.map(unbox(ListLit, d), ~f=List.map(~f=render_in(dom, ~parent)));
+    Option.map(items(d), ~f=List.map(~f=render_in(dom, ~parent)));
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
   switch (kind, arg) {
@@ -661,7 +663,7 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
         | _ => render_in(dom, ~parent=Html, d)
         };
       let+ a = attrs_of(a)
-      and+ k = unbox(ListLit, k);
+      and+ k = items(k);
       Node.select(~attrs=a, List.map(k, ~f=option));
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
