@@ -484,8 +484,7 @@ let editor_families: list(t) = [
     name: "nested proof types with types",
     text: nested_proof_types_with_types,
     edit_after: middle_lit,
-    /* Its slow parse (see `statics_only`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
     probed: false,
   },
   {

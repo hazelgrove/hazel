@@ -174,9 +174,18 @@ let parens_edge_case = (char: string, z: t): bool =>
   | ("[", Some("]" as closer), None)
   | ("(", Some(")" as closer), None) =>
     switch (z.relatives.ancestors) {
-    | [(_, (_, [Tile(t), ..._])), ..._] =>
-      Tile.effective_label(t) != [closer]
-    | _ => true
+    | [(_, (_, right)), ..._] =>
+      !
+        List.exists(
+          right,
+          ~f=
+            fun
+            | Piece.Tile(t) => Tile.effective_label(t) == [closer]
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => false,
+        )
+    | [] => true
     }
   | _ => false
   };
@@ -231,6 +240,8 @@ let sibling_appendability = (char: string, z: t): appendability =>
         Token.is_potential_token(Token.append(t, char))
         && !parens_edge_case(char, z) =>
     Some((Left, Token.append(t, char)))
+  /* Let merge_or_noop see both the dot and the following digits. */
+  | (_, Some(".")) when Token.is_int(char) => None
   | (_, Some(t))
       when
         Token.is_potential_token(Token.append(char, t))
@@ -297,14 +308,14 @@ let split =
     : option(t) => {
   let insert_shard = insert_shard(~root);
   let (l, r) = Token.split_nth(t, idx);
-  /* As at an outer caret, join the symbol on the left if possible.
-     Inserting = in >|= gives >= followed by =. Inserting ) in (|)
-     leaves a unit before the closing delimiter. */
+  /* Join on the left as at an outer caret. Inserting = in >|= gives
+     >= followed by =. Inserting a in _|. makes _a followed by a dot. */
   let prefix = Token.append(l, char);
   let joined =
     Token.is_potential_token(prefix)
     && (
       Token.is_potential_operator(prefix)
+      || Token.is_potential_operand(prefix)
       || Token.is_empty_tuple(prefix)
       || Token.is_empty_list(prefix)
       || Token.is_empty_module(prefix)
