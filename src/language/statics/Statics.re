@@ -350,12 +350,17 @@ and drv_to_info_map =
           ),
           ...quoted^,
         ];
-      switch (Ctx.lookup_var(ctx, x)) {
-      | Some({ typ: { term: DrvQuoteTy(s), _ }, _ })
-          when DrvSort.equal(sort, s) =>
+      /* Its type can be named by an alias. */
+      let typ =
+        Ctx.lookup_var(ctx, x)
+        |> Option.map(~f=({ typ, _ }: Ctx.var_entry) =>
+             Typ.weak_head_normalize(ctx, typ)
+           );
+      switch (typ) {
+      | Some({ term: DrvQuoteTy(s), _ }) when DrvSort.equal(sort, s) =>
         m |> add(info)
-      | Some({ typ: { term: Unknown(_), _ }, _ }) => m |> add(info)
-      | Some({ typ, _ }) =>
+      | Some({ term: Unknown(_), _ }) => m |> add(info)
+      | Some(typ) =>
         m
         |> add({
              ...info,
@@ -373,7 +378,7 @@ and drv_to_info_map =
     switch (drv) {
     | Exp(exp) =>
       switch (exp.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Var(_) => m |> add
       | Quote(x) => m |> add_quote(x)
       | Parens(e) => m |> go(Exp(e), ~sort) |> add
@@ -430,7 +435,7 @@ and drv_to_info_map =
       }
     | Pat(pat) =>
       switch (pat.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       | Parens(p) => m |> go_pat(p) |> add
@@ -441,7 +446,7 @@ and drv_to_info_map =
       }
     | Typ(ty) =>
       switch (ty.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       | Parens(t) => m |> go_typ(t) |> add
@@ -456,12 +461,45 @@ and drv_to_info_map =
       }
     | TPat(tp) =>
       switch (tp.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       }
     };
   }
+  /* What is quoted in the parts of a malformed term is read too. An expression
+     among them is taken to be of the sort of the place, SORT, where that is one
+     that expressions have: a judgement, a context or a proposition too. */
+  and go_hole = (hole: DrvTermBase.type_hole, m, ~sort: DrvSort.t) =>
+    switch (hole) {
+    | MultiHole(parts) =>
+      let sort_of = (part: Drv.Any.t) =>
+        switch (part) {
+        | Exp(_) =>
+          switch (sort) {
+          | Jdmt
+          | Ctx
+          | Prop
+          | Exp => sort
+          | Pat
+          | Typ
+          | TPat => Exp
+          }
+        | Pat(_)
+        | Typ(_)
+        | TPat(_) => Drv.Any.sort(part)
+        };
+      List.fold_left(
+        ~f=(m, part) => m |> go(part, ~sort=sort_of(part)),
+        ~init=m,
+        parts,
+      );
+    | AbbrNotVar
+    | AbbrNotFound
+    | AbbrNotDrvTerm
+    | Invalid(_)
+    | EmptyHole => m
+    }
   and go_ctx = ctx => go(Exp(ctx), ~sort=Ctx)
   and go_prop = prop => go(Exp(prop), ~sort=Prop)
   and go_exp = exp => go(Exp(exp), ~sort=Exp)
@@ -2889,9 +2927,9 @@ and uexp_to_info_map_core =
           let bound = Pat.bound_vars(p);
           let is_bound = x => List.mem(bound, x, ~equal=String.equal);
           /* Most definitions do not have the names at all, which this one walk
-             settles. It also finds the uses free_vars does not count: a
-             module's name is written as a constructor, and a derivation quotes
-             names (any derivation counts, whatever it quotes). */
+             settles. It also finds what free_vars does not count, a module's
+             name, which is written as a constructor. Any derivation counts,
+             whatever names it quotes. */
           let has_name = ref(false);
           let has_other_use = ref(false);
           let f_exp = (continue, e: Exp.t) => {

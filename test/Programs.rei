@@ -1,0 +1,97 @@
+open Language;
+
+/* Random programs for laws about running programs: small and well typed, and
+   every one ends. Dense in the forms where a type reaches the result or where
+   one part reads another:
+
+   - type functions applied at several types, aliases, annotations that say less
+     than is known (`?`), sums, and labels that an annotation gives to an
+     expression without them; a label can be written `_` or be a hole,
+   - `let`, `type`, `use`, `test` and `module` at the top, inside expressions,
+     functions and modules; patterns of several names; one or two recursive
+     functions, a call always on a smaller argument; functions with their
+     parameter on the left,
+   - modules with a signature or without, in modules, read by `M.x` or by their
+     labels; aliases of aliases, a recursive type, fields of a tuple as written,
+     folds,
+   - tests, with a hint or without, that run once or several times: in a
+     function, or for each entry of a list,
+   - functions from Void, the most of them a `case` without rules,
+   - what leaves out a part (`if`, `case`, `&&`, `||`), with definitions in it,
+   - functions and modules that leave their quantifiers out, those of
+     Test_ImplicitQuantificationLaws, used with `@<...>`, mostly at two types;
+     a type function, or one in a tuple of one label, also without the label,
+   - derivation terms that quote others, functions taken out of a list of
+     labeled tuples, modules of which only a type is used, and values that are
+     thrown away.
+
+   The result shows an expression, every variable at the top and sometimes a
+   module. */
+
+/* What only some laws can have in a program */
+type options = {
+  /* names are taken again: half of the times a variable takes one that is in
+     scope, and variables, modules, types and the constructors of the recursive
+     type hide each other. Not inside a module with a signature. */
+  shadows: bool,
+  /* parts that never get a value: holes, unbound names, divisions by zero and
+     casts that fail. Unbound names are static errors, and so are a sum with a
+     constructor twice, a type function whose field is read, and some that leave
+     their quantifier out. Without this there is a hole only as a value of a
+     type function's parameter, of the recursive type where modules hide its
+     constructors, or of Void in a function that is never called. */
+  stuck: bool,
+  /* derivation terms */
+  quotations: bool,
+  /* a member of a module can have the name of the only field of its value, and
+     a module that of the module around it */
+  own_label: bool,
+  /* the type that a module defines is used after it, as `M.T` */
+  module_types: bool,
+  /* definitions that leave their quantifiers out. Not in `gen_typed`, which does
+     not declare the aliases that their types are written with. */
+  quantifiers: bool,
+  /* how many definitions there are at most at the top, and under 3 the fuel
+     of expressions */
+  size: int,
+};
+/* Without shadowing and stuck parts, of size 5 */
+let running: options;
+
+/* The text, over several lines. Parser.to_term does not know the derivation
+   terms, `parse` reads all, and at once where it can. */
+let gen: options => QCheck.Gen.t(string);
+let parse: string => Exp.t;
+
+/* Read, printed over several lines, and shrunk */
+let arb: options => QCheck.arbitrary(Exp.t);
+
+/* A type and two expressions of it, after `types`, which declares sums and
+   aliases, some of them in a module: mostly the type, or a part of it, is named
+   by one. A module brings no constructors into scope, so there `value` is
+   ascribed. `alone` is a program of the value without that, whose types are not
+   in a module. No type of which
+   a value keeps a cast to it: none with a function or a label that is a
+   hole. */
+type typed = {
+  types: string,
+  typ: string,
+  value: string,
+  other: string,
+  alone: string,
+};
+let gen_typed: options => QCheck.Gen.t(typed);
+
+/* An expression in the program replaced by a part of it (so, a definition left
+   out) or by a literal of its type, or one entry, arm or module item less, if
+   that gives no more static errors than before and the program still ends. For
+   any expression. */
+let shrink: QCheck.Shrink.t(Exp.t);
+let show: Exp.t => string;
+
+/* Whether a `case` without rules is in it, for the aims of laws */
+let has_empty_case: Exp.t => bool;
+
+/* For other generators */
+let pick: list('a) => QCheck.Gen.t('a);
+let percent: int => QCheck.Gen.t(bool);
