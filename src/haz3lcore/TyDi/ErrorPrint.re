@@ -43,38 +43,43 @@ module Print = {
      a type variable's tag follows its name, as `T~3f2` or `T'`. Types in
      messages go through the editor's own type printer (parenthesized
      tuples, etc.); an unknown type or type hole is shown as "?". An outermost
-     `poly` that nobody wrote is left out, as in the inspector. */
-  let typ_among = (ctx: Ctx.t, together: list(Typ.t), ty: Typ.t): string => {
+     `poly` that nobody wrote is left out, as in the inspector. Given [ctx] and
+     [together], it reads those types once for all that it then shows. */
+  let typ_among = (ctx: Ctx.t, together: list(Typ.t)): (Typ.t => string) => {
     let shown_type = ImplicitQuantification.shown_type(ctx);
-    let (segment, shown) =
-      TypToSegment.typ_to_segment_shown(
-        ~settings=typ_settings,
-        ~show=Typ.show_vars_in(~ctx, List.map(together, ~f=shown_type)),
-        shown_type(ty),
-      );
-    let tagged: ZipperBase.MapPiece.updater =
-      fun
-      | Tile(t) as piece =>
-        switch (Id.Map.find(shown, t.id)) {
-        | Some({ written, tag: Some(tag), _ }) =>
-          let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
-          [
-            Tile({
-              ...t,
-              form,
-              sort,
-            }),
-          ];
-        | Some({ tag: None, _ })
-        | None => [piece]
-        }
-      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
-    /* A function in a proposition is in a projector, which the tags are not
-       looked for in. */
-    segment
-    |> remove_projectors
-    |> ZipperBase.MapPiece.of_segment(tagged)
-    |> seg(~holes="?");
+    let show = Typ.show_vars_in(~ctx, List.map(together, ~f=shown_type));
+    ty => {
+      let (segment, shown) =
+        TypToSegment.typ_to_segment_shown(
+          ~settings=typ_settings,
+          ~show,
+          shown_type(ty),
+        );
+      let tagged: ZipperBase.MapPiece.updater =
+        fun
+        | Tile(t) as piece =>
+          switch (Id.Map.find(shown, t.id)) {
+          | Some({ written, tag: Some(tag), _ }) =>
+            let (form, sort) =
+              Form.classify_label(t.sort, [written ++ tag]);
+            [
+              Tile({
+                ...t,
+                form,
+                sort,
+              }),
+            ];
+          | Some({ tag: None, _ })
+          | None => [piece]
+          }
+        | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
+      /* A function in a proposition is in a projector, which the tags are not
+         looked for in. */
+      segment
+      |> remove_projectors
+      |> ZipperBase.MapPiece.of_segment(tagged)
+      |> seg(~holes="?");
+    };
   };
 
   let typ_in = (ctx: Ctx.t, ty: Typ.t): string => typ_among(ctx, [ty], ty);
