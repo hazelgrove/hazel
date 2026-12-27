@@ -67,7 +67,7 @@ let fast_load = (~root, text) =>
     ~root,
     text,
   )
-  |> Result.map(~f=({ segment, refractors }: FastParse.parsed) => {
+  |> Result.bind(~f=({ segment, refractors }: FastParse.parsed) => {
        /* Caret starts at the top: unzip's default direction (Right) leaves
           the caret after the whole program, and the editor scrolls the caret
           into view on display — a freshly loaded slide would open at the
@@ -80,7 +80,17 @@ let fast_load = (~root, text) =>
          Zipper.unzip(~direction=Left, segment)
          |> Triggers.apply_refractors(refractors)
          |> Zipper.remold_regrout(Left, ~root);
-       (segment, loaded);
+       /* Remolding looks past a hole, and regrouting takes one away that it
+          sees no need for: `¿(x)` becomes `(x)`, and `x ⧖ ¿` just `x`. Then
+          MarkerParse reads the text, as it puts the holes back at the end. */
+       let kept =
+         Zipper.zip(loaded)
+         |> Segment.holes
+         |> List.map(~f=(g: Grout.t) => g.id)
+         |> Id.Set.of_list;
+       List.for_all(Segment.holes(segment), ~f=g => Id.Set.mem(kept, g.id))
+         ? Ok((segment, loaded))
+         : Error("loading would take away a written hole");
      });
 
 /* Fast-first text→zipper, shared by persistence load and the CLI:

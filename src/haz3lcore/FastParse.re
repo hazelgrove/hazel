@@ -284,22 +284,6 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
-  /* Remolding looks past grout. If the following tile can take the
-     opposite shape on its left, loading can erase the written hole:
-     `¿(x)` becomes `(x)`, `x ⧖ (y)` becomes a call, and `t` can start a
-     delimiter. Let MarkerParse keep the marker until after molding. */
-  let ambiguous_after_marker = t =>
-    idx^ > 0
-    && {
-      let prev = toks[idx^ - 1].text;
-      (String.equal(prev, implicit_hole) || String.equal(prev, concave_hole))
-      && List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
-           Nib.Shape.fits(
-             fst(Tile.shapes(t)),
-             fst(Mold.nib_shapes(~index=0, mold)),
-           )
-         );
-    };
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>
@@ -333,9 +317,6 @@ let weave =
           Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
           ...tail,
         ];
-      | [Tile(t), ..._] when ambiguous_after_marker(t) =>
-        note("ambiguous tile after a hole marker");
-        raise(Mismatch);
       | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
           when
             Tile.is_paren_shaped(ap_tile)

@@ -66,6 +66,16 @@ let ident_or_keyword = function
       raise (Failure ("Lex error: derivation keyword: '" ^ k ^ "'"))
   | i -> IDENT i
 
+(* A word, or `^` and a word, with a character outside ASCII, by what the editor
+   takes it for: `Ćtr` is a constructor, and a word with U+00A0 no name. *)
+let name ~ascii word =
+  let open Language.Token in
+  if String.for_all word ~f:(fun c -> Char.to_int c < 128) then ascii word
+  else if is_livelit word then LIVELIT_IDENT word
+  else if is_unqualified_var word then IDENT word
+  else if is_ctr word then CONSTRUCTOR_IDENT word
+  else raise (Failure ("Lex error: no name for the editor: '" ^ word ^ "'"))
+
 let advance_line lexbuf =
   let pos = lexbuf.lex_curr_p in
   let pos' = { pos with
@@ -128,13 +138,9 @@ let whitespace = [' ' '\t']+
    the subtraction the fast path would lex that as one IDENT and silently
    disagree with the editor.
 
-   Known divergences, all rooted in the same limitation: ocamllex cannot
-   test the case of a multi-byte character, so a name starting with a
-   non-ASCII UPPERCASE letter is a constructor in the editor but lexes as an
-   identifier here (`Ćtr`), and `^Ć` lexes as a livelit here though the
-   editor requires a non-uppercase start. Unicode whitespace like U+00A0
-   likewise lexes as a name character here, where the editor puts it in
-   neither class. *)
+   ocamllex cannot test the case of a multi-byte character, nor whether it is
+   a blank like U+00A0. So `name` below asks the editor's Token what a word
+   with such a character is. *)
 let cont = ['\128'-'\191']
 let utf8_2 = ['\195'-'\223'] cont | '\194' (cont # ['\191'])
 let utf8_4 = ['\240'-'\244'] cont cont cont
@@ -196,7 +202,7 @@ rule raw_token =
     | string as s { STRING (String.sub s ~pos:1 ~len:(String.length s - 2)) }
     | quoted_label as l { QUOTED_LABEL (String.sub l ~pos:1 ~len:(String.length l - 2)) }
     | projector_invoke as p { PROJECTOR_INVOKE p }
-    | livelit_ident as l { LIVELIT_IDENT l }
+    | livelit_ident as l { name l ~ascii:(fun l -> LIVELIT_IDENT l) }
     | "true" { TRUE }
     | "false" { FALSE }
     | "module" { MODULE }
@@ -299,8 +305,8 @@ rule raw_token =
     | "named_fun" {NAMED_FUN}
     | "poly" {POLY}
     | "rec" {REC}
-    | identifier as i { ident_or_keyword i }
-    | constructor_ident as i { CONSTRUCTOR_IDENT(i)}
+    | identifier as i { name i ~ascii:ident_or_keyword }
+    | constructor_ident as i { name i ~ascii:(fun i -> CONSTRUCTOR_IDENT i) }
     | eof { EOF }
     | _ { raise (Failure ("Lex error: unknown char: '" ^ Lexing.lexeme lexbuf ^ "'")) }
 

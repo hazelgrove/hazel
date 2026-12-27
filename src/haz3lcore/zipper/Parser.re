@@ -147,10 +147,30 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
   };
 };
 
-/* Type the first of `cs`, without auto_indent, so that the input is reproduced
-   faithfully, with no spaces added. Also what was typed and what is left. */
+/* Whether the `)` typed last is gone from the left of the caret, with the
+   `^^probe` that it completed. It still ends what it closed: the `in` of
+   `^^probe(1)in` is no part of the `1`. */
+let closed_a_probe = (~last: string, z: Zipper.t): bool =>
+  String.equal(last, ")")
+  && z.caret == Outer
+  && !
+       Option.exists(
+         Zipper.neighbor_token(Left, z),
+         ~f=String.is_suffix(~suffix=")"),
+       );
+
+/* Type the first of `cs`, after `last`, without auto_indent, so that the input
+   is reproduced faithfully, with no spaces added. Also what was typed and what is
+   left. */
 let type_keys =
-    (~loading=false, ~name: string, ~root, z: Zipper.t, cs: list(string)) => {
+    (
+      ~loading=false,
+      ~name: string,
+      ~root,
+      ~last: string,
+      z: Zipper.t,
+      cs: list(string),
+    ) => {
   let (keys, rest) = next_keys(z, cs);
   let z =
     try(
@@ -159,6 +179,7 @@ let type_keys =
         : Settle.type_text(
             ~loading,
             ~auto_indent=false,
+            ~apart=closed_a_probe(~last, z),
             [String.concat(keys)],
             z,
             ~root,
@@ -183,17 +204,18 @@ let to_zipper =
       str: string,
     )
     : option(Zipper.t) => {
-  let rec go = (z, cs) =>
+  let rec go = (~last, z, cs) =>
     switch (cs) {
     | [] => Some(z)
     | [_, ..._] =>
       /* No bind: it would leave a frame on the stack for each key. */
-      switch (type_keys(~loading, ~name="to_zipper", ~root, z, cs)) {
+      switch (type_keys(~loading, ~name="to_zipper", ~root, ~last, z, cs)) {
       | None => None
-      | Some((z, _, cs)) => go(z, cs)
+      | Some((z, keys, cs)) => go(~last=List.last_exn(keys), z, cs)
       }
     };
   go(
+    ~last="",
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.go(~was, zipper_init, ~root)
     ),
@@ -387,27 +409,27 @@ let read_in_pieces =
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
     List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
-  let rec go = (settled, chars_since_split, z: Zipper.t, cs) =>
+  let rec go = (~last, settled, chars_since_split, z: Zipper.t, cs) =>
     switch (cs) {
     | [] =>
       let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       Some((List.rev([final_seg, ...settled]), z.refractors));
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name="to_segment", ~root, z, cs)) {
+      switch (type_keys(~loading, ~name="to_segment", ~root, ~last, z, cs)) {
       | None => None
       | Some((z, keys, cs)) =>
         let chars = chars_since_split + List.length(keys);
+        let last = List.last_exn(keys);
         switch (
-          chars >= min_segment_size
-          && Option.exists(List.last(keys), ~f=is_blank)
+          chars >= min_segment_size && is_blank(last)
             ? split_settled(~root, z) : None
         ) {
-        | None => go(settled, chars, z, cs)
-        | Some((piece, z)) => go([piece, ...settled], 0, z, cs)
+        | None => go(~last, settled, chars, z, cs)
+        | Some((piece, z)) => go(~last, [piece, ...settled], 0, z, cs)
         };
       }
     };
-  go([], 0, Zipper.init(), Token.to_list(str));
+  go(~last="", [], 0, Zipper.init(), Token.to_list(str));
 };
 
 let to_pieces = (~min_segment_size=?, str, ~root) =>

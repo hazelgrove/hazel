@@ -34,6 +34,8 @@ let selected_text: (string, ZipperBase.t) => string;
 let is_valid_quote_content: (string, string) => bool;
 let try_wrap_selection:
   (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
-/* What it leaves is not settled: see Settle. */
+/* What it leaves is not settled: see Settle. With [apart] the character joins
+ * no token before it and fills no hole there. */
 let go:
-  (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+  (~auto_indent: bool=?, ~apart: bool=?, string, Zipper.t, ~root: Sort.t) =>
+  option(Zipper.t);
