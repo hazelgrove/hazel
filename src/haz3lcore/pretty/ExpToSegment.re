@@ -5657,7 +5657,7 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
     | Let(p, { term: FixF(bound, def, _), _ }, body)
         when
           settings.hide_fixpoints
-          && Pat.fast_equal(
+          && Printed.equal.pat(
                StaticsBase.without_inserted_casts(p),
                StaticsBase.without_inserted_casts(bound),
              ) => {
