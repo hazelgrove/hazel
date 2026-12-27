@@ -47,6 +47,49 @@ let stable_ids = {
   );
 };
 
+/* A name too many costs reuse, keeps an unused variable from being reported,
+   and has a rename rewrite what is not a use. ProgramEntries.check has the
+   other direction, that no name is missing. */
+let tight_co_ctx = {
+  open Language;
+  /* `$hole` stands for a hole. free_vars leaves out the modules that types
+     name, and what derivation terms quote: names that gen_program starts
+     with dx. */
+  let is_checked = x =>
+    !String.equal(x, "$hole")
+    && !Char.is_uppercase(x.[0])
+    && !String.is_prefix(x, ~prefix="dx");
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=300,
+    "A co-context has only names that the expression reads",
+    QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
+    src => {
+      let exp = Test_Evaluator_IncrTypes.parse(src);
+      let (map, _) = StandaloneProgram.statics_and_elab(exp);
+      let f_exp = (continue, e) => {
+        let read = Exp.free_vars(e);
+        let names =
+          Statics.Map.lookup_exp(Exp.rep_id(e), map)
+          |> Option.value_map(~default=[], ~f=Info.exp_co_ctx)
+          |> List.map(~f=fst);
+        List.iter(names, ~f=x =>
+          if (is_checked(x) && !List.mem(read, x, ~equal=String.equal)) {
+            QCheck.Test.fail_reportf(
+              "%s is not read in %s",
+              x,
+              QCheck_Util.show_core_exp(e),
+            );
+          }
+        );
+        continue(e);
+      };
+      ignore(Exp.map_term(~f_exp, exp));
+      true;
+    },
+  );
+};
+
 let random_programs =
   QuickAndSlow.law(
     ~quick=4,
@@ -167,6 +210,7 @@ let tests = (
   "Evaluator.ProgramEntries",
   random_programs
   @ stable_ids
+  @ tight_co_ctx
   @ random_expressions
   @ [
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
