@@ -161,6 +161,7 @@ var key=Array.isArray(a)?("fields"+(a.length-1)):"other";
 var row=out[key]||(out[key]=[0,0,0]);row[0]++;row[1]+=dt;row[2]+=result;
 return result}
 function compare37original"""
+js.chmod(0o644)
 js.write_text(src.replace(marker,wrapper+marker[2:]))
 Path("rows.jsonl").write_text("")
 with sync_playwright() as pw:
