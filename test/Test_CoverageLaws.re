@@ -291,6 +291,21 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
   };
 };
 
+/* A tuple of wildcards covers a later wildcard or hole. A list arm
+   beside it puts that later arm in a foreign branch with arguments
+   whenever the list pattern is a cons. */
+let gen_arm = ty =>
+  switch (ty) {
+  | Tuple(fields) =>
+    QCheck.Gen.oneof_weighted([
+      (8, gen_pat(ty)),
+      (1, QCheck.Gen.return(C.Tuple(List.map(fields, ~f=_ => C.Truth)))),
+      (1, gen_own_pat(List(Bool))),
+    ])
+  /* Keep the existing distribution for every other scrutinee type. */
+  | _ => gen_pat(ty)
+  };
+
 let arb_match = (gen_type, gen_pat) =>
   QCheck.make(
     ~print=
@@ -328,7 +343,7 @@ let law = (name, holds) =>
     ~quick=500,
     ~count=3000,
     name,
-    arb_match(gen_type, gen_pat),
+    arb_match(gen_type, gen_arm),
     holds,
   );
 
