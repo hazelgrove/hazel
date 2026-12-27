@@ -200,9 +200,8 @@ type place =
   /* of a type application */
   | Type_argument;
 
-/* A definition and its body. For annotations we also look through
-   wrappers, which are not themselves definitions to add after or delete. */
-let definition = (~f_typ=?, e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
+/* A definition and the body that follows it. */
+let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
   let next = (body, make: Exp.t => Exp.term) =>
     Some((
       body => {
@@ -211,21 +210,14 @@ let definition = (~f_typ=?, e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
       },
       body,
     ));
-  let annotate = (p, visit) => Option.value_map(f_typ, ~default=p, ~f=visit);
-  let pat = p => annotate(p, f_typ => TermBase.Pat.map_term(~f_typ, p));
   switch (e.term) {
-  | Let(p, d, b) => next(b, b => Let(pat(p), d, b))
-  | Theorem(p, d, b) => next(b, b => Theorem(pat(p), d, b))
+  | Let(p, d, b) => next(b, b => Let(p, d, b))
+  | Theorem(p, d, b) => next(b, b => Theorem(p, d, b))
   | TyAlias(p, t, b) => next(b, b => TyAlias(p, t, b))
-  | ModuleExp(p, d, b) =>
-    let p = annotate(p, f_typ => TermBase.MPat.map_term(~f_typ, p));
-    next(b, b => ModuleExp(p, d, b));
+  | ModuleExp(p, d, b) => next(b, b => ModuleExp(p, d, b))
   | Seq(test, b) => next(b, b => Seq(test, b))
   | Use(t, b) => next(b, b => Use(t, b))
   | Filter(f, b) => next(b, b => Filter(f, b))
-  | Parens(b) when Option.is_some(f_typ) => next(b, b => Parens(b))
-  | Projector(data, b) when Option.is_some(f_typ) =>
-    next(b, b => Projector(data, b))
   /* Any other expression ends the chain of definitions. */
   | _ => None
   };
@@ -248,11 +240,29 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) => {
           };
         change_if(is_here, apply_change(parse, change), parts, t);
       };
-      let rec definitions = e =>
-        switch (definition(~f_typ, e)) {
+      let pat = TermBase.Pat.map_term(~f_typ);
+      let rec definitions = (e: Exp.t): Exp.t => {
+        /* Only binding patterns carry annotations. Look through wrappers
+           without making them sites for insertion or deletion. */
+        let term: Exp.term =
+          switch (e.term) {
+          | Let(p, d, b) => Let(pat(p), d, b)
+          | Theorem(p, d, b) => Theorem(pat(p), d, b)
+          | ModuleExp(p, d, b) =>
+            ModuleExp(TermBase.MPat.map_term(~f_typ, p), d, b)
+          | Parens(b) => Parens(definitions(b))
+          | Projector(data, b) => Projector(data, definitions(b))
+          | term => term
+          };
+        let e = {
+          ...e,
+          term,
+        };
+        switch (definition(e)) {
         | Some((put, body)) => put(definitions(body))
         | None => e
         };
+      };
       let type_argument = (continue, e: Exp.t): Exp.t => {
         let e: Exp.t = continue(e);
         switch (e.term) {
