@@ -96,6 +96,11 @@ patch(view,"    let stitched_elabs = Tutorial.stitch_term(model.editors);",
     Language.Statics.definition_requests := 0;
     Language.Statics.definition_runs := 0;
     let stitched_elabs = Tutorial.stitch_term(model.editors);""")
+patch(view, """          {
+            editor: {
+              editor,""", """          CellEditor.Model.{
+            editor: {
+              editor,""")
 patch(view,"          |> CellEditor.Update.calculate(",
 """          |> (cell_input => Language.Statics.with_definition_lane(
               enabled ? (pos == Tutorial.HiddenTests ? 2 : 1) : 0,
