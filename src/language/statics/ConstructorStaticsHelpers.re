@@ -338,20 +338,25 @@ let args_of_owner =
 };
 
 /* A name can still say what its arguments were when its definition
-   discards them, as in type Q(u) = + Q(Int). */
+   discards them, as in type Q(u) = + Q(Int). Either type can be the one
+   written by an alias of the other's name, as in type P(u) = Q(u). */
 let shared_arguments = (ctx, ty, other) =>
-  List.concat_map(applications(ty), ~f=({ name, args }) =>
+  List.concat_map(applications(ty) @ applications(other), ~f=({ name, _ }) =>
     switch (Typ.var_of(name)) {
-    | Some(owner) when List.exists(args, ~f=Typ.is_open) =>
-      switch (args_of_owner(ctx, ~owner, other)) {
-      | None => []
-      | Some(other) =>
-        switch (List.zip(slots(args), other)) {
-        | Ok(pairs) => pairs
-        | Unequal_lengths => []
+    | None => []
+    | Some(owner) =>
+      switch (args_of_owner(ctx, ~owner, ty)) {
+      | Some(args) when List.exists(args, ~f=Typ.is_open) =>
+        switch (
+          Option.map(args_of_owner(ctx, ~owner, other), ~f=List.zip(args))
+        ) {
+        | Some(Ok(pairs)) => pairs
+        | Some(Unequal_lengths)
+        | None => []
         }
+      | Some(_)
+      | None => []
       }
-    | _ => []
     }
   );
 

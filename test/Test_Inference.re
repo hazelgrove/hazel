@@ -560,6 +560,11 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* The parameter is written by an alias of the argument's name. */
+  (
+    "type Q(u) = + Q(Int) in type P(u) = Q(u) in let usep : P(u) -> [u] = fun _ -> [] in let a : Q(Int) = Q(1) in 1 + usep(a)",
+    ["Expecting type Int but got inconsistent type [Int]"],
+  ),
   /* The type of id's argument still contains a ?. Once it settles,
      the first branch is wrong and there is no conflict at p. */
   (
@@ -1508,6 +1513,14 @@ let named_arguments = rs => {
         ++ ") = Q(1) in useq@<"
         ++ ty
         ++ ">([a])",
+        /* The parameter is written by an alias of the argument's name. */
+        "type Q(u) = + Q(Int) in type P(u) = Q("
+        ++ formal
+        ++ ") in let usep : P(u) -> [u] = fun _ -> [] in let a : Q("
+        ++ actual
+        ++ ") = Q(1) in usep@<"
+        ++ ty
+        ++ ">(a)",
         /* The body of Q allows the first argument at Q(Bool). */
         "type Q(u) = + Q(Int) in let second : (Q(u), u) -> u = fun (_,x) -> x in let a : Q("
         ++ ty
