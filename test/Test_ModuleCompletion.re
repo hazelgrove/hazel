@@ -12,16 +12,12 @@ let settings = CoreSettings.on;
 
 /* [a] applied as the editor applies it; a refused action leaves [z] */
 let perform = (~root: Sort.t, z: Zipper.t, a: Action.t): Zipper.t => {
-  let statics =
-    CachedStatics.init_from_term(
-      ~settings,
-      ~is_dynamic_term=true,
-      MakeTerm.from_zip_for_sem(z, ~root).term,
-    );
+  /* These edits need layout, but no livelit needs the typing context.
+     Keep the editor's insertion and settling on every key. */
   switch (
     Perform.go(
       ~settings,
-      ~statics,
+      ~statics=CachedStatics.empty,
       ~syntax=CachedSyntax.init(~root, z),
       ~root,
       a,
@@ -1260,15 +1256,14 @@ let unclosed_keyword_prefix = () => {
 
 let unfinished_counter = "module Counter = {\n  let start = 0;\n  let q = 1 +\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after";
 
-let completed_lines = (~root: Sort.t, seg: Segment.t): list(string) =>
-  Printer.of_segment(
-    ~holes="?",
-    ~concave_holes="~",
-    CanonicalCompletion.complete_items(~sort=root, seg).completed_seg,
-  )
+let lines_of_completion = (result: CanonicalCompletion.completion_result) =>
+  Printer.of_segment(~holes="?", ~concave_holes="~", result.completed_seg)
   |> Stdlib.String.split_on_char('\n')
   |> List.map(~f=String.strip)
   |> List.filter(~f=l => !String.equal(l, ""));
+
+let completed_lines = (~root: Sort.t, seg: Segment.t): list(string) =>
+  lines_of_completion(CanonicalCompletion.complete_items(~sort=root, seg));
 
 let members_kept = [
   "module Counter = {",
@@ -1402,17 +1397,17 @@ let gap_cases = [
 ];
 
 let entered_alike = (~expected=?, (name, root, src), ()) => {
-  let term = seg =>
-    Test_CompletionLaw.term(
-      ~root,
-      CanonicalCompletion.complete_items(~sort=root, seg),
-    );
+  let complete = seg => CanonicalCompletion.complete_items(~sort=root, seg);
+  let term = Test_CompletionLaw.term(~root);
   let loaded =
     MakeTerm.semantic_source(
       Option.value_exn(
         PersistentZipper.parse_text(~source=name, ~root, src),
       ),
     );
+  let completed = complete(loaded);
+  let lines = lines_of_completion(completed);
+  let reference = term(completed);
   Option.iter(
     expected,
     ~f=source => {
@@ -1424,7 +1419,10 @@ let entered_alike = (~expected=?, (name, root, src), ()) => {
         bool,
         "same members as " ++ source,
         true,
-        Language.Equality.(syntactic.exp)(term(written), term(loaded)),
+        Language.Equality.(syntactic.exp)(
+          term(complete(written)),
+          reference,
+        ),
       );
     },
   );
@@ -1436,18 +1434,13 @@ let entered_alike = (~expected=?, (name, root, src), ()) => {
       ("read key by key", CorpusUtil.typed_zipper(~root, src)),
     ],
     ~f=((how, z)) => {
-      let entered = MakeTerm.semantic_source(z);
-      check(
-        list(string),
-        how,
-        completed_lines(~root, loaded),
-        completed_lines(~root, entered),
-      );
+      let entered = complete(MakeTerm.semantic_source(z));
+      check(list(string), how, lines, lines_of_completion(entered));
       check(
         bool,
         how ++ ": read alike",
         true,
-        Language.Equality.(syntactic.exp)(term(loaded), term(entered)),
+        Language.Equality.(syntactic.exp)(reference, term(entered)),
       );
     },
   );
