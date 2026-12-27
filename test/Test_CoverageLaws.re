@@ -283,7 +283,7 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
   };
 };
 
-let arb_match: QCheck.arbitrary((ty, list(C.t))) =
+let arb_match = (gen_type, gen_pat) =>
   QCheck.make(
     ~print=
       ((ty, arms)) =>
@@ -308,11 +308,33 @@ let covered = (~holes, arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(~holes, _, v));
 
 let law = (name, holds) =>
-  QuickAndSlow.law(~quick=500, ~count=3000, name, arb_match, holds);
+  QuickAndSlow.law(~quick=500, ~count=3000, name, arb_match(gen_type, gen_pat), holds);
 
 let tests = (
   "Pattern Coverage Laws",
   List.concat([
+    /* With only literals the example can name a fresh number. A wildcard
+       would pass the missing-value law even if no literal was recognized.
+       Statics shares BigInt for Int and Nat, but their examples differ. */
+    QuickAndSlow.law(
+      ~quick=50,
+      ~count=500,
+      "Integer arms leave a fresh literal of their own type",
+      arb_match(QCheck.Gen.oneof_list([Int, SInt, Nat]), gen_own_pat),
+      ((ty, arms)) =>
+        List.is_empty(arms)
+        || switch (check((ty, arms)).exhaustiveness) {
+        | Inexhaustive(Pat(p)) =>
+          switch (ty, p.term) {
+          | (Int, Atom(Int(_)))
+          | (Nat, Atom(Nat(_)))
+          | (SInt, Atom(SInt(_))) =>
+            !covered(~holes=true, arms, of_example(p))
+          | _ => false
+          }
+        | _ => false
+        },
+    ),
     law("Every value of a complete match has a possible arm", ((ty, arms)) =>
       switch (check((ty, arms)).exhaustiveness) {
       | Exhaustive => List.for_all(values(ty), ~f=covered(~holes=true, arms))
