@@ -7313,27 +7313,33 @@ let legacy_token_test =
     },
   );
 
-/* [perform] without statics and its check of every state, which would take
- * these laws several times as long */
-let edit = (start: Zipper.t, acts: list(Action.t)): Zipper.t =>
-  List.fold(acts, ~init=start, ~f=(z, a) =>
-    switch (
-      Perform.go(
-        ~settings=Language.CoreSettings.off,
-        ~statics=CachedStatics.empty,
-        ~syntax=CachedSyntax.init(z),
-        a,
-        {
-          zipper: z,
-          col_target: None,
-        },
-        ~root=Exp,
-      )
-    ) {
-    | Ok(z) => z
-    | Error(err) => Alcotest.fail(Action.Failure.show(err))
-    }
-  );
+/* [perform] without statics, and building a term only of the last state, in a
+ * full run: [perform] would take these laws several times as long */
+let edit = (start: Zipper.t, acts: list(Action.t)): Zipper.t => {
+  let z =
+    List.fold(acts, ~init=start, ~f=(z, a) =>
+      switch (
+        Perform.go(
+          ~settings=Language.CoreSettings.off,
+          ~statics=CachedStatics.empty,
+          ~syntax=CachedSyntax.init(z),
+          a,
+          {
+            zipper: z,
+            col_target: None,
+          },
+          ~root=Exp,
+        )
+      ) {
+      | Ok(z) => z
+      | Error(err) => Alcotest.fail(Action.Failure.show(err))
+      }
+    );
+  if (!QuickAndSlow.is_quick_run) {
+    ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+  };
+  z;
+};
 
 /* The grammar's one-token symbol operators whose mold passes [is], with those
  * molds */
