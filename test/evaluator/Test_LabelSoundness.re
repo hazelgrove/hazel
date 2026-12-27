@@ -2381,55 +2381,22 @@ let list_arms: Gen.t((list(string), string, string)) = {
   ));
 };
 
-/* The law on [count] random programs, of which at least [enough] have to say
-   something: those with marks do not, nor do those whose value the law needs
-   finished and is not. These laws are costly and there are many, so an ordinary
-   run tries a twentieth of the programs, too few to ask that of; the nightly
-   run multiplies them (QCHECK_LONG), and is asked. */
-let law =
-    (
-      ~speed_level=`Quick,
-      ~tries=?,
-      name,
-      ~count,
-      ~enough,
-      ~print,
-      gen,
-      verdict,
-    ) => {
-  let tried = ref(0);
-  let checked = ref(0);
-  let (name, speed, run) =
-    QCheck_alcotest.to_alcotest(
-      ~speed_level,
-      QCheck.Test.make(
-        ~name,
-        ~count=Option.value(tries, ~default=max(8, count / 20)),
-        QCheck.make(~print, gen),
-        input => {
-          tried := tried^ + 1;
-          switch (verdict(input)) {
-          | SaysNothing => true
-          | Holds =>
-            checked := checked^ + 1;
-            true;
-          | Fails(message) => QCheck.Test.fail_report(message)
-          };
-        },
-      ),
-    );
-  test_case(
+let law = (~tries=?, name, ~count, ~enough, ~print, gen, verdict) => {
+  let checked = QuickAndSlow.aim(~minimum=enough, "said something");
+  QuickAndSlow.law(
+    ~quick=Option.value(tries, ~default=max(8, count / 20)),
+    ~count,
+    ~aims=[checked],
     name,
-    speed,
-    () => {
-      run();
-      check(
-        bool,
-        Printf.sprintf("%d of %d programs said something", checked^, tried^),
-        true,
-        tried^ < count || checked^ * count >= enough * tried^,
-      );
-    },
+    QCheck.make(~print, gen),
+    input =>
+      switch (verdict(input)) {
+      | SaysNothing => true
+      | Holds =>
+        QuickAndSlow.reach(checked);
+        true;
+      | Fails(message) => QCheck.Test.fail_report(message)
+      },
   );
 };
 
@@ -2513,7 +2480,7 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
 
 let tests = (
   "LabelSoundness",
-  [
+  List.concat([
     law(
       "A program without marks gives a value of its type or shows why not",
       ~count=400,
@@ -2749,25 +2716,6 @@ let tests = (
       list_arms,
       ((arms, arg, ty)) => coverage(arms, arg, ty),
     ),
-    /* 2782/F130: the second arm was marked, and ran */
-    holds("What one element is said to be is not known of the next", () =>
-      coverage(
-        [
-          "(x : (a=Int, b=Int)) :: (p, q) :: []",
-          "_ :: (c=p, d=q) :: []",
-          "_",
-        ],
-        "[(a=1, b=2), (c=3, d=4)]",
-        "[?]",
-      )
-    ),
-    holds("Nor where the list is written whole", () =>
-      coverage(
-        ["[x : (a=Int, b=Int), (p, q)]", "[_, (c=p, d=q)]", "_"],
-        "[(a=1, b=2), (c=3, d=4)]",
-        "[?]",
-      )
-    ),
     law(
       "A case takes the first rule with the labels of its value",
       ~count=200,
@@ -2814,16 +2762,6 @@ let tests = (
       filling(~one_hole, src)
     ),
     law(
-      ~speed_level=`Slow,
-      "Nor what those in a sum type are filled with, which its values may not show, more",
-      ~count=400,
-      ~enough=100,
-      ~print=snd,
-      sums_with_hole,
-      ((one_hole, src)) =>
-      filling(~one_hole, src)
-    ),
-    law(
       "Branches that write their labels differently give the same with types unknown",
       ~count=160,
       ~enough=10,
@@ -2839,35 +2777,6 @@ let tests = (
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_branches),
       soundness,
-    ),
-    holds(
-      "An unlabeled value cast to a type with labels shows that it has none",
-      () =>
-      soundness("let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)")
-    ),
-    holds("A field an extension may replace has no known type", () =>
-      soundness("let x : (?, Int) = (a=1, 2) in ((a=true) ... x).a")
-    ),
-    holds("A value with a label does not pass as one written with `_`", () =>
-      soundness("let f = fun (x : (_=?, Int)) -> x in f((a=1, 2) : ?)")
-    ),
-    holds("A cast gives no tuple the same label twice", () =>
-      soundness(
-        "let f = fun (x : (a=Int, ?)) -> (a=1) ... x in f((1, a=1) : ?)",
-      )
-    ),
-    holds("An entry of type (?) takes no label", () =>
-      soundness("let x : ((?), Int) = ((a=1, 2) : ?) in ((a=true) ... x).a")
-    ),
-    holds("An entry whose type is an alias of ? takes no label", () =>
-      soundness(
-        "type T = ? in let x : (T, Int) = ((a=1, 2) : ?) in ((a=true) ... x).a",
-      )
-    ),
-    holds("An entry whose type is a variable takes no label at ?", () =>
-      soundness(
-        "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
-      )
     ),
     law(
       "A cast of a value of unknown type fails where a variable of its type has errors",
@@ -2907,6 +2816,56 @@ let tests = (
       shows_label(src)
       || String.exists(src, ~f=c => Char.equal(c, '`') || Char.equal(c, '{'))
         ? SaysNothing : plainness(src)
+    ),
+  ])
+  @ [
+    /* 2782/F130: the second arm was marked, and ran */
+    holds("What one element is said to be is not known of the next", () =>
+      coverage(
+        [
+          "(x : (a=Int, b=Int)) :: (p, q) :: []",
+          "_ :: (c=p, d=q) :: []",
+          "_",
+        ],
+        "[(a=1, b=2), (c=3, d=4)]",
+        "[?]",
+      )
+    ),
+    holds("Nor where the list is written whole", () =>
+      coverage(
+        ["[x : (a=Int, b=Int), (p, q)]", "[_, (c=p, d=q)]", "_"],
+        "[(a=1, b=2), (c=3, d=4)]",
+        "[?]",
+      )
+    ),
+    holds(
+      "An unlabeled value cast to a type with labels shows that it has none",
+      () =>
+      soundness("let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)")
+    ),
+    holds("A field an extension may replace has no known type", () =>
+      soundness("let x : (?, Int) = (a=1, 2) in ((a=true) ... x).a")
+    ),
+    holds("A value with a label does not pass as one written with `_`", () =>
+      soundness("let f = fun (x : (_=?, Int)) -> x in f((a=1, 2) : ?)")
+    ),
+    holds("A cast gives no tuple the same label twice", () =>
+      soundness(
+        "let f = fun (x : (a=Int, ?)) -> (a=1) ... x in f((1, a=1) : ?)",
+      )
+    ),
+    holds("An entry of type (?) takes no label", () =>
+      soundness("let x : ((?), Int) = ((a=1, 2) : ?) in ((a=true) ... x).a")
+    ),
+    holds("An entry whose type is an alias of ? takes no label", () =>
+      soundness(
+        "type T = ? in let x : (T, Int) = ((a=1, 2) : ?) in ((a=true) ... x).a",
+      )
+    ),
+    holds("An entry whose type is a variable takes no label at ?", () =>
+      soundness(
+        "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
+      )
     ),
     /* 2782/F93: these showed `_=` */
     holds("A type variable applied to ? shows no _", () =>

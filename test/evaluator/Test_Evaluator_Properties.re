@@ -112,11 +112,11 @@ type compared = {
   count: stepped => unit,
 };
 let count_compared = (): compared => {
-  let both = what => (
-    QuickAndSlow.aim(what),
+  let both = (~minimum=0, what) => (
+    QuickAndSlow.aim(~minimum, what),
     QuickAndSlow.aim(what ++ " with a quantifier left out"),
   );
-  let (compared, compared_left_out) = both("compared");
+  let (compared, compared_left_out) = both(~minimum=100, "compared");
   let (too_long, too_long_left_out) = both("too long");
   {
     aims: [compared, compared_left_out, too_long, too_long_left_out],
@@ -224,7 +224,7 @@ let stepper_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
    without these; `stepper_law` compares them. The steps are drawn from `seed`. */
 let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
   let compared = count_compared();
-  let other = QuickAndSlow.aim("took a step that is not the first");
+  let other = QuickAndSlow.aim(~minimum=5, "took a step that is not the first");
   QuickAndSlow.law(
     ~quick,
     ~count,
@@ -608,9 +608,9 @@ let pattern_equivalence_undecided_test =
    evaluator has no context to look an alias up in, so one left in a cast
    leaves the value stuck behind it. */
 let cast_to_alias_law = {
-  let compared = QuickAndSlow.aim("compared");
-  let named = QuickAndSlow.aim("with an alias in the type");
-  let of_module = QuickAndSlow.aim("with one of a module");
+  let compared = QuickAndSlow.aim(~minimum=100, "compared");
+  let named = QuickAndSlow.aim(~minimum=20, "with an alias in the type");
+  let of_module = QuickAndSlow.aim(~minimum=1, "with one of a module");
   /* One that is stuck, as at a label that is a hole, can have casts in it, and
      keeps another around it. */
   let has_cast = (e: Exp.t): bool => {

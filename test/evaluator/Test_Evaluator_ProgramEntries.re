@@ -4,7 +4,7 @@
    its form belongs in `forms`. */
 
 let random_law = (~quick, ~count, name, programs) => {
-  let changed = QuickAndSlow.aim("elaborated to another expression");
+  let changed = QuickAndSlow.aim(~minimum=5, "elaborated to another expression");
   let left_out = QuickAndSlow.aim("with a quantifier left out");
   let no_rules = QuickAndSlow.aim("with a case without rules");
   QuickAndSlow.law(
