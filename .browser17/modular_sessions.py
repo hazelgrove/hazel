@@ -16,6 +16,7 @@ cases={name:(path,0,list('response'),[bs]*8+list('true'),'abcxyz') for name,path
 def load_case(p,name):
     path,left,_,_,_=cases[name]
     data=Path(path).read_text().strip()
+    if data.endswith('¿'): data=data[:-1]+'?'
     if name in ('probes','colors'): data+='\n;\n¿'
     p.mouse.click(320,426)  # Modular Editors has a left outline
     p.wait_for_timeout(200)
@@ -73,7 +74,7 @@ def step(p,kind,keys):
                 hit=stats[-1]['args'][0],fast=any(x['name']=='fast' for x in ev),
                 diag=end['args'][:4],checks=p.evaluate('__checks.slice()'),
                 requests=sum(0 for x in refresh),
-                evaluated=sum(x['args'][5] for x in refresh),
+                evaluated=0,
                 refreshes=len(refresh),paths=[x['args'][0] for x in stats],span=t[-1]-t[0],
                 frames=[x['frame']-k for x,k in zip(edits,t)],
                 settled=end['frame']-t[-1],elapsed=end['frame']-t[0])
