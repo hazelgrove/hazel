@@ -243,6 +243,9 @@ let expand_livelit = (~ctx, z: t): option(t) =>
     let seg =
       switch (model_default) {
       | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
+      /* A tuple is printed in parentheses, which the use's own take the
+         place of: `^js(a, b)`. Any other form may keep what it is printed
+         with, as `^name((m))` is `^name(m)`. */
       | _ => seg
       };
     let (l, _space) = ListUtil.split_last(fst(z.relatives.siblings));

@@ -191,5 +191,6 @@ let pattern_var =
         LivelitEntry(entry(ctx, ~name=Token.parse_livelit(var), ~id, None)),
       ),
     )
-  | _ => ([], ctx)
+  | Some(_)
+  | None => ([], ctx)
   };
