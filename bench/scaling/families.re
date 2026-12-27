@@ -331,6 +331,14 @@ let _ = mk(%d, Leaf) in 0|},
 
 let all: list(t) = [
   {
+    /* Grow both dimensions so a walk per binder is quadratic. */
+    name: "poly placement",
+    text: n => EditorWork.poly_placement(~leaves=32 * n, n),
+    edit_after: _ => "1",
+    largest: 16,
+    probed: false,
+  },
+  {
     name: "nested derivations",
     text: nested_derivations,
     edit_after: middle_lit,

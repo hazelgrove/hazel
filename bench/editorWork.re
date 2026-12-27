@@ -45,6 +45,27 @@ let nested_functions = (~name: int => string, n: int): string => {
   );
 };
 
+/* The last binder is used after a balanced expression. Walking that
+   expression for each variable at each poly layer costs k^2 * leaves. */
+let poly_placement = (~leaves, k) => {
+  let rec tree = n =>
+    n <= 1
+      ? "1"
+      : {
+        let sub = tree(n / 2);
+        "(" ++ sub ++ " + " ++ sub ++ ")";
+      };
+  let polys =
+    List.init(k, i => Printf.sprintf("poly a%d", i + 1))
+    |> String.concat(" -> ");
+  Printf.sprintf(
+    "let f : %s -> Int -> Int = (%s + (let _ : [a%d] = [] in 1)); fun x -> x in f",
+    polys,
+    tree(leaves),
+    k,
+  );
+};
+
 /* A zipper with the caret after the whole program, as if just typed. */
 let zipper_of = (text: string): Zipper.t =>
   switch (FastParse.of_text(~root=Exp, text)) {
