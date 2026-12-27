@@ -29,8 +29,9 @@ type fact =
       given: Typ.t,
       source,
     })
-  /* Of two parts written side by side, as the elements of a list. */
-  | Alike(Ctx.t, Typ.t, Typ.t);
+  /* All parts of a single join, such as the elements of one list.
+     A ? beside them applies after they have been compared together. */
+  | Alike(Ctx.t, Typ.t, list(Typ.t));
 
 type answer =
   | Found(Typ.t)

@@ -19,7 +19,7 @@ type fact =
       given: Typ.t,
       source,
     })
-  | Alike(Ctx.t, Typ.t, Typ.t);
+  | Alike(Ctx.t, Typ.t, list(Typ.t));
 
 type origin =
   | InType
@@ -297,12 +297,20 @@ let solve =
     List.map(
       facts,
       ~f=fact => {
-        let (ctx, a, b) =
+        let compared =
           switch (fact) {
-          | Fits({ ctx, expected, given, _ }) => (ctx, expected, given)
-          | Alike(ctx, ty1, ty2) => (ctx, ty1, ty2)
+          | Fits({ ctx, expected, given, _ }) =>
+            parts(~on_pair, ctx, expected, given)
+          | Alike(ctx, first, rest) =>
+            List.folding_map(rest, ~init=first, ~f=(before, ty) =>
+              (
+                Typ.meet(ctx, before, ty) |> Option.value(~default=before),
+                parts(~on_pair, ctx, before, ty),
+              )
+            )
+            |> List.concat
           };
-        (fact, parts(~on_pair, ctx, a, b));
+        (fact, compared);
       },
     );
   /* A concrete type on either side of a join can give a literal
@@ -782,45 +790,40 @@ let solve =
      Some(3)] that is Option(Int). Only then can a sibling of type ?
      supply any remaining parts, before uses of the result tell them
      what is expected (as in a case on if b then u else None). */
-  let (joins, expectations) =
-    List.partition_map(comparisons, ~f=((fact, parts)) =>
-      switch (fact) {
-      | Alike(_) => First(parts)
-      | Fits({ source, _ }) => Second((source, parts))
-      }
-    );
-  let unknowns_at_joins = ref([]);
-  List.iter(joins, ~f=compared =>
-    List.iter(compared, ~f=((ctx, a, b)) =>
-      if (is_unsought(a) || is_unsought(b)) {
-        let (given, ty) = is_unsought(a) ? (a, b) : (b, a);
-        unknowns_at_joins := [(ctx, given, ty), ...unknowns_at_joins^];
-      } else {
-        agree(ctx, a, b);
-      }
-    )
-  );
-  List.iter(unknowns_at_joins^, ~f=((ctx, given, ty)) =>
-    List.iter(opens(ty), ~f=((id, path)) =>
-      switch (find(id)) {
-      | Some((_, { is: Free, _ })) when List.is_empty(path) =>
-        tell(ctx, id, given)
-      /* A known part or a projection already has its own source. */
-      | Some(_)
-      | None => ()
-      }
-    )
-  );
-  List.iter(expectations, ~f=((source, compared)) =>
-    List.iter(compared, ~f=((ctx, part1, part2)) =>
-      if (!is_unsought(part1) && !is_unsought(part2)) {
-        switch (source, part1.term) {
-        | (Literal | Together, Unknown(Open(_, []))) => ()
-        /* Only a literal's whole type is provisional here. */
-        | (Literal | Together | Value, _) => agree(ctx, part1, part2)
-        };
-      }
-    )
+  List.iter(comparisons, ~f=((fact, compared)) =>
+    switch (fact) {
+    | Alike(_) =>
+      let (unknown, known) =
+        List.partition_tf(compared, ~f=((_, a, b)) =>
+          is_unsought(a) || is_unsought(b)
+        );
+      List.iter(known, ~f=((ctx, a, b)) => agree(ctx, a, b));
+      List.iter(
+        unknown,
+        ~f=((ctx, a, b)) => {
+          let (given, ty) = is_unsought(a) ? (a, b) : (b, a);
+          List.iter(opens(ty), ~f=((id, path)) =>
+            switch (find(id)) {
+            | Some((_, { is: Free, _ })) when List.is_empty(path) =>
+              tell(ctx, id, given)
+            /* A known part or projection already has its own source. */
+            | Some(_)
+            | None => ()
+            }
+          );
+        },
+      );
+    | Fits({ source, _ }) =>
+      List.iter(compared, ~f=((ctx, part1, part2)) =>
+        if (!is_unsought(part1) && !is_unsought(part2)) {
+          switch (source, part1.term) {
+          | (Literal | Together, Unknown(Open(_, []))) => ()
+          /* Only a literal's whole type is provisional here. */
+          | (Literal | Together | Value, _) => agree(ctx, part1, part2)
+          };
+        }
+      )
+    }
   );
 
   /* A name is a hint only where the structure gave no answer.

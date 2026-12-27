@@ -87,6 +87,12 @@ at `id(x)`. A use that is given a part that is not known yet waits for the next 
 A given `?` gives `?`: `id(?)` is `id@<?>`, and `id([])` is `id@<[?]>`. An expected
 `?` says nothing.
 
+When `v` has type `?`, `Some(v)` has type `Option(?)`. Matching it
+binds the payload at `?` even if different branches use it at different
+types. Each join takes its elements together. In `[None, ?, Some(3)]`,
+`Some(3)` supplies `Int`. In `if b then v else None`, only `v` speaks
+for the payload, so it stays `?` through a later match.
+
 ## Constructors and joins
 
 `Some(3)` means `Some@<Int>(3)`. An expected sum still selects the
@@ -120,7 +126,8 @@ In `[None, Some(3)]`, the two uses have types `Option(?1)` and
 the payload supplies `Int`. This also works through `::`, `@`, branches,
 equality and nested expressions. No branch has to wait for the next one
 to discover the use. A polymorphic function such as `id` can still need
-the join itself to ask for an instance in `[id, fun (x : Int) -> x]`.
+the join itself to ask for an instance in `[id, fun (x : Int) -> x]`,
+`id :: [fun (x : Int) -> x]` or `[id] @ [fun (x : Int) -> x]`.
 
 A labeled type beside a payload can give it its labels, as in
 `p == Some((1,2))` for `p : Option((a=Int,b=Int))`.
@@ -177,7 +184,9 @@ the types of the variables it uses, and on nothing else.
   that `n` nested definitions would be walked `2^n` times. So all that are in one
   definition share what was found for each of them, with the types that depended
   on, and one that begins with the same types is walked once. If it is given the
-  very same as at the last walk, not even that: what came of it is taken again.
+  same inputs as at the last walk, statics reuses that result. A second
+  walk can rebuild a local binding. It still counts as the same binding
+  when the entry, including its id and type, is identical.
 
 ## Cost
 

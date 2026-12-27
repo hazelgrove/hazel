@@ -1851,7 +1851,9 @@ let tests = (
           let open_sum = pack(Typ.temp(Unknown(Open(arg.id, []))));
           let given = pack(Typ.temp(Unknown(Internal)));
           List.iter([(open_sum, given), (given, open_sum)], ~f=((a, b)) =>
-            switch (Solver.solve(~settle=true, [arg], [Alike(ctx, a, b)])) {
+            switch (
+              Solver.solve(~settle=true, [arg], [Alike(ctx, a, [b])])
+            ) {
             | [Found(t)] when Typ.is_unknown(t) => ()
             | _ => fail("the unknown payload was supplied")
             }

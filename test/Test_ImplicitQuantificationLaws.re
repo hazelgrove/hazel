@@ -1665,7 +1665,9 @@ let gen_unknown_constructor = rs => {
   let dynamic = (scrutinee, arg) =>
     "let f = fun (k, u) -> case "
     ++ scrutinee
-    ++ " | Some(v) => if k then string_of_int(v) else v ++ \"!\" | None => \"\" end in f("
+    ++ " | Some(v) => if k then string_of_int(v) else "
+    ++ (Gen.bool(rs) ? "v" : "v ++ \"!\"")
+    ++ " | None => \"\" end in f("
     ++ k
     ++ ", "
     ++ arg

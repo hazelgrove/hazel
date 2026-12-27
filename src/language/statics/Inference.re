@@ -170,18 +170,9 @@ let alike = (t, ctx, tys) =>
        cannot hide which of them still needs labels from a third. */
     let (open_, closed) = List.partition_tf(tys, ~f=Typ.is_open);
     switch (closed @ open_) {
-    | [] => ()
-    | [ty, ...tys] =>
-      let _: Typ.t =
-        List.fold(
-          tys,
-          ~init=ty,
-          ~f=(before, ty) => {
-            t.facts = [Alike(ctx, before, ty), ...t.facts];
-            Typ.meet(ctx, before, ty) |> Option.value(~default=before);
-          },
-        );
-      ();
+    | []
+    | [_] => ()
+    | [ty, ...tys] => t.facts = [Alike(ctx, ty, tys), ...t.facts]
     };
   };
 
