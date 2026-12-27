@@ -818,6 +818,54 @@ let splice_store_tests = {
   ];
 };
 
+/* hazel-jit's compile (HazelJit.try_compile): what the interpreter leaves
+   undefined, or computes as the compiled code can't, compiles to a stop,
+   so a compiled run that reaches it falls back to the interpreter. */
+let jit_tests = {
+  let compiled = (e: Exp.t): string =>
+    switch (HazelJit.try_compile(~env=Builtins.env_init, e)) {
+    | Ok(src) => src
+    | Error(why) => fail("not compiled: " ++ why)
+    };
+  let has = (e: Exp.t, s: string): bool =>
+    String.is_substring(compiled(e), ~substring=s);
+  let nat = n => Exp.fresh(Atom(Nat(Bigint.of_int(n))));
+  let an_int = n => Exp.fresh(Atom(Int(Bigint.of_int(n))));
+  let sint = n => Exp.fresh(Atom(SInt(n)));
+  let nat_minus: Operators.op_bin = Nat(Minus);
+  let int_minus: Operators.op_bin = Int(Minus);
+  let sint_plus: Operators.op_bin = SInt(Plus);
+  [
+    test_case("Nat subtraction stops the run", `Quick, () =>
+      check(
+        bool,
+        "an indet",
+        true,
+        has(Exp.fresh(BinOp(nat_minus, nat(1), nat(3))), "$R.indet("),
+      )
+    ),
+    test_case("Int subtraction is compiled", `Quick, () =>
+      check(
+        bool,
+        "isub",
+        true,
+        has(
+          Exp.fresh(BinOp(int_minus, an_int(1), an_int(3))),
+          "$R.isub(",
+        ),
+      )
+    ),
+    test_case("SInt arithmetic stops the run", `Quick, () =>
+      check(
+        bool,
+        "a reach",
+        true,
+        has(Exp.fresh(BinOp(sint_plus, sint(1), sint(3))), "$R.reach("),
+      )
+    ),
+  ];
+};
+
 let tests = (
   "UserLivelitProj",
   draw_tests
@@ -829,5 +877,6 @@ let tests = (
   @ cache_tests
   @ effect_tests
   @ splice_ref_type_tests
-  @ splice_store_tests,
+  @ splice_store_tests
+  @ jit_tests,
 );

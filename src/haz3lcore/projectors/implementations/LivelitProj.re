@@ -373,6 +373,31 @@ module M: Projector = {
         }
       }
     };
+  /* The last compiled view per use, by the use's id: the closed definition
+     and the model it was given, and what it answered. A redraw asks for a
+     use's drawing twice, for its box's size and for the box, and the
+     compiled view runs once, as the interpreter's does (UserLivelitEval.view):
+     the answer is reused while both read the same (Exp.fast_equal). At most
+     64 uses are kept; one past that empties the table. */
+  let compiled_viewed:
+    Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, option(result(Exp.t, string)))) =
+    Stdlib.Hashtbl.create(8);
+  let compiled_view_once =
+      (~use: Id.t, closed: Exp.t, model: Exp.t)
+      : option(result(Exp.t, string)) =>
+    switch (Stdlib.Hashtbl.find_opt(compiled_viewed, use)) {
+    | Some((c, m, html))
+        when Exp.fast_equal(c, closed) && Exp.fast_equal(m, model) => html
+    | Some(_)
+    | None =>
+      let html = compiled_view_html(closed, model);
+      if (Stdlib.Hashtbl.length(compiled_viewed) >= 64
+          && !Stdlib.Hashtbl.mem(compiled_viewed, use)) {
+        Stdlib.Hashtbl.reset(compiled_viewed);
+      };
+      Stdlib.Hashtbl.replace(compiled_viewed, use, (closed, model, html));
+      html;
+    };
   /* The compiled update on a model and an action, when it answers
      Pure(new model): the new model, with no effects */
   let compiled_update =
@@ -429,7 +454,7 @@ module M: Projector = {
           ~f=value => {
             let compiled =
               Option.bind(jit_closed(info, ~binder, def), ~f=closed =>
-                compiled_view_html(closed, viewed)
+                compiled_view_once(~use=info.id, closed, viewed)
               );
             let html =
               switch (compiled) {

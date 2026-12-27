@@ -26,8 +26,9 @@ open Util;
    its caller.
 
    After livelits-mvp-core2's LivelitProj (user_view, event_inject), by
-   Matthew Hammer with parts by Andrew Blinn, without its splices, foreign
-   data, jit and optimistic redraws. */
+   Matthew Hammer with parts by Andrew Blinn, without its foreign data and
+   optimistic redraws. hazel-jit, when on, compiles a definition instead
+   (closed_definition, view_of_command; LivelitProj). */
 
 module F = IdTagged.FreshGrammar;
 
@@ -537,4 +538,12 @@ let view =
    HTML. */
 let view_of_command =
     (~handlers: view_handlers=no_splices, cmd: Exp.t): result(Exp.t, string) =>
-  walk(~member="view", ~step=view_step(handlers), cmd) |> Result.map(~f=fst);
+  walk(
+    ~member="view",
+    ~step=view_step(handlers),
+    ~budget=ref(step_limit),
+    ~waiting=[],
+    ~done_=[],
+    cmd,
+  )
+  |> Result.map(~f=fst);
