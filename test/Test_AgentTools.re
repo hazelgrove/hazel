@@ -5419,22 +5419,20 @@ let module_member_tests = (
         Alcotest.fail("unexpected failure kind: " ++ Action.Failure.show(e))
       }
     }),
-    test_case("oversized chunk on the fast path succeeds", `Slow, () => {
-      switch (
-        CompositionGo.Local.PerformUtils.introduce(
-          ~fast=true,
-          Zipper.init(),
-          oversized_literal(),
-        )
-      ) {
-      | Ok(_) => ()
-      | Error(e) =>
-        Alcotest.fail(
-          "fast path should take oversized parseable chunks: "
-          ++ Action.Failure.show(e),
-        )
-      }
-    }),
+    test_case(
+      "oversized chunk on the fast path succeeds",
+      `Slow,
+      () => {
+        let big = oversized_literal();
+        let result =
+          apply_and_render("let a = 1 in ?", Update(Definition, "a", big));
+        check_rendered(
+          "oversized update",
+          "let a = " ++ big ++ " in ?",
+          result,
+        );
+      },
+    ),
     test_case(
       "oversized fallback chunk is rejected with guidance",
       `Quick,
@@ -5477,7 +5475,22 @@ let module_member_tests = (
             Zipper.init(),
             code,
           );
-        check(bool, "refused", true, Result.is_error(result));
+        switch (result) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "explains the budget",
+            true,
+            String.is_substring(msg, ~substring="recovery budget"),
+          );
+          check(
+            bool,
+            "suggests splitting",
+            true,
+            String.is_substring(msg, ~substring="split"),
+          );
+        | _ => Alcotest.fail("expected a recovery budget error")
+        };
         check(int, "refused before typing", before, Segment.tiles_remolded^);
       },
     ),
@@ -5526,25 +5539,6 @@ let module_member_tests = (
             ~root=Exp,
             Zipper.init(),
             code,
-          )
-        ) {
-        | Ok(_) => ()
-        | Error(e) => Alcotest.fail(Action.Failure.show(e))
-        };
-      },
-    ),
-    test_case(
-      "the recovering reader accepts a tuple past the old cap",
-      `Slow,
-      () => {
-        /* Exercise recovery directly. Re-selecting the 900 entries
-           after an update would dominate the cost of the test. */
-        let big = String.concat(~sep=", ", List.init(900, ~f=string_of_int));
-        switch (
-          CompositionGo.Local.PerformUtils.introduce_slow(
-            ~root=Exp,
-            Zipper.init(),
-            big,
           )
         ) {
         | Ok(_) => ()

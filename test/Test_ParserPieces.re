@@ -577,14 +577,19 @@ let tests = (
       `Quick,
       () => {
         let fits = (~max_uncut=10, text) =>
-          Option.is_some(
-            Haz3lcore.Parser.to_segment(
+          switch (
+            Haz3lcore.Parser.to_segment_result(
               ~min_segment_size=1,
               ~max_uncut,
               text,
               ~root=Exp,
-            ),
-          );
+            )
+          ) {
+          | Ok(_) => true
+          | Error(Budget_exceeded) => false
+          | Error(Typing_failed) =>
+            Alcotest.fail("typing failed during recovery")
+          };
         Alcotest.(check(bool))(
           "several short pieces",
           true,

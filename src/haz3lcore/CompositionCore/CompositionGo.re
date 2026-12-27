@@ -912,8 +912,8 @@ module Local = {
           ),
         );
       } else {
-        switch (Parser.to_segment(~max_uncut, code, ~root)) {
-        | Some(segment)
+        switch (Parser.to_segment_result(~max_uncut, code, ~root)) {
+        | Ok(segment)
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -921,16 +921,19 @@ module Local = {
               ++ reserved_word_note(code),
             ),
           )
-        | Some(segment) =>
-          Ok(splice(~d=Left, ~root=splice_root, z, segment))
-        | None =>
+        | Ok(segment) => Ok(splice(~d=Left, ~root=splice_root, z, segment))
+        | Error(Budget_exceeded) =>
+          Error(
+            Action.Failure.Composition_action_failure(
+              "This edit exceeds the recovery budget. Please split it into smaller edits."
+              ++ reserved_word_note(code)
+              ++ parse_hint(),
+            ),
+          )
+        | Error(Typing_failed) =>
           Error(
             Action.Failure.Composition_action_failure(
               "Inserted code failed to parse."
-              ++ (
-                String.length(code) > max_uncut
-                  ? " Try splitting the edit into smaller pieces." : ""
-              )
               ++ reserved_word_note(code)
               ++ parse_hint(),
             ),
