@@ -11,8 +11,8 @@ Full run at seed 42. "Compared" means the whole statement was checked.
 | Text typed with mistakes prints as text that reads as the same program | 200 | 195 | 4 line breaks, 1 only asked not to crash | 0 |
 | Deleting a `;` in a module keeps every definition | 150 | 150 | 0 | 0 |
 | A signature converted from the second parser keeps the type of each kind of member | 200 | 200 | 0 | 0 |
-| The two parsers read the same printed program alike | 100 | 100 | not counted | 0 |
-| A program of the second parser's grammar, converted and printed, reads back | 1000 | 1000 | not counted | 0 |
+| The two parsers read the same printed program alike | 100 | 100 | 0 | 0 |
+| A program of the second parser's grammar, converted and printed, reads back | 1000 | 1000 | 0 | 0 |
 | The form of a term is a normal form (terms; patterns and types) | 300; 500 | 300; 500 | 0 | 0 |
 | A type with shadowed names reads back from its print | 300 | 300 | 0 | 0 |
 | `module` and `let` bindings of a module report the same mistake | 100 | 100 | 0 | 0 |
