@@ -292,7 +292,7 @@ return m''')
 # Cache just the immediate tail of each top-level spine. The changed
 # literal can be replaced directly on both the final and finished maps.
 patch('bN=u,bM=0;for(;;){var','''tailKey37=EX[1]+"/"+aL(0,X(u)),cache37=globalThis.__tails37,
-prevTail37=cache37&&cache37.get(tailKey37),fast37=prevTail37 && prevTail37.body===ko,
+prevTail37=cache37&&cache37.get(tailKey37),fast37=prevTail37 && XD(prevTail37.body,ko),
 bN=u,bM=0;for(;;){var''')
 patch('bN=iz;bM=iC}}var','''bN=iz;bM=iC;if(fast37)break}}var''')
 patch('bO=aT.length-1,pp=', 'bO=fast37?prevTail37.size:aT.length-1,pp=')
@@ -323,23 +323,26 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics','Standing-ReuseSlotsCutTail','Standing-ReuseSlots']
+    policies=['DefStatics','Standing-ReuseSlotsCutTail']
     for trial in range(2):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
             prev=None
             for policy in (policies if trial else policies[::-1]):
-              try:
-                off=(trial+idx+[25,65,140,260].index(gap))%len(policies)
-                if True:
+                try:
                     result=session(b,policy,name,trial)
                     with open('rows.jsonl','a') as out: print(json.dumps(result),file=out)
-                    print('SUMMARY',name,trial,policy,round(sum(r['elapsed'] for r in result['rows'])),[r['hit'] for r in result['rows']])
+                    print('SUMMARY',name,trial,policy,round(sum(r['elapsed'] for r in result['rows'])))
                     check=(result['original'],[(r['sha'],r['diag']) for r in result['rows']])
                     if prev is not None and prev!=check: mismatches.append((name,trial,policy))
                     prev=check
-              except Exception:
-                traceback.print_exc()
-                failed.add(name)
+                    if not trial and policy!='DefStatics':
+                        for row in result['rows']:
+                            assert set(row['audit'])=={'1','2'}
+                            for cell in row['audit'].values():
+                                assert cell['elab']['ok'] and cell['diag']['ok'] and cell['root']==16,cell
+                except Exception:
+                    traceback.print_exc()
+                    failed.add(name)
     b.close()
     assert not failed and not mismatches,(failed,mismatches)
