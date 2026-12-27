@@ -968,6 +968,10 @@ let from_an_unknown_type =
           "type Q = Int in let x : Q(Int).b = 1 in x",
           ["Type parameter application: TypParamApplyNonArrowKind"],
         ),
+        (
+          "type P(a, b) = (x=a) in (1 : P(Int, _).x)",
+          ["Type parameter application: TypKindMismatch"],
+        ),
         ("type A = A.b in 1", ["Type variable: TypWantProduct"]),
         (
           "type A(p) = A(Int).b in 1",
@@ -981,6 +985,14 @@ let from_an_unknown_type =
           ],
         ),
         ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
+        /* A use has no error of its own. */
+        (
+          "type A = (A.b ... (c=Int)) in 1 : A.d",
+          ["Type variable: TypWantProduct"],
+        ),
+        ("type T = (a=T).c in 1 : T.d", ["Label: InvalidLabel"]),
+        ("type T = (a=T) ... ? in 1 : T.a", []),
+        ("type T = (a=T).? in 1 : T.d", []),
         ("1 : ?.a", []),
         ("1 : ?(Int).a", []),
       ],
@@ -993,11 +1005,49 @@ let from_an_unknown_type =
     )
   );
 
+let extension_is_explained =
+  Alcotest.test_case(
+    "What keeps an extension from being determined is said under a projection too",
+    `Quick,
+    () =>
+    Alcotest.(check(int))(
+      "(? ... (b=Int)).b",
+      1,
+      Id.Map.data(
+        Test_Statics_Prelude.statics(parse_exp("1 : (? ... (b=Int)).b")),
+      )
+      |> List.filter_map(~f=(info: Info.t) =>
+           switch (info) {
+           | InfoTyp({
+               user_term: { term: ProdExtension(_), _ } as ty,
+               message:
+                 Some(
+                   TypOk(
+                     TypeUnderdetermined(ProdExtensionUnderdetermined([_])),
+                   ),
+                 ),
+               _,
+             }) =>
+             Some(Typ.rep_id(ty))
+           /* Only the extension is sought. */
+           | _ => None
+           }
+         )
+      |> List.dedup_and_sort(~compare=Id.compare)
+      |> List.length,
+    )
+  );
+
 let tests = (
   "Statics.Kinds",
   qcheck_well_kinded
   @ qcheck_recorded
   @ qcheck_one_mark
   @ taking_from_a_parameter
-  @ [through_a_fold, through_a_type_function, from_an_unknown_type],
+  @ [
+    through_a_fold,
+    through_a_type_function,
+    from_an_unknown_type,
+    extension_is_explained,
+  ],
 );
