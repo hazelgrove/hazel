@@ -1335,11 +1335,12 @@ let rec tokens_in = (seg: Segment.t): list(string) =>
     }
   );
 
-/* Whether what is between the offsets has or touches a delimiter of a form of
-   several, or without it there is one that only typing makes one: the first of
-   its form. */
-let takes_delimiter = (text, from, until): bool => {
-  let rec delimiters = (start, seg: Segment.t): (int, list((int, int))) =>
+let whole = seg => List.is_empty(Segment.incomplete_tiles_deep(seg));
+
+/* The tokens of the code with the places where they start, so that a token that
+   is split or joined in one of two readings does not shift all that follow. */
+let placed_readings = (seg: Segment.t) => {
+  let rec go = (start, seg: Segment.t) =>
     List.fold(seg, ~init=(start, []), ~f=((start, found), p: Piece.t) =>
       switch (p) {
       | Tile(t) =>
@@ -1347,15 +1348,16 @@ let takes_delimiter = (text, from, until): bool => {
           t.shards,
           ~init=(start, found),
           ~f=(i, (start, found), shard) => {
-            let stop =
-              start + String.length(List.nth_exn(Tile.label(t), shard));
-            let found =
-              List.length(Tile.label(t)) > 1
-                ? [(start, stop), ...found] : found;
+            let word = List.nth_exn(Tile.label(t), shard);
+            let found = [
+              (start, (word, (t.form, t.sort, t.shards))),
+              ...found,
+            ];
+            let stop = start + String.length(word);
             switch (List.nth(t.children, i)) {
             | None => (stop, found)
             | Some(child) =>
-              let (stop, inside) = delimiters(stop, child);
+              let (stop, inside) = go(stop, child);
               (stop, inside @ found);
             };
           },
@@ -1365,122 +1367,246 @@ let takes_delimiter = (text, from, until): bool => {
       | Projector(_) => (start + String.length(print([p])), found)
       }
     );
-  let kept = without(text, from, until);
+  List.rev(snd(go(0, seg)));
+};
+
+/* Each token that is in one reading only, or is read otherwise in the two. If
+   only its sort differs, that follows from the form around it. */
+let disagreements = (read, seg) => {
+  let (read, seg) = (placed_readings(read), placed_readings(seg));
+  let at = (place, readings) =>
+    List.Assoc.find(readings, place, ~equal=Int.equal);
+  let differs = ((word, (form, _, shards)), (word', (form', _, shards'))) =>
+    !(
+      String.equal(word, word')
+      && Poly.equal(form, form')
+      && Poly.equal(shards, shards')
+    );
+  List.filter_map(read, ~f=((place, a)) =>
+    switch (at(place, seg)) {
+    | Some(b) => differs(a, b) ? Some((place, Some(a), Some(b))) : None
+    | None => Some((place, Some(a), None))
+    }
+  )
+  @ List.filter_map(seg, ~f=((place, b)) =>
+      Option.is_none(at(place, read)) ? Some((place, None, Some(b))) : None
+    );
+};
+
+let delimiters =
+  lazy(
+    List.map(Form.forms, ~f=((_, { label, _ }: Form.def)) => label)
+    |> List.filter(~f=label => List.length(label) > 1)
+    |> List.concat
+    |> List.dedup_and_sort(~compare=String.compare)
+  );
+let is_delimiter = List.mem(Lazy.force(delimiters), ~equal=String.equal);
+
+/* A delimiter that no form takes: the `=` and `in` of `le x = 1 in x`. */
+let is_loose = ((word, (form, sort, _))) =>
+  is_delimiter(word)
+  && (
+    Sort.equal(sort, Any)
+    || (
+      switch ((form: Form.t)) {
+      | Tok(_)
+      | TokInfix(_) => true
+      | Compound(_) => false
+      }
+    )
+  );
+
+/* What one edit can leave read otherwise than the text read whole. */
+type edit_exception = {
+  name: string,
+  /* Whether it covers this token, which starts at the place in the new text. */
+  covers:
+    (
+      ~before: string,
+      ~after: string,
+      edit,
+      (
+        int,
+        option((string, (Form.t, Sort.t, list(int)))),
+        option((string, (Form.t, Sort.t, list(int)))),
+      )
+    ) =>
+    bool,
+  examples: list((string, edit)),
+};
+
+/* Whether what the edit changed is in the token at the place, or touches it
+   with no blank or bracket between: all of `1i.2` touches the `i` typed. */
+let touches_the_edit = (~before, ~after, place) => {
+  let ends = (_, c) => Char.is_whitespace(c) || String.mem("()[]{}", c);
   let start =
-    String.rfindi(String.prefix(kept, from), ~f=(_, c) => !is_word(c))
+    String.rfindi(String.prefix(after, place), ~f=ends)
     |> Option.value_map(~default=0, ~f=i => i + 1);
   let stop =
-    String.lfindi(kept, ~pos=from, ~f=(_, c) => !is_word(c))
-    |> Option.value(~default=String.length(kept));
-  Form.Expansion.is_leading(String.slice(kept, start, stop))
-  || List.exists(snd(delimiters(0, read_whole(text))), ~f=((start, stop)) =>
-       start <= until && from <= stop
+    String.lfindi(after, ~pos=place, ~f=ends)
+    |> Option.value(~default=String.length(after));
+  let same = String.length(String.common_prefix2(before, after));
+  let rest = String.drop_prefix(_, same);
+  let same_end =
+    String.length(String.common_suffix2(rest(before), rest(after)));
+  start <= String.length(after) - same_end && stop >= same;
+};
+
+/* Whether there are fewer of some delimiter than before. */
+let takes_a_delimiter = (~before, ~after) => {
+  let count = (word, text) =>
+    List.count(tokens_in(read_whole(text)), ~f=String.equal(word));
+  tokens_in(read_whole(before))
+  |> List.dedup_and_sort(~compare=String.compare)
+  |> List.exists(~f=word =>
+       is_delimiter(word) && count(word, after) < count(word, before)
      );
 };
 
-let whole = seg => List.is_empty(Segment.incomplete_tiles_deep(seg));
+let is_bracket =
+  List.mem(["(", ")", "[", "]", "{", "}"], ~equal=String.equal);
 
-/* An edit can keep tokens separate, keep a delimiter with its former
-   owner, or put a keyword where it would have been read differently. */
-let may_read_otherwise = (~before, edit, seg, read) => {
-  let touches = i =>
-    List.exists([i - 1, i], ~f=i =>
-      i >= 0 && i < String.length(before) && !Char.is_whitespace(before.[i])
-    );
-  let has = List.exists(~f=List.mem(tokens_in(read), ~equal=String.equal));
-  let again = word =>
-    List.count(tokens_in(read), ~f=String.equal(word)) > 1;
-  let read_by_place = ["@<", "rec", "poly"];
-  let read_by_order =
-    has(["=", "in"]) || List.exists(["->", "end", "then", "else"], ~f=again);
-  let else_ = (from, until) =>
-    read_by_order || !whole(seg) && takes_delimiter(before, from, until);
-  let may =
-    has(read_by_place)
-    || (
-      switch (edit) {
-      | Type(i, _) => touches(i) && !whole(seg)
-      | Cut(from, until)
-      | Over(_, from, until, _)
-      | Wrap(from, until, _) => else_(from, until)
-      | Key(i, Left) => else_(Int.max(0, i - 1), i)
-      | Key(i, Right) => else_(i, i + 1)
-      | Suggested(i, _)
-      | Copied(_, _, i) => else_(i, i)
-      | Complete(_)
-      | Complete_all(_)
-      | Folded(_) => read_by_order
-      }
-    );
-  may
-  || !(
-       List.equal(String.equal, tokens_in(seg), tokens_in(read))
-       && Option.is_some(
-            FastParse.as_typed(
-              ~place={
-                local: Exp,
-                parent: Exp,
-                in_case: lazy(false),
-              },
-              seg,
-            ),
-          )
-     );
-};
+let edit_exceptions: list(edit_exception) = [
+  {
+    name: "a delimiter waits for the form that lost its keyword",
+    covers: (~before as _, ~after, _, token) =>
+      switch (token) {
+      | (_, Some((word, _)), Some((word', _))) =>
+        String.equal(word, word')
+        && List.exists(readings(read_whole(after)), ~f=is_loose)
+      | _ => false
+      },
+    examples: [("let x = 1 in x", Key(3, Left))],
+  },
+  {
+    name: "a delimiter waits, though another form could take it",
+    covers: (~before, ~after, _, token) =>
+      switch (token) {
+      | (_, Some((word, _)), Some((word', _))) =>
+        String.equal(word, word') && takes_a_delimiter(~before, ~after)
+      | _ => false
+      },
+    examples: [
+      ("let x = 1 in _ in 2", Key(13, Left)),
+      ("hint a test 1 end", Cut(0, 7)),
+    ],
+  },
+  {
+    name: "an empty pair has a hole in it",
+    covers: (~before as _, ~after as _, edit, token) =>
+      switch (edit, token) {
+      | (
+          Complete(_) | Complete_all(_) | Wrap(_),
+          (_, Some(("()" | "[]" | "{}", _)), Some((word, _))),
+        ) =>
+        is_bracket(word)
+      | (
+          Complete(_) | Complete_all(_) | Wrap(_),
+          (_, None, Some((")" | "]" | "}", _))),
+        ) =>
+        true
+      | _ => false
+      },
+    examples: [("(", Complete_all(1)), ("f()", Wrap(2, 3, "("))],
+  },
+  {
+    name: "a selection that has one delimiter of a form is wrapped",
+    covers: (~before as _, ~after as _, edit, token) =>
+      switch (edit, token) {
+      | (
+          Wrap(_),
+          (_, Some((word, (_, _, shards))), Some((word', (_, _, kept)))),
+        ) =>
+        String.equal(word, word')
+        && (is_bracket(word) || !Poly.equal(shards, kept))
+      | _ => false
+      },
+    examples: [("(a, c)", Wrap(0, 2, "("))],
+  },
+  {
+    name: "a delimiter that comes before its like leaves that where it was",
+    covers: (~before as _, ~after, edit, token) =>
+      switch (edit, token) {
+      /* A complete test keeps its `end` from a hint that comes before it. */
+      | (
+          _,
+          (
+            _,
+            Some((word, (Compound(HintedTest), _, _))),
+            Some((word', (Compound(Test | HintedTest), _, _))),
+          ),
+        ) =>
+        String.equal(word, word')
+      | (
+          Type(_) | Copied(_) | Complete_all(_),
+          (_, Some((word, _)), Some((word', _))),
+        ) =>
+        String.equal(word, word')
+        && is_delimiter(word)
+        && List.count(tokens_in(read_whole(after)), ~f=String.equal(word))
+        > 1
+      | _ => false
+      },
+    examples: [("1 test 2 end", Type(0, "hint "))],
+  },
+  {
+    name: "a definition keeps its form when braces come around it",
+    covers: (~before as _, ~after, _, token) =>
+      switch (token) {
+      | (
+          _,
+          Some((("let" | "type" | "module" | "=") as word, _)),
+          Some((word', _)),
+        ) =>
+        String.equal(word, word') && String.mem(after, '{')
+      | _ => false
+      },
+    examples: [("let x = 1", Wrap(0, 9, "{"))],
+  },
+  {
+    name: "tokens that touch where the edit is stay two",
+    covers: (~before, ~after, _, (place, a, b)) =>
+      touches_the_edit(~before, ~after, place)
+      && !Poly.equal(Option.map(a, ~f=fst), Option.map(b, ~f=fst)),
+    examples: [("1.2", Type(1, "i")), ("{let x = 1}", Type(1, "o"))],
+  },
+];
 
-/* A test before its hint can already own the end. A copied delimiter
-   before its original can leave the original paired. */
-let paired_differently = (edit: edit, read, pair) =>
-  switch (pair) {
-  | (
-      ("hint", (Form.Compound(HintedTest), _, [0, 1, 2])),
-      ("hint", (Form.Compound(HintedTest), _, [0])),
-    ) =>
-    switch (edit) {
-    | Type(_, "hint ") => true
-    | _ => false
-    }
-  | (
-      ("~" as word, (Compound(Consistent), _, [0, 1])),
-      ("~", (Tok("~"), _, [0])),
-    )
-  | (
-      (
-        "with" as word,
-        (Compound(MatchedSum | MatchedProd | MatchedArrow), _, [0, 1]),
-      ),
-      ("with", (Tok("with"), _, [0])),
-    ) =>
-    switch (edit) {
-    | Copied(_, _, _) =>
-      List.count(tokens_in(read), ~f=String.equal(word)) > 1
-    | _ => false
-    }
-  | _ => false
-  };
-
-/* Finished texts must agree in code and term outside the delimiter exceptions. */
+/* Finished texts must agree in code and term, but for the tokens that an
+   exception names: each of those that are read otherwise, not only the first. */
 let finished_program_reads_whole = (~observe, ~before, edit, text, z) => {
   let read = read_whole(text);
-  if (!whole(read) || !whole(read_whole(before))) {
+  if (!whole(read)) {
     true;
   } else {
-    let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-    let skipped = ref(may_read_otherwise(~before, edit, seg, read));
-    let except = pair => {
-      skipped := paired_differently(edit, read, pair);
-      skipped^;
+    let seg =
+      Zipper.unselect_and_zip(~erase_buffer=true, z)
+      |> Zipper.MapPiece.of_segment(
+           fun
+           | Projector(pr) => Piece.unparenthesize(pr.syntax)
+           | p => [p],
+         );
+    switch (difference(text, read, Zipper.unzip(seg))) {
+    | None =>
+      observe([]);
+      true;
+    | Some(_) =>
+      let by =
+        List.map(disagreements(read, seg), ~f=token =>
+          List.find(edit_exceptions, ~f=({ covers, _ }) =>
+            covers(~before, ~after=text, edit, token)
+          )
+        );
+      observe(List.filter_opt(by));
+      !List.is_empty(by) && List.for_all(by, ~f=Option.is_some);
     };
-    let agrees =
-      skipped^ || Option.is_none(difference(~except, text, read, z));
-    observe(skipped^);
-    agrees;
   };
 };
 
 /* After each key, and as the caret leaves the place, which takes what was
    edited apart and puts it together again. */
-let fault_after = (~observe=_ => (), text, edit): option(fault) =>
+let fault_after =
+    (~observe=(_: list(edit_exception)) => (), text, edit): option(fault) =>
   switch (
     {
       let steps = steps(text, edit);
@@ -1502,7 +1628,7 @@ let fault_after = (~observe=_ => (), text, edit): option(fault) =>
         | Some(fault) => Some(fault)
         | None =>
           finished_program_reads_whole(
-            ~observe=i == observe_at ? observe : (_ => ()),
+            ~observe=i == observe_at ? observe : ignore,
             ~before=text,
             edit,
             now,
@@ -2033,25 +2159,64 @@ let single_edit = (~observe, (text, edit)) =>
   };
 
 let single_edits = {
-  let whole = QuickAndSlow.aim("whole before and after");
-  let skipped = QuickAndSlow.aim("of those excused");
-  let observe = skip => {
+  let whole = QuickAndSlow.aim("finished after it");
+  let excused =
+    List.map(edit_exceptions, ~f=({ name, _ }) =>
+      (name, QuickAndSlow.aim("excused, as " ++ name))
+    );
+  let observe = by => {
     QuickAndSlow.reach(whole);
-    if (skip) {
-      QuickAndSlow.reach(skipped);
-    };
+    List.iter(excused, ~f=((name, aim)) =>
+      if (List.exists(by, ~f=(e: edit_exception) =>
+            String.equal(e.name, name)
+          )) {
+        QuickAndSlow.reach(aim);
+      }
+    );
   };
   let cases = size => QCheck.make(gen_edit(~size), ~print=show_edit);
   QuickAndSlow.law(
     ~quick=3,
     ~count=5000,
-    ~aims=[whole, skipped],
+    ~aims=[whole, ...List.map(excused, ~f=snd)],
     ~slow_cases=cases(6),
     "one edit leaves the expected text and settled code",
     cases(3),
     single_edit(~observe),
   );
 };
+
+/* The smallest edit of each exception is read otherwise, and by it alone. */
+let edit_exception_cases =
+  List.map(edit_exceptions, ~f=({ name, examples, _ }) =>
+    Alcotest.test_case(name, `Quick, () =>
+      List.iter(
+        examples,
+        ~f=((text, edit)) => {
+          let (now, z) = List.last_exn(steps(text, edit));
+          let by = ref([]);
+          let agrees =
+            finished_program_reads_whole(
+              ~observe=e => by := e,
+              ~before=text,
+              edit,
+              now,
+              z,
+            );
+          Alcotest.(check(pair(bool, bool)))(
+            "excused so, or strike it: " ++ show_edit((text, edit)),
+            (true, true),
+            (
+              agrees,
+              List.exists(by^, ~f=(e: edit_exception) =>
+                String.equal(e.name, name)
+              ),
+            ),
+          );
+        },
+      )
+    )
+  );
 
 let action_sequences = {
   let show = ((root, text, actions)) =>
@@ -4989,6 +5154,7 @@ let tests = [
     @ [projected]
     @ owed_spaces
     @ kept
+    @ edit_exception_cases
     @ single_edits
     @ action_sequences,
   ),
