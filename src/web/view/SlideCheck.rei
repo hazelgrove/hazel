@@ -23,6 +23,14 @@ let behind: (unit => unit) => bool;
 let hold:
   (~replay: unit => unit, CodeEditable.Update.t, CodeEditable.Model.t) => bool;
 let advance: unit => unit;
+/* Last displayed Problems list for this slide, never used for commands. */
+let problems:
+  (
+    ~make: unit => Haz3lcore.ProblemCollection.problem_collection,
+    ~inspected: option(Language.Info.t),
+    CodeEditable.Model.t
+  ) =>
+  (Haz3lcore.ProblemCollection.problem_collection, option(Language.Info.t));
 let resume: CodeEditable.Model.t => unit;
 let reset: unit => unit;
 /* The page's clock. Main installs the browser's; by default all runs at once. */

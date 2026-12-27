@@ -38,13 +38,23 @@ let of_cache = (s: CachedStatics.t): t => {
   check_failed: s.check_failed,
 };
 let pending = s => s.pending;
+let status = s => s.check_failed ? `Failed : pending(s) ? `Waiting : `Checked;
+
+/* Keep the complete list, including locations, independent of mark expiry.
+   With no previous answer the initial Checking… message is still appropriate. */
+let problem_display = (s, ~previous, ~current) =>
+  switch (status(s)) {
+  | `Waiting => Option.value_or_thunk(previous, ~default=current)
+  | `Failed
+  | `Checked => current()
+  };
+
 /* The current syntax, even when the previous check has the same id. */
 let checking = (~terms=Id.Map.empty, ~id=?, s) =>
-  if (s.check_failed) {
-    Some("This program could not be checked.");
-  } else if (!pending(s)) {
-    None;
-  } else {
+  switch (status(s)) {
+  | `Failed => Some("This program could not be checked.")
+  | `Checked => None
+  | `Waiting =>
     let cls = (term: Any.t) =>
       switch (term) {
       | Exp(e) => Some(Cls.Exp(Exp.cls_of_term(e.term)))

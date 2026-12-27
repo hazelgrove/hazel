@@ -11,6 +11,8 @@ let local: (~elaborated: Language.Exp.t=?, Language.Statics.Map.t) => t;
 let empty: t;
 /* A deferred check, distinct from a completed check with no entries. */
 let pending: t => bool;
+/* Display only. Navigation must always consult the current check. */
+let problem_display: (t, ~previous: option('a), ~current: unit => 'a) => 'a;
 /* Pending text for the inspector and type probe, naming only a class
    available from this revision's syntax. None after the check. */
 let checking:

@@ -13,6 +13,8 @@ type flight = {
   view_id: int,
   input: WorkerProgram.input(Segment.t),
   mutable answer,
+  mutable problems:
+    option((ProblemCollection.problem_collection, option(Language.Info.t))),
   mutable postponed: option(unit => unit),
   mutable needs_refresh: bool,
   expects_value: bool,
@@ -149,6 +151,27 @@ let hold = (~replay, command, model: CodeEditable.Model.t) =>
   | Some(_)
   | None => false
   };
+let active = (request_id, view_id) =>
+  Option.filter(slide.flight, ~f=f =>
+    f.request_id == request_id && f.view_id == view_id && live(f)
+  );
+/* The expanded row follows the inspected term. Keep it with the rows
+   actually shown, even when a key changes the identity of that term. */
+let problems = (~make, ~inspected, model: CodeEditable.Model.t) => {
+  let current = () => (make(), inspected);
+  switch (active(model.statics.requested, model.view_id)) {
+  | None => current()
+  | Some(f) =>
+    let display =
+      PageStatics.problem_display(
+        PageStatics.of_cache(model.statics),
+        ~previous=f.problems,
+        ~current,
+      );
+    f.problems = Some(display);
+    display;
+  };
+};
 let resume = (model: CodeEditable.Model.t) =>
   Option.iter(slide.waiting, ~f=w =>
     if (model.statics.check_failed) {
@@ -183,9 +206,7 @@ let post = (request_id, send) =>
   );
 /* Checking again when the scheduled action runs covers an intervening edit. */
 let accepts = (request_id, view_id) =>
-  Option.exists(slide.flight, ~f=f =>
-    f.request_id == request_id && f.view_id == view_id && live(f)
-  );
+  Option.is_some(active(request_id, view_id));
 let result = (request_id, dispatch) =>
   switch (slide.flight) {
   | Some(f) when f.request_id == request_id && live(f) =>
@@ -349,19 +370,21 @@ let prepare =
           )
         )
         && !EvalResult.Model.eval_is_pending(result);
-      let base =
+      let (base, problems) =
         switch (slide.flight) {
         | Some(f)
             when
-              f.view_id == view_id && !WorkerClient.is_abandoned(f.request_id) =>
-          switch (f.answer) {
-          | Answered(reply) => Some((f.request_id, reply))
-          | Asked(base) => base
-          | Retry
-          | Failed => None
-          }
+              f.view_id == view_id && !WorkerClient.is_abandoned(f.request_id) => (
+            switch (f.answer) {
+            | Answered(reply) => Some((f.request_id, reply))
+            | Asked(base) => base
+            | Retry
+            | Failed => None
+            },
+            f.problems,
+          )
         | None
-        | Some(_) => None
+        | Some(_) => (None, None)
         };
       let outgoing = {
         ...input,
@@ -459,6 +482,7 @@ let prepare =
           view_id,
           input,
           answer: Asked(base),
+          problems,
           postponed: None,
           needs_refresh: false,
           expects_value: !WorkerProgram.checks_only(outgoing),

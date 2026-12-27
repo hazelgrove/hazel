@@ -1231,6 +1231,69 @@ let mark_deadline = () => {
           act(page, Globals(ActiveEditor(Paste("other + bad"))));
           finish();
           check(int, "start", 2, visible());
+          /* At 5 Hz let the mark expire at 175 ms and deliver each
+             answer before the next key. Only replies may change rows. */
+          module H = Virtual_dom_test_helpers.Node_helpers;
+          let globals = Globals.Model.init(~settings=Settings.Model.init, ());
+          let snapshot = () => {
+            let editor = cell(page).editor;
+            let cursor = CodeWithStatics.Model.get_cursor_info(editor);
+            let make = () =>
+              ProblemCollection.make(
+                ~display_warnings=true,
+                [
+                  {
+                    label: None,
+                    sources: [
+                      {
+                        statics: editor.statics,
+                        syntax: editor.editor.syntax,
+                      },
+                    ],
+                  },
+                ],
+              );
+            let (collection, inspected) =
+              SlideCheck.problems(~make, ~inspected=cursor.inspected, editor);
+            let rows =
+              ProblemSidebar.view(
+                ~globals,
+                ~cursor={
+                  ...Cursor.empty,
+                  inspected,
+                },
+                ~collection,
+              )
+              |> H.unsafe_convert_exn
+              |> H.to_string_html;
+            ((collection.checking, collection.counts), rows);
+          };
+          let last = ref(snapshot());
+          let counts = ref(0);
+          let lists = ref(0);
+          let observe = () => {
+            let (badge, rows) as now = snapshot();
+            if (!Poly.equal(badge, fst(last^))) {
+              incr(counts);
+            };
+            if (!String.equal(rows, snd(last^))) {
+              incr(lists);
+            };
+            last := now;
+          };
+
+          for (_i in 1 to 10) {
+            type_(page, "q");
+            observe();
+            Queue.dequeue_exn(alarms, ());
+            settle(page);
+            observe();
+            check(int, "no changes until the reply", _i - 1, lists^);
+            finish();
+            observe();
+          };
+          check(int, "no count changes", 0, counts^);
+          check(int, "only answers change rows", 10, lists^);
           type_(page, "qr");
           check(int, "no intervening blink", 2, visible());
           check(
