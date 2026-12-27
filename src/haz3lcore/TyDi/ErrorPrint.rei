@@ -3,11 +3,7 @@ module Print: {
   let settings: ExpToSegment.Settings.t;
   let term: Language.Any.t => string;
   let typ_among:
-    (
-      Language.Typ.t =>
-      (Language.Typ.t, Language.Id.Map.t(Language.Typ.shown_var)),
-      Language.Typ.t
-    ) =>
+    (Language.Ctx.t, list(Language.Typ.t), Language.Typ.t) =>
     string;
   let typ: Language.Typ.t => string;
 };

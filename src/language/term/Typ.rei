@@ -310,6 +310,7 @@ let bind_module_value: (Ctx.t, Var.t, Id.t) => Ctx.t;
 
 /* How a type variable in a type shown to the user reads. */
 type shown_var = {
+  var: TyVar.t,
   /* The name the user wrote for it. */
   written: string,
   /* Set when [written], read where the variable occurs, would mean

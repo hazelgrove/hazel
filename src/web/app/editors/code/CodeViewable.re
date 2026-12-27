@@ -56,6 +56,7 @@ let view_typ_shown =
       ~ctx: Language.Ctx.t,
       ~together: list(Language.Typ.t),
       ~link: Id.t => list(Virtual_dom.Vdom.Attr.t)=_ => [],
+      ~left_out: list(Language.TyVar.t),
       typ: Language.Typ.t,
     )
     : Node.t => {
@@ -72,9 +73,19 @@ let view_typ_shown =
     switch (Id.Map.find(vars, tile)) {
     | Some({ site: None, tag: None, _ })
     | None => None
-    | Some({ site, tag, _ }) =>
+    | Some({ var, written, site, tag }) =>
+      let explain =
+        switch (tag) {
+        | Some(tag) when List.mem(left_out, var, ~equal=Language.TyVar.equal) => [
+            Virtual_dom.Vdom.Attr.title(
+              "any type; nothing binds " ++ written ++ tag ++ " here",
+            ),
+          ]
+        | Some(_)
+        | None => []
+        };
       Some({
-        attrs: Option.value_map(site, ~default=[], ~f=link),
+        attrs: Option.value_map(site, ~default=[], ~f=link) @ explain,
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
       })
     };
@@ -84,11 +95,9 @@ let view_typ_shown =
 /* How an implicit `poly` (ImplicitQuantification) shows, for every view of
    a type (this overrides [settings.show_implicit_quantifiers]):
    - with the "Implicit quantifiers" setting off, an outermost one is
-     hidden, so that a definition's type reads as written;
-   - otherwise, and with [~show_implicit] (for a type in an error message:
-     "a -> a inconsistent with expected type ? -> ?" for `id(1)`, with
-     `id : a -> a`, would make no sense), an outermost one is shown dimmed,
-     before the type as written;
+     left out (ImplicitQuantification.leave_out_poly), so that a definition's
+     type reads as written;
+   - with it on, an outermost one is shown dimmed, before the type as written;
    - nested ones are always shown, as ordinary `poly`s: hiding one would
      show a different type.
    The `poly` of a constructor's own type ([~of_constructor]) is over the
@@ -98,28 +107,31 @@ let view_typ_with =
       ~globals: Globals.t,
       ~of_constructor=false,
       ~ctx: Language.Ctx.t,
-      ~show_implicit: bool,
-      ~plain: (~ctx: Language.Ctx.t, Language.Typ.t) => Node.t,
+      ~plain:
+         (
+           ~ctx: Language.Ctx.t,
+           ~left_out: list(Language.TyVar.t),
+           Language.Typ.t
+         ) =>
+         Node.t,
       typ: Language.Typ.t,
     )
     : Node.t => {
-  let hide =
-    !show_implicit && !globals.settings.core.show_implicit_quantifiers;
   let typ = Language.Typ.as_displayed(typ);
-  let split =
-    switch (Language.Typ.term_of(typ)) {
-    | Poly(tp, body) when hide && of_constructor => Some((tp, body))
-    /* All others have only an inserted one to split off. */
-    | _ => Language.ImplicitQuantification.split_implicit_poly(typ)
-    };
-  switch (split) {
-  | None => plain(~ctx, typ)
+  let left_out =
+    globals.settings.core.show_implicit_quantifiers
+      ? None
+      : Language.ImplicitQuantification.leave_out_poly(
+          ~of_constructor,
+          ctx,
+          typ,
+        );
+  switch (left_out, Language.ImplicitQuantification.split_implicit_poly(typ)) {
   /* Its names are read as the reader does, who sees no binder of them: one
      that means another binding there is tagged (Typ.show_vars_in). */
-  | Some((tp, body)) when hide =>
-    let (_, _, body) = Language.Typ.under_binder(ctx, tp, body);
-    plain(~ctx, body);
-  | Some((tp, body)) =>
+  | (Some((left_out, body)), _) => plain(~ctx, ~left_out, body)
+  | (None, None) => plain(~ctx, ~left_out=[], typ)
+  | (None, Some((tp, body))) =>
     let names =
       Language.TPat.tyvars_of(tp) |> List.map(~f=Language.TyVar.written);
     let binders = String.concat(~sep=", ", names);
@@ -141,6 +153,7 @@ let view_typ_with =
            binder of the same written name. */
         plain(
           ~ctx=Language.(Typ.bind_binders(ctx, TPat.binders_of(tp))),
+          ~left_out=[],
           body,
         ),
       ],
@@ -164,9 +177,8 @@ let view_typ =
     ~globals,
     ~of_constructor,
     ~ctx=Option.value(ctx, ~default=Language.Ctx.empty),
-    ~show_implicit=Option.is_none(ctx),
     ~plain=
-      (~ctx as inner, plain_typ) =>
+      (~ctx as inner, ~left_out, plain_typ) =>
         switch (ctx) {
         | Some(_) =>
           view_typ_shown(
@@ -174,6 +186,7 @@ let view_typ =
             ~settings,
             ~ctx=inner,
             ~together=[typ],
+            ~left_out,
             plain_typ,
           )
         | None =>

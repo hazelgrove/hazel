@@ -822,8 +822,19 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
   go(empty_chain, ctx, ana);
 };
 
+/* How to write [e], a polymorphic value of type [syn], where [ana] is expected
+   and [e] alone does not fit: `id@<Int>` for `id` in `id(1)`. Which types to
+   write only the user knows, so Int stands for each, but a variable that has
+   its name in scope for itself, as a recursive call needs it. None if no type
+   arguments can make it fit, or if another `poly` is expected. */
+type instantiation = {
+  /* None for an expression that is no name. */
+  name: option(string),
+  arguments: int,
+  example: string,
+};
 let example_instantiation =
-    (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
+    (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(instantiation) => {
   /* What the user can write for [name] there: a type variable of that name, or
      what a `typfun` calls it. */
   let rec example_for = (name: string): string =>
@@ -837,7 +848,7 @@ let example_instantiation =
     | Some({ kind: Abstract | Singleton(_), _ })
     | None => "Int"
     };
-  let rec arguments = (syn: Typ.t): option(string) =>
+  let rec arguments = (syn: Typ.t): option((int, string)) =>
     switch (Typ.weak_head_normalize(ctx, syn).term) {
     | Poly(tp, _) when TPat.binds_any_number(tp) => None
     | Poly(tp, body) =>
@@ -853,8 +864,12 @@ let example_instantiation =
         );
       let body = Typ.subst_many(unknown, binders, body);
       let here = "@<" ++ String.concat(~sep=", ", examples) ++ ">";
+      let count = List.length(binders);
       Typ.is_consistent(ctx, body, ana)
-        ? Some(here) : Option.map(arguments(body), ~f=rest => here ++ rest);
+        ? Some((count, here))
+        : Option.map(arguments(body), ~f=((more, rest)) =>
+            (count + more, here ++ rest)
+          );
     /* Only a `poly` takes type arguments. */
     | _ => None
     };
@@ -912,13 +927,47 @@ let example_instantiation =
     | Module(_)
     | ModuleExp(_) => None
     };
-  let name = Option.value(path(e), ~default="e");
   switch (Typ.weak_head_normalize(ctx, ana).term) {
   | Poly(_) => None
   /* Any other type is one that an instance can have. */
-  | _ => Option.map(arguments(syn), ~f=arguments => name ++ arguments)
+  | _ =>
+    Option.map(
+      arguments(syn),
+      ~f=((arguments, text)) => {
+        let name = path(e);
+        {
+          name,
+          arguments,
+          example: Option.value(name, ~default="e") ++ text,
+        };
+      },
+    )
   };
 };
+
+let type_arguments_message =
+    (ctx: Ctx.t, e: Exp.t, m: Mark.t)
+    : option(list(LabeledTupleStaticsHelpers.message_part)) =>
+  switch (m) {
+  | ExpectationMismatch({ ana, syn, _ }) =>
+    example_instantiation(ctx, e, ~ana, ~syn)
+    |> Option.map(~f=({ name, arguments, example }) =>
+         LabeledTupleStaticsHelpers.[
+           switch (name) {
+           | Some(name) => Code(name)
+           | None => Text("The polymorphic value")
+           },
+           Text(
+             " needs "
+             ++ (arguments == 1 ? "a type argument" : "type arguments")
+             ++ ", e.g. ",
+           ),
+           Code(example),
+         ]
+       )
+  /* No other error is that a value has another type than expected. */
+  | _ => None
+  };
 
 /* What the annotation of the innermost definition around a place lets it name:
    [here], where the annotation stands in [outside]. [parts]: the same for each
@@ -1171,6 +1220,25 @@ let strip_typ = (ty: Typ.t): Typ.t =>
   | Some((_, body)) => body
   | None => ty
   };
+
+let leave_out_poly =
+    (~of_constructor=false, ctx: Ctx.t, ty: Typ.t)
+    : option((list(TyVar.t), Typ.t)) => {
+  let ty = Typ.as_displayed(ty);
+  let split =
+    switch (Typ.term_of(ty)) {
+    | Poly(tp, body) when of_constructor => Some((tp, body))
+    /* All others have only an inserted one to leave out. */
+    | _ => split_implicit_poly(ty)
+    };
+  Option.map(
+    split,
+    ~f=((tp, body)) => {
+      let (_, tp, body) = Typ.under_binder(ctx, tp, body);
+      (TPat.tyvars_of(tp), body);
+    },
+  );
+};
 
 /* Of an implicit `poly` with the binders [tp]. */
 let reads_the_same_without_poly = (ctx: Ctx.t, tp: TPat.t, body: Typ.t): bool =>

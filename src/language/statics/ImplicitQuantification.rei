@@ -46,10 +46,10 @@
    implicit ids (`Id.derive_implicit`), which is how the display tells them
    apart from written ones. With the "Implicit quantifiers" setting off it
    hides every inserted `typfun` and `@<...>` in a term, and an implicit `poly`
-   where it is outermost in a type shown as something's type and the type does
-   not read as another one without it ([display]). A
-   nested `poly`, and any type in an error message, keeps it. With the setting
-   on, all are shown, dimmed. */
+   where it is outermost in a type ([leave_out_poly]), in the inspector and in
+   messages. Where it is the reason for an error, the message says that instead
+   ([type_arguments_message]). A nested `poly` is kept. With the setting on, all
+   are shown in the editor, dimmed. */
 
 /* Rule 1: what a binding with this pattern quantifies over, and where. It looks
    only at what is written and what is in scope. [def] is the definition, which
@@ -139,6 +139,16 @@ let is_implicit_typap: Exp.t => bool;
 /* An implicit `poly` that is outermost in a type: its binders and body. */
 let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
 
+/* A type as the inspector and messages show it in [ctx], if its outermost `poly`
+   is one that nobody wrote: without that, and the variables that it binds. One
+   whose name means something else there is told apart from that by
+   Typ.show_vars_in, with primes: `a' -> a'` for `a -> a` below `type a = Int`.
+   So what is shown, read there, is the type.
+   [of_constructor]: the type is a constructor's own, whose `poly` is over the
+   parameters of its type. Nobody wrote that one either. */
+let leave_out_poly:
+  (~of_constructor: bool=?, Ctx.t, Typ.t) => option((list(TyVar.t), Typ.t));
+
 /* A type as text that is read again: as it is displayed (Typ.as_displayed),
    without an outermost implicit `poly` where the rest reads as the same type.
    That is so if the names that rule 1 would quantify in it, in [ctx], where the
@@ -163,13 +173,13 @@ let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
 let strip_any: Any.t => Any.t;
 
-/* How to write [e], a polymorphic value of type [syn], where [ana] is expected
-   and [e] alone does not fit: `id@<Int>` for `id` in `id(1)`. Which types to
-   write only the user knows, so Int stands for each, but a variable that has
-   its name in scope for itself, as a recursive call needs it. None if no type arguments
-   can make it fit, or if another `poly` is expected. */
-let example_instantiation:
-  (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
+/* The whole message for the error [m] on [e], if the reason is that [e] is a
+   polymorphic value that would fit if it were applied to types: "id needs a type
+   argument, e.g. id@<Int>" for `id` in `id(1)`. It has neither type, as `a -> a`
+   for `? -> ?` would make no sense, and the `poly` can be one that nobody wrote. */
+let type_arguments_message:
+  (Ctx.t, Exp.t, Mark.t) =>
+  option(list(LabeledTupleStaticsHelpers.message_part));
 
 /* The type variables rule 1 quantifies over. Exported for the tests. */
 let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list(string);

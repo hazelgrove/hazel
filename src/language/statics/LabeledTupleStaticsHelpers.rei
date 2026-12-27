@@ -73,7 +73,8 @@ let labels_missing_around:
    ErrorPrint, rendered with label styling in CursorInspector. */
 type message_part =
   | Text(string)
-  | Label(LabeledTuple.label);
+  | Label(LabeledTuple.label)
+  | Code(string);
 
 let shape_mismatch_message:
   (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) =>

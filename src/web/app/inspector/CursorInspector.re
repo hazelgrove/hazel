@@ -45,7 +45,7 @@ let name_list_view = (view: string => Node.t, names: list(string)): Node.t =>
 let label_list_view = (labels: list(string)): Node.t =>
   name_list_view(label_view, labels);
 
-let label_parts_view =
+let parts_view =
     (parts: list(LabeledTupleStaticsHelpers.message_part)): Node.t =>
   span(
     List.map(
@@ -53,7 +53,8 @@ let label_parts_view =
       ~f=
         fun
         | LabeledTupleStaticsHelpers.Text(s) => text(s)
-        | Label(l) => label_view(l),
+        | Label(l) => label_view(l)
+        | Code(s) => code(s),
     ),
   );
 
@@ -215,15 +216,13 @@ let view_any = (~globals, any: Any.t) =>
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in). Each type
    variable the program binds is a link to where it is bound.
-   [~show_implicit]: for a type in an error message, where an outermost implicit
-   `poly` shows with the setting off too; [~of_constructor]: for a
-   constructor's own type (both CodeViewable.view_typ_with). */
+   [~of_constructor]: for a constructor's own type
+   (CodeViewable.view_typ_with). */
 let view_type =
     (
       ~globals: Globals.t,
       ~ctx: Ctx.t,
       ~together=?,
-      ~show_implicit=false,
       ~of_constructor=false,
       typ: Typ.t,
     )
@@ -242,7 +241,6 @@ let view_type =
   CodeViewable.view_typ_with(
     ~globals,
     ~ctx,
-    ~show_implicit,
     ~of_constructor,
     ~plain=
       CodeViewable.view_typ_shown(
@@ -270,7 +268,7 @@ let view_typ_name = (~globals, name: string): Node.t =>
 let hidden_label_view = (~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
   LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)
   |> Option.map(~f=parts =>
-       label_parts_view([LabeledTupleStaticsHelpers.Text("; "), ...parts])
+       parts_view([LabeledTupleStaticsHelpers.Text("; "), ...parts])
      )
   |> Option.to_list;
 
@@ -286,7 +284,7 @@ let core_mark_err_view =
       cls: Cls.t,
       m: Mark.t,
     ) => {
-  let view_type = view_type(~globals, ~ctx, ~show_implicit=true);
+  let view_type = view_type(~globals, ~ctx);
   let view_any = view_any(~globals);
   let shape_mismatch = (~written_size, ~ana, ~syn) =>
     LabeledTupleStaticsHelpers.shape_mismatch_message(
@@ -295,7 +293,7 @@ let core_mark_err_view =
       ~ana,
       ~syn,
     )
-    |> Option.map(~f=parts => [label_parts_view(parts)]);
+    |> Option.map(~f=parts => [parts_view(parts)]);
   let expectation_view =
       (~written_size: option(int), ~ana: Typ.t, ~syn: Typ.t) =>
     switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
@@ -567,7 +565,6 @@ let common_ok_view =
       )
       @ (List.is_empty(tail) ? [] : [span(tail)]);
     | (_, Ana(Inconsistent({ ana, syn }))) =>
-      let view_type = view_type(~show_implicit=true);
       colon_prefix(show_type_colon)
       @ [
         view_type(~together=[syn, ana], syn),
@@ -575,7 +572,6 @@ let common_ok_view =
         view_type(~together=[syn, ana], ana),
       ];
     | (_, Ana(InternallyInconsistent({ ana, nomeet: tys }))) =>
-      let view_type = view_type(~show_implicit=true);
       [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
         ...List.intersperse(
@@ -694,7 +690,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
 };
 
 let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
-  let view_type = view_type(~globals, ~ctx, ~show_implicit=true);
+  let view_type = view_type(~globals, ~ctx);
   switch (m) {
   /* Here the name means no variable: view_type would prime it, to tell it from
      the one that a `typfun` calls otherwise or leaves out. */
@@ -796,7 +792,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
         ~syn,
       )
     ) {
-    | Some(parts) => [label_parts_view(parts)]
+    | Some(parts) => [parts_view(parts)]
     | None =>
       [
         view_type(~together=[syn, ana], syn),
@@ -893,7 +889,7 @@ let exp_mark_err_view =
     };
   let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
-  let view_type = view_type(~globals, ~ctx=info.ctx, ~show_implicit=true);
+  let view_type = view_type(~globals, ~ctx=info.ctx);
   let view_any = view_any(~globals);
   let ctx = info.ctx;
   let ana = info.ana;
@@ -1125,23 +1121,13 @@ let exp_mark_err_view =
   | DuplicateVar(_, _)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
-  | ExpectationMismatch({ ana, syn, _ }) =>
-    let hint =
-      switch (
-        ImplicitQuantification.example_instantiation(
-          ctx,
-          info.user_term,
-          ~ana,
-          ~syn,
-        )
-      ) {
-      | Some(example) => [
-          text("; apply it to type arguments, e.g. "),
-          code(example),
-        ]
-      | None => []
-      };
-    div_err(from_core() @ hint);
+  | ExpectationMismatch(_) =>
+    switch (
+      ImplicitQuantification.type_arguments_message(ctx, info.user_term, m)
+    ) {
+    | Some(parts) => div_err([parts_view(parts)])
+    | None => common_from_core()
+    }
   };
 };
 

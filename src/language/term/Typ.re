@@ -1829,6 +1829,7 @@ and resolve_vars_in_exp =
 };
 
 type shown_var = {
+  var: TyVar.t,
   written: string,
   tag: option(string),
   site: option(Id.t),
@@ -2086,6 +2087,7 @@ let show_vars_in_displayed =
         (
           occurrence.node,
           {
+            var: occurrence.var,
             written: TyVar.written(occurrence.var),
             tag:
               switch (occurrence.shadowed, site) {

@@ -21,10 +21,9 @@ module Print = {
   let settings =
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
-  /* Types in error messages show outermost implicit `poly` quantifiers so
-     mismatches like `id(1)` read `poly a -> a -> a` rather than `a -> a`,
-     matching `CursorInspector.core_mark_err_view`. So do they the types in a
-     proposition, which can be all that two `proof_of` types differ in. */
+  /* An outermost implicit `poly` is left out before a type is printed
+     (typ_among). Those of the types in a proposition show, as they can be all
+     that two `proof_of` types differ in. */
   let typ_settings = {
     ...settings,
     show_ascriptions: true,
@@ -40,14 +39,21 @@ module Print = {
     |> ExpToSegment.any_to_pretty(~settings)
     |> seg(~holes="");
 
-  /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
-     type variable's tag follows its name, as `T~3f2` or `T'`. Types in
+  /* [ty], shown in [ctx] among other types, [together] (see Typ.show_vars_in):
+     a type variable's tag follows its name, as `T~3f2` or `T'`. Types in
      messages go through the editor's own type printer (parenthesized
-     tuples, etc.); an unknown type or type hole is shown as "?". */
-  let typ_among =
-      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
+     tuples, etc.); an unknown type or type hole is shown as "?". An outermost
+     `poly` that nobody wrote is left out, as in the inspector. */
+  let typ_among = (ctx: Ctx.t, together: list(Typ.t), ty: Typ.t): string => {
+    let ty =
+      ImplicitQuantification.leave_out_poly(ctx, ty)
+      |> Option.value_map(~default=ty, ~f=snd);
     let (segment, shown) =
-      TypToSegment.typ_to_segment_shown(~settings=typ_settings, ~show, ty);
+      TypToSegment.typ_to_segment_shown(
+        ~settings=typ_settings,
+        ~show=Typ.show_vars_in(~ctx, together),
+        ty,
+      );
     let tagged: ZipperBase.MapPiece.updater =
       fun
       | Tile(t) as piece =>
@@ -74,19 +80,20 @@ module Print = {
   };
 
   let typ_in = (ctx: Ctx.t, ty: Typ.t): string =>
-    typ_among(Typ.show_vars_in(~ctx, [ty]), ty);
-  let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
+    typ_among(ctx, [ty], ty);
+  let typ = typ_in(Ctx.empty);
 };
 
 let prn = sprintf;
 
-let string_of_label_parts =
+let string_of_parts =
     (parts: list(LabeledTupleStaticsHelpers.message_part)): string =>
   parts
   |> List.map(
        ~f=
          fun
-         | LabeledTupleStaticsHelpers.Text(s) => s
+         | LabeledTupleStaticsHelpers.Text(s)
+         | Code(s) => s
          | Label(l) => Token.quote_label_when_necessary(l),
      )
   |> String.concat(~sep="");
@@ -97,7 +104,7 @@ let with_hidden_label =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
     : string =>
   switch (LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)) {
-  | Some(parts) => message ++ "; " ++ string_of_label_parts(parts)
+  | Some(parts) => message ++ "; " ++ string_of_parts(parts)
   | None => message
   };
 
@@ -113,13 +120,13 @@ let expectation_message =
       ~syn,
     )
   ) {
-  | Some(parts) => string_of_label_parts(parts)
+  | Some(parts) => string_of_parts(parts)
   | None =>
-    let shown = Typ.show_vars_in(~ctx, [ana, syn]);
+    let typ = Print.typ_among(ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
-      Print.typ_among(shown, ana),
-      Print.typ_among(shown, syn),
+      typ(ana),
+      typ(syn),
     )
     |> with_hidden_label(ctx, ~ana, [syn]);
   };
@@ -161,7 +168,7 @@ let core_mark_string =
     prn(
       "Expecting %s to have consistent types but got types: %s",
       String.lowercase(Cls.elements_noun(cls)),
-      List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+      List.map(~f=Print.typ_among(ctx, tys), tys)
       |> String.concat(~sep=", "),
     )
     |> with_hidden_label(ctx, tys);
@@ -324,18 +331,15 @@ let exp_mark_to_string =
   | DuplicateVar(_, _)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
-  | ExpectationMismatch({ ana, syn, _ }) =>
-    let example =
+  | ExpectationMismatch(_) =>
+    switch (
       Option.bind(term, ~f=term =>
-        ImplicitQuantification.example_instantiation(ctx, term, ~ana, ~syn)
-      );
-    common_from_core()
-    ++ (
-      switch (example) {
-      | Some(example) => "; apply it to type arguments, e.g. " ++ example
-      | None => ""
-      }
-    );
+        ImplicitQuantification.type_arguments_message(ctx, term, m)
+      )
+    ) {
+    | Some(parts) => string_of_parts(parts)
+    | None => common_from_core()
+    }
   };
 };
 

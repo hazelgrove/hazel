@@ -656,7 +656,8 @@ let expected_labels_of_ana =
    ErrorPrint, rendered with label styling in CursorInspector. */
 type message_part =
   | Text(string)
-  | Label(LabeledTuple.label);
+  | Label(LabeledTuple.label)
+  | Code(string);
 
 let named_labels_parts =
     (names: list(LabeledTuple.label)): list(message_part) => [
