@@ -65,6 +65,12 @@ let question = (editor: Editor.t) => {
         ),
       ])
       @ syntax.projector_list
+      /* Type displays need information but don't request samples. */
+      @ List.filter_map(
+          z.refractors.manuals, ~f=((id, entry: Refractors.entry)) =>
+          ProjectorCore.Kind.shows_samples_per_call(entry.kind)
+            ? None : Some(id)
+        )
       /* Auto Probe can have left the line with the focus (ProbeFocus.is_lost),
          and asks whether its last anchors are still there. */
       @ Option.to_list(z.refractors.sample_focus.probe)
@@ -471,7 +477,7 @@ let answer =
         /* A caret move must not evict the compression base for the next
            edit. No list travels in this case and receive hides it. */
         q.check_only
-          ? Option.value_map(base, ~default=[], ~f=old =>
+          ? Option.value_map(base, ~default=Id.Map.empty, ~f=old =>
               old.relations.pending_eval
             )
           : EvalWorklist.pending_ids(cache.info_map),
@@ -526,8 +532,8 @@ let difference = ((previous, before), after) => {
       IntMap.empty,
     );
   let reuse_pending =
-    List.equal(
-      Id.equal,
+    Id.Map.equal(
+      Unit.equal,
       before.relations.pending_eval,
       after.relations.pending_eval,
     );
@@ -549,7 +555,7 @@ let difference = ((previous, before), after) => {
       reuse_pending
         ? {
           ...after.relations,
-          pending_eval: [],
+          pending_eval: Id.Map.empty,
         }
         : after.relations,
     errors: reuse_marks ? [] : after.errors,
@@ -609,7 +615,7 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
             ? reply.relations
             : {
               ...reply.relations,
-              pending_eval: [],
+              pending_eval: Id.Map.empty,
             },
         ),
       error_ids: reply.errors,

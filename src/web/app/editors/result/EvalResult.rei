@@ -27,7 +27,7 @@ module Model: {
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     value_answer: option(Haz3lcore.PageReply.t),
-    pending_eval_ids: list(Language.Id.t),
+    pending_eval_ids: Language.EvalWorklist.t,
     asked: option(int),
     settled: option(settled),
     kept_tail: option((Language.Id.t, Language.Sample.Map.t)),
@@ -61,6 +61,16 @@ module Model: {
     | Failed(Language.ProgramResult.error);
   let stopped: (~tail: option(Language.Id.t), t) => option(stop);
 
+  type shown =
+    | Nothing
+    | Message(Language.ProgramResult.error)
+    | Editor(option(Language.ProgramResult.pending_phase));
+  let shown:
+    (
+      ~dynamics: bool,
+      Language.ProgramResult.t(Language.ProgramResult.inner)
+    ) =>
+    shown;
   let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
   /* The run that `dynamics` come from. */
@@ -68,7 +78,7 @@ module Model: {
   /* The worklist belongs to the checked program. While statics is
      deferred, the worker can still be running the preceding revision. */
   let pending_eval_ids:
-    (~statics: Haz3lcore.PageStatics.t, t) => list(Language.Id.t);
+    (~statics: Haz3lcore.PageStatics.t, t) => Language.EvalWorklist.t;
   /* Whether this is the request that the model waits for or was last answered. */
   let takes_answer: (int, t) => bool;
   let get_elaboration: t => option(Language.Exp.t);

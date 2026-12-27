@@ -51,8 +51,54 @@ module Model = {
     | Config(_) => None
     };
 
-  let reset = (~font_metrics=?, ()) => {
-    let globals = Globals.Model.init(~font_metrics?, ());
+  /* The page itself if nothing changes, so that undo gives back the very
+     state it was taken from. */
+  let with_live = (live: Globals.Live.t, page: t): t =>
+    Globals.Live.equal(live, page.globals.live)
+      ? page
+      : {
+        ...page,
+        globals: {
+          ...page.globals,
+          live,
+        },
+      };
+
+  /* Keep what belongs to the live page when replacing the whole model — on
+     undo/redo, import, log import, or crash recovery. The culling range is
+     the one exception: it belongs to the live editor, so it is kept only
+     when the new state shows the same editor and tracks the range; otherwise
+     it is reset to None for View.follow_rows to re-measure, as
+     Page.Update.update_model does on a slide or mode switch. Without
+     [live_rows] the new state keeps its own range: an import or a crash
+     recovery can change what the same editor holds. */
+  let keep_environment = (~live_rows=true, ~from: t, state: t): t => {
+    let visible_rows =
+      if (!live_rows) {
+        state.globals.live.visible_rows;
+      } else if (Editors.Model.tracks_visible_rows(
+                   ~settings=state.globals.settings,
+                   state.editors,
+                 )
+                 && String.equal(
+                      Editors.Model.editor_key(from.editors),
+                      Editors.Model.editor_key(state.editors),
+                    )) {
+        from.globals.live.visible_rows;
+      } else {
+        None;
+      };
+    with_live(
+      {
+        ...from.globals.live,
+        visible_rows,
+      },
+      state,
+    );
+  };
+
+  let reset = () => {
+    let globals = Globals.Model.init();
     let settings = globals.settings;
     let instructor_mode = globals.settings.instructor_mode;
     let editors =
@@ -236,13 +282,11 @@ module Update = {
       /* Drawn with the metrics as they were */
       ProjectorView.ViewCache.clear();
       Haz3lcore.TableRenderer.forget_cells();
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          font_metrics: fm,
-        },
-      }
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           font_metrics: fm,
+         })
       |> Updated.return_quiet(~scroll=IfCaretVisible);
     | Set(action) =>
       let tutorial_reference_available =
@@ -324,33 +368,25 @@ module Update = {
       );
       model |> return_quiet;
     | SetMetaDown(meta_down) =>
-      Bool.equal(model.globals.meta_down, meta_down)
-        ? model |> return_quiet
-        : {
-            ...model,
-            globals: {
-              ...model.globals,
-              meta_down,
-            },
-          }
-          |> return_quiet
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           meta_down,
+         })
+      |> return_quiet
     | SetSettingsFilter(settings_filter) =>
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          settings_filter,
-        },
-      }
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           settings_filter,
+         })
       |> return_quiet
     | UpdateVisibleRows(visible_rows) =>
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          visible_rows: Some(visible_rows),
-        },
-      }
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           visible_rows,
+         })
       |> return_quiet
     | Redraw =>
       {
@@ -378,7 +414,9 @@ module Update = {
       TutorialSlideInit.set_user_autoprobe(
         imported.globals.settings.autoprobe_mode,
       );
-      imported |> return;
+      imported
+      |> Model.keep_environment(~live_rows=false, ~from=model)
+      |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -503,13 +541,16 @@ module Update = {
         );
       /* A different editor (mode/slide/exercise switch) invalidates the
        * culling range: stale bounds would hide its projectors until the next
-       * scroll. Main.seed_visible_rows re-seeds where culling applies. */
+       * scroll. View.follow_rows measures anew where they are tracked. */
       let globals =
         Editors.Model.editor_key(editors)
         != Editors.Model.editor_key(model.editors)
           ? {
             ...model.globals,
-            visible_rows: None,
+            live: {
+              ...model.globals.live,
+              visible_rows: None,
+            },
           }
           : model.globals;
       {
@@ -679,9 +720,32 @@ module Update = {
           }
         );
       let globals = Globals.Update.calculate(color_highlights, model.globals);
+      /* The visible rows are known from the first view that asks for them, or
+         it would draw everything: by what the page shows now, which
+         View.follow_rows corrects after the view. Rows that are not followed
+         any more would soon be the wrong ones. */
+      let tracked =
+        Editors.Model.tracks_visible_rows(
+          ~settings=globals.settings,
+          editors,
+        );
+      let visible_rows =
+        switch (globals.live.visible_rows) {
+        | Some(_) as rows when tracked => rows
+        | None when tracked =>
+          Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics)
+        | Some(_)
+        | None => None
+        };
       {
         ...model,
-        globals,
+        globals: {
+          ...globals,
+          live: {
+            ...globals.live,
+            visible_rows,
+          },
+        },
         editors,
       };
     });
@@ -808,7 +872,7 @@ module View = {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
       let meta_effects =
-        Bool.equal(model.globals.meta_down, meta_down)
+        Bool.equal(model.globals.live.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
       /* Page-level keys only. Editor-specific keys are handled by
        * each editor's own Key.handler and won't bubble here
@@ -903,8 +967,10 @@ module View = {
       Key.listener(~f=handle_key_event),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
+      /* Focus can also leave for the command palette, which is outside #page:
+         the window then has no blur, and #page doesn't hear the release. */
       Attr.on_blur_js_of_ocaml(_ =>
-        model.globals.meta_down
+        model.globals.live.meta_down
           ? Effect.Many([inject(Globals(SetMetaDown(false)))])
           : Effect.Ignore
       ),
@@ -1043,37 +1109,18 @@ module View = {
       ],
     );
 
-  /* Seed culling and update it on scroll from the same geometry. A
-     drawer or the caret can still move the viewport on this frame. */
-  let request_visible_rows =
-      (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
-    let globals = model.globals;
-    if (Editors.Model.supports_viewport_culling(model.editors)
-        && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off) {
-      let row_height = globals.font_metrics.row_height;
-      let visible_rows = globals.visible_rows;
-      AfterLayout.schedule(() => {
-        let viewport = JsUtil.code_viewport_geometry();
-        () =>
-          Option.iter(
-            viewport,
-            ~f=((scroll_top, client_height)) => {
-              let rows =
-                Globals.VisibleRows.compute(
-                  ~scroll_top,
-                  ~client_height,
-                  ~row_height,
-                  (),
-                );
-              if (Globals.VisibleRows.changed(visible_rows, rows)) {
-                inject(Globals(UpdateVisibleRows(rows)))
-                |> Ui_effect.Expert.handle(~on_exn=raise);
-              };
-            },
-          );
-      });
+  /* Calculate can still see the previous slide. Once the view is drawn,
+     a missing scroll container means the whole editor fits, so clear any
+     previous range, even if the editor key stayed the same. */
+  let follow_rows = ({ globals, editors, _ }: Model.t): option(Update.t) =>
+    if (Editors.Model.tracks_visible_rows(~settings=globals.settings, editors)) {
+      let rows =
+        Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics);
+      Globals.VisibleRows.changed(globals.live.visible_rows, rows)
+        ? Some(Update.Globals(UpdateVisibleRows(rows))) : None;
+    } else {
+      None;
     };
-  };
 
   let main_view =
       (
@@ -1187,18 +1234,9 @@ module View = {
         ~cursor,
         ~tutorial_reference,
       );
-    /* culling bounds apply only where the mode supports them (one
-       cull-scope cell); elsewhere every cell renders unculled */
-    let editors_globals =
-      Editors.Model.supports_viewport_culling(model.editors)
-        ? globals
-        : {
-          ...globals,
-          visible_rows: None,
-        };
     let editors_view =
       Editors.View.view(
-        ~globals=editors_globals,
+        ~globals,
         ~signal=
           fun
           | MakeActive(selection) => inject(MakeActive(selection)),
@@ -1218,7 +1256,11 @@ module View = {
       );
 
     let on_scroll = _evt =>
-      Effect.of_sync_fun(request_visible_rows(~inject), model);
+      Option.value_map(
+        follow_rows(model),
+        ~default=Effect.Ignore,
+        ~f=inject,
+      );
 
     [
       top_bar(~globals, ~inject, ~editors),

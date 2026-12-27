@@ -734,6 +734,20 @@ let find_opt_by_id = (id: Id.t, m: t): option(measurement) =>
   | (false, None) => None
   };
 
+/* Projectors can share an id with their inner syntax. */
+let is_laid_out = (p: Piece.t, m: t) =>
+  switch (chunk_for_id(Piece.id(p), m)) {
+  | None => false
+  | Some(ch) =>
+    let map = ch.c_flat;
+    Piece.get(
+      w => Id.Map.mem(map.secondary, w.id),
+      g => Id.Map.mem(map.grout, g.id),
+      t => Id.Map.mem(map.tiles, t.id) || Id.Map.mem(m.split, t.id),
+      p => Id.Map.mem(map.projectors, p.id),
+      p,
+    );
+  };
 let find_by_id = (id: Id.t, m: t): option(measurement) => {
   let found = find_opt_by_id(id, m);
   if (Option.is_none(found)) {
@@ -1420,38 +1434,51 @@ module Incr = {
        rebuilt ones' ids (O(changed), no dead ids). A chunk rebuilt under
        its old anchor keeps most of its ids, which stay put */
     let map = ref(prev_map);
-    let rebuilt = IdTbl.create(64);
-    List.iter(
-      ~f=
-        ((anchor, _, e: entry, carried)) =>
-          if (!carried) {
-            List.iter(~f=id => IdTbl.replace(rebuilt, id, anchor), e.e_ids);
+    /* A cold read has no ids to remove or preserve. Build the reverse
+       index directly, without a second copy in the change table. */
+    if (Id.Map.is_empty(prev_map)) {
+      List.iter(chunks, ~f=((anchor, _, e: entry, _)) =>
+        List.iter(e.e_ids, ~f=id =>
+          map := Id.Map.set(map^, ~key=id, ~data=anchor)
+        )
+      );
+    } else {
+      let rebuilt = IdTbl.create(64);
+      List.iter(
+        ~f=
+          ((anchor, _, e: entry, carried)) =>
+            if (!carried) {
+              List.iter(
+                ~f=id => IdTbl.replace(rebuilt, id, anchor),
+                e.e_ids,
+              );
+            },
+        chunks,
+      );
+      IdTbl.iter(
+        (anchor, old_e: entry) =>
+          if (old_e.e_gen != gen) {
+            List.iter(
+              ~f=
+                id =>
+                  switch (IdTbl.find_opt(rebuilt, id)) {
+                  | Some(a) when phys_equal(a, anchor) => ()
+                  | _ => map := Id.Map.remove(map^, id)
+                  },
+              old_e.e_ids,
+            );
           },
-      chunks,
-    );
-    IdTbl.iter(
-      (anchor, old_e: entry) =>
-        if (old_e.e_gen != gen) {
-          List.iter(
-            ~f=
-              id =>
-                switch (IdTbl.find_opt(rebuilt, id)) {
-                | Some(a) when phys_equal(a, anchor) => ()
-                | _ => map := Id.Map.remove(map^, id)
-                },
-            old_e.e_ids,
-          );
-        },
-      prev_entries,
-    );
-    IdTbl.iter(
-      (id, anchor) =>
-        switch (Id.Map.find(map^, id)) {
-        | Some(a) when phys_equal(a, anchor) => ()
-        | _ => map := Id.Map.set(map^, ~key=id, ~data=anchor)
-        },
-      rebuilt,
-    );
+        prev_entries,
+      );
+      IdTbl.iter(
+        (id, anchor) =>
+          switch (Id.Map.find(map^, id)) {
+          | Some(a) when phys_equal(a, anchor) => ()
+          | _ => map := Id.Map.set(map^, ~key=id, ~data=anchor)
+          },
+        rebuilt,
+      );
+    };
     /* a split tile is in two chunks: it maps to its foot */
     List.iter(
       ~f=

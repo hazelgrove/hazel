@@ -110,6 +110,7 @@ let root_sort: Sort.t => Sort.t;
    ids of the rest */
 let restore_identity_dirty: (t, t) => (t, Util.Id.Set.t);
 let map_deep: (t => t, Piece.segment) => t;
+let exists_deep: (~f: Piece.t => bool, t) => bool;
 let without_owed_spaces: t => t;
 let map_indents: (~f: (~blank: bool, Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
@@ -119,8 +120,7 @@ let next_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let prev_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let is_padded: t => bool;
 module IDs: {
-  let replace: Piece.segment => t;
-  let replace_piece: (~id: Util.Id.t=?, Base.piece) => Piece.t;
+  let replace: Piece.segment => (t, Util.Id.Map.t(Util.Id.t));
   let all: Piece.segment => list(Util.Id.t);
   let all_piece: Base.piece => list(Util.Id.t);
 };

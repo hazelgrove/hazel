@@ -14,7 +14,7 @@ let go:
     ~was: Zipper.t,
     ~settled: Segment.t=?,
     ~d: Util.Direction.t=?,
-    /* A materialized delimiter must remain separate from adjacent text. */
+    /* A delimiter put down whole must stay a token of its own. */
     ~merge_tokens: bool=?,
     ~reassociate: Zipper.t => Zipper.t=?,
     Zipper.t,

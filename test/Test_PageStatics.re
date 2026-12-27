@@ -647,7 +647,7 @@ let interleaved = {
         ~statics=Q.of_cache(t.cell.editor.statics),
         t.cell.result,
       );
-    require("show the current run", !List.is_empty(progress(before)));
+    require("show the current run", !Id.Map.is_empty(progress(before)));
     let edit = (t: Live.t, mode) =>
       act(~statics_mode=mode, Insert(Int.to_string(digit)), t);
     let move = t =>
@@ -670,7 +670,7 @@ let interleaved = {
       require("pending", Q.pending(q));
       require(
         "no progress from the previous program",
-        List.is_empty(progress(t)),
+        Id.Map.is_empty(progress(t)),
       );
       require("layout while waiting", same_layout(before, t));
       require("untouched marks", Poly.equal(marks(before), marks(t)));

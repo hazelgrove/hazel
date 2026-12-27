@@ -243,7 +243,7 @@ let complaint = (~meant: meant, src: string): option(string) => {
   };
 };
 
-/* The slides with this path prefix, or all. */
+/* The slides whose path begins with `only`, or all */
 let docs_have_the_errors_meant = (~only=?, ()) => {
   /* from the repository's root, or from _build/default/test under dune */
   let root =
@@ -271,9 +271,7 @@ let docs_have_the_errors_meant = (~only=?, ()) => {
   let complaints =
     List.filter_map(
       List.filter(slides, ~f=slide =>
-        Option.for_all(only, ~f=folder =>
-          String.is_prefix(slide, ~prefix=folder)
-        )
+        Option.for_all(only, ~f=prefix => String.is_prefix(slide, ~prefix))
       ),
       ~f=slide => {
         let meant =
@@ -299,10 +297,11 @@ let docs_have_the_errors_meant = (~only=?, ()) => {
 let tests = (
   "SlideErrors",
   [
+    /* One slide with a part for its errors: the folder takes over a second. */
     test_case(
-      "the module reference slides have the errors meant",
+      "the reference slide of tuples has the errors meant",
       `Quick,
-      docs_have_the_errors_meant(~only="reference/module"),
+      docs_have_the_errors_meant(~only="reference/tuples"),
     ),
     test_case(
       "the documentation's programs have the errors meant",

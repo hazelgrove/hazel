@@ -581,8 +581,7 @@ let tests = (
           |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
           |> String.split(~on=' ')
           |> List.filter(~f=word => !String.is_empty(word))
-          |> String.concat(~sep=" ")
-          |> text_without_tag_ids;
+          |> String.concat(~sep=" ");
         List.iter(
           [
             (
@@ -612,21 +611,21 @@ let tests = (
               ": [ Int ] consistent with expected type [ ? ]",
             ),
             /* A name that means another binding there is tagged (a tag is text
-               of its own) by the place where it is written. */
+               of its own), by primes that make no name that is there. */
             (
               "id",
               "let id : a -> a = fun x -> x in type a = Int in id",
-              ": a ~ -> a ~",
+              ": a ' -> a '",
             ),
             (
               "g",
               "let f(x : a) : Int = let g = f in g@<a>(x) in 1",
-              ": a ~ -> Int",
+              ": a ' -> Int",
             ),
             (
               "p",
               "let f : (b, b') -> Int = fun p -> let g : poly b -> b -> Int = typfun b -> fun z -> let w = p in 1 in 1 in f",
-              ": ( b ~ , b' )",
+              ": ( b '' , b' )",
             ),
             /* The holes of `? -> ?` are drawn, and have no text. */
             (

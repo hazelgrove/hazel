@@ -2077,11 +2077,25 @@ let rec complete_segment =
     switch (sort) {
     | Exp
     | Any =>
-      switch (Segment.skel(subseg)) {
-      | exception _ => []
-      | skel => rule_chain_spans(subseg, skel)
+      /* A chain needs a rule at this level. Leave building the skeleton
+         to MakeTerm when there is none. */
+      if (List.exists(subseg, ~f=Piece.is_case_rule)) {
+        switch (Segment.skel(subseg)) {
+        | exception _ => []
+        | skel => rule_chain_spans(subseg, skel)
+        };
+      } else {
+        [];
       }
-    | _ => []
+    | Pat
+    | Typ
+    | TPat
+    | Rul
+    | Mod
+    | Sig
+    | MPat
+    | Label
+    | Drv(_) => []
     };
   let partitioned =
     partitioned
@@ -2417,7 +2431,10 @@ let rec complete_segment =
        tile's children; recurse until nothing incomplete remains. A `case` put
        around bare rules is progress too, though no tile more is complete: what
        this level comes to must not depend on progress elsewhere */
-    let remaining = Segment.incomplete_tiles_deep(completed_seg);
+    let remaining =
+      Option.is_some(only_tile)
+        ? [] : Segment.incomplete_tiles_deep(completed_seg);
+    let was_incomplete = lazy(Segment.incomplete_tiles_deep(seg));
     /* so can rules be left without a `case`, which only a level where all
        tiles are complete gets */
     let rules_left =
@@ -2428,8 +2445,7 @@ let rec complete_segment =
         && (
           !List.is_empty(remaining)
           && (
-            List.length(remaining)
-            < List.length(Segment.incomplete_tiles_deep(seg))
+            List.length(remaining) < List.length(Lazy.force(was_incomplete))
             || !List.is_empty(wrap_records)
           )
           || rules_left
@@ -2462,10 +2478,12 @@ let rec complete_segment =
           );
         /* a completed tile measures as its visible remnant: anchor
            from it only on the side where its visible shard sits */
-        let was_incomplete = Segment.incomplete_tiles_deep(seg);
         let all_ids = ids_deep(seg);
         let edge_ok = (~right: bool, id: Id.t) =>
-          List.find(~f=(t: Tile.t) => Id.equal(t.id, id), was_incomplete)
+          List.find(
+            ~f=(t: Tile.t) => Id.equal(t.id, id),
+            Lazy.force(was_incomplete),
+          )
           |> Option.for_all(~f=(t: Tile.t) =>
                List.mem(
                  t.shards,

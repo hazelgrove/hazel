@@ -944,7 +944,11 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
       height() <= h;
     };
     let longest =
-      ProbeUtil.last_passing(fits_at, 1, min(most, Array.length(items)));
+      ProbeUtil.passing_boundary(
+        fits_at,
+        1,
+        min(most, Array.length(items)),
+      );
     if (fits_at(longest)) {
       folded := snd(go());
     } else {

@@ -3,30 +3,55 @@
    run (Test_Statics_Prelude, Test_Evaluator_Prelude). If one of them fails there,
    its form belongs in `forms`. */
 
-let random_programs =
+let random_law = (~quick, ~count, name, programs) => {
+  let changed =
+    QuickAndSlow.aim(~minimum=5, "elaborated to another expression");
+  let left_out = QuickAndSlow.aim("with a quantifier left out");
+  let no_rules = QuickAndSlow.aim("with a case without rules");
   QuickAndSlow.law(
-    ~quick=4,
-    ~count=500,
-    "An entry is of the program's expression: random programs",
-    QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
-    src => {
-      ProgramEntries.check(Test_Evaluator_IncrTypes.parse(src));
-      true;
-    },
-  );
-
-/* Mostly ill typed */
-let random_expressions =
-  QuickAndSlow.law(
-    ~quick=100,
-    ~count=1000,
-    "An entry is of the program's expression: random expressions",
-    QCheck_Util.arb_exp(~minimal_idents=true, 30),
+    ~quick,
+    ~count,
+    ~aims=[changed, left_out, no_rules],
+    "An entry is of the program's expression: " ++ name,
+    programs,
     exp => {
       ProgramEntries.check(exp);
+      let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+      if (!Language.Exp.fast_equal(elab, exp)) {
+        QuickAndSlow.reach(changed);
+      };
+      if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+        QuickAndSlow.reach(left_out);
+      };
+      if (Programs.has_empty_case(exp)) {
+        QuickAndSlow.reach(no_rules);
+      };
       true;
     },
   );
+};
+
+let random_laws =
+  random_law(
+    ~quick=3,
+    ~count=500,
+    "random programs",
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+      size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+    }),
+  )
+  /* Mostly ill typed */
+  @ random_law(
+      ~quick=60,
+      ~count=1000,
+      "random expressions",
+      QCheck_Util.arb_exp(
+        ~minimal_idents=true,
+        QuickAndSlow.is_quick_run ? 12 : 30,
+      ),
+    );
 
 /* Forms that the others seldom or never have */
 let forms = () =>
@@ -55,7 +80,6 @@ let forms = () =>
       "let g : (a -> a) -> Int = fun h -> 1 in g(fun x -> x)",
       "let f : a -> a = ((fun x -> x) : ?) in f(1)",
       "let f = fun (x : a) -> x in f(1)",
-      /* A module binding that a cast is put around */
       /* A tuple's type out of a module, inside an ascribed tuple (3538/F11) */
       "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       "module B = { type T = Bool } in let y : B.T = (module B = { type T = Int } in true) in y",
@@ -81,9 +105,9 @@ let all_programs = () =>
     ~f=ParsedCorpus.find_hz,
   );
 
-/* The reference slides, which have modules, labels and type functions, and some
+/* Short reference slides, which have modules, labels and type functions, and some
    larger programs with these. A case each: together they take too long for one
-   quick case. */
+   quick case. The longer slides run in the full corpus below. */
 let quick_programs =
   List.map(
     ~f=
@@ -100,16 +124,12 @@ let quick_programs =
           },
         ),
     [
-      "docs/reference/adts.hz",
-      "docs/reference/basic-reference.hz",
       "docs/reference/cards.hz",
       "docs/reference/livelits-builtins.hz",
       "docs/reference/modules.hz",
-      "docs/reference/polymorphism.hz",
       "docs/reference/probes.hz",
       "docs/reference/projectors.hz",
       "docs/reference/tables.hz",
-      "docs/reference/tuples.hz",
       "docs/b2t2/example-programs-groupbysubtractive.hz",
       "docs/b2t2/table-api-constructors-leftjoin.hz",
     ],
@@ -123,11 +143,20 @@ let corpus = () => {
 
 let tests = (
   "Evaluator.ProgramEntries",
-  random_programs
-  @ random_expressions
-  @ [
+  [
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
   ]
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=500,
+      "An entry is of the program's expression: pinned edit programs",
+      QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
+      src => {
+        ProgramEntries.check(Test_Evaluator_IncrTypes.parse(src));
+        true;
+      },
+    )
+  @ random_laws
   @ quick_programs,
 );

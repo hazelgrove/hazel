@@ -54,6 +54,8 @@ let base_candidates: FormLabel.t => list((t, Mold.t));
 let is_hole_label: Token.t => bool;
 /* a form only a member level holds */
 let is_member_label: FormLabel.t => bool;
+/* How many tokens' candidates are kept, which has a bound. */
+let remembered_tokens: unit => int;
 let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;

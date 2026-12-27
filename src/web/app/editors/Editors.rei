@@ -26,7 +26,7 @@ module Model: {
   let open_editors:
     t =>
     option((Util.Id.t, CodeEditable.Model.t, list(CodeEditable.Model.t)));
-  let supports_viewport_culling: t => bool;
+  let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;
   let shows_derivation: t => bool;
   let extra_main_classes: t => list(string);

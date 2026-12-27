@@ -276,8 +276,7 @@ let rec go =
         )
         : Id.Map.t(int) =>
   switch (
-    (members || !not_top) && !List.for_all(~f=Piece.is_complete, seg)
-      ? partitions(~line, seg) : [seg]
+    List.for_all(~f=Piece.is_complete, seg) ? [seg] : partitions(~line, seg)
   ) {
   | [part] =>
     walk(~not_top, ~members, ~closer, ~line, ~target_id?, ~into, base, part)
@@ -508,8 +507,7 @@ let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
       switch (seg) {
       | [] => List.rev(acc)
       | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
-        /* The current line ends at the head of the reversed accumulator.
-           Leave earlier lines alone. */
+        /* acc is already reversed, with any trailing spaces at its head. */
         go([p, ...List.drop_while(acc, ~f=Piece.is_space)], rest)
       | [p, ...rest] => go([p, ...acc], rest)
       };

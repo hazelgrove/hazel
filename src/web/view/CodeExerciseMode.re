@@ -647,6 +647,7 @@ module View = {
                 this_pos,
               ),
             ~result_kind=result_kind(),
+            ~lines=true,
             ~caption=
               switch (this_pos) {
               | HiddenBugs(n) =>

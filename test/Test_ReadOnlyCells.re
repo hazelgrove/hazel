@@ -485,6 +485,7 @@ module Probes = {
         },
       ~selected=selected ? Some(MainEditor) : None,
       ~mode,
+      ~lines=true,
       ~locked,
       cell,
     )

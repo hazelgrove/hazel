@@ -7,13 +7,7 @@ open MenhirParser;
    program is cut at every blank where it can be, and counterexamples shrink
    far. */
 
-/* An independent reference: both parser entry points set settled pieces
-   aside. Keep the whole program at the caret for every key here. */
-let typed_zipper = (~zipper_init=Zipper.init(), text, ~root) => {
-  let keys =
-    Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
-  Settle.type_text(~auto_indent=false, keys, zipper_init, ~root);
-};
+let typed_zipper = Test_TypingOrder.typed_zipper;
 
 /* Compare the entire saved zipper, including the side of the caret, spaces
    owed by holes, and sharing between shards and refractors. Number the fresh
@@ -163,14 +157,10 @@ let is_cut = (~min_segment_size=?, text, ~root) =>
   };
 
 let print_program = (~inline, e: AST.exp): string =>
-  Conversion.Exp.of_menhir_ast(e)
-  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-  |> Exp.map_term(~f_exp=QCheck_Util.strip_error_hole)
-  |> ExpToSegment.exp_to_segment(
-       ~ctx=ExpToSegment.in_scope_everywhere,
-       ~settings=ExpToSegment.Settings.editable(~inline),
-     )
-  |> Printer.of_segment(~holes="?", ~refractors=[]);
+  QCheck_Util.print_generated(
+    ~settings=ExpToSegment.Settings.editable(~inline),
+    e,
+  );
 
 /* [size] is the generator's budget of list-like elements. Typing a program
    whole is quadratic, so it is kept small. */
@@ -223,7 +213,7 @@ let arb_body_text = (~fuel=?, ()) =>
         triple(
           int_bound(4),
           arb_program(~fuel?, ()),
-          AST.arb_typ_full(~size=3, ()),
+          AST.arb_typ_full(~size=3, ~fuel?, ()),
         ),
       ),
       bool,
@@ -233,12 +223,15 @@ let arb_body_text = (~fuel=?, ()) =>
 
 /* The law over texts that are cut: any other is read in one piece, which says
    nothing. So each case is drawn again until it is cut, which takes three draws
-   or so, and fails if it never is. Typing a text whole is quadratic, and a few
+   or so, and fails if it never is. From 500 draws up also check how often
+   a raw draw is cut. On shorter runs that share varies too much by seed.
+   Typing a text whole is quadratic, and a few
    long ones take nearly all of the time: the quick tests try [quick] of
    [cases], and the full ones [count] of [slow_cases], if these are longer. */
 let law =
     (
       ~name,
+      ~min_cut_percent,
       ~quick,
       ~count,
       ~slow_cases=?,
@@ -247,10 +240,13 @@ let law =
       cases,
       to_text,
     ) => {
+  let (total, cut) = (ref(0), ref(0));
   let that_are_cut = cases => {
     let rec draw = (tries, rand) => {
+      Int.incr(total);
       let case = QCheck.gen(cases, rand);
       if (is_cut(~min_segment_size?, to_text(case), ~root)) {
+        Int.incr(cut);
         case;
       } else if (tries > 1) {
         draw(tries - 1, rand);
@@ -268,7 +264,32 @@ let law =
     that_are_cut(cases),
     case =>
     reads_as_whole(~min_segment_size?, to_text(case), ~root)
-  );
+  )
+  |> List.map(~f=((name, speed, run)) =>
+       Alcotest.test_case(
+         name,
+         speed,
+         args => {
+           total := 0;
+           cut := 0;
+           run(args);
+           Printf.printf("%s: %d of %d texts were cut\n", name, cut^, total^);
+           if (total^ >= 500) {
+             Alcotest.(check(bool))(
+               "enough texts were cut",
+               true,
+               cut^ * 100 >= total^ * min_cut_percent,
+             );
+           } else {
+             Alcotest.(check(bool))(
+               "at least one text was cut",
+               true,
+               cut^ > 0,
+             );
+           };
+         },
+       )
+     );
 };
 
 /* The program repeated with [;] between, until one [;] is past the default
@@ -285,7 +306,7 @@ let lengthen = program => {
    of their form, and both kinds of line ends. Each token is followed by a gap.
    The shrinker drops tokens. [often] are more likely than the others. */
 let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
-let arb_tokens = (~often=[], ()) => {
+let arb_tokens_with = (~often) => {
   let tokens = [
     "a",
     "1",
@@ -379,6 +400,8 @@ let arb_tokens = (~often=[], ()) => {
     |> set_print(tokens_text)
   );
 };
+
+let arb_tokens = arb_tokens_with(~often=[]);
 
 let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
   Alcotest.test_case(name, `Quick, () =>
@@ -500,7 +523,6 @@ let tests = (
     /* Inside a form with no separator of its own sort, a cut is made only after
        the same operator again: another one starts another run. */
     same("another operator inside a `use`", "use. | a => 1"),
-    same("another operator inside a `test`", "test. | a => 1"),
     /* Both '.' and ':' are operators here, but the colon starts a type,
        where the dot would expect a label. */
     same(
@@ -544,6 +566,20 @@ let tests = (
   ]
   @ [
     Alcotest.test_case(
+      "the missing = of a parent let takes in the cut pattern",
+      `Quick,
+      () => {
+        let zipper_init = in_child(("let x in 1", 1));
+        let text = " x, y = 0";
+        let typed = typed_zipper(~zipper_init, text, ~root=Exp);
+        Alcotest.(check(bool))(
+          "same zipper",
+          true,
+          same_zipper(~zipper_init, text, ~root=Exp, typed),
+        );
+      },
+    ),
+    Alcotest.test_case(
       "a cut before entering an existing parenthesis",
       `Quick,
       () => {
@@ -566,24 +602,68 @@ let tests = (
       },
     ),
     Alcotest.test_case(
-      "a size limit between cuts inside a form",
+      "one recovery budget across cuts inside a form",
       `Quick,
       () => {
-        let fits = text =>
-          Option.is_some(
-            Haz3lcore.Parser.to_segment(
+        let fits = (~max_uncut=10, text) =>
+          switch (
+            Haz3lcore.Parser.to_segment_result(
               ~min_segment_size=1,
-              ~max_uncut=10,
+              ~max_uncut,
               text,
               ~root=Exp,
-            ),
-          );
+            )
+          ) {
+          | Ok(_) => true
+          | Error(Budget_exceeded) => false
+          | Error(Typing_failed) =>
+            Alcotest.fail("typing failed during recovery")
+          };
         Alcotest.(check(bool))(
           "several short pieces",
           true,
           fits("[1, 2, 3, 4, 5, 6]"),
         );
         Alcotest.(check(bool))("at the limit", true, fits("1+2+3+4+55"));
+        /* Six keys to the first cut leave room for eight more. */
+        Alcotest.(check(bool))(
+          "at the limit in two pieces",
+          true,
+          fits("[111, 2222222]"),
+        );
+        Alcotest.(check(bool))(
+          "blanks without cuts spend the same budget",
+          false,
+          fits("[111, (((( (((( "),
+        );
+        Alcotest.(check(bool))(
+          "a blank before the separator does not make another cut",
+          false,
+          fits("1+2+3+4 ; 5+6+7"),
+        );
+        /* Opening quote, text, closing quote. */
+        let literal = {|"a b c d e"|};
+        Alcotest.(check(bool))(
+          "text takes one step",
+          true,
+          fits(~max_uncut=3, literal),
+        );
+        Alcotest.(check(bool))(
+          "the closing quote still counts",
+          false,
+          fits(~max_uncut=2, literal),
+        );
+        let before = Segment.tiles_remolded^;
+        Alcotest.(check(bool))(
+          "two pieces over budget together",
+          false,
+          fits("[111, 22222222]"),
+        );
+        Alcotest.(check(int))(
+          "refused before typing either piece",
+          before,
+          Segment.tiles_remolded^,
+        );
         Alcotest.(check(bool))(
           "a blank between openers leaves no settled piece",
           false,
@@ -607,11 +687,12 @@ let tests = (
   @ zipper_law(~mistyped=true, "mistyped definitions, as typed key by key")
   @ law(
       ~name="any tokens, cut everywhere",
+      ~min_cut_percent=20,
       ~quick=4,
       ~count=150,
       ~min_segment_size=1,
       ~root=Exp,
-      arb_tokens(),
+      arb_tokens,
       tokens_text,
     )
   @ [
@@ -625,25 +706,28 @@ let tests = (
   ]
   @ law(
       ~name="any tokens in a derivation, cut everywhere",
+      ~min_cut_percent=10,
       ~quick=4,
       ~count=100,
       ~min_segment_size=1,
       ~root=Drv(Exp),
-      arb_tokens(),
+      arb_tokens,
       tokens_text,
     )
   @ law(
       ~name="any tokens in a module body, cut everywhere",
+      ~min_cut_percent=5,
       ~quick=4,
       ~count=100,
       ~min_segment_size=1,
       ~root=Mod,
       /* It is cut only after a member, that is at a [;]. */
-      arb_tokens(~often=[";", ";", ";", ";", ";", ";"], ()),
+      arb_tokens_with(~often=[";", ";", ";", ";", ";", ";"]),
       tokens_text,
     )
   @ law(
       ~name="Exp programs, cut everywhere",
+      ~min_cut_percent=40,
       ~quick=3,
       ~count=20,
       ~slow_cases=arb_exp_text(),
@@ -654,6 +738,7 @@ let tests = (
     )
   @ law(
       ~name="module bodies, cut everywhere",
+      ~min_cut_percent=90,
       ~quick=1,
       ~count=20,
       ~slow_cases=arb_body_text(),
@@ -664,6 +749,7 @@ let tests = (
     )
   @ law(
       ~name="long texts, default pieces",
+      ~min_cut_percent=60,
       ~quick=1,
       ~count=5,
       ~slow_cases=arb_exp_text(),

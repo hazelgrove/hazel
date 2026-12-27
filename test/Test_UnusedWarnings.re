@@ -365,6 +365,11 @@ let tests = (
   "Unused Variable Warnings",
   [
     check_unused(
+      "a type in a nested module declaration uses its module",
+      "module A = { type T = Int } in { type U = { module B : { type T = A.T } }; let y = 1 }.y",
+      [],
+    ),
+    check_unused(
       "theorem: declaration needs no reference",
       "theorem t = true in 0",
       [],

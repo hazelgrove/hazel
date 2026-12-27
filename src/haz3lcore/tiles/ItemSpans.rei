@@ -110,7 +110,7 @@ let with_members: (site, (int, Tile.t), Segment.t) => (int, Piece.t);
 let site_of: (level, int) => option(site);
 /* A missing operator inside one definition. Read uses the same
    grouping as the whole and incremental parsers. */
-let grouped_body: (array(Piece.t), Skel.t) => option(Skel.t);
+let grouped_body: (array(Piece.t), Skel.t) => Skel.t;
 /* A complete list or case and its contents. */
 let collection_child: Piece.t => option((Tile.t, Segment.t));
 /* Inside a collection, a parenthesized element or rule with a complete

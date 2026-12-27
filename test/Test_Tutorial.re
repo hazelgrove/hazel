@@ -93,27 +93,7 @@ let starter_cases =
          `Quick,
          () => {
            let spec = Lazy.force(lesson.spec);
-           /* A pattern hole blocks the body, including its hidden tests.
-              Fill just that pattern and check the remaining work. */
-           let starter =
-             if (String.equal(lesson.title, "Probes / Tuples and Records")) {
-               let blocked = test_results_with(spec, spec.your_impl);
-               check(
-                 int,
-                 "the pattern hole blocks the tests",
-                 0,
-                 blocked.total,
-               );
-               Haz3lcore.PersistentZipper.to_string(spec.your_impl)
-               |> String.substr_replace_first(
-                    ~pattern="¿",
-                    ~with_="(name, water)",
-                  )
-               |> Haz3lcore.PersistentZipper.from_backup_text(~root=Exp);
-             } else {
-               spec.your_impl;
-             };
-           let results = test_results_with(spec, starter);
+           let results = test_results_with(spec, spec.your_impl);
            check(bool, "has tests", true, results.total > 0);
            check(
              bool,

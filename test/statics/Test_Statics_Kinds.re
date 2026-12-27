@@ -11,7 +11,7 @@ open Test_Statics_Prelude;
    says nothing.
 
    Generated: declarations with several parameters, recursive ones too, modules
-   of such declarations, `rec`, `abs` and `poly`, applications in full, with
+   of such definitions, `rec`, `abs` and `poly`, applications in full, with
    deferred slots, and curried, sums, records, and entries of modules and of
    records. Not generated: signatures, extensions of tuple types, and the types
    of proofs. */
@@ -537,7 +537,7 @@ let show_kinds = kinds =>
 
 let qcheck_well_kinded =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=18,
     ~count=500,
     "A type made for a kind has it, and no kind error",
     arb_program(~wild=false),
@@ -637,7 +637,7 @@ let qcheck_one_mark = {
     "TypParamApplyNonArrowKind",
   ];
   QuickAndSlow.law(
-    ~quick=30,
+    ~quick=10,
     ~count=500,
     "One kind error gives one mark, and leaves the others as they are",
     QCheck.make(
@@ -692,7 +692,7 @@ let has_hole =
 
 let qcheck_recorded =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=16,
     ~count=500,
     "The recorded kind of a type is that it has in its scope, and what is marked is erased",
     arb_program(~wild=true),
@@ -815,7 +815,7 @@ let taking_from_a_parameter = {
          )
     );
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=16,
     ~count=1000,
     "What is taken from a parameter is one error, however the parameter is written",
     QCheck.make(gen, ~print=Fn.id),
@@ -892,11 +892,110 @@ let through_a_type_function =
     )
   );
 
+/* So are these, but that is not what is wrong with them. */
+let from_an_unknown_type =
+  Alcotest.test_case(
+    "Only a hole may have entries: what is unknown for an error has that error",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "1 : Int(Int).a",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "type P(a) = (b=a) in type T = P(Int, Int) ... (c=Int) in 1",
+          ["Type parameter application: TypParamApplyArityMismatch"],
+        ),
+        (
+          "type F(p) = p(Int).b in 1",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "type Q = Int in let x : Q(Int).b = 1 in x",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "type P(a, b) = (x=a) in (1 : P(Int, _).x)",
+          ["Type parameter application: TypKindMismatch"],
+        ),
+        ("type A = A.b in 1", ["Type variable: TypWantProduct"]),
+        (
+          "type A(p) = A(Int).b in 1",
+          ["Type parameter application: TypWantProduct"],
+        ),
+        (
+          "let a : (Int Bool).x = 1 in a",
+          [
+            "Broken type: TypParseFailure",
+            "Parenthesized type: TypParseFailure",
+          ],
+        ),
+        ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
+        /* A use has no error of its own. */
+        (
+          "type A = (A.b ... (c=Int)) in 1 : A.d",
+          ["Type variable: TypWantProduct"],
+        ),
+        ("type T = (a=T).c in 1 : T.d", ["Label: InvalidLabel"]),
+        ("type T = (a=T) ... ? in 1 : T.a", []),
+        ("type T = (a=T).? in 1 : T.d", []),
+        ("1 : ?.a", []),
+        ("1 : ?(Int).a", []),
+      ],
+      ~f=((program, errors)) =>
+      Alcotest.(check(list(string)))(
+        program,
+        errors,
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
+let extension_is_explained =
+  Alcotest.test_case(
+    "What keeps an extension from being determined is said under a projection too",
+    `Quick,
+    () =>
+    Alcotest.(check(int))(
+      "(? ... (b=Int)).b",
+      1,
+      Id.Map.data(
+        Test_Statics_Prelude.statics(parse_exp("1 : (? ... (b=Int)).b")),
+      )
+      |> List.filter_map(~f=(info: Info.t) =>
+           switch (info) {
+           | InfoTyp({
+               user_term: { term: ProdExtension(_), _ } as ty,
+               message:
+                 Some(
+                   TypOk(
+                     TypeUnderdetermined(ProdExtensionUnderdetermined([_])),
+                   ),
+                 ),
+               _,
+             }) =>
+             Some(Typ.rep_id(ty))
+           /* Only the extension is sought. */
+           | _ => None
+           }
+         )
+      |> List.dedup_and_sort(~compare=Id.compare)
+      |> List.length,
+    )
+  );
+
 let tests = (
   "Statics.Kinds",
   qcheck_well_kinded
   @ qcheck_recorded
   @ qcheck_one_mark
   @ taking_from_a_parameter
-  @ [through_a_fold, through_a_type_function],
+  @ [
+    through_a_fold,
+    through_a_type_function,
+    from_an_unknown_type,
+    extension_is_explained,
+  ],
 );

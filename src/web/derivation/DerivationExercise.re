@@ -198,7 +198,11 @@ let push_premise = (m: p('a), ~pos): p('a) => {
     | Abbr.Abbr(Some(i)) => i
     | _ => failwith("DerivationExercise.push_premise: not an abbreviation")
     };
-  let abbr = m.trees |> List.nth_exn(_, addr_index);
+  /* The abbreviation stays in place, so the inlined copy needs its own ids */
+  let abbr =
+    m.trees
+    |> List.nth_exn(_, addr_index)
+    |> Tree.map(map_jdmt(Editor.Model.refresh_ids));
   let trees =
     m.trees |> ListUtil.map_nth(index, Tree.put_nth_node(abbr, _, pos));
   {

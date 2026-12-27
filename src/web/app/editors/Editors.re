@@ -203,19 +203,42 @@ module Model = {
       )
     );
   /* Only one editor on the page may opt into viewport culling. */
-  let supports_viewport_culling: t => bool =
-    fun
+  /* Whether the page keeps the range of visible rows (globals.live.visible_rows):
+     while automatic probes are on or code waits for evaluation, both of which
+     draw much for each row. The range is measured on ONE code container (the
+     first cell not opted out via CellEditor ~cull=false), so only modes that
+     render a single probe-bearing editor have it: Code scratchpads and
+     Tutorial (whose instructor-only hidden-tests cell opts out). Drv
+     scratchpads and Exercises render several cells and stay unculled. */
+  let tracks_visible_rows = (~settings: Settings.t, model: t): bool => {
+    let tracks = (cell: CellEditor.Model.t) =>
+      !
+        Haz3lcore.AutoProbe.equal(
+          settings.autoprobe_mode,
+          Haz3lcore.AutoProbe.Off,
+        )
+      || !
+           Id.Map.is_empty(
+             EvalResult.Model.pending_eval_ids(
+               ~statics=Haz3lcore.PageStatics.of_cache(cell.editor.statics),
+               cell.result,
+             ),
+           );
+    switch (model) {
     | Scratch(m)
     | Documentation(m) =>
       Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
         switch (sp.kind) {
-        | Code(_) => true
+        | Code({ editor, _ }) => tracks(editor)
         | Drv(_) => false
         }
       )
-    | Tutorial(_) => true
+    | Tutorial(m) =>
+      tracks(TutorialsMode.Model.get_current(m).cells.user_impl)
     | Config(_)
-    | Exercises(_) => false;
+    | Exercises(_) => false
+    };
+  };
 
   /* Identity of the editor that owns the viewport: stable across
      frames of the same editor, distinct across slides/exercises/modes. For

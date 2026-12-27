@@ -516,7 +516,7 @@ let go =
            sample, which is a Capture as well as this, it has: the next pass,
            which has the samples, then drops this. */
         let z =
-          ProjectorCore.Kind.equal(kind, Probe)
+          ProjectorCore.Kind.shows_samples_per_call(kind)
             ? SampleFocusPerform.set_pending_probe(~kind=Explicit, [id], z)
             : z;
         Ok(z);

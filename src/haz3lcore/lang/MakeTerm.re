@@ -142,18 +142,44 @@ let definition: ((head, list(Any.t))) => option(Exp.t => Exp.term) =
      right: the form is then read by its own case, or as a hole, and its
      item is parsed with its body. */
   | _ => None;
+let item_of_exp = (e: Exp.t): Mod.t =>
+  IdTagged.derived(~salt="mod-exp", Exp.rep_id(e), ModExp(e): Mod.term);
+let cross_sort_item = kid => item_of_exp(cross_sort_hole(Exp.hole, kid));
 
 /* Flatten a module term into a list of module items.
    Module sequences (from semicolons) are stored as MultiHole([Mod(m1), Mod(m2)])
    during parsing and need to be flattened into a proper list for Module(items).
    Non-Mod children (from broken parse states during editing) are wrapped as
-   module items to isolate breakage — valid items keep their statics. A
-   wrapped expression shares its ids with the item (a stray child's gets
-   one derived from it), so the member keeps its outline row across
-   parses */
-let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
+   module items to isolate breakage — valid items keep their statics. Only
+   those made here need registering. Re-registering an unchanged member
+   would give its ids two owners when the enclosing frame is replaced. */
+let rec flatten_mod =
+        (~register: Mod.t => unit=ignore, m: Mod.t): list(Mod.t) =>
   switch (m.term) {
-  | MultiHole(kids) => List.concat_map(~f=mod_items_of_any, kids)
+  | MultiHole(kids) =>
+    List.concat_map(
+      kids,
+      ~f=
+        fun
+        | Grammar.Mod(m) => flatten_mod(~register, m)
+        | kid => {
+            let item: Mod.t =
+              switch (kid) {
+              | Exp({ term: EmptyHole, annotation }) => {
+                  term: EmptyHole,
+                  annotation,
+                }
+              | Exp({ term: Invalid(s), annotation }) => {
+                  term: Invalid(s),
+                  annotation,
+                }
+              | Exp(e) => item_of_exp(e)
+              | other => cross_sort_item(other)
+              };
+            register(item);
+            [item];
+          },
+    )
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
@@ -162,30 +188,6 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   | ModVal(_, _)
   | EmptyHole
   | Invalid(_) => [m]
-  }
-/* the module items of a term parsed where a module was expected */
-and mod_items_of_any = (a: TermBase.Any.t): list(TermBase.Mod.t) =>
-  switch (a) {
-  | Grammar.Mod(m) => flatten_mod(m)
-  | Grammar.Exp({ term: EmptyHole, annotation }) => [
-      {
-        term: EmptyHole,
-        annotation,
-      },
-    ]
-  | Grammar.Exp({ term: Invalid(s), annotation }) => [
-      {
-        term: Invalid(s),
-        annotation,
-      },
-    ]
-  | Grammar.Exp(e) => [Mod.of_exp(e)]
-  | (
-      Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) | Label(_) |
-      Any(_)
-    ) as other => [
-      Mod.of_exp(cross_sort_hole(Exp.hole, other)),
-    ]
   };
 
 /* A module expression absorbs the IDs of its body's MultiHole. Usually
@@ -222,24 +224,20 @@ let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
   | MultiHole(_) when !sig_sequence(s) => [s]
   | MultiHole(kids) =>
-    kids
-    |> List.map(
-         ~f=
-           fun
-           | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
-           | (
-               Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
-               MPat(_) |
-               Label(_) |
-               Any(_)
-             ) as other => [
-               IdTagged.mk_internal(
-                 Any.ids(other),
-                 MultiHole([other]): Sig.term,
-               ),
-             ],
-       )
-    |> List.concat
+    List.concat_map(
+      ~f=
+        fun
+        | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
+        | (
+            Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
+            MPat(_) |
+            Label(_) |
+            Any(_)
+          ) as other => [
+            cross_sort_hole(Sig.hole, other),
+          ],
+      kids,
+    )
   | SigLet(_)
   | SigType(_, _)
   | SigModule(_)
@@ -624,6 +622,33 @@ let hosted_exp = (e: Exp.t): Any.t =>
       secondary: IdTagged.IdTag.empty_secondary,
     },
   });
+
+/* The items of a signature's body. A stray form was in a hole with its ids
+ * (hosted_exp), as an item; flatten_sig puts it into one with an id of its
+ * own, so the ids are the form's again. */
+let split_sig = (body: Sig.t): list(Sig.t) => {
+  let items = flatten_sig(body);
+  List.iter(items, ~f=item =>
+    switch (item.term) {
+    | MultiHole(kids) =>
+      List.iter(kids, ~f=kid
+        /* Restore only the entries masked by the enclosing item. A
+           synthetic label around an expression has no tile of its own. */
+        =>
+          switch (TermMap.find(map^, Any.rep_id(kid))) {
+          | Some(Sig(_)) => map := TermMap.set_all(Any.ids(kid), kid, map^)
+          | _ => ()
+          }
+        )
+    | SigLet(_)
+    | SigType(_, _)
+    | SigModule(_)
+    | EmptyHole
+    | Invalid(_) => ()
+    }
+  );
+  items;
+};
 
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
  *
@@ -1026,22 +1051,49 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
   | heads => List.for_all(~f=is_exp_only_head(~host), heads)
   };
 
+/* Would the reader keep this printed expression whole in a hole of
+   the host sort? Check the root forms, as in all_exp_only. */
+let hosts_expression = (~host, seg: Segment.t) =>
+  try({
+    let roots = Segment.skel(seg) |> Skel.root |> Aba.get_as;
+    let pieces = Array.of_list(seg);
+    List.for_all(roots, ~f=i => is_exp_only_head(~host, head(pieces[i])));
+  }) {
+  | Skel.Nonconvex_segment => false
+  };
+
 /* What an operator joins among the items of a module or a signature: a `?`
    there is a hole of an expression, as the hole that a missing operand leaves
    is. */
-let joined_by_op: list(Any.t) => list(Any.t) =
-  List.map(~f=(kid: Any.t) =>
-    switch (kid) {
-    | Mod({ term: EmptyHole, annotation })
-    | Sig({ term: EmptyHole, annotation }) =>
-      Grammar.Exp({
-        term: EmptyHole,
-        annotation,
-      })
-    | _ => kid
-    }
-  );
-
+let is_exp_kid: Any.t => bool =
+  fun
+  | Exp(_) => true
+  | _ => false;
+let joined_by_op = (~only_exps=false, kids: list(Any.t)) => {
+  let operands =
+    List.map(kids, ~f=kid =>
+      switch (kid) {
+      | Grammar.Mod({ term: EmptyHole, annotation })
+      | Sig({ term: EmptyHole, annotation }) =>
+        Grammar.Exp({
+          term: EmptyHole,
+          annotation,
+        })
+      | _ => kid
+      }
+    );
+  if (only_exps && !List.for_all(operands, ~f=is_exp_kid)) {
+    kids;
+  } else {
+    /* Register changes of sort only when this reading was taken. */
+    List.iter2_exn(kids, operands, ~f=(kid, operand) =>
+      if (!phys_equal(kid, operand)) {
+        map := TermMap.set_all(Any.ids(operand), operand, map^);
+      }
+    );
+    operands;
+  };
+};
 /* A kid at the expected sort, else the kid in a cross-sort hole */
 let exp_kid = (kid: Any.t): Exp.t =>
   switch (kid) {
@@ -1084,17 +1136,6 @@ let typ_kid = (kid: Any.t): Typ.t =>
   | MPat(_)
   | Label(_)
   | Any(_) => cross_sort_hole(Typ.hole, kid)
-  };
-
-/* Would the reader keep this printed expression whole in a hole of
-   the host sort? Check the root forms, as in all_exp_only. */
-let hosts_expression = (~host, seg: Segment.t) =>
-  try({
-    let roots = Segment.skel(seg) |> Skel.root |> Aba.get_as;
-    let pieces = Array.of_list(seg);
-    List.for_all(roots, ~f=i => is_exp_only_head(~host, head(pieces[i])));
-  }) {
-  | Skel.Nonconvex_segment => false
   };
 
 /* What the comma case made a labeled entry is a singleton tuple again where
@@ -1168,7 +1209,7 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
 };
 
 let module_body = (skel, level: level) =>
-  Option.value(ItemSpans.grouped_body(level.pieces, skel), ~default=skel);
+  ItemSpans.grouped_body(level.pieces, skel);
 
 let module_definition: unsorted => option(TermBase.Mod.term) =
   fun
@@ -1527,7 +1568,22 @@ and exp = unsorted => {
 }
 and exp_term: unsorted => (Exp.term, list(Id.t)) = {
   let ret = (tm: Exp.term) => (tm, []);
-  let hole = unsorted => Exp.hole(hole_kids(unsorted));
+  /* An orphan closer can enclose a module definition in expression
+     parens. Keep the whole item, with secondary on the outer hole only. */
+  let hole = (tm: unsorted): Exp.term =>
+    switch (module_definition(tm)) {
+    | Some(item) =>
+      let ids = ids(tm);
+      let m =
+        IdTagged.mk(
+          ~incomplete=get_incomplete(ids),
+          ids,
+          IdTagged.IdTag.empty_secondary,
+          item,
+        );
+      MultiHole([Mod(m)]);
+    | None => Exp.hole(hole_kids(tm))
+    };
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -1560,16 +1616,16 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | (F(Compound(ModBody)), [Mod(body)]) =>
         let ids = module_body_ids(body);
         adopted_ids := ids @ adopted_ids^;
-        (Module(flatten_mod(body)), ids);
+        let register = item =>
+          map := TermMap.set_all(IdTagged.ids(item), Mod(item), map^);
+        (Module(flatten_mod(~register, body)), ids);
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
       | (F(Compound(ModBody)), [Sig(body)]) =>
         /* A signature's braces where an expression goes (`1 : w { x } + 2`):
            each item is one of the module, as a hole; see the cross-sort parens
            case, and the module's above for the ids of the `;`s. */
         let items =
-          List.concat_map(flatten_sig(body), ~f=s =>
-            mod_items_of_any(Sig(s))
-          );
+          List.map(split_sig(body), ~f=s => cross_sort_item(Sig(s)));
         let ids = sig_sequence(body) ? body.annotation.ids : [];
         adopted_ids := ids @ adopted_ids^;
         (Module(items), ids);
@@ -1655,21 +1711,6 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     | _ => ret(hole(tm))
-    }
-  /* An orphan closer can enclose a module definition in expression
-     parens. Keep the whole item, with secondary on the outer hole only. */
-  | Pre(([(id, (F(Compound(ModLet | ModType | ModuleMod)), _))], []), _) as tm =>
-    switch (module_definition(tm)) {
-    | Some(item) =>
-      let m =
-        IdTagged.mk(
-          ~incomplete=get_incomplete([id]),
-          [id],
-          IdTagged.IdTag.empty_secondary,
-          item,
-        );
-      ret(MultiHole([Mod(m)]));
-    | None => ret(hole(tm))
     }
   | Pre(tiles, Exp(r)) as tm =>
     switch (tiles) {
@@ -1921,6 +1962,8 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
               ~any=p => Pat(p),
             );
           (ListLit(List.map(~f=element, ps)), ids);
+        /* Only a tuple's commas separate elements, so a body of any other
+           form is the one element */
         | term => ret(ListLit([term]))
         };
       | (F(Tok(t)), []) when is_hole_label(t) =>
@@ -2062,11 +2105,25 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
-      /* Only the separators of a sequence belong to the braces.
-         A gap within a single item keeps its own ids. */
-      let ids = sig_sequence(body) ? body.annotation.ids : [];
-      adopted_ids := ids @ adopted_ids^;
-      (Sig(Open(flatten_sig(body))), ids);
+      /* SigBody: parse signature body, similar to ModBody in exp_term */
+      switch (body.term) {
+      /* A sequence's ids are its `;`s, which the signature prints. A
+         body that is one hole (an operator's, or a stranded
+         expression's) keeps its ids for itself. */
+      | MultiHole(kids)
+          when
+            Option.is_none(body.annotation.lexeme)
+            && List.for_all(kids, ~f=kid => Option.is_some(Any.is_sig(kid))) =>
+        let ids = body.annotation.ids;
+        adopted_ids := ids @ adopted_ids^;
+        (Sig(Open(split_sig(body))), ids);
+      | MultiHole(_) => ret(Sig(Open(split_sig(body))))
+      | SigLet(_)
+      | SigType(_)
+      | SigModule(_)
+      | Invalid(_)
+      | EmptyHole => ret(Sig(Open([body])))
+      }
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
        * table-driven via BaseAtom (see Language.BaseAtom.table) */
@@ -2398,6 +2455,20 @@ and sig_term: unsorted => TermBase.Sig.term = {
     | Some(op) =>
       set_lexeme(op);
       Sig.hole(joined_by_op(kids));
+    /* A gap can join a stranded expression to an explicit `?`, now
+       molded as a signature item. Keep the operands of that one broken
+       expression together. A declaration or a semicolon still splits it. */
+    | None
+        when
+          List.exists(kids, ~f=is_exp_kid)
+          && List.for_all(
+               root_heads(tm),
+               ~f=
+                 fun
+                 | F(Tok(" ")) => true
+                 | _ => false,
+             ) =>
+      Sig.hole(joined_by_op(~only_exps=true, kids))
     | None => Sig.hole(kids)
     };
   };
@@ -2550,7 +2621,8 @@ and rul = (unsorted): Rul.t => {
   };
   switch (e.term, rules_of(unsorted)) {
   | (MultiHole(_), Some(rules)) => mk(rules, ids(unsorted))
-  /* No rule tiles. Rul.ids falls back to the scrutinee. */
+  /* No rule tiles to adopt. Rul.ids uses the scrutinee's ids when
+     asked for the ids of rules without delimiters. */
   | _ => mk(Rules(e, []), [])
   };
 }
@@ -2659,6 +2731,20 @@ and unsorted_in =
          => (Piece.id(p), (head(p), tile_kids(p))));
 
   let (l_sort, r_sort) = sides(root);
+  /* In a derivation, an operator that stands in for the rest of a delimiter
+     (the `-` of `->`) makes no term, only parts. A part without a form at its
+     sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
+     as (Segment.remold_stray): read as a pattern, nothing would be left. */
+  let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
+    switch (Aba.first_a(root), s) {
+    | (Tile(t), Drv(_))
+        when
+          Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
+          && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
+      Drv(Exp)
+    | _ => s
+    };
+
   switch (skel) {
   | Op(_) => Op(tiles)
   | Pre(_, r) =>
@@ -2669,8 +2755,8 @@ and unsorted_in =
   | Post(l, _) => Post(visit(l_sort, l), tiles)
   | Bin(l, _, r) =>
     let ((rs, r), (ls, l)) = binary_operands(l_sort, l, r_sort, r);
-    let r = visit(rs, r);
-    let l = visit(ls, l);
+    let r = visit(operand_sort(rs, r), r);
+    let l = visit(operand_sort(ls, l), l);
     Bin(l, tiles, r);
   };
 };
@@ -2917,18 +3003,23 @@ module Incr = {
   let full_analyzed = ref(0);
   let terms_added = ref(0);
 
+  /* Each item is read in isolation. Its two temporary operands are
+     removed before combining the item maps (scrub), and the terminal
+     expression must supply its own body. Neither id can escape into the
+     program. Computing a UUID from every delimiter dominated a cold read. */
+  let head_grout = Id.mk_str("MakeTerm: temporary head");
+  let body_grout = Id.mk_str("MakeTerm: temporary body");
+
   /* At a cut after in or ; the right operand belongs to the next
      item. Supply the stand-in before building the skeleton. Trying
      without it first would throw once per definition on a paste.
      As with an affix at the caret, trailing trivia has no shape. */
   let read_item = (~masks, ~hooks, ~parsed_operand=?, pieces: Segment.t, read) => {
-    let id = () =>
-      switch (List.last(pieces)) {
-      | Some(p) => Id.derive(~salt="body-grout", Piece.id(p))
-      | None => raise(Unparseable_item("empty item"))
-      };
+    if (List.is_empty(pieces)) {
+      raise(Unparseable_item("empty item"));
+    };
     let (ps, hole) =
-      switch (Segment.end_hole(~id, pieces)) {
+      switch (Segment.end_hole(~id=() => body_grout, pieces)) {
       | None => (pieces, None)
       | Some(hole) => (pieces @ [hole], Some(Piece.id(hole)))
       };
@@ -3004,7 +3095,7 @@ module Incr = {
     let (pieces, head) =
       switch (lead_sep(pieces)) {
       | Some((trivia, sep, rest)) =>
-        let id = Id.derive(~salt="head-grout", Piece.id(sep));
+        let id = head_grout;
         (
           trivia @ [Piece.Grout(Grout.mk(~id, Convex)), sep, ...rest],
           [id],
@@ -3142,7 +3233,7 @@ module Incr = {
   };
 
   type expression =
-    | Definition(Exp.t, Exp.t => Exp.t)
+    | Definition(Exp.t => Exp.t)
     | Parsed(Exp.t, option(Id.t))
     | Member;
 
@@ -3157,7 +3248,7 @@ module Incr = {
       switch (definition(t)) {
       | Some(bind) =>
         let finish = surface(~lexeme=None, [id]);
-        Definition(body, b => finish(bind(b)));
+        Definition(b => finish(bind(b)));
       | None => parse()
       }
     /* Any item can be parsed with its stand-in and grafted later. The case
@@ -3359,10 +3450,11 @@ module Incr = {
         ~f=((body, terms), (_, item)) => {
           let (term, path) =
             switch (item.f_exp, body) {
-            | (Definition(hole, bind), body) =>
-              let e = bind(Option.value(body, ~default=hole));
+            | (Definition(bind), Some(body)) =>
+              let e = bind(body);
               (e, [e]);
-            | (Parsed(term, _), None) => (term, [])
+            | (Parsed(term, None), None) => (term, [])
+            | (Definition(_) | Parsed(_, Some(_)), None) => raise(Recompose)
             | (Parsed(term, Some(id)), Some(body)) =>
               graft_at(id, body, term)
             | (Parsed(_, None), Some(_))

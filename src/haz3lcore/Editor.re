@@ -40,6 +40,14 @@ module Model = {
     syntax: CachedSyntax.init(~root, zipper),
   };
 
+  /* A copy to live beside the original: its pieces have fresh ids, and a
+     completion that was not accepted stays behind. */
+  let refresh_ids = (model: t): t =>
+    mk(
+      Zipper.refresh_ids(Buffer.buffer_clear(model.state.zipper)),
+      ~root=model.root,
+    );
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     root: Sort.t,
@@ -202,7 +210,9 @@ module Update = {
       | Project(SetModel(_, kind, _, _) | ResetModel(_, kind, _))
           when !ProjectorCore.Kind.is_refractor(kind) =>
         CachedSyntax.mark_old(syntax)
-      /* others that change the code are edits, for which `calculate` does it */
+      /* A second action can reach calculate first, without the edit
+         flag. The syntax still belongs to the previous zipper. */
+      | _ when Action.is_edit(a) => CachedSyntax.mark_old(syntax)
       | _ => syntax
       };
 

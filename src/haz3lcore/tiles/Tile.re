@@ -18,7 +18,12 @@ let same_shape = ({ id: _, form, sort, shards, children: _ }: t, other: t) =>
 let label = (t: t): FormLabel.t => Form.label_of(t.form);
 let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
 let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;
-let arity = (t: t): int => List.length(label(t));
+let arity = (t: t): int =>
+  switch (t.form) {
+  | Tok(_)
+  | TokInfix(_) => 1
+  | Compound(_) => List.length(label(t))
+  };
 let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
 /* The token of a single-token tile */
 let single_token = (t: t): option(Token.t) =>
@@ -117,8 +122,17 @@ let is_body_introducing_shard = (shard: t): bool =>
 
 let is_complete = (t: t) => arity(t) == List.length(t.shards);
 
-let l_shard = t => OptUtil.get_or_raise(Empty_tile, List.hd(t.shards));
-let r_shard = t => OptUtil.get_or_raise(Empty_tile, List.last(t.shards));
+let l_shard = t =>
+  switch (t.shards) {
+  | [] => raise(Empty_tile)
+  | [first, ..._] => first
+  };
+let r_shard = t =>
+  switch (t.shards) {
+  | [] => raise(Empty_tile)
+  | [only] => only
+  | [_, ...rest] => List.last_exn(rest)
+  };
 
 let has_end = (d: Direction.t, t) =>
   switch (d) {
@@ -126,10 +140,10 @@ let has_end = (d: Direction.t, t) =>
   | Right => r_shard(t) == arity(t) - 1
   };
 
-/* A missing = leaves a member's binder open, but only until its
-   semicolon. The following member starts in Mod, even on the same line. */
+/* A missing separator leaves the binder open only until its semicolon.
+   The next member starts in the enclosing Mod or Sig, even on the same line. */
 let open_member_name = (t: t) =>
-  Sort.equal(t.sort, Mod)
+  Sort.is_member_list(t.sort)
   && !has_end(Right, t)
   && Form.is_member_label(label(t));
 
@@ -166,12 +180,15 @@ let map_children = (f: Base.segment => Base.segment, t: t): t => {
 
 /* Where a delimiter is missing, a child has the sort of the slot that it
    starts in, as for Segment.remold. */
-let sorted_children = (t: t) => {
-  let mold = mold(t);
-  Aba.mk(t.shards, t.children)
-  |> Aba.aba_triples
-  |> List.map(~f=((l, child, _)) => (Mold.child_sort(mold, l), child));
-};
+let sorted_children = (t: t) =>
+  switch (t.children) {
+  | [] => []
+  | [_, ..._] =>
+    let mold = mold(t);
+    Aba.mk(t.shards, t.children)
+    |> Aba.aba_triples
+    |> List.map(~f=((l, child, _)) => (Mold.child_sort(mold, l), child));
+  };
 
 let contained_children = (t: t): list((t, Base.segment, t)) =>
   Aba.mk(t.shards, t.children)

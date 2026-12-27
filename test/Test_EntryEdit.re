@@ -274,6 +274,14 @@ let laws = (root: Sort.t) => {
         ~without=seed mod 2 == 0 ? gone : [],
         tokens,
       );
+    /* Include a member without braces and members omitted from the
+       signature. As in unfinished_members, each occupies one line. */
+    let src =
+      seed mod 10 == 3 || seed mod 10 == 4
+        ? "module M : { type T"
+          ++ (seed mod 2 == 0 ? "" : " = Int")
+          ++ "; let x : T } = {\n  module N = A;\n  type T = Int;\n  let extra = 1;\n  let x = extra\n} in\nM.x"
+        : src;
     mod_root
       ? String.substr_replace_all(src, ~pattern="} in", ~with_="};") : src;
   };

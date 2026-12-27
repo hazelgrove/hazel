@@ -27,6 +27,11 @@ type output =
   | OSpace
   | ONewline;
 let layout: (int, int, list((int, mode, doc))) => list(output);
+/* None when the proposed layout of unfinished code fails its reading
+   or stability check. prettify keeps the original segment in that case. */
+let try_prettify:
+  (~root: Sort.t, ~width: int=?, ~settings: settings=?, Segment.t) =>
+  option(Segment.t);
 /* [root]: the sort at which the program is read */
 let prettify:
   (~root: Sort.t, ~width: int=?, ~settings: settings=?, Segment.t) => Segment.t;

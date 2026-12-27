@@ -1554,7 +1554,7 @@ let no_extra_slices = ((moves, interval)) => {
                 cell(page).result,
               );
             let hidden = () =>
-              if (!List.is_empty(progress())) {
+              if (!Util.Id.Map.is_empty(progress())) {
                 fail("showed progress before the check");
               };
             hidden();
@@ -1565,7 +1565,7 @@ let no_extra_slices = ((moves, interval)) => {
               };
               page.receive();
               settle(page);
-              if (i == 1 && List.is_empty(progress())) {
+              if (i == 1 && Util.Id.Map.is_empty(progress())) {
                 fail("missing progress after the check");
               };
               act(

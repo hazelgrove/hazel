@@ -83,7 +83,7 @@ let mk_data =
        )
        |> Option.map(~f=measurement => (id, entry, measurement))
      )
-  |> ProjectorView.filter_by_visibility(visible, _, ((id, _, measurement)) =>
+  |> Globals.VisibleRows.filter(visible, _, ((id, _, measurement)) =>
        Option.equal(Id.equal, tail, Some(id))
          ? (measurement.origin.row, Int.max_value)
          : row_range(

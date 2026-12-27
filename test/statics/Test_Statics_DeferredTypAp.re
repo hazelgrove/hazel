@@ -366,6 +366,10 @@ let tests = (
       `Quick,
       () => {
         no_errors("hole callee", "let x : ?(Int, _) = 1 in x");
+        no_errors(
+          "recursive hole callee",
+          "let x : (rec R -> ?)(_) = 1 in x",
+        );
         check_marks(
           "free callee: only the free variable",
           [TypFreeTypeVariable("L")],

@@ -33,3 +33,4 @@ let literal: int => string;
 let local_body: int => string;
 let member_function: int => string;
 let definition: (definition, int) => string;
+let function_calls: (unit => unit) => int;

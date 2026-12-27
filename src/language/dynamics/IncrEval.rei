@@ -69,7 +69,7 @@ let merge_outbox: (outbox('state), outbox('state)) => outbox('state);
 let copy_descendant_entries:
   (~root_id: Util.Id.t, ~root: Exp.t, ~prev: t('state), t('state)) =>
   t('state);
-let visible_ids: t('state) => list(Util.Id.t);
+let visible_ids: (~finished: t('state), t('state)) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
 let equal_provenance:
   (~same_typ: (Typ.t, Typ.t) => bool, provenance, provenance) => bool;

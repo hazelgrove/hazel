@@ -264,6 +264,27 @@ let label_fits_after = (shape: Nib.Shape.t): bool =>
 let can_be_label = (t: Tile.t): bool =>
   !List.is_empty(Form.remold_candidates(Tile.label(t), Label));
 
+/* A declaration keyword like `let` is no name where it has no form.
+   Decide by its spelling even after remold_stray made it a token, so
+   remolding the same pieces again gives the same result. */
+let is_item_keyword = {
+  /* Ask once per form, not once per token of a paste. */
+  let words =
+    List.filter_map(Form.forms, ~f=((_, def: Form.def)) =>
+      switch (def.label) {
+      | [word]
+          when Token.is_keyword(word) && Form.is_member_label(def.label) =>
+        Some(word)
+      | _ => None
+      }
+    );
+  (t: Tile.t) =>
+    switch (Tile.label(t)) {
+    | [word] => List.mem(words, word, ~equal=String.equal)
+    | _ => false
+    };
+};
+
 /* How many times a tile was remolded, for the performance budgets. */
 let tiles_remolded = ref(0);
 let pieces_searched = ref(0);
@@ -555,15 +576,9 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
       };
     with_form(t, form, sort);
   };
-  /* The `let` that is all of a signature item's form is no name where it has no
-     form: the pattern before it ends there. By its text and not by its present
-     form, which depends on where it was typed. */
-  let is_item_keyword =
-    switch (Tile.label(t)) {
-    | [word] => Token.is_keyword(word) && Form.is_member_label([word])
-    | _ => false
-    };
-  switch (is_item_keyword ? [] : Form.remold_candidates(Tile.label(t), s)) {
+  switch (
+    is_item_keyword(t) ? [] : Form.remold_candidates(Tile.label(t), s)
+  ) {
   /* No form for this label in s: a tile with its first shard takes a compound
      form of s spelled by its present shards. (A lone `=` must not become the
      labeled-tuple `=` of a `let` that has lost it.) */
@@ -596,12 +611,30 @@ and subsort_of = (sort: Sort.t): list(Sort.t) =>
    (the `>` of `1 : [a > b]`), is the expression it would be on its own,
    whatever it was molded as when typed. One that is no expression's either
    (`|`, or the `->` of `(1 : a) -> b`) gets the mold of a tile read there.
-   So its mold depends on the text and not on the order of the keystrokes. */
-and remold_stray = (shape, t: Tile.t): Tile.t =>
-  switch (remold_tile(Exp, shape, t)) {
+   So its mold depends on the text and not on the order of the keystrokes.
+   In a derivation, IN_DRV, that is an expression of a derivation if it can be:
+   a malformed part of one keeps no others (Any.drv_hole). */
+and remold_stray = (~in_drv=false, ~in_module=false, shape, t: Tile.t): Tile.t =>
+  switch (
+    List.find_map(
+      in_drv ? [Sort.Drv(Exp), Exp] : [Exp],
+      ~f=remold_tile(_, shape, t),
+    )
+  ) {
   | Some(t) => t
   | None =>
-    let (form, sort) = Form.classify_label(Exp, Tile.label(t));
+    /* A signature's one-piece keyword may open a longer expression.
+       Losing the braces around `module M : S` leaves the first shard
+       of `module ... = ... in`, just as typing it here would. In a module
+       body leave the keyword free to pair with its own equals sign. */
+    let label = Tile.label(t);
+    let label =
+      switch (label) {
+      | [word] when !in_module && is_item_keyword(t) =>
+        fst(Form.Expansion.get(Exp, word))
+      | _ => label
+      };
+    let (form, sort) = Form.classify_label(Exp, label);
     with_form(t, form, sort);
   }
 /* What follows an unfinished form is its child, also after a stray one:
@@ -630,7 +663,13 @@ and remold_template = (sort: Sort.t, acc: t, shape, seg: t): t => {
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       /* Such as a `let` typed after a derivation whose `end` is missing. */
-      | None => remold_after_tile(sort, acc, remold_stray(shape, t), tl)
+      | None =>
+        remold_after_tile(
+          sort,
+          acc,
+          remold_stray(~in_drv=true, shape, t),
+          tl,
+        )
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(sort, acc, t, tl)
       | Some(t) =>
@@ -1055,6 +1094,14 @@ and remold_exp = (acc: t, shape, seg: t): t =>
       }
     }
   }
+/* The semicolon after an unfinished name belongs to the member
+   list. In particular the let after a signature's "type T;" is
+   another signature item, not an expression in T's pattern. */
+and remold_member_name = (resume, acc, t: Tile.t, tail) => {
+  let (name, rest) = split_member_name(tail);
+  let acc = remold_after_tile(t.sort, acc, t, name);
+  resume(acc, Nib.Shape.Convex, rest);
+}
 and remold_mod = (acc: t, shape, seg: t): t =>
   switch (seg) {
   | [] => acc
@@ -1074,17 +1121,19 @@ and remold_mod = (acc: t, shape, seg: t): t =>
            `remold_exp_uni` always takes this tile. */
         switch (remold_tile(Exp, shape, t)) {
         | None when !is_unmolded(t) =>
-          remold_after_tile(Mod, acc, remold_stray(shape, t), tl)
+          remold_after_tile(
+            Mod,
+            acc,
+            remold_stray(~in_module=true, shape, t),
+            tl,
+          )
         | None
         | Some(_) =>
           let (acc, shape, rest) = remold_exp_uni(acc, shape, seg, [Mod]);
           remold_mod(acc, shape, rest);
         }
       | Some(t) when Tile.open_member_name(t) =>
-        let (name, rest) = split_member_name(tl);
-        let acc = remold_after_tile(Mod, acc, t, name);
-        /* Only a semicolon can follow, with its one Mod mold. */
-        remold_mod(acc, Convex, rest);
+        remold_member_name(remold_mod, acc, t, tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(Mod, acc, t, tl)
       | Some(t) =>
@@ -1125,6 +1174,8 @@ and remold_sig = (acc: t, shape, seg: t): t =>
         /* Only a signature needs this: an expression in one (`{ f(x) }`),
            which has no place there but should not gain a hole. */
         remold_after_tile(Sig, acc, remold_stray(shape, t), tl)
+      | Some(t) when Tile.open_member_name(t) =>
+        remold_member_name(remold_sig, acc, t, tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(Sig, acc, t, tl)
       | Some(t) =>
@@ -1288,7 +1339,7 @@ let last_unclosed = (pre: t) => {
 };
 
 /* The last member head in `pre` with a name that ends, in `pre` or in the `seg`
-   after it. What follows that end is in Mod again, also where the name left a
+   after it. What follows that end is at member level again, also where the name left a
    form open (`let f(x; let y = 2`). With the head are what stands before it, in
    reverse order, and what follows it in `pre`. */
 let last_ended_name = (pre: t, seg: t): option((t, Tile.t, t)) => {
@@ -1333,7 +1384,7 @@ let remold_after = (~owed, pre: t, seg: t, s: Sort.t): t => {
     | Some((outside, head, after)) => (
         [Piece.Tile(head), ...after],
         Nib.Shape.concave(),
-        Sort.Mod,
+        head.sort,
         owed_after(~owed, outside),
       )
     | None =>
@@ -1428,7 +1479,11 @@ module Trim = {
     List.map(secondaries(trim), ~f=Piece.secondary);
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
-  let strip_grout = (trim: t): t => Aba.mk([secondaries(trim)], []);
+  let strip_grout = (trim: t): t =>
+    switch (trim) {
+    | (_, []) => trim
+    | _ => Aba.mk([secondaries(trim)], [])
+    };
 
   // postcond: result is either <ws> or <ws,g,ws'>
   let merge = ((wss, gs) as trim: t): t => {
@@ -1478,10 +1533,16 @@ module Trim = {
       };
     };
 
+  /* Between most pairs of tiles there is no grout. The trim is already
+     one run of secondary, with no spaces to redeem or runs to join. */
   let to_seg = (trim: t) =>
-    trim
-    |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
-    |> List.concat;
+    switch (trim) {
+    | ([ws], []) => List.map(ws, ~f=Piece.secondary)
+    | _ =>
+      trim
+      |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
+      |> List.concat
+    };
 };
 
 let rec regrout = (bounds, seg) => regrout_with(bounds, seg)
@@ -1934,7 +1995,15 @@ let set_free = (~before: t=[], ~opened: list(Id.t), seg: t, sort: Sort.t): t => 
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
   let freed = ref(false);
   let next_sort = (sort, t: Tile.t) =>
-    is_unmolded(t) ? sort : snd(Tile.nibs(t)).sort;
+    /* A dot takes just one label (remold_label_uni). Keep the surrounding
+       sort across both, so the = after T.a can stand alone when module
+       becomes modules. */
+    if (is_unmolded(t)) {
+      sort;
+    } else {
+      let right = snd(Tile.nibs(t)).sort;
+      Sort.equal(right, Label) ? sort : right;
+    };
   let rec go = (opened, sort, acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
@@ -2234,14 +2303,31 @@ let root_id_opt = (seg: t): option(Id.t) =>
   | exception Skel.Nonconvex_segment => None
   };
 
-let rec deep_tile_complete = (seg: t): bool =>
-  List.for_all(
-    ~f=
-      t =>
-        Tile.is_complete(t)
-        && List.for_all(~f=deep_tile_complete, t.children),
-    tiles(seg),
-  );
+/* Whether `f` holds of a piece, in the tiles' children too. */
+let exists_deep = (~f: Piece.t => bool) => {
+  let rec search = (pieces: t) =>
+    switch (pieces) {
+    | [] => false
+    | [p, ...rest] =>
+      f(p)
+      || (
+        switch (p) {
+        | Tile({ children: [child], _ }) => search(child)
+        | Tile(t) => List.exists(t.children, ~f=search)
+        | Grout(_)
+        | Projector(_)
+        | Secondary(_) => false
+        }
+      )
+      || search(rest)
+    };
+  search;
+};
+
+let deep_tile_complete = {
+  let has_incomplete = exists_deep(~f=p => !Piece.is_complete(p));
+  seg => !has_incomplete(seg);
+};
 
 let mk_duo = (sort: Sort.t, seg: t): Piece.t =>
   Piece.mk_tile(Form.parens_form(sort), [seg]);
@@ -2429,37 +2515,47 @@ let is_padded = (seg: t): bool =>
   };
 
 module IDs = {
-  /* Assign new ids for every piece in segment */
-  let rec replace = (seg: t): t => List.map(~f=replace_piece, seg)
-  and replace_piece = (~id=?, p: Piece.t): Piece.t => {
-    let id = Option.value(~default=Id.mk(), id);
-    switch (p) {
-    | Tile(t) =>
-      Tile({
-        ...t,
-        children: List.map(~f=replace, t.children),
-        id,
-      })
-    | Grout(grout) =>
-      Grout({
-        ...grout,
-        id,
-      })
-    | Secondary(w) =>
-      Secondary({
-        ...w,
-        id,
-      })
-    | Projector(p) =>
-      /* Need to keep projector and contained piece id in-sync */
-      let id = Id.mk();
-      let syntax = replace_piece(~id, p.syntax);
-      Projector({
-        ...p,
-        syntax,
-        id,
-      });
-    };
+  /* Assign new ids for every piece in segment, one new id for each old one:
+     pieces that shared an id (the shards of an unfinished form, a projector
+     and its syntax) still do. Also returns the renaming. */
+  let replace = (seg: t): (t, Id.Map.t(Id.t)) => {
+    let renaming = ref(Id.Map.empty);
+    let fresh = id =>
+      switch (Id.Map.find(renaming^, id)) {
+      | Some(id) => id
+      | None =>
+        let new_id = Id.mk();
+        renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
+        new_id;
+      };
+    let rec segment = (seg: t): t => List.map(~f=piece, seg)
+    and piece = (p: Piece.t): Piece.t =>
+      switch (p) {
+      | Tile(t) =>
+        Tile({
+          ...t,
+          children: List.map(~f=segment, t.children),
+          id: fresh(t.id),
+        })
+      | Grout(grout) =>
+        Grout({
+          ...grout,
+          id: fresh(grout.id),
+        })
+      | Secondary(w) =>
+        Secondary({
+          ...w,
+          id: fresh(w.id),
+        })
+      | Projector(p) =>
+        Projector({
+          ...p,
+          syntax: piece(p.syntax),
+          id: fresh(p.id),
+        })
+      };
+    let seg = segment(seg);
+    (seg, renaming^);
   };
 
   /* Unlike Segment.ids, descend into a projector's syntax too. */

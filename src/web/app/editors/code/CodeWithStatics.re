@@ -399,7 +399,7 @@ module View = {
               ~settings=globals.settings,
               ~shape_map,
               ~refractor_rows,
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               ~term_data,
               ~info_map,
               ~buffer_ids=
@@ -420,7 +420,7 @@ module View = {
       Arms.Errors.of_ids(
         ~refine_sort,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -436,7 +436,7 @@ module View = {
         ~refine_sort,
         ~is_warning=true,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -447,7 +447,7 @@ module View = {
       );
     let container_classes =
       ["code-container"]
-      @ (globals.meta_down ? ["meta-down"] : [])
+      @ (globals.live.meta_down ? ["meta-down"] : [])
       @ (globals.settings.show_row_lines ? ["show-row-lines"] : [])
       /* the cell the viewport-culling range is measured on
          (JsUtil.code_viewport_geometry) */

@@ -490,6 +490,52 @@ let item_programs = (~root): array(string) => {
         option_program(~root),
         "let m = (length=1, x=2)" ++ sep ++ "\nm.le",
         outer("  type T = Int", "let x : M.T = 1" ++ sep ++ "\nx + x"),
+        "let get = fun (m : { let x : Int }) -> m.x"
+        ++ sep
+        ++ "\nlet b = get({ let h = 1; let x = h })"
+        ++ sep
+        ++ "\nb + 1",
+        "module A : { type T = ?; let x : T } = { type T = Int; let x = 1 }"
+        ++ sep
+        ++ "\nmodule B = A"
+        ++ sep
+        ++ "\nlet m = if true then A else B"
+        ++ sep
+        ++ "\nlet f = fun a -> a"
+        ++ sep
+        ++ "\n(f(m), m.x)",
+        /* A second path to an unfinished type, including after the first
+           name is rebound. The paths meet in annotations and uses. */
+        "module M : { let x : Int } = { type T = Int; let x : T = 1 }"
+        ++ sep
+        ++ "\nmodule N = M"
+        ++ sep
+        ++ "\nlet a : N.T = M.x"
+        ++ sep
+        ++ "\na",
+        "module M : { type T; let x : T } = { type T = Int; let x = 1; let extra = 2 }"
+        ++ sep
+        ++ "\nmodule N = M"
+        ++ sep
+        ++ "\nlet y : M.T = N.x"
+        ++ sep
+        ++ "\n(y, N.extra)",
+        "module M = { type T = Int; let x = 1 }"
+        ++ sep
+        ++ "\nmodule N = M"
+        ++ sep
+        ++ "\nmodule M = { type T = Bool; let x = true }"
+        ++ sep
+        ++ "\nlet y : N.T = N.x"
+        ++ sep
+        ++ "\n(y, M.x)",
+        "module M : { type T = Int; let x : T } = { type T = Int; let x = 1; let y = 2 }"
+        ++ sep
+        ++ "\nmodule N = M"
+        ++ sep
+        ++ "\nlet a : N.T = M.x"
+        ++ sep
+        ++ "\na + N.x",
       |],
       programs_with_tests(~root),
     );
@@ -666,6 +712,12 @@ let splices = (n, direction) => {
     },
   ];
 };
+let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {
+  let actions =
+    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken))) @ edits;
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, source));
+  (actions, List.fold_left(~f=apply, ~init=z, actions));
+};
 
 /* The text without the spaces that holes owe (Grout.spaces). Those are what the
    user typed where a hole stands now, for the editor to give back when the hole
@@ -674,6 +726,10 @@ let print_g = (seg: Segment.t): string =>
   Segment.without_owed_spaces(seg)
   |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
+let complete = seg => {
+  let (completed, masks) = MakeTerm.semantic_segment(~root=Exp, seg);
+  (masks, completed);
+};
 let roundtrips = (~previous=?, seg: Segment.t): bool => {
   let (completed, masks) = MakeTerm.semantic_segment(~root=Exp, seg);
   let term =
@@ -783,6 +839,8 @@ let label_chars =
     List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
     @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
   );
+/* Edits for [edited]: text is typed and deleted around the caret, and parts are
+   selected and wrapped. */
 let label_edit = (n: int): list(Action.t) => {
   let k = n / 14;
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
@@ -805,6 +863,10 @@ let label_edit = (n: int): list(Action.t) => {
   | _ => [Destruct(Local(d, ByChar))]
   };
 };
+
+let show_actions = actions =>
+  String.concat(~sep=", ", List.map(actions, ~f=Action.show));
+
 let fuzz_labels =
   QCheck.Test.make(
     ~name="editor-action fuzz: a tile molded as a label is read as one",
@@ -829,7 +891,7 @@ let fuzz_labels =
         QCheck.Test.fail_reportf(
           "%s, after %s: `%s` has %s",
           label_programs[start],
-          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+          show_actions(actions),
           EditingPrelude.print_seg(Zipper.zip(final)),
           String.concat(~sep="; ", tiles),
         )
@@ -981,21 +1043,13 @@ let replay_case = (name, ns) =>
    and comments the user typed beside it are. The caret first steps past the
    empty program's hole, so the text lands between that hole and the closer. */
 let beside_implied_hole = (name, text) =>
-  Alcotest.test_case(
+  actions_case(
     name,
-    `Quick,
-    () => {
-      let z =
-        text
-        |> String.to_list
-        |> List.map(~f=c => Action.Insert(String.make(1, c)))
-        |> List.fold_left(
-             ~f=apply,
-             ~init=apply(Zipper.init(), Move(Local(Right, ByChar))),
-           );
-      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      Alcotest.(check(bool))(name, true, roundtrips(seg));
-    },
+    [
+      Move(Local(Right, ByChar)),
+      ...String.to_list(text)
+         |> List.map(~f=c => Action.Insert(String.make(1, c))),
+    ],
   );
 
 /* A text whose characters are typed in the order given by their places in it,
@@ -2228,13 +2282,14 @@ let split_form_regressions = {
           @ [Act(Select(Resize(Line(Left)))), insert("{")],
         ~expected="let a = 1 in\n{§let b ¦}= 2 in\na + b",
       ),
-      /* The `(` has the first `)` once the second one is selected. */
+      /* The first closing paren already completes the unit token.
+         Wrapping the spare one must leave that token intact. */
       split_form_case(
         "paren over a closing paren that another replaces",
         ~program="()",
         ~edits=
           left(1) @ [paste(")"), ...select(Right, 1)] @ [insert("(")],
-        ~expected="(?)(?§)¦)",
+        ~expected="()(?§)¦)",
       ),
       split_form_case(
         "edit after undoing a deletion",

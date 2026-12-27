@@ -214,12 +214,18 @@ module Failure = {
     | Cant_project
     | CantPaste
     | CantReparse
+    | CantFormat
     | CantAccept
     | CantIntroduce
     | Entry_edit_failure(EntryEdit.refusal)
     | CantRename(string)
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
+
+  let message =
+    fun
+    | CantFormat => "Hazel couldn't format this program because it might read an unfinished part differently."
+    | err => show(err);
 
   exception Exception(t);
 };

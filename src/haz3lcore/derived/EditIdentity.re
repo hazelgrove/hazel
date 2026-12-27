@@ -91,11 +91,24 @@ let index = (seg: Segment.t): Id.Map.t(Piece.t) => {
   add(Id.Map.empty, seg);
 };
 
-let restore = (before: Segment.t, after: Segment.t): Segment.t => {
+let restore =
+    (~keep_children=_ => false, before: Segment.t, after: Segment.t)
+    : Segment.t => {
   let originals = index(before);
   let rec seg = ps => Util.ListUtil.map_keep(piece, ps)
   and piece = p =>
     switch (Id.Map.find(originals, Piece.id(p))) {
+    | Some(Tile(a) as old)
+        when
+          keep_children(a)
+          && (
+            switch (p) {
+            | Tile(b) => Tile.same_shape(a, b)
+            | Grout(_)
+            | Projector(_)
+            | Secondary(_) => false
+            }
+          ) => old
     | Some(old) when Piece.identical(old, p) => old
     | _ =>
       switch (p) {

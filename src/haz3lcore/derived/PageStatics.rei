@@ -94,4 +94,4 @@ let touched_between:
   ) =>
   CachedStatics.Touched.t;
 /* Expression leaves awaiting a value. Empty for a check-only question. */
-let pending_eval_ids: t => list(Language.Id.t);
+let pending_eval_ids: t => Language.EvalWorklist.t;

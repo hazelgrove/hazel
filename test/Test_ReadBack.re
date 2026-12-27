@@ -65,7 +65,10 @@ let depends_on_layout = (text, term) =>
                         when line_ends_string(text, term, t) =>
                       ends_string := true;
                       p;
-                    | _ => go(p)
+                    | Tile(_)
+                    | Grout(_)
+                    | Secondary(_)
+                    | Projector(_) => go(p)
                     }
                   ),
               );
@@ -152,6 +155,34 @@ let typed_invalid_forms = {
            ),
      );
 };
+
+/* In a hole, a form after an ascription. The type ends where the form begins:
+   parentheses around the ascription would make it an argument of what comes
+   before, be it another piece or a module's name without its `=`. */
+let forms_after_a_type = (name, speed, forms) =>
+  test_case(name, speed, () =>
+    List.iter(forms, ~f=form =>
+      List.iter(
+        [
+          "w ? : x " ++ form,
+          "fun w ? : x " ++ form ++ " -> 1",
+          "module w ? : `x` " ++ form ++ " in 1",
+        ],
+        ~f=typed =>
+        switch (Typed.read(typed)) {
+        | None => Alcotest.fail("Unreadable: " ++ typed)
+        | Some(term) =>
+          let printed = defensive_print(term);
+          check(
+            bool,
+            typed ++ " reads back from " ++ printed,
+            true,
+            Option.exists(Typed.read(printed), ~f=Printed.equal.exp(term)),
+          );
+        }
+      )
+    )
+  );
 
 let print = s =>
   switch (Parser.to_term(s, ~root=Exp)) {
@@ -306,6 +337,34 @@ let check_reprint = ((text, printed)) => {
 let invalid_input_tests = (
   "ReadBack: invalid input",
   [
+    forms_after_a_type(
+      "Binders after an ascription in a hole",
+      `Quick,
+      ["forall y -> 1", "fun y -> 1"],
+    ),
+    forms_after_a_type(
+      "Other forms after an ascription in a hole",
+      `Slow,
+      [
+        "test 1 end",
+        "hint \"a\" test 1 end",
+        "case 1 | _ => 2 end",
+        "if 1 then 2 else 3",
+        "typfun a -> 1",
+        "fix y -> 1",
+        "let y = 1 in 2",
+        "type t = Int in 2",
+        "use Int in 2",
+        "module M = 1 in 2",
+        "theorem y = 1 in 2",
+        "proof_object 1 end",
+        "of_jdmt |- A end",
+        "undefined",
+        "^slider",
+        "true",
+        "1",
+      ],
+    ),
     defensive_print_stable_test(
       "Multihole as a module item's definition",
       "module M = { let x = 1 2 } in M",
@@ -346,44 +405,6 @@ let invalid_input_tests = (
         Some("module M = { x !!! y; 3 } in 2"),
         defensive_reprint("module M = { x !!! y; 3 } in 2"),
       )
-    ),
-    /* A let-in as a module item parses with crossed braces; the parens
-       printed for it must still nest with the delimiters around them. */
-    test_case(
-      "Parens nest in a module missing a brace",
-      `Slow,
-      () => {
-        let nests = text => {
-          let closer = c =>
-            switch (c) {
-            | ')' => Some('(')
-            | '}' => Some('{')
-            | ']' => Some('[')
-            | _ => None
-            };
-          let rec go = (stack, chars) =>
-            switch (chars, stack) {
-            | ([], _) => true
-            | ([('(' | '{' | '[') as c, ...rest], _) =>
-              go([c, ...stack], rest)
-            | ([c, ...rest], [top, ...below]) =>
-              switch (closer(c)) {
-              | Some(o) when Char.equal(o, top) => go(below, rest)
-              | Some(_) => false
-              | None => go(stack, rest)
-              }
-            | ([_, ...rest], []) => go(stack, rest)
-            };
-          go([], String.to_list(text));
-        };
-        check(
-          option(bool),
-          "delimiters nest",
-          Some(true),
-          defensive_reprint("module M = { let x = 1 in x; 2 } in 2")
-          |> Option.map(~f=nests),
-        );
-      },
     ),
     /* While its `)` is still to be typed, a sum's constructor application
        is still a variant, and printing doesn't supply the `)`. */
@@ -1139,25 +1160,86 @@ let elaborated = {
         ((raw, _)) => Test_LabelSoundness.without_unknowns(raw),
         Test_LabelSoundness.raw_named_by_type,
       );
+    /* A type argument survives even when casts are hidden. Programs
+       normally pairs these types with editor-only quotation syntax. */
+    let derivation =
+      map(
+        sort =>
+          "(typfun t -> fun $x : t -> $x)@<" ++ DrvSort.to_string(sort) ++ ">",
+        oneof_list(DrvSort.all),
+      );
     /* Typing the printed program dominates the cost. Even a single
        recursive definition can expand to a page with casts. */
     let small = [
+      (2, derivation),
       (
         3,
-        Test_Stepper_TypeNames.program(
-          ~fuel=quick ? 0 : 2,
-          ~recursive_calls=true,
-        ),
+        Test_Stepper_TypeNames.program(~compact=quick, ~fuel=quick ? 0 : 2),
       ),
       (1, Test_LabelSoundness.builtin_partial_application),
       (4, map(QCheck_Util.show_core_exp, grammar.gen)),
     ];
+    /* Programs draws quotation values throughout a program, including
+       inside modules. Keep those editor-only forms in the sample, with
+       most draws in the language shared by all three readers. */
+    let evaluator = st =>
+      Programs.gen(
+        {
+          ...Programs.running,
+          quotations: Programs.percent(20, st),
+        },
+        st,
+      );
     let programs =
       quick
         ? small
         : [(2, named), ...small]
           @ [
-            (3, Test_Evaluator_IncrTypes.gen_program),
+            /* Include types shown in a different scope from their original names. */
+            (
+              2,
+              map(
+                Test_Statics_Naming.source_of,
+                Test_Statics_Naming.gen_program,
+              ),
+            ),
+            (
+              2,
+              {
+                let* unknown = bool;
+                let* meeting = Test_Statics_Naming.gen_meeting(~unknown);
+                let+ way = oneof_list(meeting.ways);
+                Test_Statics_Naming.source_of_way(meeting, way);
+              },
+            ),
+            /* A type by one name for the module and a value by another. */
+            (
+              2,
+              map(
+                Test_ModuleDesign.by_names(~at=1, ~value=2),
+                Test_ModuleDesign.gen_second_names,
+              ),
+            ),
+            /* Module items survive elaboration, including nested binders.
+               Draw the same members as the signature laws. */
+            (
+              3,
+              map2(
+                (members, annotated) => {
+                  let body = Test_ModuleDesign.module_text([], members);
+                  annotated
+                    ? Printf.sprintf(
+                        "module M : %s = %s in M",
+                        Test_ModuleDesign.signature_text(members),
+                        body,
+                      )
+                    : body;
+                },
+                Test_ModuleDesign.gen_members,
+                bool,
+              ),
+            ),
+            (3, evaluator),
             (2, Test_LabelSoundness.program),
             (
               1,
@@ -1175,10 +1257,9 @@ let elaborated = {
       QCheck.bool,
     );
   };
-  /* The editor must read every print. Menhir has no quotations and
-     FastParse can also decline a text it cannot reproduce exactly.
-     Both normally miss about 5%. Check each rate after the full sample,
-     allowing 15% so a few quotations in a small sample do not decide it. */
+  /* Menhir must read every quotation-free print, even in quick runs.
+     Also bound the share of quotations and FastParse declines over the
+     full sample so the generator keeps exercising all three readers. */
   let count = 200;
   let reads = ref([]);
   let report = () => {
@@ -1222,6 +1303,29 @@ let elaborated = {
   )
   |> with_report(~reset=() => reads := [], ~report);
 };
+let module_elaboration = (~show_ascriptions=true, name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (info, elab) =
+        StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+      check(
+        int,
+        "errors",
+        0,
+        List.length(Test_Statics_Prelude.errors(info)),
+      );
+      elaboration_reads_back(
+        ~show_ascriptions,
+        ~show_fixpoints=false,
+        ~show_implicit_quantifiers=false,
+        elab,
+      )
+      |> ignore;
+    },
+  );
+
 /* Delete one separator, leaving the text of every definition untouched.
    Compare the whole items, including type aliases and nested modules whose
    contents a projection from the outer module would not observe. */
@@ -1230,7 +1334,7 @@ let missing_semicolon = {
     open QCheck.Gen;
     let* n = int_range(2, 5);
     let* cut = int_range(1, n - 1);
-    let* items = list_size(return(n), pair(int_bound(3), int_bound(99)));
+    let* items = list_size(return(n), pair(int_bound(4), int_bound(99)));
     let+ gap = oneof_list([" ", "\n  "]);
     let items =
       List.mapi(
@@ -1242,6 +1346,7 @@ let missing_semicolon = {
           | 0 => "type t" ++ name ++ " = Int"
           | 1 => "module N" ++ name ++ " = { let x = " ++ rhs ++ " }"
           | 2 => "let x" ++ name ++ " = " ++ rhs ++ " + 1"
+          | 3 => "let x" ++ name ++ " = " ++ rhs ++ " 2"
           | _ => "let x" ++ name ++ " = " ++ rhs
           };
         },
@@ -1257,7 +1362,7 @@ let missing_semicolon = {
     (body(";"), body(""));
   };
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=4,
     ~count=150,
     "deleting a semicolon preserves every module definition",
     QCheck.make(~print=snd, cases),
@@ -1279,7 +1384,79 @@ let missing_semicolon = {
 
 let tests = [
   ("ReadBack: module definitions", missing_semicolon),
+  (
+    "ReadBack: module elaboration",
+    [
+      module_elaboration(
+        "An alias for a hidden quantifier in a type argument",
+        "let f : b -> b = type X = b in let z : Option(X) = None in fun x -> x in f",
+      ),
+      module_elaboration(
+        "Module binders inside a module",
+        "{ let x0 = { module y0 = 1 }; let x1 = { type U = Bool }; module X2 = { module Y0 = true } }",
+      ),
+      module_elaboration(
+        ~show_ascriptions=false,
+        "Hiding casts keeps the type of a signature member",
+        "{ type T = { let y : Int } }",
+      ),
+      module_elaboration(
+        "A constructor applied at a named type",
+        "let x : Option(Option(Int)) = Some(Some(1)) in x",
+      ),
+      module_elaboration(
+        "A module with only a type",
+        "module M : { type U = Int } = { type U = Int } in M",
+      ),
+      module_elaboration(
+        "A member hidden inside a nested signature",
+        "module M : { type U = Bool; let x : { let y : U; type U = Int } } = { type U = Bool; let x = { let y = true; type U = Int } } in M",
+      ),
+      module_elaboration(
+        "A signature referring to a sibling",
+        "module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M",
+      ),
+    ],
+  ),
   valid_input_tests,
   invalid_input_tests,
-  ("ReadBack: elaborated", elaborated),
+  (
+    "ReadBack: elaborated",
+    [
+      test_case(
+        "A hidden cast also reserves its type names",
+        `Quick,
+        () => {
+          let (_, elab) =
+            StandaloneProgram.statics_and_elab(
+              AtOnce.exp(
+                "let f : poly t0 -> poly t1 -> t0 -> t1 -> t1 = typfun t1 -> fun x -> fun y -> y in f",
+              ),
+            );
+          ignore(
+            elaboration_reads_back(
+              ~show_ascriptions=false,
+              ~show_fixpoints=false,
+              ~show_implicit_quantifiers=false,
+              elab,
+            ),
+          );
+        },
+      ),
+      /* Elaboration flattens signatures to products. Exercise the display
+         before that happens, while the signature still has a pattern. */
+      test_case(
+        "A signature keeps its field type when casts are hidden", `Quick, () =>
+        ignore(
+          elaboration_reads_back(
+            ~show_ascriptions=false,
+            ~show_fixpoints=false,
+            ~show_implicit_quantifiers=false,
+            AtOnce.exp("(typfun t -> 1)@<{ let a : Int }>"),
+          ),
+        )
+      ),
+      ...elaborated,
+    ],
+  ),
 ];

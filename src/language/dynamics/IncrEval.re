@@ -176,26 +176,32 @@ let copy_descendant_entries =
   acc^;
 };
 
-/* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_program_term rather than using only the map keys. Module
- * items carry surface ids of their own. */
-let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
+/* An entry covers the program below it, including expressions without an
+ * entry of their own. Each entry is rooted at its own id (Info.program),
+ * including inserted casts. Stop at another entry: either this batch walks
+ * it separately or an earlier batch already did. Evaluation publishes a
+ * result after its children, or only the root on reuse: copied descendants
+ * go into the cache, not the stream. */
+let ids_under =
+    (~finished=empty, entries: Id.Map.t(entry('state))): list(Id.t) => {
   let acc = ref([]);
   Id.Map.iter(
     entries,
     ~f=entry => {
-      /* An entry for a let covers the remaining program. Stop where another
-         entry will walk the very same subtree. An id alone is not enough:
-         elaboration can wrap an expression under its own id. */
       let root = entry.prev_program_term;
-      let skip_exp = e =>
+      /* Marshal preserves sharing within a batch. A wrapper under its body's
+         id can cover more than that body. Across batches only program ids
+         survive, so use ProgramEntries' guarantee of one term per entry id. */
+      let skip_exp = e => {
+        let id = Exp.rep_id(e);
         !phys_equal(root, e)
         && (
-          switch (Id.Map.find(entries, Exp.rep_id(e))) {
+          switch (Id.Map.find(entries, id)) {
           | Some(other) => phys_equal(other.prev_program_term, e)
-          | None => false
+          | None => Id.Map.mem(finished.entries, id)
           }
         );
+      };
       Exp.iter_ids(root, ~skip_exp, ~f=ids =>
         acc := [List.hd_exn(ids), ...acc^]
       );
@@ -205,7 +211,8 @@ let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
 };
 
 /* What has a result: the pending-eval worklist drops these. */
-let visible_ids = (incr: t('state)): list(Id.t) => ids_under(incr.entries);
+let visible_ids = (~finished, incr: t('state)): list(Id.t) =>
+  ids_under(~finished, incr.entries);
 
 /* What was not evaluated again: the frozen debug tint paints these. */
 let frozen_ids = (incr: t('state)): list(Id.t) =>

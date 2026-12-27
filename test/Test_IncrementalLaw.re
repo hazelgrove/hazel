@@ -191,26 +191,13 @@ let after_edits = (~root) => {
    that place themselves. */
 let require_settled = (~root, z: Zipper.t) => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let without_grout_ids =
-    Zipper.MapPiece.of_segment(
-      fun
-      | Grout(g) => [
-          Grout({
-            ...g,
-            id: Id.invalid,
-          }),
-        ]
-      | p => [p],
-    );
-  require("molds", same(seg, Segment.remold_deep(seg, root)));
-  let outside = Nib.Shape.concave();
-  require(
-    "holes",
-    same(
-      without_grout_ids(seg),
-      without_grout_ids(Segment.regrout((outside, outside), seg)),
-    ),
-  );
+  /* Typing order checks the same fixed point on text entered one
+     key at a time. Here we start from a loaded program and a warm cache. */
+  switch (Test_TypingOrder.unsettled(~root, seg)) {
+  | None => ()
+  | Some(Stale_molds) => Alcotest.fail("molds")
+  | Some(_) => Alcotest.fail("holes")
+  };
 };
 
 /* Beside the usual edits, the text on which the mold of something further
@@ -417,7 +404,7 @@ let settled_cases = {
       "module M : { module N : { type T; let x : T le } }",
       (0, 47),
       typed("t"),
-      "module M : { module N : { type T=?; let x : T =letin? } }=?in?",
+      "module M : { module N : { type T=?; let x : T  let? } }=?in?",
     ),
   ];
 };
@@ -928,6 +915,7 @@ module Drawn = {
       ~inject=_ => Ui_effect.Ignore,
       ~selected=Some(MainEditor),
       ~mode=Editable,
+      ~lines=true,
       ~cull=false,
       ~result_kind=`StatusLine,
       ce,

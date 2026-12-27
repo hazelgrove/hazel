@@ -358,7 +358,7 @@ let view =
     let bar_width_px = Util.JsUtil.focus_bar_width();
     let available_chars =
       int_of_float(
-        float_of_int(bar_width_px) /. globals.font_metrics.col_width,
+        float_of_int(bar_width_px) /. globals.live.font_metrics.col_width,
       );
     let budget = available_chars - bar_overhead_chars;
 

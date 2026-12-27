@@ -62,7 +62,7 @@ let view = (~globals: Globals.t, ~report, ~cls, node) =>
       Attr.create_hook(
         "drawer",
         Watch.create({
-          height: globals.font_metrics.row_height,
+          height: globals.live.font_metrics.row_height,
           report,
         }),
       ),

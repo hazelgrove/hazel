@@ -710,7 +710,7 @@ module View = {
     [
       CaretDec.view(
         ~measured=syntax.measured,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         z,
       ),
       Arms.Indicated.term(
@@ -718,7 +718,7 @@ module View = {
           (id, mold_out) =>
             PageStatics.refine_sort(~info_map, ~id, mold_out),
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax,
         ~completion,
         z,
@@ -730,11 +730,11 @@ module View = {
       )(
         ~measured=syntax.measured,
         ~shape_map=syntax.shape_map,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         z,
       ),
       Highlight.colors(
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax,
         globals.color_highlights,
       ),
@@ -742,7 +742,7 @@ module View = {
         ~highlights=?
           Option.map(rename, ~f=(r: RenameField.t) => r.highlights),
         ~measured=syntax.measured,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~info_map,
         z,
       ),
@@ -767,7 +767,7 @@ module View = {
                      ? Some(CompletionQuery.padding(z, d)) : None
                  ),
             ~measured=syntax.measured,
-            ~font_metrics=globals.font_metrics,
+            ~font_metrics=globals.live.font_metrics,
             ~caret_pos={
               let p = Zipper.Caret.point(syntax.measured, z);
               Some((p.row, p.col));
@@ -940,12 +940,6 @@ module View = {
       }
     };
 
-  /* ~lines defaults to false here, unlike CellEditor.View.view (which
-     defaults to true and so honours the Line Numbers setting for every
-     program cell): this raw editor is also used directly for inline program
-     fragments (the stepper's rewrite, scrutinee and pattern editors, and
-     evaluation/stepper results via CodeSelectable), which should not show
-     line numbers, so program cells opt in via CellEditor. */
   let view =
       (
         ~globals: Globals.t,
@@ -955,13 +949,13 @@ module View = {
            nothing else */
         ~takes: ContextMenu.command => bool,
         ~overlays: list(Node.t)=[],
-        ~lines: bool=false,
+        ~lines: bool,
         ~cull: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
         ~drawer: Id.t => option(Node.t)=_ => None,
         ~proofs=[],
         ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
-        ~pending_eval_ids: list(Id.t)=[],
+        ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
         ~show_active_eval: bool=false,
         ~expand_selection=?,
         ~keys_on_focus=false,
@@ -1051,7 +1045,7 @@ module View = {
           )
           @ [
             Arms.Refractors.all(
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               ~syntax=model.editor.syntax,
               ~completion=
                 Arms.lazy_completion(
@@ -1072,7 +1066,7 @@ module View = {
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
                   ~info_map=PageStatics.of_cache(model.statics),
-                  ~font_metrics=globals.font_metrics,
+                  ~font_metrics=globals.live.font_metrics,
                   ~model=model.context_menu,
                   model.editor.state.zipper,
                 ),
@@ -1082,12 +1076,9 @@ module View = {
           )
         : [];
     let zipper = model.editor.state.zipper;
-    /* never cull a cell that opted out (the range is measured on another
-       cell), and cull only in auto-probe mode, else a stale range could hide
-       manual probes */
-    let visible =
-      cull && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
-        ? globals.visible_rows : None;
+    /* never cull a cell that opted out: the range is measured on another
+       cell */
+    let visible = cull ? globals.live.visible_rows : None;
     /* While waiting draw the same samples the syntax reserved rows for. */
     let sources = model.editor.syntax.sources;
     let dynamics =
@@ -1115,7 +1106,7 @@ module View = {
         ~measured=model.editor.syntax.measured,
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.font_metrics,
+        globals.live.font_metrics,
         ~core_settings=globals.settings.core,
         refractor_data,
         List.map(~f=fst, zipper.refractors.manuals)
@@ -1139,7 +1130,7 @@ module View = {
       ProjectorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.font_metrics,
+        globals.live.font_metrics,
         ~core_settings=globals.settings.core,
         ~visible?,
         projector_data,
@@ -1152,12 +1143,15 @@ module View = {
     let incr_eval_deco =
       incr_eval_overlay_for(
         ~incr_eval,
-        ~show=globals.settings.show_incremental_deco || pending_eval_ids != [],
+        ~show=
+          globals.settings.show_incremental_deco
+          || !Id.Map.is_empty(pending_eval_ids),
         incr_eval =>
         Highlight.incr_eval(
-          ~font_metrics=globals.font_metrics,
+          ~font_metrics=globals.live.font_metrics,
           ~syntax=model.editor.syntax,
           ~pending_eval_ids,
+          ~visible?,
           ~show_active_eval,
           ~show_frozen=globals.settings.show_incremental_deco,
           incr_eval,
@@ -1173,7 +1167,7 @@ module View = {
           [
             RenameField.view(
               ~inject=a => inject(RenameField(a)),
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               model.editor,
               field,
             ),
@@ -1192,7 +1186,7 @@ module View = {
 
     let loc_and_side = (e: Pointer.Event.t) =>
       FontMetrics.get_goal_and_side(
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         container_target(e.current_target),
         e.loc,
       );
@@ -1363,7 +1357,7 @@ module View = {
             ~on_scroll=() => {
               let goal =
                 FontMetrics.get_goal(
-                  ~font_metrics=globals.font_metrics,
+                  ~font_metrics=globals.live.font_metrics,
                   container,
                   pixel_loc,
                 );

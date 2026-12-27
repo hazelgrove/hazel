@@ -913,7 +913,7 @@ let questioned = () => {
     };
   check(bool, "one slide only", true, rejected);
   let ids = EvalWorklist.pending_ids(page.info_map);
-  check(int, "waiting lines", 4, List.length(ids));
+  check(int, "waiting lines", 4, Id.Map.length(ids));
   Loop.with_worker((~send, ~take_posted) => {
     let base = ref(None);
     List.iter(
@@ -964,9 +964,9 @@ let questioned = () => {
           bool,
           "ids only when a value follows",
           true,
-          List.equal(
-            Id.equal,
-            request_id == 1 ? ids : [],
+          Id.Map.equal(
+            Unit.equal,
+            request_id == 1 ? ids : Id.Map.empty,
             PageStatics.pending_eval_ids(PageStatics.of_cache(st)),
           ),
         );

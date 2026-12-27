@@ -235,8 +235,8 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
   let first = min(focus.row, anchor.row);
   let last = max(focus.row, anchor.row);
   let affected = row => row >= first && row <= last;
-  let rec contains_comment = seg =>
-    List.exists(
+  let has_comment =
+    Segment.exists_deep(
       ~f=
         (p: Piece.t) =>
           switch (p) {
@@ -245,14 +245,13 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
             m.last.row > m.origin.row
             && m.last.row >= first
             && m.origin.row <= last;
-          | Tile(t) => List.exists(t.children, ~f=contains_comment)
+          | Tile(_)
           | Secondary(_)
           | Grout(_)
           | Projector(_) => false
           },
-      seg,
+      syntax.segment,
     );
-  let has_comment = contains_comment(syntax.segment);
   if (!has_comment) {
     adjust_indent(d, z);
   } else {
@@ -481,12 +480,11 @@ let act =
        contain bare glom junctions) but repairs the glom junctions in
        synthesized segments (agent/structural edits) so prettify is
        safe to run on them. */
-    let f = seg => seg |> SpaceNormalize.go |> PrettySegment.prettify(~root);
-    Some(
-      CaretPreserving.transform(z, f)
-      |> LocalReformat.keep_inner_caret(~before=z),
+    CaretPreserving.try_transform(z, seg =>
+      seg |> SpaceNormalize.go |> PrettySegment.try_prettify(~root)
     )
-    |> return(CantReparse);
+    |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
+    |> return(CantFormat)
   | Buffer(a) =>
     Buffer.go(
       ~seg=?CachedSyntax.semantic_source(z, syntax),
@@ -945,11 +943,15 @@ let settle =
   | Structural(_)
   | Rename(_) => z
   | _ when !Action.is_edit(a) => z
+  | Format(_) =>
+    /* Only the spacing changed. Reassociating across an existing pair
+       can change the reading that PrettySegment just checked: it would
+       give the first ) of (use Int) in 1) to Int. */
+    Settle.go(~was, ~merge_tokens=false, z, ~root)
   | Put_down =>
-    /* A dropped delimiter stays a token. Merging end with a following
-       2 would put the caret inside end2, then spacing would insert a
-       space between that caret and its token. Settle first so a hole
-       can separate the tokens without an extra space. */
+    /* Keep the delimiter whole. If end joins 2, spacing can put a space
+       between the inner caret and end2. Settle before spacing, since a
+       hole between the tokens already keeps them apart. */
     Settle.go(
       ~was,
       ~merge_tokens=false,

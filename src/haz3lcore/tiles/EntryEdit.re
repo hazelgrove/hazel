@@ -391,16 +391,16 @@ let arrive = (sort, col, i: item) => {
 };
 
 let copy = (i: item) => {
-  let body = Segment.IDs.replace(i.body);
+  let body = fst(Segment.IDs.replace(i.body));
   let id = Piece.id(need(Incomplete, List.hd(body)));
   {
     ...i,
     id,
     gap: [],
-    above: Segment.IDs.replace(i.above),
+    above: fst(Segment.IDs.replace(i.above)),
     body,
-    sep: Segment.IDs.replace(i.sep),
-    trail: Segment.IDs.replace(i.trail),
+    sep: fst(Segment.IDs.replace(i.sep)),
+    trail: fst(Segment.IDs.replace(i.trail)),
   };
 };
 
@@ -535,7 +535,16 @@ let compute = (~root, program, ids, op) =>
           || in_closed_prefix(~root, source, ids, op)) {
         source;
       } else {
-        EditIdentity.restore(source, SpaceNormalize.go(completed));
+        /* A signature has no outline entries. Completing a body must
+           not write missing delimiters into the signature above it. */
+        EditIdentity.restore(
+          ~keep_children=
+            t =>
+              Tile.is_complete(t)
+              && List.exists(Tile.mold(t).in_, ~f=Sort.equal(Sig)),
+          source,
+          SpaceNormalize.go(completed),
+        );
       };
     let b = locate(~root, program, id);
     let selected = Id.Set.of_list(ids);

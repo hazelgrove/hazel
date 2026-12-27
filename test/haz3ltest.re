@@ -16,6 +16,7 @@ let suites =
       Test_Undo.tests,
       Test_CellStack.tests,
       Test_UndoDuringRun.tests,
+      Test_LivePage.tests,
       Test_SaveLeft.tests,
       Test_ResetExercise.tests,
       Test_ExerciseFocus.tests,
@@ -59,7 +60,6 @@ let suites =
       Test_ProbeProj.tests,
       Test_ParserPieces.tests,
       Test_ParserAgreement.tests,
-      Test_LongSegments.tests,
       Test_Memo.tests,
       Test_ResultLine.tests,
       Test_TailProbe.tests,
@@ -83,7 +83,9 @@ let suites =
       Test_Equality.tests,
       Test_Printed.tests,
       Test_Calc.tests,
+      Test_Programs.tests,
       Test_Substitution.tests,
+      Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,
       Test_NestedTypes.tests,
@@ -127,6 +129,7 @@ let suites =
     @ [Test_SelectionEdits.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
+    @ Test_FormatReading.tests
     @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
@@ -158,6 +161,7 @@ let suites =
     @ [Test_Move.tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
+    @ [Test_Arms.tests]
     @ Test_Autoprobe.tests
     @ [
       Test_VarHighlight.tests,
@@ -169,6 +173,7 @@ let suites =
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
+      Test_TypeSafety.tests,
       Test_LabeledFamilies.tests,
       Test_LabeledLiteral.tests,
     ]
@@ -190,11 +195,17 @@ let suites =
       Test_ContextInspector.tests,
       Test_IncrEvalOverlay.tests,
     ]
-    @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
+    @ [
+      Test_CheckboxProj.tests,
+      Test_EvalResult.tests,
+      Test_PendingCode.tests,
+    ]
+    @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests
+    @ Test_LoadTimeline.tests
     @ [
       Test_SettingsPanel.tests,
       Test_SidebarDefaults.tests,
@@ -215,6 +226,7 @@ let suites =
       Test_Program.tests,
       Test_ModuleCompletion.tests,
       Test_ReadOnlyCells.tests,
+      Test_HighlightProjector.tests,
     ],
   );
 

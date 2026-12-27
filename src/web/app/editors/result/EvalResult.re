@@ -36,7 +36,7 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     value_answer: option(Haz3lcore.PageReply.t),
-    pending_eval_ids: list(Id.t),
+    pending_eval_ids: EvalWorklist.t,
     /* the number of the last request for this result (EvalRequest), if it was
        to be evaluated */
     asked: option(int),
@@ -64,7 +64,7 @@ module Model = {
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     value_answer: None,
-    pending_eval_ids: [],
+    pending_eval_ids: Id.Map.empty,
     asked: None,
     settled: None,
     kept_tail: None,
@@ -195,6 +195,22 @@ module Model = {
     | _ => None
     };
 
+  /* What a cell shows of its result. The view draws this and the cursor
+     inspector asks it, so the inspector says nothing of what is not on screen. */
+  type shown =
+    | Nothing /* evaluation is off: nor a stepper or theorems */
+    | Message(ProgramResult.error) /* in place of the result editor */
+    | Editor(option(ProgramResult.pending_phase)); /* [Some] while running */
+
+  let shown =
+      (~dynamics: bool, result: ProgramResult.t(ProgramResult.inner)): shown =>
+    switch (result) {
+    | _ when !dynamics => Nothing
+    | ResultFail(err) => Message(err)
+    | ResultPending(phase) => Editor(Some(phase))
+    | ResultOk(_) => Editor(None)
+    };
+
   let eval_is_pending = (model: t): bool =>
     switch (Calc.get_value(model.result)) {
     | ProgramResult.ResultPending(_) => true
@@ -224,9 +240,9 @@ module Model = {
       Finished(Calc.get_saved(Sample.no_targets, model.cached_targets))
     };
 
-  let pending_eval_ids = (~statics, model: t): list(Id.t) =>
+  let pending_eval_ids = (~statics, model: t): EvalWorklist.t =>
     eval_is_pending(model) && !Haz3lcore.PageStatics.pending(statics)
-      ? model.pending_eval_ids : [];
+      ? model.pending_eval_ids : Id.Map.empty;
 
   /* An answer can come to a state that did not ask for it: the page has gone
      back to an earlier state meanwhile (undo), or on to a later one. */
@@ -375,7 +391,7 @@ module Update = {
           switch (result) {
           | ProgramResult.ResultPending(_) => model.pending_eval_ids
           | ProgramResult.ResultOk(_)
-          | ProgramResult.ResultFail(_) => []
+          | ProgramResult.ResultFail(_) => Id.Map.empty
           },
       }
       |> Updated.return_quiet
@@ -396,7 +412,11 @@ module Update = {
           Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
         streaming_state: Calc.Pending,
         pending_eval_ids:
-          EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
+          EvalWorklist.remove_streamed_ids(
+            ~finished=current,
+            stream,
+            model.pending_eval_ids,
+          ),
       }
       |> Updated.return_quiet;
     };
@@ -589,7 +609,11 @@ module Update = {
           );
         Option.value_map(
           Calc.get_value(streaming_outbox), ~default=ids, ~f=stream =>
-          EvalWorklist.remove_streamed_ids(stream, ids)
+          EvalWorklist.remove_streamed_ids(
+            ~finished=IncrEval.empty_outbox,
+            stream,
+            ids,
+          )
         );
       | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
         if (Calc.get_value(settings).dynamics) {
@@ -598,17 +622,17 @@ module Update = {
             Haz3lcore.PageStatics.pending_eval_ids(
               Haz3lcore.PageStatics.of_cache(statics),
             )
-          | None => []
+          | None => Id.Map.empty
           };
         } else {
-          [];
+          Id.Map.empty;
         }
       | NewValue(ProgramResult.ResultOk(_))
-      | NewValue(ProgramResult.ResultFail(_)) => []
+      | NewValue(ProgramResult.ResultFail(_)) => Id.Map.empty
       | NewValue(ProgramResult.ResultPending(Evaluating))
       | OldValue(ProgramResult.ResultPending(_)) => pending_eval_ids
       | OldValue(ProgramResult.ResultOk(_))
-      | OldValue(ProgramResult.ResultFail(_)) => []
+      | OldValue(ProgramResult.ResultFail(_)) => Id.Map.empty
       };
 
     let streaming_state =
@@ -841,47 +865,63 @@ module Selection = {
     | Theorems(Theorems.Focus.t);
 
   let get_cursor_info =
-      (~inject, ~selection: t, mr: Model.t): cursor(Update.t) =>
-    switch (selection, mr.display) {
-    | (Evaluation(selection), Evaluation(Calculated(Some((_, editor))))) =>
-      let+ ci =
-        CodeSelectable.Selection.get_cursor_info(
-          ~inject=x => inject(Update.EvalEditorAction(x)),
-          ~selection,
-          editor,
-        );
-      Update.EvalEditorAction(ci);
-    | (Stepper(focus), Stepper(s)) =>
-      let+ ci =
-        StepperView.Focus.get_cursor_info(
-          ~inject=x => inject(Update.StepperAction(x)),
-          ~focus,
-          s,
-        );
-      Update.StepperAction(ci);
-    | (Evaluation(_), _) => Cursor.empty
-    | (Stepper(_), _) => Cursor.empty
-    | (ProbeSteps(span, focus), _) =>
-      switch (mr.probe_steps) {
-      | Some(ps) when Sample.equal_span_ref(span, ps.span) =>
+      (~inject, ~selection: t, mr: Model.t): cursor(Update.t) => {
+    let of_selection = () =>
+      switch (selection, mr.display) {
+      | (Evaluation(selection), Evaluation(Calculated(Some((_, editor))))) =>
+        let+ ci =
+          CodeSelectable.Selection.get_cursor_info(
+            ~inject=x => inject(Update.EvalEditorAction(x)),
+            ~selection,
+            editor,
+          );
+        Update.EvalEditorAction(ci);
+      | (Stepper(focus), Stepper(s)) =>
         let+ ci =
           StepperView.Focus.get_cursor_info(
-            ~inject=x => inject(Update.ProbeStepperAction(x)),
+            ~inject=x => inject(Update.StepperAction(x)),
             ~focus,
-            ps.stepper,
+            s,
           );
-        Update.ProbeStepperAction(ci);
-      | _ => Cursor.empty
-      }
-    | (Theorems(focus), _) =>
-      let+ ci =
-        Theorems.Focus.get_cursor_info(
-          ~inject=x => inject(Update.TheoremsAction(x)),
-          ~focus,
-          mr.theorems,
-        );
-      Update.TheoremsAction(ci);
+        Update.StepperAction(ci);
+      | (Evaluation(_), _) => Cursor.empty
+      | (Stepper(_), _) => Cursor.empty
+      | (ProbeSteps(span, focus), _) =>
+        switch (mr.probe_steps) {
+        | Some(ps) when Sample.equal_span_ref(span, ps.span) =>
+          let+ ci =
+            StepperView.Focus.get_cursor_info(
+              ~inject=x => inject(Update.ProbeStepperAction(x)),
+              ~focus,
+              ps.stepper,
+            );
+          Update.ProbeStepperAction(ci);
+        | _ => Cursor.empty
+        }
+      | (Theorems(focus), _) =>
+        let+ ci =
+          Theorems.Focus.get_cursor_info(
+            ~inject=x => inject(Update.TheoremsAction(x)),
+            ~focus,
+            mr.theorems,
+          );
+        Update.TheoremsAction(ci);
+      };
+    let dynamics =
+      switch (Calc.get_saved_opt(mr.cached_settings)) {
+      | Some(settings) => settings.dynamics
+      | None => true
+      };
+    switch (
+      Model.shown(~dynamics, Calc.get_value(mr.result)),
+      selection,
+      mr.display,
+    ) {
+    | (Nothing, _, _)
+    | (Message(_), Evaluation(_), Evaluation(_)) => Cursor.empty
+    | (Message(_) | Editor(_), _, _) => of_selection()
     };
+  };
 };
 
 module View = {
@@ -933,15 +973,17 @@ module View = {
         Option.to_list(code_view()),
       ),
     ];
-    switch (result) {
-    | ResultFail(err) => [
+    /* [footer] has already ruled out evaluation being off. */
+    switch (Model.shown(~dynamics=true, result)) {
+    | Nothing => []
+    | Message(err) => [
         div(
           ~attrs=[Attr.classes(["error-msg"])],
           [text(error_msg(err))],
         ),
       ]
-    | ResultPending(_) => status_and_result("pending")
-    | ResultOk(_) => status_and_result("ok")
+    | Editor(Some(_)) => status_and_result("pending")
+    | Editor(None) => status_and_result("ok")
     };
   };
 
@@ -972,6 +1014,8 @@ module View = {
                   focus: selected ? Some() : None,
                 }),
               ~globals,
+              /* a result, not a program cell */
+              ~lines=false,
               ~dynamics=editor.dynamics,
               editor,
             ),
@@ -1126,7 +1170,14 @@ module View = {
         model: Model.t,
       ) =>
     switch (model.display) {
-    | _ when !globals.settings.core.dynamics => []
+    | _
+        when
+          Model.shown(
+            ~dynamics=globals.settings.core.dynamics,
+            Calc.get_value(model.result),
+          )
+          == Nothing =>
+      []
     | Evaluation(editor) => [
         live_eval(
           ~globals,
@@ -1220,7 +1271,7 @@ module View = {
         switch (Model.test_results(model)) {
         | Some(result) => [
             test_result_layer(
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               ~measured=editor.syntax.measured,
               result,
             ),
@@ -1275,7 +1326,7 @@ module View = {
         switch (Model.test_results(model)) {
         | Some(result) => [
             test_result_layer(
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               ~measured=editor.syntax.measured,
               result,
             ),
@@ -1299,7 +1350,7 @@ module View = {
             switch (Model.test_results(model)) {
             | Some(result) => [
                 test_result_layer(
-                  ~font_metrics=globals.font_metrics,
+                  ~font_metrics=globals.live.font_metrics,
                   ~measured=editor.syntax.measured,
                   result,
                 ),
@@ -1316,7 +1367,7 @@ module View = {
         switch (Model.test_results(model)) {
         | Some(result) => [
             test_result_layer(
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               ~measured=editor.syntax.measured,
               result,
             ),

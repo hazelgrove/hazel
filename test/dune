@@ -1,16 +1,27 @@
 (include_subdirs unqualified)
 
-; perf_budgets runs Test_PerfBudgets and Test_WorkerAnswers separately
-; (docs/performance.md). runner_standin is for test_run_node.js. small_stack is
-; for a node with less stack. One stanza, as they share modules.
+; The test modules are a library, which js_of_ocaml compiles in one go, in a few
+; seconds. As modules of the executables, they would all be compiled one by one
+; after every edit in src/, as dune makes each depend on the JavaScript of every
+; library. Not -linkall: a program links the modules it refers to, so
+; runner_standin starts at once and haz3ltest is without Test_PerfBudgets.
 
-(executables
- (names haz3ltest perf_budgets runner_standin small_stack worker_stack)
+(library
+ (name hazelTests)
+ (modules
+  :standard
+  \
+  haz3ltest
+  perf_budgets
+  runner_standin
+  small_stack
+  worker_stack)
  (flags
   (:standard -open Core))
  (libraries
   core
   editorWork
+  sameResults
   web
   buildInfoFixed
   menhirParser
@@ -20,6 +31,18 @@
   bisect_ppx.runtime
   str
   virtual_dom.vdom_test_helpers)
+ (preprocess
+  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
+
+; perf_budgets runs Test_PerfBudgets and Test_WorkerAnswers, which haz3ltest does not
+; (docs/performance.md). runner_standin is for test_run_node.js.
+
+(executables
+ (names haz3ltest perf_budgets runner_standin small_stack worker_stack)
+ (modules haz3ltest perf_budgets runner_standin small_stack worker_stack)
+ (flags
+  (:standard -open Core -open HazelTests))
+ (libraries core hazelTests)
  (modes js)
  ; No source map: it is nearly half the bundle, every test process reads it,
  ; and node does not use it unless asked. To have it (test/README.md):
@@ -28,7 +51,7 @@
   (link_flags
    (:standard %{env:HAZEL_TEST_SOURCE_MAP=--no-source-map})))
  (preprocess
-  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
+  (pps ppx_fuse_fun)))
 
 ; Every file the tests open by path. One left out can change without the suite
 ; running again.
@@ -176,10 +199,21 @@
    ./%{dep:idb_stub.js}
    %{dep:small_stack.bc.js})))
 
-(alias
- (name test-quick)
+(rule
+ (alias test-quick)
  (deps
-  (alias test-small-stack)))
+  %{bin:node}
+  (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_RERUN))
+ (action
+  (run
+   node
+   --stack-size=500
+   --require
+   ./%{dep:idb_stub.js}
+   %{dep:small_stack.bc.js}
+   test
+   -q)))
 
 (alias
  (name runtest)

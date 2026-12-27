@@ -574,52 +574,93 @@ let inline_gap = (pieces, i) => {
    the missing operator belongs inside the body instead. Group it there
    before recording term ranges. A stray hole or invalid token, and a
    following declaration, still start separate items. */
-let grouped_body = (pieces: array(Piece.t), skel: Skel.t): option(Skel.t) =>
+let group_gaps = (~absorb, pieces: array(Piece.t), skel: Skel.t): Skel.t =>
   switch (skel) {
-  | Bin(Pre(header, body), (ops, middle) as join, last)
-      when List.for_all(ops, ~f=i => inline_gap(pieces, i)) =>
-    let first = pieces[Aba.first_a(header)];
-    let (_, sort) = Piece.nib_sorts(first);
-    let in_body = part =>
-      switch (pieces[Aba.first_a(Skel.root(part))]) {
-      | Tile({ form: Tok(t), _ }) when Form.is_hole_label(t) => false
-      | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+  | Bin(first, (ops, middle), last)
+      when List.for_all(ops, ~f=i => Piece.is_grout(pieces[i])) =>
+    /* Keep each gap paired with its right operand. Split at every
+       declaration, including one whose own body has a missing operator. */
+    let join = (left, rest) =>
+      switch (rest) {
+      | [] => left
+      | _ =>
+        let (gaps, parts) = List.unzip(rest);
+        let (inner, right) = ListUtil.split_last(parts);
+        Skel.Bin(left, Aba.mk(gaps, inner), right);
       };
-    if (Sort.equal(fst(Piece.sort(first)), Mod)
-        && in_body(last)
-        && List.for_all(middle, ~f=in_body)) {
-      Some(Pre(header, Bin(body, join, last)));
-    } else {
-      None;
-    };
+    let group = (part: Skel.t, rest) =>
+      switch (part) {
+      | Pre(header, body)
+          when
+            Sort.equal(fst(Piece.sort(pieces[Aba.first_a(header)])), Mod) =>
+        let (_, sort) = Piece.nib_sorts(pieces[Aba.first_a(header)]);
+        let (inside, rest) =
+          List.split_while(rest, ~f=((gap, next)) =>
+            inline_gap(pieces, gap)
+            && (
+              switch (pieces[Aba.first_a(Skel.root(next))]) {
+              | Tile({ form: Tok(t), _ }) when Form.is_hole_label(t) => false
+              | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+              }
+            )
+          );
+        List.iter(inside, ~f=((gap, _)) => absorb(gap));
+        (Skel.Pre(header, join(body, inside)), rest);
+      | Op(_)
+      | Pre(_)
+      | Post(_)
+      | Bin(_) => (part, rest)
+      };
+    let rec items = (acc, rest) =>
+      switch (rest) {
+      | [] => List.rev(acc)
+      | [(gap, part), ...tail] =>
+        let (item, rest) = group(part, tail);
+        items([(gap, item), ...acc], rest);
+      };
+    let (head, rest) = group(first, List.zip_exn(ops, middle @ [last]));
+    join(head, items([], rest));
   /* Only a definition followed by grout can lose part of its body. */
-  | _ => None
+  | _ => skel
   };
 
-/* A written item normally needs only the cut rule. If its first
-   cut could instead be an operator missing from the body, check that
-   one item's binding, without its terminating semicolon. */
+let grouped_body = (pieces, skel) =>
+  group_gaps(~absorb=ignore, pieces, skel);
+
+/* A missing operator can occur in any of the definitions between two
+   written semicolons. Join precisely the rows whose gap the parser
+   absorbed, preserving all other boundaries and the last row's cut. */
 let read_part = (arr, (from, until)) => {
   let rows = raw_spans(~sort=Mod, ~grout=true, ~from, ~until, arr);
-  switch (rows) {
-  | [{ r_kind: Def, r_semi: Some(gap), _ } as first, _, ..._]
-      when inline_gap(arr, gap) =>
+  let may_join = (row: raw) =>
+    Poly.equal(row.r_kind, Def)
+    && Option.exists(row.r_semi, ~f=inline_gap(arr));
+  if (!List.exists(rows, ~f=may_join)) {
+    rows;
+  } else {
     let last = List.last_exn(rows);
     let stop = Option.value(last.r_semi, ~default=until);
     let ps = Array.sub(arr, ~pos=from, ~len=stop - from);
     switch (Segment.skel(~sort=Mod, Array.to_list(ps))) {
-    | sk when Option.is_some(grouped_body(ps, sk)) => [
-        {
-          ...last,
-          r_start: first.r_start,
-          r_head: first.r_head,
-          r_kind: Def,
-        },
-      ]
-    | _ => rows
     | exception Skel.Nonconvex_segment => rows
+    | sk =>
+      let inside = Array.create(~len=stop - from, false);
+      ignore(group_gaps(~absorb=i => inside[i] = true, ps, sk));
+      List.fold_right(rows, ~init=[], ~f=(r, acc) =>
+        switch (r.r_semi, acc) {
+        | (Some(i), [next, ...rest]) when i < stop && inside[i - from] => [
+            {
+              ...next,
+              r_start: r.r_start,
+              r_head: r.r_head,
+              r_kind: r.r_kind,
+            },
+            ...rest,
+          ]
+        | _ => [r, ...acc]
+        }
+      );
     };
-  | _ => rows
   };
 };
 

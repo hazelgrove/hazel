@@ -84,7 +84,7 @@ let try_segment_paste = (clipboard: string, z: Zipper.t): option(Zipper.t) => {
       None;
     } else if (!String.equal(trim(clipboard), "")
                && !boundary_merges(trim(clipboard), z)) {
-      let seg = Segment.IDs.replace(seg);
+      let (seg, _) = Segment.IDs.replace(seg);
       Some(Zipper.insert_segment(z, seg));
     } else {
       None;
@@ -126,27 +126,22 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
   };
 };
 
-/* Type the first of `cs`, without auto_indent, so that the input is reproduced
-   faithfully, with no spaces added. Also what was typed and what is left. */
-let type_keys = (~name: string, ~root, z: Zipper.t, cs: list(string)) => {
-  let (keys, rest) = next_keys(z, cs);
-  let z =
-    try(
-      keys == ["\r"]
-        ? Some(z)
-        : Settle.type_text(
-            ~auto_indent=false,
-            [String.concat(keys)],
-            z,
-            ~root,
-          )
-    ) {
-    | exn =>
-      print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
-      None;
-    };
-  Option.map(z, ~f=z => (z, keys, rest));
-};
+/* Type without auto_indent, so the input is reproduced faithfully. */
+let type_keys = (~name: string, ~root, z: Zipper.t, keys: list(string)) =>
+  try(
+    keys == ["\r"]
+      ? Some(z)
+      : Settle.type_text(
+          ~auto_indent=false,
+          [String.concat(keys)],
+          z,
+          ~root,
+        )
+  ) {
+  | exn =>
+    print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
+    None;
+  };
 
 /* What has to hold at a cut. Reading goes on after a cut with the same zipper,
    only without the settled pieces at its left. So the caret's place (between
@@ -434,6 +429,10 @@ let put_back = (z, cuts) => {
   List.is_empty(cuts) ? z : Zipper.update_siblings(add, z);
 };
 
+type read_error =
+  | Budget_exceeded
+  | Typing_failed;
+
 /* Keep settled pieces in reverse order. Outer pieces stay aside until
    the end. Inner cuts last as long as their opener is unchanged. Restore
    newest first so each offset refers to the zipper that made the cut. */
@@ -441,46 +440,63 @@ let read = (~name, ~min_segment_size, ~max_uncut=Int.max_value, ~root, z, str) =
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
     List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
-  /* A blank is necessary for a cut. Reject an overlong run anywhere
-     before typing even the first key. A blank is not sufficient, so keep
-     counting to the actual cuts below. */
-  let rec fits = (chars, cs) =>
+  /* Typing n batches without a cut costs quadratic work. Every stretch
+     spends from the same budget, including the last. Use floats so
+     squaring the default Int.max_value cannot overflow on JS. */
+  let square = n => {
+    let n = Float.of_int(n);
+    n *. n;
+  };
+  let budget = square(max_uncut);
+  let limited = String.length(str) > max_uncut;
+  /* Suppose every blank allows a cut. If even that costs too much,
+     reject before typing. Stop at the first possible quote: from there
+     only next_keys knows how many characters will be typed at once. */
+  let rec fits = (remaining, chars, cs) =>
     switch (cs) {
-    | [] => true
+    | [] => square(chars) <= remaining
+    | [c, ..._] when Token.is_string_or_comment_delim(c) =>
+      square(chars + 1) <= remaining
     | [c, ...rest] =>
-      chars < max_uncut && fits(is_blank(c) ? 0 : chars + 1, rest)
+      is_blank(c)
+        ? fits(remaining -. square(chars + 1), 0, rest)
+        : fits(remaining, chars + 1, rest)
     };
-  let rec go = (settled, cuts, chars, z: Zipper.t, cs) =>
+  /* The cut threshold measures characters. The work budget counts
+     one step per batch, including a whole run of quoted text. */
+  let rec go = (settled, cuts, remaining, steps, chars, z: Zipper.t, cs) =>
     switch (cs) {
-    | [] => Some((settled, put_back(z, cuts)))
-    | [_, ..._] when chars >= max_uncut => None
+    | [] => Ok((settled, put_back(z, cuts)))
+    | [_, ..._] when limited && square(steps + 1) > remaining =>
+      Error(Budget_exceeded)
     | [_, ..._] =>
-      switch (type_keys(~name, ~root, z, cs)) {
-      | None when !List.is_empty(cuts) =>
-        go(settled, [], chars, put_back(z, cuts), cs)
-      | None => None
-      | Some((next, keys, rest)) =>
+      let (keys, rest) = next_keys(z, cs);
+      switch (type_keys(~name, ~root, z, keys)) {
+      | None => Error(Typing_failed)
+      | Some(next) =>
         /* Let the ordinary insertion decide which delimiter this is. If
            it took in a cut, settle that key with its full contents. */
         switch (List.split_while(cuts, ~f=c => !still_open(next, c))) {
         | ([_, ..._] as closed, cuts) =>
-          go(settled, cuts, chars, put_back(z, closed), cs)
+          go(settled, cuts, remaining, steps, chars, put_back(z, closed), cs)
         | ([], _) =>
+          let steps = steps + 1;
           let chars = chars + List.length(keys);
           switch (
             chars >= min_segment_size
             && Option.exists(List.last(keys), ~f=is_blank)
               ? split(~root, settled, cuts, next) : None
           ) {
-          | None => go(settled, cuts, chars, next, rest)
-          | Some((settled, cuts, z)) => go(settled, cuts, 0, z, rest)
+          | None => go(settled, cuts, remaining, steps, chars, next, rest)
+          | Some((settled, cuts, z)) =>
+            go(settled, cuts, remaining -. square(steps), 0, 0, z, rest)
           };
         }
-      }
+      };
     };
   let cs = Token.to_list(str);
-  String.length(str) > max_uncut && !fits(0, cs)
-    ? None : go([], [], 0, z, cs);
+  limited && !fits(budget, 0, cs)
+    ? Error(Budget_exceeded) : go([], [], budget, 0, 0, z, cs);
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if
@@ -525,12 +541,14 @@ let to_zipper =
       Settle.go(~was, zipper_init, ~root)
     );
   read(~name="to_zipper", ~min_segment_size=1, ~root, z, str)
+  |> Result.ok
   |> Option.map(~f=restore);
 };
 
 let read_in_pieces =
     (~min_segment_size=100, ~max_uncut=?, str: string, ~root)
-    : option((list(Segment.t), Refractors.t)) => {
+    : result((list(Segment.t), Refractors.t), read_error) => {
+  open Util.Result.Syntax;
   let+ (settled, z) =
     read(
       ~name="to_segment",
@@ -544,20 +562,26 @@ let read_in_pieces =
   (List.rev([final_seg, ...settled]), z.refractors);
 };
 
-let to_pieces = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
+let pieces_result = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
   read_in_pieces(~min_segment_size?, ~max_uncut?, str, ~root)
-  |> Option.map(~f=fst);
+  |> Result.map(~f=fst);
+
+let to_pieces = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
+  pieces_result(~min_segment_size?, ~max_uncut?, str, ~root) |> Result.ok;
 
 /* The pieces, concatenated, with a final top-level regrout to make shapes
    consistent across the boundaries. */
 let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 
+let to_segment_result = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
+  pieces_result(~min_segment_size?, ~max_uncut?, str, ~root)
+  |> Result.map(~f=join_pieces);
+
 let to_segment =
     (~min_segment_size=?, ~max_uncut=?, str: string, ~root)
     : option(Segment.t) =>
-  to_pieces(~min_segment_size?, ~max_uncut?, str, ~root)
-  |> Option.map(~f=join_pieces);
+  to_segment_result(~min_segment_size?, ~max_uncut?, str, ~root) |> Result.ok;
 
 /* Quick O(n) check that clipboard has balanced parens/brackets/braces.
    Under the Menhir path unbalanced text just fails to parse and falls
@@ -673,7 +697,8 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ (pieces, { manuals, _ }) = read_in_pieces(clipboard, ~root);
+  let+ (pieces, { manuals, _ }) =
+    read_in_pieces(clipboard, ~root) |> Result.ok;
   Zipper.insert_segment(z, join_pieces(pieces))
   |> ZipperBase.update_manuals(were => manuals @ were);
 };

@@ -304,6 +304,24 @@ let tests = (
       "y",
       "module M : { let ¦y : Int } = { let y = 1 } in M.y",
     ),
+    renames(
+      ~name="a type shared through two paths",
+      "module M : { type T = ?; let x : T } = { type T = Int; let x = 1 } in module N = M in let y : N.¦T = M.x in y",
+      "U",
+      "module M : { type U = ?; let x : U } = { type U = Int; let x = 1 } in module N = M in let y : N.¦U = M.x in y",
+    ),
+    renames(
+      ~name="only the second name of a module",
+      "module M = { type T = Int; let x = 1 } in module ¦N = M in let y : N.T = M.x in N.x",
+      "P",
+      "module M = { type T = Int; let x = 1 } in module ¦P = M in let y : P.T = M.x in P.x",
+    ),
+    renames(
+      ~name="an unlisted member used by the implementation",
+      "module M : { let x : Int } = { let ¦z = 1; let x = z } in M.x",
+      "a",
+      "module M : { let x : Int } = { let ¦a = 1; let x = a } in M.x",
+    ),
     test_case(
       "a projected name after a member gap in signature and body", `Quick, () =>
       Array.iter(

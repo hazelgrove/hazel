@@ -45,6 +45,36 @@ let eval_incr =
   (result, state, state.incr_eval);
 };
 
+/* The batches of results that the page gets when the worker evaluates `exp` in
+ * slices of `step_budget`, including reuse as it happens;
+ * and the info map, and all that is finished at the end. */
+let eval_in_batches =
+    (~step_budget: int, ~prev: EvaluatorState.incr_eval, exp: Exp.t)
+    : (
+        StaticsBase.Map.t,
+        list(IncrEval.outbox(EvaluatorState.t)),
+        EvaluatorState.incr_eval,
+      ) => {
+  let (info_map, elab) = statics_and_elab(exp);
+  let eval_info = StandaloneProgram.eval_info(info_map);
+  let env = Builtins.env_init;
+  let rec go = (batches, evaluation) => {
+    let slice = Evaluator.run_yielding_slice(~step_budget, evaluation);
+    let batch = Evaluator.drain_streaming_outbox(evaluation);
+    let batches = [batch, ...batches];
+    switch (slice) {
+    | EvaluationYielded(evaluation) => go(batches, evaluation)
+    | EvaluationCompleted((_, state)) => (
+        info_map,
+        List.rev(batches),
+        state.incr_eval,
+      )
+    };
+  };
+  Evaluator.start_yielding_evaluation(~prev, ~eval_info, ~env, elab)
+  |> go([]);
+};
+
 /* Replace Atom(Int(from)) with Atom(Int(to_)) everywhere in `exp`,
  * preserving the IdTagged annotation on every node (including on the
  * edited leaf itself — only the payload integer changes, the id stays).
@@ -3497,6 +3527,88 @@ let test_same_samples_of_functions = () => {
   );
 };
 
+/* `fun n -> x`, and the same under a closure in which `x` is 1 */
+let bare_function =
+  IdTagged.FreshGrammar.(Exp.fn(Pat.var("n"), Exp.var("x"), None, None));
+let closed = (value, body) =>
+  IdTagged.FreshGrammar.(
+    Exp.closure(Environment.of_list([("x", Exp.int(value))]), body)
+  );
+
+/* The comparison itself, of values that the evaluator makes in different ways */
+let same_value = (e1, e2) => value_comparison().equal(e1, e2);
+let test_same_value = () => {
+  let expect = (msg, same, e1, e2) => {
+    check(bool, msg, same, same_value(e1, e2));
+    check(bool, msg ++ ", the other way round", same, same_value(e2, e1));
+  };
+  let with_own = closed(1, bare_function);
+  let pair = (e1, e2) => IdTagged.FreshGrammar.Exp.tuple([e1, e2]);
+  expect("without a closure", false, bare_function, with_own);
+  expect(
+    "under a closure, with and without its own",
+    true,
+    with_own,
+    closed(1, with_own),
+  );
+  expect(
+    "under a closure, with another value in its own",
+    false,
+    with_own,
+    closed(1, closed(2, bare_function)),
+  );
+  expect(
+    "one of two, with another value in its own",
+    false,
+    closed(1, pair(bare_function, bare_function)),
+    closed(1, pair(closed(2, bare_function), bare_function)),
+  );
+  expect(
+    "both in a closure, or each in its own",
+    true,
+    closed(1, pair(bare_function, bare_function)),
+    pair(with_own, with_own),
+  );
+  /* A derivation term reads the names that it quotes. */
+  let quoting =
+    IdTagged.FreshGrammar.Exp.(
+      fn(
+        IdTagged.FreshGrammar.Pat.var("n"),
+        Exp.fresh(DrvQuote(Exp(Drv.Exp.fresh(Quote("x"))), Exp)),
+        None,
+        None,
+      )
+    );
+  expect(
+    "a quoted name with the same value",
+    true,
+    closed(1, quoting),
+    closed(1, quoting),
+  );
+  expect(
+    "a quoted name with another value",
+    false,
+    closed(1, quoting),
+    closed(2, quoting),
+  );
+  /* Each function reads the one before it twice, so there are 2^60 ways down. */
+  let rec nested = depth =>
+    depth == 0
+      ? with_own
+      : IdTagged.FreshGrammar.(
+          Exp.closure(
+            Environment.of_list([("x", nested(depth - 1))]),
+            Exp.fn(
+              Pat.var("n"),
+              Exp.tuple([Exp.var("x"), Exp.var("x")]),
+              None,
+              None,
+            ),
+          )
+        );
+  expect("closures within closures", true, nested(60), nested(60));
+};
+
 /* A module's id is on the tuple of its members, whose names are bound inside
  * the module, so what is at that id reads names that the module does not. */
 let test_module_member_edit = () => {
@@ -4331,8 +4443,12 @@ module Waiting = {
       bool,
       "the definition is no longer pending",
       true,
-      List.is_empty(
-        EvalWorklist.remove_streamed_ids(stream, [Exp.rep_id(def)]),
+      Id.Map.is_empty(
+        EvalWorklist.remove_streamed_ids(
+          ~finished=IncrEval.empty_outbox,
+          stream,
+          Id.Map.singleton(Exp.rep_id(def), ()),
+        ),
       ),
     );
   };
@@ -4356,10 +4472,20 @@ module Waiting = {
             ~init=Id.Set.empty,
             ~f=(~key as id, ~data as entry, ids) => {
               let one = IncrEval.add_entry(id, entry, IncrEval.empty);
-              Id.Set.union(ids, Id.Set.of_list(IncrEval.visible_ids(one)));
+              Id.Set.union(
+                ids,
+                Id.Set.of_list(
+                  IncrEval.visible_ids(~finished=IncrEval.empty, one),
+                ),
+              );
             },
           );
-        Id.Set.equal(covered, Id.Set.of_list(IncrEval.visible_ids(incr)));
+        Id.Set.equal(
+          covered,
+          Id.Set.of_list(
+            IncrEval.visible_ids(~finished=IncrEval.empty, incr),
+          ),
+        );
       },
     );
 };
@@ -4402,6 +4528,11 @@ let tests = (
       "Samples of functions differ if the functions hold different values",
       `Quick,
       test_same_samples_of_functions,
+    ),
+    test_case(
+      "Functions are the same if they read the same values",
+      `Quick,
+      test_same_value,
     ),
     test_case(
       "With all probes on, a probe of its own gets its bindings",

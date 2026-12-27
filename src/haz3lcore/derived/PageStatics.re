@@ -427,7 +427,7 @@ let count = s => pending(s) ? 0 : Id.Map.length(s.info_map);
 
 let pending_eval_ids = s =>
   pending(s)
-    ? []
+    ? Id.Map.empty
     : related(
         s,
         () => EvalWorklist.pending_ids(s.info_map),

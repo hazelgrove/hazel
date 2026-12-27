@@ -14,9 +14,9 @@ let view = (~globals: Globals.t) => {
   | Some((r, fm, st, meta_down, node))
       when
         phys_equal(r, rule)
-        && phys_equal(fm, globals.font_metrics)
+        && phys_equal(fm, globals.live.font_metrics)
         && phys_equal(st, globals.settings)
-        && Bool.equal(meta_down, globals.meta_down) => node
+        && Bool.equal(meta_down, globals.live.meta_down) => node
   | _ =>
     let node =
       Node.div(
@@ -31,9 +31,9 @@ let view = (~globals: Globals.t) => {
     memo :=
       Some((
         rule,
-        globals.font_metrics,
+        globals.live.font_metrics,
         globals.settings,
-        globals.meta_down,
+        globals.live.meta_down,
         node,
       ));
     node;

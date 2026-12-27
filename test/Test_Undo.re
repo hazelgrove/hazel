@@ -6,12 +6,14 @@ open Web;
  * path the UI uses (Globals(ActiveEditor(_)) for edits, Globals(Undo/Redo)
  * for history navigation). */
 
-let mk_model = (~tail_probe=true, ()): History.Model.t => {
+let mk_model = (~autoprobe=?, ~tail_probe=true, ()): History.Model.t => {
   let globals = Globals.Model.init();
   let globals = {
     ...globals,
     settings: {
       ...globals.settings,
+      autoprobe_mode:
+        Option.value(autoprobe, ~default=globals.settings.autoprobe_mode),
       tail_probe,
     },
   };
@@ -1932,7 +1934,7 @@ let tests = (
             string,
             label ++ " keeps the settings search",
             "abc",
-            m.current.globals.settings_filter,
+            m.current.globals.live.settings_filter,
           );
         };
         let m =
@@ -2216,7 +2218,7 @@ let tests = (
           bool,
           "undo kept the measured font",
           true,
-          FontMetrics.equal(m3.current.globals.font_metrics, fm),
+          FontMetrics.equal(m3.current.globals.live.font_metrics, fm),
         );
         /* Re-measure (e.g. zoom) while undone: redo keeps the new metrics,
            not the ones the redo entry was taken with */
@@ -2230,7 +2232,7 @@ let tests = (
           bool,
           "redo kept the re-measured font",
           true,
-          FontMetrics.equal(m5.current.globals.font_metrics, fm2),
+          FontMetrics.equal(m5.current.globals.live.font_metrics, fm2),
         );
       },
     ),
@@ -2243,7 +2245,12 @@ let tests = (
         let m1 = apply(m0, insert("1"));
         let m2 = apply(m1, Globals(SetMetaDown(true)));
         let m3 = apply(m2, undo);
-        check(bool, "undo kept Cmd held", true, m3.current.globals.meta_down);
+        check(
+          bool,
+          "undo kept Cmd held",
+          true,
+          m3.current.globals.live.meta_down,
+        );
         /* Redo from the command palette, with Cmd released; the redo entry
            was taken with it held */
         let m4 = apply(m3, Globals(SetMetaDown(false)));
@@ -2252,7 +2259,7 @@ let tests = (
           bool,
           "redo kept Cmd released",
           false,
-          m5.current.globals.meta_down,
+          m5.current.globals.live.meta_down,
         );
       },
     ),
@@ -2327,10 +2334,14 @@ let tests = (
           last,
         };
         let m0 =
-          apply(mk_model(), Globals(UpdateVisibleRows(rows(0, 40))));
+          apply(
+            mk_model(~autoprobe=All, ()),
+            Globals(UpdateVisibleRows(Some(rows(0, 40)))),
+          );
         let m1 = apply(m0, insert("1"));
         /* Scroll down: the snapshot still holds the old range */
-        let m2 = apply(m1, Globals(UpdateVisibleRows(rows(30, 70))));
+        let m2 =
+          apply(m1, Globals(UpdateVisibleRows(Some(rows(30, 70)))));
         let m3 = apply(m2, undo);
         check(
           bool,
@@ -2338,7 +2349,7 @@ let tests = (
           true,
           Option.equal(
             Globals.VisibleRows.equal,
-            m3.current.globals.visible_rows,
+            m3.current.globals.live.visible_rows,
             Some(rows(30, 70)),
           ),
         );
@@ -2357,7 +2368,10 @@ let tests = (
         let key = (m: History.Model.t) =>
           Editors.Model.editor_key(m.current.editors);
         let m0 =
-          apply(mk_model(), Globals(UpdateVisibleRows(rows(0, 40))));
+          apply(
+            mk_model(~autoprobe=All, ()),
+            Globals(UpdateVisibleRows(Some(rows(0, 40)))),
+          );
         /* Adding a slide is undoable and switches to the new slide */
         let m1 = apply(m0, Editors(Scratch(AddSlide)));
         check(
@@ -2366,7 +2380,8 @@ let tests = (
           true,
           !String.equal(key(m1), key(m0)),
         );
-        let m2 = apply(m1, Globals(UpdateVisibleRows(rows(30, 70))));
+        let m2 =
+          apply(m1, Globals(UpdateVisibleRows(Some(rows(30, 70)))));
         let m3 = apply(m2, undo);
         check(
           string,
@@ -2378,7 +2393,7 @@ let tests = (
           bool,
           "undo reset the range",
           true,
-          Option.is_none(m3.current.globals.visible_rows),
+          Option.is_none(m3.current.globals.live.visible_rows),
         );
       },
     ),

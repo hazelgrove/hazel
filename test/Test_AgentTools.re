@@ -5936,17 +5936,87 @@ let module_member_tests = (
       },
     ),
     test_case(
-      "the recovering reader accepts a tuple past the old cap",
+      "reject several compact sums before starting recovery",
+      `Quick,
+      () => {
+        let sum = String.concat(~sep="+", List.init(740, ~f=_ => "111"));
+        let code =
+          "let change=-5 in let a = "
+          ++ sum
+          ++ " in let b = "
+          ++ sum
+          ++ " in 0";
+        let before = Segment.tiles_remolded^;
+        let result =
+          CompositionGo.Local.PerformUtils.introduce_slow(
+            ~root=Exp,
+            Zipper.init(),
+            code,
+          );
+        switch (result) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "explains the budget",
+            true,
+            String.is_substring(msg, ~substring="recovery budget"),
+          );
+          check(
+            bool,
+            "suggests splitting",
+            true,
+            String.is_substring(msg, ~substring="split"),
+          );
+        | _ => Alcotest.fail("expected a recovery budget error")
+        };
+        check(int, "refused before typing", before, Segment.tiles_remolded^);
+      },
+    ),
+    test_case(
+      "recovery types long string contents in one step",
+      `Quick,
+      () => {
+        let load = text => {
+          let code = "let change=-5 in " ++ Token.string_quote(text);
+          let before = Segment.tiles_remolded^;
+          switch (
+            CompositionGo.Local.PerformUtils.introduce_slow(
+              ~root=Exp,
+              Zipper.init(),
+              code,
+            )
+          ) {
+          | Ok(z) =>
+            check_rendered_exact("complete string", code, render_zipper(z))
+          | Error(e) => Alcotest.fail(Action.Failure.show(e))
+          };
+          Segment.tiles_remolded^ - before;
+        };
+        let spaced = String.concat(List.init(700, ~f=_ => "word "));
+        check(
+          int,
+          "the longer string remolds no more tiles",
+          load(spaced),
+          load(String.make(15000, 'x')),
+        );
+      },
+    ),
+    test_case(
+      "frequent cuts keep a long module within the recovery budget",
       `Slow,
       () => {
-        /* Exercise recovery directly. Re-selecting the 900 entries
-           after an update would dominate the cost of the test. */
-        let big = String.concat(~sep=", ", List.init(900, ~f=string_of_int));
+        let members =
+          String.concat(
+            ~sep=";\n",
+            List.init(1100, ~f=i => Printf.sprintf("let x%04d = 11", i)),
+          );
+        let code =
+          "let change=-5 in module M = {\n" ++ members ++ "\n} in M.x0000";
         switch (
           CompositionGo.Local.PerformUtils.introduce_slow(
             ~root=Exp,
             Zipper.init(),
-            big,
+            code,
           )
         ) {
         | Ok(_) => ()
