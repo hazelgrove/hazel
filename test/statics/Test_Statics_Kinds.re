@@ -885,11 +885,36 @@ let through_a_type_function =
     )
   );
 
+/* So is a wrong application, but that is the error it has. */
+let from_a_wrong_application =
+  Alcotest.test_case(
+    "What is taken from a wrong application has the application's error",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("1 : Int(Int).a", ["Type parameter application: TypParamApplyNonArrowKind"]),
+        (
+          "type P(a) = (b=a) in 1 : P(Int, Int).b",
+          ["Type parameter application: TypParamApplyArityMismatch"],
+        ),
+        ("1 : ?.a", []),
+        ("1 : ?(Int).a", []),
+      ],
+      ~f=((program, errors)) =>
+      Alcotest.(check(list(string)))(
+        program,
+        errors,
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
 let tests = (
   "Statics.Kinds",
   qcheck_well_kinded
   @ qcheck_recorded
   @ qcheck_one_mark
   @ taking_from_a_parameter
-  @ [through_a_fold, through_a_type_function],
+  @ [through_a_fold, through_a_type_function, from_a_wrong_application],
 );

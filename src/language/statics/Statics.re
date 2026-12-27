@@ -5034,7 +5034,7 @@ and resolved_utyp_to_info_map_once =
   let kind = m => Kinding.kind_of_typ(~known=Map.kind_of(m), ctx, utyp);
   let ids = Typ.info_ids(utyp);
   let term = IdTagged.term_of(utyp);
-  let status_for_node =
+  let rec status_for_node =
       (
         ~expects=expects,
         ~typ_kind: TypKind.t,
@@ -5159,6 +5159,21 @@ and resolved_utyp_to_info_map_once =
             Message.ProdExtensionUnderdetermined([t1, t2]),
           ),
         )
+      }
+    | (ProductExpected, TypParamAp(_)) =>
+      /* A wrong application is unknown to has_entries, which leaves its error
+         to be given here. */
+      switch (
+        status_for_node(
+          ~expects=AnyKindExpected,
+          ~typ_kind,
+          ~ap_kinds?,
+          utyp,
+          m,
+        )
+      ) {
+      | ([], _) => has_entries(ty => Message.Type(ty))
+      | ([_, ..._], _) as wrong => wrong
       }
     | (ProductExpected, _) => has_entries(ty => Message.Type(ty))
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
