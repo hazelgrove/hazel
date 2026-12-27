@@ -2252,6 +2252,85 @@ let runtime_values = {
   map2((wrap, x) => (wrap(x), x), wrap, raw);
 };
 
+/* Pair a runtime value with the same value before invisible wrappers. */
+let hidden_values = {
+  module G = IdTagged.FreshGrammar;
+  open QCheck.Gen;
+  let implicit = (tag: IdTagged.IdTag.t) => {
+    ...tag,
+    ids: [Util.Id.mk_implicit()],
+  };
+  let tp = G.TPat.var("a");
+  let abstract = (body, name) =>
+    E.typ_fun(
+      {
+        ...tp,
+        annotation: implicit(tp.annotation),
+      },
+      body,
+      name,
+    );
+  let constructor = name => {
+    let c = E.constructor(name, None);
+    (
+      E.typ_ap(
+        {
+          ...c,
+          annotation: implicit(c.annotation),
+        },
+        Typ.unsettled,
+      ),
+      c,
+    );
+  };
+  let items = (ascribe, n) => {
+    let (inserted, plain) = constructor("Some");
+    let item = (c, i) => E.ap(Forward, c, E.int(i));
+    let first = item(plain, n);
+    let list = x => values([x, item(plain, n + 1)]);
+    let wrapped = ascribe ? E.asc(first, Typ.unsettled) : item(inserted, n);
+    (list(wrapped), list(first));
+  };
+  oneof([
+    runtime_values,
+    map2(items, bool, int_range(0, 8)),
+    map(constructor, oneof_list(["Some", "LongConstructor"])),
+    map(x => (abstract(x, None), x), oneof([gen_value, source_atom])),
+    map(
+      name => (abstract(identity(None), name), identity(name)),
+      oneof_list([Some("id"), Some("long_function_name")]),
+    ),
+  ]);
+};
+
+/* Hiding a wrapper leaves exactly the same probe text at every budget. */
+let same_cut = (width, wrapped, plain) => {
+  let u = ProjectorInfo.utility_hidden;
+  let show = x =>
+    ProbeUtil.abbreviated_seg_of(u, width, x) |> fst |> u.seg_to_string;
+  let (got, expected) = (show(wrapped), show(plain));
+  String.equal(got, expected)
+  || QCheck.Test.fail_reportf(
+       "same cut at %d: %s, expected %s",
+       width,
+       got,
+       expected,
+     );
+};
+
+let hidden_cut_law =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=100,
+    "hidden wrappers leave the same cut",
+    QCheck.make(
+      ~print=((x, _)) => QCheck_Util.show_core_exp(x),
+      hidden_values,
+    ),
+    ((wrapped, plain)) =>
+    List.for_all(List.range(1, 17), ~f=w => same_cut(w, wrapped, plain))
+  );
+
 /* A list of two placeholders can have a plateau from one whole item to
    both. A bound taken from the source can end in the middle of it. */
 let wider_law =
@@ -2649,7 +2728,8 @@ let closure_tests = [
 
 let tests = (
   "Abbreviate",
-  value_hard_cap_tests
+  hidden_cut_law
+  @ value_hard_cap_tests
   @ form_tests
   @ value_width_law
   @ field_search_tests
