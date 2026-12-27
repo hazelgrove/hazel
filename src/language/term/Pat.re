@@ -157,14 +157,40 @@ let rec unannotated = (pat: t): t => {
   let p = strip_wrappers(pat);
   switch (p.term) {
   | Asc(inner, _) => unannotated(inner)
-  | _ => p
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Cons(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | Ap(_)
+  | Parens(_)
+  | Projector(_) => p
   };
 };
 
 let is_var = pat =>
   switch (unannotated(pat).term) {
   | Var(v) => Some(v)
-  | _ => None
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Cons(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | Ap(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_) => None
   };
 
 let rec is_tuple_of_vars = (pat: t) =>
@@ -192,8 +218,6 @@ let rec is_tuple_of_vars = (pat: t) =>
     | Ap(_) => false
     }
   );
-
-let get_var = is_var;
 
 let rec get_num_of_vars = (pat: t) =>
   switch (is_var(pat)) {

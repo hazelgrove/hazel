@@ -506,14 +506,6 @@ let curried_spine = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
   };
 };
 
-let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
-  switch (pat.term) {
-  | Parens(p)
-  | Asc(p, _) => bypass_parens_and_annot_pat(p)
-  | _ => pat
-  };
-};
-
 let rec bypass_parens_pat = (pat: Pat.t) => {
   switch (pat.term) {
   | Parens(p) => bypass_parens_pat(p)
@@ -1009,7 +1001,7 @@ let decide =
             group,
           );
         };
-        let pat = bypass_parens_and_annot_pat(pat);
+        let pat = Pat.unannotated(pat);
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(body);
         switch (pat.term) {
@@ -1194,7 +1186,7 @@ let decide =
         }
       | Var(n) => get_message(TerminalExp.var_exps(n))
       | Let(pat, def, body) =>
-        let pat = bypass_parens_and_annot_pat(pat);
+        let pat = Pat.unannotated(pat);
         let pat_id = IdTagged.rep_id(pat);
         let def_id = IdTagged.rep_id(def);
         let body_id = IdTagged.rep_id(body);

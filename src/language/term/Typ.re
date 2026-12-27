@@ -1493,7 +1493,20 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) =>
   Option.map(Pat.is_var(pat), ~f=name =>
     switch (Pat.strip_wrappers(pat).term) {
     | Asc(_, typ) => (name, Some(typ))
-    | _ => (name, None)
+    | Var(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Cons(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Constructor(_)
+    | Ap(_)
+    | Parens(_)
+    | Projector(_) => (name, None)
     }
   );
 
