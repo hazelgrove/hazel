@@ -922,6 +922,14 @@ let from_an_unknown_type =
           ],
         ),
         ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
+        /* A use has no error of its own. */
+        (
+          "type A = (A.b ... (c=Int)) in 1 : A.d",
+          ["Type variable: TypWantProduct"],
+        ),
+        ("type T = (a=T).c in 1 : T.d", ["Label: InvalidLabel"]),
+        ("type T = (a=T) ... ? in 1 : T.a", []),
+        ("type T = (a=T).? in 1 : T.d", []),
         ("1 : ?.a", []),
         ("1 : ?(Int).a", []),
       ],

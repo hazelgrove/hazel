@@ -4937,7 +4937,17 @@ and type_decl_to_info_map =
       decl.def,
       m,
     );
-  m;
+  /* The definition is where a type that needs its own entries has its error, and
+     no use of it: a use cannot tell this from a hole in the definition. */
+  List.fold(TypeDecl.needs_entries_of_itself(decl), ~init=m, ~f=(m, ty) =>
+    switch (Map.lookup(Typ.rep_id(ty), m)) {
+    | Some(info) when List.is_empty(Info.marks_of(info)) =>
+      append_mark_typ(m, ty, [TypWantProduct(ty)])
+      |> Option.value(~default=m)
+    | Some(_)
+    | None => m
+    }
+  );
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name
    it refers to as resolve_vars resolved it, and its binders, named apart
@@ -5296,42 +5306,15 @@ and resolved_utyp_to_info_map_once =
   /* The status of a type that entries are taken from, given the one it has as
      any type. It is asked what it is, however it is written: `(b=p).b` is the
      parameter `p`, which has none. An unknown type may have them, if it is a
-     hole or has its error where it is written. A type that is defined by an
-     entry of its own, `type A = A.b`, is unknown too, and has none. */
+     hole or has its error where it is written, as `A` has in its definition
+     `type A = A.b` (type_decl_to_info_map). */
   let status_with_entries =
       (status: (list(Mark.t), option(Message.ok_typ)), m)
       : (list(Mark.t), option(Message.ok_typ)) => {
     let found = shape(m, utyp);
-    let is_hole =
-      switch (found.term) {
-      | Unknown(Hole(_)) => true
-      /* Only a hole is one. */
-      | _ => false
-      };
-    let rec is_recursive = (ty: Typ.t) =>
-      switch (Typ.strip_wrappers(ty).term) {
-      | Var(name) =>
-        switch (Ctx.lookup_tvar(ctx, name)) {
-        | Some(Singleton(ty)) =>
-          switch (Typ.cls_of_term(ty.term)) {
-          | Rec => true
-          /* Only a `rec` is recursive. */
-          | _ => false
-          }
-        | Some(Abstract | Called(_))
-        | None => false
-        }
-      | TypParamAp(fn, _) => is_recursive(fn)
-      /* Any other form is not a name: what is wrong in it is marked there. */
-      | _ => false
-      };
     switch (Typ.tuple_type(found), status) {
     | (NoTuple, _) => ([TypWantProduct(found)], None)
     | (Entries(_) | MayBeTuple, ([_, ..._], _)) => status
-    | (MayBeTuple, ([], _)) when !is_hole && is_recursive(utyp) => (
-        [TypWantProduct(utyp)],
-        None,
-      )
     | (Entries(_) | MayBeTuple, ([], message)) =>
       switch (utyp.term) {
       /* Says which entry it is. */
