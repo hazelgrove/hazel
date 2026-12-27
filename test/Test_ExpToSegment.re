@@ -408,16 +408,17 @@ let tests = (
                 },
             ["x : A", "x :: y : A", "x, y : A", "`a b`", "[x]", "C(x)", "_"],
           );
-        /* No text has these after another piece: the minus would subtract, and
-           parentheses would be an argument. */
-        let only_first = List.map(~f=parse, ["1; y : A", "- y : A"]);
+        /* After another piece a plain text cannot have these: the minus would
+           subtract, and parentheses would be an argument. The text with the
+           hole marked can. */
+        let marked = List.map(~f=parse, ["1; y : A", "- y : A"]);
         check(
           list(string),
           "prints that read back as something else",
           [],
           List.filter_map(
             ~f=differs,
-            List.map(only_first @ pieces, ~f=e =>
+            List.map(marked @ pieces, ~f=e =>
               Exp.(multi_hole([Exp(e), Exp(one)]))
             )
             @ List.map(pieces, ~f=e =>
@@ -432,6 +433,17 @@ let tests = (
                 )
               ),
           ),
+        );
+        check(
+          list(string),
+          "prints with the hole marked that read back as something else",
+          [],
+          List.concat_map(marked, ~f=e =>
+            [[Language.Grammar.Exp(typed), Exp(e)], [Exp(typed), Exp(e), Exp(one)]]
+          )
+          |> List.map(~f=Exp.multi_hole)
+          |> List.filter(~f=e => !Test_Printed.Law.reads_back(e))
+          |> List.map(~f=Test_Printed.Law.show),
         );
       },
     ),

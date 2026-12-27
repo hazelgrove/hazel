@@ -284,6 +284,8 @@ module Law = {
         (4, between(e, ["+", "-", "::", "==", ";"] @ odd_ops, e)),
         (2, between(e, [","], e)),
         (1, map2((@), e, e)),
+        (1, map3((a, b, c) => a @ b @ c, e, e, e)),
+        (1, map2((e, l) => e @ ["."] @ l, e, parens(e))),
         (1, map(ts => ["-"] @ ts, e)),
         (2, parens(e)),
         (2, parens(field(e))),
@@ -345,7 +347,8 @@ module Law = {
       oneof_weighted([
         (2, pat(0)),
         (3, between(p, ["+", "::", ","] @ odd_ops, p)),
-        (1, map(ts => ["-"] @ ts, p)),
+        (2, map(ts => ["-"] @ ts, p)),
+        (1, map2((p, t) => p @ [":"] @ t, p, applied(typ(n / 2)))),
         (1, parens(p)),
         (1, parens(field(p))),
         (1, list_of(p)),
@@ -376,6 +379,14 @@ module Law = {
         (1, map(ts => ["poly", "a", "->"] @ ts, t)),
         (1, map(ts => ["poly", "a", "->"] @ ts, applied(t))),
         (1, map(ts => ["rec", "a", "->"] @ ts, t)),
+        (
+          1,
+          map2(
+            (tp, ts) => ["poly"] @ tp @ ["->"] @ ts,
+            applied(typ(n / 2)),
+            t,
+          ),
+        ),
       ]);
     };
 
@@ -616,30 +627,34 @@ module Law = {
          |> String.concat(~sep="\n"),
        );
 
-  /* THE KNOWN EXCEPTIONS: of these two shapes the text comes back, and in the
-     program a piece has another sort (see known_open_tests). */
+  /* THE KNOWN EXCEPTIONS: the text comes back, and in the program a piece has
+     another sort; of the last two not always the text does either. Each has an
+     example in known_open_tests. */
 
-  /* An operator in a hole with nothing after it, as the `!!!` of
-     `1 : Int !!! - 2`: it prints as `1:Int !!! ? - 2`, where the `?` is a type. */
-  let lacks_an_operand = (e: Language.Exp.t): bool => {
+  /* Whether some hole of the program has these pieces, joined by this token. */
+  let some_hole =
+      (e: Language.Exp.t, holds: (option(string), list(Any.t)) => bool): bool => {
     let found = ref(false);
-    let pieces = (ann: IdTagged.IdTag.t, sort: Sort.t, pieces: list(Any.t)) =>
-      switch (ann.lexeme, List.last(pieces)) {
-      | (Some(_), Some(Exp({ term: EmptyHole, annotation })))
-          when
-            !Sort.equal(sort, Exp)
-            && Option.equal(String.equal, annotation.lexeme, Some(" ")) =>
-        found := true
-      /* Any other piece is an operand that the text has. */
-      | _ => ()
+    let hole = (ann: IdTagged.IdTag.t, pieces) =>
+      if (holds(ann.lexeme, pieces)) {
+        found := true;
       };
     let _: Language.Exp.t =
       Language.Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            switch (e.term) {
+            | MultiHole(pieces) => hole(e.annotation, pieces)
+            /* No other form has pieces. */
+            | _ => ()
+            };
+            continue(e);
+          },
         ~f_pat=
           (continue, p) => {
             switch (p.term) {
-            | MultiHole(ps) => pieces(p.annotation, Pat, ps)
-            /* No other form has pieces. */
+            | MultiHole(pieces) => hole(p.annotation, pieces)
+            /* As in an expression. */
             | _ => ()
             };
             continue(p);
@@ -647,8 +662,8 @@ module Law = {
         ~f_typ=
           (continue, t) => {
             switch (t.term) {
-            | Unknown(Hole(MultiHole(ps))) => pieces(t.annotation, Typ, ps)
-            /* As in a pattern. */
+            | Unknown(Hole(MultiHole(pieces))) => hole(t.annotation, pieces)
+            /* As in an expression. */
             | _ => ()
             };
             continue(t);
@@ -658,23 +673,47 @@ module Law = {
     found^;
   };
 
-  /* An expression with a body, such as a `let`, in a type, as in
-     `1 : (Int, let y = 1 in 1)`: it prints in parentheses, which are read as a
-     type's. */
-  let has_a_let_in_a_type = (e: Language.Exp.t): bool => {
+  /* An operator with nothing after it, as the `!!!` of `1 : Int !!! - 2`: it
+     prints as `1:Int !!! ? - 2`, where the `?` is a type. */
+  let lacks_an_operand = e =>
+    some_hole(e, (operator, pieces) =>
+      switch (operator, List.last(pieces)) {
+      | (Some(_), Some(Exp({ term: EmptyHole, annotation }))) =>
+        Option.equal(String.equal, annotation.lexeme, Some(" "))
+      /* Any other last piece is an operand that the text has. */
+      | _ => false
+      }
+    );
+
+  /* An ascription or a hole with another piece after it, as in `1 : poly a -> 1 : A 2`:
+     it prints in parentheses, `1:poly a -> (1:A) 2`, or its type would take in
+     the next piece, and those are a type's. */
+  let groups_before_a_piece = e =>
+    some_hole(e, (_, pieces) =>
+      switch (List.drop_last(pieces)) {
+      | None => false
+      | Some(before) =>
+        List.exists(before, ~f=piece =>
+          switch (piece) {
+          | Exp({ term: Asc(_) | MultiHole(_), _ })
+          | Pat({ term: Asc(_) | MultiHole(_), _ }) => true
+          /* Any other piece keeps its sort in parentheses. */
+          | _ => false
+          }
+        )
+      }
+    );
+
+  /* Whether some expression in a type is one of these. */
+  let in_a_type = (e: Language.Exp.t, holds: Language.Exp.t => bool): bool => {
     let found = ref(false);
     let in_type = ref(false);
     let _: Language.Exp.t =
       Language.Exp.map_term(
         ~f_exp=
           (continue, e) => {
-            switch (e.term) {
-            | Let(_)
-            | TyAlias(_)
-            | ModuleExp(_) when in_type^ => found := true
-            /* The generator draws no other form that ends in a body looser
-               than a function's. */
-            | _ => ()
+            if (in_type^ && holds(e)) {
+              found := true;
             };
             continue(e);
           },
@@ -691,7 +730,65 @@ module Law = {
     found^;
   };
 
-  let known_open = e => lacks_an_operand(e) || has_a_let_in_a_type(e);
+  /* An expression with a body, such as a `let`, in a type, as in
+     `1 : (Int, let y = 1 in 1)`: it prints in parentheses, which are read as a
+     type's. */
+  let has_a_let_in_a_type = e =>
+    in_a_type(e, e =>
+      switch (e.term) {
+      | Let(_)
+      | TyAlias(_)
+      | ModuleExp(_) => true
+      /* The generator draws no other form that ends in a body looser than a
+         function's. */
+      | _ => false
+      }
+    );
+
+  /* An empty call in a type that has to stand in parentheses, as in
+     `1 : 2().a(1)`, which prints as `1:(2()).a(1)`: there `()` is no call. */
+  let groups_an_empty_call = e => {
+    let has_empty_call =
+      in_a_type(e, e =>
+        switch (e.term) {
+        | Ap(Forward, _, { term: Tuple([]), _ }) => true
+        /* Nothing else is an empty call. */
+        | _ => false
+        }
+      )
+      || some_hole(e, (_, pieces) =>
+           List.exists(pieces, ~f=piece =>
+             switch (piece) {
+             | Exp({ term: Tuple([]), annotation })
+             | Pat({ term: Tuple([]), annotation }) =>
+               IdTagged.IdTag.is_hole_parens(annotation)
+             /* Nor is any other piece. */
+             | _ => false
+             }
+           )
+         );
+    let projects =
+      in_a_type(e, e =>
+        switch (e.term) {
+        | Dot(_) => true
+        /* No other form puts parentheses round a call. */
+        | _ => false
+        }
+      );
+    has_empty_call && (projects || groups_before_a_piece(e));
+  };
+
+  /* In a `let` in a type, as in an empty call, more than sorts can change: the
+     parentheses round `fun y -> 1` in
+     `1 : (Int, let x = 1 in 1 2, x :: fun y -> 1)` come with the second print. */
+  let known_to_lose_text = e =>
+    groups_an_empty_call(e) || has_a_let_in_a_type(e);
+
+  let known_open = e =>
+    lacks_an_operand(e)
+    || has_a_let_in_a_type(e)
+    || groups_before_a_piece(e)
+    || groups_an_empty_call(e);
 
   let shrink = (case, yield) => {
     let (s1, s2) = case.seeds;
@@ -739,30 +836,38 @@ module Law = {
   let cases = sizes => QCheck.make(~print, ~shrink, gen(~sizes));
 
   let kept_tests = {
-    let excused = QuickAndSlow.aim("known open, only their text compared");
+    let excused = QuickAndSlow.aim("excused, with the same text");
+    let lost = QuickAndSlow.aim("excused, with another text");
     let with_call = QuickAndSlow.aim(~minimum=200, "with a call in a hole");
     QuickAndSlow.law(
       ~quick=20,
       ~count=2000,
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
-      ~aims=[with_call, excused],
+      ~aims=[with_call, excused, lost],
       "the first print of a program keeps it",
       cases([1, 2]),
       case => {
         let e = program(fst(texts(case)));
         let made = disguise(fst(case.seeds), e);
-        let excuse = known_open(e);
-        if (excuse) {
-          QuickAndSlow.reach(excused);
-        };
+        /* Only what does not hold is excused, and only of a known shape. */
+        let or_excused = (property, shape, aim, e) =>
+          property(e)
+          || shape(e)
+          && {
+            QuickAndSlow.reach(aim);
+            true;
+          };
+        let kept_text =
+          or_excused(prints_alike_again, known_to_lose_text, lost);
+        let kept = or_excused(reads_back, known_open, excused);
         let has_call = !same_reading(e, side_by_side(e));
         if (has_call) {
           QuickAndSlow.reach(with_call);
         };
-        must("prints_alike_again", prints_alike_again(e), [e])
-        && must("prints_alike_again", prints_alike_again(made), [made])
-        && must("reads_back", excuse || reads_back(e), [e])
-        && must("reads_back", excuse || reads_back(made), [made])
+        must("prints_alike_again", kept_text(e), [e])
+        && must("prints_alike_again", kept_text(made), [made])
+        && must("reads_back", kept(e), [e])
+        && must("reads_back", kept(made), [made])
         && must(
              "a_call_is_no_two_pieces",
              !has_call || a_call_is_no_two_pieces(e),
@@ -773,29 +878,20 @@ module Law = {
   };
 
   let equal_tests = {
-    let excused = QuickAndSlow.aim("excused, one of the two is known open");
     let changed = QuickAndSlow.aim(~minimum=200, "of two different programs");
     QuickAndSlow.law(
       ~quick=10,
       ~count=1000,
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
-      ~aims=[changed, excused],
+      ~aims=[changed],
       "equal exactly when the prints read back are",
       cases([1, 2]),
       case => {
         let (a, b) = programs(case);
-        let excuse = known_open(a) || known_open(b);
-        if (excuse) {
-          QuickAndSlow.reach(excused);
-        };
         if (!Printed.equal.exp(a, b)) {
           QuickAndSlow.reach(changed);
         };
-        must(
-          "equal_as_their_prints",
-          excuse || equal_as_their_prints(a, b),
-          [a, b],
-        );
+        must("equal_as_their_prints", equal_as_their_prints(a, b), [a, b]);
       },
     );
   };
@@ -824,6 +920,108 @@ let law_tells_sums_apart =
       )
     )
   );
+
+/* Programs that their first print does not keep, with that print and what it
+   prints as when it is read again. Whoever repairs one takes it out here, and
+   its shape out of `Law.known_open`. */
+let known_open_tests =
+  List.map(
+    [
+      /* The missing operand of `!!!` is an expression, the `?` a type. The
+         printer would have to write a hole with its sort. */
+      (
+        "1 : Int !!! - 2",
+        "1:Int !!! ? - 2",
+        "1:Int !!! ? - 2",
+        Law.lacks_an_operand,
+      ),
+      /* The reader would have to take an expression out of a type's
+         parentheses, and no label may come from that. */
+      (
+        "1 : (Int, let y = 1 in 1)",
+        "1:(Int, (let y = 1 in 1))",
+        "1:(Int, (let y = 1 in 1))",
+        Law.has_a_let_in_a_type,
+      ),
+      /* The same. */
+      (
+        "1 : poly a -> 1 : A 2",
+        "1:poly a -> (1:A) ⧖2",
+        "1:poly a -> (1:A) ⧖2",
+        Law.groups_before_a_piece,
+      ),
+      /* A type would need a form for an empty call (Form.ApEmpty). */
+      (
+        "1 : 2().a(1)",
+        "1:(2()).a(1)",
+        "1:(2 ⧖()).a(1)",
+        Law.groups_an_empty_call,
+      ),
+    ],
+    ~f=((text, first, second, shape)) =>
+    test_case(
+      "known open: " ++ text,
+      `Quick,
+      () => {
+        let e = Law.program(text);
+        check(string, "first print", first, Law.show(e));
+        check(string, "second print", second, Law.show(Law.read_back(e)));
+        check(bool, "reads back", false, Law.reads_back(e));
+        check(bool, "is of the shape excused", true, shape(e));
+      },
+    )
+  );
+
+/* The faults that the laws above found, and the reports before them: each
+   print, and that it reads back. */
+let first_print_tests =
+  List.map(
+    [
+      /* Two prefix operators are no one operator. */
+      ("let - - x = 1 in 1", "let - -x = 1 in 1"),
+      ("let ! - x = 1 in 1", "let ! -x = 1 in 1"),
+      ("case 1 | - - x => 1 end", "case 1 | - -x => 1 end"),
+      /* In parentheses a type has no empty call. */
+      ("fun x : 1() -> 1", "fun x:1() -> 1"),
+      ("let x : Int -> 1() = 1 in 1", "let x:Int -> 1() = 1 in 1"),
+      ("module M : 1() = 1 in 1", "module M:1() = 1 in 1"),
+      ("1 : poly a -> rec b -> 1()", "1:poly a -> rec b -> 1()"),
+      ("fun x : 1().a -> 1", "fun x:1().a -> 1"),
+      /* A type with no piece of another sort has the parentheses as before. */
+      ("1 : poly a -> 1", "1:(poly a -> 1)"),
+      /* A type binder keeps its brackets. */
+      ("type [Int] = Int in 1", "type [Int] = Int in 1"),
+      ("type t([a, b]) = Int in 1", "type t([a, b]) = Int in 1"),
+      /* An operator between an expression and a type stays. */
+      ("1 : Int !!! 1x %% A", "1:Int !!! 1x %% A"),
+      /* The operator of a hole has the sort of the operand before it. */
+      ("1 + a : () el 1 : Int", "1 + a:() el 1:Int"),
+      ("1 : (1 + 1 : Int)", "1:(1 + 1:Int)"),
+      ("fun x : a el a : A :: 1 -> 1", "fun x:a el a:A:: 1 -> 1"),
+      ("fun x : + a : Int -> 1", "fun x: + a:Int -> 1"),
+    ],
+    ~f=((text, printed)) =>
+    test_case(
+      "first print of " ++ text,
+      `Quick,
+      () => {
+        let e = Law.program(text);
+        check(string, "print", printed, Law.show(e));
+        check(bool, "reads back", true, Law.reads_back(e));
+      },
+    )
+  );
+
+/* `M()` and `M(())` differ only in the parentheses of a call. */
+let law_tells_calls_apart =
+  test_case("the law tells a call with a unit from an empty one", `Quick, () => {
+    let (empty, unit) = (
+      read("module M() = 1 in 1"),
+      read("module M(()) = 1 in 1"),
+    );
+    check(bool, "to the law", false, Law.same_reading(empty, unit));
+    check(bool, "to the printer", false, Printed.equal.exp(empty, unit));
+  });
 
 /* In a malformed type, `?:(Int)` does not read as a pattern with its type, so
    the law leaves such types out (see `Law.disguise`). */
@@ -898,6 +1096,7 @@ let tests = (
       )
     ),
     law_tells_sums_apart,
+    law_tells_calls_apart,
     postfix_unit_test,
     /* A stranded argument keeps its attachment in every sort that can
        supply parentheses, even inside a module binder. */
@@ -1643,6 +1842,6 @@ let tests = (
       },
     ),
     print_reads_back_test,
-    ...Law.tests @ normal_form_tests,
+    ...known_open_tests @ first_print_tests @ Law.tests @ normal_form_tests,
   ],
 );

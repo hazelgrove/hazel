@@ -372,7 +372,7 @@ let rec sides = (piece: Any.t): sides => {
       | _ => sides(last).ends_in_type()
       },
   };
-  /* The type after it may be a bare binder: see paren_last_typ. */
+  /* The type after it may be a bare binder: see paren_typ_beside. */
   let infix_before = (t: Typ.t, p) => {
     ...closed,
     open_at:
@@ -725,12 +725,13 @@ let paren_typ_assoc_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
-/* A type that ends the form it is in, after an operator of precedence
-   [operator]: what it leaves open on its right competes with nothing in the
-   form. [parens] is for a type that reads the same in them. */
-let paren_last_typ =
+/* A type on one side of an operator: only what it leaves open towards the
+   operator competes with it. [parens] is for a type that reads the same in
+   parens, and may ask for more of them than the grouping needs. */
+let paren_typ_beside =
     (
       ~parenthesization: Settings.parenthesization,
+      ~side: Direction.t,
       ~parens: Typ.t => Typ.t,
       operator: Precedence.t,
       typ: Typ.t,
@@ -738,12 +739,16 @@ let paren_last_typ =
     : Typ.t =>
   switch (parenthesization) {
   | Defensive when holds_other_sort(typ) =>
-    switch (sides(Typ(typ)).open_at(Left)) {
-    | Some(p) when !Precedence.right_takes_operand(~left=operator, ~right=p) =>
-      Typ.fresh(Parens(typ))
-    | Some(_)
-    | None => typ
-    }
+    let loses_operand = p =>
+      switch (side) {
+      | Left => Precedence.right_takes_operand(~left=p, ~right=operator)
+      | Right => !Precedence.right_takes_operand(~left=operator, ~right=p)
+      };
+    Option.exists(
+      sides(Typ(typ)).open_at(Direction.toggle(side)),
+      ~f=loses_operand,
+    )
+      ? Typ.fresh(Parens(typ)) : typ;
   | Defensive
   | Structural => parens(typ)
   };
@@ -1247,8 +1252,9 @@ let rec parenthesize =
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),
       parenthesize_typ(t)
-      |> paren_last_typ(
+      |> paren_typ_beside(
            ~parenthesization,
+           ~side=Right,
            ~parens=paren_typ_at(Precedence.asc),
            Precedence.asc,
          ),
@@ -1680,8 +1686,9 @@ and parenthesize_pat =
       | TypParamAp(_)
       | TypTuple(_)
       | Sig(_) =>
-        paren_last_typ(
+        paren_typ_beside(
           ~parenthesization,
+          ~side=Right,
           ~parens=paren_typ_at(Precedence.max),
           Precedence.asc,
           t,
@@ -1717,7 +1724,7 @@ and parenthesize_typ =
     );
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
-  let paren_last_typ = paren_last_typ(~parenthesization);
+  let paren_typ_beside = paren_typ_beside(~parenthesization);
   let paren_at = paren_at(~parenthesization);
   let should_auto_wrap_tuple = parenthesization == Defensive;
   /* As for expressions. */
@@ -1796,7 +1803,12 @@ and parenthesize_typ =
     ProdProjection(
       /* The parsers disagree about arrows. What binds tighter, a projection
          or a constructor's argument, reads the same bare. */
-      parenthesize_typ(t) |> paren_typ_at(Precedence.type_arrow),
+      parenthesize_typ(t)
+      |> paren_typ_beside(
+           ~side=Left,
+           ~parens=paren_typ_at(Precedence.type_arrow),
+           Precedence.type_dot,
+         ),
       parenthesize_label(~beside=Precedence.type_dot, l),
     )
     |> rewrap
@@ -1804,9 +1816,15 @@ and parenthesize_typ =
     /* Both parsers group extensions to the right. An arrow binds more
        tightly, so A ... B -> C already ends in the arrow. */
     ProdExtension(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
+      parenthesize_typ(t1)
+      |> paren_typ_beside(
+           ~side=Left,
+           ~parens=paren_typ_at(Precedence.type_arrow),
+           Precedence.type_arrow,
+         ),
       parenthesize_typ(t2)
-      |> paren_last_typ(
+      |> paren_typ_beside(
+           ~side=Right,
            ~parens=paren_typ_assoc_at(Precedence.type_arrow),
            Precedence.type_arrow,
          ),
@@ -1816,7 +1834,8 @@ and parenthesize_typ =
     Rec(
       parenthesize_tpat(tp),
       parenthesize_typ(t)
-      |> paren_last_typ(
+      |> paren_typ_beside(
+           ~side=Right,
            ~parens=paren_typ_assoc_at(Precedence.type_binder),
            Precedence.fun_,
          ),
@@ -1826,7 +1845,8 @@ and parenthesize_typ =
     Poly(
       parenthesize_tpat(tp),
       parenthesize_typ(t)
-      |> paren_last_typ(
+      |> paren_typ_beside(
+           ~side=Right,
            ~parens=paren_typ_assoc_at(Precedence.type_binder),
            Precedence.fun_,
          ),
@@ -1840,9 +1860,15 @@ and parenthesize_typ =
     |> rewrap
   | Arrow(t1, t2) =>
     Arrow(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
+      parenthesize_typ(t1)
+      |> paren_typ_beside(
+           ~side=Left,
+           ~parens=paren_typ_at(Precedence.type_arrow),
+           Precedence.type_arrow,
+         ),
       parenthesize_typ(t2)
-      |> paren_last_typ(
+      |> paren_typ_beside(
+           ~side=Right,
            ~parens=paren_typ_assoc_at(Precedence.type_arrow),
            Precedence.type_arrow,
          ),
@@ -1852,7 +1878,8 @@ and parenthesize_typ =
     TypAbs(
       parenthesize_tpat(tp),
       parenthesize_typ(t)
-      |> paren_last_typ(
+      |> paren_typ_beside(
+           ~side=Right,
            ~parens=paren_typ_assoc_at(Precedence.type_binder),
            Precedence.fun_,
          ),
@@ -1867,7 +1894,12 @@ and parenthesize_typ =
       parenthesize_typ(~already_paren=true, t2)
       |> paren_typ_at(Precedence.min);
     TypParamAp(
-      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.type_sum_ap),
+      parenthesize_typ(t1)
+      |> paren_typ_beside(
+           ~side=Left,
+           ~parens=paren_typ_assoc_at(Precedence.type_sum_ap),
+           Precedence.type_sum_ap,
+         ),
       tuple_arg ? Parens(t2) |> Typ.fresh : t2,
     )
     |> rewrap;
@@ -1892,7 +1924,8 @@ and parenthesize_typ =
     Sum([
       BadEntry(
         parenthesize_typ(t)
-        |> paren_last_typ(
+        |> paren_typ_beside(
+             ~side=Right,
              ~parens=paren_typ_at(Precedence.type_plus),
              Precedence.or_,
            ),
@@ -2043,8 +2076,9 @@ and parenthesize_mpat =
         ~show_ascriptions,
         inner,
       ),
-      paren_last_typ(
+      paren_typ_beside(
         ~parenthesization,
+        ~side=Right,
         ~parens=paren_typ_assoc_at(~parenthesization, Precedence.max),
         Precedence.asc,
         t,
