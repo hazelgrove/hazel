@@ -596,6 +596,8 @@ let meet_named = (~sites=[], ~empty, ctx, tys) => {
     switch (Exp.strip_wrappers(e.program.program_term)) {
     | { term: Ap(_, fn, _), _ } =>
       ImplicitQuantification.is_implicit_typap(Exp.strip_wrappers(fn))
+    /* Statics inserts an instance only as a type application with an implicit
+       id. That function says of every form whether it is one. */
     | e => ImplicitQuantification.is_implicit_typap(e)
     };
   let met = Typ.meet_all(~empty, ctx, tys);

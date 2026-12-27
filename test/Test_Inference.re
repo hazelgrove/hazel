@@ -1349,13 +1349,16 @@ let check_constructor = ((src, expected)) => {
     );
     switch (expected) {
     | Same => check(list(string), src, [], messages(m))
-    | _ =>
+    | Mismatch =>
       check(
         list(string),
         src,
         ["Expecting type Int but got inconsistent type Option(Int)"],
         messages(m),
       )
+    /* These have cases of their own below. */
+    | Schema
+    | Shadowed => ()
     };
   | Schema =>
     check(list(string), src, [], messages(m));
@@ -1920,6 +1923,7 @@ let tests = (
               Solver.solve(~settle=true, [arg], [Alike(ctx, a, [b])])
             ) {
             | [Found(t)] when Typ.is_unknown(t) => ()
+            /* Any other answer is not the `?` that was given. */
             | _ => fail("the unknown payload was supplied")
             }
           );

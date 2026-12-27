@@ -7,6 +7,7 @@ let tests = (
     test_case("bare None keeps its polymorphic type", `Quick, () =>
       switch (parse_and_evaluate("None").term) {
       | Constructor("None", Some(Some({ term: Poly(_), _ }))) => ()
+      /* Any other value has lost the schema. */
       | _ => fail("expected a polymorphic None")
       }
     ),
