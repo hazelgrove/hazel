@@ -522,6 +522,15 @@ let hosted_exp = (e: Exp.t): Any.t =>
     },
   });
 
+let hosted_typ = (t: Typ.t): Any.t =>
+  Typ({
+    ...t,
+    annotation: {
+      ...t.annotation,
+      secondary: IdTagged.IdTag.empty_secondary,
+    },
+  });
+
 /* The items of a signature's body. A stray form was in a hole with its ids
  * (hosted_exp), as an item; flatten_sig puts it into one with an id of its
  * own, so the ids are the form's again. */
@@ -892,12 +901,12 @@ let is_hole_label = (t: string) =>
   || Token.is_concave_hole_marker(t)
   || Token.is_llm_hole(t);
 
-/* A construct whose root tiles are all exp-only forms (if/then/else,
-   case/end, ...) stranded in a non-exp context: no typ/pat pattern can
-   match it, so without rerouting it falls to hole() and the tiles are
-   dropped on print. Labels with a mold at the host sort (parens,
+/* A construct whose root tiles are all forms of one sort (if/then/else,
+   case/end, ... of Exp) stranded in a context of another: no pattern
+   there can match it, so without rerouting it falls to hole() and the
+   tiles are dropped on print. Labels with a mold at the host sort (parens,
    lists, ->) are NOT rerouted — the sorted cases handle those. */
-let is_exp_only_head = (~host: Sort.t, h: head): bool =>
+let is_stranded_head = (~sort: Sort.t, ~host: Sort.t, h: head): bool =>
   switch (h) {
   | F(f) =>
     let label = Form.label_of(f);
@@ -906,10 +915,7 @@ let is_exp_only_head = (~host: Sort.t, h: head): bool =>
       switch (Form.base_candidates(label)) {
       | [] => false
       | cands =>
-        List.exists(
-          ~f=((_, m): (Form.t, Mold.t)) => m.out == Sort.Exp,
-          cands,
-        )
+        List.exists(~f=((_, m): (Form.t, Mold.t)) => m.out == sort, cands)
         && List.for_all(
              ~f=((_, m): (Form.t, Mold.t)) => m.out != host,
              cands,
@@ -931,11 +937,12 @@ let root_heads: unsorted => list(head) = tm => {
   };
 };
 
-let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
+let all_stranded = (~sort, ~host: Sort.t, tm: unsorted): bool =>
   switch (root_heads(tm)) {
   | [] => false
-  | heads => List.for_all(~f=is_exp_only_head(~host), heads)
+  | heads => List.for_all(~f=is_stranded_head(~sort, ~host), heads)
   };
+let all_exp_only = all_stranded(~sort=Exp);
 
 /* Would the reader keep this printed expression whole in a hole of
    the host sort? Check the root forms, as in all_exp_only. */
@@ -943,7 +950,9 @@ let hosts_expression = (~host, seg: Segment.t) =>
   try({
     let roots = Segment.skel(seg) |> Skel.root |> Aba.get_as;
     let pieces = Array.of_list(seg);
-    List.for_all(roots, ~f=i => is_exp_only_head(~host, head(pieces[i])));
+    List.for_all(roots, ~f=i =>
+      is_stranded_head(~sort=Exp, ~host, head(pieces[i]))
+    );
   }) {
   | Skel.Nonconvex_segment => false
   };
@@ -1471,6 +1480,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
   let ret = (tm: Exp.term) => (tm, []);
   let hole = unsorted => Exp.hole(hole_kids(unsorted));
   fun
+  | tm when all_stranded(~sort=Typ, ~host=Exp, tm) =>
+    /* A type's binder (`poly a ->`) after a line break that ended the
+       ascription or the `@<` before it, as in typ_term */
+    ret(MultiHole([hosted_typ(typ(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     // single-tile case

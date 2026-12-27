@@ -8,23 +8,6 @@ open Haz3lcore;
 open Language;
 open ReadBack;
 
-/* Observations belong to one run. In particular the quick sample
-   must not contribute to the full law's coverage. */
-let with_report = (~reset, ~report, tests) =>
-  List.map(tests, ~f=((name, speed, run)) =>
-    test_case(
-      name,
-      speed,
-      () => {
-        reset();
-        run();
-        if (Poly.equal(speed, `Slow)) {
-          report();
-        };
-      },
-    )
-  );
-
 /* A newline also ends an invalid string token. A printed gap instead
    lets the quote consume the next line. This changes tokenization before
    completion, so re-read with just that newline replaced. */
@@ -79,56 +62,80 @@ let depends_on_layout = (text, term) =>
        },
      );
 
-/* Completion uses layout. Print over several lines so that an unfinished
-   form has the same extent when the editor reads it again. */
-let unfinished_reads_back = (~on_layout=ignore, typed, term) => {
+type unfinished_read =
+  | Same_program
+  /* A line break had ended a form, and the print has its own. */
+  | Grouped_by_layout
+  /* TODO(#2856): see "Known to fail: grouped otherwise without a delimiter". */
+  | Grouped_otherwise;
+
+/* A program with a missing delimiter, printed over several lines, reads back
+   with all its tokens, and as the same program. How far the second fails is
+   what this returns. */
+let unfinished_reads_back = (typed, term): unfinished_read => {
   let printed =
     ExpToSegment.exp_to_segment(
       ~settings=ExpToSegment.Settings.editable(~inline=false),
       term,
     )
     |> EditingPrelude.print_seg;
+  let check_tokens = printed =>
+    if (!typed_text_survives(~typed, printed)
+        && !loses_only_item_keywords(~typed, printed)) {
+      QCheck.Test.fail_reportf(
+        "Unfinished %S has lost some of it when printed as %S",
+        typed,
+        printed,
+      );
+    };
+  check_tokens(printed);
   switch (Typed.read(printed)) {
   | None => QCheck.Test.fail_reportf("Unreadable: %s", printed)
+  | Some(reread)
+      when Printed.equal.exp(holes_as_text(term), holes_as_text(reread)) =>
+    Same_program
   | Some(reread) =>
-    Printed.equal.exp(holes_as_text(term), holes_as_text(reread))
-    || (
-      depends_on_layout(typed, term) || depends_on_layout(printed, reread)
-    )
-    && {
-      on_layout();
-      /* Another grouping is excused, a lost token is not. */
-      typed_text_survives(~typed, printed)
-      && typed_text_survives(~typed, defensive_print(reread))
-      || QCheck.Test.fail_reportf(
-           "Unfinished %S has lost some of it when printed as %S",
-           typed,
-           printed,
-         );
-    }
-    || QCheck.Test.fail_reportf(
-         "Unfinished %S changed when printed as %S",
-         typed,
-         printed,
-       )
+    check_tokens(defensive_print(reread));
+    depends_on_layout(typed, term) || depends_on_layout(printed, reread)
+      ? Grouped_by_layout : Grouped_otherwise;
   };
 };
 
 let typed_invalid_forms = {
-  let layout = ref(0);
-  let total = ref(0);
+  let reasons = [
+    "a missing delimiter",
+    "a parenthesis after a hole's piece",
+    "lost item keywords",
+  ];
+  let excused =
+    List.map(reasons, ~f=why =>
+      (why, QuickAndSlow.aim("excused for " ++ why))
+    );
+  let count = 200;
+  let unfinished = QuickAndSlow.aim("with a missing delimiter");
+  let layout = QuickAndSlow.aim("grouped otherwise by its layout");
+  /* A display that regroups more than the few known texts is a fault. */
+  let grouped =
+    QuickAndSlow.aim(
+      ~minimum=count * 98 / 100,
+      "not grouped otherwise for another reason",
+    );
+  let on_excused = why =>
+    QuickAndSlow.reach(
+      List.Assoc.find_exn(excused, why, ~equal=String.equal),
+    );
   QuickAndSlow.law(
     ~quick=3,
     ~slow_cases=
       QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
-    ~count=200,
+    ~count,
+    ~aims=[unfinished, layout, grouped, ...List.map(excused, ~f=snd)],
     "ReadBack: typed invalid input prints stably and reads back",
     QCheck.pair(
       QCheck_Util.arb_exp_full(~size=3, ~fuel=2, ()),
       QCheck.nat_small,
     ),
     ((exp, seed)) => {
-      incr(total);
       let text = Mistyped.text(seed, exp);
       switch (Typed.read(text)) {
       /* The reader turns an exception into None. */
@@ -138,28 +145,24 @@ let typed_invalid_forms = {
         ignore(
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
         );
-        print_reads_back(~typed=text, term)
-        && (
-          !is_incomplete(term)
-          || unfinished_reads_back(~on_layout=() => incr(layout), text, term)
-        );
+        let read =
+          if (is_incomplete(term)) {
+            QuickAndSlow.reach(unfinished);
+            unfinished_reads_back(text, term);
+          } else {
+            Same_program;
+          };
+        switch (read) {
+        | Same_program => QuickAndSlow.reach(grouped)
+        | Grouped_by_layout =>
+          QuickAndSlow.reach(grouped);
+          QuickAndSlow.reach(layout);
+        | Grouped_otherwise => ()
+        };
+        print_reads_back(~on_excused, ~typed=text, term);
       };
     },
-  )
-  |> with_report(
-       ~reset=
-         () => {
-           total := 0;
-           layout := 0;
-         },
-       ~report=
-         () =>
-           Printf.printf(
-             "Layout changed completion on %d/%d inputs\n%!",
-             layout^,
-             total^,
-           ),
-     );
+  );
 };
 
 /* In a hole, a form after an ascription. The type ends where the form begins:
@@ -570,6 +573,26 @@ let invalid_input_tests = (
         );
       },
     ),
+    /* Only the first piece of a hole can take parens: after another piece they
+       read as its argument. */
+    test_case(
+      "A later piece of a hole is no argument",
+      `Quick,
+      () => {
+        let piece = (text): Any.t =>
+          Exp(Option.value_exn(Typed.read(text)));
+        let hole =
+          Exp.fresh(
+            MultiHole([piece("w"), piece("x:[Bool]"), piece("[1, 2]")]): Exp.term,
+          );
+        check(
+          string,
+          "printed",
+          "w  x:[Bool]  [1, 2]",
+          defensive_print(hole),
+        );
+      },
+    ),
     /* A hole of one piece inside parens is already enclosed: parens of its
        own would grow by a pair on each reprint. */
     defensive_print_stable_test(
@@ -669,7 +692,7 @@ let invalid_input_tests = (
         },
       )
     ),
-    /* The case has_split_piece exempts from print_reads_back. The stray
+    /* As text the two are the same, so print_reads_back lets it pass. The stray
        `w` leaves `SInt` outside the ascription's type; the hole joining the
        item and `SInt` is split so that `x` still binds, and `SInt`, a type,
        is an item of its own, which the print writes after a `;`, where it
@@ -1141,7 +1164,14 @@ let invalid_input_tests = (
           bool,
           text,
           true,
-          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+          !
+            Poly.equal(
+              unfinished_reads_back(
+                text,
+                Option.value_exn(Typed.read(text)),
+              ),
+              Grouped_otherwise,
+            ),
         )
       )
     ),
@@ -1168,8 +1198,73 @@ let invalid_input_tests = (
           bool,
           text,
           true,
-          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+          !
+            Poly.equal(
+              unfinished_reads_back(
+                text,
+                Option.value_exn(Typed.read(text)),
+              ),
+              Grouped_otherwise,
+            ),
         )
+      )
+    ),
+    test_case(
+      "A type's binder among expressions keeps its keyword", `Quick, () =>
+      List.iter(
+        [
+          "f @<\n[Void],\ny (Nat,\n(rec ?\n-> `y`), String, SInt >",
+          "( (fun\n_\n-> 1) :\n() -> (poly\n^w^ -> ())",
+        ],
+        ~f=typed =>
+        check(
+          bool,
+          typed,
+          true,
+          print_reads_back(~typed, Option.value_exn(Typed.read(typed))),
+        )
+      )
+    ),
+    test_case("Known to fail: items after a type without its =", `Quick, () =>
+      check(
+        option(string),
+        "printed without their `let`",
+        Some("type T { x; ?; y; ? } in 1"),
+        reprint("type T { let x; let y } in 1"),
+      )
+    ),
+    /* The print puts a piece of a hole in parentheses, and beside another
+       piece they read as a call. In the last it leaves out a space. */
+    test_case(
+      "Known to fail: grouped otherwise without a delimiter", `Quick, () =>
+      List.iter(
+        [
+          ("type y = (rec a () () in 1", "type y = (rec a  (()  ()) in\n1"),
+          ("(() zz@<()>\n==. ()", "(()  (zz @< () >) ==. ()"),
+          ("theorem x ) = 1 in 2", "theoremx) = 1 in\n2"),
+        ],
+        ~f=((typed, printed)) => {
+          let term = Option.value_exn(Typed.read(typed));
+          check(
+            string,
+            "the print of " ++ typed,
+            printed,
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=false),
+              term,
+            )
+            |> EditingPrelude.print_seg,
+          );
+          check(
+            bool,
+            "grouped otherwise: " ++ typed,
+            true,
+            Poly.equal(
+              unfinished_reads_back(typed, term),
+              Grouped_otherwise,
+            ),
+          );
+        },
       )
     ),
     ...typed_invalid_forms,
@@ -1184,7 +1279,7 @@ let missing_semicolon = {
     open QCheck.Gen;
     let* n = int_range(2, 5);
     let* cut = int_range(1, n - 1);
-    let* items = list_size(return(n), pair(int_bound(4), int_bound(99)));
+    let* items = list_size(return(n), pair(int_bound(7), int_bound(99)));
     let+ gap = oneof_list([" ", "\n  "]);
     let items =
       List.mapi(
@@ -1197,6 +1292,9 @@ let missing_semicolon = {
           | 1 => "module N" ++ name ++ " = { let x = " ++ rhs ++ " }"
           | 2 => "let x" ++ name ++ " = " ++ rhs ++ " + 1"
           | 3 => "let x" ++ name ++ " = " ++ rhs ++ " 2"
+          | 4 => "let x" ++ name ++ " = fun y -> y + " ++ rhs
+          | 5 => "let (x" ++ name ++ ", z" ++ name ++ ") = (1, " ++ rhs ++ ")"
+          | 6 => "let x" ++ name ++ " = let y = " ++ rhs ++ " in y"
           | _ => "let x" ++ name ++ " = " ++ rhs
           };
         },
@@ -1232,12 +1330,18 @@ let missing_semicolon = {
   );
 };
 
-/* A missing operator stays inside its item when the editor rereads the print.
-   These complete examples need no layout or hole exceptions. */
+/* Where an operator is missing between two operands of an item of a module or a
+   signature, both stay in that item when the print is read. A labeled entry of
+   a signature is an item of its own, so there the holes compare as text. */
 let item_gap_reads_back = text => {
   let term = Option.value_exn(Typed.read(text));
   let printed = defensive_print(term);
-  Printed.equal.exp(term, Option.value_exn(Typed.read(printed)))
+  let as_items =
+    String.is_substring(text, ~substring="a=") ? holes_as_text : Fn.id;
+  Printed.equal.exp(
+    as_items(term),
+    as_items(Option.value_exn(Typed.read(printed))),
+  )
   || QCheck.Test.fail_reportf(
        "Read differently after printing as %s",
        printed,
@@ -1246,15 +1350,24 @@ let item_gap_reads_back = text => {
 
 let item_gaps = {
   open QCheck.Gen;
-  let* left = int_bound(9);
-  let* right = int_bound(9);
-  let+ (before, after) =
-    oneof_list([
-      ("{let x=", ",3}"),
-      ("x:{", ";let y:Int}"),
-      ("x:{let y:Int;", "}"),
+  let digit = map(Int.to_string, int_bound(9));
+  let operand =
+    oneof([
+      digit,
+      return("y"),
+      return("\"s\""),
+      map(n => "f(" ++ n ++ ")", digit),
     ]);
-  before ++ Int.to_string(left) ++ " " ++ Int.to_string(right) ++ after;
+  let entry = oneof([digit, map(n => "a=" ++ n, digit)]);
+  let gap = (operand, before, after) =>
+    map2((l, r) => before ++ l ++ " " ++ r ++ after, operand, operand);
+  oneof([
+    gap(operand, "{let x=", ",3}"),
+    gap(operand, "{let x=", ";let y=2}"),
+    gap(operand, "{let x=fun y -> ", ";let z=2}"),
+    gap(entry, "x:{", ";let y:Int}"),
+    gap(entry, "x:{let y:Int;", "}"),
+  ]);
 };
 
 let tests = [

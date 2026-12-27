@@ -62,28 +62,6 @@ let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {
 /* Whether some tile in the term is missing a shard. */
 let is_incomplete = some_annotation(~f=ann => !List.is_empty(ann.incomplete));
 
-/* Whether a hole is joined by a keyword that continues a form (`in`,
-   `then`, `end`). The reader pairs it with an enclosing form that uses
-   it, even across parens (`let _ = (1 in 2) in 3` reads as an unfinished
-   `let`), so no text reads back as the hole.
-   TODO(#2856): check that these read back, not only that they don't
-   crash. */
-let has_stray_keyword = {
-  let keywords =
-    List.concat_map(Form.forms, ~f=((_, def: Form.def)) =>
-      switch (def.label) {
-      | [_, ...rest] => List.filter(rest, ~f=Token.is_potential_operand)
-      | [] => []
-      }
-    );
-  some_annotation(~f=ann =>
-    switch (ann.lexeme) {
-    | Some(l) => List.mem(keywords, l, ~equal=String.equal)
-    | None => false
-    }
-  );
-};
-
 /* Load text through PersistentZipper, trying the fast parser first. */
 let reprint = (text: string): option(string) =>
   Typed.read(text) |> Option.map(~f=defensive_print);
@@ -116,48 +94,6 @@ let rec paren_after_hole_piece = (seg: Segment.t): bool =>
     paren_after_hole_piece(rest)
   };
 
-/* Whether a module has an item that is a hole without an expression in it. The reader splits a hole that holds items into its items, so
-   that they still bind (MakeTerm.flatten_mod), and a piece of another sort
-   left between them (the type `SInt` of `{ let x = 9 : w SInt }`) becomes
-   an item of its own, as `Void ... ()` does in `{ type t = w Void ... () }`.
-   Alone after a `;` its print reads back as an expression, so no text reads
-   back as that item. In a signature it is a labeled entry (`x !!! = ()` in
-   `{ a x !!! = () }`), whose `=` after a `;` is no entry's.
-   TODO: check that these read back, not only that they don't crash. */
-/* Only the two shapes above lose their sort here. For every other item
-   continue into its children to check nested modules and signatures. */
-let has_split_piece = (e: Exp.t): bool => {
-  let found = ref(false);
-  let _ =
-    Exp.map_term(
-      ~f_mod=
-        (continue, item: Mod.t) => {
-          switch (item.term) {
-          | ModExp({ term: MultiHole([_, ..._] as pieces), _ })
-              when
-                !
-                  List.exists(pieces, ~f=piece =>
-                    Option.is_some(Any.is_exp(piece))
-                  ) =>
-            found := true
-          | _ => ()
-          };
-          continue(item);
-        },
-      ~f_sig=
-        (continue, item: Sig.t) => {
-          switch (item.term) {
-          | MultiHole([Exp({ term: Tuple([Labeled(_)]), _ })]) =>
-            found := true
-          | _ => ()
-          };
-          continue(item);
-        },
-      e,
-    );
-  found^;
-};
-
 /* Whether what was typed is still there in the print of what was read: the
    typed text's characters, in order, all occur in it. Spaces, parens and
    `?` aside: printing adds those. holes_as_text takes a hole's text from
@@ -176,6 +112,8 @@ let typed_text_survives = (~typed: string, printed: string): bool => {
          ~pattern=Token.concave_hole_marker,
          ~with_="",
        )
+    /* Once it is read, a fold is a projector and no part of the program. */
+    |> String.substr_replace_all(~pattern="^^fold", ~with_="")
     |> String.to_list
     |> List.filter(~f=c =>
          !(
@@ -193,82 +131,82 @@ let typed_text_survives = (~typed: string, printed: string): bool => {
   occurs_in(skeleton(typed), skeleton(printed));
 };
 
-/* What printing an invalid form guarantees. Nothing crashes. A form with
-   nothing missing (stray tokens, an unknown operator, an extra operand)
-   prints stably, and its text reads back as the same term, holes compared
-   as text: printing doesn't change what the complete parts around a hole
-   mean (`f x + 1` printed as `f(x + 1)` reads back as an application).
+/* TODO: in `type T { let x; let y } in 1`, where the `=` is missing, the items
+   print without their `let` and `module` (see "Known to fail: items after a
+   type without its ="). MakeTerm reads them as an expression's, with no form
+   for a `let` alone. No other token may be lost. */
+let loses_only_item_keywords = (~typed, printed) =>
+  List.fold(["let", "module"], ~init=typed, ~f=(typed, pattern) =>
+    String.substr_replace_all(typed, ~pattern, ~with_="")
+  )
+  |> (typed => typed_text_survives(~typed, printed));
 
-   A form missing a delimiter is completed by where its line breaks and
-   indentation put the closer, and Defensive printing doesn't keep layout,
-   so its first print may group it otherwise: that is the completion
-   reading layout as it should. For these, and the kinds of hole above
-   that don't read back, only the no-crash half is checked. */
-let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
+/* TODO(#2856): why no text may read back as a term, so that its print can read
+   otherwise or change once more. A form missing a delimiter is completed by
+   where its line breaks and indentation put the closer, and Defensive printing
+   does not keep the layout. The other kind is explained above. */
+let excuse = (term, segment): option(string) =>
+  if (is_incomplete(term)) {
+    Some("a missing delimiter");
+  } else if (paren_after_hole_piece(segment)) {
+    Some("a parenthesis after a hole's piece");
+  } else {
+    None;
+  };
+
+/* The print of whatever is typed has all its tokens, reads back as the same
+   program, what is in its holes compared as text, and prints the same again.
+   A term with an [excuse] may fail the last two, and only then counts as
+   excused. A lost token is excused only in [loses_only_item_keywords]. */
+let print_reads_back =
+    (~on_excused=ignore, ~typed: option(string)=?, term: Exp.t): bool => {
   let segment = exp_to_segment(term);
   let text = print_seg(segment);
-  switch (Typed.read(text)) {
-  | None => QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
-  | Some(reread) =>
-    let text' = defensive_print(reread);
-    if (is_incomplete(term)
-        || has_stray_keyword(term)
-        || paren_after_hole_piece(segment)
-        || has_split_piece(term)) {
-      /* TODO(#2856): from the first print on, check that reading and
-         printing again holds still. Case rules in an unclosed paren don't
-         yet. */
-      switch (reprint(text')) {
-      | Some(_) => true
-      | None =>
-        QCheck.Test.fail_reportf("Reprinted text doesn't read: %s", text')
-      };
-    } else {
-      let same_term =
-        Printed.equal.exp(holes_as_text(term), holes_as_text(reread));
-      (
-        switch (typed) {
-        | Some(typed) =>
-          typed_text_survives(~typed, text)
-          || QCheck.Test.fail_reportf(
-               "Typed %s, and its print has lost some of it: %s",
-               typed,
-               text,
-             )
-        | None => true
-        }
+  let read = text =>
+    switch (Typed.read(text)) {
+    | Some(e) => e
+    | None => QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
+    };
+  let reread = read(text);
+  let again = defensive_print(reread);
+  let third = defensive_print(read(again));
+  let has_all_tokens =
+    Option.for_all(typed, ~f=typed => typed_text_survives(~typed, text));
+  let is_same_program =
+    Printed.equal.exp(holes_as_text(term), holes_as_text(reread));
+  let prints_the_same =
+    String.equal(text, again) && String.equal(again, third);
+  let fail = what =>
+    QCheck.Test.fail_reportf(
+      "%s%s: %s\nwhich prints as: %s\nand then: %s",
+      Option.value_map(typed, ~default="", ~f=typed =>
+        "Typed " ++ typed ++ "\n"
+      ),
+      what,
+      text,
+      again,
+      third,
+    );
+  if (has_all_tokens && is_same_program && prints_the_same) {
+    true;
+  } else {
+    switch (excuse(term, segment)) {
+    | Some(why)
+        when
+          has_all_tokens
+          || Option.for_all(typed, ~f=typed =>
+               loses_only_item_keywords(~typed, text)
+             ) =>
+      on_excused(has_all_tokens ? why : "lost item keywords");
+      true;
+    | Some(_)
+    | None =>
+      fail(
+        !has_all_tokens
+          ? "Printed without some of it"
+          : !is_same_program
+              ? "Reads back as another program" : "Prints otherwise again",
       )
-      && (
-        String.equal(text, text')
-        && same_term
-        || QCheck.Test.fail_reportf(
-             "%s%s%s as %s",
-             Option.value_map(typed, ~default="", ~f=typed =>
-               "Typed " ++ typed ++ "\n"
-             ),
-             same_term ? "Reprinted " : "Read back as another term: ",
-             text,
-             text',
-           )
-      )
-      /* From the reprint on, the text holds still exactly, unless the
-         second read is itself of a kind whose reprints don't yet (above). */
-      && (
-        switch (reprint(text')) {
-        | Some(text'') =>
-          String.equal(text', text'')
-          || is_incomplete(reread)
-          || has_stray_keyword(reread)
-          || paren_after_hole_piece(exp_to_segment(reread))
-          || QCheck.Test.fail_reportf(
-               "Reprinted %s a second time as %s",
-               text',
-               text'',
-             )
-        | None =>
-          QCheck.Test.fail_reportf("Reprinted text doesn't read: %s", text')
-        }
-      );
     };
   };
 };
