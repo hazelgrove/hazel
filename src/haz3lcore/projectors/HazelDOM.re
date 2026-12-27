@@ -245,17 +245,6 @@ let text_handler = (name, control, dom, handler) => {
   ]);
 };
 
-/* A bool property, set again on every draw, as virtual_dom sets value: it
-   sets any other property only when the drawing changes, so a click that the
-   model turns down would stay on the page. */
-let bool_property = (name: string, b: bool): Attr.t =>
-  Attr.property(
-    name,
-    Js_of_ocaml.Js.Unsafe.(
-      meth_call(global, "SoftSetHook", [|inject(Js_of_ocaml.Js.bool(b))|])
-    ),
-  );
-
 /* How an attribute's argument is read and drawn. */
 type attr =
   | Str(string => Attr.t)
@@ -412,7 +401,7 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
     b ? attr : Attr.empty;
   | BoolProp(prop) =>
     let+ b = unbox(Atom(Bool), arg);
-    bool_property(prop, b);
+    WebUtil.bool_property(prop, b);
   | Num(html_name) =>
     let+ n = unbox(Atom(Int), arg);
     Attr.create(html_name, Bigint.to_string(n));
@@ -648,6 +637,52 @@ let first_match = wanted => {
   };
 };
 
+/* An option without an explicit value uses its label with runs of
+   ASCII whitespace collapsed, including across adjacent text nodes. */
+let option_value = (attrs, text) => {
+  let explicit = () => {
+    let* attrs = items(attrs);
+    List.find_map(attrs, ~f=d =>
+      switch (constructor_of(d)) {
+      | Some(("Create", Some(arg))) =>
+        let* (name, value) = pair(arg);
+        String.Caseless.equal(name, "value") ? Some(value) : None;
+      /* Other attribute constructors do not supply a custom value. */
+      | _ => None
+      }
+    );
+  };
+  switch (Option.first_some(value_in(attrs), explicit())) {
+  | Some(value) => value
+  | None =>
+    String.split_on_chars(text(), ~on=[' ', '\t', '\n', '\r', '\012'])
+    |> List.filter(~f=s => !String.is_empty(s))
+    |> String.concat(~sep=" ")
+  };
+};
+
+let option_attrs = (chosen, a, text, attrs) =>
+  switch (chosen) {
+  | None => attrs
+  | Some(pick) =>
+    attrs
+    @ [WebUtil.bool_property("selected", pick(option_value(a, text)))]
+  };
+
+let option_label = kids =>
+  switch (items(kids)) {
+  | None => ""
+  | Some(children) =>
+    List.filter_map(children, ~f=child =>
+      switch (constructor_of(child)) {
+      | Some(("Text", Some(arg))) => str(arg)
+      /* Only text children provide a plain option label. */
+      | _ => None
+      }
+    )
+    |> String.concat
+  };
+
 /* ~parent is the namespace d's parent makes its children in; ~chosen the
    Value of the Select that d is under, if any. */
 let rec read_elem =
@@ -711,13 +746,10 @@ let rec read_elem =
     | [a, s] =>
       let+ attrs = attrs_of(a)
       and+ s = str(s);
-      /* An option without a Value has its text as its value. */
-      let value = Option.value(value_in(a), ~default=s);
-      let picked =
-        Option.map(chosen, ~f=pick =>
-          bool_property("selected", pick(value))
-        );
-      Node.option(~attrs=attrs @ Option.to_list(picked), [Node.text(s)]);
+      Node.option(
+        ~attrs=option_attrs(chosen, a, () => s, attrs),
+        [Node.text(s)],
+      );
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -741,11 +773,18 @@ let rec read_elem =
          made as HTML, a formula loses its layout, so it is a marked hole. */
       let* _ = String.equal(tag, "math") ? None : Some();
       let ns = namespace_of(~parent, tag);
-      let+ a = attrs_of(~input=String.Caseless.equal(tag, "input"), a)
+      let children = k;
+      let+ attrs = attrs_of(~input=String.Caseless.equal(tag, "input"), a)
       and+ k = kids_of(~parent=kids_namespace(ns, tag), ~chosen, k);
       switch (ns) {
-      | Html => html_element(tag, a, k)
-      | Svg => Node.create_svg(tag, ~attrs=a, k)
+      | Html when String.Caseless.equal(tag, "option") =>
+        html_element(
+          tag,
+          option_attrs(chosen, a, () => option_label(children), attrs),
+          k,
+        )
+      | Html => html_element(tag, attrs, k)
+      | Svg => Node.create_svg(tag, ~attrs, k)
       };
     /* Tuple(3) unboxes only to three parts. */
     | _ => None
