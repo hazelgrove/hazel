@@ -206,6 +206,8 @@ class Failures(unittest.TestCase):
     def test_failures(self):
         rest = ["perf_incr", "hazel_bench"]
         for case, head, base, logs, which, why in (
+                ("stage", ["perf_work", "perf_incr"], self.ALL, [], " for stage work",
+                 "`bench/hazel_bench.re` did not build on the head"),
                 ("head", rest, self.ALL, ["head-perf_work"],
                  " for evaluator work",
                  "`bench/perf_work.re` did not build on the head"),
@@ -289,13 +291,13 @@ class BlockFailure(unittest.TestCase):
     def test_what_counts_as_a_count(self):
         """measure_blocks on what a harness may write, on each side."""
         for case, data, base, head in (
-                ("counts", {"blocks": {"x": 50}, "skipped": {}}, "ok", "ok"),
+                ("counts", {"blocks": {"x": 50.0}}, "ok", "ok"),
                 ("no counter", {"results": {"x": 1.5}}, "unsupported", "failed"),
                 ("none", {"blocks": {}}, "failed", "failed"),
                 ("boolean", {"blocks": {"x": True}}, "failed", "failed"),
                 ("missing on skip", {"skipped": {"x": "Failure"}}, "unsupported", "failed"),
-                ("zero", {"blocks": {"x": 0}}, "failed", "failed"),
-                ("not whole", {"blocks": {"x": 1.5}}, "failed", "failed"),
+                *((n, {"blocks": {"x": n}}, "failed", "failed")
+                  for n in (0, -1, 1.5, 2**53, float("inf"))),
                 ("a benchmark raised", {"blocks": {"x": 50}, "skipped": {"y": "Failure"}},
                  "ok", "ok")):
             for side, expected in (("base", base), ("head", head)):
@@ -313,7 +315,7 @@ class BlockFailure(unittest.TestCase):
         good = {"blocks": {"let100/cold/read": 100}}
         changed = {"blocks": {"let100/cold/read": 110}}
         for base, head, other, verdict in (
-                (failed, failed, good, "false"), (failed, ran, changed, "true"),
+                (failed, failed, good, "false"), (failed, ran, good, "false"),
                 (ran, failed, good, "true"), (failed, failed, changed, "true")):
             with self.subTest(base=base, head=head, other=other), mock.patch.object(
                     pr, "run_json", side_effect=[(d, None) for d in (base, good, head, other)]):
@@ -323,6 +325,8 @@ class BlockFailure(unittest.TestCase):
                 self.assertTrue(blocks["available"])
                 rep = report(blocks=blocks)
                 self.assertEqual(pr.verdict(rep), verdict)
+                self.assertEqual(blocks["skipped"][0]["significant"], base == ran)
+                self.assertEqual([r["name"] for r in blocks["passes"]], ["let100/cold/read"])
                 text = pr.render(rep, full=False)
                 self.assertEqual("let100/cold/read" in text, other == changed)
                 self.assertIn("rich/tydi", text)
@@ -349,6 +353,7 @@ class BlockFailure(unittest.TestCase):
                 (None, None, None, "false"),
                 ("hazel_bench", "crash", "base", "incomplete: stage work"),
                 ("hazel_bench", "crash", "head", "true"),
+                ("hazel_bench", "no output", "head", "true"),
                 ("perf_work", "missing", "head", "unmeasured"),
                 ("perf_incr", "crash", "base", "incomplete: incremental re-evaluation"),
                 ("perf_incr", "crash", "head", "true"),
@@ -361,12 +366,15 @@ class BlockFailure(unittest.TestCase):
                         hit = (name, s) == (broken, side)
                         if not (hit and how == "missing"):
                             Path(tmp, s, f"{name}.bc.js").write_text(
+                                "" if hit and how == "no output" else
                                 WITH_CRASH[name].replace("CRASH", "true" if hit else "false"))
                 subprocess.run([sys.executable, SCRIPT, "--base-bundles", "base",
                                 "--head-bundles", "head", "--programs", ".",
                                 "--rounds", "1", "--out", "out"],
                                cwd=tmp, capture_output=True)
                 self.assertEqual(Path(tmp, "out/significant").read_text(), expected + "\n")
+                if how == "no output":
+                    self.assertIn("returned invalid output", Path(tmp, "out/comment.md").read_text())
                 work = json.loads(Path(tmp, "out/report.json").read_text())["work"]
                 if (broken, how) != ("perf_work", "missing"):
                     self.assertEqual((work["total_base"], work["total_head"]), (5, 5))
@@ -599,9 +607,12 @@ class WorkSides(unittest.TestCase):
 
 class ManualTiming(unittest.TestCase):
     def test_refuses_load(self):
-        with mock.patch.object(os, "getloadavg", return_value=(pr.MAX_LOAD + 1, 0, 0)):
+        args = argparse.Namespace(rounds=5, reps=1, timeout=1, eval_bench=None, base_time_harness="head")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pr, "run_json") as run, \
+                mock.patch.object(os, "getloadavg", side_effect=[(0, 0, 0), (9, 0, 0)]):
             with self.assertRaisesRegex(SystemExit, f"exceeds {pr.MAX_LOAD:g}"):
-                pr.quiet_machine()
+                pr.manual_timing(args, {"base": "A", "head": "B"}, tmp)
+            run.assert_not_called()
 
     def test_waits_for_the_load_of_the_builds(self):
         for loads, waits in (([9, 5, 1, 1], 2), ([1, 1], 0)):
@@ -885,9 +896,10 @@ class CompareIncr(unittest.TestCase):
 
     def test_empty_or_unpaired_samples(self):
         p = incr_program("a.hz", [10.0], [5.0])
-        for bad in (incr_program("a.hz", [], []), dict(p, incr_ms=[])):
+        for bad in (incr_program("a.hz", [], []), dict(p, incr_ms=[]), dict(p, scratch_ms=[10., 12.])):
             i = pr.compare_incr(incr_side([p]), incr_side([bad]))
             self.assertIsNone(i["programs"][0]["head"]["ratio"])
+            self.assertIn("– / –", pr.render(report(incr=i)))
             self.assertFalse(i["significant"])
 
     def test_positive_repetitions(self):
@@ -957,7 +969,7 @@ class CompareIncr(unittest.TestCase):
 
 class Rendering(unittest.TestCase):
     def test_every_section_says_the_base_used_its_own_harness(self):
-        for key in pr.NAME:
+        for key in pr.HARNESS_FILE:
             with self.subTest(key=key):
                 rep = report()
                 self.assertNotIn("measured with its own", pr.render(rep))

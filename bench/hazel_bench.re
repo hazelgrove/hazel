@@ -46,15 +46,12 @@ let stage = (samples, label, run) => {
     } else {
       0.;
     };
-  samples :=
-    [
-      {
-        label,
-        value,
-        heap,
-      },
-      ...samples^,
-    ];
+  let sample = {
+    label,
+    value,
+    heap,
+  };
+  samples := [sample, ...samples^];
   result;
 };
 
@@ -64,7 +61,7 @@ let median = (xs: list(float)): float => {
   let a = Array.of_list(xs);
   Array.sort(compare, a);
   let n = Array.length(a);
-  n == 0 ? nan : n mod 2 == 1 ? a[n / 2] : (a[n / 2 - 1] +. a[n / 2]) /. 2.0;
+  n mod 2 == 1 ? a[n / 2] : (a[n / 2 - 1] +. a[n / 2]) /. 2.0;
 };
 
 /* --- Benchmarks --- */

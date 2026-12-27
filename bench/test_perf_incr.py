@@ -222,26 +222,27 @@ class PerfWork(unittest.TestCase):
         program = str(Path(__file__).with_name("eval-bench.hz"))
         with tempfile.TemporaryDirectory() as tmp:
             all_families = perf_report.measure_blocks(js, tmp, "base", timeout, program)
-            again = perf_report.measure_blocks(js, tmp, "head", timeout, families=("rich", "let100"))
-            for result in (all_families, again):
-                self.assertEqual(result["status"], "ok", result)
-                self.assertEqual(result["blocks"].keys(), result["heap"].keys())
-            # Check the actual filters against the bundle's full inventory.
-            # A new benchmark must not appear only in the timing table.
+            self.assertEqual(all_families["status"], "ok", all_families)
+            self.assertFalse(all_families["skipped"], all_families["skipped"])
+            first = all_families["blocks"]
+            self.assertEqual(first.keys(), all_families["heap"].keys())
+            # Count each occurrence before merging, to catch overlapping filters.
+            names = [name for path in Path(tmp).glob("blocks-base-*.json")
+                     for name in json.loads(path.read_text())["blocks"]]
             out = str(Path(tmp) / "all.json")
-            data, error = perf_report.run_json(
-                perf_report.NODE + ["--expose-gc", "-r", perf_report.COUNTER, js,
-                                    "--eval-bench", program, "--out", out], out, timeout)
+            cmd = perf_report.NODE + ["--expose-gc", "-r", perf_report.COUNTER, js,
+                                      "--eval-bench", program, "--out", out]
+            data, error = perf_report.run_json(cmd, out, timeout)
             self.assertIsNone(error)
-        first = all_families["blocks"]
-        self.assertEqual(set(data["blocks"]), set(first))
-        self.assertEqual(set(data["skipped"]), set(all_families["skipped"]))
-        self.assertEqual(again["blocks"], {k: v for k, v in first.items()
-                                           if k.startswith(("rich/", "let100/"))})
-        # Preparing unrelated programs first used to remove 39% of rich
-        # statics. Allow for different syntax ids and hash paths.
-        for stage in ("rich/cold/read", "rich/cold/statics"):
-            self.assertAlmostEqual(first[stage], data["blocks"][stage], delta=first[stage] * 0.1)
+            self.assertFalse(data["skipped"])
+            self.assertCountEqual(names, data["blocks"])
+            # Without warm-up, unrelated programs paid for 39% of rich statics.
+            n = first["rich/cold/statics"]
+            self.assertAlmostEqual(n, data["blocks"]["rich/cold/statics"], delta=n * 0.1)
+            # A filtered-out eval-bench must not consume ids or prime statics.
+            rich, error = perf_report.run_json(cmd + ["--filter", "rich"], out, timeout)
+            self.assertIsNone(error)
+            self.assertEqual(rich["blocks"], {k: v for k, v in first.items() if k.startswith("rich/")})
         for name in ["rich/cold/statics", "rich/tydi/completion", "let100/cold/read",
                      "let100/cold/makeTerm", "let100/cold/syntax", "let100/move/action",
                      "let100/edit/delete", "let100/edit/insert",

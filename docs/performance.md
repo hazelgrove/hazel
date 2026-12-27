@@ -129,20 +129,20 @@ remain visible.
 
 ### Why 1%
 
-On Node 24.22.3, 20 comparisons of the same release build gave no flags.
+We calibrated release build `0e607e9943` on Node 24.22.3. All 20 comparisons
+of the build with itself gave no flags.
 All 41 block counts matched exactly. Changing a diagnostic and passing
 the zipper through an opaque identity left the counts unchanged on
 `let100`, `let500` and `rich`. The 1% threshold allows for small changes to
 generated code. It applies before rounding, with no minimum block count.
 
-On the build below, running statics twice added 3.09–4.47% to cold statics,
+Running statics twice added 3.09–4.47% to cold statics,
 4.18–4.67% after an edit and 51.21–51.36% after a move. Even the smallest
 increase was over three times the threshold.
 
-We measured four changes separately by hand on release build `0e607e9943`
-(including `dev` through `cf00c94ecb`). The last two rows show the same change.
-`BlockCoverage` in `bench/test_perf_report.py` puts smaller versions through
-the real V8 counter and report verdict in CI.
+We measured four changes separately by hand. The last two rows show the
+same change. CI checks smaller versions with `BlockCoverage` in
+`bench/test_perf_report.py`.
 
 | Change | Stage | Before | After |
 |---|---|---:|---:|
@@ -154,27 +154,19 @@ the real V8 counter and report verdict in CI.
 
 ### What is only information
 
-The live heap table gives Node's `heapUsed` in bytes after a full collection
-at each stage boundary. It includes the bundle, memo tables, the stage result
-and anything else still reachable in that process. It cannot tell how many
-bytes were allocated and discarded during the stage.
+The summary shows Node's `heapUsed` after a full collection at every stage.
+It includes the bundle, caches and everything else still reachable. In the
+calibration above all 41 stages stayed below 0.1% spread. The widest was
+0.00925% for `eval-bench/plain` (28,377,584 to 28,380,208 bytes).
 
-We kept lines whose full range was below 0.1% of the minimum, a tenth
-of the work threshold. Across both sides of the 20 self-comparisons
-(40 samples per stage), all 41 qualified. The widest spread was 0.00925%
-for `eval-bench/plain` (28,377,584 to 28,380,208 bytes).
+To recalibrate, run `bench/perf_report.py` with the same release build for
+`--base-bundles` and `--head-bundles`. Use separate `--out` directories and
+compare the `heap` entries in `raw/blocks-*.json`. CI counts once per side.
 
-When changing the benchmarks or Node version, repeat the calibration with
-one release build as both `--base-bundles` and `--head-bundles` in
-`bench/perf_report.py`. Give each report its own `--out` directory. Compare
-the `heap` entries in `raw/blocks-*.json`. CI runs each count once per side.
-
-The timing table comes from an unprofiled process. The default is one warmed
-measurement per side. More rounds alternate the starting side. A round
-reports the median of its repetitions. Incremental timings exclude parsing
-and statics and use one round and one repetition by default. A ratio below
-one means the cached run took less time. The report uses the same programs
-on both sides for the median ratio.
+Timings use unprofiled processes, by default one warmed run per side.
+Rounds alternate the starting side and report median times. Incremental
+timings exclude parsing and statics. The median ratio uses the same programs
+on both sides. A ratio below one means the cached run took less time.
 
 ### How to time by hand
 
@@ -186,16 +178,14 @@ blocks. Run
 bench/perf-compare.sh --time "$(git merge-base HEAD origin/dev)"
 ```
 
-The command refuses a one-minute load average above 2. It checks before
-building and before each sample, and again after each experiment. After
-building it allows up to five minutes for the load to fall back to 2 or below.
+The one-minute load limit is 2 before building, before each sample and
+after each experiment. After building, the command waits up to five minutes
+for load to settle.
 
-First it compares the base with itself. Then it compares base and head,
-reversing the order each round.
-Each experiment runs five pairs by default, each sample in a fresh Node
-process after an untimed warmup. Use `--rounds 10 --reps 3` for ten pairs
-with a median of three repetitions per process. A failed or incomplete
-experiment stops the comparison.
+It compares the base with itself, then base with head, reversing the order
+each round. Each experiment defaults to five pairs. Each sample runs in a
+fresh Node process after warm-up. Use `--rounds 10 --reps 3` for ten pairs
+of three-run medians. A failed or incomplete experiment stops the comparison.
 
 Each line gives the base/base median difference and range, then the
 base/head medians. The answer is **no difference seen** unless the ranges

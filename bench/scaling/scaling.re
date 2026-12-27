@@ -589,6 +589,10 @@ let self_test = () => {
     );
     exit(2);
   };
+  /* The last difference exceeds a signed JS integer in js_of_ocaml. */
+  if (!near(2., exponent([250000000., 1000000000., 4000000000.]))) {
+    failwith("scaling: lost quadratic growth above 2^31 blocks");
+  };
   /* The rule for stale entries: held to, fitted, needed. */
   List.iter(
     ((held, k, want)) => {
