@@ -3615,9 +3615,78 @@ let hidden_fixpoint_tests = (
   ),
 );
 
+/* [text] with the space after each type application's closing `>` taken out.
+   A type has no `>` but that of an arrow. */
+let squeeze_closing_angles = (text: string): string => {
+  let out = Stdlib.Buffer.create(String.length(text));
+  let n = String.length(text);
+  let rec go = (i, inside) =>
+    if (i < n) {
+      let c = text.[i];
+      Stdlib.Buffer.add_char(out, c);
+      let at = k => i + k >= 0 && i + k < n ? Some(text.[i + k]) : None;
+      switch (c) {
+      | '<' when Option.equal(Char.equal, at(-1), Some('@')) =>
+        go(i + 1, true)
+      | '>' when inside && !Option.equal(Char.equal, at(-1), Some('-')) =>
+        let rec skip = j =>
+          j < n && Char.is_whitespace(text.[j]) ? skip(j + 1) : j;
+        go(skip(i + 1), false);
+      | _ => go(i + 1, inside)
+      };
+    };
+  go(0, false);
+  Stdlib.Buffer.contents(out);
+};
+
+/* A type application with something after it that may begin with `=` or `.`. */
+let arb_after_angle = {
+  let part = QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ());
+  QCheck.map(
+    ~rev=_ => failwith("no reverse"),
+    ((f, x, form)) => {
+      module F = IdTagged.FreshGrammar;
+      let m = F.Exp.typ_ap(f, F.Typ.int());
+      let equals = l => Exp.fresh(BinOp(Poly(Equals), l, x));
+      switch (form) {
+      | 0 => equals(m)
+      | 1 => Exp.fresh(BinOp(Float(Equals), m, x))
+      | 2 => equals(Exp.fresh(BinOp(Int(Plus), x, m)))
+      | 3 => F.Exp.dot(m, F.Label.label("a"))
+      | _ => F.Exp.tuple_extension(m, x)
+      };
+    },
+    QCheck.triple(part, part, QCheck.int_bound(4)),
+  )
+  |> QCheck.set_print(defensive_print);
+};
+
+/* The space after a closing angle is not what keeps it apart: the print reads
+   as the same program without it. */
+let space_after_angle_is_free = (e: Exp.t): bool => {
+  let text = defensive_print(e);
+  let read = text =>
+    switch (Typed.read(text)) {
+    | Some(term) => holes_as_text(term)
+    | None => QCheck.Test.fail_reportf("Doesn't read: %s", text)
+    };
+  let squeezed = squeeze_closing_angles(text);
+  Printed.equal.exp(read(text), read(squeezed))
+  || QCheck.Test.fail_reportf("Read otherwise: %s\nthan: %s", squeezed, text);
+};
+
+let arb_closing_angle =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=300,
+    "ExpToSegment: the space after a closing angle is free",
+    arb_after_angle,
+    space_after_angle_is_free,
+  );
+
 let property_tests = (
   "Round-Trip: Property",
-  arb_segment_fixpoint @ arb_perturbed_fixpoint,
+  arb_segment_fixpoint @ arb_perturbed_fixpoint @ arb_closing_angle,
 );
 
 /* pad_ids: padding/replacement ids must be derived, not minted —
