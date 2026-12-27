@@ -575,7 +575,9 @@ and exp =
       ]
       list(exp),
     )
-  | BinExp(exp, bin_op, exp)
+  /* A binary expression draws a family and then one of up to eleven
+     operators. Give those choices room in shallow samples too. */
+  | [@weight 10] BinExp(exp, bin_op, exp)
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)

@@ -3,13 +3,14 @@
    run (Test_Statics_Prelude, Test_Evaluator_Prelude). If one of them fails there,
    its form belongs in `forms`. */
 
-let random_law = (~quick, ~count, name, programs) => {
+let random_law = (~quick, ~count, ~slow_cases=?, name, programs) => {
   let changed = QuickAndSlow.aim("elaborated to another expression");
   let left_out = QuickAndSlow.aim("with a quantifier left out");
   let no_rules = QuickAndSlow.aim("with a case without rules");
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~slow_cases?,
     ~aims=[changed, left_out, no_rules],
     "An entry is of the program's expression: " ++ name,
     programs,
@@ -30,23 +31,32 @@ let random_law = (~quick, ~count, name, programs) => {
   );
 };
 
-let random_laws =
+let random_laws = {
+  let options = {
+    ...Programs.running,
+    shadows: true,
+  };
+  /* A single program with nested definitions can take seconds to
+     elaborate. Keep those in the full sample. */
   random_law(
-    ~quick=3,
+    ~quick=1,
+    ~slow_cases=Programs.arb(options),
     ~count=500,
     "random programs",
     Programs.arb({
-      ...Programs.running,
-      shadows: true,
+      ...options,
+      size: 1,
     }),
   )
   /* Mostly ill typed */
   @ random_law(
-      ~quick=60,
+      ~quick=30,
+      ~slow_cases=QCheck_Util.arb_exp(~minimal_idents=true, 30),
       ~count=1000,
       "random expressions",
-      QCheck_Util.arb_exp(~minimal_idents=true, 30),
+      QCheck_Util.arb_exp(~minimal_idents=true, 8),
     );
+};
 
 /* Forms that the others seldom or never have */
 let forms = () =>
@@ -143,14 +153,22 @@ let corpus = () => {
 
 let check_hint = () => {
   open Language.IdTagged.FreshGrammar;
-  let hint = Exp.tuple_entries([Unlabeled(Exp.label_lit("x")), Exp.labeled'(Label.empty_hole(), Exp.label_lit("x"))]);
+  let hint =
+    Exp.tuple_entries([
+      Unlabeled(Exp.label_lit("x")),
+      Exp.labeled'(Label.empty_hole(), Exp.label_lit("x")),
+    ]);
   ProgramEntries.check(Exp.hinted_test(Exp.empty_hole(), hint));
 };
 
 let tests = (
   "Evaluator.ProgramEntries",
   [
-    Alcotest.test_case("A rejected hint with an inserted cast", `Quick, check_hint),
+    Alcotest.test_case(
+      "A rejected hint with an inserted cast",
+      `Quick,
+      check_hint,
+    ),
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
   ]
