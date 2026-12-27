@@ -5323,7 +5323,7 @@ let operator_hole_operand_tests = {
       ),
       test_case(
         "many holes nested on the right print in linear time",
-        `Slow,
+        `Quick,
         () => {
           let n = 300;
           let deep = Fn.apply_n_times(~n, arrow(evar("a")), evar("x"));
