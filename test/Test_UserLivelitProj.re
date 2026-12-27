@@ -373,7 +373,7 @@ let rows = (shape: ProjectorCore.Shape.t): int =>
   | Tab(_) => fail("a livelit's box is never a Tab")
   };
 
-let too_long = "The definition and the lets it uses took more than 100000 steps, too long to run in the editor";
+let too_long = "The definition, the lets it uses and the commands it answered took more than 100000 steps, too long to run in the editor";
 
 /* Uses that can't be drawn, and what their boxes say. */
 let error_shape_table: list((string, string, string)) = [

@@ -63,7 +63,7 @@ let evaluate_within = (~budget: ref(int), e: Exp.t): result(Exp.t, string) =>
     | None =>
       budget := 0;
       Error(
-        "The definition and the lets it uses took more than "
+        "The definition, the lets it uses and the commands it answered took more than "
         ++ string_of_int(step_limit)
         ++ " steps, too long to run in the editor",
       );
