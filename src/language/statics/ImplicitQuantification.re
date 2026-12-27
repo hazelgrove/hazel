@@ -826,7 +826,9 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
    and [e] alone does not fit: `id@<Int>` for `id` in `id(1)`. Which types to
    write only the user knows, so Int stands for each, but a variable that has
    its name in scope for itself, as a recursive call needs it. None if no type
-   arguments can make it fit, or if another `poly` is expected. */
+   arguments can make it fit, or if another `poly` is expected. A recursive type
+   is unfolded for each, but not again within itself: `type R = poly a -> R`
+   takes type arguments without end. */
 type instantiation = {
   /* None for an expression that is no name. */
   name: option(string),
@@ -848,8 +850,13 @@ let example_instantiation =
     | Some({ kind: Abstract | Singleton(_), _ })
     | None => "Int"
     };
-  let rec arguments = (syn: Typ.t): option((int, string)) =>
-    switch (Typ.weak_head_normalize(ctx, syn).term) {
+  let rec arguments =
+          (~unfolded: list(Id.t)=[], syn: Typ.t): option((int, string)) => {
+    let recursive = Option.to_list(recursive_binder(ctx, syn));
+    let unfolds_again =
+      List.exists(recursive, ~f=List.mem(unfolded, ~equal=Id.equal));
+    switch (MatchedTyp.head(ctx, syn).term) {
+    | Poly(_) when unfolds_again => None
     | Poly(tp, _) when TPat.binds_any_number(tp) => None
     | Poly(tp, body) =>
       let binders = TPat.binders_of(tp);
@@ -867,12 +874,15 @@ let example_instantiation =
       let count = List.length(binders);
       Typ.is_consistent(ctx, body, ana)
         ? Some((count, here))
-        : Option.map(arguments(body), ~f=((more, rest)) =>
+        : Option.map(
+            arguments(~unfolded=recursive @ unfolded, body),
+            ~f=((more, rest)) =>
             (count + more, here ++ rest)
           );
     /* Only a `poly` takes type arguments. */
     | _ => None
     };
+  };
   let rec path = (e: Exp.t): option(string) =>
     switch (e.term) {
     | Var(name)
@@ -927,7 +937,7 @@ let example_instantiation =
     | Module(_)
     | ModuleExp(_) => None
     };
-  switch (Typ.weak_head_normalize(ctx, ana).term) {
+  switch (MatchedTyp.head(ctx, ana).term) {
   | Poly(_) => None
   /* Any other type is one that an instance can have. */
   | _ =>
@@ -1238,6 +1248,140 @@ let leave_out_poly =
 let shown_type = (~of_constructor=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   leave_out_poly(~of_constructor?, ctx, ty)
   |> Option.value_map(~default=ty, ~f=snd);
+
+/* A type as it is shown, for the types that read the same: [reading], with the
+   variables that the left-out `poly` bound quantified as the reader finds them,
+   and [whole], what it is. */
+type reading = {
+  left_out: list(TyVar.t),
+  body: Typ.t,
+  reading: Typ.t,
+  whole: Typ.t,
+};
+
+let reading_of = (ctx: Ctx.t, ty: Typ.t): reading => {
+  let whole = Typ.normalize(ctx, Typ.as_displayed(ty));
+  let (left_out, body) =
+    Option.value(leave_out_poly(ctx, ty), ~default=([], ty));
+  let found =
+    List.filter(
+      Typ.free_vars(body),
+      ~f=List.mem(left_out, ~equal=TyVar.equal),
+    )
+    |> List.map(~f=x => TPat.temp(Var(x)));
+  {
+    left_out,
+    body,
+    reading:
+      Typ.normalize(
+        ctx,
+        switch (found) {
+        | [] => body
+        | [tp] => Poly(tp, body) |> Typ.temp
+        | [_, _, ..._] => Poly(Tuple(found) |> TPat.temp, body) |> Typ.temp
+        },
+      ),
+    whole,
+  };
+};
+
+/* Two of these types that differ and read the same. Each is compared with one of
+   those that read alike. */
+let look_the_same = (readings: list(reading)): option((reading, reading)) => {
+  let rec go = (seen, readings) =>
+    switch (readings) {
+    | [] => None
+    | [r, ...rest] =>
+      switch (List.find(seen, ~f=s => Typ.fast_equal(s.reading, r.reading))) {
+      | None => go([r, ...seen], rest)
+      | Some(s) when Typ.fast_equal(s.whole, r.whole) => go(seen, rest)
+      | Some(s) => Some((s, r))
+      }
+    };
+  go([], readings);
+};
+
+/* What `poly`s that are not shown leave unsaid of these types. */
+let left_out_message =
+    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t))
+    : option(list(Message.part)) => {
+  let all = Option.to_list(ana) @ tys;
+  let is_implicit = ty =>
+    Option.is_some(split_implicit_poly(Typ.as_displayed(ty)));
+  let readings =
+    List.exists(all, ~f=is_implicit)
+      ? List.map(all, ~f=reading_of(ctx)) : [];
+  let number = r => List.length(r.left_out);
+  look_the_same(readings)
+  |> Option.map(~f=((first, second)) =>
+       if (number(first) != number(second)) {
+         let numbers = List.map(readings, ~f=number);
+         let count = n =>
+           Int.to_string(n) ++ (n == 1 ? " type argument" : " type arguments");
+         switch (ana, numbers) {
+         | (Some(_), [expected, got]) => [
+             Message.Text(
+               Printf.sprintf("expecting %s, got %d", count(expected), got),
+             ),
+           ]
+         | (Some(_) | None, _) => [
+             Message.Text(
+               Printf.sprintf(
+                 "they take %s type arguments",
+                 String.concat(
+                   ~sep=", ",
+                   List.map(List.drop_last_exn(numbers), ~f=Int.to_string),
+                 )
+                 ++ " and "
+                 ++ Int.to_string(List.last_exn(numbers)),
+               ),
+             ),
+           ]
+         };
+       } else {
+         let show =
+           Typ.show_vars_in(~ctx, List.map(readings, ~f=r => r.body));
+         let order = r => {
+           let shown = Id.Map.data(snd(show(r.body)));
+           let name = x =>
+             List.find_map(
+               shown, ~f=({ var, written, tag, _ }: Typ.shown_var) =>
+               Option.some_if(
+                 TyVar.equal(var, x),
+                 written ++ Option.value(tag, ~default=""),
+               )
+             )
+             |> Option.value(~default=TyVar.written(x));
+           Message.Code(
+             "<"
+             ++ String.concat(~sep=", ", List.map(r.left_out, ~f=name))
+             ++ ">",
+           );
+         };
+         Option.is_some(ana)
+           ? [
+             Message.Text("expecting the type arguments in the order "),
+             order(first),
+             Text(", got "),
+             order(second),
+           ]
+           : [
+             Message.Text(
+               "they take the type arguments in different orders, ",
+             ),
+             order(first),
+             Text(" and "),
+             order(second),
+           ];
+       }
+     );
+};
+
+let unsaid_message = (ctx: Ctx.t, ~ana=?, tys) =>
+  Option.first_some(
+    LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys),
+    left_out_message(ctx, ~ana?, tys),
+  );
 
 /* Of an implicit `poly` with the binders [tp]. */
 let reads_the_same_without_poly = (ctx: Ctx.t, tp: TPat.t, body: Typ.t): bool =>

@@ -873,6 +873,45 @@ let shown_together = {
       )
       |> has_primes(n)
     ),
+    /* Whether two of them read the same is asked of each once, and not of each
+       two: they are all alike but the last. */
+    at_once(
+      ~count=looks,
+      ~n=20,
+      ~growth=3,
+      "a message on types that a poly is left out of",
+      n => {
+        let x = TyVar.of_written("x");
+        let binder = {
+          ...(Var(x): TPat.term) |> TPat.fresh,
+          annotation: {
+            ...TPat.fresh(EmptyHole).annotation,
+            ids: [Id.mk_implicit()],
+          },
+        };
+        let types =
+          List.init(n, ~f=_ =>
+            t(Poly(binder, t(Arrow(t(Var(x)), int_ty()))))
+          )
+          @ [int_ty()];
+        let message =
+          Haz3lcore.ErrorPrint.string_of_marks(
+            Lazy.force(info),
+            [
+              NoMeet(
+                List,
+                Typ.add_source(List.init(n + 1, ~f=_ => Id.mk()), types),
+              ),
+            ],
+          );
+        check(
+          bool,
+          "no poly",
+          false,
+          String.is_substring(message, ~substring="poly"),
+        );
+      },
+    ),
     at_once(~count=looks, ~n=20, ~growth=3, "the rows of the context panel", n =>
       List.foldi(types(n), ~init=ctx, ~f=(i, ctx, typ) =>
         Ctx.extend(

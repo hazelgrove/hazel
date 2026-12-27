@@ -99,12 +99,12 @@ let string_of_parts = (parts: list(Message.part)): string =>
      )
   |> String.concat(~sep="");
 
-/* The message, saying also that a label is at fault where the types it shows
-   do not tell */
-let with_hidden_label =
+/* The message, saying also what is at fault where the types it shows do not
+   tell */
+let with_unsaid =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
     : string =>
-  switch (LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)) {
+  switch (ImplicitQuantification.unsaid_message(ctx, ~ana?, tys)) {
   | Some(parts) => message ++ "; " ++ string_of_parts(parts)
   | None => message
   };
@@ -129,7 +129,7 @@ let expectation_message =
       typ(ana),
       typ(syn),
     )
-    |> with_hidden_label(ctx, ~ana, [syn]);
+    |> with_unsaid(ctx, ~ana, [syn]);
   };
 
 let core_mark_string =
@@ -172,7 +172,7 @@ let core_mark_string =
       List.map(~f=Print.typ_among(ctx, tys), tys)
       |> String.concat(~sep=", "),
     )
-    |> with_hidden_label(ctx, tys);
+    |> with_unsaid(ctx, tys);
   | NoMeet(wrap, _tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
     switch (Typ.meet(ctx, ana, syn)) {
@@ -499,9 +499,11 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(err) => drv_error(err)
     | None => "(static error)"
     }
-  | InfoExp({ ctx, ana, cls, user_term, _ }) =>
+  | InfoExp({ ana, cls, user_term, _ } as exp) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(~cls, ~term=user_term, ctx, ana, m)
+    | Some(m) =>
+      let ctx = Info.ctx_of_mark(exp, m);
+      exp_mark_to_string(~cls, ~term=user_term, ctx, ana, m);
     | None => "(static error)"
     }
   | InfoPat({ ctx, ana, cls, _ }) =>

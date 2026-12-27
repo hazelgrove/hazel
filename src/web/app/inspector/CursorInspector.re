@@ -53,7 +53,8 @@ let parts_view = (parts: list(Message.part)): Node.t =>
         fun
         | Message.Text(s) => text(s)
         | Label(l) => label_view(l)
-        | Code(s) => code(s),
+        /* Within the line, which code's own `div` would break. */
+        | Code(s) => span_c("code", [text(s)]),
     ),
   );
 
@@ -258,12 +259,46 @@ let view_typ_name = (~globals, name: string): Node.t =>
   |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
-/* What follows the types of a message where they do not tell that a label is
-   at fault */
-let hidden_label_view = (~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
-  LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)
+/* What follows the types of a message where they do not tell what is at
+   fault */
+let unsaid_view = (~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
+  ImplicitQuantification.unsaid_message(ctx, ~ana?, tys)
   |> Option.map(~f=parts => parts_view([Message.Text("; "), ...parts]))
   |> Option.to_list;
+
+/* What follows a message on a value that labels were added to. */
+let lifted_view =
+    (
+      ~view_type: Typ.t => Node.t,
+      ~lifted_ty: option(Typ.t),
+      ~introduced_labels: list(LabeledTuple.label),
+    )
+    : list(Node.t) =>
+  (
+    switch (lifted_ty) {
+    | None => []
+    | Some(lifted) => [text(" lifted to"), view_type(lifted)]
+    }
+  )
+  @ (
+    switch (introduced_labels) {
+    | [] => []
+    | [a] => [
+        span([text("after automatically added label "), label_view(a)]),
+      ]
+    | _ => [
+        span([
+          text("after automatically added labels "),
+          label_list_view(introduced_labels),
+        ]),
+      ]
+    }
+  );
+let for_label_view = (label: option(LabeledTuple.label)): list(Node.t) =>
+  switch (label) {
+  | None => []
+  | Some(l) => [span([text(" for label "), label_view(l)])]
+  };
 
 let core_mark_err_view =
     (
@@ -306,30 +341,12 @@ let core_mark_err_view =
         text("inconsistent with expected type"),
         view_type(~together, ana) |> code_box_container,
       ]
-      @ (
-        switch (lifted_ty) {
-        | None => []
-        | Some(lifted) => [
-            text(" lifted to"),
-            view_type(~together, lifted),
-          ]
-        }
-      )
-      @ (
-        switch (introduced_labels) {
-        | [] => []
-        | [a] => [
-            span([text("after automatically added label "), label_view(a)]),
-          ]
-        | _ => [
-            span([
-              text("after automatically added labels "),
-              label_list_view(introduced_labels),
-            ]),
-          ]
-        }
-      )
-      @ hidden_label_view(~ctx, ~ana, [syn]);
+      @ lifted_view(
+          ~view_type=view_type(~together),
+          ~lifted_ty,
+          ~introduced_labels,
+        )
+      @ unsaid_view(~ctx, ~ana, [syn]);
     };
   (
     switch (m) {
@@ -371,7 +388,7 @@ let core_mark_err_view =
              ~sep=text(","),
            ),
       ]
-      @ hidden_label_view(~ctx, tys);
+      @ unsaid_view(~ctx, tys);
     | NoMeet(wrap, _) =>
       let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
       switch (Typ.meet(ctx, ana, syn)) {
@@ -421,12 +438,7 @@ let core_mark_err_view =
     | TPatParamNotAtAliasHead(_) => [text("Type error")]
     }
   )
-  @ (
-    switch (inferred_label) {
-    | None => []
-    | Some(l) => [span([text(" for label "), label_view(l)])]
-    }
-  );
+  @ for_label_view(inferred_label);
 };
 
 let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
@@ -478,10 +490,10 @@ let common_ok_view =
   let view_type = view_type(~globals, ~ctx);
   /* A constructor whose type arguments nothing says reads as declared, and
      not at the unknown ones it is used at. */
-  let view_syn = syn =>
+  let view_syn = (~together=?, syn) =>
     switch (unsaid) {
     | Some(declared) => view_type(~of_constructor=true, declared)
-    | None => view_type(syn)
+    | None => view_type(~together?, syn)
     };
   let is_unknown = ty => Typ.is_unknown(Typ.strip_wrappers(ty));
   let is_label = (ty: Typ.t) =>
@@ -538,8 +550,9 @@ let common_ok_view =
       switch (syn.term) {
       | Label(l) => [span([label_view(l), text(" is a valid label")])]
       | _ =>
+        let together = [syn, ...Option.to_list(lifted_ty)];
         colon_prefix(show_type_colon)
-        @ [view_type(syn)]
+        @ [view_type(~together, syn)]
         @ (
           switch (lifted_ty) {
           | None => [
@@ -553,12 +566,16 @@ let common_ok_view =
             let tail =
               introduced_labels_parts(~prefix="by", introduced_labels)
               @ (reordered ? [text(" after reordering by labels")] : []);
-            [text("equals expected type lifted to"), view_type(lifted)]
+            [
+              text("equals expected type lifted to"),
+              view_type(~together, lifted),
+            ]
             @ (List.is_empty(tail) ? [] : [span(tail)]);
           }
-        )
+        );
       }
     | (_, Ana(Consistent({ ana, syn, _ }))) =>
+      let together = [syn, ana, ...Option.to_list(lifted_ty)];
       let tail =
         introduced_labels_parts(~prefix="by", introduced_labels)
         @ (reordered ? [text(" after reordering by labels")] : []);
@@ -567,14 +584,20 @@ let common_ok_view =
         | Label(l) => [span([label_view(l), text(" is a valid label")])]
         | _ =>
           colon_prefix(show_type_colon)
-          @ [view_syn(syn), text("consistent with expected type")]
+          @ [
+            view_syn(~together, syn),
+            text("consistent with expected type"),
+          ]
         }
       )
-      @ [view_type(ana)]
+      @ [view_type(~together, ana)]
       @ (
         switch (lifted_ty) {
         | None => []
-        | Some(lifted) => [text(" lifted to"), view_type(lifted)]
+        | Some(lifted) => [
+            text(" lifted to"),
+            view_type(~together, lifted),
+          ]
         }
       )
       @ (List.is_empty(tail) ? [] : [span(tail)]);
@@ -585,14 +608,10 @@ let common_ok_view =
         text("inconsistent with expected type"),
         view_type(~together=[syn, ana], ana),
       ]
+      @ unsaid_view(~ctx, ~ana, [syn])
     }
   )
-  @ (
-    switch (inferred_label) {
-    | None => []
-    | Some(l) => [span([text(" for label "), label_view(l)])]
-    }
-  );
+  @ for_label_view(inferred_label);
 };
 
 let underdetermined_typ_view =
@@ -807,7 +826,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
         text("inconsistent with expected type"),
         view_type(~together=[syn, ana], ana),
       ]
-      @ hidden_label_view(~ctx, ~ana, [syn])
+      @ unsaid_view(~ctx, ~ana, [syn])
     }
   /* Not marks statics puts on a type. The marks on a label in it are on the
      label's own node. */
@@ -897,9 +916,9 @@ let exp_mark_err_view =
     };
   let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
-  let view_type = view_type(~globals, ~ctx=info.ctx);
+  let ctx = Info.ctx_of_mark(info, m);
+  let view_type = view_type(~globals, ~ctx);
   let view_any = view_any(~globals);
-  let ctx = info.ctx;
   let ana = info.ana;
   let from_core = () =>
     core_mark_err_view(
@@ -989,7 +1008,8 @@ let exp_mark_err_view =
           ...List.intersperse(
                List.map(~f=ty => view_type(~together=tys, ty), tys),
                ~sep=text(","),
-             ),
+             )
+             @ unsaid_view(~ctx, tys),
         ])
         |> code_box_container,
         text(
@@ -1138,7 +1158,12 @@ let exp_mark_err_view =
         ~syn,
       )
     ) {
-    | Some(parts) => div_err([parts_view(parts)])
+    | Some(parts) =>
+      div_err(
+        [parts_view(parts)]
+        @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
+        @ for_label_view(inferred_label),
+      )
     | None => common_from_core()
     }
   };

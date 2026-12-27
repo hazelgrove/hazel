@@ -372,6 +372,17 @@ let ctx_of: t => Ctx.t =
   | InfoLabel({ ctx, _ })
   | Secondary({ ctx, _ }) => ctx;
 
+/* Statics puts the marks of a term on the term, and with them those of the
+   implicit `typfun` around it, which has nothing but a mismatch with [ana]. */
+let ctx_of_mark = ({ ctx, typ_ctx, ana, _ }: exp, m: Mark.t): Ctx.t =>
+  switch (m) {
+  | ExpectationMismatch({ ana: expected, _ })
+      when !phys_equal(ctx, typ_ctx) && Typ.fast_equal(expected, ana) => typ_ctx
+  /* The implicit `typfun` is a node of its own that only its type is checked of:
+     whatever else is marked, now or later, is marked on what is written. */
+  | _ => ctx
+  };
+
 let typ_ctx_of = (info: t): Ctx.t =>
   switch (info) {
   | InfoExp({ typ_ctx, _ }) => typ_ctx

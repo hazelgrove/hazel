@@ -184,5 +184,13 @@ let strip_any: Any.t => Any.t;
 let type_arguments_message:
   (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option(list(Message.part));
 
+/* What to add to a message showing these types, [ana] the expected one if any,
+   where they do not tell why they do not fit: that a label is at fault
+   (LabeledTupleStaticsHelpers.hidden_label_message), or a `poly` that nobody
+   wrote and that is left out, where two of them read the same without it. They
+   take another number of type arguments then, or in another order. */
+let unsaid_message:
+  (Ctx.t, ~ana: Typ.t=?, list(Typ.t)) => option(list(Message.part));
+
 /* The type variables rule 1 quantifies over. Exported for the tests. */
 let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list(string);

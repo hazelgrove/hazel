@@ -618,11 +618,11 @@ let tests = [
         `Quick,
         () => {
           let id = "let id : a -> a = fun x -> x in ";
-          let says = (code, expected) =>
+          let say = (code, expected) =>
             check(
               list(string),
               code,
-              [expected],
+              expected,
               List.map(errors_of(code), ~f=message =>
                 snd(String.lsplit2_exn(message, ~on='\n'))
                 |> String.split_lines
@@ -630,6 +630,7 @@ let tests = [
                 |> String.chop_prefix_exn(~prefix="Nature of error: ")
               ),
             );
+          let says = (code, expected) => say(code, [expected]);
           says(id ++ "id(1)", "id needs a type argument, e.g. id@<Int>");
           says(
             id ++ "let g : Int -> Int = id in g",
@@ -659,11 +660,90 @@ let tests = [
             "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in h(x) in 1 in f",
             "Expecting type a' but got inconsistent type a''",
           );
-          check_has(
+          say(
             "(typfun a -> fun (x : a) -> x)(1)",
-            "This needs a type argument, e.g. e@<Int>",
+            [
+              "This needs a type argument, e.g. e@<Int>",
+              "This needs a type argument, e.g. e@<Int>",
+            ],
+          );
+          /* Of a recursive type, which is unfolded for its type argument, and
+             not for ever. */
+          says(
+            "type R = poly a -> a -> R in let r : R = ? in r(1)",
+            "r needs a type argument, e.g. r@<Int>",
+          );
+          says(
+            "type R = poly a -> R in let r : R = ? in r(1)",
+            "Expecting type ? -> ? but got inconsistent type R",
+          );
+          says(
+            "type R = poly a -> a -> R in let x : a = ? in let r : R = x in r",
+            "Expecting type R but got inconsistent type a",
+          );
+          /* Of a module's item, whose type is read outside of its own `poly`. */
+          says(
+            "module M : { let f : a -> a } = { let f(x : a, y : b) = x } in M",
+            "Expecting type a -> a but got inconsistent type (a, b) -> a",
+          );
+          says(
+            "module M : { let f : poly a, b -> a -> a } = { let f = fun (x : a) -> x } in M",
+            "Expecting type poly a, b -> a -> a but got inconsistent type a -> a",
+          );
+          /* One variable has one name, also under a binder of that name. */
+          says(
+            "let mk : poly x -> poly a -> (x, a) = ? in let f(x : a) = mk@<a> in (f : Int)",
+            "Expecting type Int but got inconsistent type a' -> (poly a -> (a', a))",
           );
         },
+      ),
+      test_case(
+        "types that read the same without a poly that nobody wrote",
+        `Quick,
+        () => {
+          let swapped = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) in g) in ";
+          let constant = "let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = fun x -> x in g) in ";
+          let says = (code, expected) =>
+            check(
+              list(string),
+              code,
+              [expected],
+              List.map(errors_of(code), ~f=message =>
+                String.substr_index_exn(message, ~pattern="Nature of error: ")
+                |> String.drop_prefix(message)
+                |> String.chop_prefix_exn(~prefix="Nature of error: ")
+              ),
+            );
+          says(
+            swapped ++ "let h : (b, a) -> (a, b) = f in h",
+            "Expecting type (b, a) -> (a, b) but got inconsistent type (b, a) -> (a, b); expecting the type arguments in the order <b, a>, got <a, b>",
+          );
+          says(
+            swapped ++ "type a = Int in let h : (b, c) -> (c, b) = f in h",
+            "Expecting type (b, c) -> (c, b) but got inconsistent type (b, a') -> (a', b); expecting the type arguments in the order <b, c>, got <a', b>",
+          );
+          says(
+            swapped ++ "let k : (b, a) -> (a, b) = ? in [f, k]",
+            "Expecting elements to have consistent types but got types: (b, a) -> (a, b), (b, a) -> (a, b); they take the type arguments in different orders, <a, b> and <b, a>",
+          );
+          says(
+            constant ++ "[f, fun (x : Int) -> x]",
+            "Expecting elements to have consistent types but got types: Int -> Int, Int -> Int; they take 1 and 0 type arguments",
+          );
+          says(
+            "let g : Int -> Int = ? in module N : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { type Const(x, y) = x; let f = g } in N",
+            "Expecting type Int -> Int but got inconsistent type Int -> Int; expecting 1 type argument, got 0",
+          );
+        },
+      ),
+      test_case(
+        "a tag has three characters beside a variable that nobody bound",
+        `Quick,
+        () =>
+        reports(
+          "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> let h : poly b -> b -> Int = typfun b -> fun u -> type a = Bool in type b = Bool in let z : Int = (x, y, u) in z in 1 in 1 in f",
+          "(a', a'', b~[0-9a-f][0-9a-f][0-9a-f])$",
+        )
       ),
     ],
   ),
