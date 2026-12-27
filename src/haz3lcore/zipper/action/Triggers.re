@@ -220,11 +220,14 @@ let refractor_to_invoke_text =
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
   refractor_to_invoke(pr.kind, Piece.unparenthesize(pr.syntax));
 
+/* Only a use is drawn: in a pattern `^name` is a binder, which may have a
+ * built-in livelit's name (`let ^slider = { ... }`). */
 let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
         Tile.arity(lt) == 1
+        && Sort.equal(lt.sort, Exp)
         && Token.is_livelit(Tile.token(lt, 0))
         && String.equal(w, Token.space) =>
     let t = Tile.token(lt, 0);

@@ -243,6 +243,13 @@ let statics_after_an_edit = () => {
   check(int, "errors after", 0, errors_in_ctx_of_use(edited));
 };
 
+/* Typing a space after a built-in livelit's name draws its use, but in a
+   pattern the name is a binder, which may shadow the builtin. */
+let typed_space = [
+  ("a use", "let x = ^slider¦ in x", "let x = ^^livelit(^slider(50)) in x"),
+  ("a binder", "let ^slider¦ = 1 in 2", "let ^slider  = 1 in 2"),
+];
+
 let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
 let tests = (
@@ -263,5 +270,19 @@ let tests = (
       `Quick,
       statics_after_an_edit,
     ),
-  ],
+  ]
+  @ List.map(typed_space, ~f=((name, init, goal)) =>
+      test_case("a space typed after " ++ name, `Quick, () =>
+        check(
+          string,
+          init,
+          goal,
+          Test_Editing.perform(
+            Test_Editing.parse_with_caret(init),
+            [Haz3lcore.Action.Insert(" ")],
+          )
+          |> Haz3lcore.Printer.of_zipper,
+        )
+      )
+    ),
 );
