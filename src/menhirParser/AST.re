@@ -1226,7 +1226,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               ProdExtension(t1, t2);
             },
             {
-              let* sizes = gen_sized_array((n - 1) / 2);
+              let* sizes = gen_non_empty_array(n - 1);
               let+ items =
                 flatten_array(
                   Array.map(

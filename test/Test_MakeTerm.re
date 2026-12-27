@@ -77,7 +77,8 @@ let terms_have_right_sorts =
     switch (Util.Id.Map.find(terms, id)) {
     /* The walk does not enter judgments. An edit can leave one half of a tile
        in a judgment and the other outside it, both with the tile's id. */
-    | Some(Drv(_)) => List.length(List.filter(tiles, ~f=Util.Id.equal(id))) > 1
+    | Some(Drv(_)) =>
+      List.length(List.filter(tiles, ~f=Util.Id.equal(id))) > 1
     | Some(registered) =>
       List.mem(sorts, sort(registered), ~equal=String.equal)
     /* a term the parse built itself, which has no tile */
