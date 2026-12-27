@@ -3667,33 +3667,39 @@ let unfinished_forms = [
   ("{let a = 1", "}"),
 ];
 
-let check_reads_as = (text: string, z: Zipper.t) => {
+let check_reads_as = (text: string) => {
   let program = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  switch (Parser.to_zipper(text, ~root=Exp)) {
-  | None => fail("Cannot parse " ++ text)
-  | Some(parsed) =>
+  let expected = program(parse_text(text));
+  z =>
     check(
       testable(Fmt.using(Language.Exp.show, Fmt.string), (e1, e2) =>
         Language.Equality.syntactic.exp(e1, e2)
       ),
       text,
-      program(parsed),
+      expected,
       program(z),
-    )
-  };
+    );
 };
 
+/* Each edit starts from the same immutable state, including the missing
+   delimiters left by typing the form one key at a time. */
+let unfinished_at_start = form =>
+  perform(Zipper.init(), string_to_ltr_actions(form) @ [Move(Start)]);
+
 let type_before_and_finish = ((form, rest)) =>
-  test_case("Type before `" ++ form ++ "`, then finish it", `Quick, () =>
-    List.iter(["x + ", "12+", "-", " ", "x; "], ~f=typed =>
-      string_to_ltr_actions(form)
-      @ [Move(Start)]
-      @ string_to_ltr_actions(typed)
-      @ [Move(End)]
-      @ string_to_ltr_actions(rest)
-      |> perform(Zipper.init())
-      |> check_reads_as(typed ++ form ++ rest)
-    )
+  test_case(
+    "Type before `" ++ form ++ "`, then finish it",
+    `Quick,
+    () => {
+      let start = unfinished_at_start(form);
+      List.iter(["x + ", "12+", "-", " ", "x; "], ~f=typed =>
+        string_to_ltr_actions(typed)
+        @ [Move(End)]
+        @ string_to_ltr_actions(rest)
+        |> perform(start)
+        |> check_reads_as(typed ++ form ++ rest)
+      );
+    },
   );
 
 /* A letter put into the form's first delimiter and deleted again, and each of
@@ -3704,13 +3710,9 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     `Quick,
     () => {
       let first = List.hd_exn(String.split(form, ~on=' '));
-      let edit_at = (n, edit) =>
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        @ mv_r(n)
-        @ edit
-        |> perform(Zipper.init())
-        |> check_reads_as(form);
+      let start = unfinished_at_start(form);
+      let restored = check_reads_as(form);
+      let edit_at = (n, edit) => perform(start, mv_r(n) @ edit) |> restored;
       let backspace = Destruct(Local(Left, ByChar));
       List.iteri(
         Token.to_list(first),
@@ -3774,10 +3776,7 @@ let edit_unfinished_form = {
         /* Such as a move past the end. */
         | Error(_) => z
         };
-      let start =
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        |> perform(Zipper.init());
+      let start = unfinished_at_start(form);
       let _: Zipper.t = List.fold(mv_r(n) @ edits, ~init=start, ~f=edit);
       true;
     },
