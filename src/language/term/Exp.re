@@ -696,11 +696,11 @@ let (replace_all_ids, replace_all_ids_typ) = {
       | [_, ..._]
       | [] => Id.mk()
       };
-    IdTagged.IdTag.with_ids(~keep_source=false, tag, [id]);
+    IdTagged.IdTag.for_value(tag, id);
   };
   (
-    e => TermTags.map(~types=TypWalk.once_in_term, fresh, map_term, e),
-    ty => TermTags.map(~types=TypWalk.once, fresh, Typ.map_term, ty),
+    e => TermTags.exp(~types=TypWalk.once_in_term, fresh, e),
+    ty => TermTags.typ(~types=TypWalk.once, fresh, ty),
   );
 };
 

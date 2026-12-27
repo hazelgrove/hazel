@@ -559,11 +559,10 @@ let ids_of_term = (e: Exp.t): list(Id.t) => {
 /* The term with every id replaced by a fresh Id.mk one, as another process
  * building it would mint. */
 let with_fresh_ids = (e: Exp.t): Exp.t =>
-  TermTags.map(
+  TermTags.exp(
     ~types=Fn.id,
     (ann: IdTagged.IdTag.t) =>
       IdTagged.IdTag.with_ids(ann, List.map(ann.ids, ~f=_ => Id.mk())),
-    Exp.map_term,
     e,
   );
 

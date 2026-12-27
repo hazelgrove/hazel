@@ -91,34 +91,33 @@ module IdTag = {
      except for the application mask on a sum argument, which
      TermBase.map_sum_argument renames with the constructor. Prefixes
      name pieces of the original input, not the tile they complete. */
-  let with_ids = (~keep_source=true, tag: t, ids): t =>
-    if (!keep_source) {
-      {
-        ids,
-        secondary: empty_secondary,
-        incomplete: [],
-        lexeme: tag.lexeme,
+  let with_ids = (tag: t, ids): t => {
+    let incomplete =
+      switch (tag.incomplete) {
+      | [] => []
+      | masks =>
+        let changes = List.zip_exn(tag.ids, ids);
+        List.map(
+          masks,
+          ~f=((id, mask)) => {
+            let renamed = List.Assoc.find(changes, id, ~equal=Id.equal);
+            (Option.value(renamed, ~default=id), mask);
+          },
+        );
       };
-    } else {
-      let incomplete =
-        switch (tag.incomplete) {
-        | [] => []
-        | masks =>
-          let changes = List.zip_exn(tag.ids, ids);
-          List.map(
-            masks,
-            ~f=((id, mask)) => {
-              let renamed = List.Assoc.find(changes, id, ~equal=Id.equal);
-              (Option.value(renamed, ~default=id), mask);
-            },
-          );
-        };
-      {
-        ...tag,
-        ids,
-        incomplete,
-      };
+    {
+      ...tag,
+      ids,
+      incomplete,
     };
+  };
+
+  let for_value = (tag: t, id): t => {
+    ids: [id],
+    secondary: empty_secondary,
+    incomplete: [],
+    lexeme: tag.lexeme,
+  };
 
   let replace_temp = (tag: t): t =>
     is_temp(tag) ? with_ids(tag, [Id.mk()]) : tag;
@@ -293,7 +292,7 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
   incr(built);
   {
     term,
-    annotation: IdTag.with_ids(~keep_source=false, annotation, [id]),
+    annotation: IdTag.for_value(annotation, id),
   };
 };
 

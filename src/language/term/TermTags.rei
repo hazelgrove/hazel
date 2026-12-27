@@ -8,64 +8,30 @@
 
    [types] says how long a changed type is remembered, so that a type object
    shared by many places stays one: TypWalk.once, TypWalk.once_in_term, or
-   Fn.id to change each occurrence by itself. The function before the term is
-   the map_term of its sort. */
-let map:
+   Fn.id to change each occurrence by itself. */
+type type_callback =
+  (TermBase.Typ.t => TermBase.Typ.t, TermBase.Typ.t) => TermBase.Typ.t;
+
+let exp:
   (
-    ~types:
-      (
-        (TermBase.Typ.t => TermBase.Typ.t, TermBase.Typ.t) => TermBase.Typ.t,
-        TermBase.Typ.t => TermBase.Typ.t,
-        TermBase.Typ.t
-      ) =>
-      TermBase.Typ.t,
+    ~types: type_callback => type_callback,
+    IdTagged.IdTag.t => IdTagged.IdTag.t,
+    TermBase.Exp.t
+  ) =>
+  TermBase.Exp.t;
+let typ:
+  (
+    ~types: type_callback => type_callback,
     ~keep_singletons: bool=?,
     IdTagged.IdTag.t => IdTagged.IdTag.t,
-    (
-      ~f_exp:
-        (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) => TermBase.Exp.t=?,
-      ~f_pat:
-        (TermBase.Pat.t => TermBase.Pat.t, TermBase.Pat.t) => TermBase.Pat.t=?,
-      ~f_typ:
-        (TermBase.Typ.t => TermBase.Typ.t, TermBase.Typ.t) => TermBase.Typ.t=?,
-      ~f_tpat:
-        (TermBase.TPat.t => TermBase.TPat.t, TermBase.TPat.t) =>
-        TermBase.TPat.t
-          =?,
-      ~f_rul:
-        (TermBase.Rul.t => TermBase.Rul.t, TermBase.Rul.t) => TermBase.Rul.t=?,
-      ~f_mod:
-        (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
-      ~f_sig:
-        (TermBase.Sig.t => TermBase.Sig.t, TermBase.Sig.t) => TermBase.Sig.t=?,
-      ~f_mpat:
-        (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) =>
-        TermBase.MPat.t
-          =?,
-      ~f_label:
-        (TermBase.Label.t => TermBase.Label.t, TermBase.Label.t) =>
-        TermBase.Label.t
-          =?,
-      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
-      ~f_any:
-        (TermBase.Any.t => TermBase.Any.t, TermBase.Any.t) => TermBase.Any.t=?,
-      'term
-    ) =>
-    'term,
-    'term
+    TermBase.Typ.t
   ) =>
-  'term;
+  TermBase.Typ.t;
 
-/* Observe the same tags as map, starting at a term of any sort. */
+/* Observe the same tags starting at a term of any sort. */
 let iter:
   (
-    ~types:
-      (
-        (TermBase.Typ.t => TermBase.Typ.t, TermBase.Typ.t) => TermBase.Typ.t,
-        TermBase.Typ.t => TermBase.Typ.t,
-        TermBase.Typ.t
-      ) =>
-      TermBase.Typ.t,
+    ~types: type_callback => type_callback,
     IdTagged.IdTag.t => unit,
     TermBase.Any.t
   ) =>

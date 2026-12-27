@@ -53,16 +53,11 @@ let all_ids_temp = {
   let table = ObjectTable.create();
   let types = (f, continue, ty) =>
     ObjectTable.find_or_add(table, ty, () => f(continue, ty));
-  ty => TermTags.map(~types, _ => IdTagged.IdTag.temp(), map_term, ty);
+  ty => TermTags.typ(~types, _ => IdTagged.IdTag.temp(), ty);
 };
 
 let replace_temp = ty =>
-  TermTags.map(
-    ~types=TypWalk.once,
-    IdTagged.IdTag.replace_temp,
-    map_term,
-    ty,
-  );
+  TermTags.typ(~types=TypWalk.once, IdTagged.IdTag.replace_temp, ty);
 
 let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
   let seen = ref(Id.Set.empty);
@@ -81,8 +76,7 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
   };
   let change = (tag: IdTagged.IdTag.t) =>
     IdTagged.IdTag.with_ids(tag, List.map(~f=distinct, tag.ids));
-  let ty =
-    TermTags.map(~types=Fn.id, ~keep_singletons=true, change, map_term, ty);
+  let ty = TermTags.typ(~types=Fn.id, ~keep_singletons=true, change, ty);
   (ty, replaced^);
 };
 
@@ -2016,7 +2010,7 @@ let show_vars_in_displayed =
     /* The type has been cut for display. Each written occurrence has
        its own place even where two hold the same object. */
     let (ty, repeats) =
-      TermTags.map(~types=Fn.id, replace, map_term, ty) |> uniquify_ids;
+      TermTags.typ(~types=Fn.id, replace, ty) |> uniquify_ids;
     /* A binder's id is a site only if the program holds it: not the
        temporary id, nor a builtin's, nor an implicit quantifier's. A
        repeated binder's site is that of the binder it repeats. */
@@ -6502,36 +6496,7 @@ let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
    variant_ann ids on Sum constructors. */
 let all_ids = (ty: t): list(Id.t) => {
   let ids = ref([]);
-  let _ =
-    Grammar.map_typ_annotation(
-      (t: IdTagged.IdTag.t) => {
-        ids := t.ids @ ids^;
-        t;
-      },
-      ty: t,
-    );
-  /* The annotations of a sum's variants are not terms', wherever the sum is:
-     also inside a malformed label, a hole, a proposition or a signature. */
-  let _: t =
-    map_term(
-      ~f_typ=
-        (continue, t) => {
-          switch (term_of(t)) {
-          | Sum(variants) =>
-            List.iter(
-              ~f=
-                fun
-                | ConstructorMap.Variant(_, ann, _) => ids := ann.ids @ ids^
-                | BadEntry(_) => (),
-              variants,
-            )
-          /* Only a sum has variants. */
-          | _ => ()
-          };
-          continue(t);
-        },
-      ty,
-    );
+  TermTags.iter(~types=TypWalk.once, tag => ids := tag.ids @ ids^, Typ(ty));
   ids^;
 };
 

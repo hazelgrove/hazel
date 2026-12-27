@@ -96,7 +96,7 @@ let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   };
   let stable = (tag: IdTagged.IdTag.t) =>
     IdTagged.IdTag.with_ids(tag, List.map(tag.ids, ~f=next));
-  TermTags.map(~types=Fn.id, stable, Exp.map_term, imp);
+  TermTags.exp(~types=Fn.id, stable, imp);
 };
 
 let hazel_fn_term =

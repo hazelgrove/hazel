@@ -6,7 +6,16 @@ module Exp = TermBase.Exp;
 module Typ = TermBase.Typ;
 module Pat = TermBase.Pat;
 
-let map = (~types, ~keep_singletons=false, change, map_term, root) => {
+type type_callback =
+  (TermBase.Typ.t => TermBase.Typ.t, TermBase.Typ.t) => TermBase.Typ.t;
+
+type traversal = {
+  exp: Exp.t => Exp.t,
+  typ: Typ.t => Typ.t,
+  any: TermBase.Any.t => TermBase.Any.t,
+};
+
+let traversal = (~types, ~keep_singletons=false, change) => {
   /* A singleton tuple may be drawn by its only `=`. In that case the
      tuple and the `=` have the same ids. Keep that association only
      within this occurrence, even if another tuple is nested inside. */
@@ -182,13 +191,22 @@ let map = (~types, ~keep_singletons=false, change, map_term, root) => {
     | Asc(_) => p
     };
   };
-  apply(map_term, f_exp, f_pat, root);
+  {
+    exp,
+    typ,
+    any: apply(TermBase.Any.map_term, f_exp, f_pat),
+  };
 };
+
+let exp = (~types, change, e) => traversal(~types, change).exp(e);
+
+let typ = (~types, ~keep_singletons=false, change, ty) =>
+  traversal(~types, ~keep_singletons, change).typ(ty);
 
 let iter = (~types, note, any) => {
   let keep = tag => {
     note(tag);
     tag;
   };
-  ignore(map(~types, keep, TermBase.Any.map_term, any): TermBase.Any.t);
+  ignore(traversal(~types, keep).any(any): TermBase.Any.t);
 };

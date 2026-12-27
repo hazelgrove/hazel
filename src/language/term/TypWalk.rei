@@ -25,7 +25,7 @@
      TermBase's holds_other_terms (also what FloatLitBits asks first),
      Equality.annotation_trace.
    - Walks, by [each]: LabeledTupleStaticsHelpers.labels_in. By [once]:
-     Exp.each_tag.
+     Exp.each_tag and Typ.all_ids.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
      apply_written_abs, as_shown, resolve_vars (once under each binder, as it names
      binders apart from those around them), TyDiForms.normalize_unknowns.
