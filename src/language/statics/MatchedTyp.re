@@ -20,6 +20,7 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
 let is_unknown = (ctx, ty) =>
   switch (term_of(ty)) {
   | Prod(_) => false
+  /* Every other form must be classified by its head. */
   | _ => Typ.is_unknown(head(ctx, ty))
   };
 
