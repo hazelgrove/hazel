@@ -668,7 +668,12 @@ let declared = d => [(d.name, d.kind), ...member_kinds(d.def)];
 let checked_types = items => {
   let m = statics(parse(items));
   QCheck.assume(List.is_empty(errors(m)));
-  types_in(m);
+  /* Constructor names have Info.typ for the inspector, but are not
+     type variables. The sum and every argument are checked. */
+  List.filter(types_in(m), ~f=info => switch (info.expects) {
+    | ConstructorExpected(_) | VariantExpected(_) => false
+    | TypeExpected | ProductExpected | AnyKindExpected => true
+  });
 };
 
 let judged = (info: Info.typ) =>
@@ -1367,6 +1372,23 @@ let tests = (
         ("type A = (a=A.b) ... (b=Int) in true : A.a", ["Boolean literal: ExpectationMismatch"]),
         ("type A = (a=A.a) in let x : A.a = true in x + 1", ["Tuple projection: TypEntryDependsOnItself"]),
         ("type A = (a=A.a) ... (b=Int) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
+      ],
+    ),
+    check_type_errors(
+      "Recursion through a sibling, nested projections and growing arguments",
+      [
+        ("let x : (rec Self -> (x=Int,y=Self.x(Int))).y = ? in let y : Int = x in 0", ["Type parameter application: TypParamApplyNonArrowKind"]),
+        ("type A = (x=Int,y=A.x(Int)) in let x : A.y = ? in let y : Int = x in 0", ["Type parameter application: TypParamApplyNonArrowKind"]),
+        ("type A = (a=A.b,b=A.a) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
+        ("type A = (a=(A ... (b=Int)).a) in true : A.a", ["Tuple projection: TypEntryDependsOnItself"]),
+        ("type A = (a=(x=A.a.x)) in true : A.a.x", ["Tuple projection: TypEntryDependsOnItself"]),
+        ("type A = (a=A.b,b=A.c,c=Int) in true : A.a", ["Boolean literal: ExpectationMismatch"]),
+        ("type A = (a=[A.b],b=Int) in [true] : A.a", ["Boolean literal: ExpectationMismatch"]),
+        ("type A(t) = (a=A([t]).b,b=t) in [true] : A(Int).a", ["Boolean literal: ExpectationMismatch"]),
+        ("type A(t) = (a=A(t).b,b=t) in true : A(A(Int).a).a", ["Boolean literal: ExpectationMismatch"]),
+        ("type A(t) = (a=A([t]).a) in 0 : A(Int).a", ["Tuple projection: TypEntryDependsOnItself"]),
+        ("type A = (a=(x=A.a.y,y=Int)) in true : A.a.x", ["Boolean literal: ExpectationMismatch"]),
+        ("type A = (a=A ... (b=Int)) in true : A.a.b", ["Boolean literal: ExpectationMismatch"]),
       ],
     ),
     Test_Statics_EmbeddedTypes.evaluates_to(

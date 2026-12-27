@@ -15,7 +15,7 @@ type scope = {
   /* The normal forms that finding kinds takes. */
   forms: Typ.normal_forms,
   /* The names in scope that recursive types have for themselves. */
-  own: list(TyVar.t),
+  own: list((TyVar.t, ref(bool))),
   /* The kind statics has recorded for a written type, so that it is not worked
      out again. */
   known: Typ.t => option(TypKind.t),
@@ -23,10 +23,10 @@ type scope = {
   judged: bool,
 };
 
-let new_scope = (~own=[], ~known=_ => None, ()): scope => {
+let new_scope = (~known=_ => None, ()): scope => {
   found: TypWalk.visits(),
   forms: Typ.new_normal_forms(),
-  own,
+  own: [],
   known,
   judged: false,
 };
@@ -62,18 +62,17 @@ let type_ = Lazy.from_val(TypKind.Type);
    is found by reducing it. */
 let rec judge = (scope: scope, ctx: Ctx.t, ty: Typ.t): judgement =>
   TypWalk.visit(scope.found, ty, () => judge_form(scope, ctx, ty))
-and judge_form = (scope, ctx, ty) => {
+and judge_form = (~on_projection=ignore, scope, ctx, ty) => {
   let part = judge(scope, ctx);
   let proper_part = t => as_proper(scope, ctx, part(t));
   /* The body of a binder [tp], in the ctx it is read in. */
-  let body_of = (~scope=scope, ~typ_kind=?, ~own=[], tp, body) => {
+  let body_of = (~scope=scope, ~typ_kind=?, tp, body) => {
     let names = TPat.tyvars_of(tp);
     judge(
       {
         ...scope,
         found: TypWalk.under(names, scope.found),
         forms: Typ.under_names(names, scope.forms),
-        own: own @ scope.own,
       },
       Typ.bind_apart(~typ_kind?, ctx, tp),
       body,
@@ -107,7 +106,7 @@ and judge_form = (scope, ctx, ty) => {
       switch (Typ.weak_head_normalize(ctx, ty).term) {
       | Var(x) =>
         Ctx.is_abstract(ctx, x)
-        && !List.mem(scope.own, x, ~equal=TyVar.equal)
+        && !List.Assoc.mem(scope.own, x, ~equal=TyVar.equal)
       /* It has entries, or has none. */
       | _ => false
       };
@@ -168,12 +167,15 @@ and judge_form = (scope, ctx, ty) => {
          parameterized export reports its full `(Type, …) -> Type` kind. */
       kind:
         kind(() => {
+          let cycle = ref(None);
           let resolved =
             Typ.weak_head_normalize(
+              ~on_cycle=l => cycle := Some(l),
               ~forms=scope.forms,
               ctx,
               rewrap(projection()),
             );
+          on_projection((resolved, cycle^));
           switch (resolved.term) {
           | ProdProjection(_) => Type
           /* It has been reduced to the entry it takes. */
@@ -231,7 +233,13 @@ and judge_form = (scope, ctx, ty) => {
                 term: TypTuple(slots),
               }
             };
-          let ap = rewrap(TypParamAp(Lazy.force(fn.typ), arg));
+          let callee = Lazy.force(fn.typ);
+          if (!List.is_empty(scope.own) && TypKind.equal(Lazy.force(fn.kind), Unknown)) {
+            List.iter(Typ.free_vars(callee), ~f=x =>
+              Option.iter(List.Assoc.find(scope.own, x, ~equal=TyVar.equal),
+                ~f=used => used := true));
+          };
+          let ap = rewrap(TypParamAp(callee, arg));
           Option.is_some(
             TypKind.apply_slots(
               Lazy.force(fn.kind),
@@ -258,11 +266,33 @@ and judge_form = (scope, ctx, ty) => {
       kind,
       typ:
         typ(() => {
-          let own = TPat.tyvars_of(tp);
-          let body = body_of(~typ_kind=Lazy.force(kind), ~own, tp, body);
-          rewrap(Rec(tp, Lazy.force(body.typ)));
+          let typ_kind = Lazy.force(kind);
+          let abstract = Typ.bind_apart(~typ_kind, ctx, tp);
+          rewrap(Rec(tp, recursive_body_in(scope, abstract, tp, [], typ_kind, body)));
         }),
     };
+  };
+}
+/* In A = (x=Int, y=A.x(Int)), the callee has unknown kind while A
+   is abstract. Only if a callee's kind was missing, judge again with
+   the safe definition available, so the bad application is erased too. */
+and recursive_body_in = (scope, ctx, tp, params, typ_kind, body) => {
+  let names = TPat.tyvars_of(tp);
+  let used = ref(false);
+  let scope = {
+    ...scope,
+    found: TypWalk.under(names, scope.found),
+    forms: Typ.under_names(names, scope.forms),
+  };
+  let own = List.map(names, ~f=x => (x,used)) @ scope.own;
+  let first = Lazy.force(judge({...scope, own}, ctx, body).typ);
+  switch (used^, TPat.tyvar_of_utpat(tp)) {
+  | (true, Some(name)) =>
+    let typ = Typ.temp(Rec(tp, Typ.type_function(params, first)));
+    let ctx = Typ.bind_named(ctx, ~name, ~typ_kind, tp, Singleton(typ));
+    let scope = {...scope, found: TypWalk.under(names, scope.found), forms: Typ.under_names(names, scope.forms)};
+    Lazy.force(judge(scope, ctx, body).typ);
+  | (false, _) | (true, None) => first
   };
 }
 /* What stands for a judged type where a proper type must be. */
@@ -318,9 +348,21 @@ and at_unknown_args = (scope, ctx: Ctx.t, ty: Typ.t): Typ.t => {
 let kind_of_typ = (~known=?, ctx: Ctx.t, ty: Typ.t): TypKind.t =>
   Lazy.force(judge(new_scope(~known?, ()), ctx, ty).kind);
 
+/* Only the outer judgement reports the entry. A projection in its
+   operand or in the type it selects has an inspector of its own. */
+let kind_and_projection = (~known, ctx, ty) => {
+  let entry = ref(None);
+  let j = judge_form(~on_projection=p => entry := Some(p), new_scope(~known, ()), ctx, ty);
+  let kind = Lazy.force(j.kind);
+  (kind, entry^);
+};
+
+let recursive_body = (ctx, tp, params, typ_kind, body) =>
+  recursive_body_in(new_scope(), ctx, tp, params, typ_kind, body);
+
 let erase_kind_errors =
-    (~any_kind=false, ~own=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let scope = new_scope(~own?, ~known?, ());
+    (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t => {
+  let scope = new_scope(~known?, ());
   let judged = judge(scope, ctx, ty);
   any_kind ? Lazy.force(judged.typ) : as_proper(scope, ctx, judged);
 };

@@ -5087,6 +5087,7 @@ and resolved_utyp_to_info_map_once =
   let status_for_node =
       (
         ~expects=expects,
+        ~projection,
         ~typ_kind: TypKind.t,
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         utyp: Typ.t,
@@ -5117,14 +5118,19 @@ and resolved_utyp_to_info_map_once =
         | Some(ty') =>
           /* Mark the projection that closes the cycle. At other uses
              explain the same error without reporting it again. */
-          let cycle = ref(None);
-          let whnormalized =
-            Typ.weak_head_normalize(~on_cycle=site => cycle := Some(site), ctx, ty');
-          switch (cycle^) {
-          | Some(site) when Id.equal(Label.rep_id(site), Label.rep_id(l)) =>
-            err(TypEntryDependsOnItself(utyp))
-          | Some(_) => ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)))
-          | None => ok_of_kind(Message.WHNormalizedTo({unnormalized: utyp, whnormalized}))
+          switch (projection) {
+          | Some((_, Some(site))) =>
+            let reported = {
+              open OptUtil.Syntax;
+              let* label = Map.lookup(Label.rep_id(site), m);
+              let* parent = List.hd(Info.ancestors_of(label));
+              Map.lookup_typ(parent, m);
+            };
+            Option.is_some(reported)
+              ? ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)))
+              : err(TypEntryDependsOnItself(utyp))
+          | Some((whnormalized, None)) => ok_of_kind(Message.WHNormalizedTo({unnormalized: utyp, whnormalized}))
+          | None => ok_of_kind(Message.WHNormalizedTo({unnormalized: utyp, whnormalized: ty'}))
           };
         | None =>
           ok(
@@ -5410,13 +5416,18 @@ and resolved_utyp_to_info_map_once =
   let add =
       (
         ~expects=expects,
-        ~typ_kind=kind(m),
+        ~typ_kind=?,
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         ~warnings=[],
         m,
       ) => {
+    let (typ_kind, projection) = switch (typ_kind, term) {
+    | (None, ProdProjection(_)) => Kinding.kind_and_projection(~known=Map.kind_of(m), ctx, utyp)
+    /* All other forms need just the kind. */
+    | _ => (Option.value_or_thunk(typ_kind, ~default=() => kind(m)), None)
+    };
     let (marks, ok_msg) =
-      status_for_node(~expects, ~typ_kind, ~ap_kinds?, utyp, m)
+      status_for_node(~expects, ~typ_kind, ~projection, ~ap_kinds?, utyp, m)
       |> (
         status =>
           TypExpectation.equal(expects, ProductExpected)
@@ -5724,12 +5735,7 @@ and resolved_utyp_to_info_map_once =
          demanded inside the definition. Only expose the judged body. */
       let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
       let body =
-        Kinding.erase_kind_errors(
-          ~any_kind=true,
-          ~own=[name],
-          abstract,
-          tbody,
-        );
+        Kinding.recursive_body(abstract, utpat, [], typ_kind, tbody);
       let body_ctx =
         Typ.bind_named(
           ctx,

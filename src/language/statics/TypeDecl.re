@@ -24,8 +24,11 @@ let bind_params = Typ.bind_binders(~skip_base=true);
 let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
   bind_params(
     switch (decl.meaning) {
-    | Plain => bind(~kind=Abstract, ctx, decl)
-    | Recursive(_) => bind(ctx, decl)
+    /* Erasing a bad application can remove the only reference to self.
+       The written callee still needs the alias to explain that error. */
+    | Plain when !List.mem(Typ.free_vars(decl.def), decl.name, ~equal=TyVar.equal) =>
+      bind(~kind=Abstract, ctx, decl)
+    | Plain | Recursive(_) => bind(ctx, decl)
     },
     decl.params,
   );
@@ -37,14 +40,10 @@ let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
    `type A(q) = A(q).b`. */
 let needs_entries_of_itself = (ctx, name, body) => {
   let operands = ref([]);
-  /* None means some field may depend on a variable. It tells us neither
-     which variable nor whether that field was selected. */
-  let on_variable = operand =>
-    Option.iter(operand, ~f=((x, ty, written)) =>
-      if (TyVar.equal(name, x)) {
-        operands := [(ty, written), ...operands^];
-      }
-    );
+  let on_variable = ((x, ty, written)) =>
+    if (TyVar.equal(name, x)) {
+      operands := [(ty, written), ...operands^];
+    };
   let rec go = (ctx, ty) => {
     let ty = Typ.weak_head_normalize(~on_variable, ctx, ty);
     switch (Typ.term_of(ty)) {
@@ -118,12 +117,7 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            params,
          );
        let body =
-         Kinding.erase_kind_errors(
-           ~any_kind=true,
-           ~own=[name],
-           ctx_def,
-           def,
-         );
+         Kinding.recursive_body(ctx_def, binder, params, kind, def);
        let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
        let (typ, needs_entries_of_itself) =

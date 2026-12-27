@@ -12,11 +12,20 @@
 let kind_of_typ:
   (~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) => TypKind.t;
 
+/* The kind and, when found by reducing a projection, the entry
+   and the label at which it depends on itself, if any. */
+let kind_and_projection:
+  (~known: Typ.t => option(TypKind.t), Ctx.t, Typ.t) =>
+  (TypKind.t, option((Typ.t, option(Label.t))));
+
+/* The judged definition of an alias or rec type. Its binder is
+   abstract in ctx, and its parameters are in scope there. */
+let recursive_body: (Ctx.t, TPat.t, list(TPat.t), TypKind.t, Typ.t) => Typ.t;
+
 /* [ty] with every ill-kinded type application replaced by `?`, so a kind
    error marked where it is written does not cascade into a type mismatch
    on the term it annotates. With [any_kind] (default false), [ty] is an
-   alias definition, which may itself be a type function, and [own] the name it
-   defines. Each `?` holds the type function it replaces (Typ.ill_kinded).
+   definition, which may itself be a type function. Each `?` holds the type function it replaces (Typ.ill_kinded).
    Signatures become the tuple types they stand for (Typ.desugar_sig).
 
    A written type is reduced or normalized only once it has been through here:
@@ -24,7 +33,6 @@ let kind_of_typ:
 let erase_kind_errors:
   (
     ~any_kind: bool=?,
-    ~own: list(TyVar.t)=?,
     ~known: Typ.t => option(TypKind.t)=?,
     Ctx.t,
     Typ.t
