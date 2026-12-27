@@ -12,7 +12,8 @@ let infos_in = map =>
     Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
   );
 
-let infos = code => infos_in(statics(parse_exp(code)));
+let term_infos = term => infos_in(statics(term));
+let infos = code => term_infos(parse_exp(code));
 
 /* The one info in [infos] that [f] holds of. Ids are minted at parsing, so
    infos compared by id must come from one call to `infos`. */
@@ -69,39 +70,27 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The inspector's view of [info], which reports what is clicked in it to
-   [inject_global]. */
-let view_of = (~inject_global, info: Info.t): H.t => {
+/* The status and any notes, without the cursor inspector's header. */
+let statuses = (~inject_global, info: Info.t) => {
   let globals =
     Web.Globals.Model.{
       ...init(~settings=Web.Settings.Model.init, ()),
       inject_global,
     };
-  H.unsafe_convert_exn(
-    switch (info) {
-    | InfoTyp(info) => Web.CursorInspector.typ_view(~globals, info)
-    | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
-      Web.CursorInspector.tpat_view(
-        ~globals,
-        ~ctx,
-        cls,
-        ~marks,
-        ~message,
-        ~warnings,
-      )
-    | InfoExp({ cls, message, _ } as info) =>
-      Web.CursorInspector.exp_view(~globals, cls, message, info)
-    | InfoPat({ cls, message, _ } as info) =>
-      Web.CursorInspector.pat_view(~globals, cls, message, info)
-    | InfoDrv(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoMPat(_)
-    | InfoLabel(_)
-    | Secondary(_) => fail("this kind of info is not tested")
-    },
-  );
+  let bar =
+    Web.CursorInspector.view(
+      ~globals,
+      {
+        ...Web.Cursor.empty,
+        inspected: Some(info),
+      },
+    )
+    |> H.unsafe_convert_exn;
+  H.select(bar, ~selector="#cursor-inspector > .status");
 };
+
+let view_of = (~inject_global, info) =>
+  List.hd_exn(statuses(~inject_global, info));
 
 /* The tokens of the inspector's view of [info], in order. A link's target
    is read by clicking it, and the click must go no further than the link:
@@ -341,9 +330,112 @@ let unknown_entries = [
   ("let x : ((?), Int) = ? in x, 1", "x, 1", "((?,Int),Int)"),
 ];
 
+/* The views put zero-width spaces in, which are not ASCII */
+let squeeze =
+  String.filter(~f=c => !Char.is_whitespace(c) && Char.to_int(c) < 128);
+
+let without_warnings = (info: Info.t): Info.t =>
+  switch (info) {
+  | InfoPat(i) =>
+    InfoPat({
+      ...i,
+      warnings: [],
+    })
+  | InfoTPat(i) =>
+    InfoTPat({
+      ...i,
+      warnings: [],
+    })
+  | InfoTyp(i) =>
+    InfoTyp({
+      ...i,
+      warnings: [],
+    })
+  | InfoExp(i) =>
+    InfoExp({
+      ...i,
+      warnings: [],
+    })
+  | _ => fail("unexpected warning")
+  };
+
+/* A warning leaves the same type or kind, including its tags and link targets, before the note. */
+let a_warning_hides_no_type = info => {
+  let bare = without_warnings(info);
+  let render = statuses(~inject_global=_ => Ui_effect.Ignore);
+  switch (render(bare), render(info)) {
+  | ([expected], [actual, note]) =>
+    H.has_class(note, ~cls="warning")
+    && !String.is_empty(text_content(expected))
+    && !String.is_empty(text_content(note))
+    && String.equal(text_content(expected), text_content(actual))
+    && List.equal(Alcotest.equal(token), inspect(bare), inspect(info))
+  | _ => false
+  };
+};
+
+/* Check every warned term in each draw, except where an error takes precedence. */
+let warning_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=500,
+    "a_warning_hides_no_type",
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+    }),
+    term => {
+      let warned =
+        List.filter(term_infos(term), ~f=info =>
+          Info.is_warning(info) && !Info.is_error(info)
+        );
+      QCheck.assume(!List.is_empty(warned));
+      List.for_all(warned, ~f=a_warning_hides_no_type);
+    },
+  );
+
 let tests = (
   "CursorInspector",
-  [
+  warning_law
+  @ [
+    test_case("types and kinds precede warnings", `Quick, () =>
+      List.iter(
+        [
+          ("let x = 1 in 2", ": Int x is unused"),
+          ("fun (y : Bool) -> 1", ": Bool y is unused"),
+          ("case 1 | z => 2 end", ": Int z is unused"),
+          ("let f : a -> a = fun x -> x in 2", ": a -> a f is unused"),
+          ("module M = { let x = 1 } in 2", ": (x=Int) M is unused"),
+          (
+            "module M : { let x : Int } = { let x = 1 } in 2",
+            ": (x=Int) M is unused",
+          ),
+          ("let (x, _) = (1, true) in 2", ": Int x is unused"),
+          ("let (x) = 1 in 2", ": Int x is unused"),
+          ("let x : [Int] = [] in 2", ": [Int] x is unused"),
+          ("type T = T in 1", "T has kind ? Type T is defined as itself."),
+          (
+            "let x : rec a -> a = ? in x",
+            "rec a -> a is a type Recursive type rec a is defined as itself.",
+          ),
+        ],
+        ~f=((code, expected)) => {
+          let info = find(infos(code), ~f=Info.is_warning);
+          let shown =
+            statuses(~inject_global=_ => Ui_effect.Ignore, info)
+            |> List.map(~f=text_content)
+            |> String.concat;
+
+          check(string, code, squeeze(expected), squeeze(shown));
+          check(
+            bool,
+            "a_warning_hides_no_type",
+            true,
+            a_warning_hides_no_type(info),
+          );
+        },
+      )
+    ),
     test_case(
       "a projection shows its type at its label, and an entry's label its value's",
       `Quick,
@@ -368,11 +460,6 @@ let tests = (
           ("let t : (b¦=Int, c=String) = ? in t", "b : Int"),
         ],
         ~f=((code, expected)) => {
-          /* The views put zero-width spaces in, which are not ASCII */
-          let squeeze =
-            String.filter(~f=c =>
-              !Char.is_whitespace(c) && Char.to_int(c) < 128
-            );
           let shown = at_caret(code);
           check(
             bool,
@@ -654,7 +741,10 @@ let tests = (
           | _ => false
           }
         )
-        |> subject,
+        |> inspect(~render=(~inject_global, info) =>
+             List.last_exn(statuses(~inject_global, info))
+           )
+        |> List.hd_exn,
       )
     ),
     test_case(
@@ -791,14 +881,13 @@ let tests = (
             Web.CursorInspector.typ_view(~globals, info)
             |> H.unsafe_convert_exn
             |> H.inner_text
-          | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
+          | InfoTPat({ cls, marks, message, ctx, _ }) =>
             Web.CursorInspector.tpat_view(
               ~globals,
               ~ctx,
               cls,
               ~marks,
               ~message,
-              ~warnings,
             )
             |> H.unsafe_convert_exn
             |> H.inner_text
@@ -1030,10 +1119,7 @@ let tests = (
         let exp = MakeTerm.go(syntax.segment).term;
         let (info_map, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-        let all_infos =
-          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
-            Id.equal(id, Info.id_of(info)) ? [info, ...acc] : acc
-          );
+        let all_infos = infos_in(info_map);
         let l_binding_id =
           find(all_infos, ~f=info =>
             switch (info) {
