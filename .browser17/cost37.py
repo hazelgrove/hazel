@@ -51,7 +51,7 @@ def cpu():
 
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
-    p.evaluate('window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__audit37={}')
+    p.evaluate('window.__hits37=0;window.__why37={};window.__cuts37=0;window.__tailsHit37=0;window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};window.__checkSyntax37=null;window.__audit37=window.__verify37?{}:null')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -75,7 +75,7 @@ def step(p,kind,keys):
     early=[r for r in refresh if r['t']<t[-1]]
     w=p.evaluate('__work.slice()')
     s=source(p)
-    return dict(tails=p.evaluate('__tailsHit37'),cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
+    return dict(identity=p.evaluate('__idStats37'),tails=p.evaluate('__tailsHit37'),cuts=p.evaluate('__cuts37'),reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
                 lost=len(pre.keys()-post.keys()),delays=p.evaluate('__delays.slice()'),
                 early=len(early),repeat=len(refresh)-1-len(early),
                 early_runs=sum(0 for x in early),
@@ -92,6 +92,8 @@ def session(b,policy,name,trial):
     cap=0
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
+       window.__identity37=v.includes('Identity');
+       window.__idStats37={changed:0,shared:0,parent:0,preserved:0,identity:0,fallback:0};
        window.__tails37=v.includes('Tail')?new Map():null;
        window.__cut37=v.includes('Cut');
        window.__audit37={};
@@ -114,6 +116,7 @@ def session(b,policy,name,trial):
         p.on('console',lambda msg: print('CONSOLE',msg.text[:600]) if msg.type=='error' else None)
         p.evaluate("""addEventListener('error',evt=>console.error('uncaught',String(evt.error).slice(0,350),evt.error?.stack?.slice(0,350)))""")
         cdp=ctx.new_cdp_session(p)
+        p.evaluate("v=>window.__verify37=v",trial==0)
         s=load_case(p,name)
         initial=p.evaluate('[__checks.slice(),__trace.filter(x=>x.name==="refresh").slice(-1)]')
         before=heap(cdp)
@@ -122,6 +125,7 @@ def session(b,policy,name,trial):
         def run(kind,keys):
             r=step(p,kind,keys)
             if policy!='DefStatics' and not trial:
+                assert p.evaluate("!__checkSyntax37 || __checkSyntax37()"),'parser output changed'
                 r['audit']=p.evaluate("Object.fromEntries(Object.entries(__audit37).map(([k,f])=>[k,f()]))")
                 print('AUDIT',policy,kind,r['cuts'],r['evaluated'],r['audit'])
             rows.append(r)
@@ -258,7 +262,7 @@ return step37''')
 patch('if(i)c_O(c_M(a,g,m));return m','''if(i)c_O(c_M(a,g,m));
 if(globalThis.__audit37 && EX[1] && a[1]){
   globalThis.__audit37[EX[1]]=function(){
-    var ref37=ayn(0,function(){return b0e(a,By(g),l)});
+    var ref37=ayn(0,function(){return b0e(a,By(g),term37===raw37?l:p(c,raw37))});
     function diag37(ans){
       var out=[];
       for(var kind of [4,5])for(var ids=ans[kind];ids;ids=ids[2]){
@@ -295,7 +299,7 @@ return m''')
 # Cache just the immediate tail of each top-level spine. The changed
 # literal can be replaced directly on both the final and finished maps.
 patch('bN=u,bM=0;for(;;){var','''tailKey37=EX[1]+"/"+aL(0,X(u)),cache37=globalThis.__tails37,
-prevTail37=cache37&&cache37.get(tailKey37),fast37=prevTail37 && XD(prevTail37.body,ko),
+prevTail37=cache37&&cache37.get(tailKey37),fast37=prevTail37 && (prevTail37.body===ko?(globalThis.__idStats37.identity++,true):(globalThis.__idStats37.fallback++,XD(prevTail37.body,ko))),
 bN=u,bM=0;for(;;){var''')
 patch('bN=iz;bM=iC}}var','''bN=iz;bM=iC;if(fast37)break}}var''')
 patch('bO=aT.length-1,pp=', 'bO=fast37?prevTail37.size:aT.length-1,pp=')
@@ -343,6 +347,42 @@ patch(body37+'return kz;', '''finishBody37=function(ct){
   }
   return {next37:[bc[6],[0,t],[0,Y],n,[0,E],0,cs,ko,cr],finish37:finishBody37};''')
 
+
+# For this generated chain only: one literal changes per action. The first
+# definition is small. Require unchanged binder/ID, a changed RHS, a long
+# shared right suffix and an unchanged parent path. Never infer a hit from
+# the binding ID alone. Cross-check the original parsed body off the clock.
+patch('s=j[2],l=p(c,k[1]),h=bZ$(a,b,e,f,[0,By(g)],l)', '''s=j[2],raw37=k[1],term37=raw37;
+if(globalThis.__identity37 && EX[1]===1 && raw37[1][0]===16){
+  var old37=globalThis.__parsed37,right37=g[2][1][2],parent37=g[2][2],stats37=globalThis.__idStats37;
+  var rhs37=raw37[1][2],body37=raw37[1][3];
+  if(old37 && XD(old37.term[2],raw37[2]) && XD(old37.term[1][1],raw37[1][1]) &&
+      !XD(old37.term[1][2],rhs37)){
+    stats37.changed++;
+    var aa37=right37,bb37=old37.right;
+    for(var walk37=0;walk37<16&&aa37&&bb37&&aa37!==bb37;walk37++){
+      if(!XD(aa37[1],bb37[1]))break;
+      aa37=aa37[2];bb37=bb37[2]
+    }
+    if(aa37 && aa37===bb37)stats37.shared++;
+    if(old37.parent===parent37)stats37.parent++;
+    if(aa37 && aa37===bb37 && parent37===old37.parent){
+      var probe37=aa37;
+      for(var idx37=0;idx37<16&&probe37;idx37++)probe37=probe37[2];
+      if(probe37){
+        term37=[0,[16,raw37[1][1],rhs37,old37.term[1][3]],raw37[2]];
+        stats37.preserved++;
+        if(globalThis.__audit37){
+          var original37=raw37,kept37=term37;
+          globalThis.__checkSyntax37=function(){return !!XD(original37,kept37)}
+        }
+      }
+    }
+  }
+  globalThis.__parsed37={term:term37,right:right37,parent:parent37}
+}
+var l=p(c,term37),h=bZ$(a,b,e,f,[0,By(g)],l)''')
+
 js.chmod(0o644)
 js.write_text(src)
 Path("rows.jsonl").write_text("")
@@ -352,8 +392,8 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics','Standing-ReuseSlotsCutTail']
-    for trial in range(1):
+    policies=['DefStatics','Standing-ReuseSlotsCutTail','Standing-ReuseSlotsCutTailIdentity']
+    for trial in range(2):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
             prev=None
