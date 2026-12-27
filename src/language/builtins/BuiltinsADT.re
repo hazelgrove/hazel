@@ -1449,7 +1449,6 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
     LivelitCmd.update_body,
   ),
   ("ViewCmd", LivelitCmd.params, LivelitCmd.view_t, LivelitCmd.view_body),
-  ("Query", Query.params, Query.t, Query.body),
   ("Typ", [], Splices.typ, Splices.typ),
   ("Dim", [], Splices.dim, Splices.dim),
   ("Result", [], Splices.result, Splices.result),
@@ -1490,7 +1489,9 @@ let types: list(Ctx.entry) =
   @ List.map(
       ~f=((name, typ)) => create_type_alias(name, typ),
       product_aliases,
-    );
+    )
+  /* Query(T), a product with a parameter: no constructors */
+  @ [create_type_alias(~params=Query.params, "Query", Query.t)];
 
 /* Constructor entries. For each parameterized alias, register its
    constructors with the params so they get polymorphic schemas
