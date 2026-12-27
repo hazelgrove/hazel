@@ -1479,6 +1479,26 @@ let value_hard_cap_tests = {
   );
 };
 
+/* These may be cut to less than is reported, but whole they are counted as
+   printed. */
+let whole_form_tests =
+  List.map(
+    ["1::x", "if x then 1 else 2", "proof_object 1 end", "x.foo", "f(1)"],
+    ~f=src =>
+    test_case(
+      "counted as printed: " ++ src,
+      `Quick,
+      () => {
+        let term = parse(src);
+        let (whole, reported) =
+          Abbreviate.abbreviate_exp(~available=80, term);
+        check(string, "whole", render_exp(term), render_exp(whole));
+        check(int, "columns", display_width(render_exp(whole)), reported);
+        check_hard_cap(src);
+      },
+    )
+  );
+
 let gen_value = {
   open QCheck.Gen;
   module E = IdTagged.FreshGrammar.Exp;
@@ -1773,6 +1793,7 @@ let closure_tests = [
 let tests = (
   "Abbreviate",
   value_hard_cap_tests
+  @ whole_form_tests
   @ value_width_law
   @ closure_tests
   @ number_tests

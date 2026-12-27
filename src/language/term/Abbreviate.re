@@ -755,10 +755,10 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
           };
         }
       | Dot(e, l) =>
-        if (available^ <= 3) {
+        if (available^ < 3) {
           short(flat_ellipses);
         } else {
-          available := available^ - 3;
+          available := available^ - 1; /* "." */
           Dot(abbreviate_exp(e), abbreviate_label_term(l));
         }
       | Ap(Forward, e, arg) =>
@@ -796,7 +796,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
       // List operations
       | Cons(e1, e2, t) =>
         handle_op_indet(
-          ~cost=4, // " :: "
+          ~cost=3, // ":: " and the space before it is not printed
           ~make_term=(e1', e2') => Cons(e1', e2', t),
           e1,
           e2,
@@ -896,11 +896,11 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
           e2,
         )
       | If(e1, e2, e3) =>
-        if (available^ <= 14) {
-          // "if then else "
+        if (available^ <= 15) {
+          // "if  then  else "
           short(flat_ellipses);
         } else {
-          available := available^ - 14;
+          available := available^ - 15;
           let e1' = abbreviate_exp(e1);
           if (available^ > 0) {
             let e2' = abbreviate_exp(e2);
@@ -998,7 +998,7 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         } else if (available^ <= 18) {
           short("proof_object…end");
         } else {
-          available := available^ - 16;
+          available := available^ - 17; /* "proof_object " " end" */
           let t' = abbreviate_exp(t);
           ProofObject(t');
         }
