@@ -179,12 +179,7 @@ let edits_of = (programs: array(string)) =>
     )
   );
 let edited =
-    (
-      ~apply=apply,
-      programs,
-      ~edit: int => list(Action.t),
-      (start, left, ns),
-    )
+    (programs, ~edit: int => list(Action.t), (start, left, ns))
     : (list(Action.t), Zipper.t) => {
   let actions =
     List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
