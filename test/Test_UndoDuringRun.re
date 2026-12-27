@@ -1458,6 +1458,27 @@ let bad_answer = repair => {
                 true,
                 !List.is_empty(notices^),
               );
+              let before = editor.editor.state.zipper;
+              notices := [];
+              act(
+                page,
+                Globals(ActiveEditor(Move(Goal(NextProblem(Right))))),
+              );
+              check(
+                bool,
+                "failed next problem explains why",
+                true,
+                !List.is_empty(notices^),
+              );
+              check(
+                bool,
+                "failed next problem stays put",
+                true,
+                Haz3lcore.Zipper.equal(
+                  before,
+                  cell(page).editor.editor.state.zipper,
+                ),
+              );
               act(page, insert("+"));
               check(
                 bool,

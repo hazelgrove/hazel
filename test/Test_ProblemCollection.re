@@ -1170,7 +1170,71 @@ let nearest_measured_id_cases = [
   ),
 ];
 
+let missing_check = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let src = source_from_string("1");
+  let show = (statics, expected, message) => {
+    let collection =
+      ProblemCollection.make(
+        ~display_warnings=true,
+        [
+          {
+            label: None,
+            sources: [
+              {
+                ...src,
+                statics,
+              },
+            ],
+          },
+        ],
+      );
+    check(
+      option(string),
+      "badge and outline status",
+      expected,
+      collection.checking,
+    );
+    let html =
+      Web.ProblemSidebar.view(
+        ~globals=
+          Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+        ~cursor=Web.Cursor.empty,
+        ~collection,
+      )
+      |> H.unsafe_convert_exn
+      |> H.to_string_html;
+    check(
+      bool,
+      "problem panel",
+      true,
+      String.is_substring(html, ~substring=message),
+    );
+    check(
+      bool,
+      "only a checked program is clean",
+      Option.is_none(expected),
+      String.is_substring(html, ~substring="No problems"),
+    );
+  };
+  let waiting = {
+    ...src.statics,
+    requested: src.statics.revision + 1,
+  };
+  show(waiting, Some("Checking…"), "Checking…");
+  let failed = "This program could not be checked.";
+  show(
+    {
+      ...waiting,
+      check_failed: true,
+    },
+    Some(failed),
+    failed,
+  );
+  show(src.statics, None, "No problems");
+};
 let make_cases = [
+  test_case("failed and pending checks are not clean", `Quick, missing_check),
   test_case("make: empty inputs", `Quick, make_empty_inputs),
   test_case(
     "make: counts each error inside one fold",
