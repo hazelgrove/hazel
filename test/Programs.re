@@ -779,12 +779,21 @@ and gen_partial_application = (scope, t1, t2, fuel, st): string => {
 }
 /* What never gets a value */
 and gen_stuck = (t: ty, st): string => {
+  /* A single field can take the literal as its value. */
+  let rec field =
+    fun
+    | Labeled([(_, t)]) => field(t)
+    /* No other shape accepts a literal as its sole field. */
+    | t => t;
   let miscast =
-    Printf.sprintf(
-      "((%s : ?) : %s)",
-      Poly.equal(t, Int) ? "true" : "1",
-      show(t),
-    );
+    switch (field(t)) {
+    /* A parameter could be instantiated at the type of either literal. */
+    | Param => "?"
+    /* Every remaining target rejects one of these two literals. */
+    | target =>
+      let value = Poly.equal(target, Int) ? "true" : "1";
+      Printf.sprintf("((%s : ?) : %s)", value, show(t));
+    };
   pick(
     ["?", "nope", Poly.equal(t, Int) ? "(1 / 0)" : miscast, miscast],
     st,
@@ -1405,7 +1414,14 @@ and gen_thrown_away = (scope, st): string => {
   let t =
     List.is_empty(vars(scope))
       ? gen_ty(scope, 1, st) : snd(pick(vars(scope), st));
-  "let _ = " ++ gen_exp(scope, t, 0, st);
+  let value =
+    scope.options.quotations && Poly.equal(t, Quoted) && percent(50, st)
+      ? Printf.sprintf(
+          "(let $t = of_alfa_typ Num end in of_alfa_typ %s end)",
+          pick(["$t -> $t", "$t -> Num", "Num -> $t"], st),
+        )
+      : gen_exp(scope, t, 0, st);
+  "let _ = " ++ value;
 }
 /* A test that runs once, or once for each of two numbers */
 and gen_tested = (scope, st): string =>
@@ -1807,13 +1823,25 @@ and gen_two = (scope, part, types, st) => {
 /* The fast parser has no derivation terms and no names with $, and the other
    parser is slow. So for the fast one a quotation is written as a call, which
    here becomes the quotation, and $ is written d, which starts no other name. */
-let without_quotations = (src: string): string =>
+let without_quotations = (src: string): string => {
+  /* Only encode operands understood by quoted_typ. Leave other
+     derivation types to the full parser. */
+  let atom = {|\(Num\|\$[a-zA-Z][a-zA-Z0-9_']*\)|};
   src
+  |> Str.global_replace(
+       Str.regexp("of_alfa_typ " ++ atom ++ " -> " ++ atom ++ " end"),
+       {|of_alfa_typ(\1, \2)|},
+     )
+  |> Str.global_replace(
+       Str.regexp("of_alfa_typ " ++ atom ++ " end"),
+       {|of_alfa_typ(\1)|},
+     )
   |> Str.global_replace(
        Str.regexp({|of_alfa_exp \([^ ]+\) \+ \([^ ]+\) end|}),
        {|of_alfa_exp(\1, \2)|},
      )
   |> String.tr(~target='$', ~replacement='d');
+};
 let with_quotations = (exp: Exp.t): Exp.t => {
   let named = (x: Var.t): Var.t =>
     switch (String.chop_prefix(x, ~prefix="d")) {
@@ -1828,6 +1856,18 @@ let with_quotations = (exp: Exp.t): Exp.t => {
        quotation was not read as meant. */
     | _ => failwith("not an operand of a quotation: " ++ Exp.show(e))
     };
+  let rec quoted_typ = (e: Exp.t): Drv.Typ.t => {
+    let term: Drv.Typ.term =
+      switch (e.term) {
+      | Constructor("Num", _) => Num
+      | Var(x) => Quote(named(x))
+      | Tuple([Unlabeled(a), Unlabeled(b)]) =>
+        Arrow(quoted_typ(a), quoted_typ(b))
+      /* These are all the type forms gen_thrown_away quotes. */
+      | _ => failwith("not a quoted type: " ++ Exp.show(e))
+      };
+    IdTagged.fresh(term);
+  };
   Exp.map_term(
     ~f_pat=
       (continue, p) =>
@@ -1863,12 +1903,17 @@ let with_quotations = (exp: Exp.t): Exp.t => {
             ...e,
             term: DrvQuote(Exp(IdTagged.fresh(sum)), Exp),
           };
+        | Ap(_, { term: Var("of_alfa_typ"), _ }, arg) => {
+            ...e,
+            term: DrvQuote(Typ(quoted_typ(arg)), Typ),
+          }
+        | Var("of_alfa_typ")
         | Var("of_alfa_exp") => failwith("a quotation not read as a call")
         | Var(x) => {
             ...e,
             term: Var(named(x)),
           }
-        /* Only this call stands for something else, whatever forms there
+        /* Only these calls stand for something else, whatever forms there
            are. */
         | _ => continue(e)
         },
@@ -1965,6 +2010,8 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
     switch (e.term) {
     | Tuple([_, _, _, ..._] as entries) =>
       without_one(entries, entries => Tuple(entries))
+    | ListLit((entries, t)) =>
+      without_one(entries, entries => ListLit((entries, t)))
     | Module(items) => without_one(items, items => Module(items))
     | Match(scrutinee, [_, _, ..._] as rules) =>
       without_one(rules, rules => Match(scrutinee, rules))
@@ -1977,9 +2024,14 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
       term,
     },
   ];
+  let ty =
+    Statics.Map.lookup_exp(Exp.rep_id(e), info_map)
+    |> Option.map(~f=(info: Statics.Info.exp) =>
+         Typ.weak_head_normalize(info.ctx, info.elab_syn_ty)
+       );
   let literals =
-    switch (e.term, Statics.Map.ty_of(Exp.rep_id(e), info_map)) {
-    | (Atom(_) | ListLit(([], _)), _) => []
+    switch (e.term, ty) {
+    | (Atom(_) | ListLit(([] | [_], _)), _) => []
     | (_, Some({ term: Atom(Int), _ })) =>
       literal(Atom(Int(Bigint.of_int(1))))
     | (_, Some({ term: Atom(Bool), _ })) => literal(Atom(Bool(true)))
@@ -1993,16 +2045,26 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   List.rev(parts^) @ literals @ fewer;
 };
 
+/* QCheck shrinks outside its exception handler. If statics raised,
+   keep only candidates on which it still raises. */
 let shrink = (exp: Exp.t, yield) => {
-  let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+  let checked = e =>
+    Option.try_with(() => StandaloneProgram.statics_and_elab(e));
+  let original = checked(exp);
+  let info_map =
+    Option.value_map(original, ~default=Statics.Map.empty, ~f=fst);
   let errors = error_count(info_map);
   /* A recursive call whose argument or condition is replaced may go on for
      ever, which is another failure than the one that is made smaller. */
-  let may_not_end = !ends(elab);
-  let is_as_good = shrunk => {
-    let (info_map, elab) = StandaloneProgram.statics_and_elab(shrunk);
-    error_count(info_map) <= errors && (may_not_end || ends(elab));
-  };
+  let may_not_end = Option.exists(original, ~f=((_, elab)) => !ends(elab));
+  let is_as_good = shrunk =>
+    switch (original, checked(shrunk)) {
+    | (None, None) => true
+    | (Some(_), Some((map, elab))) =>
+      error_count(map) <= errors && (may_not_end || ends(elab))
+    | (None, Some(_))
+    | (Some(_), None) => false
+    };
   let all = ref([]);
   let f_exp = (continue, e: Exp.t) => {
     all := [e, ...all^];
