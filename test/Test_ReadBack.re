@@ -108,17 +108,32 @@ let unfinished_reads_back =
   };
 };
 
-/* The term does not say which separators are missing. A semicolon
-   can turn the last let of x:{let x let into a declaration, or the
-   type in x:{type T=w abs a -> b} into an expression. */
+/* The term does not say which separators are missing. Printing a
+   semicolon can change the sort of a piece in the next item's hole.
+   Still check that the print can be read. */
 let missing_signature_separator = term => {
   let stranded = (item: Sig.t) =>
     switch (item.term) {
+    /* A type becomes an expression in x:{type T=w abs a -> b}.
+       A definition becomes a declaration in x:{let x let,
+       x:{let x module or x:{let x type. */
     | MultiHole([
         Typ(_) | Exp({ term: Let(_) | ModuleExp(_) | TyAlias(_), _ }),
+      ])
+    /* A stray ascription can attach to the next piece instead:
+       x:{let x : {let a : Int}  x : Int  ); let y : Int}
+       x:{module _ : Int x : Int  (Int, Bool); ()} */
+    | MultiHole([Pat(_), Typ({ term: Parens(_), _ })])
+    | MultiHole([MPat(_), Typ({ term: TypParamAp(_), _ })])
+    /* Two definitions can share a hole after an unfinished type:
+       x:{type _ : {let a : Int}; type ? : () type _ =
+       x:{type _ : {let a : Int}; type _ : _ module x */
+    | MultiHole([
+        Exp({ term: TyAlias(_), _ }),
+        Exp({ term: TyAlias(_) | ModuleExp(_), _ }),
       ]) =>
       true
-    /* Other items keep their sort after a semicolon. */
+    /* Check all other items for equality and stable printing. */
     | _ => false
     };
   let found = ref(false);
