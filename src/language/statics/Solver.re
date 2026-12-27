@@ -257,6 +257,8 @@ let solve =
     let applied =
       switch (a.term) {
       | TypParamAp(_) => true
+      /* Any other form is an application only if one was expanded to it,
+         which its names say. */
       | _ => !List.is_empty(IdTagged.called(a))
       };
     if (applied && Typ.is_open(a)) {
@@ -731,8 +733,10 @@ let solve =
     | Unknown(Open(id, [])) when !is_unsought(y) =>
       switch (find(id)) {
       | Some((_, { is: Free, _ })) => tell(ctx, id, y)
-      | _ => ()
+      | Some((_, { is: Bound(_) | Failed(_) | SameAs(_), _ }))
+      | None => ()
       }
+    /* Any other type is no unknown that could take a hint. */
     | _ => ()
     };
   if (!List.is_empty(named^)
