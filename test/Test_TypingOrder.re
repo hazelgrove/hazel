@@ -1960,6 +1960,58 @@ let action_sequences = {
   );
 };
 
+/* The rules of a `case` that is broken stay rules, where the same text read whole
+   has a loose `|` and `=>`, and a hole after the `end`. The exception
+   Misreadings.rule_of_a_case covers it. Once one fails, the fault is repaired:
+   strike it, and put the edit among `edits_of_delimiters`. */
+let rules_outlive_their_case = {
+  let shown = seg => {
+    let rules =
+      EditingPrelude.find_tiles(
+        t => Tile.is_case_rule(t) && Tile.is_complete(t),
+        seg,
+      );
+    (
+      Printer.of_segment(
+        ~holes="?",
+        ~concave_holes="~",
+        ~refractors=[],
+        holes_first(seg),
+      ),
+      List.length(rules),
+    );
+  };
+  List.map(
+    [
+      (
+        ("case x | a => 0 end", Key(0, Util.Direction.Right)),
+        "ase~ x | a => 0 end",
+        "ase~ x | a => 0 end?",
+      ),
+      (
+        ("case x | a => 0 end", Key(5, Left)),
+        "casex | a => 0 end",
+        "casex | a => 0 end?",
+      ),
+    ],
+    ~f=((edit, left, whole)) =>
+    Alcotest.test_case(
+      "known fault: rules outlive their case: " ++ show_edit(edit),
+      `Quick,
+      () => {
+        let (text, z) = List.last_exn(steps(fst(edit), snd(edit)));
+        let check = Alcotest.(check(pair(string, int)));
+        check(
+          "after the edit, one rule",
+          (left, 1),
+          shown(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+        );
+        check("read whole, no rule", (whole, 0), shown(read_whole(text)));
+      },
+    )
+  );
+};
+
 /* From action sequences at seed 8. Once this fails, the fault is repaired:
    strike it and deselects_a_blank. */
 let wrapped_blank =
@@ -5459,6 +5511,7 @@ let tests = [
     @ space_after_case
     @ single_edits
     @ action_sequences
+    @ rules_outlive_their_case
     @ [wrapped_blank]
     @ digit_edits,
   ),

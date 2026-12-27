@@ -1025,6 +1025,58 @@ let tests = (
         },
       )
     ),
+    /* Once these fail, the fault is repaired: expect the second text. */
+    test_case(
+      "known fault: a member's definition loses its parentheses",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let printed = def =>
+          print_seg(
+            exp_to_segment(
+              Exp.module_([
+                Mod.mod_let(Pat.var("x"), def),
+                Mod.mod_exp(Exp.int(3)),
+              ]),
+            ),
+          );
+        let sequence = Exp.seq(Exp.int(1), Exp.int(2));
+        check(
+          string,
+          "three members, not two",
+          "{ let x = 1; 2; 3 }",
+          printed(sequence),
+        );
+        check(
+          string,
+          "right",
+          "{ let x = (1; 2); 3 }",
+          printed(Exp.parens(sequence)),
+        );
+      },
+    ),
+    test_case(
+      "known fault: a negated float beside another member stays unary",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let negated = Exp.un_op(Float(Minus), Exp.var("y"));
+        let printed = item =>
+          print_seg(exp_to_segment(Exp.module_([item])));
+        check(
+          string,
+          "reads as an integer's negation",
+          "{ - y }",
+          printed(Mod.multi_hole([Exp(negated)])),
+        );
+        check(
+          string,
+          "right, as a member of its own",
+          "{ -0.0 -. y }",
+          printed(Mod.mod_exp(negated)),
+        );
+      },
+    ),
     test_case("Dot operator on float", `Quick, () => {
       check(
         string,
