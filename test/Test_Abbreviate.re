@@ -1463,6 +1463,14 @@ let value_hard_cap_tests = {
       ("builtin", Exp.builtin_fun("string_of_float")),
       ("failed operation", failed_operation()),
       ("derivation", parse("of_alfa_exp fun x -> x end")),
+      ("application", parse("f(1)")),
+      ("application to a pair", parse("f((1, 2))")),
+      ("partial application", parse("string_sub(_, 1, 2)")),
+      ("partial application of a function", parse("f(_, 1)")),
+      (
+        "application of a builtin",
+        Exp.ap(Forward, Exp.builtin_fun("f"), Exp.int(1)),
+      ),
     ],
     ~f=((name, value)) =>
     test_case("hard cap: " ++ name, `Quick, () => check_value_width(value))

@@ -627,6 +627,35 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
         make_term(abbreviate_exp(e));
       };
 
+    /* `e(…)`: the name comes first, and leaves a column for the argument. */
+    let abbreviate_ap =
+        (
+          type arg,
+          e: Exp.t,
+          abbreviate_arg: unit => arg,
+          make_term: (Exp.t, arg) => Exp.term,
+        )
+        : Exp.term =>
+      if (available^ < 4) {
+        available := available^ - ellipsis_cost;
+        Var(flat_ellipses);
+      } else {
+        let (e, _) =
+          AbbrevBudget.with_budget(~budget=available^ - 3, ~run=() =>
+            abbreviate_exp(e)
+          );
+        /* ExpToSegment.should_add_space: `<name> (…)`, but `<na…(…)` */
+        let rec spaced = (e: Exp.t) =>
+          switch (e.term) {
+          | Closure(_, e) => spaced(e)
+          | Var(name) => String.is_suffix(name, ~suffix=">")
+          /* Only the short form of a function, a Var, ends in `>`. */
+          | _ => false
+          };
+        available := available^ - (spaced(e) ? 3 : 2); /* parentheses */
+        make_term(e, abbreviate_arg());
+      };
+
     /* ExpToSegment.parenthesize supplies parentheses for nonempty tuples
        unless the enclosing parentheses or application already do. */
     let tuple_parens = already_paren ? 0 : 2;
@@ -740,21 +769,18 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
           available := available^ - 3;
           Dot(abbreviate_exp(e), abbreviate_label_term(l));
         }
-      | Ap(Forward, { term: Constructor(_str, _), _ } as konst, arg) =>
-        if (available^ < 4) {
-          /* Min: 1 name + ( + 1 arg + ) = 4 */
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
-        } else {
-          let name_budget = available^ - 3; /* reserve ( + 1 arg + ) */
-          let (konst, _) =
-            AbbrevBudget.with_budget(~budget=name_budget, ~run=() =>
-              abbreviate_exp(konst)
-            );
-          available := available^ - 2; /* parens */
-          let arg = abbreviate_exp(~already_paren=true, arg);
-          Ap(Forward, konst, arg);
-        }
+      | Ap(Forward, e, arg) =>
+        abbreviate_ap(
+          e,
+          () => abbreviate_exp(~already_paren=true, arg),
+          (e, arg) => Ap(Forward, e, arg),
+        )
+      | DeferredAp(e, args) =>
+        abbreviate_ap(
+          e,
+          () => abbreviate_tuple_seq(args),
+          (e, args) => DeferredAp(e, args),
+        )
       | Parens(e) =>
         if (available^ < 3) {
           /* Min: ( + 1 content + ) = 3 */
@@ -858,37 +884,6 @@ let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
             e1'.term;
           };
         }
-      | Ap(Forward, e1, e2) =>
-        if (available^ <= 1) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
-        } else {
-          available := available^ - 1; // space between terms
-          let e1' = abbreviate_exp(e1);
-          if (available^ > 0) {
-            let e2' = abbreviate_exp(e2);
-            Ap(Forward, e1', e2');
-          } else {
-            e1'.term;
-          };
-        }
-
-      //similar to ap, except with builtin tuple for args
-      | DeferredAp(e, es) =>
-        if (available^ <= 1) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
-        } else {
-          available := available^ - 1; // space between terms
-          let e' = abbreviate_exp(e);
-          if (available^ > 0) {
-            let es' = List.map(~f=abbreviate_entry, es);
-            DeferredAp(e', es');
-          } else {
-            e'.term;
-          };
-        }
-
       | Test(e) =>
         handle_unary(
           ~cost=9, // "test " + " end"
