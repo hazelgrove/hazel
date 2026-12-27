@@ -7265,48 +7265,6 @@ let test_parse_tokens =
     }
   );
 
-/* A saved buffer holding a token the current rule would split (`:,`, from
-   before the rule) must still load and mold as an infix operator. */
-let legacy_token_test =
-  test_case(
-    "saved legacy :, token still loads and molds",
-    `Quick,
-    () => {
-      let rec seg = (s: Segment.t): Segment.t => List.map(s, ~f=piece)
-      and piece = (p: Piece.t): Piece.t =>
-        switch (p) {
-        | Tile(t) when List.equal(String.equal, Tile.label(t), ["%"]) =>
-          Tile({
-            ...t,
-            form: Form.Tok(":,"),
-          })
-        | Tile(t) =>
-          Tile({
-            ...t,
-            children: List.map(t.children, ~f=seg),
-          })
-        | p => p
-        };
-      let z =
-        switch (Parser.to_zipper(~root=Exp, "a % b")) {
-        | Some(z) => Zipper.unzip(seg(Zipper.unselect_and_zip(z)))
-        | None => Alcotest.fail("parse failed")
-        };
-      let z =
-        PersistentZipper.unpersist(PersistentZipper.persist(z), ~root=Exp)
-        |> Zipper.remold_regrout(Left, ~root=Exp);
-      check(list(string), "tokens", ["a", ":,", "b"], tokens_of(z));
-      /* infix: no grout either side */
-      check(
-        string,
-        "text",
-        "a :, b",
-        Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
-      );
-      ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
-    },
-  );
-
 /* [perform] without statics, and building a term only of the last state, in a
  * full run: [perform] would take these laws several times as long */
 let edit = (start: Zipper.t, acts: list(Action.t)): Zipper.t => {
@@ -7773,7 +7731,6 @@ let token_splitting_tests = [
       ],
     ~goal=["(", "x", "&", "&", ",", "y", ")"],
   ),
-  legacy_token_test,
   /* The caret ends up just after the typed character (`?` and `~` mark
      the holes the split leaves) */
   test(

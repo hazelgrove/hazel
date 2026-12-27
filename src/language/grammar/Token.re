@@ -371,9 +371,8 @@ let is_potential_operand =
     ),
   );
 
-/* Operator-shaped. Molding accepts any such run, so a saved token from
- * before the lexing rule (`:,`) still molds as an operator; which runs are
- * one token when typed is Form.is_potential_token. */
+/* Operator-shaped. Molding takes any such run for an operator, known or not;
+ * which runs are one token when typed is Form.is_potential_token. */
 let is_potential_operator =
   /* Multiline operators not supported */
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ "]+$"));
