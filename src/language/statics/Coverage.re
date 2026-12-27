@@ -216,7 +216,7 @@ module Ctr = {
 
   let seen_all_ctrs = (seen_ctrs, all_ctrs: all_ctrs) => {
     switch (all_ctrs) {
-    | Unknown => false
+    | Unknown
     | Infinite => false
     | Finite(all_ctrs) =>
       Map.for_alli(all_ctrs, ~f=(~key, ~data as _)
@@ -257,7 +257,6 @@ module Matrix = {
   let contains_row = (idx: int, m: t): bool =>
     List.exists(~f=(row: row) => row.idx == idx, m);
 
-  let rev = (m: t): t => List.rev(m);
 };
 
 /* Holds Core sets, which carry comparator closures: do not derive eq or
@@ -296,8 +295,6 @@ module type UnseenPatternList = {
   type t;
 
   let empty: t;
-
-  let is_empty: t => bool;
 
   /* Whether values of the column type can have the constructor. A pattern
      ascribed `?` can put any constructor in any column.
@@ -344,13 +341,6 @@ module UnseenPatternList: UnseenPatternList = {
   type t = {pat: list(pat_t)};
 
   let empty = { pat: [] };
-
-  let is_empty = unseen_pat => {
-    switch (unseen_pat.pat) {
-    | [] => true
-    | _ => false
-    };
-  };
 
   let cons_pat_t = (pat: pat_t, unseen_pat: t) => {
     pat: [pat, ...unseen_pat.pat],
@@ -480,10 +470,9 @@ module UnseenPatternList: UnseenPatternList = {
   };
 
   let find_first_unseen_ctr = (seen_in_col: Seen.t, all_ctrs: Ctr.Map.t('a)) => {
-    seen_in_col.seen_all_ctrs
-      ? Ctr.default_ctr
-      : Ctr.Map.keys(all_ctrs)
-        |> List.find_exn(~f=ctr => !Set.mem(seen_in_col.seen_ctrs, ctr));
+    /* Called only for an incomplete finite column. */
+    Ctr.Map.keys(all_ctrs)
+    |> List.find_exn(~f=ctr => !Set.mem(seen_in_col.seen_ctrs, ctr));
   };
 
   /* Adds a constructor of [col_type] that the list was not found under, with
@@ -632,16 +621,10 @@ module UnseenPatternList: UnseenPatternList = {
     };
   };
 
-  let to_pat = (unseen_pattern: t) => {
-    let pat_list = unseen_pattern.pat;
-    Grammar.Pat(
-      switch (List.length(pat_list)) {
-      | 1 => List.hd_exn(pat_list)
-      | 0 => wild()
-      | _ => tuple(pat_list)
-      },
-    );
-  };
+  /* check starts with one column. Each step replaces a constructor's
+     argument columns with one pattern, restoring that width. */
+  let to_pat = (unseen_pattern: t) =>
+    Grammar.Pat(List.hd_exn(unseen_pattern.pat));
 };
 
 module Submatrices = {
@@ -655,20 +638,6 @@ module Submatrices = {
     first_col_exhaustive: bool,
     first_col_redundant_rows: redundant_rows,
     seen_data: Seen.t,
-  };
-
-  let rev = (s: t): t => {
-    ...s,
-    ctrs: Ctr.Map.map(s.ctrs, ~f=Matrix.rev),
-    foreign_ctrs: Ctr.Map.map(s.foreign_ctrs, ~f=Matrix.rev),
-  };
-
-  let empty = {
-    ctrs: Ctr.Map.empty,
-    foreign_ctrs: Ctr.Map.empty,
-    first_col_exhaustive: false,
-    first_col_redundant_rows: [],
-    seen_data: Seen.init,
   };
 
   let add_redundant_row_if = (cond: bool, idx: int, redundant_rows) =>
@@ -862,65 +831,29 @@ module Submatrices = {
       first_col_redundant_rows,
     }: Seen.t = seen_data;
 
-    let include_default =
-      switch (all_ctrs) {
-      | Unknown => true
-      | Infinite => true
-      | Finite(_) => !seen_all_ctrs
-      };
-
     let ctr_set_of_list = (to_ctr, elts) => {
       Ctr.Set.of_list(List.map(~f=to_ctr, elts));
     };
 
-    let submatrices = {
+    let ctrs = {
       open Matrix;
 
-      let submatrix = (submatrices, row: Matrix.row) => {
+      let submatrix = (row: Matrix.row, ctrs) => {
         switch (row.cols) {
-        | [] => submatrices
-        | [SInt(n), ...cols] => {
-            ...submatrices,
-            ctrs:
-              update_ctrs(Ctr.of_sint(n), row.idx, cols, submatrices.ctrs),
-          }
-        | [BigInt(n), ...cols] => {
-            ...submatrices,
-            ctrs:
-              update_ctrs(Ctr.of_int(n), row.idx, cols, submatrices.ctrs),
-          }
-        | [Float(x), ...cols] => {
-            ...submatrices,
-            ctrs:
-              update_ctrs(Ctr.of_float(x), row.idx, cols, submatrices.ctrs),
-          }
-        | [String(s), ...cols] => {
-            ...submatrices,
-            ctrs:
-              update_ctrs(Ctr.of_string(s), row.idx, cols, submatrices.ctrs),
-          }
+        | [] => ctrs
+        | [SInt(n), ...cols] => update_ctrs(Ctr.of_sint(n), row.idx, cols, ctrs)
+        | [BigInt(n), ...cols] => update_ctrs(Ctr.of_int(n), row.idx, cols, ctrs)
+        | [Float(x), ...cols] => update_ctrs(Ctr.of_float(x), row.idx, cols, ctrs)
+        | [String(s), ...cols] => update_ctrs(Ctr.of_string(s), row.idx, cols, ctrs)
         | [Tuple(xis), ...cols] =>
-          let cols' = List.map(~f=cons => {cons}, xis) @ cols;
-          {
-            ...submatrices,
-            ctrs:
-              update_ctrs(
-                Ctr.tuple_ctr(List.length(xis)),
-                row.idx,
-                cols',
-                submatrices.ctrs,
-              ),
-          };
+          update_ctrs(Ctr.tuple_ctr(List.length(xis)), row.idx, xis @ cols, ctrs)
         | [Ap(c, arg), ...cols] =>
           let (ctr, cols') =
             switch (arg) {
             | Some(cons) => (Ctr.mk(c, 1), add_col(cols, cons))
             | None => (Ctr.mk(c, 0), cols)
             };
-          {
-            ...submatrices,
-            ctrs: update_ctrs(ctr, row.idx, cols', submatrices.ctrs),
-          };
+          update_ctrs(ctr, row.idx, cols', ctrs);
         | [Truth | Hole(_), ...cols] =>
           // holes act like truth for the purposes of exhaustiveness checking
           // update all submatrices for seen ctrs
@@ -938,7 +871,7 @@ module Submatrices = {
 
           // update seen ctrs, ints, sints, floats, and strings to be truths
           let ctrs =
-            update_ctrs_with_truth(seen_ctrs, submatrices.ctrs)
+            update_ctrs_with_truth(seen_ctrs, ctrs)
             |> update_ctrs_with_truth(
                  ctr_set_of_list(
                    elt => {Ctr.of_int(elt)},
@@ -964,31 +897,23 @@ module Submatrices = {
                  ),
                );
 
-          let ctrs =
-            include_default
-              ? update_ctrs(Ctr.default_ctr, row.idx, cols, ctrs) : ctrs;
-
-          {
-            ...submatrices,
-            ctrs,
-          };
+          seen_all_ctrs ? ctrs : update_ctrs(Ctr.default_ctr, row.idx, cols, ctrs);
         };
       };
 
-      List.fold_left(~f=(sm, row) => {submatrix(sm, row)}, ~init=empty, m);
+      /* add_row prepends. Keep the original order for redundancy. */
+      List.fold_right(m, ~f=submatrix, ~init=Ctr.Map.empty);
     };
-
-    let submatrices = rev(submatrices); // needed so that rows show up in order for redundancy checking
 
     let first_col_exhaustive =
       switch (all_ctrs) {
       | Unknown => true
-      | Infinite => seen_truth || seen_hole
+      | Infinite
       | Finite(_) => seen_truth || seen_hole || seen_all_ctrs
       };
 
     let (ctrs, foreign_ctrs) =
-      Ctr.Map.partitioni_tf(submatrices.ctrs, ~f=(~key as ctr, ~data as _) =>
+      Ctr.Map.partitioni_tf(ctrs, ~f=(~key as ctr, ~data as _) =>
         UnseenPatternList.ctr_belongs(ctr, col_type, all_ctrs)
       );
 

@@ -74,7 +74,6 @@ module Matrix: {
   type t = list(row);
   let of_constraints: list(Constraint.t) => t;
   let contains_row: (int, t) => bool;
-  let rev: t => t;
 };
 module Seen: {
   type t = {
@@ -96,7 +95,6 @@ module type UnseenPatternList = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t;
   let empty: t;
-  let is_empty: t => bool;
   let ctr_belongs: (Ctr.t, Typ.t, Ctr.all_ctrs) => bool;
   let cons_ctr: (Ctr.t, Typ.t, Ctr.all_ctrs, t) => t;
   let cons_wild: t => t;
@@ -114,8 +112,6 @@ module Submatrices: {
     first_col_redundant_rows: redundant_rows,
     seen_data: Seen.t,
   };
-  let rev: t => t;
-  let empty: t;
   let add_redundant_row_if: (bool, int, list(int)) => list(int);
   let seen: (~may_miss: Core.Int.Set.t, Matrix.t, Ctr.all_ctrs) => Seen.t;
   let add_row:
