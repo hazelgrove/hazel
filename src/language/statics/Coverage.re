@@ -615,7 +615,15 @@ module UnseenPatternList: UnseenPatternList = {
   /* check starts with one column. Each step replaces a constructor's
      argument columns with one pattern, restoring that width. */
   let to_pat = (unseen_pattern: t) =>
-    Grammar.Pat(List.hd_exn(unseen_pattern.pat));
+    switch (unseen_pattern.pat) {
+    | [pat] => Grammar.Pat(pat)
+    | []
+    | [_, _, ..._] =>
+      failwith(
+        "Coverage.to_pat expected one column, got "
+        ++ string_of_int(List.length(unseen_pattern.pat)),
+      )
+    };
 };
 
 module Submatrices = {
