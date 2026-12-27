@@ -333,7 +333,7 @@ let ^pinball = {
   # number where the use's variable is applied). The current game, and #
   # the dataset: every finished game #
   type Current = (board = String, score = Float, balls = Float, over = Bool, seconds = Float, games = Float);
-  type Expansion = Float -> (foreign_ref = ForeignRef, period = Float, project = State -> (current = Current, history = [Row]));
+  type Expansion = Float -> Query((current = Current, history = [Row]));
 
   let bot_keys : Bool -> Keys = fun on -> (left = false, right = false, pulling = false, pull = 0., launch = 0., bot = on, hold = 0., bl = false, br = false, bpull = 0., hist = false);
   let no_keys : Keys = bot_keys(false);

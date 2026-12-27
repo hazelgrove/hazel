@@ -351,7 +351,7 @@ let ^dig = {
   type State = (play = DigPlay, dir = Float, flash = Bool, blast = Bool, clock = Float, bot = Bool, last = Float);
   type Action = + Tick(Float) + KeyDown(String) + KeyUp(String) + NewGame(Float) + Robot + Frames(Float);
   # The query's answer: the game now (score, gems left, lives, level, over) #
-  type Expansion = (foreign_ref = ForeignRef, period = Float, project = State -> (score = Float, gems = Float, lives = Float, level = Float, over = Bool));
+  type Expansion = Query((score = Float, gems = Float, lives = Float, level = Float, over = Bool));
   let init = foreign_new((play = Waiting, dir = 4., flash = false, blast = false, clock = 0., bot = false, last = 0.));
   # the game being played, or the first one, before the first step #
   let game_of : State -> Game = fun m -> case m.play | Waiting => start(7.) | Playing(g) => g end;
