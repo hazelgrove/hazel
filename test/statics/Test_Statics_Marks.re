@@ -168,10 +168,18 @@ let type_marks = {
       if (Id.Map.is_empty(alone)) {
         QCheck.Test.fail_report("the type alone has no mark");
       };
-      Id.Map.iteri(alone, ~f=(~key, ~data) =>
-        if (!Id.Map.mem(within, key)) {
-          QCheck.Test.fail_reportf("lost %s", Mark.show(List.hd_exn(data)));
-        }
+      /* Keeping the location alone would let a product error hide
+         the unbound name in Nope.b. Check the marks themselves too. */
+      Id.Map.iteri(
+        alone,
+        ~f=(~key, ~data) => {
+          let found = Id.Map.find(within, key) |> Option.value(~default=[]);
+          List.iter(data, ~f=mark =>
+            if (!List.mem(found, mark, ~equal=equal_mark)) {
+              QCheck.Test.fail_reportf("lost %s", Mark.show(mark));
+            }
+          );
+        },
       );
       true;
     },

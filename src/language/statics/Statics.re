@@ -5331,18 +5331,22 @@ and resolved_utyp_to_info_map_once =
   let status_with_entries =
       (status: (list(Mark.t), option(Message.ok_typ)), m)
       : (list(Mark.t), option(Message.ok_typ)) => {
-    let found = shape(m, utyp);
-    switch (Typ.tuple_type(found), status) {
-    | (NoTuple, _) => ([TypWantProduct(found)], None)
-    | (Entries(_) | MayBeTuple, ([_, ..._], _)) => status
-    | (Entries(_) | MayBeTuple, ([], message)) =>
-      switch (utyp.term) {
-      /* Says which entry it is, or why it is unknown. */
-      | ProdProjection(_)
-      | ProdExtension(_) => ([], message)
-      /* Whatever else it is, what it is shown as is the type with entries. */
-      | _ => ([], Some(Message.Type(found)))
-      }
+    switch (status) {
+    | ([_, ..._], _) => status
+    | ([], message) =>
+      let found = shape(m, utyp);
+      switch (Typ.tuple_type(found)) {
+      | NoTuple => ([TypWantProduct(found)], None)
+      | Entries(_)
+      | MayBeTuple =>
+        switch (utyp.term) {
+        /* Says which entry it is, or why it is unknown. */
+        | ProdProjection(_)
+        | ProdExtension(_) => ([], message)
+        /* Whatever else it is, what it is shown as is the type with entries. */
+        | _ => ([], Some(Message.Type(found)))
+        }
+      };
     };
   };
   let add_with_status =

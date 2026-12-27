@@ -988,6 +988,8 @@ let from_an_unknown_type =
             "Parenthesized type: TypParseFailure",
           ],
         ),
+        ("1 : Nope.b", ["Type variable: TypFreeTypeVariable"]),
+        ("1 : (Nope ... (b=Int)).b", ["Type variable: TypFreeTypeVariable"]),
         ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
         /* A use has no error of its own. */
         (
