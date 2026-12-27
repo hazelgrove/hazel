@@ -3566,7 +3566,7 @@ let edit_unfinished_form = {
     Move(Local(Left, ByChar)),
     Move(Local(Right, ByChar)),
   ];
-  let edits_of = forms =>
+  let cases =
     QCheck.make(
       ~print=
         ((form, n, edits)) =>
@@ -3583,7 +3583,7 @@ let edit_unfinished_form = {
             QCheck.Shrink.list(edits),
           ),
       QCheck.Gen.(
-        oneof_list(forms)
+        oneof_list(List.map(unfinished_forms, ~f=fst))
         >>= (
           form =>
             triple(
@@ -3602,10 +3602,8 @@ let edit_unfinished_form = {
   QuickAndSlow.law(
     ~quick=20,
     ~count=40,
-    ~slow_cases=edits_of(List.map(unfinished_forms, ~f=fst)),
     "Every short edit of an unfinished form has a term",
-    /* Most of the time is for typing the forms. */
-    edits_of(["let c = 3", "type S = Int", "if true then 1", "(1"]),
+    cases,
     ((form, n, edits)) => {
       let edit = (z, action) =>
         switch (perform_one(action, z)) {
