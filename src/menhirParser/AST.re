@@ -678,31 +678,45 @@ let gen_full =
 let gen_typ_full = gen_full(gen_typ_sized);
 /* A closing angle immediately before a dot or equals can become a
    comparison. Draw the pair together, including in shallow programs. */
-let after_angle = (name, label) => {
+let after_angle = (~allow_sum=true, name, label) => {
   open QCheck.Gen;
   let* x = name;
   let* l = label;
   let m = TypAp(Var(x), IntType);
-  oneof_weighted([
+  let pairs = [
     (3, pure(Dot(m, Label(l)))),
     (1, pure(TupleExtension(m, Var(x)))),
     (1, pure(BinExp(m, PolyOp(Equals), Var(x)))),
     (1, pure(BinExp(m, FloatOp(Equals), Var(x)))),
-    (
-      1,
-      pure(
-        BinExp(BinExp(Var(x), IntOp(Plus), m), PolyOp(Equals), Var(x)),
-      ),
-    ),
-  ]);
+  ];
+  if (allow_sum) {
+    let sum = BinExp(Var(x), IntOp(Plus), m);
+    oneof_weighted(
+      pairs @ [(1, pure(BinExp(sum, PolyOp(Equals), Var(x))))],
+    );
+  } else {
+    oneof_weighted(pairs);
+  };
 };
-let gen_exp_full = {
+let gen_exp_mixed = after_angle => {
   let all = gen_full(gen_exp_sized);
   (~size=?, ~fuel=?, ()) =>
     QCheck.Gen.oneof_weighted([
       (12, all(~size?, ~fuel?, ())),
       (1, after_angle(Var.gen, Label.gen)),
     ]);
+};
+
+/* TypAp under a projection or comparison needs two levels. Putting
+   the application in a sum first needs three. */
+let gen_exp_full = {
+  let general = gen_full(gen_exp_sized);
+  let pairs = gen_exp_mixed(after_angle(~allow_sum=false));
+  let triples = gen_exp_mixed(after_angle(~allow_sum=true));
+  (~size=?, ~fuel=full_fuel, ()) => {
+    let gen = fuel < 2 ? general : fuel / 2 < 2 ? pairs : triples;
+    gen(~size?, ~fuel, ());
+  };
 };
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
