@@ -147,7 +147,7 @@ let first_token = (p: Piece.t): option(Token.t) =>
   | _ => None
   };
 
-let separate = (~only_joins, ~sort_prev, ~sort_next, a, b) =>
+let separate = (~only_joins, sort_prev, sort_next, a, b) =>
   only_joins
     ? Token.is_symbolic(a) && Token.is_symbolic(b) && joins(a, b)
     : needs_space(~sort_prev, ~sort_next, a, b);
@@ -175,32 +175,21 @@ let rec go =
            existing run collapses to one space and a bare junction is
            preserved as authored (gaining a space only for glom
            repair). Repair mode (run always []) only ever inserts. */
+        let policy = canonicalize ? canonical_sep(p1, a, p2, b) : None;
         let sep =
-          if (canonicalize) {
-            switch (canonical_sep(p1, a, p2, b), run) {
-            | (Some(true), []) => [space()]
-            | (Some(true), [first, ..._]) => [first]
-            | (Some(false), _) => []
-            | (None, []) =>
-              separate(
-                ~only_joins,
-                ~sort_prev=sort_of_piece(p1),
-                ~sort_next=sort_of_piece(p2),
-                a,
-                b,
-              )
-                ? [space()] : []
-            | (None, [first, ..._]) => [first]
-            };
-          } else {
+          switch (policy, run) {
+          | (Some(false), _) => []
+          | (_, [first, ..._]) => [first]
+          | (Some(true), []) => [space()]
+          | (None, []) =>
             separate(
               ~only_joins,
-              ~sort_prev=sort_of_piece(p1),
-              ~sort_next=sort_of_piece(p2),
+              sort_of_piece(p1),
+              sort_of_piece(p2),
               a,
               b,
             )
-              ? [space()] : [];
+              ? [space()] : []
           };
         [p1] @ sep @ go(~only_joins, ~canonicalize, rest);
       | None => [p1] @ run @ go(~only_joins, ~canonicalize, rest)
@@ -212,88 +201,36 @@ and normalize_piece =
     (~only_joins=false, ~canonicalize=false, p: Piece.t): Piece.t =>
   switch (p) {
   | Tile(t) =>
-    let shards_tokens = Tile.effective_label(t);
+    let shards = Tile.effective_label(t);
+    /* Work from either end of the child, putting the tokens back in
+       reading order for the same spacing rule as between siblings. */
+    let pad = (~left, shard, child) => {
+      let (run, rest) =
+        canonicalize ? Segment.split_space_run(child) : ([], child);
+      let token = left ? first_token : last_token;
+      switch (List.nth(shards, shard), rest) {
+      | (Some(s), [Piece.Tile(hd) as p, ..._]) =>
+        switch (token(p)) {
+        | None => child
+        | Some(b) =>
+          let (prev, next, a, b) =
+            left ? (t.sort, hd.sort, s, b) : (hd.sort, t.sort, b, s);
+          !List.is_empty(run)
+          && !tight_junction(a, b)
+          || separate(~only_joins, prev, next, a, b)
+            ? [space(), ...rest] : rest;
+        }
+      | _ => child
+      };
+    };
     let children =
-      t.children
-      |> List.mapi(~f=(i, child) => {
-           let child = go(~only_joins, ~canonicalize, child);
-           /* pad the child against its surrounding shards */
-           let left = List.nth(shards_tokens, i);
-           let right = List.nth(shards_tokens, i + 1);
-           let child =
-             if (canonicalize) {
-               /* collapse a leading space run against the left shard */
-               switch (Segment.split_space_run(child), left) {
-               | (([_, ..._], [Piece.Tile(_) as hd, ...tl]), Some(l)) =>
-                 switch (first_token(hd)) {
-                 | Some(b) =>
-                   (tight_junction(l, b) ? [] : [space()]) @ [hd, ...tl]
-                 | None => child
-                 }
-               | _ => child
-               };
-             } else {
-               child;
-             };
-           let child =
-             switch (child, left) {
-             | ([Piece.Tile(hd), ..._], Some(l)) =>
-               switch (first_token(Piece.Tile(hd))) {
-               | Some(b)
-                   when
-                     separate(
-                       ~only_joins,
-                       ~sort_prev=t.sort,
-                       ~sort_next=hd.sort,
-                       l,
-                       b,
-                     ) => [
-                   space(),
-                   ...child,
-                 ]
-               | _ => child
-               }
-             | _ => child
-             };
-           let child =
-             if (canonicalize) {
-               /* collapse a trailing space run against the right shard */
-               switch (Segment.split_space_run(List.rev(child)), right) {
-               | (
-                   ([_, ..._], [Piece.Tile(_) as lastp, ...revrest]),
-                   Some(r),
-                 ) =>
-                 switch (last_token(lastp)) {
-                 | Some(a) =>
-                   List.rev(
-                     (tight_junction(a, r) ? [] : [space()])
-                     @ [lastp, ...revrest],
-                   )
-                 | None => child
-                 }
-               | _ => child
-               };
-             } else {
-               child;
-             };
-           switch (List.rev(child), right) {
-           | ([Piece.Tile(lastp), ...revrest], Some(r)) =>
-             switch (last_token(Piece.Tile(lastp))) {
-             | Some(a)
-                 when
-                   separate(
-                     ~only_joins,
-                     ~sort_prev=lastp.sort,
-                     ~sort_next=t.sort,
-                     a,
-                     r,
-                   ) =>
-               List.rev([space(), Piece.Tile(lastp), ...revrest])
-             | _ => child
-             }
-           | _ => child
-           };
-         });
+      List.mapi(t.children, ~f=(i, child) =>
+        go(~only_joins, ~canonicalize, child)
+        |> pad(~left=true, i)
+        |> List.rev
+        |> pad(~left=false, i + 1)
+        |> List.rev
+      );
     Tile({
       ...t,
       children,

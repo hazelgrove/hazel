@@ -120,29 +120,46 @@ let keep_probe_groups = (~was=[], before: t, z: t) =>
         switch (p) {
         | Tile({ form: Compound(Ap | ApEmpty), id, _ } as t)
             when has_manual(z, id) =>
-          /* An empty call can come from merging the shards of a
-             probed call, so consult the form before the merge. */
-          let merged =
-            t.form == Compound(ApEmpty)
-            && (
+          /* If the function was just typed (or retyped), let it
+             take the parentheses. A group placed after an existing
+             operand keeps the missing operator between them. */
+          switch (Segment.find_ctx(Lazy.force(old), id)) {
+          | Some((scope, i, Tile(orig)))
+              when Tile.label(t) == Tile.label(orig) =>
+            let call =
               switch (Segment.find_ctx(was, id)) {
-              | Some((_, _, Tile(old))) => old.form == Compound(Ap)
-              | None
-              | Some((_, _, Grout(_) | Secondary(_) | Projector(_))) => false
-              }
-            );
-          switch (merged ? None : Segment.find_ctx(Lazy.force(old), id)) {
-          | Some((_, _, Tile(old))) when Tile.label(t) == Tile.label(old) => [
-              Piece.Tile({
-                ...t,
-                form: old.form,
-              }),
-            ]
+              | Some((_, _, Tile({ form: Compound(Ap | ApEmpty), _ }))) =>
+                true
+              /* A stray closer is not a group. Retyping its opener
+                 in f() restores an application, even with the same id. */
+              | Some((_, _, Tile(previous)))
+                  when !Tile.has_end(Left, previous) =>
+                true
+              | Some(_) =>
+                Option.exists(
+                  Segment.prev_content(
+                    ~skip=Segment.skip_secondary_and_grout,
+                    scope,
+                    i,
+                  ),
+                  ~f=((_, fn)) =>
+                  Option.is_none(Segment.find_ctx(was, Piece.id(fn)))
+                )
+              | None => false
+              };
+            [
+              call
+                ? p
+                : Piece.Tile({
+                    ...t,
+                    form: orig.form,
+                  }),
+            ];
           | None
           | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_))) => [
               p,
             ]
-          };
+          }
         | Tile(_)
         | Grout(_)
         | Secondary(_)
