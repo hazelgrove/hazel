@@ -134,16 +134,18 @@ let same_pieces = (text, in_pieces, whole) => {
      );
 };
 
+let typed_segment = typed =>
+  Option.map(typed, ~f=z =>
+    Zipper.unselect_and_zip(~erase_buffer=true, z)
+    |> Segment.regrout(Nib.Shape.(concave(), concave()))
+  );
+
 /* Reading in pieces preserves the code, including all blanks. */
 let reads_as_whole = (~min_segment_size=?, text, ~root) => {
   let in_pieces =
     Haz3lcore.Parser.to_segment(~min_segment_size?, text, ~root);
   let typed = typed_zipper(text, ~root);
-  let whole =
-    Option.map(typed, ~f=z =>
-      Zipper.unselect_and_zip(~erase_buffer=true, z)
-      |> Segment.regrout(Nib.Shape.(concave(), concave()))
-    );
+  let whole = typed_segment(typed);
   same_zipper(text, ~root, typed) && same_pieces(text, in_pieces, whole);
 };
 
@@ -761,7 +763,7 @@ let tests = (
           same_pieces(
             text,
             Some(prefix @ Zipper.zip(rest)),
-            typed_segment(text, ~root=Exp),
+            typed_segment(typed_zipper(text, ~root=Exp)),
           ),
         );
       },
