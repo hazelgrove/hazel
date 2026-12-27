@@ -571,16 +571,16 @@ and remold_typ_uni =
       /* Such as the `;` after `type T = Int` in a module, which the parent
          reads. */
       | None => (acc, shape, seg)
-      /* After the type of a declared module, () would be a call in
-         expression position. Read it as it will be read after the
-         signature separator. Names still belong to the type. */
+      /* In {module M : Int ()}, start a new operand as after a
+         signature separator. Passing on Int's convex shape would
+         make () a call on the annotation. */
       | Some(t)
           when
             parent_sorts == [Sort.MPat, Sig]
             && shape == Convex
             && Tile.is_empty_tuple_shaped(t) => (
           acc,
-          shape,
+          Nib.Shape.concave(),
           seg,
         )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)

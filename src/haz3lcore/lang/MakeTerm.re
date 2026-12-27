@@ -2356,6 +2356,14 @@ and sig_term: unsorted => TermBase.Sig.term = {
     Sig.hole(kids_of_unsorted(tm));
   };
   fun
+  /* A stray unit or nullary call after a declaration is an expression
+     both before and after the printer inserts a signature separator. */
+  | (
+      Op(([(_, (F(f), []))], [])) |
+      Post(Exp(_), ([(_, (F(f), []))], []))
+    ) as tm
+      when is_empty_tuple_form(f) =>
+    ret(MultiHole([Exp(exp(tm))]))
   | tm when all_exp_only(~host=Sort.Sig, tm) =>
     /* see typ_term: an expression's form stranded among signature items
        (`{ let x; w let y }` reads the second `let` as an expression's)

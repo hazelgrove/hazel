@@ -306,7 +306,7 @@ let law = (~fuel=?, ~speed_level, ~count, ~min_read_percent, ()) => {
 let found = [
   ("A wildcard module binder", ["x : {module _ : Int}"]),
   (
-    "An invalid module name keeps its annotation",
+    "An invalid module name agrees when accepted",
     ["x : { module $_$ : Int }"],
   ),
   (
@@ -638,6 +638,19 @@ let agree = [
   ),
 ];
 
+/* The fast parser can give up. Check what the editor kept either way. */
+let module_with_int_type = text => {
+  let item =
+    switch (read(Option.value_exn(editor_segment(text))).term) {
+    | Asc(_, { term: Sig([item, ..._]), _ }) => item
+    | _ => Alcotest.fail(text)
+    };
+  switch (item.term) {
+  | SigModule({ term: Asc(name, { term: Atom(Int), _ }), _ }) => name.term
+  | _ => Alcotest.fail(text)
+  };
+};
+
 let tests = (
   "MenhirParser: reads as the editor or gives up",
   List.map(found, ~f=((name, texts)) =>
@@ -663,6 +676,23 @@ let tests = (
       )
     )
   @ [
+    Alcotest.test_case(
+      "A module keeps its type before a stray unit", `Quick, () =>
+      List.iter(["x:{module M : Int ()}", "x:{module _ : Int ()}"], ~f=text =>
+        ignore(module_with_int_type(text))
+      )
+    ),
+    Alcotest.test_case(
+      "An invalid module name keeps its annotation",
+      `Quick,
+      () => {
+        let text = "x : { module $_$ : Int }";
+        switch (module_with_int_type(text)) {
+        | Invalid("$_$") => ()
+        | _ => Alcotest.fail(text)
+        };
+      },
+    ),
     /* Measure the acceptance rate on the full sample. */
     law(~fuel=2, ~speed_level=`Quick, ~count=10, ~min_read_percent=0, ()),
     law(~speed_level=`Slow, ~count=20000, ~min_read_percent=20, ()),
