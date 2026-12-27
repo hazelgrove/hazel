@@ -16,7 +16,7 @@
    constructors that are free, terms that did not parse, livelits,
    theorems and proofs, a partial application that a labeled argument is still to
    come for. Modules are only in the programs of the documentation, and type
-   definitions only in front of the random ones. */
+   definitions in the random ones introduce the program or a recursive binding. */
 
 open Language;
 open Test_Statics_TypeEquality;
@@ -1062,6 +1062,22 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
           def,
           body,
         );
+      | 1 when single =>
+        /* The result type comes only from inside the fold, or only from
+           the alias outside a partial annotation. */
+        let ty = print(of_(t1, result));
+        if (below(2, rs) == 0) {
+          sp("(let ^^fold((%s : %s)) : ? = %s in %s)", f, ty, def, body);
+        } else {
+          sp(
+            "(type F = %s in let ((%s : %s) : ?) : F = %s in %s)",
+            ty,
+            f,
+            print(of_(t1, Hole)),
+            def,
+            body,
+          );
+        }
       | _ => sp("(let %s%s = %s in %s)", binder, outer, def, body)
       };
     /* A constructor by a name, or taken for a function of another type, or given
@@ -1610,7 +1626,10 @@ let program = (~fuel, rs): string => {
 };
 
 let holds = (~closed=false, src: string): bool => {
-  let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+  /* Menhir alone does not materialize projectors. */
+  let exp =
+    String.is_substring(src, ~substring="^^fold")
+      ? AtOnce.exp(src) : Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
   if (closed) {
     Id.Map.iter(info_map, ~f=info =>
