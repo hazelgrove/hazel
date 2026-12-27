@@ -51,3 +51,19 @@ The 45% figure and the higher-level 1 in 10 cannot be assigned to these laws. Ne
 * One edit drew 759 insertions, 553 wraps, 568 cuts, 315 Backspaces, 377 Deletes, 303 typed and 421 pasted nonempty-range replacements, 63 empty-range pastes, 550 copies, 526 fold attempts, 193 next and 175 all completions, 197 suggestions. The respective fresh comparison counts were 126, 129, 176, 131, 159, 81, 108, 39, 145, 206, 95, 83, 69. Unchanged text includes 506 fold attempts, 184 next and 123 all completions and 42 suggestions. Of 136 unchanged deletions, 122 were at the edge and 14 were forward inside the text.
 * Of 724 nonempty-range replacements 26 kept a standalone word let on both sides, 23 lost it, seven gained it. Eleven whole pairs ended with let. **Zero** were compared. These counts use word boundaries on text, including module or signature items. The three compared replacements that started with let all lost it.
 * Sequences started at 683 expression and 317 module roots. Of 9,009 successful subsequent actions, 986 started with a selection, 383 with a manual probe, just 14 with both. Successful character deletions ran 410 left to 169 right. Probe-edit and save drew 32 and 21 empty operands, 112 and 64 deletion-first histories, all Backspace. All 400 ended with a probe on this seed.
+
+## What the 971 exclusions hide
+
+Tried the fresh comparison anyway, at the last key of each excluded case. **724 agreed and 247 disagreed.** The 247 divide exactly into 195 where the edited pieces still have an incomplete form despite both fresh readings being whole, and 52 where even the edited pieces have no incomplete form. For example deleting the first digit of `1.2 = ? in a` leaves `.2 = ? in a` read differently at the dot. A later equals sign has nothing to do with that disagreement.
+
+The gates below are exclusive in evaluation order. “Order” includes the cases that also touch a delimiter. “Difference” means failure of the exact TO 481 comparison, including differences in holes or projectors. It does not prove a change of value.
+
+| Gate at TO 1383–1479 | Excused | Difference | Judgment by reading the predicate and inspecting the cases |
+|---|---:|---:|---|
+| Any @<, rec, poly | 45 | 6 | Too wide. Check the affected type argument or binder. A rec anywhere cannot excuse another broken operand. |
+| Any = or in, or repeated ->, then, else or end on a non-Type edit | 783 | 98 | Unjustified for ordinary edits. Includes 685 agreements. Check the actual changed delimiters. |
+| Other incomplete edited form and removal touching a delimiter or forming a keyword | 83 | 83 | Tolerable while incomplete. Check the remaining siblings and restoration. Even deleting the first eleven characters of `of_ctx [_] end` leaves a disputed end. |
+| Insert touching nonblank with an incomplete edited form | 23 | 23 | Tolerable as a local spelling under construction. Inserting `if ` at 4 in `of_prop a end` can affect end. No reason to waive the rest. |
+| Other unequal token lists | 35 | 35 | Too wide. Includes `12 + 1.2` with the first six characters replaced by `=`, giving `=.2`. Distinguish a necessary separator from different tokenization. TO 1317 also drops projectors. |
+| Other FastParse.as_typed failures | 2 | 2 | Unjustified as an oracle. Fast-path eligibility says nothing about correctness. Compare with ordinary typing and isolate the actual competing rule. |
+| Special first pair, hint/test or copied ~ or with | 0 | 0 | No support for a blanket pass. Compare subsequent tokens even when that exact competition occurs. |
