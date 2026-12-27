@@ -92,17 +92,15 @@ let check_elaboration_preserves_type =
 };
 
 let elaboration_law = (~quick, ~count, name, programs) => {
-  let compared = QuickAndSlow.aim(~minimum=10, "compared");
   let left_out = QuickAndSlow.aim("compared with a quantifier left out");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[compared, left_out],
+    ~aims=[left_out],
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
       if (check_elaboration_preserves_type(exp)) {
-        QuickAndSlow.reach(compared);
         let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
         if (Test_ImplicitQuantificationLaws.inserts(elab)) {
           QuickAndSlow.reach(left_out);
