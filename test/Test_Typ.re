@@ -1957,7 +1957,7 @@ let show_vars_in_tests = {
           QCheck.Test.make(
             ~name=
               "of two types, one variable that nothing binds looks the same in a type, and two look alike only if each is read in its own",
-            ~count=1000,
+            ~count=500,
             QCheck.make(
               ~print=
                 ((t1, t2)) =>

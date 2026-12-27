@@ -2205,15 +2205,9 @@ let y : O.I.T = ? in y|},
               "module M = { let id : a -> a = fun x -> x } in M.id(1)",
               ["e.g. M.id@<Int>"],
             ),
-            /* for the parentheses and for what is in them */
-            (
-              "let id : a -> a = fun x -> x in (id)(1)",
-              ["e.g. id@<Int>", "e.g. id@<Int>"],
-            ),
-            (
-              "(typfun a -> fun (x : a) -> x)(1)",
-              ["e.g. e@<Int>", "e.g. e@<Int>"],
-            ),
+            /* for what is in the parentheses, and not again for them */
+            ("let id : a -> a = fun x -> x in (id)(1)", ["e.g. id@<Int>"]),
+            ("(typfun a -> fun (x : a) -> x)(1)", ["e.g. e@<Int>"]),
             /* a recursive call, and a use elsewhere */
             (
               "let f : [a] -> Int = fun xs -> f(xs) in f([1])",
