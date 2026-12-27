@@ -339,7 +339,7 @@ and drv_to_info_map =
   let quoted = ref([]);
   let rec go = (drv: Drv.Any.t, m, ~sort: DrvSort.t) => {
     let add = info => add_info(Drv.Any.ids(drv), InfoDrv(info));
-    let info = DrvInfo.derived(drv, ~ancestors, ~sort);
+    let info = DrvInfo.derived(drv, ~ctx, ~ancestors, ~sort);
     let add_quote = (x, m) => {
       quoted :=
         [

@@ -626,6 +626,7 @@ let common_ok_view =
           ~lifted_ty,
           ~introduced_labels,
         )
+      @ (reordered ? [text(" after reordering by labels")] : [])
       @ unsaid_view(~globals, ~ctx, ~ana, [syn]);
     }
   )
@@ -926,8 +927,8 @@ let lifted_ty_exp = (~m: option(Mark.t)=?, info: Info.exp): option(Typ.t) => {
       | Some(ExpectationMismatch({ ana, _ }) as m)
           when !phys_equal(Info.ctx_of_mark(info, m), info.typ_ctx) =>
         lift(labels, ana)
-      | Some(_)
-      | None => info.ana
+      | Some(_) => info.ana
+      | None => Statics.refined_by_ana(info)
       },
     )
   | (labels, _) => Some(lift(labels, Statics.refined_by_ana(info)))

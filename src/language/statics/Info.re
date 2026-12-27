@@ -399,7 +399,7 @@ let typ_ctx_of = (info: t): Ctx.t =>
 
 /* Replace every ctx an info holds, including those of the pre-labeled
    infos kept for label inference. None from F means the info cannot be
-   mapped, and so neither can the whole. InfoDrv holds no ctx. */
+   mapped, and so neither can the whole. */
 let map_label_inference_ctx =
     (go: 'a => option('a), li: option(label_inference('a)))
     : option(option(label_inference('a))) =>
@@ -444,7 +444,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
   let exp = map_exp_ctx(f);
   let pat = map_pat_ctx(f);
   switch (info) {
-  | InfoDrv(_) => Some(info)
+  | InfoDrv(i) =>
+    let+ ctx = f(i.ctx);
+    InfoDrv({
+      ...i,
+      ctx,
+    });
   | InfoExp(i) =>
     let+ i = exp(i);
     InfoExp(i);

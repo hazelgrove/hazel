@@ -489,6 +489,57 @@ let tests = (
       },
     ),
     test_case(
+      "the derivation inspector shows the type of a quoted variable without its poly",
+      `Quick,
+      () =>
+      List.iter(
+        [("", "a -> a"), ("type a = Int in ", "a ' -> a '")],
+        ~f=((alias, ty)) => {
+          let src =
+            "let $id : a -> a = fun x -> x in "
+            ++ alias
+            ++ "of_alfa_exp $id end";
+          let map = statics(parse_exp(src));
+          let shown =
+            Id.Map.data(map)
+            |> List.filter_map(~f=info =>
+                 switch (info) {
+                 | Info.InfoDrv(info) when DrvInfo.is_error(info) =>
+                   Web.DrvCursorInspector.drv_view(
+                     ~globals=
+                       mk_globals(~show_implicit_quantifiers=false, ()),
+                     info,
+                   )
+                   |> H.unsafe_convert_exn
+                   |> words
+                   |> Option.some
+                 /* Only the quotation is of interest. */
+                 | _ => None
+                 }
+               );
+          check(
+            list(string),
+            src,
+            ["Expected a variable of sort ALFAExp, got " ++ ty],
+            shown,
+          );
+          check(
+            bool,
+            "the message as text: " ++ src,
+            true,
+            List.exists(ErrorPrint.all(map), ~f=message =>
+              String.is_suffix(
+                message,
+                ~suffix=
+                  " "
+                  ++ String.substr_replace_all(ty, ~pattern=" '", ~with_="'"),
+              )
+            ),
+          );
+        },
+      )
+    ),
+    test_case(
       "a type without a context, as in the debug sidebar, shows its poly",
       `Quick,
       () => {

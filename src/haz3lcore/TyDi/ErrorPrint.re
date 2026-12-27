@@ -221,7 +221,7 @@ let core_mark_string =
   };
 };
 
-let drv_error: DrvInfo.error => string =
+let drv_error = (ctx: Ctx.t): (DrvInfo.error => string) =>
   fun
   | DrvInfo.BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | DrvInfo.MultiHole => "Multiple holes in term"
@@ -230,7 +230,7 @@ let drv_error: DrvInfo.error => string =
     prn(
       "Expecting variable to have a derivation sort %s but got %s",
       DrvSort.to_string(expect),
-      Print.typ(actual),
+      Print.typ_in(ctx, actual),
     )
   | DrvInfo.NoJoin(expect, actuals) =>
     prn(
@@ -496,7 +496,7 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   switch (info) {
   | InfoDrv(drv) =>
     switch (DrvInfo.error_of(drv)) {
-    | Some(err) => drv_error(err)
+    | Some(err) => drv_error(drv.ctx, err)
     | None => "(static error)"
     }
   | InfoExp({ ana, cls, user_term, _ } as exp) =>

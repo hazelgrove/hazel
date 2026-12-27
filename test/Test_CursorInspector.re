@@ -1535,6 +1535,14 @@ let tests = (
             "case (a=1, b=2) | (b=2,¦ a=1) => 1 end",
             "( a = Int , b = Int ) equals expected type after reordering by labels",
           ),
+          (
+            "let x : (a=Int, b=Bool) = (b=1,¦ a=2) in x",
+            "( a = Int , b = Int ) inconsistent with expected type ( a = Int , b = Bool ) after reordering by labels",
+          ),
+          (
+            "let g : (l=a -> ?) = fun¦ x -> x in g",
+            "( l = a -> a ) consistent with expected type ( l = a -> ? ) lifted to ( l = a -> a ) by automatically adding label l",
+          ),
           /* An expression says it. */
           ("let x : Int = 5¦ in x", "Int equals expected type"),
         ],
