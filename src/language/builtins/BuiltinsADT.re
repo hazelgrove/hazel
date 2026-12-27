@@ -448,7 +448,7 @@ module HTML = {
    not depend directly on which closure the user has selected".
 
    Every command but Pure carries a continuation from its own answer, so a
-   sequence is a tree the editor walks (UpdateCmdRunner, ViewCmdRunner), and
+   sequence is a tree the editor walks (UserLivelitEval.walk), and
    Bind joins a command to what follows it without do syntax. A continuation
    answers with a command of any payload, `?`: naming UpdateCmd(a) there would
    make the alias refer to itself, and the payload is checked where the tree

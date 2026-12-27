@@ -23,11 +23,7 @@ open Util;
 
    A command is walked here to its answer (walk), with the splices an
    update makes or sets as effects, and a view's splice reads answered by
-   its caller.
-
-   After livelits-mvp-core2's LivelitProj (user_view, event_inject), by
-   Matthew Hammer with parts by Andrew Blinn, without its foreign data and
-   optimistic redraws. hazel-jit, when on, compiles a definition instead
+   its caller. hazel-jit, when on, compiles a definition instead
    (closed_definition, view_of_command; LivelitProj). */
 
 module F = IdTagged.FreshGrammar;
@@ -264,12 +260,11 @@ let splice_value =
    answer and goes on, so a sequence needs no do syntax, and Bind(c, k) runs c
    and hands its answer to k.
 
-   After livelits-mvp-core2's UpdateCmdRunner and ViewCmdRunner. They run here,
-   not in the evaluator, as the paper has it (Sec. 3.2): making a splice
-   changes the editor, which a run of the program can't. An update's splice
-   commands are effects for the caller to apply, all at once, so an update
-   that fails halfway changes nothing; a view's are answered by the caller,
-   which can see the splices. */
+   Commands run here, not in the evaluator, as the paper has it (Sec. 3.2):
+   making a splice changes the editor, which a run of the program can't. An
+   update's splice commands are effects for the caller to apply, all at once,
+   so an update that fails halfway changes nothing; a view's are answered by
+   the caller, which can see the splices. */
 
 /* What an update asks of the editor: a new splice, by its id, holding the
    code given as text or a hole; or a splice's code replaced. */
