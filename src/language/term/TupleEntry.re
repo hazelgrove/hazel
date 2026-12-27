@@ -206,6 +206,33 @@ let claimed_name = (c: claim): option(LabeledTuple.label) =>
   | Closed => None
   };
 
+/* A name that no label has */
+let no_name = "";
+let nowhere: claim =
+  Written(IdTagged.IdTag.temp(), Label.temp(Label(no_name)));
+
+/* The claims of the entries of one tuple that have no counterpart by name. A
+   name that several of the tuple's own claims (`all`) make tells none of these
+   apart from the others, so they stand where they are written, as if they had
+   no label. */
+let without_repeated = (~all: list(claim), claims: list(claim)): list(claim) => {
+  let repeated =
+    lazy(
+      List.filter_map(all, ~f=claimed_name)
+      |> List.filter(~f=name => !LabeledTuple.equal_label(name, no_name))
+      |> List.find_all_dups(~compare=String.compare)
+    );
+  List.map(claims, ~f=c =>
+    switch (claimed_name(c)) {
+    | Some(name)
+        when List.mem(Lazy.force(repeated), name, ~equal=String.equal) =>
+      Open
+    | Some(_)
+    | None => c
+    }
+  );
+};
+
 /* Some of a tuple's labels: its known names, and whether there is a label
    hole among them */
 type some_labels = {
@@ -489,14 +516,19 @@ let arrange =
       );
     let taken =
       Int.Set.of_list(List.filter_map(named, ~f=Option.map(~f=fst)));
-    let left =
-      List.zip_exn(entry_claims, entries)
-      |> List.filteri(~f=(i, _) => !Set.mem(taken, i));
+    let left = {
+      let (claims, entries) =
+        List.zip_exn(entry_claims, entries)
+        |> List.filteri(~f=(i, _) => !Set.mem(taken, i))
+        |> List.unzip;
+      List.zip_exn(without_repeated(~all=entry_claims, claims), entries);
+    };
     let places_left =
       List.zip_exn(place_claims, named)
       |> List.filter_map(~f=((claim, found)) =>
            Option.is_none(found) ? Some(claim) : None
-         );
+         )
+      |> without_repeated(~all=place_claims);
     let (_, arranged) =
       List.fold_map(named, ~init=fill(places_left, left), ~f=(rest, found) =>
         switch (found, rest) {

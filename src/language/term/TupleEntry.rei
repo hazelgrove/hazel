@@ -32,6 +32,10 @@ let claim: (~unwritten: 'e => claim, t('e)) => claim;
 let term_claim: t('e) => claim;
 let value_claim: t('e) => claim;
 
+/* The claim of a name that no label has: of an entry that is to take no
+   other's place. Several of these are not a repeated name. */
+let nowhere: claim;
+
 /* A type entry's claim. Without a written label, it is Open if it is a bare
    `?`, also in a projector, and Closed otherwise: `(?)`, an alias of `?` and
    a type variable take no label. What every function on types keeps to:
@@ -105,7 +109,11 @@ let line_up_all:
    some order may fit, this is one that may. If none does, as many entries as
    can have a place that fits. Entries once arranged stay as they are when
    they are arranged again, also where nothing fits: a repeated label's place
-   goes to the entry that is at it, if one is, and else to the first. */
+   goes to the entry that is at it, if one is, and else to the first. Of the
+   entries, or places, with a repeated label, those that no such place, or
+   entry, is left for are taken as unlabeled, and so keep the written order:
+   the error is theirs, and a type need not have their label
+   (StaticsBase.refined_by_binder leaves it out). */
 let arrange:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) => list('e);
 

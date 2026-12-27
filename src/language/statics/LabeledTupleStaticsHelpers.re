@@ -1027,12 +1027,10 @@ let match_entries =
     | Unlabeled(_) => false
     };
   /* What an entry is matched by. A repeated label is matched like one that
-     ana does not have, so that it takes no other entry's place: as a name no
-     label has. */
+     ana does not have, so that it takes no other entry's place. */
   let claim = (entry: TupleEntry.t('e)): TupleEntry.claim =>
     switch (entry) {
-    | Labeled(eq, l, _) when is_repeated(first_labels, l) =>
-      Written(eq, Label.temp(Label("")))
+    | Labeled(_, l, _) when is_repeated(first_labels, l) => TupleEntry.nowhere
     | Labeled(_)
     | Unlabeled(_) => TupleEntry.term_claim(entry)
     };
