@@ -1,11 +1,11 @@
 # The laws of evaluation, as the code has them
 
-- **79 laws** in 14 files, read at 4c98986b4b. A law that has a quick and a slow run is counted once. **31 can be read in a minute, 48 cannot.**
+- **79 laws** in 16 files, read at 4c98986b4b. A law that has a quick and a slow run is counted once. **31 can be read in a minute, 48 cannot.**
 - They make 52 entries here: 8 laws are one statement on 8 kinds of programs, 9 are another, 4 a third, and nine pairs stand together.
 - The three worst:
   1. **"Preservation of types"** (Test_Evaluator_Properties.re:711) never runs, and is known not to hold.
   2. **"Map annotation to something and back"** (Test_Grammar.re:3) does not go back: it never compares with the term it began with. A map that loses a part of the term passes (tried).
-  3. **The laws of casts on lists** (Test_Evaluator_ListTypes.re:1049-1122): of the 11 names none says what holds, and the comment above them says of all what is so for three.
+  3. **The laws of casts on lists** (Test_Evaluator_ListTypes.re:1049-1122): of the 11 names only one (:1056) says what holds, and the comment above them says of all what is so for three.
 - "Seen" gives counts of the slow run with seed 42, from counters that I put in and took out again. "Tried" means that I planted the mistake and ran the law.
 
 What holds for all of them:
@@ -30,7 +30,7 @@ Contents: 1 Numbers · 2 Terms · 3 The random programs · 4 Evaluator and stepp
 **Statement.** For every finite float: rounded to one significant digit fewer than its text has, it would be another float.
 **Inputs.** As above.
 **Exceptions.** NaN and the infinities. A float whose text has one significant digit passes. Zeros at both ends of the text are not counted as digits.
-**For us.** readable: yes | claims more: slightly: `0.1000` has more digits than it needs, and passes (Test_Atom.re:40) | weak: no. Three zeros put at the end of every float pass this law and the one above (tried), but the test "The least float prints one significant digit" (Test_Atom.re:119) fails.
+**For us.** readable: yes | claims more: slightly: `0.1000` has more digits than it needs, and passes (Test_Atom.re:39) | weak: no. Three zeros put at the end of every float pass this law and the one above (tried), but the test "The least float prints one significant digit" (Test_Atom.re:119) fails.
 
 ### string_of_float is a finite float's text in a result, and float_of_string reads it back (Test_Builtins_Float.re:463)
 **Statement.** For every float: the builtin `string_of_float` gives the text that a result shows, and the builtin `float_of_string` makes the same float of it.
