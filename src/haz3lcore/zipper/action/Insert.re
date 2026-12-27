@@ -297,14 +297,14 @@ let split =
     : option(t) => {
   let insert_shard = insert_shard(~root);
   let (l, r) = Token.split_nth(t, idx);
-  /* As at an outer caret, join the symbol on the left if possible.
-     Inserting = in >|= gives >= followed by =. Inserting ) in (|)
-     leaves a unit before the closing delimiter. */
+  /* Join on the left as at an outer caret. Inserting = in >|= gives
+     >= followed by =. Inserting a in _|. makes _a followed by a dot. */
   let prefix = Token.append(l, char);
   let joined =
     Token.is_potential_token(prefix)
     && (
       Token.is_potential_operator(prefix)
+      || Token.is_potential_operand(prefix)
       || Token.is_empty_tuple(prefix)
       || Token.is_empty_list(prefix)
       || Token.is_empty_module(prefix)

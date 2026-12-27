@@ -438,44 +438,7 @@ let canonical_ids = (seg: Segment.t): Segment.t => {
   fst(Segment.IDs.replace(~make, seg));
 };
 
-/* Where a hole stands among spaces is not part of what was typed, nor is
-   whether it stands in for one of them: a space typed between two operators
-   makes the hole there, and one typed before the second does not. */
-let rec holes_first = (seg: Segment.t): Segment.t => {
-  let is_token = (p: Piece.t) => !Segment.skip_secondary_and_grout(p);
-  seg
-  |> List.concat_map(~f=(p: Piece.t) =>
-       switch (p) {
-       | Grout(g) => [
-           Piece.Grout({
-             ...g,
-             spaces: 0,
-           }),
-           ...List.map(Grout.owed_spaces(g), ~f=Piece.secondary),
-         ]
-       | Tile(_)
-       | Secondary(_)
-       | Projector(_) => [p]
-       }
-     )
-  |> List.group(~break=(p, q) => is_token(p) || is_token(q))
-  |> List.concat_map(~f=run => {
-       let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
-       holes
-       @ List.map(rest, ~f=(p: Piece.t) =>
-           switch (p) {
-           | Tile(t) =>
-             Piece.Tile({
-               ...t,
-               children: List.map(t.children, ~f=holes_first),
-             })
-           | Grout(_)
-           | Secondary(_)
-           | Projector(_) => p
-           }
-         );
-     });
-};
+let holes_first = EditingPrelude.holes_first;
 
 /* Each token, and as what it is read. */
 let rec readings =
@@ -558,33 +521,32 @@ let show_failure = ((stage, difference)): string =>
     }
   );
 
-let check = (case: case): option((stage, difference)) => {
+let retype = (text, i, z) =>
+  i >= String.length(text)
+    ? z
+    : z
+      |> move_to(i + 1)
+      |> perform(_, Destruct(Local(Left, ByChar)))
+      |> perform(_, Insert(String.of_char(text.[i])));
+
+/* Report the first disagreement in code or term, on entry or after retyping. */
+let first_disagreement = (case: case): option((stage, difference)) => {
   let text = text_of(case.tree);
   let read = read_whole(text);
-  switch (entered(case)) {
-  | exception e => Some((Entering, Raised(Exn.to_string(e))))
-  | z =>
-    switch (difference(text, read, z)) {
-    | Some(d) => Some((Entering, d))
-    | None =>
-      let i = at(text, case.retyped);
-      if (i >= String.length(text)) {
-        None;
-      } else {
-        switch (
-          z
-          |> move_to(i + 1)
-          |> perform(_, Destruct(Local(Left, ByChar)))
-          |> perform(_, Insert(String.of_char(text.[i])))
-          |> difference(text, read)
-        ) {
-        | exception e => Some((Retyping, Raised(Exn.to_string(e))))
-        | Some(d) => Some((Retyping, d))
-        | None => None
-        };
-      };
-    }
-  };
+  let compare = (stage, enter) =>
+    switch (enter()) {
+    | exception e => Error((stage, Raised(Exn.to_string(e))))
+    | z =>
+      switch (difference(text, read, z)) {
+      | None => Ok(z)
+      | Some(d) => Error((stage, d))
+      }
+    };
+  let initial = compare(Entering, () => entered(case));
+  Result.bind(initial, ~f=z =>
+    compare(Retyping, () => retype(text, at(text, case.retyped), z))
+  )
+  |> Result.error;
 };
 
 /* --- Known exceptions --- */
@@ -803,7 +765,7 @@ let known_exceptions: list(exception_) = [
 ];
 
 /* Whether an exception covers the case, and it fails as that one does. */
-let excused = (case: case, (stage, difference)): bool =>
+let is_known_exception = (case: case, (stage, difference)): bool =>
   List.exists(known_exceptions, ~f=({ covers, shows, _ }) =>
     List.mem(shows, stage, ~equal=Poly.equal) && covers(case, difference)
   );
@@ -869,6 +831,17 @@ let arb_case = (~size) =>
     )
   );
 
+/* However its pieces arrived, the program must read whole before and after retyping a character. */
+let typed_in_any_order = (~skipped, case) =>
+  switch (first_disagreement(case)) {
+  | None => true
+  | Some(failure) when is_known_exception(case, failure) =>
+    QuickAndSlow.reach(skipped);
+    true;
+  | Some(failure) =>
+    QCheck.Test.fail_reportf("typed_in_any_order: %s", show_failure(failure))
+  };
+
 let any_order = {
   let skipped = QuickAndSlow.aim("excused");
   let cases = size => arb_case(~size);
@@ -877,19 +850,9 @@ let any_order = {
     ~quick=5,
     ~count=2000,
     ~slow_cases=cases(5),
-    "reads as the text read whole",
+    "pieces in any order agree with reading whole before and after retyping",
     cases(3),
-    case =>
-    switch (check(case)) {
-    | None => true
-    | Some(failure) =>
-      if (excused(case, failure)) {
-        QuickAndSlow.reach(skipped);
-        true;
-      } else {
-        QCheck.Test.fail_reportf("%s", show_failure(failure));
-      }
-    }
+    typed_in_any_order(~skipped),
   );
 };
 
@@ -908,12 +871,12 @@ let example_case = (~speed=`Quick, { name, covers, examples, _ }: exception_) =>
           "fails so, or strike it from the exceptions if it does not: "
           ++ shown,
           Some(show_failure(failure)),
-          Option.map(check(example), ~f=show_failure),
+          Option.map(first_disagreement(example), ~f=show_failure),
         );
         Alcotest.(check(bool))(
           "is excused: " ++ shown,
           true,
-          excused(example, failure),
+          is_known_exception(example, failure),
         );
       },
     )
@@ -1319,15 +1282,20 @@ let unsettled = (~root, ~z: Zipper.t, seg) => {
   };
 };
 
+/* The text includes any spaces owed by holes. */
+let text_is_expected = (text, seg) => String.equal(print(seg), text);
+
+/* Each tile has its own id, a term can be made, and remolding and regrouting change nothing. */
+let settlement_fault = (~root, z, seg) => {
+  check_ids(seg);
+  ignore(MakeTerm.from_zip_for_sem(z, ~root));
+  unsettled(~root, ~z, seg);
+};
+
 let fault_of = (text, z): option(fault) => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  check_ids(seg);
-  if (!String.equal(print(seg), text)) {
-    Some(Other_text(print(seg)));
-  } else {
-    let _: MakeTerm.t = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-    unsettled(~root=Exp, ~z, seg);
-  };
+  text_is_expected(text, seg)
+    ? settlement_fault(~root=Exp, z, seg) : Some(Other_text(print(seg)));
 };
 
 let rec tokens_in = (seg: Segment.t): list(string) =>
@@ -1393,22 +1361,11 @@ let takes_delimiter = (text, from, until): bool => {
      );
 };
 
-/* Whether the program reads otherwise than its text read whole, where the text
-   had all its delimiters before the edit and has them after it. An edit is not
-   the text typed anew, so it may where:
-   - two tokens came to touch, or one letter was put before a word: they stay
-     two until something is typed at their end;
-   - a delimiter was deleted, or typed or wrapped into: the form's others stay
-     its own, and so do the two of a form that a wrapping comes between;
-   - deleting made a keyword of a longer word: only typing expands one;
-   - an `=`, an arrow, an `else` or an `end` was put before a form's own, or a
-     `>` before that of an `@<`, as when an arrow is taken apart;
-   - a form or a symbol got another place, which would not have read as that
-     there: a `rec` where no type is. */
-let reads_otherwise = (~observe, ~before: string, edit, text, z): bool => {
-  let whole = seg => List.is_empty(Segment.incomplete_tiles_deep(seg));
-  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let read = read_whole(text);
+let whole = seg => List.is_empty(Segment.incomplete_tiles_deep(seg));
+
+/* An edit can keep tokens separate, keep a delimiter with its former
+   owner, or put a keyword where it would have been read differently. */
+let may_read_otherwise = (~before, edit, seg, read) => {
   let touches = i =>
     List.exists([i - 1, i], ~f=i =>
       i >= 0 && i < String.length(before) && !Char.is_whitespace(before.[i])
@@ -1438,75 +1395,70 @@ let reads_otherwise = (~observe, ~before: string, edit, text, z): bool => {
       | Folded(_) => read_by_order
       }
     );
-  let complete = whole(read) && whole(read_whole(before));
-  let compare =
-    complete
-    && List.equal(String.equal, tokens_in(seg), tokens_in(read))
-    && Option.is_some(
-         FastParse.as_typed(
-           ~place={
-             local: Exp,
-             parent: Exp,
-             in_case: lazy(false),
-           },
-           seg,
-         ),
-       )
-    && !may;
-  let excused = ref(false);
-  let different =
-    compare
-    && Option.is_some(
-         difference(
-           ~except=
-             pair => {
-               let skip =
-                 switch (pair) {
-                 /* Like chosen_when_typed: a test entered before its hint already
-                    owns the end. Only the incomplete hint may differ here. */
-                 | (
-                     ("hint", (Compound(HintedTest), _, [0, 1, 2])),
-                     ("hint", (Compound(HintedTest), _, [0])),
-                   ) =>
-                   switch (edit) {
-                   | Type(_, "hint ") => true
-                   | _ => false
-                   }
-                 /* A copied delimiter goes before the one already paired.
-                    Reading from scratch pairs the first instead. */
-                 | (
-                     ("~" as word, (Compound(Consistent), _, [0, 1])),
-                     ("~", (Tok("~"), _, [0])),
-                   )
-                 | (
-                     (
-                       "with" as word,
-                       (
-                         Compound(MatchedSum | MatchedProd | MatchedArrow),
-                         _,
-                         [0, 1],
-                       ),
-                     ),
-                     ("with", (Tok("with"), _, [0])),
-                   ) =>
-                   switch (edit) {
-                   | Copied(_, _, _) => again(word)
-                   | _ => false
-                   }
-                 | _ => false
-                 };
-               excused := skip;
-               skip;
-             },
-           text,
-           read,
-           z,
-         ),
-       );
-  if (complete) {
-    observe(!compare || excused^);
+  may
+  || !(
+       List.equal(String.equal, tokens_in(seg), tokens_in(read))
+       && Option.is_some(
+            FastParse.as_typed(
+              ~place={
+                local: Exp,
+                parent: Exp,
+                in_case: lazy(false),
+              },
+              seg,
+            ),
+          )
+     );
+};
+
+/* A test before its hint can already own the end. A copied delimiter
+   before its original can leave the original paired. */
+let paired_differently = (edit: edit, read, pair) =>
+  switch (pair) {
+  | (
+      ("hint", (Form.Compound(HintedTest), _, [0, 1, 2])),
+      ("hint", (Form.Compound(HintedTest), _, [0])),
+    ) =>
+    switch (edit) {
+    | Type(_, "hint ") => true
+    | _ => false
+    }
+  | (
+      ("~" as word, (Compound(Consistent), _, [0, 1])),
+      ("~", (Tok("~"), _, [0])),
+    )
+  | (
+      (
+        "with" as word,
+        (Compound(MatchedSum | MatchedProd | MatchedArrow), _, [0, 1]),
+      ),
+      ("with", (Tok("with"), _, [0])),
+    ) =>
+    switch (edit) {
+    | Copied(_, _, _) =>
+      List.count(tokens_in(read), ~f=String.equal(word)) > 1
+    | _ => false
+    }
+  | _ => false
   };
-  different;
+
+/* Finished texts must agree in code and term outside the delimiter exceptions. */
+let finished_program_reads_whole = (~observe, ~before, edit, text, z) => {
+  let read = read_whole(text);
+  if (!whole(read) || !whole(read_whole(before))) {
+    true;
+  } else {
+    let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+    let skipped = ref(may_read_otherwise(~before, edit, seg, read));
+    let except = pair => {
+      skipped := paired_differently(edit, read, pair);
+      skipped^;
+    };
+    let agrees =
+      skipped^ || Option.is_none(difference(~except, text, read, z));
+    observe(skipped^);
+    agrees;
+  };
 };
 
 /* After each key, and as the caret leaves the place, which takes what was
@@ -1532,14 +1484,14 @@ let fault_after = (~observe=_ => (), text, edit): option(fault) =>
         switch (fault_of(now, z)) {
         | Some(fault) => Some(fault)
         | None =>
-          reads_otherwise(
+          finished_program_reads_whole(
             ~observe=i == observe_at ? observe : (_ => ()),
             ~before=text,
             edit,
             now,
             z,
           )
-            ? Some(Read_otherwise) : None
+            ? None : Some(Read_otherwise)
         }
       );
     }
@@ -1848,17 +1800,34 @@ let gen_actions = (~size) => {
 /* Run the same observations on every prefix, including the one before
    another edit could accidentally repair it. A quote may step over its
    matching closer and a key can replace the same selected text. */
-let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
-  let seg = Zipper.unselect_and_zip(Buffer.buffer_clear(z));
-  let fail = what =>
-    QCheck.Test.fail_reportf(
-      "%s after %s in %S",
-      what,
-      Action.show(a),
-      print(seg),
-    );
-  check_ids(seg);
-  ignore(MakeTerm.from_zip_for_sem(z, ~root));
+let must_preserve_probes = (before: Zipper.t, a: Action.t) =>
+  switch (a) {
+  | Copy
+  | Move(_)
+  | Format(_)
+  | AdjustIndent(_)
+  | Select(_)
+  | Unselect => true
+  | Insert(c) =>
+    !Selection.is_empty(before.selection)
+    && !Zipper.has_char_selection(before)
+    && Token.is_opening_bracket(c)
+  | Reparse
+  | Buffer(_)
+  | Paste(_)
+  | Cut
+  | Project(_)
+  | Destruct(_)
+  | Put_down
+  | ApplyCompletion(_)
+  | Introduce
+  | Probe(_)
+  | ToggleLineComment
+  | Structural(_) => false
+  };
+
+/* Wrapping and layout preserve the range, and a printed key changes the text. */
+let check_key_and_range = (before: Zipper.t, a: Action.t, z, seg, fail) => {
   if (!Selection.is_empty(before.selection)
       && !Selection.is_buffer(before.selection)) {
     check_selection(before, a, z);
@@ -1874,34 +1843,14 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
     fail("lost printed key")
   | _ => ()
   };
+};
+
+/* A live probe survives a move or layout and no two probes share a target. */
+let check_live_probes = (before: Zipper.t, a, z: Zipper.t, seg, fail) => {
   let ids = List.map(z.refractors.manuals, ~f=fst);
   /* Moving or formatting may not discard a live manual probe, even
      when it is on a hole. Deleting its target is a different action. */
-  let preserves =
-    switch (a) {
-    | Copy
-    | Move(_)
-    | Format(_)
-    | AdjustIndent(_)
-    | Select(_)
-    | Unselect => true
-    | Insert(c) =>
-      !Selection.is_empty(before.selection)
-      && !Zipper.has_char_selection(before)
-      && Token.is_opening_bracket(c)
-    | Reparse
-    | Buffer(_)
-    | Paste(_)
-    | Cut
-    | Project(_)
-    | Destruct(_)
-    | Put_down
-    | ApplyCompletion(_)
-    | Introduce
-    | Probe(_)
-    | ToggleLineComment
-    | Structural(_) => false
-    };
+  let preserves = must_preserve_probes(before, a);
   if (preserves && !List.is_empty(before.refractors.manuals)) {
     let live =
       Segment.ids(Zipper.unselect_and_zip(Buffer.buffer_clear(before)));
@@ -1919,7 +1868,20 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
   if (List.contains_dup(ids, ~compare=Id.compare)) {
     fail("duplicate probe");
   };
-  switch (unsettled(~root, ~z, seg)) {
+};
+
+let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
+  let seg = Zipper.unselect_and_zip(Buffer.buffer_clear(z));
+  let fail = what =>
+    QCheck.Test.fail_reportf(
+      "%s after %s in %S",
+      what,
+      Action.show(a),
+      print(seg),
+    );
+  check_key_and_range(before, a, z, seg, fail);
+  check_live_probes(before, a, z, seg, fail);
+  switch (settlement_fault(~root, z, seg)) {
   | None => ()
   | Some(Stale_molds) => fail("stale molds")
   | Some(_) => fail("stale holes")
@@ -1927,7 +1889,8 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
   z;
 };
 
-let check_actions = ((root, text, actions)) => {
+/* Every successful action leaves settled code and respects keys, ranges and probes. */
+let action_sequence = ((root, text, actions)) => {
   let step = (z, a) =>
     perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
     |> observe(~root, z, a);
@@ -2038,13 +2001,21 @@ let histories = {
   QuickAndSlow.law(
     ~quick=4,
     ~count=200,
-    "read each edit as a whole",
+    "read each key of the scripted edit histories as a whole",
     QCheck.make(~print=show, gen_history),
     check_history,
   );
 };
 
-let no_faults = {
+/* Check the text, settlement and reading after each key and three moves. */
+let single_edit = (~observe, (text, edit)) =>
+  switch (fault_after(~observe, text, edit)) {
+  | None => true
+  | Some(fault) =>
+    QCheck.Test.fail_reportf("single_edit: %s", show_fault(fault))
+  };
+
+let single_edits = {
   let whole = QuickAndSlow.aim("whole before and after");
   let skipped = QuickAndSlow.aim("of those excused");
   let observe = skip => {
@@ -2053,40 +2024,34 @@ let no_faults = {
       QuickAndSlow.reach(skipped);
     };
   };
-  let cases = size => {
-    QCheck.Gen.(
-      QCheck.make(
-        oneof_weighted([
-          (5, gen_edit(~size) >|= (e => `Edit(e))),
-          (1, gen_actions(~size) >|= (a => `Actions(a))),
-        ]),
-        ~print=
-          fun
-          | `Edit(e) => show_edit(e)
-          | `Actions(root, text, actions) =>
-            Printf.sprintf(
-              "%s %S: %s",
-              Sort.show(root),
-              text,
-              Test_RoundtripFuzz.show_actions(actions),
-            ),
-      )
-    );
-  };
+  let cases = size => QCheck.make(gen_edit(~size), ~print=show_edit);
   QuickAndSlow.law(
-    ~quick=4,
-    ~count=6000,
+    ~quick=3,
+    ~count=5000,
     ~aims=[whole, skipped],
     ~slow_cases=cases(6),
-    "leave no stale molds or holes",
+    "one edit leaves the expected text and settled code",
     cases(3),
-    fun
-    | `Edit(text, edit) =>
-      switch (fault_after(~observe, text, edit)) {
-      | None => true
-      | Some(fault) => QCheck.Test.fail_reportf("%s", show_fault(fault))
-      }
-    | `Actions(a) => check_actions(a),
+    single_edit(~observe),
+  );
+};
+
+let action_sequences = {
+  let show = ((root, text, actions)) =>
+    Printf.sprintf(
+      "%s %S: %s",
+      Sort.show(root),
+      text,
+      Test_RoundtripFuzz.show_actions(actions),
+    );
+  let cases = size => QCheck.make(gen_actions(~size), ~print=show);
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=1000,
+    ~slow_cases=cases(6),
+    "action sequences preserve settled code, printed keys, ranges and live probes",
+    cases(3),
+    action_sequence,
   );
 };
 
@@ -2220,47 +2185,66 @@ let changed_text = ({ text, at, word, into }: change) =>
   ++ into
   ++ String.drop_prefix(text, at + String.length(word));
 
-/* The program with the other word, and then with its own again, each with what
-   differs from its text read whole. */
-let differences = (~skipped=?, { text, at, word, into } as change: change) => {
-  let changed = changed_text(change);
+let left_over = z => {
+  let tiles =
+    Segment.incomplete_tiles_deep(
+      Zipper.unselect_and_zip(~erase_buffer=true, z),
+    );
+  List.find_map(tiles, ~f=t =>
+    if (List.exists(tiles, ~f=t' =>
+          Id.equal(t.id, t'.id) && Tile.has_end(Left, t')
+        )) {
+      None;
+    } else {
+      let token = Tile.token(t, Tile.l_shard(t));
+      Form.is_compound([token], t.sort) ? Some(In_segment(token)) : None;
+    }
+  );
+};
+let require_reading = (property, fault) =>
+  switch (fault) {
+  | None => true
+  | Some(d) =>
+    QCheck.Test.fail_reportf("%s: %s", property, show_failure((Retyping, d)))
+  };
+
+/* Removing a keyword frees every orphan delimiter that could stand alone. */
+let lost_keyword_frees_its_delimiters = z =>
+  require_reading("lost_keyword_frees_its_delimiters", left_over(z));
+
+/* A changed name or delimiter reads whole unless another form takes the delimiter. */
+let changed_reads_whole = (~skipped, change, z) => {
+  let text = changed_text(change);
+  let except = pair => {
+    let skip = delimiter_taken_for_change(change, pair);
+    if (skip) {
+      Option.iter(skipped, ~f=QuickAndSlow.reach);
+    };
+    skip;
+  };
+  require_reading(
+    "changed_reads_whole",
+    difference(~except, text, read_whole(text), z),
+  );
+};
+
+/* Changing back restores the original code and term without exceptions. */
+let changed_back_reads_whole = (text, z) =>
+  require_reading(
+    "changed_back_reads_whole",
+    difference(text, read_whole(text), z),
+  );
+
+let change_and_restore =
+    (~skipped, { text, at, word, into } as change: change) => {
   let z = retype_word(enter(Typed, Zipper.init(), text), ~at, ~word, ~into);
   let back = retype_word(z, ~at, ~word=into, ~into=word);
-  /* A keyword leaves its `in` or `end`, and what was read for the place that
-     they made; but no token that is one by itself. */
-  let left_over = z => {
-    let tiles =
-      Segment.incomplete_tiles_deep(
-        Zipper.unselect_and_zip(~erase_buffer=true, z),
-      );
-    List.find_map(tiles, ~f=t =>
-      if (List.exists(tiles, ~f=t' =>
-            Id.equal(t.id, t'.id) && Tile.has_end(Left, t')
-          )) {
-        None;
-      } else {
-        let token = Tile.token(t, Tile.l_shard(t));
-        Form.is_compound([token], t.sort) ? Some(In_segment(token)) : None;
-      }
-    );
-  };
-  let there =
+  (
     is_word(word.[0]) && Form.Expansion.is_leading(word)
-      ? left_over(z)
-      : difference(
-          ~except=
-            pair => {
-              let skip = delimiter_taken_for_change(change, pair);
-              if (skip) {
-                Option.iter(skipped, ~f=QuickAndSlow.reach);
-              };
-              skip;
-            },
-          changed,
-          read_whole(changed),
-          z,
-        );
-  (there, difference(text, read_whole(text), back));
+      ? lost_keyword_frees_its_delimiters(z)
+      : changed_reads_whole(~skipped, change, z)
+  )
+  && changed_back_reads_whole(text, back);
 };
 
 let changed_case = (speed, (text, word, into)) => {
@@ -2274,7 +2258,7 @@ let changed_case = (speed, (text, word, into)) => {
     show_change(change),
     speed,
     () => {
-      let (there, back) = differences(change);
+      ignore(change_and_restore(~skipped=None, change));
       /* Also type the mistake in the first place. The round trip starts
          with the let already complete, so its delimiters can stay paired. */
       if (!is_word(into.[0])) {
@@ -2292,11 +2276,6 @@ let changed_case = (speed, (text, word, into)) => {
           Option.is_none(difference(text, read_whole(text), corrected)),
         );
       };
-      Alcotest.(check(pair(bool, bool)))(
-        "each reads as its text read whole",
-        (true, true),
-        (Option.is_none(there), Option.is_none(back)),
-      );
     },
   );
 };
@@ -2410,18 +2389,9 @@ let changed_word = {
     ~count=3000,
     ~aims=[skipped],
     ~slow_cases=cases(6),
-    "read as the text read whole",
+    "word changes read whole or free orphan delimiters and changing back restores the reading",
     cases(4),
-    change =>
-    switch (differences(~skipped, change)) {
-    | (None, None) => true
-    | (there, back) =>
-      let show =
-        Option.value_map(~default="as read whole", ~f=d =>
-          show_failure((Retyping, d))
-        );
-      QCheck.Test.fail_reportf("%s; back: %s", show(there), show(back));
-    }
+    change_and_restore(~skipped=Some(skipped)),
   );
 };
 
@@ -2941,13 +2911,19 @@ let entered_case = (~speed=`Slow, ~entry=Typed, ~retyped=0, pieces, ranks) => {
     Alcotest.(check(bool))(
       "reads as the text read whole",
       true,
-      Option.is_none(check(case)),
+      Option.is_none(first_disagreement(case)),
     )
   );
 };
 
 /* Once exceptions (2888/F35). */
 let in_any_order = [
+  entered_case(~speed=`Quick, ["_a", "."], [2, 1]),
+  entered_case(
+    ~entry=Pasted,
+    ["of", "_alfa_pat x end ... 1.2 **", ". _"],
+    [3, 2, 1],
+  ),
   entered_case(["test test", " a end", " end"], [1, 3, 2]),
   entered_case(["(let ", "x = 1 in 1", ", b = 2)"], [1, 3, 2]),
   entered_case(["((fix (x", ")", " -> a))"], [1, 3, 2]),
@@ -3437,8 +3413,8 @@ let before_token = (name, prefix) => {
   );
 };
 
-/* A whole fragment copied from another sort: even after typing more,
-   using the cache must agree with pasting the same text without it. */
+/* Paste a signature item, two types or a test, then type the rest.
+   Both paste paths must agree with typing the fragment at its destination. */
 let cached_copy = {
   open QCheck.Gen;
   let typ = oneof_list(Token.base_typs);
@@ -3455,7 +3431,7 @@ let cached_copy = {
   QuickAndSlow.law(
     ~quick=5,
     ~count=100,
-    "a copy reads at the sort of its destination",
+    "four copied fragments paste as typed with and without the cache",
     QCheck.make(gen, ~print=((_, text, _, _, _)) => text),
     ((root, text, target, at, rest)) => {
       let z = enter(Typed, Zipper.init(), target) |> move_to(at);
@@ -3615,36 +3591,63 @@ let gen_trigger = {
   (left, right, actions, name, arg);
 };
 
-let check_trigger = ((left, right, actions, name, arg)) => {
+let finish_invocation = (left, right, actions) => {
   let z =
     enter(Typed, Zipper.init(), left ++ right)
     |> move_to(String.length(left));
-  let z =
-    List.fold(
-      actions,
-      ~init=z,
-      ~f=(z, a) => {
-        let after = perform(z, a);
-        let seg = Zipper.unselect_and_zip(after);
-        check_ids(seg);
-        ignore(MakeTerm.from_zip_for_sem(after, ~root=Exp));
-        List.iter(after.refractors.manuals, ~f=((id, _)) =>
-          if (!List.mem(Segment.ids(seg), id, ~equal=Id.equal)) {
-            QCheck.Test.fail_reportf("lost target after %s", Action.show(a));
-          }
-        );
-        after;
-      },
+  List.fold(
+    actions,
+    ~init=z,
+    ~f=(z, a) => {
+      let after = perform(z, a);
+      let seg = Zipper.unselect_and_zip(after);
+      check_ids(seg);
+      ignore(MakeTerm.from_zip_for_sem(after, ~root=Exp));
+      List.iter(after.refractors.manuals, ~f=((id, _)) =>
+        if (!List.mem(Segment.ids(seg), id, ~equal=Id.equal)) {
+          QCheck.Test.fail_reportf("lost target after %s", Action.show(a));
+        }
+      );
+      after;
+    },
+  );
+};
+
+/* Expansion removes the invocation name from the program's tokens. */
+let name_is_gone = (name, z) =>
+  !
+    List.mem(
+      tokens_in(Zipper.unselect_and_zip(z)),
+      name,
+      ~equal=String.equal,
     );
-  let seg = Zipper.unselect_and_zip(z);
-  let target = String.is_empty(arg) ? Token.implicit_hole_marker : arg;
+
+/* Saving must put the invocation back around the operand, including an empty hole. */
+let saved_on_operand = (name, arg, z) => {
   let target =
-    String.equal(arg, "1 + 2") && !String.equal(name, "^^fold")
-      ? "(" ++ arg ++ ")" : target;
-  let expected = name ++ "(" ++ target ++ ")";
-  !List.mem(tokens_in(seg), name, ~equal=String.equal)
-  && String.is_substring(MarkerParse.to_text(z), ~substring=expected)
-  && (String.equal(name, "^^fold") || List.length(z.refractors.manuals) == 1);
+    switch (arg) {
+    | "" => Token.implicit_hole_marker
+    | "1 + 2" when !String.equal(name, "^^fold") => "(" ++ arg ++ ")"
+    | _ => arg
+    };
+  String.is_substring(
+    MarkerParse.to_text(z),
+    ~substring=name ++ "(" ++ target ++ ")",
+  );
+};
+
+let has_one_probe = (z: Zipper.t) => List.length(z.refractors.manuals) == 1;
+
+/* Finishing a probe or fold expands it once on its argument. */
+let expands_completed_invocation = ((left, right, actions, name, arg)) => {
+  let z = finish_invocation(left, right, actions);
+  name_is_gone(name, z)
+  && saved_on_operand(name, arg, z)
+  && (String.equal(name, "^^fold") || has_one_probe(z))
+  || QCheck.Test.fail_reportf(
+       "expands_completed_invocation: %s",
+       MarkerParse.to_text(z),
+     );
 };
 
 /* An invocation decorates the same operand even beside a tighter
@@ -3948,6 +3951,48 @@ let probe_examples = {
   );
 };
 
+/* A lone name needs no grouping. Beside f the group is a separate operand. */
+let grouped_operand = ((prefix, arg, suffix)) => {
+  let read = text => enter(Typed, Zipper.init(), text);
+  let group = "(" ++ arg ++ ")";
+  switch (prefix, arg) {
+  | (_, "a") => read(prefix ++ arg ++ suffix)
+  | ("f ", _) =>
+    Zipper.unzip(
+      Zipper.zip(read(prefix))
+      @ [Piece.mk_grout(Concave)]
+      @ Zipper.zip(read(group)),
+    )
+  | _ => read(prefix ++ group ++ suffix)
+  };
+};
+
+let same_code = (a, b) =>
+  EditingPrelude.equal_segment(Zipper.zip(a), Zipper.zip(b));
+
+/* Adding and removing one probe preserve the grouped operand's code and term. */
+let probe_preserves_operand = ((operand, invoked, l, r, actions)) => {
+  let expected = grouped_operand(operand);
+  let z = enter(Typed, Zipper.init(), l ++ r) |> move_to(String.length(l));
+  let z = List.fold(actions, ~init=z, ~f=perform);
+  let removed = perform(z, Probe(RemoveAll));
+  has_one_probe(z)
+  && check_probe_save(z)
+  && same_code(expected, z)
+  && List.is_empty(removed.refractors.manuals)
+  && same_code(expected, removed)
+  && Test_MenhirFuzz.equal_terms(probe_term(expected), probe_term(z))
+  && Exp.fast_equal(probe_term(z), probe_term(removed))
+  && Option.is_none(unsettled(~root=Exp, ~z, Zipper.zip(z)))
+  || QCheck.Test.fail_reportf(
+       "probe_preserves_operand: expected %s in %s, got %s, removed %s",
+       MarkerParse.to_text(expected),
+       invoked,
+       MarkerParse.to_text(z),
+       MarkerParse.to_text(removed),
+     );
+};
+
 let probe_operands = {
   open QCheck.Gen;
   let gen = {
@@ -4014,42 +4059,7 @@ let probe_operands = {
     ~count=100,
     "a probe preserves its operand",
     QCheck.make(gen, ~print=show),
-    (((prefix, arg, suffix), invoked, l, r, actions)) => {
-      let read = text => enter(Typed, Zipper.init(), text);
-      let grouped = "(" ++ arg ++ ")";
-      let adjacent = String.equal(prefix, "f ");
-      let grouped =
-        adjacent
-          ? Zipper.unzip(
-              Zipper.zip(read(prefix))
-              @ [Piece.mk_grout(Concave)]
-              @ Zipper.zip(read(grouped)),
-            )
-          : read(prefix ++ grouped ++ suffix);
-      let expected =
-        String.equal(arg, "a") ? read(prefix ++ arg ++ suffix) : grouped;
-      let z = read(l ++ r) |> move_to(String.length(l));
-      let z = List.fold(actions, ~init=z, ~f=perform);
-      let removed = perform(z, Probe(RemoveAll));
-      List.length(z.refractors.manuals) == 1
-      && check_probe_save(z)
-      && EditingPrelude.equal_segment(Zipper.zip(expected), Zipper.zip(z))
-      && List.is_empty(removed.refractors.manuals)
-      && EditingPrelude.equal_segment(
-           Zipper.zip(expected),
-           Zipper.zip(removed),
-         )
-      && Test_MenhirFuzz.equal_terms(probe_term(expected), probe_term(z))
-      && Exp.fast_equal(probe_term(z), probe_term(removed))
-      && Option.is_none(unsettled(~root=Exp, ~z, Zipper.zip(z)))
-      || QCheck.Test.fail_reportf(
-           "expected %s in %s, got %s, removed %s",
-           MarkerParse.to_text(expected),
-           invoked,
-           MarkerParse.to_text(z),
-           MarkerParse.to_text(removed),
-         );
-    },
+    probe_preserves_operand,
   );
 };
 
@@ -4066,12 +4076,12 @@ let triggers = {
     ~count=150,
     "expand completed invocations",
     QCheck.make(~print=show, gen_trigger),
-    check_trigger,
+    expands_completed_invocation,
   );
 };
 
-/* Cut the selection across a declaration in either direction. A
-   comment selects full lines. Layout keeps the chosen characters. */
+/* Select across the same two lines of a declaration in either direction.
+   Layout keeps the nonblank characters and commenting selects both lines. */
 let layout = {
   open QCheck.Gen;
   let gen = {
@@ -4111,7 +4121,7 @@ let layout = {
   QuickAndSlow.law(
     ~quick=3,
     ~count=60,
-    "keep a range across delimiters",
+    "layout keeps the range in a let or type definition and commenting selects both lines",
     QCheck.make(~print=show, gen),
     check,
   );
@@ -4895,7 +4905,8 @@ let tests = [
     @ [projected]
     @ owed_spaces
     @ kept
-    @ no_faults,
+    @ single_edits
+    @ action_sequences,
   ),
   (
     "Typing Order: Changed Words",
@@ -4926,7 +4937,7 @@ let tests = [
           text,
           ~f=(i, _) => {
             let case = example(~retyped=i, leaf(E, text), [text], [1]);
-            switch (check(case)) {
+            switch (first_disagreement(case)) {
             | None => ()
             | Some(failure) =>
               Alcotest.failf(
