@@ -1773,6 +1773,28 @@ let roundtrip_ids_test = (name: string, input: string) =>
 let roundtrip_tests = (
   "Secondary Round-Trip",
   [
+    test_case(
+      "A missing signature separator leaves later tile ids in place",
+      `Quick,
+      () => {
+        let seg =
+          Option.value_exn(
+            Parser.to_segment("1 : { let x y; let z }", ~root=Exp),
+          );
+        let term =
+          MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+        let printed = exp_to_segment_roundtrip(term);
+        let semis = seg =>
+          List.filter(tile_ids(seg), ~f=String.is_prefix(~prefix=";:"));
+        check(int, "one source separator", 1, List.length(semis(seg)));
+        check(
+          list(string),
+          "written semicolon",
+          semis(seg),
+          List.tl_exn(semis(printed)),
+        );
+      },
+    ),
     /* Simple atoms */
     roundtrip_test({|Integer literal|}, {|42|}),
     roundtrip_test("Type binder in parentheses", "type (a) = Int in a"),
@@ -3789,6 +3811,36 @@ let hole_operator_tests = (
           true,
           Printed.equal.exp(original, read(printed)),
         );
+      },
+    ),
+    test_case(
+      "Standalone type printing keeps a product element open",
+      `Quick,
+      () => {
+        let settings = ExpToSegment.Settings.editable(~inline=true);
+        switch (
+          Option.value_exn(Parser.to_term("1:[a, (b]", ~root=Exp)).term
+        ) {
+        | Asc(_, t) =>
+          check(
+            string,
+            "open element",
+            "[a, (b]",
+            print_seg(TypToSegment.typ_to_segment(~settings, t)),
+          )
+        | _ => fail("expected ascription")
+        };
+      },
+    ),
+    test_case(
+      "Structural printing skips binder body searches",
+      `Quick,
+      () => {
+        let src = "1:poly a -> poly b -> Int";
+        let e = Option.value_exn(Parser.to_term(src, ~root=Exp));
+        let before = ExpToSegment.types_searched^;
+        ignore(exp_to_segment_roundtrip(e));
+        check(int, "type searches", 0, ExpToSegment.types_searched^ - before);
       },
     ),
     /* Two operators side by side do not read as one. */
