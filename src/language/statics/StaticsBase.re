@@ -750,20 +750,54 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
   go(~seen=[], ctx, ana, syn);
 };
 
-/* `ana` refined by every type written on the binder `p`, at any depth: one on the
-   whole of it, and those on its parts, inside that one. Each says what it can
-   of the names under it, so one that says less takes nothing away. Where one
-   conflicts with what is written around it, it wins there, marked or not: a
-   `?` between the two hides the conflict from statics, not from evaluation.
-   Nothing else marked on the binder -- a label that is unexpected, repeated or
-   malformed, or a tuple's size -- changes ana.
+/* The type that the binder of a recursive `let` gives the names in it, where the
+   definition is of type `ty`: a type that is written on it, or on one of the
+   functions of a tuple, as it is written, and `ty` where none is. `p` is the
+   binder's elaboration, and `m` has its infos.
 
-   With `outermost`, only the types with no other around them. That is what the
-   whole is expected to be, and what a fix's body is checked against, as a let's
-   definition is; the names inside have all of the types, and so the fixpoint
-   does (see `fixpoint`). For the binder of a recursive `let`, see binder_typ
-   below. Evaluation takes a name from the fixpoint without the types on the
-   binder (Pat.without_types), so one that is left out there is lost.
+   Unlike refined_by_binder below, which goes through a binder too: here what is
+   written stays, though the definition says more. The names in
+   `let f : Int -> ? = …` are of type `Int -> ?`, whatever it returns. There, for
+   a `fix` as the user wrote it, what is written is made more precise by what the
+   place expects, as that is what the body is checked against. */
+let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
+  switch (p.term, MatchedTyp.head(ctx, ty).term) {
+  | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
+  | (Asc(_), _) =>
+    switch (Map.lookup_pat(Pat.rep_id(p), m)) {
+    | Some({ syn_ty, _ }) => syn_ty
+    /* Not written, but inserted by elaboration. */
+    | None => ty
+    }
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    Prod(
+      List.map2_exn(tys, ps, ~f=(ty, p) =>
+        TupleEntry.map(
+          ty => binder_typ(ctx, m, ty, TupleEntry.value(p)),
+          ty,
+        )
+      ),
+    )
+    |> Typ.temp
+  /* No type is written on these. One written on a part of any but a tuple is
+     a cast of that part, and a tuple gets here only where the definition's type
+     has no entry for each of its own. */
+  | (
+      Tuple(_) | Var(_) | Wild | Invalid(_) | EmptyHole | MultiHole(_) | Atom(_) |
+      ListLit(_) |
+      Constructor(_) |
+      Cons(_) |
+      LabelLit(_) |
+      Ap(_),
+      _,
+    ) => ty
+  };
+
+/* What a fix's body is checked against and ascribed with: `ana`, refined by
+   the outermost types written on the binder, which win where they conflict with it, but
+   not where they only say less: that is binder_typ, above.
+   Nothing else marked on the binder -- a label that is unexpected, repeated or
+   malformed, or a tuple's size -- changes it.
 
    It is defined by recursion on the binder. Where ana is open, the type has
    the binder's own form, with its parts open in turn. The syn type of a tuple
@@ -773,16 +807,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
    `p` is the binder's elaboration, whose entries are in the order `ana` has
    them in, and `m` has its infos. */
 let rec refined_by_binder =
-        (
-          ~inside_written: bool,
-          ~outermost: bool,
-          ctx: Ctx.t,
-          m: Map.t,
-          ana: Typ.t,
-          p: Pat.t,
-        )
-        : Typ.t => {
-  let go = refined_by_binder(~inside_written, ~outermost, ctx, m);
+        (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
+  let go = refined_by_binder(ctx, m);
   let unknown = Unknown(Internal) |> Typ.temp;
   let info = p => Map.lookup_pat(Pat.rep_id(p), m);
   /* Whether an entry's label is marked as one the tuple should not have:
@@ -907,29 +933,16 @@ let rec refined_by_binder =
   };
   switch (p.term, ana_head.term) {
   | (Parens(p) | Projector(_, p), _) => go(ana, p)
-  | (Asc(inner, _), _) =>
-    let ana =
-      switch (info(p)) {
-      /* Where the written type fits what its place expects, it is not what
-         conflicts with ana. Inside another written type it can be: its place
-         is only the type next to it, which may be a `?` that hides the
-         conflict with one further out. */
-      | Some({ ana: place, syn_ty: written, _ }) =>
-        !inside_written && Typ.is_consistent(ctx, place, written)
-          ? fixed_typ(ctx, ana, written)
-          : refined_where_consistent(ctx, ana, written)
-      | None => ana
-      };
-    outermost
-      ? ana
-      : refined_by_binder(
-          ~inside_written=true,
-          ~outermost,
-          ctx,
-          m,
-          ana,
-          inner,
-        );
+  | (Asc(_), _) =>
+    switch (info(p)) {
+    /* Where the written type fits what its place expects, it is not what
+       conflicts with ana. */
+    | Some({ ana: place, syn_ty: written, _ }) =>
+      Typ.is_consistent(ctx, place, written)
+        ? fixed_typ(ctx, ana, written)
+        : refined_where_consistent(ctx, ana, written)
+    | None => ana
+    }
   | (Tuple(ps), Unknown(_)) =>
     let open_entry = Grammar.Unlabeled(unknown);
     let is_repeated = has_repeated_label(ps);
@@ -1005,8 +1018,7 @@ let rec refined_by_binder =
     ) =>
     switch (info(p)) {
     | Some({ syn_ty, _ }) =>
-      /* A `?` that is written stays the written one: a value is cast to that,
-         and not to one that statics put (ascribe). */
+      /* Keep a written ? when an equal internal one would omit the cast. */
       let ty = fixed_typ(ctx, ana, syn_ty);
       Typ.fast_equal(ty, ana) ? ana : ty;
     | None => ana
@@ -1014,50 +1026,42 @@ let rec refined_by_binder =
   };
 };
 
-let refined_by_binder = refined_by_binder(~inside_written=false);
-
-/* The type that the binder of a recursive `let` gives the names in it, where the
-   definition is of type `ty`: all that is written on it, or on one of the
-   functions of a tuple, and `ty` where nothing is. `p` is the binder's
-   elaboration, and `m` has its infos.
-
-   The definition's type is not an expectation, so it does not refine what is
-   written: the names in `let f : Int -> ? = …` are of type `Int -> ?`, whatever
-   it returns. This only finds the parts of the binder with a type on them; what
-   the types on such a part come to is up to refined_by_binder. */
-let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
-  switch (p.term, MatchedTyp.head(ctx, ty).term) {
-  | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
-  | (Asc(_), _) =>
-    switch (Map.lookup_pat(Pat.rep_id(p), m)) {
-    | Some({ syn_ty, _ }) =>
-      refined_by_binder(~outermost=false, ctx, m, syn_ty, p)
-    /* Not written, but inserted by elaboration. */
-    | None => ty
-    }
-  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
-    Prod(
-      List.map2_exn(tys, ps, ~f=(ty, p) =>
-        TupleEntry.map(
-          ty => binder_typ(ctx, m, ty, TupleEntry.value(p)),
-          ty,
-        )
-      ),
-    )
-    |> Typ.temp
-  /* No type is written on these. One written on a part of any but a tuple is
-     a cast of that part, and a tuple gets here only where the definition's type
-     has no entry for each of its own. */
-  | (
-      Tuple(_) | Var(_) | Wild | Invalid(_) | EmptyHole | MultiHole(_) | Atom(_) |
-      ListLit(_) |
-      Constructor(_) |
-      Cons(_) |
-      LabelLit(_) |
-      Ap(_),
-      _,
-    ) => ty
-  };
+/* The whole already accounts for the outermost written types. Add the
+   types inside them, following the parts Pat.without_types strips when a
+   recursive call takes its value from the fixpoint. A ? can hide a conflict
+   with a type further out, so the inner type wins even if unmarked. */
+let names_typ = (ctx: Ctx.t, m: Map.t, whole: Typ.t, p: Pat.t): Typ.t => {
+  let rec go = (~inside, ty: Typ.t, p: Pat.t) =>
+    switch (p.term) {
+    | Parens(p)
+    | Projector(_, p) => go(~inside, ty, p)
+    | Asc(inner, _) =>
+      switch (Map.lookup_pat(Pat.rep_id(p), m)) {
+      | None => go(~inside, ty, inner)
+      | Some({ syn_ty, _ }) =>
+        let ty = inside ? refined_where_consistent(ctx, ty, syn_ty) : ty;
+        go(~inside=true, ty, inner);
+      }
+    | Tuple(ps) =>
+      let head = MatchedTyp.head(ctx, ty);
+      switch (head.term) {
+      /* Let the binder supply the missing tuple shape, including its labels
+         and outermost entry types. Only types inside those remain to add. */
+      | Unknown(_) when inside =>
+        go(~inside=false, refined_by_binder(ctx, m, ty, p), p)
+      | Prod(tys) when List.length(tys) == List.length(ps) =>
+        let entries =
+          List.map2_exn(tys, ps, ~f=(entry, p) =>
+            TupleEntry.map(t => go(~inside, t, TupleEntry.value(p)), entry)
+          );
+        let refined = Prod(entries) |> Typ.temp;
+        Typ.fast_equal(head, refined) ? ty : refined;
+      | _ => ty
+      };
+    | _ => ty
+    };
+  go(~inside=false, whole, p);
+};
 
 /* An expression's elab syn type refined by what its parent expects. */
 let refined_by_ana = (info: Info.exp): Typ.t =>
@@ -1381,18 +1385,15 @@ let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
 let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
   casts_to(ctx, p, ty) ? p : ascribe_pat(ctx, p, ty);
 
-/* The binder and the body of the fixpoint of `def`, of type `def_ty`, whose names
-   have the types that `ty` gives them. A fixpoint types itself from its binder,
-   so the binder says `ty`, and the body is cast to it: checked again, or unrolled
-   by a step, the fixpoint keeps it. So it is of type `ty`, and not of the
-   outermost type on `p`: what is made of it casts it to that, a `let` by its
-   pattern and a `fix` by a cast of its own. */
+/* A fixpoint types itself from its binder. Cast its body to the same type
+   so unrolling preserves it. A let then casts to the whole by its pattern,
+   and a fix uses the returned type to cast back to the whole. */
 let fixpoint =
-    (ctx: Ctx.t, ~ty: Typ.t, p: Pat.t, def: Exp.t, def_ty: Typ.t)
-    : (Pat.t, Exp.t) => (
-  cast_param(ctx, p, ty),
-  ascribe(ctx, Some(ty), def, def_ty),
-);
+    (ctx: Ctx.t, m: Map.t, ~whole: Typ.t, p: Pat.t, def: Exp.t, def_ty: Typ.t)
+    : (Pat.t, Exp.t, Typ.t) => {
+  let ty = names_typ(ctx, m, whole, p);
+  (cast_param(ctx, p, ty), ascribe(ctx, Some(ty), def, def_ty), ty);
+};
 
 /* The element type of a list as its term has it, or None where the user wrote
    the list and statics settles it. A list that a step gave may stand under a
