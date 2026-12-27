@@ -1660,7 +1660,7 @@ let tests = (
             (
               "one of a written typfun, which is where it is bound",
               "let id : poly a -> a -> a = typfun a -> fun x -> x¦ in id",
-              [("a", Some(3)), ("a", Some(3))],
+              [("a", Some(3))],
             ),
             (
               "one of a line of a signature",
