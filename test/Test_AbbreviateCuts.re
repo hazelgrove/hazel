@@ -221,6 +221,177 @@ let cut_law = (~quick, ~count, name, holds) =>
     },
   );
 
+/* ===== Strings, names and repeated pieces ===== */
+
+/* Quotes, breaks, wide letters, letters of several code points, blanks, and
+   the mark itself. */
+let gen_text =
+  QCheck.Gen.(
+    map(
+      String.concat,
+      list_size(
+        int_range(0, 12),
+        oneof_list([
+          "a",
+          "b",
+          " ",
+          "\"",
+          "\n",
+          "\\",
+          "…",
+          "界",
+          "é",
+          "e\204\129",
+          "👨‍👩‍👧‍👦",
+          "🇫🇷",
+        ]),
+      ),
+    )
+  );
+
+/* The first [n] characters, and the mark. Whole if they are all of them. */
+let string_cut_to = (n: int, text: string): string => {
+  let characters = Util.Unicode.to_list(text);
+  n >= List.length(characters)
+    ? "\"" ++ text ++ "\""
+    : "\"" ++ String.concat(List.take(characters, n)) ++ ellipsis ++ "\"";
+};
+
+/* The longest cut that fits; the bare mark if there is no room for quotes. */
+let longest_string_cut = (~width: int, text: string): string =>
+  List.range(~stop=`inclusive, 0, List.length(Util.Unicode.to_list(text)))
+  |> List.map(~f=string_cut_to(_, text))
+  |> List.filter(~f=shown => display_width(shown) <= width)
+  |> List.last
+  |> Option.value(~default=ellipsis);
+
+let string_law =
+  QuickAndSlow.law(
+    ~quick=200,
+    ~count=2000,
+    "a string shows as many characters as fit",
+    QCheck.(
+      make(
+        ~print=((s, width)) => sprintf("%S at %d", s, width),
+        Gen.(pair(gen_text, int_range(1, 24))),
+      )
+    ),
+    ((text, width)) => {
+      let shown = displayed(width, E.string(text));
+      String.equal(shown, longest_string_cut(~width, text))
+      || QCheck.Test.fail_reportf(
+           "shown as %S, wanted %S",
+           shown,
+           longest_string_cut(~width, text),
+         );
+    },
+  );
+
+/* The laws take the text of these from Abbreviate itself. */
+let names_test =
+  Alcotest.test_case("a function and an error show their names", `Quick, () =>
+    List.iter(
+      [
+        (identity(Some("f")), "<f>"),
+        (identity(None), "<function>"),
+        (E.builtin_fun("string_of_int"), "<string_of_int>"),
+        (E.dynamic_error_hole(E.int(1), DivideByZero), "<DivideByZero>"),
+      ],
+      ~f=((value, text)) =>
+      Alcotest.check(Alcotest.string, text, text, displayed(40, value))
+    )
+  );
+
+/* With the setting on, a probe shows what the printer shows. */
+let quantifiers_test =
+  Alcotest.test_case(
+    "implicit quantifiers are shown when the setting asks for them",
+    `Quick,
+    () => {
+      let none = E.constructor("None", None);
+      let implicit =
+        E.typ_ap(
+          {
+            ...none,
+            annotation: {
+              ...none.annotation,
+              ids: [Util.Id.mk_implicit()],
+            },
+          },
+          IdTagged.FreshGrammar.Typ.int(),
+        );
+      let shown = probe_render(implicit);
+      Alcotest.check(
+        Alcotest.bool,
+        "written by the printer: " ++ shown,
+        true,
+        String.is_substring(shown, ~substring="Int"),
+      );
+      Alcotest.check(
+        Alcotest.string,
+        "in a probe",
+        shown,
+        displayed(40, implicit),
+      );
+    },
+  );
+
+/* Segment.reassemble fails if two pieces are the same shard of one tile. */
+let no_shard_twice = (seg: Segment.t): bool =>
+  !
+    List.contains_dup(
+      ~compare=Poly.compare,
+      List.concat_map(
+        seg,
+        ~f=
+          fun
+          | Tile(t) => List.map(t.shards, ~f=shard => (t.id, shard))
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => [],
+      ),
+    );
+let repeated_pieces_law = {
+  /* Pieces of three case expressions, some split, some there twice. */
+  let ids = List.init(3, ~f=_ => Util.Id.mk());
+  let tile = (id, shards): Piece.t => {
+    let whole =
+      exp_to_seg(parse("case 1 end"))
+      |> List.find_map_exn(
+           ~f=
+             fun
+             | Piece.Tile(t) => Some(t)
+             | Grout(_)
+             | Secondary(_)
+             | Projector(_) => None,
+         );
+    Tile({
+      ...whole,
+      id: List.nth_exn(ids, id),
+      shards,
+      children: List.length(shards) == 2 ? whole.children : [],
+    });
+  };
+  let piece =
+    QCheck.Gen.(
+      map2(tile, int_range(0, 2), oneof_list([[0], [1], [0, 1]]))
+    );
+  QuickAndSlow.law(
+    ~quick=100,
+    ~count=1000,
+    "no shard of a tile is printed twice",
+    QCheck.make(
+      ~print=Segment.show,
+      QCheck.Gen.(list_size(int_range(0, 8), piece)),
+    ),
+    seg => {
+      let printed = ExpToSegment.uniquify_repeated_tiles(seg);
+      no_shard_twice(printed)
+      && (!no_shard_twice(seg) || Poly.equal(printed, seg));
+    },
+  );
+};
+
 /* ===== The laws ===== */
 
 let tests = (
@@ -317,5 +488,8 @@ let tests = (
              List.length(longer),
            );
       },
-    ),
+    )
+  @ string_law
+  @ repeated_pieces_law
+  @ [names_test, quantifiers_test],
 );
