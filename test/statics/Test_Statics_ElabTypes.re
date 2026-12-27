@@ -1378,8 +1378,7 @@ and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
   };
 };
 
-/* [recursive]: whether it ends in a recursive function and what uses it. */
-let program = (~recursive=false, rs): string => {
+let program = rs: string => {
   let gen =
     pick(
       [
@@ -1415,7 +1414,7 @@ let program = (~recursive=false, rs): string => {
         ...scope,
         vars: [],
       },
-      ~fuel=recursive ? 0 : 2,
+      ~fuel=2,
       ty,
       rs,
     );
@@ -1427,9 +1426,8 @@ let program = (~recursive=false, rs): string => {
     print(right),
     value(right),
     expression(
-      ~form=?recursive ? Some(pick(recursive_forms, rs)) : None,
       scope,
-      ~fuel=recursive ? 1 : 4,
+      ~fuel=4,
       pick([left, right, List(left)], rs),
       rs,
     ),
@@ -1463,12 +1461,21 @@ let elaborations = (~speed_level, ~count, name) =>
 
 /* Of the random programs, few have a recursive function, and fewer one with
    types written at several depths of its binder. */
+let recursive_program = rs =>
+  expression(
+    ~form=pick(recursive_forms, rs),
+    {defs: [], vars: [], polys: []},
+    ~fuel=1,
+    pick([Int, Bool, List(Int)], rs),
+    rs,
+  );
+
 let recursive_functions =
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=12,
     ~count=1000,
     "a recursive function has all the types written on its binder",
-    QCheck.make(program(~recursive=true), ~print=Fn.id),
+    QCheck.make(recursive_program, ~print=Fn.id),
     holds,
   );
 
