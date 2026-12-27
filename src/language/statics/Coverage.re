@@ -306,9 +306,6 @@ module type UnseenPatternList = {
      unseen pattern list, in place of its arguments. */
   let cons_ctr: (Ctr.t, Typ.t, Ctr.all_ctrs, t) => t;
 
-  /* Adds a wildcard with the given status to the beginning of the list*/
-  let cons_wild: t => t;
-
   /* A wildcard for each of the given columns */
   let wilds: list(Typ.t) => t;
 
