@@ -774,11 +774,14 @@ def render_blocks(blocks, lines, full, harness):
     note = harness_note(harness)
     if note:
         lines.extend([note, ""])
-    if not blocks["passes"]:
+    rows = [r for r in blocks["passes"] if full or r["base"] != r["head"]]
+    if not rows:
+        if blocks["passes"]:
+            lines.extend(["No stage counts changed.", ""])
         return
     lines.extend([f"A change of at least {BLOCK_PCT}% before rounding in either direction is significant.", "",
                   "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
-    for r in blocks["passes"]:
+    for r in rows:
         head = fmt_int(r["head"]) if r["head"] is not None else "absent"
         flag = "⚠️" if r["significant"] else ""
         lines.append(f"| {code(r['name'])} | {fmt_int(r['base'])} | {head} | "

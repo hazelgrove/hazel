@@ -324,7 +324,7 @@ class BlockFailure(unittest.TestCase):
                 rep = report(blocks=blocks)
                 self.assertEqual(pr.verdict(rep), verdict)
                 text = pr.render(rep, full=False)
-                self.assertIn("let100/cold/read", text)
+                self.assertEqual("let100/cold/read" in text, other == changed)
                 self.assertIn("rich/tydi", text)
                 self.assertIn(r"Failure \| bad", text)
 
@@ -427,9 +427,15 @@ class BlockCoverage(unittest.TestCase):
 
 
 class CompareWork(unittest.TestCase):
-    def test_missing_stage(self):
-        blocks = pr.compare_blocks(block_side(move=100), block_side())
-        self.assertEqual(pr.verdict(report(blocks=blocks)), "true")
+    def test_comment_keeps_changes_and_missing_stages(self):
+        rep = report(blocks=pr.compare_blocks(block_side(move=100, read=500, edit=1000),
+                                               block_side(read=500, edit=1001)))
+        self.assertEqual(pr.verdict(rep), "true")
+        comment = pr.render(rep, full=False)
+        self.assertIn("`move`", comment)
+        self.assertIn("`edit`", comment)
+        self.assertNotIn("`read`", comment)
+        self.assertIn("`read`", pr.render(rep))
 
     def test_threshold_uses_unrounded_counts(self):
         for head, flagged in ((10099, False), (10100, True), (9900, True)):

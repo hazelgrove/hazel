@@ -59,7 +59,8 @@ bench/perf-compare.sh "$(git merge-base HEAD origin/dev)"
 The check runs on ready pull requests into `dev`, including retargeted
 branches. To repeat it for a same-repository pull request, use **Run
 workflow** or `gh workflow run perf-report.yml -f pr=NUMBER`. The job
-summary has the tables. A significant change is advisory. The required
+summary shows every stage. The PR comment lists only changed stage counts
+and benchmark errors. A significant change is advisory. The required
 checks above still apply.
 
 ### What decides
