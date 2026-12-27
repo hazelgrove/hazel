@@ -378,7 +378,7 @@ and drv_to_info_map =
     switch (drv) {
     | Exp(exp) =>
       switch (exp.term) {
-      | Hole(hole) => m |> go_hole(hole) |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Var(_) => m |> add
       | Quote(x) => m |> add_quote(x)
       | Parens(e) => m |> go(Exp(e), ~sort) |> add
@@ -435,7 +435,7 @@ and drv_to_info_map =
       }
     | Pat(pat) =>
       switch (pat.term) {
-      | Hole(hole) => m |> go_hole(hole) |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       | Parens(p) => m |> go_pat(p) |> add
@@ -446,7 +446,7 @@ and drv_to_info_map =
       }
     | Typ(ty) =>
       switch (ty.term) {
-      | Hole(hole) => m |> go_hole(hole) |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       | Parens(t) => m |> go_typ(t) |> add
@@ -461,21 +461,39 @@ and drv_to_info_map =
       }
     | TPat(tp) =>
       switch (tp.term) {
-      | Hole(hole) => m |> go_hole(hole) |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       }
     };
   }
-  /* What is quoted in the parts of a malformed term is read too. */
-  and go_hole = (hole: DrvTermBase.type_hole, m) =>
+  /* What is quoted in the parts of a malformed term is read too. An expression
+     among them is taken to be of the sort of the place, SORT, where that is one
+     that expressions have: a judgement, a context or a proposition too. */
+  and go_hole = (hole: DrvTermBase.type_hole, m, ~sort: DrvSort.t) =>
     switch (hole) {
     | MultiHole(parts) =>
+      let sort_of = (part: Drv.Any.t) =>
+        switch (part) {
+        | Exp(_) =>
+          switch (sort) {
+          | Jdmt
+          | Ctx
+          | Prop
+          | Exp => sort
+          | Pat
+          | Typ
+          | TPat => Exp
+          }
+        | Pat(_)
+        | Typ(_)
+        | TPat(_) => Drv.Any.sort(part)
+        };
       List.fold_left(
-        ~f=(m, part) => m |> go(part, ~sort=Drv.Any.sort(part)),
+        ~f=(m, part) => m |> go(part, ~sort=sort_of(part)),
         ~init=m,
         parts,
-      )
+      );
     | AbbrNotVar
     | AbbrNotFound
     | AbbrNotDrvTerm
