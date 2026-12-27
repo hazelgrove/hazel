@@ -195,7 +195,7 @@ let quote_left_open = (text: string): bool => {
 };
 
 /* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
-   an infix operator that no parentheses hold together. KNOWN FAILURE of #2888:
+   an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
    `^^probe(x + 1) * 2` loads as `x + 1 * 2`, with the probe on all of it, as
    both readers take a saved probe for a mark on what is written, and not for
    parentheses (Segment.probe_argument). The editor writes
@@ -540,7 +540,7 @@ let random_texts = {
   let loads = QuickAndSlow.aim(~minimum=7000, "load fast");
   let not_landed = QuickAndSlow.aim("parse, and are left to the editor");
   let gives_up = QuickAndSlow.aim("are left to the editor by the grammar");
-  let excused = QuickAndSlow.aim("excused from one property");
+  let excused = QuickAndSlow.aim("excused from a property");
   QuickAndSlow.law(
     ~quick=10,
     ~count=20000,
