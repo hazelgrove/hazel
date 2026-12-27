@@ -254,6 +254,17 @@ let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
   );
 };
 
+/* Settle.keep_argument may still group an operator's operands when a
+   tighter operator arrives. Keep that range together. A single operand
+   or a probe inside an already closed tile cannot span a cut here. */
+let open_probe = (z: Zipper.t) =>
+  !List.is_empty(z.refractors.manuals)
+  && List.exists(fst(z.relatives.siblings), ~f=p =>
+       !Piece.is_secondary(p)
+       && !Piece.is_convex(p)
+       && Zipper.has_manual(z, Piece.id(p))
+     );
+
 /* The last place for a cut in the left siblings: the settled pieces, and the
    zipper without them. None if there is none, or no piece before it. */
 let split_settled =
@@ -328,6 +339,7 @@ let split_settled =
     };
   switch (z.relatives) {
   | { ancestors: [_, ..._], _ } => None
+  | { ancestors: [], _ } when open_probe(z) => None
   | { ancestors: [], siblings: (l, r) } =>
     switch (
       go(
