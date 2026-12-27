@@ -2020,43 +2020,46 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   List.rev(parts^) @ literals @ fewer;
 };
 
-/* QCheck shrinks outside the handler that reports the failing program.
-   If statics itself failed, keep the original counterexample. */
-let shrink = (exp: Exp.t, yield) =>
-  switch (StandaloneProgram.statics_and_elab(exp)) {
-  | exception _ => ()
-  | (info_map, elab) =>
-    let errors = error_count(info_map);
-    /* A recursive call whose argument or condition is replaced may go on for
-       ever, which is another failure than the one that is made smaller. */
-    let may_not_end = !ends(elab);
-    let is_as_good = shrunk => {
-      switch (StandaloneProgram.statics_and_elab(shrunk)) {
-      | exception _ => false
-      | (info_map, elab) =>
-        error_count(info_map) <= errors && (may_not_end || ends(elab))
-      };
+/* QCheck shrinks outside its exception handler. If statics raised,
+   keep only candidates on which it still raises. */
+let shrink = (exp: Exp.t, yield) => {
+  let checked = e =>
+    Option.try_with(() => StandaloneProgram.statics_and_elab(e));
+  let original = checked(exp);
+  let info_map =
+    Option.value_map(original, ~default=Statics.Map.empty, ~f=fst);
+  let errors = error_count(info_map);
+  /* A recursive call whose argument or condition is replaced may go on for
+     ever, which is another failure than the one that is made smaller. */
+  let may_not_end = Option.exists(original, ~f=((_, elab)) => !ends(elab));
+  let is_as_good = shrunk =>
+    switch (original, checked(shrunk)) {
+    | (None, None) => true
+    | (Some(_), Some((map, elab))) =>
+      error_count(map) <= errors && (may_not_end || ends(elab))
+    | (None, Some(_))
+    | (Some(_), None) => false
     };
-    let all = ref([]);
-    let f_exp = (continue, e: Exp.t) => {
-      all := [e, ...all^];
-      continue(e);
-    };
-    ignore(Exp.map_term(~f_exp, exp));
-    List.iter(List.rev(all^), ~f=e =>
-      List.iter(
-        smaller(info_map, e),
-        ~f=smaller => {
-          let f_exp = (continue, e': Exp.t) =>
-            phys_equal(e, e') ? smaller : continue(e');
-          let shrunk = Exp.map_term(~f_exp, exp);
-          if (is_as_good(shrunk)) {
-            yield(shrunk);
-          };
-        },
-      )
-    );
+  let all = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    all := [e, ...all^];
+    continue(e);
   };
+  ignore(Exp.map_term(~f_exp, exp));
+  List.iter(List.rev(all^), ~f=e =>
+    List.iter(
+      smaller(info_map, e),
+      ~f=smaller => {
+        let f_exp = (continue, e': Exp.t) =>
+          phys_equal(e, e') ? smaller : continue(e');
+        let shrunk = Exp.map_term(~f_exp, exp);
+        if (is_as_good(shrunk)) {
+          yield(shrunk);
+        };
+      },
+    )
+  );
+};
 
 let show =
   Fn.compose(
