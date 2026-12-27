@@ -916,6 +916,11 @@ let nameless_module =
      ])
   |> List.append([
        line(
+         "two names for a declared module",
+         "type S = { module A B : {} } in 1",
+         Unread(["Broken expression"]),
+       ),
+       line(
          "a hole for a declared module's name",
          "type S = { module ? : Int } in ()",
          Runs("()"),
