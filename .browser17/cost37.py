@@ -359,14 +359,23 @@ if(globalThis.__identity37 && EX[1]===1 && raw37[1][0]===16){
   if(old37 && XD(old37.term[2],raw37[2]) && XD(old37.term[1][1],raw37[1][1]) &&
       !XD(old37.term[1][2],rhs37)){
     stats37.changed++;
-    var aa37=right37,bb37=old37.right;
+    // The cursor sits inside the RHS of the outer let. The sibling
+    // sequence after that tile is in the parent's zipper frame.
+    var frame37=parent37&&parent37[1], prior37=old37.parent&&old37.parent[1];
+    var aa37=frame37&&frame37[2][2],bb37=prior37&&prior37[2][2];
+    stats37.frame=!!frame37;
+    stats37.prior=!!prior37;
+    stats37.outer=!!(parent37&&old37.parent&&parent37[2]===old37.parent[2]);
+    stats37.right=!!aa37;
+    stats37.tile=!!(frame37&&prior37&&XD(frame37[1],prior37[1]));
+    stats37.sibling=!!(aa37&&bb37&&aa37[1]===bb37[1]);
     for(var walk37=0;walk37<16&&aa37&&bb37&&aa37!==bb37;walk37++){
       if(!XD(aa37[1],bb37[1]))break;
       aa37=aa37[2];bb37=bb37[2]
     }
     if(aa37 && aa37===bb37)stats37.shared++;
-    if(old37.parent===parent37)stats37.parent++;
-    if(aa37 && aa37===bb37 && parent37===old37.parent){
+    if(stats37.outer && stats37.tile && XD(frame37[2][1],prior37[2][1]))stats37.parent++;
+    if(aa37 && aa37===bb37 && stats37.parent){
       var probe37=aa37;
       for(var idx37=0;idx37<16&&probe37;idx37++)probe37=probe37[2];
       if(probe37){
