@@ -63,8 +63,6 @@ let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) =>
 /* A handler runs inside the browser's event, so past this it is dropped. */
 let handler_step_limit = 100000;
 
-let is_value = d => ValueChecker.is_value(~finished=true, d);
-
 /* The msg a payload event makes: the handler applied to the payload. A
    handler that loops would freeze the editor, so one that runs past
    handler_step_limit makes none. Nor does one that fails: a failure does
@@ -80,7 +78,7 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
         Exp.ap(Forward, handler, payload),
       )
     ) {
-    | LimitedCompleted((msg, _)) when is_value(msg) => Ok(msg)
+    | LimitedCompleted((msg, _)) when ValueChecker.is_value(msg) => Ok(msg)
     | LimitedCompleted(_) =>
       Error("its result is not a value: a hole or an error is in it")
     | StepLimitExceeded =>
@@ -110,7 +108,7 @@ let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
 /* A payload-less handler is itself the msg, sent only when it is a value:
    a hole or an error hole there is no msg any update can read. */
 let on_msg = (dom: t, h: DHExp.t) =>
-  if (is_value(h)) {
+  if (ValueChecker.is_value(h)) {
     dispatch(dom, h);
   } else {
     prerr_endline(

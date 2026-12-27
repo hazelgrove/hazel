@@ -803,6 +803,39 @@ let invalid_type_name =
     },
   );
 
+let signature_module_item =
+  Alcotest.test_case(
+    "a module that a signature declares",
+    `Quick,
+    () => {
+      let info_map =
+        info_map_of("type S = { module M : { let x : Int } } in 1");
+      let groups =
+        Id.Map.data(info_map)
+        |> List.filter_map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoSig({ cls: Sig(SigModule), _ }) =>
+               switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+               | Doc(d) =>
+                 Some(Web.ExplainThisForm.show_group_id(d.group.id))
+               | Prose(_)
+               | Markdown(_)
+               | NoDoc
+               | DrvSyntax(_) => None
+               }
+             /* Only the module item is of interest. */
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=String.compare);
+      Alcotest.(check(list(string)))(
+        "its documentation",
+        ["SigModuleDecl"],
+        groups,
+      );
+    },
+  );
+
 /* Which doc groups the corpus actually reaches. A golden fingerprint only
    guards the docs it visits, so the reached set is asserted exactly: losing
    coverage fails rather than going quiet, and "not covered" stays
@@ -1771,6 +1804,24 @@ let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "A folded binder is explained as a variable", `Quick, () =>
+      List.iter(
+        [
+          ("fun ^^fold(x) -> x", "FunctionExp"),
+          ("let ^^fold(x) = 1 in x", "LetExp"),
+        ],
+        ~f=((src, form)) =>
+        Alcotest.(check(bool))(
+          src,
+          true,
+          String.is_substring(
+            doc_fingerprint(src),
+            ~substring="(" ++ form ++ " Var)",
+          ),
+        )
+      )
+    ),
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case(
       "a parenthesized binder is explained as what it holds",
@@ -1807,6 +1858,7 @@ let tests = (
     pairing_case,
     parameterized_types_vdom_case,
     invalid_type_name,
+    signature_module_item,
     ...type_name_cases @ List.map(~f=golden_case, corpus),
   ],
 );

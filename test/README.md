@@ -7,6 +7,37 @@ This directory contains the test suite for the Hazel project.
 - **Test Framework:** [Alcotest](https://github.com/mirage/alcotest)
 - **Execution:** Tests are run via `make` commands or the `run_tests` script.
 
+## Random Programs and Edits
+
+A property-based law about programs that run draws them from `Programs.re`: well
+typed programs that end, with options for what a law must leave out or wants
+besides, and smaller ones when it fails. `ProgramEdits.re` edits any program as
+a person does, ids kept, and puts probes on it. If a law misses a fault as no
+program or edit has the shape, add the shape there: every law gains it.
+`QCheck_Util.arb_exp` draws expressions of all forms, most of them ill typed.
+
+The specialized generators keep inputs or relationships that these laws need.
+
+- `Test_RoundtripFuzz` draws editing actions on segments. `ProgramEdits` works
+  on terms.
+- `Test_ImplicitQuantificationLaws` shares `Quantified` with `Programs`.
+  Its laws need the explicit and implicit forms of a definition.
+- `Test_LabelSoundness` draws related programs with labels or types changed.
+  `Test_LabeledLiteral` knows which labels a literal should be refused for
+  in expression and pattern positions.
+- `Test_Evaluator_ListTypes` hides parts of element types with `?`.
+  `Test_Evaluator_Casts` draws chains of casts through `?` and values that
+  fit or fail them, using `Test_Statics_TypeEquality`.
+- `Test_Stepper_TypeNames` forces type variables and aliases to compete
+  for the names `a` and `b`. `TypeScopes` tracks what a type name refers to,
+  including in propositions. `Test_Statics_AlphaRenaming` draws paired
+  renamings and free type names at risk of capture.
+- `Test_Statics_Let` draws recursive groups and partly annotated labeled
+  programs, including ill-typed ones, to compare passes of the checker.
+  `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
+- `Test_Statics_ElabTypes` reads the type from the elaborated term for an
+  exact comparison. The general elaboration law checks consistency.
+
 ## How to Run Tests
 
 ### 1. Using Make
@@ -192,6 +223,9 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   quadratic, and often most of a test's time.
 - `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
   all in the slow one, which can also draw cases of its own (`~slow_cases`).
+  The full run ends with a line for each law showing how many cases it tried
+  and how many reached what the law is about (its `aims`). Look at it when
+  you change a generator.
 - A check that a shared helper makes on the programs of many tests adds up over
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.

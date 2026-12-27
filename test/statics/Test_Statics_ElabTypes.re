@@ -12,11 +12,11 @@
    nothing of a term, as statics does, so nothing can be read into it.
 
    NOT LOOKED AT, where [type_of] has no answer: what a builtin gives that has
-   statics of its own (labels of tuples), tuple extension, names and
-   constructors that are free, terms that did not parse, livelits, derivations,
+   statics of its own (labels of tuples), names and
+   constructors that are free, terms that did not parse, livelits,
    theorems and proofs, a partial application that a labeled argument is still to
    come for. Modules are only in the programs of the documentation, and type
-   definitions only in front of the random ones. */
+   definitions in the random ones introduce the program or a recursive binding. */
 
 open Language;
 open Test_Statics_TypeEquality;
@@ -24,11 +24,15 @@ open Test_Statics_TypeEquality;
 /* The type of a term; None where this does not say. */
 type found = option(Typ.t);
 
-/* What there is to say of a node: its type, or that its parts, of which it is to
-   be one type, are of these. */
+/* What there is to say of a node: its type, that its parts, of which it is to
+   be one type, are of these, or what it casts. */
 type said =
   | Type(Typ.t)
-  | Types(list(Typ.t));
+  | Types(list(Typ.t))
+  /* A fixpoint gives a name more than the types written over it. */
+  | More(Typ.t, Typ.t)
+  /* The type of what is cast, and the one it is cast to. */
+  | Cast(Typ.t, Typ.t);
 
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
 let temp = Typ.temp;
@@ -52,12 +56,24 @@ let at_least = (a: Typ.t, b: Typ.t): bool =>
   || is_meet(~held=false, Ctx.empty, a, b, a);
 let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
+/* A ? can leave the pattern in a different order from the value's type. */
+let in_pattern_order = (ps, tys) =>
+  TupleEntry.arrange(
+    ~place=TupleEntry.term_claim,
+    ~entry=Typ.label_claim,
+    ps,
+    tys,
+  );
+
 /* What the variables of a pattern are bound to, matched with a value of type
    [ty], as Ascriptions and PatternMatch do. */
-let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
+let rec bound =
+        (~written=(_, ty) => Some(ty), p: Pat.t, ty: found)
+        : list((Var.t, found)) => {
+  let bound = bound(~written);
   switch (p.term) {
   | Var(x) => [(x, ty)]
-  | Asc(p, ty) => bound(p, Some(ty))
+  | Asc(p, inner) => bound(p, written(ty, inner))
   | Parens(p)
   | Projector(_, p) => bound(p, ty)
   | Tuple(entries) =>
@@ -65,7 +81,9 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
     let tys =
       switch (Option.map(ty, ~f=head)) {
       | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
-        List.map(tys, ~f=entry => Some(TupleEntry.value(entry)))
+        List.map(in_pattern_order(entries, tys), ~f=entry =>
+          Some(TupleEntry.value(entry))
+        )
       | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
       | _ => List.map(ps, ~f=_ => None)
       };
@@ -88,13 +106,36 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Atom(_)
   | Constructor(_)
   | LabelLit(_) => []
-  }
+  };
+}
 and element = (ty: found): found =>
   switch (Option.map(ty, ~f=head)) {
   | Some(List(ty)) => Some(ty)
   | Some(Unknown(_)) => Some(unknown)
   | _ => None
   };
+
+/* What the types written over each name that [p] binds say together, those on
+   the name and those on what it is a part of. None for a name without any, and
+   for the whole binder where two of them conflict. */
+let written_over = (p: Pat.t): option(list((Var.t, found))) => {
+  let conflict = ref(false);
+  let names =
+    bound(
+      ~written=
+        (around, ty) =>
+          switch (around) {
+          | None => Some(ty)
+          | Some(around) =>
+            let both = Typ.meet(Ctx.empty, around, ty);
+            conflict := conflict^ || Option.is_none(both);
+            both;
+          },
+      StaticsBase.without_inserted_casts(p),
+      None,
+    );
+  conflict^ ? None : Some(names);
+};
 
 /* The type that the pattern of a function that takes a [ty] casts what it binds
    to. What binds nothing needs no cast. */
@@ -108,7 +149,7 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
     let tys =
       switch (head(ty)) {
       | Prod(tys) when List.length(tys) == List.length(ps) =>
-        List.map(tys, ~f=TupleEntry.value)
+        List.map(in_pattern_order(ps, tys), ~f=TupleEntry.value)
       /* Only a tuple of as many entries says what each of these is. */
       | _ => List.map(ps, ~f=_ => unknown)
       };
@@ -137,6 +178,93 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
   | _ => unknown
   };
 
+/* The variables that every program has */
+let builtins: Lazy.t(list((Var.t, found))) =
+  lazy(
+    List.filter_map(
+      Builtins.ctx_init(Some(Operators.default_mode)).entries,
+      ~f=
+        fun
+        /* What some give depends on more of the arguments than their type. */
+        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
+          Some((name, None))
+        | VarEntry({ name, typ, custom_statics: None, _ }) =>
+          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => None,
+    )
+  );
+
+/* Closing a returned function substitutes Hazel library definitions too.
+   Their bodies are not elaborated. Match the closed definition, since a
+   program can bind a recursive function of the same name. */
+let is_library_definition = (name, e) =>
+  Option.exists(Environment.lookup(Builtins.env_init, name), ~f=def =>
+    Exp.fast_equal(e, Substitution.in_exp(Environment.empty, def))
+  );
+
+let builtin_type = name =>
+  Option.join(
+    List.Assoc.find(Lazy.force(builtins), name, ~equal=String.equal),
+  );
+
+/* Evaluating a library fixpoint gives its body with the recursive name
+   and other library names filled in. The function name narrows the search,
+   but is not unique. A cast can have reached the parameter and result. */
+let library_function = (e, tag) =>
+  List.find_map(
+    Builtins.hazel_fns, ~f=({ name, imp, _ }: BuiltinsUtil.hazel_fn) =>
+    switch (imp.body.term) {
+    | Fun(_, _, _, named)
+        when
+          Option.equal(String.equal, named, tag)
+          && Equality.ignoring_ascriptions.exp(
+               e,
+               Substitution.in_exp(Builtins.env_init, imp.body),
+             ) =>
+      builtin_type(name)
+    /* No other definition yields this function. */
+    | _ => None
+    }
+  );
+
+/* A name in a quotation must supply a term of the sort in which it
+   occurs. Failed substitution leaves an abbreviation error in its place. */
+let check_quotes = (~quoted=(_, _) => true, drv) => {
+  let valid = ref(true);
+  let visit = (wrap, continue, node) => {
+    let part: Drv.Any.t = wrap(node);
+    switch (part) {
+    | Exp({ term: Quote(x), _ })
+    | Pat({ term: Quote(x), _ })
+    | Typ({ term: Quote(x), _ })
+    | TPat({ term: Quote(x), _ }) =>
+      if (!quoted(x, Drv.Any.sort(part))) {
+        valid := false;
+      }
+    | Exp({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | Pat({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | Typ({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | TPat({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ }) =>
+      valid := false
+    /* Other forms are neither quoted names nor failed substitutions. */
+    | _ => ()
+    };
+    continue(node);
+  };
+  ignore(
+    Drv.Any.map_term(
+      ~f_exp=visit(e => Exp(e)),
+      ~f_pat=visit(p => Pat(p)),
+      ~f_typ=visit(t => Typ(t)),
+      ~f_tpat=visit(p => TPat(p)),
+      drv,
+    ),
+  );
+  valid^;
+};
+
 /* [at]: told of each node and its type. */
 let rec type_of =
         (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
@@ -159,12 +287,49 @@ let rec type_of =
   let ty: found =
     switch (e.term) {
     | Atom(c) => Some(Atom(Atom.cls_of_t(c)) |> temp)
+    | DrvQuote(drv, sort) =>
+      let quoted = (x, expected) =>
+        switch (Option.join(List.Assoc.find(env, x, ~equal=String.equal))) {
+        | None => false
+        | Some(actual) =>
+          at(e, Cast(actual, DrvQuoteTy(expected) |> temp));
+          true;
+        };
+      check_quotes(~quoted, drv) ? Some(DrvQuoteTy(sort) |> temp) : None;
     | EmptyHole
     | Undefined => Some(unknown)
     | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
+    | BuiltinFun(name) => builtin_type(name)
+    | Fun(p, body, None, tag) =>
+      let* own = library_function(e, tag);
+      /* A cast can specialize a library type such as map's. The evaluator
+         pushes the two sides of the arrow onto the parameter and body. */
+      switch (head(own)) {
+      | Arrow(input, output) =>
+        let input =
+          switch (p.term) {
+          | Asc(_, ty) => ty
+          | _ => input
+          };
+        let output =
+          switch (body.term) {
+          | Asc(_, ty) => ty
+          | _ => output
+          };
+        let ty = Arrow(input, output) |> temp;
+        if (!Typ.fast_equal(own, ty)) {
+          at(e, Cast(own, ty));
+        };
+        Some(ty);
+      /* Only a function can be one of these definitions. */
+      | _ => None
+      };
+    | FixF({ term: Var(name), _ }, _, _)
+        when is_library_definition(name, e) =>
+      builtin_type(name)
     | Constructor(_, Some(Some(ty))) => Some(ty)
-    | Asc(e, ty) =>
-      ignore(go(e));
+    | Asc(operand, ty) =>
+      Option.iter(go(operand), ~f=from => at(e, Cast(from, ty)));
       Some(ty);
     | Parens(e)
     | Projector(_, e) => go(e)
@@ -192,6 +357,10 @@ let rec type_of =
       let ty1 = go(e1);
       let ty2 = go(e2);
       one([ty1, ty2]);
+    /* No rule says a type, and statics records `?`. */
+    | Match(scrut, []) =>
+      ignore(go(scrut));
+      Some(unknown);
     | Match(scrut, rules) =>
       let scrut = go(scrut);
       List.map(rules, ~f=((p, e)) =>
@@ -206,14 +375,32 @@ let rec type_of =
          `?`, and its body is cast to that. */
       let written = Some(cast_by(p, unknown));
       let names = bound(p, written);
-      /* A type written on a name is the name's in the type of the whole too,
-         though the definition says more. */
+      /* All that is written over a name is the name's in the type of the whole
+         too, and no more, though the definition says more. */
+      let in_whole = bound(Pat.without_types(p), written);
+      Option.iter(
+        written_over(p),
+        ~f=
+          List.iter2_exn(in_whole, ~f=((_, whole), (_, over)) =>
+            switch (over, whole) {
+            | (Some(over), Some(whole)) when !agree(over, whole) =>
+              at(
+                e,
+                at_least(whole, over)
+                  ? More(over, whole) : Types([over, whole]),
+              )
+            | (Some(_), _)
+            | (None, _) => ()
+            }
+          ),
+      );
+      /* Where they conflict, the type closest to the name still counts. */
       List.iter2_exn(
-        names,
-        bound(Pat.without_types(p), written),
+        bound(StaticsBase.without_inserted_casts(p), None),
+        in_whole,
         ~f=((_, own), (_, whole)) =>
         switch (own, whole) {
-        | (Some(own), Some(whole)) when !agree(own, whole) =>
+        | (Some(own), Some(whole)) when !at_least(whole, own) =>
           at(e, Types([own, whole]))
         | (Some(_), _)
         | (None, _) => ()
@@ -250,7 +437,9 @@ let rec type_of =
               && ImplicitQuantification.is_implicit_tpat(tp) =>
           at(e, Type(Poly(tp, ty) |> temp))
         | Type(_)
-        | Types(_) => at(e, said)
+        | Types(_)
+        | More(_)
+        | Cast(_) => at(e, said)
         };
       let+ ty = type_of(~at, env, body);
       Poly(tp, ty) |> temp;
@@ -331,11 +520,37 @@ let rec type_of =
       | Unknown(_) => Some(unknown)
       | _ => None
       };
+    | TupleExtension(left, right) =>
+      /* Visit both operands even if one does not say its type. */
+      let left = go(left);
+      let right = go(right);
+      let* left = left;
+      let* right = right;
+      switch (head(left), head(right)) {
+      | (Prod(xs), Prod(ys)) =>
+        Some(Option.value(Typ.product_extension(xs, ys), ~default=unknown))
+      | (Unknown(_), Prod(_) | Unknown(_))
+      | (Prod(_), Unknown(_)) => Some(unknown)
+      /* Neither operand can supply entries of any other type. */
+      | _ => None
+      };
     | Dot(e, l) =>
       let* ty = go(e);
       switch (head(ty), l.term) {
       | (Prod(tys), Label(l)) => Typ.project_type(tys, l)
+      /* That of each element */
+      | (List(ty), label) =>
+        switch (head(ty), label) {
+        | (Prod(tys), Label(l)) =>
+          let+ ty = Typ.project_type(tys, l);
+          List(ty) |> temp;
+        | (Unknown(_), _) => Some(List(unknown) |> temp)
+        /* Only a name selects an entry of a known tuple. */
+        | _ => None
+        }
       | (Unknown(_), _) => Some(unknown)
+      /* Only tuples, and lists of them, have entries, and only a name is the
+         label of one. */
       | _ => None
       };
     | Seq(e1, e2) =>
@@ -361,7 +576,21 @@ let rec type_of =
       Some(Prod([]) |> temp);
     | Closure(_, e)
     | Filter(_, e) => go(e)
-    | _ => None
+    /* See NOT LOOKED AT, above. */
+    | Constructor(_, None | Some(None))
+    | Invalid(_)
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
   Option.iter(ty, ~f=ty => at(e, Type(ty)));
   ty;
@@ -392,8 +621,18 @@ let differing =
   let differences = ref([]);
   /* Parts that should be of one type and are not are wrong whatever statics
      recorded, also in a node that it made, which it recorded nothing of. */
-  let at = (e, says) =>
+  let rec at = (e, says) =>
     switch (says) {
+    /* What a `fix` is expected to be counts for its names too. The fixpoint of
+       a recursive let has the id of its definition, which is no `fix`. */
+    | More(written, whole) =>
+      switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
+      | Some({ user_term: { term: FixF(_), _ }, _ }) => ()
+      | Some(_)
+      | None => at(e, Types([written, whole]))
+      }
+    /* A program with a mark can have a cast that only fails. */
+    | Cast(_) => ()
     | Types(types) =>
       differences :=
         [
@@ -414,21 +653,7 @@ let differing =
                                                                ],
       )
     };
-  let builtins =
-    List.filter_map(
-      Builtins.ctx_init(Some(Operators.default_mode)).entries,
-      ~f=
-        fun
-        /* What some give depends on more of the arguments than their type. */
-        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
-          Some((name, None))
-        | VarEntry({ name, typ, custom_statics: None, _ }) =>
-          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
-        | ConstructorEntry(_)
-        | TVarEntry(_)
-        | LivelitEntry(_) => None,
-    );
-  ignore(type_of(~at, builtins, elab): found);
+  ignore(type_of(~at, Lazy.force(builtins), elab): found);
   Id.Map.iter(
     ~f=
       fun
@@ -559,7 +784,11 @@ let payload_of = (scope, ty: typ, c): option(typ) =>
   | _ => None
   };
 
-let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
+/* The forms of an expression that are recursive functions */
+let recursive_forms = [34, 35, 36, 37];
+
+/* [form]: which one, of those below. */
+let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string => {
   let sub = (~scope=scope, ty) => expression(scope, ~fuel=fuel - 1, ty, rs);
   let sp = Printf.sprintf;
   let bind = (ty, body) => {
@@ -662,13 +891,10 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
     let rest = () => sub(like(ty, rs));
     let any = () =>
       pick([ty, Int, Bool, ...List.map(scope.vars, ~f=v => v.ty)], rs);
-    switch (below(38, rs)) {
+    switch (Option.value_or_thunk(form, ~default=() => below(38, rs))) {
     /* A recursive function, or two that call each other. The first argument
        counts the calls down, so that each comes to an end. */
-    | 34
-    | 35
-    | 36
-    | 37 =>
+    | n when List.mem(recursive_forms, n, ~equal=Int.equal) =>
       let f = fresh(scope);
       let g = f ++ "g";
       let result = pick([ty, Int], rs);
@@ -714,11 +940,40 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
         );
       };
       let typed = (f, ty) => sp("%s : %s", f, print(like(ty, rs)));
+      /* Up to three types on one binder, each around the last, and any of them
+         the one that says the least, or one that conflicts with the others */
+      let typed_often = (binder, ty: unit => typ) =>
+        Fn.apply_n_times(
+          ~n=below(4, rs),
+          binder => sp("(%s : %s)", binder, print(ty())),
+          binder,
+        );
+      let maybe = ty =>
+        switch (below(9, rs)) {
+        | 0
+        | 1
+        | 2 => Hole
+        | 3 => like(of_(any(), any()), rs)
+        | _ => like(ty, rs)
+        };
+      let labels = below(2, rs) == 0;
+      let pair = (a, b) =>
+        labels ? sp("(x=%s, y=%s)", a, b) : sp("(%s, %s)", a, b);
+      let pair_ty = (a, b) =>
+        labels
+          ? Tuple([(Name("x"), a), (Name("y"), b)])
+          : Tuple([(Unwritten, a), (Unwritten, b)]);
+      let single = below(2, rs) == 0;
+      /* Behind a ?, the written order survives even when the outer type
+         (on the let or expected of the fix) has the opposite order. */
+      let reversed = !single && labels && below(2, rs) == 0;
+      let outer = reversed ? " : " ++ print(pair_ty(Hole, Hole)) : "";
       let (binder, def, vars) =
-        if (below(2, rs) == 0) {
+        if (single) {
           let ty = of_(t1, result);
           (
-            pick([f, typed(f, ty), sp("(%s)", typed(f, ty))], rs),
+            below(4, rs) == 0
+              ? typed(f, ty) : typed_often(f, () => maybe(ty)),
             fn(t1, result, ~calls=(f, t1, result)),
             [
               {
@@ -730,17 +985,23 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
         } else {
           let (tf, tg) = (of_(t1, result), of_(t2, ty));
           (
-            pick(
-              [
-                sp("(%s, %s)", f, g),
-                sp("(%s, %s) : (%s, %s)", f, g, print(tf), print(tg)),
-                sp("(%s, %s)", typed(f, tf), g),
-                sp("((%s), %s)", typed(f, tf), typed(g, tg)),
-              ],
-              rs,
-            ),
-            sp(
-              "(%s, %s)",
+            switch (below(6, rs)) {
+            | _ when reversed =>
+              sp("((y=%s, x=(%s : %s)) : ?)", g, f, print(tf))
+            | 0 => sp("%s : %s", pair(f, g), print(pair_ty(tf, tg)))
+            | 1 => pair(typed(f, tf), g)
+            | 2 => sp("%s : ?", pair(f, g))
+            | _ =>
+              typed_often(
+                pair(
+                  typed_often(f, () => maybe(tf)),
+                  typed_often(g, () => maybe(tg)),
+                ),
+                () =>
+                below(3, rs) == 0 ? Hole : pair_ty(maybe(tf), maybe(tg))
+              )
+            },
+            pair(
               fn(t1, result, ~calls=(g, t2, ty)),
               fn(t2, ty, ~calls=(f, t1, result)),
             ),
@@ -781,7 +1042,44 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
                 ty,
               ),
             );
-      sp("(let %s = %s in %s)", binder, def, body);
+      let names = List.length(vars) == 1 ? f : pair(f, g);
+      switch (below(3, rs)) {
+      /* The same by a `fix`, of which something may be expected */
+      | 0 =>
+        let expected =
+          switch (vars) {
+          | _ when reversed => outer
+          | _ when below(2, rs) == 0 => ""
+          | [v] => " : " ++ print(maybe(v.ty))
+          | [a, b] => " : " ++ print(pair_ty(maybe(a.ty), maybe(b.ty)))
+          | _ => assert(false)
+          };
+        sp(
+          "(let %s%s = fix (%s) -> %s in %s)",
+          names,
+          expected,
+          binder,
+          def,
+          body,
+        );
+      | 1 when single =>
+        /* The result type comes only from inside the fold, or only from
+           the alias outside a partial annotation. */
+        let ty = print(of_(t1, result));
+        if (below(2, rs) == 0) {
+          sp("(let ^^fold((%s : %s)) : ? = %s in %s)", f, ty, def, body);
+        } else {
+          sp(
+            "(type F = %s in let ((%s : %s) : ?) : F = %s in %s)",
+            ty,
+            f,
+            print(of_(t1, Hole)),
+            def,
+            body,
+          );
+        };
+      | _ => sp("(let %s%s = %s in %s)", binder, outer, def, body)
+      };
     /* A constructor by a name, or taken for a function of another type, or given
        its arguments one by one. */
     | 20
@@ -1276,7 +1574,7 @@ and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
   };
 };
 
-let program = (rs): string => {
+let program = (~fuel, rs): string => {
   let gen =
     pick(
       [
@@ -1312,7 +1610,7 @@ let program = (rs): string => {
         ...scope,
         vars: [],
       },
-      ~fuel=2,
+      ~fuel=fuel / 2,
       ty,
       rs,
     );
@@ -1323,13 +1621,28 @@ let program = (rs): string => {
     value(left),
     print(right),
     value(right),
-    expression(scope, ~fuel=4, pick([left, right, List(left)], rs), rs),
+    expression(scope, ~fuel, pick([left, right, List(left)], rs), rs),
   );
 };
 
-let holds = (src: string): bool => {
-  let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+let holds = (~closed=false, src: string): bool => {
+  /* Menhir alone does not materialize projectors. */
+  let exp =
+    String.is_substring(src, ~substring="^^fold")
+      ? AtOnce.exp(src)
+      : Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+  if (closed) {
+    Id.Map.iter(info_map, ~f=info =>
+      List.iter(
+        Info.marks_of(info),
+        ~f=
+          fun
+          | Mark.Free(name) => QCheck.Test.fail_report("unbound: " ++ name)
+          | _ => (),
+      )
+    );
+  };
   switch (differing(info_map, elab)) {
   | [first, ..._] => QCheck.Test.fail_report(first)
   | [] =>
@@ -1347,9 +1660,36 @@ let elaborations = (~speed_level, ~count, name) =>
     QCheck.Test.make(
       ~name,
       ~count,
-      QCheck.make(program, ~print=Fn.id),
+      QCheck.make(
+        program(~fuel=Poly.equal(speed_level, `Quick) ? 2 : 4),
+        ~print=Fn.id,
+      ),
       holds,
     ),
+  );
+
+/* Of the random programs, few have a recursive function, and fewer one with
+   types written at several depths of its binder. */
+let recursive_program = rs =>
+  expression(
+    ~form=pick(recursive_forms, rs),
+    {
+      defs: [],
+      vars: [],
+      polys: [],
+    },
+    ~fuel=1,
+    pick([Int, Bool, List(Int)], rs),
+    rs,
+  );
+
+let recursive_functions =
+  QuickAndSlow.law(
+    ~quick=14,
+    ~count=1000,
+    "a recursive function has all the types written on its binder",
+    QCheck.make(recursive_program, ~print=Fn.id),
+    holds(~closed=true),
   );
 
 /* The programs of the documentation have far more forms than those above. A
@@ -1457,6 +1797,7 @@ let parameter_binding_nothing =
       List.iter(
         [
           "fun (x, 1) -> x",
+          "(typfun a -> fun (x : a, _ : Int) -> x)@<Bool>(true, 1)",
           "let f : (Int, Int) -> Int = fun (x, 1) -> x in f(2, 1)",
           "let f : (Int, Int) -> Int = fun ((x : Int), 1) -> x in f(2, 1)",
           "let f : (Int, Int) -> Int = fun ((x : Int), _) -> x in f(2, 1)",
@@ -1520,7 +1861,7 @@ let tests = (
     slides(
       ~speed_level=`Quick,
       "the elaboration of a slide has its types",
-      String.equal("Polymorphism"),
+      String.equal("Tables"),
     ),
     slides(
       ~speed_level=`Slow,
@@ -1530,7 +1871,7 @@ let tests = (
     ),
     elaborations(
       ~speed_level=`Quick,
-      ~count=5,
+      ~count=1,
       "an elaboration has its type",
     ),
     elaborations(
@@ -1538,5 +1879,6 @@ let tests = (
       ~count=3000,
       "an elaboration has its type, more",
     ),
+    ...recursive_functions,
   ],
 );

@@ -5,6 +5,7 @@ module Info = StaticsBase.Info;
 type first_labels;
 let no_labels: first_labels;
 let first_labels: list(TupleEntry.t('e)) => first_labels;
+let first_of_labels: list(Label.t) => first_labels;
 /* How many of a tuple's entries repeat no label */
 let count_distinct: list(TupleEntry.t('e)) => int;
 /* The labels a tuple may have, in the order of its type and as a set */
@@ -59,7 +60,8 @@ let value_positions: Exp.t => list(Exp.t);
 let labeled_literal: Exp.t => option(list(TupleEntry.t(Exp.t)));
 /* The same for a tuple pattern with labels of its own */
 let labeled_pattern: Pat.t => option(list(TupleEntry.t(Pat.t)));
-/* Whether an expression is such a literal, or has one in a value position */
+/* Whether an expression is such a literal or a module that is written out, or
+   has one in a value position */
 let gives_labeled_literal: Exp.t => bool;
 /* The labels that are missing around such a literal for it to be of a type,
    outermost first, and the type expected within them. None if its own labels are
@@ -67,20 +69,14 @@ let gives_labeled_literal: Exp.t => bool;
 let labels_missing_around:
   (Ctx.t, Typ.t, list(TupleEntry.t('e))) =>
   option((list(LabeledTuple.label), Typ.t));
-/* A piece of a message the cursor inspector also shows: joined to text in
-   ErrorPrint, rendered with label styling in CursorInspector. */
-type message_part =
-  | Text(string)
-  | Label(LabeledTuple.label);
-
 let shape_mismatch_message:
   (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) =>
-  option(list(message_part));
+  option(list(Message.part));
 /* What to add to a message showing these types, `ana` the expected one if
    any, when they do not fit only because of entries that take no label. Shown
    (Typ.as_shown), such an entry reads as one that could take it. */
 let hidden_label_message:
-  (Ctx.t, ~ana: Typ.t=?, list(Typ.t)) => option(list(message_part));
+  (Ctx.t, ~ana: Typ.t=?, list(Typ.t)) => option(list(Message.part));
 /* Whether the labels a tuple repeats, marked themselves, already say why it
    does not fit `ana`, given how many entries are `written` and how many of
    them are `distinct`, those its type has */

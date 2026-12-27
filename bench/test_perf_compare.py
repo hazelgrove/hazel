@@ -57,7 +57,7 @@ class PerfCompare(unittest.TestCase):
         tools.mkdir()
         executable(prefix / "bin" / "dune", FAKE_DUNE)
         executable(tools / "opam", FAKE_OPAM)
-        executable(tools / "python3", "#!/bin/sh\n")  # the report
+        executable(tools / "python3", '#!/bin/sh\nif [ "$1" = -c ]; then exit 1; fi\n')
         self.env = dict(os.environ, OPAM_SWITCH_PREFIX=str(prefix), CI="1",
                         PATH=os.pathsep.join([str(prefix / "bin"), str(tools),
                                               os.environ["PATH"]]))
@@ -72,6 +72,12 @@ class PerfCompare(unittest.TestCase):
             for target in TARGETS:
                 bundle = self.head / "_perf/report/bundles" / side / f"{target}.bc.js"
                 self.assertTrue(bundle.is_file(), f"{side} {target}")
+
+    def test_time_checks_usage_before_load(self):
+        for args, status in (([], 2), (["--bogus", self.base], 2), ([self.base], 1)):
+            run = subprocess.run(["bash", self.head / "bench/perf-compare.sh", "--time", *args],
+                                 env=self.env, capture_output=True)
+            self.assertEqual(run.returncode, status, run.stderr)
 
     def test_runs_again_in_the_same_checkout(self):
         for _ in range(3):

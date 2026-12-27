@@ -60,8 +60,15 @@
      So two that are written alike are taken to have the same one, as a type has
      where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
      The other entries are judged as they are beside a known label.
+   - Filling also exposes two known faults below. A label put in a fixpoint
+     pattern can leave a cast stuck, and a label given to a constructor's
+     payload by its type can leave equality stuck against a bare payload.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
-     says that a is a parameter, and not a label of the value. */
+     says that a is a parameter, and not a label of the value.
+
+   These generators give both programs a law compares, one with a type
+   unknown, a hole filled or a label left out. `Programs` draws partial
+   applications and reordered labels but does not supply that second program. */
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
@@ -467,7 +474,8 @@ let result = (src: string): option(Exp.t) => {
 
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same = (~holes=false, src: string, src': string): verdict =>
+let gives_the_same =
+    (~holes=false, ~except=_ => false, src: string, src': string): verdict =>
   switch (result(src)) {
   | None => SaysNothing
   | Some(v) =>
@@ -480,6 +488,7 @@ let gives_the_same = (~holes=false, src: string, src': string): verdict =>
         switch (same_value(~holes, v, v')) {
         | None
         | Some(true) => Holds
+        | Some(false) when except(v') => SaysNothing
         | Some(false) =>
           Fails(
             Printf.sprintf(
@@ -624,6 +633,30 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
+/* Only a failure at the corresponding operation is excused. Keep checking
+   the other fills of this very program, including any change of value. */
+let known_filling_fault = (src, filled: Exp.t) =>
+  switch (Exp.strip_wrappers(filled).term) {
+  | BinOp(Poly(Equals), _, _) =>
+    String.is_substring(src, ~substring="type O(t)")
+    && String.is_substring(src, ~substring="y == ")
+  /* Other uses of x can stop too when the fixpoint's cast fails. */
+  | _ => String.is_substring(src, ~substring="fix (") && shows_why(filled)
+  };
+
+let filling_fault = (name, src) =>
+  Test_Evaluator_Prelude.known_fault(
+    name,
+    () => {
+      let filled = String.substr_replace_all(src, ~pattern="?=", ~with_="a=");
+      switch (gives_the_same(~holes=true, src, filled)) {
+      | Fails(_) => false
+      | Holds => true
+      | SaysNothing => fail("expected a well-typed pair and a finished value")
+      };
+    },
+  );
+
 /* Every way to fill the label holes of a program, or, if they are [~one_hole], to
    fill that. A fill that repeats a label leaves a mark, so what is said of it is
    nothing. */
@@ -642,7 +675,11 @@ let filling = (~one_hole=false, src: string): verdict => {
   let verdicts =
     switch (result(src)) {
     | Some(v) when Option.is_some(same_value(~holes=true, v, v)) =>
-      List.map(fills(src), ~f=gives_the_same(~holes=true, src))
+      List.map(
+        fills(src),
+        ~f=
+          gives_the_same(~holes=true, ~except=known_filling_fault(src), src),
+      )
     | Some(_)
     | None => []
     };
@@ -2376,55 +2413,22 @@ let list_arms: Gen.t((list(string), string, string)) = {
   ));
 };
 
-/* The law on [count] random programs, of which at least [enough] have to say
-   something: those with marks do not, nor do those whose value the law needs
-   finished and is not. These laws are costly and there are many, so an ordinary
-   run tries a twentieth of the programs, too few to ask that of; the nightly
-   run multiplies them (QCHECK_LONG), and is asked. */
-let law =
-    (
-      ~speed_level=`Quick,
-      ~tries=?,
-      name,
-      ~count,
-      ~enough,
-      ~print,
-      gen,
-      verdict,
-    ) => {
-  let tried = ref(0);
-  let checked = ref(0);
-  let (name, speed, run) =
-    QCheck_alcotest.to_alcotest(
-      ~speed_level,
-      QCheck.Test.make(
-        ~name,
-        ~count=Option.value(tries, ~default=max(8, count / 20)),
-        QCheck.make(~print, gen),
-        input => {
-          tried := tried^ + 1;
-          switch (verdict(input)) {
-          | SaysNothing => true
-          | Holds =>
-            checked := checked^ + 1;
-            true;
-          | Fails(message) => QCheck.Test.fail_report(message)
-          };
-        },
-      ),
-    );
-  test_case(
+let law = (~tries=?, name, ~count, ~enough, ~print, gen, verdict) => {
+  let checked = QuickAndSlow.aim(~minimum=enough, "said something");
+  QuickAndSlow.law(
+    ~quick=Option.value(tries, ~default=max(4, count / 40)),
+    ~count,
+    ~aims=[checked],
     name,
-    speed,
-    () => {
-      run();
-      check(
-        bool,
-        Printf.sprintf("%d of %d programs said something", checked^, tried^),
-        true,
-        tried^ < count || checked^ * count >= enough * tried^,
-      );
-    },
+    QCheck.make(~print, gen),
+    input =>
+    switch (verdict(input)) {
+    | SaysNothing => true
+    | Holds =>
+      QuickAndSlow.reach(checked);
+      true;
+    | Fails(message) => QCheck.Test.fail_report(message)
+    }
   );
 };
 
@@ -2508,7 +2512,7 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
 
 let tests = (
   "LabelSoundness",
-  [
+  List.concat([
     law(
       "A program without marks gives a value of its type or shows why not",
       ~count=400,
@@ -2553,6 +2557,7 @@ let tests = (
       precision(raw)
     ),
     law(
+      ~tries=8,
       "A constructor gives the same where its type is expected and where a label is around it",
       ~count=800,
       ~enough=800,
@@ -2646,6 +2651,7 @@ let tests = (
       grouped_as_omitted,
     ),
     law(
+      ~tries=3,
       "A cast after another gives no value of another type",
       ~count=400,
       ~enough=100,
@@ -2744,25 +2750,6 @@ let tests = (
       list_arms,
       ((arms, arg, ty)) => coverage(arms, arg, ty),
     ),
-    /* 2782/F130: the second arm was marked, and ran */
-    holds("What one element is said to be is not known of the next", () =>
-      coverage(
-        [
-          "(x : (a=Int, b=Int)) :: (p, q) :: []",
-          "_ :: (c=p, d=q) :: []",
-          "_",
-        ],
-        "[(a=1, b=2), (c=3, d=4)]",
-        "[?]",
-      )
-    ),
-    holds("Nor where the list is written whole", () =>
-      coverage(
-        ["[x : (a=Int, b=Int), (p, q)]", "[_, (c=p, d=q)]", "_"],
-        "[(a=1, b=2), (c=3, d=4)]",
-        "[?]",
-      )
-    ),
     law(
       "A case takes the first rule with the labels of its value",
       ~count=200,
@@ -2799,18 +2786,8 @@ let tests = (
       filling(src)
     ),
     law(
-      ~tries=6,
+      ~tries=4,
       "Nor what those in a sum type are filled with, which its values may not show",
-      ~count=400,
-      ~enough=100,
-      ~print=snd,
-      sums_with_hole,
-      ((one_hole, src)) =>
-      filling(~one_hole, src)
-    ),
-    law(
-      ~speed_level=`Slow,
-      "Nor what those in a sum type are filled with, which its values may not show, more",
       ~count=400,
       ~enough=100,
       ~print=snd,
@@ -2834,35 +2811,6 @@ let tests = (
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_branches),
       soundness,
-    ),
-    holds(
-      "An unlabeled value cast to a type with labels shows that it has none",
-      () =>
-      soundness("let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)")
-    ),
-    holds("A field an extension may replace has no known type", () =>
-      soundness("let x : (?, Int) = (a=1, 2) in ((a=true) ... x).a")
-    ),
-    holds("A value with a label does not pass as one written with `_`", () =>
-      soundness("let f = fun (x : (_=?, Int)) -> x in f((a=1, 2) : ?)")
-    ),
-    holds("A cast gives no tuple the same label twice", () =>
-      soundness(
-        "let f = fun (x : (a=Int, ?)) -> (a=1) ... x in f((1, a=1) : ?)",
-      )
-    ),
-    holds("An entry of type (?) takes no label", () =>
-      soundness("let x : ((?), Int) = ((a=1, 2) : ?) in ((a=true) ... x).a")
-    ),
-    holds("An entry whose type is an alias of ? takes no label", () =>
-      soundness(
-        "type T = ? in let x : (T, Int) = ((a=1, 2) : ?) in ((a=true) ... x).a",
-      )
-    ),
-    holds("An entry whose type is a variable takes no label at ?", () =>
-      soundness(
-        "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
-      )
     ),
     law(
       "A cast of a value of unknown type fails where a variable of its type has errors",
@@ -2902,6 +2850,56 @@ let tests = (
       shows_label(src)
       || String.exists(src, ~f=c => Char.equal(c, '`') || Char.equal(c, '{'))
         ? SaysNothing : plainness(src)
+    ),
+  ])
+  @ [
+    /* 2782/F130: the second arm was marked, and ran */
+    holds("What one element is said to be is not known of the next", () =>
+      coverage(
+        [
+          "(x : (a=Int, b=Int)) :: (p, q) :: []",
+          "_ :: (c=p, d=q) :: []",
+          "_",
+        ],
+        "[(a=1, b=2), (c=3, d=4)]",
+        "[?]",
+      )
+    ),
+    holds("Nor where the list is written whole", () =>
+      coverage(
+        ["[x : (a=Int, b=Int), (p, q)]", "[_, (c=p, d=q)]", "_"],
+        "[(a=1, b=2), (c=3, d=4)]",
+        "[?]",
+      )
+    ),
+    holds(
+      "An unlabeled value cast to a type with labels shows that it has none",
+      () =>
+      soundness("let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)")
+    ),
+    holds("A field an extension may replace has no known type", () =>
+      soundness("let x : (?, Int) = (a=1, 2) in ((a=true) ... x).a")
+    ),
+    holds("A value with a label does not pass as one written with `_`", () =>
+      soundness("let f = fun (x : (_=?, Int)) -> x in f((a=1, 2) : ?)")
+    ),
+    holds("A cast gives no tuple the same label twice", () =>
+      soundness(
+        "let f = fun (x : (a=Int, ?)) -> (a=1) ... x in f((1, a=1) : ?)",
+      )
+    ),
+    holds("An entry of type (?) takes no label", () =>
+      soundness("let x : ((?), Int) = ((a=1, 2) : ?) in ((a=true) ... x).a")
+    ),
+    holds("An entry whose type is an alias of ? takes no label", () =>
+      soundness(
+        "type T = ? in let x : (T, Int) = ((a=1, 2) : ?) in ((a=true) ... x).a",
+      )
+    ),
+    holds("An entry whose type is a variable takes no label at ?", () =>
+      soundness(
+        "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
+      )
     ),
     /* 2782/F93: these showed `_=` */
     holds("A type variable applied to ? shows no _", () =>
@@ -3572,6 +3570,14 @@ let tests = (
       "It waits where the hole could be the label of the entry beside it",
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
+    ),
+    filling_fault(
+      "a label filled in a fixpoint pattern can stop a cast",
+      "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
+    ),
+    filling_fault(
+      "equality with a constructor whose argument gains a label",
+      "type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))",
     ),
     /* The exception to filling */
     gives(

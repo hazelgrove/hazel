@@ -4,7 +4,8 @@ type cls =
   | EmptyHole
   | MultiHole
   | SigLet
-  | SigType;
+  | SigType
+  | SigModule;
 
 include TermBase.Sig;
 
@@ -27,7 +28,8 @@ let cls_of_term: Grammar.sig_term('a) => cls =
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
   | SigLet(_) => SigLet
-  | SigType(_, _) => SigType;
+  | SigType(_, _) => SigType
+  | SigModule(_) => SigModule;
 
 let show_cls: cls => string =
   fun
@@ -35,7 +37,8 @@ let show_cls: cls => string =
   | MultiHole => "Broken signature"
   | EmptyHole => "Signature hole"
   | SigLet => "Let declaration"
-  | SigType => "Type declaration";
+  | SigType => "Type declaration"
+  | SigModule => "Module declaration";
 
 let temp: term => t = term => {
   term,
