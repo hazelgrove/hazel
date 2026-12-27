@@ -5471,6 +5471,135 @@ let negative_numbers = {
   );
 };
 
+/* A negative number, at any expression or pattern of a program. */
+type negative =
+  | Int(int)
+  | SInt(int)
+  | Float(float);
+
+/* [e] with the node in place [at] replaced, counting expressions and
+   patterns in the order of map_term; and how many places there are. */
+let replace_at = (at, ~exp, ~pat, e: Language.Exp.t) => {
+  let seen = ref(0);
+  let next = () => {
+    let i = seen^;
+    incr(seen);
+    i == at;
+  };
+  let e =
+    Language.Exp.map_term(
+      ~f_exp=(continue, e) => next() ? exp : continue(e),
+      ~f_pat=(continue, p) => next() ? pat : continue(p),
+      e,
+    );
+  (e, seen^);
+};
+
+/* The value as evaluation leaves it: one atom, `-5`. */
+let negative_atom = (n: negative): Language.Atom.t =>
+  switch (n) {
+  | Int(n) => Int(Util.Bigint.of_int(- n))
+  | SInt(n) => SInt(- n)
+  | Float(f) => Float(-. f)
+  };
+
+/* The term the text `-5` is read as in an expression. */
+let negation = (n: negative): Language.Exp.t =>
+  IdTagged.FreshGrammar.Exp.(
+    un_op(
+      Int(Minus),
+      switch (n) {
+      | Int(n)
+      | SInt(n) => int(n)
+      | Float(f) => float(f)
+      },
+    )
+  );
+
+/* The two ways a term is written into a program. */
+let written = [
+  (
+    "on one line",
+    e =>
+      ExpToSegment.exp_to_segment(
+        ~settings=ExpToSegment.Settings.editable(~inline=true),
+        e,
+      ),
+  ),
+  (
+    "formatted",
+    e =>
+      PrettySegment.prettify(
+        ~width=20,
+        ExpToSegment.exp_to_segment(
+          ~settings=ExpToSegment.Settings.editable(~inline=false),
+          e,
+        ),
+      ),
+  ),
+];
+
+/* Wherever a negative number stands in a program, the print reads back with
+   the minus on that number: as the negation of it in an expression, as the
+   literal itself in a pattern. */
+let negative_anywhere = {
+  let gen_number =
+    QCheck.Gen.(
+      oneof([
+        map(n => Int(n), int_range(1, 9)),
+        map(n => SInt(n), int_range(1, 9)),
+        map(
+          f => Float(f),
+          oneof_list([0.0, 1.0, 2.5, 1e-7, 1e22, Float.max_finite_value]),
+        ),
+      ])
+    );
+  let cases = size =>
+    QCheck.triple(
+      QCheck.make(gen_number),
+      QCheck.int_bound(999),
+      QCheck_Util.arb_exp(~minimal_idents=true, size),
+    );
+  let printed = (print, e) => print_seg(print(e));
+  let reads = (print, e, expected) =>
+    Printed.equal.exp(
+      expected,
+      Test_Evaluator_Prelude.parse_exp(printed(print, e)),
+    );
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=600,
+    ~slow_cases=cases(5),
+    "a negative number keeps its minus wherever it stands",
+    cases(3),
+    ((n, place, program)) => {
+      open IdTagged.FreshGrammar;
+      let atom = negative_atom(n);
+      let (_, places) =
+        replace_at(-1, ~exp=Exp.var("w"), ~pat=Pat.var("w"), program);
+      let at = place mod places;
+      let put = (exp, pat) => fst(replace_at(at, ~exp, ~pat, program));
+      let value = put(Exp.basic(atom), Pat.basic(atom));
+      let expected = put(negation(n), Pat.basic(atom));
+      let control = put(Exp.var("w"), Pat.var("w"));
+      List.for_all(
+        written,
+        ~f=((name, print)) => {
+          /* a program the printer does not give back with a name there
+             says nothing about numbers */
+          QCheck.assume(reads(print, control, control));
+          reads(print, value, expected)
+          || QCheck.Test.fail_reportf(
+               "%s, read differently: %s",
+               name,
+               printed(print, value),
+             );
+        },
+      );
+    },
+  );
+};
+
 /* Supply each form with atomic operands at the sorts its mold asks
    for. Compare the precedence the printer actually uses on the resulting
    term with the precedence the editor gives its tile. */
@@ -5561,7 +5690,7 @@ let precedence_tests = {
 };
 
 let all = [
-  ("Round-Trip: Negative values", negative_numbers),
+  ("Round-Trip: Negative values", negative_numbers @ negative_anywhere),
   hole_operator_tests,
   stranded_type_tests,
   incomplete_layout_tests,

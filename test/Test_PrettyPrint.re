@@ -92,6 +92,88 @@ let test_format =
 
 /* === Flat (fits on one line) === */
 
+/* Programs with minuses before numbers, names and other minuses, and dots
+   after them. No `case` and no `let`: a chain that holds one of those on
+   several lines can change its line breaks on a second Format, which it did
+   before the sign moved too. */
+let gen_signed_program: QCheck.Gen.t(string) = {
+  open QCheck.Gen;
+  let operand =
+    oneof_list([
+      "x",
+      "1",
+      "1.5",
+      "- 1",
+      "-2.5",
+      "- - 1",
+      "- x",
+      "1 .x",
+      "- 1 .x",
+      "1. .x",
+      "( - 1 ) ( x )",
+      "f ( - 1 )",
+      "[ - 1 , 2 ]",
+      "x . a",
+      "[ fun - 1 -> x ]",
+    ]);
+  let operator = oneof_list(["+", "-", "*", "**", "::", "==", ";", ","]);
+  let* first = operand;
+  let+ rest = list_size(int_range(0, 4), pair(operator, operand));
+  String.concat(
+    ~sep=" ",
+    [first, ...List.map(rest, ~f=((op, e)) => op ++ " " ++ e)],
+  );
+};
+
+/* A minus with a space between it and the digits of its number. Not in the
+   pattern of a `case` rule, which Format leaves as it was typed. */
+let rec loose_sign = (seg: Segment.t): bool =>
+  switch (seg) {
+  | [
+      Tile({ form: Compound(UnaryMinus), _ }),
+      Secondary(_),
+      Tile({ form: Tok(n), _ }),
+      ..._,
+    ]
+      when
+        !Token.begins_with_potential_operator(n)
+        && (Token.is_int(n) || Token.is_float(n)) =>
+    true
+  | [Tile({ form: Compound(Rule), _ }), ...rest] => loose_sign(rest)
+  | [Tile(t), ...rest] =>
+    List.exists(t.children, ~f=loose_sign) || loose_sign(rest)
+  | [_, ...rest] => loose_sign(rest)
+  | [] => false
+  };
+
+/* Formatting keeps the program, puts each minus against its digits, and
+   changes nothing the second time. */
+let formatting_signs =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=1000,
+    "formatting keeps a program with minuses, and its signs on its numbers",
+    QCheck.pair(
+      QCheck.make(~print=Fn.id, gen_signed_program),
+      QCheck.oneof_list([10, 80]),
+    ),
+    ((text, width)) => {
+      let format = text =>
+        PrettySegment.prettify(
+          ~width,
+          Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+        );
+      let print = Printer.of_segment(~holes="?", ~refractors=[]);
+      let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+      let formatted = format(text);
+      let once = print(formatted);
+      Language.Printed.equal.exp(read(text), read(once))
+      && !loose_sign(formatted)
+      && String.equal(once, print(format(once)))
+      || QCheck.Test.fail_reportf("%s formatted as %s", text, once);
+    },
+  );
+
 let flat_tests = [
   test_format(~name="Integer literal", ~input="42", ~expected="42", ()),
   test_format(
@@ -1405,6 +1487,7 @@ f(2)",
 ];
 
 let tests = [
+  ("PrettyPrint.Signs", formatting_signs),
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
   ("PrettyPrint.Flat", flat_tests),
