@@ -1051,7 +1051,6 @@ let tests = (
       )
     ),
   ]
-  @ uses_see_binder_types
   @ List.map(
       ~f=((what, code)) => type_only_agrees(what, code),
       [

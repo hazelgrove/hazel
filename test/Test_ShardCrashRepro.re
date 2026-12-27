@@ -643,7 +643,7 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
   Alcotest.(check(string))(
     msg ++ ": task30 is loaded, and its `row` token is selected",
     "row",
-    Test_Editing.copied_text(selected),
+    Printer.copied(~shown=false, selected).text,
   );
   let _final = List.fold_left(~f=step, ~init=selected, edit_actions);
   ();

@@ -258,9 +258,14 @@ and judge_form = (scope, ctx, ty) => {
                Expose it even under recursion before a deferred slot can
                turn (rec R -> ?)(_) into an abstraction of kind Type -> ?. */
             switch (Typ.unfold_recursive(ctx, callee)) {
-            /* An unsuccessful projection can also produce an unknown.
-               A free name or a loop has no such definition. */
             | Some(head) when Typ.is_unknown(head) => head
+            /* A recursive binder whose kind still depends on itself
+               cannot supply the kind of the deferred slots. Otherwise
+               normalizing rec y -> y((), _) introduces an abs where
+               the next check expects a proper type. */
+            | Some({ term: Var(x), _ })
+                when List.mem(scope.own, x, ~equal=TyVar.equal) =>
+              at_unknown_args(scope, ctx, ap)
             | _ => ap
             }
           | Some(_) => ap

@@ -14,13 +14,14 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_LivePage.tests,
+      Test_SaveLeft.tests,
       Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
       Test_SlideErrors.tests,
       Test_FastParse.tests,
       Test_SignatureTyping.tests,
       Test_MultilineComments.tests,
-      Test_LineNumbers.tests,
       Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
@@ -63,7 +64,9 @@ let suites =
       Test_Equality.tests,
       Test_Printed.tests,
       Test_Calc.tests,
+      Test_Programs.tests,
       Test_Substitution.tests,
+      Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,
       Test_NestedTypes.tests,
@@ -105,6 +108,7 @@ let suites =
     @ [Test_SelectionEdits.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
+    @ Test_FormatReading.tests
     @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
@@ -136,6 +140,7 @@ let suites =
     @ [Test_Move.tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
+    @ [Test_Arms.tests]
     @ Test_Autoprobe.tests
     @ [
       Test_VarHighlight.tests,
@@ -146,6 +151,7 @@ let suites =
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
+      Test_TypeSafety.tests,
       Test_LabeledFamilies.tests,
       Test_LabeledLiteral.tests,
     ]
@@ -167,12 +173,22 @@ let suites =
       Test_ContextInspector.tests,
       Test_IncrEvalOverlay.tests,
     ]
-    @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
+    @ [
+      Test_CheckboxProj.tests,
+      Test_EvalResult.tests,
+      Test_PendingCode.tests,
+    ]
+    @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests
-    @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
+    @ Test_LoadTimeline.tests
+    @ [
+      Test_SettingsPanel.tests,
+      Test_SidebarDefaults.tests,
+      Test_LineNumbers.tests,
+    ]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [
@@ -181,6 +197,7 @@ let suites =
       Test_ImplicitQuantificationDisplay.tests,
       Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
+      Test_HighlightProjector.tests,
     ],
   );
 

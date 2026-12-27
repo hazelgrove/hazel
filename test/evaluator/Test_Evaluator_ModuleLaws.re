@@ -865,7 +865,21 @@ let fills = [
 /* A hole, a cast or a selection is left. */
 let waits =
   String.exists(~f=c => List.mem(['?', ':', '.'], c, ~equal=Char.equal));
-let filled_gives_the_same = drawn => {
+/* Count actual comparisons, including the several fillings of one hole. */
+let comparison_law =
+    (~slow_cases=?, ~quick, ~count, ~enough, name, cases, holds) => {
+  let checked = QuickAndSlow.aim(~minimum=enough, "comparisons");
+  QuickAndSlow.law(
+    ~slow_cases?,
+    ~quick,
+    ~count,
+    ~aims=[checked],
+    name,
+    cases,
+    holds(checked),
+  );
+};
+let filled_gives_the_same = (checked, drawn) => {
   let program = with_hole_filled(drawn, "?");
   switch (result_of(program)) {
   | Some(result) when !waits(result) =>
@@ -876,7 +890,7 @@ let filled_gives_the_same = drawn => {
         switch (result_of(filled)) {
         | None => ()
         | Some(result') =>
-          QuickAndSlow.say();
+          QuickAndSlow.reach(checked);
           check(string, program ++ ", and " ++ filled, result, result');
         };
       }
@@ -900,7 +914,7 @@ let holes_in_items = [
   /* What has parameters is to have a name, and runs without one. */
   ("type ?(a) = Int", `Marked_hole_item),
 ];
-let binds_a_hole_as_a_hole_item = drawn => {
+let binds_a_hole_as_a_hole_item = (checked, drawn) => {
   let program = with_hole_filled(drawn, "?");
   let result = result_of(program);
   List.iter(
@@ -919,18 +933,18 @@ let binds_a_hole_as_a_hole_item = drawn => {
           Option.is_none(result'),
         );
         if (Option.exists(result', ~f=result => !waits(result))) {
-          QuickAndSlow.say();
+          QuickAndSlow.reach(checked);
           same(result');
         };
       | (`Is_hole_item, _) =>
         if (Option.is_some(result)) {
-          QuickAndSlow.say();
+          QuickAndSlow.reach(checked);
         };
         same(result_of(bound));
       /* The question is wrong, which its other marks do not say. */
       | (`Marked_hole_item, None) => ()
       | (`Marked_hole_item, Some(_)) =>
-        QuickAndSlow.say();
+        QuickAndSlow.reach(checked);
         same(result_of(~although_marked=true, bound));
       };
     },
@@ -940,7 +954,7 @@ let binds_a_hole_as_a_hole_item = drawn => {
 
 /* A module without a hole never waits: what is asked of it gives through `?` what it
    gives where nothing does. */
-let whole_modules_do_not_wait = drawn => {
+let whole_modules_do_not_wait = (checked, drawn) => {
   let through = without_hole(drawn);
   let direct =
     without_hole({
@@ -951,7 +965,7 @@ let whole_modules_do_not_wait = drawn => {
   /* The question is wrong. */
   | None => ()
   | Some(result) =>
-    QuickAndSlow.say();
+    QuickAndSlow.reach(checked);
     check(
       option(string),
       direct ++ ", and " ++ through,
@@ -1008,9 +1022,9 @@ let gen_stuck: Gen.t(string) = {
        ),
   );
 };
-let evaluates_as_it_steps = program => {
+let evaluates_as_it_steps = (checked, program) => {
   switch (result_of(program)) {
-  | Some(_) => QuickAndSlow.say()
+  | Some(_) => QuickAndSlow.reach(checked)
   | None => ()
   };
   true;
@@ -1130,7 +1144,7 @@ let are_members = ds =>
       ),
       ~compare=String.compare,
     );
-let means_the_same_everywhere = ({ outer, declared, asked } as ds) => {
+let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   /* The types that [asked] is, of those there are. */
   let meanings = program =>
     List.filter_map(first_types, ~f=((ty, v)) =>
@@ -1141,7 +1155,7 @@ let means_the_same_everywhere = ({ outer, declared, asked } as ds) => {
       program_text(ds) ++ "let r : " ++ asked ++ " = " ++ v ++ " in 0"
     );
   if (!List.is_empty(expected)) {
-    QuickAndSlow.say();
+    QuickAndSlow.reach(checked);
   };
   let same = (what, program) => {
     let program = (ty, v) => in_program(outer) ++ program(ty, v);
@@ -1247,10 +1261,10 @@ let names_of_later_members = (shown: string): list(string) =>
 
 /* What is wrong with the declarations, and what is odd, is said of each wherever
    it is written. */
-let is_reported_the_same = ({ outer, declared, _ } as ds) => {
+let is_reported_the_same = (checked, { outer, declared, _ } as ds) => {
   let expected = reported(program_text(ds) ++ "0");
   if (!List.is_empty(expected)) {
-    QuickAndSlow.say();
+    QuickAndSlow.reach(checked);
   };
   let same = (what, body) => {
     let program = in_program(outer) ++ body;
@@ -1340,7 +1354,7 @@ let same_definition =
 
 /* A type is printed as it would be written where it is shown: read there, it is the
    same type, and what would be read as another has a tag. */
-let prints_as_it_reads = (((ds, values), ds', in_module)) => {
+let prints_as_it_reads = (checked, ((ds, values), ds', in_module)) => {
   let around = program_text(ds) ++ "let v : " ++ ds.asked ++ " = $ in ";
   let here = e =>
     in_module
@@ -1371,7 +1385,7 @@ let prints_as_it_reads = (((ds, values), ds', in_module)) => {
               ),
             ),
           );
-        QuickAndSlow.say();
+        QuickAndSlow.reach(checked);
         check(
           bool,
           program(e => e) ++ " shows " ++ shown,
@@ -1616,14 +1630,14 @@ let as_the_exact_one =
     | _ => cont(e)
     }
   );
-let members_left_out = ((wide, literal, written, not_written)) => {
+let members_left_out = (checked, (wide, literal, written, not_written)) => {
   List.iter(
     [literal, written],
     ~f=program => {
       let result_of = result_of(~as_shown=as_the_exact_one);
       let expected = result_of(program(wide.exact));
       check(bool, program(wide.exact), true, Option.is_some(expected));
-      QuickAndSlow.say();
+      QuickAndSlow.reach(checked);
       check(
         option(string),
         program(wide.wide) ++ ", and " ++ program(wide.exact),
@@ -1794,7 +1808,7 @@ let tests = (
       QCheck.make(gen_cast, ~print=show_cast),
       cast_is_as_modeled,
     ),
-    QuickAndSlow.law(
+    comparison_law(
       ~quick=5,
       ~count=300,
       ~enough=100,
@@ -1802,7 +1816,7 @@ let tests = (
       QCheck.make(gen_with_hole, ~print=with_hole_filled(_, "?")),
       filled_gives_the_same,
     ),
-    QuickAndSlow.law(
+    comparison_law(
       ~quick=5,
       ~count=300,
       ~enough=100,
@@ -1810,7 +1824,7 @@ let tests = (
       QCheck.make(gen_stuck, ~print=Fn.id),
       evaluates_as_it_steps,
     ),
-    QuickAndSlow.law(
+    comparison_law(
       ~quick=1,
       ~count=100,
       ~enough=20,
@@ -1818,7 +1832,7 @@ let tests = (
       QCheck.make(gen_declarations(), ~print=program_text),
       means_the_same_everywhere,
     ),
-    QuickAndSlow.law(
+    comparison_law(
       ~quick=10,
       ~count=1000,
       ~enough=500,
@@ -1826,7 +1840,7 @@ let tests = (
       QCheck.make(gen_declarations(~faulty=true, ()), ~print=program_text),
       is_reported_the_same,
     ),
-    QuickAndSlow.law(
+    comparison_law(
       ~quick=1,
       ~count=100,
       ~enough=50,
@@ -1835,8 +1849,8 @@ let tests = (
       shown_cases(~short=true),
       QuickAndSlow.count_applicable(prints_as_it_reads),
     ),
-    QuickAndSlow.law(
-      ~quick=3,
+    comparison_law(
+      ~quick=1,
       ~count=150,
       ~enough=300,
       "Members that a signature leaves out change nothing, and are an error where it is not written",
@@ -1849,7 +1863,7 @@ let tests = (
       ),
       members_left_out,
     ),
-    QuickAndSlow.law(
+    comparison_law(
       ~quick=5,
       ~count=300,
       ~enough=40,
@@ -1857,7 +1871,7 @@ let tests = (
       QCheck.make(gen_with_hole, ~print=without_hole),
       whole_modules_do_not_wait,
     ),
-    QuickAndSlow.law(
+    comparison_law(
       ~quick=1,
       ~count=100,
       ~enough=100,

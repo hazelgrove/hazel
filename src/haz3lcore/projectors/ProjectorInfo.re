@@ -22,7 +22,11 @@ let seg_settings =
  * See ProjectorBase.utility definition for more information */
 let utility_in =
     (~show_implicit_quantifiers: bool, ctx: Ctx.t): ProjectorBase.utility => {
-  let seg_settings = seg_settings(~show_implicit_quantifiers);
+  let inline_settings =
+    seg_settings(~show_implicit_quantifiers, ~inline=true);
+  let block_settings =
+    seg_settings(~show_implicit_quantifiers, ~inline=false);
+  let seg_settings = (~inline) => inline ? inline_settings : block_settings;
   let seg_to_term = MakeTerm.for_projection;
   let term_to_seg = (inline, any) =>
     ExpToSegment.any_to_segment(~settings=seg_settings(~inline), ~ctx, any);

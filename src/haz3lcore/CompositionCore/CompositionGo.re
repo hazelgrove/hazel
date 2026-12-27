@@ -678,15 +678,11 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Text-to-segment parsing simulates typing (Insert.go per char with a
-       full remold/regrout each), so cost is quadratic in chunk size:
-       ~0.3s at 500 chars, ~0.8s at 1000, ~8s at 3700 (measured on the
-       graph-livelit module). It runs on the UI thread, so an oversized
-       chunk reads as a hung editor. Only menhir-refused chunks land here
-       (the fast path is uncapped), so the cap trades a rare multi-second
-       stall against refusing the edit outright; 3000 chars is a ~5s
-       worst case. */
-    let max_chunk_chars = 3000;
+    /* Only recovery is capped. Long definitions with frequent cuts
+       can fit, but all stretches together must cost at most as much
+       as 3,000 typing steps without a cut (Parser.read). */
+    let max_chunk_chars = 18000;
+    let max_uncut = 3000;
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;
        attach it to rejections. */
@@ -796,22 +792,18 @@ module Local = {
       switch (find_reserved_binder(code)) {
       | None => None
       | Some(w) =>
-        let rec has_opener = (sg: Segment.t): bool =>
-          sg
-          |> List.exists(~f=(p: Piece.t) =>
-               switch (p) {
-               | Tile(t) =>
-                 (
-                   switch (Tile.label(t), t.shards) {
-                   | ([tok, ..._], [0, ..._]) => tok == w
-                   | _ => false
-                   }
-                 )
-                 || List.exists(~f=has_opener, t.children)
-               | _ => false
-               }
-             );
-        has_opener(segment) ? Some(w) : None;
+        let is_opener = (p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            switch (Tile.label(t), t.shards) {
+            | ([tok, ..._], [0, ..._]) => tok == w
+            | _ => false
+            }
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false
+          };
+        Segment.exists_deep(segment, ~f=is_opener) ? Some(w) : None;
       };
 
     /* Settled here and not by Perform, as the statics of the program are asked
@@ -843,7 +835,7 @@ module Local = {
          `;\n` ++ m / m ++ `;\n`); the wrap parse cannot take a bare
          separator, so it is split off here and spliced back as a tile
          (molded at splice time like everything else) — else every
-         member insert fell to the quadratic parser */
+         member insert fell to the slower typing parser */
       let (lead_sep, core, trail_sep) =
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
@@ -911,7 +903,7 @@ module Local = {
       | None =>
         if (fast) {
           /* console-visible fallback telemetry (dev): which construct
-             pushed us onto the quadratic path, and roughly how bad */
+             pushed us onto the slower path, and roughly how bad */
           print_endline(
             "FastParse fallback ("
             ++ string_of_int(String.length(code))
@@ -938,8 +930,8 @@ module Local = {
           ),
         );
       } else {
-        switch (Parser.to_segment(code, ~root)) {
-        | Some(segment)
+        switch (Parser.to_segment_result(~max_uncut, code, ~root)) {
+        | Ok(segment)
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -947,9 +939,16 @@ module Local = {
               ++ reserved_word_note(code),
             ),
           )
-        | Some(segment) =>
-          Ok(splice(~d=Left, ~root=splice_root, z, segment))
-        | None =>
+        | Ok(segment) => Ok(splice(~d=Left, ~root=splice_root, z, segment))
+        | Error(Budget_exceeded) =>
+          Error(
+            Action.Failure.Composition_action_failure(
+              "This edit exceeds the recovery budget. Please split it into smaller edits."
+              ++ reserved_word_note(code)
+              ++ parse_hint(),
+            ),
+          )
+        | Error(Typing_failed) =>
           Error(
             Action.Failure.Composition_action_failure(
               "Inserted code failed to parse."

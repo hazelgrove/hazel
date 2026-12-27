@@ -87,7 +87,10 @@ let of_info_map =
       )
     );
   {
-    statics,
+    /* All temporary terms share Id.invalid, so with an entry there the cache
+       would answer for any of them. A `case` without rules does not have that
+       id (MakeTerm.re). */
+    statics: Id.Map.remove(statics, Id.invalid),
     targets,
   };
 };

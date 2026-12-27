@@ -25,7 +25,7 @@ let theorem_exp = (~pat_id: Id.t, ~thm_id: Id.t, ~body_id: Id.t): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "Asserts that the [*goal*](%s) is true in the following expression, and [*names*](%s) the theorem for later reuse.",
+      "A theorem definition asserts the [*goal*](%s) and [*names*](%s) it for use in the following expression.",
       Id.to_string(pat_id),
       Id.to_string(thm_id),
     ),

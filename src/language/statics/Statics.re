@@ -488,12 +488,17 @@ and drv_to_info_map =
           ),
           ...quoted^,
         ];
-      switch (Ctx.lookup_var(ctx, x)) {
-      | Some({ typ: { term: DrvQuoteTy(s), _ }, _ })
-          when DrvSort.equal(sort, s) =>
+      /* Its type can be named by an alias. */
+      let typ =
+        Ctx.lookup_var(ctx, x)
+        |> Option.map(~f=({ typ, _ }: Ctx.var_entry) =>
+             Typ.weak_head_normalize(ctx, typ)
+           );
+      switch (typ) {
+      | Some({ term: DrvQuoteTy(s), _ }) when DrvSort.equal(sort, s) =>
         m |> add(info)
-      | Some({ typ: { term: Unknown(_), _ }, _ }) => m |> add(info)
-      | Some({ typ, _ }) =>
+      | Some({ term: Unknown(_), _ }) => m |> add(info)
+      | Some(typ) =>
         m
         |> add({
              ...info,
@@ -511,7 +516,7 @@ and drv_to_info_map =
     switch (drv) {
     | Exp(exp) =>
       switch (exp.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Var(_) => m |> add
       | Quote(x) => m |> add_quote(x)
       | Parens(e) => m |> go(Exp(e), ~sort) |> add
@@ -568,7 +573,7 @@ and drv_to_info_map =
       }
     | Pat(pat) =>
       switch (pat.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       | Parens(p) => m |> go_pat(p) |> add
@@ -579,7 +584,7 @@ and drv_to_info_map =
       }
     | Typ(ty) =>
       switch (ty.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       | Parens(t) => m |> go_typ(t) |> add
@@ -594,12 +599,45 @@ and drv_to_info_map =
       }
     | TPat(tp) =>
       switch (tp.term) {
-      | Hole(_) => m |> add
+      | Hole(hole) => m |> go_hole(hole, ~sort) |> add
       | Quote(x) => m |> add_quote(x)
       | Var(_) => m |> add
       }
     };
   }
+  /* What is quoted in the parts of a malformed term is read too. An expression
+     among them is taken to be of the sort of the place, SORT, where that is one
+     that expressions have: a judgement, a context or a proposition too. */
+  and go_hole = (hole: DrvTermBase.type_hole, m, ~sort: DrvSort.t) =>
+    switch (hole) {
+    | MultiHole(parts) =>
+      let sort_of = (part: Drv.Any.t) =>
+        switch (part) {
+        | Exp(_) =>
+          switch (sort) {
+          | Jdmt
+          | Ctx
+          | Prop
+          | Exp => sort
+          | Pat
+          | Typ
+          | TPat => Exp
+          }
+        | Pat(_)
+        | Typ(_)
+        | TPat(_) => Drv.Any.sort(part)
+        };
+      List.fold_left(
+        ~f=(m, part) => m |> go(part, ~sort=sort_of(part)),
+        ~init=m,
+        parts,
+      );
+    | AbbrNotVar
+    | AbbrNotFound
+    | AbbrNotDrvTerm
+    | Invalid(_)
+    | EmptyHole => m
+    }
   and go_ctx = ctx => go(Exp(ctx), ~sort=Ctx)
   and go_prop = prop => go(Exp(prop), ~sort=Prop)
   and go_exp = exp => go(Exp(exp), ~sort=Exp)
@@ -675,7 +713,7 @@ and uexp_to_info_map =
        signature's line. */
     let m =
       Map.replace_exp(
-        IdTagged.ids(wrapped),
+        Exp.rep_id(wrapped),
         {
           ...info,
           marks: [],
@@ -1437,8 +1475,13 @@ and uexp_to_info_map_core =
         (def, def_elab, def.elab_syn_ty, m);
       } else {
         let (def_base, def_base_elab, _) = Lazy.force(probe);
+        /* A path through a recursive call can refer to the provisional
+           binding itself. Read it before giving the name its inferred
+           type, or its result would have to project from itself. */
+        let probe_ty =
+          Typ.leave_scope(~inner=p_syn.ctx, ~outer=ctx, def_base.elab_syn_ty);
         /* Analyze pattern to incorporate def type into ctx */
-        let def_ctx = binder_info(~ana=def_base.elab_syn_ty, p).ctx;
+        let def_ctx = binder_info(~ana=probe_ty, p).ctx;
         switch (
           only_type
             ? Some((def_base, def_base_elab, m)) : reuse_probe(def_ctx)
@@ -1446,7 +1489,7 @@ and uexp_to_info_map_core =
         | Some((def, def_elab, m)) =>
           /* Where the probe is reused, pass 2 would give its type, so
              ana_ty_fn would pick def_ana, and pass 3 would repeat it. */
-          (def, def_elab, def_base.elab_syn_ty, m)
+          (def, def_elab, probe_ty, m)
         | None =>
           let (def_base2, _, _) =
             go_def(~ctx=def_ctx, ~ana=def_ana, ~only_type=true, def, m);
@@ -1456,10 +1499,7 @@ and uexp_to_info_map_core =
           };
           let ana =
             switch (
-              (
-                def_base.elab_syn_ty |> Typ.term_of,
-                def_base2.elab_syn_ty |> Typ.term_of,
-              ),
+              (probe_ty |> Typ.term_of, def_base2.elab_syn_ty |> Typ.term_of),
               def_ana |> Typ.term_of,
             ) {
             /* A type that repeats a label has more entries as written than
@@ -1484,13 +1524,10 @@ and uexp_to_info_map_core =
                 );
               Prod(tys) |> Typ.temp;
             | ((_, _), _) =>
-              ana_ty_fn(
-                (def_base.elab_syn_ty, def_base2.elab_syn_ty),
-                def_ana,
-              )
+              ana_ty_fn((probe_ty, def_base2.elab_syn_ty), def_ana)
             };
           let (def, def_elab, m) = go_def(~ctx=def_ctx, ~ana, def, m);
-          (def, def_elab, def_base.elab_syn_ty, m);
+          (def, def_elab, probe_ty, m);
         };
       };
     let ty_p =
@@ -1672,7 +1709,7 @@ and uexp_to_info_map_core =
        They are recorded on [ids] below, and not also on the synthetic copy. */
     let m =
       Map.replace_exp(
-        Exp.info_ids(original),
+        Exp.rep_id(original),
         {
           ...entry,
           marks: [],
@@ -1701,11 +1738,14 @@ and uexp_to_info_map_core =
         ~co_ctx=entry.co_ctx,
         ~probe_targets=entry.probe_targets,
         ~label_inference=
-          Some(
-            SingletonLabelInference({
-              label: l,
-              pre_labeled_info: entry,
-            }),
+          Info.singleton_label_inferences(
+            [l, ...inner_labels],
+            ~within=entry.label_inference,
+            ~entry=label_inference =>
+            {
+              ...entry,
+              label_inference,
+            }
           ),
         m,
       );
@@ -1723,7 +1763,7 @@ and uexp_to_info_map_core =
       user_term: uexp,
       label_inference: info.label_inference,
     };
-    (info, elab, Map.replace_exp(ids, written, m));
+    (info, elab, Map.replace_exp(Exp.rep_id(uexp), written, m));
   };
 
   /* A tuple literal with labels of its own where one other label, `l`, is
@@ -2257,9 +2297,11 @@ and uexp_to_info_map_core =
       let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
 
       let (syn_v, marks_v) =
-        switch (Ctx.lookup_value(ctx, name)) {
-        | Some(Variable({ typ, _ })) => (typ, [])
-        /* A name written as a variable is no constructor's. */
+        /* A newer constructor of this name does not hide the variable: a module
+           reads its members by such names, also a module M beside
+           type T = + M + B. */
+        switch (Ctx.lookup_var(ctx, name)) {
+        | Some({ typ, _ }) => (typ, [])
         | None when String.equal(name, "private") => (
             SynTy.unknown_internal(),
             [Mark.HiddenType(MisplacedPrivate)],
@@ -2268,7 +2310,6 @@ and uexp_to_info_map_core =
             SynTy.unknown_internal(),
             [Mark.HiddenType(MisplacedReadonly)],
           )
-        | Some(Constructor(_))
         | None => (SynTy.unknown_internal(), [Mark.Free(name)])
         };
       add(
@@ -5177,7 +5218,7 @@ and uexp_to_info_map_core =
         elab_syn_ty: ty,
         elab_term: elab,
       };
-      (info, elab, Map.replace_exp(ids, info, m));
+      (info, elab, Map.replace_exp(Exp.rep_id(uexp), info, m));
     | MayBeTuple
     | Entries(_)
     | NoTuple => (info, elab, m)
@@ -5507,11 +5548,14 @@ and upat_to_info_map =
             Tuple([within(entry.constraint_, ~f=(_, c) => Tuple([c]))])
           ),
         ~label_inference=
-          Some(
-            SingletonLabelInference({
-              label: l,
-              pre_labeled_info: entry,
-            }),
+          Info.singleton_label_inferences(
+            [l, ...inner_labels],
+            ~within=entry.label_inference,
+            ~entry=label_inference =>
+            {
+              ...entry,
+              label_inference,
+            }
           ),
         m,
       );
@@ -6680,6 +6724,111 @@ and resolved_utyp_to_info_map_once =
           ),
         )
       }
+    | (
+        TypeExpected | AnyKindExpected | ProductExpected,
+        TypParamAp(fn, _arg),
+      ) =>
+      /* `T(a, …)` parses as `TypParamAp(T, TypTuple([a, …]))`;
+         single-arg `T(a)` arrives as `TypParamAp(T, a)`. We treat
+         the latter as a length-1 list against the callee's kind. A
+         deferred slot (`_`, None in `slot_kinds`) counts toward the
+         arity and makes the application a type function of the
+         deferred slots.
+
+         The "result has kind `Type`" check is gated on the
+         expectation: in `AnyKindExpected` (alias-body) position the
+         result may legitimately have a higher kind (e.g. partial
+         application `T(String) :: Type -> Type`, or
+         `Result(String, _) :: Type -> Type`), and the alias just
+         inherits it. In `TypeExpected` position the result must be
+         `Type`. */
+      let (fn_kind, slot_kinds) =
+        switch (ap_kinds) {
+        | Some(kinds) => kinds
+        | None => (TypKind.Unknown, [])
+        };
+      switch (fn_kind) {
+      | TypKind.Unknown =>
+        /* Callee kind unknown (e.g. unbound type var). Don't pile
+           a "cannot apply" mark on top of the free-variable mark
+           already reported at the callee. */
+        ok(Message.Type(ty))
+      | TypKind.Type => err(Mark.TypParamApplyNonArrowKind(fn_kind))
+      | TypKind.Arrow(expected, _) =>
+        /* The callee's result, abstracted over any deferred slots,
+           whatever kinds the supplied arguments have (marked there). */
+        let applied = typ_kind;
+        let n_expected = List.length(expected);
+        let n_actual = List.length(slot_kinds);
+        if (n_expected != n_actual) {
+          err(
+            Mark.TypParamApplyArityMismatch({
+              callee: fn,
+              callee_kind: fn_kind,
+              expected: n_expected,
+              actual: n_actual,
+            }),
+          );
+        } else if (/* Each supplied argument was already visited under
+                      `TypeExpected` (including elements of `TypTuple`), so
+                      an ill-kinded argument where `Type` is expected
+                      already carries its own `TypKindMismatch`. Only flag
+                      on the application itself if a parameter expects a
+                      non-`Type` kind. */
+                   List.exists2_exn(expected, slot_kinds, ~f=(exp_k, slot) =>
+                     !TypKind.equal(exp_k, TypKind.Type)
+                     && !Option.for_all(slot, ~f=TypKind.consistent(exp_k))
+                   )) {
+          let arg_kinds =
+            List.map(slot_kinds, ~f=Option.value(~default=TypKind.Type));
+          err(
+            Mark.TypKindMismatch({
+              expected:
+                switch (expected) {
+                | [k] => k
+                | [] => TypKind.Arrow(expected, TypKind.Type)
+                | [_, _, ..._] => TypKind.Arrow(expected, TypKind.Type)
+                },
+              actual:
+                switch (arg_kinds) {
+                | [k] => k
+                | [] => TypKind.Arrow(arg_kinds, TypKind.Type)
+                | [_, _, ..._] => TypKind.Arrow(arg_kinds, TypKind.Type)
+                },
+            }),
+          );
+        } else if (!TypExpectation.equal(expects, AnyKindExpected)
+                   && !TypKind.consistent(applied, TypKind.Type)) {
+          err(
+            Mark.TypKindMismatch({
+              expected: TypKind.Type,
+              actual: applied,
+            }),
+          );
+        } else {
+          switch (applied) {
+          | Arrow(_) => ok(Message.TypeFunction(ty, applied))
+          | Type
+          | Unknown when TypExpectation.equal(expects, ProductExpected) =>
+            /* An applied type alias can supply a signature, just as
+               a bare alias can. Check the application kind first. */
+            switch (path_sig(m, ty)) {
+            | Some(items) =>
+              ok(
+                Message.ModulePath({
+                  path: ty,
+                  signature: Sig(Closed(items)) |> Typ.temp,
+                }),
+              )
+            | None => has_entries(found => Message.Type(found))
+            }
+          | Type
+          | Unknown => ok(Message.Type(ty))
+          };
+        };
+      };
+    | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(ty))
+    | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (ProductExpected, _) =>
       /* A root names the newest binding of its name, type or value, as
          Typ.path_root reads it: a value bound after a type alias of the
@@ -6751,8 +6900,6 @@ and resolved_utyp_to_info_map_once =
           }
         )
       };
-    | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(ty))
-    | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(Unique, sum_ty), Var(name))
     | (ConstructorExpected(Unique, sum_ty), Var(name)) =>
       ok(Message.Variant(TyVar.written(name), sum_ty))
@@ -6790,92 +6937,6 @@ and resolved_utyp_to_info_map_once =
          not a stand-alone type. Elements are checked at the
          enclosing `TypParamAp` site. */
       ok(Message.Default)
-    | (TypeExpected | AnyKindExpected, TypParamAp(fn, _arg)) =>
-      /* `T(a, …)` parses as `TypParamAp(T, TypTuple([a, …]))`;
-         single-arg `T(a)` arrives as `TypParamAp(T, a)`. We treat
-         the latter as a length-1 list against the callee's kind. A
-         deferred slot (`_`, None in `slot_kinds`) counts toward the
-         arity and makes the application a type function of the
-         deferred slots.
-
-         The "result has kind `Type`" check is gated on the
-         expectation: in `AnyKindExpected` (alias-body) position the
-         result may legitimately have a higher kind (e.g. partial
-         application `T(String) :: Type -> Type`, or
-         `Result(String, _) :: Type -> Type`), and the alias just
-         inherits it. In `TypeExpected` position the result must be
-         `Type`. */
-      let (fn_kind, slot_kinds) =
-        switch (ap_kinds) {
-        | Some(kinds) => kinds
-        | None => (TypKind.Unknown, [])
-        };
-      switch (fn_kind) {
-      | TypKind.Unknown =>
-        /* Callee kind unknown (e.g. unbound type var). Don't pile
-           a "cannot apply" mark on top of the free-variable mark
-           already reported at the callee. */
-        ok(Message.Type(ty))
-      | TypKind.Type => err(Mark.TypParamApplyNonArrowKind(fn_kind))
-      | TypKind.Arrow(expected, _) =>
-        /* The callee's result, abstracted over any deferred slots,
-           whatever kinds the supplied arguments have (marked there). */
-        let applied = typ_kind;
-        let n_expected = List.length(expected);
-        let n_actual = List.length(slot_kinds);
-        if (n_expected != n_actual) {
-          err(
-            Mark.TypParamApplyArityMismatch({
-              callee: fn,
-              callee_kind: fn_kind,
-              expected: n_expected,
-              actual: n_actual,
-            }),
-          );
-        } else if (/* Each supplied argument was already visited under
-                      `TypeExpected` (including elements of `TypTuple`), so
-                      an ill-kinded argument where `Type` is expected
-                      already carries its own `TypKindMismatch`. Only flag
-                      on the application itself if a parameter expects a
-                      non-`Type` kind. */
-                   List.exists2_exn(expected, slot_kinds, ~f=(exp_k, slot) =>
-                     !TypKind.equal(exp_k, TypKind.Type)
-                     && !Option.for_all(slot, ~f=TypKind.consistent(exp_k))
-                   )) {
-          let arg_kinds =
-            List.map(slot_kinds, ~f=Option.value(~default=TypKind.Type));
-          err(
-            Mark.TypKindMismatch({
-              expected:
-                switch (expected) {
-                | [k] => k
-                | [] => TypKind.Arrow(expected, TypKind.Type)
-                | [_, _, ..._] => TypKind.Arrow(expected, TypKind.Type)
-                },
-              actual:
-                switch (arg_kinds) {
-                | [k] => k
-                | [] => TypKind.Arrow(arg_kinds, TypKind.Type)
-                | [_, _, ..._] => TypKind.Arrow(arg_kinds, TypKind.Type)
-                },
-            }),
-          );
-        } else if (TypExpectation.equal(expects, TypeExpected)
-                   && !TypKind.consistent(applied, TypKind.Type)) {
-          err(
-            Mark.TypKindMismatch({
-              expected: TypKind.Type,
-              actual: applied,
-            }),
-          );
-        } else {
-          switch (applied) {
-          | Arrow(_) => ok(Message.TypeFunction(ty, applied))
-          | Type
-          | Unknown => ok(Message.Type(ty))
-          };
-        };
-      };
     /* Where a type is expected, a form with no rule of its own above is judged
        by its kind alone. */
     | (TypeExpected | AnyKindExpected, _) =>
@@ -7015,16 +7076,24 @@ and resolved_utyp_to_info_map_once =
       );
     | ProductExpected =>
       /* What is wrong with the left of a path is said once, on what is
-         wrapped. */
+         wrapped. A wrapper around a broken type is itself a parse failure. */
       let (inner, m) = go(~expects, t, m);
       let ty = wrap(inner.ty) |> rewrap;
       add_with_status(
         ~co_ctx=inner.co_ctx,
         ~ty,
-        ~marks=[],
+        ~marks=
+          List.filter(
+            inner.marks,
+            ~f=
+              fun
+              | TypParseFailure => true
+              | _ => false,
+          ),
         ~message=
           switch (inner.marks) {
-          | [] => inner.message
+          | []
+          | [TypParseFailure] => inner.message
           | [_, ..._] => Some(Message.TypOk(Message.Type(ty)))
           },
         m,
@@ -7535,7 +7604,7 @@ and utpat_to_info_map =
      `duplicate_binders`: names bound more than once by the enclosing
      binder list (`poly a, a`) or alias head (`type E(a, a)`); a `Var`
      among them is marked, as duplicate pattern variables are. */
-  let ids = IdTagged.(own_ids(ids(utpat)));
+  let ids = IdTagged.ids(utpat);
   let term = IdTagged.term_of(utpat);
   let rec status_for_node =
           (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
@@ -7698,7 +7767,7 @@ and utpat_to_info_map =
                 {
                   name,
                   in_term: name,
-                  id: IdTagged.place(param),
+                  id: TPat.rep_id(param),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
@@ -7743,7 +7812,7 @@ and utpat_to_info_map =
                 {
                   name,
                   in_term: name,
-                  id: IdTagged.place(tp),
+                  id: TPat.rep_id(tp),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
@@ -8007,6 +8076,20 @@ and type_decl_to_info_map =
         decl.def,
         m,
       );
+    let m = {
+      /* The definition is where a type that needs its own entries has its error, and
+         no use of it: a use cannot tell this from a hole in the definition. */
+      List.fold(TypeDecl.needs_entries_of_itself(decl), ~init=m, ~f=(m, ty) =>
+        switch (Map.lookup(Typ.rep_id(ty), m)) {
+        | Some(info) when List.is_empty(Info.marks_of(info)) =>
+          append_mark_typ(m, ty, [TypWantProduct(ty)])
+          |> Option.value(~default=m)
+        | Some(_)
+        | None => m
+        }
+      );
+    };
+
     (
       {
         bound: Some(decl),
@@ -8101,12 +8184,15 @@ and sig_to_info_map =
       member,
     });
   let add_sig_info = add_info(ids, info);
+  let ancestors = [IdTagged.rep_id(s_term), ...ancestors];
   switch (s_term.term) {
   | Invalid(_)
   | EmptyHole => (CoCtx.empty, Sig(s_term), add_sig_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
       multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+    /* A broken signature item reports its own syntax error. Do not mark
+       its children too: an expression like [1] is valid in its own sort. */
     /* A broken item shares the ids of the term it holds. If that is a syntax
        error itself, it says best what is wrong. */
     let is_said =
@@ -8164,12 +8250,22 @@ and sig_to_info_map =
     (d.co_ctx, Sig(s_term), add_sig_info(m));
   | SigModule(_, mp) =>
     let (co_ctx, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, MPat(mp), m);
+      mpat_to_info_map(
+        ~signature_item=true,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        mp,
+        m,
+      );
     (co_ctx, Sig(s_term), add_sig_info(m));
   };
 }
+/* A module's name, with its type or without, is checked as the pattern it is
+   (MPat.to_pat), and shown as a module's name, with that pattern's marks. */
 and mpat_to_info_map =
     (
+      ~signature_item=false,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -8178,52 +8274,56 @@ and mpat_to_info_map =
       m: Map.t,
     )
     : (CoCtx.t, Any.t, Map.t) => {
-  let ids = IdTagged.ids(mp_term);
-  let cls = Cls.MPat(MPat.cls_of_term(mp_term.term));
-  let add_mpat_info = m =>
+  let (pat, _, m) =
+    upat_to_info_map(
+      ~signature_item,
+      ~only_type,
+      ~is_synswitch=false,
+      ~co_ctx=
+        CoCtx.singleton(
+          "$hole",
+          IdTagged.rep_id(mp_term),
+          Unknown(Internal) |> Typ.temp,
+        ),
+      ~ancestors,
+      ~ctx,
+      ~probe_ids,
+      MPat.to_pat(mp_term),
+      m,
+    );
+  let rec show_as_name = (~ancestors, mp: MPat.t, m) => {
+    let m =
+      switch (mp.term) {
+      | Asc(inner, _)
+      | Arguments(inner, _)
+      | TypeParams(inner, _) =>
+        show_as_name(
+          ~ancestors=[IdTagged.rep_id(mp), ...ancestors],
+          inner,
+          m,
+        )
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Var(_) => m
+      };
     add_info(
-      ids,
+      IdTagged.ids(mp),
       InfoMPat({
-        id: IdTagged.rep_id(mp_term),
-        user_term: mp_term,
-        cls,
+        id: IdTagged.rep_id(mp),
+        user_term: mp,
+        cls: MPat(MPat.cls_of_term(mp.term)),
         sort: MPat,
         ctx,
         ancestors,
-        marks: [],
+        marks:
+          Id.Map.find(m, IdTagged.rep_id(mp))
+          |> Option.value_map(~default=[], ~f=Info.marks_of),
       }),
       m,
     );
-  let broken = (tms): (CoCtx.t, Any.t, Map.t) => {
-    let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
-    (CoCtx.union(co_ctxs), MPat(mp_term), add_mpat_info(m));
   };
-  switch (mp_term.term) {
-  | Invalid(_)
-  | EmptyHole
-  | Var(_) => (CoCtx.empty, MPat(mp_term), add_mpat_info(m))
-  | Arguments(mp, p) => broken([MPat(mp), Pat(p)])
-  | TypeParams(mp, tp) => broken([MPat(mp), TPat(tp)])
-  | MultiHole(tms) => broken(tms)
-  | Asc(inner, typ) =>
-    let (co_ctx_inner, _, m) =
-      any_to_info_map(
-        ~only_type,
-        ~ctx,
-        ~ancestors,
-        ~probe_ids,
-        MPat(inner),
-        m,
-      );
-    let (co_ctx_typ, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, Typ(typ), m);
-    (
-      CoCtx.union([co_ctx_inner, co_ctx_typ]),
-      MPat(mp_term),
-      add_mpat_info(m),
-    );
-  };
+  (pat.typ_co_ctx, MPat(mp_term), show_as_name(~ancestors, mp_term, m));
 }
 /* ~marks are the errors only the label's context can see, like a label
    the analyzed type doesn't have. ~cls is for one that names a member of a

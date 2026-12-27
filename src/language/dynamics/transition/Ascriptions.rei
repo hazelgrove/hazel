@@ -15,8 +15,8 @@ let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);
    (Typ.unfold_recursive); None for a self-loop. */
 let unroll: Typ.t => option(Typ.t);
 
-/* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
-   unrolling and meets nothing. */
+/* Direct constructor check with [ty_rec] unrolled. A self-loop has
+   no unrolling. A signature hole is checked by the payload's cast. */
 let unrolled_consistent: (Typ.t, Typ.t) => bool;
 let consistent_by_hash: (Typ.t, Typ.t) => bool;
 

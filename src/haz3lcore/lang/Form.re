@@ -724,6 +724,15 @@ module Expansion = {
     } else {
       switch (expansions_of(t)) {
       | [] => parent
+      /* A derivation type variable already has a reading here. Closing
+         the surrounding quotation must not promote it to a derivation
+         expression opener (matched_prod, matched_sum, ...). */
+      | expansions
+          when
+            local == Drv(Typ)
+            && parent == Drv(Exp)
+            && Option.is_none(in_sort(Exp, expansions))
+            && Token.is_typ_var(t) => local
       | [_, ..._] as expansions =>
         [local, parent, Exp]
         |> List.find(~f=sort => Option.is_some(in_sort(sort, expansions)))
@@ -808,8 +817,13 @@ let atomic_candidates_uncached = (t: Token.t): list((t, Mold.t)) =>
   );
 
 /* Memoized per token: accessors derive Tok molds on every read, and
- * the predicate scan above is the expensive part. Token sets are
- * session-bounded. */
+ * the predicate scan above is the expensive part. Cleared when full:
+ * typing a token makes each of its prefixes a token too, so the tokens
+ * seen in a session grow without bound, far beyond those in the program.
+ * Plain Hashtbl rather than Core.Memo.general(~cache_size_bound):
+ * bounded Core.Memo updates a Hash_queue LRU list on every hit, which
+ * is measurably slower here because mold_of calls this on every Tok read. */
+let atomic_candidates_bound = 10_000;
 let atomic_candidates_tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
   Hashtbl.create(~size=1024, (module String));
 let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
@@ -817,9 +831,14 @@ let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
   | Some(c) => c
   | None =>
     let c = atomic_candidates_uncached(t);
+    if (Hashtbl.length(atomic_candidates_tbl) >= atomic_candidates_bound) {
+      Hashtbl.clear(atomic_candidates_tbl);
+    };
     Hashtbl.set(atomic_candidates_tbl, ~key=t, ~data=c);
     c;
   };
+
+let remembered_tokens = () => Hashtbl.length(atomic_candidates_tbl);
 
 /* label => (family, mold) pairs in candidate order: same_label_rank
  * first (stable, so ties keep declaration order), memoized. */
@@ -1071,25 +1090,13 @@ let classify_label = (sort: Sort.t, label: FormLabel.t): (t, Sort.t) => {
   };
 };
 
-/* The (form, sort) stamped on a tile that explicitly parenthesizes a
- * segment (Segment.parenthesize). classify_label can't be used for
- * this: parenthesization must always produce the Parens form, and at
- * Drv(Exp)/Drv(Pat) classify_label finds the Ap form first (see
- * same_label_rank). Sorts with no registered paren row (Rul, Mod,
- * Sig, MPat, Any, remaining Drv) do fall back to classify_label:
- * (Parens, Any) with the op fallback mold. */
-let parens_form = (sort: Sort.t): (t, Sort.t) =>
-  switch (sort) {
-  | Exp
-  | Pat
-  | Typ
-  | TPat
-  | Drv(Prop)
-  | Drv(Exp)
-  | Drv(Pat)
-  | Drv(Typ) => (Compound(Parens), sort)
-  | _ => classify_label(sort, Token.tuple_lbl)
-  };
+/* A projector stores its contents in parentheses. Never classify the
+ * label here: even a sort without parentheses (such as MPat) can have
+ * application with the very same delimiters. */
+let parens_form = (sort: Sort.t): (t, Sort.t) => (
+  Compound(Parens),
+  Hashtbl.mem(family_mold_tbl, (Parens, sort)) ? sort : Sort.Any,
+);
 
 let remold_candidates =
     (label: FormLabel.t, sort: Sort.t): list((t, Sort.t)) =>

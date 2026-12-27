@@ -6,6 +6,7 @@ type cls =
   | MultiHole
   | SigLet
   | SigTypeAbstract
+  | SigReadonlyType
   | SigType
   | SigModule;
 
@@ -32,6 +33,7 @@ let cls_of_term: Grammar.sig_term('a) => cls =
   | MultiHole(_) => MultiHole
   | SigLet(_) => SigLet
   | SigType(_, _, None) => SigTypeAbstract
+  | SigType(Readonly, _, Some(_)) => SigReadonlyType
   | SigType(_, _, Some(_)) => SigType
   | SigModule(_) => SigModule;
 
@@ -42,6 +44,7 @@ let show_cls: cls => string =
   | EmptyHole => "Signature hole"
   | SigLet => "Let declaration"
   | SigTypeAbstract => "Hidden type declaration"
+  | SigReadonlyType => "Readonly type declaration"
   | SigType => "Type declaration"
   | SigModule => "Module declaration";
 

@@ -621,6 +621,7 @@ let show =
 let given = (program: string): gives => {
   let exp = read(program);
   switch (outcome_of(~around_a_hole=false, exp)) {
+  | Unread(errors)
   | Errors(errors) => Errors(errors)
   | Runs(value)
   | Runs_around_a_hole(value) =>

@@ -652,6 +652,26 @@ let insertion_tests = [
     ~acts=mk({|if¦if|}) @ [Insert("+")],
     ~goal={|if?+¦if?|},
   ),
+  test_case(
+    "Putting down then before a digit leaves the caret after then",
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), mk("if|¦1") @ [Put_down]);
+      check(
+        option(string),
+        "delimiter",
+        Some("then"),
+        Zipper.neighbor_token(Left, z),
+      );
+      check(
+        bool,
+        "between tokens",
+        true,
+        Zipper.equal_caret(Outer, z.caret),
+      );
+      ignore(perform(z, [Destruct(Local(Left, ByChar))]));
+    },
+  ),
   /* The next three tests cover issue #1907. They are slightly awkwardly
      written; the details don't matter so much here. The important thing
      is in this situation we are likely wanting to wrap the existing form,
@@ -3244,6 +3264,28 @@ let module_tests = [
     ~goal={|let m = { §let x = 1¦; let y = 2 } in m|},
   ),
   test(
+    ~name="Module: Select from a broken item to the module",
+    ~acts=
+      mk({|let m = { let x = 1; 1 ¦@@ 2; let y = 3 } in m|})
+      @ [
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
+        Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1; 1 @@ 2; let y = 3 }¦ in m|},
+  ),
+  test(
+    ~name="Module: Select from a stray item to the module",
+    ~acts=
+      mk({|let m = { let x = 1 1 ¦@@ 2 } in m|})
+      @ [
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
+        Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1 ~1 @@ 2 }¦ in m|},
+  ),
+  test(
     ~name="Module Cmd+D: step 2 ModLet to module",
     ~acts=
       mk({|let m = { let x = ¦1; let y = 2 } in m|})
@@ -3329,13 +3371,22 @@ let sig_abstract_tests = [
     ~acts=mk({|let m : { type T; ¦} = 1 in m|}) @ [Insert("=")],
     ~goal={|let m : { type T;? =¦?} = 1 in m|},
   ),
-  /* Term selection grows from the type pattern to the whole signature, as it
-     does from `Int` in a manifest `type T = Int` item. */
   test(
-    ~name="Sig abstract Cmd+D: type pattern, then the signature",
+    ~name="Sig abstract Cmd+D: type pattern, then its declaration",
     ~acts=
       mk({|let m : { type ¦T; let x : T } = 1 in m|})
       @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|let m : { §type T¦; let x : T } = 1 in m|},
+  ),
+  test(
+    ~name="Sig abstract Cmd+D: from the declaration to the signature",
+    ~acts=
+      mk({|let m : { type ¦T; let x : T } = 1 in m|})
+      @ [
+        Select(Term(Current)),
+        Select(Term(Current)),
+        Select(Term(Current)),
+      ],
     ~goal={|let m : §{ type T; let x : T }¦ = 1 in m|},
   ),
   test_complete(
@@ -6404,6 +6455,105 @@ let cross_boundary_tests = [
     ~init={|1 #a§bc# + 2¦|},
     ~insert="X",
     ~goal={|1 #a#~X¦|},
+  ),
+  test_case(
+    "Delete selection entering a string/comment/quoted label with a leading combining mark restores only the delimiter",
+    `Quick,
+    () => {
+      let ins = s => Action.Insert(s);
+      let left = Action.Move(Local(Left, ByChar));
+      let check_case = (~name, ~acts, ~from_col, ~to_col, ~expected) => {
+        let z = perform(Zipper.init(), acts);
+        let z_sel =
+          perform(
+            z,
+            [
+              Action.Select(
+                PointToPoint((
+                  Point.mk(~row=0, ~col=from_col),
+                  Point.mk(~row=0, ~col=to_col),
+                )),
+              ),
+            ],
+          );
+        let z' = perform(z_sel, [Action.Destruct(Local(Left, ByChar))]);
+        check(
+          testable(Fmt.string, String.equal),
+          name,
+          expected,
+          printer(z'),
+        );
+      };
+      check_case(
+        ~name="multi-piece string",
+        ~acts=[
+          ins("1"),
+          ins(" "),
+          ins("+"),
+          ins("+"),
+          ins(" "),
+          ins("\""),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=7,
+        ~expected={|¦"b"|},
+      );
+      check_case(
+        ~name="multi-piece comment",
+        ~acts=[
+          ins("1"),
+          ins(" "),
+          ins("+"),
+          ins(" "),
+          ins("#"),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=6,
+        ~expected={|¦#b#?|},
+      );
+      check_case(
+        ~name="multi-piece quoted label",
+        ~acts=[
+          ins("("),
+          ins("1"),
+          ins(","),
+          ins(" "),
+          ins("`"),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=1,
+        ~to_col=6,
+        ~expected={|(¦`b`|},
+      );
+      check_case(
+        ~name="single-piece string",
+        ~acts=[
+          ins("\""),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=2,
+        ~expected={|"¦b"|},
+      );
+    },
   ),
   /* --- Delete within comment (both delimiters intact) --- */
   test_destruct_char(

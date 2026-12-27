@@ -86,7 +86,7 @@ let form = (any: Any.t): Any.t => {
      program than `A` and `(Int)` side by side, so they stay. */
   let with_postfixes = (written: list(Any.t), formed: list(Any.t)) => {
     let is_postfix = IdTagged.IdTag.is_hole_parens;
-    List.map2_exn(written, formed, ~f=(written: Any.t, formed: Any.t): Any.t =>
+    let with_postfix = (written: Any.t, formed: Any.t): Any.t =>
       switch (written, formed) {
       | (Exp({ term: Parens(_), annotation }), Exp(e))
           when is_postfix(annotation) =>
@@ -112,10 +112,39 @@ let form = (any: Any.t): Any.t => {
           term: Parens(tp),
           annotation,
         })
+      /* The `()` of an empty argument list is a unit, told from one that is a
+         piece of its own by its token alone. */
+      | (Exp({ term: Tuple([]), annotation }), Exp(e))
+          when is_postfix(annotation) =>
+        Exp({
+          ...e,
+          annotation,
+        })
+      | (Pat({ term: Tuple([]), annotation }), Pat(p))
+          when is_postfix(annotation) =>
+        Pat({
+          ...p,
+          annotation,
+        })
+      | (Typ({ term: Prod([]), annotation }), Typ(t))
+          when is_postfix(annotation) =>
+        Typ({
+          ...t,
+          annotation,
+        })
       /* Whatever else a piece is, it is no pair of postfix parentheses. */
       | _ => formed
-      }
-    );
+      };
+    switch (written, formed) {
+    /* The first piece has none before it to be a postfix of, as where a
+       signature takes `1()` for two items. */
+    | ([_, ...written], [first, ...formed]) => [
+        first,
+        ...List.map2_exn(written, formed, ~f=with_postfix),
+      ]
+    | ([], _)
+    | (_, []) => formed
+    };
   };
 
   let rec exp = (continue, e: Exp.t): Exp.t => {
@@ -376,12 +405,13 @@ let form = (any: Any.t): Any.t => {
    correct print has all the digits it takes to read the same one back. Of the
    annotations, a hole's token counts, as part of what the hole is: `??` and
    `?a`, which are not `?`, and what joins its pieces, an operator
-   (`1 !!! 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`). A
-   plain `?` has a token or none. */
+   (`1 !!! 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), and
+   the `(` of a postfix `(…)` in it. A plain `?` has a token or none. */
 let equal: Equality.equality = {
   let hole_token = (ann: IdTagged.IdTag.t) =>
     Option.filter(ann.lexeme, ~f=lexeme =>
-      Token.is_potential_operator(lexeme)
+      IdTagged.IdTag.is_hole_parens(ann)
+      || Token.is_potential_operator(lexeme)
       || Token.is_keyword(lexeme)
       || Token.is_var(lexeme)
       || Token.is_llm_hole(lexeme)

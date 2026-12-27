@@ -98,11 +98,11 @@ let unchanged = (ds: list('a), ds': list('a)): bool =>
 let unroll = (ty: Typ.t): option(Typ.t) =>
   Typ.unfold_recursive(with_variables([ty]), ty);
 
-/* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
-   unrolling and meets nothing. */
+/* Direct constructor check with [ty_rec] unrolled. A self-loop has
+   no unrolling. A signature hole is checked by the payload's cast. */
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
   Option.exists(unroll(ty_rec), ~f=ty_rec =>
-    Option.is_some(meet_for_good(ty_rec, ty))
+    Option.is_some(meet_with_payload(ty_rec, ty))
   );
 
 /* The answer to a question about two types in the empty context, remembered by
@@ -1325,6 +1325,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       );
     | (Atom(_), Atom(_)) => has_type(e, t_unrolled) ? Some(e) : None
     | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
+    | (DrvQuote(_, s), DrvQuoteTy(s')) when DrvSort.equal(s, s') => Some(e)
     /* A list's elements have been cast to the type it carries. Without
        ~recursive this is a step the stepper shows, on each element. */
     | (ListLit(_), List(_)) when recursive && has_type(e, t_unrolled) =>

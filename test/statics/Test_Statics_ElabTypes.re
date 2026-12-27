@@ -12,11 +12,10 @@
    nothing of a term, as statics does, so nothing can be read into it.
 
    NOT LOOKED AT, where [type_of] has no answer: what a builtin gives that has
-   statics of its own (labels of tuples), tuple extension, names and
-   constructors that are free, terms that did not parse, livelits, derivations,
+   statics of its own (labels of tuples), names and
+   constructors that are free, terms that did not parse, livelits,
    theorems and proofs, a partial application that a labeled argument is still to
-   come for. Modules are only in the programs of the documentation, and type
-   definitions only in front of the random ones. */
+   come for. */
 
 open Language;
 open Test_Statics_TypeEquality;
@@ -24,11 +23,13 @@ open Test_Statics_TypeEquality;
 /* The type of a term; None where this does not say. */
 type found = option(Typ.t);
 
-/* What there is to say of a node: its type, or that its parts, of which it is to
-   be one type, are of these. */
+/* What there is to say of a node: its type, that its parts, of which it is to
+   be one type, are of these, or what it casts. */
 type said =
   | Type(Typ.t)
-  | Types(list(Typ.t));
+  | Types(list(Typ.t))
+  /* The type of what is cast, and the one it is cast to. */
+  | Cast(Typ.t, Typ.t);
 
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
 let temp = Typ.temp;
@@ -169,6 +170,96 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
   | _ => unknown
   };
 
+/* The variables that every program has */
+let builtins: Lazy.t(list((Var.t, found))) =
+  lazy(
+    List.filter_map(
+      Builtins.ctx_init(Some(Operators.default_mode)).entries,
+      ~f=
+        fun
+        /* What some give depends on more of the arguments than their type. */
+        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
+          Some((TyVar.written(name), None))
+        | VarEntry({ name, typ, custom_statics: None, _ }) =>
+          Some((
+            TyVar.written(name),
+            Some(Typ.normalize(Builtins.ctx_init(None), typ)),
+          ))
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => None,
+    )
+  );
+
+/* Closing a returned function substitutes Hazel library definitions too.
+   Their bodies are not elaborated. Match the closed definition, since a
+   program can bind a recursive function of the same name. */
+let is_library_definition = (name, e) =>
+  Option.exists(Environment.lookup(Builtins.env_init, name), ~f=def =>
+    Exp.fast_equal(e, Substitution.in_exp(Environment.empty, def))
+  );
+
+let builtin_type = name =>
+  Option.join(
+    List.Assoc.find(Lazy.force(builtins), name, ~equal=String.equal),
+  );
+
+/* Evaluating a library fixpoint gives its body with the recursive name
+   and other library names filled in. The function name narrows the search,
+   but is not unique. A cast can have reached the parameter and result. */
+let library_function = (e, tag) =>
+  List.find_map(
+    Builtins.hazel_fns, ~f=({ name, imp, _ }: BuiltinsUtil.hazel_fn) =>
+    switch (imp.body.term) {
+    | Fun(_, _, _, named)
+        when
+          Option.equal(String.equal, named, tag)
+          && Equality.ignoring_ascriptions.exp(
+               e,
+               Substitution.in_exp(Builtins.env_init, imp.body),
+             ) =>
+      builtin_type(name)
+    /* No other definition yields this function. */
+    | _ => None
+    }
+  );
+
+/* A name in a quotation must supply a term of the sort in which it
+   occurs. Failed substitution leaves an abbreviation error in its place. */
+let check_quotes = (~quoted=(_, _) => true, drv) => {
+  let valid = ref(true);
+  let visit = (wrap, continue, node) => {
+    let part: Drv.Any.t = wrap(node);
+    switch (part) {
+    | Exp({ term: Quote(x), _ })
+    | Pat({ term: Quote(x), _ })
+    | Typ({ term: Quote(x), _ })
+    | TPat({ term: Quote(x), _ }) =>
+      if (!quoted(x, Drv.Any.sort(part))) {
+        valid := false;
+      }
+    | Exp({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | Pat({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | Typ({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ })
+    | TPat({ term: Hole(AbbrNotDrvTerm | AbbrNotFound), _ }) =>
+      valid := false
+    /* Other forms are neither quoted names nor failed substitutions. */
+    | _ => ()
+    };
+    continue(node);
+  };
+  ignore(
+    Drv.Any.map_term(
+      ~f_exp=visit(e => Exp(e)),
+      ~f_pat=visit(p => Pat(p)),
+      ~f_typ=visit(t => Typ(t)),
+      ~f_tpat=visit(p => TPat(p)),
+      drv,
+    ),
+  );
+  valid^;
+};
+
 /* [at]: told of each node and its type. */
 let rec type_of =
         (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
@@ -191,12 +282,50 @@ let rec type_of =
   let ty: found =
     switch (e.term) {
     | Atom(c) => Some(Atom(Atom.cls_of_t(c)) |> temp)
+    | DrvQuote(drv, sort) =>
+      let quoted = (x, expected) =>
+        switch (Option.join(List.Assoc.find(env, x, ~equal=String.equal))) {
+        | None => false
+        | Some(actual) =>
+          at(e, Cast(actual, DrvQuoteTy(expected) |> temp));
+          true;
+        };
+      check_quotes(~quoted, drv) ? Some(DrvQuoteTy(sort) |> temp) : None;
     | EmptyHole
     | Undefined => Some(unknown)
     | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
+    | BuiltinFun(name) => builtin_type(name)
+    | Fun(p, body, None, tag) =>
+      let* own = library_function(e, tag);
+      /* A cast can specialize a library type such as map's. The evaluator
+         pushes the two sides of the arrow onto the parameter and body. */
+      switch (head(own)) {
+      | Arrow(input, output) =>
+        let input =
+          switch (p.term) {
+          | Asc(_, ty) => ty
+          | _ => input
+          };
+        let output =
+          switch (body.term) {
+          | Asc(_, ty) => ty
+          | _ => output
+          };
+        let ty = Arrow(input, output) |> temp;
+        if (!Typ.fast_equal(own, ty)) {
+          at(e, Cast(own, ty));
+        };
+        Some(ty);
+      /* Only a function can be one of these definitions. */
+      | _ => None
+      };
+    | FixF({ term: Var(name), _ }, _, _)
+        when is_library_definition(name, e) =>
+      builtin_type(name)
     | Constructor(_, Some(Some(ty))) => Some(ty)
     | Asc(e, ty) =>
       let from = go(e);
+      Option.iter(from, ~f=from => at(e, Cast(from, ty)));
       Some(after_cast(~from, ty));
     | Parens(e)
     | Projector(_, e) => go(e)
@@ -224,6 +353,10 @@ let rec type_of =
       let ty1 = go(e1);
       let ty2 = go(e2);
       one([ty1, ty2]);
+    /* No rule says a type, and statics records `?`. */
+    | Match(scrut, []) =>
+      ignore(go(scrut));
+      Some(unknown);
     | Match(scrut, rules) =>
       let scrut = go(scrut);
       List.map(rules, ~f=((p, e)) =>
@@ -282,7 +415,8 @@ let rec type_of =
               && ImplicitQuantification.is_implicit_tpat(tp) =>
           at(e, Type(Poly(tp, ty) |> temp))
         | Type(_)
-        | Types(_) => at(e, said)
+        | Types(_)
+        | Cast(_) => at(e, said)
         };
       let+ ty = type_of(~at, env, body);
       Poly(tp, ty) |> temp;
@@ -363,6 +497,20 @@ let rec type_of =
       | Unknown(_) => Some(unknown)
       | _ => None
       };
+    | TupleExtension(left, right) =>
+      /* Visit both operands even if one does not say its type. */
+      let left = go(left);
+      let right = go(right);
+      let* left = left;
+      let* right = right;
+      switch (head(left), head(right)) {
+      | (Prod(xs), Prod(ys)) =>
+        Some(Option.value(Typ.product_extension(xs, ys), ~default=unknown))
+      | (Unknown(_), Prod(_) | Unknown(_))
+      | (Prod(_), Unknown(_)) => Some(unknown)
+      /* Neither operand can supply entries of any other type. */
+      | _ => None
+      };
     | Dot(e, l) =>
       let* ty = go(e);
       switch (head(ty), l.term) {
@@ -373,7 +521,19 @@ let rec type_of =
            no name for them in the evaluator's environment. */
         Sig.find_value(Typ.sig_members(s), l)
         |> Option.map(~f=Typ.map_member_refs(~f=(_, _) => unknown))
+      /* That of each element */
+      | (List(ty), label) =>
+        switch (head(ty), label) {
+        | (Prod(tys), Label(l)) =>
+          let+ ty = Typ.project_type(tys, l);
+          List(ty) |> temp;
+        | (Unknown(_), _) => Some(List(unknown) |> temp)
+        /* Only a name selects an entry of a known tuple. */
+        | _ => None
+        }
       | (Unknown(_), _) => Some(unknown)
+      /* Only tuples, and lists of them, have entries, and only a name is the
+         label of one. */
       | _ => None
       };
     /* An item is read with the names of those before it; a member is the last
@@ -392,8 +552,23 @@ let rec type_of =
               | None => [None, ...members]
               },
             )
-          | ModLet(q, _, def)
-          | ModuleMod(q, _, def) =>
+          | ModVal(x, value) =>
+            /* A completed binding has already been substituted in later items. */
+            /* A projection gets the value, without display evidence. */
+            let ty = type_of(~at, env, Mod.member_value(value));
+            (
+              env,
+              [Option.map(ty, ~f=ty => (true, Sig.Val(x, ty))), ...members],
+            );
+          | ModRenamed(_, _, def)
+          | ModLet(_, _, def)
+          | ModuleMod(_, _, def) =>
+            let visible =
+              switch (item.term) {
+              | ModLet(Private, _, _)
+              | ModuleMod(Private, _, _) => false
+              | _ => true
+              };
             let def = type_of(~at, env, def);
             let vars =
               Option.value_map(
@@ -405,7 +580,7 @@ let rec type_of =
               vars @ env,
               List.map(vars, ~f=((x, ty)) =>
                 Option.map(ty, ~f=ty =>
-                  (!Poly.equal(q, Grammar.Private), Sig.Val(x, ty))
+                  (visible, Sig.Val(Mod.label(item, x), ty))
                 )
               )
               @ members,
@@ -416,10 +591,7 @@ let rec type_of =
           /* A hole may be any member. */
           | EmptyHole
           | Invalid(_)
-          | MultiHole(_)
-          /* Only evaluation makes these. */
-          | ModRenamed(_)
-          | ModVal(_) => (env, [None, ...members])
+          | MultiHole(_) => (env, [None, ...members])
           }
         );
       let+ members = Option.all(members);
@@ -457,7 +629,20 @@ let rec type_of =
       Some(Prod([]) |> temp);
     | Closure(_, e)
     | Filter(_, e) => go(e)
-    | _ => None
+    /* See NOT LOOKED AT, above. */
+    | Constructor(_, None | Some(None))
+    | Invalid(_)
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | ModuleExp(_) => None
     };
   Option.iter(ty, ~f=ty => at(e, Type(ty)));
   ty;
@@ -486,65 +671,60 @@ let text = (e: Exp.t): string =>
 let differing =
     (~exactly=true, info_map: Statics.Map.t, elab: Exp.t): list(string) => {
   let said = Hashtbl.create((module Id));
-  /* What is said first of a node is of its parts. */
+  let differences = ref([]);
+  /* Parts that should be of one type and are not are wrong whatever statics
+     recorded, also in a node that it made, which it recorded nothing of. */
   let at = (e, says) =>
-    ignore(
-      Hashtbl.add(said, ~key=Exp.rep_id(e), ~data=(e, says)): [
+    switch (says) {
+    /* A program with a mark can have a cast that only fails. */
+    | Cast(_) => ()
+    | Types(types) =>
+      differences :=
+        [
+          Printf.sprintf(
+            "%s\n  has parts of types %s",
+            text(e),
+            List.map(types, ~f=Typ.pretty_print)
+            |> String.concat(~sep=" and "),
+          ),
+          ...differences^,
+        ]
+    | Type(ty) =>
+      /* What is said first of an id is of the innermost node that has it. */
+      ignore(
+        Hashtbl.add(said, ~key=Exp.rep_id(e), ~data=(e, ty)): [
                                                                  | `Duplicate
                                                                  | `Ok
                                                                ],
-    );
-  let builtins =
-    List.filter_map(
-      Builtins.ctx_init(Some(Operators.default_mode)).entries,
-      ~f=
-        fun
-        /* What some give depends on more of the arguments than their type. */
-        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
-          Some((TyVar.written(name), None))
-        | VarEntry({ name, typ, custom_statics: None, _ }) =>
-          Some((
-            TyVar.written(name),
-            Some(Typ.normalize(Builtins.ctx_init(None), typ)),
-          ))
-        | ConstructorEntry(_)
-        | TVarEntry(_)
-        | LivelitEntry(_) => None,
-    );
-  ignore(type_of(~at, builtins, elab): found);
-  let differences = ref([]);
+      )
+    };
+  ignore(type_of(~at, Lazy.force(builtins), elab): found);
   Id.Map.iter(
     ~f=
       fun
-      | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) => {
+      | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) =>
+        switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
+        | None => ()
+        /* An ascription that is written takes the place of the one that was
+           put under it, and then the node is not as recorded, nor needs to
+           be. */
+        | Some((e, ty)) =>
           let recorded =
             Typ.normalize(ctx, elab_syn_ty) |> Typ.erase_hidden(ctx);
-          let differ = (e, types) =>
+          let ty = Typ.open_readonly(ty);
+          let recorded = Typ.open_readonly(recorded);
+          if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
+              && Exp.fast_equal(e, elab_term)) {
             differences :=
               [
                 Printf.sprintf(
                   "%s\n  is of type %s\n  and statics says %s",
                   text(e),
-                  List.map(types, ~f=Typ.pretty_print)
-                  |> String.concat(~sep=" and "),
+                  Typ.pretty_print(ty),
                   Typ.pretty_print(recorded),
                 ),
                 ...differences^,
               ];
-          switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
-          | None => ()
-          /* Wrong whatever is recorded, which for a recursive function is not
-             the fixpoint. */
-          | Some((e, Types(types))) => differ(e, types)
-          /* An ascription that is written takes the place of the one that was
-             put under it, and then the node is not as recorded, nor needs to
-             be. */
-          | Some((e, Type(ty))) =>
-            let compare = exactly ? agree : at_least;
-            if (!compare(Typ.open_readonly(ty), Typ.open_readonly(recorded))
-                && Exp.fast_equal(e, elab_term)) {
-              differ(e, [ty]);
-            };
           };
         }
       | InfoDrv(_)
@@ -1369,7 +1549,7 @@ and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
   };
 };
 
-let program = (rs): string => {
+let program = (~fuel, rs): string => {
   let gen =
     pick(
       [
@@ -1405,7 +1585,7 @@ let program = (rs): string => {
         ...scope,
         vars: [],
       },
-      ~fuel=2,
+      ~fuel=fuel / 2,
       ty,
       rs,
     );
@@ -1416,7 +1596,7 @@ let program = (rs): string => {
     value(left),
     print(right),
     value(right),
-    expression(scope, ~fuel=4, pick([left, right, List(left)], rs), rs),
+    expression(scope, ~fuel, pick([left, right, List(left)], rs), rs),
   );
 };
 
@@ -1440,7 +1620,10 @@ let elaborations = (~speed_level, ~count, name) =>
     QCheck.Test.make(
       ~name,
       ~count,
-      QCheck.make(program, ~print=Fn.id),
+      QCheck.make(
+        program(~fuel=Poly.equal(speed_level, `Quick) ? 2 : 4),
+        ~print=Fn.id,
+      ),
       holds,
     ),
   );
@@ -1583,6 +1766,7 @@ let parameter_binding_nothing =
       List.iter(
         [
           "fun (x, 1) -> x",
+          "(typfun a -> fun (x : a, _ : Int) -> x)@<Bool>(true, 1)",
           "let f : (Int, Int) -> Int = fun (x, 1) -> x in f(2, 1)",
           "let f : (Int, Int) -> Int = fun ((x : Int), 1) -> x in f(2, 1)",
           "let f : (Int, Int) -> Int = fun ((x : Int), _) -> x in f(2, 1)",
@@ -1594,6 +1778,43 @@ let parameter_binding_nothing =
           check(list(string), src, [], differing(info_map, elab));
         },
       )
+    )
+  );
+
+/* The function in the fixpoint of a recursive definition is a node that statics
+   made: it has no entry of its own in the info map. */
+let missing_cast_in_fixpoint =
+  Alcotest.(
+    test_case(
+      "a parameter cast missing in a fixpoint",
+      `Quick,
+      () => {
+        let exp =
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(
+            "let f : Int -> Int = fun x -> f(x) in f",
+          );
+        let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+        let dropped = ref(0);
+        let f_exp = (continue, e: Exp.t): Exp.t =>
+          switch (e.term) {
+          | Fun({ term: Asc(p, _), _ }, body, ty, n) =>
+            incr(dropped);
+            continue({
+              ...e,
+              term: (Fun(p, body, ty, n): Exp.term),
+            });
+          /* the other forms take no parameter */
+          | _ => continue(e)
+          };
+        let elab = Exp.map_term(~f_exp, elab);
+        check(int, "casts dropped", 1, dropped^);
+        check(
+          bool,
+          "reported",
+          false,
+          List.is_empty(differing(info_map, elab)),
+        );
+      },
     )
   );
 
@@ -1627,6 +1848,7 @@ let tests = (
         );
       },
     ),
+    missing_cast_in_fixpoint,
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,
@@ -1635,7 +1857,7 @@ let tests = (
     slides(
       ~speed_level=`Quick,
       "the elaboration of a slide has its types",
-      String.equal("Polymorphism"),
+      String.equal("Tables"),
     ),
     slides(
       ~speed_level=`Slow,

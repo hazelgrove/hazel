@@ -4,7 +4,9 @@ type cls =
   | EmptyHole
   | MultiHole
   | ModLet
+  | ModPrivateLet
   | ModType
+  | ModReadonlyType
   | ModExp
   | ModuleMod
   | ModVal;
@@ -45,6 +47,8 @@ let renamed_as_written:
 let with_def: (t, TermBase.Exp.t) => t;
 /* Type declarations are inert; split at the first pending value item. */
 let split_pending: list(t) => (list(t), option((t, list(t))));
+/* The evaluated member under the display evidence of a hidden type. */
+let member_value: TermBase.Exp.t => TermBase.Exp.t;
 let modval_defs: list(t) => list(TermBase.Exp.t);
 /* A binding of a module's name as the `module` item it reads as; any other item
    as it is. */

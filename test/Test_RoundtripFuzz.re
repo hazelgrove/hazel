@@ -146,15 +146,15 @@ let edits_of = (programs: array(string)) =>
       list_size(Gen.int_range(1, 8), int_bound(1000000)),
     )
   );
-let edited =
-    (programs, ~edit: int => list(Action.t), (start, left, ns))
-    : (list(Action.t), Zipper.t) => {
+let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {
   let actions =
-    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-    @ List.concat_map(ns, ~f=edit);
-  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
+    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken))) @ edits;
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, source));
   (actions, List.fold_left(~f=apply, ~init=z, actions));
 };
+
+let edited = (programs, ~edit, (start, left, ns)) =>
+  edit_program(programs[start], ~left, List.concat_map(ns, ~f=edit));
 
 /* The text without the spaces that holes owe (Grout.spaces). Those are what the
    user typed where a hole stands now, for the editor to give back when the hole
@@ -163,9 +163,18 @@ let print_g = (seg: Segment.t): string =>
   Segment.without_owed_spaces(seg)
   |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
+/* An edit state as the semantic parse reads it: completed, and which of its
+   tiles were unfinished */
+let complete = (seg: Segment.t) => {
+  let result = CanonicalCompletion.for_make_term(seg);
+  (
+    CanonicalCompletion.masks_of_records(result.shard_records),
+    result.completed_seg,
+  );
+};
+
 let roundtrips = (seg: Segment.t): bool => {
-  let (completed, records) = CanonicalCompletion.for_make_term(seg);
-  let masks = CanonicalCompletion.masks_of_records(records);
+  let (masks, completed) = complete(seg);
   let term = MakeTerm.go_impl(~masks, completed).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
@@ -191,8 +200,7 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
-/* Edits around labels, from programs that have some: what comes before and
-   after a label is typed and deleted, and parts are selected and wrapped. */
+/* Programs with labels */
 let label_programs = [|
   "(a=1, b=2)",
   "e.a",
@@ -213,6 +221,8 @@ let label_chars =
     List.concat_map(["=", ".", "(", ")"], ~f=c => [c, c, c])
     @ ["a", "b", "[", "]", "{", "}", ",", "+", ":", "?", "_", "|", ">", ";"],
   );
+/* Edits for [edited]: text is typed and deleted around the caret, and parts are
+   selected and wrapped. */
 let label_edit = (n: int): list(Action.t) => {
   let k = n / 14;
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
@@ -235,6 +245,10 @@ let label_edit = (n: int): list(Action.t) => {
   | _ => [Destruct(Local(d, ByChar))]
   };
 };
+
+let show_actions = actions =>
+  String.concat(~sep=", ", List.map(actions, ~f=Action.show));
+
 let fuzz_labels =
   QCheck.Test.make(
     ~name="editor-action fuzz: a tile molded as a label is read as one",
@@ -259,7 +273,7 @@ let fuzz_labels =
         QCheck.Test.fail_reportf(
           "%s, after %s: `%s` has %s",
           label_programs[start],
-          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+          show_actions(actions),
           EditingPrelude.print_seg(Zipper.zip(final)),
           String.concat(~sep="; ", tiles),
         )
@@ -405,21 +419,13 @@ let replay_case = (name, ns) =>
    and comments the user typed beside it are. The caret first steps past the
    empty program's hole, so the text lands between that hole and the closer. */
 let beside_implied_hole = (name, text) =>
-  Alcotest.test_case(
+  actions_case(
     name,
-    `Quick,
-    () => {
-      let z =
-        text
-        |> String.to_list
-        |> List.map(~f=c => Action.Insert(String.make(1, c)))
-        |> List.fold_left(
-             ~f=apply,
-             ~init=apply(Zipper.init(), Move(Local(Right, ByChar))),
-           );
-      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      Alcotest.(check(bool))(name, true, roundtrips(seg));
-    },
+    [
+      Move(Local(Right, ByChar)),
+      ...String.to_list(text)
+         |> List.map(~f=c => Action.Insert(String.make(1, c))),
+    ],
   );
 
 /* A text whose characters are typed in the order given by their places in it,

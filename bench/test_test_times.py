@@ -156,7 +156,7 @@ class ReadTimes(unittest.TestCase):
                 self.assertEqual(tt.limits(argparse.Namespace(numbers=args.out)), 0)
 
     def test_module_names(self):
-        for step in ("test/.haz3ltest.eobjs/jsoo/dune__exe__Test_Editing.cmo.js",
+        for step in ("test/.hazelTests.objs/byte/hazelTests__Test_Editing.cmo",
                      "test/Test_Editing.re.pp.ml"):
             self.assertEqual(tt.module_of(step), "Test_Editing")
         self.assertEqual(tt.module_of("test/haz3ltest.bc.js"), "haz3ltest.bc.js")

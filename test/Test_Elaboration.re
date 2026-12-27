@@ -1273,6 +1273,18 @@ in 1|},
       "A type application in a sum's argument (#1625)",
       "type x = + B((poly x -> ?)(?)) in case a | B => 0| B => 0 end",
     ),
+    elaborates(
+      "A module call in its own inferred result",
+      "module M(x) = () : M(1).x in []",
+    ),
+    elaborates(
+      "A recursive module instantiated in its own result",
+      "module M@<(y)>(y) = () : M@<[Int]>(1.5).x in []",
+    ),
+    elaborates(
+      "A recursive module instantiated at its type parameter",
+      "module M@<a>(x) = () : M@<a>(1).x in []",
+    ),
     /* Both generators: the full one has every form, and arb_exp makes much
        larger terms, with labels that meet the variables and one another. */
     does_not_crash(
@@ -2041,6 +2053,7 @@ module RuntimeSafeElaboration = {
       () => {
         module P = IdTagged.FreshGrammar.Pat;
         let int_ty = IdTagged.FreshGrammar.Typ.int();
+        let stray = E.deferral(OutsideAp);
         let ap =
           E.(
             deferred_ap(
@@ -2053,7 +2066,7 @@ module RuntimeSafeElaboration = {
                 None,
                 None,
               ),
-              [deferral(OutsideAp), deferral(InAp)],
+              [stray, deferral(InAp)],
             )
           );
         let type_in = (info_map, e) =>
@@ -2061,6 +2074,17 @@ module RuntimeSafeElaboration = {
         let (info_map, elab) = statics_of(ap);
         let (again, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+        check_marks([IsDeferral(OutsideAp)], stray, info_map);
+        switch (DHExp.strip_ascriptions(elab).term) {
+        | DeferredAp(_, [first, _]) =>
+          check(
+            dhexp_typ,
+            "stray argument",
+            E.empty_hole(),
+            TupleEntry.value(first),
+          )
+        | _ => fail("expected a deferred application of two arguments")
+        };
         let expected =
           Typ.show(
             IdTagged.FreshGrammar.Typ.arrow(int_ty, int_ty)

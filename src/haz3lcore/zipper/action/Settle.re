@@ -41,8 +41,7 @@ let keep_inside = (z: Zipper.t): Zipper.t =>
  * where the `let` before it became `letter`), molded and grouted around the
  * caret. New holes go to the `d` side of it. */
 let around_caret =
-    (~was: Segment.t, ~settled=[], ~d: Direction.t, z: Zipper.t, ~root)
-    : Zipper.t => {
+    (~was: Segment.t, ~settled, ~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
   let z =
     switch (z.caret) {
     /* Only a delimiter there can have a form to join: any other token may have
@@ -89,7 +88,7 @@ let around_selection =
       selection: Selection.empty,
       relatives: Relatives.prepend(Right, selection.content, z.relatives),
     }
-    |> around_caret(~was, ~d=Left, ~root)
+    |> around_caret(~was, ~settled=[], ~d=Left, ~root)
     |> reassociate;
   let ids =
     List.filter_map(selection.content, ~f=p =>
@@ -123,6 +122,7 @@ let go =
       ~was: Zipper.t,
       ~settled: Segment.t=[],
       ~d: Direction.t=Right,
+      ~merge_tokens=true,
       ~reassociate: Zipper.t => Zipper.t=Fn.id,
       z: Zipper.t,
       ~root: Sort.t,
@@ -142,7 +142,7 @@ let go =
           ...z,
           selection: Selection.empty,
         }
-        |> merging(~was, ~settled, ~d, ~root)
+        |> (merge_tokens ? merging : around_caret)(~was, ~settled, ~d, ~root)
         |> reassociate;
       {
         ...z,

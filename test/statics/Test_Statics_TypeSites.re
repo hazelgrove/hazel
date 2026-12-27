@@ -25,7 +25,9 @@ let marks_of = (src: string): list(Mark.t) =>
   statics(parse_exp(src)) |> errors |> List.concat_map(~f=snd);
 
 let evaluated = src =>
-  Test_Evaluator_Prelude.(evaluate(elaborate(parse_exp(src))));
+  parse_exp(src)
+  |> Test_Evaluator_Prelude.elaborate
+  |> Test_Evaluator_Prelude.evaluate;
 
 /* Statics accepts [src], and it evaluates to [value]. */
 let runs = (name, src, value) =>
@@ -748,7 +750,7 @@ let rec body = (e: Exp.t): Exp.t =>
 
 let compares_by_meaning = (~unknown, name) =>
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=4,
     ~count=200,
     name,
     QCheck.make(gen_triple(~unknown), ~print=t => t.source),
@@ -1080,9 +1082,12 @@ let stored = (map: Statics.Map.t, item: item): list((string, string)) => {
   );
 };
 
-let an_edit_leaves_the_rest_alone =
+let edits = {
+  let below =
+    QuickAndSlow.aim(~minimum=76, "with an independent item after the edit");
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=4,
+    ~aims=[below],
     ~count=150,
     "an edit of a type definition changes no stored type of an item that does not depend on it",
     QCheck.make(
@@ -1093,14 +1098,15 @@ let an_edit_leaves_the_rest_alone =
         "before:\n" ++ lines(before) ++ "after:\n" ++ lines(after);
       },
     ),
-    ({ before, after, _ }) => {
+    ({ before, after, at }) => {
+      let compared = ref(false);
       let map_before = statics(program(before));
       let map_after = statics(program(after));
       let deps_before = dependencies(before);
       let deps_after = dependencies(after);
-      List.for_all(
+      List.iteri(
         before,
-        ~f=item => {
+        ~f=(i, item) => {
           let id = Exp.rep_id(item.exp);
           switch (Id.Map.find(deps_before, id), Id.Map.find(deps_after, id)) {
           | (Some(b), Some(a)) when List.equal(String.equal, a, b) =>
@@ -1118,53 +1124,21 @@ let an_edit_leaves_the_rest_alone =
                 );
               }
             );
-            true;
+            if (i > at) {
+              compared := true;
+            };
           /* Deleted, or it depends on the edit. */
-          | _ => true
+          | _ => ()
           };
         },
       );
+      if (compared^) {
+        QuickAndSlow.reach(below);
+      };
+      true;
     },
   );
-
-let edits =
-  an_edit_leaves_the_rest_alone
-  @ [
-    /* Most edits leave something to compare, or the property would say little. */
-    test_case(
-      "most edits have an item below that does not depend on them",
-      `Quick,
-      () => {
-        let edits =
-          QCheck.Gen.generate(
-            ~rand=Stdlib.Random.State.make([|2254|]),
-            ~n=60,
-            gen_edit,
-          );
-        let with_one =
-          List.count(
-            edits,
-            ~f=({ at, before, after }) => {
-              let deps_before = dependencies(before);
-              let deps_after = dependencies(after);
-              List.existsi(
-                before,
-                ~f=(i, item) => {
-                  let deps = Id.Map.find(_, Exp.rep_id(item.exp));
-                  i > at
-                  && Option.equal(
-                       List.equal(String.equal),
-                       deps(deps_before),
-                       deps(deps_after),
-                     );
-                },
-              );
-            },
-          );
-        check(bool, "more than half", true, with_one > 30);
-      },
-    ),
-  ];
+};
 
 let tests = (
   "Statics.TypeSites",
