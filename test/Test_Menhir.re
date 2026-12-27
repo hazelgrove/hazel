@@ -3301,6 +3301,41 @@ let shrink_and_convert_group = {
 };
 
 let found_parse = [
+  /* Printing erases indications. Check the marked location before printing. */
+  test_case(
+    "An indication follows a hole or deferral through conversion",
+    `Quick,
+    () => {
+      let check_mark = text => {
+        let (e, ids) =
+          Conversion.Exp.(
+            get_indicated_ids(of_menhir_ast(Interface.parse_program(text)))
+          );
+        let target =
+          switch (e.term) {
+          | Module([{ term: EmptyHole | Invalid(_), annotation }]) => annotation
+          | DeferredAp(_, [Unlabeled(arg) | Labeled(_, _, arg)]) =>
+            switch (arg.term) {
+            | Deferral(InAp) => arg.annotation
+            | _ => fail(text)
+            }
+          | _ => fail(text)
+          };
+        let id = testable(Fmt.of_to_string(Id.to_string), Id.equal);
+        check(list(id), text, [IdTagged.IdTag.rep_id(target)], ids);
+      };
+      List.iter(
+        [
+          "{ {{{?}}} }",
+          "{ {{{^w^}}} }",
+          "{ <<{{{<< ? ? `DivideByZero`>>}}} ? `DivideByZero`>> }",
+          "f(<<{{{_}}} ? `DivideByZero`>>)",
+          "f(a= <<{{{_}}} ? `DivideByZero`>>)",
+        ],
+        ~f=check_mark,
+      );
+    },
+  ),
   /* The lexer spells out the face set itself, so check it agrees. */
   test_case("Every invalid token example lexes as one token", `Quick, () =>
     List.iter(
