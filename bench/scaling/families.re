@@ -329,7 +329,7 @@ let _ = mk(%d, Leaf) in 0|},
     n,
   );
 
-let all: list(t) = [
+let editor_families: list(t) = [
   {
     name: "nested derivations",
     text: nested_derivations,
@@ -484,8 +484,7 @@ let all: list(t) = [
     name: "nested proof types with types",
     text: nested_proof_types_with_types,
     edit_after: middle_lit,
-    /* Its slow parse (see `statics_only`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
     probed: false,
   },
   {
@@ -545,3 +544,21 @@ let all: list(t) = [
     probed: false,
   },
 ];
+
+/* Long chains exercise the checks at each ⧖ reduction in Menhir. */
+let hole_chain = (name, operand, prefix, suffix): t => {
+  name,
+  text: n =>
+    prefix ++ String.concat(" ⧖ ", List.init(n, _ => operand)) ++ suffix,
+  edit_after: _ => operand,
+  largest: 2048,
+  probed: false,
+};
+
+let menhir_only = [
+  hole_chain("expression holes", "1", "", ""),
+  hole_chain("pattern holes", "x", "let ", " = 1 in x"),
+  hole_chain("binder holes", "a", "typfun ", " -> 1"),
+];
+
+let all = editor_families @ menhir_only;

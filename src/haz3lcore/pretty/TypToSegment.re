@@ -2,6 +2,7 @@ open Language;
 
 type t = {
   typ: Typ.t,
+  written: Typ.t,
   settings: ExpToSegment.Settings.t,
 };
 
@@ -22,10 +23,21 @@ let prepare =
     | Some(_)
     | None => Typ.as_displayed(typ)
     };
-  let (typ, _) =
+  let typ =
     (as_shown ? Typ.as_shown(shown) : shown)
     |> Typ.cut_to_show
-    |> Typ.forget_tokens
+    |> Typ.forget_tokens;
+  let written =
+    settings.hide_fixpoints
+      ? Typ.map_term(
+          ~f_exp=
+            (continue, e) =>
+              ExpToSegment.hide_matching_fixpoint(continue(e)),
+          typ,
+        )
+      : typ;
+  let (typ, _) =
+    written
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,
@@ -35,14 +47,15 @@ let prepare =
     |> Typ.uniquify_ids;
   {
     typ,
+    written,
     settings,
   };
 };
 
-let to_segment = ({ typ, settings }) =>
+let to_segment = ({ typ, written, settings }) =>
   ExpToSegment.typ_to_pretty(~settings, typ)
   |> PrettySegment.select
-  |> ExpToSegment.finish(~settings, Typ(typ))
+  |> ExpToSegment.finish(~settings, ~written=Typ(written), Typ(typ))
   |> ExpToSegment.uniquify_repeated_tiles;
 
 let diff_ids = (~ctx=?, ~against: t, t: t) =>

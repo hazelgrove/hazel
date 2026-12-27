@@ -1,16 +1,8 @@
 open Haz3lcore;
 
-/* What holds after any edits, with projectors and selections among them:
-   - a caret inside a token lies inside one that is there;
-   - deleting a selection gives the same text by every key, as it deletes
-     exactly the selection;
-   - only backspace right after a projector takes it away.
-
-   Known faults that this leaves out:
-   - Deleting the middle of `end`, `then` or `else` leaves the caret in a token
-     that is gone: no program here has `case` or `if`. */
-
 let programs = [|
+  "case x | 1 => 1 end",
+  "if x then 1 else 2",
   "let abx = 1 in 22 + abx",
   "1 + 23 + 4",
   "^^fold(tu) + 25",
@@ -26,19 +18,42 @@ let inner_caret = (z: Zipper.t): option(int) =>
   | Inner(n) => Some(n)
   };
 
-let caret_fault = (z: Zipper.t): option(string) =>
+/* An inner caret must have a character on either side in its token. */
+let caret_is_in_a_token = z =>
   switch (inner_caret(z), Zipper.caret_token(z)) {
-  | (None, _) => None
-  | (Some(n), Some(token)) when n >= 0 && n + 1 < Token.length(token) =>
-    None
-  | (Some(n), Some(token)) =>
-    Some(Printf.sprintf("caret after character %d of `%s`", n + 1, token))
-  | (Some(_), None) => Some("caret inside a token that is not there")
+  | (None, _) => true
+  | (Some(n), Some(token)) => n >= 0 && n + 1 < Token.length(token)
+  | (Some(_), None) => false
   };
 
-/* Without holes: the side of a space that a new one is on differs by the
-   direction. */
-let text = z => Test_RoundtripFuzz.print_g(Zipper.unselect_and_zip(z));
+let print = Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+let text = z => print(Zipper.zip(z));
+
+/* Splice the unselected characters into the original text. A partially
+   selected string or comment keeps its enclosing delimiters. */
+let without_selection = (z: Zipper.t) => {
+  let (left, right) = Zipper.char_selection_offsets(z);
+  let content = z.selection.content;
+  let outside = (edge, offset, keep, close) =>
+    switch (Option.bind(edge(content), ~f=Piece.token_of), offset) {
+    | (Some(tok), Some(i)) =>
+      let chars = keep(Token.split_nth(tok, i + 1));
+      Token.is_string_or_comment(tok)
+        ? close(chars, Token.delims(tok)) : chars;
+    | _ => ""
+    };
+  let shared = List.length(content) == 1;
+  let head =
+    outside(List.hd, left, fst, (s, (_, end_)) =>
+      shared && Option.is_some(right) ? s : s ++ end_
+    );
+  let tail =
+    outside(List.last, right, snd, (s, (start, _)) =>
+      shared && Option.is_some(left) ? s : start ++ s
+    );
+  let sel = [Piece.mk_tile((Tok(head ++ tail), Exp), [])];
+  print(Relatives.zip(~sel, z.relatives));
+};
 
 let deletions = [
   Action.Cut,
@@ -52,84 +67,96 @@ let unselecting: list(Action.t) = [
   Probe(ToggleManual),
 ];
 
-let faults = (z: Zipper.t): list(string) => {
+/* Each deletion must leave exactly the text outside the selected range. */
+let deletes_the_selection = (expected, z) =>
+  String.equal(text(z), expected);
+
+/* A deletion away from a projector must keep its id in the term. */
+let projector_is_kept = (id, z) =>
+  Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id);
+
+/* A deletion can reach the preceding projector only by going left from its edge. */
+let preceding_projector = (z: Zipper.t, a) =>
+  switch (List.last(fst(z.relatives.siblings))) {
+  | Some(Projector({ id, _ }))
+      when
+        !Selection.is_empty(z.selection)
+        || Option.is_some(inner_caret(z))
+        || List.mem(
+             Test_RoundtripFuzz.deletions(Right),
+             a,
+             ~equal=Poly.equal,
+           ) =>
+    Some(id)
+  | _ => None
+  };
+
+let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
-  let next = List.map(~f=a => (a, Test_RoundtripFuzz.apply(z, a)));
-  let after = (a, fault) => Action.show(a) ++ ": " ++ fault;
-  let caret_faults =
-    List.filter_map(
-      next(unselecting @ (selected ? selection_deletions : deletions)),
-      ~f=((a, z)) =>
-      Option.map(caret_fault(z), ~f=after(a))
+  let expected = selected ? Some(without_selection(z)) : None;
+  let keys = selected ? selection_deletions : deletions;
+  let check = a => {
+    let after = Test_RoundtripFuzz.apply(z, a);
+    let fault = msg => Some(Action.show(a) ++ ": " ++ msg);
+    if (!caret_is_in_a_token(after)) {
+      fault("caret_is_in_a_token");
+    } else if (List.mem(unselecting, a, ~equal=Poly.equal)) {
+      None;
+    } else if (Option.exists(preceding_projector(z, a), ~f=id =>
+                 !projector_is_kept(id, after)
+               )) {
+      fault("projector_is_kept");
+    } else {
+      switch (expected) {
+      | Some(t) when !deletes_the_selection(t, after) =>
+        fault(
+          Printf.sprintf(
+            "deletes_the_selection: expected %S, got %S",
+            t,
+            text(after),
+          ),
+        )
+      | _ => None
+      };
+    };
+  };
+  (caret_is_in_a_token(z) ? [] : ["caret_is_in_a_token"])
+  @ List.filter_map(unselecting @ keys, ~f=check);
+};
+
+/* Check carets, deletion and projectors before and after extending the selection. */
+let selection_edits = (((start, _, _) as case, last)) => {
+  let (actions, z) =
+    Test_RoundtripFuzz.(
+      edited(programs, ~edit=n => [wide_action_of(n)], case)
     );
-  let selection_faults =
-    if (selected) {
-      let texts =
-        List.map(next(selection_deletions), ~f=((a, z)) => (a, text(z)));
-      let (_, expected) = List.hd_exn(texts);
-      List.filter(texts, ~f=((_, t)) => !String.equal(t, expected))
-      |> List.map(~f=((a, t)) =>
-           after(a, Printf.sprintf("`%s`, not `%s`", t, expected))
-         );
-    } else {
-      [];
-    };
-  /* Only backspace directly after the projector can remove it. */
-  let keeps_projector: list(Action.t) =
-    if (selected) {
-      selection_deletions;
-    } else {
-      Option.is_some(inner_caret(z))
-        ? deletions : Test_RoundtripFuzz.deletions(Right);
-    };
-  let projector_faults =
-    switch (List.last(fst(z.relatives.siblings))) {
-    | Some(Projector({ id, _ })) =>
-      List.filter(next(keeps_projector), ~f=((_, z)) =>
-        !Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id)
+  let check = (actions, z) =>
+    switch (faults(z)) {
+    | [] => true
+    | [fault, ..._] =>
+      QCheck.Test.fail_reportf(
+        "%s, after %s: %s in %S",
+        programs[start],
+        Test_RoundtripFuzz.show_actions(actions),
+        fault,
+        text(z),
       )
-      |> List.map(~f=((a, _)) => after(a, "takes the projector before"))
-    | Some(Tile(_) | Grout(_) | Secondary(_))
-    | None => []
     };
-  Option.to_list(caret_fault(z))
-  @ caret_faults
-  @ selection_faults
-  @ projector_faults;
+  let select = Test_RoundtripFuzz.select_of(last);
+  check(actions, z)
+  && check(actions @ [select], Test_RoundtripFuzz.apply(z, select));
 };
 
 let law =
   QuickAndSlow.law(
     ~quick=20,
     ~count=1000,
-    "edits keep the caret in a token, and delete what is selected or next",
+    "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
       QCheck.int_bound(1000),
     ),
-    (((start, _, _) as case, last)) => {
-      let (actions, z) =
-        Test_RoundtripFuzz.(
-          edited(programs, ~edit=n => [wide_action_of(n)], case)
-        );
-      let select = Test_RoundtripFuzz.select_of(last);
-      let fail = (actions, fault) =>
-        QCheck.Test.fail_reportf(
-          "%s, after %s: %s in `%s`",
-          programs[start],
-          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
-          fault,
-          text(z),
-        );
-      switch (faults(z)) {
-      | [fault, ..._] => fail(actions, fault)
-      | [] =>
-        switch (faults(Test_RoundtripFuzz.apply(z, select))) {
-        | [fault, ..._] => fail(actions @ [select], fault)
-        | [] => true
-        }
-      };
-    },
+    selection_edits,
   );
 
 let tests = (
