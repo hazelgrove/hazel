@@ -2202,33 +2202,20 @@ and uexp_to_info_map_core =
           // try to expand
           switch (expand(arg.user_term)) {
           | Some(expanded) =>
-            /* Expansion makes a fresh value on every check. Its place in
-               the program belongs to this application. */
-            let expanded =
-              IdTagged.derived(
-                ~salt="livelit-expansion",
-                Exp.rep_id(uexp),
-                expanded.term,
-              );
-            let (info, elab, m) =
-              add(
-                ~elab_term=expanded,
-                ~elab_syn_ty=expansion_t,
-                ~marks=[],
-                ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
-                ~probe_targets=
-                  SubexpProbeTargets.union_all([
-                    fn.probe_targets,
-                    arg.probe_targets,
-                  ]),
-                m,
-              );
-            (
-              info,
-              elab,
-              IdTagged.ids(expanded)
-              |> add_missing_info(_, Info.InfoExp(info), m),
-            );
+            /* Expansion makes a fresh value on every check. It takes the
+               livelit's place in the program, and so the id there. */
+            add(
+              ~elab_term=expanded.term |> rewrap,
+              ~elab_syn_ty=expansion_t,
+              ~marks=[],
+              ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
+              ~probe_targets=
+                SubexpProbeTargets.union_all([
+                  fn.probe_targets,
+                  arg.probe_targets,
+                ]),
+              m,
+            )
           | None =>
             // if we can't expand, flag as improper model
             add(

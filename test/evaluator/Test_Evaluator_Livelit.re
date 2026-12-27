@@ -56,6 +56,36 @@ let changed_expansion = () => {
   );
 };
 
+/* A probe is on the livelit's id, so the expansion must be evaluated there. */
+let probed = () => {
+  let exp = parse_exp("let l = ^slider(12) in l + 1");
+  let own = ref([]);
+  let f_exp = (continue, e: Language.Exp.t) => {
+    if (Poly.equal(Language.Exp.cls_of_term(e.term), LivelitAp)) {
+      own := [Language.Exp.rep_id(e), ...own^];
+    };
+    continue(e);
+  };
+  ignore(Language.Exp.map_term(~f_exp, exp));
+  let probes: probes = {
+    all: false,
+    own: own^,
+  };
+  let (map, elab) = statics_with_probes(probes, exp);
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=eval_info_with_probes(probes, exp, map),
+      ~env=Builtins.env_init,
+      elab,
+    );
+  let values =
+    List.concat_map(own^, ~f=id =>
+      Sample.Map.lookup(id, state.probes) |> Option.value(~default=[])
+    )
+    |> List.map(~f=(sample: Sample.t) => sample.value);
+  check(list(dhexp_typ), "the probe's values", [parse_exp("12")], values);
+};
+
 let tests = (
   "Evaluator.Livelit",
   [
@@ -64,6 +94,7 @@ let tests = (
       `Quick,
       changed_expansion,
     ),
+    test_case("A probe on a livelit shows its value", `Quick, probed),
     test_case("Ensure evaluation of livelit is as expected", `Quick, () => {
       List.iter(
         ~f=
