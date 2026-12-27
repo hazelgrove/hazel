@@ -164,8 +164,7 @@ type env = {
   /* what the names of the aliases start with here */
   aliases: string,
   /* Whether the program says every type but the type arguments: it has no `[]`,
-     no `None` and no function whose parameter has no type, and a `Some` has its
-     type beside it, as a constructor's type arguments are found by another rule. What is
+     no bare `None` and no function whose parameter has no type. What is
      wrong in such a program is then a use of a value that is not wrong itself,
      so that its type arguments are what they would be. */
   is_said: bool,
@@ -1605,6 +1604,184 @@ let gen_flat_tuples = (~ill, rs): src => {
   ]);
 };
 
+/* Give the quantifier laws their two spellings of a definition, and
+   a declaration for every displayed type variable to point to. */
+let with_constructors = (decl, body) =>
+  cat([
+    definition_of("identity", "t", "t -> t", "fun x -> x"),
+    same(decl ++ "let r = " ++ body ++ " in (r, identity@<Int>(0))"),
+  ]);
+
+let option_decl = "type Option(a) = + Some(a) + None in ";
+
+/* Give a payload its labels through a value beside the application. */
+let gen_constructor_tuple = (~ill, rs) => {
+  let names = tuple_names(rs);
+  let tuple = f =>
+    "(" ++ String.concat(~sep=",", List.mapi(names, ~f)) ++ ")";
+  let typ = tuple((_, l) => l ++ "=Int");
+  let value = (i, _) => Int.to_string(i + 1);
+  let payload = tuple((i, l) => l ++ "=" ++ value(i, l));
+  let bare = tuple((i, l) => i == 0 && ill ? "true" : value(i, l));
+  let pair = (a, b) => Gen.bool(rs) ? (a, b) : (b, a);
+  let some = "Some@<" ++ typ ++ ">(" ++ bare ++ ")";
+  let (x, y) = pair("p", some);
+  let term =
+    if (Gen.bool(rs)) {
+      x ++ " == " ++ y;
+    } else {
+      let zs = Gen.oneof_list([[], [some], ["None@<" ++ typ ++ ">"]], rs);
+      "["
+      ++ String.concat(~sep=",", Gen.shuffle_list([x, y, ...zs], rs))
+      ++ "]";
+    };
+  with_constructors(
+    option_decl
+    ++ "let p : Option("
+    ++ typ
+    ++ ") = Some@<"
+    ++ typ
+    ++ ">("
+    ++ payload
+    ++ ") in ",
+    term,
+  );
+};
+
+/* The former default for an argument without an expected type was ?.
+   Keep this spelling as a reference for acceptance and evaluation, even
+   where inference can now give a more precise type. */
+let gen_unknown_constructor = rs => {
+  let payload =
+    Gen.oneof_list(["true", "1", "[2]", "(1,2)", "Some@<?>(3)"], rs);
+  let (prefix, empty) =
+    Gen.bool(rs) ? ("let n = None@<?> in ", "n") : ("", "None@<?>");
+  let some = "Some@<?>(" ++ payload ++ ")";
+  let (x, y) = Gen.bool(rs) ? (empty, some) : (some, empty);
+  /* Both branches typecheck at ?. Run the one that fits the actual
+     argument, so whichever use is checked first cannot fix its type. */
+  let n = Int.to_string(Gen.int_bound(20, rs));
+  let (k, value) = Gen.bool(rs) ? ("true", n) : ("false", "\"text\"");
+  let dynamic = (scrutinee, arg) =>
+    "let f = fun (k, u) -> case "
+    ++ scrutinee
+    ++ " | Some(v) => if k then string_of_int(v) else "
+    ++ (Gen.bool(rs) ? "v" : "v ++ \"!\"")
+    ++ " | None => \"\" end in f("
+    ++ k
+    ++ ", "
+    ++ arg
+    ++ ")";
+  prefix
+  ++ Gen.oneof_list(
+       [
+         dynamic("Some@<?>(u)", value),
+         "let o : ? = Some@<?>((x="
+         ++ n
+         ++ ",y=true)) in "
+         ++ "let q : Option((y=Bool,x=Int)) = o in "
+         ++ "case q | Some(r) => r | None => (y=false,x=0) end",
+         dynamic(
+           "if true then u else " ++ empty,
+           "Some@<?>(" ++ value ++ ")",
+         ),
+         x ++ " :: [" ++ y ++ "]",
+         "[" ++ x ++ "] @ [" ++ y ++ "]",
+         "[[" ++ x ++ "], [" ++ y ++ "]]",
+         "if true then [" ++ x ++ "] else [" ++ y ++ "]",
+         "Some@<?>(" ++ x ++ ") == Some@<?>(" ++ y ++ ")",
+         "case " ++ empty ++ " | None => 0 | _ => 1 end",
+         "let f = fun o -> case o | None => true | _ => false end in f("
+         ++ empty
+         ++ ")",
+         "let f = fun x -> x == "
+         ++ empty
+         ++ " in (f("
+         ++ x
+         ++ "), f("
+         ++ y
+         ++ "))",
+         "let f = fun x -> if true then x else "
+         ++ empty
+         ++ " in f("
+         ++ some
+         ++ ")",
+         "let f = fun xs -> " ++ empty ++ " :: xs in f([" ++ some ++ "])",
+         "let f = fun x -> [" ++ empty ++ ", x] in f(" ++ some ++ ")",
+       ],
+       rs,
+     );
+};
+
+/* Values of one sum can determine different parameters. A nullary
+   constructor can get all of them from its neighbors. */
+let gen_constructors = rs => {
+  let n = Int.to_string(Gen.int_bound(20, rs));
+  let (prefix, typ, a, b) =
+    Gen.oneof_list(
+      [
+        (
+          option_decl ++ "let n = None in ",
+          "Option(Int)",
+          "Some@<Int>(" ++ n ++ ")",
+          "n",
+        ),
+        (option_decl, "Option(Int)", "Some@<Int>(" ++ n ++ ")", "None@<Int>"),
+        (
+          option_decl,
+          "(x=Option(Int),y=Option(Bool))",
+          "(x=Some@<Int>(" ++ n ++ "),y=None@<Bool>)",
+          "(x=None@<Int>,y=Some@<Bool>(true))",
+        ),
+        (
+          "type Either(a,b) = + L(a) + R(b) in ",
+          "Either(Int,Bool)",
+          "L@<Int,Bool>(" ++ n ++ ")",
+          "R@<Int,Bool>(true)",
+        ),
+        (
+          "type Chain(a) = + Nil + Cons(a, Chain(a)) in ",
+          "Chain(Int)",
+          "Cons@<Int>(" ++ n ++ ",Nil@<Int>)",
+          "Nil@<Int>",
+        ),
+        (
+          "type P(a) = + E(Int) + F(P((a,a))) in let w : P(Int) = E@<Int>(1) in ",
+          "P(Int)",
+          "E@<Int>(" ++ n ++ ")",
+          "w",
+        ),
+        (
+          "type T = rec R -> "
+          ++ (
+            Gen.bool(rs)
+              ? "abs a -> rec S -> + Leaf + One(R(a)) + Two(S)"
+              : "rec S -> abs a -> + Leaf + One(R(a)) + Two(S(a))"
+          )
+          ++ " in let w : T(Int) = Two@<Int>(Leaf@<Int>) in ",
+          "T(Int)",
+          "Leaf@<Int>",
+          "w",
+        ),
+      ],
+      rs,
+    );
+  let (x, y) = Gen.bool(rs) ? (a, b) : (b, a);
+  let body =
+    Gen.oneof_list(
+      [
+        x ++ " :: [" ++ y ++ "]",
+        "[" ++ x ++ "] @ [" ++ y ++ "]",
+        "[" ++ x ++ "," ++ y ++ "]",
+        "identity@<[" ++ typ ++ "]>([" ++ x ++ "," ++ y ++ "])",
+        "if true then " ++ x ++ " else " ++ y,
+        "case true | true => " ++ x ++ " | false => " ++ y ++ " end",
+        x ++ " == " ++ y,
+      ],
+      rs,
+    );
+  with_constructors(prefix, body);
+};
 /* One labeled product under zero or more lists and pairs. The two
    inhabitants need not put their variables at the same depth. */
 type shape =
@@ -1731,7 +1908,9 @@ let gen_nested = (~mixed=false, rs) => {
 };
 
 let gen_tuples = (~ill, rs) =>
-  Gen.bool(rs) ? gen_flat_tuples(~ill, rs) : gen_nested(rs);
+  Gen.int_bound(2, rs) == 0
+    ? gen_constructor_tuple(~ill, rs)
+    : Gen.bool(rs) ? gen_flat_tuples(~ill, rs) : gen_nested(rs);
 
 let gen_program = (~ill, ~is_said): Gen.t(src) =>
   rs => {
@@ -1838,6 +2017,7 @@ let programs = (~ill, ~is_said) =>
     Gen.oneof_weighted([
       (8, gen_program(~ill, ~is_said)),
       (1, gen_tuples(~ill)),
+      (2, gen_constructors),
       (1, gen_callbacks(~conflict=false)),
       (1, gen_open_result),
     ]),

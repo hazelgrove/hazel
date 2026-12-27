@@ -504,17 +504,18 @@ let common_ok_view =
       ~introduced_labels: list(LabeledTuple.label),
       ~lifted_ty: option(Typ.t),
       ~inferred_label: option(LabeledTuple.label),
-      ~unsaid: option(Typ.t),
+      ~pattern_schema=?,
       cls: Cls.t,
       ok: Message.ok_common,
     ) => {
   let view_type = view_type(~globals, ~ctx);
-  /* A constructor whose type arguments nothing says reads as declared, and
-     not at the unknown ones it is used at. */
+  /* Patterns on an unknown scrutinee show the declaration. Expressions
+     already have their inferred type or the declaration itself. */
   let view_syn = syn =>
-    switch (unsaid) {
+    switch (pattern_schema) {
     | Some(declared) => view_type(~of_constructor=true, declared)
-    | None => view_type(syn)
+    | None =>
+      view_type(~of_constructor=Poly.equal(cls, Cls.Exp(Constructor)), syn)
     };
   (
     switch (cls, ok) {
@@ -1282,14 +1283,6 @@ let exp_view =
     };
   let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
-  let unsaid =
-    switch (cls, info.user_term.term) {
-    | (Exp(Constructor), Constructor(name, _)) =>
-      ConstructorStaticsHelpers.typ_if_unsaid(info.ctx, name, info.ana)
-    /* Only a constructor is used at type arguments without being applied to
-       them. A name written like one can be a module's: its class says so. */
-    | _ => None
-    };
   let marks = info.marks;
   switch (marks != []) {
   | false =>
@@ -1304,7 +1297,6 @@ let exp_view =
           ~reordered,
           ~introduced_labels,
           ~inferred_label,
-          ~unsaid,
           cls,
           Message.Syn(info.syn_ty),
         ),
@@ -1339,7 +1331,6 @@ let exp_view =
           ~reordered,
           ~introduced_labels,
           ~inferred_label,
-          ~unsaid,
           cls,
           ok,
         ),
@@ -1457,12 +1448,11 @@ let pat_view =
     | _ => None
     };
   let inferred_label = info.inferred_label;
-  let unsaid =
+  let pattern_schema =
     switch (cls, info.user_term.term) {
     | (Pat(Constructor), Constructor(name, _)) =>
-      ConstructorStaticsHelpers.typ_if_unsaid(info.ctx, name, info.ana)
-    /* Only a constructor is used at type arguments without being applied to
-       them. A name written like one can be a module's: its class says so. */
+      ConstructorStaticsHelpers.pattern_schema(info.ctx, name, info.ana)
+    /* Other patterns show the type that statics recorded. */
     | _ => None
     };
   let introduced_labels =
@@ -1499,7 +1489,7 @@ let pat_view =
             },
           ~introduced_labels,
           ~inferred_label,
-          ~unsaid,
+          ~pattern_schema?,
           cls,
           ok,
         );

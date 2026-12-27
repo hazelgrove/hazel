@@ -368,7 +368,7 @@ let tests = (
     test_case("A branch cast to a builtin sum is matched", `Quick, () =>
       parse_and_evaluate_test(
         "2",
-        "let u : ? = Some(2) in case (case 1 | 1 => u | _ => None end) | Some(y) => y | None => 0 end",
+        "let u : ? = Some(2) in case (case 1 | 1 => u | _ => None@<?> end) | Some(y) => y | None => 0 end",
       )
     ),
     test_case(
@@ -396,8 +396,8 @@ let tests = (
         {|let u : ? = Some(2) in
           let us : ? = [Some(3)] in
           (
-            case [None, u] | [_, Some(y)] => y | _ => 0 end,
-            case None :: us | [_, Some(y)] => y | _ => 0 end
+            case [None@<?>, u] | [_, Some(y)] => y | _ => 0 end,
+            case None@<?> :: us | [_, Some(y)] => y | _ => 0 end
           )|},
       )
     ),

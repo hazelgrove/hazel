@@ -865,7 +865,7 @@ let annotate = (outside: Ctx.t, ty: Typ.t, def: Exp.t): scope => {
 };
 
 let is_same_scope = (scope1: scope, scope2: scope): bool =>
-  phys_equal(scope1.outside, scope2.outside)
+  Ctx.same(scope1.outside, scope2.outside)
   && Poly.equal(scope1.here, scope2.here)
   && Poly.equal(scope1.parts, scope2.parts);
 

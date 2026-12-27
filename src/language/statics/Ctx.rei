@@ -85,6 +85,9 @@ let extend: (t, entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
 let extend_alias:
   (t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, TermBase.Typ.t) => t;
+/* The name applied to the given groups of parameters. */
+let result_type_for_params:
+  (TyVar.t, list(list(TermBase.TPat.t))) => TermBase.Typ.t;
 /* ctx extended with the constructors of alias NAME, whose parameters (one
    list per curried group) quantify each constructor's schema. */
 let add_ctrs_with_params:
@@ -101,11 +104,12 @@ let may_be_module: TermBase.typ_t => bool;
    that a path starts at: two ctxs for which this is one object read every type
    alike. */
 let type_scope: t => list(entry);
-/* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
-   analysis consed onto its entries) to [onto] extended by the same entries, and
-   anything else to None. It is for repairing every ctx of an analyzed subtree
-   at once, so the rebuilt ctxs are memoized and shared: mapping them all
-   costs the number of distinct prefix cells, not the sum of their lengths. */
+/* Identical entries and mode, including the binding ids, even
+   when a second walk has rebuilt the local bindings. */
+let same: (t, t) => bool;
+/* Replace the [from] suffix of each context by [onto]. A cached
+   walk can have an equal copy of [from]. Compare at its depth only,
+   and share the rebuilt prefixes across the subtree. */
 let retail: (~from: t, ~onto: t, t) => option(t);
 
 let lookup_tvar_entry: (t, TyVar.t) => option(tvar_entry);

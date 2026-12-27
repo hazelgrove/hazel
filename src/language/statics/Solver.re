@@ -19,7 +19,7 @@ type fact =
       given: Typ.t,
       source,
     })
-  | Alike(Ctx.t, Typ.t, Typ.t);
+  | Alike(Ctx.t, Typ.t, list(Typ.t));
 
 type origin =
   | InType
@@ -299,14 +299,35 @@ let solve =
     List.map(
       facts,
       ~f=fact => {
-        let (ctx, a, b) =
+        let compared =
           switch (fact) {
-          | Fits({ ctx, expected, given, _ }) => (ctx, expected, given)
-          | Alike(ctx, ty1, ty2) => (ctx, ty1, ty2)
+          | Fits({ ctx, expected, given, _ }) =>
+            parts(~on_pair, ctx, expected, given)
+          | Alike(ctx, first, rest) =>
+            List.folding_map(rest, ~init=first, ~f=(before, ty) =>
+              (
+                Typ.meet(ctx, before, ty) |> Option.value(~default=before),
+                parts(~on_pair, ctx, before, ty),
+              )
+            )
+            |> List.concat
           };
-        (fact, parts(~on_pair, ctx, a, b));
+        (fact, compared);
       },
     );
+  /* A concrete type on either side of a join can give a literal
+     its labels, just like a type expected of the literal. */
+  let labels = (ctx, expected: Typ.t, given: Typ.t) =>
+    switch (given.term) {
+    | Unknown(Open(id, []))
+        when
+          !Typ.is_open(expected)
+          && LabeledTupleStaticsHelpers.asks_for_labels(ctx, expected) => [
+        (id, ([], (Expected, (ctx, expected)))),
+      ]
+    /* Only an open argument can receive labels. */
+    | _ => []
+    };
   /* Keep the path where each expression was checked. In particular the
      type of a tuple entry may be given by a different argument. */
   let given_to =
@@ -314,11 +335,14 @@ let solve =
       comparisons,
       ~f=
         fun
-        | (Alike(_), _) => []
-        | (Fits({ ctx, expected, source, _ }), pairs) => {
+        | (Alike(_), compared) =>
+          List.concat_map(compared, ~f=((ctx, a, b)) =>
+            labels(ctx, a, b) @ labels(ctx, b, a)
+          )
+        | (Fits({ ctx, expected, source, _ }), compared) => {
             let direct = Typ.is_unknown(MatchedTyp.head(ctx, expected));
             List.concat_map(
-              pairs,
+              compared,
               ~f=((ctx, expected: Typ.t, given: Typ.t)) => {
                 let offer = (id, path, origin, ty) => (
                   id,
@@ -335,17 +359,9 @@ let solve =
                   [offer(id, path, origin, given)];
                 /* Only an open expected type takes evidence directly. */
                 | _ =>
-                  switch (given.term) {
-                  | Unknown(Open(id, []))
-                      when
-                        !Typ.is_open(expected)
-                        && LabeledTupleStaticsHelpers.asks_for_labels(
-                             ctx,
-                             expected,
-                           ) => [
-                      offer(id, [], Expected, expected),
-                    ]
-                  | Unknown(_) =>
+                  switch (labels(ctx, expected, given), given.term) {
+                  | ([_, ..._] as offers, _) => offers
+                  | ([], Unknown(_)) =>
                     List.filter_map(opens(expected), ~f=((id, path)) =>
                       List.is_empty(path)
                         ? Some(offer(id, path, PartOfUnknown, given)) : None
@@ -359,19 +375,73 @@ let solve =
           },
     )
     |> Id.Map.of_alist_multi;
+  let is_value = origin =>
+    Poly.equal(origin, Supplied) || Poly.equal(origin, InType);
+  /* In id(Some((b=2,a=1))) the expectation first meets the open
+     result of id. It can also come from another argument: in
+     f(Some((1,2)), p) for f : (Option(a), a) -> a, p gives its
+     labels to the payload. Only pass on label expectations, never
+     a binding: the inner use still gets its own say. */
+  let rec forward =
+          (seen, offers, (id, (path, (origin, (inner, expected))))) => {
+    let gives_labels =
+      Poly.equal(origin, Expected)
+      || is_value(origin)
+      && List.is_empty(path)
+      && !Typ.is_open(expected)
+      && LabeledTupleStaticsHelpers.asks_for_labels(inner, expected);
+    if (!gives_labels || Id.Set.mem(seen, id)) {
+      offers;
+    } else {
+      let seen = Id.Set.add(seen, id);
+      List.fold(
+        Id.Map.find_multi(given_to, id),
+        ~init=offers,
+        ~f=(offers, (path, (source, (ctx, ty)))) =>
+        if (List.is_empty(path) && is_value(source) && Typ.is_open(ty)) {
+          let expected = taken_out(~inner, ~outer=ctx, expected);
+          let compared =
+            Option.value_map(expected, ~default=[], ~f=expected =>
+              parts(ctx, expected, ty)
+            );
+          List.fold(compared, ~init=offers, ~f=(offers, (ctx, a, b)) =>
+            List.fold(
+              labels(ctx, a, b),
+              ~init=offers,
+              ~f=(offers, (key, data) as offer) =>
+              forward(seen, Id.Map.add_multi(offers, ~key, ~data), offer)
+            )
+          );
+        } else {
+          offers;
+        }
+      );
+    };
+  };
+  let given_to =
+    Id.Map.fold(given_to, ~init=given_to, ~f=(~key, ~data, offers) =>
+      List.fold(data, ~init=offers, ~f=(offers, value) =>
+        forward(Id.Set.empty, offers, (key, value))
+      )
+    );
   let preferred = givens => {
     let of_kind = (xs, kind) =>
       List.filter(xs, ~f=((origin, _)) => Poly.equal(origin, kind));
     let joined = of_kind(givens, Joined);
-    let tuple =
-      !List.is_empty(joined)
-      && List.exists(givens, ~f=((_, (ctx, ty))) =>
-           LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
-         );
+    let labeled = ((_, (ctx, ty))) =>
+      LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty);
+    let tuple = !List.is_empty(joined) && List.exists(givens, ~f=labeled);
     let types =
-      List.filter(givens, ~f=((origin, _)) =>
+      List.filter(givens, ~f=((origin, (_, ty: Typ.t))) =>
         switch (origin) {
-        | InType
+        /* A parameter without any argument of its own, as in
+           f(None, (1,2)), cannot outrank the tuple literal. */
+        | InType =>
+          switch (ty.term) {
+          | Unknown(Open(id, [])) => Id.Map.mem(given_to, id)
+          /* All other types carry evidence of their own. */
+          | _ => true
+          }
         | Supplied => true
         | Joined => !tuple
         /* A part of an unknown has no type yet to outrank a literal. */
@@ -390,6 +460,8 @@ let solve =
       [
         List.exists(parameters, ~f=single) ? parameters : [],
         List.is_empty(parameters) ? List.filter(types, ~f=single) : [],
+        List.is_empty(parameters)
+          ? List.filter(of_kind(givens, Expected), ~f=single) : [],
         types,
         of_kind(givens, Expected),
         List.exists(joined, ~f=((_, (_, ty))) => Typ.is_unknown(ty))
@@ -503,23 +575,39 @@ let solve =
   /* Start with what statics found for the literal. At each part use what
      the expressions checked there say together, if they agree. If they
      don't, the list or branch keeps its original meet (possibly ?). */
-  let rec at_path = (resolve, ctx, offers) => {
+  let rec at_path = (id, resolve, ctx, offers) => {
     let (here, below) = level(offers);
     /* Meet a part once, in the scope of the use. On disagreement
        (e.g. [p,true]) leave the enclosing meet as statics found it. */
     let children =
       below
       |> Map.filter_map(~f=offers => {
-           let types =
-             List.map(at_path(resolve, ctx, offers), ~f=((_, (inner, ty))) =>
-               taken_out(~inner, ~outer=ctx, resolve(inner, ty))
+           let choices = at_path(id, resolve, ctx, offers);
+           /* Resolve before choosing: id(p) can supply labels to
+              another literal and id(false) can supply Bool. */
+           let resolved =
+             List.map(choices, ~f=((origin, (ctx, ty))) =>
+               (origin, (ctx, resolve(ctx, ty)))
              );
-           Option.all(types)
-           |> Option.bind(~f=Typ.meet_all(~empty=unknown_type, ctx))
-           |> Option.filter(~f=ty =>
-                LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
-                && fits_all(resolve, ctx, offers, ty)
-              );
+           let met =
+             List.map(preferred(resolved), ~f=((_, (inner, ty))) =>
+               taken_out(~inner, ~outer=ctx, ty)
+             )
+             |> Option.all
+             |> Option.bind(~f=Typ.meet_all(~empty=unknown_type, ctx))
+             /* A nested call can also settle an unlabelled part,
+                as in id([id(false)]). Check either proposal against
+                every alternative before refining the enclosing type. */
+             |> Option.filter(~f=fits_all(resolve, ctx, offers));
+           /* In id([id(3),true]) the first meet was Bool only while
+              id(3) was open. Let statics check the list again. */
+           if (Option.is_none(met)
+               && List.exists(choices, ~f=((_, (_, ty))) =>
+                    Typ.is_open(ty)
+                  )) {
+             Option.iter(find(id), ~f=((id, cell)) => set_waits(id, cell));
+           };
+           met;
          });
     let child = (part, original) =>
       Map.find(children, part) |> Option.value(~default=original);
@@ -549,7 +637,7 @@ let solve =
         (origin, (ctx, ty));
       };
     if (Map.is_empty(children)) {
-      preferred(here);
+      here;
     } else {
       let refined = List.map(here, ~f=refine);
       /* A failed branch meet has no shape to refine. Its alternatives
@@ -563,22 +651,20 @@ let solve =
             | (Joined | InType | Supplied | Expected | PartOfUnknown, _) =>
               None,
         );
-      preferred(
-        List.map(
-          refined,
-          ~f=
-            fun
-            | (Joined, (ctx, ty)) when Typ.is_unknown(ty) => (
-                Joined,
-                (
-                  ctx,
-                  Typ.meet_all(~empty=ty, ctx, alternatives)
-                  |> Option.value(~default=ty),
-                ),
-              )
-            /* Only a failed meet needs the types of the other alternatives. */
-            | given => given,
-        ),
+      List.map(
+        refined,
+        ~f=
+          fun
+          | (Joined, (ctx, ty)) when Typ.is_unknown(ty) => (
+              Joined,
+              (
+                ctx,
+                Typ.meet_all(~empty=ty, ctx, alternatives)
+                |> Option.value(~default=ty),
+              ),
+            )
+          /* Only a failed meet needs the types of the other alternatives. */
+          | given => given,
       );
     };
   };
@@ -595,7 +681,8 @@ let solve =
       };
       let ctx = Id.Map.find_exn(cells^, id).ctx;
       List.iter(
-        at_path(resolve, ctx, Id.Map.find_multi(given_to, id)),
+        at_path(id, resolve, ctx, Id.Map.find_multi(given_to, id))
+        |> preferred,
         ~f=((origin, (ctx, given))) => {
           let given = resolve(ctx, given);
           switch (find(id), given.term) {
@@ -622,6 +709,9 @@ let solve =
           | (Some((id, { is: Free | Bound(_), _ } as cell)), _) =>
             switch (met(ctx, id, cell, given)) {
             | Ok((ty, _)) => set_state(id, cell, Bound(ty))
+            /* As in tell, an incompatible expectation is discarded.
+               Two expectations for a literal are not two arguments. */
+            | Error(Clash(_)) when Poly.equal(origin, Expected) => ()
             | Error(answer) => set_state(id, cell, Failed(answer))
             }
           /* A failed or absent cell cannot take further evidence.
@@ -647,6 +737,9 @@ let solve =
     switch (find(id)) {
     | None
     | Some((_, { is: Failed(_) | SameAs(_), _ })) => ()
+    /* A given ? is already an answer. Uses of the result (including
+       pattern variables) cannot specialize the argument it came from. */
+    | Some((_, { is: Bound(given), _ })) when is_unsought(given) => ()
     | Some((id, { is: Free | Bound(_), _ } as cell)) =>
       switch (ty.term) {
       | Unknown(Open(other, [])) when Option.is_some(find(other)) =>
@@ -711,19 +804,44 @@ let solve =
     /* Neither is an unknown of this definition. */
     | _ => ()
     };
-  List.iter(comparisons, ~f=((fact, pairs)) =>
-    List.iter(pairs, ~f=((ctx, part1, part2)) =>
-      if (!is_unsought(part1) && !is_unsought(part2)) {
-        switch (fact, part1.term) {
-        | (Fits({ source: Literal | Together, _ }), Unknown(Open(_, []))) =>
-          ()
-        /* Only a literal's whole type is provisional here. Its parts,
-           fixed values and equality facts still constrain unknowns. */
-        | (Fits({ source: Literal | Together | Value, _ }), _)
-        | (Alike(_), _) => agree(ctx, part1, part2)
-        };
-      }
-    )
+  /* A join first learns what the values say together. In [None, ?,
+     Some(3)] that is Option(Int). Only then can a sibling of type ?
+     supply any remaining parts, before uses of the result tell them
+     what is expected (as in a case on if b then u else None). */
+  List.iter(comparisons, ~f=((fact, compared)) =>
+    switch (fact) {
+    | Alike(_) =>
+      let (unknown, known) =
+        List.partition_tf(compared, ~f=((_, a, b)) =>
+          is_unsought(a) || is_unsought(b)
+        );
+      List.iter(known, ~f=((ctx, a, b)) => agree(ctx, a, b));
+      List.iter(
+        unknown,
+        ~f=((ctx, a, b)) => {
+          let (given, ty) = is_unsought(a) ? (a, b) : (b, a);
+          List.iter(opens(ty), ~f=((id, path)) =>
+            switch (find(id)) {
+            | Some((_, { is: Free, _ })) when List.is_empty(path) =>
+              tell(ctx, id, given)
+            /* A known part or projection already has its own source. */
+            | Some(_)
+            | None => ()
+            }
+          );
+        },
+      );
+    | Fits({ source, _ }) =>
+      List.iter(compared, ~f=((ctx, part1, part2)) =>
+        if (!is_unsought(part1) && !is_unsought(part2)) {
+          switch (source, part1.term) {
+          | (Literal | Together, Unknown(Open(_, []))) => ()
+          /* Only a literal's whole type is provisional here. */
+          | (Literal | Together | Value, _) => agree(ctx, part1, part2)
+          };
+        }
+      )
+    }
   );
 
   /* A name is a hint only where the structure gave no answer.

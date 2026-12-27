@@ -663,6 +663,11 @@ let tests = (
             check(bool, src, false, implicit_poly(src));
           },
         );
+        /* These are separate quantifiers. Neither use gives the other
+           an element type, so both can run at ?. */
+        no_errors(
+          {|module M : { let x : [a]; let f : [a] -> Int } = { let x = []; let f = fun l -> 1 } in M.f(M.x)|},
+        );
         List.iter(
           [
             /* the module itself is no type function */
@@ -2201,6 +2206,8 @@ let y : O.I.T = ? in y|},
             "(typfun a -> fun (n : Int) -> ([] : [a]))(1)",
             "let f : Int -> [a] = fun n -> let _ = f(n) in [] in f(1)",
             "let f : poly a -> Int -> [a] = typfun b -> fun n -> let _ = f(n) in [] in 1",
+            "type a(x) = [x] in let mk : poly a -> Int -> [a] = typfun a -> fun _ -> [] in mk(1)",
+            "module a = { type T = Int } in let mk : poly a -> Int -> [a] = typfun a -> fun _ -> [] in mk(1)",
             "let k : poly a, ? -> a -> a = ? in k(1)",
           ],
           ~f=no_errors,

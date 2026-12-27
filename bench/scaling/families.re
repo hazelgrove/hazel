@@ -649,6 +649,13 @@ let all: list(t) = [
     probed: false,
   },
   {
+    name: "nested constructor functions",
+    text: nested_called(~body=(_, inner) => "Some(" ++ inner ++ ")"),
+    edit_after: n => Printf.sprintf("in f%d(1", n / 2),
+    largest: 32,
+    probed: false,
+  },
+  {
     name: "nested named arguments",
     text: nested_named_arguments,
     edit_after: middle_lit,

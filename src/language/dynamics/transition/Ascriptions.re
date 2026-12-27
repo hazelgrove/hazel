@@ -34,8 +34,15 @@ let with_variables = (tys: list(Typ.t)): Ctx.t =>
    through must still go through then. So types that differ in a label hole do not
    meet yet, and a cast between them waits. The same hole on both sides is no
    difference. */
-let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
-  Typ.meet(~labels_known=true, with_variables([ty1, ty2]), ty1, ty2);
+let meet_for_good =
+    (~reorder_payload=false, ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
+  Typ.meet(
+    ~labels_known=true,
+    ~reorder_payload,
+    with_variables([ty1, ty2]),
+    ty1,
+    ty2,
+  );
 
 /* Whether [ty1] says all that [ty2] does, whatever their variables stand for. */
 let says_all = (ty1: Typ.t, ty2: Typ.t): bool =>
@@ -50,12 +57,18 @@ let meet_with_payload = (ty_con: Typ.t, ty: Typ.t): option(Typ.t) =>
   if (Typ.has_hole_item(ty_con) || Typ.has_hole_item(ty)) {
     let* _ =
       meet_for_good(
+        ~reorder_payload=true,
         Typ.hole_signatures_to_unknown(ty_con),
         Typ.hole_signatures_to_unknown(ty),
       );
-    Typ.meet(with_variables([ty_con, ty]), ty_con, ty);
+    Typ.meet(
+      ~reorder_payload=true,
+      with_variables([ty_con, ty]),
+      ty_con,
+      ty,
+    );
   } else {
-    meet_for_good(ty_con, ty);
+    meet_for_good(~reorder_payload=true, ty_con, ty);
   };
 
 /* Whether pushing an ascription through a list's or tuple's parts gave

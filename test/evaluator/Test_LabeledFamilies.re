@@ -93,7 +93,7 @@ let tests = (
       "a constructor is lifted into a tuple of one label, through ?",
       "1",
       opt
-      ++ "let v : ? = S in let w : (a=(x=Int) -> O((x=Int))) = v in case w.a(1) | S(r) => r.x | N => 0 end",
+      ++ "let v : ? = S@<?> in let w : (a=(x=Int) -> O((x=Int))) = v in case w.a(1) | S(r) => r.x | N => 0 end",
     ),
     evaluates_to(
       "and a builtin",
