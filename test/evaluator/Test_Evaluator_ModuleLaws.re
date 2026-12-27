@@ -556,25 +556,32 @@ let show_cast = c => {
   Printf.sprintf("(%s : ?) : %s", m, s);
 };
 
-/* It goes through where each member is there, after the hole item if there is one,
-   which could be another item of its name, and no type member is another type. */
-let cast_is_as_modeled = c => {
-  let (m, s) = cast_program(~module_=true, c);
-  let has = (all, name) => List.Assoc.find(all, name, ~equal=String.equal);
+/* Each required member must follow the last hole, and each required
+   type must agree. Values are cast separately after the module fits. */
+let fits_signature = (c: cast) => {
   let after_hole = i => Option.for_all(c.hole, ~f=hole => i >= hole);
   let place = (all, name) =>
     List.findi(all, ~f=(_, (x, _)) => String.equal(x, name))
     |> Option.map(~f=fst);
-  let fits =
-    List.for_all(c.sig_members, ~f=((x, _)) =>
-      Option.exists(place(c.members, x), ~f=i =>
-        after_hole(List.length(c.types) + i)
-      )
+  List.for_all(c.sig_members, ~f=((x, _)) =>
+    Option.exists(place(c.members, x), ~f=i =>
+      after_hole(List.length(c.types) + i)
     )
-    && List.for_all(c.sig_types, ~f=((t, ty)) =>
-         Option.exists(place(c.types, t), ~f=after_hole)
-         && Option.equal(Poly.equal, has(c.types, t), Some(ty))
-       );
+  )
+  && List.for_all(c.sig_types, ~f=((t, ty)) =>
+       Option.exists(place(c.types, t), ~f=after_hole)
+       && Option.equal(
+            Poly.equal,
+            List.Assoc.find(c.types, t, ~equal=String.equal),
+            Some(ty),
+          )
+     );
+};
+
+let cast_is_as_modeled = c => {
+  let (m, s) = cast_program(~module_=true, c);
+  let has = (all, name) => List.Assoc.find(all, name, ~equal=String.equal);
+  let fits = fits_signature(c);
   /* The cast to `{ ? }` stays with a hole item, and shows. */
   let shown_module = Option.is_some(c.hole) ? m ++ ":{ ? }" : m;
   let results = program => {
@@ -1716,7 +1723,7 @@ let tests = (
     QuickAndSlow.law(
       ~quick=1,
       ~count=100,
-      "A module's members are what a model says, at each step",
+      "Each step is well typed and the final members agree with the scope model",
       QCheck.make(gen_drawn, ~print=show_drawn),
       is_as_modeled,
     ),

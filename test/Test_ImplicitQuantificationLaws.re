@@ -1603,6 +1603,60 @@ let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
   )
   |> Option.map(~f=fst);
 
+/* All types visible in one scope share a choice of displayed names. */
+let displayed_variables = (ctx, tys) => {
+  let show = Typ.show_vars_in(~ctx, tys);
+
+  List.concat_map(
+    tys,
+    ~f=ty => {
+      let (ty, shown) = show(ty);
+      let is_free = List.mem(Typ.free_vars(ty), ~equal=TyVar.equal);
+      List.filter_map(vars_in(ty), ~f=((id, x, place)) =>
+        Id.Map.find(shown, id)
+        |> Option.map(~f=s => (x, is_free(x), place, s))
+      );
+    },
+  );
+};
+
+/* Inserted binders have no link. A link that is shown must
+   still point to the written name, even for a module path. */
+let link_names_its_target =
+    (written, (x, _, _, { written: name, site, _ }: Typ.shown_var)) =>
+  Option.for_all(site, ~f=id =>
+    Option.equal(String.equal, Some(name), Id.Map.find(written, id))
+    || QCheck.Test.fail_reportf(
+         "%s leads to no such name: %s",
+         TyVar.show(x),
+         Id.to_string(id),
+       )
+  );
+
+/* Distinct variables in one namespace must be distinguishable in the text. */
+let displayed_names_are_distinct = shown => {
+  /* A binder in the type itself distinguishes its bound uses. */
+  let text = (is_free, { written, tag, _ }: Typ.shown_var) =>
+    switch (tag) {
+    | Some(tag) => Some(written ++ tag)
+    | None when is_free => Some(written)
+    | None => None
+    };
+  let looks = Hashtbl.Poly.create();
+  /* A module's name, before a dot, and a type's do not meet. */
+  let is_alone = ((x, is_free, place, s)) =>
+    switch (text(is_free, s)) {
+    | None => true
+    | Some(text) =>
+      TyVar.equal(
+        Hashtbl.find_or_add(looks, (place, text), ~default=() => x),
+        x,
+      )
+      || QCheck.Test.fail_reportf("two variables are %s", text)
+    };
+  List.for_all(shown, ~f=is_alone);
+};
+
 let tests = (
   "ImplicitQuantification.Laws",
   List.concat([
@@ -1632,7 +1686,7 @@ let tests = (
     ),
     law(
       ~quick=2,
-      "quantifiers are inserted only where they are left out",
+      "checking inserts a quantifier in the implicit program and none in the explicit one",
       ~ill=false,
       p =>
       inserts(snd(checked(p.implicit)))
@@ -1671,56 +1725,9 @@ let tests = (
         List.for_all(
           scopes @ List.concat_map(scopes, ~f=without_poly),
           ~f=((ctx, tys)) => {
-            let show = Typ.show_vars_in(~ctx, tys);
-            let shown =
-              List.concat_map(
-                tys,
-                ~f=ty => {
-                  let (ty, shown) = show(ty);
-                  let is_free =
-                    List.mem(Typ.free_vars(ty), ~equal=TyVar.equal);
-                  List.filter_map(vars_in(ty), ~f=((id, x, place)) =>
-                    Id.Map.find(shown, id)
-                    |> Option.map(~f=s => (x, is_free(x), place, s))
-                  );
-                },
-              );
-            /* Inserted binders have no link. A link that is shown must
-               still point to the written name, even for a module path. */
-            let leads =
-                ((x, _, _, { written: name, site, _ }: Typ.shown_var)) =>
-              Option.for_all(site, ~f=id =>
-                Option.equal(
-                  String.equal,
-                  Some(name),
-                  Id.Map.find(written, id),
-                )
-                || QCheck.Test.fail_reportf(
-                     "%s leads to no such name: %s",
-                     TyVar.show(x),
-                     Id.to_string(id),
-                   )
-              );
-            /* A binder in the type itself distinguishes its bound uses. */
-            let text = (is_free, { written, tag, _ }: Typ.shown_var) =>
-              switch (tag) {
-              | Some(tag) => Some(written ++ tag)
-              | None when is_free => Some(written)
-              | None => None
-              };
-            let looks = Hashtbl.Poly.create();
-            /* A module's name, before a dot, and a type's do not meet. */
-            let is_alone = ((x, is_free, place, s)) =>
-              switch (text(is_free, s)) {
-              | None => true
-              | Some(text) =>
-                TyVar.equal(
-                  Hashtbl.find_or_add(looks, (place, text), ~default=() => x),
-                  x,
-                )
-                || QCheck.Test.fail_reportf("two variables are %s", text)
-              };
-            List.for_all(shown, ~f=var => leads(var) && is_alone(var));
+            let shown = displayed_variables(ctx, tys);
+            List.for_all(shown, ~f=link_names_its_target(written))
+            && displayed_names_are_distinct(shown);
           },
         );
       },

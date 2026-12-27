@@ -1440,7 +1440,9 @@ and gen_module_definition = (scope, fuel, st) => {
   | `Signed =>
     /* Observe the member through a parameter, a second name, or a
        nested module. A second name can carry the type member too. */
-    let value = gen_exp(scope, t, 1, st);
+    /* The value follows the type definition, so any T in its annotations
+       denotes the member, even when an outer T has another definition. */
+    let value = gen_exp(add_alias(scope, "T", t), t, 1, st);
     let signature = "{ type T = " ++ show(t) ++ "; let a : T }";
     let body = "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }";
     let x = name(scope, t, st);

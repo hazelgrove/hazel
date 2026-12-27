@@ -523,61 +523,7 @@ let rec type_of =
          label of one. */
       | _ => None
       };
-    /* An item is read with the names of those before it; a member is the last
-       item of its name. */
-    | Module(items) =>
-      let (_, members) =
-        List.fold(items, ~init=(env, []), ~f=((env, members), item: Mod.t) =>
-          switch (item.term) {
-          | ModType(tp, ty) => (
-              env,
-              switch (TPat.tyvar_of_utpat(tp)) {
-              | Some(name) => [
-                  Some(Sig.TypeManifest(TyVar.written(name), ty)),
-                  ...members,
-                ]
-              | None => [None, ...members]
-              },
-            )
-          | ModVal(x, value) =>
-            /* A completed binding has already been substituted in later items. */
-            let ty = type_of(~at, env, value);
-            (env, [Option.map(ty, ~f=ty => Sig.Val(x, ty)), ...members]);
-          | ModRenamed(_, _, def)
-          | ModLet(_, def)
-          | ModuleMod(_, def) =>
-            let def = type_of(~at, env, def);
-            let vars =
-              Option.value_map(
-                Mod.binder(item),
-                ~default=[],
-                ~f=bound(_, def),
-              );
-            (
-              vars @ env,
-              List.map(vars, ~f=((x, ty)) =>
-                Option.map(ty, ~f=ty => Sig.Val(Mod.label(item, x), ty))
-              )
-              @ members,
-            );
-          | ModExp(e) =>
-            ignore(type_of(~at, env, e));
-            (env, members);
-          /* A hole may be any member. */
-          | EmptyHole
-          | Invalid(_)
-          | MultiHole(_) => (env, [None, ...members])
-          }
-        );
-      let+ members = Option.all(members);
-      let last =
-        List.fold(members, ~init=[], ~f=(later, m) =>
-          List.exists(later, ~f=Sig.same_kind(m)) ? later : [m, ...later]
-        );
-      Sig(
-        Closed(ClosedSig.of_items(List.map(last, ~f=Sig.item_of_member))),
-      )
-      |> temp;
+    | Module(items) => module_type(~at, env, items)
     | Seq(e1, e2) =>
       ignore(go(e1));
       go(e2);
@@ -618,6 +564,57 @@ let rec type_of =
     };
   Option.iter(ty, ~f=ty => at(e, Type(ty)));
   ty;
+}
+/* Read each item in the scope of the preceding ones. The last item
+   of a name and kind supplies that member of the result. */
+and module_type = (~at, env, items) => {
+  open Util.OptUtil.Syntax;
+  let (_, members) =
+    List.fold(items, ~init=(env, []), ~f=((env, members), item: Mod.t) =>
+      switch (item.term) {
+      | ModType(tp, ty) => (
+          env,
+          switch (TPat.tyvar_of_utpat(tp)) {
+          | Some(name) => [
+              Some(Sig.TypeManifest(TyVar.written(name), ty)),
+              ...members,
+            ]
+          | None => [None, ...members]
+          },
+        )
+      | ModVal(x, value) =>
+        /* A completed binding has already been substituted in later items. */
+        let ty = type_of(~at, env, value);
+        (env, [Option.map(ty, ~f=ty => Sig.Val(x, ty)), ...members]);
+      | ModRenamed(_, _, def)
+      | ModLet(_, def)
+      | ModuleMod(_, def) =>
+        let def = type_of(~at, env, def);
+        let vars =
+          Option.value_map(Mod.binder(item), ~default=[], ~f=bound(_, def));
+        (
+          vars @ env,
+          List.map(vars, ~f=((x, ty)) =>
+            Option.map(ty, ~f=ty => Sig.Val(Mod.label(item, x), ty))
+          )
+          @ members,
+        );
+      | ModExp(e) =>
+        ignore(type_of(~at, env, e));
+        (env, members);
+      /* A hole may be any member. */
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_) => (env, [None, ...members])
+      }
+    );
+  let+ members = Option.all(members);
+  let last =
+    List.fold(members, ~init=[], ~f=(later, m) =>
+      List.exists(later, ~f=Sig.same_kind(m)) ? later : [m, ...later]
+    );
+  Sig(Closed(ClosedSig.of_items(List.map(last, ~f=Sig.item_of_member))))
+  |> temp;
 };
 
 let text = (e: Exp.t): string =>
@@ -637,8 +634,12 @@ let text = (e: Exp.t): string =>
   )
   |> EditingPrelude.print_seg;
 
-/* The expressions of a program whose elaboration does not have the type that
-   statics recorded, as text; without [exactly], or more. */
+/* Compare the type read from the elaborated expression alone with
+   the checker’s record. A less precise record suffices in the slides. */
+let matches_record = (~exactly, inferred, recorded) =>
+  exactly ? agree(inferred, recorded) : at_least(inferred, recorded);
+
+/* Report disagreements only at expressions the checker recorded. */
 let differing =
     (~exactly=true, info_map: Statics.Map.t, elab: Exp.t): list(string) => {
   let said = Hashtbl.create((module Id));
@@ -681,7 +682,7 @@ let differing =
            be. */
         | Some((e, ty)) =>
           let recorded = Typ.normalize(ctx, elab_syn_ty);
-          if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
+          if (!matches_record(~exactly, ty, recorded)
               && Exp.fast_equal(e, elab_term)) {
             differences :=
               [

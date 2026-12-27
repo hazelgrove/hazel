@@ -2463,18 +2463,100 @@ and is_unknown_at = (scope, path) =>
     is_unknown_at(before, path)
   };
 
-/* What a module's faults are to give, each once: a member of the wrong type at
-   its definition, and those that are missing at the module. Where the module
-   defines a type otherwise than its signature, a member may be of either, so
-   that the text of a wrong member may be right by the module's: its error is
-   then only [possible]. [around]: the members before the module, the nearest
-   first. */
+let type_mismatch = (name, term) =>
+  name ++ " = " ++ term ++ ": ModuleTypeMemberMismatch";
+
+/* Missing members give one error on their module. A wrong type gives
+   one on its definition. A value that fits a redefined type may be
+   accepted even when it differs from the written signature. */
 type errors_of_faults = {
   certain: list(string),
   possible: list(string),
 };
-let errors_of_faults = (members: list(member)): errors_of_faults => {
-  let is_missing =
+let no_errors = {
+  certain: [],
+  possible: [],
+};
+let one_error = error => {
+  ...no_errors,
+  certain: [error],
+};
+
+/* Which names might denote String after the preceding definitions? */
+let may_be_text = (texts, ty) =>
+  switch (ty) {
+  | Named(name) => List.mem(texts, name, ~equal=String.equal)
+  | Int
+  | Bool
+  | Implicit
+  | List(_) => false
+  };
+let text_names_after = (texts, member) =>
+  switch (member) {
+  | Type(name, ty, fault) =>
+    let others = List.filter(texts, ~f=other => !String.equal(name, other));
+    switch (fault) {
+    | Wrong_type => [name, ...others]
+    | Right
+    | Too_many => may_be_text(texts, ty) ? [name, ...others] : others
+    | Missing
+    | Wrong_kind => others
+    };
+  | Module({ name: x, _ }, members, _) =>
+    List.filter_map(
+      members,
+      ~f=
+        fun
+        | Type(name, _, Wrong_type) => Some(x ++ "." ++ name)
+        | Type(_)
+        | Value(_)
+        | Module(_) => None,
+    )
+    @ texts
+  | Value(_) => texts
+  };
+
+/* If U should equal T and both receive the same replacement,
+   only T disagrees independently with the signature. */
+let repeats_replacement = (scope, name, fault) =>
+  List.find_map(
+    scope,
+    ~f=
+      fun
+      | Type(t, _, replacement) when String.equal(name, t) =>
+        Some(Poly.equal(fault, replacement))
+      | _ => None,
+  )
+  |> Option.value(~default=false);
+
+/* Compare only members required by this signature, in declaration scope. */
+let rec member_errors = (scope, texts, member) => {
+  let wrong = "\"\": ExpectationMismatch";
+  switch (member) {
+  | Type(_, ty, Wrong_type | Wrong_kind)
+  | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => no_errors
+  | Type(_, Named(name), (Wrong_type | Wrong_kind) as fault)
+      when repeats_replacement(scope, name, fault) => no_errors
+  | Type(name, _, Wrong_type) => one_error(type_mismatch(name, "String"))
+  | Type(name, _, Wrong_kind) => one_error(type_mismatch(name, "a"))
+  | Value({ typed: false, _ }, _, _)
+  | Module({ typed: false, _ }, _, _) => no_errors
+  | Value(_, ty, Wrong_type) when may_be_text(texts, ty) => {
+      ...no_errors,
+      possible: [wrong],
+    }
+  | Value(_, _, Wrong_type)
+  | Module(_, _, Wrong_type) => one_error(wrong)
+  | Module(_, members, Right) =>
+    errors_of_faults(~around=scope, ~texts, members)
+  | Value(_)
+  | Module(_)
+  | Type(_) => no_errors
+  };
+}
+and errors_of_faults =
+    (~around=[], ~texts=[], members: list(member)): errors_of_faults => {
+  let missing =
     fun
     | Value(_, _, Missing | Wrong_kind)
     | Module(_, _, Missing | Wrong_kind)
@@ -2482,150 +2564,78 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
     | Value(_)
     | Module(_)
     | Type(_) => false;
-  let wrong = "\"\": ExpectationMismatch";
-  let none = {
-    certain: [],
-    possible: [],
+  let (_, errors) =
+    List.fold_map(members, ~init=(around, texts), ~f=((scope, texts), m) =>
+      (
+        ([m, ...scope], text_names_after(texts, m)),
+        member_errors(scope, texts, m),
+      )
+    );
+  {
+    certain:
+      (
+        List.exists(members, ~f=missing)
+          ? ["module: ModuleMissingMembers"] : []
+      )
+      @ List.concat_map(errors, ~f=e => e.certain),
+    possible: List.concat_map(errors, ~f=e => e.possible),
   };
-  /* [texts]: the types that the module may define as a text. The other types
-     that it defines otherwise need not be known, as a text is neither a list
-     nor a type function. */
-  let rec of_members = (~around, ~texts, members) => {
-    let may_be_text =
-      fun
-      | (texts, Named(name)) => List.mem(texts, name, ~equal=String.equal)
-      | (_, Int | Bool | Implicit | List(_)) => false;
-    let (_, errors) =
-      List.fold_map(
-        members,
-        ~init=(around, texts),
-        ~f=((scope, texts), member) => {
-          let errors =
-            switch (member) {
-            /* One that the signature does not list is left out, as is one of a
-               wrong kind, a type of its name. */
-            | Value(_, _, Too_many | Wrong_kind)
-            | Module(_, _, Too_many | Wrong_kind) => none
-            /* Nothing is asked of its type. */
-            | Value({ typed: false, _ }, _, _)
-            | Module({ typed: false, _ }, _, _) => none
-            | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => none
-            | Value(_, ty, Wrong_type) when may_be_text((texts, ty)) => {
-                ...none,
-                possible: [wrong],
-              }
-            | Value(_, _, Wrong_type)
-            | Module(_, _, Wrong_type) => {
-                ...none,
-                certain: [wrong],
-              }
-            | Module(_, members, Right) =>
-              of_members(~around=scope, ~texts, members)
-            | Value(_)
-            | Module(_)
-            | Type(_) => none
-            };
-          let texts =
-            switch (member) {
-            | Type(name, ty, fault) =>
-              let others =
-                List.filter(texts, ~f=other => !String.equal(name, other));
-              switch (fault) {
-              | Wrong_type => [name, ...others]
-              | Right
-              | Too_many =>
-                may_be_text((texts, ty)) ? [name, ...others] : others
-              | Missing
-              | Wrong_kind => others
-              };
-            | Module({ name: x, _ }, members, _) =>
-              List.filter_map(
-                members,
-                ~f=
-                  fun
-                  | Type(name, _, Wrong_type) => Some(x ++ "." ++ name)
-                  | Type(_)
-                  | Value(_)
-                  | Module(_) => None,
-              )
-              @ texts
-            | Value(_) => texts
-            };
-          (([member, ...scope], texts), errors);
-        },
-      );
-    {
-      certain:
-        (
-          List.exists(members, ~f=is_missing)
-            ? ["module: ModuleMissingMembers"] : []
-        )
-        @ List.concat_map(errors, ~f=errors => errors.certain),
-      possible: List.concat_map(errors, ~f=errors => errors.possible),
-    };
-  };
-  of_members(~around=[], ~texts=[], members);
 };
 
-/* The errors at each term, each as often as it is there. Those on types are left
-   out: a module's types are not compared with the signature's yet, but one that
-   is missing may be named by another. */
-let errors_by_term = (program: string): list(string) => {
-  let seen = Hash_set.create((module Id));
-  Id.Map.fold(
-    Test_Statics_Prelude.statics(read(program)),
-    ~init=[],
-    ~f=(~key as _, ~data as info: Info.t, acc) => {
-      let marks = Info.marks_of(info);
-      let id = Info.id_of(info);
-      let on_type =
-        switch (Info.sort_of(info)) {
-        | Typ => true
-        /* Only types are left out. */
-        | _ => false
-        };
-      if (on_type || List.is_empty(marks) || Hash_set.mem(seen, id)) {
-        acc;
-      } else {
-        Hash_set.add(seen, id);
-        let term = on_one_line(Haz3lcore.ErrorPrint.term_string_of(info));
-        let term = String.is_prefix(term, ~prefix="{") ? "module" : term;
-        List.filter_map(
-          marks,
-          ~f=
-            fun
-            /* On the label in a type's path, `T` in `M.T`. */
-            | Mark.ModuleTypeMemberNotFound(_) => None
-            | mark => Some(term ++ ": " ++ Mark.Variants.to_name(mark)),
-        )
-        @ acc;
-      };
-    },
+/* A use of a preceding member may fail because of that member.
+   In these programs only the parameter a is local to the definition.
+   The model counts direct faults, the recursive comparison counts both. */
+let uses_another_member = (info, mark) =>
+  switch (info, mark) {
+  | (_, Mark.ModuleTypeMemberNotFound(_)) => true
+  | (Info.InfoTyp({ user_term, _ }), _) =>
+    !
+      List.is_empty(
+        Typ.free_vars(~bound=[TyVar.of_written("a")], user_term),
+      )
+  | _ => false
+  };
+
+/* Count a mark once at its term even when several tiles share that term. */
+let errors_by_term = (~direct=false, map) =>
+  Test_Statics_Prelude.marked(map)
+  |> List.concat_map(~f=info => {
+       let term = on_one_line(Haz3lcore.ErrorPrint.term_string_of(info));
+       let term = String.is_prefix(term, ~prefix="{") ? "module" : term;
+       List.filter_map(Info.marks_of(info), ~f=mark =>
+         switch (mark) {
+         | _ when direct && uses_another_member(info, mark) => None
+         | Mark.ModuleTypeMemberMismatch({ name, _ }) =>
+           Some(type_mismatch(name, term))
+         | _ => Some(term ++ ": " ++ Mark.Variants.to_name(mark))
+         }
+       );
+     })
+  |> List.sort(~compare=String.compare);
+
+let module_program = (((members, order), (_, program))) =>
+  program(signature_text(members), "", module_text(~order, [], members));
+let module_problems =
+  QCheck.make(
+    QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
+    ~print=module_program,
   );
-};
 
 let faults_are_errors =
   QuickAndSlow.law(
     ~quick=20,
     ~count=1000,
-    "Each fault of a module is one error, at the member, in any order",
-    QCheck.make(
-      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
-      ~print=(((members, order), (_, program))) =>
-      program(signature_text(members), "", module_text(~order, [], members))
-    ),
-    (((members, order), (_, program))) => {
+    "Each directly introduced fault is one error, at the member, in any order",
+    module_problems,
+    (((members, _), _) as problem) => {
       QCheck.assume(names_no_type_in_itself(members));
       /* A type declared twice is an error of the signature. */
       QCheck.assume(declares_types_once(members));
       let { certain, possible } = errors_of_faults(members);
       let found =
         errors_by_term(
-          program(
-            signature_text(members),
-            "",
-            module_text(~order, [], members),
-          ),
+          ~direct=true,
+          Test_Statics_Prelude.statics(read(module_program(problem))),
         );
       let sorted = List.sort(~compare=String.compare);
       List.exists([certain, certain @ possible], ~f=expected =>
@@ -2652,32 +2662,21 @@ let in_a_recursive_function =
     ~quick=7,
     ~count=1000,
     "A module in a recursive function has the type and errors it has alone",
-    QCheck.make(
-      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
-      ~print=(((members, order), (_, program))) =>
-      program(signature_text(members), "", module_text(~order, [], members))
-    ),
-    (((members, order), (_, program))) => {
-      let alone =
-        program(
-          signature_text(members),
-          "",
-          module_text(~order, [], members),
-        );
+    module_problems,
+    problem => {
+      let alone = module_program(problem);
       let inside =
         "let k = fun n : Int -> if n < 1 then ("
         ++ alone
         ++ ") else k(n - 1) in k(1)";
       let type_and_errors = program => {
         let exp = read(program);
+        let map = Test_Statics_Prelude.statics(exp);
         let ty =
-          Test_Statics_Prelude.(synthesized_type(statics(exp), exp))
+          Test_Statics_Prelude.synthesized_type(map, exp)
           |> Option.value_map(~default="no type", ~f=Typ.pretty_print)
           |> on_one_line;
-        [
-          ty,
-          ...List.sort(errors_by_term(program), ~compare=String.compare),
-        ];
+        [ty, ...errors_by_term(map)];
       };
       let expected = type_and_errors(alone);
       let found = type_and_errors(inside);
