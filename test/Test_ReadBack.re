@@ -1531,6 +1531,10 @@ let tests = [
         "{ let x0 = { module y0 = 1 }; let x1 = { type U = Bool }; module X2 = { module Y0 = true } }",
       ),
       module_elaboration(
+        "The open signature of an unannotated module member",
+        "module M : { let x } = { let x = { type T = Int } } in M",
+      ),
+      module_elaboration(
         "A module with only a type",
         "module M : { type U = Int } = { type U = Int } in M",
       ),

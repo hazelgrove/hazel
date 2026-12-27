@@ -85,7 +85,7 @@ let with_shadowing = (e: Any.t, seed: int): Any.t => {
 /* Keep expression trees shallow in the quick sample. The full run
    still takes 300 deep terms. */
 /* Test_Grammar replays these samples before conversion. */
-let normal_form_count = 200;
+let normal_form_count = 240;
 let quick_exp = convert =>
   QCheck.pair(
     convert(MenhirParser.AST.arb_exp_full(~fuel=2, ~size=8, ())),
