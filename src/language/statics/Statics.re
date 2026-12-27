@@ -6210,7 +6210,7 @@ and sig_to_info_map =
      before it are in scope. */
   let ids = IdTagged.ids(s_term);
   let cls = Cls.Sig(Sig.cls_of_term(s_term.term));
-  let add_sig_info = m =>
+  let add_sig_info = (~marks=[], m) =>
     add_info(
       ids,
       InfoSig({
@@ -6218,13 +6218,18 @@ and sig_to_info_map =
         user_term: s_term,
         cls,
         sort: Sig,
+        marks,
         ctx,
         ancestors,
       }),
       m,
     );
   switch (s_term.term) {
-  | Invalid(_)
+  | Invalid(token) => (
+      CoCtx.empty,
+      Sig(s_term),
+      add_sig_info(~marks=[BadToken(token)], m),
+    )
   | EmptyHole => (CoCtx.empty, Sig(s_term), add_sig_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =

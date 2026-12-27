@@ -1665,7 +1665,9 @@ let view_of_info =
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
   | InfoMod({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoSig({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoSig({ cls, _ }) =>
+    let view = Info.is_error(ci) ? div_err : div_ok;
+    wrapper(view([text(Cls.show(cls))]));
   | InfoMPat({ cls, marks, _ }) => wrapper(mpat_view(cls, marks))
   | InfoLabel(info) =>
     wrapper(

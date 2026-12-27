@@ -1437,6 +1437,7 @@ let test_sig_type_member_errors =
           expected,
           List.map(marks(src), ~f=m => Marks([m])),
         );
+      check_marks("type S = { _ } in ()", [Marks([BadToken("_")])]);
       check_marks(
         {|module M : { let y : T; type T = Int; let x : T } = { let y = 1; let x = 3 } in M.x|},
         [Marks([TypFreeTypeVariable("T")])],
