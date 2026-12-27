@@ -25,14 +25,14 @@ Locations are relative to `test/`. A pair of counts gives the quick and addition
 **Statement.** For each surviving selection, each plain PC arrow, PC End and Mac Command-Right must dispatch a move whose update empties the selection and preserves printed text.
 **Inputs.** 40/300 cases on four starts (82–88), same mixed edits as above, adding a selection only if empty.
 **Exceptions.** Failed edits including exceptions are ignored as above, empty selections discarded at 109. The six key trials themselves propagate exceptions. EditingPrelude.re:6 prints holes as question marks without manual refractors.
-**For us.** Readable yes | Claims more at 5–7 and 94 if “only” means stopping at the boundary | Weak because `not_collapsing` (48–71) allows every key to jump to the buffer start after selecting `2` in `1 + 2`.
+**For us.** Readable yes | Claims more no, collapse is defined at 46–47 | Weak against collapsing a backward partial selection to the wrong end. The separate checks in Test_Editing.re:5501–5529 exercise specific destinations.
 
 ### editor-action fuzz: Tab is faithful and drawn, at every caret (Test_TabDispatch.re:429)
 
-**Statement.** At each reached caret, any offered Tab action must succeed and reduce the total missing shard count by exactly one for paste or Next, by at least one otherwise. There must be no owned bubble without owned chips, otherwise exactly one at the caret starting with their delimiter texts and shard references, with no estimated same-row overlaps.
+**Statement.** At each reachable caret tested, an offered Tab action must succeed and reduce the number of missing delimiters by one for paste or next completion, by at least one otherwise. If the caret owns suggestions, exactly one bubble must be marked as its own, start there, lead with their texts and delimiter references and pass the row overlap check with all bubbles, otherwise none may be marked.
 **Inputs.** 30 slow cases, 10–40 inserts, moves and backspaces from empty (Test_RoundtripFuzz.re:66–80), indentation skipping off, walk left then sweep right by character (262–287).
 **Exceptions.** Action errors and exceptions skip setup edits or end a walk (46–51, 265–67), but fail an offered Tab. No action passes 133–36. Strict comparison is off even for the known replanning examples `?) x\na) ?` and `[ (\n i` (102–133). No overlap check with no owned chips (217–256).
-**For us.** Readable no, the sweep combines an optional strict test with a separate layout algorithm | Claims more at 20–27, 103–108 and 430 | Weak because closing the wrong one of two gaps passes 147–166, and suppressing Tab can pass even with a bubble (183–202).
+**For us.** Readable no, the sweep combines an optional strict test with a separate layout algorithm | Claims more at 25–27 and 430 about overlap and reaching every caret, and at 103–108 about which gap closes | Weak against closing the wrong gap when two delimiters are missing. The local count at 147–166 cannot tell them apart. Fixed examples at 330–357 check actual paste text.
 
 ## Piece identity and copies
 
