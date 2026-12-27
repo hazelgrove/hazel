@@ -561,7 +561,13 @@ let misplace = (index, exp: Exp.t): option(Exp.t) => {
   };
   let index = index / 3;
   let nth = index / 4;
-  let anywhere = () => change_exp(nth, e => Some(replaced(e)), exp);
+  /* Replacing the last _ would leave a DeferredAp that prints as an Ap. */
+  let anywhere = () =>
+    change_exp(
+      nth,
+      e => Exp.is_deferral(e) ? None : Some(replaced(e)),
+      exp,
+    );
   let in_body = () =>
     change_exp(
       nth,
