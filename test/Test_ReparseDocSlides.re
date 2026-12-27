@@ -29,7 +29,8 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
         String.strip(MarkerParse.to_text(z)),
       );
       switch (
-        FastParse.of_text(
+        FastParse.parsed_of_text(
+          ~loading=true,
           ~materialize=Triggers.invoked_projector,
           ~collect_refractors=true,
           ~root=Exp,
@@ -37,10 +38,10 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
         ),
         ParsedCorpus.to_segment(~root=Exp, text),
       ) {
-      | (None, _) => () /* fallback slide (menhir gap): fidelity checked above */
-      | (Some(_), None) =>
+      | (Error(_), _) => () /* fallback slide (menhir gap): fidelity checked above */
+      | (Ok(_), None) =>
         Alcotest.fail("Failed to parse segment from slide backup text")
-      | (Some(fast_segment), Some(reparsed_segment)) =>
+      | (Ok({ segment: fast_segment, _ }), Some(reparsed_segment)) =>
         check(
           bool,
           name ++ ": fast and typing parses read the same term",

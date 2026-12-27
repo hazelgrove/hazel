@@ -1,4 +1,4 @@
-/* Memoized `Parser.to_segment`, shared by the tests that parse the slide
+/* Memoized typing parse in file mode, shared by the tests that parse the slide
  * corpus. MenhirCorpus and DocSlides.ReparseBackuptext ask different questions
  * of the same programs, but both need the typing parser's segment and it is the
  * dominant cost in each; without this they parse everything twice.
@@ -25,7 +25,11 @@ let to_segment =
   switch (Hashtbl.find(cache, key)) {
   | Some(seg) => seg
   | None =>
-    let seg = Haz3lcore.Parser.to_segment(text, ~root);
+    /* A file already contains its grouping parens. Typing a new probe
+       around x + y would insert a pair that Menhir never saw. */
+    let seg =
+      Haz3lcore.Parser.to_zipper(~loading=true, text, ~root)
+      |> Option.map(~f=Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true));
     Hashtbl.set(cache, ~key, ~data=seg);
     seg;
   };
