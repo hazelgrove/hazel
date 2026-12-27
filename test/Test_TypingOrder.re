@@ -383,10 +383,18 @@ type difference =
 
 /* An independent reference: both parser entry points set settled pieces
    aside. Keep the whole program at the caret for every key here. */
-let typed_zipper = (~loading=false, ~zipper_init=Zipper.init(), text, ~root) => {
+let typed_zipper =
+    (~loading=false, ~was=?, ~zipper_init=Zipper.init(), text, ~root) => {
   let keys =
     Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
-  Settle.type_text(~loading, ~auto_indent=false, keys, zipper_init, ~root);
+  Settle.type_text(
+    ~loading,
+    ~was?,
+    ~auto_indent=false,
+    keys,
+    zipper_init,
+    ~root,
+  );
 };
 
 let read_whole = text =>

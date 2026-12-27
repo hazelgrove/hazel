@@ -28,10 +28,10 @@ let canonical = z => {
   go(Zipper.sexp_of_t(z));
 };
 
-let same_zipper = (~loading=?, ~zipper_init=?, text, ~root, typed) =>
+let same_zipper = (~loading=?, ~was=?, ~zipper_init=?, text, ~root, typed) =>
   switch (
     typed,
-    Haz3lcore.Parser.to_zipper(~loading?, ~zipper_init?, text, ~root),
+    Haz3lcore.Parser.to_zipper(~loading?, ~was?, ~zipper_init?, text, ~root),
   ) {
   | (Some(typed), Some(read)) =>
     let typed = canonical(typed);
@@ -487,15 +487,20 @@ let arb_tokens = arb_tokens_with(~often=[]);
 module Recovery = Haz3lcore.Parser;
 
 /* Text read at any place in a program, also inside one of its forms, strings
-   or comments, gives the editor state that typing each key there gives. */
-let reads_there_as_typed = (~loading, z: Zipper.t, text) =>
+   or comments, or in place of what is selected there, gives the editor state
+   that typing each key there gives. */
+let reads_there_as_typed = (~loading, was: Zipper.t, text) => {
+  let zipper_init =
+    Selection.is_empty(was.selection) ? was : Zipper.destroy_selection(was);
   same_zipper(
     ~loading,
-    ~zipper_init=z,
+    ~was,
+    ~zipper_init,
     text,
     ~root=Exp,
-    typed_zipper(~loading, ~zipper_init=z, text, ~root=Exp),
+    typed_zipper(~loading, ~was, ~zipper_init, text, ~root=Exp),
   );
+};
 
 /* The program, with the caret that many characters from its start. */
 let with_caret = (program, steps) =>
@@ -507,45 +512,64 @@ let with_caret = (program, steps) =>
     |> Zipper.caret_to_start,
   );
 
+/* Select that many pieces after the caret, if it is between two. */
+let selecting = (pieces, z: Zipper.t) =>
+  Poly.(z.caret == Outer)
+    ? Fn.apply_n_times(
+        ~n=pieces,
+        z => Option.value(Zipper.select(Right, z), ~default=z),
+        z,
+      )
+    : z;
+
+/* Often long enough to have a place inside a form. */
 let gen_place =
   QCheck.Gen.(
-    pair(
+    let* program =
       oneof([
         map(Test_TypingOrder.text_of, Test_TypingOrder.gen_tree(E, 4)),
         map(tokens_text, QCheck.gen(arb_tokens)),
-      ]),
-      int_bound(60),
+      ]);
+    triple(
+      return(program),
+      int_bound(String.length(program)),
+      oneof([return(0), int_range(1, 6)]),
     )
   );
 
 let place_law = {
-  let inside = QuickAndSlow.aim(~minimum=40, "were inside a form");
-  let within = QuickAndSlow.aim(~minimum=20, "were inside a token");
-  let before = QuickAndSlow.aim(~minimum=100, "had code right of the caret");
+  let inside = QuickAndSlow.aim(~minimum=60, "were inside a form");
+  let within = QuickAndSlow.aim(~minimum=60, "were inside a token");
+  let replacing = QuickAndSlow.aim(~minimum=80, "replaced a selection");
+  let before = QuickAndSlow.aim(~minimum=200, "had code right of the caret");
   QuickAndSlow.law(
     ~quick=15,
     ~count=400,
-    ~aims=[inside, within, before],
+    ~aims=[inside, within, replacing, before],
     "text read at any place in a program, as typed there",
     QCheck.(
       triple(make(gen_place), arb_tokens, bool)
-      |> set_print((((program, steps), tokens, loading)) =>
+      |> set_print((((program, steps, selected), tokens, loading)) =>
            Printf.sprintf(
-             "%S read %d steps into %S, loading: %b",
+             "%S read %d steps into %S, over %d pieces, loading: %b",
              tokens_text(tokens),
              steps,
              program,
+             selected,
              loading,
            )
          )
     ),
-    (((program, steps), tokens, loading)) => {
-      let z = with_caret(program, steps);
+    (((program, steps, selected), tokens, loading)) => {
+      let z = with_caret(program, steps) |> selecting(selected);
       if (!List.is_empty(z.relatives.ancestors)) {
         QuickAndSlow.reach(inside);
       };
       if (Poly.(z.caret != Outer)) {
         QuickAndSlow.reach(within);
+      };
+      if (!Selection.is_empty(z.selection)) {
+        QuickAndSlow.reach(replacing);
       };
       if (!List.is_empty(snd(z.relatives.siblings))) {
         QuickAndSlow.reach(before);
