@@ -464,6 +464,7 @@ let act =
        nuclear option for weird missing-shard states */
     Parser.to_zipper(
       ~root,
+      ~loading=true,
       ~zipper_init=Zipper.init(),
       Printer.of_zipper(~holes="", z),
     )
