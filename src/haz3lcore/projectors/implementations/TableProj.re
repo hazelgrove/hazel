@@ -88,7 +88,7 @@ module M: Projector = {
        * syntax in a splice. Splices are transparent to statics, so
        * headers can still be inferred from the elaborated form. If the
        * syntax isn't literally a list of tuples, keep it unchanged and
-       * render read-only as before. From #2415. */
+       * render read-only as before. */
       let override =
         splice_table_cells(seg) |> Option.map(~f=seg => Syntax(seg));
       Some(((), override));
@@ -195,7 +195,7 @@ module M: Projector = {
    * header (see placeholder), so the last row's lands one past the block,
    * as the drawn table is one header taller than its block. Scrolled, a
    * cell's row depends on the scroll, so rows are kept in the block as a
-   * best guess. From #2415. */
+   * best guess. */
   let splice_rows = (_, info, splice_size: View.splice_size) =>
     switch (get(info)) {
     | None => Id.Map.empty
