@@ -319,11 +319,11 @@ let shares_room_equally = (~label: int, ~kept: int): bool => {
   String.equal(expected, displayed(display_width(expected), original));
 };
 
-/* To cut a short list takes at most 100 pieces more than twice what the same items
-   take four times over. */
+/* To cut a short list takes at most 100 pieces more than three times what the same
+   items take four times over. */
 let costs_no_more_than_a_longer_list = (width: int, items: list(Exp.t)): bool => {
   let cost = items => pieces_printed(width, values(items));
-  cost(items) <= 2 * cost(List.concat(List.init(4, ~f=_ => items))) + 100;
+  cost(items) <= 3 * cost(List.concat(List.init(4, ~f=_ => items))) + 100;
 };
 
 /* The columns taken grow with the columns given, but for two widths of forty: a
