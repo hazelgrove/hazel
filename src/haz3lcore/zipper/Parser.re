@@ -38,22 +38,22 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
     let last_char = List.last_exn(chars);
+    /* Type a single token to transfer the probed hole's id.
+       Keep the linear splice for longer programs. */
+    let fills = (
+      fun
+      | Some(Piece.Grout(g)) => Zipper.has_manual(z, g.id)
+      | _ => false
+    );
+    let (l, r) = Siblings.neighbors(z.relatives.siblings);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
-    let is_gap = (p: Piece.t) =>
-      switch (p) {
-      | Grout({ spaces: 0, _ }) => true
-      | Grout(_)
-      | Tile(_)
-      | Secondary(_)
-      | Projector(_) => false
-      };
     let z =
       Zipper.update_siblings(
         ((l, r)) =>
           (
-            List.rev(l) |> List.drop_while(~f=is_gap) |> List.rev,
-            List.drop_while(r, ~f=is_gap),
+            List.rev(l) |> List.drop_while(~f=Piece.is_gap) |> List.rev,
+            List.drop_while(r, ~f=Piece.is_gap),
           ),
         z,
       );
@@ -65,7 +65,10 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
         Token.is_potential_token(Token.append(last_char, t))
       );
-    left || right;
+    left
+    || right
+    || (fills(l) || fills(r))
+    && Token.is_potential_token(text);
   };
 };
 
@@ -124,11 +127,13 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
 };
 
 /* Type without auto_indent, so the input is reproduced faithfully. */
-let type_keys = (~name: string, ~root, z: Zipper.t, keys: list(string)) =>
+let type_keys =
+    (~loading, ~name: string, ~root, z: Zipper.t, keys: list(string)) =>
   try(
     keys == ["\r"]
       ? Some(z)
       : Settle.type_text(
+          ~loading,
           ~auto_indent=false,
           [String.concat(keys)],
           z,
@@ -379,27 +384,12 @@ let split_settled = (~root, z: Zipper.t) =>
   | [] => split_left(z, l => cut_at_blank(~root, l))
   };
 
-/* Settle.keep_argument may still group an operator's operands when a
-   tighter operator arrives. Keep that range together. A single operand
-   or a probe inside an already closed tile cannot span a cut here. */
-let open_probe = (z: Zipper.t) =>
-  !List.is_empty(z.refractors.manuals)
-  && List.exists(fst(z.relatives.siblings), ~f=p =>
-       !Piece.is_secondary(p)
-       && !Piece.is_convex(p)
-       && Zipper.has_manual(z, Piece.id(p))
-     );
-
 let split = (~root, settled, cuts, z) =>
-  if (open_probe(z)) {
-    None;
-  } else {
-    switch (List.is_empty(cuts) ? split_settled(~root, z) : None) {
-    | Some((piece, z)) => Some(([piece, ...settled], cuts, z))
-    | None =>
-      let+ (cut, z) = split_left(z, inside(z.relatives.ancestors));
-      (settled, [cut, ...cuts], z);
-    };
+  switch (List.is_empty(cuts) ? split_settled(~root, z) : None) {
+  | Some((piece, rest)) => Some(([piece, ...settled], cuts, rest))
+  | None =>
+    let+ (cut, z) = split_left(z, inside(z.relatives.ancestors));
+    (settled, [cut, ...cuts], z);
   };
 
 /* Keys inside a child remold from after its opener. A delimiter can
@@ -437,218 +427,47 @@ type read_error =
 let is_blank = c =>
   List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
 
-let square = n => {
-  let n = Float.of_int(n);
-  n *. n;
-};
-
-/* A cut in a new child leaves the whole prefix up to that child
-   in the zipper. Count through it. While the first inner cut is
-   still open, only a cut at that very opener starts a new stretch.
-   The scan uses token positions, the reader uses the actual openers. */
-type budget = {
-  remaining: float,
-  steps: int,
-  first: option(int),
-};
-let spend = (b, n) => {
-  ...b,
-  steps: b.steps + n,
-};
-let leave = b => {
-  ...b,
-  first: None,
-};
-let fits = (b, extra) => square(b.steps + extra) <= b.remaining;
-let at_cut = (b, here) =>
-  Option.is_none(b.first) || b.first == here
-    ? {
-      remaining: b.remaining -. square(b.steps),
-      steps: 0,
-      first: here,
-    }
-    : b;
-
-/* Before typing, ask insertion's expansion table which form a token
-   opens. Keep its remaining delimiters and the place after each one.
-   Advancing a shard ends a child, just as closing a form does. */
-let advance = (~root, stack, token, pos) => {
-  let closes =
-    switch (stack) {
-    | [(i, waiting), ...rest] =>
-      /* An `in` can close a `let` even when its `=` is missing. */
-      switch (
-        List.drop_while(waiting, ~f=((d, _)) => !String.equal(d, token))
-      ) {
-      | [] => None
-      | [_, ...more] =>
-        Some((
-          List.is_empty(more) ? rest : [(pos, more), ...rest],
-          Some(i),
-        ))
-      }
-    | [] => None
-    };
-  switch (closes) {
-  | Some(next) => next
-  | None when Form.Expansion.is_leading(token) =>
-    let place: Form.Expansion.place =
-      switch (stack) {
-      | [(_, [(_, place), ..._]), ..._] => place
-      | _ => {
-          local: root,
-          parent: root,
-          in_case: lazy(false),
-        }
-      };
-    switch (Form.Expansion.typed(place, token)) {
-    | (sort, [_, _, ..._] as label, Left) =>
-      let ds = List.tl_exn(label);
-      let (form, sort) = Form.classify_label(sort, label);
-      let mold = Form.mold_of(form, sort);
-      let waiting =
-        List.mapi(ds, ~f=(i, d) =>
-          (d, Form.Expansion.inside(place, form, mold, i))
-        );
-      ([(pos, waiting), ...stack], None);
-    | _ => (stack, None)
-    };
-  | None => (stack, None)
-  };
-};
-
-/* Consume each run once, never test successively longer prefixes.
-   Each delimiter touches only the top form. Labels have bounded length.
-   This can rule out an edit before typing. A blank need not settle a
-   piece, so admission still requires [fits] on the reader's own cuts.
-   A later real cut can also divide the work more evenly. Near the
-   limit the scan can therefore refuse an edit that would have fit. */
-let may_fit = (~root, ~min_segment_size, budget, cs) => {
-  let rec go = (stack, b, chars, pos, cs) =>
-    switch (cs) {
-    | [] => fits(b, 0)
-    | [c, ...rest] when Token.is_string_or_comment_delim(c) =>
-      let (body, rest) = List.split_while(rest, ~f=in_text(c.[0]));
-      let n = 1 + List.length(body);
-      let b = spend(b, n == 1 ? 1 : 2);
-      switch (rest) {
-      | [d, ...rest] when String.equal(c, d) =>
-        go(stack, spend(b, 1), chars + n + 1, pos + n + 1, rest)
-      | _ => go(stack, b, chars + n, pos + n, rest)
-      };
-    | [c, ...rest] when is_blank(c) =>
-      let b = spend(b, 1);
-      let b =
-        chars + 1 >= min_segment_size
-          ? at_cut(b, Option.map(List.hd(stack), ~f=fst)) : b;
-      go(stack, b, b.steps == 0 ? 0 : chars + 1, pos + 1, rest);
-    | [c, ...rest] =>
-      let (tail, rest) =
-        Token.is_potential_operand(c)
-          ? List.split_while(rest, ~f=Token.is_potential_operand)
-          : Token.is_potential_operator(c)
-              ? List.split_while(rest, ~f=Token.is_potential_operator)
-              : ([], rest);
-      let n = 1 + List.length(tail);
-      let (stack, closed) =
-        advance(~root, stack, String.concat([c, ...tail]), pos);
-      let b = Option.is_some(closed) && b.first == closed ? leave(b) : b;
-      go(stack, spend(b, n), chars + n, pos + n, rest);
-    };
-  go([], budget, 0, 0, cs);
-};
-
 /* Keep settled pieces in reverse order. Outer pieces stay aside until
    the end. Inner cuts last as long as their opener is unchanged. Restore
    newest first so each offset refers to the zipper that made the cut. */
 let read =
     (
+      ~loading=false,
       ~name,
-      ~observe=ignore,
+      ~within_budget=() => true,
       ~min_segment_size,
-      ~max_uncut=Int.max_value,
       ~root,
       z,
       str,
     ) => {
-  /* Float so even the square of Int.max_value fits on JS. */
-  let budget = {
-    remaining: square(max_uncut),
-    steps: 0,
-    first: None,
-  };
-  let limited = String.length(str) > max_uncut;
-  /* The cut threshold measures characters. The work budget counts
-     one step per batch, including a whole run of quoted text. */
-  let rec go = (settled, cuts, b, chars, z: Zipper.t, cs) =>
+  let rec go = (settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
+    | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
-    | [_, ..._] when limited && !fits(b, 1) => Error(Budget_exceeded)
     | [_, ..._] =>
       let (keys, rest) = next_keys(z, cs);
-      switch (type_keys(~name, ~root, z, keys)) {
+      switch (type_keys(~loading, ~name, ~root, z, keys)) {
       | None => Error(Typing_failed)
       | Some(next) =>
         /* Let the ordinary insertion decide which delimiter this is. If
            it took in a cut, settle that key with its full contents. */
         switch (List.split_while(cuts, ~f=c => !still_open(next, c))) {
         | ([_, ..._] as closed, cuts) =>
-          let b = List.is_empty(cuts) ? leave(b) : b;
-          go(settled, cuts, b, chars, put_back(z, closed), cs);
+          go(settled, cuts, chars, put_back(z, closed), cs)
         | ([], _) =>
-          let b = limited ? spend(b, 1) : b;
           let chars = chars + List.length(keys);
           let split =
             chars >= min_segment_size
             && Option.exists(List.last(keys), ~f=is_blank)
               ? split(~root, settled, cuts, next) : None;
-          observe(split);
           switch (split) {
-          | None => go(settled, cuts, b, chars, next, rest)
-          | Some((settled, cuts, z)) =>
-            /* [still_open] has checked the id and shards of
-               each surviving opener at its index. */
-            let here =
-              switch (cuts) {
-              | [{ opener: Sibling(i, _), _ }, ..._] => Some(i)
-              | [{ opener: Parent(_), _ }, ..._]
-              | [] => None
-              };
-            go(settled, cuts, at_cut(b, here), 0, z, rest);
+          | None => go(settled, cuts, chars, next, rest)
+          | Some((settled, cuts, z)) => go(settled, cuts, 0, z, rest)
           };
         }
       };
     };
-  let cs = Token.to_list(str);
-  limited && !may_fit(~root, ~min_segment_size, budget, cs)
-    ? Error(Budget_exceeded) : go([], [], budget, 0, z, cs);
-};
-
-/* Record what the unrestricted reader did, independently of its budget.
-   Only tests need to inspect the entire stack of pending cuts. */
-let read_steps = (~min_segment_size, str, ~root) => {
-  let steps = ref([]);
-  let opener = cut =>
-    switch (cut.opener) {
-    | Sibling(_, t) => t.id
-    | Parent(a) => a.id
-    };
-  let observe = split => {
-    let ids =
-      Option.map(split, ~f=((_, cuts, _)) => List.map(cuts, ~f=opener));
-    steps := [ids, ...steps^];
-  };
-  let+ _ =
-    read(
-      ~name="read_steps",
-      ~observe,
-      ~min_segment_size,
-      ~root,
-      Zipper.init(),
-      str,
-    )
-    |> Result.ok;
-  List.rev(steps^);
+  go([], [], 0, z, Token.to_list(str));
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if
@@ -683,6 +502,7 @@ let restore = ((settled, z: Zipper.t)) =>
 let to_zipper =
     (
       ~root,
+      ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
       str: string,
@@ -692,20 +512,27 @@ let to_zipper =
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.go(~was, zipper_init, ~root)
     );
-  read(~name="to_zipper", ~min_segment_size=1, ~root, z, str)
+  read(~loading, ~name="to_zipper", ~min_segment_size=1, ~root, z, str)
   |> Result.ok
   |> Option.map(~f=restore);
 };
 
 let read_in_pieces =
-    (~min_segment_size=100, ~max_uncut=?, str: string, ~root)
+    (
+      ~min_segment_size=100,
+      ~loading=false,
+      ~within_budget=?,
+      str: string,
+      ~root,
+    )
     : result((list(Segment.t), Refractors.t), read_error) => {
   open Util.Result.Syntax;
   let+ (settled, z) =
     read(
       ~name="to_segment",
+      ~loading,
       ~min_segment_size,
-      ~max_uncut?,
+      ~within_budget?,
       ~root,
       Zipper.init(),
       str,
@@ -714,26 +541,49 @@ let read_in_pieces =
   (List.rev([final_seg, ...settled]), z.refractors);
 };
 
-let pieces_result = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
-  read_in_pieces(~min_segment_size?, ~max_uncut?, str, ~root)
-  |> Result.map(~f=fst);
-
-let to_pieces = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
-  pieces_result(~min_segment_size?, ~max_uncut?, str, ~root) |> Result.ok;
+let to_pieces = (~min_segment_size=?, str, ~root) =>
+  read_in_pieces(~min_segment_size?, str, ~root)
+  |> Result.ok
+  |> Option.map(~f=fst);
 
 /* The pieces, concatenated, with a final top-level regrout to make shapes
    consistent across the boundaries. */
 let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 
-let to_segment_result = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
-  pieces_result(~min_segment_size?, ~max_uncut?, str, ~root)
-  |> Result.map(~f=join_pieces);
+let read_segment =
+    (~min_segment_size=?, ~loading=false, ~within_budget=?, str, ~root) => {
+  open Util.Result.Syntax;
+  let+ (pieces, { manuals, _ }) =
+    read_in_pieces(~min_segment_size?, ~loading, ~within_budget?, str, ~root);
+  (join_pieces(pieces), manuals);
+};
 
-let to_segment =
-    (~min_segment_size=?, ~max_uncut=?, str: string, ~root)
-    : option(Segment.t) =>
-  to_segment_result(~min_segment_size?, ~max_uncut?, str, ~root) |> Result.ok;
+let to_segment = (~min_segment_size=?, str, ~root) =>
+  read_segment(~min_segment_size?, str, ~root)
+  |> Result.ok
+  |> Option.map(~f=fst);
+
+/* About five seconds of visits on the recovery examples. Check after
+   each attempt (including a retry and the last key), before splicing.
+   Try every blank: a temporary cut inside an item can otherwise keep
+   displacing the lasting cut between items. */
+let recovery_limit = 17000000;
+let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
+  let start = TypingWork.total^;
+  let within_budget = () => {
+    let spent = TypingWork.total^ - start;
+    observe(spent);
+    spent <= limit;
+  };
+  read_segment(
+    ~loading=true,
+    ~within_budget,
+    ~min_segment_size=1,
+    str,
+    ~root,
+  );
+};
 
 /* An open quote or bracket needs typing at the caret: splicing a
    segment parsed in isolation leaves the caret after its closing quote.
@@ -815,14 +665,19 @@ let fast_paste =
       FastParse.parsed_of_text(
         ~materialize=Triggers.invoked_projector,
         ~collect_refractors=true,
-        ~context=z.relatives.siblings,
         ~root,
         clipboard,
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
     | Ok({ segment, refractors }) =>
-      switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
+      switch (
+        FastParse.as_typed(
+          ~separate=true,
+          ~place=Insert.place(z, ~root),
+          segment,
+        )
+      ) {
       | None => Error("typed, it has other tokens")
       | Some(segment) =>
         Ok(
@@ -852,9 +707,8 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ (pieces, { manuals, _ }) =
-    read_in_pieces(clipboard, ~root) |> Result.ok;
-  Zipper.insert_segment(z, join_pieces(pieces))
+  let+ (segment, manuals) = read_segment(clipboard, ~root) |> Result.ok;
+  Zipper.insert_segment(z, segment)
   |> ZipperBase.update_manuals(were => manuals @ were);
 };
 

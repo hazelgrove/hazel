@@ -76,6 +76,22 @@ let replace_shard =
   let id =
     switch (id) {
     | Some(id) => id
+    | None
+        when
+          Token.is_empty_tuple(t)
+          || Token.is_empty_list(t)
+          || Token.is_empty_module(t) =>
+      /* Retyping either end of an empty pair replaces its sole remaining
+         shard. A partner elsewhere must keep its own id. */
+      switch (Siblings.neighbor(d, z.relatives.siblings)) {
+      | Some(Tile(old))
+          when
+            Zipper.has_manual(z, old.id)
+            && List.count(Segment.ids(Zipper.zip(z)), ~f=Id.equal(old.id))
+            == 1 =>
+        old.id
+      | _ => Zipper.adjacent_monotile_or_new_id(d, z)
+      }
     | None => Zipper.adjacent_monotile_or_new_id(d, z)
     };
   let+ z = delete(d, z);
@@ -146,29 +162,22 @@ let keep_caret_inside_on_append = (z: t): bool =>
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type appendability = option((Direction.t, Token.t));
 
-/* This papers over an edge case which needs non-local rematching
- * to handle properly. Consider inserting an opening parens at `f(g|)`.
- * Without this check, this would result in the closing parens being
- * rematched with the inserted opening parens, orphaning the leftmost
- * opening parens. This in itself is fine. However, when entering
- * the subsequent closing parens in the middle of the resulting empty
- * ap, it will not be rematched, as the closing parens will be inside
- * the bidelmited segment of the ap, and so will not rematch with the
- * opening parens outside it. In principle this could be resolved in
- * two ways. Either with a more complete reparsing solution which
- * matches across segments, or by non-local rematching within a
- * segment (if we set it up so the inserted closing parens matches
- * with the adjacent opening one and thus does not end up an orphan
- * in the bidelimited segement). In absence of either of these
- * mechanisms, we need this hack is required. */
+/* At f(g|) leave the closing delimiter on the outer call while
+   the inner one is typed. If a spare closer follows, the nearer
+   one can already join the new opener as an empty pair. */
 let parens_edge_case = (char: string, z: t): bool =>
   switch (
     char,
     Zipper.neighbor_token(Right, z),
     Siblings.neighbor(Right, z.relatives.siblings),
   ) {
-  | ("[", Some("]"), None)
-  | ("(", Some(")"), None) => true
+  | ("[", Some("]" as closer), None)
+  | ("(", Some(")" as closer), None) =>
+    switch (z.relatives.ancestors) {
+    | [(_, (_, [Tile(t), ..._])), ..._] =>
+      Tile.effective_label(t) != [closer]
+    | _ => true
+    }
   | _ => false
   };
 
@@ -198,10 +207,10 @@ let step_over_hole = (char: string, z: t): t => {
   let step = d => move(d, z) |> Option.value(~default=z);
   z.caret == Outer && Token.is_potential_operator(char)
     ? switch (Siblings.neighbors(z.relatives.siblings)) {
-      | (Some(Grout({ shape: Convex, spaces: 0, _ })), _) =>
+      | (Some(Grout({ shape: Convex, _ }) as p), _) when Piece.is_gap(p) =>
         let left = step(Left);
         joins(Left, left, Token.append(_, char)) ? left : z;
-      | (_, Some(Grout({ shape: Convex, spaces: 0, _ }))) =>
+      | (_, Some(Grout({ shape: Convex, _ }) as p)) when Piece.is_gap(p) =>
         /* Keep sibling_appendability's left bias, including when that
            neighbor is a delimiter of the enclosing form. */
         let right = step(Right);
@@ -415,9 +424,21 @@ let merge_or_noop = (z: t, ~root): t =>
       };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
-    let z =
-      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
-      |> Option.value_exn;
+    /* At the start of .2, inserting 1 joins the dot to both digits.
+       Keep the caret after the original left part. */
+    let (token, z) =
+      switch (r, snd(z.relatives.siblings)) {
+      | (".", [Tile(dot), Tile({ form: Tok(n), id, _ }), ..._])
+          when
+            Token.is_float(l ++ "." ++ n)
+            && !Zipper.has_manual(z, dot.id)
+            && !Zipper.has_manual(z, id) => (
+          l ++ "." ++ n,
+          Zipper.delete(Right, z) |> Option.value_exn,
+        )
+      | _ => (Token.append(l, r), z)
+      };
+    let z = replace_shard(~id?, Right, token, z, ~root) |> Option.value_exn;
     Caret.set(Inner(Token.length(l) - 1), z);
   | None => z
   };
