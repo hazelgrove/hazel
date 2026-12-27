@@ -191,9 +191,9 @@ let type_exports_type = (exports: list(type_export)): Typ.t => {
     List.fold_right(
       ~f=
         (export: type_export, (seen, acc)) =>
-          List.mem(seen, export.name, ~equal=String.equal)
-            ? (seen, acc) : ([export.name, ...seen], [export, ...acc]),
-      ~init=([], []),
+          Set.mem(seen, export.name)
+            ? (seen, acc) : (Set.add(seen, export.name), [export, ...acc]),
+      ~init=(String.Set.empty, []),
       exports,
     )
     |> snd;
