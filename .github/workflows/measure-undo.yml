@@ -4,6 +4,7 @@ on:
     paths: ['.browser17/**', '.github/workflows/measure-undo.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
   measure:
     runs-on: ubuntu-latest
@@ -19,26 +20,38 @@ jobs:
           path: .inputs/experiment
           sparse-checkout: .browser17
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        id: prior
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52036005792
+          name: measurements
+          path: .inputs/release
       - uses: ./.github/actions/setup-hazel-toolchain
+        if: steps.prior.outcome != 'success'
       - run: |
           echo "Hazel dev base $(git rev-parse HEAD)"
           cp -R .inputs/experiment/.browser17 .
-          python3 .browser17/instrument.py
-          dune build src --profile release
-          tar -C _build/default/src/web/www -czf bundle.tgz .
-          ln -s _build/default/src/web/www site
+          if test -f .inputs/release/bundle.tgz; then
+            mkdir site
+            tar -xzf .inputs/release/bundle.tgz -C site
+          else
+            python3 .browser17/instrument.py
+            dune build src --profile release
+            ln -s _build/default/src/web/www site
+          fi
           python3 -m venv .pw
           .pw/bin/pip -q install playwright==1.55.0
           google-chrome --version
           python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
-          .pw/bin/python -u .browser17/measure.py | tee browser.log
+          .pw/bin/python -u .browser17/sessions.py | tee browser.log
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: measurements
           path: |
-            bundle.tgz
             browser.log
             probe*.png
             rows.jsonl
