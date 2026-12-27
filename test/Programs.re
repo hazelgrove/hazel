@@ -789,6 +789,7 @@ and gen_stuck = (t: ty, st): string => {
     switch (t) {
     | Int => pick(["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}], st)
     | Bool => "(forall x -> true)"
+    /* For other result types draw a failing cast at that type. */
     | _ => miscast
     };
   pick(["?", "nope", partial, miscast], st);

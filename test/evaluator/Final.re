@@ -1,4 +1,8 @@
-/* Progress and preservation for all programs. As in POPL 2019, final
+/* Start at [check] below. Its match on e.term gives the rule for each
+   form. None means a value, Some gives the reason, and Not_final points
+   to the first unexplained stop. [classify] reports these three cases.
+
+   As in Live Functional Programming with Typed Holes (POPL 2019), final
    means boxed value or indeterminate. In an evaluation context follow
    the indeterminate operand to its reason. Check ALL strict siblings,
    even after finding one. Branches and function bodies are not strict.
@@ -59,6 +63,8 @@ let outside_domain = (name, arg: Exp.t) =>
     Option.exists(Atom.unbox(k, x), ~f=x =>
       Option.exists(Atom.unbox(l, y), ~f=y => Result.is_error(f(x, y)))
     )
+  /* Only the unary and binary atom primitives above can report
+     a domain error on these arguments. */
   | _ => false
   };
 
@@ -92,6 +98,7 @@ let missing_field = (name, v: Exp.t) =>
       && (
         switch (t.term) {
         | Tuple(_) => false
+        /* omit_labels requires a tuple. */
         | _ => true
         }
       )
@@ -100,6 +107,7 @@ let missing_field = (name, v: Exp.t) =>
            ~f=
              fun
              | Unlabeled({ term: LabelLit(_), _ }) => false
+             /* Every requested label must be a bare label literal. */
              | _ => true,
          )
     | (
@@ -140,6 +148,7 @@ let marked = (info: Statics.Map.t, ps) =>
         | Fun(p, _, _, _)
         | Theorem(p, _, _) => same([p])
         | Match(_, rs) => same(List.map(rs, ~f=fst))
+        /* No other expression binds a pattern checked here. */
         | _ => false
         }
       | None => List.exists([id, ...Info.ancestors_of(item)], ~f=on_pattern)
@@ -157,8 +166,10 @@ let marked_projection = (info, name) =>
         ~f=
           fun
           | DotOperatorRequiresTuple => true
+          /* Only this mark explains projection on a non-tuple. */
           | _ => false,
       )
+    /* The mark must be on a projection of this name. */
     | _ => false
     }
   );
@@ -171,6 +182,7 @@ let rec callable = (d: Exp.t) =>
   | Constructor(_) =>
     Option.exists(DHExp.constructor_type(d), ~f=t => Typ.is_arrow(t))
   | Asc(v, t) => Typ.is_arrow(t) && callable(v)
+  /* No other value can take an argument. */
   | _ => false
   };
 
@@ -206,6 +218,8 @@ let cast = (e, v: Exp.t, t, reason) =>
       )
         ? raise(Not_final(e)) : failed
     }
+  /* Every other cast must either propagate an indeterminacy,
+     fail on incompatible types or step. */
   | _ when Option.is_some(reason) => reason
   | _ when incompatible(v, t) => Some(Failed_cast(Some((v, t))))
   | _ => raise(Not_final(e))
@@ -239,9 +253,11 @@ let domain_error = (op: Exp.t, err) => {
       switch (f(v)) {
       | Some({ term: DynamicErrorHole(_, why), _ }) =>
         InvalidOperationError.equal(why, err)
+      /* Only an error hole with the same error is evidence. */
       | _ => false
       }
     )
+  /* Only primitive operations create dynamic error holes. */
   | _ => false
   };
 };
@@ -281,6 +297,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   let bool = (v: Exp.t) =>
     switch (go(v), v.term) {
     | (None, Atom(Bool(_))) => stuck()
+    /* Every other value fails the Boolean demand. */
     | (None, _) => failed
     | (Some(_) as why, _) => why
     };
@@ -289,6 +306,8 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   | MultiHole(_)
   | Invalid(_)
   | Undefined => Some(Hole)
+  /* A residual name needs a free-name mark for this very name.
+     Other marks cannot explain a missing binding. */
   | Var(x) =>
     has_mark(
       info,
@@ -312,11 +331,13 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
       stuck();
     }
   /* A universal proposition has no computational interpretation.
-     It is a proof obligation, not a finite loop. */
+     It is a proof obligation. */
   | Forall(_) => Some(Undefined_operation)
+  /* A quotation with a hole waits. Every complete quotation must check. */
   | DrvQuote(drv, _) =>
     Drv.Any.contains_hole(drv)
       ? Some(Hole) : Types.check_quotes(drv) ? None : stuck()
+  /* These values have no strict subterms. */
   | Atom(_)
   | Constructor(_, Some(Some(_)))
   | Fun(_)
@@ -325,16 +346,25 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   | LabelLit(_)
   | LivelitName(_)
   | ProofObject(_) => None
+  /* All elements and fields must be final. A hole in a label
+     can also keep a tuple indeterminate. */
   | ListLit((vs, _)) => all(vs)
   /* A vacant slot is sampled on its own and in the argument tuple. */
   | Deferral(_) when probe => None
   | Tuple(es) => fields(~vacancies=probe, es)
+  /* Check the function and every supplied field. Only a callable
+     value can wait for the remaining arguments. */
   | DeferredAp(f, es) =>
     let why = both(go(f), fields(~vacancies=true, es));
     callable(f) ? why : Option.first_some(why, failed);
+  /* Check the operand first, then the cast rules above. */
   | Asc(v, t) => cast(e, v, t, go(v))
+  /* Only the guard or left operand is strict. A Bool selects
+     the next step. Any other value fails the Boolean demand. */
   | If(v, _, _)
   | BinOp(Bool(And | Or), v, _) => bool(v)
+  /* Other operators need all operands. On values they must step
+     unless unboxing fails or the operation is undefined. */
   | UnOp(op, v) =>
     switch (go(v), Operators.semantics_of_un_op(op), v.term) {
     | (Some(_) as why, _, _) => why
@@ -362,8 +392,12 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
       DHExp.ty_comparable(a, b) ? stuck() : Some(Undefined_operation)
     | (None, Undefined(_), _, _) => Some(Undefined_operation)
     }
+  /* Only the scrutinee is strict. A matching pattern steps.
+     Otherwise [patterns] checks unboxing, coverage and marks. */
   | Let(p, v, _) => patterns([p], v, go(v))
   | Match(v, rs) => patterns(List.map(rs, ~f=fst), v, go(v))
+  /* Both parts must be final. A constructor can form a value.
+     A function must accept the argument or have a reason to stop. */
   | Ap(_, f, v) =>
     let why = both(go(f), go(v));
     switch (f.term) {
@@ -378,16 +412,22 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
     | Asc(_) when callable(f) =>
       switch (Option.map(typ(f), ~f=Types.head)) {
       | Some(Arrow(input, _)) when incompatible(v, input) => failed
+      /* Without a known arrow mismatch only a child can block. */
       | _ => needs(why)
       }
+    /* All remaining values fail the function demand. */
     | _ => Option.first_some(why, failed)
     };
+  /* Only a polymorphic value takes a type. It must then step. */
   | TypAp(f, _) =>
     let why = go(f);
     switch (Option.map(typ(f), ~f=Types.head)) {
     | Some(Poly(_)) => needs(why)
     | _ => Option.first_some(why, failed)
     };
+  /* Check the receiver. A unique field or a list projection must
+     step. Otherwise look for this label's hole, its specific mark
+     or failure of the receiver to provide the field. */
   | Dot(v, l) =>
     let why = go(v);
     switch (l.term, v.term) {
@@ -397,6 +437,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
         info,
         fun
         | BadLabel(Label({ term: ExplicitNonlabel, _ })) => true
+        /* This mark must refer to the explicit nonlabel. */
         | _ => false,
       )
         ? Some(Marked) : stuck()
@@ -409,6 +450,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
                    fun
                    | DuplicateLabel(l, _)
                    | LabelNotFound(_, l, _) => String.equal(l, name)
+                   /* Only these marks explain a missing or repeated field. */
                    | _ => false,
                  )) {
         Some(Marked);
@@ -416,10 +458,14 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
         Option.first_some(why, failed);
       };
     | (Label(_), ListLit(_)) => stuck()
+    /* No other value supports projection. */
     | (Label(name), _) =>
       marked_projection(info, name)
         ? Some(Marked) : Option.first_some(why, failed)
     };
+  /* Check both parts of each collection operation. A cons needs
+     a list tail, a concatenation two lists, an extension two tuples
+     whose labels are settled. Other values fail these demands. */
   | Cons(a, b, _) =>
     let why = go(b);
     ignore(go(a));
@@ -441,6 +487,8 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
         ? Some(Hole) : stuck()
     | _ => Option.first_some(why, failed)
     };
+  /* A theorem can be blocked by a marked binder. Every remaining
+     form must step or have disappeared during elaboration. */
   | Theorem(p, _, _) => marked(info, [p]) ? Some(Marked) : stuck()
   | Parens(_)
   | Projector(_)
