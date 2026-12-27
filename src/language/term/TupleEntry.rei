@@ -105,15 +105,15 @@ let line_up_all:
 /* The entries in the order of the places they go to, given what each says
    about its label. They stay as they are if they fit or may fit in place
    (line_up_all). Otherwise each goes to the place of its name, if there is
-   one, and the others keep their order as far as line_up lets them. Whenever
-   some order may fit, this is one that may. If none does, as many entries as
-   can have a place that fits. Entries once arranged stay as they are when
-   they are arranged again, also where nothing fits: a repeated label's place
-   goes to the entry that is at it, if one is, and else to the first. Of the
-   entries, or places, with a repeated label, those that no such place, or
-   entry, is left for are taken as unlabeled, and so keep the written order:
-   the error is theirs, and a type need not have their label
-   (StaticsBase.refined_by_binder leaves it out). */
+   one, and the others keep their order as far as line_up lets them. Where no
+   label is repeated, this is an order that may fit whenever some order may,
+   and otherwise one in which as many entries as can have a place that fits.
+   Entries once arranged stay as they are when they are arranged again, also
+   where nothing fits: a repeated label's place goes to the entry that is at
+   it, if one is, and else to the first. Of the entries, or places, with a
+   repeated label, those that no such place, or entry, is left for are taken as
+   unlabeled, and so keep the written order: the error is theirs, and a type
+   need not have their label (StaticsBase.refined_by_binder leaves it out). */
 let arrange:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) => list('e);
 
