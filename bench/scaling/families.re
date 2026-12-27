@@ -65,6 +65,14 @@ let module_chain = (n: int): string =>
   )
   ++ Printf.sprintf("M%d.a", n - 1);
 
+let module_members = (n: int): string =>
+  "module M = {\n"
+  ++ String.concat(
+       ";\n",
+       List.init(n, i => Printf.sprintf("let x%d = %s", i, lit(i))),
+     )
+  ++ "\n} in M.x0";
+
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
   "type T ="
@@ -415,15 +423,17 @@ let all: list(t) = [
     /* The tuple of exports reads every member, so each nested let depends
        on all the members before it. Edit a member halfway through. */
     name: "module members",
-    text: n =>
-      "module M = {\n"
-      ++ String.concat(
-           ";\n",
-           List.init(n, i => Printf.sprintf("let x%d = %s", i, lit(i))),
-         )
-      ++ "\n} in M.x0",
+    text: module_members,
     edit_after: middle_lit,
     largest: 32,
+    probed: false,
+  },
+  {
+    /* A hit on the whole module must not project each skipped let. */
+    name: "after module",
+    text: n => module_members(n) ++ " + 5000",
+    edit_after: _ => "5000",
+    largest: 64,
     probed: false,
   },
   {
