@@ -193,8 +193,6 @@ let rec is_tuple_of_vars = (pat: t) =>
     }
   );
 
-let get_var = is_var;
-
 let rec get_num_of_vars = (pat: t) =>
   switch (is_var(pat)) {
   | Some(_) => Some(1)
