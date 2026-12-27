@@ -150,6 +150,20 @@ let missing_signature_separator = term => {
   found^;
 };
 
+/* Printing added a `;` that nobody typed. */
+let print_adds_separator = (text, term) => {
+  let count = String.count(~f=Char.equal(';'));
+  count(defensive_print(term)) > count(text);
+};
+
+/* The print of the print is the print. */
+let print_holds_still = term => {
+  let print = defensive_print(term);
+  Option.exists(Typed.read(print), ~f=reread =>
+    String.equal(print, defensive_print(reread))
+  );
+};
+
 let typed_invalid_forms = {
   let layout = ref(0);
   let total = ref(0);
@@ -174,8 +188,9 @@ let typed_invalid_forms = {
         ignore(
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
         );
-        missing_signature_separator(term)
-          ? Option.is_some(Typed.read(defensive_print(term)))
+        /* Excused only where the print had to add a `;`. */
+        missing_signature_separator(term) && print_adds_separator(text, term)
+          ? print_holds_still(term)
           : print_reads_back(~typed=text, term)
             && (
               !is_incomplete(term)

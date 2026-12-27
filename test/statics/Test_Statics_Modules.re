@@ -1718,7 +1718,7 @@ let tests = (
             statics_unchecked(
               Exp.module_exp(
                 MPat.var("B"),
-                module_with(expected),
+                module_with(Typ.list(expected)),
                 ascribed,
               ),
             );
@@ -1727,11 +1727,15 @@ let tests = (
         };
         let def = module_with(Typ.int());
         let body = Exp.int(1);
-        Alcotest.equal(
-          testable_issue,
-          Marks(marks(Exp.let_(Pat.var("B"), def, body))),
-          Marks(marks(Exp.module_exp(MPat.var("B"), def, body))),
-        );
+        let as_let = marks(Exp.let_(Pat.var("B"), def, body));
+        /* A list type never agrees with `Int`, so there is an error to
+           report. */
+        !List.is_empty(as_let)
+        && Alcotest.equal(
+             testable_issue,
+             Marks(as_let),
+             Marks(marks(Exp.module_exp(MPat.var("B"), def, body))),
+           );
       },
     ),
 );
