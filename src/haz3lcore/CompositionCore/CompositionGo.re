@@ -656,9 +656,11 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Only recovery is capped. Long definitions with frequent cuts
-       can fit, but all stretches together must cost at most as much
-       as 3,000 typing steps without a cut (Parser.read). */
+    /* Only recovery is capped. Parser.read allows 3,000² steps of
+       work across all stretches. Cutting deeper inside a still-open
+       form leaves its prefix in place and does not restart the count.
+       Even a short line of definitions repeated 1,000 times can spend
+       over 1,600,000 steps. This is a work limit, not a deadline. */
     let max_chunk_chars = 18000;
     let max_uncut = 3000;
     /* When the batch parser rejected the chunk, its position-bearing
