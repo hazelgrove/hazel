@@ -5507,7 +5507,11 @@ let rec strip_synthesized_shards =
            keeps the `y` out of the pattern's open parenthesis. */
         let after_child = i =>
           switch (tok(i + 1)) {
-          | [] when !is_exact && is_unfinished(child(i)) => [
+          | []
+              when
+                !is_exact
+                && is_unfinished(child(i))
+                && !List.is_empty(child(i + 1)) => [
               Piece.Secondary(mk_newline(Id.mk())),
             ]
           | prefix => prefix
@@ -5518,7 +5522,10 @@ let rec strip_synthesized_shards =
         let span = (~end_tok, a: int, b: int): list(Piece.t) =>
           List.range(a, b)
           |> List.concat_map(~f=i =>
-               [child(i), i + 1 < b || end_tok ? after_child(i) : []]
+               [
+                 child(i),
+                 end_tok ? tok(i + 1) : i + 1 < b ? after_child(i) : [],
+               ]
              )
           |> join;
         /* spaced from the delimiters on both sides, as mk_form does */

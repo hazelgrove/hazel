@@ -27,7 +27,8 @@ let delimiters = [
   "=>",
   "end",
 ];
-let strays = ["zz", "7", {|"s"|}, "true"];
+let quoted = [{|"s"|}, "`l`", "#c#"];
+let strays = ["zz", "7", "true"] @ quoted;
 
 let change = (~loose=false, seed, render): list(FastParse.tok) => {
   let st = Stdlib.Random.State.make([|seed|]);
@@ -74,16 +75,19 @@ let change = (~loose=false, seed, render): list(FastParse.tok) => {
         };
       | 1 =>
         let stray = List.nth_exn(strays, int(List.length(strays)));
-        let is_string = String.is_prefix(~prefix="\"");
-        let after_strings =
-          List.filter_mapi(tokens, ~f=(i, t) =>
-            is_string(t.text) ? Some(i + 1) : None
+        let is_quoted = text =>
+          List.exists(["\"", "`", "#"], ~f=prefix =>
+            String.is_prefix(text, ~prefix)
           );
-        /* A string often comes right after another, `"a""s"`: seldom so by
-           chance, and a quote there has to open it. */
-        is_string(stray) && !List.is_empty(after_strings) && int(2) == 0
+        let after_quoted =
+          List.filter_mapi(tokens, ~f=(i, t) =>
+            is_quoted(t.text) ? Some(i + 1) : None
+          );
+        /* A string, label or comment often comes right after another,
+           `"a""s"`: seldom so by chance, and a quote there has to open it. */
+        is_quoted(stray) && !List.is_empty(after_quoted) && int(2) == 0
           ? insert_at(
-              List.nth_exn(after_strings, int(List.length(after_strings))),
+              List.nth_exn(after_quoted, int(List.length(after_quoted))),
               {
                 gap: "",
                 text: stray,
