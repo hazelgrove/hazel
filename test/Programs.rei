@@ -11,9 +11,14 @@ open Language;
      functions and modules; patterns of several names; one or two recursive
      functions, a call always on a smaller argument; functions with their
      parameter on the left,
-   - modules with a signature or without, in modules, read by `M.x` or by their
-     labels; aliases of aliases, a recursive type, fields of a tuple as written,
-     folds,
+   - modules with a signature or without, in modules and in signatures, read by
+     `M.x` or by their labels, and with a type that has parameters, `M.T(Int)`;
+     aliases of aliases, a recursive type, one with a parameter, fields of a
+     tuple as written, folds,
+   - constructors without their argument, functions given one argument of two, by
+     its place or its label, and `option_bind`,
+   - the operators of Int, Float, String, Bool and lists, `string_length`,
+     tuple extension, `|>`, and entries that get two labels from an annotation,
    - tests, with a hint or without, that run once or several times: in a
      function, or for each entry of a list,
    - functions from Void, the most of them a `case` without rules,
@@ -25,8 +30,8 @@ open Language;
      labeled tuples, modules of which only a type is used, and values that are
      thrown away.
 
-   The result shows an expression, every variable at the top and sometimes a
-   module. */
+   The result shows an expression, short operations on values in scope, every
+   variable at the top and sometimes a module. */
 
 /* What only some laws can have in a program */
 type options = {
@@ -51,6 +56,12 @@ type options = {
   /* definitions that leave their quantifiers out. Not in `gen_typed`, which does
      not declare the aliases that their types are written with. */
   quantifiers: bool,
+  /* types left unknown: `?` as a type, as a label and for a value, a parameter
+     whose type nothing says, and an empty list, an option or a use of the type
+     with a parameter without its type. Without this a few of the last two are
+     there all the same, and what `option_bind` takes and gives is always
+     unknown. */
+  unknowns: bool,
   /* how many definitions there are at most at the top, and under 3 the fuel
      of expressions */
   size: int,
@@ -82,6 +93,9 @@ type typed = {
 };
 let gen_typed: options => QCheck.Gen.t(typed);
 
+/* A vacant argument or the argument tuple of a partial application. */
+let has_vacant_slot: Exp.t => bool;
+
 /* An expression in the program replaced by a part of it (so, a definition left
    out) or by a literal of its type, or one entry, arm or module item less, if
    that gives no more static errors than before and the program still ends. For
@@ -89,8 +103,12 @@ let gen_typed: options => QCheck.Gen.t(typed);
 let shrink: QCheck.Shrink.t(Exp.t);
 let show: Exp.t => string;
 
-/* Whether a `case` without rules is in it, for the aims of laws */
+/* Whether an expression anywhere in the program has this form. */
+let has: (Exp.term => bool, Exp.t) => bool;
+
+/* Whether a `case` without rules is in it, or a test, for the aims of laws */
 let has_empty_case: Exp.t => bool;
+let has_test: Exp.t => bool;
 
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);
