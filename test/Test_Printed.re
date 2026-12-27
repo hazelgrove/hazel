@@ -232,7 +232,7 @@ module Law = {
      made one, or the text would grow each time it is read and printed. Keep
      the outer annotation so postfix hole parens keep their opening token
      and stay attached to their head on reprint. */
-  let read_back = (e: Language.Exp.t): Language.Exp.t =>
+  let print_and_read = (e: Language.Exp.t): Language.Exp.t =>
     Language.Exp.map_term(
       ~f_exp=
         (continue, e) =>
@@ -274,7 +274,8 @@ module Law = {
          hole_tokens(b),
        );
 
-  let same_read_back = (a, b) => same_reading(read_back(a), read_back(b));
+  let same_read_back = (a, b) =>
+    same_reading(print_and_read(a), print_and_read(b));
 
   /* Programs as lists of tokens, in a few names, with much that is malformed:
      an operator no sort has, an operator or a keyword of another sort, two
@@ -297,10 +298,10 @@ module Law = {
 
   /* An application where a type or a binder goes. It is none there, so a hole
      keeps it. */
-  let applied = arg =>
+  let applied = (~heads=["1", "1x", "2.5"], arg) =>
     map2(
       (f, arg) => [f] @ arg,
-      oneof_list(["1", "1x", "2.5"]),
+      oneof_list(heads),
       oneof([one(["()"]), parens(arg)]),
     );
 
@@ -342,6 +343,14 @@ module Law = {
         ),
         (3, map2((e, t) => e @ [":"] @ t, e, typ(n / 2))),
         (1, map2((e, t) => e @ [":"] @ t, e, applied(e))),
+        (
+          1,
+          map2(
+            (mp, body) => ["module"] @ mp @ ["=", "1", "in"] @ body,
+            applied(~heads=["M", "N"], exp(0)),
+            e,
+          ),
+        ),
         (
           1,
           map2(
@@ -579,9 +588,9 @@ module Law = {
      delimiters are only in the annotations, `type (a) = Int in a` has a hole
      that says nothing of its brackets, and the sort of a stray piece comes from
      what is around it, which the print can change. */
-  let program = (text: string): Language.Exp.t => {
+  let settled_program = (text: string): Language.Exp.t => {
     let rec settled = (rounds, e) => {
-      let again = read_back(e);
+      let again = print_and_read(e);
       rounds == 0 || same_reading(e, again)
         ? again : settled(rounds - 1, again);
     };
@@ -597,26 +606,36 @@ module Law = {
 
   let programs = case => {
     let (a, b) = texts(case);
-    let disguised = (seed, text) => disguise(seed, program(text));
+    let disguised = (seed, text) => disguise(seed, settled_program(text));
     (disguised(fst(case.seeds), a), disguised(snd(case.seeds), b));
   };
 
   let print = case => {
     let (text_a, text_b) = texts(case);
-    let (a, b) = programs(case);
     Printf.sprintf(
-      "%s\n%s\nseeds %d, %d\nprints:\n%s\n%s\nread back and printed:\n%s\n%s\nequal: %b, prints read back: %b",
+      "%s\n%s\nseeds %d, %d",
       text_a,
       text_b,
       fst(case.seeds),
       snd(case.seeds),
-      show(a),
-      show(b),
-      show(read_back(a)),
-      show(read_back(b)),
-      Printed.equal.exp(a, b),
-      same_read_back(a, b),
     );
+  };
+
+  /* Printed equality agrees with reading both prints, including their hole tokens. */
+  let agrees = (what, a, b) => {
+    let equal = Printed.equal.exp(a, b);
+    let same = same_read_back(a, b);
+    Bool.equal(equal, same)
+    || QCheck.Test.fail_reportf(
+         "%s\nprints:\n%s\n%s\nread back and printed:\n%s\n%s\nequal: %b, prints read back: %b",
+         what,
+         show(a),
+         show(b),
+         show(print_and_read(a)),
+         show(print_and_read(b)),
+         equal,
+         same,
+       );
   };
 
   let shrink = (case, yield) => {
@@ -672,22 +691,14 @@ module Law = {
       cases([1, 2, 3]),
       case => {
         let (a, b) = programs(case);
-        /* A program and its own print read back are such a pair too. */
-        Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
-        && Bool.equal(
-             Printed.equal.exp(a, read_back(a)),
-             same_read_back(a, read_back(a)),
-           )
-        /* Two programs drawn seldom differ in this alone. */
-        && {
-          let applied = program(fst(texts(case)));
-          let apart = side_by_side(applied);
+        let applied = settled_program(fst(texts(case)));
+        let apart = side_by_side(applied);
+        agrees("edited programs", a, b)
+        && agrees("program and its print read back", a, print_and_read(a))
+        && (
           same_reading(applied, apart)
-          || Bool.equal(
-               Printed.equal.exp(applied, apart),
-               same_read_back(applied, apart),
-             );
-        };
+          || agrees("postfix vs separate piece", applied, apart)
+        );
       },
     );
   };
@@ -722,14 +733,14 @@ let law_disguises_no_malformed_type =
     "the law disguises nothing in a malformed type",
     `Quick,
     () => {
-      let program = Law.program(": rec + fun");
+      let program = Law.settled_program(": rec + fun");
       for (seed in 1 to 20) {
         let e = Law.disguise(seed, program);
         check(
           bool,
           Printf.sprintf("seed %d: %s", seed, Law.show(e)),
           true,
-          Printed.equal.exp(e, Law.read_back(e)),
+          Printed.equal.exp(e, Law.print_and_read(e)),
         );
       };
     },
@@ -770,7 +781,7 @@ let tests = (
       List.iter(
         ["1 2 3:??", "1 ? a:??"],
         ~f=text => {
-          let original = Law.program(text);
+          let original = Law.settled_program(text);
           let changed = Law.disguise(253, original);
           check(
             bool,
@@ -782,13 +793,41 @@ let tests = (
             bool,
             text,
             true,
-            Printed.equal.exp(changed, Law.read_back(changed)),
+            Printed.equal.exp(changed, Law.print_and_read(changed)),
           );
         },
       )
     ),
     law_tells_sums_apart,
     postfix_unit_test,
+    /* A stranded argument keeps its attachment in every sort that can
+       supply parentheses, even inside a module binder. */
+    test_case(
+      "a postfix in a module binder stays attached",
+      `Quick,
+      () => {
+        let ann = IdTagged.IdTag.hole_parens(Id.mk());
+        List.iter(
+          [
+            Grammar.Exp(Exp.tuple(~ann, [])),
+            Pat(Pat.tuple(~ann, [])),
+            Typ(Typ.prod(~ann, [])),
+            Exp(Exp.parens(~ann, Exp.var("x"))),
+            Pat(Pat.parens(~ann, Pat.var("x"))),
+            Typ(Typ.parens(~ann, Typ.var("x"))),
+            TPat(TPat.parens(~ann, TPat.var("x"))),
+          ],
+          ~f=arg => {
+            let binder = MPat.multi_hole([MPat(MPat.var("M")), arg]);
+            let applied = Exp.module_exp(binder, Exp.int(1), Exp.int(2));
+            let apart = Law.side_by_side(applied);
+            let msg = Law.show(applied) ++ " vs " ++ Law.show(apart);
+            check(bool, msg, false, Law.same_read_back(applied, apart));
+            printing_keeps(msg, eq => eq.exp(applied, apart));
+          },
+        );
+      },
+    ),
     law_disguises_no_malformed_type,
     test_case(
       "Nat, SInt and Int literals and operators are equal",
@@ -1502,7 +1541,7 @@ let tests = (
           string,
           "reprinted without concave grout before the parentheses",
           "x:a ⧖b(c) + 1",
-          Law.show(Law.read_back(e)),
+          Law.show(Law.print_and_read(e)),
         );
       },
     ),
@@ -1558,7 +1597,7 @@ let tests = (
             bool,
             "itself",
             true,
-            Printed.equal.exp(applied, Law.read_back(applied)),
+            Printed.equal.exp(applied, Law.print_and_read(applied)),
           );
         },
       )

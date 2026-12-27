@@ -91,6 +91,8 @@ let typ_to_pretty:
   (~settings: Settings.t, Language.Typ.t) => PrettySegment.pretty;
 let any_to_pretty:
   (~settings: Settings.t, Language.Any.t) => PrettySegment.pretty;
+/* Remove the fixpoint of a recursive let before grouping its binders. */
+let hide_matching_fixpoint: Language.Exp.t => Language.Exp.t;
 /* A function's name as shown with fixpoints hidden: `f` for `f+`, and
    `f@<Int>` for `f+@<Int>`. */
 let without_fixpoint_mark: string => string;

@@ -178,24 +178,38 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) => {
    Non-Sig children are wrapped to isolate breakage, as flatten_mod wraps a
    module's. A hole made of an operator (its lexeme: see item_op) stays one
    item. */
-let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
+let rec flatten_sig = (~separator, s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
   | MultiHole(_) when Option.is_some(s.annotation.lexeme) => [s]
   | MultiHole(kids) =>
-    List.concat_map(
+    /* Each run owns the boundaries between its immediate children.
+       Visit them in order, including grout before a recovered item. */
+    let ids = ref(s.annotation.ids);
+    List.concat_mapi(
       ~f=
-        fun
-        | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
-        | (
-            Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
-            MPat(_) |
-            Label(_) |
-            Any(_)
-          ) as other => [
-            cross_sort_hole(Sig.hole, other),
-          ],
+        (i, kid) => {
+          if (i > 0) {
+            switch (ids^) {
+            | [id, ...rest] =>
+              separator(id);
+              ids := rest;
+            | [] => ()
+            };
+          };
+          switch (kid) {
+          | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(~separator, s)
+          | (
+              Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
+              MPat(_) |
+              Label(_) |
+              Any(_)
+            ) as other => [
+              cross_sort_hole(Sig.hole, other),
+            ]
+          };
+        },
       kids,
-    )
+    );
   | SigLet(_)
   | SigType(_, _)
   | SigModule(_)
@@ -512,8 +526,9 @@ let hosted_exp = (e: Exp.t): Any.t =>
 /* The items of a signature's body. A stray form was in a hole with its ids
  * (hosted_exp), as an item; flatten_sig puts it into one with an id of its
  * own, so the ids are the form's again. */
-let split_sig = (body: Sig.t): list(Sig.t) => {
-  let items = flatten_sig(body);
+let split_sig = (body: Sig.t) => {
+  let ids = ref([]);
+  let items = flatten_sig(~separator=id => ids := [id, ...ids^], body);
   List.iter(items, ~f=item =>
     switch (item.term) {
     | MultiHole(kids) =>
@@ -527,7 +542,7 @@ let split_sig = (body: Sig.t): list(Sig.t) => {
     | Invalid(_) => ()
     }
   );
-  items;
+  (items, List.rev(ids^));
 };
 
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
@@ -1415,15 +1430,9 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         /* A signature's braces where an expression goes (`1 : w { x } + 2`):
            each item is one of the module, as a hole; see the cross-sort parens
            case, and the module's above for the ids of the `;`s. */
-        let items =
-          List.map(split_sig(body), ~f=s => cross_sort_item(Sig(s)));
-        switch (body) {
-        | { annotation: { ids, _ }, term: MultiHole(_) }
-            when List.length(items) > 1 =>
-          adopted_ids := ids @ adopted_ids^;
-          (Module(items), ids);
-        | _ => ret(Module(items))
-        };
+        let (items, ids) = split_sig(body);
+        adopted_ids := ids @ adopted_ids^;
+        (Module(List.map(items, ~f=s => cross_sort_item(Sig(s)))), ids);
       | (F(Compound(Parens)), [kid]) =>
         /* A cross-sort kid (orphan-closer completion) parses at the
            tile's sort, not Exp; hole() would drop the tile and strand
@@ -1900,19 +1909,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
-      /* SigBody: parse signature body, similar to ModBody in exp_term */
       switch (body.term) {
-      /* A sequence's ids are its `;`s, which the signature prints. A
-         body that is one hole (an operator's, or a stranded
-         expression's) keeps its ids for itself. */
-      | MultiHole(kids)
-          when
-            Option.is_none(body.annotation.lexeme)
-            && List.for_all(kids, ~f=kid => Option.is_some(Any.is_sig(kid))) =>
-        let ids = body.annotation.ids;
+      | MultiHole(_) =>
+        let (items, ids) = split_sig(body);
         adopted_ids := ids @ adopted_ids^;
-        (Sig(split_sig(body)), ids);
-      | MultiHole(_) => ret(Sig(split_sig(body)))
+        (Sig(items), ids);
       | SigLet(_)
       | SigType(_)
       | SigModule(_)
