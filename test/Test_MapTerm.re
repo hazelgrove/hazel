@@ -427,6 +427,44 @@ let shared_type = () => {
   );
 };
 
+/* Each function is closed over all those before it, as those of nested lets
+   are. An environment is then the end of the next one, and a copy that goes
+   through each from the start takes time quadratic in their number. */
+let shared_environments = functions => {
+  let env =
+    List.fold(List.range(0, functions), ~init=Environment.empty, ~f=(env, n) =>
+      Environment.extend(
+        env,
+        (
+          "f" ++ Int.to_string(n),
+          Exp.fresh(Closure(env, Exp.fresh(EmptyHole))),
+        ),
+      )
+    );
+  let e = Exp.fresh(Closure(env, Exp.fresh(EmptyHole)));
+  let before = IdTagged.built^;
+  let copy = Exp.replace_all_ids(e);
+  Alcotest.check(
+    Alcotest.int,
+    "two nodes per closure for " ++ Int.to_string(functions) ++ " bindings",
+    2 * (functions + 1),
+    IdTagged.built^ - before,
+  );
+  switch (copy.term) {
+  | Closure(
+      E({ binding: (_, { term: Closure(tail, _), _ }), prev_env, _ }),
+      _,
+    ) =>
+    Alcotest.check(
+      Alcotest.bool,
+      "the same tail",
+      true,
+      phys_equal(tail, prev_env),
+    )
+  | _ => Alcotest.fail("lost a closure")
+  };
+};
+
 /* The class enumerations come with exhaustive cls_of_term matches. Use
    them to ask for every constructor of each sort, folding distinctions
    between classes of the same constructor (operators, atoms, etc.).
@@ -623,6 +661,12 @@ let tests = (
       "f_any preserves sharing in types",
       `Quick,
       shared_type,
+    ),
+    Alcotest.test_case(
+      "A copy goes through each part of the environments of closures once",
+      `Quick,
+      () =>
+      List.iter([50, 100, 200], ~f=shared_environments)
     ),
     Alcotest.test_case(
       "The term generator reaches every constructor",

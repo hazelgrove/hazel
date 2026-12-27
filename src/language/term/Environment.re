@@ -110,11 +110,13 @@ let add_bindings = (type a, env: t(a), bindings: list(binding(a))): t(a) =>
 let of_bindings = (type a, bindings: list(binding(a))): t(a) =>
   add_bindings(empty, bindings);
 
-let rec map = (f: 'a => 'b, env: t('a)): t('b) =>
+let rec map = (~memo=ObjectTable.create(), f: 'a => 'b, env: t('a)): t('b) =>
   switch (env) {
   | Empty => Empty
   | E({ id, binding: (name, value), prev_env, cached_search_tree: _ }) =>
-    extend(~id, map(f, prev_env), (name, f(value)))
+    ObjectTable.find_or_add(memo, env, () =>
+      extend(~id, map(~memo, f, prev_env), (name, f(value)))
+    )
   };
 
 let rec fold = (f: ((Var.t, 'a), 'b) => 'b, init: 'b, env: t('a)): 'b =>

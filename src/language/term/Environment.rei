@@ -31,7 +31,9 @@ let equal: ('a, t('b), t('b)) => bool;
 let empty: t('a);
 let add_bindings: (t('a), list(binding('a))) => t('a);
 let of_bindings: list(binding('a)) => t('a);
-let map: ('a => 'b, t('a)) => t('b);
+/* Pass one [memo] through a walk of several environments to preserve their
+   shared tails. Its entries hold only for that walk and that mapping. */
+let map: (~memo: ObjectTable.t(t('a), t('b))=?, 'a => 'b, t('a)) => t('b);
 let fold: (((Var.t, 'a), 'b) => 'b, 'b, t('a)) => 'b;
 let lookup: (t('a), Var.t) => option('a);
 let of_list: list(binding('a)) => t('a);

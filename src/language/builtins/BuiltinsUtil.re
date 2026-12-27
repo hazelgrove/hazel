@@ -120,6 +120,8 @@ let hazel_fn_term =
       ...e,
       term: FixF(p, body, closure),
     }
+  /* with_stable_ids changes nothing but ids, so what fix_f built is still a
+     FixF, whatever other forms there are. */
   | _ => assert(false)
   };
 
