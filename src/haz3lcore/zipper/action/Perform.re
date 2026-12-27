@@ -476,7 +476,10 @@ let act =
        and comments untouched; caret restored as in Format(Pretty). */
     let z = reindent_zipper(z);
     Some(
-      CaretPreserving.transform(z, SpaceNormalize.go(~canonicalize=true)),
+      CaretPreserving.transform(
+        z,
+        SpaceNormalize.go_with_comments(~canonicalize=true),
+      ),
     )
     |> return(CantReparse);
   | Format(Pretty) =>
@@ -485,7 +488,7 @@ let act =
        synthesized segments (agent/structural edits) so prettify is
        safe to run on them. */
     CaretPreserving.try_transform(z, seg =>
-      seg |> SpaceNormalize.go |> PrettySegment.try_prettify
+      seg |> SpaceNormalize.go_with_comments |> PrettySegment.try_prettify
     )
     |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
     |> return(CantFormat)

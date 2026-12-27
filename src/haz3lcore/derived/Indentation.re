@@ -168,6 +168,16 @@ exception Found_indent(int);
    walk keeps its shallow absorb-reading rather than the completed
    geometry: an owed closer's position is flexible, so it is not a
    wall for next-line typing. */
+/* On the first row of a child the partitioner counts from the child's
+   start, not from the column on the screen: a line after `( ` stays out of
+   the unfinished part only if it is no deeper than that. */
+let first_row_limit = (part: Segment.t): int => {
+  let (spaces, rest) = Segment.split_space_run(part);
+  let (row, _) = List.split_while(rest, ~f=p => !Piece.is_linebreak(p));
+  List.for_all(row, ~f=Piece.is_complete)
+    ? Int.max_value : List.length(spaces);
+};
+
 /* Adds each linebreak's level in `seg` to `into`. `go` only ever `set`s into
    the accumulator and never reads it, so threading it down through the
    children is the same as merging each child's map back up. Keep it that way:
@@ -186,7 +196,17 @@ let rec go =
        ~init=(into, None),
        ~f=((into, boundary), (part, incomplete)) => {
          let first = List.hd(incomplete);
-         go_part(~not_top, ~target_id?, ~into, ~boundary, ~first, base, part);
+         let (into, next) =
+           go_part(
+             ~not_top,
+             ~target_id?,
+             ~into,
+             ~boundary,
+             ~first,
+             base,
+             part,
+           );
+         (into, Option.map(next, ~f=min(first_row_limit(part))));
        },
      )
   |> fst;

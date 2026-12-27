@@ -338,7 +338,9 @@ let holds = ((input, width)) => {
   /* Also exercise the width parameter that Cmd-S leaves at its default. */
   let narrow = z =>
     CaretPreserving.try_transform(z, seg =>
-      seg |> SpaceNormalize.go |> PrettySegment.try_prettify(~width)
+      seg
+      |> SpaceNormalize.go_with_comments
+      |> PrettySegment.try_prettify(~width)
     );
   let finished = Segment.deep_tile_complete(MakeTerm.semantic_source(z));
   let refused = Option.(is_none(command(Pretty, z)) || is_none(narrow(z)));
@@ -606,7 +608,7 @@ let tests = [
             string,
             "explicit override",
             input,
-            show(PrettySegment.prettify(~width=22, ~settings, seg)),
+            show(PrettySegment.prettify(~width=30, ~settings, seg)),
           );
         },
       ),

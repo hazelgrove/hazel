@@ -10,3 +10,5 @@ let first_token: Piece.t => option(Token.t);
 let go: (~only_joins: bool=?, ~canonicalize: bool=?, Segment.t) => Segment.t;
 let normalize_piece:
   (~only_joins: bool=?, ~canonicalize: bool=?, Piece.t) => Piece.t;
+/* The rows of a comment follow its first one, as in a reindented program. */
+let go_with_comments: (~canonicalize: bool=?, Segment.t) => Segment.t;
