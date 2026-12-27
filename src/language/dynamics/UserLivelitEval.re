@@ -40,10 +40,10 @@ let step_limit = 100000;
    command whose continuations keep answering commands stops as one long
    run would.
 
-   The value keeps its closures (keep_closures). A definition's value is
-   a record of closures over the lets before it, each of them closures
-   over the lets before that; with every environment substituted in, each
-   let's code was copied once per path to it, and Gnome Dig's definition
+   The value's functions stay closures (keep_closures). A definition's
+   value is a record of closures over the lets before it, each of them
+   closures over the lets before that; with every environment substituted
+   in, each let's code was copied once per path to it, and Gnome Dig's definition
    became a term of 400,000 nodes, 50 s to make, and each continuation of
    an update as much again, until node ran out of heap. A closure is run
    again as it is. */
