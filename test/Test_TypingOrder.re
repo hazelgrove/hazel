@@ -2998,8 +2998,8 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["", "1 : { let x : Int; type t }"], [1, 2]),
 ];
 
-/* Generate compact code including adjacent operators. Check the file
-   reading when it exists. Rejected junctions are tested below. */
+/* Leave a gap where typing would join two tokens, including the prefix
+   operator and its surroundings. pasted_strings tests the joined spellings. */
 let compact_source = {
   open QCheck.Gen;
   let* tree = int_bound(4) >>= gen_tree(E);
@@ -3020,23 +3020,37 @@ let compact_source = {
     | [] => ""
     | [a] => a
     | [a, b, ...rest] =>
-      let space = is_word(a.[String.length(a) - 1]) && is_word(b.[0]);
+      let space = SpaceNormalize.joins(a, b);
       a ++ (space ? " " : "") ++ compact([b, ...rest]);
     };
+  let tokens = tokens_in(read_whole(text));
   return(
-    around
-    ++ (String.is_empty(around) ? "" : op)
-    ++ compact(tokens_in(read_whole(text)))
-    ++ tail,
+    String.is_empty(around)
+      ? compact(tokens) : around ++ " " ++ compact([op, ...tokens]) ++ tail,
   );
 };
+
+/* A + or ... in an annotation can be read as a type or an expression. */
+let is_ambiguous_annotation = (text, file, paste) =>
+  switch (read_otherwise(Zipper.zip(file), Zipper.zip(paste))) {
+  | Some(((("..." | "+") as first, (_, Exp, _)), (other, (_, Typ, _))))
+  | Some(((("..." | "+") as first, (_, Typ, _)), (other, (_, Exp, _)))) =>
+    String.equal(first, other) && String.contains(text, ':')
+  | _ => false
+  };
+
 let paste_whole = {
-  let skipped = QuickAndSlow.aim("incomplete or rejected by file parser");
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  /* Pasting complete compact code must give the same term as loading it. */
+  let paste_reads_as_file = (file, paste) =>
+    Test_MenhirFuzz.equal_terms(term(file), term(paste));
+  let compared = QuickAndSlow.aim(~minimum=480, "compared");
+  let skipped = QuickAndSlow.aim("incomplete or rejected by fast parser");
   let annotation = QuickAndSlow.aim("ambiguous annotation");
   QuickAndSlow.law(
     ~quick=8,
     ~count=800,
-    ~aims=[skipped, annotation],
+    ~aims=[compared, skipped, annotation],
     "paste reads complete compact code as a file",
     QCheck.make(~print=Fn.id, compact_source),
     text =>
@@ -3054,31 +3068,21 @@ let paste_whole = {
         PersistentZipper.parse_text(~source="paste", ~root=Exp, text)
         |> Option.value_exn;
       let paste = enter(Pasted, Zipper.init(), text);
-      let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-      Test_MenhirFuzz.equal_terms(term(file), term(paste))
-      || (
-        switch (read_otherwise(Zipper.zip(file), Zipper.zip(paste))) {
-        | Some((
-            (("..." | "+") as first, (_, Exp, _)),
-            (other, (_, Typ, _)),
-          ))
-        | Some((
-            (("..." | "+") as first, (_, Typ, _)),
-            (other, (_, Exp, _)),
-          ))
-            when String.equal(first, other) && String.contains(text, ':') =>
-          QuickAndSlow.reach(annotation);
-          true;
-        | _ => false
-        }
-      )
-      || QCheck.Test.fail_reportf(
-           "file %s, pasted as %s; terms %s / %s",
-           Test_Editing.printer(file),
-           Test_Editing.printer(paste),
-           Test_MenhirFuzz.print_core(term(file)),
-           Test_MenhirFuzz.print_core(term(paste)),
-         );
+      if (paste_reads_as_file(file, paste)) {
+        QuickAndSlow.reach(compared);
+        true;
+      } else if (is_ambiguous_annotation(text, file, paste)) {
+        QuickAndSlow.reach(annotation);
+        true;
+      } else {
+        QCheck.Test.fail_reportf(
+          "paste reads as a file: file %s, pasted as %s; terms %s / %s",
+          Test_Editing.printer(file),
+          Test_Editing.printer(paste),
+          Test_MenhirFuzz.print_core(term(file)),
+          Test_MenhirFuzz.print_core(term(paste)),
+        );
+      };
     }
   );
 };
