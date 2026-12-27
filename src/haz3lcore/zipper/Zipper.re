@@ -392,28 +392,22 @@ let unselect = (~erase_buffer=false, z: t): t => {
   };
 };
 
-/* What Form.Expansion.typed asks about the place of the caret. */
+/* What Form.Expansion.typed asks about the place of the caret: the same as
+   Segment.settle about the places in a form that it reads again. */
 let place = (z: t, ~root): Form.Expansion.place => {
-  local: Relatives.sort(~root, z.relatives),
-  parent: Ancestors.sort(root, z.relatives.ancestors),
-  in_case:
-    lazy(
-      List.exists(
-        ~f=
-          (p: Piece.t) =>
-            switch (p) {
-            | Tile({ shards: [0], _ } as t) => Tile.is_case(t)
-            | Tile(_)
-            | Grout(_)
-            | Secondary(_)
-            | Projector(_) => false
-            },
-        fst(z.relatives.siblings),
-      )
-      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a =>
-           Form.has_label_of(a.form, Case)
-         )
-    ),
+  let after_open_case = ((before, _): Siblings.t) =>
+    List.exists(before, ~f=Segment.is_open_case);
+  {
+    local: Relatives.sort(~root, z.relatives),
+    parent: Ancestors.sort(root, z.relatives.ancestors),
+    in_case:
+      lazy(
+        after_open_case(z.relatives.siblings)
+        || List.exists(z.relatives.ancestors, ~f=((a, siblings)) =>
+             Form.has_label_of(a.form, Case) || after_open_case(siblings)
+           )
+      ),
+  };
 };
 
 /* Typed tokens and the parts of tokens left by a selection have the

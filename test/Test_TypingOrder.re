@@ -719,11 +719,7 @@ let known_exceptions: list(exception_) = [
     covers: in_segment(chosen_when_typed),
     shows: [Entering],
     examples: [
-      reversed("of_jdmt ", "consistent a ~ a end", "consistent"),
-      reversed("case ", "a | b => c end", "|"),
       reversed("hint ", "1 test 2 end", "hint"),
-      reversed("of_alfa_typ ", "rec a -> a + 1 end", "rec"),
-      reversed("1 : ", "{ let x : Int; type T = Int -> Int }", "let"),
       reversed("type t ", "= proof_of", "proof_of"),
     ],
   },
@@ -2644,6 +2640,25 @@ let edits_out_of_order = [
   ("let x : Int} in a", Complete_all(4)),
 ];
 
+/* What a token opens depends on the sort around it. An edit outside of a form can
+   change that for all that it holds: a module's items and a signature's. */
+let edits_around = [
+  ("use module M={let x=1} in x", Cut(4, 13)),
+  ("{module M:a={let x=1}}", Key(4, Right)),
+  ("{modulemodule M : a={let x=1}}", Over(Pasted, 1, 19, "x")),
+  ("{type t = {let x : Int; type u}; let y = 1}", Cut(1, 10)),
+  (
+    "module M : {let x : Int; module N : {let y : Int}} = {} in x",
+    Cut(8, 10),
+  ),
+  ("let x = {let y = 1; type t = Int} in x", Type(5, " : {} -> ")),
+  ("1 {let x = 1; module N = {type t = Int}}", Type(1, " :")),
+  /* The caret is in what is read again. */
+  ("let x = 1", Wrap(0, 9, "{")),
+  ("let x = 1; let y = 2}", Type(0, "{")),
+  ("1 : let x : Int; let y : Int", Wrap(4, 28, "{")),
+];
+
 let edits = [
   ("f(1)b", Cut(1, 4)),
   ("f(1)b", Over(Typed, 1, 4, "o")),
@@ -3003,6 +3018,12 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["", "(1 : A + B)"], [1, 2]),
   /* 2888/F43 */
   entered_case(~entry=Pasted, ["", "1 : { let x : Int; type t }"], [1, 2]),
+  /* 2888/F18: a word that gets its form from what is typed around it later. */
+  entered_case(["of_jdmt ", "consistent a ~ a end"], [2, 1]),
+  entered_case(["case ", "a | b => c end"], [2, 1]),
+  entered_case(["case a | ", "(b | c)", " => d end"], [1, 3, 2]),
+  entered_case(["of_alfa_typ ", "rec a -> a + 1 end"], [2, 1]),
+  entered_case(["1 : ", "{ let x : Int; type T = Int -> Int }"], [2, 1]),
 ];
 
 /* The file parser separates adjacent operators. Paste must preserve
@@ -4967,6 +4988,7 @@ let tests = [
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]
+    @ List.map(edits_around, ~f=edit_case(`Quick, _))
     @ List.map(edits, ~f=edit_case(`Slow, _))
     @ List.map(edits_out_of_order, ~f=((text, edit)) =>
         no_fault_case(text, edit)

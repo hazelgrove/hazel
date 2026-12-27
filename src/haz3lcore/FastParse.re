@@ -616,17 +616,6 @@ let as_typed =
         | Grout(_)
         | Projector(_) => Some((None, place))
         | Tile(t) =>
-          let mold = Tile.mold(t);
-          let opens_the_same = token => {
-            let (_, label, _) = Form.Expansion.typed(place, token);
-            /* A complete expression is also a module member. With its
-               `in` already present, a let need not open a ModLet. */
-            List.equal(String.equal, label, Tile.label(t))
-            || place.local == Mod
-            && t.sort == Exp
-            && Tile.is_complete(t)
-            && Form.is_compound(Tile.label(t), place.local);
-          };
           let shard = (before, i) => {
             let token = Tile.token(t, i);
             let is_token =
@@ -642,13 +631,8 @@ let as_typed =
             && !separate
             || !is_token
             || i == 0
-            && !opens_the_same(token)
+            && !Segment.opens_as_typed(place, t)
               ? None : Some(Some(token));
-          };
-          let inside = i => {
-            ...place,
-            Form.Expansion.local: Mold.child_sort(mold, i),
-            in_case: Tile.is_case(t) ? lazy(true) : place.in_case,
           };
           let+ (before, _) =
             Aba.mk(t.shards, t.children)
@@ -659,13 +643,23 @@ let as_typed =
                  },
                  (state, child, i) => {
                    let* (before, last) = state;
-                   let inside = inside(last);
-                   let* (before, _) = go((before, inside), child);
+                   let* (before, _) =
+                     go(
+                       (
+                         before,
+                         Segment.place_inside(
+                           ~in_case=place.in_case,
+                           t,
+                           last,
+                         ),
+                       ),
+                       child,
+                     );
                    let+ before = shard(before, i);
                    (before, i);
                  },
                );
-          let local = Relatives.next_sort(place.local, t);
+          let local = Segment.next_sort(place.local, t);
           (
             before,
             Sort.equal(local, place.local)

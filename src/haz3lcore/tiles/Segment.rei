@@ -53,17 +53,21 @@ let regrout_affix:
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: t => t;
+let is_open_case: Piece.t => bool;
+let place_inside:
+  (~in_case: Lazy.t(bool), Tile.t, int) => Form.Expansion.place;
+let opens_as_typed: (Form.Expansion.place, Tile.t) => bool;
+let count_tokens: t => int;
+let split_tokens: (int, t) => (t, t);
 let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
+/* Also whether tokens open other forms than before, so that the pieces inside of
+   some form are others. */
+let settle_reading: (~was: t, ~settled: t=?, t, Sort.t) => (t, bool);
 let presplit_orphans: t => t;
+let after_tile: (~skip_labels: bool, unit => Sort.t, Tile.t) => Sort.t;
+let next_sort: (Sort.t, Tile.t) => Sort.t;
 let rescan: t => t;
-let set_free:
-  (
-    ~next_sort: (Sort.t, Tile.t) => Sort.t,
-    ~opened: list(Util.Id.t),
-    t,
-    Sort.t
-  ) =>
-  t;
+let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
