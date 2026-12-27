@@ -1864,6 +1864,18 @@ let tests = (
                 "b",
               ],
             ),
+            (
+              "module M : { let x : (l = Int) } = { let x = fun y : a -> y } in M.x",
+              words("a -> a Int ( l = Int ) l"),
+            ),
+            (
+              "module M : { let x : (l = (k = Int)) } = { let x = fun y : a -> y } in M.x",
+              words("a -> a Int ( l = ( k = Int ) ) l k"),
+            ),
+            (
+              "module M : { let x : (l = poly a -> a -> a) } = { let x = fun y : a -> y } in M.x",
+              words("a -> a ( l = ( poly a -> a -> a ) ) l"),
+            ),
             /* the pair's own labels are not lifted into */
             (
               "let r : (a=(b=Int, c=Int)) = (1, 2) in r.a",

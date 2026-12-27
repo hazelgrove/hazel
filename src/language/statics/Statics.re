@@ -560,41 +560,32 @@ and uexp_to_info_map =
   ) {
   | None => go(~ctx, ~ana, ~is_ap_head, uexp, m)
   | Some((wrapped, chain)) =>
-    /* An implicit `typfun` (ImplicitQuantification): analyze the wrapper,
-       whose body is [uexp]. The user's term stands for the wrapper, so its
-       info reports the wrapper's types and the context they are read in; the
-       rest (marks, context, its own elaboration) stays the body's. */
+    /* The user sees the body of an implicit typfun. Lifting it into a
+       singleton returns the tuple's types to the caller, but records the
+       entry's types, marks and inferred labels on the wrapper. */
     let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
-    /* A mismatch is the body's, and marked there: the wrapper, which
-       nothing shows, keeps none. One that the body does not have is shown on
-       it: an item of a module that binds another number of types than its
-       signature's line. */
-    /* Lifting into a singleton returns the tuple's info, but records
-       the marks of its entry on the wrapper. Move those to the visible
-       expression before clearing the synthetic site. */
-    let marks =
-      Map.lookup_exp(Exp.rep_id(wrapped), m)
-      |> Option.value_map(~default=info.marks, ~f=(shown: Info.exp) =>
-           shown.marks
-         );
+    let entry =
+      Map.lookup_exp(Exp.rep_id(wrapped), m) |> Option.value(~default=info);
     let m = set_marks_exp(m, wrapped, []);
     switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
     | Some(inner) =>
-      let shown: Info.exp = {
+      let marks = inner.marks @ entry.marks;
+      let visible = (source: Info.exp): Info.exp => {
         ...inner,
-        typ_ctx: info.typ_ctx,
-        ana: info.ana,
-        syn_ty: info.syn_ty,
-        elab_syn_ty: info.elab_syn_ty,
-        marks: inner.marks @ marks,
-        message: info.message,
+        typ_ctx: source.typ_ctx,
+        ana: source.ana,
+        syn_ty: source.syn_ty,
+        elab_syn_ty: source.elab_syn_ty,
+        label_inference: source.label_inference,
+        marks,
+        message: source.message,
       };
-      let m = add_info(Exp.info_ids(uexp), InfoExp(shown), m);
-      /* What is around this has the wrapper in it, with the names and the
-         probes that the wrapper has. */
+      let m = add_info(Exp.info_ids(uexp), InfoExp(visible(entry)), m);
+      /* The enclosing expression uses the elaboration of the whole wrapper. */
+      let value = visible(info);
       (
         {
-          ...shown,
+          ...value,
           elab_term: elab,
           co_ctx: info.co_ctx,
           probe_targets: info.probe_targets,

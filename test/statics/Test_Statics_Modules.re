@@ -1438,14 +1438,33 @@ let test_sig_let_name =
     `Quick,
     () => {
       List.iter(
-        ["3 : Int", "_ : Int", "true : Bool", "(x, y) : (Int, Int)"],
+        [
+          "3 : Int",
+          "_ : Int",
+          "true : Bool",
+          "(x, y) : (Int, Int)",
+          "[x] : [Int]",
+          "x::y : [Int]",
+          "x=y : Int",
+          "(3) : Int",
+          "(_) : Int",
+        ],
         ~f=p => {
           let src = "type S = { let " ++ p ++ " } in 1";
           let m = statics(parse_exp(src));
           switch (errors(m)) {
           | [(id, [ExpectedSignatureName])] =>
             switch (Language.Statics.Map.lookup_pat(id, m)) {
-            | Some({ user_term: { term: Wild | Atom(_) | Tuple(_), _ }, _ }) =>
+            | Some({
+                user_term:
+                  {
+                    term:
+                      Wild | Atom(_) | Tuple(_) | ListLit(_) | Cons(_) |
+                      LabelLit(_),
+                    _,
+                  },
+                _,
+              }) =>
               ()
             /* A mark on the annotation misses the offending pattern. */
             | _ => Alcotest.fail(src)
@@ -1552,6 +1571,38 @@ let test_module_param_base_typ_not_bound =
         "base-type param in module alias does not corrupt body Int",
         {|module M = { type T(Int, a) = (Int, a) } in let x : M.T(Bool, String) = (1, "hi") in x|},
       );
+    },
+  );
+
+let implicit_field_mismatch = (title, src) =>
+  Alcotest.test_case(
+    title,
+    `Quick,
+    () => {
+      let m = statics(parse_exp(src));
+      switch (errors(m)) {
+      | [(id, [ExpectationMismatch(_)])] =>
+        switch (Language.Statics.Map.lookup_exp(id, m)) {
+        | Some({
+            user_term: { term: Fun(_), _ },
+            ana,
+            syn_ty,
+            elab_syn_ty,
+            _,
+          }) =>
+          Alcotest.(check(list(string)))(
+            src,
+            ["Int", "poly a -> a -> a", "Int"],
+            List.map(
+              [ana, syn_ty, elab_syn_ty],
+              ~f=Language.Typ.pretty_print,
+            ),
+          )
+        /* The implicit wrapper has no place on the screen. */
+        | _ => Alcotest.fail(src)
+        }
+      | _ => Alcotest.fail(src)
+      };
     },
   );
 
@@ -1710,11 +1761,11 @@ let tests = (
     Alcotest.test_case("An invalid token alone as a module item", `Quick, () =>
       check_marks("module M = { ^o^ } in 1", [Marks([BadToken("^o^")])])
     ),
-    inconsistent_typecheck(
+    implicit_field_mismatch(
       "An implicit type function cannot fill an Int field",
       "module M : { let x : (l = Int) } = { let x = fun y : a -> y } in M.x.l + 1",
     ),
-    inconsistent_typecheck(
+    implicit_field_mismatch(
       "An implicit type function cannot fill a nested Int field",
       "module M : { let x : (l = (k = Int)) } = { let x = fun y : a -> y } in M.x.l.k + 1",
     ),
