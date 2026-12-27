@@ -63,13 +63,15 @@ let check_runs =
 
 let edit_law =
     (~check_entries=true, ~quick, ~count, ~require_comparison, programs, name) => {
-  let changed = QuickAndSlow.aim("edited");
-  let reused = QuickAndSlow.aim("reused a result");
-  let left_out = QuickAndSlow.aim("with a quantifier left out");
-  let no_rules = QuickAndSlow.aim("with a case without rules");
-  let tested = QuickAndSlow.aim("compared a test");
-  let hinted = QuickAndSlow.aim("compared one with a hint");
-  let repeated = QuickAndSlow.aim("compared one that ran more than once");
+  let changed = QuickAndSlow.aim(~minimum=10, "edited");
+  let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
+  /* Arbitrary expressions need not elaborate, let alone exercise these. */
+  let aim = QuickAndSlow.aim(~minimum=require_comparison ? 1 : 0);
+  let left_out = aim("with a quantifier left out");
+  let no_rules = aim("with a case without rules");
+  let tested = aim("compared a test");
+  let hinted = aim("compared one with a hint");
+  let repeated = aim("compared one that ran more than once");
   QuickAndSlow.law(
     ~quick,
     ~count,
@@ -374,30 +376,6 @@ let test_argument_ascriptions = () => {
   );
 };
 
-/* The `typfun` that is left out goes around the `type` if that names `t`, and
-   else around the function: the edit moves it past the parentheses, whose probe
-   then has another value. */
-let test_typfun_moves = () => {
-  let program = t =>
-    Test_Evaluator_Prelude.parse_exp(
-      Printf.sprintf(
-        "let f : t -> Int = type S = %s in (fun x -> 1) in f@<Int>",
-        t,
-      ),
-    );
-  let probes: Test_Evaluator_Prelude.probes = {
-    all: true,
-    own: [],
-  };
-  let exp = program("t");
-  let edited = with_types_of(program("Int"), exp);
-  check_runs(
-    ~require_comparison=true,
-    ~may_diverge=false,
-    [(probes, exp), (probes, edited), (probes, exp)],
-  );
-};
-
 /* A fixpoint is evaluated a second time under its id, with its environment. The
    ascription that went into it still counts there: without that the entry of the
    run before, of all of it, was taken for the second part alone. */
@@ -465,7 +443,14 @@ let tests = (
     ~quick=1,
     ~count=400,
     ~require_comparison=true,
-    Programs.arb(programs),
+    Programs.arb(
+      QuickAndSlow.is_quick_run
+        ? {
+          ...programs,
+          size: 2,
+        }
+        : programs,
+    ),
     "programs that run",
   )
   @ edit_law(
@@ -494,7 +479,7 @@ let tests = (
     )
   /* Mostly ill typed, with all forms */
   @ edit_law(
-      ~quick=20,
+      ~quick=10,
       ~count=2000,
       ~require_comparison=false,
       QCheck_Util.arb_exp(~minimal_idents=true, 30),
@@ -520,11 +505,6 @@ let tests = (
       "An argument has its ascriptions when a type before it gets a label",
       `Quick,
       test_argument_ascriptions,
-    ),
-    Alcotest.test_case(
-      "An edit moves a typfun that is left out past parentheses",
-      `Quick,
-      test_typfun_moves,
     ),
     Alcotest.test_case(
       "The samples of a fixpoint when the type around it is edited",

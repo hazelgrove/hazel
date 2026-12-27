@@ -428,6 +428,16 @@ let error_tests = [
       check(bool, "body has no warning", false, Info.is_warning(body));
     },
   ),
+  test_case(
+    "A quoted name in a malformed type still uses its binding",
+    `Quick,
+    () => {
+      let term =
+        infos("let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end");
+      let binder = pat_where(term, is_pat_var("$a"));
+      check(bool, "unused $a", false, Info.is_warning(binder));
+    },
+  ),
 ];
 
 let typable_tests = [
