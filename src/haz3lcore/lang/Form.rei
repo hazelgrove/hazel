@@ -45,6 +45,7 @@ module Expansion: {
     parent: Sort.t,
     in_case: Lazy.t(bool),
   };
+  let inside: (place, t, Mold.t, int) => place;
   let typed: (place, Token.t) => (Sort.t, FormLabel.t, Util.Direction.t);
   let is_leading: Token.t => bool;
 };

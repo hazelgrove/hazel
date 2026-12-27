@@ -659,8 +659,8 @@ module Local = {
     /* Only recovery is capped. Parser.read allows 3,000² steps of
        work across all stretches. Cutting deeper inside a still-open
        form leaves its prefix in place and does not restart the count.
-       Even a short line of definitions repeated 1,000 times can spend
-       over 1,600,000 steps. This is a work limit, not a deadline. */
+       A chain of 1,000 short definitions can spend over 1,600,000
+       steps. The budget bounds work and gives no time guarantee. */
     let max_chunk_chars = 18000;
     let max_uncut = 3000;
     /* When the batch parser rejected the chunk, its position-bearing

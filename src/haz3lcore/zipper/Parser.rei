@@ -30,6 +30,12 @@ let to_pieces:
 let to_segment:
   (~min_segment_size: int=?, ~max_uncut: int=?, string, ~root: Sort.t) =>
   option(Segment.t);
+/* For tests. One entry per batch consumed by the unrestricted reader.
+   None for no split, Some([]) for a top-level split, otherwise the
+   opener ids of all the cuts still set aside at that split. */
+let read_steps:
+  (~min_segment_size: int, string, ~root: Sort.t) =>
+  option(list(option(list(Util.Id.t))));
 /* Preserve the reason when reporting a refused edit to the assistant. */
 type read_error =
   | Budget_exceeded

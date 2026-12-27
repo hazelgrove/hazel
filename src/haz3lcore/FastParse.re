@@ -569,11 +569,6 @@ let as_typed =
             && !opens_the_same(token)
               ? None : Some(Some(token));
           };
-          let inside = i => {
-            ...place,
-            Form.Expansion.local: Mold.child_sort(mold, i),
-            in_case: Tile.is_case(t) ? lazy(true) : place.in_case,
-          };
           let+ (before, _) =
             Aba.mk(t.shards, t.children)
             |> Aba.fold_left(
@@ -583,7 +578,8 @@ let as_typed =
                  },
                  (state, child, i) => {
                    let* (before, last) = state;
-                   let inside = inside(last);
+                   let inside =
+                     Form.Expansion.inside(place, t.form, mold, last);
                    let* (before, _) = go((before, inside), child);
                    let+ before = shard(before, i);
                    (before, i);
