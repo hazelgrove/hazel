@@ -219,16 +219,16 @@ All five use 500/3000 cases from `arb_match` (Test_CoverageLaws.re:194–303), w
 
 ### Map annotation to something and back (Test_Grammar.re:4)
 
-**Statement.** Converting a Menhir tree, replacing its annotations with fresh tags and showing it must succeed, and mapping identity over that tagged tree must give a structurally equal tree with equal annotations.
+**Statement.** Converting a generated expression, giving it fresh tags and displaying it must succeed. Copying that tagged tree with every tag unchanged must then give an equal tree, including its tags.
 **Inputs.** 100 derived Menhir expressions with the default three levels (src/menhirParser/AST.re:645–658, 2188).
 **Exceptions.** None. The output of show is ignored at 15.
-**For us.** Readable yes | Claims more at 5, since 16–20 compare with the already transformed tree and never map back | Weak against any idempotent loss such as replacing every variable name with `x` during both walks. See also src/language/term/Grammar.re:296–297 where mapping already clears the third FixF field.
+**For us.** Readable yes | Claims more at 5, since 16–20 compare with the already transformed tree and never map back | Weak against dropping an optional function type on the first walk, because the second walk sees it missing already. A similar loss is explicit for the environment of a recursive function at src/language/term/Grammar.re:296–297, though this generator supplies no runtime environment.
 
 ## Float conversion and equality
 
 ### string_of_float is a finite float's text in a result, and float_of_string reads it back (Test_Builtins_Float.re:463)
 
-**Statement.** Both unary builtin conversions must succeed, the string must equal the rendered expression except for infinities, and the parsed result must have identical bits or be another NaN for NaN.
+**Statement.** Converting a float to text and back with the builtins must preserve its bits, counting all NaNs alike. Except for infinities, that text must also equal what the result printer shows.
 **Inputs.** 1000 QCheck floats, builtin lookup and unboxing at 435–447, core result printing at 450–459.
 **Exceptions.** Only the string comparison skips infinities. NaNs still undergo that comparison, but all NaN payloads count alike on return (src/util/FloatUtil.re:1–7).
 **For us.** Readable yes | Claims more no | Weak against a shared format change, since conversion and finite literals both use Atom.string_of_float (src/language/term/Atom.re:123, 209, 257).
