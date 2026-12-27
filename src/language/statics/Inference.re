@@ -501,8 +501,9 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
       switch (Id.Map.find(t.known.refused, site)) {
       | Some(missing) => not_found(missing)
       | None =>
-        /* No arguments make it fit. */
-        if (!Typ.is_consistent(ctx, ana, ty)) {
+        /* A nested use needs an instance even on a mismatch. For
+           example None + 1 reports the type of the option value. */
+        if (!Typ.is_consistent(ctx, ana, ty) && !nested_use(t, ctx, e, syn)) {
           None;
         } else {
           let looked_for =

@@ -1163,7 +1163,7 @@ let tests = (
         );
         check_marks(
           "a function's body",
-          [mismatch(var("T"), none_schema)],
+          [mismatch(var("T"), parse_typ("Option(?)"))],
           "type T = Int -> T in let x : T = fun _ -> None in x",
         );
       },

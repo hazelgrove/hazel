@@ -2266,6 +2266,24 @@ let tests = (
       ),
     ],
     [
+      /* Pending the maintainer's decision on previously accepted
+         conflicts. Neither program supplies a ? for the payload. */
+      test_case(
+        "conflicting payloads and conflicting pattern uses", `Quick, () =>
+        List.iter(
+          [
+            {|[Some(1), Some("a")]|},
+            {|case None | Some(x) => (x + 1, x ++ "a") | None => (0, "") end|},
+          ],
+          ~f=src =>
+          check(
+            bool,
+            src,
+            false,
+            List.is_empty(messages(fst(checked(AtOnce.exp(src))))),
+          )
+        )
+      ),
       test_case(
         "a conflicting branch keeps its error when arguments are written",
         `Quick,

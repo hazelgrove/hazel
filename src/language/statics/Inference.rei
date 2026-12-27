@@ -57,7 +57,7 @@ type instance =
 let nested_use: (t, Ctx.t, Exp.t, Typ.t) => bool;
 /* The type arguments of [e], of type [syn], where [ana] is expected and [syn]
    alone does not fit, and the type at them; one list for each `poly`. None if
-   [syn] is no `poly`, or does not fit at any arguments. */
+   [syn] is no `poly`, or needs a fitting expectation and has none. */
 let instantiate:
   (t, Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option((instance, Typ.t));
 /* A `poly` at such arguments. */
