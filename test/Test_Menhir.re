@@ -3331,7 +3331,23 @@ let shrink_and_convert_group = {
           )
         )
       ),
-    ],
+    ]
+    /* The print laws convert before printing, so a lost annotation can
+       disappear from both sides. Types can change form in conversion
+       (e.g. a lone _), but should change alike inside and outside M. */
+    @ QuickAndSlow.law(
+        ~quick=20,
+        ~count=200,
+        ~slow_cases=AST.arb_typ_full(),
+        "A signature keeps its module's type through conversion",
+        AST.arb_typ_full(~fuel=2, ~size=5, ()),
+        t => {
+          let member = t =>
+            AST.(Sig([SigItemModule(AscMPat(VarMPat("M"), t))]));
+          let convert = t => Conversion.Typ.(of_core(of_menhir_ast(t)));
+          AST.equal_typ(convert(member(t)), member(convert(t)));
+        },
+      ),
   );
 };
 
