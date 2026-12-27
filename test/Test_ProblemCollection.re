@@ -1132,6 +1132,8 @@ let test_active_row = () =>
       ("let p = (a=1, b=2) in p.z|", 1),
       ("let p = (a=1, b=2) in p|.z", 0),
       ("1 + true|", 1),
+      /* an error at a module's name */
+      ("type S = { let x : Int; module x| : Int } in 1", 1),
     ],
     ~f=((marked, expected)) => {
       let col = String.index_exn(marked, '|');
