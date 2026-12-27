@@ -517,6 +517,9 @@ let unfinished_members =
       ~f=(k, name) => {
         let last = k == List.length(names) - 1;
         let unfinished = !one_in(3);
+        /* A finished value can lose its separator even before a more
+           indented member. Keep unfinished members at the old boundary. */
+        let deeper = !unfinished && seed mod 3 != 1;
         let kept = tokens =>
           List.map(tokens, ~f=(t: Broken.token) =>
             {
@@ -526,9 +529,17 @@ let unfinished_members =
           );
         word("let " ++ name ++ " = ")
         @ (unfinished ? definition() : kept(definition()))
-        @ (last ? [] : unfinished && one_in(3) ? delim(";") : word(";"))
+        @ (
+          last
+            ? []
+            : deeper || unfinished && one_in(3) ? delim(";") : word(";")
+        )
         @ word(pick(["", "", "", " # c #"]))
-        @ word(last ? "" : pick(["", "", "", "\n"]) ++ line);
+        @ word(
+            last
+              ? ""
+              : pick(["", "", "", "\n"]) ++ line ++ (deeper ? "    " : ""),
+          );
       },
     );
   let body = List.concat(members);
