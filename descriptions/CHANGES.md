@@ -46,3 +46,18 @@ Cell stack checked deferred menus, selection and undo. I did not measure the cos
 
 **#3581** — Added the implementation brace and how undo finds the zoom again.
 Cell stack checked signed and empty modules, missing braces, reload and undo. I did not reproduce the intermittent missing button.
+
+**#3595** — Qualified the round trip and explained comments, gaps and destination indentation.
+EntryEdit 15 and 30 failed at seed 3589, draw 10552055. I reduced it to two members. Moving the first out and back changes the untouched second line from six spaces to two.
+
+**#3596** — Replaced the old cost of a full check with the folded-row rule.
+EntryPath passed at 73, including K around a signed module, menu dispatch and drop targets. I did not try touch.
+
+**Together** — Added activation, visibility, live clipboard and arrow behaviour, reset and paste to the supplied draft.
+I renamed a to base in zoomed x in Chromium. Both uses changed and the value stayed 2. Cell stack and the broken-keyword paste passed.
+
+**#3591** — Added deletion ids, spaces on holes and the fold after an unfinished member.
+Edit replay and WorkerProgram passed. Extending the 40-line rename fixture to 4,000 lines gave 96 bytes. I could not confirm exactly 97.
+
+**#3592** — Added inferred labels in partial calls, the stepping target and recovery after cancellation or lost state.
+WorkerProgram, ProbeSteps and Undo during a run passed. I counted 111 bytes for the 4,000-line edit. I did not compare Firefox.
