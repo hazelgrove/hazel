@@ -366,22 +366,22 @@ let rec splice_table_cells = (seg: Base.segment): option(Base.segment) => {
     /* A row that does not read as cells (unfinished code in one, say) is
        kept exactly as written, unspliced: the other rows keep their cells,
        and the text reads back the same. */
-    let+ rows =
-      Some(
-        List.map(rows, ~f=row =>
-          Option.value(wrap_row_cells(row), ~default=row)
-        ),
+    let rows =
+      List.map(rows, ~f=row =>
+        Option.value(wrap_row_cells(row), ~default=row)
       );
     let items =
       Aba.mk(rows, commas) |> Aba.join(Fn.id, p => [p]) |> List.concat;
-    lead
-    @ [
-      Base.Tile({
-        ...t,
-        children: [items],
-      }),
-    ]
-    @ trail;
+    Some(
+      lead
+      @ [
+        Base.Tile({
+          ...t,
+          children: [items],
+        }),
+      ]
+      @ trail,
+    );
   | _ => None
   };
 };
