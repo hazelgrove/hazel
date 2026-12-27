@@ -749,7 +749,7 @@ let call_update =
         } else {
           /* a JS(T) computation's nodes (%Pure, %Bind, %Get, ...) too: the
              update then runs on the interpreter, whose runner walks them
-             (UserLivelitEval.walk_js) */
+             (UserLivelitEval.walk) */
           unsupported(
             "an update command other than Pure",
           );

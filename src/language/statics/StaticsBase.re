@@ -1906,20 +1906,42 @@ module type ExpressionStatics = {
     (Info.exp, Exp.t, Map.t);
 };
 
-/* (Cyrus's review of #2873, bug 1; Matthew: "Yes, by type") m; e with m an
-   action by its type, JS(T), elaborates as bind(m, fun _ -> e), whatever its
-   form: an action in an if, from a helper, or a scoped one was taken for a Seq
-   by its form (ActSugar.is_action) and silently dropped. Here, not in
-   Statics.uexp_to_info_map's Seq case: js_of_ocaml makes that one function of
-   every case, and each local any case adds is in every call's frame, so the
-   check's locals there made every level of the statics' recursion deeper.
-   Gnome world's Items module, which had compiled within a browser's stack (984
-   KB), then needed over 984 (node/items-check.mjs). A scoped action, ST(s, T),
-   binds the same way: bind_in builds the same %Bind as bind, and its type
-   applications are erased when run. */
+/* m; e with m an action by its type, JS(T), elaborates as bind(m, fun _ ->
+   e), whatever its form: an action in an if, from a helper, or a scoped one,
+   which a test of its form (ActSugar.is_action) would miss. A scoped action,
+   ST(s, T), binds the same way: bind_in builds the same %Bind as bind, and
+   its type applications are erased when run. */
 let seq_elab = (ctx: Ctx.t, m_ty: Typ.t, m: Exp.t, e: Exp.t): Exp.term =>
   switch (Typ.weak_head_normalize(ctx, m_ty).term) {
   | Named("JS", [_])
   | Named("ST", [_, _]) => ActSugar.seq_bind(m, e)
   | _ => Seq(m, e)
   };
+
+/* The marks on m; e when m is an action by its type: e is what the bind's
+   continuation answers, so it must be an action too, of m's kind, JS(_)
+   after JS(_), and ST(s, _) after ST(s, _) in the same scope s. Otherwise
+   the run is stuck at a %Bind where e's type promised a value, or a scoped
+   action escapes its scope; so the Seq is marked, by what e should have
+   been. A hole's type, unknown, may be either. */
+let seq_marks = (ctx: Ctx.t, m_ty: Typ.t, e_ty: Typ.t): list(Mark.t) => {
+  let norm = t => Typ.weak_head_normalize(ctx, t);
+  let unknown = Unknown(Internal) |> Typ.temp;
+  let expected = ana =>
+    Mark.ExpectationMismatch({
+      ana: ana |> Typ.temp,
+      syn: e_ty,
+      written_size: None,
+    });
+  switch (norm(m_ty).term, norm(e_ty).term) {
+  | (Named("JS", [_]), Named("JS", [_]))
+  | (Named("JS", [_]) | Named("ST", [_, _]), Unknown(_)) => []
+  | (Named("ST", [s1, _]), Named("ST", [s2, _]))
+      when Typ.fast_equal(norm(s1), norm(s2)) =>
+    []
+  | (Named("JS", [_]), _) => [expected(Named("JS", [unknown]))]
+  | (Named("ST", [s, _]), _) => [expected(Named("ST", [s, unknown]))]
+  /* m is not an action: m; e is a plain Seq, which says nothing of e. */
+  | _ => []
+  };
+};

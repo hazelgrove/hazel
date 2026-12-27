@@ -556,6 +556,19 @@ module LivelitCmd = {
 /* The commands the editor answers, other than Pure and Bind, by their
    constructors' names: read from UpdateCmd's and ViewCmd's arms, so the
    editor's walk (UserLivelitEval) knows every command the types have. */
+let update_command_names: list(string) =
+  switch (Typ.term_of(LivelitCmd.update_body)) {
+  | Sum(variants) =>
+    List.filter_map(variants, ~f=variant =>
+      switch (variant) {
+      | ConstructorMap.Variant(name, _, _) => Some(name)
+      | ConstructorMap.BadEntry(_) => None
+      }
+    )
+  /* sum_type makes a sum */
+  | _ => []
+  };
+
 let livelit_command_names: list(string) =
   List.concat_map([LivelitCmd.update_body, LivelitCmd.view_body], ~f=t =>
     switch (Typ.term_of(t)) {

@@ -1026,17 +1026,6 @@ let rec has_failed = (d: DHExp.t): bool =>
    cell is a Cell or a CellIn, an action a JS or an ST, an object's handle
    an Obj, an array's a Floats32In. Any other pairing is a failed cast, as
    for any other value under the wrong type. */
-/* the constructors of a livelit's UpdateCmd (BuiltinsADT.update_cmd) */
-let update_cmd_constructors = [
-  "Pure",
-  "Bind",
-  "NewSplice",
-  "SetSplice",
-  "NewForeign",
-  "SetForeign",
-  "GetForeign",
-];
-
 let internal_fits = (c: string, name: string): bool =>
   switch (name) {
   | "Cell"
@@ -1050,6 +1039,9 @@ let internal_fits = (c: string, name: string): bool =>
     )
   | "Obj" => String.is_prefix(c, ~prefix="%obj:")
   | "Floats32In" => String.is_prefix(c, ~prefix="%arr:")
+  /* No other Named type holds a value the action builtins make: the cast
+     fails, as for any value under the wrong type. A new Named type whose
+     values are internal constructors (BuiltinsAct) is added above. */
   | _ => false
   };
 
@@ -1192,6 +1184,21 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
        action builtins made) passes a cast to UpdateCmd, and a command (an
        UpdateCmd constructor) a cast to JS, each as it is, for the livelit
        runner to walk */
+    /* An answer, %Pure(v) or Pure(v), passes as one of the other monad
+       with v cast to that monad's answer type, so a wrongly typed answer
+       fails here. A command's or a bind's continuation is not cast: its
+       answer is checked where the walk reaches a Pure. */
+    | (Ap(Forward, { term: Constructor("%Pure", _), _ } as c, v), _)
+        when Option.is_some(Typ.update_cmd_payload(t_unrolled)) =>
+      let* u = Typ.update_cmd_payload(t_unrolled);
+      Some(Ap(Forward, c, recur(Asc(v, u) |> DHExp.fresh)) |> DHExp.fresh);
+    | (
+        Ap(Forward, { term: Constructor("Pure", _), _ } as c, v),
+        Named("JS", [answer]),
+      ) =>
+      Some(
+        Ap(Forward, c, recur(Asc(v, answer) |> DHExp.fresh)) |> DHExp.fresh,
+      )
     | (Ap(Forward, { term: Constructor(c, _), _ }, _), _)
     | (Constructor(c, _), _)
         when
@@ -1200,7 +1207,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       internal_fits(c, "JS") ? Some(e) : None
     | (Ap(Forward, { term: Constructor(c, _), _ }, _), Named("JS", _))
     | (Constructor(c, _), Named("JS", _))
-        when List.mem(update_cmd_constructors, c, ~equal=String.equal) =>
+        when List.mem(Typ.update_cmd_constructors, c, ~equal=String.equal) =>
       Some(e)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       let p' = add_cast_pat(p, t1);

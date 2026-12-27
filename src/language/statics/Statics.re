@@ -2931,13 +2931,13 @@ and uexp_to_info_map_core =
     | Seq(e1, e2) =>
       let (e1, e1_elab, m) = go(~ana=syn, e1, m);
       let (e2, e2_elab, m) = go(~ana, e2, m);
-      /* (Cyrus's review of #2873, bug 1) a bind when m is an action by its
-         type: StaticsBase.seq_elab, kept out of this function (see there) */
+      /* a bind when m is an action by its type, marked when e is not an
+         action of its kind: StaticsBase.seq_elab and seq_marks */
       add(
         ~elab_term=seq_elab(ctx, e1.elab_syn_ty, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~syn_ty=e2.syn_ty,
-        ~marks=[],
+        ~marks=seq_marks(ctx, e1.elab_syn_ty, e2.elab_syn_ty),
         ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
         ~probe_targets=
           SubexpProbeTargets.union_all([e1.probe_targets, e2.probe_targets]),

@@ -341,6 +341,8 @@ let js_node = (d: Exp.t): option((string, Exp.t)) =>
     Some((c, unwrap(arg)))
   | Constructor(c, _) when String.is_prefix(c, ~prefix="%") =>
     Some((c, F.Exp.tuple([])))
+  /* Any other value is no JS node: a program can't write a % name, so only
+     the builtins' internal constructors are ones. */
   | _ => None
   };
 
@@ -353,6 +355,7 @@ let rec stopped = (v: Exp.t): bool =>
   | Parens(inner) => stopped(inner)
   | Ap(Forward, { term: BuiltinFun(name), _ }, _) =>
     String.equal(name, BuiltinsAct.run_js_name)
+  /* Any other value is what the run answered. */
   | _ => false
   };
 
@@ -404,10 +407,11 @@ let rec walk =
   let malformed = name =>
     Error(member ++ "'s " ++ name ++ " is not a command and a continuation");
   /* each(i, j, f) from turn i on, walked here (not by the builtin) so that
-     f's turns may be commands too; on the same budget */
-  let rec each = (effects, i: int, j: int, f: Exp.t) =>
+     f's turns may be commands too; on the same budget. The effects so far
+     are kept newest first, so a long loop adds each turn's in its length. */
+  let rec each = (effects_rev, i: int, j: int, f: Exp.t) =>
     if (i >= j) {
-      Ok(effects);
+      Ok(List.rev(effects_rev));
     } else {
       switch (
         evaluate_within(
@@ -419,7 +423,8 @@ let rec walk =
       | Ok(turn) =>
         switch (walk(~member, ~step, ~budget, ~waiting=[], ~done_=[], turn)) {
         | Error(e) => Error(e)
-        | Ok((_, did)) => each(effects @ did, i + 1, j, f)
+        | Ok((_, did)) =>
+          each(List.rev_append(did, effects_rev), i + 1, j, f)
         }
       };
     };

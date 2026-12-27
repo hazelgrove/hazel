@@ -335,7 +335,7 @@ let parts = (d: DHExp.t): list(DHExp.t) =>
   };
 let unit = (): DHExp.t => Fresh.Exp.tuple([]);
 /* (Matthew and Cyrus, 12-24) A JS(T) runs only in a livelit's mutation context, its init and update: the livelit
-   runner (UserLivelitEval.walk_js) runs it by this builtin, which no program can name (`%` is not lexable), so a JS value
+   runner (UserLivelitEval.walk) runs it by this builtin, which no program can name (`%` is not lexable), so a JS value
    anywhere else is just a value. run_in's scoped ST runs are pure and run through it too. */
 let run_js_name = "%run_js";
 let run = (d: DHExp.t): DHExp.t =>
@@ -735,7 +735,10 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
-    /* (ticket 928) js_string(x): JavaScript's String(x); js_number(s): its Number(s) (hex with 0x); to_fixed(x, n): x.toFixed(n) */
+    /* JavaScript's conversions, for a host's code (no interpreter
+       implementation: stuck outside a host): js_string(x), a Float x as
+       String(x) writes it; js_number(s), Number(s) (hex with 0x);
+       to_fixed(x, n), x.toFixed(n) */
     name: "js_string",
     arg: Atom(Float),
     ret: Atom(String),

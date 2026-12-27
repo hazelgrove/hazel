@@ -73,6 +73,8 @@ let parameterized: list((string, int));
 let parameterized_arity: string => option(int);
 /* the answer type of a livelit's UpdateCmd(T) (a Rec bound by `$UpdateCmd`),
    which JS(T) is consistent with */
+/* The constructors of a livelit's UpdateCmd, by name */
+let update_cmd_constructors: list(string);
 let update_cmd_payload: t => option(t);
 
 let fresh: term => t;

@@ -1075,6 +1075,44 @@ let jit_tests = {
   ];
 };
 
+/* The statics' errors in a program written as text. */
+let error_count = (code: string): int =>
+  switch (Parser.to_zipper(~root=Exp, code)) {
+  | None => fail("parse failed: " ++ code)
+  | Some(z) =>
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    let (info_map, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Operators.default_mode)),
+        term,
+      );
+    List.length(Statics.Map.error_ids(info_map));
+  };
+
+/* Actions and livelit commands (BuiltinsAct, BuiltinsADT.LivelitCmd). */
+let action_tests = [
+  test_case("the casts know UpdateCmd's arms", `Quick, () =>
+    check(
+      list(string),
+      "the constructors",
+      List.sort(BuiltinsADT.update_command_names, ~compare=String.compare),
+      List.sort(Typ.update_cmd_constructors, ~compare=String.compare),
+    )
+  ),
+  test_case("an action then an action is no error", `Quick, () =>
+    check(int, "errors", 0, error_count("let m = pure(1) in m; pure(2)"))
+  ),
+  test_case("an action then a value is an error", `Quick, () =>
+    check(
+      bool,
+      "an error",
+      true,
+      error_count("let m = pure(1) in (m; 42) + 1") > 0,
+    )
+  ),
+];
+
 let tests = (
   "UserLivelitProj",
   draw_tests
@@ -1088,5 +1126,6 @@ let tests = (
   @ foreign_tests
   @ splice_ref_type_tests
   @ splice_store_tests
-  @ jit_tests,
+  @ jit_tests
+  @ action_tests,
 );
