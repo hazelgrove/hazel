@@ -1570,11 +1570,7 @@ let take_back = (seg: t): t => {
              | Grout(_)
              | Projector(_) => false,
          );
-  let owed_by = (t: Tile.t): Tile.t => {
-    ...t,
-    shards: [Tile.l_shard(t) - 1],
-    children: [],
-  };
+  let owed_by = (t: Tile.t) => Tile.shard_of(t, Tile.l_shard(t) - 1);
   /* From right to left, the innermost form first */
   let (_, seg', taken) =
     List.fold_right(
@@ -1790,6 +1786,32 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   mk_duo(sort, seg);
 };
 
+/* A trigger decorates the argument as a single operand. A compound
+   operand needs the group even at the end of the input: the next key
+   may be a tighter operator. Leave incomplete delimiters to rescan. */
+let refractor_target = (seg: t) => {
+  let tree = skel(seg);
+  let grouped =
+    switch (tree) {
+    /* Applications already bind as operands. Probing their
+       parentheses would hide the call's id from the debugger. */
+    | Op(_)
+    | Post(_) => false
+    | Pre(_)
+    | Bin(_) =>
+      /* Grouping entries separately would make a nested tuple. */
+      let entry =
+        switch (List.nth_exn(seg, Aba.first_a(Skel.root(tree)))) {
+        | Tile(t) => Tile.is_tuple_label_eq(t) || Tile.is_comma(t)
+        | _ => false
+        };
+      !entry
+      && !List.exists(seg, ~f=Piece.is_grout)
+      && deep_tile_complete(seg);
+    };
+  (root_id(tree, seg), grouped);
+};
+
 let unparenthesize = (seg: t): t =>
   switch (seg) {
   | [piece] => Piece.unparenthesize(piece)
@@ -1965,23 +1987,43 @@ module IDs = {
      and its syntax) still do. Also returns the renaming. */
   let replace = (seg: t): (t, Id.Map.t(Id.t)) => {
     let renaming = ref(Id.Map.empty);
+    /* Visit the owner before the delimiters it can take back. Only
+       enter a derived id in renaming if that delimiter really exists. */
+    let released = ref(Id.Map.empty);
     let fresh = id =>
       switch (Id.Map.find(renaming^, id)) {
       | Some(id) => id
       | None =>
-        let new_id = Id.mk();
+        let new_id =
+          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=Id.mk);
         renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
         new_id;
       };
-    let rec segment = (seg: t): t => List.map(~f=piece, seg)
+    let rec segment = (seg: t): t =>
+      fold_right((p, rest) => [piece(p), ...rest], seg, [])
     and piece = (p: Piece.t): Piece.t =>
       switch (p) {
       | Tile(t) =>
+        let id = fresh(t.id);
+        if (Tile.l_shard(t) > 1) {
+          List.iter(Tile.left_missing_shards(t), ~f=shard =>
+            released :=
+              Id.Map.set(
+                released^,
+                ~key=freed_id(shard),
+                ~data=
+                  freed_id({
+                    ...shard,
+                    id,
+                  }),
+              )
+          );
+        };
         Tile({
           ...t,
           children: List.map(~f=segment, t.children),
-          id: fresh(t.id),
-        })
+          id,
+        });
       | Grout(grout) =>
         Grout({
           ...grout,

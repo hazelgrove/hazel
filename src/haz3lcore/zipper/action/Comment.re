@@ -216,6 +216,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
      * wrap each line in #...#, re-insert with newlines between */
     let text =
       Segment.to_string(
+        ~refractors=z.refractors.manuals,
         ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg,
         ~projector_to_segment=Triggers.projector_to_invoke,
         content,
@@ -242,6 +243,17 @@ let toggle_multi = (z: t, ~root): option(t) => {
 /* Main entry point: toggle line comment.
  * No selection → toggle current line.
  * With selection → toggle all lines the selection spans. */
-let go = (z: t, ~root): option(t) =>
-  !List.is_empty(z.selection.content)
-    ? toggle_multi(z, ~root) : toggle_single(z, ~root);
+let go = (z: t, ~root): option(t) => {
+  open OptUtil.Syntax;
+  let+ z =
+    !List.is_empty(z.selection.content)
+      ? toggle_multi(z, ~root) : toggle_single(z, ~root);
+  /* A commented probe now lives in the comment text. Uncommenting
+     creates a fresh target, so do not retain the former pin too. */
+  if (List.is_empty(z.refractors.manuals)) {
+    z;
+  } else {
+    let live = Id.Set.of_list(Segment.IDs.all(zip(z)));
+    update_manuals(List.filter(~f=((id, _)) => Id.Set.mem(live, id)), z);
+  };
+};

@@ -78,12 +78,21 @@ let try_segment_paste =
   let text = trim(clipboard);
   if (z.caret != Outer
       || String.is_empty(text)
+      || !List.is_empty(Zipper.local_missing_shards(z))
       || !String.equal(trim(cached), text)
       || boundary_merges(text, z)) {
     None;
   } else {
     /* A signature's let can open a different form here. */
-    let+ seg = FastParse.as_typed(~place=Insert.place(z, ~root), seg);
+    let place = Insert.place(z, ~root);
+    let place =
+      place.local == Label
+        ? {
+          ...place,
+          local: Relatives.sort(~root, ~skip_labels=true, z.relatives),
+        }
+        : place;
+    let+ seg = FastParse.as_typed(~place, seg);
     let (seg, _) = Segment.IDs.replace(seg);
     Zipper.insert_segment(z, seg);
   };
@@ -162,7 +171,13 @@ let to_zipper =
       /* No bind: it would leave a frame on the stack for each key. */
       switch (type_keys(~name="to_zipper", ~root, z, cs)) {
       | None => None
-      | Some((z, _, cs)) => go(z, cs)
+      | Some((z, _, cs)) =>
+        /* A paste into existing code can displace an enclosing
+           delimiter before its final key. Perform settles that last one. */
+        let z =
+          Option.is_some(was) && !List.is_empty(cs)
+            ? Reassociate.go(~root, z) : z;
+        go(z, cs);
       }
     };
   go(
@@ -409,7 +424,8 @@ let has_balanced_delimiters = (s: string): bool => {
         | _ when quote^ == Some(c) => quote := None
         | "\n"
         | "\r"
-        | "\r\n" when quote^ != Some("#") => quote := None
+        | "\r\n" when Option.is_some(quote^) && quote^ != Some("#") =>
+          ok := false
         | _ when Option.is_some(quote^) => ()
         | _ when Token.is_string_or_comment_delim(c) => quote := Some(c)
         | "(" => stack := [")", ...stack^]

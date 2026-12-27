@@ -2242,6 +2242,12 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
         Move(Local(Left, ByChar)),
       ],
     ),
+    (
+      Exp,
+      "1 + ^^probe(x)",
+      List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar)))
+      @ [Probe(RemoveAll)],
+    ),
     (Exp, "(", [Buffer(Set(LLM("1)"))), Buffer(Accept)]),
     (Sort.Exp, "(a\n1)", [point(1, 0), Insert("=")]),
     (Exp, "(a\n= 1)", [point(1, 2), delete]),
@@ -2406,7 +2412,13 @@ let gen_history = {
     (name ++ " -> (1 : Int -> Int)", [Copied(17, 27, 8)]),
     (name ++ "Int > Int -> 3", [Type(12, "-")]),
     ("fun " ++ word ++ " : Int -> a) -> x", [Type(4, "(")]),
-    ("let " ++ word ++ " in a)", [Type(4, "(")]),
+    ("let " ++ word ++ " in a)", [Over(entry, 4, 4, "(")]),
+    (
+      "(test (if " ++ digit ++ " then 1) else " ++ word ++ ") end)",
+      [Over(entry, 17, 17, "(")],
+    ),
+    ("case" ++ tail ++ " || 1 => " ++ digit ++ " end", [Cut(4, 7)]),
+    ("x : M.fun " ++ word ++ " -> 1", [Cut(6, 10)]),
     ("(e." ++ word ++ " let x = 3)", [Cut(5, 10)]),
     ("case let x = 1 | 2 => " ++ digit ++ " end", [Cut(5, 10)]),
     ("(r." ++ word ++ "(x) let (y) = 3)", [Cut(6, 14)]),
@@ -3677,21 +3689,32 @@ let agent_previews = {
   open QCheck.Gen;
   let gen = {
     let* text = agent_expression;
-    let+ binding = bool;
-    "let x = " ++ text ++ (binding ? " in" : "");
+    oneof_list([
+      (Sort.Mod, "let x = " ++ text),
+      (Exp, "let x = " ++ text ++ " in"),
+      (Exp, "type T = Int in let a = (1 : T + ?) in a"),
+    ]);
   };
   QuickAndSlow.law(
     ~quick=8,
     ~count=100,
     "the preview shows exactly the submitted fragment",
-    QCheck.make(gen, ~print=Fn.id),
-    text => {
+    QCheck.make(gen, ~print=snd),
+    ((root, text)) => {
+      let preview = AgentToolResult.segment_of_diff_text(text);
       let shown =
-        AgentToolResult.segment_of_diff_text(text)
+        preview
         |> Indentation.shallow_complete_segment
         |> CompositionView.Public.print_segment;
       String.equal(text, shown)
-      || QCheck.Test.fail_reportf("shown as %s", shown);
+      && Poly.equal(
+           readings(preview),
+           readings(Segment.remold_deep(preview, root)),
+         )
+      || QCheck.Test.fail_reportf(
+           "shown as %s with different text or sorts",
+           shown,
+         );
     },
   );
 };
@@ -3704,10 +3727,12 @@ let open_quotes = {
     let* quote = oneof_list(["\"", "`", "#"]);
     let* bracket = oneof_list(["", "(", "[", "{", ")", "]", "}"]);
     let* word = oneof_list(leaves(DE));
+    let* reopen = bool;
     let+ newline = bool;
     let start =
       newline && !Token.is_comment_delim(quote)
-        ? quote ++ "a\n" ++ bracket ++ quote : quote ++ bracket;
+        ? quote ++ "a\n" ++ (reopen ? bracket ++ quote : "1")
+        : quote ++ bracket;
     (start, word ++ quote);
   };
   QuickAndSlow.law(
@@ -3758,10 +3783,12 @@ let cached_copy = {
   let gen = {
     let* t = typ;
     let* u = typ;
-    let+ signature = bool;
-    signature
-      ? (Sort.Sig, "let x : " ++ t, "", 0, " = 1 in x")
-      : (Sort.Typ, t ++ " -> " ++ u, "fun  -> 1", 4, "");
+    oneof_list([
+      (Sort.Sig, "let x : " ++ t, "", 0, " = 1 in x"),
+      (Sort.Typ, t ++ " -> " ++ u, "fun  -> 1", 4, ""),
+      (Sort.Typ, "(rec t -> " ++ t ++ ")", "(a = 1)", 2, ""),
+      (Sort.Exp, "test b end", "hint a ", 7, ""),
+    ]);
   };
   QuickAndSlow.law(
     ~quick=5,
@@ -3926,6 +3953,57 @@ let check_trigger = ((left, right, actions, name, arg)) => {
   !List.mem(tokens_in(seg), name, ~equal=String.equal)
   && String.is_substring(MarkerParse.to_text(z), ~substring=expected)
   && (String.equal(name, "^^fold") || List.length(z.refractors.manuals) == 1);
+};
+
+/* An invocation decorates the same operand even beside a tighter
+   operator. Compare the terms both while pinned and after removal. */
+let probe_operands = {
+  open QCheck.Gen;
+  let gen = {
+    let* name = oneof_list(["^^probe", "^^statics"]);
+    let* arg = oneof_list(["1 + 2", "1 - 2", "1 * 2"]);
+    let* (l, r) =
+      oneof_list([("-", ""), ("2 * ", ""), ("", "*3"), ("5 - ", "")]);
+    let text = l ++ name ++ "(" ++ arg;
+    let keys = Test_Editing.string_to_ltr_actions;
+    let+ (before, after, actions) =
+      oneof_list([
+        ("", "", keys(text ++ ")" ++ r)),
+        ("", "", [Action.Paste(text ++ ")" ++ r)]),
+        (l, r, [Action.Paste(name ++ "(" ++ arg ++ ")")]),
+        (l, "(" ++ arg ++ ")" ++ r, keys(name)),
+        (text, "", [Action.Put_down] @ keys(r)),
+      ]);
+    (l ++ "(" ++ arg ++ ")" ++ r, text ++ ")" ++ r, before, after, actions);
+  };
+  let show = ((_, _, l, r, actions)) =>
+    l ++ "¦" ++ r ++ " " ++ Test_RoundtripFuzz.show_actions(actions);
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "a probe preserves its operand",
+    QCheck.make(gen, ~print=show),
+    ((plain, invoked, l, r, actions)) => {
+      let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let expected = term(enter(Typed, Zipper.init(), plain));
+      let z =
+        enter(Typed, Zipper.init(), l ++ r) |> move_to(String.length(l));
+      let z = List.fold(actions, ~init=z, ~f=perform);
+      let removed = perform(z, Probe(RemoveAll));
+      List.length(z.refractors.manuals) == 1
+      && String.equal(MarkerParse.to_text(z), invoked)
+      && List.is_empty(removed.refractors.manuals)
+      && List.for_all([z, removed], ~f=z =>
+           Test_MenhirFuzz.equal_terms(expected, term(z))
+         )
+      || QCheck.Test.fail_reportf(
+           "expected %s, got %s, removed %s",
+           plain,
+           MarkerParse.to_text(z),
+           MarkerParse.to_text(removed),
+         );
+    },
+  );
 };
 
 let triggers = {
@@ -4242,7 +4320,109 @@ let tests = [
   (
     "Typing Order: Triggers",
     triggers
+    @ probe_operands
     @ [
+      Alcotest.test_case(
+        "the name precedes an empty argument and another application",
+        `Quick,
+        () =>
+        List.iter(
+          ["^^probe", "^^fold"],
+          ~f=name => {
+            let z =
+              enter(Typed, Zipper.init(), name ++ ")(1)")
+              |> move_to(String.length(name))
+              |> perform(_, Insert("("));
+            Alcotest.(check(bool))(
+              "expanded",
+              false,
+              List.mem(tokens_in(Zipper.zip(z)), name, ~equal=String.equal),
+            );
+            Alcotest.(check(int))(
+              "one probe or fold",
+              1,
+              List.length(z.refractors.manuals)
+              + Id.Map.length(
+                  MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors,
+                ),
+            );
+          },
+        )
+      ),
+      Alcotest.test_case(
+        "the operator after a hole does not take its probe", `Quick, () =>
+        List.iter(
+          [
+            "(^^probe(), 1)",
+            "^^probe()+ 1",
+            "let x = ^^probe()in x",
+            "if ^^probe()then 1 else 2",
+            "fun ^^probe()-> 1",
+          ],
+          ~f=text => {
+            let z = enter(Typed, Zipper.init(), text);
+            Alcotest.(check(string))(
+              text,
+              String.substr_replace_all(text, ~pattern="()", ~with_="(¿)"),
+              MarkerParse.to_text(z),
+            );
+          },
+        )
+      ),
+      Alcotest.test_case(
+        "a probe releases its hole",
+        `Quick,
+        () => {
+          let z = enter(Typed, Zipper.init(), "1 + ^^probe(x)");
+          Alcotest.(check(int))(
+            "probed",
+            1,
+            List.length(z.refractors.manuals),
+          );
+          let z =
+            Test_Editing.perform(
+              z,
+              List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar)))
+              @ [Probe(RemoveAll)],
+            );
+          Alcotest.(check(EditingPrelude.segment))(
+            "unprobed",
+            read_whole("1"),
+            Zipper.zip(z),
+          );
+        },
+      ),
+      Alcotest.test_case("comment and uncomment keep probes", `Quick, () =>
+        List.iter(
+          ["let y = ^^probe(x) in\nlet z = 1 in\ny", "^^probe(x)"],
+          ~f=text => {
+            let z = enter(Typed, Zipper.init(), text);
+            let z =
+              String.contains(text, '\n')
+                ? move_to(0, z) |> select_until(0, 16) : z;
+            let comment = Test_Editing.perform(z, [ToggleLineComment]);
+            Alcotest.(check(bool))(
+              "commented",
+              true,
+              String.is_substring(
+                print(Zipper.unselect_and_zip(comment)),
+                ~substring="#",
+              ),
+            );
+            let z = Test_Editing.perform(comment, [ToggleLineComment]);
+            Alcotest.(check(int))(
+              "no stale probes",
+              1,
+              List.length(z.refractors.manuals),
+            );
+            Alcotest.(check(string))(
+              "restored",
+              text,
+              MarkerParse.to_text(z),
+            );
+          },
+        )
+      ),
       Alcotest.test_case(
         "a probe that would lose its target stays visible", `Quick, () =>
         List.iter(
@@ -4327,6 +4507,14 @@ let tests = [
       /* The text read whole attaches else to if and leaves the
          derivation open. A later end must not tear the if in two. */
       edit_case(`Quick, ("if 1 a else a end", Type(5, "of_alfa_exp "))),
+      edit_case(`Quick, ("let a in a)", Type(4, "("))),
+      edit_case(`Quick, ("(test (if 1 then) else a) end)", Type(16, " ("))),
+      edit_case(
+        `Quick,
+        ("(test (if 1 then) else a) end)", Over(Pasted, 16, 16, " (")),
+      ),
+      edit_case(`Quick, ("casex || 1 => 2 end", Cut(4, 7))),
+      edit_case(`Quick, ("x : M.fun T -> 1", Cut(6, 10))),
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]

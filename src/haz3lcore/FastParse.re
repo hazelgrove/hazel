@@ -345,14 +345,17 @@ let weave =
     | [_, ..._] when !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
-      /* refractor decoration: consume the trigger, splice the wrapped
-         pieces bare, and record the target for the caller to re-pin */
+      /* Use the same grouping and target as typed invocations. */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
-      refractors :=
-        [
-          (Segment.root_id(Segment.skel(inner), inner), trigger),
-          ...refractors^,
-        ];
+      let (id, grouped) = Segment.refractor_target(inner);
+      let (id, inner) =
+        if (grouped) {
+          let p = Segment.parenthesize(~sort=Exp, inner);
+          (Piece.id(p), [p]);
+        } else {
+          (id, inner);
+        };
+      refractors := [(id, trigger), ...refractors^];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);

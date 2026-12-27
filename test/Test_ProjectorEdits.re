@@ -143,14 +143,18 @@ let probe_edit_case = (~times=1, name, source, put, expected) =>
         |> Option.value_exn
         |> Settle.go(~was=z, ~root=Exp);
       };
-      check(
-        string,
-        "program text after the renderer's edit",
-        expected,
-        PersistentZipper.to_string(
-          List.fold(List.range(0, times), ~init=parse(source), ~f=edit),
-        ),
-      );
+      let z = List.fold(List.range(0, times), ~init=parse(source), ~f=edit);
+      let text = PersistentZipper.to_string(z);
+      check(string, "program text after the renderer's edit", expected, text);
+      /* A compound operand can use the invocation's parentheses.
+         Reloading must recover the complete, still grouped operand. */
+      let operand = (z: Zipper.t) => {
+        let (id, _) = List.hd_exn(z.refractors.manuals);
+        let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        CachedSyntax.refractor_syntax_piece(id, parsed.term_data)
+        |> (p => Printer.of_segment([p]));
+      };
+      check(string, "saved operand", operand(z), operand(parse(text)));
     },
   );
 
@@ -234,7 +238,7 @@ let tests = (
           info,
           [TableTransforms.drop_column("a")],
         ),
-      "^^probe(([(a=1, b=2)]\n|> map(_, omit_labels(_, `a`))))",
+      "^^probe([(a=1, b=2)]\n|> map(_, omit_labels(_, `a`)))",
     ),
     probe_edit_case(
       ~times=2,

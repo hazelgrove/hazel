@@ -43,10 +43,16 @@ let around_caret =
 
 /* A deletion may have removed one side of a hole. Test
    whether the tokens now join across it. Never cross a typed space. */
-let without_gap = (z: Zipper.t) => {
+let without_gap = (~was, z: Zipper.t) => {
   let gap = (p: Piece.t) =>
     switch (p) {
-    | Grout({ spaces: 0, id, _ }) => !Zipper.has_manual(z, id)
+    /* Only an old gap can have lost a neighbor. Introduce, for
+       example, puts the caret at a new hole inside Wrap(?). */
+    | Grout({ spaces: 0, id, _ }) =>
+      !Zipper.has_manual(z, id)
+      && List.exists(Segment.holes(was), ~f=(g: Grout.t) =>
+           Id.equal(g.id, id)
+         )
     | _ => false
     };
   let (l, r) = z.relatives.siblings;
@@ -62,7 +68,7 @@ let without_gap = (z: Zipper.t) => {
 /* Merge adjacent tokens, if possible, before settling the edit. */
 let merging =
     (~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t => {
-  let seam = deleted ? without_gap(z) : z;
+  let seam = deleted ? without_gap(~was, z) : z;
   switch (Insert.will_merge(seam)) {
   | Some(_) =>
     seam
@@ -126,7 +132,16 @@ let go =
     )
     : Zipper.t =>
   if (phys_equal(z.relatives, was.relatives)
-      && List.equal(phys_equal, selected_code(z), selected_code(was))) {
+      && List.equal(phys_equal, selected_code(z), selected_code(was))
+      /* Losing its probe can make an operand hole redundant even
+         when no piece has changed. */
+      && (
+        phys_equal(was.refractors.manuals, z.refractors.manuals)
+        || List.is_empty(was.refractors.manuals)
+        || List.for_all(Segment.holes(program(z)), ~f=(g: Grout.t) =>
+             !Zipper.has_manual(was, g.id) || Zipper.has_manual(z, g.id)
+           )
+      )) {
     z;
   } else {
     /* Removing a probe invocation exposes its argument to a neighbor.

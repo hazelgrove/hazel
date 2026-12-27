@@ -599,9 +599,24 @@ let normalize_char_selection = (z: t, ~root): t =>
       } else {
         /* Multi-piece: separate remainders. Callers (Destruct.go) run
          * merge_or_noop which will merge adjacent compatible tokens. */
-        let seg = rem =>
-          Option.to_list(rem) |> List.map(~f=mk_remainder_piece);
-        (seg(left_remainder), seg(right_remainder), Outer);
+        let left =
+          Option.to_list(left_remainder) |> List.map(~f=mk_remainder_piece);
+        /* The left fragment can open a form for the right one, as
+           when deleting the x and first bar in casex ||. */
+        let right =
+          Option.to_list(right_remainder)
+          |> List.map(~f=tok =>
+               typed_piece(
+                 ~id=Id.mk(),
+                 tok,
+                 {
+                   ...z,
+                   relatives: Relatives.prepend(Left, left, z.relatives),
+                 },
+                 ~root,
+               )
+             );
+        (left, right, Outer);
       };
     {
       ...z,

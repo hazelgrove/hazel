@@ -717,20 +717,32 @@ let test_push_premise_fresh_ids = () => {
 /* Editor.Model.refresh_ids makes a copy to live beside the original: it has
    the same text and no id in common, keeps the probes on their pieces (and
    drops one whose piece is gone), and takes along no completion that was not
-   accepted. */
+   accepted. A deletion may have freed a delimiter that completion
+   needs to give back to its owner, even in the fresh copy. */
 type copy_source =
   | Plain
   | Selected
   | Completing(Selection.buffer);
 
 let prop_refresh_ids =
-  QCheck.Test.make(
-    ~name="a copy: same text, fresh ids, same probes, no completion",
+  QuickAndSlow.law(
+    ~quick=20,
     ~count=300,
+    "a copy: same text and completion, fresh ids, same probes, no suggestion",
     QCheck.(
       quad(
         oneof_list(Sort.[Exp, Drv(Exp)]),
-        Test_ParserPieces.arb_tokens,
+        oneof([
+          map(
+            ts => (Test_ParserPieces.tokens_text(ts), None),
+            Test_ParserPieces.arb_tokens,
+          ),
+          map(
+            keyword =>
+              (keyword ++ " x = 1 in x", Some(String.length(keyword))),
+            oneof_list(["let", "type", "module"]),
+          ),
+        ]),
         list_small(nat_small),
         oneof_list([
           Plain,
@@ -739,10 +751,15 @@ let prop_refresh_ids =
           Completing(Parsed),
         ]),
       )
-      |> set_print(((root, tokens, probes, source)) =>
+      |> set_print(((root, (text, deletion), probes, source)) =>
            Printf.sprintf(
-             "%S at %s, probes %s, %s",
-             Test_ParserPieces.tokens_text(tokens),
+             "%S%s at %s, probes %s, %s",
+             text,
+             Option.value_map(
+               deletion,
+               ~default="",
+               ~f=Printf.sprintf(" backspace at %d"),
+             ),
              Sort.show(root),
              String.concat(~sep=" ", List.map(probes, ~f=Int.to_string)),
              switch (source) {
@@ -754,9 +771,28 @@ let prop_refresh_ids =
            )
          )
     ),
-    ((root, tokens, probes, source)) => {
+    ((root, (text, deletion), probes, source)) => {
       let parse = text => Option.value_exn(Parser.to_zipper(~root, text));
-      let z = parse(Test_ParserPieces.tokens_text(tokens));
+      let z =
+        switch (deletion) {
+        | None => parse(text)
+        | Some(at) =>
+          let (text, at) =
+            Sort.equal(root, Exp)
+              ? (text, at) : ("{" ++ text ++ "}", at + 1);
+          let z = parse(text) |> Test_TypingOrder.move_to(at);
+          let after =
+            Test_TypingOrder.perform_at(
+              ~root,
+              ~syntax=CachedSyntax.init(z),
+              z,
+              Destruct(Local(Left, ByChar)),
+            );
+          if (String.equal(Printer.of_zipper(z), Printer.of_zipper(after))) {
+            QCheck.Test.fail_report("backspace did not edit the source");
+          };
+          after;
+        };
       let pieces = (z: Zipper.t) => Segment.IDs.all(Zipper.zip(z));
       let ids = pieces(z);
       let piece_at = n =>
@@ -813,7 +849,12 @@ let prop_refresh_ids =
         List.filter(pieces(copied), ~f=id =>
           List.mem(ids, id, ~equal=Id.equal)
         );
-      if (String.(text(z) != text(copied))) {
+      let completion = z =>
+        CanonicalCompletion.for_make_term(MakeTerm.semantic_source(z)).
+          completed_seg;
+      if (!EditingPrelude.equal_segment(completion(z), completion(copied))) {
+        QCheck.Test.fail_reportf("completion changed for %S", text(z));
+      } else if (String.(text(z) != text(copied))) {
         QCheck.Test.fail_reportf(
           "text: %S\ncopy: %S",
           text(z),
@@ -1503,7 +1544,6 @@ let tests = (
       `Quick,
       test_push_premise_fresh_ids,
     ),
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, prop_refresh_ids),
     test_case(
       "stitch_term memo is bounded",
       `Quick,
@@ -1539,5 +1579,6 @@ let tests = (
       `Quick,
       test_scratch_drv_refresh_statics,
     ),
-  ],
+  ]
+  @ prop_refresh_ids,
 );
