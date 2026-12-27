@@ -40,8 +40,9 @@ type options = {
      type hide each other. Not inside a module with a signature. */
   shadows: bool,
   /* parts that never get a value: holes, unbound names, operations outside
-     their domains, universal propositions and casts that fail. Unbound names are static errors, and so are a sum with a
-     constructor twice, a type function whose field is read, and some that leave
+     their domains, universal propositions and casts that fail. Unbound names
+     are static errors, and so are a sum with a constructor twice, a type
+     function whose field is read, and some that leave
      their quantifier out. Without this there is a hole only as a value of a
      type function's parameter, of the recursive type where modules hide its
      constructors, or of Void in a function that is never called. */

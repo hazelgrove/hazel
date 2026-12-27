@@ -11,7 +11,7 @@
    variables from what they are bound to, as evaluation binds them. It expects
    nothing of a term, as statics does, so nothing can be read into it.
 
-   NOT LOOKED AT, where [type_of] has no answer: what a builtin gives that has
+   NOT LOOKED AT in the default (Exact) mode: what a builtin gives that has
    statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
    theorems and proofs, a partial application that a labeled argument is still to
@@ -226,33 +226,48 @@ let check_quotes = (~quoted=(_, _) => true, drv) => {
   valid^;
 };
 
+type stage =
+  | Exact
+  | Elaboration
+  | Residual;
+
 /* [at] is told of each node and its type. For progress and preservation
-   [gradual] also reads residual terms. A failed elimination of a value
+   read both the elaboration and residual terms. A failed elimination of a value
    of unknown type gives `?`, as does a free variable. When a cast to
    `?` disappears, a part may say more than its slot now. */
 let rec type_of =
         (
-          ~gradual=false,
-          ~residual=false,
+          ~stage=Exact,
           ~at: (Exp.t, said) => unit,
           env: list((Var.t, found)),
           e: Exp.t,
         )
         : found => {
   open Util.OptUtil.Syntax;
-  let type_of = type_of(~gradual, ~residual);
+  let type_of = type_of(~stage);
+  let gradual = !Poly.equal(stage, Exact);
+  let residual = Poly.equal(stage, Residual);
   let go = type_of(~at, env);
-  /* A library call can expose an application whose argument is
-     checked by the cast on the function or its parameter. */
-  let checks_input = (fn: Exp.t, ty_in) =>
-    residual
-    && (
-      switch (Exp.strip_wrappers(fn).term) {
-      | Asc(_) => true
-      | Fun(p, _, _, _) => at_least(cast_by(p, ty_in), ty_in)
-      | _ => false
-      }
-    );
+  /* A step can reveal more of the function's type while the argument
+     is still at ?. A library body can also expose the cast on a
+     parameter that will check an inconsistent argument. */
+  let check_arg = (fn: Exp.t, input, actual, expected) =>
+    if (!at_least(actual, expected)
+        && !(
+             residual
+             && (
+               Typ.is_consistent(Ctx.empty, actual, expected)
+               || (
+                 switch (Exp.strip_wrappers(fn).term) {
+                 | Asc(_) => true
+                 | Fun(p, _, _, _) => at_least(cast_by(p, input), input)
+                 | _ => false
+                 }
+               )
+             )
+           )) {
+      at(e, Types([actual, expected]));
+    };
   let indet = gradual ? Some(unknown) : None;
   /* The one type of all of these. */
   let one = (~branches=false, tys: list(found)): found =>
@@ -473,12 +488,7 @@ let rec type_of =
       switch (head(fn_ty)) {
       /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
-        switch (arg_ty) {
-        | Some(ty) when !at_least(ty, ty_in) && !checks_input(fn, ty_in) =>
-          at(e, Types([ty, ty_in]))
-        | Some(_)
-        | None => ()
-        };
+        Option.iter(arg_ty, ~f=ty => check_arg(fn, ty_in, ty, ty_in));
         Some(out);
       | Unknown(_) => Some(unknown)
       | _ => indet
@@ -506,15 +516,9 @@ let rec type_of =
         switch (MatchedTyp.args(Ctx.empty, ty_in, List.length(args))) {
         | Error(_) => indet
         | Ok(tys) =>
-          let checked = checks_input(fn, ty_in);
           List.iter2_exn(
-            given, List.map(tys, ~f=TupleEntry.value), ~f=(ty, ty_in) =>
-            switch (ty) {
-            | Some(ty) when !at_least(ty, ty_in) && !checked =>
-              at(e, Types([ty, ty_in]))
-            | Some(_)
-            | None => ()
-            }
+            given, List.map(tys, ~f=TupleEntry.value), ~f=(ty, expected) =>
+            Option.iter(ty, ~f=t => check_arg(fn, ty_in, t, expected))
           );
           let is_left = arg => Exp.is_deferral(TupleEntry.value(arg));
           /* One with a label takes an argument with it or without. */

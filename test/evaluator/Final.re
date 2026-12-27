@@ -20,7 +20,7 @@ let failed = Some(Failed_cast);
 
 let typ = v =>
   Types.type_of(
-    ~gradual=true,
+    ~stage=Residual,
     ~at=(_, _) => (),
     Lazy.force(Types.builtins),
     v,
@@ -54,25 +54,40 @@ let outside_domain = (name, arg: Exp.t) =>
   | _ => false
   };
 
-/* A returned term has fresh ids. A coverage mark belongs to these
-   patterns, in this order, even after substitution into the bodies. */
-let marked = (info: Statics.Map.t, ps) =>
+let has_mark = (info, f) =>
   List.exists(Statics.Map.error_ids(info), ~f=id =>
-    switch (Statics.Map.lookup_exp(id, info)) {
-    | Some({ elab_term, _ }) =>
+    List.exists(Info.marks_of(Id.Map.find_exn(info, id)), ~f)
+  );
+
+/* Substitution freshens ids and changes the bodies. Match a coverage
+   error by the sequence of patterns, and a pattern error by its enclosing
+   pattern (an erroneous label can have a mark of its own). */
+let marked = (info: Statics.Map.t, ps) =>
+  List.exists(
+    Statics.Map.error_ids(info),
+    ~f=id => {
       let same = List.equal(Equality.ignoring_ascriptions.pat, ps);
-      switch (elab_term.term) {
-      | Let(p, _, _)
-      | Fun(p, _, _, _)
-      | Theorem(p, _, _) => same([p])
-      | Match(_, rs) => same(List.map(rs, ~f=fst))
-      | _ => false
+      let item = Id.Map.find_exn(info, id);
+      let on_pattern = id =>
+        Option.exists(Statics.Map.lookup_pat(id, info), ~f=pat =>
+          List.mem(
+            ps,
+            pat.elab_term,
+            ~equal=Equality.ignoring_ascriptions.pat,
+          )
+        );
+      switch (Statics.Map.lookup_exp(id, info)) {
+      | Some({ elab_term, _ }) =>
+        switch (elab_term.term) {
+        | Let(p, _, _)
+        | Fun(p, _, _, _)
+        | Theorem(p, _, _) => same([p])
+        | Match(_, rs) => same(List.map(rs, ~f=fst))
+        | _ => false
+        }
+      | None => List.exists([id, ...Info.ancestors_of(item)], ~f=on_pattern)
       };
-    | None =>
-      Option.exists(Statics.Map.lookup_pat(id, info), ~f=pat =>
-        List.mem(ps, pat.elab_term, ~equal=Equality.ignoring_ascriptions.pat)
-      )
-    }
+    },
   );
 
 let rec callable = (d: Exp.t) =>
@@ -96,10 +111,29 @@ let cast = (e, v: Exp.t, t, reason) =>
   | (Constructor(_) | Asc(_), Poly(_))
       when Option.is_some(Ascriptions.cast_constructor(e)) => reason
   | (ListLit(_) | Cons(_), List(_)) => raise(Unexplained(e))
+  /* Even with a hole inside, a tuple cast must reach the fields
+     whenever the labels settle their positions. */
+  | (Tuple(es), Prod(ts)) =>
+    switch (
+      TupleEntry.line_up_all(
+        List.map(es, ~f=TupleEntry.value_claim),
+        List.map(ts, ~f=Typ.label_claim),
+      )
+    ) {
+    | Fit(_) => raise(Unexplained(e))
+    | MayFit(_) => Some(Hole)
+    | Misfit =>
+      Option.is_some(
+        TupleEntry.in_order_of_names(
+          ~place=Typ.label_claim,
+          ~entry=TupleEntry.value_claim,
+          ts,
+          es,
+        ),
+      )
+        ? raise(Unexplained(e)) : failed
+    }
   | _ when Option.is_some(reason) => reason
-  | (Tuple(_), Prod(fields))
-      when List.exists(fields, ~f=TupleEntry.label_unknown) =>
-    Some(Hole)
   | _ when incompatible(v, t) => failed
   | _ => raise(Unexplained(e))
   };
@@ -139,17 +173,20 @@ let domain_error = (op: Exp.t, err) => {
   };
 };
 
-let rec check = (info, e: Exp.t): option(reason) => {
-  let go = check(info);
+let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
+  let go = check(~probe=false, info);
   let stuck = () => raise(Unexplained(e));
   let needs =
     fun
     | None => stuck()
     | Some(_) as reason => reason;
   let all = List.fold(~init=None, ~f=(why, x) => both(why, go(x)));
-  let fields = entries => {
+  let fields = (~vacancies, entries) => {
     let values = List.map(entries, ~f=TupleEntry.value);
-    let why = all(List.filter(values, ~f=v => !Exp.is_deferral(v)));
+    let why =
+      all(
+        vacancies ? List.filter(values, ~f=v => !Exp.is_deferral(v)) : values,
+      );
     List.exists(entries, ~f=TupleEntry.label_unknown) ? Some(Hole) : why;
   };
   let patterns = (ps, v, why) =>
@@ -178,9 +215,21 @@ let rec check = (info, e: Exp.t): option(reason) => {
   | Invalid(_)
   | Undefined => Some(Hole)
   | Var(x) =>
-    Option.is_none(Environment.lookup(Builtins.env_init, x))
+    has_mark(
+      info,
+      fun
+      | Free(y) => String.equal(x, y)
+      | _ => false,
+    )
       ? Some(Unbound) : stuck()
-  | Constructor(_, None | Some(None)) => Some(Unbound)
+  | Constructor(c, None | Some(None)) =>
+    has_mark(
+      info,
+      fun
+      | FreeConstructor(d) => String.equal(c, d)
+      | _ => false,
+    )
+      ? Some(Unbound) : stuck()
   | DynamicErrorHole(op, err) =>
     if (domain_error(op, err)) {
       Some(Undefined_operation);
@@ -202,9 +251,11 @@ let rec check = (info, e: Exp.t): option(reason) => {
   | LivelitName(_)
   | ProofObject(_) => None
   | ListLit((vs, _)) => all(vs)
-  | Tuple(es) => fields(es)
+  /* A vacant slot is sampled on its own and in the argument tuple. */
+  | Deferral(_) when probe => None
+  | Tuple(es) => fields(~vacancies=probe, es)
   | DeferredAp(f, es) =>
-    let why = both(go(f), fields(es));
+    let why = both(go(f), fields(~vacancies=true, es));
     callable(f) ? why : both(why, failed);
   | Asc(v, t) => cast(e, v, t, go(v))
   | If(v, _, _)
@@ -264,21 +315,29 @@ let rec check = (info, e: Exp.t): option(reason) => {
     let why = go(v);
     switch (l.term, v.term) {
     | (EmptyHole | MultiHole(_) | Invalid(_), _) => Some(Hole)
-    | (ExplicitNonlabel, _) => Some(Marked)
+    | (ExplicitNonlabel, _) =>
+      has_mark(
+        info,
+        fun
+        | BadLabel(Label({ term: ExplicitNonlabel, _ })) => true
+        | _ => false,
+      )
+        ? Some(Marked) : stuck()
     | (Label(name), Tuple(es)) =>
-      switch (
-        List.count(es, ~f=entry =>
-          Option.equal(
-            String.equal,
-            TupleEntry.known_label_name(entry),
-            Some(name),
-          )
-        )
-      ) {
-      | 1 => stuck()
-      | 0 => both(why, failed)
-      | _ => Some(Marked)
-      }
+      let names = List.filter_map(es, ~f=TupleEntry.known_label_name);
+      if (List.count(names, ~f=String.equal(name)) == 1) {
+        stuck();
+      } else if (has_mark(
+                   info,
+                   fun
+                   | DuplicateLabel(l, _)
+                   | LabelNotFound(_, l, _) => String.equal(l, name)
+                   | _ => false,
+                 )) {
+        Some(Marked);
+      } else {
+        both(why, failed);
+      };
     | (Label(_), ListLit(_)) => stuck()
     | (Label(_), _) => both(why, failed)
     };
@@ -294,7 +353,13 @@ let rec check = (info, e: Exp.t): option(reason) => {
     let why = both(go(a), go(b));
     switch (e.term, a.term, b.term) {
     | (ListConcat(_), ListLit(_), ListLit(_)) => stuck()
-    | (TupleExtension(_), Tuple(_), Tuple(_)) => needs(why)
+    | (TupleExtension(_), Tuple(left), Tuple(right)) =>
+      TupleEntry.extension_may_collide(
+        ~label_unknown=TupleEntry.label_unknown,
+        left,
+        right,
+      )
+        ? Some(Hole) : stuck()
     | _ => both(why, failed)
     };
   | Theorem(p, _, _) => marked(info, [p]) ? Some(Marked) : stuck()
@@ -314,10 +379,10 @@ let rec check = (info, e: Exp.t): option(reason) => {
   };
 };
 
-let unexplained = (info, e) =>
+let unexplained = (~probe, info, e) =>
   try(
     {
-      ignore(check(info, e));
+      ignore(check(~probe, info, e));
       None;
     }
   ) {

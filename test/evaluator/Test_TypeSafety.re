@@ -3,12 +3,38 @@
    at the result. A cast can fail, including a demand made by an operator
    on a value of type `?`. Final checks the reason wherever evaluation
    stops, also at probes in terms later discarded. Progress and preservation
-   for complete programs is the special case without marks, holes or `?`. */
+   for complete programs is the special case without marks, holes or `?`.
+
+   The evaluator gets [evaluator_limit] steps. An edit can make recursion
+   diverge. The stepper checks the original up to [max_steps] while it
+   fits in 3000 nodes. A prefix counts separately from reaching the end. */
 open Language;
 module Types = Test_Statics_ElabTypes;
 
+/* ---- What the properties are made of ---- */
+
+/* Whether something holds of a term, or where and why it does not */
+type verdict =
+  | Holds
+  | Fails(problem)
+and problem = {
+  at: Exp.t,
+  why: string,
+};
+let fails = (at, why) =>
+  Fails({
+    at,
+    why,
+  });
+let (&&&) = (first, second) =>
+  switch (first) {
+  | Holds => second
+  | Fails(_) => first
+  };
+
 /* The type that a term has by what is in it, and what is wrong with its parts,
-   with nothing from statics */
+   with nothing from statics: a function names its parameter's type, a list that
+   of its elements, a constructor its own, and a module is a tuple with labels */
 type said = {
   typ: option(Typ.t),
   /* the first part that its own types do not allow */
@@ -67,8 +93,7 @@ let read = (~source=?, e: Exp.t): said => {
     };
   let typ =
     Types.type_of(
-      ~gradual=true,
-      ~residual=Option.is_none(source),
+      ~stage=Option.is_none(source) ? Residual : Elaboration,
       ~at,
       Lazy.force(Types.builtins),
       e,
@@ -79,15 +104,16 @@ let read = (~source=?, e: Exp.t): said => {
   };
 };
 
-/* Why `e` is not of type `typ`, if it is not */
-let not_of_type = (~source=?, e: Exp.t, typ: Typ.t): option(string) =>
+/* A residual can be more precise than its slot. */
+let has_type = (~source=?, e: Exp.t, typ: Typ.t): verdict =>
   switch (read(~source?, e)) {
-  | { misfit: Some(why), _ } => Some(why)
-  | { typ: None, _ } => Some("it does not say its type")
+  | { misfit: Some(why), _ } => fails(e, why)
+  | { typ: None, _ } => fails(e, "it does not say its type")
   | { typ: Some(t), _ } =>
     Types.at_least(t, typ)
-      ? None
-      : Some(
+      ? Holds
+      : fails(
+          e,
           "it is of type "
           ++ Typ.pretty_print(t)
           ++ ", not "
@@ -95,8 +121,12 @@ let not_of_type = (~source=?, e: Exp.t, typ: Typ.t): option(string) =>
         )
   };
 
+type fault =
+  | Module_exports
+  | Escaping_type;
+
 type judged =
-  | Known_fault
+  | Known_fault(fault)
   | Too_long
   | Safe(int, bool)
   | Breaks(string);
@@ -104,10 +134,10 @@ type judged =
 let errors = (info_map: Statics.Map.t): int =>
   List.length(Statics.Map.error_ids(info_map));
 
-/* What Known fault tests pin, here or in Test_Evaluator_Properties, and the new
-   modules repair */
-let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool => {
-  let found = ref(false);
+/* Known failures of typing, pinned here and in Test_Evaluator_Properties.
+   A module elsewhere never excuses a failure of progress. */
+let module_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t) => {
+  let found = ref(None);
   let info = e => Statics.Map.lookup_exp(Exp.rep_id(e), info_map);
   /* The end of the program, whose type nothing takes anything for */
   let rec is_end = (e: Exp.t, of_: Exp.t) =>
@@ -137,7 +167,7 @@ let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =
                 Typ.normalize(outer, ty),
                 Typ.normalize(inner, ty),
               )) {
-          found := true;
+          found := Some(Escaping_type);
         }
       | (None, _)
       | (_, None) => ()
@@ -157,8 +187,10 @@ let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =
       | Some({ user_term: { term: Module(_), _ }, ana, elab_syn_ty, ctx, _ }) =>
         let expected =
           Typ.match_synswitch(ana, elab_syn_ty) |> Typ.normalize(ctx);
-        if (!Types.at_least(actual, expected)) {
-          found := true;
+        /* A signature can also hide an input type. Its clients
+           can then supply an argument without a cast to that type. */
+        if (!Types.agree(actual, expected)) {
+          found := Some(Module_exports);
         };
       | _ => ()
       }
@@ -166,16 +198,13 @@ let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =
     };
   ignore(Exp.map_term(~f_exp=leaves_scope, exp));
   ignore(
-    Types.type_of(~gradual=true, ~at, Lazy.force(Types.builtins), elab),
+    Types.type_of(~stage=Elaboration, ~at, Lazy.force(Types.builtins), elab),
   );
   found^;
 };
 
 let evaluator_limit = 100_000;
 
-/* The evaluator already records each return at a probe, including separate
-   calls at the same site. As for the final result, close over the environment
-   before asking whether a sample is a value. */
 /* A test itself steps to (). Check every Indet against a non-Bool
    return from its body. Each return is also checked as a probe below. */
 let bad_test = state =>
@@ -211,46 +240,108 @@ let bad_test = state =>
        };
      });
 
-let stuck_sample = (info, state) =>
-  EvaluatorState.get_probes(state)
-  |> Id.Map.data
-  |> List.find_map(
-       ~f=
-         List.find_map(~f=(sample: Sample.t) => {
-           let value = Substitution.in_exp(Builtins.env_init, sample.value);
-           /* The argument tuple and vacant slots have probes of their own. */
-           Exp.is_deferral(value) ? None : Final.unexplained(info, value);
-         }),
-     );
+/* The evaluator records each return, including separate calls at the same
+   site. Close each sample over the library as for the final result. */
+let samples = state =>
+  EvaluatorState.get_probes(state) |> Id.Map.data |> List.concat;
+let final = (~probe=false, info, e) =>
+  switch (Final.unexplained(~probe, info, e)) {
+  | Some(stuck) => fails(stuck, "no reason to stop")
+  | None => Holds
+  };
+let sample_is_final = (info, sample: Sample.t) =>
+  final(
+    ~probe=true,
+    info,
+    Substitution.in_exp(Builtins.env_init, sample.value),
+  );
+
+let rec all = (xs, ~f) =>
+  switch (xs) {
+  | [] => Holds
+  | [x, ...xs] =>
+    switch (f(x)) {
+    | Holds => all(xs, ~f)
+    | Fails(_) as failed => failed
+    }
+  };
+
+/* Puts the property's name before why it fails, and the term before the step. */
+let property = (~after_step_from=?, name, verdict) =>
+  switch (verdict) {
+  | Holds => Holds
+  | Fails(problem) =>
+    let step =
+      switch (after_step_from) {
+      | Some(e) => "after a step from\n" ++ Types.text(e) ++ "\n"
+      | None => ""
+      };
+    Fails({
+      ...problem,
+      why: name ++ ": " ++ step ++ problem.why,
+    });
+  };
+
+/* ---- The properties ---- */
+
+/* If a program has type typ, so does its elaboration. */
+let elaboration_keeps_type = (info, elab: Exp.t, typ: Typ.t): verdict =>
+  property("elaboration keeps the type", has_type(~source=info, elab, typ));
+
+/* If e has type typ and steps to next, next has type typ. */
+let preservation = (e: Exp.t, next: Exp.t, typ: Typ.t): verdict =>
+  property("preservation", ~after_step_from=e, has_type(next, typ));
+
+/* A term steps or is final. Every indeterminate part must have its own
+   hole, failed cast, source mark, unbound name or undefined operation. */
+let progress = (info, e: Exp.t, ~next: option(Exp.t)): verdict =>
+  switch (next) {
+  | Some(_) => Holds
+  | None => property("progress", final(info, e))
+  };
+
+/* This holds even of discarded results and bodies of tests. */
+let nothing_stuck_inside = (info, state: EvaluatorState.t): verdict =>
+  property(
+    "nothing stuck inside",
+    all(samples(state), ~f=sample_is_final(info))
+    &&& (
+      switch (bad_test(state)) {
+      | None => Holds
+      | Some(body) =>
+        fails(body, "indeterminate test without a non-Bool result")
+      }
+    ),
+  );
+
+/* ---- How they are tested ---- */
 
 let run =
     (~prev, ~max_steps: int, info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t) => {
-  let breaks = (what, e, why) =>
-    has_known_fault(info_map, exp, elab)
-      ? Known_fault
-      : Breaks(Printf.sprintf("%s: %s\n%s", what, why, Types.text(e)));
   let typ = Test_Evaluator_Prelude.elaborated_type(info_map, exp);
-  let final = (what, v, ok) =>
-    switch (Final.unexplained(info_map, v)) {
-    | Some(stuck) => breaks(what, stuck, "no reason to stop")
-    | None => ok()
+  let breaks = (~typing=false, { at, why }) =>
+    switch (typing ? module_fault(info_map, exp, elab) : None) {
+    | Some(fault) => Known_fault(fault)
+    | None => Breaks(why ++ "\n" ++ Types.text(at))
     };
   let rec steps = (n, e) =>
     if (n >= max_steps || Test_Evaluator_Prelude.is_larger_than(3000, e)) {
       Safe(n, false);
     } else {
-      switch (Test_Evaluator_Prelude.single_step(e)) {
-      | None => final("where the stepper ends", e, () => Safe(n, true))
-      | Some(next) =>
-        switch (not_of_type(next, typ)) {
-        | Some(why) => breaks("after a step", next, why)
-        | None => steps(n + 1, next)
+      let next = Test_Evaluator_Prelude.single_step(e);
+      switch (progress(info_map, e, ~next), next) {
+      | (Fails(problem), _) => breaks(problem)
+      | (Holds, None) => Safe(n, true)
+      | (Holds, Some(next)) =>
+        switch (preservation(e, next, typ)) {
+        | Fails(problem) => breaks(~typing=true, problem)
+        | Holds => steps(n + 1, next)
         }
       };
     };
-  switch (not_of_type(~source=info_map, elab, typ)) {
-  | Some(why) => (breaks("elaborated", elab, why), IncrEval.empty)
-  | None =>
+  switch (elaboration_keeps_type(info_map, elab, typ)) {
+  | Fails(problem) => (breaks(~typing=true, problem), IncrEval.empty)
+  | Holds =>
     let eval_info =
       Test_Evaluator_Prelude.eval_info_with_probes(
         {
@@ -272,31 +363,22 @@ let run =
     | StepLimitExceeded => (Too_long, IncrEval.empty)
     | LimitedCompleted((v, state)) =>
       let result =
-        final("the result", v, () =>
-          switch (
-            Option.first_some(
-              stuck_sample(info_map, state),
-              bad_test(state),
-            )
-          ) {
-          | Some(stuck) => breaks("at a probe", stuck, "no reason to stop")
-          | None =>
-            switch (not_of_type(v, typ)) {
-            | Some(why) => breaks("the result", v, why)
-            /* StepperView starts with the library substituted. */
-            | None when max_steps == 0 => Safe(0, false)
-            | None => steps(0, Substitution.in_exp(Builtins.env_init, elab))
-            }
+        switch (
+          progress(info_map, v, ~next=None)
+          &&& nothing_stuck_inside(info_map, state)
+        ) {
+        | Fails(problem) => breaks(problem)
+        | Holds =>
+          switch (property("the result", has_type(v, typ))) {
+          | Fails(problem) => breaks(~typing=true, problem)
+          /* StepperView starts with the library substituted. */
+          | Holds when max_steps == 0 => Safe(0, false)
+          | Holds => steps(0, Substitution.in_exp(Builtins.env_init, elab))
           }
-        );
+        };
       (result, EvaluatorState.get_incr_eval(state));
     };
   };
-};
-
-let judge = (~prev=IncrEval.empty, ~max_steps, exp) => {
-  let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
-  run(~prev, ~max_steps, info_map, exp, elab);
 };
 
 /* What a program applies type functions to */
@@ -363,31 +445,27 @@ let gen = (~size=Programs.running.size, ~edits: int, st): case => {
   };
 };
 
-/* What the law says of a program, which is stepped too, and of its edits. */
-let judge_case = (~max_steps, { exp, edits }: case): (judged, list(judged)) => {
-  let (original, prev) = judge(~max_steps, exp);
-  (
-    original,
-    List.map(
-      edits,
-      ~f=edit => {
-        let edited = ProgramEdits.apply(edit, exp);
-        switch (fst(judge(~prev, ~max_steps=0, edited))) {
-        /* The program that is printed is the one before the edit. */
-        | Breaks(why) =>
-          Breaks(
-            Printf.sprintf(
-              "with %s, %s\nThe edited program:\n%s",
-              ProgramEdits.show(edit),
-              why,
-              Programs.show(edited),
-            ),
-          )
-        | (Known_fault | Too_long | Safe(_)) as judged => judged
-        };
-      },
-    ),
-  );
+/* Each edit starts with the same source program and its evaluator cache. */
+let judge_edit = (~prev, exp, edit) => {
+  let edited = ProgramEdits.apply(edit, exp);
+  let (info, elab) = StandaloneProgram.statics_and_elab(edited);
+  let (judged, cache) = run(~prev, ~max_steps=0, info, edited, elab);
+  let judged =
+    switch (judged) {
+    | Breaks(why) =>
+      Breaks(
+        Printf.sprintf(
+          "with %s, %s\nThe edited program:\n%s",
+          ProgramEdits.show(edit),
+          why,
+          Programs.show(edited),
+        ),
+      )
+    | Safe(_)
+    | Too_long
+    | Known_fault(_) => judged
+    };
+  (judged, errors(info) > 0, !Id.Map.is_empty(cache.reused));
 };
 
 let law = {
@@ -405,8 +483,9 @@ let law = {
   let with_error = aim("with an error");
 
   let known_fault = aim("broken by a known fault");
-  let too_long = aim("too long");
   let edited = aim(~minimum=50, "edits compared");
+  let marked = aim(~minimum=1, "edits with an error");
+  let reused = aim(~minimum=1, "edits reusing a result");
 
   let edited_known_fault = aim("edits broken by a known fault");
   let edited_too_long = aim("edits too long");
@@ -423,8 +502,9 @@ let law = {
       tested,
       with_error,
       known_fault,
-      too_long,
       edited,
+      marked,
+      reused,
       edited_known_fault,
       edited_too_long,
     ],
@@ -441,16 +521,17 @@ let law = {
           ),
       gen(~size, ~edits),
     ),
-    ({ exp, _ } as case) => {
-      let (judged, judged_edits) = judge_case(~max_steps, case);
+    ({ exp, edits }) => {
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      let (judged, prev) =
+        run(~prev=IncrEval.empty, ~max_steps, info, exp, elab);
       let reach = QuickAndSlow.reach;
       switch (judged) {
       | Breaks(why) => Alcotest.fail(why)
-      | Known_fault => reach(known_fault)
+      | Known_fault(_) => reach(known_fault)
       | Too_long =>
         Alcotest.fail("a generated program exceeded the evaluation limit")
       | Safe(_, is_all) =>
-        let (info, elab) = StandaloneProgram.statics_and_elab(exp);
         if (errors(info) > 0) {
           reach(with_error);
         };
@@ -469,29 +550,53 @@ let law = {
           is_reached ? reach(aim) : ()
         );
       };
-      List.iter(judged_edits, ~f=judged =>
-        switch (judged) {
-        | Breaks(why) => Alcotest.fail(why)
-
-        | Safe(_) => reach(edited)
-        | Known_fault => reach(edited_known_fault)
-        | Too_long => reach(edited_too_long)
-        }
+      List.iter(
+        edits,
+        ~f=edit => {
+          let (result, has_error, did_reuse) = judge_edit(~prev, exp, edit);
+          switch (result) {
+          | Breaks(why) => Alcotest.fail(why)
+          | Safe(_) =>
+            reach(edited);
+            if (has_error) {
+              reach(marked);
+            };
+            if (did_reuse) {
+              reach(reused);
+            };
+          | Known_fault(_) => reach(edited_known_fault)
+          | Too_long => reach(edited_too_long)
+          };
+        },
       );
       true;
     },
   );
 };
 
-let law_of = src =>
-  judge(~max_steps=100, Test_Evaluator_Prelude.parse_exp(src)) |> fst;
+let law_of = src => {
+  let exp = Test_Evaluator_Prelude.parse_exp(src);
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  fst(run(~prev=IncrEval.empty, ~max_steps=100, info, exp, elab));
+};
 let holds_of = src =>
   Alcotest.test_case(src, `Quick, () =>
     switch (law_of(src)) {
     | Safe(_) => ()
     | Breaks(why) => Alcotest.fail(why)
-    | Known_fault
+    | Known_fault(_)
     | Too_long => Alcotest.fail("the law says nothing of it")
+    }
+  );
+
+let export_fault = src =>
+  Test_Evaluator_Prelude.known_fault(src, () =>
+    switch (law_of(src)) {
+    | Known_fault(Module_exports) => false
+    | Breaks(why) => Alcotest.fail(why)
+    | Known_fault(Escaping_type)
+    | Too_long => Alcotest.fail("wrong fault")
+    | Safe(_) => true
     }
   );
 
@@ -568,17 +673,26 @@ let tests = (
     holds_of(
       "let x : Option(Float) = option_bind((Some(2) : Option(Int)), fun f : Int -> (None : Option(Int))) in x",
     ),
-    Test_Evaluator_Prelude.known_fault(
-      "a signature narrows an annotation of unknown type", () =>
-      switch (
-        law_of("module M : { let x : Int } = { let x : ? = true } in M.x")
-      ) {
-      | Known_fault => false
-      | Breaks(why) => Alcotest.fail(why)
-      | Safe(_)
-      | Too_long => true
-      }
+    export_fault("module M : { let x : Int } = { let x : ? = true } in M.x"),
+    export_fault(
+      "module M : { let f : ? } = { let f = fun x:Int -> x } in M.f(true)",
     ),
+    /* Test_LabelSoundness describes the absent cast. A pattern demands
+       a label where the type of the value left it open. */
+    Test_Evaluator_Prelude.known_fault(
+      "a missing label with no cast on the scrutinee", () => {
+      let src = "let t : (a=Int, ?) = (a=1,c=2) in let (a=_,b=x) = t in x";
+      let (info, elab) =
+        StandaloneProgram.statics_and_elab(
+          Test_Evaluator_Prelude.parse_exp(src),
+        );
+      let v = Test_Evaluator_Prelude.evaluate(elab);
+      switch (Final.unexplained(~probe=false, info, v)) {
+      | Some({ term: Let(_), _ }) => false
+      | Some(e) => Alcotest.fail(Types.text(e))
+      | None => true
+      };
+    }),
     /* It takes any argument then. Repaired by the new modules. */
     Test_Evaluator_Prelude.known_fault(
       "a parameter's type is unknown outside of the module that has it",
@@ -642,6 +756,8 @@ let tests = (
     holds_of(
       {|let $e = of_alfa_exp 1 end in fun (y : Int) -> (string_length("a"), of_alfa_exp $e + 2 end)|},
     ),
+    holds_of("let (a=x,b=y):(Int,Int)=(1,2) in x"),
+    holds_of("option_bind(Some(1), (fun f:(Int,Int) -> None)(_,3))"),
     ...law,
   ],
 );
