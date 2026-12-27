@@ -207,19 +207,27 @@ let has_multishard_right_sibling = (z: t): bool =>
 
 /* A symbol typed beside a hole that stands only for a missing operand joins
  * the symbol across the hole: `::` typed into `1end` is one token, though the
- * first `:` has a hole after it, and so is `->` when its `-` comes last. */
+ * first `:` has a hole after it, and so is `->` when its `-` comes last. So
+ * does a bracket: `[(` typed before a `]` leaves the caret after the hole in
+ * the `(`, and the `)` makes `()`. */
 let step_over_hole = (char: string, z: t): t => {
   let joins = (d, z, join) =>
     Option.exists(neighbor_token(d, z), ~f=t =>
       Token.is_potential_token(join(t))
     );
   let step = d => move(d, z) |> Option.value(~default=z);
-  z.caret == Outer && Token.is_potential_operator(char)
+  /* A probe on the hole is on what the brackets hold. */
+  let closes = p =>
+    Token.is_closing_bracket(char) && !Zipper.has_manual(z, Piece.id(p));
+  let is_symbol = Token.is_potential_operator(char);
+  z.caret == Outer
     ? switch (Siblings.neighbors(z.relatives.siblings)) {
-      | (Some(Grout({ shape: Convex, _ }) as p), _) when Piece.is_gap(p) =>
+      | (Some(Grout({ shape: Convex, _ }) as p), _)
+          when Piece.is_gap(p) && (is_symbol || closes(p)) =>
         let left = step(Left);
         joins(Left, left, Token.append(_, char)) ? left : z;
-      | (_, Some(Grout({ shape: Convex, _ }) as p)) when Piece.is_gap(p) =>
+      | (_, Some(Grout({ shape: Convex, _ }) as p))
+          when Piece.is_gap(p) && is_symbol =>
         /* Keep sibling_appendability's left bias, including when that
            neighbor is a delimiter of the enclosing form. */
         let right = step(Right);

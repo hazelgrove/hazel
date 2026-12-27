@@ -699,22 +699,6 @@ let reversed = (left, right, token) => (
 
 let known_exceptions: list(exception_) = [
   {
-    name: "a literal entered as separate tokens",
-    covers: (case, difference) =>
-      switch (difference) {
-      | Split_atom(_) =>
-        !List.mem(["(f())", "1.2"], text_of(case.tree), ~equal=String.equal)
-      | _ => false
-      },
-    shows: [Entering],
-    examples: [
-      (
-        example(leaf(E, "!()*"), ["!()", "*"], [2, 1]),
-        (Entering, Split_atom("()")),
-      ),
-    ],
-  },
-  {
     name: "chosen when typed (2888/F18)",
     covers: in_segment(chosen_when_typed),
     shows: [Entering],
@@ -2638,6 +2622,8 @@ let edits_out_of_order = [
   /* Completed: a child is split between two slots, or goes in brackets. */
   ("type t  a in 1", Complete_all(6)),
   ("let x : Int} in a", Complete_all(4)),
+  /* The selection ends between the two brackets of an empty pair. */
+  ("?? @< }{ >", Wrap(0, 7, "{")),
 ];
 
 /* What a token opens depends on the sort around it. An edit outside of a form can
@@ -3018,6 +3004,13 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["", "(1 : A + B)"], [1, 2]),
   /* 2888/F43 */
   entered_case(~entry=Pasted, ["", "1 : { let x : Int; type t }"], [1, 2]),
+  /* A pair with nothing in it, before a closing bracket or an operator. */
+  entered_case(~speed=`Quick, ["[()", "]"], [2, 1]),
+  entered_case(~speed=`Quick, ["f([]", ")"], [2, 1]),
+  entered_case(["{()", "}"], [2, 1]),
+  entered_case(["!()", "*"], [2, 1]),
+  entered_case(["f({}", ") != ", "! A"], [2, 3, 1]),
+  entered_case(["f(g", "(", ")", ")"], [1, 3, 2, 4]),
   /* 2888/F18: a word that gets its form from what is typed around it later. */
   entered_case(["of_jdmt ", "consistent a ~ a end"], [2, 1]),
   entered_case(["case ", "a | b => c end"], [2, 1]),
