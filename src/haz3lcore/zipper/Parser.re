@@ -469,18 +469,11 @@ let is_blank = c =>
   List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
 
 /* A child cut keeps the prefix up to its opener. A new shard ends
-   that child. Keep the position in batches, not bytes, and ask the
-   same expansion table as insertion about the next child. */
-/* A probe can keep an operator in reach across a separator. Count
-   the tokens exposed since the first probe, even after a likely cut.
-   Closing a form hides its contents from the surrounding siblings. */
-type exposed = {
-  manuals: int,
-  tiles: int,
-};
+   that child. Use insertion's expansion table to count the outstanding
+   shards. Only the top frame is inspected and labels have bounded length. */
 type frame = {
   prefix: int,
-  probes: exposed,
+  probes: int,
   waiting: list((Token.t, Form.Expansion.place)),
 };
 
@@ -495,6 +488,14 @@ let place = (~root, stack) =>
   };
 
 let advance = (~root, stack, token, prefix, probes) => {
+  let push = (rest, probes, waiting) => [
+    {
+      prefix,
+      probes,
+      waiting,
+    },
+    ...rest,
+  ];
   let closes =
     switch (stack) {
     | [{ waiting, probes, _ }, ...rest] =>
@@ -503,26 +504,15 @@ let advance = (~root, stack, token, prefix, probes) => {
         List.drop_while(waiting, ~f=((d, _)) => !String.equal(d, token))
       ) {
       | [] => None
-      | [_] => Some((rest, (-1), probes))
-      | [_, ...waiting] =>
-        Some((
-          [
-            {
-              prefix,
-              probes,
-              waiting,
-            },
-            ...rest,
-          ],
-          0,
-          probes,
-        ))
+      | [_, ...more] =>
+        let stack = List.is_empty(more) ? rest : push(rest, probes, more);
+        Some((stack, List.length(more) - List.length(waiting), probes));
       }
     | [] => None
     };
   switch (closes) {
   | Some(next) => next
-  | None when Form.Expansion.is_leading(token) =>
+  | None =>
     let place = place(~root, stack);
     switch (Form.Expansion.typed(place, token)) {
     | (sort, [_, _, ..._] as label, Left) =>
@@ -532,57 +522,78 @@ let advance = (~root, stack, token, prefix, probes) => {
         List.mapi(List.tl_exn(label), ~f=(i, d) =>
           (d, Form.Expansion.inside(place, form, mold, i))
         );
-      (
-        [
-          {
-            prefix,
-            probes,
-            waiting,
-          },
-          ...stack,
-        ],
-        1,
+      (push(stack, probes, waiting), List.length(waiting), probes);
+    /* A right shard without its opener is also incomplete. Insertion
+       searches it again on later keys, but it opens no new child. */
+    | (_, [_, _, ..._] as label, Right) => (
+        stack,
+        List.length(label) - 1,
         probes,
-      );
+      )
     | _ => (stack, 0, probes)
     };
-  | None => (stack, 0, probes)
   };
 };
 
-/* Estimated visits in recovery, calibrated against calls to Tile.label,
-   Tile.mold and Tile.right_missing_shards. Every batch scans the retained
-   prefix. Reassembly and missing shards cost extra per open form, and
-   Settle.keep_argument can inspect the prefix again per manual probe.
-   Accumulate in floats so even a rejected edit cannot wrap on JS. */
-let recovery_limit = 43000000.;
-let charge = (n, span, depth, probes) => {
-  open Float;
-  let width = of_int(span) +. (of_int(n) +. 1.) /. 2.;
-  let p = of_int(probes.manuals);
-  of_int(n)
-  *. (
-    160.
-    +. 100.
-    *. of_int(depth)
-    +. 28.
-    *. width
-    +. 26.
-    *. p
-    *. (of_int(probes.tiles) +. 3. *. p)
-  );
+/* Probes still among the siblings can cause an extra walk of the
+   exposed tokens each. Count inside their arguments too: the trigger
+   and parentheses disappear, leaving the operators in the zipper.
+   Even a hidden probe stays in the manual list. Settle.keep_argument
+   calls Zipper.has_manual (a list search) for every one of them. */
+type probes = {
+  total: int,
+  visible: int,
+  tokens: int,
+  after_semi: bool,
 };
 
-let expose = (probes, token) => {
-  let manuals =
-    Triggers.is_refractor_trigger(token)
-      ? probes.manuals + 1 : probes.manuals;
-  manuals == 0 || is_blank(token)
-    ? probes
-    : {
-      manuals,
-      tiles: probes.tiles + 1,
+let hidden = total => {
+  total,
+  visible: 0,
+  tokens: 0,
+  after_semi: false,
+};
+
+/* A top-level semicolon can let probes go once the next expression
+   has started. Only credit it after a subsequent complete form. */
+let expose = (~root, stack, before, visible, token, closed) => {
+  let top = List.is_empty(stack) && Sort.equal(root, Exp);
+  if (visible == 0
+      || top
+      && before.after_semi
+      && closed
+      && (token == "in" || token == "end")) {
+    hidden(before.total);
+  } else {
+    {
+      ...before,
+      visible,
+      tokens: before.tokens + (is_blank(token) ? 0 : 1),
+      after_semi: before.after_semi || top && token == ";",
     };
+  };
+};
+
+/* Roughly five seconds of recovery calls. This is an estimate.
+   Tile.label and Tile.mold visits grow with the retained tokens,
+   so a sum costs more than a name of the same length. Also allow
+   for extending a token and for the missing shards searched by
+   Siblings.local_missing_shards. Charge a run at its mean prefix
+   length. Float avoids wraparound on rejected inputs. */
+let recovery_limit = 32000000.;
+let charge = (n, token, span, missing, probes) => {
+  let per_batch = 8;
+  let prefix = span + per_batch * n + (is_blank(token) ? 0 : 40);
+  let cost = {
+    open Float;
+    let width =
+      of_int(span) +. of_int(per_batch) *. (of_int(n) +. 1.) /. 2.;
+    let scan = 120. +. 75. *. of_int(missing) +. width;
+    let arguments = 96. *. of_int(probes.visible) *. of_int(probes.tokens);
+    let all = of_int(probes.total);
+    of_int(n) *. (scan +. arguments +. 2. *. all *. all);
+  };
+  (prefix, cost);
 };
 
 /* Credit only common separators followed by a blank. At an inner
@@ -598,63 +609,58 @@ let boundary = (~root, stack, token, closed) =>
   | _ => false
   };
 
-let run = (c, rest) => {
-  let (tail, rest) =
-    Token.is_potential_operand(c)
-      ? List.split_while(rest, ~f=Token.is_potential_operand)
-      : Token.is_potential_operator(c)
-          ? List.split_while(rest, ~f=Token.is_potential_operator)
-          : ([], rest);
-  (String.concat([c, ...tail]), 1 + List.length(tail), rest);
-};
+/* A run has only one expansion to look up. Never test successively
+   longer prefixes. For a quoted token, use only its delimiter and
+   the opening, body and closing batches recognized by next_keys. */
+let run = (c, rest) =>
+  if (Token.is_string_or_comment_delim(c)) {
+    let (body, rest) = List.split_while(rest, ~f=in_text(c.[0]));
+    let n = List.is_empty(body) ? 1 : 2;
+    switch (rest) {
+    | [d, ...rest] when String.equal(c, d) => (c, n + 1, rest)
+    | _ => (c, n, rest)
+    };
+  } else {
+    let (tail, rest) =
+      Token.is_potential_operand(c)
+        ? List.split_while(rest, ~f=Token.is_potential_operand)
+        : Token.is_potential_operator(c)
+            ? List.split_while(rest, ~f=Token.is_potential_operator)
+            : ([], rest);
+    (String.concat([c, ...tail]), 1 + List.length(tail), rest);
+  };
 
 let recovery_cost = (~root, str) => {
-  let rec go = (stack, depth, probes, span, cost, cs) =>
+  let rec go = (stack, missing, probes, span, cost, cs) =>
     switch (cs) {
     | [] => cost
-    | [c, ...rest] when Token.is_string_or_comment_delim(c) =>
-      let (body, rest) = List.split_while(rest, ~f=in_text(c.[0]));
-      let n = List.is_empty(body) ? 1 : 2;
-      let (n, rest) =
-        switch (rest) {
-        | [d, ...rest] when String.equal(c, d) => (n + 1, rest)
-        | _ => (n, rest)
-        };
-      go(
-        stack,
-        depth,
-        expose(probes, c),
-        span + n,
-        cost +. charge(n, span, depth, probes),
-        rest,
-      );
     | [c, ...rest] =>
       let (token, n, rest) = run(c, rest);
-      let cost = cost +. charge(n, span, depth, probes);
-      let probes = expose(probes, token);
-      let (stack, change, probes) =
-        advance(~root, stack, token, span + n, probes);
+      let (prefix, work) = charge(n, token, span, missing, probes);
+      let probes =
+        Triggers.is_refractor_trigger(token)
+          ? {
+            ...probes,
+            visible: probes.visible + 1,
+            total: probes.total + 1,
+            after_semi: probes.after_semi && !List.is_empty(stack),
+          }
+          : probes;
+      let (stack, change, visible) =
+        advance(~root, stack, token, prefix, probes.visible);
+      let blank = Option.exists(List.hd(rest), ~f=is_blank);
+      let probes =
+        expose(~root, stack, probes, visible, token, change < 0 && blank);
       let span =
-        Option.exists(List.hd(rest), ~f=is_blank)
-        && boundary(~root, stack, token, change < 0)
+        blank && boundary(~root, stack, token, change < 0)
           ? switch (stack) {
             | [f, ..._] => f.prefix
             | [] => 0
             }
-          : span + n;
-      go(stack, depth + change, probes, span, cost, rest);
+          : prefix;
+      go(stack, missing + change, probes, span, cost +. work, rest);
     };
-  go(
-    [],
-    0,
-    {
-      manuals: 0,
-      tiles: 0,
-    },
-    0,
-    0.,
-    Token.to_list(str),
-  );
+  go([], 0, hidden(0), 0, 0., Token.to_list(str));
 };
 
 /* Keep settled pieces in reverse order. Outer pieces stay aside until

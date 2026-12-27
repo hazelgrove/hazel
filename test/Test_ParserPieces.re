@@ -304,12 +304,37 @@ let lengthen = program => {
   grow(program) ++ "; " ++ program;
 };
 
+let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
+
+let openers =
+  Haz3lcore.Form.Expansion.sorted_expansions
+  |> List.filter_map(
+       ~f=
+         fun
+         | (t, _, [_, _, ..._], Util.Direction.Left) => Some(t)
+         | _ => None,
+     )
+  |> List.dedup_and_sort(~compare=String.compare);
+
+/* Leave the child open, including when one inner pair has closed. */
+let descent =
+  QCheck.Gen.(
+    map2(
+      (intro, body) => intro ++ "(" ++ body,
+      oneof_weighted([
+        (3, return("")),
+        (1, return("let x = ")),
+        (1, map(t => t ++ " ", oneof_list(openers))),
+      ]),
+      oneof_list(["+", "1,", ";", "word", "1", "(1, 2),"]),
+    )
+  );
+
 /* Texts that no program prints as: strings and quoted labels left open at a
    line's end (the reader then closes them behind the caret), comments side by
    side, projectors, probes on unfinished operands, delimiters without the rest
    of their form, and both kinds of line ends. Each token is followed by a gap.
    The shrinker drops tokens. [often] are more likely than the others. */
-let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
 let arb_tokens_with = (~often) => {
   let tokens = [
     "a",
@@ -410,7 +435,7 @@ let arb_tokens_with = (~often) => {
         QCheck.gen(any),
       )
     );
-  /* Keep descending after each comma. The ordinary token draw
+  /* Keep descending after each blank. The ordinary token draw
      almost never repeats a split inside a new, unfinished child.
      Start with an outer cut for [that_are_cut] too. */
   let nested =
@@ -418,10 +443,10 @@ let arb_tokens_with = (~often) => {
       map3(
         (n, opener, gap) =>
           [("1;", " ")]
-          @ List.init(n, ~f=_ => (opener ++ "1,", gap))
+          @ List.init(n, ~f=_ => (opener, gap))
           @ [("x", "")],
         int_range(3, 6),
-        oneof_list(["(", "[", "let x = ("]),
+        descent,
         oneof_list(gaps),
       )
     );
@@ -448,6 +473,27 @@ let fits = text =>
 
 let repeat = (n, s) => String.concat(List.init(n, ~f=_ => s));
 
+/* A blank inside a new child leaves the prefix in place.
+   Refusal must precede even the first insertion. */
+let descent_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "reject long descents before typing",
+    QCheck.make(~print=Fn.id, descent),
+    chunk => {
+      let step = chunk ++ " ";
+      let text = repeat(2997 / String.length(step), step);
+      let observe = _ =>
+        QCheck.Test.fail_reportf("started typing repetitions of %S", step);
+      switch (Recovery.recover(~observe, text, ~root=Exp)) {
+      | Error(Budget_exceeded) => true
+      | Error(Typing_failed)
+      | Ok(_) => false
+      };
+    },
+  );
+
 /* Look at the actual zipper before each insertion, even on a retry.
    Count its sibling and missing-shard visits independently of the
    text scan. A new cut cannot hide an expensive retained prefix. */
@@ -462,10 +508,13 @@ let budget_law = {
     tokens => {
       let text = tokens_text(tokens);
       let visits = ref(0);
+      let before = Segment.tiles_remolded^ + Segment.pieces_searched^;
       let observe = (z: Zipper.t) => {
         let (l, r) = z.relatives.siblings;
         visits :=
           visits^
+          + 1
+          + List.length(z.refractors.manuals)
           + List.length(l)
           + List.length(r)
           + List.length(Siblings.local_missing_shards((l, r)));
@@ -476,7 +525,9 @@ let budget_law = {
       | Error(Budget_exceeded) => visits^ == 0
       | Ok(_) =>
         QuickAndSlow.reach(accepted);
-        Float.(of_int(visits^) <= Recovery.recovery_cost(text, ~root=Exp));
+        let work =
+          visits^ + Segment.tiles_remolded^ + Segment.pieces_searched^ - before;
+        Float.(of_int(work) <= Recovery.recovery_cost(text, ~root=Exp));
       };
     },
   );
@@ -776,11 +827,14 @@ let tests = (
           | _ => Alcotest.fail("expected a budget error")
           };
         };
-        List.iter(
-          ["(+ ", "(1, ", "let x = (", "^^probe(a + b) + ", "1+"], ~f=s =>
+        List.iter(["(+ ", "let x = (", "^^probe(a + b) + ", "1+"], ~f=s =>
           refused(repeat(2997 / String.length(s), s))
         );
+        refused(repeat(760, "(1, "));
         refused(repeat(1000, "(") ++ repeat(1000, " "));
+        refused(repeat(1500, ")"));
+        refused(repeat(27, "^^probe(1+1+1+1+1); "));
+        refused("module " ++ repeat(850, "1+"));
         let cost = text => Recovery.recovery_cost(text, ~root=Exp);
         Alcotest.(check(float(0.)))(
           "one quoted batch",
@@ -797,10 +851,11 @@ let tests = (
           true,
           fits(repeat(500, "1+")),
         );
-        refused(repeat(4, repeat(500, "1+") ++ "1; "));
+        refused(repeat(2, repeat(500, "1+") ++ "1; "));
       },
     ),
   ]
+  @ descent_law
   @ budget_law
   @ zipper_law(~mistyped=false, "definitions, as typed key by key")
   @ zipper_law(~mistyped=true, "mistyped definitions, as typed key by key")
