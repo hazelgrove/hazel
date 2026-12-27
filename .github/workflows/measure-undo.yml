@@ -44,8 +44,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [eval, dot, group, adts]
+        case: [adts, poly, probes, colors]
+        gap: [25, 65, 140, 260]
     env:
+      GAP: ${{ matrix.gap }}
       CASE: ${{ matrix.case }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
@@ -77,7 +79,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sessions-${{ matrix.case }}
+          name: sessions-${{ matrix.case }}-${{ matrix.gap }}
           path: |
             browser.log
             probe*.png

@@ -1,19 +1,19 @@
-"""Summarize the five browser arms. Input: unzipped session artifacts."""
+"""Summarize the three browser arms. Input: unzipped session artifacts."""
 from statistics import median
 from pathlib import Path
 import sys,json,math
-policies=['dev','225','100','50','adaptive']
+policies=['dev','225','adaptive']
 index={}
 for file in Path(sys.argv[1]).rglob('rows.jsonl'):
     for line in file.read_text().splitlines():
         r=json.loads(line)
-        k=r['name'],r['trial'],r['policy']
+        k=(r['name'],r['gap']),r['trial'],r['policy']
         assert k not in index
         index[k]=r
 cases=sorted(set(k[0] for k in index))
 assert cases
 for name in cases:
-    for i in range(5):
+    for i in range(3):
         group=[index[name,i,p] for p in policies]
         assert len({r['original'] for r in group})==1
         assert all(len(r['rows'])==18 for r in group)
@@ -37,7 +37,7 @@ def show(names):
             t=sorted(a['settled'] for a in rows)
             frames=[x for a in rows for x in a['frames']]
             ds=[d[1] for a in rows for d in a['delays']]
-            values=dict(n=len(rows),median_ms=median(t),p95_ms=t[math.ceil(len(t)*.95)-1],
+            values=dict(n=len(rows),whole_ms=median(a["elapsed"] for a in rows),median_ms=median(t),p95_ms=t[math.ceil(len(t)*.95)-1],
                         frame_ms=median(frames),delay_ms=median(ds) if ds else 0,
                         mean_cpu_ms=sum(a['cpu'] for a in rows)/len(rows),
                         renderer_ms=sum(a['renderer'] for a in rows)/len(rows),

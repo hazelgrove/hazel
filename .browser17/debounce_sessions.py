@@ -6,22 +6,24 @@ from pathlib import Path
 bs='Backspace'
 # Source file, cursor motion from the end, initial replacement, correction,
 # and subsequent text for the slow changes.
-cases={
- 'eval': ('bench/eval-bench.hz',1,[bs,*'12345'],[bs,bs,*'67'],'891234'),
- 'dot': ('hazel-programs/docs/b2t2/example-programs-dot-product.hz',0,list('value'),[bs]*5,'abcxyz'),
- 'group': ('hazel-programs/docs/b2t2/example-programs-groupbyretentive.hz',2,[bs]*4+list('age'),[bs]*3+list('quiz1'),'234567'),
- 'adts': ('hazel-programs/docs/reference/adts.hz',0,list('response'),[bs]*8+list('true'),'abcxyz'),
-}
+gap=int(os.environ['GAP'])
+cases={name:(path,0,list('response'),[bs]*8+list('true'),'abcxyz') for name,path in {
+    'adts':'hazel-programs/docs/reference/adts.hz',
+    'poly':'hazel-programs/docs/reference/polymorphism.hz',
+    'probes':'hazel-programs/docs/reference/probes.hz',
+    'colors':'hazel-programs/config/colors.hz',
+}.items()}
 def load_case(p,name):
     path,left,_,_,_=cases[name]
     data=Path(path).read_text().strip()
+    if name in ('probes','colors'): data+='\n;\n¿'
     p.mouse.click(127,408)
     p.wait_for_timeout(200)
     p.keyboard.press('Control+a')
     p.wait_for_timeout(180)
     p.evaluate('text=>navigator.clipboard.writeText(text)',data)
     p.keyboard.press('Control+v')
-    p.wait_for_timeout(1900)
+    p.wait_for_timeout(4400)
     for _ in range(left):
         p.keyboard.press('ArrowLeft')
         p.wait_for_timeout(130)
@@ -42,15 +44,15 @@ def step(p,kind,keys):
     p.evaluate('__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
     pre=cpu()
     for i,key in enumerate(keys):
-        if i: p.wait_for_timeout(65)
+        if i: p.wait_for_timeout(gap)
         p.keyboard.press(key)
-    p.wait_for_function("""()=>__trace.some(x=>x.name==='refresh'&&x.frame&&x.t>=__trace.filter(y=>y.name==='key').at(-1).t)""",timeout=4500)
+    p.wait_for_function("""()=>__trace.some(x=>x.name==='refresh'&&x.frame&&x.t>=__trace.filter(y=>y.name==='key').at(-1).t)""",timeout=18000)
     # Leave a full debounce interval after completion to catch a stray refresh.
     ev=p.wait_for_function("""()=>{
         if(!__trace.every(x=>x.name==='key'||x.name==='fast'||x.frame))return false;
         if(performance.now()-__trace.at(-1).frame<300)return false;
         return __trace.slice();
-    }""",timeout=8000).json_value()
+    }""",timeout=20000).json_value()
     post=cpu()
     deltas={k:1000*(v-pre.get(k,0.0)) for k,v in post.items()}
     t=[x['t'] for x in ev if x['name']=='key']
@@ -111,7 +113,7 @@ def session(b,policy,name,trial):
         assert run('new branch',[letters[0]]) not in [fork,stack[2]]
         p.wait_for_timeout(1050)
         assert 'Exception during' not in p.locator('body').inner_text()[:240]
-        return dict(name=name,cap=cap,policy=policy,trial=trial,original=digest(s),rows=rows,before=before,after=heap(cdp))
+        return dict(name=name,gap=gap,chars=len(s),cap=cap,policy=policy,trial=trial,original=digest(s),rows=rows,before=before,after=heap(cdp))
     except Exception:
         print('FAULT',name,cap,trial,repr(source(p)[-80:]),p.evaluate('__trace.slice(-4)'))
         p.screenshot(path=f'probe-{name}.png')
@@ -126,13 +128,13 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['dev','100','adaptive','225','50']
+    policies=['dev','adaptive','225']
     for trial in range(len(policies)):
         for idx,name in enumerate(cases):
             if name in failed or name!=os.environ.get('CASE',name): continue
             try:
                 prev=None
-                off=(trial+idx)%len(policies)
+                off=(trial+idx+[25,65,140,260].index(gap))%len(policies)
                 for policy in policies[off:]+policies[:off]:
                     result=session(b,policy,name,trial)
                     with open('rows.jsonl','a') as out: print(json.dumps(result),file=out)
