@@ -3444,19 +3444,30 @@ let id_refresh_tests = {
           };
         },
       ),
-      /* (a=Int) -> (a=Int), one singleton product twice, its = holding the
+      /* (a=(b=Int, c=Int)) twice, its outer = holding the
          product's ids as a printed singleton's does */
       test_case(
         "uniquify_ids keeps a singleton product's = on its product's ids",
         `Quick,
         () => {
           let tag = IdTagged.IdTag.fresh();
-          let single = () =>
+          let single = () => {
+            let inner =
+              F.Typ.(
+                prod_entries([labeled("b", int()), labeled("c", int())])
+              );
             F.Typ.prod_entries(
               ~ann=tag,
-              [F.Typ.labeled(~ann=tag, "a", F.Typ.int())],
+              [F.Typ.labeled(~ann=tag, "a", inner)],
             );
+          };
           let (ty, _) = Typ.uniquify_ids(F.Typ.arrow(single(), single()));
+          check(
+            int,
+            "only the two outer pairs repeat",
+            4,
+            List.length(repeated_ids(ty)),
+          );
           let eq_owned =
             switch (ty.term) {
             | Arrow(t1, t2) =>

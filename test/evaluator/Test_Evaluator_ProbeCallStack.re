@@ -548,64 +548,24 @@ go(3)|},
 /* Every id in a term, in traversal order. */
 let ids_of_term = (e: Exp.t): list(Id.t) => {
   let acc = ref([]);
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, t) => {
-    acc := List.rev_append(t.annotation.ids, acc^);
-    continue(t);
-  };
-  let f_eq = (ann: IdTagged.IdTag.t) => {
-    acc := List.rev_append(ann.ids, acc^);
-    ann;
-  };
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_label=f,
-      ~f_eq,
-      e,
-    );
+  TermTags.iter(
+    ~types=Fn.id,
+    tag => acc := List.rev_append(tag.ids, acc^),
+    Exp(e),
+  );
   List.rev(acc^);
 };
 
 /* The term with every id replaced by a fresh Id.mk one, as another process
  * building it would mint. */
-let with_fresh_ids = (e: Exp.t): Exp.t => {
-  let f_eq = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    ...ann,
-    ids: List.map(~f=_ => Id.mk(), ann.ids),
-  };
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, t) =>
-    {
-      ...t,
-      annotation: f_eq(t.annotation),
-    }
-    |> continue;
-  Exp.map_term(
-    ~f_exp=f,
-    ~f_pat=f,
-    ~f_typ=f,
-    ~f_tpat=f,
-    ~f_rul=f,
-    ~f_label=f,
-    ~f_eq,
+let with_fresh_ids = (e: Exp.t): Exp.t =>
+  TermTags.map(
+    ~types=Fn.id,
+    (ann: IdTagged.IdTag.t) =>
+      IdTagged.IdTag.with_ids(ann, List.map(ann.ids, ~f=_ => Id.mk())),
+    Exp.map_term,
     e,
   );
-};
 
 let library_term = (name: string): Exp.t =>
   switch (Environment.lookup(Builtins.env_init, name)) {
@@ -704,16 +664,52 @@ let library_frame_tests = [
         true,
         stable(with_fresh_ids(record)) == stable(record),
       );
-      /* Id.mk mints version 4 UUIDs; stable ids are version 5 */
-      check(
-        bool,
-        "no session ids",
-        true,
-        List.for_all(
-          ~f=id => Char.equal(Id.to_string(id).[14], '5'),
-          ids_of_term(map),
-        ),
+    },
+  ),
+  test_case(
+    "Builtins have distinct stable ids and keep those of their dependencies",
+    `Quick,
+    () => {
+      let captures = ref(0);
+      List.iter(
+        Environment.to_list(Builtins.env_init),
+        ~f=((name, e)) => {
+          let own =
+            switch (e.term) {
+            | FixF(p, body, Some(env)) =>
+              List.iter(
+                Environment.to_list(env),
+                ~f=((x, value)) => {
+                  incr(captures);
+                  check(
+                    bool,
+                    name ++ " captures " ++ x,
+                    true,
+                    ids_of_term(value) == ids_of_term(library_term(x)),
+                  );
+                },
+              );
+              {
+                ...e,
+                term: Grammar.FixF(p, body, None),
+              };
+            /* Only a closed library function carries dependencies. */
+            | _ => e
+            };
+          let ids = ids_of_term(own);
+          check(
+            bool,
+            name,
+            true,
+            ids != []
+            && !List.contains_dup(ids, ~compare=Id.compare)
+            && List.for_all(ids, ~f=id =>
+                 Char.equal(Id.to_string(id).[14], '5')
+               ),
+          );
+        },
       );
+      check(bool, "some dependencies", true, captures^ > 0);
     },
   ),
   test_case(

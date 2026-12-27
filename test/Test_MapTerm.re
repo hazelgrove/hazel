@@ -456,38 +456,41 @@ let shared_type = () => {
 /* Each function is closed over all those before it, as those of nested lets
    are. An environment is then the end of the next one, and a copy that goes
    through each from the start takes time quadratic in their number. */
-let shared_environments = functions => {
+let shared_environments = (~fix=false, functions) => {
+  let close = env => {
+    let body = Exp.fresh(EmptyHole);
+    Exp.fresh(
+      fix ? FixF(Pat.fresh(Wild), body, Some(env)) : Closure(env, body),
+    );
+  };
+  let captured = (e: Exp.t) =>
+    switch (e.term) {
+    | Closure(env, _)
+    | FixF(_, _, Some(env)) => env
+    | _ => Alcotest.fail("lost a closure")
+    };
   let env =
     List.fold(List.range(0, functions), ~init=Environment.empty, ~f=(env, n) =>
-      Environment.extend(
-        env,
-        (
-          "f" ++ Int.to_string(n),
-          Exp.fresh(Closure(env, Exp.fresh(EmptyHole))),
-        ),
-      )
+      Environment.extend(env, ("f" ++ Int.to_string(n), close(env)))
     );
-  let e = Exp.fresh(Closure(env, Exp.fresh(EmptyHole)));
+  let e = close(env);
   let before = IdTagged.built^;
   let copy = Exp.replace_all_ids(e);
   Alcotest.check(
     Alcotest.int,
-    "two nodes per closure for " ++ Int.to_string(functions) ++ " bindings",
-    2 * (functions + 1),
+    "nodes in copied closures",
+    (fix ? 3 : 2) * (functions + 1),
     IdTagged.built^ - before,
   );
-  switch (copy.term) {
-  | Closure(
-      E({ binding: (_, { term: Closure(tail, _), _ }), prev_env, _ }),
-      _,
-    ) =>
+  switch (captured(copy)) {
+  | E({ binding: (_, last), prev_env, _ }) =>
     Alcotest.check(
       Alcotest.bool,
       "the same tail",
       true,
-      phys_equal(tail, prev_env),
+      phys_equal(captured(last), prev_env),
     )
-  | _ => Alcotest.fail("lost a closure")
+  | Empty => Alcotest.fail("lost the bindings")
   };
 };
 
@@ -691,8 +694,36 @@ let tests = (
     Alcotest.test_case(
       "A copy goes through each part of the environments of closures once",
       `Quick,
-      () =>
-      List.iter([50, 100, 200], ~f=shared_environments)
+      () => {
+        shared_environments(~fix=true, 8);
+        List.iter([50, 100, 200], ~f=shared_environments(~fix=false));
+      },
+    ),
+    Alcotest.test_case(
+      "Copies reach cached types, fixpoint environments and quotations",
+      `Quick,
+      () => {
+        let cached = Some(Some(Typ.fresh_atom(Int)));
+        let env = Environment.of_list([("x", Exp.fresh(EmptyHole))]);
+        List.iter(
+          [
+            Grammar.Exp(Exp.fresh(Constructor("A", cached))),
+            Pat(Pat.fresh(Constructor("A", cached))),
+            Exp(
+              Exp.fresh(
+                FixF(Pat.fresh(Wild), Exp.fresh(Var("x")), Some(env)),
+              ),
+            ),
+            Exp(
+              Exp.fresh(
+                DrvQuote(Exp(IdTagged.fresh(DrvGrammar.Truth)), Jdmt),
+              ),
+            ),
+          ],
+          ~f=t =>
+          Alcotest.check(Alcotest.bool, "copy", true, copies(t))
+        );
+      },
     ),
     Alcotest.test_case(
       "The term generator reaches every constructor",
