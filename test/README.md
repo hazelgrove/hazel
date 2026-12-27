@@ -222,6 +222,8 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   The same law follows sequences of actions in expressions and modules.
   After each action it reruns molding and hole placement and checks that
   only fresh hole IDs can differ.
+  The full suite also reads a sample of every template and checks the resulting
+  tiles against the compound and atomic forms registered for each sort.
 
 ## Performance Budgets
 

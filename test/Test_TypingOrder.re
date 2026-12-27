@@ -41,23 +41,77 @@ let rec text_of = (Node(_, parts): tree): string =>
     ),
   );
 
-let leaves =
+let leaves = {
+  let literals = [
+    "?",
+    "??",
+    "\"b\"",
+    "`a-b`",
+    "1.2",
+    "true",
+    "^x",
+    "undefined",
+    "[]",
+    "()",
+  ];
   fun
-  | E => ["a", "1"]
-  | P => ["x", "_", "1"]
-  | T => ["Int", "a", "?"]
-  | TP => ["t"]
+  | E => ["a", "1"] @ literals @ ["{}", "_", "A"]
+  | P => ["x", "_", "1"] @ literals @ ["A"]
+  | T => ["Int", "a", "?", "??", "_", "`a-b`", "()", "{}"]
+  | TP => ["t", "?", "??"]
   | M => ["1", "let x = 1"]
   | S => ["let x : Int", "type t = Int"]
-  | DE => ["a", "1"]
-  | DT => ["a", "1"]
+  | DE => ["a", "1", "true", "_", "[]", "()"]
+  | DT => ["a", "1", "?"]
   | DP => ["x"]
   | Rule => [];
+};
 
 /* `%e` and the like stand for a part of that kind. */
 let forms =
   fun
   | E => [
+      "%e ** %e",
+      "%e **. %e",
+      "%e / %e",
+      "%e == %e",
+      "%e ++ %e",
+      "%e < %e",
+      "%e != %e",
+      "%e >= %e",
+      "%e <= %e",
+      "%e +. %e",
+      "%e -. %e",
+      "%e *. %e",
+      "%e /. %e",
+      "%e ==. %e",
+      "%e <. %e",
+      "%e >. %e",
+      "%e !=. %e",
+      "%e >=. %e",
+      "%e <=. %e",
+      "%e && %e",
+      "%e \\/ %e",
+      "%e || %e",
+      "%e @ %e",
+      "%e ... %e",
+      "%e |> %e",
+      "!%e",
+      "f()",
+      "proof_object %e end",
+      "forall %p -> %e",
+      "theorem %p = %e in %e",
+      "module M : %t = {%m} in %e",
+      "of_alfa_tpat a end",
+      "(? = %e)",
+      "(?? = %e)",
+      "hide %e in %e",
+      "eval %e in %e",
+      "pause %e in %e",
+      "debug %e in %e",
+      "of_prop %d end",
+      "of_ctx %d end",
+      "of_jdmt %d end",
       "(%e)",
       "(%e, %e)",
       "[%e, %e]",
@@ -102,6 +156,8 @@ let forms =
       "of_alfa_pat %v end",
     ]
   | P => [
+      "-1",
+      "A()",
       "(%p)",
       "(%p, %p)",
       "(a = %p, `a-b` = %p)",
@@ -113,6 +169,9 @@ let forms =
       "A(%p)",
     ]
   | T => [
+      "%t ... %t",
+      "abs %q -> %t",
+      "proof_of %e end",
       "(%t)",
       "(%t, %t)",
       "(a = %t, `a-b` = %t)",
@@ -126,10 +185,43 @@ let forms =
       "{%s}",
       "{%s; %s}",
     ]
-  | TP => []
-  | M => ["let %p = %e", "type %q = %t", "module M = {%m}", "%e"]
-  | S => ["let %p : %t", "type %q = %t"]
+  | TP => ["(%q)", "%q, %q", "T(%q)"]
+  | M => [
+      "module M : %t = {%m}",
+      "let %p = %e",
+      "type %q = %t",
+      "module M = {%m}",
+      "%e",
+    ]
+  | S => ["module M : %t", "let %p : %t", "type %q = %t"]
   | DE => [
+      "%d - %d",
+      "%d * %d",
+      "%d == %d",
+      "%d < %d",
+      "%d > %d",
+      "%d \\/ %d",
+      "%d @ %d",
+      "%d :: %d",
+      "%d . %d",
+      "%d , %d",
+      "%d \\=/ %d",
+      "%d |- %d",
+      "%d /\\ %d",
+      "%d ==> %d",
+      "%d <= %u",
+      "!%d",
+      "-%d",
+      "[%d]",
+      "a()",
+      "val %d end",
+      "|- %d",
+      "consistent %u ~ %u",
+      "valid %u end",
+      "%d => %u",
+      "matched_arrow %u with %u",
+      "matched_prod %u with %u",
+      "matched_sum %u with %u",
       "(%d)",
       "%d + %d",
       /* Not `%d`, which can end in a type that takes the parens. */
@@ -142,7 +234,7 @@ let forms =
       "case %d | L(x) => %d | R(y) => %d end",
     ]
   | DT => ["(%u)", "%u -> %u", "%u + %u", "%u * %u", "rec a -> %u"]
-  | DP => ["(%v, %v)", "%v : %u"]
+  | DP => ["(%v)", "A(%v)", "(%v, %v)", "%v : %u"]
   | Rule => [];
 
 let kind_of_letter =
@@ -291,22 +383,24 @@ type case = {
   retyped: int,
 };
 
-/* After a quoted label, and not inside or right before it. Its quotes come in
-   pairs, as a string's do: one typed alone makes both, also where it touches
+/* After a quoted label or string, and not inside or right before it.
+   The quotes come in pairs: one typed alone makes both, also where it touches
    another, and one deleted takes the other along. */
 let at = (text, thousandths) => {
   let i = String.length(text) * thousandths / 1000;
-  let quotes = String.count(String.prefix(text, i), ~f=Char.equal('`'));
-  let after_quote = i =>
-    String.index_from(text, i, '`')
-    |> Option.value_map(~default=i, ~f=i => i + 1);
-  if (quotes % 2 == 1) {
-    after_quote(i);
-  } else if (i < String.length(text) && Char.equal(text.[i], '`')) {
-    after_quote(i + 1);
-  } else {
-    i;
+  let outside = (i, quote) => {
+    let quotes = String.count(String.prefix(text, i), ~f=Char.equal(quote));
+    if (quotes
+        % 2 == 1
+        || i < String.length(text)
+        && Char.equal(text.[i], quote)) {
+      String.index_from(text, quotes % 2 == 1 ? i : i + 1, quote)
+      |> Option.value_map(~default=i, ~f=i => i + 1);
+    } else {
+      i;
+    };
   };
+  outside(outside(i, '`'), '"');
 };
 
 /* From left to right, each with its rank. */
@@ -355,6 +449,7 @@ type difference =
   | In_text
   /* The first token that is read otherwise, or "" if only holes differ */
   | In_segment(string)
+  | Split_atom(string)
   | In_term
   | Raised(string);
 
@@ -476,6 +571,17 @@ let difference =
   } else if (!EditingPrelude.equal_segment(read, seg)) {
     switch (read_otherwise(read, seg)) {
     | Some(pair) when except(pair) => None
+    | Some(((token, _), (first, _)))
+        when
+          !String.equal(token, first)
+          && String.is_prefix(token, ~prefix=first)
+          && (
+            Token.is_empty_tuple(token)
+            || Token.is_empty_list(token)
+            || Token.is_empty_module(token)
+            || Token.is_float(token)
+          ) =>
+      Some(Split_atom(token))
     | Some(((token, _), _)) => Some(In_segment(token))
     | None => Some(In_segment(""))
     };
@@ -501,6 +607,7 @@ let show_failure = ((stage, difference)): string =>
   ++ (
     switch (difference) {
     | In_text => "it has another text"
+    | Split_atom(token) => "split token " ++ token
     | In_segment(token) => "the first read otherwise is `" ++ token ++ "`"
     | In_term => "it has another term"
     | Raised(e) => "it raised " ++ e
@@ -717,12 +824,19 @@ let chosen_when_typed = (case: case): bool =>
       let (chosen, deciders) =
         switch (kind) {
         | T
-        | DT => (words_in(["rec", "poly"], tokens), deciders)
+        | DT => (words_in(["rec", "poly", "abs"], tokens), deciders)
         | M
         | S => (words_in(["let", "type", "module"], tokens), deciders)
         | Rule => (words_in(["|"], tokens), deciders)
-        | E
-        | DE =>
+        | DE => (
+            List.filter(tokens, ~f=t =>
+              Form.Expansion.is_leading(t.word)
+              && Option.is_some(Form.Expansion.try_get(Drv(Exp), t.word))
+              && Option.is_none(Form.Expansion.try_get(Exp, t.word))
+            ),
+            deciders,
+          )
+        | E =>
           switch (tokens) {
           | [{ word: "hint", _ } as t, ...rest] => (
               words_in(["test"], rest),
@@ -873,11 +987,11 @@ let split_tokens = (case: case): list((string, string)) =>
     )
   );
 
-/* `typ` typed before a complete `fun` form is not joined with it, as that
+/* `typ` before a complete `fun`, or `pa` before `use`, stays separate as joining
    would take the form apart. */
 let keyword_before_form = (case: case): bool =>
   List.exists(split_tokens(case), ~f=((_, right)) =>
-    String.equal(right, "fun")
+    String.equal(right, "fun") || String.equal(right, "use")
   );
 
 /* `type t = a in 1` as a module's item is a definition with a stray `in`, or an
@@ -917,7 +1031,7 @@ let definition_with_in_as_item = (case: case): bool =>
 
 type exception_ = {
   name: string,
-  covers: case => bool,
+  covers: (case, difference) => bool,
   /* When it shows. All that it can do is that some token is read otherwise. */
   shows: list(stage),
   /* The smallest that differ, and how. */
@@ -944,6 +1058,103 @@ let node = (kind, form, parts): tree => {
 };
 let leaf = (kind, text) => Node(kind, [Text(text)]);
 
+/* Read each template with its holes filled by leaves. Checking the resulting
+   tiles catches a forgotten sort even when another sort spells it identically. */
+let samples = kind => {
+  let fill = template => {
+    let parts =
+      String.split(template, ~on='%')
+      |> List.drop(_, 1)
+      |> List.map(~f=s => {
+           let k = kind_of_letter(s.[0]);
+           leaf(k, List.hd_exn(leaves(k)));
+         });
+    text_of(node(kind, template, parts));
+  };
+  leaves(kind) @ List.map(forms(kind), ~f=fill);
+};
+
+let generated_tiles = () =>
+  List.concat_map(
+    [
+      (E, Sort.Exp),
+      (P, Pat),
+      (T, Typ),
+      (TP, TPat),
+      (M, Mod),
+      (S, Sig),
+      (DE, Drv(Exp)),
+      (DT, Drv(Typ)),
+      (DP, Drv(Pat)),
+    ],
+    ~f=((kind, root)) =>
+    List.concat_map(samples(kind), ~f=text =>
+      Parser.to_segment(text, ~root) |> Option.value_exn |> readings
+    )
+  );
+
+/* Only typed syntax. The non-expanding derivation forms have no
+   keystroke that makes their delimiters into a single tile. */
+let excluded = (family: Form.family, sort: Sort.t) =>
+  switch (family, sort) {
+  | (Subst, Drv(Exp | Typ)) /* [ opens a list */
+  | (Glb, Drv(Typ)) /* glb and ( are two tokens */
+  | (Parens, Drv(Prop)) => true /* of_prop takes Drv(Exp) */
+  | _ => false
+  };
+
+let internal = (atom: Form.atomic_form) =>
+  switch (atom) {
+  | ImplicitHoleMarker /* serialized operand hole */
+  | ConcaveHoleMarker /* serialized operator hole */
+  | InfixDelimiterPrefix /* temporary mold of a partial delimiter */
+  | ProjectorInvoke => true /* editor trigger, exercised by projected */
+  | _ => false
+  };
+
+let missing_atoms = missing =>
+  List.concat_map(
+    Form.all_of_atomic_form,
+    ~f=atom => {
+      let (accepts, molds) = Form.get_atomic_form(atom);
+      let matches = (form: Form.t) =>
+        switch (form) {
+        | Tok(word) => accepts(word)
+        | Compound(_)
+        | TokInfix(_) => false
+        };
+      internal(atom)
+        ? []
+        : List.concat_map(molds, ~f=(mold: Mold.t) =>
+            missing(Form.show_atomic_form(atom), mold.out, matches)
+          );
+    },
+  );
+
+let check_forms = () => {
+  let tiles = generated_tiles();
+  let missing = (name, sort, matches) =>
+    List.exists(tiles, ~f=((_, (form, s, _))) =>
+      Sort.equal(s, sort) && matches(form)
+    )
+      ? [] : [name ++ " at " ++ Sort.show(sort)];
+  let compounds =
+    List.concat_map(Form.forms, ~f=((family, def: Form.def)) =>
+      excluded(family, def.mold.out)
+        ? []
+        : missing(
+            Form.show_family(family),
+            def.mold.out,
+            Form.equal(Compound(family)),
+          )
+    );
+  Alcotest.(check(list(string)))(
+    "forms missing from typing orders",
+    [],
+    compounds @ missing_atoms(missing),
+  );
+};
+
 /* `ranks` are the pieces' places in the order of entering, from 1. */
 let example = (~entry=Typed, ~retyped=0, tree, pieces, ranks): case => {
   let n = String.length(text_of(tree));
@@ -966,12 +1177,63 @@ let example = (~entry=Typed, ~retyped=0, tree, pieces, ranks): case => {
   };
 };
 
+let in_segment = (covers, case, difference) =>
+  switch (difference) {
+  | In_segment(_) => covers(case)
+  | _ => false
+  };
+
 let known_exceptions: list(exception_) = [
   {
+    /* An empty pair may stay two delimiters with a hole between them,
+       and a decimal point can join just one of its two numbers. Check the
+       token boundary itself, independently of the source form. */
+
+    name: "a literal entered as separate tokens",
+    covers: (_, difference) =>
+      switch (difference) {
+      | Split_atom(_) => true
+      | _ => false
+      },
+    shows: [Entering, Retyping],
+    examples: [
+      (
+        example(leaf(E, "1.2"), ["1", ".2"], [2, 1]),
+        (Entering, Split_atom("1.2")),
+      ),
+      (
+        example(leaf(E, "(())"), ["((", ")", ")"], [1, 3, 2]),
+        (Entering, Split_atom("()")),
+      ),
+      (
+        example(~retyped=2, leaf(E, "(())"), ["(())"], [1]),
+        (Retyping, Split_atom("()")),
+      ),
+    ],
+  },
+  {
     name: "chosen when typed (2888/F18)",
-    covers: chosen_when_typed,
+    covers: in_segment(chosen_when_typed),
     shows: [Entering],
     examples: [
+      (
+        example(
+          node(
+            E,
+            "of_jdmt %d end",
+            [
+              node(
+                DE,
+                "consistent %u ~ %u",
+                [leaf(DT, "a"), leaf(DT, "a")],
+              ),
+            ],
+          ),
+          ["of_jdmt ", "consistent a ~ a end"],
+          [2, 1],
+        ),
+        (Entering, In_segment("consistent")),
+      ),
       (
         example(
           node(
@@ -1027,7 +1289,7 @@ let known_exceptions: list(exception_) = [
   },
   {
     name: "a delimiter taken by another form",
-    covers: delimiter_taken,
+    covers: in_segment(delimiter_taken),
     shows: [Entering],
     examples: [
       (
@@ -1095,7 +1357,7 @@ let known_exceptions: list(exception_) = [
   },
   {
     name: "a delimiter taken when one is deleted",
-    covers: delimiter_taken_when_deleted,
+    covers: in_segment(delimiter_taken_when_deleted),
     shows: [Retyping],
     examples: [
       (
@@ -1115,7 +1377,7 @@ let known_exceptions: list(exception_) = [
   },
   {
     name: "the start of a keyword before a whole form",
-    covers: keyword_before_form,
+    covers: in_segment(keyword_before_form),
     shows: [Entering],
     examples: [
       (
@@ -1130,7 +1392,7 @@ let known_exceptions: list(exception_) = [
   },
   {
     name: "a definition with an `in` as a module's item",
-    covers: definition_with_in_as_item,
+    covers: in_segment(definition_with_in_as_item),
     shows: [Entering, Retyping],
     examples: [
       (
@@ -1163,15 +1425,9 @@ let known_exceptions: list(exception_) = [
 
 /* Whether an exception covers the case, and it fails as that one does. */
 let excused = (case: case, (stage, difference)): bool =>
-  switch (difference) {
-  | In_segment(_) =>
-    List.exists(known_exceptions, ~f=({ covers, shows, _ }) =>
-      List.mem(shows, stage, ~equal=Poly.equal) && covers(case)
-    )
-  | In_text
-  | In_term
-  | Raised(_) => false
-  };
+  List.exists(known_exceptions, ~f=({ covers, shows, _ }) =>
+    List.mem(shows, stage, ~equal=Poly.equal) && covers(case, difference)
+  );
 
 /* --- The check --- */
 
@@ -1258,7 +1514,11 @@ let example_case = ({ name, covers, examples, _ }: exception_) =>
       examples,
       ~f=((example, failure)) => {
         let shown = show_case(example);
-        Alcotest.(check(bool))("covered: " ++ shown, true, covers(example));
+        Alcotest.(check(bool))(
+          "covered: " ++ shown,
+          true,
+          covers(example, snd(failure)),
+        );
         Alcotest.(check(option(string)))(
           "fails so, or strike it from the exceptions if it does not: "
           ++ shown,
@@ -1686,7 +1946,26 @@ let reads_otherwise = (~before: string, edit, text, z): bool => {
        ),
      )
   && !may
-  && Option.is_some(difference(text, read, z));
+  && Option.is_some(
+       difference(
+         ~except=
+           fun
+           /* Like chosen_when_typed: a test entered before its hint already
+              owns the end. Only the incomplete hint may differ here. */
+           | (
+               ("hint", (Compound(HintedTest), _, [0, 1, 2])),
+               ("hint", (Compound(HintedTest), _, [0])),
+             ) =>
+             switch (edit) {
+             | Type(_, "hint ") => true
+             | _ => false
+             }
+           | _ => false,
+         text,
+         read,
+         z,
+       ),
+     );
 };
 
 /* After each key, and as the caret leaves the place, which takes what was
@@ -1820,10 +2099,11 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
     };
   };
   let* tree = int_bound(size) >>= gen_tree(E);
-  /* No quoted label: an edit in one is an edit of its quotes (see `at`). */
+  /* No quoted label or string: an edit in one is an edit of its quotes (see `at`). */
   let tokens =
     text_of(tree)
     |> String.substr_replace_all(~pattern="`a-b`", ~with_="c")
+    |> String.substr_replace_all(~pattern={|"b"|}, ~with_="b")
     |> tokens_of;
   let* times = int_bound(2);
   let* tokens =
@@ -2251,6 +2531,7 @@ let changed_words =
     ("let x = 1 in x", "let", "lett"),
     ("let x = 1 in x", "let", "le"),
     ("type t = Int in 1", "type", "types"),
+    ("module M : T.a = 1 in 1", "module", "modules"),
     ("module M = {let x = 1} in M.x", "module", "modules"),
     ("fun x -> x", "fun", "fund"),
     ("fix x -> x", "fix", "fixe"),
@@ -2271,11 +2552,17 @@ let gen_change = (~size): QCheck.Gen.t((tree, change)) => {
     let* tree = int_bound(size) >>= gen_tree(E);
     let text = text_of(tree);
     let words =
-      tokens_of(text)
-      |> List.folding_map(~init=0, ~f=(start, t) =>
-           (start + String.length(t), (start, t))
+      /* Change a whole token. The two brackets of () and the digits
+         of a float are no more separate words than the letters of a name. */
+      tokens_in(read_whole(text))
+      |> List.folding_map(
+           ~init=0,
+           ~f=(pos, t) => {
+             let start = String.substr_index_exn(~pos, text, ~pattern=t);
+             (start + String.length(t), (start, t));
+           },
          )
-      |> List.filter(~f=((start, t)) =>
+      |> List.filter(~f=((_, t)) =>
            delimiter
              ? !List.is_empty(replacements(t))
              : (Char.is_lowercase(t.[0]) || Char.equal(t.[0], '1'))
@@ -2285,11 +2572,6 @@ let gen_change = (~size): QCheck.Gen.t((tree, change)) => {
                       t,
                       ~equal=String.equal,
                     )
-               && String.count(
-                    String.prefix(text, start),
-                    ~f=Char.equal('`'),
-                  )
-               % 2 == 0
          );
     /* A known exception, in whatever order. */
     if (List.is_empty(words) || has_definition_with_in_as_item(tree)) {
@@ -2331,7 +2613,7 @@ let gen_change = (~size): QCheck.Gen.t((tree, change)) => {
    `f @< rec t -> a -> a >`, with `fun` for the `t`. */
 let delimiter_taken_for_word = (tree, { at, _ }: change, difference): bool =>
   switch (difference) {
-  | Some(In_text | In_term | Raised(_)) => false
+  | Some(In_text | In_term | Raised(_) | Split_atom(_)) => false
   | None => true
   | Some(In_segment(_)) =>
     let forms =
@@ -3143,6 +3425,10 @@ let typed_last = [
 ];
 
 let tests = [
+  (
+    "Typing Order: Forms",
+    [Alcotest.test_case("all forms by sort", `Slow, check_forms)],
+  ),
   (
     "Typing Order: Edits",
     [
