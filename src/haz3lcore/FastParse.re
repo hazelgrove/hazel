@@ -71,6 +71,7 @@ let lex_with_gaps = (src: string): option(lexed) => {
           ),
         for_menhir: List.rev(for_menhir^),
       })
+    /* Keep the original spelling of every non-EOF token for the weave. */
     | _ =>
       let start = Lexing.lexeme_start(lexbuf);
       let stop = Lexing.lexeme_end(lexbuf);

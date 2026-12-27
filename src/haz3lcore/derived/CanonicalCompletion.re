@@ -1974,7 +1974,15 @@ let rec complete_segment =
       } else {
         [];
       }
-    | _ => []
+    | Pat
+    | Typ
+    | TPat
+    | Rul
+    | Mod
+    | Sig
+    | MPat
+    | Label
+    | Drv(_) => []
     };
   let partitioned =
     partitioned
@@ -2274,11 +2282,19 @@ let rec complete_segment =
       verify_holes(~input=seg, ~completed=completed_seg, insertions);
     /* materialization can capture still-broken remnants into the new
        tile's children; recurse until nothing incomplete remains */
-    let remaining = Segment.incomplete_tiles_deep(completed_seg);
-    if (Option.is_none(only_tile)
-        && !List.is_empty(remaining)
-        && List.length(remaining)
-        < List.length(Segment.incomplete_tiles_deep(seg))) {
+    let remaining =
+      Option.is_some(only_tile)
+        ? [] : Segment.incomplete_tiles_deep(completed_seg);
+    let retry =
+      if (List.is_empty(remaining)) {
+        None;
+      } else {
+        /* Keep the original tiles for projecting later-pass anchors. */
+        let before = Segment.incomplete_tiles_deep(seg);
+        List.length(remaining) < List.length(before) ? Some(before) : None;
+      };
+    switch (retry) {
+    | Some(was_incomplete) =>
       let rest =
         complete_segment_deep(~use_indent_heuristic, ~sort, completed_seg);
       /* later-pass anchors reference intermediate material the buffer
@@ -2300,7 +2316,6 @@ let rec complete_segment =
           );
         /* a completed tile measures as its visible remnant: anchor
            from it only on the side where its visible shard sits */
-        let was_incomplete = Segment.incomplete_tiles_deep(seg);
         let all_ids = ids_deep(seg);
         let edge_ok = (~right: bool, id: Id.t) =>
           List.find(~f=(t: Tile.t) => Id.equal(t.id, id), was_incomplete)
@@ -2396,12 +2411,11 @@ let rec complete_segment =
         shard_records: shard_records @ rest.shard_records,
         insertions: coalesce_insertions(insertions @ rest_insertions),
       };
-    } else {
-      {
+    | None => {
         completed_seg,
         shard_records,
         insertions,
-      };
+      }
     };
   };
 }
