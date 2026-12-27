@@ -1240,6 +1240,10 @@ let leave_out_poly =
   );
 };
 
+let shown_type = (~of_constructor=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  leave_out_poly(~of_constructor?, ctx, ty)
+  |> Option.value_map(~default=ty, ~f=snd);
+
 /* Of an implicit `poly` with the binders [tp]. */
 let reads_the_same_without_poly = (ctx: Ctx.t, tp: TPat.t, body: Typ.t): bool =>
   !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))

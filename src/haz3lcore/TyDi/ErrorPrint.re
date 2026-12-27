@@ -45,14 +45,12 @@ module Print = {
      tuples, etc.); an unknown type or type hole is shown as "?". An outermost
      `poly` that nobody wrote is left out, as in the inspector. */
   let typ_among = (ctx: Ctx.t, together: list(Typ.t), ty: Typ.t): string => {
-    let ty =
-      ImplicitQuantification.leave_out_poly(ctx, ty)
-      |> Option.value_map(~default=ty, ~f=snd);
+    let shown_type = ImplicitQuantification.shown_type(ctx);
     let (segment, shown) =
       TypToSegment.typ_to_segment_shown(
         ~settings=typ_settings,
-        ~show=Typ.show_vars_in(~ctx, together),
-        ty,
+        ~show=Typ.show_vars_in(~ctx, List.map(together, ~f=shown_type)),
+        shown_type(ty),
       );
     let tagged: ZipperBase.MapPiece.updater =
       fun
@@ -79,8 +77,7 @@ module Print = {
     |> seg(~holes="?");
   };
 
-  let typ_in = (ctx: Ctx.t, ty: Typ.t): string =>
-    typ_among(ctx, [ty], ty);
+  let typ_in = (ctx: Ctx.t, ty: Typ.t): string => typ_among(ctx, [ty], ty);
   let typ = typ_in(Ctx.empty);
 };
 

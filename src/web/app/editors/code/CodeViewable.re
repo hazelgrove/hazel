@@ -55,15 +55,25 @@ let view_typ_shown =
       ~settings: ExpToSegment.Settings.t,
       ~ctx: Language.Ctx.t,
       ~together: list(Language.Typ.t),
+      ~beside: Lazy.t(list(Language.Typ.t))=lazy([]),
       ~link: Id.t => list(Virtual_dom.Vdom.Attr.t)=_ => [],
       ~left_out: list(Language.TyVar.t),
       typ: Language.Typ.t,
     )
     : Node.t => {
+  let shown_types = tys =>
+    globals.settings.core.show_implicit_quantifiers
+      ? tys
+      : List.map(tys, ~f=Language.ImplicitQuantification.shown_type(ctx));
   let (segment, vars) =
     TypToSegment.typ_to_segment_shown(
       ~settings,
-      ~show=Language.Typ.show_vars_in(~ctx, together),
+      ~show=
+        Language.Typ.show_vars_in(
+          ~ctx,
+          ~beside=Lazy.map(beside, ~f=shown_types),
+          shown_types(together),
+        ),
       typ,
     );
   let after_tag = tag => [
@@ -87,7 +97,7 @@ let view_typ_shown =
       Some({
         attrs: Option.value_map(site, ~default=[], ~f=link) @ explain,
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
-      })
+      });
     };
   view_segment(~extras, ~globals, segment);
 };
@@ -166,6 +176,7 @@ let view_typ =
       ~globals: Globals.t,
       ~settings: ExpToSegment.Settings.t,
       ~ctx: option(Language.Ctx.t)=?,
+      ~beside=?,
       ~of_constructor=false,
       typ: Language.Typ.t,
     ) => {
@@ -186,6 +197,7 @@ let view_typ =
             ~settings,
             ~ctx=inner,
             ~together=[typ],
+            ~beside?,
             ~left_out,
             plain_typ,
           )

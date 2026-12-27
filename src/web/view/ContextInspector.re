@@ -12,9 +12,33 @@ let alias_view = (s: string): Node.t =>
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
-/* [ctx]: the context that the panel shows, which [entry] is in. */
+/* The types that the panel shows of these entries, in whose rows a name is to
+   mean one variable. */
+let types_of = (ctx: Language.Ctx.t, entries: list(Language.Ctx.entry)) =>
+  lazy(
+    List.filter_map(entries, ~f=entry =>
+      switch (entry) {
+      | VarEntry({ typ, _ })
+      | LivelitEntry({ expansion_t: typ, _ })
+      | TVarEntry({ kind: Singleton(typ), _ }) => Some(typ)
+      | ConstructorEntry({ typ, _ }) =>
+        Some(
+          Language.ImplicitQuantification.shown_type(
+            ~of_constructor=true,
+            ctx,
+            typ,
+          ),
+        )
+      | TVarEntry({ kind: Abstract | Called(_), _ }) => None
+      }
+    )
+  );
+
+/* [ctx]: the context that the panel shows, which [entry] is in. [beside]: the
+   types in all its rows. */
 let context_entry_view =
-    (~globals, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry): Node.t => {
+    (~globals, ~ctx: Language.Ctx.t, ~beside, entry: Language.Ctx.entry)
+    : Node.t => {
   let view_type = (~ctx=ctx, ~of_constructor=false, ty) =>
     CodeViewable.view_typ(
       ~globals,
@@ -36,6 +60,7 @@ let context_entry_view =
         project_tables: false,
       },
       ~ctx,
+      ~beside,
       ~of_constructor,
       ty,
     );
@@ -156,28 +181,21 @@ let context_entry_view =
   };
 };
 
-let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
-  div_c(
-    "context-inspector",
-    List.map(
-      ~f=context_entry_view(~globals, ~ctx),
+let ctx_sorts_view = (~globals, ctx: Language.Ctx.t): list(Node.t) => {
+  let entries =
+    (
       ctx
       |> Language.Ctx.filter_shadowed
       |> Language.Ctx.filter_stepper_filter_variables
-      |> (x => x.entries)
-      |> List.rev,
-    ),
-  );
-
-let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) => {
-  let ctx = Language.Info.ctx_of(ci);
-  ctx
-  |> Language.Ctx.filter_shadowed
-  |> Language.Ctx.filter_stepper_filter_variables
-  |> (x => x.entries)
-  |> List.rev
-  |> List.map(~f=context_entry_view(~globals, ~ctx));
+    ).
+      entries
+    |> List.rev;
+  let beside = types_of(ctx, entries);
+  List.map(entries, ~f=context_entry_view(~globals, ~ctx, ~beside));
 };
+
+let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
+  div_c("context-inspector", ctx_sorts_view(~globals, ctx));
 
 let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
   let clss =
@@ -187,7 +205,7 @@ let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t =>
     );
   switch (ci) {
   | Some(ci) when globals.settings.context_inspector =>
-    div(~attrs=[clss], ctx_sorts_view(~globals, ci))
+    div(~attrs=[clss], ctx_sorts_view(~globals, Language.Info.ctx_of(ci)))
   | _ => div([])
   };
 };

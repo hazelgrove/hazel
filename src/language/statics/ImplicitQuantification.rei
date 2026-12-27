@@ -149,6 +149,9 @@ let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
 let leave_out_poly:
   (~of_constructor: bool=?, Ctx.t, Typ.t) => option((list(TyVar.t), Typ.t));
 
+/* The type without that `poly`, if it has one. */
+let shown_type: (~of_constructor: bool=?, Ctx.t, Typ.t) => Typ.t;
+
 /* A type as text that is read again: as it is displayed (Typ.as_displayed),
    without an outermost implicit `poly` where the rest reads as the same type.
    That is so if the names that rule 1 would quantify in it, in [ctx], where the

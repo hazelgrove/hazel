@@ -247,6 +247,7 @@ let view_type =
         ~globals,
         ~settings=code_view_settings,
         ~together=Option.value(together, ~default=[typ]),
+        ~beside=lazy([]),
         ~link,
       ),
     typ,
@@ -570,7 +571,7 @@ let common_ok_view =
         view_type(~together=[syn, ana], syn),
         text("inconsistent with expected type"),
         view_type(~together=[syn, ana], ana),
-      ];
+      ]
     | (_, Ana(InternallyInconsistent({ ana, nomeet: tys }))) =>
       [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
@@ -579,7 +580,7 @@ let common_ok_view =
              ~sep=text(","),
            ),
       ]
-      @ [text("but consistent with expected"), view_type(ana)];
+      @ [text("but consistent with expected"), view_type(ana)]
     }
   )
   @ (
@@ -596,7 +597,10 @@ let underdetermined_typ_view =
   switch (underdetermined) {
   | ProdExtensionUnderdetermined(tys) => [
       text("Cannot determine type of product extension with argument types:"),
-      ...List.intersperse(List.map(~f=view_type, tys), ~sep=text(",")),
+      ...List.intersperse(
+           List.map(~f=ty => view_type(~together=tys, ty), tys),
+           ~sep=text(","),
+         ),
     ]
   | ProdProjectionMissingLabel(label, labels) => [
       span([

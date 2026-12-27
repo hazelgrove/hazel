@@ -323,6 +323,26 @@ let tests = (
           |> kinds_of_tag,
         );
         check(
+          list(string),
+          "and one that nothing binds",
+          ["f:a' -> b'' -> a'", "y:b'"],
+          types_at(
+            "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
+            ~at="z",
+            ["f:", "y:"],
+          ),
+        );
+        check(
+          list(string),
+          "two of one name",
+          ["x:a'", "y:a''"],
+          types_at(
+            "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in let z = 1 in z in 1 in f",
+            ~at="z",
+            ["x:", "y:"],
+          ),
+        );
+        check(
           bool,
           "one that a written typfun binds",
           true,

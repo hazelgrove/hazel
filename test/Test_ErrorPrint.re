@@ -655,6 +655,10 @@ let tests = [
             "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
             "Expecting elements to have consistent types but got types: a -> a, ? -> ?",
           );
+          says(
+            "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in h(x) in 1 in f",
+            "Expecting type a' but got inconsistent type a''",
+          );
           check_has(
             "(typfun a -> fun (x : a) -> x)(1)",
             "The polymorphic value needs a type argument, e.g. e@<Int>",

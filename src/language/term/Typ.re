@@ -1848,7 +1848,8 @@ type var_occurrence = {
 
 /* show_vars_in, for types in the form they are displayed in. */
 let show_vars_in_displayed =
-    (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
+    (~ctx: Ctx.t=Ctx.empty, ~beside: Lazy.t(list(t)), tys: list(t))
+    : (t => (t, Id.Map.t(shown_var))) => {
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
   /* The names in the types that nothing binds. */
@@ -2000,35 +2001,37 @@ let show_vars_in_displayed =
       )
       |> ignore
     );
-  let in_all_types = lazy(List.concat_map(tys, ~f=occurrences(ctx)));
+  let in_all_types =
+    lazy(List.concat_map(Lazy.force(beside) @ tys, ~f=occurrences(ctx)));
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. */
-  let site_tag = {
-    let tagged =
-      Lazy.force(in_all_types)
-      |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
-           switch (bound_at) {
-           | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
-             Some((TyVar.written(var), id))
-           | Some(_)
-           | None => None
-           }
-         )
-      |> List.dedup_and_sort(~compare=((_, id), (_, id')) =>
-           Id.compare(id, id')
-         );
-    let start = (len, id) => String.prefix(Id.to_string(id), len);
-    let tells_apart = len =>
-      !
-        List.contains_dup(
-          List.map(tagged, ~f=((written, id)) =>
-            written ++ "~" ++ start(len, id)
-          ),
-          ~compare=String.compare,
-        );
-    let rec from = len => tells_apart(len) ? len : from(len + 1);
-    start(from(3));
-  };
+  let site_tag =
+    lazy({
+      let tagged =
+        Lazy.force(in_all_types)
+        |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
+             switch (bound_at) {
+             | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
+               Some((TyVar.written(var), id))
+             | Some(_)
+             | None => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=((_, id), (_, id')) =>
+             Id.compare(id, id')
+           );
+      let start = (len, id) => String.prefix(Id.to_string(id), len);
+      let tells_apart = len =>
+        !
+          List.contains_dup(
+            List.map(tagged, ~f=((written, id)) =>
+              written ++ "~" ++ start(len, id)
+            ),
+            ~compare=String.compare,
+          );
+      let rec from = len => tells_apart(len) ? len : from(len + 1);
+      start(from(3));
+    });
   /* How each of a type's variables shows, [site] giving where the program
      binds what the type or ctx binds under an id. */
   let show =
@@ -2059,11 +2062,30 @@ let show_vars_in_displayed =
       is_taken(written ++ tag)
       || List.mem(given, written ++ tag, ~equal=String.equal)
         ? free_tag(written, given, tag ++ "'") : tag;
-    /* The tag of each shadowed binding with no site. */
+    let has_primes = occurrence =>
+      occurrence.shadowed && Option.is_none(site_of(occurrence));
+    /* What a type does not bind itself is one variable in all the types shown
+       together, by its id in ctx. A binder in a type is not: its id can have been
+       lost, and then differs each time it is shown (minted). */
+    let is_from_outside = ({ var, bound_at, _ }) =>
+      Option.equal(Id.equal, bound_at, Ctx.lookup_tvar_id(ctx, var));
+    /* The tag of each shadowed binding with no site: first of those that all the
+       types share, so that they have the same tag in each and no two have one
+       (what ctx binds before what nothing does), and then of those of this type. */
+    let primed =
+      List.exists(occurrences, ~f=has_primes)
+        ? {
+          let (of_ctx, free) =
+            List.filter(Lazy.force(in_all_types), ~f=is_from_outside)
+            |> List.partition_tf(~f=({ bound_at, _ }) =>
+                 Option.is_some(bound_at)
+               );
+          of_ctx @ free @ occurrences;
+        }
+        : [];
     let primes =
-      List.fold(occurrences, ~init=[], ~f=(primes, occurrence) =>
-        !occurrence.shadowed
-        || Option.is_some(site_of(occurrence))
+      List.fold(primed, ~init=[], ~f=(primes, occurrence) =>
+        !has_primes(occurrence)
         || List.Assoc.mem(primes, binding(occurrence), ~equal=same_binding)
           ? primes
           : [
@@ -2092,7 +2114,7 @@ let show_vars_in_displayed =
             tag:
               switch (occurrence.shadowed, site) {
               | (false, Some(_) | None) => None
-              | (true, Some(id)) => Some("~" ++ site_tag(id))
+              | (true, Some(id)) => Some("~" ++ Lazy.force(site_tag, id))
               | (true, None) =>
                 List.Assoc.find(
                   primes,
@@ -3164,10 +3186,17 @@ let as_displayed = (ty: t): t =>
    under a binder that shadows it, and as both steps repeat nodes, each copy of
    which is to have ids of its own. */
 let show_vars_in =
-    (~ctx: option(Ctx.t)=?, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
+    (~ctx: option(Ctx.t)=?, ~beside=lazy([]), tys: list(t))
+    : (t => (t, Id.Map.t(shown_var))) => {
   let among = List.map(tys, ~f=as_displayed);
+  let beside =
+    Lazy.map(beside, ~f=List.map(~f=ty => cut_to_show(as_displayed(ty))));
   let show =
-    show_vars_in_displayed(~ctx?, List.map(among, ~f=cut_to_show(~among)));
+    show_vars_in_displayed(
+      ~ctx?,
+      ~beside,
+      List.map(among, ~f=cut_to_show(~among)),
+    );
   ty => show(cut_to_show(~among, as_displayed(ty)));
 };
 

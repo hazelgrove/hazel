@@ -493,11 +493,7 @@ let tests = (
         let id = "let id : a -> a = fun x -> x in ";
         List.iter(
           [
-            (
-              id ++ "id(1)",
-              "id",
-              "id needs a type argument, e.g. id@<Int>",
-            ),
+            (id ++ "id(1)", "id", "id needs a type argument, e.g. id@<Int>"),
             (
               id ++ "let g : Int -> Int = id in g",
               "id",

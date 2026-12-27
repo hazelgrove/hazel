@@ -19,7 +19,7 @@ let view_segment:
   ) =>
   Util.WebUtil.Node.t;
 /* View a type where [~ctx] is in scope, among the types shown with it
-   ([~together]): a type variable whose written name would mean another
+   ([~together]), and near it ([~beside], as the rows of a list): a type variable whose written name would mean another
    binding there is tagged (Typ.show_vars_in), and one that the program binds
    gets the attributes that [~link] gives for its site. [~left_out]: the
    variables of a `poly` that is left out of the type: one that is tagged has a
@@ -30,6 +30,7 @@ let view_typ_shown:
     ~settings: Haz3lcore.ExpToSegment.Settings.t,
     ~ctx: Language.Ctx.t,
     ~together: list(Language.Typ.t),
+    ~beside: Lazy.t(list(Language.Typ.t))=?,
     ~link: Util.Id.t => list(Virtual_dom.Vdom.Attr.t)=?,
     ~left_out: list(Language.TyVar.t),
     Language.Typ.t
@@ -62,6 +63,7 @@ let view_typ:
     ~globals: Globals.t,
     ~settings: Haz3lcore.ExpToSegment.Settings.t,
     ~ctx: Language.Ctx.t=?,
+    ~beside: Lazy.t(list(Language.Typ.t))=?,
     ~of_constructor: bool=?,
     Language.Typ.t
   ) =>

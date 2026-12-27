@@ -353,8 +353,13 @@ let cut_mark: TyVar.t;
    of its own, in place of the temporary id, Id.invalid, as
    replace_temp gives them, and of ids an earlier node holds, as
    uniquify_ids does: the function returns the type with them, which the
-   map names. */
-let show_vars_in: (~ctx: Ctx.t=?, list(t), t) => (t, Id.Map.t(shown_var));
+   map names. No two variables of ctx look alike in [tys], nor one of them and one
+   that nothing binds. [beside]: types that are shown near them, each by itself,
+   as the rows of the context panel: they are not cut at one level, but their
+   variables are told apart as well, alike for each of them. */
+let show_vars_in:
+  (~ctx: Ctx.t=?, ~beside: Lazy.t(list(t))=?, list(t), t) =>
+  (t, Id.Map.t(shown_var));
 
 /* The variable a type is, if it is one. */
 let var_of: t => option(TyVar.t);
