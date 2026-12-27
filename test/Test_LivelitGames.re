@@ -26,12 +26,26 @@ let read = (file: string): string => {
   In_channel.read_all(path);
 };
 
+/* The program's term, read at once (FastParse), as a slide is. If it
+   cannot be, this fails with why, and does not fall back on typing the
+   text, which is quadratic in its length and runs past the timeout on a
+   program this long. */
+let term = (text: string): Exp.t =>
+  switch (
+    FastParse.parsed_of_text(
+      ~materialize=Triggers.invoked_projector,
+      ~collect_refractors=true,
+      ~root=Exp,
+      ParsedCorpus.normalize(text),
+    )
+  ) {
+  | Ok({ segment, _ }) =>
+    MakeTerm.from_zip_for_sem(Zipper.unzip(segment), ~root=Exp).term
+  | Error(why) => fail("the program does not read at once: " ++ why)
+  };
+
 let errors = (text: string): list(string) =>
-  ErrorPrint.all(
-    Test_Statics_Prelude.statics_unchecked(
-      AtOnce.exp(ParsedCorpus.normalize(text)),
-    ),
-  )
+  ErrorPrint.all(Test_Statics_Prelude.statics_unchecked(term(text)))
   |> List.dedup_and_sort(~compare=String.compare);
 
 let program_checks = (file, ()) =>
