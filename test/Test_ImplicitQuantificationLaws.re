@@ -1586,8 +1586,11 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
   );
 };
 
-/* Of the variables that the types do not bind themselves, no two look alike. For
-   one that a type binds, the binder says which it is, or its site. */
+/* Two variables that something in scope or a written binder tells apart never
+   look alike. The variables of two left-out quantifiers may: each type is read by
+   itself, and what nothing binds is quantified at its colon, so `a -> a` beside
+   `a -> Int` is right. Here two such are one variable, as they have one name. For
+   one that a type binds itself, the binder says which it is, or its site. */
 let none_alike = (uses: list(shown_use)): bool => {
   let looks = Hashtbl.Poly.create();
   List.for_all(uses, ~f=({ is_free, shown: { var, written, tag, _ } }) =>
@@ -1775,7 +1778,7 @@ let tests = (
     ),
     law(
       ~quick=1,
-      "two type variables that are shown together never look alike",
+      "two type variables that something in scope or a written binder tells apart never look alike",
       ~ill=false,
       p =>
       List.for_all([p.implicit, p.explicit], ~f=text =>
