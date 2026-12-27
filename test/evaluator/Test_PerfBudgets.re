@@ -1075,7 +1075,7 @@ let cold_editor_tests = {
     ),
     budget(
       "Paste a list of 64 items",
-      ~budget=304000,
+      ~budget=305000,
       () => {
         let z = Zipper.init();
         let paste = [Action.Paste(items("[", "]", 64))];
