@@ -284,6 +284,31 @@ let long = c => String.make(100, c);
 let tests = (
   "Parser: pieces read as the whole",
   [
+    same(
+      "a probe on a sum before multiplication",
+      ~min_segment_size=1,
+      "^^probe(a +) ^^fold() * ",
+    ),
+    same(
+      "a probe in a derivation before an arrow",
+      ~root=Drv(Exp),
+      ~min_segment_size=1,
+      "^^probe(a +) ^^fold() -> ",
+    ),
+    Alcotest.test_case(
+      "a long program with probes is cut",
+      `Quick,
+      () => {
+        let text =
+          String.concat(List.init(20, ~f=_ => "let x = ^^probe(a + b) in "))
+          ++ "x";
+        let pieces =
+          Option.value_exn(Haz3lcore.Parser.to_pieces(text, ~root=Exp));
+        let count = List.count(pieces, ~f=p => !List.is_empty(p));
+        Printf.printf("pieces with probes: %d\n", count);
+        Alcotest.(check(bool))("several pieces", true, count > 1);
+      },
+    ),
     same("an unclosed string", "\"" ++ long('a') ++ "\n + b"),
     same("an unclosed label", "`" ++ long('a') ++ "\n + b"),
     same(
