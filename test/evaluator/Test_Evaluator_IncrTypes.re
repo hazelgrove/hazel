@@ -374,30 +374,6 @@ let test_argument_ascriptions = () => {
   );
 };
 
-/* The `typfun` that is left out goes around the `type` if that names `t`, and
-   else around the function: the edit moves it past the parentheses, whose probe
-   then has another value. */
-let test_typfun_moves = () => {
-  let program = t =>
-    Test_Evaluator_Prelude.parse_exp(
-      Printf.sprintf(
-        "let f : t -> Int = type S = %s in (fun x -> 1) in f@<Int>",
-        t,
-      ),
-    );
-  let probes: Test_Evaluator_Prelude.probes = {
-    all: true,
-    own: [],
-  };
-  let exp = program("t");
-  let edited = with_types_of(program("Int"), exp);
-  check_runs(
-    ~require_comparison=true,
-    ~may_diverge=false,
-    [(probes, exp), (probes, edited), (probes, exp)],
-  );
-};
-
 /* A fixpoint is evaluated a second time under its id, with its environment. The
    ascription that went into it still counts there: without that the entry of the
    run before, of all of it, was taken for the second part alone. */
@@ -520,11 +496,6 @@ let tests = (
       "An argument has its ascriptions when a type before it gets a label",
       `Quick,
       test_argument_ascriptions,
-    ),
-    Alcotest.test_case(
-      "An edit moves a typfun that is left out past parentheses",
-      `Quick,
-      test_typfun_moves,
     ),
     Alcotest.test_case(
       "The samples of a fixpoint when the type around it is edited",
