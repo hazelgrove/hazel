@@ -1596,6 +1596,7 @@ let item_view = (ci: Info.t) =>
   | Some(mark) =>
     switch (ci) {
     | InfoMPat(_) => div_err([text("Invalid module name")])
+    /* The command line's messages cover every mark on every other kind of info. */
     | _ =>
       div_err([text(Haz3lcore.ErrorPrint.string_of_marks(ci, [mark]))])
     }
