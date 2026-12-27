@@ -104,6 +104,9 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
     | Unlabeled(_) => false
     };
   switch (change, t.term) {
+  /* The type that a list carries, which nobody wrote (see ListLit in
+     Grammar.re). A `?` that is written is a hole. */
+  | (_, Unknown(SynSwitch)) => None
   | (Write(text), _) =>
     switch (parse("? : " ++ text).term) {
     | Asc(_, { term, _ }) => with_term(term)
@@ -196,25 +199,35 @@ type place =
   /* of a type application */
   | Type_argument;
 
-/* List nodes carry a type that was never written. Visit just the operands
-   there, including any annotations they contain. */
-let rec operands = (~f_typ=?, ~f_label=?, continue, e: Exp.t): Exp.t => {
-  let go = e =>
-    Exp.map_term(~f_exp=operands(~f_typ?, ~f_label?), ~f_typ?, ~f_label?, e);
+/* A definition and its body. For annotations we also look through
+   wrappers, which are not themselves definitions to add after or delete. */
+let definition = (~f_typ=?, e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
+  let next = (body, make: Exp.t => Exp.term) =>
+    Some((
+      body => {
+        ...e,
+        term: make(body),
+      },
+      body,
+    ));
+  let map = (p, visit) =>
+    Option.value_map(f_typ, ~default=p, ~f=f => visit(~f_typ=f, p));
+  let pat = p => map(p, (~f_typ, p) => TermBase.Pat.map_term(~f_typ, p));
   switch (e.term) {
-  | ListLit((es, t)) => {
-      ...e,
-      term: ListLit((List.map(es, ~f=go), t)),
-    }
-  | Cons(a, b, t) => {
-      ...e,
-      term: Cons(go(a), go(b), t),
-    }
-  | ListConcat(a, b, t) => {
-      ...e,
-      term: ListConcat(go(a), go(b), t),
-    }
-  | _ => continue(e)
+  | Let(p, d, b) => next(b, b => Let(pat(p), d, b))
+  | Theorem(p, d, b) => next(b, b => Theorem(pat(p), d, b))
+  | TyAlias(p, t, b) => next(b, b => TyAlias(p, t, b))
+  | ModuleExp(p, d, b) =>
+    let p = map(p, (~f_typ, p) => TermBase.MPat.map_term(~f_typ, p));
+    next(b, b => ModuleExp(p, d, b));
+  | Seq(test, b) => next(b, b => Seq(test, b))
+  | Use(t, b) => next(b, b => Use(t, b))
+  | Filter(f, b) => next(b, b => Filter(f, b))
+  | Parens(b) when Option.is_some(f_typ) => next(b, b => Parens(b))
+  | Projector(data, b) when Option.is_some(f_typ) =>
+    next(b, b => Projector(data, b))
+  /* Any other expression ends the chain of definitions. */
+  | _ => None
   };
 };
 
@@ -227,62 +240,30 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
       let rec f_typ = (continue, t: Typ.t) => {
         let parts = (t: Typ.t): Typ.t =>
           switch (t.term) {
-          | Sum(entries) => {
-              ...t,
-              term:
-                Sum(
-                  ConstructorMap.map_preserving(
-                    TermBase.Typ.map_term(~f_exp=operands(~f_typ), ~f_typ),
-                    entries,
-                  ),
-                ),
-            }
+          | Sum(_) => TypWalk.map_parts(TermBase.Typ.map_term(~f_typ), t)
+          /* Only sums have constructor names masquerading as types. */
           | _ => continue(t)
           };
         change_if(is_here, apply_change(change), parts, t);
       };
-      let f_exp = operands(~f_typ);
-      let rec definitions = (e: Exp.t): Exp.t => {
-        let with_term = (term: Exp.term): Exp.t => {
-          ...e,
-          term,
+      let rec definitions = e =>
+        switch (definition(~f_typ, e)) {
+        | Some((put, body)) => put(definitions(body))
+        | None => e
         };
-        switch (e.term) {
-        | Let(p, def, body) =>
-          with_term(
-            Let(
-              TermBase.Pat.map_term(~f_exp, ~f_typ, p),
-              def,
-              definitions(body),
-            ),
-          )
-        | TyAlias(p, t, body) =>
-          with_term(TyAlias(p, t, definitions(body)))
-        | ModuleExp(p, def, body) =>
-          let p = TermBase.MPat.map_term(~f_exp, ~f_typ, p);
-          with_term(ModuleExp(p, def, definitions(body)));
-        | Seq(test, body) => with_term(Seq(test, definitions(body)))
-        | Use(t, body) => with_term(Use(t, definitions(body)))
-        | Parens(body) => with_term(Parens(definitions(body)))
-        | Projector(data, body) =>
-          with_term(Projector(data, definitions(body)))
-        /* What follows the definitions is an expression, in any form. */
-        | _ => e
-        };
-      };
       let type_argument = (continue, e: Exp.t): Exp.t => {
         let e: Exp.t = continue(e);
         switch (e.term) {
         | TypAp(f, t) => {
             ...e,
-            term: TypAp(f, TermBase.Typ.map_term(~f_exp, ~f_typ, t)),
+            term: TypAp(f, TermBase.Typ.map_term(~f_typ, t)),
           }
         /* No other form applies a type function. */
         | _ => e
         };
       };
       switch (place) {
-      | Any_type => Exp.map_term(~f_exp, ~f_typ, exp)
+      | Any_type => Exp.map_term(~f_typ, exp)
       | Annotation => definitions(exp)
       | Type_argument => Exp.map_term(~f_exp=type_argument, exp)
       };
@@ -325,7 +306,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
     index,
     is_here => {
       let f_typ = change_if(is_here, meant);
-      Exp.map_term(~f_exp=operands(~f_typ), ~f_typ, exp);
+      Exp.map_term(~f_typ, exp);
     },
   );
 };
@@ -404,7 +385,7 @@ let edit_label = (index, label: Label.term, exp: Exp.t): option(Exp.t) =>
               term: label,
             });
       let f_label = change_if(is_here, change);
-      Exp.map_term(~f_exp=operands(~f_label), ~f_label, exp);
+      Exp.map_term(~f_label, exp);
     },
   );
 
@@ -476,29 +457,6 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) => {
          };
        Exp.map_term(~f_pat, ~f_exp, ~f_label, exp);
      });
-};
-
-/* If `e` is a definition or a test with what follows it: how to put something
-   else after it, and what follows */
-let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
-  let followed_by = (term: Exp.t => Exp.term, body) =>
-    Some((
-      body => {
-        ...e,
-        term: term(body),
-      },
-      body,
-    ));
-  switch (e.term) {
-  | Let(p, def, body) => followed_by(body => Let(p, def, body), body)
-  | TyAlias(p, t, body) => followed_by(body => TyAlias(p, t, body), body)
-  | ModuleExp(p, def, body) =>
-    followed_by(body => ModuleExp(p, def, body), body)
-  | Seq(test, body) => followed_by(body => Seq(test, body), body)
-  /* An edit that misses a form of definition only draws less: the program
-     stays as it is there. */
-  | _ => None
-  };
 };
 
 /* A number defined after some definition, under a new name or, with `shadows`,

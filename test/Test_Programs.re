@@ -98,10 +98,14 @@ let test_edited_ids = () =>
 let edits_reach = (src, edit, expected) => {
   let exp = Programs.parse(src);
   let sorted = List.sort(~compare=String.compare);
-  let actual =
-    List.init(List.length(expected), ~f=i =>
-      Programs.show(ProgramEdits.apply(edit(i), exp))
-    );
+  let n = List.length(expected);
+  let at = i => Programs.show(ProgramEdits.apply(edit(i), exp));
+  let actual = List.init(n, ~f=at);
+  Alcotest.(check(list(string)))(
+    src ++ " repeats",
+    actual,
+    List.init(n, ~f=i => at(i + n)),
+  );
   Alcotest.(check(list(string)))(
     src,
     sorted(List.map(expected, ~f=s => Programs.show(Programs.parse(s)))),
@@ -166,13 +170,25 @@ let test_places = () => {
       [x ++ z ++ y ++ body, x ++ y ++ z ++ body]
     ),
   );
+  edits_reach("use Float in 1.5", i => ProgramEdits.Delete(i), ["1.5"]);
+  edits_reach(
+    "use Float in 1.5",
+    i => ProgramEdits.Add(i, false),
+    ["use Float in let n0new = 5 in 1.5"],
+  );
+  let annotation = i => ProgramEdits.Type(i, Write("String"), Annotation);
+  edits_reach(
+    "^^fold(let x : Int = 1 in x)",
+    annotation,
+    ["^^fold(let x : String = 1 in x)"],
+  );
   let module_ = "module M : { let a : ";
   let body = " } = { let a = 1 } in let z : ";
   let src = (a, z) =>
     "(test true end; use Int in " ++ module_ ++ a ++ body ++ z ++ " = 2 in z)";
   edits_reach(
     src("Int", "Int"),
-    i => ProgramEdits.Type(i, Write("String"), Annotation),
+    annotation,
     [
       src("Int", "String"),
       src("String", "Int"),
