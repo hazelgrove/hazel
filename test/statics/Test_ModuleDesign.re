@@ -650,23 +650,41 @@ let at_signatures = [
     /* A name twice: the error is in the signature, at the second. */
 
     signature: "{ let x : Int; let x : Bool }",
-    shown: "(x=?)",
+    shown: "(x=Int, x=Bool)",
     takes: ".x",
     modules: [
       (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+      (
+        None,
+        "nothing",
+        "{}",
+        Errors([
+          "x: Duplicate label",
+          "{}: Expecting type S but got inconsistent type ()",
+        ]),
+      ),
     ],
   },
   {
     signature: "{ let x : Int; module x : { let a : Bool } }",
-    shown: "(x=?)",
+    shown: "(x=Int, x=(a=Bool))",
     takes: ".x",
     modules: [
       (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+      (
+        None,
+        "nothing",
+        "{}",
+        Errors([
+          "x: Duplicate label",
+          "{}: Expecting type S but got inconsistent type ()",
+        ]),
+      ),
     ],
   },
   {
     signature: "{ module x : { let a : Bool }; let x : Int; let y : Int }",
-    shown: "(x=?, y=Int)",
+    shown: "(x=(a=Bool), x=Int, y=Int)",
     takes: ".y",
     modules: [
       (
@@ -675,11 +693,20 @@ let at_signatures = [
         "{ let y = 1; let x = true }",
         Errors(["x: Duplicate label"]),
       ),
+      (
+        None,
+        "nothing",
+        "{}",
+        Errors([
+          "x: Duplicate label",
+          "{}: Expecting type S but got inconsistent type ()",
+        ]),
+      ),
     ],
   },
   {
     signature: "{ module x : { let a : Int }; module x : { let a : Bool } }",
-    shown: "(x=?)",
+    shown: "(x=(a=Int), x=(a=Bool))",
     takes: ".x.a",
     modules: [
       (
@@ -687,6 +714,15 @@ let at_signatures = [
         "a module",
         "{ module x = { let a = true } }",
         Errors(["x: Duplicate label"]),
+      ),
+      (
+        None,
+        "nothing",
+        "{}",
+        Errors([
+          "x: Duplicate label",
+          "{}: Expecting type S but got inconsistent type ()",
+        ]),
       ),
     ],
   },
@@ -909,11 +945,52 @@ let nameless_module =
      )
   |> List.append([
        line(
+         "a number for a declared module's name",
+         "type S = { module 3 : Int; let y : Int } in let m : S = { let y = 1 } in m.y",
+         Unread(["Broken expression"]),
+       ),
+     ])
+  |> List.append([
+       line(
+         "two names for a declared module",
+         "type S = { module A B : {} } in 1",
+         Unread(["Broken expression"]),
+       ),
+       line(
          "a hole for a declared module's name",
          "type S = { module ? : Int } in ()",
          Runs("()"),
        ),
      ]);
+
+/* The inner type is held to the outer one, which is the item's. */
+let two_types =
+  List.map(["let x", "module x"], ~f=item =>
+    line(
+      "a signature's item with two types, " ++ item,
+      "type S = { " ++ item ++ " : Bool : Int } in 1",
+      Errors(["Bool: Expecting type Int but got inconsistent type Bool"]),
+    )
+  );
+
+let two_wrong_members =
+  line(
+    "two members ascribed with the wrong type",
+    "let m : { let x : Int; let y : Int } = { let x : Bool = true; let y : Bool = true } in m.x",
+    Errors([
+      "x: Expecting type Int but got inconsistent type Bool",
+      "y: Expecting type Int but got inconsistent type Bool",
+    ]),
+  );
+
+let missing_of_two_types =
+  line(
+    "a missing member, declared with two types",
+    "let m : { let x : Int : Int; let y : Int } = { let y = 2 } in m.y",
+    Errors([
+      "{ let y = 2 }: Expecting a tuple of 2 elements but got 1 element; missing label x",
+    ]),
+  );
 
 /* A signature and a module for it, drawn member by member: the module's is the
    right one or has a fault. */
@@ -1159,7 +1236,7 @@ let value_and_errors = (program: string): list(string) => {
       )
       @ acc
     )
-    |> List.dedup_and_sort(~compare=String.compare);
+    |> List.sort(~compare=String.compare);
   [value_of(exp), ...errors];
 };
 
@@ -1411,14 +1488,7 @@ let faults_are_errors =
             module_text(~order, [], members),
           ),
         );
-      /* A value where a tuple of one label is expected has its error twice, on
-         itself and as the tuple's entry. */
-      let sorted = errors => {
-        let (at_value, others) =
-          List.partition_tf(errors, ~f=String.is_prefix(~prefix="\""));
-        List.dedup_and_sort(at_value, ~compare=String.compare)
-        @ List.sort(others, ~compare=String.compare);
-      };
+      let sorted = List.sort(~compare=String.compare);
       List.equal(String.equal, sorted(expected), sorted(found))
       || QCheck.Test.fail_report(
            String.concat(
@@ -1526,6 +1596,8 @@ let tests = (
   @ one_value
   @ module_for_a_value
   @ nameless_module
+  @ two_types
+  @ [two_wrong_members, missing_of_two_types]
   @ [
     nested_in_modules("a module with a type", inner =>
       "{ type T = Int; let v : T; let w : T } = { type T = Int; let v = "
