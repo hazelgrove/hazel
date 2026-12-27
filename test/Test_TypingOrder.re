@@ -3037,13 +3037,34 @@ let compact_source = {
     ++ tail,
   );
 };
+/* Nested ascriptions must assign the same sorts on disk and in the editor. */
+let loaded_annotation = text =>
+  Alcotest.test_case(
+    text,
+    `Quick,
+    () => {
+      let read = read_whole(text);
+      let file =
+        PersistentZipper.parse_text(~source="annotation", ~root=Exp, text)
+        |> Option.value_exn;
+      List.iter(
+        [("file", file), ("paste", enter(Pasted, Zipper.init(), text))],
+        ~f=((name, z)) =>
+        Alcotest.(check(bool))(
+          name,
+          true,
+          Option.is_none(difference(text, read, z)),
+        )
+      );
+    },
+  );
+
 let paste_whole = {
   let skipped = QuickAndSlow.aim("incomplete or rejected by file parser");
-  let annotation = QuickAndSlow.aim("ambiguous annotation");
   QuickAndSlow.law(
     ~quick=8,
     ~count=800,
-    ~aims=[skipped, annotation],
+    ~aims=[skipped],
     "paste reads complete compact code as a file",
     QCheck.make(~print=Fn.id, compact_source),
     text =>
@@ -3063,22 +3084,6 @@ let paste_whole = {
       let paste = enter(Pasted, Zipper.init(), text);
       let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
       Test_MenhirFuzz.equal_terms(term(file), term(paste))
-      || (
-        switch (read_otherwise(Zipper.zip(file), Zipper.zip(paste))) {
-        | Some((
-            (("..." | "+") as first, (_, Exp, _)),
-            (other, (_, Typ, _)),
-          ))
-        | Some((
-            (("..." | "+") as first, (_, Typ, _)),
-            (other, (_, Exp, _)),
-          ))
-            when String.equal(first, other) && String.contains(text, ':') =>
-          QuickAndSlow.reach(annotation);
-          true;
-        | _ => false
-        }
-      )
       || QCheck.Test.fail_reportf(
            "file %s, pasted as %s; terms %s / %s",
            Test_Editing.printer(file),
@@ -4994,7 +4999,17 @@ let tests = [
   ),
   (
     "Typing Order: Pieces In Any Order",
-    in_any_order
+    List.map(
+      [
+        "(1 : + ?)",
+        "(1 : A + B)",
+        "(a:A ... b)",
+        "f(1 : A + B)",
+        "let x = (1 : A + B) in x",
+      ],
+      ~f=loaded_annotation,
+    )
+    @ in_any_order
     @ paste_whole
     @ pasted_strings
     @ List.map(

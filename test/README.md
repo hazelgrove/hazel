@@ -242,7 +242,6 @@ Known limits of probe and delimiter editing include these cases.
 - Typing `let x = ^^probe(a)in x` extends the word to `ain`. Incomplete files such as `let x = ^^probe(1 + 2)in (x, )` can likewise join `2in` in the typing parser. Removing a probe before saving can expose the same boundary.
 - Assistant updates reuse unchanged pieces with their existing probes. Updating `a` to `^^probe(a)` can therefore leave it unprobed.
 - Deleting `)` in `^^probe(1 + 2) * 3` can leave an invocation that reloads as plain code.
-- In nested annotations such as `(a : I + A)` and `(a:A ... b)`, the file and editor can assign a different sort to the operator.
 
 ## Performance Budgets
 

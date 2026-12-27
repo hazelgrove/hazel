@@ -284,6 +284,14 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
+  /* At file load the outer segment is remolded already. Inside a child,
+     a type sum or tuple extension can straddle an ascription, as in
+     (1 : A + B) and (a:A ... b). Notice these during the existing walk. */
+  let annotation = ref(`Absent);
+  let operator = () =>
+    if (annotation^ == `Seen) {
+      annotation := `Ambiguous;
+    };
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>
@@ -311,6 +319,7 @@ let weave =
            evidence this branch's printer reads) — land the prefix tile
            the typing parser would make */
         let (gap, _) = expect("+");
+        operator();
         let tail = weave_seg(seg);
         gap_pieces(gap)
         @ [
@@ -383,6 +392,15 @@ let weave =
       if (!Tile.is_complete(t)) {
         raise(Mismatch);
       };
+      if (loading) {
+        switch (t.form, t.sort) {
+        | (Compound(TypeAsc), _) when annotation^ == `Absent =>
+          annotation := `Seen
+        | (Compound(Plus | SumSingle), Typ)
+        | (Compound(TupleExtension), _) => operator()
+        | _ => ()
+        };
+      };
       let label = Tile.label(t);
       let (gap0, tok0) = expect(List.hd_exn(label));
       let (children, label_rev) =
@@ -391,7 +409,22 @@ let weave =
             ((children_acc, label_acc), label_tok, child_seg) => {
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
+              let outer = annotation^;
+              annotation := `Absent;
               let child = weave_seg(child_seg);
+              let child =
+                if (annotation^ == `Ambiguous) {
+                  Segment.remold(
+                    child,
+                    Mold.child_sort(
+                      Tile.mold(t),
+                      List.length(children_acc),
+                    ),
+                  );
+                } else {
+                  child;
+                };
+              annotation := outer;
               let (gap, tok) = expect(label_tok);
               (
                 children_acc @ [child @ gap_pieces(gap)],
