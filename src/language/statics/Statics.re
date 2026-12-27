@@ -2111,14 +2111,23 @@ and uexp_to_info_map_core =
           (hd, elem_ty),
           (tl, other),
         );
+      /* With no common type the elements go on at `?`, and the mark is left
+         out where a `[?]` was asked for, as in a list literal and at `@`. */
+      let clashes = poly && Option.is_none(met);
       let marks =
-        if (poly && Option.is_none(met)) {
+        if (clashes
+            && should_emit_nomeet_mark(
+                 ctx,
+                 ana,
+                 SynTy.meet_of(List, Unknown(Internal) |> Typ.temp),
+               )) {
           let ids =
             List.map([hd, tl], ~f=(e: Info.exp) => Exp.rep_id(e.user_term));
           [Mark.NoMeet(List, Typ.add_source(ids, [elem_ty, other]))];
         } else {
           [];
         };
+      let elem_ty = clashes ? Unknown(Internal) |> Typ.temp : elem_ty;
       let elab_term =
         Cons(
           ascribe(ctx, Some(elem_ty), hd_elab, hd.elab_syn_ty),

@@ -2358,6 +2358,34 @@ let tests = (
           },
         )
       }),
+      test_case(
+        "a polymorphic head beside another type is as in a list literal",
+        `Quick,
+        () => {
+          let in_list = "let xs : [?] = [id, 1] in xs";
+          let consed = "let xs : [?] = id :: [1] in xs";
+          let run = src => {
+            let (m, el) = checked(AtOnce.exp(id ++ src));
+            check(list(string), src, [], messages(m));
+            Written.result(el);
+          };
+          check(
+            bool,
+            consed,
+            true,
+            same_result(run(consed), run(in_list)),
+          );
+          /* Without the annotation both have the error. */
+          List.iter(["[id, 1]", "id :: [1]"], ~f=src =>
+            check(
+              int,
+              src,
+              1,
+              List.length(messages(fst(checked(AtOnce.exp(id ++ src))))),
+            )
+          );
+        },
+      ),
     ],
     [
       /* Pending the maintainer's decision on previously accepted
