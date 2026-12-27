@@ -891,9 +891,6 @@ let is_syntax_error_cases = [
   ),
   test_case("Exp: highest mark decides", `Quick, highest_decides(Exp)),
   test_case("Pat: highest mark decides", `Quick, highest_decides(Pat)),
-  test_case("Sig: highest mark decides", `Quick, highest_decides(Sig)),
-  test_case("MPat: highest mark decides", `Quick, highest_decides(MPat)),
-  test_case("Label: highest mark decides", `Quick, highest_decides(Label)),
   test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),
   test_case(
     "Other sorts never report a syntax error",

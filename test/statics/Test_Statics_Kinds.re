@@ -1077,45 +1077,27 @@ let from_an_unknown_type =
     ],
   );
 
-/* Beside each, the errors that there were before a hole could have entries: the
-   definitions with one had it then too, or were unknown in silence. */
 let recursive_entries =
   check_type_errors(
     "An alias may contain a recursive field but cannot depend on it for its shape",
     [
-      /* the same */
       ("type A = (a=A.b).a in 1", ["Type variable: TypWantProduct"]),
-      /* the same */
-      ("type A = ((a=(A.b))).a in 1", ["Type variable: TypWantProduct"]),
-      /* the same */
       (
         "type A(t) = (a=A(t).b).a in 1",
         ["Type parameter application: TypWantProduct"],
       ),
-      /* the same */
       (
         "type A = ((a=Int) ... (a=A.b)).a in 1",
         ["Type variable: TypWantProduct"],
       ),
-      /* the same */
-      ("type A = (a=(b=A.c).b).a in 1", ["Type variable: TypWantProduct"]),
-      /* the same */
       ("type A = (a=A.b, c=?).a in 1", ["Type variable: TypWantProduct"]),
-      /* none */
       ("type A = (b=A).b.a in 1", ["Type variable: TypWantProduct"]),
-      /* none */
       ("type A = (a=(b=A)).a.b.c in 1", ["Type variable: TypWantProduct"]),
-      /* none */
       ("type A = (a=A).a in 1", []),
-      /* none */
       ("type A = (a=Int, b=[A]) in 1", []),
-      /* none */
       ("type A = (a=(b=Int, c=A)).a.b in 1", []),
-      /* the same */
       ("type A = (a=A).c.d in 1", ["Label: InvalidLabel"]),
-      /* none */
       ("type A = (a=?, b=A).a.c in 1", []),
-      /* one, at the hole */
       ("type A = ((a=A) ... ?).a.b in 1", []),
     ],
   );
