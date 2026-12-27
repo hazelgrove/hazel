@@ -485,8 +485,9 @@ module UnseenPatternList: UnseenPatternList = {
       Fn.apply_n_times(~n=Ctr.num_args_of(ctr), cons_wild, unseen_pattern),
     );
 
-  /* Among 0 through the number of distinct literals, at least one
-     is absent. The sequence stops at the first gap. */
+  /* The first literal [of_int] makes of 0, 1, ... that is not in [seen].
+     [of_int] makes different literals of different numbers, so one of 0
+     through the number of literals seen gives an absent one. */
   let first_unused = (seen, of_int) =>
     Sequence.range(0, Set.length(seen), ~stop=`inclusive)
     |> Sequence.map(~f=of_int)
@@ -531,19 +532,15 @@ module UnseenPatternList: UnseenPatternList = {
       let n = first_unused(seen_in_col.seen_sints, Fn.id);
       cons_ctr(Ctr.of_sint(n), col_type, all_ctrs, rest);
     | Atom(Float) =>
-      let rec first_unused_float = n => {
-        Set.mem(seen_in_col.seen_floats, FloatUtil.bits(n))
-          ? first_unused_float(n +. 1.) : Ctr.of_float(n);
-      };
-
-      cons_ctr(first_unused_float(0.), col_type, all_ctrs, rest);
+      let bits =
+        first_unused(seen_in_col.seen_floats, n =>
+          FloatUtil.bits(Float.of_int(n))
+        );
+      cons_ctr(Ctr.of_float_bits(bits), col_type, all_ctrs, rest);
     | Atom(String) =>
-      let rec first_unused_str = n => {
-        Set.mem(seen_in_col.seen_strings, n)
-          ? first_unused_str(n ++ "*") : Ctr.of_string(n);
-      };
-
-      cons_ctr(first_unused_str(""), col_type, all_ctrs, rest);
+      let s =
+        first_unused(seen_in_col.seen_strings, n => String.make(n, '*'));
+      cons_ctr(Ctr.of_string(s), col_type, all_ctrs, rest);
     | Unknown(_)
     | Rec(_)
     | Arrow(_)
