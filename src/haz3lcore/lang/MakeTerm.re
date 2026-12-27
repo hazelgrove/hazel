@@ -2584,6 +2584,28 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   let root: Aba.t(Piece.t, Skel.t) =
     Skel.root(skel) |> Aba.map_a(i => level.pieces[i]);
 
+  let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
+    switch (Aba.first_a(root), s) {
+    /* A bare labeled entry beside a signature gap belongs to the signature,
+       just as after a semicolon. As a singleton tuple it would gain parens
+       and turn the preceding piece into a call. */
+    | (Grout(_), _) when sort == Sig =>
+      switch (level.pieces[Aba.first_a(Skel.root(operand))]) {
+      | Tile(t) when Tile.is_tuple_label_eq(t) => Sort.Sig
+      | _ => s
+      }
+    /* In a derivation, an operator that stands in for the rest of a delimiter
+       (the `-` of `->`) makes no term, only parts. A part without a form at its
+       sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
+       as (Segment.remold_stray): read as a pattern, nothing would be left. */
+    | (Tile(t), Drv(_))
+        when
+          Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
+          && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
+      Drv(Exp)
+    | _ => s
+    };
+
   // maintaining this alternating ordered structure
   // for handling incomplete forms later
   let tiles =
@@ -2592,7 +2614,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
          let (_, s_l) = Piece.nib_sorts(p_l);
          let (s_r, _) = Piece.nib_sorts(p_r);
          let s = s_l == s_r ? s_l : Sort.Any;
-         go_s(s, kid, level);
+         go_s(operand_sort(s, kid), kid, level);
        })
     |> Aba.map_a(p
          // TODO throw proper exception
@@ -2606,20 +2628,6 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
-  /* In a derivation, an operator that stands in for the rest of a delimiter
-     (the `-` of `->`) makes no term, only parts. A part without a form at its
-     sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
-     as (Segment.remold_stray): read as a pattern, nothing would be left. */
-  let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
-    switch (Aba.first_a(root), s) {
-    | (Tile(t), Drv(_))
-        when
-          Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
-          && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
-      Drv(Exp)
-    | _ => s
-    };
-
   switch (skel) {
   | Op(_) => Op(tiles)
   | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
