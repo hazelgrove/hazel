@@ -946,6 +946,61 @@ let from_an_unknown_type =
     )
   );
 
+/* Beside each, the errors that there were before a hole could have entries: the
+   definitions with one had it then too, or were unknown in silence. */
+let through_a_written_tuple =
+  Alcotest.test_case(
+    "A type that is an entry of its own, through the tuples written in it, is an error",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        /* the same */
+        ("type A = (a=A.b).a in 1", ["Type variable: TypWantProduct"]),
+        /* the same */
+        ("type A = ((a=(A.b))).a in 1", ["Type variable: TypWantProduct"]),
+        /* the same */
+        (
+          "type A(t) = (a=A(t).b).a in 1",
+          ["Type parameter application: TypWantProduct"],
+        ),
+        /* the same */
+        (
+          "type A = ((a=Int) ... (a=A.b)).a in 1",
+          ["Type variable: TypWantProduct"],
+        ),
+        /* the same */
+        ("type A = (a=(b=A.c).b).a in 1", ["Type variable: TypWantProduct"]),
+        /* the same */
+        ("type A = (a=A.b, c=?).a in 1", ["Type variable: TypWantProduct"]),
+        /* none */
+        ("type A = (b=A).b.a in 1", ["Type variable: TypWantProduct"]),
+        /* none */
+        ("type A = (a=(b=A)).a.b.c in 1", ["Type variable: TypWantProduct"]),
+        /* none */
+        ("type A = (a=A).a in 1", []),
+        /* none */
+        ("type A = (a=Int, b=[A]) in 1", []),
+        /* none */
+        ("type A = (a=A.a) ... (b=Int) in 1", []),
+        /* none */
+        ("type A = (a=(b=Int, c=A)).a.b in 1", []),
+        /* the same */
+        ("type A = (a=A).c.d in 1", ["Label: InvalidLabel"]),
+        /* none */
+        ("type A = (a=?, b=A).a.c in 1", []),
+        /* one, at the hole */
+        ("type A = ((a=A) ... ?).a.b in 1", []),
+      ],
+      ~f=((program, errors)) =>
+      Alcotest.(check(list(string)))(
+        program,
+        errors,
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
 let extension_is_explained =
   Alcotest.test_case(
     "What keeps an extension from being determined is said under a projection too",
@@ -989,6 +1044,7 @@ let tests = (
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
+    through_a_written_tuple,
     extension_is_explained,
   ],
 );

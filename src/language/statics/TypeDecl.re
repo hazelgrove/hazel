@@ -158,6 +158,54 @@ let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
   | None => ctx
   };
 
+/* [ty] with each entry that is taken out of a tuple written there in place of
+   the projection: `(a=A.b).a` is `A.b`. No name is followed, so this ends, and
+   what is left of [ty] keeps its ids. */
+let rec take_written_entries = (ty: Typ.t): Typ.t => {
+  let (term, rewrap) = Typ.unwrap(ty);
+  let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
+  switch (term) {
+  | Parens(ty)
+  | Projector(_, ty) => take_written_entries(ty)
+  | ProdProjection(tuple, label) =>
+    let tuple = take_written_entries(tuple);
+    switch (Typ.tuple_type(tuple)) {
+    | Entries(entries) =>
+      Option.bind(Label.name(label), ~f=Typ.project_type(entries))
+      |> Option.value_map(~default=unknown, ~f=take_written_entries)
+    | MayBeTuple
+    | NoTuple => ProdProjection(tuple, label) |> rewrap
+    };
+  | ProdExtension(ty1, ty2) =>
+    let ty1 = take_written_entries(ty1);
+    let ty2 = take_written_entries(ty2);
+    switch (Typ.tuple_type(ty1), Typ.tuple_type(ty2)) {
+    | (Entries(entries1), Entries(entries2)) =>
+      Typ.product_extension(entries1, entries2)
+      |> Option.value(~default=unknown)
+    | (Entries(_) | MayBeTuple | NoTuple, _) =>
+      ProdExtension(ty1, ty2) |> rewrap
+    };
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | Var(_)
+  | TypParamAp(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | Sig(_) => ty
+  };
+};
+
 let needs_entries_of_itself = (decl: t): list(Typ.t) => {
   let rec go = (~taken, ty: Typ.t) =>
     switch (Typ.term_of(ty)) {
@@ -183,7 +231,7 @@ let needs_entries_of_itself = (decl: t): list(Typ.t) => {
     | ProofOf(_)
     | Sig(_) => []
     };
-  go(~taken=false, decl.def);
+  go(~taken=false, take_written_entries(decl.def));
 };
 
 let bind_sig_item = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
