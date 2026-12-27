@@ -101,15 +101,18 @@ let edits_reach = (src, edit, expected) => {
   let n = List.length(expected);
   let at = i => Programs.show(ProgramEdits.apply(edit(i), exp));
   let actual = List.init(n, ~f=at);
-  Alcotest.(check(list(string)))(
-    src ++ " repeats",
-    actual,
-    List.init(n, ~f=i => at(i + n)),
-  );
-  Alcotest.(check(list(string)))(
+  let check = Alcotest.(check(list(string)));
+  check(src ++ " repeats", actual, List.init(n, ~f=i => at(i + n)));
+  let shown = s => Programs.show(Programs.parse(s));
+  check(src, sorted(List.map(expected, ~f=shown)), sorted(actual));
+};
+
+let one = (edit, src, expected) => {
+  let edited = ProgramEdits.apply(edit, Programs.parse(src));
+  Alcotest.(check(string))(
     src,
-    sorted(List.map(expected, ~f=s => Programs.show(Programs.parse(s)))),
-    sorted(actual),
+    Programs.show(AtOnce.exp(expected)),
+    Programs.show(edited),
   );
 };
 
@@ -125,6 +128,8 @@ let test_spell_out = () => {
   );
   let signed = "module M : { type T = Int } = { type T = Int } in ";
   edits_reach(signed ++ "(1 : M.T)", spell, [signed ++ "(1 : Int)"]);
+  let nested = "module M = { module N = { type T = Int } } in ";
+  edits_reach(nested ++ "(1 : M.N.T)", spell, [nested ++ "(1 : Int)"]);
   let local = "module M = { type U = Int; type T = U } in (1 : M.T)";
   edits_reach(local, spell, [local]);
 };
@@ -147,16 +152,17 @@ let test_written_types = () => {
 };
 
 let test_fresh_names = () => {
-  edits_reach(
+  let rename = one(ProgramEdits.Rename(0, true));
+  let add = one(ProgramEdits.Add(0, false));
+  one(
+    Rename(1, true),
     "let x = 1 in let xr = 2 in (x, xr)",
-    _ => ProgramEdits.Rename(1, true),
-    ["let xrr = 1 in let xr = 2 in (xrr, xr)"],
+    "let xrr = 1 in let xr = 2 in (xrr, xr)",
   );
-  edits_reach(
-    "let n1new = 1 in n1new",
-    _ => ProgramEdits.Add(0, false),
-    ["let n1new = 1 in let n2new = 5 in n1new"],
-  );
+  rename("let x = 1 in x + xr", "let xrr = 1 in xrr + xr");
+  rename("let x = 1 in (x=x, xr=2)", "let xrr = 1 in (xrr=xrr, xr=2)");
+  add("let n1new = 1 in n1new", "let n1new = 1 in let n2new = 5 in n1new");
+  add("let _ = 1 in n0new", "let _ = 1 in let n1new = 5 in n0new");
 };
 
 let test_places = () => {
@@ -170,11 +176,11 @@ let test_places = () => {
       [x ++ z ++ y ++ body, x ++ y ++ z ++ body]
     ),
   );
-  edits_reach("use Float in 1.5", i => ProgramEdits.Delete(i), ["1.5"]);
-  edits_reach(
+  one(Delete(0), "use Float in 1.5", "1.5");
+  one(
+    Add(0, false),
     "use Float in 1.5",
-    i => ProgramEdits.Add(i, false),
-    ["use Float in let n0new = 5 in 1.5"],
+    "use Float in let n0new = 5 in 1.5",
   );
   let annotation = i => ProgramEdits.Type(i, Write("String"), Annotation);
   edits_reach(
@@ -182,36 +188,36 @@ let test_places = () => {
     annotation,
     ["^^fold(let x : String = 1 in x)"],
   );
-  let module_ = "module M : { let a : ";
-  let body = " } = { let a = 1 } in let z : ";
   let src = (a, z) =>
-    "(test true end; use Int in " ++ module_ ++ a ++ body ++ z ++ " = 2 in z)";
+    Printf.sprintf(
+      "(test true end; use Int in module M : %s = { let a = 1 } in let z : %s = 2 in z)",
+      a,
+      z,
+    );
+  let signature = "{ let a : Int }";
   edits_reach(
-    src("Int", "Int"),
+    src(signature, "Int"),
     annotation,
     [
-      src("Int", "String"),
+      src(signature, "String"),
+      src("{ let a : String }", "Int"),
       src("String", "Int"),
-      "(test true end; use Int in module M : String = { let a = 1 } in let z : Int = 2 in z)",
     ],
   );
 };
 
 let test_quoted = () => {
-  let src = x =>
-    Printf.sprintf(
-      "(let %s = of_alfa_typ Num end in of_alfa_typ %s -> %s end)",
-      x,
-      x,
-      x,
-    );
-  let edited =
-    ProgramEdits.apply(Rename(0, true), Programs.parse(src("$t")));
-  Alcotest.(check(string))(
-    "both type uses",
-    Programs.show(AtOnce.exp(src("$tr"))),
-    Programs.show(edited),
-  );
+  let quote = (binder, use) =>
+    "(let "
+    ++ binder
+    ++ " = of_alfa_typ Num end in of_alfa_typ "
+    ++ use
+    ++ " -> "
+    ++ use
+    ++ " end)";
+  let src = quote("$t", "$t");
+  one(Rename(0, true), src, quote("$tr", "$tr"));
+  one(Rename(0, false), src, quote("$tr", "$t"));
 };
 
 let test_module_name = () => {
@@ -222,16 +228,10 @@ let test_module_name = () => {
     | _ => Alcotest.fail("expected a module")
     };
   let st = Stdlib.Random.State.make([|42|]);
-  let rec reached = n =>
-    n > 0
-    && (
-      List.mem(
-        ProgramEdits.probes_of(exp, ProgramEdits.gen_probing(st)).own,
-        id,
-        ~equal=Id.equal,
-      )
-      || reached(n - 1)
-    );
+  let rec reached = n => {
+    let probes = ProgramEdits.probes_of(exp, ProgramEdits.gen_probing(st));
+    List.mem(probes.own, id, ~equal=Id.equal) || n > 1 && reached(n - 1);
+  };
   Alcotest.(check(bool))("probe on M", true, reached(100));
 };
 
@@ -246,6 +246,7 @@ let reaches_shrink = (src, expected) => {
   Alcotest.(check(bool))(src ++ " shrinks to " ++ expected, true, found^);
 };
 
+let quick = (name, test) => Alcotest.test_case(name, `Quick, test);
 let tests = (
   "Programs",
   [
@@ -273,37 +274,17 @@ let tests = (
         );
       },
     ),
-    Alcotest.test_case(
-      "A type spelled out comes from the module in scope",
-      `Quick,
-      test_spell_out,
-    ),
-    Alcotest.test_case(
-      "Type edits reach only written types",
-      `Quick,
-      test_written_types,
-    ),
-    Alcotest.test_case("New names are fresh", `Quick, test_fresh_names),
-    Alcotest.test_case(
-      "Each name at each place and each annotation",
-      `Quick,
-      test_places,
-    ),
-    Alcotest.test_case("Names quoted inside a type", `Quick, test_quoted),
-    Alcotest.test_case(
-      "A module name gets its own probe",
-      `Quick,
-      test_module_name,
-    ),
-    Alcotest.test_case("Leave out a list entry", `Quick, () =>
-      reaches_shrink("[1,2,3]", "[1,3]")
-    ),
-    Alcotest.test_case("A literal for an alias", `Quick, () =>
-      reaches_shrink(
-        "type T = Int in let x : T = 2 in x + 2",
-        "type T = Int in let x : T = 2 in 1 + 2",
-      )
-    ),
+    quick("Spell out a type in scope", test_spell_out),
+    quick("Edit only written types", test_written_types),
+    quick("New names are fresh", test_fresh_names),
+    quick("Each name at each place and each annotation", test_places),
+    quick("Names quoted inside a type", test_quoted),
+    quick("A module name gets its own probe", test_module_name),
+    quick("Leave out a list entry", () => reaches_shrink("[1,2,3]", "[1,3]")),
+    quick("A literal for an alias", () => {
+      let start = "type T = Int in let x : T = 2 in ";
+      reaches_shrink(start ++ "x + 2", start ++ "1 + 2");
+    }),
     ...promise_law,
   ],
 );

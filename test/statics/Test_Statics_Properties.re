@@ -101,15 +101,16 @@ let elaboration_law = (~quick, ~count, name, programs) => {
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
-      if (!check_elaboration_preserves_type(exp)) {
+      if (check_elaboration_preserves_type(exp)) {
+        QuickAndSlow.reach(compared);
+        let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+        if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+          QuickAndSlow.reach(left_out);
+        };
+      } else {
         Alcotest.fail(
           "missing root information for the program or its elaboration",
         );
-      };
-      QuickAndSlow.reach(compared);
-      let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
-      if (Test_ImplicitQuantificationLaws.inserts(elab)) {
-        QuickAndSlow.reach(left_out);
       };
       true;
     },
@@ -552,9 +553,9 @@ f|},
     ...elaboration_laws,
   ]
   @ [
-    /* Seed 101 of qcheck_types_resolved. In `? : y.x`, status_with_entries
-       replaces TypFreeTypeVariable with TypWantProduct. The unbound y in
-       the proposition then looks as if it could name the inner alias. */
+    /* Repaired in #3651. At seed 101 of qcheck_types_resolved,
+       status_with_entries replaces TypFreeTypeVariable with TypWantProduct
+       in `? : y.x`. The unbound y then looks like the inner alias. */
     Test_Evaluator_Prelude.known_fault(
       "the product check loses the unbound name in a proof type",
       () => {

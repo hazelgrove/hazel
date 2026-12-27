@@ -515,10 +515,8 @@ let rec of_quantified = (t: Quantified.typ): ty =>
 /* Of numbers that can also divide */
 let float = pick(["0.5", "1.5", "2.25"]);
 
-/* A derivation type quoting another type. The fast parser cannot
-   read this fragment, so parse it once and give each use its own ids. */
+/* A derivation type quoting another type. */
 let quoted_type = "(let $t = of_alfa_typ Num end in of_alfa_typ $t -> $t end)";
-let quoted_type_term = lazy(Test_Evaluator_Prelude.parse_exp(quoted_type));
 
 /* A test of what `condition` gives, with a hint or without */
 let gen_test = (condition: string, st): string =>
@@ -785,16 +783,20 @@ and gen_partial_application = (scope, t1, t2, fuel, st): string => {
 /* What never gets a value */
 and gen_stuck = (t: ty, st): string => {
   /* A single field can take the literal as its value. */
-  let rec accepts_int =
+  let rec field =
     fun
-    | Labeled([(_, field)]) => accepts_int(field)
-    | t => Poly.equal(t, Int);
+    | Labeled([(_, t)]) => field(t)
+    /* No other shape accepts a literal as its sole field. */
+    | t => t;
   let miscast =
-    Printf.sprintf(
-      "((%s : ?) : %s)",
-      accepts_int(t) ? "true" : "1",
-      show(t),
-    );
+    switch (field(t)) {
+    /* A parameter could be instantiated at the type of either literal. */
+    | Param => "?"
+    /* Every remaining target rejects one of these two literals. */
+    | target =>
+      let value = Poly.equal(target, Int) ? "true" : "1";
+      Printf.sprintf("((%s : ?) : %s)", value, show(t));
+    };
   pick(
     ["?", "nope", Poly.equal(t, Int) ? "(1 / 0)" : miscast, miscast],
     st,
@@ -1878,7 +1880,8 @@ let with_quotations = (~type_quote, exp: Exp.t): Exp.t => {
             term: DrvQuote(Exp(IdTagged.fresh(sum)), Exp),
           };
         | Var("quoted_type") when type_quote =>
-          Exp.replace_all_ids(Lazy.force(quoted_type_term))
+          /* Parse each use for fresh ids inside the quotation too. */
+          Test_Evaluator_Prelude.parse_exp(quoted_type)
         | Var("of_alfa_exp") => failwith("a quotation not read as a call")
         | Var(x) => {
             ...e,

@@ -86,7 +86,8 @@ let part_changes = [
 
 /* `t` changed, if this is a change of it. What is not written anew keeps its
    ids. */
-let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
+let apply_change =
+    (parse: string => Exp.t, change: change, t: Typ.t): option(Typ.t) => {
   let with_term = (term: Typ.term) =>
     Some({
       ...t,
@@ -210,15 +211,14 @@ let definition = (~f_typ=?, e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
       },
       body,
     ));
-  let map = (p, visit) =>
-    Option.value_map(f_typ, ~default=p, ~f=f => visit(~f_typ=f, p));
-  let pat = p => map(p, (~f_typ, p) => TermBase.Pat.map_term(~f_typ, p));
+  let annotate = (p, visit) => Option.value_map(f_typ, ~default=p, ~f=visit);
+  let pat = p => annotate(p, f_typ => TermBase.Pat.map_term(~f_typ, p));
   switch (e.term) {
   | Let(p, d, b) => next(b, b => Let(pat(p), d, b))
   | Theorem(p, d, b) => next(b, b => Theorem(pat(p), d, b))
   | TyAlias(p, t, b) => next(b, b => TyAlias(p, t, b))
   | ModuleExp(p, d, b) =>
-    let p = map(p, (~f_typ, p) => TermBase.MPat.map_term(~f_typ, p));
+    let p = annotate(p, f_typ => TermBase.MPat.map_term(~f_typ, p));
     next(b, b => ModuleExp(p, d, b));
   | Seq(test, b) => next(b, b => Seq(test, b))
   | Use(t, b) => next(b, b => Use(t, b))
@@ -231,7 +231,9 @@ let definition = (~f_typ=?, e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
   };
 };
 
-let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
+let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) => {
+  /* Both passes use the same replacement. Its ids belong to this edit. */
+  let parse = Memo.general(~hashable=String.hashable, parse);
   at_place(
     index,
     is_here => {
@@ -244,7 +246,7 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
           /* Only sums have constructor names masquerading as types. */
           | _ => continue(t)
           };
-        change_if(is_here, apply_change(change), parts, t);
+        change_if(is_here, apply_change(parse, change), parts, t);
       };
       let rec definitions = e =>
         switch (definition(~f_typ, e)) {
@@ -269,6 +271,7 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
       };
     },
   );
+};
 
 /* One of the types that name a module's, `M.T`, written out. The program stays
    the same, but the expression no longer names M, which a probe there
@@ -281,6 +284,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
     switch (item.term) {
     | ModType(p, t) when List.is_empty(Typ.free_vars(t)) =>
       types := Id.Map.set(types^, ~key=TPat.rep_id(p), ~data=t)
+    /* Only a closed type member can be copied outside the module. */
     | _ => ()
     };
     continue(item);
@@ -289,7 +293,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   let statics = lazy(fst(StandaloneProgram.statics_and_elab(exp)));
   let meant = (t: Typ.t): option(Typ.t) =>
     switch (t.term) {
-    | ProdProjection({ term: Var(_), _ }, _) =>
+    | ProdProjection(_) =>
       let map = Lazy.force(statics);
       Statics.Map.lookup(Typ.rep_id(t), map)
       |> Option.bind(~f=Statics.Map.binding_site_of(map))
@@ -300,14 +304,11 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
              term: Exp.replace_all_ids_typ(ty).term,
            }
          );
+    /* Other types can contain a projection but do not name a member. */
     | _ => None
     };
-  at_place(
-    index,
-    is_here => {
-      let f_typ = change_if(is_here, meant);
-      Exp.map_term(~f_typ, exp);
-    },
+  at_place(index, is_here =>
+    Exp.map_term(~f_typ=change_if(is_here, meant), exp)
   );
 };
 
@@ -384,13 +385,12 @@ let edit_label = (index, label: Label.term, exp: Exp.t): option(Exp.t) =>
               ...l,
               term: label,
             });
-      let f_label = change_if(is_here, change);
-      Exp.map_term(~f_label, exp);
+      Exp.map_term(~f_label=change_if(is_here, change), exp);
     },
   );
 
 /* The names of the variables that patterns in `exp` bind, each once */
-let bound_names = (exp: Exp.t): list(string) => {
+let bound_names = (~f_label=?, exp: Exp.t): list(string) => {
   let names = ref([]);
   let f_pat = (continue, p: Pat.t) => {
     switch (p.term) {
@@ -401,7 +401,7 @@ let bound_names = (exp: Exp.t): list(string) => {
     };
     continue(p);
   };
-  ignore(Exp.map_term(~f_pat, exp));
+  ignore(Exp.map_term(~f_pat, ~f_label?, exp));
   List.rev(names^);
 };
 
@@ -415,10 +415,16 @@ let nth_name = (index, names): option(string) =>
    a member of a module too, or only where it is bound. If several variables
    have the name, all are renamed. */
 let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) => {
-  let names = bound_names(exp);
+  /* Uses include labels, so avoid colliding with those too. */
+  let labels = ref([]);
+  let f_label = (continue, l) => {
+    labels := Option.to_list(Label.name(l)) @ labels^;
+    continue(l);
+  };
+  let names = bound_names(~f_label, exp);
   nth_name(index, names)
   |> Option.map(~f=from => {
-       let taken = names @ Exp.free_vars(exp);
+       let taken = names @ labels^ @ Exp.free_vars(exp);
        let rec fresh = x =>
          List.mem(taken, x, ~equal=String.equal) ? fresh(x ++ "r") : x;
        let to_ = fresh(from ++ "r");
