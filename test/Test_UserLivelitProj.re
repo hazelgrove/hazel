@@ -651,6 +651,23 @@ let cache_tests = {
 /* The commands init and update answer, run for the splices they make and
    set (UserLivelitEval.init_effects, update_effects): a model that is a
    splice's ref, made and set by the helpers new_splice and set_splice. */
+/* The value of the defined livelit ^name in program, as the editor runs
+   it. */
+let defined_value = (program: string, name: string): Exp.t => {
+  let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+  switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, name)) {
+  | Some({ impl: Defined(Some(def)), id, _ }) =>
+    switch (
+      UserLivelitEval.definition(~statics_at=info.statics_at, ~binder=id, def)
+    ) {
+    | Ok(value) => value
+    | Error(err) => fail(err)
+    }
+  | Some({ impl: Defined(None) | Builtin(_), _ })
+  | None => fail("no defined livelit " ++ name ++ " in " ++ program)
+  };
+};
+
 let effect_tests = {
   let program =
     "let ^r = { type Model = SpliceRef; type Action = Int; type Expansion = Int; "
@@ -659,24 +676,16 @@ let effect_tests = {
     ++ "let view = fun m -> Pure(Text(\"n\")); "
     ++ "let expand = fun m -> case m | SpliceRef((_, v)) => v end "
     ++ "} in ^^livelit(^r((1)))";
-  let value = () => {
-    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
-    switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, "r")) {
-    | Some({ impl: Defined(Some(def)), id, _ }) =>
-      switch (
-        UserLivelitEval.definition(
-          ~statics_at=info.statics_at,
-          ~binder=id,
-          def,
-        )
-      ) {
-      | Ok(value) => value
-      | Error(err) => fail(err)
-      }
-    | Some({ impl: Defined(None) | Builtin(_), _ })
-    | None => fail("no defined livelit r in " ++ program)
-    };
-  };
+  let value = () => defined_value(program, "r");
+  /* An init whose continuation answers a command forever. */
+  let endless =
+    "let k = fun u -> Bind((Pure(u), k)) in "
+    ++ def(
+         ~name="lp",
+         ~init="Bind((Pure(0), k))",
+         ~view={|fun m -> Pure(Text("n"))|},
+         "^^livelit(^lp(0))",
+       );
   [
     test_case(
       "init's new_splice makes a splice, and answers the ref to it",
@@ -715,6 +724,37 @@ let effect_tests = {
         | Error(err) => fail(err)
         };
       },
+    ),
+    test_case("an endless command stops at the step limit", `Quick, () =>
+      switch (UserLivelitEval.init_effects(defined_value(endless, "lp"))) {
+      | Ok(_) => fail("an endless command answered")
+      | Error(err) => check(string, "the message", too_long, err)
+      }
+    ),
+  ];
+};
+
+/* A model with a splice where Model is SpliceRef is read as the ref to it,
+   but only where SpliceRef is the builtin: a program's own type of that
+   name is its own (UserLivelit.expose_splice_refs). */
+let splice_ref_type_tests = {
+  let exposed = (program: string) => {
+    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+    UserLivelit.expose_splice_refs(
+      ~ctx=Test_LivelitProj.exp_info(info).ctx,
+      ~model_t=IdTagged.FreshGrammar.Typ.var("SpliceRef"),
+      IdTagged.FreshGrammar.Exp.parens(IdTagged.FreshGrammar.Exp.int(1)),
+    )
+    |> UserLivelitEval.of_splice_ref
+    |> Option.is_some;
+  };
+  let use = counter("^^livelit(^ctr(3))");
+  [
+    test_case("the builtin SpliceRef makes a ref", `Quick, () =>
+      check(bool, "a ref", true, exposed(use))
+    ),
+    test_case("a program's own SpliceRef makes none", `Quick, () =>
+      check(bool, "a ref", false, exposed("type SpliceRef = Int in " ++ use))
     ),
   ];
 };
@@ -918,6 +958,62 @@ let splice_store_tests = {
     test_case("a ref to no splice of the use is left a value", `Quick, () =>
       check(list(string), "ids", [], written(~existing=[], []))
     ),
+    test_case("setting a splice the use lacks writes none", `Quick, () =>
+      check(
+        list(string),
+        "ids",
+        [],
+        written(~existing=[], [UserLivelitEval.SetSplice(id, "7")]),
+      )
+    ),
+  ];
+};
+
+/* hazel-jit's compile (HazelJit.try_compile): what the interpreter leaves
+   undefined, or computes as the compiled code can't, compiles to a stop,
+   so a compiled run that reaches it falls back to the interpreter. */
+let jit_tests = {
+  let compiled = (e: Exp.t): string =>
+    switch (HazelJit.try_compile(~env=Builtins.env_init, e)) {
+    | Ok(src) => src
+    | Error(why) => fail("not compiled: " ++ why)
+    };
+  let has = (e: Exp.t, s: string): bool =>
+    String.is_substring(compiled(e), ~substring=s);
+  let nat = n => Exp.fresh(Atom(Nat(Bigint.of_int(n))));
+  let an_int = n => Exp.fresh(Atom(Int(Bigint.of_int(n))));
+  let sint = n => Exp.fresh(Atom(SInt(n)));
+  let nat_minus: Operators.op_bin = Nat(Minus);
+  let int_minus: Operators.op_bin = Int(Minus);
+  let sint_plus: Operators.op_bin = SInt(Plus);
+  [
+    test_case("Nat subtraction stops the run", `Quick, () =>
+      check(
+        bool,
+        "an indet",
+        true,
+        has(Exp.fresh(BinOp(nat_minus, nat(1), nat(3))), "$R.indet("),
+      )
+    ),
+    test_case("Int subtraction is compiled", `Quick, () =>
+      check(
+        bool,
+        "isub",
+        true,
+        has(
+          Exp.fresh(BinOp(int_minus, an_int(1), an_int(3))),
+          "$R.isub(",
+        ),
+      )
+    ),
+    test_case("SInt arithmetic stops the run", `Quick, () =>
+      check(
+        bool,
+        "a reach",
+        true,
+        has(Exp.fresh(BinOp(sint_plus, sint(1), sint(3))), "$R.reach("),
+      )
+    ),
   ];
 };
 
@@ -932,5 +1028,7 @@ let tests = (
   @ cache_tests
   @ effect_tests
   @ foreign_tests
-  @ splice_store_tests,
+  @ splice_ref_type_tests
+  @ splice_store_tests
+  @ jit_tests,
 );
