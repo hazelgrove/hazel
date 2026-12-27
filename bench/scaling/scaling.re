@@ -144,6 +144,10 @@ let known: list(exception_) = {
     /* CoCtx.union looks up each name in the growing association list
        of a module's members (VarMap.contains). */
     hold(2., Statics, ["typed module"]),
+    /* IncrEval.restrict_to_co_ctx projects the growing set of module
+       dependencies at each binding until the separate cache change lands. */
+    hold(2., Eval, ["typed module"]),
+    hold(2., Reeval, ["typed module"]),
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
@@ -285,15 +289,10 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       ),
     );
   let text = family.text(n);
-  let by_typing =
-    List.exists(
-      (f: Families.t) => f.name == family.name,
-      Families.by_typing,
-    );
   skip_uncounted();
   let (zipper, parse) =
     count(() =>
-      by_typing
+      family.by_typing
         ? Parser.to_zipper(~root=Exp, text)
         : PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
     );

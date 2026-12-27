@@ -4,7 +4,8 @@
    its form belongs in `forms`. */
 
 let random_law = (~quick, ~count, ~slow_cases=?, name, programs) => {
-  let changed = QuickAndSlow.aim("elaborated to another expression");
+  let changed =
+    QuickAndSlow.aim(~minimum=5, "elaborated to another expression");
   let left_out = QuickAndSlow.aim("with a quantifier left out");
   let no_rules = QuickAndSlow.aim("with a case without rules");
   QuickAndSlow.law(
@@ -111,9 +112,9 @@ let all_programs = () =>
     ~f=ParsedCorpus.find_hz,
   );
 
-/* The reference slides, which have modules, labels and type functions, and some
+/* Short reference slides, which have modules, labels and type functions, and some
    larger programs with these. A case each: together they take too long for one
-   quick case. */
+   quick case. The longer slides run in the full corpus below. */
 let quick_programs =
   List.map(
     ~f=
@@ -130,16 +131,12 @@ let quick_programs =
           },
         ),
     [
-      "docs/reference/adts.hz",
-      "docs/reference/basic-reference.hz",
       "docs/reference/cards.hz",
       "docs/reference/livelits-builtins.hz",
       "docs/reference/modules.hz",
-      "docs/reference/polymorphism.hz",
       "docs/reference/probes.hz",
       "docs/reference/projectors.hz",
       "docs/reference/tables.hz",
-      "docs/reference/tuples.hz",
       "docs/b2t2/example-programs-groupbysubtractive.hz",
       "docs/b2t2/table-api-constructors-leftjoin.hz",
     ],

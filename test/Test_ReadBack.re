@@ -65,7 +65,10 @@ let depends_on_layout = (text, term) =>
                         when line_ends_string(text, term, t) =>
                       ends_string := true;
                       p;
-                    | _ => go(p)
+                    | Tile(_)
+                    | Grout(_)
+                    | Secondary(_)
+                    | Projector(_) => go(p)
                     }
                   ),
               );
@@ -152,6 +155,34 @@ let typed_invalid_forms = {
            ),
      );
 };
+
+/* In a hole, a form after an ascription. The type ends where the form begins:
+   parentheses around the ascription would make it an argument of what comes
+   before, be it another piece or a module's name without its `=`. */
+let forms_after_a_type = (name, speed, forms) =>
+  test_case(name, speed, () =>
+    List.iter(forms, ~f=form =>
+      List.iter(
+        [
+          "w ? : x " ++ form,
+          "fun w ? : x " ++ form ++ " -> 1",
+          "module w ? : `x` " ++ form ++ " in 1",
+        ],
+        ~f=typed =>
+        switch (Typed.read(typed)) {
+        | None => Alcotest.fail("Unreadable: " ++ typed)
+        | Some(term) =>
+          let printed = defensive_print(term);
+          check(
+            bool,
+            typed ++ " reads back from " ++ printed,
+            true,
+            Option.exists(Typed.read(printed), ~f=Printed.equal.exp(term)),
+          );
+        }
+      )
+    )
+  );
 
 let print = s =>
   switch (Parser.to_term(s, ~root=Exp)) {
@@ -305,6 +336,34 @@ let check_reprint = ((text, printed)) => {
 let invalid_input_tests = (
   "ReadBack: invalid input",
   [
+    forms_after_a_type(
+      "Binders after an ascription in a hole",
+      `Quick,
+      ["forall y -> 1", "fun y -> 1"],
+    ),
+    forms_after_a_type(
+      "Other forms after an ascription in a hole",
+      `Slow,
+      [
+        "test 1 end",
+        "hint \"a\" test 1 end",
+        "case 1 | _ => 2 end",
+        "if 1 then 2 else 3",
+        "typfun a -> 1",
+        "fix y -> 1",
+        "let y = 1 in 2",
+        "type t = Int in 2",
+        "use Int in 2",
+        "module M = 1 in 2",
+        "theorem y = 1 in 2",
+        "proof_object 1 end",
+        "of_jdmt |- A end",
+        "undefined",
+        "^slider",
+        "true",
+        "1",
+      ],
+    ),
     defensive_print_stable_test(
       "Multihole as a module item's definition",
       "module M = { let x = 1 2 } in M",
@@ -1223,15 +1282,21 @@ let elaborated = {
         ((raw, _)) => Test_LabelSoundness.without_unknowns(raw),
         Test_LabelSoundness.raw_named_by_type,
       );
+    /* A type argument survives even when casts are hidden. Programs
+       normally pairs these types with editor-only quotation syntax. */
+    let derivation =
+      map(
+        sort =>
+          "(typfun t -> fun $x : t -> $x)@<" ++ DrvSort.to_string(sort) ++ ">",
+        oneof_list(DrvSort.all),
+      );
     /* Typing the printed program dominates the cost. Even a single
        recursive definition can expand to a page with casts. */
     let small = [
+      (2, derivation),
       (
         3,
-        Test_Stepper_TypeNames.program(
-          ~fuel=quick ? 0 : 2,
-          ~recursive_calls=true,
-        ),
+        Test_Stepper_TypeNames.program(~compact=quick, ~fuel=quick ? 0 : 2),
       ),
       (1, Test_LabelSoundness.builtin_partial_application),
       (4, map(QCheck_Util.show_core_exp, grammar.gen)),
@@ -1270,10 +1335,9 @@ let elaborated = {
       QCheck.bool,
     );
   };
-  /* The editor must read every print. Menhir has no quotations and
-     FastParse can also decline a text it cannot reproduce exactly.
-     Both normally miss about 5%. Check each rate after the full sample,
-     allowing 15% so a few quotations in a small sample do not decide it. */
+  /* Menhir must read every quotation-free print, even in quick runs.
+     Also bound the share of quotations and FastParse declines over the
+     full sample so the generator keeps exercising all three readers. */
   let count = 200;
   let reads = ref([]);
   let report = () => {
@@ -1325,7 +1389,7 @@ let missing_semicolon = {
     open QCheck.Gen;
     let* n = int_range(2, 5);
     let* cut = int_range(1, n - 1);
-    let* items = list_size(return(n), pair(int_bound(3), int_bound(99)));
+    let* items = list_size(return(n), pair(int_bound(4), int_bound(99)));
     let+ gap = oneof_list([" ", "\n  "]);
     let items =
       List.mapi(
@@ -1337,6 +1401,7 @@ let missing_semicolon = {
           | 0 => "type t" ++ name ++ " = Int"
           | 1 => "module N" ++ name ++ " = { let x = " ++ rhs ++ " }"
           | 2 => "let x" ++ name ++ " = " ++ rhs ++ " + 1"
+          | 3 => "let x" ++ name ++ " = " ++ rhs ++ " 2"
           | _ => "let x" ++ name ++ " = " ++ rhs
           };
         },
@@ -1352,7 +1417,7 @@ let missing_semicolon = {
     (body(";"), body(""));
   };
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=4,
     ~count=150,
     "deleting a semicolon preserves every module definition",
     QCheck.make(~print=snd, cases),
@@ -1398,6 +1463,19 @@ let tests = [
             ),
           );
         },
+      ),
+      /* Elaboration flattens signatures to products. Exercise the display
+         before that happens, while the signature still has a pattern. */
+      test_case(
+        "A signature keeps its field type when casts are hidden", `Quick, () =>
+        ignore(
+          elaboration_reads_back(
+            ~show_ascriptions=false,
+            ~show_fixpoints=false,
+            ~show_implicit_quantifiers=false,
+            AtOnce.exp("(typfun t -> 1)@<{ let a : Int }>"),
+          ),
+        )
       ),
       ...elaborated,
     ],

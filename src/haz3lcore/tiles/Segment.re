@@ -386,9 +386,16 @@ and subsort_of = (sort: Sort.t): list(Sort.t) =>
    (the `>` of `1 : [a > b]`), is the expression it would be on its own,
    whatever it was molded as when typed. One that is no expression's either
    (`|`, or the `->` of `(1 : a) -> b`) gets the mold of a tile read there.
-   So its mold depends on the text and not on the order of the keystrokes. */
-and remold_stray = (shape, t: Tile.t): Tile.t =>
-  switch (remold_tile(Exp, shape, t)) {
+   So its mold depends on the text and not on the order of the keystrokes.
+   In a derivation, IN_DRV, that is an expression of a derivation if it can be:
+   a malformed part of one keeps no others (Any.drv_hole). */
+and remold_stray = (~in_drv=false, shape, t: Tile.t): Tile.t =>
+  switch (
+    List.find_map(
+      in_drv ? [Sort.Drv(Exp), Exp] : [Exp],
+      ~f=remold_tile(_, shape, t),
+    )
+  ) {
   | Some(t) => t
   | None =>
     let (form, sort) = Form.classify_label(Exp, Tile.label(t));
@@ -420,7 +427,13 @@ and remold_template = (sort: Sort.t, acc: t, shape, seg: t): t => {
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       /* Such as a `let` typed after a derivation whose `end` is missing. */
-      | None => remold_after_tile(sort, acc, remold_stray(shape, t), tl)
+      | None =>
+        remold_after_tile(
+          sort,
+          acc,
+          remold_stray(~in_drv=true, shape, t),
+          tl,
+        )
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(sort, acc, t, tl)
       | Some(t) =>
@@ -1493,7 +1506,15 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
   let freed = ref(false);
   let next_sort = (sort, t: Tile.t) =>
-    is_unmolded(t) ? sort : snd(Tile.nibs(t)).sort;
+    /* A dot takes just one label (remold_label_uni). Keep the surrounding
+       sort across both, so the = after T.a can stand alone when module
+       becomes modules. */
+    if (is_unmolded(t)) {
+      sort;
+    } else {
+      let right = snd(Tile.nibs(t)).sort;
+      Sort.equal(right, Label) ? sort : right;
+    };
   let rec go = (opened, sort, acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)

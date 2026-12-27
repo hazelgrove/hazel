@@ -708,6 +708,15 @@ module Expansion = {
     } else {
       switch (expansions_of(t)) {
       | [] => parent
+      /* A derivation type variable already has a reading here. Closing
+         the surrounding quotation must not promote it to a derivation
+         expression opener (matched_prod, matched_sum, ...). */
+      | expansions
+          when
+            local == Drv(Typ)
+            && parent == Drv(Exp)
+            && Option.is_none(in_sort(Exp, expansions))
+            && Token.is_typ_var(t) => local
       | [_, ..._] as expansions =>
         [local, parent, Exp]
         |> List.find(~f=sort => Option.is_some(in_sort(sort, expansions)))

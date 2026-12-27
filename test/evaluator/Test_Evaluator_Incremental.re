@@ -45,6 +45,36 @@ let eval_incr =
   (result, state, state.incr_eval);
 };
 
+/* The batches of results that the page gets when the worker evaluates `exp` in
+ * slices of `step_budget`, including reuse as it happens;
+ * and the info map, and all that is finished at the end. */
+let eval_in_batches =
+    (~step_budget: int, ~prev: EvaluatorState.incr_eval, exp: Exp.t)
+    : (
+        StaticsBase.Map.t,
+        list(IncrEval.outbox(EvaluatorState.t)),
+        EvaluatorState.incr_eval,
+      ) => {
+  let (info_map, elab) = statics_and_elab(exp);
+  let eval_info = StandaloneProgram.eval_info(info_map);
+  let env = Builtins.env_init;
+  let rec go = (batches, evaluation) => {
+    let slice = Evaluator.run_yielding_slice(~step_budget, evaluation);
+    let batch = Evaluator.drain_streaming_outbox(evaluation);
+    let batches = [batch, ...batches];
+    switch (slice) {
+    | EvaluationYielded(evaluation) => go(batches, evaluation)
+    | EvaluationCompleted((_, state)) => (
+        info_map,
+        List.rev(batches),
+        state.incr_eval,
+      )
+    };
+  };
+  Evaluator.start_yielding_evaluation(~prev, ~eval_info, ~env, elab)
+  |> go([]);
+};
+
 /* Replace Atom(Int(from)) with Atom(Int(to_)) everywhere in `exp`,
  * preserving the IdTagged annotation on every node (including on the
  * edited leaf itself — only the payload integer changes, the id stays).
@@ -130,7 +160,6 @@ let test_add_stream_keeps_the_streams_entry = () => {
           prev_program_term: parse_exp("1"),
           prev_ascribed: None,
           prev_reuse_map: empty_reuse_map,
-          prev_co_ctx: CoCtx.empty,
           prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
           value: parse_exp("1"),
           state,
@@ -2395,74 +2424,6 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
-/* Holding everything else fixed, reuse must agree with taking both maps
-   restricted to free names, even if the names are reordered or unbound. */
-let qcheck_dependencies = {
-  open IncrEval;
-  let sources = [|Id.mk(), Id.mk()|];
-  let expression = Exp.fresh(Var("x"));
-  let id = Exp.rep_id(expression);
-  let targets = EvalInfo.ProbeTargets(SubexpProbeTargets.empty);
-  let same = Equality.syntactic_with_annotations;
-  let bindings = QCheck.(list_small(triple(int_bound(3), bool, bool)));
-  let env = bindings =>
-    List.fold(bindings, ~init=empty_reuse_map, ~f=(env, (n, first, dirty)) =>
-      Util.Maps.StringMap.set(
-        env,
-        ~key=Int.to_string(n),
-        ~data={
-          source: sources[first ? 0 : 1],
-          flag: dirty ? Dirty : Clean,
-          path: [],
-        },
-      )
-    );
-  let names = QCheck.(list_small(int_bound(3)));
-  let context = ns => List.map(ns, ~f=n => (Int.to_string(n), []));
-  QuickAndSlow.law(
-    ~quick=50,
-    ~count=1000,
-    "Reuse agrees with projecting the two environments",
-    QCheck.(triple(pair(bindings, bindings), pair(names, names), bool)),
-    (((a, b), (xs, ys), aligned)) => {
-      let (prev_reuse_map, reuse_map) = (env(a), env(b));
-      let (prev_co_ctx, co_ctx) = (
-        context(xs),
-        context(aligned ? xs : ys),
-      );
-      let prev =
-        add_entry(
-          id,
-          {
-            prev_program_term: expression,
-            prev_ascribed: None,
-            prev_reuse_map,
-            prev_co_ctx,
-            prev_probe_targets: targets,
-            value: expression,
-            state: (),
-          },
-          empty,
-        );
-      let program: EvalInfo.entry = {
-        program_term: expression,
-        co_ctx,
-        probe_targets: targets,
-      };
-      let hit =
-        reuse_check(~same, ~prev, ~reuse_map, ~program, ~ascribed=None, ~id);
-      Bool.equal(
-        Option.is_some(hit),
-        equal_reuse_map(
-          ~same_typ=same.typ,
-          make_clean(restrict_to_co_ctx(prev_reuse_map, prev_co_ctx)),
-          restrict_to_co_ctx(reuse_map, co_ctx),
-        ),
-      );
-    },
-  );
-};
-
 /* A comparison that remembers answers what `with_annotations(syntactic)` does,
    which lists all annotations instead of comparing each at its term, whatever it
    was asked before. The programs are versions of one, so that expressions in
@@ -4570,6 +4531,5 @@ let tests = (
       )
     )
   @ qcheck_append_keeps_the_order_of_tests
-  @ qcheck_remembering_equality_agrees
-  @ qcheck_dependencies,
+  @ qcheck_remembering_equality_agrees,
 );
