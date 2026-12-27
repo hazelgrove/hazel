@@ -2731,6 +2731,9 @@ let tests = (
         "let (a, b, c) = (@y=1, 2, @y=3) : (?, ?, Int) in (a, b, c)",
         "let (@y=a, @y=b, c) = (1, 2, 3) in (a, b, c)",
         "case (1, 2, 3) | (@y=a, @y=b, c) => (a, b, c) end",
+        "let f : (y=Int, z=Int, w=Int) -> ? = fun (y=a, z=b, w=c) -> (a, b, c) in f(@y=1, @y=2, _)(3)",
+        "let f : (Int, Int, Int) -> ? = fun (a, b, c) -> (a, b, c) in f(@y=1, _, @y=3)(2)",
+        "let f : (Int, Int, Int) -> ? = fun (a, b, c) -> (a, b, c) in f(@y=_, 2, @y=_)(1, 3)",
       ],
       ~f=marked =>
       holds("Repeated labels: " ++ with_repeated(marked), () =>

@@ -2471,35 +2471,44 @@ and uexp_to_info_map_core =
       let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
+      /* As for a tuple */
+      let taken = TupleEntry.take_repeated_labels(args);
       let expected_labels =
+        LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in, taken);
+      let expected_as_written =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in, args);
       let first_labels = LabeledTupleStaticsHelpers.first_labels(args);
+      let label_to_info_map = (~expected_labels, l, m) =>
+        label_to_info_map(
+          ~only_type,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          ~probe_ids,
+          ~marks=
+            LabeledTupleStaticsHelpers.check_label(
+              ~expected_labels,
+              ~first_labels,
+              l,
+            ),
+          l,
+          m,
+        );
       /* The arguments with their labels elaborated */
       let ((label_co_ctxs, m), args) =
-        List.fold_map(args, ~init=([], m), ~f=((co_ctxs, m), arg) =>
+        List.fold_map(taken, ~init=([], m), ~f=((co_ctxs, m), arg) =>
           switch (arg) {
-          | Grammar.Labeled(eq, l, value) =>
-            let marks =
-              LabeledTupleStaticsHelpers.check_label(
-                ~expected_labels,
-                ~first_labels,
-                l,
-              );
+          | Grammar.Labeled(eq, l, (_, value)) =>
             let (co_ctx, l_elab, m) =
-              label_to_info_map(
-                ~only_type,
-                ~ctx,
-                ~ancestors=ancestors_inclusive,
-                ~probe_ids,
-                ~marks,
-                l,
-                m,
-              );
+              label_to_info_map(~expected_labels, l, m);
             (
               ([co_ctx, ...co_ctxs], m),
               Grammar.Labeled(eq, l_elab, value),
             );
-          | Unlabeled(_) => ((co_ctxs, m), arg)
+          | Unlabeled((Some((_, l)), value)) =>
+            let (co_ctx, _, m) =
+              label_to_info_map(~expected_labels=expected_as_written, l, m);
+            (([co_ctx, ...co_ctxs], m), Unlabeled(value));
+          | Unlabeled((None, value)) => ((co_ctxs, m), Unlabeled(value))
           }
         );
       /* The variables the function and the argument labels use */
