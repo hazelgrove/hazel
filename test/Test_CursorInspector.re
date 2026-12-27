@@ -1731,6 +1731,57 @@ let tests = (
       },
     ),
     test_case(
+      "a signature's and a module's items are called what they are", `Quick, () =>
+      List.iter(
+        [
+          ("type S = { le¦t x : Int } in 1", "Let declaration"),
+          ("type S = { ty¦pe T = Int } in 1", "Type declaration"),
+          (
+            "type S = { mod¦ule M : { let x : Int } } in 1",
+            "Module declaration",
+          ),
+          ("type S = { module M¦ : { let x : Int } } in 1", "Module name"),
+          ("let m = { le¦t x = 1 } in m", "Let definition"),
+          ("let m = { ty¦pe T = Int } in m", "Type definition"),
+          ("let m = { mod¦ule M = { let x = 1 } } in m", "Module definition"),
+        ],
+        ~f=((code, called)) => {
+          let shown = at_caret(code);
+          check(
+            bool,
+            code ++ " shows: " ++ shown,
+            true,
+            String.is_substring(shown, ~substring=called),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a module's name that a signature has already is a duplicate label",
+      `Quick,
+      () =>
+      switch (
+        find(
+          infos("type S = { let x : Int; module x : Int } in 1"),
+          ~f=Info.is_error,
+        )
+      ) {
+      | InfoMPat({ cls, marks, _ }) =>
+        let shown =
+          H.inner_text(
+            H.unsafe_convert_exn(Web.CursorInspector.mpat_view(cls, marks)),
+          );
+        check(
+          bool,
+          shown,
+          true,
+          in_order(["Duplicate label:", "x"], shown),
+        );
+      | info =>
+        failf("expected a module's name, found %s", Info.class_of(info))
+      }
+    ),
+    test_case(
       "an alias's name and its whole head show one kind",
       `Quick,
       () => {

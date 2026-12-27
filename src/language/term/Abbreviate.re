@@ -1346,6 +1346,15 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
         available := available^ + 1;
         SigType(tp', abbreviate_typ(t));
       }
+    | SigModule(mp) =>
+      /* "module " <mp> */
+      if (available^ < 8) {
+        available := available^ - ellipsis_cost;
+        Invalid(flat_ellipses);
+      } else {
+        available := available^ - 7;
+        SigModule(abbreviate_mpat(mp));
+      }
     };
   rewrap(term);
 }

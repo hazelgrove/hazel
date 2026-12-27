@@ -197,13 +197,13 @@ let term_is_let = (term: Language.Any.t): bool =>
   | _ => false
   };
 
-/* Module declarations (ModLet, ModType, ModuleMod) don't have runtime
- * values — they're declarations, not expressions. Auto-probe should
+/* Module definitions (ModLet, ModType, ModuleMod) don't have runtime
+ * values — they're items, not expressions. Auto-probe should
  * never probe them; it should probe their definition subexpression
  * instead (which appears as a separate candidate on the same line).
  * ModExp (bare expression in module body) is excluded — it wraps
  * an expression that does have a value. */
-let term_is_mod_declaration = (term: Language.Any.t): bool =>
+let term_is_mod_definition = (term: Language.Any.t): bool =>
   switch (term) {
   | Mod({ term: ModLet(_, _) | ModType(_, _) | ModuleMod(_, _), _ }) =>
     true
@@ -429,10 +429,10 @@ let candidate_allowed_by_delimiter_prefix =
     (candidate_id: Id.t, env: selection_env): bool =>
   !is_delimiter_prefix(candidate_id, env.data);
 
-let candidate_allowed_by_mod_declaration =
+let candidate_allowed_by_mod_definition =
     (candidate_id: Id.t, env: selection_env): bool =>
   get_term(candidate_id, env.terms)
-  |> Option.for_all(~f=term => !term_is_mod_declaration(term));
+  |> Option.for_all(~f=term => !term_is_mod_definition(term));
 
 /* Rule tiles (case arms: | pat => body) never have values and
  * should never be probed. Their children (pat, body) are valid. */
@@ -452,7 +452,7 @@ let candidate_is_allowed =
     : bool =>
   candidate_allowed_by_term_sort(candidate_id, env)
   && candidate_allowed_by_delimiter_prefix(candidate_id, env)
-  && candidate_allowed_by_mod_declaration(candidate_id, env)
+  && candidate_allowed_by_mod_definition(candidate_id, env)
   && candidate_allowed_by_rule(candidate_id, env)
   && candidate_allowed_by_holes(candidate_id, row, env)
   && candidate_allowed_by_function_types(candidate_id, row, env)

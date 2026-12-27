@@ -625,7 +625,7 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
 };
 
 /* The two values, as the branches of an `if`: one of unknown type, and one
-   known by the aliases, which are declared one after another or in a module.
+   known by the aliases, which are defined one after another or in a module.
    Those of a module bring no constructors into scope, so there the first is
    given its type before that is forgotten. */
 let cast_to_alias = (~in_module, { aliases, typ, value, other }) => {
