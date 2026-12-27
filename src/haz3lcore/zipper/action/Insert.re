@@ -319,8 +319,10 @@ let move_into_string_or_comment = (char: string, z: t): t =>
  * is split or cut leaves a number, a symbol leaves the rest of it, or a digit is
  * typed before a dot. From there on the tokens that touch come apart as when
  * read from left to right: with a space after the `a`, `a1.2` ends in one
- * number, not in the field `2` of `1`, and `>=<` without its `>` is `=<`. */
-let read_on = (z: t): t => {
+ * number, not in the field `2` of `1`, and `>=<` without its `>` is `=<`. The
+ * rest of a token need not be one: `1.b.2` is, as a number that is not finished,
+ * and `b.2` is the field `2` of `b`. */
+let read_on = (z: t, ~root): t => {
   let token_alone = (p: Piece.t) =>
     switch (p) {
     | Tile({ shards: [shard], _ } as t) => Some((t, Tile.token(t, shard)))
@@ -368,7 +370,25 @@ let read_on = (z: t): t => {
       | (Some(_) | None, _) => seg
       };
     };
-  Zipper.update_siblings(((l, r)) => (l, go(r)), z);
+  let is_word = t => String.equal(t, ".") || Token.is_potential_operand(t);
+  let apart = (seg: Segment.t): Segment.t =>
+    switch (seg) {
+    | [] => []
+    | [first, ...rest] =>
+      switch (token_alone(first)) {
+      | Some((t, token)) when !Form.is_potential_token(token) =>
+        let tokens = Form.tokens_of_run(token);
+        List.for_all(tokens, ~f=is_word)
+          ? List.mapi(tokens, ~f=(i, token) =>
+              Zipper.typed_piece(~id=i == 0 ? t.id : Id.mk(), token, z, ~root)
+            )
+            @ rest
+          : seg;
+      | Some(_)
+      | None => seg
+      }
+    };
+  Zipper.update_siblings(((l, r)) => (l, go(apart(r))), z);
 };
 
 /* Split the existing token at idx around the typed character. If the
@@ -449,7 +469,7 @@ let split =
    * again before it is there: a bracket closed by what follows would stand
    * around the caret then, and the forms outside it are out of reach (the last
    * `in` of `let x = 1 in )= 1 in`, with a `(` typed into the first). */
-  let halves = z |> read_on |> Zipper.rescan;
+  let halves = z |> read_on(~root) |> Zipper.rescan;
   let z = Zipper.remold_regrout(Right, halves, ~root);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | _ when joined => z
@@ -587,13 +607,16 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z, ~root);
   let content =
     snd(
-      read_on({
-        ...z,
-        relatives: {
-          siblings: ([], content),
-          ancestors: [],
+      read_on(
+        {
+          ...z,
+          relatives: {
+            siblings: ([], content),
+            ancestors: [],
+          },
         },
-      }).
+        ~root,
+      ).
         relatives.
         siblings,
     );
@@ -612,7 +635,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
           |> Relatives.prepend(Left, left_rem)
           |> Relatives.prepend(Right, right_rem),
       }
-      |> read_on
+      |> read_on(~root)
       |> Zipper.rescan
     ).
       relatives;

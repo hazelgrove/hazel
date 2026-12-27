@@ -49,20 +49,6 @@ let empty_pair = {
     ),
 };
 
-/* The `.2` that is left of `1.2`, and `.2a` of `1.2a` */
-let rest_of_a_decimal = {
-  name: "the rest of a decimal",
-  covers: ({ fresh, got }) =>
-    List.exists(got, ~f=t =>
-      String.length(t.word) > 1
-      && Char.equal(t.word.[0], '.')
-      && Char.is_digit(t.word.[1])
-      && List.exists(fresh, ~f=t' =>
-           t'.at == t.at && String.equal(t'.word, ".")
-         )
-    ),
-};
-
 /* `endhint`, once `end` and `hint` */
 let words_that_meet = {
   name: "two words that meet",
@@ -147,7 +133,6 @@ let loose_delimiter = {
 /* The first that covers a dispute is counted. */
 let all = [
   empty_pair,
-  rest_of_a_decimal,
   words_that_meet,
   rule_of_a_case,
   item_of_a_module,

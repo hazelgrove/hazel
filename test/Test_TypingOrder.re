@@ -2316,13 +2316,6 @@ let misreadings:
     ],
   ),
   (
-    Misreadings.rest_of_a_decimal,
-    [
-      (Edited("1.2", Key(0, Right)), (".", 0)),
-      (Edited("let x = 1.2 in x", Key(8, Right)), (".", 8)),
-    ],
-  ),
-  (
     Misreadings.words_that_meet,
     [
       (reversed("typ", "fun t -> 1"), ("typfun", 0)),
@@ -2669,6 +2662,8 @@ let edits_out_of_order = [
   /* Completed: a child is split between two slots, or goes in brackets. */
   ("type t  a in 1", Complete_all(6)),
   ("let x : Int} in a", Complete_all(4)),
+  /* Also around a hole, `=>` and `|` are two tokens. */
+  ("case 1|b(x|x=>1 end", Complete_all(5)),
   /* The selection ends between the two brackets of an empty pair. */
   ("?? @< }{ >", Wrap(0, 7, "{")),
 ];
@@ -2732,6 +2727,15 @@ let edits_into_a_run = [
   ("a1.2", Wrap(1, 4, "(")),
   /* Also over the hole that a symbol has after it. */
   ("(x &, y)", Type(4, "&")),
+  /* `1.ules.1.2` is one token, a number that is not finished; what is left of
+     it is three. */
+  ("modules.1.2", Type(3, ".1.2 .")),
+  ("1.b.2", Cut(0, 2)),
+  ("1.b.2", Wrap(2, 5, "(")),
+  ("1.let.2", Cut(0, 2)),
+  /* Nor is `.2` a token. */
+  ("let x = 1.2 in x", Key(8, Right)),
+  ("let x = 1.2 in x", Over(Typed, 8, 9, "3")),
 ];
 
 let edits = [
