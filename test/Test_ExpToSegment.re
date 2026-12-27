@@ -576,6 +576,16 @@ let tests = (
           Mod.mod_exp(Exp.multi_hole([Exp(Exp.int(4)), Exp(sequence)])),
           "{ 4  (1; 2); 3 }",
         );
+        /* A `;` in the body of a hole's bare last piece ends no item either. */
+        check_item(
+          Mod.mod_exp(
+            Exp.multi_hole([
+              Exp(Exp.int(4)),
+              Exp(Exp.fn(Pat.var("x"), sequence, None, None)),
+            ]),
+          ),
+          "{ (4  fun x -> 1; 2); 3 }",
+        );
       },
     ),
     test_case(
