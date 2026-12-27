@@ -3646,6 +3646,25 @@ let edited_probe_is_live = (z: Zipper.t) =>
   | _ => false
   };
 
+/* The probe is on all that stands where the operand was, or still on the
+   operand itself, if what was typed stands beside it. */
+let probe_is_on_operand = (prefix, target, z) => {
+  let now =
+    String.strip(
+      String.drop_prefix(print(Zipper.zip(z)), String.length(prefix)),
+    );
+  let saved =
+    [Token.implicit_hole_marker, Token.concave_hole_marker]
+    |> List.fold(~init=MarkerParse.to_text(z), ~f=(saved, marker) =>
+         String.substr_replace_all(saved, ~pattern=marker, ~with_="")
+       );
+  let is_on = operand =>
+    String.is_substring(saved, ~substring="^^probe(" ++ operand ++ ")");
+  is_on(now)
+  || is_on(target)
+  || QCheck.Test.fail_reportf("probe_is_on_operand: %s in %s", now, saved);
+};
+
 let compare_probe_edit = (~saved, (prefix, target, i, actions)) => {
   let z = enter(Typed, Zipper.init(), prefix ++ target);
   let id =
@@ -3689,6 +3708,7 @@ let compare_probe_edit = (~saved, (prefix, target, i, actions)) => {
          Test_RoundtripFuzz.show_actions(actions),
        )
   )
+  && probe_is_on_operand(prefix, target, final)
   && saved(final);
 };
 
