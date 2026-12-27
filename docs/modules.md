@@ -334,12 +334,9 @@ For this resolution to work, `dot` precedence (10) must be tighter than `type_su
 
 ### Sort Fallback Patterns
 
-**Mod→Exp**: Bare expressions are valid module items. When in Mod context and no Mod form matches, the system falls back to Exp forms. This affects:
-
-- Remolding (`remold_mod` in `Segment.re`)
-- Form expansion (`effective_sort` in `Insert.re`)
-
-**Sig→Typ**: Parallel fallback for signatures. Bare types in sig context fall back to Typ sort for robustness during partial editing.
+When a token has no matching item form, `Form.Expansion.effective_sort`
+falls back from Mod or Sig to Exp. This lets modules contain expressions
+and gives unfinished signature items the same reading as `remold_sig`.
 
 **Semicolon special case**: When `;` is typed in Mod/Sig context, prefer ModSeq/SigSeq over CellJoin (Exp-sort `;`). This ensures semicolons act as item separators inside modules.
 
@@ -399,7 +396,7 @@ In `Arms.re`, module/sig semicolons render as lone shard hexagons (no arms to ot
 | `src/haz3lcore/tiles/Mold.re`           | `mk_pre'` for heterogeneous prefix forms                           |
 | `src/haz3lcore/tiles/Segment.re`        | `remold_mod`/`remold_sig`/`remold_mpat` with fallback patterns     |
 | `src/haz3lcore/tiles/Skel.re`           | ModSeq/SigSeq semicolons chainable, sort-specific grout precedence |
-| `src/haz3lcore/zipper/action/Insert.re` | `effective_sort` with Mod→Exp / Sig→Typ fallback                   |
+| `src/haz3lcore/lang/Form.re`            | `Expansion.effective_sort` with Mod or Sig fallback to Exp         |
 | `src/haz3lcore/lang/MakeTerm.re`        | Module/Sig parsing with flattening                                 |
 | `src/language/statics/ModuleHelpers.re` | Module lowering to nested let/type + labeled tuple                 |
 | `src/language/statics/Statics.re`       | Module type checking, `desugar_sig` in Asc, Mod/Sig item info, module elaboration for dynamics |

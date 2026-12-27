@@ -2,6 +2,10 @@
 type entry = {
   kind: ProjectorCore.Kind.t,
   model: string,
+  /* This probe supplied its target's parentheses. An explicit inner
+     pair, as in ^^probe((x + y)), belongs to the argument instead. */
+  [@yojson.default false] [@sexp.default false] [@sexp_drop_default.sexp]
+  grouped: bool,
 };
 module Map: {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -26,9 +30,11 @@ type t = {
   pending_probe_cursor: option(list(Util.Id.t)),
 };
 let init: t;
+let is_grouped: (Util.Id.t, t) => bool;
 let kind_at: (Id.t, t) => option(ProjectorCore.Kind.t);
 let chooses_focus: (Id.t, t) => bool;
 let focus_probe_ids: t => list(Id.t);
 let for_serialization: t => t;
-let mk_entry: (~model: string=?, ProjectorCore.Kind.t) => entry;
+let mk_entry:
+  (~grouped: bool=?, ~model: string=?, ProjectorCore.Kind.t) => entry;
 let to_projector: (Base.piece, Util.Id.t, entry) => Base.projector;
