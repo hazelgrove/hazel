@@ -136,7 +136,16 @@ let programs = (~size, ~fuel) => {
       let+ gaps =
         list_size(
           pure(List.length(tokens)),
-          oneof_list([" ", " ", "   ", "\n", "\n  ", "\n\n", " #a\n  b# "]),
+          oneof_list([
+            " ",
+            " ",
+            "   ",
+            "\n",
+            "\n  ",
+            "\n\n",
+            "\n  \n",
+            " #a\n  b# ",
+          ]),
         );
       List.map2_exn(tokens, gaps, ~f=(t, gap) => t ++ gap)
       |> String.concat
@@ -179,8 +188,48 @@ let programs = (~size, ~fuel) => {
     let+ gap = oneof_list([" ", "\n"]);
     left ++ start ++ String.concat(atom) ++ "+1" ++ gap ++ right;
   };
+  /* Whole programs, with comments and blank lines in every gap. Nothing
+     but the law checks how these are read: only unfinished ones are
+     compared by the formatter itself. */
+  let spaced = {
+    let* n = int_bound(size + 1);
+    let* tokens = Test_Printed.Law.exp(n);
+    let+ gaps =
+      list_size(
+        pure(List.length(tokens)),
+        oneof_list([
+          " ",
+          " ",
+          " ",
+          "\n",
+          "\n\n",
+          " #c# ",
+          " #c#\n",
+          "\n#c#\n",
+        ]),
+      );
+    List.map2_exn(tokens, gaps, ~f=(t, gap) => t ++ gap)
+    |> String.concat
+    |> String.rstrip;
+  };
+  /* A module, whole or without its brace before another expression. */
+  let modules = {
+    let words = map(String.concat(~sep=" "));
+    let item =
+      oneof([
+        map(e => "let a = " ++ e, words(Test_Printed.Law.exp(size))),
+        pure("type T = Int"),
+      ]);
+    let* items = list_size(int_range(1, 3), item);
+    let* sep = oneof_list(["; ", ";\n", ";\n\n"]);
+    let* next = words(Test_Printed.Law.exp(0));
+    let+ close = oneof_list(["}", "\n}", "\n" ++ next, "\n\n" ++ next]);
+    "{ " ++ String.concat(~sep, items) ++ close;
+  };
   let inputs =
     oneof_weighted([
+      (4, spaced),
+      (2, modules),
       (2, binding),
       (3, delimited),
       (1, printed),
@@ -221,9 +270,9 @@ let contents = z =>
        ),
      );
 
-/* Locate blank lines by the amount of non-whitespace before them.
-   This also detects a blank line moved from another position. */
-let no_new_blanks = (before, after) => {
+/* The same blank lines at the same places. A place is the amount of
+   non-whitespace before it; several blank lines there may become one. */
+let same_blanks = (before, after) => {
   let positions = seg => {
     let offset = ref(0);
     String.split_lines(marked_text(seg))
@@ -235,16 +284,10 @@ let no_new_blanks = (before, after) => {
            offset := offset^ + n;
            None;
          };
-       });
+       })
+    |> List.dedup_and_sort(~compare=Int.compare);
   };
-  let rec included = (old, fresh) =>
-    switch (old, fresh) {
-    | (_, []) => true
-    | ([], [_, ..._]) => false
-    | ([x, ...xs], [y, ...ys]) =>
-      x == y ? included(xs, ys) : included(xs, fresh)
-    };
-  included(positions(before), positions(after));
+  List.equal(Int.equal, positions(before), positions(after));
 };
 
 let check_format = (format, z) => {
@@ -260,11 +303,8 @@ let check_format = (format, z) => {
     );
   (same(read(z), read(once)) || fail("reading"))
   && (
-    no_new_blanks(
-      MakeTerm.semantic_source(z),
-      MakeTerm.semantic_source(once),
-    )
-    || fail("added blank line")
+    same_blanks(MakeTerm.semantic_source(z), MakeTerm.semantic_source(once))
+    || fail("blank lines")
   )
   && (Segment.equal(contents(z), contents(once)) || fail("pieces"))
   && (
@@ -276,22 +316,48 @@ let check_format = (format, z) => {
   );
 };
 
+/* A formatter that refuses, or does nothing, leaves the program alone and
+   would pass every other property. So many must really be formatted. */
+let formatted = QuickAndSlow.aim(~minimum=160, "unfinished and formatted");
+let changed = QuickAndSlow.aim(~minimum=100, "finished and changed");
+
+let format_or_same = z =>
+  switch (Test_Editing.perform_one(Format(Pretty), z)) {
+  | Ok(out) => out
+  | Error(_) => z
+  };
+
 let holds = ((input, width)) => {
   let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
-  /* Also exercise the width parameter that Cmd-S leaves at its default. */
-  let narrow = z =>
-    CaretPreserving.transform(z, seg =>
-      seg |> SpaceNormalize.go |> PrettySegment.prettify(~width)
-    );
-  /* A refused command leaves the buffer alone. The progress law and
-     examples separately require successful edits. */
-  let command = z =>
-    switch (Test_Editing.perform_one(Format(Pretty), z)) {
-    | Ok(out) => out
-    | Error(CantFormat) => z
+  let command = (kind, z) =>
+    switch (Test_Editing.perform_one(Format(kind), z)) {
+    | Ok(out) => Some(out)
+    | Error(CantFormat) => None
     | Error(err) => QCheck.Test.fail_report(Action.Failure.message(err))
     };
-  check_format(command, z) && check_format(narrow, z);
+  /* Also exercise the width parameter that Cmd-S leaves at its default. */
+  let narrow = z =>
+    CaretPreserving.try_transform(z, seg =>
+      seg |> SpaceNormalize.go |> PrettySegment.try_prettify(~width)
+    );
+  let finished = Segment.deep_tile_complete(MakeTerm.semantic_source(z));
+  let refused = Option.(is_none(command(Pretty, z)) || is_none(narrow(z)));
+  let or_same = (format, z) => Option.value(format(z), ~default=z);
+  if (!finished && !refused) {
+    QuickAndSlow.reach(formatted);
+  };
+  if (finished
+      && !String.equal(text(z), text(or_same(command(Pretty), z)))) {
+    QuickAndSlow.reach(changed);
+  };
+  (
+    !finished || !refused || QCheck.Test.fail_report("refused a whole program")
+  )
+  && check_format(or_same(command(Pretty)), z)
+  && check_format(or_same(narrow), z)
+  /* The other two settings of Cmd-S */
+  && check_format(or_same(command(Indent)), z)
+  && check_format(or_same(command(Spacing)), z);
 };
 
 let law =
@@ -299,9 +365,58 @@ let law =
     ~quick=4,
     ~count=400,
     ~slow_cases=programs(~size=3, ~fuel=3),
-    "pretty keeps the reading, adds no blank lines and settles in one pass",
+    ~aims=[formatted, changed],
+    "formatting keeps the reading and the blank lines and settles in one pass",
     programs(~size=1, ~fuel=1),
     holds,
+  );
+
+/* Formatting leaves the caret at the same character: as much text other
+   than whitespace stands before it as did. */
+let caret_place = z =>
+  String.lsplit2_exn(Printer.of_zipper(~caret="\xc2\xa6", z), ~on='\194')
+  |> fst
+  |> String.count(~f=c => !Char.is_whitespace(c));
+
+let caret_stays =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=200,
+    ~slow_cases=QCheck.(pair(programs(~size=3, ~fuel=3), int_bound(1000))),
+    "formatting leaves a caret between words where it is",
+    QCheck.(pair(programs(~size=1, ~fuel=1), int_bound(1000))),
+    (((input, _), n)) => {
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
+      /* Printing a caret at a projector is another matter. */
+      QCheck.assume(!String.is_substring(input, ~substring="^^"));
+      let lines = String.split_lines(text(z));
+      let row = n % max(1, List.length(lines));
+      let col =
+        n
+        / 7
+        % (
+          1
+          + Option.value_map(
+              List.nth(lines, row),
+              ~default=0,
+              ~f=String.length,
+            )
+        );
+      let move = Test_Editing.move_point(~row, ~col, ());
+      switch (Test_Editing.perform_one(move, z)) {
+      | Error(_) => true
+      /* A caret inside a word, as in th|en, goes to the word's side. */
+      | Ok({ caret: Inner(_), _ }) => true
+      | Ok(z) =>
+        let out = format_or_same(z);
+        caret_place(z) == caret_place(out)
+        || QCheck.Test.fail_reportf(
+             "%S -> %S",
+             Printer.of_zipper(~caret="|", z),
+             Printer.of_zipper(~caret="|", out),
+           );
+      };
+    },
   );
 
 /* Read the original indentation as the editor does. Normalizing it
@@ -317,18 +432,14 @@ let corpus = () => {
   List.iter(
     files,
     ~f=path => {
-      let seg =
+      let z =
         In_channel.read_all(path)
         |> PersistentZipper.parse_text(~source=path, ~root=Exp)
-        |> Option.value_exn
-        |> Zipper.unselect_and_zip(~erase_buffer=true);
-      let once = PrettySegment.prettify(seg);
-      let twice = PrettySegment.prettify(once);
-      if (!no_new_blanks(seg, once)) {
-        fail("formatting added a blank line in " ++ path);
-      };
-      if (!EditingPrelude.equal_segment(once, twice)) {
-        fail("formatting twice changed " ++ path);
+        |> Option.value_exn;
+      let format =
+        CaretPreserving.transform(_, seg => PrettySegment.prettify(seg));
+      if (!check_format(format, z)) {
+        fail("formatting changed " ++ path);
       };
     },
   );
@@ -527,6 +638,7 @@ let tests = [
     @ reindent
     @ progress
     @ law
+    @ caret_stays
     @ [test_case("formatting the corpus twice", `Slow, corpus)],
   ),
 ];
