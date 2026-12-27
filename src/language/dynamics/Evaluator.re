@@ -735,6 +735,7 @@ let yielding_step_count = (evaluation: yielding_evaluation): int => {
 let evaluate_counting_work_limited =
     (
       ~step_limit: int,
+      ~keep_closures: bool=false,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
@@ -761,7 +762,8 @@ let evaluate_counting_work_limited =
       )
     ) {
     | SliceDone(x, steps) =>
-      Some(((finish(~env, x), final_state()), steps))
+      let value = keep_closures ? x : finish(~env, x);
+      Some(((value, final_state()), steps));
     | SliceYielded(_) =>
       BuiltinsAct.note_stop();
       None;
