@@ -373,7 +373,8 @@ let rows = (shape: ProjectorCore.Shape.t): int =>
   | Tab(_) => fail("a livelit's box is never a Tab")
   };
 
-let too_long = "The definition and the lets it uses took more than 100000 steps, too long to run in the editor";
+let too_long = "The definition, the lets it uses and the commands it answered took more than 100000 steps, too long to run in the editor";
+let too_long_update = "The update (or init) and the commands it answered took more than 1000000 steps, the limit for an update, too long to run in the editor";
 
 /* Uses that can't be drawn, and what their boxes say. */
 let error_shape_table: list((string, string, string)) = [
@@ -759,7 +760,7 @@ let effect_tests = {
     test_case("an endless command stops at the step limit", `Quick, () =>
       switch (UserLivelitEval.init_effects(defined_value(endless, "lp"))) {
       | Ok(_) => fail("an endless command answered")
-      | Error(err) => check(string, "the message", too_long, err)
+      | Error(err) => check(string, "the message", too_long_update, err)
       }
     ),
   ];
@@ -977,6 +978,25 @@ let foreign_tests = {
         );
         forget(["q-store"]);
       },
+    ),
+    /* A field of a query whose answer is no tuple is marked, as a field of
+       any value that is no tuple is (3445/F11). */
+    test_case("a field of a query of an Int is marked", `Quick, () =>
+      check(
+        bool,
+        "marked",
+        false,
+        List.is_empty(
+          Test_Statics_Prelude.errors(
+            Test_Statics_Prelude.statics(
+              Test_Statics_Prelude.parse_exp(
+                "let q : Query(Int) = (foreign_ref = ForeignRef((\"a\", 1)), "
+                ++ "period = 1., project = fun x : Int -> x) in q.n",
+              ),
+            ),
+          ),
+        ),
+      )
     ),
     /* (^ticket(1071)) a field read or a case on a value of type Query(T)
        elaborates to foreign_query, so it reads the store live */

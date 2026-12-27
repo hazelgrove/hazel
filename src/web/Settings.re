@@ -20,7 +20,6 @@ module Model = {
     benchmark: bool,
     /* A livelit's view and update run as JS compiled from its Hazel
        (hazel-jit); off, on the interpreter */
-    [@sexp.default true]
     compiled_views: bool,
     show_log_panel: bool,
     show_debug_panel: bool,

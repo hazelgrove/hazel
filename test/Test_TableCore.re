@@ -144,7 +144,8 @@ let splice_tests = [
     "a row that does not read as cells keeps the others' cells",
     `Quick,
     () => {
-      let seg = parse_segment_exn({|[(1, 2), (3 +, 4)]|});
+      /* 3 is no row of cells, so the fallback keeps it as written. */
+      let seg = parse_segment_exn({|[(1, 2), 3]|});
       let spliced = splice_of_segment_exn(seg);
       Alcotest.(
         check(
