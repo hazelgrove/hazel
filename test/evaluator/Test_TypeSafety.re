@@ -18,7 +18,9 @@
      function, which has nothing to show for it until it is applied; around
      anything else it is stuck, though ValueChecker takes it for done.
    - Stuck: a result that is no value. So is what the evaluator, or the stepper
-     when it has no step left, stops at.
+     when it has no step left, stops at. Check the evaluator's samples too,
+     so a definition, argument or test that is later discarded still counts.
+     Probes see source expressions that ran, not administrative steps.
    - A step: what it gives is of the program's type and has no static error.
      Looked at are the first ones and then some of them.
    - Left out: an operator or a builtin that has no value for some arguments of
@@ -280,6 +282,23 @@ let has_known_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =
 
 let evaluator_limit = 100_000;
 
+/* The evaluator already records each return at a probe, including separate
+   calls at the same site. As for the final result, close over the environment
+   before asking whether a sample is a value. */
+let stuck_sample = state =>
+  EvaluatorState.get_probes(state)
+  |> Id.Map.data
+  |> List.find_map(
+       ~f=
+         List.find_map(~f=(sample: Sample.t) => {
+           let value = Substitution.in_exp(Builtins.env_init, sample.value);
+           /* A partial application also samples its vacant argument slots and
+              the tuple containing them. Each supplied argument has its own probe. */
+           Programs.has_vacant_slot(value)
+             ? None : Option.map(not_a_value(value), ~f=why => (value, why));
+         }),
+     );
+
 /* Which steps are looked at. A step that went wrong mostly shows in the next
    ones too, and to look costs far more than to step. */
 let is_looked_at = n => n < 10 || n mod 5 == 0;
@@ -318,22 +337,34 @@ let run =
   switch (not_of_type(elab, typ)) {
   | Some(why) => breaks("elaborated", elab, why)
   | None =>
+    let eval_info =
+      Test_Evaluator_Prelude.eval_info_with_probes(
+        {
+          all: true,
+          own: [],
+        },
+        exp,
+        info_map,
+      );
     switch (
       Evaluator.evaluate_and_limit(
+        ~eval_info,
         ~env=Builtins.env_init,
         ~step_limit=evaluator_limit,
         elab,
       )
     ) {
     | StepLimitExceeded => Too_long
-    | LimitedCompleted((v, _)) =>
-      switch (wrong_result(v)) {
-      | Some(why) => breaks("the result", v, why)
+    | LimitedCompleted((v, state)) =>
+      switch (wrong_result(v), stuck_sample(state)) {
+      | (Some(why), _) => breaks("the result", v, why)
+      | (None, Some((value, why))) => breaks("at a probe", value, why)
       /* `type_of` does not know the builtins as the stepper puts them in. */
-      | None when !List.is_empty(Exp.free_vars(elab)) => Safe(0, false)
-      | None => steps(0, elab)
+      | (None, None) when !List.is_empty(Exp.free_vars(elab)) =>
+        Safe(0, false)
+      | (None, None) => steps(0, elab)
       }
-    }
+    };
   };
 };
 
@@ -469,18 +500,18 @@ let law = {
   let (size, edits, max_steps) =
     QuickAndSlow.is_quick_run ? (2, 4, 2) : (5, 20, 40);
   let aim = QuickAndSlow.aim;
-  let compared = aim("compared");
+  let compared = aim(~minimum=20, "compared");
   let stepped = aim("of them stepped to the end");
-  let left_out = aim("with a quantifier left out");
+  let left_out = aim(~minimum=2, "with a quantifier left out");
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
   let no_rules = aim("with a case without rules");
-  let tested = aim("with a test");
+  let tested = aim(~minimum=1, "with a test");
   let with_error = aim("with an error");
   let unknown = aim("with an unknown type or a hole");
   let known_fault = aim("broken by a known fault");
   let too_long = aim("too long");
-  let edited = aim("edits without an error compared");
+  let edited = aim(~minimum=50, "edits without an error compared");
   let marked = aim("edits with an error");
   let edited_unknown = aim("edits with an unknown type or a hole");
   let edited_known_fault = aim("edits broken by a known fault");
@@ -584,6 +615,7 @@ let tests = (
     holds_of(
       "module N = { module M : { let x : Int } = { let x = 1 } } in N.M.x + 1",
     ),
+    holds_of("(fun (x : Int, y : Int) -> x + y)(_, 2)(1)"),
     /* A function in a result is done, though its parameter has no value. */
     holds_of("(fun (x : Int) -> x, 1)"),
     /* A `case` without rules is of type `?`, whatever is expected of it. */

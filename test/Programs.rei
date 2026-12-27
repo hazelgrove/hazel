@@ -93,6 +93,9 @@ type typed = {
 };
 let gen_typed: options => QCheck.Gen.t(typed);
 
+/* A vacant argument or the argument tuple of a partial application. */
+let has_vacant_slot: Exp.t => bool;
+
 /* An expression in the program replaced by a part of it (so, a definition left
    out) or by a literal of its type, or one entry, arm or module item less, if
    that gives no more static errors than before and the program still ends. For

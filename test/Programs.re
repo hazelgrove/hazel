@@ -1892,6 +1892,15 @@ let ends = (elab: Exp.t): bool =>
   | exception _ => false
   };
 
+/* A vacant argument or the tuple it belongs to makes sense only in
+   its application. In particular it cannot replace that application. */
+let has_vacant_slot = (e: Exp.t) =>
+  switch (e.term) {
+  | Tuple(args) =>
+    List.exists(args, ~f=arg => Exp.is_deferral(TupleEntry.value(arg)))
+  | _ => Exp.is_deferral(e)
+  };
+
 /* What can be written in place of `e` and is smaller: an expression that is
    directly in it, the same with one entry less, or a literal of its type */
 let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
@@ -1900,7 +1909,9 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
     if (phys_equal(part, e)) {
       continue(part);
     } else {
-      parts := [part, ...parts^];
+      if (!has_vacant_slot(part)) {
+        parts := [part, ...parts^];
+      };
       part;
     };
   ignore(Exp.map_term(~f_exp, e));
