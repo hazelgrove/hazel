@@ -878,6 +878,10 @@ let is_hole_label = (t: string) =>
    lists, ->) are NOT rerouted — the sorted cases handle those. */
 let is_exp_only_head = (~host: Sort.t, h: head): bool =>
   switch (h) {
+  /* A missing semicolon can leave a unary expression in a signature's
+     hole. When flatten_sig puts the item on its own, keep the same
+     expression there instead of taking its operator as the hole's. */
+  | F(Compound(Not | UnaryMinus)) when host == Sort.Sig => true
   | F(f) =>
     let label = Form.label_of(f);
     List.length(label) >= 2
