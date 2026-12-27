@@ -771,6 +771,14 @@ let labels_in_example_tests =
         [Unlabeled(bool(false)), labeled("b", wild())],
       ),
       (
+        "a product after a missing Boolean",
+        "case (true, (a=1, b=2)) | (true, (_, _)) => () end",
+        [
+          Unlabeled(bool(false)),
+          Unlabeled(tuple_entries([labeled("a", wild()), labeled("b", wild())])),
+        ],
+      ),
+      (
         "an entry of type `?`",
         "fun x : (?, b=Bool) -> case x | (_, b=true) => () end",
         [Unlabeled(wild()), labeled("b", bool(false))],
@@ -2087,6 +2095,10 @@ let tests = (
     seen_ctrs_then_truth_exhaustive,
     multiple_holes_irredundant,
     unknown_scrutinee_exhaustive,
+    no_errors(
+      "One constructor cannot exhaust an unknown type",
+      "fun x : ? -> case x | true => 1 | _ => 2 end",
+    ),
     unknown_scrutinee_redundant_vars,
     unknown_scrutinee_tuples_of_many_lengths,
     partially_unknown_scrutinee_inexhaustive,
@@ -2096,6 +2108,11 @@ let tests = (
     labeled_tuple_redundancy,
     labeled_tuple_additional_error,
     function_scrutinee,
+    inexhaustive_witnesses(
+      "A literal ascribed `?` leaves the function itself uncovered",
+      "case (fun x -> x) | (1 : ?) => () end",
+      [IdTagged.FreshGrammar.Pat.wild()],
+    ),
     type_function_scrutinee,
     fun_labeled_tuple,
     unknown_label_scrutinee_redundant,
