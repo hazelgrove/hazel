@@ -8,8 +8,9 @@
 // Shard i ended with the i-th exit code and left DIR/i.log and DIR/i.xml. If
 // that report is missing or cut short (the shard crashed), OUT gets a failing
 // entry in its place, even if no other shard left one, and the exit code is 1.
-// Prints the totals and the name of each failed test. If no shard crashed but no test ran, the exit code is 1
-// too and there is no OUT: one left by an earlier run is removed.
+// Prints the totals and the name of each failed test. If no shard crashed but
+// no test ran, the exit code is 1 too and there is no OUT: one left by an
+// earlier run is removed.
 //
 // --stopped is for a run that was killed before it could merge: the shards are
 // those with a log in DIR, and one failing entry stands for all that had not
