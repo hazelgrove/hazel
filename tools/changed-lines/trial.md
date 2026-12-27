@@ -1,3 +1,21 @@
+# HTML stack on 27 December 2026
+
+I used the GitHub heads as fetched, with dev at `3274423d60` for #3447
+and #3447 itself for #3452. The second row measures only the projector
+increment. Both used seed 42, cap 240, the hazel-js-upgrade switch, four
+build cores and two quick shards on batcat. The cap dropped nothing.
+
+| PR | Head | Merge base | Source lines | Edits | Tried | Noticed | Hung | Unnoticed | Unreached | Left out | Build CPU s | Run CPU s | Wall min |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| #3447 | 8688c20505 | 4a9a4c9630 | 808 | 21 | 18 | 15 | 0 | 3 | 3 | 0 | 266.26 | 166.86 | 2.56 |
+| #3452 | 30e7dead3a | 8688c20505 | 259 | 11 | 7 | 2 | 0 | 5 | 4 | 0 | 259.60 | 180.72 | 2.51 |
+
+These are the tool's raw counts. Unreached counts edits with no recorded
+quick case. It includes values built at module startup. The times cover
+the tool through its last edit, excluding the additional coverage and
+focused checks below. All probes were temporary in the review clones.
+They add zero seconds to CI.
+
 # Changed-line trial on the backlog
 
 I resolved the GitHub PR heads against dev at cf00c94ecb. The merge bases below
