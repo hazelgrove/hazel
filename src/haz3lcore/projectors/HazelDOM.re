@@ -567,11 +567,12 @@ let error_node = (~parent: namespace): Node.t =>
       [Node.text("?")],
     )
   /* A span is inert inside an svg: there the mark is SVG text, its
-     title a child, as SVG has it. */
+     title a child, as SVG has it. Text sits above its y, which is 0 unless
+     given: a line down, the mark is inside the svg and not cut off. */
   | Svg =>
     Node.create_svg(
       "text",
-      ~attrs=[Attr.classes(["hazel-dom-error"])],
+      ~attrs=[Attr.classes(["hazel-dom-error"]), Attr.create("y", "1em")],
       [
         Node.create_svg(
           "title",

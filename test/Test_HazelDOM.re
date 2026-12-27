@@ -267,10 +267,11 @@ let render_table: list((string, string)) = [
     {|Node("math", [], [])|},
     "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
   ),
-  /* Inside an svg the mark is SVG text: a span there draws nothing. */
+  /* Inside an svg the mark is SVG text: a span there draws nothing. Its y
+     keeps it from standing above the svg's top edge, where it is cut off. */
   (
     {|Node("svg", [], [?])|},
-    "svg(text[class=hazel-dom-error](title('Expected a value of type HTML') '?'))",
+    "svg(text[class=hazel-dom-error,y=1em](title('Expected a value of type HTML') '?'))",
   ),
   /* An attribute that is not one is left off; its sibling and the
      children stay. */
