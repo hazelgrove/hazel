@@ -799,6 +799,42 @@ let tests = (
       recovery_corpus,
     ),
     Alcotest.test_case(
+      "a cut keeps the written pair of a probed tuple",
+      `Quick,
+      () => {
+        /* This row also runs before #2888, when entering a standalone
+           probe still removes its pair. Test cuts once entry keeps it. */
+        let bare =
+          Option.value_exn(typed_zipper("^^probe(a, b)", ~root=Exp));
+        if (String.equal(EditingPrelude.print_seg(Zipper.zip(bare)), "a, b")) {
+          Alcotest.skip();
+        };
+        List.iter(
+          [
+            ("1, ^^probe(a, b)", "1, (a, b)"),
+            ("f(1, ^^probe(a, b))", "f(1, (a, b))"),
+            ("[1, ^^probe(2, 3)]", "[1, (2, 3)]"),
+            ("(x = ^^probe(1, 2))", "(x = (1, 2))"),
+          ],
+          ~f=((text, expected)) =>
+          switch (Recovery.recover(text, ~root=Exp)) {
+          | Ok((seg, [(id, _)])) =>
+            Alcotest.(check(string))(
+              text,
+              expected,
+              EditingPrelude.print_seg(seg),
+            );
+            Alcotest.(check(bool))(
+              text,
+              true,
+              Option.is_some(Segment.find_ctx(seg, id)),
+            );
+          | _ => Alcotest.fail(text)
+          }
+        );
+      },
+    ),
+    Alcotest.test_case(
       "a missing quote makes later lines costly to type",
       `Quick,
       () => {
