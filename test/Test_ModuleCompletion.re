@@ -1669,7 +1669,9 @@ let tests = (
             ~f=((what, prefix_only)) =>
             test_case(
               "deletion round-trips " ++ name ++ what,
-              `Slow,
+              /* the quick suite has the shorter sweep of each delimiter kind */
+              String.equal(name, "at a Mod root") && prefix_only
+                ? `Quick : `Slow,
               round_trip(~prefix_only, c),
             )
           ),
