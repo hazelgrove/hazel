@@ -214,3 +214,21 @@ All five use 500/3000 cases from `arb_match` (Test_CoverageLaws.re:194–303), w
 **Inputs.** Shared matches, structural membership via `open Poly` at 2 and 356–360.  
 **Exceptions.** No repetition requires nothing.  
 **For us.** Readable yes | Claims more no | Weak against reporting only exact duplicates, missing the second arm in wildcard followed by true. That implementation also passes the preceding soundness check.
+
+## Annotations
+
+### Map annotation to something and back (Test_Grammar.re:4)
+
+**Statement.** Converting a Menhir tree, replacing its annotations with fresh tags and showing it must succeed, and mapping identity over that tagged tree must give a structurally equal tree with equal annotations.  
+**Inputs.** 100 derived Menhir expressions with the default three levels (src/menhirParser/AST.re:645–658, 2188).  
+**Exceptions.** None. The output of show is ignored at 15.  
+**For us.** Readable yes | Claims more at 5, since 16–20 compare with the already transformed tree and never map back | Weak against any idempotent loss such as replacing every variable name with `x` during both walks. See also src/language/term/Grammar.re:296–297 where mapping already clears the third FixF field.
+
+## Float conversion and equality
+
+### string_of_float is a finite float's text in a result, and float_of_string reads it back (Test_Builtins_Float.re:463)
+
+**Statement.** Both unary builtin conversions must succeed, the string must equal the rendered expression except for infinities, and the parsed result must have identical bits or be another NaN for NaN.  
+**Inputs.** 1000 QCheck floats, builtin lookup and unboxing at 435–447, core result printing at 450–459.  
+**Exceptions.** Only the string comparison skips infinities. NaNs still undergo that comparison, but all NaN payloads count alike on return (src/util/FloatUtil.re:1–7).  
+**For us.** Readable yes | Claims more no | Weak against a shared format change, since conversion and finite literals both use Atom.string_of_float (src/language/term/Atom.re:123, 209, 257).
