@@ -54,3 +54,70 @@ exercise APIs that a final exhaustiveness verdict alone cannot test.
 I left out equivalent branch merges such as lines 219–220 (both false)
 and the overwritten initial flag at 669. No permanent test or product
 change was made. Added quick-suite cost is zero.
+
+## Reproduction
+
+In a clean disposable clone with npm ci, use opam source with switch
+hazel-js-upgrade to put mutaml.0.4, stdlib-random.1.2.0 and
+ppx_deriving_yojson.3.10.0 in separate directories under vendortrial.
+No switch installs. Append (vendored_dirs vendortrial) to root dune.
+Wrap the body of impl_mapper in mutaml/src/ppx/entry.ml as follows.
+
+```ocaml
+if Filename.basename (Ppxlib.Expansion_context.Base.input_name ctx)
+   <> "Coverage.re" then ast else begin
+  (* existing body through mapper_obj#transform_impl_file ctx ast *)
+end
+```
+
+Append `mutaml -- -seed 42 -mut-rate 100` after ppx_deriving.eq in
+src/language/dune. For the second run add `-gadt false` after 100.
+This preserves ppx_fuse_fun and the existing derivers. Dune rejected
+:standard as a module name in per_module. Build @check then
+test/haz3ltest.bc.js and test/idb_stub.js. I used --sandbox=none.
+Coverage.muts was missing after the build. From _build/default replay
+the compiled PPX driver containing MUTAML_MUTANT with the same flags.
+For example, for the first build use
+
+```sh
+p=src/language/statics/Coverage
+driver=$(rg -l --no-ignore -a MUTAML_MUTANT .ppx -g ppx.exe)
+"$driver" -seed 42 -mut-rate 100 -loc-filename "$p.re" \
+  -impl "$p.re.ml" -dump-ast -o "$TMPDIR/replay.ml"
+cp "$p.muts" "$TMPDIR/Coverage.muts"
+```
+
+Use one driver from the matching build. The replay is for metadata only.
+From the clone root run trial/run.py with Python 3, the manifest path
+and a new output directory inside one four-worker Steve allocation.
+It reuses test/run_node.sh for the actual invocation. The driver adds
+per-process CPU accounting, deadlines and per-ID logs. Check the controls,
+test counts and failure summaries before classifying exits. IDs in
+first.txt and additional.txt are local to their respective builds.
+
+## Nightly use
+
+1. Diff the merge base against the PR head with git diff -U0 --find-renames.
+   Collect added line intervals on the new side, skipping deleted lines.
+2. Build the changed modules once with a full-path PPX allowlist and
+   pin flags. Save the manifest as a declared output or replay as above.
+   Select only IDs whose entire edit lies on changed lines. Respect
+   exclusive end offsets. Skip mixed multiline spans and list them
+   separately for review. Use source offsets since replacement text is OCaml.
+3. Require a passing unmutated control for the selected quick suites.
+   Run fresh processes with one ID each, no inner sharding, bounded by
+   memory and cores. Record hangs separately. Recheck survivors against
+   broader tests before reporting gaps. Review equivalent changes manually.
+
+At 89 mutations per 1,259 lines, 300 comparable changed lines suggest about
+21 mutants or 64 CPU seconds. With enough RAM for 21 Node processes,
+32 cores fit one wave. Allow roughly 3 s for a control and 3–20 s for
+the wave, plus one build. A 30 s build would give 36–53 s total.
+This is a planning example, not a 32-core measurement. Dense edits,
+multiline overlap and other suites can change the cost. Broader retests
+are extra. No nightly job was installed.
+
+After restoring the disposable checkout, @check, make fmt, make ci-check,
+make ci-test-quick and make ci-test-perf passed. The four quick shards
+reported 9,478 tests with 19 skipped. The complete quick run was a clean
+baseline only. Survival against unrelated suites is unknown.
