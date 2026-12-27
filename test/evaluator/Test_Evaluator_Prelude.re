@@ -516,11 +516,26 @@ let one_step_preserves = (program: string) =>
   | Some(types) => check_preserved(~program, types)
   };
 
+/* Whether `exp` has more than `limit` expressions in it, going no further. */
+let is_larger_than = (limit: int, exp: Exp.t): bool => {
+  let found = ref(0);
+  let f_exp = (continue, e) => {
+    incr(found);
+    found^ > limit ? e : continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  found^ > limit;
+};
+
+/* A term larger than `max_size` counts as too many steps: one that doubles
+   with every few of them fills the memory long before their limit. */
 let full_small_step_reduction =
-    (~step_limit=1000, ~choose=?, exp: TermBase.exp_t)
+    (~step_limit=1000, ~max_size=?, ~choose=?, exp: TermBase.exp_t)
     : Evaluator.limited_result => {
+  let is_too_large = exp =>
+    Option.exists(max_size, ~f=is_larger_than(_, exp));
   let rec go = (~steps_counter=0, exp: TermBase.exp_t): option(Exp.t) =>
-    if (steps_counter > step_limit) {
+    if (steps_counter > step_limit || is_too_large(exp)) {
       None;
     } else {
       switch (single_step(~choose?, exp)) {
