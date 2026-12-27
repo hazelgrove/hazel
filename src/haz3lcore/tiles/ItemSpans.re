@@ -652,7 +652,13 @@ let build =
   let len = Array.length(arr);
   let (raws, cut) =
     !equal_ends(ends, Written) && Sort.equal(sort, Sort.Mod)
-      ? read_raws(~line, arr) : (raw_spans(~sort, arr), false);
+      /* Make the cuts on the same heads completion reads. The spans
+         still index the original pieces for layout and the outline. */
+      ? {
+        let read = MemberLines.recover_heads(~sort, seg);
+        read_raws(~line, phys_equal(read, seg) ? arr : Array.of_list(read));
+      }
+      : (raw_spans(~sort, arr), false);
   let raws = Array.of_list(raws);
   let first_content = (r: raw) => {
     let rec go = i =>

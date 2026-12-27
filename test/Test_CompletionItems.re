@@ -370,10 +370,10 @@ let member_programs = [
     `Typed("module M = {\n  let x = 1\n  let y = 2;\n  let z = 4\n} in\nM.x"),
     0,
   ),
-  /* one typed on a line indented past the member continues it: an
-     expression's `let`, missing its `in` */
+  /* The indented head opens as an expression. Per-member completion
+     recovers it before looking for a missing `in`. */
   (
-    "a `let` continuing a member",
+    "a `let` indented past a member",
     Sort.Exp,
     `Typed(
       "module M = {\n  let x = 1\n    let y = 2;\n  let z = 4\n} in\nM.x",

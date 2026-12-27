@@ -218,7 +218,8 @@ definition. In `{let x=1 2}`, both operands belong to the body of `x`.
 `ItemSpans.grouped_body` keeps them together for parsing, layout and the outline.
 
 In `{let x=10 let y=3}`, the second `let` can open as an expression awaiting
-`in`. At a gap on the same line, `CanonicalCompletion` looks up that opener
-among the module forms. Both definitions survive and the missing semicolon
-stays marked. On a new line, `MemberLines` decides by indentation whether
-the line continues the previous member.
+`in`. At a gap, `MemberLines.recover_heads` reads a declaration as a member
+even on a more indented line. Completion and the spans for layout and
+the outline use that reading before cutting the level into items. The gap
+stays marked. After an operator such as `=` there is no gap, so a `let`
+there can still begin the value.
