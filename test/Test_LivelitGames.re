@@ -205,12 +205,15 @@ let tests = (
       `Quick,
       program_checks("gnome-dig-aside.hz", ~name="dig"),
     ),
-    /* Gnome Dig's NewGame builds a level, and Pinball's Frames(10.) plays
-       ten frames: each takes more than a definition's 100,000 steps, and
-       runs within an update's (UserLivelitEval.update_step_limit). */
+    /* Measured with no limit (CI, 2026-12-27): Gnome Dig's NewGame(7.)
+       takes 21,754,530 steps and its Frames(10.) 1,984,572; Pinball's
+       Frames(10.) 2,647,243. Past an update's 1,000,000
+       (UserLivelitEval.update_step_limit), and both views past the
+       100,000 a view is allowed. These runs are in the full tests until
+       the limits are decided (3446). */
     test_case(
       "Gnome Dig: init stores a state, updates change it, and the view draws",
-      `Quick,
+      `Slow,
       play(
         ~file="gnome-dig-aside.hz",
         ~name="dig",
@@ -235,7 +238,7 @@ let tests = (
        (UserLivelitEval.step_limit): past them, definition fails. */
     test_case(
       "Pinball: init stores a state, updates change it, and the view draws",
-      `Quick,
+      `Slow,
       play(
         ~file="pinball-aside.hz",
         ~name="pinball",
