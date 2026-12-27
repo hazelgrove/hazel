@@ -48,7 +48,7 @@ def cpu():
 
 def step(p,kind,keys):
     p.evaluate('__parts.length=0;__trace.length=0; __checks.length=0; __delays.length=0; __work.length=0')
-    p.evaluate('window.__hits37=0')
+    p.evaluate('window.__hits37=0;window.__why37={}')
     pre=cpu()
     for i,key in enumerate(keys):
         if i: p.wait_for_timeout(gap)
@@ -72,7 +72,7 @@ def step(p,kind,keys):
     early=[r for r in refresh if r['t']<t[-1]]
     w=p.evaluate('__work.slice()')
     s=source(p)
-    return dict(reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
+    return dict(reasons=p.evaluate('window.__why37'),reuses=p.evaluate('__hits37'),parts=p.evaluate('__parts.slice()'),cpu=sum(deltas.values()),renderer=sum(v for (k,_),v in deltas.items() if k=='renderer'),
                 lost=len(pre.keys()-post.keys()),delays=p.evaluate('__delays.slice()'),
                 early=len(early),repeat=len(refresh)-1-len(early),
                 early_runs=sum(0 for x in early),
@@ -89,6 +89,7 @@ def session(b,policy,name,trial):
     cap=0
     ctx,p=start(b,cap,'225')
     p.evaluate("""v=>{
+       window.__chain37=v.includes('Chain');
        window.__precise37=v.includes('Reuse');
        window.__slots37=v.includes('Slots');
        window.__hits37=0;
@@ -160,30 +161,50 @@ def patch(old,new):
 
 # Changed step objects always signal. Do not weaken the equality test on inputs.
 patch('XD(a,b){var','XD(a,b){if(a!==b && a && a.step37)return 0;var')
-patch('o=[0,0];function\nC(a,b,c){','''o=[0,0],slots37=[],memo37=[];function
+patch('o=[0,0];function\nC(a,b,c){','''o=[0,0],slots37=[],memo37=[],zSeed37=null;function
 C(a,b,c){''')
 # Track whether the output map was built exclusively by extending the input.
 patch('mp(a,d,c){return ah(a,c,function(a,b){return L(eD,b,d,a)})}', '''
 mp(a,d,c){
   var result=ah(a,c,function(a,b){return L(eD,b,d,a)});
   var log=globalThis.__writes37;
-  if(log && c===log.map){log.map=result;log.ops.push([a,d])}
+  if(log && c!==result)log.set(result,[c,a,d]);
   return result
 }''')
 step_start=src.index('q=bVR([0,iD,0,m,i,n,f,g,p[1],p[2],k])')
 end=src.index('}if(aF(aTb[1],2))',step_start)
 patch(src[step_start:end],'''args37=[0,iD,0,m,i,n,f,g,p[1],p[2]],old37=memo37[c],q;
-if(globalThis.__precise37 && old37 && XD(args37,old37.args)){
+if(c===0)zSeed37=[0,i,j,f,g];
+var why37=globalThis.__why37||{},valid37=false;
+if(old37){
+  // Fixed numeric chain only: a literal edit preserves the exported integer
+  // types. Require an unchanged root, binder identities and local syntax.
+  var key37=args37.slice(),prev37=old37.args.slice();
+  if(globalThis.__chain37){key37[4]=zSeed37;prev37[4]=old37.seed}
+  valid37=XD(key37,prev37);
+  if(!valid37)for(var f37=1;f37<key37.length;f37++){
+    if(!XD(key37[f37],prev37[f37])){
+      why37[f37]=(why37[f37]||0)+1;break
+    }
+  }
+}
+if(globalThis.__precise37 && valid37){
   var map37=k;
   for(var op37 of old37.ops)map37=mp(op37[0],op37[1],map37);
   q=[0,old37.binding,map37];
   globalThis.__hits37++;
 }else{
-  var log37={ops:[],map:k};
+  var log37=new Map();
   if(globalThis.__precise37)globalThis.__writes37=log37;
   try{q=bVR(args37.concat([k]))}finally{globalThis.__writes37=null}
-  memo37[c]=globalThis.__precise37 && log37.map===q[2] && log37.ops.length ?
-    {args:args37,binding:q[1],ops:log37.ops}:null;
+  var ops37=[],cur37=q[2];
+  while(cur37!==k && log37.has(cur37)){
+    var link37=log37.get(cur37);log37.delete(cur37);
+    ops37.push([link37[1],link37[2]]);cur37=link37[0]
+  }
+  memo37[c]=globalThis.__precise37 && cur37===k && ops37.length ?
+    {args:args37,seed:zSeed37,binding:q[1],ops:ops37.reverse()}:null;
+  if(!memo37[c])why37.noLog=(why37.noLog||0)+1;
 }
 var r=q[2],s=q[1],t=0;
 if(globalThis.__slots37){
@@ -207,7 +228,7 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics','Prefix','Standing','Standing-Reuse','Standing-Slots','Standing-ReuseSlots']
+    policies=['DefStatics','Standing-ReuseSlots','Standing-ChainReuseSlots']
     for trial in range(int(os.environ.get('TRIALS','2'))):
         for idx,name in enumerate(cases):
             if name in failed or name!='chain400': continue
