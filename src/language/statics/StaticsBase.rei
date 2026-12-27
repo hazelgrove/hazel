@@ -6,15 +6,20 @@ module Map: {
   let lookup: (Util.Id.Key.t, Id.Map.t('a)) => option('a);
   let add_info: (list(Id.t), Info.t, t) => t;
   let add_missing_info: (list(Id.t), Info.t, t) => t;
+  /* Changes what is recorded of the expression with this id, at all of its ids.
+     What is recorded is of the expression as written, also where a rule has put
+     something around it. Without an entry, as in a pass for the type only,
+     `default` is changed and recorded, if it is given. */
+  let update_exp: (~default: Info.exp=?, Id.t, Info.exp => Info.exp, t) => t;
   /* The Info of an expression in place of an earlier one, whose `program` is
      kept: that may have been changed since `info` was made. */
-  let replace_exp: (list(Id.t), Info.exp, t) => t;
+  let replace_exp: (Id.t, Info.exp, t) => t;
   let error_ids: t => list(Id.t);
   let warning_ids: t => list(Id.t);
   let refs_in: (t, Id.t) => Binding.s;
   let bound_in: (t, Id.t) => Binding.s;
   /* Where the name INFO refers to is bound: Info.get_binding_site, or for
-     the label of a qualified type access `M.T`, the alias declaration in
+     the label of a qualified type access `M.T`, the alias definition in
      the module, found through the map. */
   let binding_site_of: (t, Info.t) => option(Id.t);
   let ids_referencing_binding: (t, Id.t) => Id.Set.t;

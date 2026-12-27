@@ -1618,9 +1618,34 @@ let colour_tests = [
   ),
 ];
 
+/* A closure is not printed, so it must not cost its value a column. */
+let closure_tests = [
+  test_case("a closure takes no room", `Quick, () =>
+    List.iter(
+      ["fun x -> x", "typfun a -> [1, 2]", "case y | 1 => 2 end"],
+      ~f=src => {
+        let value = Test_Evaluator_Prelude.parse_exp(src);
+        let closed =
+          IdTagged.FreshGrammar.Exp.closure(Environment.empty, value);
+        let shown = (width, e) =>
+          render_exp(fst(Abbreviate.abbreviate_exp(~available=width, e)));
+        List.iter([1, 5, 8, 12, 20], ~f=width =>
+          check(
+            string,
+            Printf.sprintf("%s in %d columns", src, width),
+            shown(width, value),
+            shown(width, closed),
+          )
+        );
+      },
+    )
+  ),
+];
+
 let tests = (
   "Abbreviate",
-  number_tests
+  closure_tests
+  @ number_tests
   @ colour_tests
   @ float_tests
   @ wider_tests

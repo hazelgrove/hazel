@@ -67,6 +67,22 @@ let check_has = (code: string, expected: string) => {
   };
 };
 
+/* What is said of a program whose signature declares a module, `%` in it: the
+   same whether by `module` or by `let`. */
+let module_in_signature = (name, program, expected) =>
+  test_case(name, `Quick, () =>
+    List.iter(["module", "let"], ~f=keyword =>
+      check(
+        list(string),
+        keyword,
+        expected,
+        errors_of(
+          String.substr_replace_all(program, ~pattern="%", ~with_=keyword),
+        ),
+      )
+    )
+  );
+
 let marked = (code: string): list(string) =>
   errors_of(code) |> List.sort(~compare=String.compare);
 
@@ -641,6 +657,39 @@ let tests = [
           ],
           errors_of("let x : Int(Bool) = 1 in x"),
         )
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint module in a signature",
+    [
+      module_in_signature(
+        "a definition of another type",
+        "module M : { % n : { let x : Int; let z : Bool }; let y : Int } = { % n = { let x = true; let z = true }; let y = 1 } in M",
+        [
+          "Error in term:\n  true\nNature of error: Expecting type Int but got inconsistent type Bool",
+        ],
+      ),
+      module_in_signature(
+        "a missing definition",
+        "module M : { % n : { let x : Int; let z : Bool }; let y : Int } = { % n = { let x = 1 }; let y = 1 } in M",
+        [
+          "Error in term:\n  { let x = 1 }\nNature of error: Expecting a tuple of 2 elements but got 1 element; missing label z",
+        ],
+      ),
+      module_in_signature(
+        "a missing module",
+        "module M : { % n : { let x : Int }; let y : Int } = { let y = 1 } in M",
+        [
+          "Error in term:\n  { let y = 1 }\nNature of error: Expecting a tuple of 2 elements but got 1 element; missing label n",
+        ],
+      ),
+      module_in_signature(
+        "an unbound type",
+        "module M : { % n : { let x : T; let z : Bool }; let y : Int } = { % n = { let x = 1; let z = true }; let y = 1 } in M",
+        [
+          "Error in term:\n  T\nNature of error: Type variable T is not bound",
+        ],
       ),
     ],
   ),
