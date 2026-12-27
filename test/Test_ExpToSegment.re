@@ -294,6 +294,8 @@ let tests = (
           ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
+          /* Parentheses around a.b would turn it into a type pattern. */
+          ("typfun a.b.c + d -> 1", "typfun a.b.c + d -> 1"),
           ("1 : (Int -> Int) @@@ Bool", "1:(Int -> Int) @@@ Bool"),
         ],
       )

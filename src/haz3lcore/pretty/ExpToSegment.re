@@ -997,7 +997,7 @@ let rec parenthesize =
     enclosed(inner);
   | Dot(e, l) =>
     Dot(
-      parenthesize(e) |> paren_at(Precedence.dot),
+      parenthesize(e) |> paren_assoc_at(Precedence.dot),
       parenthesize_label(~beside=Precedence.dot, l),
     )
     |> rewrap
