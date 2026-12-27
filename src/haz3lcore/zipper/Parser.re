@@ -378,39 +378,23 @@ let inside = (~root, ancestors, l) => {
     };
   let of_root = (t: Tile.t) => Sort.equal(t.sort, root);
   /* Expressions in a rule or in a module's member, or where they have no
-     place, as in a type. Nothing there returns to [root]'s sort. But after one
-     that goes on with an expression, each other such one leaves the state as
-     the first did: in the run that the rule or the member started, if it is
-     still the same one, or back in [root]'s, which has no form for either. */
-  let among_expressions = () => {
-    let (member, before) =
-      switch (root) {
-      | Rul
-      | Mod =>
-        List.split_while(List.rev(child), ~f=p => !tile_where(of_root, p))
-      | Drv(_)
-      | Any
-      | Pat
-      | Typ
-      | TPat
-      | Exp
-      | Sig
-      | MPat
-      | Label => (List.rev(child), [])
-      };
+     place, as in a type. Nothing there returns to [root]'s sort. But all that
+     go on with an expression leave the same state: an expression's run, of the
+     same parent, or [root]'s own, which has no form for them. So keep the first
+     such one. A token that no sort has a form for is not one of them: its sort
+     is Any. */
+  let among_expressions = () =>
     after_first(
       ~f=
         t =>
           Sort.equal(t.sort, Exp)
           && Sort.equal(snd(Tile.nibs(t)).sort, Exp)
-          && is_infix_or_prefix(t)
-          && !Segment.is_unmolded(t),
+          && is_infix_or_prefix(t),
       (t, rest) =>
         cut_at_blank(~root=Exp, ~start=snd(Tile.shapes(t)), rest),
-      prefix @ List.rev(before),
-      List.rev(member),
+      prefix,
+      child,
     );
-  };
   Option.first_some(
     cut_at_blank(~root, child)
     |> Option.filter(~f=saves_work)

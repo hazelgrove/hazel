@@ -493,6 +493,45 @@ let arb_tokens_with = (~often) => {
         oneof_list(gaps),
       )
     );
+  /* Expressions, and what ends their run or starts another, in a rule, in a
+     member's definition, and where a type or a pattern belongs */
+  let among_expressions =
+    QCheck.Gen.(
+      map2(
+        (opening, body) => [("1;", " "), (opening, " "), ...body],
+        oneof_list([
+          "case x | 1 =>",
+          "case x",
+          "{ let y =",
+          "let x : (",
+          "let x : Int",
+          "type t =",
+          "fun (x ->",
+        ]),
+        list_size(
+          int_range(3, 9),
+          map(
+            token => (token, " "),
+            oneof_list([
+              "let x = 1 in",
+              "let x = 1 in",
+              "a",
+              "a =",
+              "T",
+              "+",
+              "-",
+              ",",
+              ";",
+              ":",
+              "in",
+              "| 2 =>",
+              "let z =",
+              "^w^",
+            ]),
+          ),
+        ),
+      )
+    );
   QCheck.(
     any
     |> set_gen(
@@ -501,6 +540,7 @@ let arb_tokens_with = (~often) => {
            (1, operators),
            (2, nested),
            (2, probed),
+           (4, among_expressions),
            /* With a cut before the run, to join at */
            (
              1,
