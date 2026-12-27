@@ -176,14 +176,40 @@ let known: list(exception_) = {
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
+    /* What an entry is found to be holds all the entries it leads to, and each
+       of the n is gone through. One path at a time was 2^n and more. */
+    hold(
+      2.,
+      Statics,
+      [
+        "doubled entries",
+        "doubled entries, of a hole",
+        "doubled entries, of a variable",
+      ],
+    ),
+    /* Quadratic in the text, which is n^2 long: Statics asks for the kind of
+       each `T.x` that is written, and each time the type is opened. One path at
+       a time was n! and more. */
+    hold(4., Statics, ["mutual entries"]),
+    /* Statics judges the type at each level (Kinding.recursive_body), and there
+       the head of `T.x` goes through every level around it. */
+    hold(3., Statics, ["nested mistakes"]),
   ]);
 };
 
 /* Families of which only the statics is measured. The fast parser reads no
    expression in a type, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+   goes into a type hole. And those that are one type, and a use of it. */
+let statics_only = [
+  "nested type holes",
+  "nested proof types with types",
+  "doubled entries",
+  "doubled entries, of a hole",
+  "doubled entries, of a variable",
+  "mutual entries",
+  "nested mistakes",
+];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */

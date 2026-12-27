@@ -306,8 +306,6 @@ let nested_proof_types_with_types =
 let nested_type_holes =
   nested_in_type(Printf.sprintf("p = (? : test (%s) == 1 end)"));
 
-/* The slowest first: run.js starts them in this order, and a slow one started
-   last would finish alone. */
 /* A value of a sum type that is given on from call to call, one constructor
    bigger each time: a list of n, or a tree of depth n whose halves are one
    object. A call that goes through its argument makes the evaluation of the one
@@ -329,6 +327,48 @@ let _ = mk(%d, Leaf) in 0|},
     n,
   );
 
+/* type T = (x0=FIRST, x1=(T.x0, T.x0), x2=(T.x1, T.x1), ...): each entry takes the
+   one before it twice. */
+let doubled_entries = (first: string, n: int): string =>
+  Printf.sprintf(
+    "type T = (x0=%s%s) in let v : T.x%d = ? in 1",
+    first,
+    repeat(n, i => Printf.sprintf(", x%d=(T.x%d, T.x%d)", i + 1, i, i)),
+    n,
+  );
+
+/* type T = (x0=([T.x0], [T.x1], ...), x1=([T.x0], [T.x1], ...), ...): a syntax tree
+   written as one record, with an entry for each class of terms. */
+let mutual_entries = (n: int): string => {
+  let all = String.concat(", ", List.init(n, Printf.sprintf("[T.x%d]")));
+  Printf.sprintf(
+    "type T = (%s, last=Int) in let v : T.x0 = ? in 1",
+    String.concat(
+      ", ",
+      List.init(n, i => Printf.sprintf("x%d=(%s)", i, all)),
+    ),
+  );
+};
+
+/* rec T0 -> (x=Int, bad=T0.x(Int), next=rec T1 -> (x=T0.x, bad=T1.x(Int), ...)):
+   the entry `bad` applies what is no type function, which shows only once the
+   type around it is known. */
+let nested_mistakes = (n: int): string => {
+  let rec go = i =>
+    i == n
+      ? "Int"
+      : Printf.sprintf(
+          "rec T%d -> (x=%s, bad=T%d.x(Int), next=%s)",
+          i,
+          i == 0 ? "Int" : Printf.sprintf("T%d.x", i - 1),
+          i,
+          go(i + 1),
+        );
+  Printf.sprintf("let v : %s = ? in 1", go(0));
+};
+
+/* The slowest first: run.js starts them in this order, and a slow one started
+   last would finish alone. */
 let all: list(t) = [
   {
     name: "nested derivations",
@@ -544,6 +584,41 @@ let all: list(t) = [
     text: nested_signatures,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
+  },
+  {
+    name: "doubled entries",
+    text: doubled_entries("Int"),
+    edit_after: _ => "in 1",
+    largest: 64,
+    probed: false,
+  },
+  {
+    name: "doubled entries, of a hole",
+    text: doubled_entries("?"),
+    edit_after: _ => "in 1",
+    largest: 64,
+    probed: false,
+  },
+  {
+    name: "doubled entries, of a variable",
+    text: n => "typfun q -> " ++ doubled_entries("q", n),
+    edit_after: _ => "in 1",
+    largest: 64,
+    probed: false,
+  },
+  {
+    name: "mutual entries",
+    text: mutual_entries,
+    edit_after: _ => "in 1",
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested mistakes",
+    text: nested_mistakes,
+    edit_after: _ => "in 1",
+    largest: 32,
     probed: false,
   },
 ];
