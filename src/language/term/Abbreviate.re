@@ -551,7 +551,7 @@ let indet_term_typ: Typ.term = Unknown(Internal);
 let indet_term_pat: Pat.term = Invalid("?");
 let indet_term_tpat: TPat.term = Invalid("?");
 
-let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
+let rec abbreviate_exp = (~already_paren=false, exp: Exp.t): Exp.t => {
   let initial = available^;
   if (initial <= 0) {
     /* Unit-cost atoms: don't replace with ellipsis (same cost, less informative) */
@@ -583,7 +583,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       AbbrevSequence.run(
         ~kind=AbbrevSequence.exp_item,
         ~items=xs,
-        ~abbreviate=abbreviate_exp,
+        ~abbreviate=abbreviate_exp(~already_paren=false),
       );
     let abbreviate_tuple_seq =
         (xs: list(TupleEntry.t(Exp.t))): list(TupleEntry.t(Exp.t)) =>
@@ -627,18 +627,25 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         make_term(abbreviate_exp(e));
       };
 
+    /* ExpToSegment.parenthesize supplies parentheses for nonempty tuples
+       unless the enclosing parentheses or application already do. */
+    let tuple_parens = already_paren ? 0 : 2;
     let short = (text): Exp.term => Var(abbreviate_str(available^, text));
-    let invalid = (text): Exp.term => Invalid(abbreviate_str(available^, text));
+    let invalid = (text): Exp.term =>
+      Invalid(abbreviate_str(available^, text));
     let term: Exp.term =
       switch (exp |> Exp.term_of) {
       | Fun(_, _, _, Some(s))
       | BuiltinFun(s) => short("<" ++ s ++ ">")
       | Fun(_, _, _, None) => short("<function>")
-      | Tuple([_]) when available^ < 5 =>
+      | Tuple([_]) when available^ < tuple_parens + 3 =>
         available := available^ - ellipsis_cost;
         Var(flat_ellipses);
+      | Tuple([Unlabeled(e)]) =>
+        available := available^ - tuple_parens - 2; /* implicit "_=" */
+        Tuple([Unlabeled(abbreviate_field(e))]);
       | Tuple([e]) =>
-        available := available^ - 2; /* the parentheses */
+        available := available^ - tuple_parens;
         Tuple([abbreviate_entry(e)]);
       | DynamicErrorHole(_exp, err) =>
         invalid("<" ++ InvalidOperationError.show(err) ++ ">")
@@ -710,13 +717,10 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           ListLit((abbreviate_list_seq(xs), t));
         }
       | Tuple([_, _, ..._] as xs) =>
-        if (available^ < 3) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
+        if (available^ <= tuple_parens) {
+          short(flat_ellipses);
         } else {
-          /* The parentheses. In a `Parens`, or as an argument, it has none of
-             its own, and is cut two columns early. */
-          available := available^ - 2;
+          available := available^ - tuple_parens;
           let abbreviated = abbreviate_tuple_seq(xs);
           /* Avoid producing single-element tuples from multi-element inputs,
              since ExpToSegment renders Tuple([e]) as (_ = e) which can be
@@ -724,8 +728,8 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
              single element to preserve count annotations (…+N). */
           switch (abbreviated) {
           | [Unlabeled(single)] =>
-            available := available^ + 2; /* no parentheses around the token */
-            single.term
+            available := available^ + tuple_parens; /* no parentheses around the token */
+            single.term;
           | _ => Tuple(abbreviated)
           };
         }
@@ -748,7 +752,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
               abbreviate_exp(konst)
             );
           available := available^ - 2; /* parens */
-          let arg = abbreviate_exp(arg);
+          let arg = abbreviate_exp(~already_paren=true, arg);
           Ap(Forward, konst, arg);
         }
       | Parens(e) =>
@@ -758,7 +762,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
           Var(flat_ellipses);
         } else {
           available := available^ - 2;
-          Parens(abbreviate_exp(e));
+          Parens(abbreviate_exp(~already_paren=true, e));
         }
 
       // Ascriptions
@@ -1259,7 +1263,7 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       } else {
         let (retried, _) =
           AbbrevBudget.with_budget(~budget=retry_budget, ~run=() =>
-            abbreviate_exp(exp)
+            abbreviate_exp(~already_paren, exp)
           );
         retried;
       };
@@ -1371,6 +1375,36 @@ and abbreviate_mpat = (mp: MPat.t): MPat.t => {
     };
   rewrap(term);
 }
+/* ExpToSegment.tuple_entry_to_pretty separates "=" from an operator.
+   A cut can remove that operator entirely, as in "f=…". */
+and abbreviate_field = (value: Exp.t): Exp.t => {
+  let rec needs_space = (e: Exp.t) =>
+    switch (e.term) {
+    | Closure(_, inner) => needs_space(inner)
+    | Var(s)
+    | Invalid(s) => Token.begins_with_potential_operator(s)
+    | Atom((Int(_) | SInt(_) | Float(_)) as n) =>
+      Token.begins_with_potential_operator(Atom.to_literal(n))
+    | _ => false
+    };
+  let budget = available^;
+  let shown = abbreviate_exp(value);
+  let shown =
+    if (available^ == 0 && needs_space(shown)) {
+      available := budget;
+      fst(
+        AbbrevBudget.with_budget(~budget=budget - 1, ~run=() =>
+          abbreviate_exp(value)
+        ),
+      );
+    } else {
+      shown;
+    };
+  if (needs_space(shown)) {
+    available := available^ - 1;
+  };
+  shown;
+}
 and abbreviate_entry = (entry: TupleEntry.t(Exp.t)): TupleEntry.t(Exp.t) =>
   switch (entry) {
   | Unlabeled(e) => Unlabeled(abbreviate_exp(e))
@@ -1391,10 +1425,7 @@ and abbreviate_entry = (entry: TupleEntry.t(Exp.t)): TupleEntry.t(Exp.t) =>
         AbbrevBudget.with_budget(~budget=label_budget, ~run=() =>
           abbreviate_label_term(l)
         );
-      let (v', _) =
-        AbbrevBudget.with_budget(~budget=available^, ~run=() =>
-          abbreviate_exp(v)
-        );
+      let v' = abbreviate_field(v);
       Labeled(eq, l', v');
     }
   }

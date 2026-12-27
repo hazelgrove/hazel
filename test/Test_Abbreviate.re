@@ -335,47 +335,44 @@ let budget_tests = [
 
 /* ===== Hard cap tests: rendered width must never exceed budget ===== */
 
-let check_hard_cap = (~render=render_exp, name: string, src: string): unit => {
-  /* Parsed once: the sweep varies only the budget */
-  let term = parse(src);
-  let max_budget = display_width(render(term)) + 5;
-  let violation = ref(None);
-  let rec sweep = (budget: int): unit =>
-    if (budget > max_budget) {
-      ();
-    } else {
-      let rendered =
-        render(fst(Abbreviate.abbreviate_exp(~available=budget, term)));
-      let len = display_width(rendered);
-      if (len > budget && violation^ == None) {
-        violation :=
-          Some(
-            sprintf(
-              "%s: hard cap violated at budget %d: len=%d rendered=%s",
-              name,
-              budget,
-              len,
-              rendered,
-            ),
-          );
-      };
-      sweep(budget + 1);
+/* Zero cannot fit even the ellipsis. Values also have to give the table
+   the exact width of the rendered cell. */
+let check_widths = (~render=render_exp, ~exact, ~max_budget, term) => {
+  for (available in 1 to max_budget) {
+    let (abbr, reported) = Abbreviate.abbreviate_exp(~available, term);
+    let shown = render(abbr);
+    let actual = display_width(shown);
+    if (actual > available || exact && actual != reported) {
+      failf(
+        "budget %d, printed %s in %d columns, reported %d",
+        available,
+        shown,
+        actual,
+        reported,
+      );
     };
-  /* Budget 0 can never be satisfied (minimum output is ellipsis = 1 char),
-     so start sweep at 1. */
-  sweep(1);
-  switch (violation^) {
-  | Some(msg) => fail(msg)
-  | None => ()
   };
 };
+
+let check_hard_cap = (~render=render_exp, src) => {
+  let term = parse(src);
+  check_widths(
+    ~render,
+    ~exact=false,
+    ~max_budget=display_width(render(term)) + 5,
+    term,
+  );
+};
+
+let check_value_width =
+  check_widths(~render=render_exp, ~exact=true, ~max_budget=40);
 
 let unfolded_hard_cap_tests =
   List.map(
     ~f=
       ((name, src)) =>
         test_case("hard cap: " ++ name, `Quick, () =>
-          check_hard_cap(~render=render_exp_unfolded, name, src)
+          check_hard_cap(~render=render_exp_unfolded, src)
         ),
     [
       ("type function, two binders", "typfun a, b -> 0"),
@@ -388,9 +385,7 @@ let hard_cap_tests =
   List.map(
     ~f=
       ((name, src)) =>
-        test_case("hard cap: " ++ name, `Quick, () =>
-          check_hard_cap(name, src)
-        ),
+        test_case("hard cap: " ++ name, `Quick, () => check_hard_cap(src)),
     [
       /* 2254/F161 */
       ("type alias, two parameters", "type T(a, b) = Int in 0"),
@@ -1447,23 +1442,6 @@ let failed_operation = () =>
     ): Language.Exp.term,
   );
 
-let check_value_width = value => {
-  for (available in 1 to 40) {
-    let (abbr, reported) = Abbreviate.abbreviate_exp(~available, value);
-    let shown = render_exp(abbr);
-    let actual = display_width(shown);
-    if (actual > available || actual != reported) {
-      failf(
-        "in %d columns, %S takes %d but reported %d",
-        available,
-        shown,
-        actual,
-        reported,
-      );
-    };
-  };
-};
-
 let value_hard_cap_tests = {
   open IdTagged.FreshGrammar;
   let fn = identity(None);
@@ -1480,6 +1458,8 @@ let value_hard_cap_tests = {
           [fn, closed, identity(None)],
         ),
       ),
+      ("function field", Exp.tuple_entries([Exp.labeled("f", closed)])),
+      ("parenthesized pair", Exp.parens(Exp.tuple([fn, closed]))),
       ("builtin", Exp.builtin_fun("string_of_float")),
       ("failed operation", failed_operation()),
       ("derivation", parse("of_alfa_exp fun x -> x end")),
@@ -1521,7 +1501,10 @@ let gen_value = {
           E.list_lit(~ty=Language.Typ.unsettled),
           list_size(int_range(0, 5), inner),
         ),
-        map(E.tuple, list_size(int_range(2, 4), inner)),
+        map(E.tuple, list_size(int_range(1, 4), inner)),
+        map(E.parens, inner),
+        map(e => E.ap(Forward, E.constructor("Some", None), e), inner),
+        map(e => E.tuple_entries([E.labeled("field", e)]), inner),
       ]);
     };
   value(3);
@@ -1569,11 +1552,8 @@ let colour_tests = [
           ),
           ("list", list_lit(~ty=Language.Typ.unsettled, four)),
           ("tuple", parens(tuple(four))),
-          ("function", fn(Pat.var("x"), var("x"), None, Some("f"))),
-          (
-            "function without a name",
-            fn(Pat.var("x"), var("x"), None, None),
-          ),
+          ("function", identity(Some("f"))),
+          ("function without a name", identity(None)),
           ("builtin function", builtin_fun("string_of_float")),
         ],
         ~f=((name, exp)) =>
@@ -1710,6 +1690,7 @@ let colour_tests = [
       check(list(string), "whole", ["1bcdefghij"], red_at(12, invalid));
       check(list(string), "cut", ["1bcd…"], red_at(5, invalid));
       let error = failed_operation();
+      check(int, "cut operation", 1, List.length(red_at(2, error)));
       check(int, "failed operation", 1, List.length(red_at(40, error)));
     },
   ),
@@ -1717,6 +1698,18 @@ let colour_tests = [
 
 /* A closure is not printed, so it must not cost its value a column. */
 let closure_tests = [
+  test_case(
+    "function names keep as much as fits",
+    `Quick,
+    () => {
+      let shown = (available, name) =>
+        abbreviate_term_and_render(~available, identity(name));
+      check(string, "one column", "…", shown(1, None));
+      check(string, "cut", "<fun…", shown(5, None));
+      check(string, "whole", "<function>", shown(10, None));
+      check(string, "named", "<f>", shown(3, Some("f")));
+    },
+  ),
   test_case("a closure takes no room", `Quick, () =>
     List.iter(
       ["fun x -> x", "typfun a -> [1, 2]", "case y | 1 => 2 end"],
