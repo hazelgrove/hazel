@@ -205,32 +205,6 @@ let has_multishard_right_sibling = (z: t): bool =>
   | None => false
   };
 
-/* A symbol typed beside a hole that stands only for a missing operand joins
- * the symbol across the hole: `::` typed into `1end` is one token, though the
- * first `:` has a hole after it, and so is `->` when its `-` comes last. */
-let step_over_hole = (char: string, z: t): t => {
-  let joins = (d, z, join) =>
-    Option.exists(neighbor_token(d, z), ~f=t =>
-      Form.is_potential_token(join(t))
-    );
-  let step = d => move(d, z) |> Option.value(~default=z);
-  z.caret == Outer && Token.is_potential_operator(char)
-    ? switch (Siblings.neighbors(z.relatives.siblings)) {
-      | (Some(Grout({ shape: Convex, _ }) as p), _) when Piece.is_gap(p) =>
-        let left = step(Left);
-        joins(Left, left, Token.append(_, char)) ? left : z;
-      | (_, Some(Grout({ shape: Convex, _ }) as p)) when Piece.is_gap(p) =>
-        /* Keep sibling_appendability's left bias, including when that
-           neighbor is a delimiter of the enclosing form. */
-        let right = step(Right);
-        !joins(Left, z, Token.append(_, char))
-        && joins(Right, right, Token.append(char))
-          ? right : z;
-      | _ => z
-      }
-    : z;
-};
-
 /* Decide which if any sibling we can append `char` to.
  * We bias towards the left sibling */
 let sibling_appendability = (char: string, z: t): appendability =>
@@ -486,7 +460,6 @@ let merge_or_noop = (z: t, ~root): t =>
  * sibling_appendability), else insert it as a new token. */
 let insert_or_append =
     (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
-  let z = step_over_hole(char, z);
   switch (sibling_appendability(char, z)) {
   | Some((Right, t))
       when
