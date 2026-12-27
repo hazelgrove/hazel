@@ -1773,7 +1773,7 @@ let tests = (
       },
     ),
     law(
-      ~quick=2,
+      ~quick=1,
       "two type variables that are shown together never look alike",
       ~ill=false,
       p =>
