@@ -5459,7 +5459,8 @@ type use =
   | Negated;
 
 /* [e] with the node in place [at] replaced, counting expressions and
-   patterns in the order of map_term; and how many places there are. */
+   patterns in the order of map_term; and how many places there are. The `_`
+   of a partial application is no place: without it that is a plain call. */
 let replace_at = (at, ~exp, ~pat, e: Language.Exp.t) => {
   let seen = ref(0);
   let next = () => {
@@ -5469,7 +5470,12 @@ let replace_at = (at, ~exp, ~pat, e: Language.Exp.t) => {
   };
   let e =
     Language.Exp.map_term(
-      ~f_exp=(continue, e) => next() ? exp : continue(e),
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Deferral(_) => e
+          | _ => next() ? exp : continue(e)
+          },
       ~f_pat=(continue, p) => next() ? pat : continue(p),
       e,
     );
@@ -5593,15 +5599,10 @@ let negative_numbers = {
       ),
       QCheck_Util.arb_exp(~minimal_idents=true, size),
     );
-  /* Excused: a program that does not read back with a name at that place
-     says nothing about numbers. */
-  let excused = QuickAndSlow.aim("excused, the name does not read back");
-  let compared = QuickAndSlow.aim(~minimum=570, "compared");
   QuickAndSlow.law(
     ~quick=12,
     ~count=600,
     ~slow_cases=cases(5),
-    ~aims=[compared, excused],
     "a negative number keeps its minus wherever it stands",
     cases(3),
     ((n, (place, use), program)) => {
@@ -5609,22 +5610,6 @@ let negative_numbers = {
       let (_, places) =
         replace_at(-1, ~exp=Exp.var("w"), ~pat=Pat.var("w"), program);
       let at = place mod places;
-      let control =
-        with_number(
-          program,
-          ~at,
-          ~use,
-          ~exp=Exp.var("w"),
-          ~pat=Pat.var("w"),
-        );
-      if (!
-            List.for_all(written, ~f=((_, print)) =>
-              prints_to_read_as(print, control, control)
-            )) {
-        QuickAndSlow.reach(excused);
-        QCheck.assume_fail();
-      };
-      QuickAndSlow.reach(compared);
       List.for_all(written, ~f=((name, print)) =>
         negative_number_keeps_its_minus(print, program, ~at, ~use, n)
         || QCheck.Test.fail_reportf(
