@@ -1,8 +1,10 @@
-"""Summarize the three browser arms. Input: unzipped session artifacts."""
+"""Summarize the browser arms. Input: unzipped session artifacts."""
 from statistics import median
 from pathlib import Path
 import sys,json,math
 policies=['dev','225','adaptive']
+if any('dev-adaptive' in file.read_text() for file in Path(sys.argv[1]).rglob('rows.jsonl')):
+    policies.append('dev-adaptive')
 index={}
 for file in Path(sys.argv[1]).rglob('rows.jsonl'):
     for line in file.read_text().splitlines():
@@ -13,7 +15,7 @@ for file in Path(sys.argv[1]).rglob('rows.jsonl'):
 cases=sorted(set(k[0] for k in index))
 assert cases
 for name in cases:
-    for i in range(3):
+    for i in range(len(policies)):
         group=[index[name,i,p] for p in policies]
         assert len({r['original'] for r in group})==1
         assert all(len(r['rows'])==18 for r in group)
@@ -21,11 +23,11 @@ for name in cases:
             assert all(all(a[k]==actions[0][k] for k in ('kind','keys','sha','diag')) for a in actions)
             for p,a in zip(policies,actions):
                 assert a['early']+a['repeat']+1==a['refreshes']
-                assert all(85<=ms<=225 if p=='adaptive' else ms==(225 if p=='dev' else int(p)) for _,ms,*_ in a['delays'])
+                assert all(85<=ms<=225 if p.endswith('adaptive') else ms==(225 if p=='dev' else int(p)) for _,ms,*_ in a['delays'])
 def show(names):
     print('Programs',names)
     for p in policies:
-        runs=[index[n,i,p] for n in names for i in range(5)]
+        runs=[index[n,i,p] for n in names for i in range(len(policies))]
         def fwd(a):return a['kind'] in ('edit','burst','correction','branch','new branch')
         def burst(a):return a['kind'] in ('burst','correction')
         def total(r,fn,k):return sum(a[k] for a in r['rows'] if fn(a))

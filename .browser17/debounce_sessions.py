@@ -8,6 +8,8 @@ bs='Backspace'
 # and subsequent text for the slow changes.
 gap=int(os.environ['GAP'])
 cases={name:(path,0,list('response'),[bs]*8+list('true'),'abcxyz') for name,path in {
+    'folk':'.inputs/examples/world/rules/Folk.hz',
+    'plan':'.inputs/examples/world/rules/Plan.hz',
     'adts':'hazel-programs/docs/reference/adts.hz',
     'poly':'hazel-programs/docs/reference/polymorphism.hz',
     'probes':'hazel-programs/docs/reference/probes.hz',
@@ -16,7 +18,7 @@ cases={name:(path,0,list('response'),[bs]*8+list('true'),'abcxyz') for name,path
 def load_case(p,name):
     path,left,_,_,_=cases[name]
     data=Path(path).read_text().strip()
-    if name in ('probes','colors'): data+='\n;\n¿'
+    if name in ('probes','colors','folk','plan'): data+='\n;\n¿'
     p.mouse.click(127,408)
     p.wait_for_timeout(200)
     p.keyboard.press('Control+a')
@@ -79,8 +81,8 @@ def step(p,kind,keys):
                 settled=end['frame']-t[-1],elapsed=end['frame']-t[0])
 
 def session(b,policy,name,trial):
-    cap=0 if policy=='dev' else -4
-    ctx,p=start(b,cap,'225' if policy=='dev' else policy)
+    cap=0 if policy in ('dev','dev-adaptive') else -4
+    ctx,p=start(b,cap,'225' if policy=='dev' else ('adaptive' if policy=='dev-adaptive' else policy))
     try:
         cdp=ctx.new_cdp_session(p)
         s=load_case(p,name)
@@ -128,7 +130,7 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['dev','adaptive','225']
+    policies=['dev','adaptive','225','dev-adaptive']
     for trial in range(len(policies)):
         for idx,name in enumerate(cases):
             if name in failed or name!=os.environ.get('CASE',name): continue

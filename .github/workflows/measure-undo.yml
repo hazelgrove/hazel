@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [adts, poly, probes, colors]
+        case: [folk, plan]
         gap: [25, 65, 140, 260]
     env:
       GAP: ${{ matrix.gap }}
@@ -61,6 +61,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           path: .inputs/experiment
           sparse-checkout: .browser17
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: matthewhammer/hazeljs-examples
+          ref: dc4751e10b580e98f58d5226b8d3071190a434c1
+          path: .inputs/examples
+          sparse-checkout: world/rules
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
