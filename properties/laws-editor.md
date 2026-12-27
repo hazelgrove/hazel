@@ -54,24 +54,24 @@ Locations are relative to `test/`. A pair of counts gives the quick and addition
 
 ### what is off screen is stored as last seen (Test_SaveLeft.re:1079)
 
-**Statement.** After each step, each tracked place's chosen text must match its history snapshot, read from the screen for the current place and by stored key and data for the others. Normal actions record the resulting screen and push prior expectations when the actual undo stack changes identity, while undo and redo restore snapshots.
+**Statement.** After every step the tracked cell text on screen and stored text for each other tracked place must match the last observations for that point in history. An ordinary action records the resulting screen and saves the prior expectations when the undo stack becomes a different object.
 **Inputs.** 10/200 histories of 1–25 steps from Documentation, pasting `zq`, navigating, saving, adding scratch code or derivation slides, switching modes and undoing or redoing (14–34, 796–827, 952–1043).
 **Exceptions.** Inapplicable steps can do nothing. Initial inventory covers one scratchpad, three docs, three lessons and one exercise per kind. Reads cache by key plus raw data, defaulting missing data to empty (868–905). Only one cell per place is compared (851–865, 909–942).
-**For us.** Readable no, storage, history and expectations are interleaved | Claims more at 1082 if applied to the whole place | Weak because losing another cell passes, and a bad navigation result can become the new expectation at 970–981 before `check` at 1045.
+**For us.** Readable no, storage, history and expectations are interleaved | Claims more no, line 925 identifies the chosen cell | Weak against losing probe settings while keeping the saved code text, or displaying a stale cell on return and recording that as expected at 970–981.
 
 ### every conversation is stored (Test_SaveLeft.re:1209)
 
-**Statement.** After each step and save, each awake code slide must have as many nonoverlapping `zq` substrings in its loaded agent's serialized data as in its current persisted agent.
+**Statement.** After each step and save, each loaded code slide must have the same number of occurrences of `zq` in the saved and in-memory conversations after serialization.
 **Inputs.** 20/300 histories starting with one saved notice, then 1–10 notices, renames to one of two names, additions, switches between the first two slides, undo or redo (212–222, 1101–1156, 1191–1206).
 **Exceptions.** The second prompt cancels, absent history does nothing, dormant and derivation slides are skipped, missing storage counts as zero (1158–1183). The initial save has no separate comparison.
-**For us.** Readable yes | Claims more at 1089–90 and 1212 | Weak against swapping equally marked conversations, losing metadata or dropping both copies during rename.
+**For us.** Readable yes | Claims more at 1088–89 and 1212 | Weak against restoring a notice to the wrong chat on the same slide or losing the selected chat during rename. The reload check at 639–680 also looks for the marker.
 
 ### the live page's state is what the page last reported, whatever replaces the rest (Test_LivePage.re:374)
 
-**Statement.** Each step must produce the previous live record updated for font, modifier, filter or scroll reports, with rows cleared on import, lost tracking or editor-key change, and crash recovery releasing Meta and restoring drawn rows on rollback. After certain two-slide transitions, any range returned after following must cover the simulated top viewport.
+**Statement.** After each action the page must retain its latest reported font, modifier, filter and row range, except that imports, stopped tracking and changed editor keys clear rows, crashes release Meta and rollback restores the last drawn rows. On the tested two-slide transitions any range after layout must cover the visible top of the slide.
 **Inputs.** 20/100 histories from a loaded page with all probes or a waiting-code scratch page, 1–20 report/action pairs including edits, navigation, history, settings, draws, imports and simulated crashes (54–133, 189–250).
 **Exceptions.** Log imports only in slow cases. Scroll requires tracking. Follow runs only on two-slide scratch results of slide, enlargement or history steps, accepts absent ranges and uses top zero after layout (312–365, 399–414). Scheduling is stubbed.
-**For us.** Readable no, `run`, `expected` (253–309), `follow` and the fold at 387–440 each decide part | Claims more no, the comparison covers the live record | Weak because the expectation uses production tracking and keys, so disabling tracking everywhere can suppress the scroll checks.
+**For us.** Readable no, `run`, `expected` (253–309), `follow` and the fold at 387–440 each decide part | Claims more no | Weak against an editor key collision after switching pages, because 263–307 use the same key function as the page. Test_PendingCode.re:328–405 separately checks tracking on a waiting page.
 
 ## Layout and documentation
 
