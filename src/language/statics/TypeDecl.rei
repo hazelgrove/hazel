@@ -2,8 +2,8 @@
    (Statics' TyAlias) and among the items of a module that exports it
    (ModuleHelpers.collect_type_exports) alike. */
 type t = {
-  /* The alias as written, and as bound: renamed apart from the names in
-     scope where it is declared (Typ.bind_tvar). */
+  /* The alias as written, and as bound: named by its site
+     (Typ.bind_tvar). */
   written: TyVar.t,
   name: TyVar.t,
   binder: TPat.t,
@@ -41,6 +41,10 @@ let bind_in_def: (Ctx.t, t) => Ctx.t;
    `type L = M.List`, gets the constructors the family's own definition would
    give it. */
 let bind_constructors: (Ctx.t, t) => Ctx.t;
+
+/* Where the definition takes entries from the declared type itself, to find out
+   what that is: `A` in `type A = A.b`, but not in `type A = (a=A.b)`. */
+let needs_entries_of_itself: t => list(Typ.t);
 
 /* [ctx] extended with the type member a signature's item declares, if any:
    it is in scope in the items after it. */

@@ -173,9 +173,9 @@ let disagreements = (ctx: Ctx.t): list(string) => {
   let rec type_scope = (entries: list(Ctx.entry)) =>
     switch (entries) {
     | []
-    | [TVarEntry(_), ..._] => entries
-    | [VarEntry(_) | ConstructorEntry(_) | LivelitEntry(_), ...rest] =>
-      type_scope(rest)
+    | [TVarEntry(_) | ConstructorEntry(_), ..._] => entries
+    | [VarEntry({ name, _ }), ..._] when Token.is_ctr(name) => entries
+    | [VarEntry(_) | LivelitEntry(_), ...rest] => type_scope(rest)
     };
   (
     phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))
@@ -234,6 +234,7 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
               name,
               in_term,
               id: Id.mk(),
+              written_at: None,
               kind:
                 switch (ty) {
                 | Some(ty) => Singleton(ty)

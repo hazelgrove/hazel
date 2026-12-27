@@ -33,8 +33,8 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
   TPat.head_of(tpat)
   |> Option.map(~f=((written, head, params)) => {
        /* The definition may refer to the alias itself and to the head's
-          parameters. Both bind through Typ.bind_tvar, so that names shadowing
-          outer ones are renamed apart before the definition is resolved. */
+          parameters. Both are bound before the definition is resolved, so
+          that it names them, and not outer types of their names. */
        let (ctx_self, name, binder) =
          Typ.bind_tvar(
            ctx,
@@ -48,7 +48,8 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            params,
            ~init=(ctx_self, []),
            ~f=((ctx, acc), p) => {
-             let (ctx, p) = Typ.bind_tpat_abstract(~skip_base=true, ctx, p);
+             let (ctx, p) =
+               Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, p);
              (ctx, [p, ...acc]);
            },
          );
@@ -157,6 +158,34 @@ let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
   | None => ctx
   };
 
+let needs_entries_of_itself = (decl: t): list(Typ.t) => {
+  let rec go = (~taken, ty: Typ.t) =>
+    switch (Typ.term_of(ty)) {
+    | Parens(ty)
+    | Projector(_, ty) => go(~taken, ty)
+    | ProdProjection(ty, _) => go(~taken=true, ty)
+    | ProdExtension(ty1, ty2) => go(~taken=true, ty1) @ go(~taken=true, ty2)
+    | Var(name) => taken && TyVar.equal(name, decl.name) ? [ty] : []
+    | TypParamAp(fn, _) => List.is_empty(go(~taken, fn)) ? [] : [ty]
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | Sum(_)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | Sig(_) => []
+    };
+  go(~taken=false, decl.def);
+};
+
 let bind_sig_item = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
   switch (item.term) {
   | SigType(tpat, def) =>
@@ -166,6 +195,7 @@ let bind_sig_item = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
     | None => ctx
     }
   | SigLet(_)
+  | SigModule(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => ctx

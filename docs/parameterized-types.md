@@ -247,7 +247,7 @@ A lowercase type name that nothing in scope binds is quantified by the binding
 whose annotation it is written in, and a term checked against a `poly` gets the
 `typfun` it lacks. `ImplicitQuantification.rei` states the rules: which names,
 where the `typfun` goes, and what is displayed (see also
-`CodeViewable.view_typ_with`). What a written name means is as with Haskell's
+`CodeViewable.view_typ`). What a written name means is as with Haskell's
 scoped type variables:
 
 > The type variables of an annotation, those of its outermost `poly` (written, or
@@ -277,7 +277,8 @@ What meets in several files:
 - **Which binding quantifies.** A `let` does, and so does each `let` line of a
   signature, for itself: after
   `module M : { let id : a -> a } = { let id = fun x -> x }`, write
-  `M.id@<Int>(1)`. A `module` does not, and neither does a `type`. So with
+  `M.id@<Int>(1)`. A `module` does not, nor does a
+  signature's `module` line, and neither does a `type`. So with
   `type Stack(a) = { let empty : [a] }`, `module M : Stack(a) = …` has the error
   that `a` is not found. A polymorphic module is written out:
   `module M : poly a -> Stack(a) = …`.
@@ -597,12 +598,12 @@ type reaches its family by an alias, `Typ.unfold_once` puts the alias there:
 types, messages and the cursor inspector show a payload as the user would
 write it, and not as `(rec Tree -> (abs a -> …))(Int)`.
 
-This is as sound as an alias in any written type. Statics renames an alias
-apart from those it shadows, so its name has one meaning wherever it is in
-scope (a shadowed one is displayed with a tag, `Tree~077`), and substitutes
-its definition in a type that leaves its scope. A module's name has no such
-guarantee: a later module may take it, and an expected type that mentions it
-is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
+This is as sound as an alias in any written type. Statics names each type
+variable by the place that binds it (`TyVar.at`), so its name has one meaning
+wherever it is in scope (a shadowed one is displayed with a tag, `Tree~077`),
+and substitutes its definition in a type that leaves its scope. A module's
+name has no such guarantee: a later module may take it, and an expected type
+that mentions it is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
 
 ### Where this matters
 
@@ -732,7 +733,7 @@ Parameterized type aliases inside modules export their full representation
 through the module's labeled-tuple type. See `docs/modules.md` for the full
 mechanics; the parameterized-types specifics:
 
-- A declaration means the same inside a module as in an expression:
+- A type definition means the same inside a module as in an expression:
   `TypeDecl.resolve` gives both `TyAlias` and
   `ModuleHelpers.collect_type_exports` the alias's type function (a
   `TypAbs`-chain over the parameters of a `Param(head, params)` tpat, wrapped

@@ -10,6 +10,8 @@ let dhexp_typ =
     Equality.(
       equality({
         ...syntactic_settings,
+        /* A binder is named by its place, which an expected term has not. */
+        type_alpha: true,
         ignore_parens: true,
         ignore_projectors: true,
         ignore_unknown_provenance: true,
@@ -1115,12 +1117,16 @@ in 1|},
     ),
     test_case("Module with sig annotation elaborates labels", `Quick, () =>
       alco_check(
-        {|let m : { let x : Int } = { let x = 1 } in m|},
+        {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
         dhexp_of_uexp(
-          parse_exp({|let m : (x=Int) = (let x = 1 in (x=x)) in m|}),
+          parse_exp(
+            {|let m : (x=Int, y=Bool) = (let x = 1 in let y = true in (x=x, y=y)) in m|},
+          ),
         ),
         dhexp_of_uexp(
-          parse_exp({|let m : { let x : Int } = { let x = 1 } in m|}),
+          parse_exp(
+            {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
+          ),
         ),
       )
     ),

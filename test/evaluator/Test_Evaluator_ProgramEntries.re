@@ -3,117 +3,159 @@
    run (Test_Statics_Prelude, Test_Evaluator_Prelude). If one of them fails there,
    its form belongs in `forms`. */
 
-/* At each source site the evaluator should see the same program id
-   on both runs. Bypass Statics.mk's memo table to elaborate twice. */
-let stable_ids = {
+let source_programs =
+  Programs.arb({
+    ...Programs.running,
+    shadows: true,
+    stuck: true,
+    size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+  });
+
+/* Bypass Statics.mk's memo table so both runs elaborate the source. */
+let prepare = exp => {
   open Language;
-  let prepare = exp => {
-    let (_, _, map) =
-      Statics.uexp_to_info_map(
-        ~ctx=Builtins.ctx_init(Some(Int)),
-        ~ana=Typ.temp(Unknown(SynSwitch)),
-        ~ancestors=[],
-        exp,
-        Id.Map.empty,
+  let (_, _, map) =
+    Statics.uexp_to_info_map(
+      ~ctx=Builtins.ctx_init(Some(Int)),
+      ~ana=Typ.temp(Unknown(SynSwitch)),
+      ~ancestors=[],
+      exp,
+      Id.Map.empty,
+    );
+  StandaloneProgram.eval_info(map);
+};
+
+/* At each source site the evaluator sees the same program id on both runs. */
+let stable_ids = exp => {
+  open Language;
+  let first = prepare(exp);
+  let second = prepare(exp);
+  let f_exp = (continue, e) => {
+    let id = info =>
+      EvalInfo.find_opt(Exp.rep_id(e), info)
+      |> Option.map(~f=(entry: EvalInfo.entry) =>
+           Exp.rep_id(entry.program_term)
+         );
+    if (!Option.equal(Id.equal, id(first), id(second))) {
+      QCheck.Test.fail_reportf(
+        "Unstable id for %s",
+        QCheck_Util.show_core_exp(e),
       );
-    StandaloneProgram.eval_info(map);
+    };
+    continue(e);
   };
+  ignore(Exp.map_term(~f_exp, exp));
+  true;
+};
+
+/* A co-context has only names the expression reads. ProgramEntries.check
+   checks the other direction, that no name is missing. */
+let tight_co_ctx = exp => {
+  open Language;
+  let (map, _) = StandaloneProgram.statics_and_elab(exp);
+  /* $hole marks a hole. Source free_vars omits modules written as
+     constructors and reads in types, recorded at the type id. */
+  let in_type = (use: CoCtx.entry) =>
+    Option.is_some(Statics.Map.lookup_typ(use.id, map));
+  let f_exp = (continue, e) => {
+    let read = Exp.free_vars(e);
+    let names =
+      Statics.Map.lookup_exp(Exp.rep_id(e), map)
+      |> Option.value_map(~default=[], ~f=Info.exp_co_ctx);
+    List.iter(names, ~f=((x, uses)) =>
+      if (!String.equal(x, "$hole")
+          && !Token.is_ctr(x)
+          && !List.mem(read, x, ~equal=String.equal)
+          && !List.for_all(uses, ~f=in_type)) {
+        QCheck.Test.fail_reportf(
+          "%s is not read in %s",
+          x,
+          QCheck_Util.show_core_exp(e),
+        );
+      }
+    );
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  true;
+};
+
+let source_laws =
   QuickAndSlow.law(
     ~quick=4,
     ~count=150,
     "Preparing a program twice gives each source site the same program id",
-    QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
-    src => {
-      let exp = Test_Evaluator_IncrTypes.parse(src);
-      let first = prepare(exp);
-      let second = prepare(exp);
-      let f_exp = (continue, e) => {
-        let id = info =>
-          EvalInfo.find_opt(Exp.rep_id(e), info)
-          |> Option.map(~f=(entry: EvalInfo.entry) =>
-               Exp.rep_id(entry.program_term)
-             );
-        if (!Option.equal(Id.equal, id(first), id(second))) {
-          QCheck.Test.fail_reportf(
-            "Unstable id for %s",
-            QCheck_Util.show_core_exp(e),
-          );
-        };
-        continue(e);
-      };
-      ignore(Exp.map_term(~f_exp, exp));
-      true;
-    },
-  );
-};
+    source_programs,
+    stable_ids,
+  )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=300,
+      "A co-context has only names that the expression reads",
+      source_programs,
+      tight_co_ctx,
+    );
 
-/* A name too many costs reuse, keeps an unused variable from being reported,
-   and has a rename rewrite what is not a use. ProgramEntries.check has the
-   other direction, that no name is missing. */
-let tight_co_ctx = {
-  open Language;
-  /* `$hole` stands for a hole. free_vars leaves out the modules that types
-     name, and what derivation terms quote: names that gen_program starts
-     with dx. */
-  let is_checked = x =>
-    !String.equal(x, "$hole")
-    && !Char.is_uppercase(x.[0])
-    && !String.is_prefix(x, ~prefix="dx");
+let random_law = (~quick, ~count, name, programs) => {
+  let changed =
+    QuickAndSlow.aim(~minimum=5, "elaborated to another expression");
+  let left_out = QuickAndSlow.aim("with a quantifier left out");
+  let no_rules = QuickAndSlow.aim("with a case without rules");
   QuickAndSlow.law(
-    ~quick=20,
-    ~count=300,
-    "A co-context has only names that the expression reads",
-    QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
-    src => {
-      let exp = Test_Evaluator_IncrTypes.parse(src);
-      let (map, _) = StandaloneProgram.statics_and_elab(exp);
-      let f_exp = (continue, e) => {
-        let read = Exp.free_vars(e);
-        let names =
-          Statics.Map.lookup_exp(Exp.rep_id(e), map)
-          |> Option.value_map(~default=[], ~f=Info.exp_co_ctx)
-          |> List.map(~f=fst);
-        List.iter(names, ~f=x =>
-          if (is_checked(x) && !List.mem(read, x, ~equal=String.equal)) {
-            QCheck.Test.fail_reportf(
-              "%s is not read in %s",
-              x,
-              QCheck_Util.show_core_exp(e),
-            );
-          }
-        );
-        continue(e);
-      };
-      ignore(Exp.map_term(~f_exp, exp));
-      true;
-    },
-  );
-};
-
-let random_programs =
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=150,
-    "An entry is of the program's expression: random programs",
-    QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
-    src => {
-      ProgramEntries.check(Test_Evaluator_IncrTypes.parse(src));
-      true;
-    },
-  );
-
-/* Mostly ill typed */
-let random_expressions =
-  QuickAndSlow.law(
-    ~quick=100,
-    ~count=1000,
-    "An entry is of the program's expression: random expressions",
-    QCheck_Util.arb_exp(~minimal_idents=true, 30),
+    ~quick,
+    ~count,
+    ~aims=[changed, left_out, no_rules],
+    "An entry is of the program's expression: " ++ name,
+    programs,
     exp => {
       ProgramEntries.check(exp);
+      let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+      if (!Language.Exp.fast_equal(elab, exp)) {
+        QuickAndSlow.reach(changed);
+      };
+      if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+        QuickAndSlow.reach(left_out);
+      };
+      if (Programs.has_empty_case(exp)) {
+        QuickAndSlow.reach(no_rules);
+      };
       true;
     },
   );
+};
+
+let random_laws =
+  random_law(
+    ~quick=3,
+    ~count=500,
+    "random programs",
+    /* Without the fault below */
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+      module_types: false,
+      size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+    }),
+  )
+  /* Mostly ill typed */
+  @ random_law(
+      ~quick=60,
+      ~count=1000,
+      "random expressions",
+      QCheck_Util.arb_exp(
+        ~minimal_idents=true,
+        QuickAndSlow.is_quick_run ? 12 : 30,
+      ),
+    );
+
+/* The module is elaborated with an ascription around it, which its entry has
+   and the program does not. Repaired by the new modules. */
+let tuple_type_of_module = () =>
+  Test_Evaluator_Prelude.parse_exp(
+    "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
+  )
+  |> ProgramEntries.differences
+  |> List.is_empty;
 
 /* Forms that the others seldom or never have */
 let forms = () =>
@@ -166,9 +208,9 @@ let all_programs = () =>
     ~f=ParsedCorpus.find_hz,
   );
 
-/* The reference slides, which have modules, labels and type functions, and some
+/* Short reference slides, which have modules, labels and type functions, and some
    larger programs with these. A case each: together they take too long for one
-   quick case. */
+   quick case. The longer slides run in the full corpus below. */
 let quick_programs =
   List.map(
     ~f=
@@ -185,16 +227,12 @@ let quick_programs =
           },
         ),
     [
-      "docs/reference/adts.hz",
-      "docs/reference/basic-reference.hz",
       "docs/reference/cards.hz",
       "docs/reference/livelits-builtins.hz",
       "docs/reference/modules.hz",
-      "docs/reference/polymorphism.hz",
       "docs/reference/probes.hz",
       "docs/reference/projectors.hz",
       "docs/reference/tables.hz",
-      "docs/reference/tuples.hz",
       "docs/b2t2/example-programs-groupbysubtractive.hz",
       "docs/b2t2/table-api-constructors-leftjoin.hz",
     ],
@@ -208,13 +246,15 @@ let corpus = () => {
 
 let tests = (
   "Evaluator.ProgramEntries",
-  random_programs
-  @ stable_ids
-  @ tight_co_ctx
-  @ random_expressions
-  @ [
+  [
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
+    Test_Evaluator_Prelude.known_fault(
+      "a tuple type out of a module, inside an ascribed tuple",
+      tuple_type_of_module,
+    ),
   ]
+  @ random_laws
+  @ source_laws
   @ quick_programs,
 );

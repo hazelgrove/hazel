@@ -75,7 +75,7 @@ module Map = {
      the carrier through the cursor's ctx to recover the labeled-tuple
      exports type, find the matching entry, and read its label's id, which
      `ModuleHelpers.type_exports_type` sets to the original type-alias
-     declaration's tile id. */
+     definition's tile id. */
   let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
     /* Each `_ => None` below: only a label projected out of a labeled type
        has a declaring label to point to, so any other shape has none. */
@@ -244,17 +244,20 @@ module Map = {
     | _ => None
     };
 
-  let replace_exp = (ids: list(Id.t), info: Info.exp, m: t): t => {
-    let info =
-      switch (Option.bind(List.hd(ids), ~f=lookup_exp(_, m))) {
-      | Some({ program, _ }) => {
-          ...info,
-          program,
-        }
-      | None => info
-      };
-    add_info(ids, InfoExp(info), m);
-  };
+  let update_exp = (~default: option(Info.exp)=?, id: Id.t, change, m: t): t =>
+    switch (Option.first_some(lookup_exp(id, m), default)) {
+    | Some(info) =>
+      add_info(Exp.info_ids(info.user_term), InfoExp(change(info)), m)
+    | None => m
+    };
+
+  let replace_exp = (id: Id.t, info: Info.exp): (t => t) =>
+    update_exp(~default=info, id, ({ program, _ }) =>
+      {
+        ...info,
+        program,
+      }
+    );
 
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
     Option.map(lookup(id, m), ~f=Info.ctx_of);
@@ -347,32 +350,26 @@ let in_program =
 };
 
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
-    Map.add_info(
-      Exp.info_ids(info.user_term),
-      InfoExp({
+  Map.update_exp(
+    Exp.rep_id(e),
+    info =>
+      {
         ...info,
         marks,
-      }),
-      m,
-    )
-  | _ => m
-  };
+      },
+    m,
+  );
 
 let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
-    Map.add_info(
-      Exp.info_ids(info.user_term),
-      InfoExp({
+  Map.update_exp(
+    Exp.rep_id(e),
+    info =>
+      {
         ...info,
         marks: info.marks @ extra,
-      }),
-      m,
-    )
-  | _ => m
-  };
+      },
+    m,
+  );
 
 let set_marks_label = (m: Map.t, l: Label.t, marks: list(Mark.t)): Map.t =>
   switch (Map.lookup(Label.rep_id(l), m)) {
@@ -489,11 +486,30 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
       )
     | None => m
     }
+  | MPat(mp) =>
+    switch (Map.lookup(MPat.rep_id(mp), m)) {
+    | Some(Info.InfoMPat(info)) =>
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoMPat({
+          ...info,
+          marks: info.marks @ extra,
+        }),
+        m,
+      )
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+        InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
   | Rul(_)
   | Drv(_)
   | Mod(_)
   | Sig(_)
-  | MPat(_)
   | Any(_) => m
   };
 
