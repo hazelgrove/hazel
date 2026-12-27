@@ -945,14 +945,8 @@ let gen_run = {
 
 /* Symbols that touch are the same tokens and the same term in whatever order
    they were typed: those that their text has. */
-let touching_symbols_read_as_text = run =>
-  switch (
-    difference(
-      run_text(run),
-      read_whole(run_text(run)),
-      typed_by_rank(run),
-    )
-  ) {
+let touching_symbols_read_as_text = (run, z) =>
+  switch (difference(run_text(run), read_whole(run_text(run)), z)) {
   | None => true
   | Some(d) =>
     QCheck.Test.fail_reportf(
@@ -960,6 +954,21 @@ let touching_symbols_read_as_text = run =>
       show_failure((Entering, d)),
     )
   };
+
+/* The caret stands after the symbol typed last. */
+let caret_follows_last_symbol = ({ ranks, around: (left, _), _ }: run, z) => {
+  let last = List.length(ranks) - 1;
+  let expected =
+    String.length(left)
+    + List.length(List.take_while(ranks, ~f=r => r != last))
+    + 1;
+  offset(z) == expected
+  || QCheck.Test.fail_reportf(
+       "caret_follows_last_symbol: at %d, not %d",
+       offset(z),
+       expected,
+     );
+};
 
 let any_order_of_symbols =
   QuickAndSlow.law(
@@ -973,7 +982,11 @@ let any_order_of_symbols =
         String.concat(~sep=" ", List.map(run.ranks, ~f=Int.to_string)),
       )
     ),
-    touching_symbols_read_as_text,
+    run => {
+      let z = typed_by_rank(run);
+      touching_symbols_read_as_text(run, z)
+      && caret_follows_last_symbol(run, z);
+    },
   );
 
 let example_case = (~speed=`Quick, { name, covers, examples, _ }: exception_) =>

@@ -299,9 +299,10 @@ let move_into_string_or_comment = (char: string, z: t): t =>
     : z;
 
 /* Split the existing token at idx around the typed character. If the
- * character joins the left or right part (for any token class, not only
- * operators), that makes two tokens; otherwise three, with the character
- * as a new single-character token (or grout) in the middle. */
+ * character joins the left part (for any token class, not only operators),
+ * that makes two tokens; otherwise three, with the character as a new
+ * single-character token (or grout) in the middle, which Settle joins to the
+ * right part if it can. */
 let split =
     (~auto_indent: bool, z: t, char: string, idx: int, t: Token.t, ~root)
     : option(t) => {

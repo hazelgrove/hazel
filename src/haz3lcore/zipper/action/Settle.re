@@ -94,7 +94,9 @@ let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
 /* Move the caret over `n` characters of the tokens that touch it, to between
  * two tokens or into one. */
 let rec move_over = (d: Direction.t, n: int, z: Zipper.t): option(Zipper.t) =>
-  if (n == 0) {
+  if (n < 0) {
+    move_over(Direction.toggle(d), - n, z);
+  } else if (n == 0) {
     Some(z);
   } else {
     let length =
@@ -111,6 +113,43 @@ let rec move_over = (d: Direction.t, n: int, z: Zipper.t): option(Zipper.t) =>
       };
     };
   };
+
+/* Delete the next `n` tokens and the holes before each. */
+let rec delete_tokens = (n: int, z: Zipper.t): option(Zipper.t) =>
+  if (n == 0) {
+    Some(z);
+  } else {
+    let is_token = Option.is_some(Zipper.neighbor_token(Right, z));
+    Option.bind(
+      Zipper.delete(Right, z),
+      ~f=delete_tokens(is_token ? n - 1 : n),
+    );
+  };
+
+/* Of two ways to cut the same run, the length of the tokens that they begin
+ * with alike, and what each has instead of the other. The word at the end
+ * stays too, if there is one, so that it keeps its id and its form: no symbol
+ * typed before it joins it. */
+let difference =
+    (olds: list(Token.t), news: list(Token.t))
+    : (int, list(Token.t), list(Token.t)) => {
+  let rec go = (kept, olds, news) =>
+    switch (olds, news) {
+    | ([old, ...olds], [new_, ...news]) when String.equal(old, new_) =>
+      go(kept + Token.length(old), olds, news)
+    | _ => (kept, olds, news)
+    };
+  let (kept, olds, news) = go(0, olds, news);
+  switch (List.rev(olds), List.rev(news)) {
+  | ([old, ...olds], [new_, ...news])
+      when String.equal(old, new_) && List.for_all(news, ~f=is_symbol) => (
+      kept,
+      List.rev(olds),
+      List.rev(news),
+    )
+  | _ => (kept, olds, news)
+  };
+};
 
 /* The symbols that touch at the caret come apart as they would typed from left
  * to right, whatever was typed first and whatever a deletion left: `|` typed
@@ -130,47 +169,42 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     z;
   } else {
     let length = List.sum((module Int), ~f=Token.length);
-    let rec from_first_difference = (kept, olds, news) =>
-      switch (olds, news) {
-      | ([old, ...olds], [new_, ...news]) when String.equal(old, new_) =>
-        from_first_difference(kept + Token.length(old), olds, news)
-      | _ => (kept, olds, news)
+    let (kept, olds, news) = difference(tokens, wanted);
+    let into_token =
+      switch (z.caret) {
+      | Inner(i) => i + 1
+      | Outer => 0
       };
-    let (kept, olds, news) = from_first_difference(0, tokens, wanted);
-    let before_caret =
-      length(left)
-      + (
-        switch (z.caret) {
-        | Inner(i) => i + 1
-        | Outer => 0
-        }
-      );
-    let type_ = (z, char) =>
+    let type_ = ((was, z), char) =>
       Insert.go(~auto_indent=false, char, z, ~root)
-      |> Option.map(~f=z' =>
-           around_caret(~was=program(z), ~settled=[], ~d=Right, z', ~root)
-         );
-    let rec delete = (n, z) =>
-      n == 0
-        ? Some(z)
-        : Option.bind(Zipper.delete(Right, z), ~f=z' =>
-            delete(
-              Option.is_some(Zipper.neighbor_token(Right, z)) ? n - 1 : n,
-              z',
-            )
-          );
-    let z = {
-      ...z,
-      caret: Outer,
-    };
-    let result = {
+      |> Option.map(~f=z => {
+           let z = around_caret(~was, ~settled=[], ~d=Right, z, ~root);
+           (program(z), z);
+         });
+    let recut = {
       open OptUtil.Syntax;
-      let to_start = length(left) - kept;
-      let* z = move_over(to_start < 0 ? Right : Left, Int.abs(to_start), z);
-      let* z = delete(List.length(olds), z);
-      let* z =
-        OptUtil.fold_left_opt(type_, Token.to_list(String.concat(news)), z);
-      let+ z = move_over(Left, length(tokens) - before_caret, z);
+      let* start =
+        move_over(
+          Left,
+          length(left) - kept,
+          {
+            ...z,
+            caret: Outer,
+          },
+        );
+      let* start = delete_tokens(List.length(olds), start);
+      let* (_, typed) =
+        OptUtil.fold_left_opt(
+          type_,
+          Token.to_list(String.concat(news)),
+          (program(z), start),
+        );
+      let+ z =
+        move_over(
+          Left,
+          kept + length(news) - length(left) - into_token,
+          typed,
+        );
       /* A hole goes to the `d` side of the caret, as in go. */
       switch (d, z.caret, Siblings.neighbor(Left, z.relatives.siblings)) {
       | (Right, Outer, Some(p)) when Piece.is_gap(p) =>
@@ -178,7 +212,7 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
       | (Left | Right, Outer | Inner(_), _) => z
       };
     };
-    Option.value(result, ~default=z);
+    Option.value(recut, ~default=z);
   };
 };
 

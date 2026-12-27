@@ -1,9 +1,9 @@
 /* The one place where code is settled after an edit. An edit only puts pieces in
  * or takes them out, and may leave what is around them as it was: forms whose
- * delimiters are there but apart, tokens with the molds of another place, holes
- * that nothing needs. Perform.go settles what an action left, whatever it did,
- * and what types several keys settles each of them (type_text), as the next
- * reads the code before it. */
+ * delimiters are there but apart, touching symbols cut otherwise than their text
+ * is read, tokens with the molds of another place, holes that nothing needs.
+ * Perform.go settles what an action left, whatever it did, and what types several
+ * keys settles each of them (type_text), as the next reads the code before it. */
 
 /* `z`, that an edit made of the settled `was`, settled. New holes go to the `d`
  * side of the caret. Free if no code changed. `reassociate` is what else the

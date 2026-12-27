@@ -392,7 +392,8 @@ let unselect = (~erase_buffer=false, z: t): t => {
   };
 };
 
-/* What Form.Expansion.typed asks about the place of the caret. */
+/* What Form.Expansion.typed asks about the place of the caret. A rule's pattern
+ * is in the case, once its `=>` is there as well as before. */
 let place = (z: t, ~root): Form.Expansion.place => {
   local: Relatives.sort(~root, z.relatives),
   parent: Ancestors.sort(root, z.relatives.ancestors),
@@ -410,12 +411,9 @@ let place = (z: t, ~root): Form.Expansion.place => {
             },
         fst(z.relatives.siblings),
       )
-      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a
-           /* In a rule's pattern too, as while its `=>` is not there. */
-           =>
-             Form.has_label_of(a.form, Case)
-             || Form.has_label_of(a.form, Rule)
-           )
+      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a =>
+           Form.has_label_of(a.form, Case) || Form.has_label_of(a.form, Rule)
+         )
     ),
 };
 
