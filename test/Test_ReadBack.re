@@ -165,6 +165,7 @@ let forms_after_a_type =
         "if 1 then 2 else 3",
         "fun y -> 1",
         "typfun a -> 1",
+        "forall y -> 1",
         "fix y -> 1",
         "let y = 1 in 2",
         "type t = Int in 2",
