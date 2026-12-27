@@ -352,14 +352,16 @@ let cut_mark: TyVar.t;
    type around it, and is tagged when its written name means another
    binding there: one a later binding in ctx or a binder around it
    shadows. A binder is not tagged. Of the names nothing binds that share a
-   written name, all but the one written as is are tagged. The types are
+   written name in one type, all but the one written as is are tagged; so are
+   those of a written binder that is in another of the types. The types are
    taken as displayed (as_displayed, cut_to_show), and each node then gets ids
    of its own, in place of the temporary id, Id.invalid, as
    replace_temp gives them, and of ids an earlier node holds, as
    uniquify_ids does: the function returns the type with them, which the
    map names. No two variables of ctx look alike in [tys], nor one of them and one
-   that nothing binds. [beside]: the names of all that is shown near them, which
-   the variables are told apart from as well. Given [tys], it works that out
+   that nothing binds. A variable that nothing binds is tagged everywhere in a
+   type if it is anywhere in it. [beside]: the names of all that is shown near
+   them, and of [tys], which the variables are told apart from as well. Given [tys], it works that out
    once for all the types that it then shows. */
 let show_vars_in:
   (~ctx: Ctx.t=?, ~beside: names=?, list(t), t) => (t, Id.Map.t(shown_var));

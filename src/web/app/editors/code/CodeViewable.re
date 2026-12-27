@@ -54,8 +54,8 @@ type what_shows =
   | Whole(Language.Typ.t)
   /* Without its outermost `poly`, which bound these. */
   | Poly_left_out(list(Language.TyVar.t), Language.Typ.t)
-  /* The whole type, with its outermost `poly` dimmed: the binders and the rest. */
-  | Poly_dimmed(Language.Typ.t, Language.TPat.t, Language.Typ.t);
+  /* The whole type, with its outermost `poly`, which binds these, dimmed. */
+  | Poly_dimmed(list(Language.TyVar.t), Language.Typ.t);
 
 /* How an implicit `poly` (ImplicitQuantification) shows, for every view of
    a type (this overrides [settings.show_implicit_quantifiers]):
@@ -78,7 +78,7 @@ let what_shows =
   let typ = Language.Typ.as_displayed(typ);
   if (globals.settings.core.show_implicit_quantifiers) {
     switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
-    | Some((tp, body)) => Poly_dimmed(typ, tp, body)
+    | Some((tp, _)) => Poly_dimmed(Language.TPat.tyvars_of(tp), typ)
     | None => Whole(typ)
     };
   } else {
@@ -100,7 +100,7 @@ let shown_typ =
   fun
   | Whole(typ)
   | Poly_left_out(_, typ)
-  | Poly_dimmed(typ, _, _) => typ;
+  | Poly_dimmed(_, typ) => typ;
 
 type own_typ = {
   typ: Language.Typ.t,
@@ -116,7 +116,8 @@ let names_beside = (~globals, ctx, typs: list(own_typ)): Language.Typ.names =>
   );
 
 /* A type as it is shown where [~ctx] is in scope, among [~together], as they are
-   shown. [~left_out]: the variables of a `poly` that is left out of the type. */
+   shown. [~left_out]: the variables of a `poly` that is left out of the type.
+   [~part]: what to show of the type, whose names are read in the whole. */
 let view_typ_shown =
     (
       ~globals: Globals.t,
@@ -126,13 +127,19 @@ let view_typ_shown =
       ~beside: option(Language.Typ.names),
       ~link: Id.t => list(Virtual_dom.Vdom.Attr.t),
       ~left_out: list(Language.TyVar.t),
+      ~part: Language.Typ.t => Language.Typ.t,
       typ: Language.Typ.t,
     )
     : Node.t => {
+  let show = Language.Typ.show_vars_in(~ctx, ~beside?, together);
   let (segment, vars) =
     TypToSegment.typ_to_segment_shown(
       ~settings,
-      ~show=Language.Typ.show_vars_in(~ctx, ~beside?, together),
+      ~show=
+        typ => {
+          let (typ, vars) = show(typ);
+          (part(typ), vars);
+        },
       typ,
     );
   let after_tag = tag => [
@@ -179,9 +186,9 @@ let view_typ =
   };
   let scope = Option.value(ctx, ~default=Language.Ctx.empty);
   let shown = what_shows(~globals, ~of_constructor, scope, typ);
-  let plain = (~ctx as inner, ~left_out, plain_typ) =>
+  let plain = (~left_out=[], ~part=Fn.id, plain_typ) =>
     switch (ctx) {
-    | Some(_) =>
+    | Some(ctx) =>
       let together =
         switch (together) {
         | None => [shown_typ(shown)]
@@ -195,27 +202,27 @@ let view_typ =
       view_typ_shown(
         ~globals,
         ~settings,
-        ~ctx=inner,
+        ~ctx,
         ~together,
         ~beside,
         ~link,
         ~left_out,
+        ~part,
         plain_typ,
       );
     | None =>
-      plain_typ
+      part(plain_typ)
       |> TypToSegment.typ_to_segment_for_view(~settings)
       |> view_segment(~globals)
     };
   switch (shown) {
-  | Whole(typ) => plain(~ctx=scope, ~left_out=[], typ)
+  | Whole(typ) => plain(typ)
   /* Its names are read as the reader does, who sees no binder of them: one
      that means another binding there is tagged (Typ.show_vars_in). */
-  | Poly_left_out(left_out, body) => plain(~ctx=scope, ~left_out, body)
-  | Poly_dimmed(_, tp, body) =>
-    let names =
-      Language.TPat.tyvars_of(tp) |> List.map(~f=Language.TyVar.written);
-    let binders = String.concat(~sep=", ", names);
+  | Poly_left_out(left_out, body) => plain(~left_out, body)
+  | Poly_dimmed(names, typ) =>
+    let binders =
+      List.map(names, ~f=Language.TyVar.written) |> String.concat(~sep=", ");
     div_c(
       "implicit-poly",
       [
@@ -230,13 +237,9 @@ let view_typ =
           ],
           [Virtual_dom.Vdom.Node.text("poly " ++ binders ++ " ->")],
         ),
-        /* Its variables are bound in ctx, so that none links to an outer
-           binder of the same written name. */
-        plain(
-          ~ctx=Language.(Typ.bind_binders(scope, TPat.binders_of(tp))),
-          ~left_out=[],
-          body,
-        ),
+        /* Its names are read under the `poly`, which the other types shown with
+           it are not. */
+        plain(~part=Language.ImplicitQuantification.strip_typ, typ),
       ],
     );
   };

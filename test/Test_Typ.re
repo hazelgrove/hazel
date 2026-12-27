@@ -1448,6 +1448,32 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "a binder whose id is lost takes no primes from its own variable",
+        `Quick,
+        () => {
+          let a = TyVar.of_written("a");
+          let binder = x => (Var(x): TPat.term) |> TPat.temp;
+          let ctx = Typ.bind_apart(Ctx.empty, binder(a));
+          let use = Id.mk();
+          let ty =
+            Typ.temp(
+              Poly(
+                binder(a),
+                Typ.temp(Poly(binder(renamed("a", 1)), var_at(use, a))),
+              ),
+            );
+          let (_, shown) = Typ.show_vars_in(~ctx, [ty], ty);
+          check(
+            option(string),
+            "the outer a under the inner",
+            Some("'"),
+            Option.bind(Id.Map.find(shown, use), ~f=(var: Typ.shown_var) =>
+              var.tag
+            ),
+          );
+        },
+      ),
+      test_case(
         "types shown together tag their sites apart from each other's",
         `Quick,
         () => {

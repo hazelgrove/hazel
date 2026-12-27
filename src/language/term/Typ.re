@@ -1842,6 +1842,8 @@ type var_occurrence = {
   /* The id it is bound under there, a binder's being its own node's. None
      when nothing binds it. */
   bound_at: option(Id.t),
+  /* Whether nothing in the type binds it. */
+  from_outside: bool,
   /* Whether its written name, read there, means another binding. */
   shadowed: bool,
 };
@@ -1849,17 +1851,27 @@ type var_occurrence = {
 /* The type variables of a type that is shown together with [tys] where [ctx] is
    in scope, all in the form they are displayed in. */
 let occurrences_among =
-    (ctx: Ctx.t, tys: list(t)): (t => list(var_occurrence)) => {
+    (outside: Ctx.t, tys: list(t)): (t => list(var_occurrence)) => {
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
-  /* The names in the types that nothing binds. */
-  let unbound =
-    List.concat_map(tys, ~f=ty => free_vars(ty))
-    |> List.filter(~f=x => !is_bound(ctx, x));
+  let unbound_in = ty =>
+    List.filter(free_vars(ty), ~f=x => !is_bound(outside, x));
+  /* The names that a written binder gives and nothing in scope does, in all the
+     types. That of a `poly` which nobody wrote and which is left out is read
+     in its own type alone: the `a` of another such type is another. */
+  let unbound_in_all =
+    List.concat_map(tys, ~f=unbound_in)
+    |> List.filter(~f=x =>
+         switch (TyVar.site(x)) {
+         | Some(Binder(id)) => !Id.is_implicit(id)
+         | Some(Builtin)
+         | None => false
+         }
+       );
   /* Whether x's written name, read where ctx is in scope, means x. Of the
      names nothing binds that share a written name, the one written as is
      means itself. */
-  let reads_as_itself = (ctx: Ctx.t, x) => {
+  let reads_as_itself = (~unbound, ctx: Ctx.t, x) => {
     let written = TyVar.of_written(TyVar.written(x));
     let latest = () =>
       List.find_map(
@@ -1893,6 +1905,7 @@ let occurrences_among =
              node: TPat.rep_id(b),
              var,
              bound_at: Some(TPat.rep_id(b)),
+             from_outside: false,
              shadowed: false,
            }
          )
@@ -1904,16 +1917,29 @@ let occurrences_among =
     List.concat(List.rev(found^));
   };
   /* The type variables of [ty], read where ctx is in scope. */
-  let rec occurrences = (ctx: Ctx.t, ty: t): list(var_occurrence) =>
+  let rec occurrences =
+          (~unbound: list(TyVar.t), ctx: Ctx.t, ty: t): list(var_occurrence) => {
+    let occurrences = occurrences(~unbound);
+    let occurrences_in_exp = occurrences_in_exp(~unbound);
+    let in_decl = in_decl(~unbound);
     switch (term_of(ty)) {
-    | Var(var) => [
+    | Var(var) =>
+      let entry = Ctx.lookup_tvar_entry(ctx, var);
+      [
         {
           node: rep_id(ty),
           var,
-          bound_at: Ctx.lookup_tvar_id(ctx, var),
-          shadowed: !reads_as_itself(ctx, var),
+          bound_at: Option.map(entry, ~f=({ id, _ }) => id),
+          /* By the entry and not by its id, which can have been lost. */
+          from_outside:
+            Option.equal(
+              phys_equal,
+              entry,
+              Ctx.lookup_tvar_entry(outside, var),
+            ),
+          shadowed: !reads_as_itself(~unbound, ctx, var),
         },
-      ]
+      ];
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -1967,23 +1993,24 @@ let occurrences_among =
       )
       |> snd
       |> List.concat
-    }
+    };
+  }
   /* Those of `type tp = def`, and ctx below it. */
-  and in_decl = (ctx, tp, def) => {
+  and in_decl = (~unbound, ctx, tp, def) => {
     let (head, params) = head_and_params(tp);
     let ctx = bind(ctx, head);
     (
       ctx,
       List.concat_map([head, ...params], ~f=binders)
-      @ occurrences(List.fold(params, ~init=ctx, ~f=bind), def),
+      @ occurrences(~unbound, List.fold(params, ~init=ctx, ~f=bind), def),
     );
   }
-  and occurrences_in_exp = (ctx, exp) =>
+  and occurrences_in_exp = (~unbound, ctx, exp) =>
     collect(note =>
       map_types_in_exp(
         {
           f_typ: (ctx, ty) => {
-            note(occurrences(ctx, ty));
+            note(occurrences(~unbound, ctx, ty));
             ty;
           },
           f_binder: (ctx, tp) => {
@@ -1991,7 +2018,7 @@ let occurrences_among =
             bind(ctx, tp);
           },
           f_decl: (ctx, tp, def) => {
-            let (ctx, found) = in_decl(ctx, tp, def);
+            let (ctx, found) = in_decl(~unbound, ctx, tp, def);
             note(found);
             (ctx, tp, def);
           },
@@ -2001,7 +2028,28 @@ let occurrences_among =
       )
       |> ignore
     );
-  occurrences(ctx);
+  ty => {
+    let found =
+      occurrences(~unbound=unbound_in(ty) @ unbound_in_all, outside, ty);
+    /* One that nothing binds is read as quantified around the type. Where a
+       binder in it shadows it somewhere it has primes, and so it has them
+       everywhere: `a' -> (poly a -> (a', a))`. */
+    let shadowed =
+      List.filter_map(found, ~f=({ var, bound_at, shadowed, _ }) =>
+        Option.some_if(shadowed && Option.is_none(bound_at), var)
+      );
+    List.is_empty(shadowed)
+      ? found
+      : List.map(found, ~f=occurrence =>
+          Option.is_none(occurrence.bound_at)
+          && List.mem(shadowed, occurrence.var, ~equal=TyVar.equal)
+            ? {
+              ...occurrence,
+              shadowed: true,
+            }
+            : occurrence
+        );
+  };
 };
 
 /* A variable, and the id that it is bound under. */
@@ -2132,21 +2180,13 @@ let names_of_occurrences =
         ~f=Set.add,
       );
     });
-  /* What a type does not bind itself is one variable in all the types, by its id
-     in ctx. A binder in a type is not: its id can have been lost, and then
-     differs each time it is shown (minted). */
-  let is_from_outside = ({ var, bound_at, _ }) =>
-    Option.equal(Id.equal, bound_at, Ctx.lookup_tvar_id(ctx, var));
   let own_tagged =
     lazy(
       List.filter_map(
         Lazy.force(occurrences), ~f=({ var, bound_at, shadowed, _ }) =>
-        switch (bound_at) {
-        | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
-          Some((id, TyVar.written(var)))
-        | Some(_)
-        | None => None
-        }
+        Option.bind(bound_at, ~f=site_of_id)
+        |> Option.filter(~f=_ => shadowed)
+        |> Option.map(~f=id => (id, TyVar.written(var)))
       )
     );
   let tagged =
@@ -2160,11 +2200,13 @@ let names_of_occurrences =
     );
   {
     taken,
-    /* What ctx binds before what nothing does. */
+    /* What a type does not bind itself is one variable in all the types. A
+       binder in a type is not: its id can have been lost, and then differs each
+       time it is shown (minted). What ctx binds before what nothing does. */
     primes:
       lazy({
         let (of_ctx, free) =
-          List.filter(Lazy.force(occurrences), ~f=is_from_outside)
+          List.filter(Lazy.force(occurrences), ~f=o => o.from_outside)
           |> List.partition_tf(~f=({ bound_at, _ }) =>
                Option.is_some(bound_at)
              );
