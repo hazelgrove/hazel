@@ -784,10 +784,15 @@ and gen_partial_application = (scope, t1, t2, fuel, st): string => {
 }
 /* What never gets a value */
 and gen_stuck = (t: ty, st): string => {
+  /* A single field can take the literal as its value. */
+  let rec accepts_int =
+    fun
+    | Labeled([(_, field)]) => accepts_int(field)
+    | t => Poly.equal(t, Int);
   let miscast =
     Printf.sprintf(
       "((%s : ?) : %s)",
-      Poly.equal(t, Int) ? "true" : "1",
+      accepts_int(t) ? "true" : "1",
       show(t),
     );
   pick(
@@ -1980,6 +1985,8 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
     switch (e.term) {
     | Tuple([_, _, _, ..._] as entries) =>
       without_one(entries, entries => Tuple(entries))
+    | ListLit((entries, t)) =>
+      without_one(entries, entries => ListLit((entries, t)))
     | Module(items) => without_one(items, items => Module(items))
     | Match(scrutinee, [_, _, ..._] as rules) =>
       without_one(rules, rules => Match(scrutinee, rules))
@@ -1992,9 +1999,14 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
       term,
     },
   ];
+  let ty =
+    Statics.Map.lookup_exp(Exp.rep_id(e), info_map)
+    |> Option.map(~f=(info: Statics.Info.exp) =>
+         Typ.weak_head_normalize(info.ctx, info.elab_syn_ty)
+       );
   let literals =
-    switch (e.term, Statics.Map.ty_of(Exp.rep_id(e), info_map)) {
-    | (Atom(_) | ListLit(([], _)), _) => []
+    switch (e.term, ty) {
+    | (Atom(_) | ListLit(([] | [_], _)), _) => []
     | (_, Some({ term: Atom(Int), _ })) =>
       literal(Atom(Int(Bigint.of_int(1))))
     | (_, Some({ term: Atom(Bool), _ })) => literal(Atom(Bool(true)))
@@ -2008,36 +2020,43 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   List.rev(parts^) @ literals @ fewer;
 };
 
-let shrink = (exp: Exp.t, yield) => {
-  let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
-  let errors = error_count(info_map);
-  /* A recursive call whose argument or condition is replaced may go on for
-     ever, which is another failure than the one that is made smaller. */
-  let may_not_end = !ends(elab);
-  let is_as_good = shrunk => {
-    let (info_map, elab) = StandaloneProgram.statics_and_elab(shrunk);
-    error_count(info_map) <= errors && (may_not_end || ends(elab));
+/* QCheck shrinks outside the handler that reports the failing program.
+   If statics itself failed, keep the original counterexample. */
+let shrink = (exp: Exp.t, yield) =>
+  switch (StandaloneProgram.statics_and_elab(exp)) {
+  | exception _ => ()
+  | (info_map, elab) =>
+    let errors = error_count(info_map);
+    /* A recursive call whose argument or condition is replaced may go on for
+       ever, which is another failure than the one that is made smaller. */
+    let may_not_end = !ends(elab);
+    let is_as_good = shrunk => {
+      switch (StandaloneProgram.statics_and_elab(shrunk)) {
+      | exception _ => false
+      | (info_map, elab) =>
+        error_count(info_map) <= errors && (may_not_end || ends(elab))
+      };
+    };
+    let all = ref([]);
+    let f_exp = (continue, e: Exp.t) => {
+      all := [e, ...all^];
+      continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, exp));
+    List.iter(List.rev(all^), ~f=e =>
+      List.iter(
+        smaller(info_map, e),
+        ~f=smaller => {
+          let f_exp = (continue, e': Exp.t) =>
+            phys_equal(e, e') ? smaller : continue(e');
+          let shrunk = Exp.map_term(~f_exp, exp);
+          if (is_as_good(shrunk)) {
+            yield(shrunk);
+          };
+        },
+      )
+    );
   };
-  let all = ref([]);
-  let f_exp = (continue, e: Exp.t) => {
-    all := [e, ...all^];
-    continue(e);
-  };
-  ignore(Exp.map_term(~f_exp, exp));
-  List.iter(List.rev(all^), ~f=e =>
-    List.iter(
-      smaller(info_map, e),
-      ~f=smaller => {
-        let f_exp = (continue, e': Exp.t) =>
-          phys_equal(e, e') ? smaller : continue(e');
-        let shrunk = Exp.map_term(~f_exp, exp);
-        if (is_as_good(shrunk)) {
-          yield(shrunk);
-        };
-      },
-    )
-  );
-};
 
 let show =
   Fn.compose(

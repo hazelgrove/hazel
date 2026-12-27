@@ -219,6 +219,17 @@ let test_module_name = () => {
   Alcotest.(check(bool))("probe on M", true, reached(100));
 };
 
+let reaches_shrink = (src, expected) => {
+  let found = ref(false);
+  let wanted = Programs.show(Programs.parse(expected));
+  Programs.shrink(Programs.parse(src), e =>
+    if (String.equal(Programs.show(e), wanted)) {
+      found := true;
+    }
+  );
+  Alcotest.(check(bool))(src ++ " shrinks to " ++ expected, true, found^);
+};
+
 let tests = (
   "Programs",
   [
@@ -267,6 +278,15 @@ let tests = (
       "A module name gets its own probe",
       `Quick,
       test_module_name,
+    ),
+    Alcotest.test_case("Leave out a list entry", `Quick, () =>
+      reaches_shrink("[1,2,3]", "[1,3]")
+    ),
+    Alcotest.test_case("A literal for an alias", `Quick, () =>
+      reaches_shrink(
+        "type T = Int in let x : T = 2 in x + 2",
+        "type T = Int in let x : T = 2 in 1 + 2",
+      )
     ),
     ...promise_law,
   ],

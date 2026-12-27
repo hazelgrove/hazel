@@ -550,5 +550,17 @@ f|},
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
     ...elaboration_laws,
+  ]
+  @ [
+    /* Seed 101 of qcheck_types_resolved. In `? : y.x`, status_with_entries
+       replaces TypFreeTypeVariable with TypWantProduct. The unbound y in
+       the proposition then looks as if it could name the inner alias. */
+    Test_Evaluator_Prelude.known_fault(
+      "the product check loses the unbound name in a proof type",
+      () => {
+        let exp = parse_exp("(type y = ? in ?) : proof_of ? : y.x end");
+        List.is_empty(unresolved_types(statics_unchecked(exp)));
+      },
+    ),
   ],
 );
