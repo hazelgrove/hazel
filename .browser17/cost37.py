@@ -30,7 +30,7 @@ def load_case(p,name):
     p.evaluate('text=>navigator.clipboard.writeText(text)',data)
     p.keyboard.press('Control+v')
     p.wait_for_timeout(6000)
-    p.wait_for_function("n=>window.__readEditor && __readEditor().length>=n",arg=len(data),timeout=1800000)
+    p.wait_for_function("n=>window.__readEditor && __readEditor().length>=n",arg=len(data),timeout=1350000)
     p.wait_for_timeout(1500)
     for _ in range(left):
         p.keyboard.press('ArrowLeft')
@@ -161,7 +161,7 @@ def session(b,policy,name,trial):
             checked('invalid',['x'],first('1234x'))
             checked('recover',[undo],first('1234'))
         for r in rows: print('RESULT',policy,r['kind'],round(sum(r['checks']),2),r['evaluated'],r['reuses'],r['tails'],round(r['settled']))
-        assert all(int(policy=='DefStatics') in r['paths'] for r in rows)
+        assert all(int(policy.startswith('DefStatics')) in r['paths'] for r in rows)
         p.wait_for_timeout(1050)
         assert 'Exception during' not in p.locator('body').inner_text()[:240]
         return dict(initial=initial,name=name,gap=gap,chars=len(s),cap=cap,policy=policy,trial=trial,original=digest(s),rows=rows,before=before,after=heap(cdp))
@@ -475,8 +475,8 @@ with sync_playwright() as pw:
     print('CPU sources',sorted({k for k,pid in cpu()}))
     failed=set()
     mismatches=[]
-    policies=['DefStatics','Standing-ReuseSlotsCutTailIdentityPartial']
-    for trial in range(1):
+    policies=['DefStatics','DefStatics-IdentityPartial','Standing-ReuseSlotsCutTailIdentityPartial']
+    for trial in range(2):
         for idx,name in enumerate(cases):
             if not name.startswith('chain'): continue
             prev=None
@@ -488,7 +488,7 @@ with sync_playwright() as pw:
                     check=(result['original'],[(r['sha'],r['diag']) for r in result['rows']])
                     if prev is not None and prev!=check: mismatches.append((name,trial,policy))
                     prev=check
-                    if not trial and policy!='DefStatics':
+                    if not trial and not policy.startswith('DefStatics'):
                         for row in result['rows']:
                             assert set(row['audit'])=={'1','2'}
                             for cell in row['audit'].values():
@@ -496,6 +496,5 @@ with sync_playwright() as pw:
                 except Exception:
                     traceback.print_exc()
                     failed.add(name)
-                    break
     b.close()
     assert not failed and not mismatches,(failed,mismatches)

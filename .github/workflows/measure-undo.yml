@@ -10,13 +10,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [chain3000, chain5000]
+        case: [chain1500, chain2000]
         gap: [65]
     env:
       GAP: ${{ matrix.gap }}
       CASE: ${{ matrix.case }}
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
