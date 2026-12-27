@@ -184,7 +184,7 @@ let raw = (segment): value => {
     program: Pieces(segment, Exp),
     settings: CoreSettings.on,
     ana: None,
-    pinned: None,
+    focus: Unfocused,
     probe_ids: Id.Map.empty,
   },
   previous: None,
@@ -460,7 +460,7 @@ let same_evaluation = () => {
       let (page, v) = stage(z);
       let expected =
         WorkerServer.evaluate_sync(
-          of_statics(~pinned=None, ~prev=prev^, page),
+          of_statics(~targets=page.targets, ~pinned=None, ~prev=prev^, page),
         );
       let (copies, w) =
         change(

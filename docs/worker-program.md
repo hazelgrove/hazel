@@ -16,7 +16,8 @@ agree, as do expression and pattern ids in the elaboration. Internal
 types in constructor schemas can have fresh ids.
 
 Each request includes the settings, root sort for source, expected type,
-probe ids and pinned call. Each side supplies its own builtins and livelit
+probe ids, pinned call and the id of the probe being stepped. The worker
+keeps function values in the samples of that probe. Each side supplies its own builtins and livelit
 functions. A cell stitched from several editors needs the combined
 unelaborated term instead of a single segment. A new cell without a
 first snapshot can also send its initial placeholder term.

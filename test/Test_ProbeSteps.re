@@ -119,8 +119,8 @@ let statics = (z: Zipper.t) =>
 
 let targets = (~full, z: Zipper.t): Sample.targets => {
   let (info_map, _) = statics(z);
-  Web.ProbeSteps.targets(
-    full ? Some(span(z)) : None,
+  WorkerProgram.targets(
+    full ? Some(probe_id(z)) : None,
     CachedStatics.compute_targets(
       ~term=term(z),
       ~settings=CoreSettings.on,
@@ -378,13 +378,37 @@ let waits = () => {
       shown,
     ).
       model;
-  let waiting = calc(~queue_worker=Some(_ => 1), asked);
+  let request = ref(None);
+  let waiting =
+    calc(
+      ~queue_worker=
+        Some(
+          job => {
+            request := Some(job);
+            1;
+          },
+        ),
+      asked,
+    );
   let has_steps = (ce: Cell.Model.t) =>
     switch (ce.result.probe_steps) {
     | Some({ exp, _ }) => exp != None
     | None => false
     };
   check(bool, "waits", false, has_steps(waiting));
+  let job = WorkerProgram.prepare(Option.get(request^));
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=job.eval_info_map,
+      ~env=Builtins.env_init,
+      job.expr,
+    );
+  check(
+    bool,
+    "the worker keeps f to replay the sample",
+    true,
+    keeps_f(state),
+  );
   /* more than the row a stepper that waits would take */
   check(
     bool,
@@ -433,27 +457,27 @@ let reaches = ((z: Zipper.t, id)) => {
       ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
       term(z),
     );
-  let targets =
-    Web.ProbeSteps.targets(
-      Some({
-        probe_id: id,
-        stack: [],
-        opened: None,
-      }),
-      statics.targets,
-    );
-  let eval_info =
-    EvalInfo.of_info_map(
-      ~probe_all=false,
-      ~targets,
+  /* A stepper on the page must be able to replay the sample it
+     receives from the worker. Let the worker choose what to capture. */
+  let input =
+    WorkerProgram.input(
+      ~settings=CoreSettings.on,
+      ~step_id=id,
+      ~ana=None,
       ~pinned=None,
-      statics.info_map,
+      statics,
     );
+  let job =
+    WorkerProgram.prepare({
+      input,
+      previous: None,
+      prev: IncrEval.empty,
+    });
   let (_, state) =
     Evaluator.evaluate(
-      ~eval_info,
+      ~eval_info=job.eval_info_map,
       ~env=Builtins.env_init,
-      statics.elaborated,
+      job.expr,
     );
   let dynamics = EvaluatorState.get_probes(state);
   let samples = Id.Map.find_exn(dynamics, id);

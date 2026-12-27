@@ -7,13 +7,20 @@ type program('a) =
   | Pieces('a, Sort.t)
   | Stitched(Exp.t);
 
+/* A pin requests one call. Stepping additionally needs the environment
+   of one probe, including function values, even when a call is pinned. */
+[@deriving sexp]
+type focus =
+  | Unfocused
+  | Pinned(list(Id.t))
+  | Stepping(Id.t, option(list(Id.t)));
 [@deriving sexp]
 type input('a) = {
   program: program('a),
   settings: CoreSettings.t,
   ana: option(Typ.t),
   probe_ids: Id.Map.t(unit),
-  pinned: option(list(Id.t)),
+  focus,
 };
 
 type value = {
@@ -43,10 +50,14 @@ type prepared = {
   eval_info_map: EvalInfo.t,
   prev: EvaluatorState.incr_eval,
 };
+/* Apply the same full capture to the page's cache key and the worker's
+   locally reconstructed targets. Only the probe id travels. */
+let targets: (option(Id.t), Sample.targets) => Sample.targets;
 let input:
   (
     ~settings: CoreSettings.t,
     ~ana: option(Typ.t),
+    ~step_id: Id.t=?,
     ~pinned: option(list(Id.t)),
     CachedStatics.t
   ) =>
@@ -55,6 +66,7 @@ let prepare: value => prepared;
 let of_statics:
   (
     ~prev: EvaluatorState.incr_eval,
+    ~targets: Sample.targets,
     ~pinned: option(list(Id.t)),
     CachedStatics.t
   ) =>

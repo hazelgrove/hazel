@@ -7,13 +7,20 @@ type program('a) =
   | Pieces('a, Sort.t)
   | Stitched(Exp.t);
 
+/* A pin requests one call. Stepping additionally needs the environment
+   of one probe, including function values, even when a call is pinned. */
+[@deriving sexp]
+type focus =
+  | Unfocused
+  | Pinned(list(Id.t))
+  | Stepping(Id.t, option(list(Id.t)));
 [@deriving sexp]
 type input('a) = {
   program: program('a),
   settings: CoreSettings.t,
   ana: option(Typ.t),
   probe_ids: Id.Map.t(unit),
-  pinned: option(list(Id.t)),
+  focus,
 };
 
 type value = {
@@ -44,7 +51,24 @@ type prepared = {
   prev: EvaluatorState.incr_eval,
 };
 
-let input = (~settings, ~ana, ~pinned, s: CachedStatics.t) => {
+let targets = (stepping: option(Id.t), targets: Sample.targets) =>
+  switch (stepping) {
+  | None => targets
+  | Some(id) =>
+    Id.Map.change(
+      targets,
+      id,
+      ~f=
+        Option.map(~f=(spec: Sample.capture_spec) =>
+          {
+            ...spec,
+            full: true,
+          }
+        ),
+    )
+  };
+
+let input = (~settings, ~ana, ~step_id=?, ~pinned, s: CachedStatics.t) => {
   let program =
     switch (s.completion) {
     | Some({ source, root, _ }) when !s.stitched => Pieces(source, root)
@@ -56,15 +80,20 @@ let input = (~settings, ~ana, ~pinned, s: CachedStatics.t) => {
     settings,
     ana,
     probe_ids: s.probe_ids,
-    pinned,
+    focus:
+      switch (step_id, pinned) {
+      | (Some(id), _) => Stepping(id, pinned)
+      | (None, Some(call)) => Pinned(call)
+      | (None, None) => Unfocused
+      },
   };
 };
 
-let of_statics = (~prev, ~pinned, s: CachedStatics.t): prepared => {
+let of_statics = (~prev, ~targets, ~pinned, s: CachedStatics.t): prepared => {
   expr: s.elaborated,
   eval_info_map:
     EvalInfo.of_info_map(
-      ~targets=s.targets,
+      ~targets,
       ~probe_all=s.probe_all,
       ~pinned,
       s.info_map,
@@ -74,7 +103,7 @@ let of_statics = (~prev, ~pinned, s: CachedStatics.t): prepared => {
 
 let prepare =
     (
-      { previous, input: { program, settings, ana, probe_ids, pinned }, prev }: value,
+      { previous, input: { program, settings, ana, probe_ids, focus }, prev }: value,
     ) => {
   let term =
     switch (program) {
@@ -92,7 +121,18 @@ let prepare =
           term,
         )
       : CachedStatics.empty;
-  of_statics(~prev, ~pinned, statics);
+  let (step_id, pinned) =
+    switch (focus) {
+    | Unfocused => (None, None)
+    | Pinned(call) => (None, Some(call))
+    | Stepping(id, pinned) => (Some(id), pinned)
+    };
+  of_statics(
+    ~prev,
+    ~targets=targets(step_id, statics.targets),
+    ~pinned,
+    statics,
+  );
 };
 
 /* A posted edit and a finished evaluation advance independently. Identify

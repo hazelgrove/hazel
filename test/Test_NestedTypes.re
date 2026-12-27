@@ -1313,7 +1313,7 @@ let messages =
                       program: Stitched(expr),
                       settings: CoreSettings.on,
                       ana: None,
-                      pinned: None,
+                      focus: Unfocused,
                       probe_ids: Id.Map.empty,
                     },
                     None,

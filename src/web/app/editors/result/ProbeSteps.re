@@ -40,23 +40,6 @@ let rec steps = (a: StepperView.Update.t): bool =>
   | AddAlgebriteStep(_) => true
   };
 
-let targets = (stepping: option(Sample.span_ref), targets: Sample.targets) =>
-  switch (stepping) {
-  | None => targets
-  | Some(s) =>
-    Id.Map.change(
-      targets,
-      s.probe_id,
-      ~f=
-        Option.map(~f=(spec: Sample.capture_spec) =>
-          {
-            ...spec,
-            full: true,
-          }
-        ),
-    )
-  };
-
 let source =
     (
       ~info_map: Statics.Map.t,

@@ -405,10 +405,11 @@ module Update = {
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
       |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
+    let step_id = Option.map(stepping, ~f=s => s.probe_id);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
-        ProbeSteps.targets(stepping, statics.targets),
+        WorkerProgram.targets(step_id, statics.targets),
         cached_targets,
       );
     /* Every run looks for the call pinned as it starts. A pin starts none,
@@ -467,6 +468,7 @@ module Update = {
                 previous: None,
                 input:
                   WorkerProgram.input(
+                    ~step_id?,
                     ~settings,
                     ~ana,
                     ~pinned=Calc.get_value(pinned),
@@ -481,6 +483,7 @@ module Update = {
           switch (
             WorkerServer.evaluate_sync(
               WorkerProgram.of_statics(
+                ~targets=Calc.get_value(targets),
                 ~pinned=Calc.get_value(pinned),
                 ~prev=prev_incr,
                 statics,

@@ -157,7 +157,7 @@ let request =
     input: {
       program: Stitched(exp),
       settings: CoreSettings.on,
-      pinned: None,
+      focus: Unfocused,
       ana: None,
       probe_ids,
     },
