@@ -1375,12 +1375,57 @@ and abbreviate_mpat = (mp: MPat.t): MPat.t => {
 and abbreviate_field = (value: Exp.t): Exp.t => {
   let rec needs_space = (e: Exp.t) =>
     switch (e.term) {
-    | Closure(_, inner) => needs_space(inner)
     | Var(s)
     | Invalid(s) => Token.begins_with_potential_operator(s)
     | Atom((Int(_) | SInt(_) | Float(_)) as n) =>
       Token.begins_with_potential_operator(Atom.to_literal(n))
-    | _ => false
+    | UnOp(_, _)
+    | LivelitName(_) => true
+    /* These print this part first. */
+    | Closure(_, first)
+    | Dot(first, _)
+    | Ap(Forward, first, _)
+    | Ap(Reverse, _, first)
+    | TypAp(first, _)
+    | DeferredAp(first, _)
+    | Cons(first, _, _)
+    | ListConcat(first, _, _)
+    | BinOp(_, first, _)
+    | TupleExtension(first, _)
+    | Asc(first, _) => needs_space(first)
+    /* These begin with a name, a literal, a keyword or a bracket. */
+    | Atom(Nat(_) | Bool(_) | String(_))
+    | EmptyHole
+    | MultiHole(_)
+    | Deferral(_)
+    | Undefined
+    | ListLit(_)
+    | Constructor(_, _)
+    | TypFun(_, _, _)
+    | Tuple(_)
+    | LabelLit(_)
+    | Let(_, _, _)
+    | Theorem(_, _, _)
+    | ProofObject(_)
+    | Forall(_, _)
+    | FixF(_, _, _)
+    | TyAlias(_, _, _)
+    | Use(_, _)
+    | If(_, _, _)
+    | Seq(_, _)
+    | Test(_)
+    | HintedTest(_, _)
+    | Parens(_)
+    | Projector(_, _)
+    | Match(_, _)
+    | Module(_)
+    | ModuleExp(_, _, _) => false
+    /* Abbreviated, these are a Var or an Invalid. */
+    | Fun(_, _, _, _)
+    | BuiltinFun(_)
+    | DynamicErrorHole(_, _)
+    | DrvQuote(_, _)
+    | Filter(_, _) => false
     };
   let budget = available^;
   let shown = abbreviate_exp(value);

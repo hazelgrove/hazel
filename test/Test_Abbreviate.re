@@ -389,6 +389,8 @@ let hard_cap_tests =
     [
       /* 2254/F161 */
       ("type alias, two parameters", "type T(a, b) = Int in 0"),
+      ("negated field", "(a= !x)"),
+      ("field that begins with a negative number", "(a= -1 + x)"),
       ("type alias, long parts", "type Long(first) = [String] in 12345"),
       ("int literal", "42"),
       ("bool true", "true"),
