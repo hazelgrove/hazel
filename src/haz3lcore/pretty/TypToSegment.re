@@ -79,15 +79,31 @@ let typ_to_segment_for_view =
     (~settings: ExpToSegment.Settings.t, ~ctx=?, typ: Typ.t): Base.segment =>
   prepare(~as_shown=true, ~settings, ~ctx?, typ) |> apart |> to_segment;
 
-let typ_to_segment_shown =
+let shown_with_diff_ids =
     (
+      ~against: option((Ctx.t, Typ.t)),
       ~settings: ExpToSegment.Settings.t,
       ~show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)),
       typ: Typ.t,
     )
-    : (Base.segment, Id.Map.t(Typ.shown_var)) => {
+    : (Base.segment, Id.Map.t(Typ.shown_var), Id.Set.t) => {
   let (typ, shown) = show(typ);
-  (to_segment(prepare(~as_shown=true, ~settings, typ)), shown);
+  let prepared = prepare(~as_shown=true, ~settings, typ);
+  let ids =
+    Option.value_map(against, ~default=Id.Set.empty, ~f=((ctx, against)) =>
+      diff_ids(
+        ~ctx,
+        ~against=prepare(~as_shown=true, ~settings, against),
+        prepared,
+      )
+    );
+  (to_segment(prepared), shown, ids);
+};
+
+let typ_to_segment_shown = (~settings, ~show, typ) => {
+  let (segment, shown, _) =
+    shown_with_diff_ids(~against=None, ~settings, ~show, typ);
+  (segment, shown);
 };
 
 let typ_to_segment_with_diff_ids =

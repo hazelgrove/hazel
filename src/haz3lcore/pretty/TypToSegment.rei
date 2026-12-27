@@ -34,6 +34,17 @@ let typ_to_segment_shown:
   ) =>
   (Base.segment, Id.Map.t(Typ.shown_var));
 
+/* As above, also naming the tokens that [against] does not account for.
+   Preparing mints ids, so the diff and the names must use the same segment. */
+let shown_with_diff_ids:
+  (
+    ~against: option((Ctx.t, Typ.t)),
+    ~settings: ExpToSegment.Settings.t,
+    ~show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)),
+    Typ.t
+  ) =>
+  (Base.segment, Id.Map.t(Typ.shown_var), Id.Set.t);
+
 /* Print [typ], and report which of its tokens [against] does not account
    for. The segment is the one printing those ids describe: preparing mints
    fresh paren ids, so printing again would not answer to them. */

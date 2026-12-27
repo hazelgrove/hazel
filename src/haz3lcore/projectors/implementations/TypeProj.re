@@ -147,32 +147,16 @@ module M: Projector = {
       [text(glyph)],
     );
 
-  let typ_view = (content, utility, view_seg: View.seg, ~ctx) => {
-    /* Dynamic hands over the exact segment its ids were computed from:
-       preparing mints fresh paren ids, so a second one would not answer to
-       them. */
-    let (classes, seg) =
+  let typ_view = (content, ~ctx, view_typ) => {
+    let (typ, against): (Typ.t, option(Typ.t)) =
       switch (content) {
-      | FromRuntime({ dynamic, static }) =>
-        let (seg, dynamic_ids) =
-          DynamicTypInfer.segment_and_dynamic_ids(
-            ~typ_to_seg_with_diff_ids=
-              utility.typ_to_seg_with_diff_ids(~inline=true),
-            ~ctx,
-            ~static_typ=static,
-            /* Runtime supplied nothing: the static type stands in, and diffs
-               against itself, so nothing is coloured. */
-            ~dynamic_typ=dynamic |> Option.value(~default=static),
-          );
-        ((id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : []), seg);
-      | OfTyp(typ) => (
-          (_ => []),
-          utility.typ_to_seg(~inline=true, ~ctx, typ),
-        )
+      | OfTyp(typ)
+      | FromRuntime({ dynamic: None, static: typ }) => (typ, None)
+      | FromRuntime({ dynamic: Some(typ), static }) => (typ, Some(static))
       };
     div(
       ~attrs=[Attr.classes(["type-cell"])],
-      [seg |> view_seg(~classes, Sort.Typ)],
+      [view_typ(~against?, ~ctx, typ)],
     );
   };
 
@@ -209,7 +193,7 @@ module M: Projector = {
   let placeholder = (_, _) => ProjectorCore.Shape.default;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({ model, info, local, view_seg, _ }: View.args(model, action)) =>
+  let view = ({ model, info, local, view_typ, _ }: View.args(model, action)) =>
     View.{
       inline: div([]),
       offside:
@@ -228,12 +212,7 @@ module M: Projector = {
                 reading(~samples=samples_of(info), model, statics);
               [
                 mode_view(~local, glyph, description),
-                typ_view(
-                  content,
-                  info.utility,
-                  view_seg,
-                  ~ctx=Info.typ_ctx_of(statics),
-                ),
+                typ_view(content, view_typ, ~ctx=Info.typ_ctx_of(statics)),
               ];
             },
           ),

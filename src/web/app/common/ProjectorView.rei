@@ -105,8 +105,7 @@ let mk_view:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
+    ~globals: Globals.t,
     Model.projector_data,
     list(Util.Id.t)
   ) =>
@@ -115,8 +114,7 @@ let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
+    ~globals: Globals.t,
     ~skip_inline: bool,
     Model.projector_data,
     list(Util.Id.t)
@@ -127,8 +125,7 @@ let all:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
+    ~globals: Globals.t,
     ~visible: Globals.VisibleRows.t=?,
     list(Model.projector_data),
     list(Util.Id.t)

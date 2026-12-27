@@ -4,11 +4,55 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 open Test_Statics_Prelude;
-open Virtual_dom.Vdom;
+module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* What the type probe shows on the last use of [x] in [code], or on its binder,
-   with its syntax views written as text. */
-let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => {
+/* Render a type projector on one term without editing the program to put it there. */
+let offside = (~globals: Web.Globals.t, ~model, statics) => {
+  let info = Test_TypeProjToggle.probe_info(statics);
+  let id = info.id;
+  let data: Web.ProjectorView.Model.projector_data = {
+    p: {
+      id,
+      kind: Statics,
+      syntax: Piece.mk_secondary(id, " "),
+      model,
+    },
+    info,
+    measurement: {
+      origin: Util.Point.zero,
+      last: Util.Point.zero,
+    },
+    offside_base: 0,
+    status: {
+      kind: Statics,
+      sort: Info.sort_of(statics),
+      indication: None,
+      selected: false,
+      editor_active: true,
+      error: false,
+      warning: false,
+    },
+    statics_map: Statics.Map.empty,
+    dynamics_map: Dynamics.Map.empty,
+    sample_focus: Sample.Focus.init,
+    elaborated: None,
+  };
+  let view =
+    Web.ProjectorView.mk_view(
+      _ => fail("unexpected projector action"),
+      Ui_effect.Ignore,
+      ~globals,
+      data,
+      [id],
+    );
+  Web.ProjectorView.ViewCache.clear();
+  view.offside |> Option.value_exn |> H.unsafe_convert_exn;
+};
+
+/* What the type probe shows on the last use of [x] in [code], or on its binder. */
+let shown_on =
+    (~show_implicit_quantifiers, ~on_binder=false, x: string, code: string)
+    : string => {
   let last_use =
     Id.Map.fold(
       statics(parse_exp(code)), ~init=None, ~f=(~key as _, ~data, found) =>
@@ -26,68 +70,35 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
   switch (last_use) {
   | None => failf("no use of %s in: %s", x, code)
   | Some(info) =>
-    let model =
-      switch (TypeProj.M.init(Exp(Exp.fresh(EmptyHole)))) {
-      | Some(model) => model
-      | None => fail("the type probe applies to expressions")
-      };
-    let ProjectorBase.View.{ offside, _ } =
-      TypeProj.M.view({
-        model,
-        info: {
-          id: Info.id_of(info),
-          syntax: [],
-          statics: Some(info),
-          dynamics: None,
-          elaborated: None,
-          utility,
-        },
-        local: _ => Effect.Ignore,
-        parent: _ => Effect.Ignore,
-        view_seg:
-          (
-            ~background as _=?,
-            ~classes as _=?,
-            ~text_only as _=?,
-            ~bare as _=?,
-            _,
-            seg,
-          ) =>
-          Node.text(Printer.of_segment(~holes="?", seg)),
-        status: {
-          kind: Statics,
-          sort: Exp,
-          indication: None,
-          selected: false,
-          editor_active: false,
-          error: false,
-          warning: false,
-        },
-        core_settings: CoreSettings.on,
-      });
-    switch (offside) {
-    | Some(node) =>
-      Test_ContextInspector.text(
-        Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn(node),
-      )
-    | None => fail("the type probe shows its type beside the code")
-    };
+    let globals =
+      Test_ImplicitQuantificationDisplay.mk_globals(
+        ~show_implicit_quantifiers,
+        (),
+      );
+    offside(~globals, ~model="Expected", info)
+    |> Test_ContextInspector.text
+    |> String.substr_replace_all(~pattern="\u{200B}", ~with_="");
   };
 };
 
-let shows =
-    (~utility=ProjectorInfo.utility_shown, code: string, expected: string) =>
+let shows = (~show_implicit_quantifiers=true, code: string, expected: string) =>
   test_case(code, `Quick, () =>
-    check(string, "shown type", expected, shown_on(~utility, "q", code))
+    check(
+      string,
+      "shown type",
+      expected,
+      shown_on(~show_implicit_quantifiers, "q", code),
+    )
   );
 
-let shows_on_binder = (~utility, code: string, expected: string) =>
+let shows_on_binder =
+    (~show_implicit_quantifiers, code: string, expected: string) =>
   test_case("on the binder: " ++ code, `Quick, () =>
     check(
       string,
       "shown type",
       expected,
-      shown_on(~utility, ~on_binder=true, "q", code),
+      shown_on(~show_implicit_quantifiers, ~on_binder=true, "q", code),
     )
   );
 
@@ -116,32 +127,31 @@ let tests = (
       "type Pair(a) = (a, a) in let q : Pair(Int) = (1, 2) in q",
       "⇒Pair(Int)",
     ),
-    /* With the implicit quantifiers hidden, one still shows where the type
-       reads as another one without it. */
+    /* A hidden quantifier leaves primes where a name would be captured. */
     shows(
-      ~utility=ProjectorInfo.utility_hidden,
+      ~show_implicit_quantifiers=false,
       "let q : a -> a = fun x -> x in q",
       "⇒a -> a",
     ),
     shows_on_binder(
-      ~utility=ProjectorInfo.utility_hidden,
+      ~show_implicit_quantifiers=false,
       "let q : a -> a = fun x -> x in q",
       "⇐a -> a",
     ),
     shows(
-      ~utility=ProjectorInfo.utility_hidden,
+      ~show_implicit_quantifiers=false,
       "let q : a -> a = fun x -> x in type a = Int in q",
-      "⇒poly a -> a -> a",
+      "⇒a' -> a'",
     ),
     shows(
-      ~utility=ProjectorInfo.utility_hidden,
+      ~show_implicit_quantifiers=false,
       "let q(x : a) : Int = let g = q in g@<a>(x) in 1",
-      "⇒poly a -> a -> Int",
+      "⇒a' -> Int",
     ),
     shows(
-      ~utility=ProjectorInfo.utility_hidden,
+      ~show_implicit_quantifiers=false,
       "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
-      "⇒poly a -> Int -> Int",
+      "⇒Int -> Int",
     ),
   ],
 );

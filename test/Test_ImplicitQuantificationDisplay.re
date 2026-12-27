@@ -1945,10 +1945,6 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         let (info_map, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
         let render_type_proj = (~show_implicit_quantifiers: bool) => {
-          let core_settings = {
-            ...CoreSettings.on,
-            show_implicit_quantifiers,
-          };
           let syntax =
             CachedSyntax.mk(
               ~show_implicit_quantifiers,
@@ -1978,8 +1974,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
             Web.ProjectorView.mk_view(
               _ => Ui_effect.Ignore,
               Ui_effect.Ignore,
-              Web.FontMetrics.init,
-              ~core_settings,
+              ~globals=mk_globals(~show_implicit_quantifiers, ()),
               pd,
               [pd.p.id],
             );

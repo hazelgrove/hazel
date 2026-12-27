@@ -976,8 +976,7 @@ module View = {
       RefractorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.live.font_metrics,
-        ~core_settings=globals.settings.core,
+        ~globals,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
@@ -991,8 +990,7 @@ module View = {
       ProjectorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.live.font_metrics,
-        ~core_settings=globals.settings.core,
+        ~globals,
         ~visible?,
         ProjectorView.Model.mk(
           ~syntax=model.editor.syntax,

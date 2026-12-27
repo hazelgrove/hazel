@@ -204,23 +204,7 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
   );
 };
 
-let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
-  secondary: AutoFormat,
-  parenthesization: Defensive,
-  label_format: QuoteWhenNecessary,
-  inline: true,
-  fold_case_clauses: false,
-  fold_fn_bodies: `NoFold,
-  hide_fixpoints: false,
-  show_ascriptions: true,
-  show_filters: false,
-  show_unknown_as_hole: true,
-  use_literal_lexemes: false,
-  hole_tiles: false,
-  show_implicit_quantifiers: true,
-  cut_types: true,
-  project_tables: false,
-};
+let code_view_settings = CodeViewable.code_view_settings;
 
 let view_any = (~globals, any: Any.t) =>
   any
@@ -241,23 +225,10 @@ let view_type =
       typ: Typ.t,
     )
     : Node.t => {
-  /* The click is the link's alone: a type is also shown inside things that
-     are themselves clicked, such as a row of the problems sidebar. */
-  let link = site => [
-    Attr.class_("binding-link"),
-    Attr.on_click(_ =>
-      Effect.Many([
-        Effect.Stop_propagation,
-        globals.inject_global(JumpToTileInActiveEditor(site)),
-      ])
-    ),
-  ];
-  CodeViewable.view_typ(
+  CodeViewable.view_linked_typ(
     ~globals,
-    ~settings=code_view_settings,
     ~ctx,
     ~together?,
-    ~link,
     ~of_constructor,
     typ,
   )
