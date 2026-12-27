@@ -22,18 +22,14 @@ REPORT_OPTS=()
 TARGETS=(perf_work perf_incr hazel_bench)
 CREATED_WORKTREE=false
 HEAD="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEFAULT_OUT="$HEAD/_perf/report"
+TIME=false
 while [ $# -gt 0 ]; do
   case "$1" in
-    --time)
-      REPORT_OPTS+=("--time")
-      TARGETS=(hazel_bench)
-      DEFAULT_OUT="$HEAD/_perf/timing"
-      # Refuse a busy host before checking out or building anything.
-      (cd "$HEAD/bench" && python3 -c 'import perf_report; perf_report.quiet_machine()')
-      shift ;;
-    --rounds|--reps|--incr-rounds|--incr-reps|--timeout) REPORT_OPTS+=("$1" "$2"); shift 2 ;;
-    --out) OUT="$2"; shift 2 ;;
+    --time) REPORT_OPTS+=("$1"); TIME=true; shift ;;
+    --out|--rounds|--reps|--incr-rounds|--incr-reps|--timeout)
+      if [ $# -lt 2 ]; then echo "$1 requires a value" >&2; exit 2; fi
+      if [ "$1" = --out ]; then OUT="$2"; else REPORT_OPTS+=("$1" "$2"); fi
+      shift 2 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) break ;;
   esac
@@ -42,18 +38,25 @@ if [ $# -ne 1 ]; then
   echo "usage: $0 [--time] [--rounds N] [--reps N] [--incr-rounds N] [--incr-reps N] [--timeout SECONDS] [--out DIR] BASE" >&2
   exit 2
 fi
-OUT="${OUT:-$DEFAULT_OUT}"
+if [ "$1" -ef "$HEAD" ]; then
+  echo "$0: BASE is this checkout; give the base as a ref or another directory" >&2
+  exit 2
+fi
+if $TIME; then
+  # Check the ref and report options before refusing a busy host.
+  if [ ! -d "$1" ]; then git -C "$HEAD" rev-parse --verify "$1^{commit}" >/dev/null || exit 2; fi
+  (cd "$HEAD/bench" && python3 -c 'import argparse, perf_report as p
+p.parse_options(argparse.ArgumentParser())
+p.quiet_machine()' "${REPORT_OPTS[@]}")
+  TARGETS=(hazel_bench)
+  OUT="${OUT:-$HEAD/_perf/timing}"
+fi
+OUT="${OUT:-$HEAD/_perf/report}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
-# _perf, like _build, starts with an underscore, so dune does not treat a base
-# checkout inside it as part of this workspace.
 if [ -d "$1" ]; then
   BASE="$(cd "$1" && pwd)"
-  if [ "$BASE" = "$HEAD" ]; then
-    echo "$0: BASE is this checkout; give the base as a ref or another directory" >&2
-    exit 2
-  fi
 else
   BASE="$HEAD/_perf/base"
   if [ -e "$BASE" ]; then

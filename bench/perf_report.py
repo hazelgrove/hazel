@@ -634,8 +634,6 @@ def timing_experiment(args, scratch, label, base, other):
 def manual_timing(args, js, scratch):
     if not all(js.values()) or args.base_time_harness != "head":
         raise SystemExit("Timing needs the same harness built on both revisions.")
-    if args.rounds < 5:
-        raise SystemExit("Use at least five rounds for --time.")
     print(f"Use a quiet machine. Maximum one-minute load is {MAX_LOAD:g}.", flush=True)
     settle()
 
@@ -1213,6 +1211,23 @@ def positive_int(text):
     return n
 
 
+def parse_options(ap):
+    ap.add_argument("--time", action="store_true",
+                    help="time on a quiet machine, first comparing the base with itself")
+    ap.add_argument("--rounds", type=positive_int)
+    ap.add_argument("--reps", type=positive_int, default=1)
+    ap.add_argument("--incr-rounds", type=positive_int, default=INCR_ROUNDS)
+    ap.add_argument("--incr-reps", type=positive_int, default=INCR_REPS)
+    ap.add_argument("--timeout", type=float, default=RUN_TIMEOUT_S,
+                    help="seconds per harness run before it counts as hung")
+    args = ap.parse_args()
+    if args.rounds is None:
+        args.rounds = 5 if args.time else 1
+    if args.time and args.rounds < 5:
+        ap.error("Use at least five rounds for --time.")
+    return args
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1233,18 +1248,10 @@ def main():
     ap.add_argument("--programs", nargs="+", required=True,
                     help="programs or directories of .hz files to count work on")
     ap.add_argument("--eval-bench", help="program to time evaluation of")
-    ap.add_argument("--time", action="store_true",
-                    help="time on a quiet machine, first comparing the base with itself")
-    ap.add_argument("--rounds", type=positive_int)
-    ap.add_argument("--reps", type=positive_int, default=1)
-    ap.add_argument("--incr-rounds", type=positive_int, default=INCR_ROUNDS)
-    ap.add_argument("--incr-reps", type=positive_int, default=INCR_REPS)
-    ap.add_argument("--timeout", type=float, default=RUN_TIMEOUT_S,
-                    help="seconds per harness run before it counts as hung")
     ap.add_argument("--base-label", default="base")
     ap.add_argument("--head-label", default="head")
     ap.add_argument("--out", required=True)
-    args = ap.parse_args()
+    args = parse_options(ap)
 
     os.makedirs(args.out, exist_ok=True)
     scratch = os.path.join(args.out, "raw")
@@ -1252,8 +1259,6 @@ def main():
     dirs = {"base": args.base_bundles, "head": args.head_bundles}
 
     time_js = {s: bundle(d, "hazel_bench.bc.js") for s, d in dirs.items()}
-    if args.rounds is None:
-        args.rounds = 5 if args.time else 1
     if args.time:
         return manual_timing(args, time_js, scratch)
 

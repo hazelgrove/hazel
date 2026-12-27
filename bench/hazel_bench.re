@@ -312,7 +312,12 @@ let () = {
     fun
     | [] => (reps, filter, eval_bench, out)
     | ["--reps", n, ...rest] =>
-      parse_args((int_of_string(n), filter, eval_bench, out), rest)
+      switch (int_of_string_opt(n)) {
+      | Some(n) when n > 0 => parse_args((n, filter, eval_bench, out), rest)
+      | _ =>
+        prerr_endline("hazel_bench: --reps must be a positive integer");
+        exit(2);
+      }
     | ["--filter", f, ...rest] =>
       parse_args((reps, Some(f), eval_bench, out), rest)
     | ["--eval-bench", p, ...rest] =>
@@ -326,13 +331,14 @@ let () = {
      exception). Recorded and left out, so one bad benchmark does not cost
      the round the others. */
   let skipped = ref([]);
-  /* unannotated, so it generalizes: used at two types below */
-  let guard = (name, f, ~default) =>
+  let guard = (~record=true, name, f, ~default) =>
     try(f()) {
     | e =>
       let msg = Printexc.to_string(e);
       Printf.eprintf("%s: skipped: %s\n%!", name, msg);
-      skipped := [(name, msg), ...skipped^];
+      if (record) {
+        skipped := [(name, msg), ...skipped^];
+      };
       default;
     };
   let selected = name =>
@@ -364,8 +370,13 @@ let () = {
   /* As in scaling.check, let a tiny program pay for process-wide setup.
      The measured programs still have fresh ids and cold memo tables. */
   if (counting) {
-    let tiny = cold("warmup", let_chain(2));
-    tiny.run(ref([]));
+    /* Only real benchmarks belong in skipped, even if setup fails. */
+    guard(
+      ~record=false,
+      "warmup",
+      () => cold("warmup", let_chain(2)).run(ref([])),
+      ~default=(),
+    );
   };
   let results =
     List.concat_map(
