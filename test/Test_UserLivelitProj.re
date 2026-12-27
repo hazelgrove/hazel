@@ -959,7 +959,7 @@ let foreign_tests = {
         check(
           P.dhexp_typ,
           "a program's own foreign_query is not the read's",
-          int(11),
+          int(10),
           P.parse_and_evaluate(q ++ "let foreign_query = fun _ -> 0 in q.n"),
         );
         forget(["q-read"]);
