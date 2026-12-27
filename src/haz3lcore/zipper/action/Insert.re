@@ -331,15 +331,8 @@ let read_on = (z: t, ~root): t => {
     | Secondary(_)
     | Projector(_) => None
     };
-  let with_token = (t: Tile.t, token): Piece.t => {
-    let (form, sort) = Form.classify_label(t.sort, [token]);
-    Tile({
-      ...t,
-      form,
-      sort,
-      shards: [0],
-    });
-  };
+  /* It can open a form, as `@<` does. */
+  let typed = (id, token) => Zipper.typed_piece(~id, token, z, ~root);
   /* A hole that only stands for a missing operand keeps no symbols apart. */
   let is_gap = p => Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p));
   let goes_on = (token, next) =>
@@ -358,10 +351,10 @@ let read_on = (z: t, ~root): t => {
       | (Some((t, token)), Some((t', next)))
           when !Zipper.has_manual(z, t'.id) && goes_on(token, next) =>
         switch (Form.tokens_of_run(Token.append(token, next))) {
-        | [joined] => go([with_token(t, joined), ...List.tl_exn(rest)])
+        | [joined] => go([typed(t.id, joined), ...List.tl_exn(rest)])
         | [token', next'] when !String.equal(token, token') => [
-            with_token(t, token'),
-            ...go([with_token(t', next'), ...List.tl_exn(rest)]),
+            typed(t.id, token'),
+            ...go([typed(t'.id, next'), ...List.tl_exn(rest)]),
           ]
         | [_, _]
         | [_, _, _, ..._]
@@ -380,7 +373,7 @@ let read_on = (z: t, ~root): t => {
         let tokens = Form.tokens_of_run(token);
         List.for_all(tokens, ~f=is_word)
           ? List.mapi(tokens, ~f=(i, token) =>
-              Zipper.typed_piece(~id=i == 0 ? t.id : Id.mk(), token, z, ~root)
+              typed(i == 0 ? t.id : Id.mk(), token)
             )
             @ rest
           : seg;
@@ -491,15 +484,19 @@ let split =
 
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
- * Guarded against merging with a multi-shard right
- * sibling to prevent disassembly and shard theft. */
+ * A form to the right is not taken apart for a word that is only typed before
+ * its first delimiter, as `ty` before `fun`: a space may follow. But `typfun`
+ * opens a form itself, and takes over what the `fun` had. */
 let will_merge = (z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
   | (Some(l), Some(r))
       when
         Form.is_potential_token(Token.append(l, r))
         && z.caret == Outer
-        && !has_multishard_right_sibling(z) =>
+        && (
+          !has_multishard_right_sibling(z)
+          || Form.Expansion.is_leading(Token.append(l, r))
+        ) =>
     Some((l, r))
   | _ => None
   };

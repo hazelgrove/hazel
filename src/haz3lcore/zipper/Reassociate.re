@@ -707,6 +707,149 @@ let flatten_and_repair = (~root, z: t): t => {
   ascend(0);
 };
 
+/* The delimiters that the unfinished forms of the program lack, and whether as
+   many of each stand alone, or in a form without its first. If not, the program
+   is unfinished however its delimiters are put together. */
+let can_be_finished = (seg: Segment.t): bool => {
+  let missing = Hashtbl.Poly.create();
+  let add = (n, token) =>
+    Hashtbl.update(missing, token, ~f=m => Option.value(m, ~default=0) + n);
+  let rec each = (f, seg: Segment.t) =>
+    List.iter(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => {
+            f(t);
+            List.iter(t.children, ~f=each(f));
+          }
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => (),
+    );
+  each(
+    t =>
+      if (!Tile.is_complete(t) && Tile.has_end(Left, t)) {
+        List.iter(
+          tokens_of_shards(Tile.right_missing_shards(t)),
+          ~f=add(1),
+        );
+      },
+    seg,
+  );
+  !Hashtbl.is_empty(missing)
+  && {
+    each(
+      t =>
+        if (!Tile.has_end(Left, t) || !Tile.is_multidelimiter(t)) {
+          List.iter(t.shards, ~f=i =>
+            if (Hashtbl.mem(missing, Tile.token(t, i))) {
+              add(-1, Tile.token(t, i));
+            }
+          );
+        },
+      seg,
+    );
+    Hashtbl.for_all(missing, ~f=n => n <= 0);
+  };
+};
+
+/* The tokens of the program, its forms taken apart. A form's first token keeps
+   its id, so a form that is put together again is the same. */
+let rec taken_apart = (seg: Segment.t): Segment.t =>
+  List.concat_map(
+    seg,
+    ~f=
+      fun
+      | Piece.Tile(t) when Tile.is_multidelimiter(t) =>
+        Aba.mk(t.shards, List.map(t.children, ~f=taken_apart))
+        |> Aba.join(
+             i =>
+               if (i == 0) {
+                 [Piece.Tile(Tile.shard_of(t, i))];
+               } else {
+                 let (form, sort) =
+                   Form.classify_label(t.sort, [Tile.token(t, i)]);
+                 [
+                   Piece.Tile({
+                     id: Id.mk(),
+                     form,
+                     sort,
+                     shards: [0],
+                     children: [],
+                   }),
+                 ];
+               },
+             Fn.id,
+           )
+        |> List.concat
+      | (Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => [p],
+  );
+
+/* The tokens, each a delimiter of the form that takes it when they are typed from
+   left to right (Zipper.find_missing_shard). None if a form is not finished. */
+let read_finished = (tokens: Segment.t): option(Segment.t) => {
+  let can_start = token =>
+    Form.is_ambiguous_polymorph(token) || Form.Expansion.is_leading(token);
+  /* `waiting` are the missing delimiters of the forms before, the innermost
+     form first. */
+  let rec go = (waiting: list(list(Tile.t)), acc: Segment.t, seg: Segment.t) =>
+    switch (seg) {
+    | [] => List.is_empty(waiting) ? Some(List.rev(acc)) : None
+    | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
+      go(waiting, [p, ...acc], tl)
+    | [Tile(t) as p, ...tl] =>
+      let token = Tile.token(t, Tile.l_shard(t));
+      let is_it = shard => token_of_shard(shard) == Some(token);
+      let next = (p, t: Tile.t, around) =>
+        go(
+          Tile.has_end(Right, t)
+            ? around : [Tile.right_missing_shards(t), ...around],
+          [p, ...acc],
+          tl,
+        );
+      switch (waiting) {
+      | [[first, ..._], ...around] when is_it(first) =>
+        next(Tile(first), first, around)
+      /* It would leave a delimiter out, or a form inside unfinished. */
+      | _
+          when
+            !can_start(token)
+            && List.exists(waiting, ~f=List.exists(~f=is_it)) =>
+        None
+      | _ => next(p, t, waiting)
+      };
+    };
+  go([], [], tokens) |> Option.map(~f=Segment.reassemble);
+};
+
+/* An edit can leave delimiters that finish the program if they are read from
+   left to right, but not as the forms have them that were there before: of
+   `(a, c)` with a pair of brackets around its `(a`, the first `)` is the inner
+   one's. Nothing is unfinished then that a form has to be kept for. */
+let finish = (~root, z: t): t => {
+  let seg = Relatives.zip(z.relatives);
+  switch (can_be_finished(seg) ? read_finished(taken_apart(seg)) : None) {
+  | None => z
+  | Some(read) =>
+    let siblings =
+      Segment.split_tokens(Relatives.tokens_before(z.relatives), read);
+    Zipper.settle(
+      ~was=seg,
+      ~root,
+      ~d=Right,
+      {
+        ...z,
+        relatives:
+          Relatives.reassemble({
+            siblings,
+            ancestors: [],
+          }),
+      },
+    );
+  };
+};
+
 /* Entry point. Run the cheap request-driven path first; only if it makes no
    change consider the spine-flattening fallback, and only when something
    actually warrants repair.
@@ -729,15 +872,17 @@ let go_with = (~thorough: bool, ~root, z: t): t =>
     z;
   } else {
     let repaired = go_request(~root, z);
-    if (!phys_equal(repaired, z)) {
-      repaired;
-    } else {
-      let needs_repair =
-        thorough
-          ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
-          : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
-      needs_repair ? flatten_and_repair(~root, z) : z;
-    };
+    let repaired =
+      if (!phys_equal(repaired, z)) {
+        repaired;
+      } else {
+        let needs_repair =
+          thorough
+            ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
+            : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
+        needs_repair ? flatten_and_repair(~root, z) : z;
+      };
+    finish(~root, repaired);
   };
 
 let go = (~root, z: t): t => go_with(~thorough=false, ~root, z);

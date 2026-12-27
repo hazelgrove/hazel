@@ -719,6 +719,8 @@ let gen_run = {
       ("let x ", "b in x"),
       ("fun x", "b"),
       ("case 1|x", "b end"),
+      /* A bar among them is the only one that the case has. */
+      ("case 1", "b end"),
       ("of_jdmt a", "b end"),
     ]);
   {
@@ -2310,21 +2312,11 @@ let misreadings:
   list((Reading.exception_, list((example, (string, int))))) = [
   (
     Misreadings.empty_pair,
-    [
-      (Edited("f(f())", Wrap(5, 6, "(")), ("()", 5)),
-      (Edited("f(", Complete_all(0)), ("()", 1)),
-    ],
+    [(Edited("f(f())", Wrap(5, 6, "(")), ("()", 5))],
   ),
   (
     Misreadings.words_that_meet,
-    [
-      (reversed("typ", "fun t -> 1"), ("typfun", 0)),
-      (Edited("a ; true && let x = A in b", Cut(6, 12)), ("trlet", 4)),
-    ],
-  ),
-  (
-    Misreadings.rule_of_a_case,
-    [(Edited("case a | b => c", Key(4, Left)), ("|", 6))],
+    [(Edited("a ; true && let x = A in b", Cut(6, 12)), ("trlet", 4))],
   ),
   (
     Misreadings.item_of_a_module,
@@ -2336,46 +2328,10 @@ let misreadings:
     ],
   ),
   (
-    Misreadings.word_of_a_type,
-    [(reversed("type t ", "= proof_of"), ("proof_of", 9))],
-  ),
-  (
-    Misreadings.delimiter_with_a_double,
-    [
-      (
-        Pieces(
-          example(
-            leaf(E, "let (a = 1, b = 2) = a in a"),
-            ["let (a = 1", ", b = 2) = a", " in a"],
-            [3, 1, 2],
-          ),
-        ),
-        ("(", 4),
-      ),
-      (
-        Edited(
-          "typfun T(t , ?) -> of_alfa_typ a -> ? end",
-          Copied(10, 39, 12),
-        ),
-        ("typfun", 0),
-      ),
-    ],
-  ),
-  (
     Misreadings.loose_delimiter,
     [
-      (reversed("hint ", "1 test 2 end"), ("hint", 0)),
-      (reversed("of_ctx valid a * 1 ", "end end"), ("of_ctx", 0)),
-      (
-        Edited("(test (if 1 then) else a) end)", Type(16, " (")),
-        ("test", 1),
-      ),
-      (
-        Edited("(test (if 1 then) else a) end)", Over(Pasted, 16, 16, " (")),
-        ("test", 1),
-      ),
-      (Edited("hint a test true end", Cut(0, 7)), ("test", 0)),
-      (Edited("(a, c)", Wrap(0, 2, "(")), ("(", 0)),
+      /* The rule is kept for the `case` to come back. */
+      (Edited("case a | b => c", Key(4, Left)), ("|", 6)),
       /* On its way to `funny` the name is a `fun`, which takes the `->`. From
          seeds 4, 6 and 10. */
       (
@@ -2666,6 +2622,12 @@ let edits_out_of_order = [
   ("case 1|b(x|x=>1 end", Complete_all(5)),
   /* The selection ends between the two brackets of an empty pair. */
   ("?? @< }{ >", Wrap(0, 7, "{")),
+  /* All delimiters are there, once read from left to right: no form is kept
+     that was there before. */
+  ("(a, c)", Wrap(0, 2, "(")),
+  ("fun t -> 1", Type(0, "typ")),
+  ("(test (if 1 then) else a) end)", Type(16, " (")),
+  ("(test (if 1 then) else a) end)", Over(Pasted, 16, 16, " (")),
 ];
 
 /* What a token opens depends on the sort around it. An edit outside of a form can
@@ -2673,6 +2635,12 @@ let edits_out_of_order = [
 let edits_around = [
   ("use module M={let x=1} in x", Cut(4, 13)),
   ("{module M:a={let x=1}}", Key(4, Right)),
+  /* And so can one before it: the `test` is the `hint`'s, `proof_of` is a
+     type's, and `|` is a `case`'s. */
+  ("1 test 2 end", Type(0, "hint ")),
+  ("hint a test true end", Cut(0, 7)),
+  ("= proof_of", Type(0, "type t ")),
+  ("cas a | b => c", Type(3, "e")),
   ("{modulemodule M : a={let x=1}}", Over(Pasted, 1, 19, "x")),
   ("{type t = {let x : Int; type u}; let y = 1}", Cut(1, 10)),
   (
