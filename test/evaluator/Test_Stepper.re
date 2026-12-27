@@ -128,14 +128,9 @@ let marks_in_panel = (exp: Exp.t) => {
 
 let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
-let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
-  switch (
-    EvaluatorStep.get_status(
-      ~settings=CoreSettings.on,
-      exp,
-      Environment.empty,
-    )
-  ) {
+let offered_steps =
+    (~settings=CoreSettings.on, exp: Exp.t): list(EvaluatorStep.step) =>
+  switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
   | AutoStep(step) => [step]
   | AvailableSteps(steps) => steps
   };
@@ -796,26 +791,86 @@ m.two@<Int>(4)|},
       "A derivation term reads the variables that it quotes", `Quick, () =>
       List.iter(
         [
-          "let $x = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
-          "let $t = of_alfa_typ Num end in of_alfa_exp fun x : $t -> x end",
-          "let $x = of_alfa_exp 2 end in (fun $y -> of_alfa_exp $x + $y end)(of_alfa_exp $x end)",
-          "let $p = of_alfa_pat x end in of_alfa_exp fun $p -> x end",
-          "let $a = of_alfa_tpat a end in of_alfa_typ rec $a -> Num end",
+          (
+            "let $x = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+            "of_alfa_exp 2 + 1 end",
+          ),
+          (
+            "let $t = of_alfa_typ Num end in of_alfa_exp fun x : $t -> x end",
+            "of_alfa_exp fun x:Num -> x end",
+          ),
+          (
+            "let $x = of_alfa_exp 2 end in (fun $y -> of_alfa_exp $x + $y end)(of_alfa_exp $x end)",
+            "of_alfa_exp 2 + 2 end",
+          ),
+          (
+            "let $p = of_alfa_pat x end in of_alfa_exp fun $p -> x end",
+            "of_alfa_exp fun x -> x end",
+          ),
+          (
+            "let $a = of_alfa_tpat a end in of_alfa_typ rec $a -> Num end",
+            "of_alfa_typ rec a -> Num end",
+          ),
           /* A term of another sort, a value that is no term, and no value. */
-          "let $t = of_alfa_typ Num end in of_alfa_exp $t + 1 end",
-          "let $x = 3 in of_alfa_exp $x + 1 end",
-          "of_alfa_exp $x + 1 end",
+          (
+            "let $t = of_alfa_typ Num end in of_alfa_exp $t + 1 end",
+            "of_alfa_exp Error: Abbreviation not a drv term + 1 end",
+          ),
+          (
+            "let $x = 3 in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not a drv term + 1 end",
+          ),
+          (
+            "of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
           /* In a term that is malformed, the parts are read too. */
-          "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
+          (
+            "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
+            "of_alfa_typ rec Error: Abbreviation not a drv term is Num -> end",
+          ),
+          (
+            "let $p = of_prop Truth end in of_prop $p $p end",
+            "of_prop Truth Truth end",
+          ),
           /* The variable that has no definition is what is not found. */
-          "let $x = $u in of_alfa_exp $x + 1 end",
+          (
+            "let $x = $u in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          /* Also inside a function. An ordinary variable without a definition
+             is not named there, as it would look like the derivation's. */
+          (
+            "let $x = $u in fun z -> of_alfa_exp $x + 1 end",
+            "fun z:(?) -> of_alfa_exp $u + 1 end",
+          ),
+          (
+            "let $x = y in fun z -> of_alfa_exp $x + 1 end",
+            "fun z:(?) -> of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x = y in (fun z -> of_alfa_exp fun y -> $x end)",
+            "fun z:(?) -> of_alfa_exp fun y -> Error: Abbreviation not found end",
+          ),
+          /* The stepper renames the inner `$x`. */
+          (
+            "let $x = of_alfa_exp 2 end in let $x = y in fun z -> of_alfa_exp $x + 1 end",
+            "fun z:(?) -> of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x = y in (fun z -> of_alfa_exp $x + 1 end)(1)",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
         ],
-        ~f=src => {
+        ~f=((src, expected)) => {
           let elaborated = elaborate(parse_exp(src));
+          let evaluated = evaluate(elaborated);
+          /* As text, since no program is written with these errors. */
+          check(string, src, expected, Test_Menhir.print_exp(evaluated));
           check(
             dhexp_typ,
             src,
-            evaluate(elaborated),
+            evaluated,
             step_through(~on_state=(_, _) => (), elaborated),
           );
         },
@@ -869,6 +924,41 @@ m.two@<Int>(4)|},
               )
             );
           },
+        );
+      },
+    ),
+    test_case(
+      "Only a step that binds a quoted name waits for the value",
+      `Quick,
+      () => {
+        /* With the step of a `case` shown, as a hidden one waits anyway. */
+        let settings = {
+          ...CoreSettings.on,
+          evaluation: {
+            ...CoreSettings.on.evaluation,
+            show_case_steps: true,
+          },
+        };
+        let offers = (kind, src) =>
+          elaborate(parse_exp(src))
+          |> offered_steps(~settings)
+          |> List.exists(~f=step =>
+               String.equal(
+                 Transition.show_step_kind(
+                   EvaluatorStep.get_step_kind(step),
+                 ),
+                 Transition.show_step_kind(kind),
+               )
+             );
+        List.iter(
+          [
+            (Transition.LetBind("$x"), "let $x = 1 + 1 in 2", true),
+            (LetBind("$x"), "let $x = 1 + 1 in of_alfa_exp $x end", false),
+            (CaseApply, "case 1 + 1 | $x => 2 end", true),
+            (CaseApply, "case 1 + 1 | $x => of_alfa_exp $x end end", false),
+          ],
+          ~f=((kind, src, expected)) =>
+          check(bool, src, expected, offers(kind, src))
         );
       },
     ),
