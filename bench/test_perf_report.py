@@ -340,10 +340,12 @@ takeWork();
 statics(change === 'loop.js' || rich ? 10000 : 1000);
 if (change === 'twice.js') statics(1000);
 const check = takeWork();
-for (let step = 0; step < 100; step++) {
+function copyStep() {
   const copy = [];
   for (let i = 0; i < input.length; i++) copy.push(input[i]);
+  return copy;
 }
+for (let step = 0; step < 100; step++) copyStep();
 const blocks = {[family + '/statics']: check, [family + '/eval']: takeWork()};
 require('fs').writeFileSync(args[args.indexOf('--out') + 1], JSON.stringify({blocks}));
 """
@@ -402,6 +404,15 @@ class CompareWork(unittest.TestCase):
             self.assertEqual(pr.verdict(rep), "true" if blocks == 2000 else "false")
             self.assertIn("90,000", pr.render(rep))
             self.assertNotIn("90,000", pr.render(rep, full=False))
+
+    def test_unsteady_heap_drops_only_the_heap_line(self):
+        name = "let500/cold/syntax"
+        base = dict(block_side(**{name: 10000}), heap={name: 30000000})
+        head = dict(block_side(**{name: 11000}), heap={name: 30500000})
+        blocks = pr.compare_blocks(base, head)
+        self.assertEqual(blocks["heap"], [])
+        self.assertTrue(blocks["significant"])
+        self.assertIn(name, pr.render(report(blocks=blocks)))
 
     def test_identical_counts(self):
         w = pr.compare_work(work_side(a=1000, b=5), work_side(a=1000, b=5))
@@ -554,6 +565,16 @@ class ManualTiming(unittest.TestCase):
         with mock.patch.object(os, "getloadavg", return_value=(pr.MAX_LOAD + 1, 0, 0)):
             with self.assertRaisesRegex(SystemExit, f"exceeds {pr.MAX_LOAD:g}"):
                 pr.quiet_machine()
+
+    def test_empty_control_stops_before_head(self):
+        args = argparse.Namespace(rounds=5, reps=1, timeout=1, eval_bench=None,
+                                  base_time_harness="head")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pr, "run_json",
+                return_value=({"results": {}}, None)) as run, \
+                mock.patch.object(os, "getloadavg", return_value=(0, 0, 0)):
+            with self.assertRaisesRegex(SystemExit, "Missing benchmark"):
+                pr.manual_timing(args, {"base": "A", "head": "B"}, tmp)
+            self.assertEqual(run.call_count, 10)
 
     def test_two_experiments_in_order(self):
         args = argparse.Namespace(rounds=5, reps=1, timeout=1, eval_bench=None,

@@ -211,12 +211,13 @@ class PerfIncr(unittest.TestCase):
 # The work counter is built beside the incremental harness. Tested here
 # because this is the file the workflow runs once the head's bundles exist.
 WORK_HARNESS = HARNESS.with_name("perf_work.bc.js")
+STAGE_HARNESS = HARNESS.with_name("hazel_bench.bc.js")
 
 
-@unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
 class PerfWork(unittest.TestCase):
+    @unittest.skipUnless(REQUIRED or STAGE_HARNESS.is_file(), "build bench/hazel_bench.bc.js first")
     def test_stage_counts(self):
-        js = str(HARNESS.with_name("hazel_bench.bc.js"))
+        js = str(STAGE_HARNESS)
         with tempfile.TemporaryDirectory() as tmp:
             def count(side):
                 result = perf_report.measure_blocks(
@@ -231,6 +232,7 @@ class PerfWork(unittest.TestCase):
                      "let100/edit/action", "let100/edit/eval", "let100/edit/re-eval"]:
             self.assertGreater(first[name], 100, name)
 
+    @unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
     def test_static_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "ok.hz").write_text("let x = 2 + 3 in x + 41")

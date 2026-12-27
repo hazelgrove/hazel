@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Compare two builds of Hazel's performance measurements and render the
 report. What is measured, and what counts as significant:
-docs/performance.md, which names the constants below rather than restating
-them.
+docs/performance.md. Pass --time for the separate, calibrated local experiment.
 
 Each side is a directory into which bench/perf-compare.sh copied the
 perf_work.bc.js, perf_incr.bc.js and hazel_bench.bc.js it built; any may be
@@ -10,7 +9,7 @@ missing, which makes that measurement unavailable. Whether that, or anything
 else, fails the run: `failures`.
 
 Writes OUT/report.json, OUT/report.md (for the job summary), OUT/comment.md
-(the same without the per-program list, for the PR comment) and
+(counts and findings for the PR comment) and
 OUT/significant (see `verdict`), and then exits with 1 if there are failures. Standard library only; tested by
 bench/test_perf_report.py.
 """
@@ -25,7 +24,11 @@ import sys
 # See docs/performance.md for the calibration.
 BLOCK_PCT = 1
 COUNTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scaling", "count_work.js")
+# These filters select disjoint benchmark families in hazel_bench.re.
 FAMILIES = ("let100", "let500", "rich", "paste/list", "paste/tuple")
+# Keep raw samples for recalibration, but omit lines whose same-build
+# heap spread reached 0.1% in the 20 comparisons in docs/performance.md.
+UNSTEADY_HEAP = {"let500/cold/syntax", "paste/list256/makeTerm", "paste/tuple256/makeTerm"}
 WORK_PCT = 1.0
 WORK_MIN_STEPS = 20
 # Per harness invocation. A full work-count run takes seconds, an
@@ -181,8 +184,10 @@ def compare_blocks(base, head):
             "pct": 100 * (h - b) / b if h is not None else None,
             "significant": h is None or 100 * abs(h - b) >= BLOCK_PCT * b,
         })
-    return {"available": bool(rows), "passes": rows,
-            "heap": {s: data.get("heap", {}) for s, data in (("base", base), ("head", head))},
+    b, h = base.get("heap", {}), head.get("heap", {})
+    heap = [{"name": name, "base": int(b[name]), "head": int(h[name])}
+            for name in sorted((b.keys() & h.keys()) - UNSTEADY_HEAP)]
+    return {"available": bool(rows), "passes": rows, "heap": heap,
             "significant": any(r["significant"] for r in rows)}
 
 
@@ -602,8 +607,8 @@ def timing_experiment(args, scratch, label, base, other):
     if any(s["status"] != "ok" or s["skipped"] for s in sides.values()):
         raise SystemExit("Timing failed or skipped a benchmark. No comparison.")
     rows = compare_timings(**sides, rounds=args.rounds, reps=args.reps)["benchmarks"]
-    if any("missing" in r or len(r["base_rounds"]) != args.rounds
-           or len(r["head_rounds"]) != args.rounds for r in rows):
+    if not rows or any("missing" in r or len(r["base_rounds"]) != args.rounds
+                       or len(r["head_rounds"]) != args.rounds for r in rows):
         raise SystemExit("Missing benchmark in timing experiment.")
     return {r["benchmark"]: r for r in rows}
 
@@ -617,7 +622,7 @@ def manual_timing(args, js, scratch):
 
     control = timing_experiment(args, scratch, "base-base", js["base"], js["base"])
     trial = timing_experiment(args, scratch, "base-head", js["base"], js["head"])
-    if not control or control.keys() != trial.keys():
+    if control.keys() != trial.keys():
         raise SystemExit("Incomplete timing experiment.")
     for name, row in trial.items():
         same = control[name]
@@ -748,7 +753,7 @@ def render_blocks(blocks, lines, full, harness):
     note = harness_note(harness)
     if note:
         lines.extend([note, ""])
-    lines.extend([f"A change of at least {BLOCK_PCT}% in either direction is significant.", "",
+    lines.extend([f"A change of at least {BLOCK_PCT}% before rounding in either direction is significant.", "",
                   "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
     for r in blocks["passes"]:
         head = fmt_int(r["head"]) if r["head"] is not None else "absent"
@@ -756,17 +761,15 @@ def render_blocks(blocks, lines, full, harness):
         lines.append(f"| {code(r['name'])} | {fmt_int(r['base'])} | {head} | "
                      f"{fmt_pct(r['pct'])} | {flag} |")
     lines.append("")
-    if full:
-        b, h = blocks["heap"]["base"], blocks["heap"]["head"]
-        names = sorted(b.keys() & h.keys())
-        if names:
-            lines.extend(["### Live JS heap after full collection (bytes)", "",
-                          "Process totals at the end of each stage, for information only.", "",
-                          "| Stage | Base | Head | Δ% |", "|:--|--:|--:|--:|"])
-            for name in names:
-                lines.append(f"| {code(name)} | {fmt_int(int(b[name]))} | {fmt_int(int(h[name]))} | "
-                             f"{fmt_rel(b[name], h[name])} |")
-            lines.append("")
+    if full and blocks["heap"]:
+        lines.extend(["### Live JS heap after full collection (bytes)", "",
+                      "Process totals for information only. Only stages with less than "
+                      "0.1% spread in the 20 calibration comparisons are shown.", "",
+                      "| Stage | Base | Head | Δ% |", "|:--|--:|--:|--:|"])
+        for row in blocks["heap"]:
+            b, h = row["base"], row["head"]
+            lines.append(f"| {code(row['name'])} | {fmt_int(b)} | {fmt_int(h)} | {fmt_rel(b, h)} |")
+        lines.append("")
 
 
 def render_work(work, lines, full, harness):
@@ -893,13 +896,11 @@ def render_incr(incr, lines, full, harness):
     lines.append(
         f"{intro} harness edits "
         f"the last number or string literal in each corpus program, "
-        f"keeping ids. Both paths time evaluation after statics and elaboration. "
-        f"The incremental run has the unedited program's cache. The comparison covers {h['programs']} programs "
-        f"measured in all {incr['rounds']} rounds on both sides "
+        f"keeping ids. The incremental run has the unedited program's cache. "
+        f"The comparison covers {n_programs(h['programs'])} measured on both sides "
         f"(`hazel-programs/`, tutorial solutions, `bench/eval-bench.hz`). "
-        f"Steps are counted separately. The harness "
-        f"exercises both paths regardless of the eval worker's size threshold "
-        f"(`WorkerServer.wants_incremental`).")
+        f"A change of at least {WORK_PCT:g}% and {WORK_MIN_STEPS} incremental steps "
+        f"is significant.")
     lines.append("")
     if full:
         lines.extend(["Times are for information only. Ratios below 1× favor reuse.", "",
