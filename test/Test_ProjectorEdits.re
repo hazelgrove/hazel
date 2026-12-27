@@ -224,6 +224,46 @@ let reload_case = source =>
     },
   );
 
+let reload_law =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=200,
+    "a reload changes nothing, and a new probe model does",
+    Test_MenhirFuzz.arb_fuzzed,
+    ((text, choices)) => {
+      let source =
+        "let x = ^^probe("
+        ++ Test_MenhirFuzz.fuzz_whitespace(choices, text)
+        ++ ") in\n^^probe(^^fold(x))";
+      let original = parse(source);
+      /* else the program does not print its probes */
+      QCheck.assume(
+        String.equal(PersistentZipper.to_string(original), source),
+      );
+      let save = PersistentZipper.persist_changed(~original);
+      let reloaded = parse(source);
+      let with_model_changed = i =>
+        ZipperBase.update_manuals(
+          List.mapi(~f=(j, (id, entry: Refractors.entry)) =>
+            (
+              id,
+              i == j
+                ? {
+                  ...entry,
+                  model: entry.model ++ " ",
+                }
+                : entry,
+            )
+          ),
+          reloaded,
+        );
+      Option.is_none(save(reloaded))
+      && List.for_all([0, 1], ~f=i =>
+           Option.is_some(save(with_model_changed(i)))
+         );
+    },
+  );
+
 /* `manuals` lists the latest probe first, wherever it is in the program. */
 let probe_order_case =
   test_case(
@@ -245,7 +285,8 @@ let probe_order_case =
 
 let tests = (
   "Projector edits",
-  [
+  reload_law
+  @ [
     reload_case("1 + 2"),
     reload_case("(^^fold(1))"),
     reload_case("^^probe(1)"),
