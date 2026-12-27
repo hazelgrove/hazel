@@ -16,7 +16,7 @@ let div_ok_or_neutral = (ok: Message.ok_common) =>
   switch (ok) {
   | Ana(Inconsistent(_)) => div(~attrs=[clss(["status", "neutral"])])
   | Syn(_)
-  | Ana(Consistent(_) | InternallyInconsistent(_)) => div_ok
+  | Ana(Consistent(_)) => div_ok
   };
 let code_box_container = x => div_c("code-box-container", [x]);
 /* When true, prefixes type displays with ":" (e.g. ": Int").
@@ -593,20 +593,6 @@ let common_ok_view =
         text("inconsistent with expected type"),
         view_type(~together=[syn, ana], ana),
       ]
-    | (_, Ana(InternallyInconsistent({ ana, nomeet: tys }))) =>
-      [
-        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...List.intersperse(
-             List.map(~f=ty => view_type(~together=tys, ty), tys),
-             ~sep=text(","),
-           ),
-      ]
-      @ (
-        switch (cls) {
-        | Pat(_) when is_unknown(ana) => []
-        | _ => [text("but consistent with expected"), view_type(ana)]
-        }
-      )
     }
   )
   @ (

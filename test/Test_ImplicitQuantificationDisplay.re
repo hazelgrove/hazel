@@ -255,34 +255,20 @@ let tests = (
   "ImplicitQuantification.Display",
   [
     test_case(
-      "inspector hides implicit poly in Ana(InternallyInconsistent) with setting off",
+      "inspector hides implicit poly in elements of inconsistent types with setting off",
       `Quick,
       () => {
-        /* `id` has implicit `poly a -> a -> a` and `fun (x : ?) -> x` has
-           `? -> ?`, which have no meet, while `[?]` expects elements
-           consistent with `?`. */
-        let src = {|let id : a -> a = fun x -> x in let xs : [?] = [id, fun (x : ?) -> x] in xs|};
-        let list_info =
-          find_exp_info(src, ~f=info =>
-            Poly.equal(info.cls, Cls.Exp(ListLit))
-          );
-        let id_ty = find_exp_info(src, ~f=is_var("id")).elab_syn_ty;
-        let fn_exp = parse_exp({|fun (x : ?) -> x|});
-        let fn_ty =
-          Option.value_exn(type_of(~static_map=statics(fn_exp), fn_exp));
-        let message =
-          Message.Exp(
-            Common(
-              Ana(
-                InternallyInconsistent({
-                  ana: list_info.ana,
-                  nomeet: [id_ty, fn_ty],
-                }),
-              ),
+        /* `id` has implicit `poly a -> a -> a` and `fun (x : Int) -> x` has
+           `Int -> Int`, which have no meet. */
+        let node =
+          inspect_exp(
+            ~show_implicit_quantifiers=false,
+            find_exp_info(
+              "let id : a -> a = fun x -> x in [id, fun (x : Int) -> x]",
+              ~f=info =>
+              Poly.equal(info.cls, Cls.Exp(ListLit))
             ),
           );
-        let node =
-          inspect_exp(~show_implicit_quantifiers=false, ~message, list_info);
         check(
           list(string),
           "no dimmed implicit quantifier",
@@ -290,10 +276,10 @@ let tests = (
           implicit_quantifier_texts(node),
         );
         check(
-          bool,
+          string,
           "nor one in the text",
-          false,
-          String.is_substring(H.inner_text(node), ~substring="poly"),
+          "Elements have inconsistent types: a -> a , Int -> Int",
+          words(node),
         );
       },
     ),
