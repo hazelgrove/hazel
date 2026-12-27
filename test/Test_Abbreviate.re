@@ -1436,6 +1436,109 @@ let probe_text_tests = [
   ),
 ];
 
+let identity = name =>
+  IdTagged.FreshGrammar.(Exp.fn(Pat.var("x"), Exp.var("x"), None, name));
+
+let failed_operation = () =>
+  IdTagged.fresh(
+    DynamicErrorHole(
+      IdTagged.FreshGrammar.Exp.int(1),
+      InvalidOperationError.DivideByZero,
+    ): Language.Exp.term,
+  );
+
+let check_value_width = value => {
+  for (available in 1 to 40) {
+    let (abbr, reported) = Abbreviate.abbreviate_exp(~available, value);
+    let shown = render_exp(abbr);
+    let actual = display_width(shown);
+    if (actual > available || actual != reported) {
+      failf(
+        "in %d columns, %S takes %d but reported %d",
+        available,
+        shown,
+        actual,
+        reported,
+      );
+    };
+  };
+};
+
+let value_hard_cap_tests = {
+  open IdTagged.FreshGrammar;
+  let fn = identity(None);
+  let closed = Exp.closure(Environment.empty, fn);
+  List.map(
+    [
+      ("function", fn),
+      ("named function", identity(Some("f"))),
+      ("closure", closed),
+      (
+        "functions in a list",
+        Exp.list_lit(
+          ~ty=Language.Typ.unsettled,
+          [fn, closed, identity(None)],
+        ),
+      ),
+      ("builtin", Exp.builtin_fun("string_of_float")),
+      ("failed operation", failed_operation()),
+      ("derivation", parse("of_alfa_exp fun x -> x end")),
+    ],
+    ~f=((name, value)) =>
+    test_case("hard cap: " ++ name, `Quick, () => check_value_width(value))
+  );
+};
+
+let gen_value = {
+  open QCheck.Gen;
+  module E = IdTagged.FreshGrammar.Exp;
+  let leaf =
+    oneof([
+      map(
+        identity,
+        oneof_list([
+          None,
+          Some("f"),
+          Some("界界"),
+          Some("long_function_name"),
+        ]),
+      ),
+      map(E.builtin_fun, oneof_list(["string_of_float", "int_of_string"])),
+      map(a => IdTagged.fresh(Atom(a): Exp.term), gen_number),
+      map(E.string, oneof_list(["", "abc", "a界bc"])),
+      map(E.bool, bool),
+      map(_ => failed_operation(), unit),
+    ]);
+  let rec value = depth =>
+    if (depth == 0) {
+      leaf;
+    } else {
+      let inner = value(depth - 1);
+      oneof([
+        leaf,
+        map(E.closure(Environment.empty), inner),
+        map(
+          E.list_lit(~ty=Language.Typ.unsettled),
+          list_size(int_range(0, 5), inner),
+        ),
+        map(E.tuple, list_size(int_range(2, 4), inner)),
+      ]);
+    };
+  value(3);
+};
+
+let value_width_law =
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=500,
+    "abbreviated values fit and report their printed width",
+    QCheck.make(~print=render_exp_unfolded, gen_value),
+    value => {
+      check_value_width(value);
+      true;
+    },
+  );
+
 let colour_tests = [
   test_case(
     "no width makes a value look like an error",
@@ -1606,13 +1709,7 @@ let colour_tests = [
       let invalid = IdTagged.fresh(Invalid("1bcdefghij"): Exp.term);
       check(list(string), "whole", ["1bcdefghij"], red_at(12, invalid));
       check(list(string), "cut", ["1bcd…"], red_at(5, invalid));
-      let error =
-        IdTagged.fresh(
-          DynamicErrorHole(
-            IdTagged.FreshGrammar.Exp.int(1),
-            InvalidOperationError.DivideByZero,
-          ): Language.Exp.term,
-        );
+      let error = failed_operation();
       check(int, "failed operation", 1, List.length(red_at(40, error)));
     },
   ),
@@ -1644,7 +1741,9 @@ let closure_tests = [
 
 let tests = (
   "Abbreviate",
-  closure_tests
+  value_hard_cap_tests
+  @ value_width_law
+  @ closure_tests
   @ number_tests
   @ colour_tests
   @ float_tests
