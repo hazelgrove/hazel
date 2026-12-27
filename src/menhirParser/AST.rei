@@ -252,6 +252,6 @@ let gen_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
 let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
 let arb_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(typ);
 let arb_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(exp);
-/* Small programs of forms that are rare in the whole grammar; arb_exp_full draws
-   some of these too. */
+/* Small programs of forms that arb_exp_full has too rarely for a law to meet
+   them */
 let arb_exp_rare_forms: QCheck.arbitrary(exp);

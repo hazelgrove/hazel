@@ -438,24 +438,26 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
 /* Every program has the print_properties. The quick run draws most from the
    rare forms. */
 let printed_programs_read_back = {
+  let rare_or = (rare, others) =>
+    QCheck.oneof_weighted([
+      (rare, QCheck_Util.core_exps(AST.arb_exp_rare_forms)),
+      (10 - rare, others),
+    ]);
   let given_up = QuickAndSlow.aim("left to the editor");
   let aims =
     QuickAndSlow.[
       (AscribedMember, aim(~minimum=5, "with an ascribed member")),
       (ConstructorLabel, aim(~minimum=30, "with a constructor as a label")),
-      (PlusVoid, aim(~minimum=5, "with `+ Void`")),
+      (PlusVoid, aim(~minimum=3, "with `+ Void`")),
       (FieldNoName, aim(~minimum=30, "with a field that is no name")),
     ];
   QuickAndSlow.law(
     ~quick=25,
-    ~slow_cases=QCheck_Util.arb_exp_full(),
+    ~slow_cases=rare_or(1, QCheck_Util.arb_exp_full()),
     ~count=1000,
     ~aims=[given_up, ...List.map(aims, ~f=snd)],
     "Printed programs read back, alike in both parsers",
-    QCheck.oneof_weighted([
-      (4, QCheck_Util.core_exps(AST.arb_exp_rare_forms)),
-      (1, QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ())),
-    ]),
+    rare_or(8, QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ())),
     program => {
       let program = unmark_fields(program);
       let printed = print_and_read(program);

@@ -724,17 +724,16 @@ let rare_forms = (exp, typ) => {
 };
 let (gen_exp_full, gen_exp_rare_forms) = {
   let all = gen_full(gen_exp_sized);
+  let full = (~size=?, ~fuel=?, ()) =>
+    QCheck.Gen.oneof_weighted([
+      (12, all(~size?, ~fuel?, ())),
+      (1, after_angle(Var.gen, Label.gen)),
+    ]);
   let rare =
     rare_forms(
       all(~size=2, ~fuel=2, ()),
       gen_typ_full(~size=2, ~fuel=2, ()),
     );
-  let full = (~size=?, ~fuel=?, ()) =>
-    QCheck.Gen.oneof_weighted([
-      (12, all(~size?, ~fuel?, ())),
-      (1, after_angle(Var.gen, Label.gen)),
-      (2, rare),
-    ]);
   (full, rare);
 };
 
