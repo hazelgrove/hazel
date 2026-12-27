@@ -99,6 +99,11 @@ for the payload, so it stays `?` through a later match.
 declaration, even if another type has a constructor with the same name.
 If it names the owning type applied to arguments, those are the
 constructor's arguments. This includes a written `Option(?)`.
+An open variable of an enclosing call is still to be found. For
+`f : (Option(a), a) -> a`, the payload in `f(Some((1,2)), ("s",2))`
+gives `(Int,Int)` and the error is at `"s"`, as with the arguments
+written. In `f(None, (1,2))` the second argument supplies the type.
+
 Otherwise a constructor inside an expression is a use on the first walk.
 This includes a scrutinee, an argument and the body of a function.
 The same rule applies to a polymorphic sum reached through a name,

@@ -375,12 +375,22 @@ let solve =
           },
     )
     |> Id.Map.of_alist_multi;
+  let is_value = origin =>
+    Poly.equal(origin, Supplied) || Poly.equal(origin, InType);
   /* In id(Some((b=2,a=1))) the expectation first meets the open
-     result of id. Follow what that variable was given before choosing
-     the order of a literal inside it. Only pass on label expectations,
-     never a binding: the inner use still gets its own say. */
-  let rec forward = (seen, offers, (id, (_, (origin, (inner, expected))))) =>
-    if (!Poly.equal(origin, Expected) || Id.Set.mem(seen, id)) {
+     result of id. It can also come from another argument: in
+     f(Some((1,2)), p) for f : (Option(a), a) -> a, p gives its
+     labels to the payload. Only pass on label expectations, never
+     a binding: the inner use still gets its own say. */
+  let rec forward =
+          (seen, offers, (id, (path, (origin, (inner, expected))))) => {
+    let gives_labels =
+      Poly.equal(origin, Expected)
+      || is_value(origin)
+      && List.is_empty(path)
+      && !Typ.is_open(expected)
+      && LabeledTupleStaticsHelpers.asks_for_labels(inner, expected);
+    if (!gives_labels || Id.Set.mem(seen, id)) {
       offers;
     } else {
       let seen = Id.Set.add(seen, id);
@@ -388,9 +398,7 @@ let solve =
         Id.Map.find_multi(given_to, id),
         ~init=offers,
         ~f=(offers, (path, (source, (ctx, ty)))) =>
-        if (List.is_empty(path)
-            && Poly.equal(source, Supplied)
-            && Typ.is_open(ty)) {
+        if (List.is_empty(path) && is_value(source) && Typ.is_open(ty)) {
           let expected = taken_out(~inner, ~outer=ctx, expected);
           let compared =
             Option.value_map(expected, ~default=[], ~f=expected =>
@@ -409,6 +417,7 @@ let solve =
         }
       );
     };
+  };
   let given_to =
     Id.Map.fold(given_to, ~init=given_to, ~f=(~key, ~data, offers) =>
       List.fold(data, ~init=offers, ~f=(offers, value) =>
@@ -423,9 +432,16 @@ let solve =
       LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty);
     let tuple = !List.is_empty(joined) && List.exists(givens, ~f=labeled);
     let types =
-      List.filter(givens, ~f=((origin, _)) =>
+      List.filter(givens, ~f=((origin, (_, ty: Typ.t))) =>
         switch (origin) {
-        | InType
+        /* A parameter without any argument of its own, as in
+           f(None, (1,2)), cannot outrank the tuple literal. */
+        | InType =>
+          switch (ty.term) {
+          | Unknown(Open(id, [])) => Id.Map.mem(given_to, id)
+          /* All other types carry evidence of their own. */
+          | _ => true
+          }
         | Supplied => true
         | Joined => !tuple
         /* A part of an unknown has no type yet to outrank a literal. */

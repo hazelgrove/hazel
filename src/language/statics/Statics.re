@@ -3118,9 +3118,12 @@ and uexp_to_info_map_core =
           ~casts=d => is_ap_head ? [] : add_cast(ascribe_constructor, d, []),
           ~elab_syn_ty=syn_ty,
           /* At an application the expected arrow came from unrolling
-             this very sum. Once it has given its arguments, keep the
-             schema's named payload for the next constructor. */
-          ~refined_by_ana=!is_ap_head || List.is_empty(instance_args),
+             this very sum. Keep the schema's named payload for the
+             next constructor, and its own unknowns until the payload
+             has been checked. Meeting here can replace them with
+             the enclosing call's open arguments. */
+          ~refined_by_ana=
+            !is_ap_head || List.is_empty(instance_args) && !Typ.is_open(ana),
           ~marks=marks_res,
           ~co_ctx=CoCtx.empty,
           m,

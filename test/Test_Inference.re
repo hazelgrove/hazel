@@ -723,6 +723,7 @@ let map_def = "let map : ([a], a -> b) -> [b] = fun (xs, f) -> case xs | [] => [
 let sub = "let sub : " ++ point ++ " -> Int = fun (a=x, b=y) -> x - y in ";
 let p = "let p = (a=1, b=2) in ";
 let tuple_examples = {
+  let get = "let f : (Option(a), a) -> a = fun (_,x) -> x in ";
   let single = "let f : (a=Int) -> Int = fun (a=x) -> x in ";
   let deep = "let deep : (a=(b=Int)) -> Int = fun (a=(b=x)) -> x in ";
 
@@ -747,6 +748,17 @@ let tuple_examples = {
     (
       id ++ "id@<[Option(Int)]>([None@<Int>,Some@<Int>(1)])",
       Ok("[None@<Int>,Some@<Int>(1)]"),
+    ),
+    /* Seed 101. An outer use can get its argument from the payload,
+       or give it one when the payload is absent or needs labels. */
+    (
+      get ++ {|f@<(Int,Int)>(Some@<(Int,Int)>((1,2)), ("s",2))|},
+      Error("String literal: ExpectationMismatch"),
+    ),
+    (get ++ "f@<(Int,Int)>(None@<(Int,Int)>, (1,2))", Ok("(1,2)")),
+    (
+      get ++ p ++ "f@<" ++ point ++ ">(Some@<" ++ point ++ ">((1,2)), p)",
+      Ok("(a=1,b=2)"),
     ),
     (apply ++ sub ++ on_point ++ "((10,3),sub)", Ok("7")),
     /* Learning the first argument of f moves the error from g to true. */

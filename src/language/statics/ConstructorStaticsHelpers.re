@@ -361,6 +361,12 @@ let expected_instance = (ctx, name, ana) =>
 let exp_instance = (ctx, name, ana, ty) => {
   let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
   switch (Option.is_none(ty) ? expected_instance(ctx, name, ana) : None) {
+  /* An open argument of the enclosing call is still a question. Let
+     the payload answer first, as for any other nested application. */
+  | Some((schema, args, _)) when List.exists(args, ~f=Typ.is_open) => (
+      (schema, [], schema),
+      marks,
+    )
   | Some(instance) => (instance, marks)
   | None => ((syn, [], syn), marks)
   };
