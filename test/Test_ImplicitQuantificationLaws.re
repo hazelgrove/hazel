@@ -1351,8 +1351,8 @@ let same_lines = (left_out: list(string), written: list(string)): bool =>
      );
 
 /* [quick]: as many programs as take up to half a second. */
-let law = (~quick, name, ~ill, holds) =>
-  QuickAndSlow.law(~quick, ~count=1000, name, programs(~ill), holds);
+let law = (~quick, ~aims=[], name, ~ill, holds) =>
+  QuickAndSlow.law(~quick, ~count=1000, ~aims, name, programs(~ill), holds);
 
 /* Every `let` of [e]: its pattern and its definition. */
 let lets = (e: Exp.t): list((Pat.t, Exp.t)) => {
@@ -1478,6 +1478,38 @@ let is_legible = (ctx: Ctx.t, ty: Typ.t): bool =>
     Option.is_none(tag)
   );
 
+/* A type as a message has it (as does the inspector, by the same two functions),
+   what is left of it without its `poly`, and what the text is read as there: the type itself, but that the `poly` that is left
+   out binds the variables in the order in which the text has them, and only
+   those. An alias that is out of scope can drop or reorder them: `M.f` of type
+   `Const(Int, a) -> Int` is `Int -> Int` outside of M. None if a variable of the
+   program has a tag, which is not in the text that is read. */
+let in_message = (ctx: Ctx.t, ty: Typ.t): option((string, Typ.t, Typ.t)) => {
+  let (left_out, body) =
+    ImplicitQuantification.leave_out_poly(ctx, ty)
+    |> Option.value_exn(~message="an implicit poly is not left out");
+  let is_left_out = List.mem(left_out, ~equal=TyVar.equal);
+  let (_, shown) = Typ.show_vars_in(~ctx, [ty], body);
+  Id.Map.for_all(shown, ~f=({ var, tag, _ }: Typ.shown_var) =>
+    Option.is_none(tag) || is_left_out(var)
+  )
+    ? Some((
+        Haz3lcore.ErrorPrint.Print.typ_among(ctx, [ty], ty),
+        body,
+        switch (
+          List.filter(Typ.free_vars(~types_only=true, body), ~f=is_left_out)
+          |> List.map(~f=x => TPat.fresh(Var(x)))
+        ) {
+        | [] => body
+        | [tp] => Typ.fresh(Poly(tp, body))
+        | tps => Typ.fresh(Poly(TPat.fresh(Tuple(tps)), body))
+        },
+      ))
+    : None;
+};
+
+let with_primes = QuickAndSlow.aim("types that need primes");
+
 let quantify = p => fst(ImplicitQuantification.quantify_pat(~ctx, p));
 
 let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
@@ -1523,7 +1555,7 @@ let tests = (
     ),
     law(
       ~quick=2,
-      "a type shown without its poly reads back as itself",
+      "a type copied without its poly reads back as itself",
       ~ill=false,
       p =>
       List.for_all(
@@ -1541,6 +1573,39 @@ let tests = (
              )
           || QCheck.Test.fail_reportf("%s\nis shown as:\n%s", with_poly, text);
         },
+      )
+    ),
+    law(
+      ~quick=2,
+      ~aims=[with_primes],
+      "a type in the inspector or a message reads back as itself, without its poly",
+      ~ill=false,
+      p =>
+      List.for_all(
+        shown_without_poly(AtOnce.exp(p.implicit)), ~f=((ctx, ty, _)) =>
+        switch (in_message(ctx, ty)) {
+        | None => true
+        | Some((text, body, expected)) =>
+          if (String.mem(text, '\'')) {
+            QuickAndSlow.reach(with_primes);
+          };
+          let read = read_back(ctx, text);
+          Typ.fast_equal(
+            Typ.normalize(ctx, expected),
+            Typ.normalize(ctx, read),
+          )
+          /* Nor does the text have a `poly` that nobody wrote. */
+          && Bool.equal(
+               String.is_prefix(text, ~prefix="poly "),
+               String.is_prefix(Typ.pretty_print(body), ~prefix="poly "),
+             )
+          || QCheck.Test.fail_reportf(
+               "%s\nis shown as:\n%s\nwhich reads as:\n%s",
+               Typ.pretty_print(ty),
+               text,
+               Typ.pretty_print(read),
+             );
+        }
       )
     ),
     /* `Poly.equal`: ids and all. */

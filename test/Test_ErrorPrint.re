@@ -613,19 +613,51 @@ let tests = [
           ++ "(Int)$",
         )
       ),
-      /* Regression (2955/F4): static error messages must show outermost
-         implicit `poly` quantifiers so the mismatch is intelligible. */
       test_case(
-        "implicit poly is shown in type mismatch error messages",
+        "missing type arguments are said, and no implicit poly is shown",
         `Quick,
         () => {
-          check_has(
-            "let id : a -> a = fun x -> x in id(1)",
-            "Expecting type ? -> ? but got inconsistent type poly a -> a -> a",
+          let id = "let id : a -> a = fun x -> x in ";
+          let says = (code, expected) =>
+            check(
+              list(string),
+              code,
+              [expected],
+              List.map(errors_of(code), ~f=message =>
+                snd(String.lsplit2_exn(message, ~on='\n'))
+                |> String.split_lines
+                |> List.last_exn
+                |> String.chop_prefix_exn(~prefix="Nature of error: ")
+              ),
+            );
+          says(id ++ "id(1)", "id needs a type argument, e.g. id@<Int>");
+          says(
+            id ++ "let g : Int -> Int = id in g",
+            "id needs a type argument, e.g. id@<Int>",
+          );
+          says(
+            "let map : (a -> b, [a]) -> [b] = fun (f, xs) -> case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in 1",
+            "map needs type arguments, e.g. map@<a, b>",
+          );
+          says(
+            id ++ "let n : Int = id in n",
+            "Expecting type Int but got inconsistent type a -> a",
+          );
+          says(
+            id ++ "type a = Int in let n : Int = id in n",
+            "Expecting type Int but got inconsistent type a' -> a'",
+          );
+          says(
+            "let id : poly a -> a -> a = fun x -> x in let n : Int = id in n",
+            "Expecting type Int but got inconsistent type poly a -> a -> a",
+          );
+          says(
+            "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
+            "Expecting elements to have consistent types but got types: a -> a, ? -> ?",
           );
           check_has(
-            "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
-            "Expecting elements to have consistent types but got types: poly a -> a -> a, ? -> ?",
+            "(typfun a -> fun (x : a) -> x)(1)",
+            "The polymorphic value needs a type argument, e.g. e@<Int>",
           );
         },
       ),

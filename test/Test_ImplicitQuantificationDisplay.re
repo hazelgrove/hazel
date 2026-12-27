@@ -1,7 +1,7 @@
 /* Display, result, stepper, and probe tests for implicit quantification (#1270):
-   - CursorInspector shows outermost implicit `poly` when comparing types
-     (including `Ana(InternallyInconsistent(_))`) even when the
-     "Implicit quantifiers" setting is off.
+   - CursorInspector and the context panel show an outermost implicit `poly`
+     only with the "Implicit quantifiers" setting on, in errors too, and say what
+     to write where it is the reason for the error.
    - EvalResult and StepperView hide inserted `typfun`s and `@<...>` type
      instantiations when the setting is off, and show them dimmed
      (`.implicit-quantifier`) when on, while keeping explicit ones normal.
@@ -255,14 +255,12 @@ let tests = (
   "ImplicitQuantification.Display",
   [
     test_case(
-      "inspector shows implicit poly in Ana(InternallyInconsistent) with setting off",
+      "inspector hides implicit poly in Ana(InternallyInconsistent) with setting off",
       `Quick,
       () => {
         /* `id` has implicit `poly a -> a -> a` and `fun (x : ?) -> x` has
            `? -> ?`, which have no meet, while `[?]` expects elements
-           consistent with `?`. Even with the setting off, the
-           `Ana(InternallyInconsistent _)` arm must show `poly a ->` so the
-           user can see why the types conflict. */
+           consistent with `?`. */
         let src = {|let id : a -> a = fun x -> x in let xs : [?] = [id, fun (x : ?) -> x] in xs|};
         let list_info =
           find_exp_info(src, ~f=info =>
@@ -287,15 +285,15 @@ let tests = (
           inspect_exp(~show_implicit_quantifiers=false, ~message, list_info);
         check(
           list(string),
-          "shows dimmed implicit quantifier",
-          ["poly a ->"],
+          "no dimmed implicit quantifier",
+          [],
           implicit_quantifier_texts(node),
         );
         check(
           bool,
-          "rendered text mentions poly a ->",
-          true,
-          String.is_substring(H.inner_text(node), ~substring="poly a ->"),
+          "nor one in the text",
+          false,
+          String.is_substring(H.inner_text(node), ~substring="poly"),
         );
       },
     ),
@@ -489,23 +487,104 @@ let tests = (
       },
     ),
     test_case(
-      "inspector says how to apply a polymorphic value to types", `Quick, () =>
-      check(
-        bool,
-        "id(1)",
-        true,
-        inspect_exp(
-          ~show_implicit_quantifiers=false,
-          find_exp_info(
-            "let id : a -> a = fun x -> x in id(1)",
-            ~f=is_var("id"),
+      "an error where type arguments are missing says that, and any other shows the type without the poly",
+      `Quick,
+      () => {
+        let id = "let id : a -> a = fun x -> x in ";
+        List.iter(
+          [
+            (
+              id ++ "id(1)",
+              "id",
+              "id needs a type argument, e.g. id@<Int>",
+            ),
+            (
+              id ++ "let g : Int -> Int = id in g",
+              "id",
+              "id needs a type argument, e.g. id@<Int>",
+            ),
+            (
+              "let map : (a -> b, [a]) -> [b] = fun (f, xs) -> case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in 1",
+              "map",
+              "map needs type arguments, e.g. map@<a, b>",
+            ),
+            (
+              id ++ "let n : Int = id in n",
+              "id",
+              ": a -> a inconsistent with expected type Int",
+            ),
+            (
+              id ++ "type a = Int in let n : Int = id in n",
+              "id",
+              ": a ' -> a ' inconsistent with expected type Int",
+            ),
+            (
+              "let id : poly a -> a -> a = fun x -> x in let n : Int = id in n",
+              "id",
+              ": poly a -> a -> a inconsistent with expected type Int",
+            ),
+          ],
+          ~f=((src, name, expected)) =>
+          check(
+            string,
+            src,
+            expected,
+            words(
+              inspect_exp(
+                ~show_implicit_quantifiers=false,
+                find_exp_info(src, ~f=info =>
+                  is_var(name, info) && !List.is_empty(info.marks)
+                ),
+              ),
+            ),
+          )
+        );
+      },
+    ),
+    test_case(
+      "a primed variable of a poly that is left out has a tooltip",
+      `Quick,
+      () => {
+        let rec titles = (node: H.t): list(string) =>
+          switch (node) {
+          | Text(_)
+          | Widget => []
+          | Element({ attributes, children, _ }) =>
+            List.filter_map(attributes, ~f=((name, value)) =>
+              Option.some_if(String.equal(name, "title"), value)
+            )
+            @ List.concat_map(children, ~f=titles)
+          };
+        let said = src =>
+          inspect_exp(
+            ~show_implicit_quantifiers=false,
+            List.hd_exn(List.filter(exp_infos(src), ~f=is_var("id"))),
+          )
+          |> titles;
+        let id = "let id : a -> a = fun x -> x in ";
+        let any = "any type; nothing binds a' here";
+        check(
+          list(string),
+          "below a type of that name",
+          [any, any],
+          said(id ++ "type a = Int in id"),
+        );
+        check(
+          list(string),
+          "in its own definition",
+          [any, any],
+          said("let id : a -> a = fun x -> let g = id in x in 1"),
+        );
+        check(list(string), "where the name is free", [], said(id ++ "id"));
+        check(
+          list(string),
+          "not one that something binds, shadowed",
+          [],
+          said(
+            "let f : a -> a = fun id -> type a = Int in let g = id in id in 1",
           ),
-        )
-        |> H.inner_text
-        |> String.is_substring(
-             ~substring="apply it to type arguments, e.g. id@<Int>",
-           ),
-      )
+        );
+      },
     ),
     test_case(
       "inspector shows the type that a `_` argument expects", `Quick, () =>
@@ -636,7 +715,7 @@ let tests = (
       },
     ),
     test_case(
-      "an implicit poly shows only in an error",
+      "an implicit poly does not show",
       `Quick,
       () => {
         let texts = (of_, src) =>
@@ -711,7 +790,7 @@ let g : b -> a -> ? = f in g|},
         check(
           list(string),
           "inconsistent with the expected type, where it is the reason",
-          ["poly a ->"],
+          [],
           texts("id", {|let id : a -> a = fun x -> x in id(1)|}),
         );
         /* The context panel, of `id` where the program names it */
