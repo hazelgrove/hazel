@@ -109,7 +109,16 @@ let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let fixpoint:
-  (Ctx.t, Map.t, ~whole: Typ.t, Pat.t, Exp.t, Typ.t) => (Pat.t, Exp.t, Typ.t);
+  (
+    Ctx.t,
+    Map.t,
+    ~whole: Typ.t,
+    Pat.t,
+    Exp.t,
+    Typ.t,
+    option(Environment.t(Exp.t))
+  ) =>
+  (Pat.t, Exp.term, Typ.t);
 let settled_elem_typ: (Ctx.t, Typ.t) => option(Typ.t);
 let carried_elem_typ: (Ctx.t, Typ.t, list(Typ.t)) => option(Typ.t);
 let without_inserted_casts: Pat.t => Pat.t;

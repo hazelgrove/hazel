@@ -562,9 +562,10 @@ let rec same_type_function = (ctx: Ctx.t, fn1: Typ.t, fn2: Typ.t): bool =>
    itself. Its argument can double each time. */
 let max_refining_unrollings = 8;
 
-/* Pair equal-sized tuples in the order of the binder or synthesized type. */
-let refine_entries = (~place, tys, entries, ~f) => {
-  let tys = TupleEntry.arrange(~place, ~entry=Typ.label_claim, entries, tys);
+/* Pair equal-sized tuples in the order of the type being refined. */
+let refine_entries = (~entry, tys, entries, ~f) => {
+  let entries =
+    TupleEntry.arrange(~place=Typ.label_claim, ~entry, tys, entries);
   List.map2_exn(tys, entries, ~f);
 };
 
@@ -598,7 +599,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
         /* They bind different numbers of variables. */
         | None => syn
         };
-      let refine_entry = (ana, syn) => {
+      let refine_entry = (syn, ana) => {
         let refined = TupleEntry.map(refine(TupleEntry.value(ana)), syn);
         /* As in a meet, `?` takes no label where either says so. */
         Typ.closed_if(
@@ -667,7 +668,14 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
           switch (ana_head.term, syn_head.term) {
           | (Prod(anas), Prod(syns))
               when List.length(anas) == List.length(syns) =>
-            Prod(refine_entries(~place=Typ.label_claim, anas, syns, ~f=refine_entry))
+            Prod(
+              refine_entries(
+                ~entry=Typ.label_claim,
+                syns,
+                anas,
+                ~f=refine_entry,
+              ),
+            )
             |> Typ.temp
           | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
             Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out))
@@ -1044,18 +1052,28 @@ let rec refined_by_binder =
    types inside them, following the parts Pat.without_types strips when a
    recursive call takes its value from the fixpoint. A ? can hide a conflict
    with a type further out, so the inner type wins even if unmarked. */
-let names_typ = (ctx: Ctx.t, m: Map.t, whole: Typ.t, p: Pat.t): Typ.t => {
-  let rec go = (~inside, ty: Typ.t, p: Pat.t) =>
-    switch (p.term) {
-    | Parens(p)
-    | Projector(_, p) => go(~inside, ty, p)
-    | Asc(inner, _) =>
-      switch (Map.lookup_pat(Pat.rep_id(p), m)) {
-      | None => go(~inside, ty, inner)
-      | Some({ syn_ty, _ }) =>
-        let ty = inside ? refined_where_consistent(ctx, ty, syn_ty) : ty;
-        go(~inside=true, ty, inner);
-      }
+let names_typ =
+    (ctx: Ctx.t, m: Map.t, whole: Typ.t, p: Pat.t): (Pat.t, Typ.t) => {
+  let rec go = (~inside, ty: Typ.t, p: Pat.t) => {
+    let (term, rewrap) = Pat.unwrap(p);
+    let under = (wrap: Pat.t => Pat.term, (inner, ty)) => (
+      rewrap(wrap(inner)),
+      ty,
+    );
+    switch (term) {
+    | Parens(inner) => under(p => Parens(p), go(~inside, ty, inner))
+    | Projector(data, inner) =>
+      under(p => Projector(data, p), go(~inside, ty, inner))
+    | Asc(inner, written) =>
+      under(
+        p => Asc(p, written),
+        switch (Map.lookup_pat(Pat.rep_id(p), m)) {
+        | None => go(~inside, ty, inner)
+        | Some({ syn_ty, _ }) =>
+          let ty = inside ? refined_where_consistent(ctx, ty, syn_ty) : ty;
+          go(~inside=true, ty, inner);
+        },
+      )
     | Tuple(ps) =>
       let head = MatchedTyp.head(ctx, ty);
       switch (head.term) {
@@ -1064,21 +1082,35 @@ let names_typ = (ctx: Ctx.t, m: Map.t, whole: Typ.t, p: Pat.t): Typ.t => {
       | Unknown(_) when inside =>
         go(~inside=false, refined_by_binder(ctx, m, ty, p), p)
       | Prod(tys) when List.length(tys) == List.length(ps) =>
-        let entries =
-          /* Behind a ?, the binder can still be in its written order. */
-          refine_entries(~place=TupleEntry.term_claim, tys, ps, ~f=(entry, p) =>
-            TupleEntry.map(t => go(~inside, t, TupleEntry.value(p)), entry)
-          );
+        /* Behind a ?, the binder can still be in its written order. Put
+           the unpacking pattern in the same order as the body too: a
+           partly labeled value cannot be reordered by name at run time. */
+        let (ps, entries) =
+          refine_entries(
+            ~entry=TupleEntry.term_claim,
+            tys,
+            ps,
+            ~f=(entry, p) => {
+              let (inner, ty) =
+                go(~inside, TupleEntry.value(entry), TupleEntry.value(p));
+              (
+                TupleEntry.map(_ => inner, p),
+                TupleEntry.map(_ => ty, entry),
+              );
+            },
+          )
+          |> List.unzip;
         let refined = Prod(entries) |> Typ.temp;
-        Typ.fast_equal(head, refined) ? ty : refined;
+        (rewrap(Tuple(ps)), Typ.fast_equal(head, refined) ? ty : refined);
       /* A type of another form or size than the tuple has no place for what is
          written inside. The binder is marked for it. */
-      | _ => ty
+      | _ => (p, ty)
       };
     /* Pat.without_types strips no type inside any other form: one that is
        written there stays on the binder. */
-    | _ => ty
+    | _ => (p, ty)
     };
+  };
   go(~inside=false, whole, p);
 };
 
@@ -1406,12 +1438,22 @@ let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
 
 /* A fixpoint types itself from its binder. Cast its body to the same type
    so unrolling preserves it. A let then casts to the whole by its pattern,
-   and a fix uses the returned type to cast back to the whole. */
+   and a fix uses the returned type to cast back to the whole. Return the
+   aligned pattern for the let before adding the fixpoint's own cast. */
 let fixpoint =
-    (ctx: Ctx.t, m: Map.t, ~whole: Typ.t, p: Pat.t, def: Exp.t, def_ty: Typ.t)
-    : (Pat.t, Exp.t, Typ.t) => {
-  let ty = names_typ(ctx, m, whole, p);
-  (cast_param(ctx, p, ty), ascribe(ctx, Some(ty), def, def_ty), ty);
+    (
+      ctx: Ctx.t,
+      m: Map.t,
+      ~whole: Typ.t,
+      p: Pat.t,
+      def: Exp.t,
+      def_ty: Typ.t,
+      env,
+    )
+    : (Pat.t, Exp.term, Typ.t) => {
+  let (p, ty) = names_typ(ctx, m, whole, p);
+  let body = ascribe(ctx, Some(ty), def, def_ty);
+  (p, FixF(cast_param(ctx, p, ty), body, env), ty);
 };
 
 /* The element type of a list as its term has it, or None where the user wrote

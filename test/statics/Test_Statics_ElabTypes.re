@@ -58,7 +58,12 @@ let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
 /* A ? can leave the pattern in a different order from the value's type. */
 let in_pattern_order = (ps, tys) =>
-  TupleEntry.arrange(~place=TupleEntry.term_claim, ~entry=Typ.label_claim, ps, tys);
+  TupleEntry.arrange(
+    ~place=TupleEntry.term_claim,
+    ~entry=Typ.label_claim,
+    ps,
+    tys,
+  );
 
 /* What the variables of a pattern are bound to, matched with a value of type
    [ty], as Ascriptions and PatternMatch do. */
@@ -76,7 +81,9 @@ let rec bound =
     let tys =
       switch (Option.map(ty, ~f=head)) {
       | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
-        List.map(in_pattern_order(entries, tys), ~f=entry => Some(TupleEntry.value(entry)))
+        List.map(in_pattern_order(entries, tys), ~f=entry =>
+          Some(TupleEntry.value(entry))
+        )
       | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
       | _ => List.map(ps, ~f=_ => None)
       };
@@ -979,7 +986,8 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
           let (tf, tg) = (of_(t1, result), of_(t2, ty));
           (
             switch (below(6, rs)) {
-            | _ when reversed => sp("((y=%s, x=(%s : %s)) : ?)", g, f, print(tf))
+            | _ when reversed =>
+              sp("((y=%s, x=(%s : %s)) : ?)", g, f, print(tf))
             | 0 => sp("%s : %s", pair(f, g), print(pair_ty(tf, tg)))
             | 1 => pair(typed(f, tf), g)
             | 2 => sp("%s : ?", pair(f, g))

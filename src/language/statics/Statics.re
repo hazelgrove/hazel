@@ -3182,7 +3182,7 @@ and uexp_to_info_map_core =
             in_program(Exp.add_name(Pat.get_var(p)), def_elab, m);
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
-          let to_fixpoint = def_elab => {
+          let (p_elab, fixf) = {
             let def_elab =
               def_elab
               |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(p)));
@@ -3197,7 +3197,7 @@ and uexp_to_info_map_core =
             let fun_id = Exp.rep_id(def_elab);
             let def_elab =
               IdTagged.fresh_deterministic(fun_id, def_elab.term);
-            let (p_fix, def_elab, _) =
+            let (p_elab, fixf, _) =
               fixpoint(
                 ctx,
                 m,
@@ -3205,11 +3205,9 @@ and uexp_to_info_map_core =
                 p_elab,
                 def_elab,
                 def.elab_syn_ty,
+                None,
               );
-            IdTagged.mk_internal(
-              [fun_id],
-              FixF(p_fix, def_elab, None): Exp.term,
-            );
+            (p_elab, IdTagged.mk_internal([fun_id], fixf));
           };
           /* The fixpoint binds the names that the function uses recursively. A
              probe at this id samples where they are not bound yet. So they go
@@ -3236,11 +3234,10 @@ and uexp_to_info_map_core =
             | None => m
             };
           /* The fixpoint has the pattern in it too. */
-          let (fixf, m) =
-            in_program(
+          let m =
+            record_program(
               ~probe_targets=p_ana.probe_targets,
-              to_fixpoint,
-              def_elab,
+              Exp.value_path(fixf),
               m,
             );
           (Let(p_elab, fixf, body_elab) |> rewrap, m);
@@ -3369,10 +3366,18 @@ and uexp_to_info_map_core =
          against, if another type inside that says something else. Where that
          does not fit ana, the binder is marked for it, and the fix only
          settles on ana. */
-      let (p_fix, body_elab, fix_ty) =
-        fixpoint(ctx, m_pat, ~whole=body_ana, p_elab, e_elab, e'.elab_syn_ty);
+      let (_, fixf, fix_ty) =
+        fixpoint(
+          ctx,
+          m_pat,
+          ~whole=body_ana,
+          p_elab,
+          e_elab,
+          e'.elab_syn_ty,
+          env,
+        );
       add(
-        ~elab_term=FixF(p_fix, body_elab, env) |> rewrap,
+        ~elab_term=fixf |> rewrap,
         ~casts=
           d => add_cast(ascribe(ctx, Some(body_ana), _, fix_ty), d, []),
         ~elab_syn_ty=body_ana,
