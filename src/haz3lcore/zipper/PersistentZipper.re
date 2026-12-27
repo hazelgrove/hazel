@@ -58,6 +58,64 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
   ++ " | head: "
   ++ HazelString.escaped(StringUtil.abbreviate(60, text));
 
+/* Drop a group only when its root still spans the same pieces.
+   In particular a missing operator must not turn into a call. */
+let bare_target = (scope, i, inner) => {
+  let (left, from) = List.split_n(scope, i);
+  let before = List.filter(left, ~f=p => !Piece.is_grout(p));
+  switch (Segment.shape_affix(Left, before, Nib.Shape.concave())) {
+  | Convex => None
+  | Concave(_) =>
+    let tree = Segment.skel(inner);
+    let id = Segment.root_id(tree, inner);
+    let sort = Segment.sort_of(tree, inner);
+    let bare =
+      Segment.remold(left @ inner @ List.tl_exn(from), sort)
+      |> Segment.regrout(Nib.Shape.(concave(), concave()));
+    let ends = (seg, tree) => {
+      let (a, b) = Skel.range(tree);
+      let at = i => Piece.id(List.nth_exn(seg, i));
+      (at(a), at(b));
+    };
+    open OptUtil.Syntax;
+    let* (k, _) = List.findi(bare, ~f=(_, p) => Id.equal(Piece.id(p), id));
+    let* root = Skel.at(k, Segment.skel(~sort, bare));
+    Poly.equal(ends(inner, tree), ends(bare, root)) ? Some(id) : None;
+  };
+};
+
+/* Both parsers keep invocation groups. Visit each original scope once,
+   so an inner probe only sees neighbors inside the enclosing group. */
+let ungroup_probes = (z: Zipper.t) =>
+  if (List.is_empty(z.refractors.manuals)) {
+    z;
+  } else {
+    let moves = ref([]);
+    let rec go = scope =>
+      List.concat_mapi(scope, ~f=(i, p: Piece.t) =>
+        switch (p) {
+        | Tile({ form: Compound(Parens), children: [inner], id, _ } as t)
+            when Refractors.is_grouped(id, z.refractors) =>
+          /* A loose delimiter must not escape its group. */
+          switch (
+            Segment.deep_tile_complete(inner)
+              ? bare_target(scope, i, inner) : None
+          ) {
+          | Some(target) =>
+            moves := [(id, target), ...moves^];
+            go(inner);
+          | None => [Piece.Tile(Tile.map_children(go, t))]
+          }
+        | Tile(t) => [Piece.Tile(Tile.map_children(go, t))]
+        | _ => [p]
+        }
+      );
+    let z = Zipper.update_siblings(((l, r)) => (go(l), go(r)), z);
+    List.fold(moves^, ~init=z, ~f=(z, (id, target)) =>
+      ProjectorPerform.migrate_refractor(id, target, z)
+    );
+  };
+
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
    marker-aware recovering parser. Persisted programs are complete, so the
@@ -67,8 +125,7 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other
    edge whitespace is content — leading/trailing blank lines round-trip. */
-let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
-  let text = StringUtil.strip_final_newline(text);
+let read = (~source, ~root, text) => {
   switch (
     FastParse.parsed_of_text(
       ~materialize=Triggers.invoked_projector,
@@ -110,6 +167,10 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
     };
   };
 };
+
+let parse_text = (~source, ~root, text) =>
+  read(~source, ~root, StringUtil.strip_final_newline(text))
+  |> Option.map(~f=ungroup_probes);
 
 /* Persistence never hard-fails: boot has no error channel, and one
    unreadable blob must not brick the app — load an empty buffer

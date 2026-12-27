@@ -794,15 +794,17 @@ module Local = {
 
     /* Settled here and not by Perform, as the statics of the program are asked
        for next. */
-    let splice = (~d: Direction.t, ~root, z: Zipper.t, segment: Segment.t) =>
-      Zipper.insert_segment(
-        z,
-        pad_fusing_edges(
-          z,
-          EditIdentity.reuse(z.selection.content, segment),
-        ),
-      )
+    let splice =
+        (~d: Direction.t, ~root, ~pin, z: Zipper.t, segment: Segment.t) => {
+      /* A probe in the submitted code names a newly parsed piece.
+         Substituting the old piece here would strand that probe. */
+      let pinned: Zipper.t = pin(z);
+      let segment =
+        phys_equal(z.refractors.manuals, pinned.refractors.manuals)
+          ? EditIdentity.reuse(z.selection.content, segment) : segment;
+      Zipper.insert_segment(pinned, pad_fusing_edges(z, segment))
       |> Settle.go(~was=z, ~d, ~root);
+    };
 
     let rec introduce =
             (
@@ -826,13 +828,14 @@ module Local = {
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
         fast
-          ? FastParse.of_text(
+          ? FastParse.parsed_of_text(
               ~materialize=Triggers.invoked_projector,
-              ~collect_refractors=false,
+              ~collect_refractors=true,
               ~root,
               String.strip(core),
             )
-            |> Option.bind(~f=segment => {
+            |> Result.ok
+            |> Option.bind(~f=({ FastParse.segment, refractors }) => {
                  let place = Insert.place(z, ~root=splice_root);
                  /* The core starts after the removed separator, where
                     the next member starts, outside the previous body. */
@@ -843,11 +846,13 @@ module Local = {
                        ...place,
                        local: root,
                      };
-                 FastParse.as_typed(~place, SpaceNormalize.go(segment));
+                 let+ segment =
+                   FastParse.as_typed(~place, SpaceNormalize.go(segment));
+                 (segment, refractors);
                })
           : None
       ) {
-      | Some(segment)
+      | Some((segment, _))
           when Option.is_some(reserved_binder_garbage(code, segment)) =>
         Error(
           Action.Failure.Composition_action_failure(
@@ -855,7 +860,7 @@ module Local = {
             ++ reserved_word_note(code),
           ),
         )
-      | Some(segment) =>
+      | Some((segment, refractors)) =>
         /* Keep the parsed tokens, separating any that typing would join.
            No size cap needed on this path. */
         let sep_tile = (): Piece.t =>
@@ -888,6 +893,7 @@ module Local = {
         Ok(
           splice(
             ~d=keep_edge_ws ? Right : Left,
+            ~pin=Triggers.apply_refractors(refractors),
             ~root=splice_root,
             z,
             segment,
@@ -923,8 +929,8 @@ module Local = {
           ),
         );
       } else {
-        switch (Parser.to_segment(code, ~root)) {
-        | Some(segment)
+        switch (Parser.read_segment(code, ~root)) {
+        | Some((segment, _))
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -932,8 +938,16 @@ module Local = {
               ++ reserved_word_note(code),
             ),
           )
-        | Some(segment) =>
-          Ok(splice(~d=Left, ~root=splice_root, z, segment))
+        | Some((segment, manuals)) =>
+          Ok(
+            splice(
+              ~d=Left,
+              ~root=splice_root,
+              ~pin=Zipper.update_manuals(were => manuals @ were),
+              z,
+              segment,
+            ),
+          )
         | None =>
           Error(
             Action.Failure.Composition_action_failure(
