@@ -1,4 +1,4 @@
-name: Polished scope vs DefStatics
+name: Hazel Standing and nested dependencies
 on:
   pull_request:
     paths: ['.browser17/**', '.github/workflows/measure-undo.yml']
@@ -24,58 +24,63 @@ jobs:
           ref: f9d9d5429b8ce5a980d08f63e5b73b3a933924d0
           path: .inputs/ml
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: Adapton/adapton-ml
-          ref: 7bcc1088bfa0c0fdfca3dd7dee7b0adeecf154b3
-          path: .inputs/polished
-          sparse-checkout: tools/report030/polished
-          persist-credentials: false
       - uses: ./.github/actions/setup-hazel-toolchain
       - run: |
           echo "Modular Editors base $(git rev-parse HEAD)"
           cp -R .inputs/experiment/.browser17 .
           cp -R .inputs/ml/src src/adapton_ml
           printf '(library (name adapton) (flags (:standard -w -a)))\n' > src/adapton_ml/dune
-          python3 .browser17/defscope.py
-          dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
-          cp _build/default/test/{haz3ltest.bc.js,idb_stub.js} .
+          python3 .browser17/schedule.py
+          dune build src --profile release
+          tar -C _build/default/src/web/www -czf bundle.tgz .
       - uses: actions/upload-artifact@v4
         with:
-          name: scope-binary
-          path: |
-            haz3ltest.bc.js
-            idb_stub.js
-  compare:
+          name: session-build
+          path: bundle.tgz
+  measure:
     needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [eval, dot, group, chain, mutation]
+        gap: [65]
+    env:
+      GAP: ${{ matrix.gap }}
+      CASE: ${{ matrix.case }}
     runs-on: ubuntu-latest
-    timeout-minutes: 95
+    timeout-minutes: 55
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cf00c94ecb05d662b7169ce8bd24511375e66fdf
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .inputs/experiment
+          sparse-checkout: .browser17
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: scope-binary
+          name: session-build
       - run: |
-          ulimit -s unlimited
-          node -v
-          lscpu | grep 'Model name'
-          touch scope.log
-          failures=0
-          for size in 10000 50000 100000; do for width in 1 8; do
-          for seed in 17 42 73; do
-            for client in fresh general standing-general bespoke standing-bespoke; do
-              echo "BEGIN $seed $client" | tee -a scope.log
-              if ! timeout 1400 node --stack-size=500000 --max-old-space-size=9500 --require ./idb_stub.js ./haz3ltest.bc.js check $size 9 "$seed" "$client" $width >>scope.log 2>&1; then
-                tail -20 scope.log | cut -c1-300
-                failures=1
-              fi
-              tail -1 scope.log
-            done
-          done
-          done; done
-          exit "$failures"
+          cp -R .inputs/experiment/.browser17 .
+          mkdir site
+          tar -xzf bundle.tgz -C site
+          python3 -m venv .pw
+          .pw/bin/pip -q install playwright==1.55.0
+          google-chrome --version
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory site >/tmp/serve.log 2>&1 &
+          driver=hybrid_sessions
+          if [ "$CASE" = mutation ]; then driver=hybrid_mutation; fi
+          .pw/bin/python -u ".browser17/$driver.py" | tee browser.log
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: scope-all
-          path: scope.log
+          name: sessions-${{ matrix.case }}-${{ matrix.gap }}
+          path: |
+            browser.log
+            probe*.png
+            rows.jsonl
+

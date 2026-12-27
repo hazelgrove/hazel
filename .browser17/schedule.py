@@ -1,101 +1,113 @@
-"""Generate the test from the pinned Report 098 harness in a disposable checkout."""
+# Run after equal.py; the original graph, history and debounce controls stay in place.
+from misses import change, path
 from pathlib import Path
-import sys,shutil
-base,kind=Path(sys.argv[1]),sys.argv[2]
-exp=base/'exp'
-src=(exp/'test/Test_StaticsAdapton.re').read_text().splitlines(True)
-def lines(lo,hi):return ''.join(src[lo-1:hi])
-s=lines(19,145)+lines(402,435)
-if kind in ('dev','old','revised','current'):
-    shutil.rmtree('src/adapton_ml',ignore_errors=True)
-    shutil.copytree(".inputs/ml/src","src/adapton_ml",dirs_exist_ok=True,ignore=shutil.ignore_patterns("dune"))
-    shutil.copy(exp/'src/adapton_ml/dune','src/adapton_ml/dune')
-    shutil.copy(exp/'test/dune','test/dune')
-    graph=lines(171,363)+lines(382,385)
-    graph=graph.replace('module H', '''let direct = ref(false);
-let bucket = ref(1);
-let slot = x => Adapton.Symbol.text("export-" ++ x);
-module H''').replace('H.find(trie, Adapton.Symbol.text(x))','direct^ ? Some(Adapton.get(Adapton.cell_at(slot(x)))) : H.find(trie, Adapton.Symbol.text(x))')
-    graph=graph.replace('let final = version_name(id);','''if (direct^) {
-      List.iter(vars, ~f=((x, entry)) => ignore(Adapton.cell(slot(x), entry)));
-      prev;
-    } else {
-    let final = version_name(id);''').replace('version(prev.depth, id);','version(prev.depth, id);\n  };')
-    graph=graph.replace('H.depth_for(Array.length(ls))','direct^ ? 0 : Int.max(0, H.depth_for(Array.length(ls)) + 1 - bucket^)').replace('j == 0 ? r.empty','direct^ || j == 0 ? r.empty')
-    graph=graph[:graph.index('  lp:')]+"""  inputs: array(Adapton.cell((IdTagged.IdTag.t, Pat.t, Exp.t, string))),
-  demand: unit => unit,
-"""+graph[graph.index('};',graph.index('  lp:')):]
-    graph='let standing = ref(false);\n'+graph
-    graph=graph[:graph.index('  let lp =')]+"""  let inputs = Array.map(items, ~f=((sym,x)) =>
-    Adapton.cell(Adapton.Symbol.tag(sym,"input"),x));
-  let indexed = Array.mapi(items, ~f=(i,(sym,_)) => (sym,i));
-  let step = (before,sym,i) => check_step(before,sym,Adapton.get(inputs[i]));
-  let name = Adapton.Symbol.text("defs");
-  let demand = if (standing^) {
-    let group = Adapton.Standing.group();
-    let observer = Adapton.Standing.loop(group, ~name, ~k, indexed, ~init=empty, step);
-    () => Adapton.Standing.value(observer);
-  } else {
-    let lp = Adapton.Loop.make(~name, ~k, indexed, ~init=empty, step);
-    ignore(Adapton.Loop.run(lp));
-    () => ignore(Adapton.Loop.run(lp));
+s=Path(path).read_text()
+i=s.index('and uexp_to_info_map =')
+j=s.index('  let ids = IdTagged.ids(uexp);',i)
+header=s[i:j]
+original=s[s.index('    | Let(p, def, body) =>',j):s.index('    | Theorem({term: Var(_), _} as p, e1, e2) =>',j)]
+controls="""
+let mode37 = ref(0);
+let schedules37 = ref([]);
+let now37 = (): float => Js_of_ocaml.Js.Unsafe.fun_call(
+  Js_of_ocaml.Js.Unsafe.js_expr("(()=>performance.now())"), [||]);
+let record37 = (k:int, start:float) => {
+  let _ = Js_of_ocaml.Js.Unsafe.fun_call(
+    Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__part37"),
+    [|Js_of_ocaml.Js.Unsafe.inject(k), Js_of_ocaml.Js.Unsafe.inject(start)|]);
+  ();
+};
+/* A maximal value-let spine. Never carry a body in an input cell. */
+let rec collect37 = (e:Exp.t, acc) =>
+  switch (Exp.unwrap(e)) {
+  | (Let(p,d,tail),_) => collect37(tail, [(Exp.rep_id(e),p,d), ...acc])
+  | _ => Array.of_list(List.rev(acc))
   };
-  {empty, depth, ids, inputs, demand};
-};
-
-"""+graph[graph.index('/* After an edit is repaired'):]
-    graph=graph[:graph.index('  Adapton.Loop.replace')]+"""  Adapton.put(r.inputs[j],(let_e.annotation,p,def,r.ids[j]));
-  r.demand();
-};
 """
-    s+=graph
-    methods='["ordinary-K0B1","standing-K0B1","ordinary-direct","standing-direct"]'
-    setup='''Adapton.reset();
-    Adapton.set_mode(Timing);
-    standing := String.is_prefix(label, ~prefix="standing");
-    direct := String.is_suffix(label, ~suffix="direct");
-    let k = String.is_substring(label, ~substring="K4") ? 4 : String.is_substring(label, ~substring="K2") ? 2 : 0;
-    bucket := String.is_suffix(label, ~suffix="B5") ? 5 : 1;
-    let graph = ref(None);'''
-    step='''if (String.equal(label, "dev")) {
-      ignore(Statics.mk(CoreSettings.on, ctx0, term));
-    } else if (String.equal(label, "fresh")) {
-      ignore(Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], term, Id.Map.empty));
-    } else {
-      switch (graph^) {
-      | None => graph := Some(setup_trie(~k, term))
-      | Some(r) => edit_trie(r, index, item)
+# Cache a closed demand function per (lane, first ID, size). Every changing
+# semantic input comes from an editor cell, including the initial map.
+prefix="""
+and prefix37 = (ctx, ancestors, probe_ids, is_in_filter, e, m) => {
+  let items = collect37(e, []);
+  let n = Array.length(items);
+  let key = "spine-" ++ Int.to_string(memo_lane^) ++ "-" ++ Id.to_string(Exp.rep_id(e)) ++ "-" ++ Int.to_string(n);
+  let seed = (ctx, ancestors, probe_ids, is_in_filter, m);
+  requests37 := requests37^ + n;
+  let lane = memo_lane^;
+  with_lane37(0, () => {
+    switch (List.find(schedules37^, ~f=((k,_)) => String.equal(k,key))) {
+    | Some((_, demand)) => demand(seed,items)
+    | None =>
+      let name = Adapton.Symbol.text(key);
+      let root = Adapton.cell(Adapton.Symbol.tag(name,"seed"),seed);
+      let cells = Array.mapi(items,~f=(i,x) =>
+        Adapton.cell(Adapton.Symbol.tag(name,"in-" ++ Int.to_string(i)),x));
+      let indexes = Array.mapi(items,~f=(i,_) =>
+        (Adapton.Symbol.tag(name,"step-" ++ Int.to_string(i)),i));
+      let answer = ref([]);
+      let step = (before,_,i) => {
+        let ((ctx,anc,probes,filter,m), rev) =
+          i == 0 ? (Adapton.get(root),[]) : Adapton.get(before);
+        let (id,p,d) = Adapton.get(cells[i]);
+        let ancestors = [id,...anc];
+        let (binder,def) = FunctionSugar.binding(p,d);
+        let (b: let_binding, m) = memo_binding37((lane,false,id,ctx,ancestors,probes,filter,binder,def,m));
+        let rev = [(b,m),...rev];
+        if (i == n-1) { answer := List.rev(rev); };
+        ((b.ctx_scope,ancestors,probes,filter,m),rev);
       };
-    };'''
-    verify='''switch (graph^) {
-    | None => ()
-    | Some(r) =>
-      let (count, ty, err, extra, stale) = verify(r, term);
-      if (count == 0 || ty != 0 || err != 0 || extra != 0 || stale != 0) {
-        failwith(Printf.sprintf("mismatch %s %d %d %d %d %d", label, count, ty, err, extra, stale));
+      let settle = if (mode37^ == 2) {
+        let obs = Adapton.Standing.loop(Adapton.Standing.group(),~name,~k=0,indexes,~init=(seed,[]),step);
+        () => Adapton.Standing.value(obs);
+      } else {
+        let lp = Adapton.Loop.make(~name,~k=0,indexes,~init=(seed,[]),step);
+        ignore(Adapton.Loop.run(lp));
+        () => ignore(Adapton.Loop.run(lp));
       };
-    };'''
-elif kind=='mod':
-    s=lines(19,125)+lines(127,127)+lines(402,435)
-    methods='["DefStatics"]'
-    setup='let prev = ref(None); let settings = CoreSettings.on;'
-    step='''prev := Some(DefStatics.calc(~settings, ~prev=?(prev^), term));
-    analyses := DefStatics.last_analyzed^;'''
-    verify='''switch (DefStaticsCheck.divergences(~settings, ~cold=false, Option.value_exn(prev^))) {
-    | [] => ()
-    | [msg, ..._] => failwith(msg)
-    };'''
-else:
-    methods='["fixed","fixed-fresh"]'
-    setup=verify=''
-    step='if (String.equal(label, "fixed")) { ignore(Statics.mk(CoreSettings.on, ctx0, term)); } else { ignore(Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], term, Id.Map.empty)); };'
-s+=Path('.experiment17/run.re.in').read_text().replace('METHODS',methods).replace('SETUP',setup).replace('STEP',step).replace('VERIFY',verify)
-if kind in ('revised','current'):
-    s=s.replace('[0,1,2,3]', '[0,1,2,3,4,5]').replace('[50, 200, 500]', '[200]')
-Path('test/Test_StaticsAdapton.re').write_text(s)
-p=Path('test/haz3ltest.re')
-p.write_text(p.read_text().replace('Test_LazyHydration.tests,','Test_StaticsAdapton.tests,\n      Test_LazyHydration.tests,'))
-# Use the FastParse path from 098 for each pair. This runs outside all timed spans.
-if kind not in ('revised','current'):
-    p=Path('test/Test_StaticsAdapton.re')
-    p.write_text(p.read_text().replace('Test_Editing.parse_text(text)', 'Zipper.insert_segment(Zipper.init(), Option.value_exn(FastParse.of_text(~root=Exp, text)), ~root=Exp)'))
+      let demand = (next,edits) => {
+        Adapton.put(root,next);
+        Array.iteri(edits,~f=(i,x) => Adapton.put(cells[i],x));
+        settle();
+        answer^;
+      };
+      schedules37 := [(key,demand),...schedules37^];
+      answer^;
+    };
+  });
+}
+"""
+# Consume only via the immediate body. Other recursive calls start empty.
+wrapper=header+"""  walk37(~ctx, ~ana, ~is_in_filter, ~ancestors, ~probe_ids, ~segment, [], uexp, m);
+}
+"""+prefix+header.replace('and uexp_to_info_map =','and walk37 =').replace('      uexp: Exp.t,','      prepared37,\n      uexp: Exp.t,')+"""
+  let ancestors37 = ancestors;
+  let profiling = mode37^ == 3 && memo_lane^ != 0;
+  let t37 = profiling ? now37() : 0.;
+"""
+branch="""    | Let(p, def, body) =>
+      let ((b,m), rest) =
+        if (memo_lane^ != 0 && memo_lane^ != 2 && (mode37^ == 1 || mode37^ == 2)) {
+          let batch = switch (prepared37) {
+          | [] => prefix37(ctx,ancestors37,probe_ids,is_in_filter,uexp,m)
+          | _ => prepared37
+          };
+          switch (batch) {
+          | [x,...xs] => (x,xs)
+          | [] => failwith("empty prepared prefix")
+          };
+        } else {
+"""+original[original.index("      let (binder, def)"):original.index("      let (body, body_elab")].replace("let (b, m) =","let result =")+"""
+          (result,[]);
+        };
+      let (body, body_elab, m) = walk37(~ctx=b.ctx_scope, ~ana, ~is_in_filter,
+        ~ancestors=ancestors_inclusive, ~probe_ids, rest, body, m);
+      let t = profiling ? now37() : 0.;
+"""+original[original.index('      let (f, m) = let_finish'):].replace('      add(', '      let completed = add(')+"""      if (profiling) { record37(2,t); };
+      completed;
+"""
+change(path,[(header,wrapper),(original,branch),
+("let ready37 =", controls+"let ready37 ="),
+("  let old = memo_lane^;", """  if (lane != 0) {
+    mode37 := Js_of_ocaml.Js.Unsafe.js_expr("globalThis.__mode37 | 0");
+  };
+  let old = memo_lane^;""")])
