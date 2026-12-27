@@ -1,7 +1,11 @@
 open Language;
 open Test_Statics_Prelude;
 
-/* The kinds that statics records of the types in a program (Info.typ_kind).
+/* An entry agrees with the same entry after one unrolling. No type in an
+   error-free program of hole-free types reduces to a hole. An alias needs its
+   own entries exactly when finding its head demands them.
+
+   The kinds that statics records of the types in a program (Info.typ_kind).
 
    A random program declares types and annotates holes with them. Each type is
    generated for a kind, so what kind statics should find comes from how the
@@ -126,6 +130,8 @@ let parts = (t: ty): list((bool, ty, ty => ty)) => {
       (true, t, (t => Signature(member, t))),
     ]
   | Entry(Record(ts), l) => entries(ts, ts => Entry(Record(ts), l))
+  | Entry(Rec(x, Record(ts)), l) =>
+    entries(ts, ts => Entry(Rec(x, Record(ts)), l))
   /* What a module exports is no type of its own. */
   | Entry(_) => []
   };
@@ -285,6 +291,15 @@ module Gen = {
     | _ => family(t, rs)
     };
 
+  /* A field that selects a sibling. Self is fresh for generated names. */
+  let recursive_entry = (terminal, rs) => {
+    let self = Var("Self");
+    let next = Entry(self, "x");
+    let field = bool(rs) ? next : Entry(Record([("z", next)]), "z");
+    let body = Record([("x", terminal), ("y", field)]);
+    Entry(Rec("Self", body), "y");
+  };
+
   let rec typ = (env, k: TypKind.t, fuel, rs): ty => {
     let k = env.wild && one_in(8, rs) ? kind(rs) : k;
     let fuel = fuel - 1;
@@ -337,7 +352,8 @@ module Gen = {
     /* And so can an entry. */
     let entry = rs => {
       let part = rs => typ(env, Type, fuel / 2, rs);
-      Entry(Record([("x", part(rs)), ("y", part(rs))]), "y");
+      bool(rs) ? recursive_entry(part(rs), rs)
+      : Entry(Record([("x", part(rs)), ("y", part(rs))]), "y");
     };
     let forms =
       switch (k) {
@@ -646,6 +662,81 @@ let rec member_kinds = (t: ty) => {
   };
 };
 let declared = d => [(d.name, d.kind), ...member_kinds(d.def)];
+
+/* Kinds programs have holes in expressions only. Check the types at
+   their own scopes, including the parts of every definition. */
+let checked_types = items => {
+  let m = statics(parse(items));
+  QCheck.assume(List.is_empty(errors(m)));
+  types_in(m);
+};
+
+let judged = (info: Info.typ) =>
+  Kinding.erase_kind_errors(~any_kind=true, info.ctx, info.user_term);
+
+/* No reduction of a hole-free type with no error introduces a hole. */
+let no_silent_unknown = (info: Info.typ) => {
+  let t = judged(info);
+  !Typ.has_unknown(Typ.weak_head_normalize(info.ctx, t))
+  && !Typ.has_unknown(Typ.normalize(info.ctx, t))
+  || says(info, "reduced to a type containing ?");
+};
+
+/* Taking an entry commutes with unrolling its recursive operand once. */
+let entry_is_entry_of_unrolling = ((ctx, recursive, label)) => {
+  let body = Option.value_exn(Typ.unroll(ctx, recursive));
+  let entry = t => Typ.weak_head_normalize(ctx, Typ.temp(ProdProjection(t, label)));
+  Typ.equal_up_to_aliases(ctx, entry(recursive), entry(body))
+  || QCheck.Test.fail_reportf("entry_is_entry_of_unrolling: %s versus %s",
+       Typ.pretty_print(entry(recursive)), Typ.pretty_print(entry(body)));
+};
+
+let entries = {
+  let draw = rs => {
+    let terminal = Gen.typ(Gen.empty(false), Type, QCheck.Gen.int_range(0, 4, rs), rs);
+    [Annotation(Gen.recursive_entry(terminal, rs))];
+  };
+  let check = items => {
+    let projections = List.filter_map(checked_types(items), ~f=info =>
+      switch (judged(info).term) {
+      | ProdProjection(operand, l) =>
+        let ty = Typ.weak_head_normalize(info.ctx, operand);
+        Option.map(Typ.recursive_head(ty), ~f=_ => (info.ctx, ty, l))
+      /* Only projections can witness the law. */
+      | _ => None
+      });
+    QCheck.assume(!List.is_empty(projections));
+    List.for_all(projections, ~f=entry_is_entry_of_unrolling);
+  };
+  QuickAndSlow.law(~quick=12, ~count=500, "entry_is_entry_of_unrolling",
+    arb_program(draw), check)
+  @ QuickAndSlow.law(~quick=18, ~count=500, "no_silent_unknown",
+      ~slow_cases=arb_program(QCheck.Gen.oneof([draw, Gen.program(~wild=false)])),
+      arb_program(QCheck.Gen.oneof([draw, Gen.short_program(~wild=false)])),
+      items => List.for_all(checked_types(items), ~f=no_silent_unknown))
+};
+
+/* Finding the head needs A exactly when the selected field needs A. */
+let alias_needs_itself = {
+  let draw = rs => {
+    open QCheck.Gen;
+    let depends = bool(rs);
+    let x: ty = Entry(Var("A"), "d");
+    let other: ty = bool(rs) ? Var("R") : Entry(Var("R"), "b");
+    let c = bool(rs) ? x : Gen.recursive_entry(x, rs);
+    let b = Record([("c", c), ("e", other), ("f", Record([("d", Int)]))]);
+    let field = Entry(Rec("R", Record([("b", b)])), "b");
+    let def = Entry(field, depends ? "c" : "f");
+    (depends, [Alias({name: "A", params: [], def, kind: Type})]);
+  };
+  let cases = QCheck.make(draw, ~print=((_, items)) => Print.program(items));
+  /* An alias has the entry error if and only if its head needs itself. */
+  let alias_has_error_iff_head_needs_itself = ((depends, items)) =>
+    List.equal(String.equal, Test_Statics_AlphaRenaming.errors(parse(items)),
+       depends ? ["Type variable: TypWantProduct"] : []);
+  QuickAndSlow.law(~quick=8, ~count=100, "alias_has_error_iff_head_needs_itself",
+    cases, alias_has_error_iff_head_needs_itself);
+};
 
 let qcheck_well_kinded =
   QuickAndSlow.law(
@@ -1203,7 +1294,9 @@ let extension_is_explained =
 
 let tests = (
   "Statics.Kinds",
-  qcheck_well_kinded
+  entries
+  @ alias_needs_itself
+  @ qcheck_well_kinded
   @ qcheck_recorded
   @ qcheck_one_mark
   @ taking_from_a_parameter

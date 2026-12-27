@@ -101,12 +101,10 @@ let own_entry = rs => {
       QCheck.Gen.bool(rs) ? partial : Parens(partial),
       List.take(args, count),
     );
-  /* Keep R outside the field being selected. Inside that field it can
-     hide the dependency on Z (known bug in Statics.Kinds). */
   let next: K.ty = QCheck.Gen.bool(rs) ? Var("R") : Entry(Var("R"), "b");
   let rec_entry: K.ty =
     Entry(
-      Rec("R", Record([("b", Record([("c", own)])), ("e", next)])),
+      Rec("R", Record([("b", Record([("c", own), ("e", next)]))])),
       "b",
     );
   QCheck.Gen.oneof_list(
