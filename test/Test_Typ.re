@@ -3193,6 +3193,7 @@ let type_function_tests = {
             "((?), ?, _=?, l=?)",
             "{ module M }",
             "{ type T = Int; module M : { let x : T } }",
+            "{ module M : (+A) : Int }",
           ],
         )
       ),
