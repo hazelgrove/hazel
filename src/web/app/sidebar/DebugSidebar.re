@@ -532,6 +532,7 @@ let sig_view = (~globals, ~raw, s: Info.sig_): list(Node.t) =>
     [
       field_str("id", id_str(s.id)),
       field_str("cls", Cls.show(s.cls)),
+      field_str("marks", marks_str(s.marks)),
       field_str("sort", Sort.show(s.sort)),
       field_str("ancestors", ancestors_str(s.ancestors)),
       field_ctx(~globals, ~raw, "ctx", s.ctx),

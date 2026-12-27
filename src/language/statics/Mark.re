@@ -142,6 +142,7 @@ type t =
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
@@ -215,6 +216,7 @@ let syntax_mark: t => option(syntax_mark) =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | ExpectedStringLiteral
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
@@ -227,6 +229,8 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
   | Pat
+  | Sig
+  | MPat
   | Label =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {
     | Some(Token | Multi) => true
@@ -249,7 +253,5 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   | Any
   | TPat
   | Rul
-  | Mod
-  | Sig
-  | MPat => false
+  | Mod => false
   };
