@@ -277,6 +277,16 @@ let settled_cases = {
       [Select(Resize(Local(Left, ByToken))), Cut],
       "let b=?;  1",
     ),
+    /* A signature's `let` is no name, also when the letters before it were one.
+       Only its mold is at issue, and not where completion puts the `=`. */
+    case(
+      "a let typed where a signature has a type",
+      Exp,
+      "module M : { module N : { type T; let x : T le } }",
+      (0, 47),
+      typed("t"),
+      "module M : { module N : { type T=?; let x : T =letin? } }=?in?",
+    ),
   ];
 };
 

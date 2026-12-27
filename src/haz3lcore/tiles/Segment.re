@@ -545,10 +545,11 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     with_form(t, form, sort);
   };
   /* The `let` that is all of a signature item's form is no name where it has no
-     form: the pattern before it ends there. */
+     form: the pattern before it ends there. By its text and not by its present
+     form, which depends on where it was typed. */
   let is_item_keyword =
-    switch (t.form, Tile.label(t)) {
-    | (Compound(_), [word]) => Token.is_keyword(word)
+    switch (Tile.label(t)) {
+    | [word] => Token.is_keyword(word) && Form.is_member_label([word])
     | _ => false
     };
   switch (is_item_keyword ? [] : Form.remold_candidates(Tile.label(t), s)) {
