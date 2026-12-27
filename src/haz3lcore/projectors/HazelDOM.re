@@ -286,7 +286,7 @@ let attrs: list((string, attr)) = [
      the attribute cannot reset the field. */
   ("Value", Str(s => Attr.string_property("value", s))),
   ("Checked", BoolProp("checked")),
-  ("Selected", Flag(Attr.create("selected", "selected"))),
+  ("Selected", BoolProp("selected")),
   ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
   ("Required", Flag(Attr.create("required", "required"))),
   ("AutoFocus", Flag(Attr.autofocus(true))),

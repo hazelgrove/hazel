@@ -198,13 +198,13 @@ let render_table: list((string, string)) = [
   ({|Input([Value("v")])|}, "input{value=v}"),
   (
     {|Input([Disabled(true), Checked(true), Selected(true), ReadOnly(true), Required(true), AutoFocus(true)])|},
-    "input[autofocus=,disabled=,readonly=readonly,required=required,selected=selected]{checked=true}",
+    "input[autofocus=,disabled=,readonly=readonly,required=required]{checked=true,selected=true}",
   ),
   (
     {|Input([Disabled(false), Checked(false), Selected(false), ReadOnly(false), Required(false), AutoFocus(false)])|},
-    /* Checked is the property, set false too: once clicked, a box no
-       longer follows the attribute. */
-    "input{checked=false}",
+    /* Checked and Selected are properties, set false too: once clicked, a
+       box no longer follows the attribute, nor does an option once picked. */
+    "input{checked=false,selected=false}",
   ),
   (
     {|Td([MaxLength(3), ColSpan(2), RowSpan(4)], [])|},
@@ -703,6 +703,8 @@ let redraw_tests =
     [
       ({|Input([Checked(false)])|}, "checked", false),
       ({|Input([Checked(true)])|}, "checked", true),
+      ({|Option([Selected(false)], "a")|}, "selected", false),
+      ({|Option([Selected(true)], "a")|}, "selected", true),
     ],
     ~f=((html, prop, expected)) =>
     test_case("a redraw resets " ++ html, `Quick, () =>
