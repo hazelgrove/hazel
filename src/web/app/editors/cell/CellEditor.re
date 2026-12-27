@@ -699,7 +699,11 @@ module View = {
         ~cull,
         ~dynamics=EvalResult.Model.dynamics(~tail, model.result),
         ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),
-        ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
+        ~pending_eval_ids=
+          EvalResult.Model.pending_eval_ids(
+            ~statics=PageStatics.of_cache(model.editor.statics),
+            model.result,
+          ),
         ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
         model.editor,
       );

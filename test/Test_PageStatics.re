@@ -623,6 +623,12 @@ let interleaved = {
     );
     require("marked definitions", !List.is_empty(marks(before).errors));
     require("result in flight", !List.is_empty(before.queued^));
+    let progress = (t: Live.t) =>
+      Web.EvalResult.Model.pending_eval_ids(
+        ~statics=Q.of_cache(t.cell.editor.statics),
+        t.cell.result,
+      );
+    require("show the current run", !List.is_empty(progress(before)));
     let edit = (t: Live.t, mode) =>
       act(~statics_mode=mode, Insert(Int.to_string(digit)), t);
     let move = t =>
@@ -643,6 +649,10 @@ let interleaved = {
     let stable = (t: Live.t) => {
       let q = Q.of_cache(t.cell.editor.statics);
       require("pending", Q.pending(q));
+      require(
+        "no progress from the previous program",
+        List.is_empty(progress(t)),
+      );
       require("layout while waiting", same_layout(before, t));
       require("untouched marks", Poly.equal(marks(before), marks(t)));
       List.iter(marks(t).errors, ~f=id =>
