@@ -973,6 +973,16 @@ let two_types =
     )
   );
 
+let two_wrong_members =
+  line(
+    "two members ascribed with the wrong type",
+    "let m : { let x : Int; let y : Int } = { let x : Bool = true; let y : Bool = true } in m.x",
+    Errors([
+      "x: Expecting type Int but got inconsistent type Bool",
+      "y: Expecting type Int but got inconsistent type Bool",
+    ]),
+  );
+
 let missing_of_two_types =
   line(
     "a missing member, declared with two types",
@@ -1587,7 +1597,7 @@ let tests = (
   @ module_for_a_value
   @ nameless_module
   @ two_types
-  @ [missing_of_two_types]
+  @ [two_wrong_members, missing_of_two_types]
   @ [
     nested_in_modules("a module with a type", inner =>
       "{ type T = Int; let v : T; let w : T } = { type T = Int; let v = "
