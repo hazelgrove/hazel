@@ -1,13 +1,13 @@
 open Haz3lcore;
 
 /* The term of a program, read at once, as a paste or a slide is, and not typed
-   one character after another (Parser.to_segment), which takes most of the time of
+   one character after another (Parser.to_term), which takes most of the time of
    a test that is about types or evaluation: quadratic in the length of the text.
    Both read alike (Test_FastParse, Test_FastParseCorpus, Test_MenhirFuzz), but
    for a `?` that is a type pattern, as in `poly ? -> Int`: read at once it is a
    hole left open. What cannot be read at once, as one with a syntax error, is
    typed. */
-let read = (text: string): MakeTerm.t =>
+let exp = (text: string): Language.Exp.t =>
   switch (
     FastParse.parsed_of_text(
       ~materialize=Triggers.invoked_projector,
@@ -17,12 +17,10 @@ let read = (text: string): MakeTerm.t =>
     )
   ) {
   | Ok({ segment, _ }) =>
-    MakeTerm.from_zip_for_sem(Zipper.unzip(segment), ~root=Exp)
+    MakeTerm.from_zip_for_sem(Zipper.unzip(segment), ~root=Exp).term
   | Error(_) =>
-    switch (Parser.to_segment(text, ~root=Exp)) {
-    | Some(segment) => MakeTerm.from_zip_for_sem(Zipper.unzip(segment), ~root=Exp)
+    switch (Parser.to_term(text, ~root=Exp)) {
+    | Some(exp) => exp
     | None => Alcotest.fail("Failed to parse expression: " ++ text)
     }
   };
-
-let exp = text => read(text).term;

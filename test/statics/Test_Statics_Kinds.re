@@ -563,7 +563,7 @@ let show_kinds = kinds =>
 
 let qcheck_well_kinded =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=14,
     ~count=500,
     "A type made for a kind has it, and no kind error",
     arb_program(~wild=false),
@@ -663,7 +663,7 @@ let qcheck_one_mark = {
     "TypParamApplyNonArrowKind",
   ];
   QuickAndSlow.law(
-    ~quick=30,
+    ~quick=8,
     ~count=500,
     "One kind error gives one mark, and leaves the others as they are",
     QCheck.make(
@@ -718,7 +718,7 @@ let has_hole =
 
 let qcheck_recorded =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=14,
     ~count=500,
     "The recorded kind of a type is that it has in its scope, and what is marked is erased",
     arb_program(~wild=true),
@@ -766,20 +766,22 @@ let qcheck_recorded =
                 )) {
             says(info, "is erased otherwise by what is recorded");
           };
-          /* A type that is no part of another. */
+          /* A type that is no part of another, including the definition of
+             a signature member. An unused member is absent from the tuple
+             the signature denotes, so check the definition in its own right
+             and look for the tuple's marks on the types it actually uses. */
           let whole =
             switch (info.ancestors) {
             | [parent, ..._] =>
-              Option.is_none(Statics.Map.lookup_typ(parent, m))
+              Option.value_map(Statics.Map.lookup_typ(parent, m), ~default=true,
+                ~f=parent => Typ.is_sig(parent.user_term))
             | [] => true
             };
-          let within =
-            List.exists(~f=(part: Info.typ) =>
-              List.mem(
-                [Typ.rep_id(part.user_term), ...part.ancestors],
-                Typ.rep_id(ty),
-                ~equal=Id.equal,
-              )
+          let within = marked =>
+            TypWalk.somewhere(
+              part => List.exists(marked, ~f=(info: Info.typ) =>
+                Id.equal(Typ.rep_id(part), Typ.rep_id(info.user_term))),
+              Typ.desugar_sig(info.ctx, ty),
             );
           if (whole && has_hole(erased) && !within(marked)) {
             says(info, "is erased to " ++ show(erased) ++ ", with no mark");

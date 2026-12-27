@@ -104,7 +104,7 @@ let type_marks = {
     });
 };
 
-/* Change tokens where the generator wrote names, then read the text again.
+/* Replace name tiles, then let MakeTerm read the edited segment.
    The reader decides when a token is a name, a wildcard, a deferral,
    part of a larger form, or invalid. */
 let change = (token, e) => {
@@ -116,24 +116,23 @@ let change = (token, e) => {
            when Token.is_var(name) || Token.is_ctr(name) =>
            Piece.Tile({...t, form: Tok(token)})
          | p => p),
-       _)
-  |> Printer.of_segment(~holes="?", _);
+       _);
 };
 
 let tokens = ["_", "let", "+", "1", "A", "^o^"];
 let token_case = {
   open QCheck.Gen;
   let full = QCheck_Util.arb_exp_full(~size=3, ~fuel=2, ()).gen;
-  let items = QCheck_Util.arb_exp_full(~size=2, ~fuel=1, ~items=true, ()).gen;
+  let items = QCheck_Util.arb_exp_full(~size=2, ~fuel=2, ~items=true, ()).gen;
   let* token = oneof_list(tokens);
-  let+ program = oneof_weighted([
-    (4, map(change(token), items)),
-    (2, map(change(token), full)),
+  let+ e = oneof_weighted([
+    (6, items),
+    (3, full),
     /* A token for the item itself has no Menhir constructor. */
-    (1, return("type S = { " ++ token ++ " } in ()")),
-    (1, return("{ " ++ token ++ " }")),
+    (1, return(G.Exp.asc(G.Exp.empty_hole(), Typ.fresh(Sig([G.Sig.invalid(token)]))))),
+    (1, return(G.Exp.module_([G.Mod.invalid(token)]))),
   ]);
-  (token, program);
+  (token, change(token, e));
 };
 
 let invalid = (any: Any.t) => switch (any) {
@@ -150,23 +149,29 @@ let invalid = (any: Any.t) => switch (any) {
 };
 
 let token_marks = {
-  let aims = List.map(tokens @ ["exp","pat","typ","tpat","mpat","mod","sig","label","rules"], ~f=QuickAndSlow.aim);
+  open Haz3lcore;
+  let aims = List.map(tokens @ ["module item", "signature item", "exp","pat","typ","tpat","mpat","mod","sig","label","rules"], ~f=QuickAndSlow.aim);
   let count = what => QuickAndSlow.reach(List.find_exn(aims, ~f=a => String.equal(a.what, what)));
-  QuickAndSlow.law(~quick=50, ~count=1500, ~aims,
+  QuickAndSlow.law(~quick=64, ~count=1500, ~aims,
     "Each token read as invalid has a mark of its own",
-    QCheck.make(~print=snd, token_case),
+    QCheck.make(~print=((_, seg)) => Printer.of_segment(~holes="?", seg), token_case),
     ((token, program)) => {
       count(token);
-      let parsed = AtOnce.read(program);
+      let parsed = MakeTerm.from_zip_for_sem(Zipper.unzip(program), ~root=Exp);
       let marks = lazy(collect_errors(statics_unchecked(parsed.term)));
-      Id.Map.iteri(parsed.terms, ~f=(~key, ~data) =>
+      Id.Map.iteri(parsed.terms, ~f=(~key, ~data) => {
+        switch (data: Any.t) {
+        | Mod(_) => count("module item")
+        | Sig(_) => count("signature item")
+        | _ => ()
+        };
         Option.iter(invalid(data), ~f=sort => {
           count(sort);
           if (!Id.Map.mem(Lazy.force(marks), key)) {
             QCheck.Test.fail_reportf("unmarked invalid %s", sort);
           };
-        })
-      );
+        });
+      });
       true;
     });
 };
