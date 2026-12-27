@@ -15,7 +15,7 @@
    statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
    theorems and proofs, a partial application that a labeled argument is still to
-   come for. Modules are only in the programs of the documentation, and type
+   come for, a label that stands twice on a binder, which no type has. Modules are only in the programs of the documentation, and type
    definitions in the random ones introduce the program or a recursive binding. */
 
 open Language;
@@ -137,6 +137,19 @@ let written_over = (p: Pat.t): option(list((Var.t, found))) => {
   conflict^ ? None : Some(names);
 };
 
+/* The entries of a binder, without a label that several of them have */
+let without_repeated_labels = (ps: list(TupleEntry.t(Pat.t))) => {
+  let repeated = LabeledTuple.get_duplicate_labels(TupleEntry.get_label, ps);
+  List.map(ps, ~f=p =>
+    switch (TupleEntry.known_label_name(p)) {
+    | Some(name) when List.mem(repeated, name, ~equal=String.equal) =>
+      Grammar.Unlabeled(TupleEntry.value(p))
+    | Some(_)
+    | None => p
+    }
+  );
+};
+
 /* The type that the pattern of a function that takes a [ty] casts what it binds
    to. What binds nothing needs no cast. */
 let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
@@ -155,7 +168,7 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
       };
     Prod(
       TupleEntry.with_values(
-        ps,
+        without_repeated_labels(ps),
         List.map2_exn(ps, tys, ~f=(p, ty) =>
           cast_by(TupleEntry.value(p), ty)
         ),
@@ -406,7 +419,9 @@ let rec type_of =
         | (None, _) => ()
         }
       );
-      one([written, type_of(~at, names @ env, def)]);
+      let def = type_of(~at, names @ env, def);
+      /* Where it gives no name to itself, only its body says what it is. */
+      List.is_empty(names) ? def : one([written, def]);
     /* It says what its parameter is, and has to cast its argument to that if
        it takes something of it. */
     | Fun(p, _, Some(ty), _)
@@ -957,16 +972,25 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
         | _ => like(ty, rs)
         };
       let labels = below(2, rs) == 0;
-      let pair = (a, b) =>
-        labels ? sp("(x=%s, y=%s)", a, b) : sp("(%s, %s)", a, b);
-      let pair_ty = (a, b) =>
-        labels
-          ? Tuple([(Name("x"), a), (Name("y"), b)])
-          : Tuple([(Unwritten, a), (Unwritten, b)]);
       let single = below(2, rs) == 0;
+      /* One label on both functions, an error that no type has. Beside them
+         stands an entry without a label, which their order can be lost to. */
+      let doubled = !single && labels && below(3, rs) == 0;
+      let pair = (~beside=f ++ "z", a, b) =>
+        doubled
+          ? sp("(y=%s, y=%s, %s)", a, b, beside)
+          : labels ? sp("(x=%s, y=%s)", a, b) : sp("(%s, %s)", a, b);
+      let pair_ty = (a, b) =>
+        if (doubled) {
+          Tuple([(Unwritten, a), (Unwritten, b), (Unwritten, Hole)]);
+        } else if (labels) {
+          Tuple([(Name("x"), a), (Name("y"), b)]);
+        } else {
+          Tuple([(Unwritten, a), (Unwritten, b)]);
+        };
       /* Behind a ?, the written order survives even when the outer type
          (on the let or expected of the fix) has the opposite order. */
-      let reversed = !single && labels && below(2, rs) == 0;
+      let reversed = !single && labels && !doubled && below(2, rs) == 0;
       let outer = reversed ? " : " ++ print(pair_ty(Hole, Hole)) : "";
       let (binder, def, vars) =
         if (single) {
@@ -1002,6 +1026,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
               )
             },
             pair(
+              ~beside="0",
               fn(t1, result, ~calls=(g, t2, ty)),
               fn(t2, ty, ~calls=(f, t1, result)),
             ),
@@ -1043,7 +1068,8 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
               ),
             );
       let names = List.length(vars) == 1 ? f : pair(f, g);
-      switch (below(3, rs)) {
+      /* A let whose definition does not fit its binder binds no name in it. */
+      switch (doubled ? 0 : below(3, rs)) {
       /* The same by a `fix`, of which something may be expected */
       | 0 =>
         let expected =
@@ -1692,6 +1718,24 @@ let recursive_functions =
     holds(~closed=true),
   );
 
+/* Shrunk from a random expression. The type of the binder has no label y, so
+   its entries were taken for others than those they were refined by. */
+let label_twice_in_fix =
+  Alcotest.(
+    test_case("a label twice on the binder of a fix", `Quick, () =>
+      List.iter(
+        [
+          "fix (y=false, y=_, 0, ?) -> ()",
+          "fix (y=(a : Int), y=b, c) -> ?",
+          "fix (c, y=(a : Int), y=b, d) -> (0, 1, 2, 3)",
+          "fix (y=a, y=(b : Int), y=(c : Bool), d) -> ?",
+        ],
+        ~f=src =>
+        check(bool, src, true, holds(src))
+      )
+    )
+  );
+
 /* The programs of the documentation have far more forms than those above. A
    member of a module with a type of its own can be recorded with less. */
 let slides = (~speed_level, name, of_slides) =>
@@ -1853,6 +1897,7 @@ let tests = (
   "Statics.ElabTypes",
   [
     parameter_binding_nothing,
+    label_twice_in_fix,
     missing_cast_in_fixpoint,
     label_from_the_type,
     label_not_known_yet,

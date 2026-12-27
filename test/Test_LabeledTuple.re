@@ -410,6 +410,18 @@ let tests = (
       [1, 2, 3],
     ),
     test_arrange(
+      "a label twice, which no place has, moves no entry",
+      ["", any, "", any],
+      ["a", "a", any, any],
+      [1, 2, 3, 4],
+    ),
+    test_arrange(
+      "nor does one that is left over beside its place",
+      ["a", "", any],
+      ["a", "a", any],
+      [1, 2, 3],
+    ),
+    test_arrange(
       "Missing labels get added",
       ["a", "b", "c"],
       ["", "", ""],

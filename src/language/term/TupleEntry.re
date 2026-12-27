@@ -215,7 +215,8 @@ let nowhere: claim =
    name that several of the tuple's own claims (`all`) make tells none of these
    apart from the others, so they stand where they are written, as if they had
    no label. */
-let without_repeated = (~all: list(claim), claims: list(claim)): list(claim) => {
+let without_repeated =
+    (~all: list(claim), claims: list(claim)): list(claim) => {
   let repeated =
     lazy(
       List.filter_map(all, ~f=claimed_name)
