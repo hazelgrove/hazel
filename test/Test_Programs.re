@@ -130,6 +130,10 @@ let test_spell_out = () => {
   edits_reach(signed ++ "(1 : M.T)", spell, [signed ++ "(1 : Int)"]);
   let nested = "module M = { module N = { type T = Int } } in ";
   edits_reach(nested ++ "(1 : M.N.T)", spell, [nested ++ "(1 : Int)"]);
+  let outer = "type U = Int in module M = { type T = U } in ";
+  edits_reach(outer ++ "(1 : M.T)", spell, [outer ++ "(1 : U)"]);
+  let shadowed = outer ++ "type U = String in (1 : M.T)";
+  edits_reach(shadowed, spell, [shadowed]);
   let local = "module M = { type U = Int; type T = U } in (1 : M.T)";
   edits_reach(local, spell, [local]);
 };

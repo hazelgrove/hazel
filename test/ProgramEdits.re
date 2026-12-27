@@ -278,13 +278,13 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) => {
    captures. */
 let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   /* Use the same binding as jump-to-definition, including under a
-     signature or shadowing. Only closed definitions can travel safely. */
+     signature or shadowing. */
   let types = ref(Id.Map.empty);
   let f_mod = (continue, item: Mod.t) => {
     switch (item.term) {
-    | ModType(p, t) when List.is_empty(Typ.free_vars(t)) =>
+    | ModType(p, t) =>
       types := Id.Map.set(types^, ~key=TPat.rep_id(p), ~data=t)
-    /* Only a closed type member can be copied outside the module. */
+    /* Only type members define a type to copy. */
     | _ => ()
     };
     continue(item);
@@ -295,9 +295,22 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
     switch (t.term) {
     | ProdProjection(_) =>
       let map = Lazy.force(statics);
+      /* As in ImplicitQuantification.means_here, compare the bindings
+         of written names, including any shadowing at the use. */
+      let binding = (ty, x) =>
+        Statics.Map.lookup(Typ.rep_id(ty), map)
+        |> Option.bind(~f=info => Ctx.lookup_in_term(Info.ctx_of(info), x));
       Statics.Map.lookup(Typ.rep_id(t), map)
       |> Option.bind(~f=Statics.Map.binding_site_of(map))
       |> Option.bind(~f=Id.Map.find(types^))
+      |> Option.filter(~f=ty =>
+           List.for_all(Typ.free_vars(ty), ~f=x =>
+             switch (binding(ty, x), binding(t, x)) {
+             | (Some(a), Some(b)) => TyVar.equal(a, b)
+             | _ => false /* An unresolved name cannot safely travel. */
+             }
+           )
+         )
       |> Option.map(~f=ty =>
            {
              ...t,
