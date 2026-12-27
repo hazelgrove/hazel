@@ -909,6 +909,10 @@ let from_an_unknown_type =
           "type Q = Int in let x : Q(Int).b = 1 in x",
           ["Type parameter application: TypParamApplyNonArrowKind"],
         ),
+        (
+          "type P(a, b) = (x=a) in (1 : P(Int, _).x)",
+          ["Type parameter application: TypKindMismatch"],
+        ),
         ("type A = A.b in 1", ["Type variable: TypWantProduct"]),
         (
           "type A(p) = A(Int).b in 1",

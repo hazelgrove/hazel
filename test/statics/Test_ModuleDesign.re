@@ -963,13 +963,18 @@ let nameless_module =
        ),
      ]);
 
-/* The inner type is held to the outer one, which is the item's. */
+/* The inner type is held to the outer one, which is the member's. */
 let two_types =
   List.map(["let x", "module x"], ~f=item =>
     line(
       "a signature's item with two types, " ++ item,
-      "type S = { " ++ item ++ " : Bool : Int } in 1",
-      Errors(["Bool: Expecting type Int but got inconsistent type Bool"]),
+      "type S = { "
+      ++ item
+      ++ " : Bool : Int } in let m : S = { let x = true } in m.x",
+      Errors([
+        "Bool: Expecting type Int but got inconsistent type Bool",
+        "true: Expecting type Int but got inconsistent type Bool",
+      ]),
     )
   );
 
