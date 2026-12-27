@@ -149,13 +149,14 @@ module Law = {
     });
 
   /* The token of each hole, in order: `??`, or the `!!!` of `1 !!! 2`, and that
-     of each postfix `(…)` of a hole. */
+     of each postfix `(…)` of a hole, whose parentheses `overlooking_parens`
+     does not see: `M(())` is a call with a unit, `M()` one with nothing. */
   let hole_tokens = (e: Language.Exp.t): list(option(string)) => {
     let tokens = ref([]);
     let hole = (ann: IdTagged.IdTag.t) => tokens := [ann.lexeme, ...tokens^];
-    let postfix = (ann: IdTagged.IdTag.t) =>
+    let postfix = (~parens, ann: IdTagged.IdTag.t) =>
       if (IdTagged.IdTag.is_hole_parens(ann)) {
-        hole(ann);
+        tokens := [Some(parens ? "(" : "()"), ...tokens^];
       };
     let _: Language.Exp.t =
       Language.Exp.map_term(
@@ -165,7 +166,8 @@ module Law = {
             | EmptyHole
             | MultiHole(_) => hole(e.annotation)
             /* Of anything else only the postfix `(…)` is of interest. */
-            | _ => postfix(e.annotation)
+            | Parens(_) => postfix(~parens=true, e.annotation)
+            | _ => postfix(~parens=false, e.annotation)
             };
             continue(e);
           },
@@ -175,7 +177,8 @@ module Law = {
             | EmptyHole
             | MultiHole(_) => hole(p.annotation)
             /* As in an expression. */
-            | _ => postfix(p.annotation)
+            | Parens(_) => postfix(~parens=true, p.annotation)
+            | _ => postfix(~parens=false, p.annotation)
             };
             continue(p);
           },
@@ -184,7 +187,8 @@ module Law = {
             switch (t.term) {
             | Unknown(Hole(EmptyHole | MultiHole(_))) => hole(t.annotation)
             /* As in an expression. */
-            | _ => postfix(t.annotation)
+            | Parens(_) => postfix(~parens=true, t.annotation)
+            | _ => postfix(~parens=false, t.annotation)
             };
             continue(t);
           },
@@ -194,7 +198,8 @@ module Law = {
             | EmptyHole
             | MultiHole(_) => hole(tp.annotation)
             /* As in an expression. */
-            | _ => postfix(tp.annotation)
+            | Parens(_) => postfix(~parens=true, tp.annotation)
+            | _ => postfix(~parens=false, tp.annotation)
             };
             continue(tp);
           },
@@ -228,43 +233,7 @@ module Law = {
          _,
        );
 
-  /* Around some holes each print adds a pair of parentheses. Doubled ones are
-     made one, or the text would grow each time it is read and printed. Keep
-     the outer annotation so postfix hole parens keep their opening token
-     and stay attached to their head on reprint. */
-  let one_pair = (e: Language.Exp.t): Language.Exp.t =>
-    Language.Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (continue(e)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
-              ...inner,
-              annotation,
-            }
-          | e => e
-          },
-      ~f_pat=
-        (continue, p) =>
-          switch (continue(p)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
-              ...inner,
-              annotation,
-            }
-          | p => p
-          },
-      ~f_typ=
-        (continue, t) =>
-          switch (continue(t)) {
-          | { term: Parens({ term: Parens(_), _ } as inner), annotation } => {
-              ...inner,
-              annotation,
-            }
-          | t => t
-          },
-      e,
-    );
-  let read_back = (e: Language.Exp.t): Language.Exp.t =>
-    one_pair(read(show(e)));
+  let read_back = (e: Language.Exp.t): Language.Exp.t => read(show(e));
 
   /* Syntactic equality compares every sum entry in order, even repeated
      constructors. Only the hole tokens need a separate comparison. */
@@ -275,8 +244,6 @@ module Law = {
          hole_tokens(a),
          hole_tokens(b),
        );
-
-  let same_read_back = (a, b) => same_reading(read_back(a), read_back(b));
 
   /* Programs as lists of tokens, in a few names, with much that is malformed:
      an operator no sort has, an operator or a keyword of another sort, two
@@ -592,35 +559,8 @@ module Law = {
       }
     );
 
-  /* The program of a text, printed and read until its reading stays the same.
-     A malformed text reads as a term that lacks a part of it: missing
-     delimiters are only in the annotations, `type (a) = Int in a` has a hole
-     that says nothing of its brackets, and the sort of a stray piece comes from
-     what is around it, which the print can change. */
-  let program = (text: string): Language.Exp.t => {
-    let rec settled = (rounds, e) => {
-      let again = read_back(e);
-      rounds == 0 || same_reading(e, again)
-        ? again : settled(rounds - 1, again);
-    };
-    read(text) |> without_marks_of_unfinished |> settled(5);
-  };
-
-  /* The first print of a program loses nothing: read again, it prints the same
-     text. [program] cannot tell, as it takes a text only once its prints have
-     come to rest, when what the first one lost is gone from both sides. */
-  let first_print_is_kept = (text: string): bool => {
-    let e = read(text) |> without_marks_of_unfinished |> one_pair;
-    let printed = show(e);
-    let again = show(read_back(e));
-    String.equal(printed, again)
-    || QCheck.Test.fail_reportf(
-         "the first print is not kept\n%s\nprints:\n%s\nread and printed again:\n%s",
-         text,
-         printed,
-         again,
-       );
-  };
+  let program = (text: string): Language.Exp.t =>
+    read(text) |> without_marks_of_unfinished;
 
   let programs = case => {
     let (a, b) = texts(case);
@@ -639,22 +579,119 @@ module Law = {
     );
   };
 
-  /* Printed equality agrees with reading both prints, including their hole tokens. */
-  let agrees = (what, a, b) => {
-    let equal = Printed.equal.exp(a, b);
-    let same = same_read_back(a, b);
-    Bool.equal(equal, same)
-    || QCheck.Test.fail_reportf(
-         "%s\nprints:\n%s\n%s\nread back and printed:\n%s\n%s\nequal: %b, prints read back: %b",
-         what,
-         show(a),
-         show(b),
-         show(read_back(a)),
-         show(read_back(b)),
-         equal,
-         same,
-       );
+  /* THE PROPERTIES */
+
+  /* The first print of a program reads back as that program. */
+  let reads_back = e => Printed.equal.exp(e, read_back(e));
+
+  /* What the first print of a program reads back as prints as the same text. */
+  let prints_alike_again = e => String.equal(show(e), show(read_back(e)));
+
+  let same_read_back = (a, b) => same_reading(read_back(a), read_back(b));
+
+  /* Two programs are equal exactly when what their prints read back as is the
+     same, parentheses that group overlooked. */
+  let equal_as_their_prints = (a, b) =>
+    Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b));
+
+  /* A call in a hole and its two pieces side by side are two programs with two
+     prints. */
+  let a_call_is_no_two_pieces = e => {
+    let apart = side_by_side(e);
+    !Printed.equal.exp(e, apart) && !String.equal(show(e), show(apart));
   };
+
+  /* Fails with the name of the property and what the programs print as. */
+  let must = (name, property, programs) =>
+    property
+    || QCheck.Test.fail_reportf(
+         "not true: %s\n%s",
+         name,
+         List.map(programs, ~f=e =>
+           "prints:\n"
+           ++ show(e)
+           ++ "\nread back and printed:\n"
+           ++ show(read_back(e))
+         )
+         |> String.concat(~sep="\n"),
+       );
+
+  /* THE KNOWN EXCEPTIONS: of these two shapes the text comes back, and in the
+     program a piece has another sort (see known_open_tests). */
+
+  /* An operator in a hole with nothing after it, as the `!!!` of
+     `1 : Int !!! - 2`: it prints as `1:Int !!! ? - 2`, where the `?` is a type. */
+  let lacks_an_operand = (e: Language.Exp.t): bool => {
+    let found = ref(false);
+    let pieces = (ann: IdTagged.IdTag.t, sort: Sort.t, pieces: list(Any.t)) =>
+      switch (ann.lexeme, List.last(pieces)) {
+      | (Some(_), Some(Exp({ term: EmptyHole, annotation })))
+          when
+            !Sort.equal(sort, Exp)
+            && Option.equal(String.equal, annotation.lexeme, Some(" ")) =>
+        found := true
+      /* Any other piece is an operand that the text has. */
+      | _ => ()
+      };
+    let _: Language.Exp.t =
+      Language.Exp.map_term(
+        ~f_pat=
+          (continue, p) => {
+            switch (p.term) {
+            | MultiHole(ps) => pieces(p.annotation, Pat, ps)
+            /* No other form has pieces. */
+            | _ => ()
+            };
+            continue(p);
+          },
+        ~f_typ=
+          (continue, t) => {
+            switch (t.term) {
+            | Unknown(Hole(MultiHole(ps))) => pieces(t.annotation, Typ, ps)
+            /* As in a pattern. */
+            | _ => ()
+            };
+            continue(t);
+          },
+        e,
+      );
+    found^;
+  };
+
+  /* An expression with a body, such as a `let`, in a type, as in
+     `1 : (Int, let y = 1 in 1)`: it prints in parentheses, which are read as a
+     type's. */
+  let has_a_let_in_a_type = (e: Language.Exp.t): bool => {
+    let found = ref(false);
+    let in_type = ref(false);
+    let _: Language.Exp.t =
+      Language.Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            switch (e.term) {
+            | Let(_)
+            | TyAlias(_)
+            | ModuleExp(_) when in_type^ => found := true
+            /* The generator draws no other form that ends in a body looser
+               than a function's. */
+            | _ => ()
+            };
+            continue(e);
+          },
+        ~f_typ=
+          (continue, t) => {
+            let outside = in_type^;
+            in_type := true;
+            let t = continue(t);
+            in_type := outside;
+            t;
+          },
+        e,
+      );
+    found^;
+  };
+
+  let known_open = e => lacks_an_operand(e) || has_a_let_in_a_type(e);
 
   let shrink = (case, yield) => {
     let (s1, s2) = case.seeds;
@@ -699,36 +736,71 @@ module Law = {
 
   /* Reading a malformed program takes long, and the more so the longer it is,
      so the quick tests have few and short ones. */
-  let tests = {
-    let cases = sizes => QCheck.make(~print, ~shrink, gen(~sizes));
+  let cases = sizes => QCheck.make(~print, ~shrink, gen(~sizes));
+
+  let kept_tests = {
+    let excused = QuickAndSlow.aim("known open, only their text compared");
+    let with_call = QuickAndSlow.aim(~minimum=200, "with a call in a hole");
     QuickAndSlow.law(
-      ~quick=3,
-      ~count=500,
+      ~quick=20,
+      ~count=2000,
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
+      ~aims=[with_call, excused],
+      "the first print of a program keeps it",
+      cases([1, 2]),
+      case => {
+        let e = program(fst(texts(case)));
+        let made = disguise(fst(case.seeds), e);
+        let excuse = known_open(e);
+        if (excuse) {
+          QuickAndSlow.reach(excused);
+        };
+        let has_call = !same_reading(e, side_by_side(e));
+        if (has_call) {
+          QuickAndSlow.reach(with_call);
+        };
+        must("prints_alike_again", prints_alike_again(e), [e])
+        && must("prints_alike_again", prints_alike_again(made), [made])
+        && must("reads_back", excuse || reads_back(e), [e])
+        && must("reads_back", excuse || reads_back(made), [made])
+        && must(
+             "a_call_is_no_two_pieces",
+             !has_call || a_call_is_no_two_pieces(e),
+             [e, side_by_side(e)],
+           );
+      },
+    );
+  };
+
+  let equal_tests = {
+    let excused = QuickAndSlow.aim("excused, one of the two is known open");
+    let changed = QuickAndSlow.aim(~minimum=200, "of two different programs");
+    QuickAndSlow.law(
+      ~quick=10,
+      ~count=1000,
+      ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
+      ~aims=[changed, excused],
       "equal exactly when the prints read back are",
-      cases([1, 2, 3]),
+      cases([1, 2]),
       case => {
         let (a, b) = programs(case);
-        let applied = program(fst(texts(case)));
-        let apart = side_by_side(applied);
-        agrees("edited programs", a, b)
-        && agrees("program and its print read back", a, read_back(a))
-        && (
-          same_reading(applied, apart)
-          || agrees("postfix vs separate piece", applied, apart)
+        let excuse = known_open(a) || known_open(b);
+        if (excuse) {
+          QuickAndSlow.reach(excused);
+        };
+        if (!Printed.equal.exp(a, b)) {
+          QuickAndSlow.reach(changed);
+        };
+        must(
+          "equal_as_their_prints",
+          excuse || equal_as_their_prints(a, b),
+          [a, b],
         );
       },
-    )
-    @ QuickAndSlow.law(
-        ~quick=20,
-        ~count=2000,
-        ~slow_cases=cases([1, 2, 3, 4]),
-        "the first print of a program is kept",
-        cases([1, 2]),
-        case =>
-        first_print_is_kept(fst(texts(case)))
-      );
+    );
   };
+
+  let tests = kept_tests @ equal_tests;
 };
 
 /* A module whose single item is `let <p> = 1`. */

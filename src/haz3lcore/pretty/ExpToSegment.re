@@ -253,23 +253,29 @@ let is_hole_application = pieces =>
   | _ => false
   };
 
-/* The sort at which a hole's operator was read: a type's hole can hold an
-   operator of the sort around the type, and then an operand of that sort is
-   before it (`1 + a` in `1 + a:() el 1:Int`). */
+/* The sort at which a hole's operator was read: that of the operand before it,
+   which can be another than the hole's. In `1 + a:() el 1:Int` the `+` is an
+   expression's in a type's hole, in `1:(a + b:Int)` it is a type's in an
+   expression's. */
 let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t =>
-  switch (sort, pieces) {
-  | (Typ, [Exp(_), _, ..._]) => Exp
-  | (Typ, [Pat(_), _, ..._]) => Pat
+  switch (pieces) {
+  | [Exp(_), _, ..._] => Exp
+  | [Pat(_), _, ..._] => Pat
+  | [Typ(_), _, ..._] => Typ
   /* the hole's own sort is all that is known */
   | _ => sort
   };
 
-/* Whether a hole's operator is an expression's also between types: it ends a
-   type before it (`x:a == y`). */
+/* Whether a hole's operator is a term's also between types: it ends a type
+   before it (`x:a == y`). */
 let operator_ends_type =
     (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
-  Option.exists(op_lexeme(ann), ~f=op =>
-    Sort.equal(snd(op_form(operator_sort(Sort.Typ, pieces), op)), Sort.Exp)
+  Option.exists(
+    op_lexeme(ann),
+    ~f=op => {
+      let sort = snd(op_form(operator_sort(Sort.Typ, pieces), op));
+      Sort.equal(sort, Exp) || Sort.equal(sort, Pat);
+    },
   );
 
 /* The precedence of what joins a hole's pieces: a postfix `(…)`, the operator
@@ -570,6 +576,12 @@ let rec holds_other_sort = (typ: Typ.t): bool =>
       pieces,
       ~f=
         fun
+        /* A missing operand prints as a `?`, which is read as a type. */
+        | Exp({ term: EmptyHole, annotation })
+        | Pat({ term: EmptyHole, annotation }) =>
+          Option.exists(hole_lexeme(annotation), ~f=lexeme =>
+            !Token.is_implicit_hole_marker(lexeme)
+          )
         | Exp(_)
         | Pat(_) => true
         | Typ(t) => holds_other_sort(t)
@@ -1874,6 +1886,18 @@ and parenthesize_typ =
         ts,
       ),
     )
+    |> rewrap
+  /* The operand of a leading `+`, which binds as loosely as [sides] says */
+  | Sum([BadEntry(t)]) =>
+    Sum([
+      BadEntry(
+        parenthesize_typ(t)
+        |> paren_last_typ(
+             ~parens=paren_typ_at(Precedence.type_plus),
+             Precedence.or_,
+           ),
+      ),
+    ])
     |> rewrap
   | Sum(ts) =>
     Sum(
