@@ -576,12 +576,24 @@ let qcheck_fully_dynamic_colours_everything =
     dynamic_typ => {
       /* Only meaningful when runtime refined something: if the dynamic type
          is itself unknown, nothing was learned and nothing should be green.
-         `(abs t -> ?)(Int)` is unknown too. */
+         `(abs t -> ?)(Int)` is unknown too. A name or a projection that
+         normalizes to an unknown type is not left out. */
+      let is_unknown = (typ: Typ.t) =>
+        switch (Typ.term_of(typ)) {
+        | Unknown(_) => true
+        | _ => false
+        };
+      let is_application =
+        switch (Typ.term_of(dynamic_typ)) {
+        | TypParamAp(_) => true
+        | _ => false
+        };
       QCheck.assume(
-        switch (Typ.term_of(Typ.weak_head_normalize(Ctx.empty, dynamic_typ))) {
-        | Unknown(_) => false
-        | _ => true
-        },
+        !is_unknown(dynamic_typ)
+        && !(
+             is_application
+             && is_unknown(Typ.weak_head_normalize(Ctx.empty, dynamic_typ))
+           ),
       );
       let { dynamic_ids, tiles, _ } =
         dynamic_ids_and_printed(
