@@ -1509,7 +1509,9 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
   | Bin(Exp(l), tiles, Typ(r)) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(TypeAsc)), []))], []) => ret(Asc(l, r))
-    | _ => ret(hole(tm))
+    | _ =>
+      keep_unknown_op(tm);
+      ret(hole(tm));
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Exp(r)) =>
     /* A labeled entry is a singleton tuple until a comma absorbs it; the
