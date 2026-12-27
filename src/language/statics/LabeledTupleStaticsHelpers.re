@@ -1026,14 +1026,11 @@ let match_entries =
       !List.is_empty(check_label(~expected_labels, ~first_labels, l))
     | Unlabeled(_) => false
     };
-  /* What an entry is matched by. A repeated label is matched like one that
-     ana does not have, so that it takes no other entry's place. */
+  /* What an entry is matched by. A repeated label says as little of its place
+     (TupleEntry.arrange) where the others with it are left out below. */
+  let has_repeated_label = TupleEntry.has_repeated_label(entries);
   let claim = (entry: TupleEntry.t('e)): TupleEntry.claim =>
-    switch (entry) {
-    | Labeled(_, l, _) when is_repeated(first_labels, l) => TupleEntry.nowhere
-    | Labeled(_)
-    | Unlabeled(_) => TupleEntry.term_claim(entry)
-    };
+    has_repeated_label(entry) ? Open : TupleEntry.term_claim(entry);
   let nothing_expected = Grammar.Unlabeled(Unknown(Internal) |> Typ.temp);
   /* An unlabeled entry matched to a labeled field records the label it is
      inferred to have. */
@@ -1124,11 +1121,12 @@ let match_entries =
             tys,
             ~f=
               List.for_all2_exn(matched, ~f=((_, entry), ty) =>
-                Typ.entry_may_fit(
-                  ~label_is_marked=unexpected(entry),
-                  ty,
-                  entry,
-                )
+                has_repeated_label(entry)
+                || Typ.entry_may_fit(
+                     ~label_is_marked=unexpected(entry),
+                     ty,
+                     entry,
+                   )
               ),
           );
         /* If not, an unexpected entry still expects nothing. */
@@ -1147,6 +1145,24 @@ let match_entries =
     Option.value(tys, ~default=List.map(matched, ~f=_ => nothing_expected));
   (matched, tys, fits_without_unexpected);
 };
+
+/* A repeated label is an error of the tuple, and its entry is matched as if it
+   had none. Where its place `ty` does not have that label either, it is
+   elaborated so too: a value under it could not be cast to its place. Some of
+   the label the place gives an entry without one, None where the entry keeps
+   its own. */
+let label_of_place =
+    (~is_repeated: bool, ty: TupleEntry.t(Typ.t), entry: TupleEntry.t('e))
+    : option(option(string)) =>
+  switch (
+    TupleEntry.line_up(Typ.label_claim(ty), TupleEntry.term_claim(entry))
+  ) {
+  | Differ when is_repeated =>
+    Some(Typ.match_tup_label(ty) |> Option.map(~f=fst))
+  | Differ
+  | Agree(_)
+  | NotKnownYet(_) => None
+  };
 
 /* Record the label inferred for an entry, in its info and in the map. */
 let apply_inferred_label_exp =

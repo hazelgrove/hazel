@@ -3193,6 +3193,12 @@ let remove_duplicate_labels =
   List.rev(rev_deduplicated);
 };
 
+let distinct_entries = (tys: list(TupleEntry.t(t))): list(TupleEntry.t(t)) =>
+  remove_duplicate_labels(
+    ~duplicate_labels=LabeledTuple.get_duplicate_labels(get_label, tys),
+    tys,
+  );
+
 [@deriving show({ with_path: false })]
 type alias_def =
   | Plain

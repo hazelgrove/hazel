@@ -885,16 +885,6 @@ let rec refined_by_binder =
       );
     found^;
   };
-  /* Whether the entry's label is on another entry of the binder's too */
-  let has_repeated_label = (ps: list(TupleEntry.t(Pat.t))) => {
-    let repeated =
-      LabeledTuple.get_duplicate_labels(TupleEntry.get_label, ps);
-    entry =>
-      Option.exists(
-        TupleEntry.known_label_name(entry),
-        ~f=List.mem(repeated, ~equal=String.equal),
-      );
-  };
   /* `ty`, an entry of a tuple type, refined by the binder's entry there. Only
      a name that is on no other entry and is not marked says what the label is:
      any other label is left out, though ty may be open and so would take it.
@@ -981,7 +971,7 @@ let rec refined_by_binder =
     }
   | (Tuple(ps), Unknown(_)) =>
     let open_entry = Grammar.Unlabeled(unknown);
-    let is_repeated = has_repeated_label(ps);
+    let is_repeated = TupleEntry.has_repeated_label(ps);
     Prod(List.map(ps, ~f=entry(~is_guess=false, ~is_repeated, open_entry)))
     |> Typ.temp;
   | (Tuple(ps), Prod(tys)) =>
@@ -997,7 +987,7 @@ let rec refined_by_binder =
          );
     /* An entry whose label has no place in ana */
     let is_extra = p => label_is_marked(p) && !fits;
-    let is_repeated = has_repeated_label(ps);
+    let is_repeated = TupleEntry.has_repeated_label(ps);
     let ps = same_size ? ps : List.filter(ps, ~f=p => !is_extra(p));
     switch (
       List.map2(tys, ps, ~f=(ty, p) =>

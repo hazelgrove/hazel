@@ -1674,8 +1674,7 @@ and uexp_to_info_map_core =
           | None => inferred
           }
         );
-      let duplicate_labels =
-        LabeledTuple.get_duplicate_labels(TupleEntry.get_label, es);
+      let has_repeated_label = TupleEntry.has_repeated_label(es);
       /* Each entry's type in the tuple's elab syn type and in its syn type:
          the same label on its value's elab syn type and syn type. */
       let (entry_infos, es_elab, m) =
@@ -1746,14 +1745,37 @@ and uexp_to_info_map_core =
                     l,
                     m,
                   );
-                let elab: TupleEntry.t(Exp.t) =
-                  Labeled(eq, l_elab, value_elab);
-                (
-                  with_label(Some(Label.for_type(l))),
-                  elab,
-                  label_co_ctx,
-                  m,
-                );
+                let own = with_label(Some(Label.for_type(l)));
+                switch (
+                  LabeledTupleStaticsHelpers.label_of_place(
+                    ~is_repeated=has_repeated_label(entry),
+                    ana,
+                    entry,
+                  )
+                ) {
+                | None => (
+                    own,
+                    Labeled(eq, l_elab, value_elab),
+                    label_co_ctx,
+                    m,
+                  )
+                | Some(name) =>
+                  let (elab_ty, _) =
+                    with_label(
+                      Option.map(name, ~f=name => Label.temp(Label(name))),
+                    );
+                  (
+                    (elab_ty, snd(own)),
+                    switch (name) {
+                    | Some(name) when labels_known =>
+                      TupleEntry.labeled(name, value_elab)
+                    | Some(_)
+                    | None => Unlabeled(value_elab)
+                    },
+                    label_co_ctx,
+                    m,
+                  );
+                };
               };
             (
               [(value_info, entry_tys, label_co_ctx), ...infos],
@@ -1768,13 +1790,12 @@ and uexp_to_info_map_core =
       );
       let value_infos =
         List.map(~f=((value_info, _, _)) => value_info, entry_infos);
-      let distinct = Typ.remove_duplicate_labels(~duplicate_labels);
       let elab_tys =
-        distinct(
+        Typ.distinct_entries(
           List.map(~f=((_, (elab_ty, _), _)) => elab_ty, entry_infos),
         );
       let syn_tys =
-        distinct(
+        Typ.distinct_entries(
           List.map(~f=((_, (_, syn_ty), _)) => syn_ty, entry_infos),
         );
       let elab_syn_ty = Prod(elab_tys) |> Typ.temp;
@@ -1788,7 +1809,10 @@ and uexp_to_info_map_core =
             let values =
               List.map(value_infos, ~f=(e: Info.exp) => e.elab_syn_ty);
             let own_ty =
-              Prod(TupleEntry.with_values(es_elab, values) |> distinct)
+              Prod(
+                TupleEntry.with_values(es_elab, values)
+                |> Typ.distinct_entries,
+              )
               |> Typ.temp;
             add_cast(
               ascribe(ctx, Some(elab_syn_ty), _, own_ty),
@@ -4550,11 +4574,7 @@ and upat_to_info_map =
           | None => inferred
           }
         );
-      let duplicate_labels =
-        LabeledTuple.get_duplicate_labels(
-          TupleEntry.get_label,
-          List.map(~f=snd, inferred_ps),
-        );
+      let has_repeated_label = TupleEntry.has_repeated_label(ps);
       /* Each entry's type in the tuple's type and in its syn type */
       let (ctx, tys, cons, m, info_pats, ps_elabs) =
         List.fold2_exn(
@@ -4609,9 +4629,27 @@ and upat_to_info_map =
                     l,
                     m,
                   );
-                let elab: TupleEntry.t(Pat.t) =
-                  Labeled(eq, l_elab, value_elab);
-                (Some(Label.for_type(l)), elab, m);
+                switch (
+                  LabeledTupleStaticsHelpers.label_of_place(
+                    ~is_repeated=has_repeated_label(entry),
+                    ana,
+                    entry,
+                  )
+                ) {
+                | None => (
+                    Some(Label.for_type(l)),
+                    /* Without a label it takes a value under any or none. */
+                    has_repeated_label(entry)
+                      ? Unlabeled(value_elab)
+                      : Labeled(eq, l_elab, value_elab),
+                    m,
+                  )
+                | Some(name) => (
+                    Option.map(name, ~f=name => Label.temp(Label(name))),
+                    Unlabeled(value_elab),
+                    m,
+                  )
+                };
               };
             let entry_tys: (TupleEntry.t(Typ.t), TupleEntry.t(Typ.t)) =
               switch (label_ty) {
@@ -4654,11 +4692,11 @@ and upat_to_info_map =
         List.rev(info_pats),
         List.rev(ps_elabs),
       );
-      let distinct = Typ.remove_duplicate_labels(~duplicate_labels);
-      let rule_tys = distinct(List.map(~f=fst, tys));
+      let rule_tys = Typ.distinct_entries(List.map(~f=fst, tys));
       add(
         ~rule_ty=Prod(rule_tys) |> Typ.temp,
-        ~syn_ty=Prod(distinct(List.map(~f=snd, tys))) |> Typ.temp,
+        ~syn_ty=
+          Prod(Typ.distinct_entries(List.map(~f=snd, tys))) |> Typ.temp,
         /* The errors on its labels may already say why it does not fit. */
         ~mark_mismatch=
           !fits_without_unexpected
@@ -4674,9 +4712,9 @@ and upat_to_info_map =
         /* With a label twice, marked there, the pattern has more entries
            than its type, so what it matches is not known */
         ~constraint_=
-          List.is_empty(duplicate_labels)
-            ? Coverage.Constraint.Tuple(cons)
-            : Hole(Some(Coverage.Constraint.Tuple(cons))),
+          List.exists(ps, ~f=has_repeated_label)
+            ? Hole(Some(Coverage.Constraint.Tuple(cons)))
+            : Coverage.Constraint.Tuple(cons),
         ~probe_targets=
           SubexpProbeTargets.union_all(
             List.map(~f=Info.pat_probe_targets, info_pats),
