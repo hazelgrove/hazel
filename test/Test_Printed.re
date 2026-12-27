@@ -799,6 +799,34 @@ let tests = (
     ),
     law_tells_sums_apart,
     postfix_unit_test,
+    /* A stranded argument keeps its attachment in every sort that can
+       supply parentheses, even inside a module binder. */
+    test_case(
+      "a postfix in a module binder stays attached",
+      `Quick,
+      () => {
+        let ann = IdTagged.IdTag.hole_parens(Id.mk());
+        List.iter(
+          [
+            Grammar.Exp(Exp.tuple(~ann, [])),
+            Pat(Pat.tuple(~ann, [])),
+            Typ(Typ.prod(~ann, [])),
+            Exp(Exp.parens(~ann, Exp.var("x"))),
+            Pat(Pat.parens(~ann, Pat.var("x"))),
+            Typ(Typ.parens(~ann, Typ.var("x"))),
+            TPat(TPat.parens(~ann, TPat.var("x"))),
+          ],
+          ~f=arg => {
+            let binder = MPat.multi_hole([MPat(MPat.var("M")), arg]);
+            let applied = Exp.module_exp(binder, Exp.int(1), Exp.int(2));
+            let apart = Law.side_by_side(applied);
+            let msg = Law.show(applied) ++ " vs " ++ Law.show(apart);
+            check(bool, msg, false, Law.same_read_back(applied, apart));
+            printing_keeps(msg, eq => eq.exp(applied, apart));
+          },
+        );
+      },
+    ),
     law_disguises_no_malformed_type,
     test_case(
       "Nat, SInt and Int literals and operators are equal",
