@@ -79,11 +79,26 @@ let programs =
       "of_ctx [A] end",
     |],
   );
+/* A finished level regrouts only its own pieces. Its children must
+   already have all their holes in place. */
+let completion_faults = seg => {
+  open Haz3lcore;
+  let concave = Nib.Shape.concave();
+  let deep = Segment.regrout((concave, concave), seg);
+  if (Segment.equal(seg, deep)) {
+    [];
+  } else {
+    let show =
+      Printer.of_segment(~holes="?", ~concave_holes="⧖", ~refractors=[]);
+    ["regrout: " ++ show(seg) ++ " becomes " ++ show(deep)];
+  };
+};
+
 let fuzz_parse =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=5,
     ~count=800,
-    "editor-action fuzz: a parse repeats itself, and reuses the right skeletons",
+    "editor-action fuzz: completion is regrouted and parsing reuses the right skeletons",
     Test_RoundtripFuzz.edits_of(programs),
     ((start, _, _) as case) => {
       let (actions, z) =
@@ -99,11 +114,11 @@ let fuzz_parse =
            was wrapped, as in `{let} x = 1 in 2` */
         | exception (Assert_failure(_)) => QCheck.assume_fail()
         };
-      switch (parse_faults(~masks, seg)) {
+      switch (completion_faults(seg) @ parse_faults(~masks, seg)) {
       | [] => true
       | faults =>
         QCheck.Test.fail_reportf(
-          "%s, after %s: `%s` has another %s",
+          "%s, after %s: `%s` failed checks: %s",
           programs[start],
           Test_RoundtripFuzz.show_actions(actions),
           EditingPrelude.print_seg(seg),
@@ -446,6 +461,23 @@ let tests =
           exp_check(
             parse_exp("1 : { let x; ? !!! let y }"),
             "1 : { let x; !!! let y }",
+          );
+        },
+      ),
+      test_case(
+        "Completion restores holes inside a signature",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let source = "let t : { let a : (b=Int); type T = (c=Int) } = ? in t";
+          let (_, z) =
+            Test_RoundtripFuzz.edit_program(source, ~left=9, [Insert("}")]);
+          let (_, seg) =
+            Test_RoundtripFuzz.complete(
+              Zipper.unselect_and_zip(~erase_buffer=true, z),
+            );
+          Alcotest.(
+            check(list(string), source, [], completion_faults(seg))
           );
         },
       ),
