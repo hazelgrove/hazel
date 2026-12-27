@@ -84,32 +84,42 @@ let with_shadowing = (e: Any.t, seed: int): Any.t => {
 
 /* Keep expression trees shallow in the quick sample. The full run
    still takes 300 deep terms. */
+/* Test_Grammar replays these samples before conversion. */
+let normal_form_count = 200;
+let quick_exp = convert =>
+  QCheck.pair(
+    convert(MenhirParser.AST.arb_exp_full(~fuel=2, ~size=8, ())),
+    QCheck.int,
+  );
+let quick_pat_typ = convert =>
+  QCheck.triple(
+    MenhirParser.AST.(
+      QCheck.make(
+        ~print=show_pat,
+        ~shrink=shrink_pat,
+        gen_pat_full(~fuel=2, ~size=3, ()),
+      )
+    ),
+    convert(MenhirParser.AST.arb_typ_full(~fuel=2, ~size=3, ())),
+    QCheck.int,
+  );
+
 let normal_form_tests =
   QuickAndSlow.law(
-    ~quick=200,
+    ~quick=normal_form_count,
     ~count=300,
     ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
     "the form of a term is a normal form",
-    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ~size=8, ()), QCheck.int),
+    quick_exp(QCheck_Util.core_exps),
     ((e, seed)) =>
     is_normal_form(Exp(e)) && is_normal_form(with_shadowing(Exp(e), seed))
   )
   /* Shallow expressions seldom contain a compound pattern or type. */
   @ QuickAndSlow.law(
-      ~quick=200,
+      ~quick=normal_form_count,
       ~count=500,
       "the forms of patterns and types are normal",
-      QCheck.triple(
-        MenhirParser.AST.(
-          QCheck.make(
-            ~print=show_pat,
-            ~shrink=shrink_pat,
-            gen_pat_full(~fuel=2, ~size=3, ()),
-          )
-        ),
-        QCheck_Util.arb_typ_full(~fuel=2, ~size=3, ()),
-        QCheck.int,
-      ),
+      quick_pat_typ(QCheck_Util.core_typs),
       ((p, t, seed)) => {
         let p =
           MenhirParser.Conversion.Pat.of_menhir_ast(p)

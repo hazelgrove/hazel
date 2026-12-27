@@ -345,14 +345,25 @@ let unmark_fields = (e: Exp.t): Exp.t =>
     e,
   );
 
+/* Test_Grammar replays both quick samples. */
+let agreement_count = 30;
+let roundtrip_count = 60;
+let quick_cases = AST.arb_exp_full(~fuel=2, ~size=5, ());
+/* Split the stream so the two laws draw different programs. */
+let roundtrip_cases =
+  QCheck.set_gen(
+    state => quick_cases.gen(Stdlib.Random.State.split(state)),
+    quick_cases,
+  );
+
 /* Menhir and MakeTerm read the same printed term the same way. */
 let qcheck_menhir_maketerm_equivalent_tests =
   QuickAndSlow.law(
-    ~quick=30,
+    ~quick=agreement_count,
     ~slow_cases=QCheck_Util.arb_exp_full(),
     ~count=100,
     "Menhir and maketerm are equivalent",
-    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+    QCheck_Util.core_exps(quick_cases),
     core_exp => {
       let segment =
         Haz3lcore.ExpToSegment.(
@@ -369,18 +380,13 @@ let qcheck_menhir_maketerm_equivalent_tests =
     },
   );
 
-/* Split the random stream so parser agreement and this law draw different programs. */
 let qcheck_menhir_serialized_equivalent_tests = {
-  let cases = AST.arb_exp_full(~fuel=2, ~size=5, ());
   QuickAndSlow.law(
-    ~quick=60,
+    ~quick=roundtrip_count,
     ~slow_cases=AST.arb_exp_full(),
     ~count=1000,
     "Menhir through ExpToSegment and back",
-    QCheck.set_gen(
-      state => cases.gen(Stdlib.Random.State.split(state)),
-      cases,
-    ),
+    roundtrip_cases,
     exp => {
       let unit_exp = Conversion.Exp.of_menhir_ast(exp);
       let core_exp =
