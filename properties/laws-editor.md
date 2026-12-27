@@ -232,3 +232,24 @@ All five use 500/3000 cases from `arb_match` (Test_CoverageLaws.re:194–303), w
 **Inputs.** 1000 QCheck floats, builtin lookup and unboxing at 435–447, core result printing at 450–459.  
 **Exceptions.** Only the string comparison skips infinities. NaNs still undergo that comparison, but all NaN payloads count alike on return (src/util/FloatUtil.re:1–7).  
 **For us.** Readable yes | Claims more no | Weak against a shared format change, since conversion and finite literals both use Atom.string_of_float (src/language/term/Atom.re:123, 209, 257).
+
+### Floats are equal exactly when they print alike (Test_Atom.re:130)
+
+**Statement.** For each tested pair containing no infinity, equality of float atoms must agree with string equality of their literals.  
+**Inputs.** 1000 draws from arbitrary floats or short scaled decimals, paired with self, neighbors or negation, plus fixed pairs including signed zeros and sums compared with a parsed literal or a decimal sum (5–31, 133–160).  
+**Exceptions.** Either infinity skips the pair at 150. Atom equality uses FloatUtil.same, distinguishing signed zeros and merging NaNs (src/language/term/Atom.re:29–31).  
+**For us.** Readable yes | Claims more at 131 about infinities | Weak against printing both infinities alike.
+
+### Any finite float prints as a decimal that reads back as it (Test_Atom.re:93)
+
+**Statement.** A finite float's literal must contain a dot, contain no lowercase e and parse with the host float reader to the same bits.  
+**Inputs.** 1000 accepted draws from the same mixed float generator.  
+**Exceptions.** Nonfinite draws discarded at 100.  
+**For us.** Readable yes | Claims more at 94 about decimal syntax | Weak because `1.0E+0` for one passes those tests. This overlaps builtin conversion, but only this law checks punctuation and only the other exercises both builtins. Keep both.
+
+### No finite float prints more digits than it needs (Test_Atom.re:109)
+
+**Statement.** Count digits after deleting nondigits and stripping zeros at both ends. If there are at least two, rounding the input to one fewer significant digit in scientific notation must fail to read back as the same float.  
+**Inputs.** 1000 accepted mixed float draws, `needs_every_digit` at 35–47.  
+**Exceptions.** Nonfinite draws discarded at 114. Zero or one remaining digit passes without parsing anything.  
+**For us.** Readable yes | Claims more at 110 about shortest text | Weak against appending fractional zeros or missing a shorter non-nearest decimal. For 2⁻⁴⁴, Python binary64 rounding to 16 digits gives `5.684341886080801e-14`, which misses, yet `5.684341886080802e-14` reads back exactly. I checked those conversions independently, following src/language/term/Atom.re:127–136. This was not a Hazel run.
