@@ -178,11 +178,7 @@ let known: list(exception_) = {
        the export labels. Statics also combines growing co-contexts
        (CoCtx.union) and checks their keys along the module path
        (CoCtx.program_names). The editor repeats statics. */
-    hold(
-      2.,
-      Statics,
-      ["module members", "module shadowing"],
-    ),
+    hold(2., Statics, ["module members", "module shadowing"]),
     hold(2., Edit, ["module members", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */

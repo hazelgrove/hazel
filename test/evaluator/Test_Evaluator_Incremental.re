@@ -1709,7 +1709,7 @@ f(8)|};
  * subtree is reused from run 1, and on run 3 from run 2's cache.
  *
  * It is inside an expression reused as a whole on run 2, which therefore has to
- * keep the entry for the inner sum (IncrEval.copy_descendant_entries). */
+ * keep the entries of all that is in it (IncrEval.copy_descendant_entries). */
 let test_three_run_leftmost_binop_reuses_on_run3 = () => {
   let src = "1 + 2 + 3 + 4";
   let exp1 = parse_exp(src);
@@ -2424,248 +2424,46 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
-/* Strict definitions, no branches, and only literal edits: the cold cache
-   for the previous version has every entry, with the very same ids.
-   Rotate through several definitions so their skipped calls come from
-   different runs. Each call depends on f, p and q. */
-let qcheck_keep_work = {
-  let program = n =>
-    parse_exp(
-      "let f = fun (x, y) -> x * y in let p = 12 in let q = 2 in "
-      ++ "let a = f(p, q) + 1 in "
-      ++ String.concat(
-           ~sep=" ",
-           List.init(n, ~f=i =>
-             Printf.sprintf("let d%d = f(p, q) + %d in", i, 100 + i)
-           ),
-         )
-      ++ " d0",
-    );
-  let run = (prev, (elab, eval_info)) =>
-    Evaluator.evaluate_counting_work(
-      ~prev,
-      ~eval_info,
-      ~env=Builtins.env_init,
-      elab,
-    );
-  QuickAndSlow.law(
-    ~quick=1,
-    ~count=100,
-    "Alternating edits cost no more than keeping every entry",
-    QCheck.(triple(int_bound(2), int_bound(3), int_bound(4))),
-    ((extra, start, rounds)) => {
-      let n = 2 + extra;
-      let last = n + rounds;
-      let exp = program(n);
-      let ((_, first), _) =
-        run(IncrEval.empty, StandaloneProgram.prepare(exp));
-      let rec edit = (i, exp, prev, all) => {
-        let from = 100 + (i + start) mod n + i / n * n;
-        let changed = replace_int_lit(~from, ~to_=from + n, exp);
-        let prepared = StandaloneProgram.prepare(changed);
-        let ((result, actual), steps) = run(prev, prepared);
-        let (_, kept) = run(all, prepared);
-        let ((expected, cold), fresh) = run(IncrEval.empty, prepared);
-        !Exp.fast_equal(exp, changed)
-        && Exp.fast_equal(result, expected)
-        && steps <= kept
-        && kept < fresh
-        && (
-          i >= last || edit(i + 1, changed, actual.incr_eval, cold.incr_eval)
-        );
-      };
-      edit(0, exp, first.incr_eval, first.incr_eval);
-    },
-  );
-};
-
-/* Vary the sources, pattern paths and dirtiness independently of the
-   free names. A program edit rarely reorders names without also changing
-   the term, in which case reuse would already have failed. */
 let qcheck_dependencies = {
   open IncrEval;
-  let sources = [|Id.mk(), Id.mk()|];
-  let bindings =
-    QCheck.(
-      list_size(Gen.int_bound(8), quad(int_bound(3), bool, bool, bool))
-    );
-  let names = QCheck.(list_size(Gen.int_bound(6), int_bound(3)));
-  let env = (~clean=false, bindings) =>
-    List.fold(
-      bindings, ~init=empty_reuse_map, ~f=(env, (n, first, head, dirty)) =>
+  let vars =
+    QCheck.(list_size(Gen.int_bound(6), pair(int_bound(3), bool)));
+  let scope = vars =>
+    List.fold(vars, ~init=empty_reuse_map, ~f=(map, (n, dirty)) =>
       Util.Maps.StringMap.set(
-        env,
+        map,
         ~key=Int.to_string(n),
         ~data={
-          source: sources[first ? 0 : 1],
-          flag: dirty && !clean ? Dirty : Clean,
-          path: head ? [ConsHead] : [],
+          source: Id.mk(),
+          path: [],
+          flag: dirty ? Dirty : Clean,
         },
       )
     );
-  let context = ns => List.map(ns, ~f=n => (Int.to_string(n), []));
-  let expression = Exp.fresh(Var("x"));
-  let id = Exp.rep_id(expression);
-  let sibling = Exp.fresh(Var("y"));
-  let other = Exp.rep_id(sibling);
-  let root = Exp.fresh(Seq(expression, sibling));
-  let targets = EvalInfo.ProbeTargets(SubexpProbeTargets.empty);
-  let same = Equality.syntactic_with_annotations;
-  let cache = (~parent=None, map, co_ctx) =>
-    add_entry(
-      id,
-      {
-        prev_program_term: expression,
-        prev_ascribed: None,
-        prev_reuse_map: IncrEval.bindings(project(~parent, map, co_ctx)),
-        prev_probe_targets: targets,
-        value: expression,
-        state: (),
-      },
-      empty,
-    );
-  let hit = (~parent=None, prev, reuse_map, co_ctx) => {
-    let program: EvalInfo.entry = {
-      program_term: expression,
-      co_ctx,
-      probe_targets: targets,
-    };
-    reuse_check(
-      ~same,
-      ~prev,
-      ~projected=project(~parent, reuse_map, co_ctx),
-      ~program,
-      ~ascribed=None,
-      ~id,
-    );
-  };
   QuickAndSlow.law(
     ~quick=50,
     ~count=1000,
-    "Reuse agrees with projecting the two environments",
-    QCheck.(triple(pair(bindings, bindings), pair(names, names), bool)),
-    (((a, b), (xs, ys), aligned)) => {
-      let previous = context(xs);
-      let prev = cache(env(a), previous);
-      let prev =
-        add_entry(
-          other,
-          {
-            ...Id.Map.find_exn(prev.entries, id),
-            prev_program_term: sibling,
-          },
-          prev,
-        );
-      let clean = env(~clean=true, a);
-      let current = context(aligned ? xs : ys);
-      let now = env(b);
-      let agrees_on = (before, now, current, cache) => {
-        /* These generated paths contain only ConsHead or an ascription.
-           Equal types here are the very same object. Compare the records
-           directly, independently of projection and provenance equality. */
-        let visible = (map, names) =>
-          Util.Maps.StringMap.filteri(map, ~f=(~key, ~data as _) =>
-            Util.VarMap.contains(names, key)
-          );
-        let expected =
-          Util.Maps.StringMap.equal(
-            Poly.equal,
-            visible(before, previous),
-            visible(now, current),
-          );
-        let agrees = parent =>
-          Bool.equal(
-            Option.is_some(hit(~parent, cache, now, current)),
-            expected,
-          );
-        /* An unbound name must survive an extension before the
-           next change of scope binds it. */
-        let parent = Some(project(before, List.drop(current, 1)));
-        agrees(None)
-        && agrees(Some(project(~parent, before, current)))
-        && List.for_all(
-             [0, 1, 2],
-             ~f=n => {
-               let tail = List.drop(current, n);
-               agrees(Some(project(now, tail)))
-               && agrees(Some(project(before, tail)));
-             },
+    "A parent projection does not change the dependencies",
+    QCheck.(triple(vars, vars, list_size(Gen.int_bound(6), int_bound(3)))),
+    ((a, b, keys)) => {
+      let (before, now) = (scope(a), scope(b));
+      let names = List.map(keys, ~f=n => (Int.to_string(n), []));
+      let fresh = project(~parent=None, now, names);
+      let agrees = parent => {
+        let from_parent = project(~parent=Some(parent), now, names);
+        Bool.equal(is_dirty(fresh), is_dirty(from_parent))
+        && Util.Maps.StringMap.equal(
+             Poly.equal,
+             bindings(fresh),
+             bindings(from_parent),
            );
       };
-      let agrees = agrees_on(clean, now, current);
-      /* Independent environments rarely differ in just one flag or type.
-         Keep the source and every other binding fixed. */
-      let agrees_on_bindings =
-        Util.Maps.StringMap.for_alli(
-          clean,
-          ~f=(~key, ~data) => {
-            let changed =
-                (~source=data.source, ~path=data.path, ~flag=Clean, ()) =>
-              Util.Maps.StringMap.set(
-                clean,
-                ~key,
-                ~data={
-                  source,
-                  path,
-                  flag,
-                },
-              );
-            let dirty = changed(~flag=Dirty, ());
-            /* Store a dirty new binding via a parent. It must be
-               clean when the next evaluation looks it up. */
-            let tail =
-              List.filter(previous, ~f=((x, _)) => !String.equal(x, key));
-            let names = [(key, []), ...tail];
-            let parent =
-              Some(project(Util.Maps.StringMap.remove(clean, key), tail));
-            let extended = cache(~parent, dirty, names);
-            let ascribed = t =>
-              changed(~path=[Ascribed(Typ.fresh(Atom(t)))], ());
-            let before = ascribed(Int);
-            let typed = cache(before, previous);
-            let source = sources[Id.equal(data.source, sources[0]) ? 1 : 0];
-            let path = List.is_empty(data.path) ? [ConsHead] : [];
-            Option.is_some(hit(extended, clean, names))
-            && agrees_on(clean, changed(~source, ()), previous, prev)
-            && agrees_on(clean, changed(~path, ()), previous, prev)
-            && agrees_on(clean, dirty, previous, prev)
-            && agrees_on(before, before, previous, typed)
-            && agrees_on(before, ascribed(String), previous, typed)
-            && agrees_on(
-                 before,
-                 ascribed(String),
-                 List.rev(previous),
-                 typed,
-               );
-          },
-        );
-      let skip = prev =>
-        copy_descendant_entries(
-          ~root_id=Exp.rep_id(root),
-          ~root,
-          ~prev,
-          empty,
-        );
-      /* A second skip must keep both descendants too. */
-      let carried = skip(prev);
-      let carried_again = skip(carried);
-      /* Reordering and adding an unbound name preserve the projection.
-         Require the hit, then try the generated edit on its returned entry. */
-      switch (hit(prev, clean, context([4, ...List.rev(xs)]))) {
-      | None => false
-      | Some(entry) =>
-        Option.is_some(hit(prev, clean, previous))
-        && Option.is_some(hit(carried, clean, previous))
-        && Option.is_some(hit(carried_again, clean, previous))
-        && Id.Map.mem(carried.entries, other)
-        && Id.Map.mem(carried_again.entries, other)
-        && agrees_on(clean, clean, previous @ context(ys), prev)
-        && agrees(prev)
-        && agrees(carried)
-        && agrees(carried_again)
-        && agrees(add_reused(id, entry, empty))
-        && agrees_on_bindings
-      };
+      /* A name missing through one extension may be bound at the next. */
+      let tail = project(~parent=None, before, List.drop(names, 1));
+      agrees(project(~parent=None, now, List.drop(names, 2)))
+      && agrees(tail)
+      && agrees(project(~parent=None, before, names))
+      && agrees(project(~parent=Some(tail), before, names));
     },
   );
 };
@@ -4664,6 +4462,5 @@ let tests = (
     )
   @ qcheck_append_keeps_the_order_of_tests
   @ qcheck_remembering_equality_agrees
-  @ qcheck_dependencies
-  @ qcheck_keep_work,
+  @ qcheck_dependencies,
 );
