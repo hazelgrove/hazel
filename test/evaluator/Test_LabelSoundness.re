@@ -2096,7 +2096,22 @@ let program_with_repeated: Gen.t(string) = {
     Gen.shuffle_list(["@y=", "@y=", ...beside]);
   };
   let names = List.take(["a", "b", "c", "d"], n);
-  let binder = tuple(repeated, names);
+  /* The binder, some of whose names may have a type of their own */
+  let binder_of = known =>
+    Gen.map(
+      types => tuple(repeated, List.map2_exn(names, types, ~f=(++))),
+      Gen.list_size(
+        Gen.return(n),
+        weighted([
+          (8, ""),
+          (1, " : " ++ known),
+          (1, " : ?"),
+          (1, " : Bool"),
+        ]),
+      ),
+    );
+  let* binder = binder_of("Int");
+  let* binder_of_functions = binder_of("(Int -> Int)");
   /* Which name is bound to which entry shows in the results. */
   let ints = List.init(n, ~f=i => Int.to_string(i + 1));
   /* Each calls one of the names with less, so all of them end. */
@@ -2144,7 +2159,7 @@ let program_with_repeated: Gen.t(string) = {
     Printf.sprintf("(fix %s -> %s)%s", binder, value, of_ints),
     Printf.sprintf(
       "case (fix %s -> %s)%s | %s => %s end",
-      binder,
+      binder_of_functions,
       tuple(labels, functions),
       of_functions,
       written(List.map(names, ~f=name => ("", name))),
@@ -2152,7 +2167,7 @@ let program_with_repeated: Gen.t(string) = {
     ),
     Printf.sprintf(
       "let %s%s = %s in %s",
-      binder,
+      binder_of_functions,
       of_functions,
       tuple(labels, functions),
       calls,
