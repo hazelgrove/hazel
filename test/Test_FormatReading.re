@@ -799,6 +799,14 @@ let tests = [
           );
         },
       ),
+      /* As on dev. It would take laying out a rule's pattern as a child of
+         its own, which may move the breaks of finished programs. */
+      example(
+        ~auto_indent=false,
+        ~expected="case p\n| (a,   b) => a + b\nend",
+        "KNOWN: the pattern of a rule keeps its extra spaces",
+        "case p\n| (a,   b) => a+b\nend",
+      ),
       test_case("a comma already broke before the next partition", `Quick, () =>
         check(bool, "one break", true, keeps_program(("let: ,\nT )", 6)))
       ),
