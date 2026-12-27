@@ -477,7 +477,7 @@ def measure_timings(js_by_side, rounds, reps, eval_bench, scratch, timeout, *, m
              for s in ("base", "head")}
     for r in range(rounds):
         order = ["base", "head"] if r % 2 == 0 else ["head", "base"]
-        for side in (("base", "head") if manual else order):
+        for side in order:
             if manual:
                 quiet_machine()
             out = os.path.join(scratch, f"time-{side}-{r}.json")

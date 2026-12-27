@@ -660,7 +660,7 @@ class ManualTiming(unittest.TestCase):
                 mock.patch.object(os, "getloadavg", return_value=(0, 0, 0)), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             pr.manual_timing(args, {"base": "A", "head": "B"}, tmp)
-        self.assertEqual(commands, ["A"] * 10 + ["A", "B"] * 5)
+        self.assertEqual(commands, ["A"] * 10 + list("ABBAABBAAB"))
         self.assertRegex(out.getvalue(), r"x .*no difference seen")
         self.assertRegex(out.getvalue(), r"y .*\+100.0%")
 

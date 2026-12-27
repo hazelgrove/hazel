@@ -335,7 +335,9 @@ let () = {
       skipped := [(name, msg), ...skipped^];
       default;
     };
-  /* Setting a benchmark up (parsing its program) can fail too. */
+  let selected = name =>
+    Option.fold(~none=true, ~some=sub => contains(~sub, name), filter);
+  /* Preparing eval-bench allocates ids, so only do it if selected. */
   let benches =
     List.concat_map(
       ((label, n)) =>
@@ -353,16 +355,12 @@ let () = {
       )
     @ (
       switch (eval_bench) {
-      | Some(path) =>
+      | Some(path) when selected("eval-bench") =>
         guard("eval-bench", () => [eval_benchmark(path)], ~default=[])
-      | None => []
+      | _ => []
       }
     );
-  let benches =
-    switch (filter) {
-    | Some(sub) => List.filter(b => contains(~sub, b.name), benches)
-    | None => benches
-    };
+  let benches = List.filter(b => selected(b.name), benches);
   /* As in scaling.check, let a tiny program pay for process-wide setup.
      The measured programs still have fresh ids and cold memo tables. */
   if (counting) {
