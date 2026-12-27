@@ -1183,10 +1183,41 @@ let test_active_row = () =>
     },
   );
 
+let test_warning_message = () => {
+  let collection =
+    ProblemCollection.make(
+      ~display_warnings=true,
+      [
+        {
+          label: None,
+          sources: [source_from_string("let x = 1 in 2")],
+        },
+      ],
+    );
+  open Virtual_dom_test_helpers.Node_helpers;
+  let sidebar =
+    Web.ProblemSidebar.view(
+      ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+      ~cursor=Web.Cursor.empty,
+      ~collection,
+    )
+    |> unsafe_convert_exn;
+  check(
+    list(string),
+    "the warning alone",
+    ["Warning: Variable x is unused."],
+    select(sidebar, ~selector=".problem-row .status")
+    |> List.map(~f=node => String.strip(inner_text(node))),
+  );
+};
+
 let tests = [
   (
     "ProblemCollection.ActiveRow",
-    [test_case("the inspected problem", `Quick, test_active_row)],
+    [
+      test_case("the warning message", `Quick, test_warning_message),
+      test_case("the inspected problem", `Quick, test_active_row),
+    ],
   ),
   ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),
