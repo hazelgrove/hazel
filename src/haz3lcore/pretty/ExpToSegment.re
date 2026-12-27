@@ -391,6 +391,7 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Parens(_)
   | Projector(_)
   | ProofOf(_)
+  | Sig(_)
   | List(_) => Precedence.max
 
   // Other forms
@@ -402,15 +403,15 @@ let external_precedence_typ = (tp: Typ.t) =>
   /* Loosest, deliberately: a bare sum reparses differently in most
      operator slots (Arrow(Sum(..), t) printed bare comes back as the
      sum swallowing the arrow — caught by the Menhir fuzz property), so
-     Defensive mode always parenthesizes sums in operand position. */
-  | Sum(_) => Precedence.min
-  | Rec(_, _) => Precedence.let_
-  | Poly(_, _) => Precedence.let_
-  | TypAbs(_, _) => Precedence.let_
+     Defensive mode always parenthesizes sums in operand position. Only
+     delimiters on both sides, as in `[A + B]`, leave them bare. */
+  | Sum(_) => Precedence.mod_seq
+  | Rec(_, _)
+  | Poly(_, _)
+  | TypAbs(_, _) => Precedence.fun_
 
   // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
   | Unknown(Hole(MultiHole(_))) => Precedence.min
-  | Sig(_) => Precedence.min
   };
 
 /* Conditional parenthesization helpers.
@@ -721,7 +722,10 @@ let rec parenthesize =
 
     enclosed(inner);
   | Dot(e, l) =>
-    Dot(parenthesize(e) |> paren_at(Precedence.dot), parenthesize_label(l))
+    Dot(
+      parenthesize(e) |> paren_assoc_at(Precedence.ap),
+      parenthesize_label(l),
+    )
     |> rewrap
   | TupleExtension(l, r) =>
     TupleExtension(
@@ -830,19 +834,11 @@ let rec parenthesize =
   | Asc(e, _) => parenthesize(~already_paren, e) // skip ascription if not showing
   | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | HintedTest(e, hint) =>
-    /* Hints are strings. In any other a `test` can stand, which would be read
-       as the hint's own unless there are parens around it. */
-    let hint = parenthesize(hint);
     HintedTest(
       parenthesize(e) |> paren_at(Precedence.min),
-      switch (hint.term) {
-      | Atom(_)
-      | EmptyHole
-      | Parens(_) => hint
-      | _ => parenthesization == Defensive ? Exp.fresh(Parens(hint)) : hint
-      },
+      parenthesize(hint),
     )
-    |> rewrap;
+    |> rewrap
   | Parens(e) => Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
@@ -879,7 +875,7 @@ let rec parenthesize =
       |> rewrap;
     };
   | UnOp((Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
-    UnOp(op, parenthesize(e) |> paren_at(Precedence.neg)) |> rewrap
+    UnOp(op, parenthesize(e) |> paren_assoc_at(Precedence.neg)) |> rewrap
   | BinOp(op, e1, e2) =>
     (
       switch (Precedence.of_bin_op(op) |> Precedence.associativity) {
@@ -906,7 +902,7 @@ let rec parenthesize =
       |> List.map(~f=((p, e)) =>
            (
              parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-             parenthesize(e) |> paren_assoc_at(Precedence.case_),
+             parenthesize(e) |> paren_assoc_at(Precedence.rule_sep),
            )
          ),
     )
@@ -960,18 +956,19 @@ and parenthesize_mod_item =
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
   /* An item ends at a `;`, and among items `let`, `type` and `module`
-     open an item, not an expression's `… in` form. So a
-     definition takes parens when it opens with one of those, or when its
-     last part is a sequence that nothing closes (`fun x -> a; b`). Any
-     other reads the same without them (`let f = fun x -> x`). */
+     open an item, not an expression's `… in` form. So an item that is an
+     expression takes parens when it opens with one of those, and any
+     expression takes them when its last part is a sequence that nothing
+     closes (`fun x -> a; b`). Any other reads the same without them
+     (`let f = fun x -> x`, `let y = let z = 1 in z`). */
   let rec needs_parens = (~at_start, e: Exp.t): bool =>
     switch (e.term) {
     | Seq(_) => true
     | Let(_, _, body)
-    | Theorem(_, _, body)
     | TyAlias(_, _, body)
     | ModuleExp(_, _, body) =>
       at_start || needs_parens(~at_start=false, body)
+    | Theorem(_, _, body)
     | Fun(_, body, _, _)
     | FixF(_, body, _)
     | TypFun(_, body, _)
@@ -1015,12 +1012,11 @@ and parenthesize_mod_item =
     | Asc(_)
     | Module(_) => false
     };
-  let payload = (e: Exp.t): Exp.t => {
+  let payload = (~at_start=false, e: Exp.t): Exp.t => {
     let e = parenthesize(e);
     switch (parenthesization) {
     | Structural => e
-    | Defensive =>
-      needs_parens(~at_start=true, e) ? Exp.fresh(Parens(e)) : e
+    | Defensive => needs_parens(~at_start, e) ? Exp.fresh(Parens(e)) : e
     };
   };
   let term: Mod.term =
@@ -1046,7 +1042,7 @@ and parenthesize_mod_item =
         ),
         payload(e),
       )
-    | ModExp(e) => ModExp(payload(e))
+    | ModExp(e) => ModExp(payload(~at_start=true, e))
     | ModType(tp, t) =>
       ModType(
         tp,
@@ -1102,7 +1098,7 @@ and parenthesize_pat =
     );
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_pat_assoc_at = paren_pat_assoc_at(~parenthesization);
-  let paren_typ_at = paren_typ_at(~parenthesization);
+  let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let should_auto_wrap_tuple = parenthesization == Defensive;
   /* As for expressions. */
   let enclosed = inner =>
@@ -1196,39 +1192,13 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
-    /* A parameter annotation must leave the function's arrow free.
-       Menhir's ascTyp admits names, base types and delimited types
-       directly. Other types can capture the arrow or need grouping. */
-    let t = parenthesize_typ(t);
+    /* A parameter's annotation must leave the function's arrow free, so what
+       is looser than a type application takes parentheses. */
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      switch (t.term) {
-      | Parens(_)
-      | Atom(_)
-      | Var(_)
-      | List(_)
-      | Prod([])
-      | Unknown(Hole(EmptyHole)) => t
-      | Unknown(_)
-      | DrvQuoteTy(_)
-      | Deferral
-      | Label(_)
-      | Projector(_)
-      | ProofOf(_)
-      | Prod(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Arrow(_)
-      | Sum(_)
-      | Rec(_)
-      | Poly(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | TypTuple(_)
-      | Sig(_) => paren_typ_at(Precedence.max, t)
-      },
+      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_sum_ap),
     )
-    |> rewrap;
+    |> rewrap
   | Asc(p, _) => parenthesize_pat(~already_paren, p) // skip ascription if not showing
   };
 }
@@ -1331,29 +1301,22 @@ and parenthesize_typ =
   | Label(_) => typ
   | ProdProjection(t, l) =>
     ProdProjection(
-      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_dot),
+      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_sum_ap),
       parenthesize_label(l),
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
-    /* Both parsers group extensions to the right. An arrow binds more
-       tightly, so A ... B -> C already ends in the arrow. */
+    /* Both parsers group extensions to the right. */
     ProdExtension(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
-      parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.type_arrow),
+      parenthesize_typ(t1) |> paren_typ_at(Precedence.ap),
+      parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.ap),
     )
     |> rewrap
   | Rec(tp, t) =>
-    Rec(
-      tp,
-      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
-    )
+    Rec(tp, parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.fun_))
     |> rewrap
   | Poly(tp, t) =>
-    Poly(
-      tp,
-      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
-    )
+    Poly(tp, parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.fun_))
     |> rewrap
   | ProofOf(e) =>
     ProofOf(
@@ -1368,10 +1331,7 @@ and parenthesize_typ =
     )
     |> rewrap
   | TypAbs(tp, t) =>
-    TypAbs(
-      tp,
-      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
-    )
+    TypAbs(tp, parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.fun_))
     |> rewrap
   | TypParamAp(t1, t2) =>
     /* `T(_)` provides the argument's parens, except that a single tuple
@@ -1522,8 +1482,7 @@ and parenthesize_mpat =
       ),
     )
     |> rewrap
-  /* A labeled type needs parentheses here. Closed types such as Int
-     already stand on their own. */
+  /* A type reads bare up to the `=`, but not a `+` right after the `:`. */
   | Asc(inner, t) =>
     let t =
       parenthesize_typ(
@@ -1532,14 +1491,28 @@ and parenthesize_mpat =
         ~show_ascriptions,
         t,
       );
-    Asc(
+    let inner =
       parenthesize_mpat(
         ~parenthesization,
         ~show_filters,
         ~show_ascriptions,
         inner,
-      ),
-      paren_typ_assoc_at(~parenthesization, Precedence.max, t),
+      );
+    Asc(
+      switch (inner.term) {
+      /* Bare, a type looser than `:` would take in the next one. */
+      | Asc(m, first) => {
+          ...inner,
+          term:
+            Asc(m, paren_typ_at(~parenthesization, Precedence.asc, first)),
+        }
+      | Var(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => inner
+      },
+      Equality.has_leading_plus(t)
+        ? paren_typ_at(~parenthesization, Precedence.asc, t) : t,
     )
     |> rewrap;
   };
@@ -3062,6 +3035,18 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let* hint = go(hint)
     and* e = go(e);
+    /* A `test` in the open would be read as the hint's own. */
+    let is_test = (
+      fun
+      | Piece.Tile({ form: Compound(Test), _ }) => true
+      | Piece.Tile(_)
+      | Piece.Grout(_)
+      | Piece.Secondary(_)
+      | Piece.Projector(_) => false
+    );
+    let hint =
+      settings.parenthesization == Defensive && List.exists(hint, ~f=is_test)
+        ? [mk_form(Parens, Id.mk(), [hint])] : hint;
     wrap(exp, [mk_form(HintedTest, id, [hint, e])]);
   | Parens(e) =>
     // TODO: Add optional newlines

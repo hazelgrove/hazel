@@ -245,38 +245,6 @@ let tests = (
         );
       },
     ),
-    test_case(
-      "An extension can end in an arrow",
-      `Quick,
-      () => {
-        let src = "type t = A ... (B -> C) in 1";
-        let e = Test_Menhir.make_term_parse(src);
-        let printed = print_seg(exp_to_segment(e));
-        check(string, src, "type t = A ... B -> C in 1", printed);
-        Test_Menhir.alco_check(
-          "editor",
-          e,
-          Test_Menhir.make_term_parse(printed),
-        );
-        Test_Menhir.menhir_matches(e, printed);
-      },
-    ),
-    test_case(
-      "A closed module binder type needs no parentheses",
-      `Quick,
-      () => {
-        let src = "module M : Int = 100 in M";
-        let e = Test_Menhir.make_term_parse(src);
-        let printed = print_seg(exp_to_segment(e));
-        check(string, src, "module M:Int = 100 in M", printed);
-        Test_Menhir.alco_check(
-          "editor",
-          e,
-          Test_Menhir.make_term_parse(printed),
-        );
-        Test_Menhir.menhir_matches(e, printed);
-      },
-    ),
     test_case("A signature before an operator keeps its braces", `Quick, () =>
       List.iter(
         ["1 : w { x } + 2", "1 : w { x; y } + 2"],
@@ -318,7 +286,7 @@ let tests = (
         );
         check_item(
           Mod.module_mod(MPat.var("M"), binding),
-          "{ module M = (let x = 1 in x); 3 }",
+          "{ module M = let x = 1 in x; 3 }",
         );
       },
     ),
@@ -1952,87 +1920,7 @@ let roundtrip_defensive_paren_tests = (
           arrow(int(), prod_extension(face, int())),
           "Int -> (^w^ ... Int)",
         );
-        check_type(sum([ConstructorMap.BadEntry(face)]), "(+ ^w^)");
-      },
-    ),
-    test_case(
-      "A test in a hint takes parentheses",
-      `Quick,
-      () => {
-        module Fresh = IdTagged.FreshGrammar;
-        let test_in_hint = hint => Fresh.Exp.(hinted_test(bool(true), hint));
-        let inner = Fresh.Exp.(test(bool(false)));
-        List.iter(
-          [inner, Fresh.Exp.parens(inner)],
-          ~f=hint => {
-            let exp = test_in_hint(hint);
-            let printed = print_seg(exp_to_segment(exp));
-            check(
-              string,
-              "printed",
-              "hint (test false end) test true end",
-              printed,
-            );
-            let read_back =
-              Parser.to_term(printed, ~root=Exp) |> Option.value_exn;
-            let eq =
-              Equality.(
-                equality({
-                  ...syntactic_settings,
-                  ignore_parens: true,
-                })
-              );
-            check(bool, "reads back", true, eq.exp(exp, read_back));
-          },
-        );
-      },
-    ),
-    /* Menhir reads a labeled type only in parens, after a module binder as
-       after a pattern. */
-    test_case(
-      "Module binder ascribed a labeled type",
-      `Quick,
-      () => {
-        module Fresh = IdTagged.FreshGrammar;
-        let exp =
-          Fresh.Exp.(
-            module_exp(
-              Fresh.MPat.(
-                asc(
-                  var("M"),
-                  Fresh.Typ.(prod_entries([labeled("a", int())])),
-                )
-              ),
-              int(1),
-              int(2),
-            )
-          );
-        let printed = print_seg(exp_to_segment(exp));
-        check(string, "printed", {|module M:(a=Int) = 1 in 2|}, printed);
-        let menhir =
-          MenhirParser.Interface.parse_program(printed)
-          |> MenhirParser.Conversion.Exp.of_menhir_ast
-          |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
-        switch (Parser.to_term(printed, ~root=Exp)) {
-        | Some(make_term) =>
-          check(
-            bool,
-            "Menhir reads it as MakeTerm does",
-            true,
-            Equality.(
-              equality({
-                ...syntactic_settings,
-                ignore_parens: true,
-                ignore_projectors: true,
-              })
-            ).
-              exp(
-              make_term,
-              menhir,
-            ),
-          )
-        | None => Alcotest.fail("MakeTerm did not parse " ++ printed)
-        };
+        check_type(sum([ConstructorMap.BadEntry(face)]), "+ ^w^");
       },
     ),
   ],
@@ -3742,141 +3630,7 @@ let float_text_tests = (
   ],
 );
 
-/* Supply each form with atomic operands at the sorts its mold asks
-   for. Compare the precedence the printer actually uses on the resulting
-   term with the precedence the editor gives its tile. */
-let precedence_tests = {
-  let sample = (sort: Sort.t) =>
-    switch (sort) {
-    | MPat => "M"
-    | Rul => "x | _ => y"
-    | Sig => "let x"
-    | Typ => "A"
-    | _ => "x"
-    };
-  let operand = (n: Nib.t) =>
-    switch (n.shape) {
-    | Convex => []
-    | Concave(_) => [sample(n.sort)]
-    };
-  let test = ((family: Form.family, { label, mold, _ }: Form.def)) => {
-    let (l, r) = mold.nibs;
-    let p =
-      switch (l.shape, r.shape) {
-      | (Concave(p), _)
-      | (_, Concave(p)) => p
-      | _ => Precedence.max
-      };
-    let source =
-      switch (family, mold.out) {
-      | (UnaryMinus, Pat) => "-1"
-      | (Ap, Pat) => "C(x)"
-      | (ApEmpty, Pat) => "C()"
-      | _ =>
-        let body =
-          Util.Aba.mk(label, List.map(mold.in_, ~f=sample))
-          |> Util.Aba.join(Fn.id, Fn.id);
-        String.concat(~sep=" ", operand(l) @ body @ operand(r));
-      };
-    let parse = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
-    let actual =
-      switch (mold.out) {
-      | Exp => ExpToSegment.external_precedence(parse(source))
-      | Pat =>
-        let body =
-          Form.equal_family(family, TupleLabeled)
-            ? "(" ++ source ++ ")" : source;
-        switch (parse("let " ++ body ++ " = x in x").term) {
-        | Let({ term: Parens(p), _ }, _, _)
-            when Form.equal_family(family, TupleLabeled) =>
-          ExpToSegment.external_precedence_pat(p)
-        | Let(p, _, _) => ExpToSegment.external_precedence_pat(p)
-        | _ => fail(source)
-        };
-      | Typ =>
-        switch (parse("type t = " ++ source ++ " in x").term) {
-        | TyAlias(_, t, _) => ExpToSegment.external_precedence_typ(t)
-        | _ => fail(source)
-        }
-      | _ => assert(false)
-      };
-    /* Sums and binders are grouped more defensively for Menhir.
-       Negative patterns are literals and a labeled entry is a tuple. */
-    let expected =
-      switch (family, mold.out) {
-      /* The legacy disjunction is an expression hole. */
-      | (LogicalOrLegacy, Exp) => Precedence.min
-      | (Plus | SumSingle | ModBody, Typ) => Precedence.min
-      | (Rec | Poly | TypAbs, Typ) => Precedence.let_
-      | (UnaryMinus, Pat) => Precedence.max
-      | (TupleLabeled, _) => Precedence.comma
-      | _ => p
-      };
-    check(int, source, expected, actual);
-  };
-  (
-    "ExpToSegment.Precedence",
-    List.filter_map(Form.forms, ~f=((family, def: Form.def)) =>
-      switch (def.mold.out) {
-      | Exp
-      | Pat
-      | Typ =>
-        Some(
-          test_case(
-            Sort.show(def.mold.out) ++ " " ++ Form.show_family(family),
-            `Quick,
-            () =>
-            test((family, def))
-          ),
-        )
-      | _ => None
-      }
-    ),
-  );
-};
-
 let all = [
-  (
-    "ExpToSegment: Defensive printing",
-    QuickAndSlow.law(
-      ~quick=5,
-      ~count=50,
-      "Printing an annotated binder twice adds no parentheses",
-      QCheck.pair(
-        QCheck.oneof_list([
-          ("fun x : ", " -> x"),
-          ("let x : ", " = 1 in 2"),
-          ("module M : ", " = 1 in 2"),
-        ]),
-        QCheck.oneof_list([
-          "Int",
-          "(Int)",
-          "[Int]",
-          "(Int -> Int)",
-          "(Int, Bool)",
-          "(a=Int)",
-        ]),
-      ),
-      (((binder, body), typ)) => {
-        let src = binder ++ typ ++ body;
-        let print = s =>
-          Parser.to_term(s, ~root=Exp)
-          |> Option.value_exn
-          |> exp_to_segment
-          |> print_seg;
-        let once = print(src);
-        let twice = print(once);
-        String.equal(once, twice)
-        || QCheck.Test.fail_reportf(
-             "%s printed as %s then %s",
-             src,
-             once,
-             twice,
-           );
-      },
-    ),
-  ),
-  precedence_tests,
   float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,

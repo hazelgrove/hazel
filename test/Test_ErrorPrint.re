@@ -419,15 +419,15 @@ let tests = [
           let f = "let f : poly A -> poly X -> (A, X) = ? in typfun X -> ";
           reports(
             f ++ "((f@<X>, f@<Int>) : Bool)",
-            "inconsistent type ((poly X -> (X"
+            "inconsistent type (poly X -> (X"
             ++ tag
-            ++ ", X)), (poly X -> (Int, X)))$",
+            ++ ", X), poly X -> (Int, X))$",
           );
           reports(
             f ++ "((f@<Int>, f@<X>) : Bool)",
-            "inconsistent type ((poly X -> (Int, X)), (poly X -> (X"
+            "inconsistent type (poly X -> (Int, X), poly X -> (X"
             ++ tag
-            ++ ", X)))$",
+            ++ ", X))$",
           );
         },
       ),
@@ -435,9 +435,9 @@ let tests = [
         "a binding shadowed in several instances has one tag", `Quick, () =>
         reports(
           "let f : poly A -> poly X -> (A, X) = ? in typfun X -> typfun Y -> ((f@<X>, f@<Y>, f@<(X, Y)>) : Int)",
-          "inconsistent type ((poly X -> (X\\("
+          "inconsistent type (poly X -> (X\\("
           ++ tag
-          ++ "\\), X)), (poly X -> (Y, X)), (poly X -> ((X\\1, Y), X)))$",
+          ++ "\\), X), poly X -> (Y, X), poly X -> ((X\\1, Y), X))$",
         )
       ),
       test_case(
@@ -446,7 +446,7 @@ let tests = [
         () =>
         reports(
           "let f : poly A -> (A, poly X -> (A, X)) = ? in typfun X -> (f@<X> : Int)",
-          "inconsistent type (X, (poly X -> (X" ++ tag ++ ", X)))$",
+          "inconsistent type (X, poly X -> (X" ++ tag ++ ", X))$",
         )
       ),
       /* https://github.com/hazelgrove/hazel/issues/2478 */

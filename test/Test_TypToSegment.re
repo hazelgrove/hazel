@@ -762,8 +762,8 @@ let applied_tests = [
                 implicit_poly(typ("a -> a")),
               ),
             ),
-            "((poly a -> a -> a), (poly a -> a -> a))",
-            "((poly a -> a -> a), (poly a -> a -> a))",
+            "(poly a -> a -> a, poly a -> a -> a)",
+            "(poly a -> a -> a, poly a -> a -> a)",
           ),
         ],
         ~f=((ty, hidden, shown)) => {
