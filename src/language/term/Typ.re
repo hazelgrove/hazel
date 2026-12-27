@@ -48,57 +48,21 @@ let temp: term => t = term => {
 let unsettled: t = temp(Unknown(SynSwitch));
 
 let all_ids_temp = {
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, exp) =>
-    {
-      term: exp.term,
-      annotation: IdTagged.IdTag.temp(),
-    }
-    |> continue;
   /* One object stays one object, wherever the type holds it, and whenever.
      VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
-  let f_typ = (continue, ty) =>
+  let types = (f, continue, ty) =>
     ObjectTable.find_or_add(table, ty, () => f(continue, ty));
-  ty =>
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_label=f,
-      ~f_eq=_ => IdTagged.IdTag.temp(),
-      ty,
-    );
+  ty => TermTags.map(~types, _ => IdTagged.IdTag.temp(), map_term, ty);
 };
 
-let replace_temp = {
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, exp) =>
-    IdTagged.replace_temp(exp) |> continue;
-  ty =>
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=TypWalk.once(f),
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_label=f,
-      ~f_eq=IdTagged.IdTag.replace_temp,
-      ty,
-    );
-};
+let replace_temp = ty =>
+  TermTags.map(
+    ~types=TypWalk.once,
+    IdTagged.IdTag.replace_temp,
+    map_term,
+    ty,
+  );
 
 let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
   let seen = ref(Id.Set.empty);
