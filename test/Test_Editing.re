@@ -35,24 +35,37 @@ let default_settings = {
 /* An action reads its pre-state's statics. They are built anew each time:
  * their ids are the state's own, and two parses of one text differ in ids. */
 let statics_of =
-    (~settings: Language.CoreSettings.t, z: Zipper.t): CachedStatics.t =>
+    (~settings: Language.CoreSettings.t, ~root=Sort.Exp, z: Zipper.t)
+    : CachedStatics.t =>
   CachedStatics.init_from_term(
     ~settings,
     ~is_dynamic_term=true,
-    MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    MakeTerm.from_zip_for_sem(z, ~root).term,
   );
 
-let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
+let perform_one =
+    (
+      ~settings=default_settings,
+      ~root=Sort.Exp,
+      ~syntax=?,
+      ~statics=?,
+      a: Action.t,
+      z: Zipper.t,
+    ) =>
   Perform.go(
     ~settings,
-    ~statics=statics_of(~settings, z),
-    ~syntax=CachedSyntax.init(z),
+    ~statics=
+      Option.value_or_thunk(statics, ~default=() =>
+        statics_of(~settings, ~root, z)
+      ),
+    ~syntax=
+      Option.value_or_thunk(syntax, ~default=() => CachedSyntax.init(z)),
     a,
     {
       zipper: z,
       col_target: None,
     },
-    ~root=Exp,
+    ~root,
   );
 
 let perform =

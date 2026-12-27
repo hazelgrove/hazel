@@ -244,6 +244,7 @@ Known limits of probe and delimiter editing include these cases.
 - Deleting `)` in `^^probe(1 + 2) * 3` can leave an invocation that reloads as plain code.
 - Entering `let x = 1` before `.2 in x` can leave `1.` and `2` separate.
 - Typing `(` after `g` in `f(g) + h)` can leave a hole in the empty pair.
+- In nested annotations such as `(a : I + A)` and `(a:A ... b)`, the file and editor can assign a different sort to the operator.
 
 ## Performance Budgets
 
