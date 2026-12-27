@@ -884,6 +884,37 @@ let foreign_tests = {
       },
     ),
     test_case(
+      "foreign_modify reads, applies and writes back",
+      `Quick,
+      () => {
+        let modifying =
+          "let ^h = { type Model = ForeignRef; type Action = Int; type Expansion = Int; "
+          ++ "let init = foreign_new(1); "
+          ++ "let update = fun m -> fun a -> foreign_modify(m, fun n -> n + a); "
+          ++ "let view = fun m -> Pure(Text(\"h\")); "
+          ++ "let expand = fun m -> 0 "
+          ++ "} in ^^livelit(^h(ForeignRef((\"h0\", 1))))";
+        let model = UserLivelitEval.foreign_ref("f-mod", int(1));
+        switch (
+          UserLivelitEval.update_effects(
+            defined_value(modifying, "h"),
+            model,
+            int(4),
+          )
+        ) {
+        | Ok(_) => ()
+        | Error(err) => fail(err)
+        };
+        check(
+          option(P.dhexp_typ),
+          "1 + 4 stored",
+          Some(int(5)),
+          ForeignStore.find("f-mod"),
+        );
+        forget(["f-mod"]);
+      },
+    ),
+    test_case(
       "the worker's copy of the store is not a write",
       `Quick,
       () => {
