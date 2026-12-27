@@ -644,13 +644,16 @@ and gen_intro = (scope, t, fuel, st): string => {
         ? digit(st) : pick(quotable, st);
     Printf.sprintf("of_alfa_exp %s + %s end", operand(), operand());
   | Sum(_, constructors) =>
+    let option = Option.is_some(of_option(t));
     let told = written =>
-      Option.is_some(of_option(t))
-        ? gen_untold(scope, written, t, st) : written;
+      option ? gen_untold(scope, written, t, st) : written;
     switch (pick(meant(constructors), st)) {
     | (constructor, None) => told(constructor)
     | (constructor, Some(t)) =>
-      let argument = gen_for(scope, t, ~annotation=show(t), fuel - 1, st);
+      /* Some need not have an expected payload type to supply missing labels. */
+      let argument =
+        option
+          ? exp(t) : gen_for(scope, t, ~annotation=show(t), fuel - 1, st);
       told(constructor ++ "(" ++ argument ++ ")");
     };
   | Family(t1) =>
@@ -674,7 +677,7 @@ and gen_intro = (scope, t, fuel, st): string => {
   | Arrow(Void, _) when percent(80, st) =>
     let x = name(scope, Void, st);
     Printf.sprintf("(fun %s : Void -> case %s end)", x, x);
-  | Arrow(t1, Sum(_, constructors))
+  | Arrow(t1, Sum(_, constructors) as sum)
       when
         percent(40, st)
         && List.exists(meant(constructors), ~f=((_, t)) =>
@@ -682,7 +685,10 @@ and gen_intro = (scope, t, fuel, st): string => {
            ) =>
     /* A constructor without its argument */
     let takes = ((_, t)) => Option.exists(t, ~f=Poly.equal(t1));
-    fst(pick(List.filter(meant(constructors), ~f=takes), st));
+    let name = fst(pick(List.filter(meant(constructors), ~f=takes), st));
+    /* A bare Some has no argument to determine its type parameter. */
+    !scope.options.unknowns && Option.is_some(of_option(sum))
+      ? Printf.sprintf("%s@<%s>", name, show(t1)) : name;
   | Arrow(t1, t2) when fuel > 0 && percent(20, st) =>
     gen_partial_application(scope, t1, t2, fuel, st)
   | Arrow(t1, t2) =>
@@ -730,6 +736,21 @@ and gen_partial_application = (scope, t1, t2, fuel, st): string => {
   let exp = t => gen_exp(scope, t, fuel - 1, st);
   let other = gen_ty(scope, 0, st);
   switch (t1) {
+  /* A single name for the pair hides the value of the abstract type
+     from the body. Bind both arguments so the body can return it. */
+  | _ when !scope.options.unknowns && mentions(Poly.equal(Param), t1) =>
+    let x = name(scope, t1, st);
+    let inside = bind(scope, x, t1);
+    let y = name(~avoid=x, hide([x], inside), other, st);
+    let body = gen_exp(bind(inside, y, other), t2, fuel - 1, st);
+    let first = percent(50, st);
+    let pair = (a, b) => first ? a ++ ", " ++ b : b ++ ", " ++ a;
+    Printf.sprintf(
+      "(fun (%s) -> %s)(%s)",
+      pair(x ++ " : " ++ show(t1), y ++ " : " ++ show(other)),
+      body,
+      pair("_", exp(other)),
+    );
   | Labeled([(label, t1)])
       when !List.mem(["_", "?"], label, ~equal=String.equal) =>
     let given = String.equal(label, "b") ? "a" : "b";
@@ -1755,7 +1776,8 @@ and gen_two = (scope, part, types, st) => {
   let types = types @ [outer];
   let typ = named(scope, t, st);
   if (percent(30, st)) {
-    /* Without fuel no type is written in them. */
+    /* Even without fuel a value can carry an annotation. Only [alone]
+       sees the type names outside L. */
     let value = gen_exp(scope, t, 0, st);
     let of_module =
       Str.global_replace(
@@ -1765,8 +1787,8 @@ and gen_two = (scope, part, types, st) => {
     {
       types: "module L = { " ++ String.concat(~sep="; ", types) ++ " } in\n",
       typ: of_module(typ),
-      value: Printf.sprintf("(%s : %s)", value, of_module(typ)),
-      other: gen_exp(scope, t, 0, st),
+      value: Printf.sprintf("(%s : %s)", of_module(value), of_module(typ)),
+      other: of_module(gen_exp(scope, t, 0, st)),
       alone: written_out(types) ++ value,
     };
   } else {
