@@ -281,6 +281,29 @@ let tests = [
   (
     "Format reading",
     [
+      test_case(
+        "format a substitution missing its opening bracket",
+        `Quick,
+        () => {
+          let child = [
+            Piece.mk_tile(Form.classify_label(Drv(TPat), ["a"]), []),
+          ];
+          let seg = [
+            Piece.Tile({
+              id: Id.mk(),
+              form: Compound(Subst),
+              sort: Drv(Typ),
+              shards: [1, 2],
+              children: [child],
+            }),
+          ];
+          switch (PrettySegment.try_prettify(seg)) {
+          | None => fail("refused a partial substitution")
+          | Some(out) =>
+            check(bool, "same shards", true, Segment.equal(seg, out))
+          };
+        },
+      ),
       example(
         ~expected="case x\n| 1 => 2 + 3\n 4",
         "missing end",

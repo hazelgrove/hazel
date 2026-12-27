@@ -1043,6 +1043,8 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
+  | _ when !Tile.is_complete(t) => fallback()
+
   /* Generic multi-keyword tile: interleave shards and children with Break.
      Children get Nest so multi-line children indent relative to keywords. */
   | _ =>
