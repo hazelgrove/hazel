@@ -63,10 +63,10 @@ type what_shows =
 
 /* How an implicit `poly` (ImplicitQuantification) shows, for every view of
    a type (this overrides [settings.show_implicit_quantifiers]):
-   - with the "Implicit quantifiers" setting off, an outermost one is
-     left out (ImplicitQuantification.leave_out_poly), so that a definition's
-     type reads as written;
-   - with it on, an outermost one is shown dimmed, before the type as written;
+   - without [polys], an outermost one is left out
+     (ImplicitQuantification.leave_out_poly), so that a definition's type reads
+     as written;
+   - with [polys], an outermost one is shown dimmed, before the type as written;
    - nested ones are always shown, as ordinary `poly`s: hiding one would
      show a different type.
    Without a ctx there is no saying what the rest means: the whole type shows.
@@ -74,14 +74,14 @@ type what_shows =
    parameters of its type. Nobody wrote that either, and it is hidden alike. */
 let what_shows =
     (
-      ~globals: Globals.t,
+      ~polys: bool,
       ~of_constructor: bool,
       ctx: option(Language.Ctx.t),
       typ: Language.Typ.t,
     )
     : what_shows => {
   let typ = Language.Typ.as_displayed(typ);
-  if (globals.settings.core.show_implicit_quantifiers) {
+  if (polys) {
     switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
     | Some((tp, _)) => Poly_dimmed(Language.TPat.tyvars_of(tp), typ)
     | None => Whole(typ)
@@ -114,11 +114,22 @@ type own_typ = {
   of_constructor: bool,
 };
 
+/* Whether the "Implicit quantifiers" setting is on. */
+let shows_polys = (globals: Globals.t): bool =>
+  globals.settings.core.show_implicit_quantifiers;
+
 let names_beside = (~globals, ctx, typs: list(own_typ)): Language.Typ.names =>
   Language.Typ.names_beside(
     ctx,
     List.map(typs, ~f=({ typ, of_constructor }) =>
-      shown_typ(what_shows(~globals, ~of_constructor, Some(ctx), typ))
+      shown_typ(
+        what_shows(
+          ~polys=shows_polys(globals),
+          ~of_constructor,
+          Some(ctx),
+          typ,
+        ),
+      )
     ),
   );
 
@@ -195,12 +206,17 @@ let view_typ =
     ...settings,
     show_implicit_quantifiers: true,
   };
-  let shown = what_shows(~globals, ~of_constructor, ctx, typ);
+  let polys =
+    shows_polys(globals)
+    || Option.exists(Option.both(ctx, together), ~f=((ctx, together)) =>
+         ErrorPrint.Print.reads_alike(ctx, together)
+       );
+  let shown = what_shows(~polys, ~of_constructor, ctx, typ);
   let plain = (~left_out=[], ~part=Fn.id, plain_typ) =>
     switch (ctx) {
     | Some(ctx) =>
       let shown_here = ty =>
-        what_shows(~globals, ~of_constructor=false, Some(ctx), ty);
+        what_shows(~polys, ~of_constructor=false, Some(ctx), ty);
       let together =
         switch (together) {
         | None => [shown_typ(shown)]

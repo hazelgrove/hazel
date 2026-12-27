@@ -64,8 +64,8 @@ let says = (code, expected) =>
 
 /* One body under two `poly`s of its variables, which may bind more, in any order;
    the first can be a written one. The second type can have a `?` for what follows
-   the variables. And whether the first is the expected type. */
-let gen_reading_the_same: QCheck.Gen.t((bool, Typ.t, Typ.t)) =
+   the variables. */
+let gen_reading_the_same: QCheck.Gen.t((Typ.t, Typ.t)) =
   QCheck.Gen.(
     let var = x => Typ.temp(Var(TyVar.of_written(x)));
     let arrow = (t1, t2) => Typ.temp(Arrow(t1, t2));
@@ -95,10 +95,15 @@ let gen_reading_the_same: QCheck.Gen.t((bool, Typ.t, Typ.t)) =
     let* t1 = poly(~written, last);
     let* unknown = bool;
     let+ t2 =
-      poly(~written=false, unknown ? Typ.temp(Unknown(Internal)) : last)
-    and+ expected = bool;
-    (expected, t1, t2)
+      poly(~written=false, unknown ? Typ.temp(Unknown(Internal)) : last);
+    (t1, t2)
   );
+
+/* Two different types in one message never have the same text. */
+let have_different_texts = ((t1: Typ.t, t2: Typ.t)): bool => {
+  let text = ErrorPrint.Print.typ_among(Ctx.empty, [t1, t2]);
+  Typ.fast_equal(t1, t2) || !String.equal(text(t1), text(t2));
+};
 
 /* A tag naming the site of a binding, as a pattern for [reports]. */
 let tag = "~[0-9a-f][0-9a-f][0-9a-f]";
@@ -735,7 +740,7 @@ let tests = [
           );
           says(
             "module M : { let f : poly a, b -> a -> a } = { let f = fun (x : a) -> x } in M",
-            "Expecting type poly a, b -> a -> a but got inconsistent type a -> a",
+            "Expecting type poly a, b -> a -> a but got inconsistent type poly a -> a -> a",
           );
           /* Not of an item: here `a` is the one that the value's `typfun` binds. */
           says(
@@ -750,97 +755,52 @@ let tests = [
         },
       ),
       test_case(
-        "types that read the same take their type arguments in another order",
+        "types that would read the same without their implicit polys show them",
         `Quick,
         () => {
-          let swapped = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = ? in g) in ";
-          let orders = (code, types, orders) =>
-            says(
-              swapped ++ code,
-              "Expecting type "
-              ++ types
-              ++ "; expecting the type arguments in the order "
-              ++ orders,
-            );
-          orders(
-            "type a = Int in let h : (b, c) -> (c, b) = f in h",
-            "(b, c) -> (c, b) but got inconsistent type (b, a') -> (a', b)",
-            "<b, c>, got <c, b>",
-          );
-          orders(
-            "let h : (b, a) -> (a, ?) = f in h",
-            "(b, a) -> (a, ?) but got inconsistent type (b, a) -> (a, b)",
-            "<b, a>, got <a, b>",
-          );
-          orders(
-            "let h : poly b, a -> (b, a) -> (a, b) = f in h",
-            "poly b, a -> (b, a) -> (a, b) but got inconsistent type (b, a) -> (a, b)",
-            "<b, a>, got <a, b>",
+          let f = "let f : poly a, b -> (b, a) -> (a, b) = fun (x, y) -> (y, x) in ";
+          says(
+            "let f : (a, b) -> (b, a) -> a = ? in let g : (b, a) -> (a, b) -> a = f in g",
+            "Expecting type (b, a) -> (a, b) -> a but got inconsistent type (a, b) -> (b, a) -> a",
           );
           says(
-            swapped ++ "let k : (a, b) -> (b, a) = ? in [f, 1, k]",
-            "Expecting elements to have consistent types but got types: (b, a) -> (a, b), Int, (a, b) -> (b, a); they take the type arguments in different orders, <a, b> and <b, a>",
+            f ++ "let h : (b, a) -> (a, b) = f in h",
+            "Expecting type poly b, a -> (b, a) -> (a, b) but got inconsistent type poly a, b -> (b, a) -> (a, b)",
           );
-        },
-      ),
-      test_case(
-        "types that read the same take another number of type arguments",
-        `Quick,
-        () => {
+          let swapped = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = ? in g) in ";
+          says(
+            swapped ++ "let h : (b, a) -> (a, b) = f in h",
+            "Expecting type poly b, a -> (b, a) -> (a, b) but got inconsistent type poly a, b -> (b, a) -> (a, b)",
+          );
+          says(
+            swapped ++ "let k : (b, a) -> (a, b) = ? in [f, 1, k]",
+            "Expecting elements to have consistent types but got types: poly a, b -> (b, a) -> (a, b), Int, poly b, a -> (b, a) -> (a, b)",
+          );
           says(
             "let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = ? in g) in let w : poly t -> t -> t = ? in [f, fun (x : Int) -> x, w]",
-            "Expecting elements to have consistent types but got types: Int -> Int, Int -> Int, poly t -> t -> t; they take 1, 0 and 1 type arguments",
+            "Expecting elements to have consistent types but got types: poly a -> Int -> Int, Int -> Int, poly t -> t -> t",
           );
           says(
             "let g : Int -> Int = ? in module N : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { type Const(x, y) = x; let f = g } in N",
-            "Expecting type Int -> Int but got inconsistent type Int -> Int; expecting 1 type argument, got 0",
+            "Expecting type poly a -> Int -> Int but got inconsistent type Int -> Int",
           );
           /* Nothing quantifies the variables of an annotation in a pattern. */
           check_has(
             "let id : a -> a = fun x -> x in case id | (k : a -> a) => 1 end",
-            "Expecting type a -> a but got inconsistent type a -> a; expecting 1 type argument, got 0",
+            "Expecting type poly a -> a -> a but got inconsistent type a -> a",
           );
         },
       ),
       QCheck_alcotest.to_alcotest(
         ~speed_level=`Quick,
         QCheck.Test.make(
-          ~name="two types that read the same and do not fit are told apart",
+          ~name="two different types in one message never have the same text",
           ~count=300,
           QCheck.make(
-            ~print=((_, t1, t2)) => Typ.show(t1) ++ "\n" ++ Typ.show(t2),
+            ~print=((t1, t2)) => Typ.show(t1) ++ "\n" ++ Typ.show(t2),
             gen_reading_the_same,
           ),
-          ((expected, t1, t2)) => {
-            let ctx = Ctx.empty;
-            let (ana, tys) =
-              expected ? (Some(t1), [t2]) : (None, [t1, t2]);
-            switch (
-              Typ.meet(ctx, t1, t2),
-              ImplicitQuantification.unsaid_message(ctx, ~ana?, tys),
-            ) {
-            | (Some(_), said) => Option.is_none(said)
-            | (None, None) => false
-            | (None, Some(parts)) =>
-              /* The orders, or the numbers. */
-              let two =
-                List.concat_map(
-                  parts,
-                  ~f=
-                    fun
-                    | Message.Code(order) => [order]
-                    | Text(text) =>
-                      List.filter(
-                        String.split_on_chars(text, ~on=[' ', ',']), ~f=word =>
-                        Option.is_some(Int.of_string_opt(word))
-                      )
-                    | Label(_)
-                    | Typ(_) => [],
-                );
-              List.length(two) == 2
-              && !List.contains_dup(two, ~compare=String.compare);
-            };
-          },
+          have_different_texts,
         ),
       ),
       test_case(

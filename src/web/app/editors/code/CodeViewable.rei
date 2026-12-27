@@ -31,8 +31,10 @@ type own_typ = {
 let names_beside:
   (~globals: Globals.t, Language.Ctx.t, list(own_typ)) => Language.Typ.names;
 /* View a type without an outermost implicit `poly`, or, with the "Implicit
-   quantifiers" setting on, with it dimmed before the type. This decides it for
-   the type and for those it is shown with, which are given whole.
+   quantifiers" setting on or where two types shown together would read the same
+   without (ErrorPrint.Print.reads_alike), with it dimmed before the type. This
+   decides it for the type and for those it is shown with, which are given
+   whole.
 
    Where [~ctx] is in scope, among the types shown with it ([~together], by
    default just itself) and near it ([~beside]), a type variable whose written

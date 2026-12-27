@@ -456,7 +456,7 @@ let tests = (
       },
     ),
     test_case(
-      "an error between types that read the same says what differs, unless the polys show",
+      "an error between types that would read the same shows their polys, dimmed",
       `Quick,
       () => {
         let shown = (show_implicit_quantifiers, src) =>
@@ -466,14 +466,17 @@ let tests = (
               find_exp_info(src, ~f=info => !List.is_empty(info.marks)),
             ),
           );
-        let swapped = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = ? in g) in type a = Int in let h : (b, c) -> (c, b) = f in h";
+        let swapped = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = ? in g) in let h : (b, a) -> (a, b) = f in h";
+        let orders = ": poly a, b -> ( b , a ) -> ( a , b ) inconsistent with expected type poly b, a -> ( b , a ) -> ( a , b )";
         let dropped = "let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = ? in g) in ";
-        let numbers = " have inconsistent types: Int -> Int , Int -> Int ; they take 1 and 0 type arguments";
+        let numbers = " have inconsistent types: poly a -> Int -> Int , Int -> Int";
         List.iter(
           [
+            (swapped, orders),
+            /* One that is written shows as it is. */
             (
-              swapped,
-              ": ( b , a ' ) -> ( a ' , b ) inconsistent with expected type ( b , c ) -> ( c , b ) ; expecting the type arguments in the order <b, c> , got <c, b>",
+              "let f : poly a, b -> (b, a) -> (a, b) = fun (x, y) -> (y, x) in let h : (b, a) -> (a, b) = f in h",
+              ": poly a , b -> ( b , a ) -> ( a , b ) inconsistent with expected type poly b, a -> ( b , a ) -> ( a , b )",
             ),
             (dropped ++ "[f, fun (x : Int) -> x]", "Elements" ++ numbers),
             (
@@ -486,7 +489,7 @@ let tests = (
             ),
             (
               "module M : { let f : poly a, b -> a -> a } = { let f = fun (x : a) -> x } in M",
-              ": a -> a inconsistent with expected type poly a , b -> a -> a",
+              ": poly a -> a -> a inconsistent with expected type poly a , b -> a -> a",
             ),
           ],
           ~f=((src, expected)) =>
@@ -494,8 +497,8 @@ let tests = (
         );
         check(
           string,
-          "with the setting on",
-          ": poly a, b -> ( b , a ) -> ( a , b ) inconsistent with expected type poly b, c -> ( b , c ) -> ( c , b )",
+          "as with the setting on",
+          orders,
           shown(true, swapped),
         );
       },
