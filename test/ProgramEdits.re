@@ -196,11 +196,52 @@ type place =
   /* of a type application */
   | Type_argument;
 
+/* List nodes carry a type that was never written. Visit just the operands
+   there, including any annotations they contain. */
+let rec operands = (~f_typ=?, ~f_label=?, continue, e: Exp.t): Exp.t => {
+  let go = e =>
+    Exp.map_term(~f_exp=operands(~f_typ?, ~f_label?), ~f_typ?, ~f_label?, e);
+  switch (e.term) {
+  | ListLit((es, t)) => {
+      ...e,
+      term: ListLit((List.map(es, ~f=go), t)),
+    }
+  | Cons(a, b, t) => {
+      ...e,
+      term: Cons(go(a), go(b), t),
+    }
+  | ListConcat(a, b, t) => {
+      ...e,
+      term: ListConcat(go(a), go(b), t),
+    }
+  | _ => continue(e)
+  };
+};
+
 let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
   at_place(
     index,
     is_here => {
-      let f_typ = change_if(is_here, apply_change(change));
+      /* The ordinary map visits constructor names as type variables
+         for id renaming. Only their payloads are types here. */
+      let rec f_typ = (continue, t: Typ.t) => {
+        let parts = (t: Typ.t): Typ.t =>
+          switch (t.term) {
+          | Sum(entries) => {
+              ...t,
+              term:
+                Sum(
+                  ConstructorMap.map_preserving(
+                    TermBase.Typ.map_term(~f_exp=operands(~f_typ), ~f_typ),
+                    entries,
+                  ),
+                ),
+            }
+          | _ => continue(t)
+          };
+        change_if(is_here, apply_change(change), parts, t);
+      };
+      let f_exp = operands(~f_typ);
       let rec definitions = (e: Exp.t): Exp.t => {
         let with_term = (term: Exp.term): Exp.t => {
           ...e,
@@ -209,7 +250,11 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
         switch (e.term) {
         | Let(p, def, body) =>
           with_term(
-            Let(TermBase.Pat.map_term(~f_typ, p), def, definitions(body)),
+            Let(
+              TermBase.Pat.map_term(~f_exp, ~f_typ, p),
+              def,
+              definitions(body),
+            ),
           )
         | TyAlias(p, t, body) =>
           with_term(TyAlias(p, t, definitions(body)))
@@ -224,14 +269,14 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
         switch (e.term) {
         | TypAp(f, t) => {
             ...e,
-            term: TypAp(f, TermBase.Typ.map_term(~f_typ, t)),
+            term: TypAp(f, TermBase.Typ.map_term(~f_exp, ~f_typ, t)),
           }
         /* No other form applies a type function. */
         | _ => e
         };
       };
       switch (place) {
-      | Any_type => Exp.map_term(~f_typ, exp)
+      | Any_type => Exp.map_term(~f_exp, ~f_typ, exp)
       | Annotation => definitions(exp)
       | Type_argument => Exp.map_term(~f_exp=type_argument, exp)
       };
@@ -242,42 +287,40 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
    the same, but the expression no longer names M, which a probe there
    captures. */
 let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
-  let types = ref([]);
-  let f_exp = (continue, e: Exp.t) => {
-    switch (e.term) {
-    | ModuleExp({ term: Var(m), _ }, { term: Module(items), _ }, _) =>
-      List.iter(items, ~f=(item: Mod.t) =>
-        switch (item.term) {
-        | ModType({ term: Var(name), _ }, t) =>
-          types := [((m, TyVar.written(name)), t), ...types^]
-        /* Only these give a type a name in a module, as the generator writes
-           them. */
-        | _ => ()
-        }
-      )
-    /* Only a module that is defined has a name to read its types by. */
+  /* Use the same binding as jump-to-definition, including under a
+     signature or shadowing. Only closed definitions can travel safely. */
+  let types = ref(Id.Map.empty);
+  let f_mod = (continue, item: Mod.t) => {
+    switch (item.term) {
+    | ModType(p, t) when List.is_empty(Typ.free_vars(t)) =>
+      types := Id.Map.set(types^, ~key=TPat.rep_id(p), ~data=t)
     | _ => ()
     };
-    continue(e);
+    continue(item);
   };
-  ignore(Exp.map_term(~f_exp, exp));
+  ignore(Exp.map_term(~f_mod, exp));
+  let statics = lazy(fst(StandaloneProgram.statics_and_elab(exp)));
   let meant = (t: Typ.t): option(Typ.t) =>
     switch (t.term) {
-    | ProdProjection({ term: Var(m), _ }, label) =>
-      List.find_map(types^, ~f=(((m', name), meant)) =>
-        String.equal(TyVar.written(m), m')
-        && Option.equal(String.equal, Label.name(label), Some(name))
-          ? Some({
-              ...t,
-              term: Exp.replace_all_ids_typ(meant).term,
-            })
-          : None
-      )
-    /* Every other type is no such name, though one may be in it. */
+    | ProdProjection({ term: Var(_), _ }, _) =>
+      let map = Lazy.force(statics);
+      Statics.Map.lookup(Typ.rep_id(t), map)
+      |> Option.bind(~f=Statics.Map.binding_site_of(map))
+      |> Option.bind(~f=Id.Map.find(types^))
+      |> Option.map(~f=ty =>
+           {
+             ...t,
+             term: Exp.replace_all_ids_typ(ty).term,
+           }
+         );
     | _ => None
     };
-  at_place(index, is_here =>
-    Exp.map_term(~f_typ=change_if(is_here, meant), exp)
+  at_place(
+    index,
+    is_here => {
+      let f_typ = change_if(is_here, meant);
+      Exp.map_term(~f_exp=operands(~f_typ), ~f_typ, exp);
+    },
   );
 };
 
@@ -354,7 +397,8 @@ let edit_label = (index, label: Label.term, exp: Exp.t): option(Exp.t) =>
               ...l,
               term: label,
             });
-      Exp.map_term(~f_label=change_if(is_here, change), exp);
+      let f_label = change_if(is_here, change);
+      Exp.map_term(~f_exp=operands(~f_label), ~f_label, exp);
     },
   );
 
@@ -374,8 +418,8 @@ let bound_names = (exp: Exp.t): list(string) => {
   List.rev(names^);
 };
 
-let nth_name = (index, exp: Exp.t): option(string) =>
-  switch (bound_names(exp)) {
+let nth_name = (index, names): option(string) =>
+  switch (names) {
   | [] => None
   | names => List.nth(names, index mod List.length(names))
   };
@@ -383,10 +427,14 @@ let nth_name = (index, exp: Exp.t): option(string) =>
 /* A variable renamed to a name that is new, with its uses, in quotations and as
    a member of a module too, or only where it is bound. If several variables
    have the name, all are renamed. */
-let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) =>
-  nth_name(index, exp)
+let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) => {
+  let names = bound_names(exp);
+  nth_name(index, names)
   |> Option.map(~f=from => {
-       let to_ = from ++ "r";
+       let taken = names @ Exp.free_vars(exp);
+       let rec fresh = x =>
+         List.mem(taken, x, ~equal=String.equal) ? fresh(x ++ "r") : x;
+       let to_ = fresh(from ++ "r");
        let is = String.equal(from);
        let f_pat = (continue, p: Pat.t): Pat.t =>
          switch (p.term) {
@@ -430,6 +478,7 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) =>
          };
        Exp.map_term(~f_pat, ~f_exp, ~f_label, exp);
      });
+};
 
 /* If `e` is a definition or a test with what follows it: how to put something
    else after it, and what follows */
@@ -457,12 +506,16 @@ let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
 /* A number defined after some definition, under a new name or, with `shadows`,
    under one that is already bound somewhere, which it then may shadow */
 let add_definition = (index, ~shadows: bool, exp: Exp.t): option(Exp.t) => {
+  let names = bound_names(exp);
+  let taken = lazy(names @ Exp.free_vars(exp));
+  let rec fresh = n => {
+    let x = "n" ++ Int.to_string(n) ++ "new";
+    List.mem(Lazy.force(taken), x, ~equal=String.equal) ? fresh(n + 1) : x;
+  };
   let name =
-    (shadows ? nth_name(index, exp) : None)
-    |> Option.value(
-         ~default=
-           "n" ++ Int.to_string(List.length(bound_names(exp))) ++ "new",
-       );
+    shadows && !List.is_empty(names)
+      ? List.nth_exn(names, index mod List.length(names))
+      : fresh(List.length(names));
   let added = body =>
     Exp.fresh(
       Let(

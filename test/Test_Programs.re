@@ -94,6 +94,67 @@ let test_edited_ids = () =>
     },
   );
 
+/* Check the set of edits, independent of the order of the walk. */
+let edits_reach = (src, edit, expected) => {
+  let exp = Programs.parse(src);
+  let sorted = List.sort(~compare=String.compare);
+  let actual =
+    List.init(List.length(expected), ~f=i =>
+      Programs.show(ProgramEdits.apply(edit(i), exp))
+    );
+  Alcotest.(check(list(string)))(
+    src,
+    sorted(List.map(expected, ~f=s => Programs.show(Programs.parse(s)))),
+    sorted(actual),
+  );
+};
+
+let test_spell_out = () => {
+  let first = "module M = { type T = Int } in let x = (1 : ";
+  let second = ") in module M = { type T = String } in (x, (\"s\" : ";
+  let src = (a, b) => first ++ a ++ second ++ b ++ "))";
+  let spell = i => ProgramEdits.Spell_out(i);
+  edits_reach(
+    src("M.T", "M.T"),
+    spell,
+    [src("Int", "M.T"), src("M.T", "String")],
+  );
+  let signed = "module M : { type T = Int } = { type T = Int } in ";
+  edits_reach(signed ++ "(1 : M.T)", spell, [signed ++ "(1 : Int)"]);
+  let local = "module M = { type U = Int; type T = U } in (1 : M.T)";
+  edits_reach(local, spell, [local]);
+};
+
+let test_written_types = () => {
+  let exp = Programs.parse("([1], 2 :: [], [] @ [])");
+  let write = i => ProgramEdits.Type(i, Write("String"), Any_type);
+  List.iter([write(0), Label(0, Label("a"))], ~f=edit =>
+    Alcotest.(check(bool))(
+      ProgramEdits.show(edit),
+      true,
+      Exp.fast_equal_with_annotations(exp, ProgramEdits.apply(edit, exp)),
+    )
+  );
+  edits_reach(
+    "type S = + A(Int) + B in 1",
+    write,
+    ["type S = String in 1", "type S = + A(String) + B in 1"],
+  );
+};
+
+let test_fresh_names = () => {
+  edits_reach(
+    "let x = 1 in let xr = 2 in (x, xr)",
+    _ => ProgramEdits.Rename(1, true),
+    ["let xrr = 1 in let xr = 2 in (xrr, xr)"],
+  );
+  edits_reach(
+    "let n1new = 1 in n1new",
+    _ => ProgramEdits.Add(0, false),
+    ["let n1new = 1 in let n2new = 5 in n1new"],
+  );
+};
+
 let tests = (
   "Programs",
   [
@@ -121,6 +182,17 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "A type spelled out comes from the module in scope",
+      `Quick,
+      test_spell_out,
+    ),
+    Alcotest.test_case(
+      "Type edits reach only written types",
+      `Quick,
+      test_written_types,
+    ),
+    Alcotest.test_case("New names are fresh", `Quick, test_fresh_names),
     ...promise_law,
   ],
 );
