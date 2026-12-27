@@ -3808,7 +3808,9 @@ and uexp_to_info_map_core =
     | Entries(_)
     | NoTuple => lift_into_singleton(l1, ana_ty, m)
     };
-  // So for performance reasons we'll just do it here.
+  /* An unknown expectation asks for no labels. Avoid opening the result
+     type at every let around a module's tuple of exports. */
+  | None when Typ.is_unknown(ana) => default_case()
   | None =>
     /* The value does not get the labels of ana as the program runs. If it does
        not have them, or has one where ana says that there is none, the cast
