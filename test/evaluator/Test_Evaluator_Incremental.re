@@ -2585,12 +2585,21 @@ let qcheck_dependencies = {
         );
       };
       let agrees = agrees_on(clean, now, current);
-      /* Independent environments rarely differ in just one ascription.
+      /* Independent environments rarely differ in just one flag or type.
          Keep the source and every other binding fixed. */
-      let agrees_on_types =
+      let agrees_on_bindings =
         Util.Maps.StringMap.for_alli(
           clean,
           ~f=(~key, ~data) => {
+            let dirty =
+              Util.Maps.StringMap.set(
+                clean,
+                ~key,
+                ~data={
+                  ...data,
+                  flag: Dirty,
+                },
+              );
             let ascribed = t =>
               Util.Maps.StringMap.set(
                 clean,
@@ -2601,10 +2610,11 @@ let qcheck_dependencies = {
                 },
               );
             let before = ascribed(Int);
-            let prev = cache(before, previous);
-            agrees_on(before, before, previous, prev)
-            && agrees_on(before, ascribed(String), previous, prev)
-            && agrees_on(before, ascribed(String), List.rev(previous), prev);
+            let typed = cache(before, previous);
+            agrees_on(clean, dirty, previous, prev)
+            && agrees_on(before, before, previous, typed)
+            && agrees_on(before, ascribed(String), previous, typed)
+            && agrees_on(before, ascribed(String), List.rev(previous), typed);
           },
         );
       let skip = prev =>
@@ -2632,7 +2642,7 @@ let qcheck_dependencies = {
         && agrees(carried)
         && agrees(carried_again)
         && agrees(add_reused(id, entry, empty))
-        && agrees_on_types
+        && agrees_on_bindings
       };
     },
   );
