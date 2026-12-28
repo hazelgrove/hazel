@@ -1637,6 +1637,8 @@ let kept_promises =
       "{type T = (a == [Int])}",
       "{type T = (a @ a @ ( ))}",
       "{type T = (a @ {let x:Int})}",
+      /* A type after a colon is already at type sort. */
+      "{type x ?:Bool",
       "1:{let x:(? && rec t -> t)}",
       "1:{module N:(a @ a.b)}",
       "1:{type T=(a @ ( ))}",

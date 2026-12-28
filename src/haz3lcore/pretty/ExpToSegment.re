@@ -850,12 +850,12 @@ let rec last_pieces = (typ: Typ.t): option((IdTagged.IdTag.t, list(Any.t))) =>
 /* After a term's operator a module returns to expressions. A right
    operand that still contains type syntax (`rec t -> t`, or the path
    `a.b` read at type sort) needs the type's delimiters. */
-let carries_type = (piece: Any.t): bool => {
+let carries_type = (exp: Exp.t): bool => {
   let found = ref(false);
   /* Only the pieces of a hole: an ascription on an expression also
      mentions a type, but there it belongs. */
-  let _: Any.t =
-    Any.map_term(
+  let _: Exp.t =
+    Exp.map_term(
       ~f_any=
         (continue, piece) =>
           switch (piece) {
@@ -865,7 +865,7 @@ let carries_type = (piece: Any.t): bool => {
             piece;
           | _ => found^ ? piece : continue(piece)
           },
-      piece,
+      exp,
     );
   found^;
 };
@@ -875,7 +875,9 @@ let needs_item_parens = (typ: Typ.t): bool =>
   Option.exists(last_pieces(typ), ~f=((ann, pieces)) =>
     reads_as_items(ann, pieces)
     || operator_ends_type(ann, pieces)
-    && List.exists(List.drop(pieces, 1), ~f=carries_type)
+    && List.exists(List.drop(pieces, 1), ~f=piece =>
+         Option.exists(Any.is_exp(piece), ~f=carries_type)
+       )
   );
 
 /* Parens around a piece, whatever binds in it. Sorts without parens stay as
