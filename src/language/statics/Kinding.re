@@ -295,7 +295,9 @@ and judge_form = (scope, ctx, ty) => {
           rewrap(
             Rec(
               tp,
-              recursive_body_in(scope, abstract, tp, [], typ_kind, body),
+              snd(
+                recursive_body_in(scope, abstract, tp, [], typ_kind, body),
+              ),
             ),
           );
         }),
@@ -364,16 +366,23 @@ and recursive_body_in = (scope, ctx, tp, params, typ_kind, body) => {
         Typ.bind_named(ctx, ~name, ~typ_kind, tp, Singleton(typ));
       | None => ctx
       };
-    check(
-      {
-        ...scope,
-        recursion: Some(recursion),
-      },
-      ctx,
+    /* Bind this same first definition when recording errors. In
+       S = S(_)(_, _), the recovered hole would hide the arity error. */
+    (
+      first,
+      check(
+        {
+          ...scope,
+          recursion: Some(recursion),
+        },
+        ctx,
+      ),
     );
   };
   switch (scope.recursion) {
-  | Some({ is_first: true, _ } as recursion) => first_in(scope, recursion)
+  | Some({ is_first: true, _ } as recursion) =>
+    let first = first_in(scope, recursion);
+    (first, first);
   | Some({ is_first: false, _ } as recursion) => again_in(scope, recursion)
   | None =>
     /* What is found in one of the two holds in that one only. */
@@ -395,7 +404,7 @@ and recursive_body_in = (scope, ctx, tp, params, typ_kind, body) => {
             is_first: false,
           },
         )
-      : first;
+      : (first, first);
   };
 }
 /* What stands for a judged type where a proper type must be. */

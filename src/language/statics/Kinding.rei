@@ -25,8 +25,9 @@ let projection:
   (~at: IdTagged.IdTag.t, ~forms: Typ.normal_forms, Ctx.t, Typ.t, Label.t) =>
   (TypKind.t, Typ.t, list(Id.t));
 
-/* The judged definition of an alias or rec type. Its binder is
-   abstract in ctx, and its parameters are in scope there. */
+/* The definition to bind inside an alias or rec type, and the checked
+   definition for its uses. The binder is abstract in ctx, with its
+   parameters in scope. */
 let recursive_body:
   (
     ~forms: Typ.normal_forms=?,
@@ -36,7 +37,7 @@ let recursive_body:
     TypKind.t,
     Typ.t
   ) =>
-  Typ.t;
+  (Typ.t, Typ.t);
 
 /* [ty] with every ill-kinded type application replaced by `?`, so a kind
    error marked where it is written does not cascade into a type mismatch

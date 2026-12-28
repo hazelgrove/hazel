@@ -7272,9 +7272,16 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
   fast_equal(a, b) || Option.exists(found_meet(ctx, a, b), ~f=is_both);
 
 let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
-  Option.map(found_meet(~labels_known?, ctx, ty1, ty2), ~f=({ ty, _ }: met) =>
-    without_positions(ctx, ty)
-  );
+  switch (found_meet(~labels_known?, ctx, ty1, ty2)) {
+  | None => None
+  | Some({ ty, _ }) =>
+    /* Only a type built by the comparison can contain its private
+       projections. A returned operand needs no traversal. */
+    Some(
+      phys_equal(ty, ty1) || phys_equal(ty, ty2)
+        ? ty : without_positions(ctx, ty),
+    )
+  };
 
 let has_synswitch =
   somewhere(ty =>

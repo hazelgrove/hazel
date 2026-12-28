@@ -5818,7 +5818,7 @@ and resolved_utyp_to_info_map_once =
       /* As for an alias (TypeDecl.resolve), a sibling's type can be
          demanded inside the definition. Only expose the judged body. */
       let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
-      let body =
+      let (inside, body) =
         Kinding.recursive_body(
           ~forms=seen.forms,
           abstract,
@@ -5835,7 +5835,7 @@ and resolved_utyp_to_info_map_once =
           TPat.unwrap_parens(utpat),
           Singleton({
             ...utyp,
-            term: Rec(utpat, body),
+            term: Rec(utpat, inside),
           }),
         );
       let m =
