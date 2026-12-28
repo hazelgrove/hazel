@@ -1106,19 +1106,10 @@ let comparison = (~speed_level, ~count, name, cases, holds) =>
   };
 
 /* [always]: the types are of one family, where statics needs no limit, so that
-   it finds what the reference does even where that gave up. [at_least]: an entry
-   of a parameter counts as all of it (Typ.usage), so two types that are the same
-   can be told apart. [exactly]: the two are one type, which statics is to know. */
+   it finds what the reference does even where that gave up. [exactly]: the
+   two are one type, which statics is to know. */
 let agrees =
-    (
-      ~speed_level=`Quick,
-      ~count=8,
-      ~always=false,
-      ~at_least=false,
-      ~exactly=false,
-      name,
-      gen,
-    ) => {
+    (~speed_level=`Quick, ~count=8, ~always=false, ~exactly=false, name, gen) => {
   /* A wrong meet mostly shows near its top. The slow run looks further. */
   let limit = Poly.equal(speed_level, `Slow) ? 300 : 60;
   comparison(
@@ -1135,13 +1126,21 @@ let agrees =
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
           QCheck.Test.fail_report("the answer depends on the order");
         };
+        if (exactly
+            && !(
+                 Typ.equal_up_to_aliases(ctx, left, right)
+                 && Typ.equal_up_to_aliases(ctx, right, left)
+               )) {
+          QCheck.Test.fail_report(
+            "the spelling of a type changed its equality",
+          );
+        };
         let same = reference(case);
         /* The first says as much as the second if it is their meet. Statics can
            miss that where the two are so at these arguments only. */
         let precise = (l, r) => {
           let written = Typ.is_more_precise(ctx, l, r);
           if (Poly.equal(same, Same)
-              && !at_least
               && (written || exactly)
               && !Bool.equal(written, is_meet(ctx, l, r, l))) {
             QCheck.Test.fail_reportf(
@@ -1157,7 +1156,7 @@ let agrees =
         switch (same, there, back) {
         | (Differ, Some(_), _) =>
           QCheck.Test.fail_report("different types are taken for the same")
-        | (Same, None, _) when !at_least =>
+        | (Same, None, _) =>
           QCheck.Test.fail_report("the same type is taken for two")
         | (Not_found, None, _) when always =>
           QCheck.Test.fail_report("one family is taken for two types")
@@ -1334,6 +1333,39 @@ let compared = (name, defs, left, right, expected) =>
         );
       check(bool, name, expected, Typ.is_consistent(ctx, left, right));
       check(bool, "swapped", expected, Typ.is_consistent(ctx, right, left));
+    },
+  );
+
+/* The argument reaches a constructor just when its field survives the
+   projection or extension. T passes it on at increasing depth. */
+let used_in_entry =
+  test_case(
+    "an argument used only in a field",
+    `Quick,
+    () => {
+      let check_field = (defs, position, equal) => {
+        let src =
+          Printf.sprintf(
+            "%s type T(a) = + Z(%s) + N(T([a])) in let x : (T(Int), T(Bool)) = ? in 0",
+            defs,
+            position,
+          );
+        let (ctx, l, r) = pair_of(src);
+        check(bool, src, equal, Typ.equal_up_to_aliases(ctx, l, r));
+        check(bool, src, equal, Typ.is_consistent(ctx, l, r));
+      };
+      List.iter(
+        [
+          "type P(b) = (x=Int, y=b) in",
+          "type P(b) = (x=Int, y=b, z=[P(Int)]) in",
+        ],
+        ~f=defs => {
+          check_field(defs, "P(a).x", true);
+          check_field(defs, "P(a).y", false);
+          check_field(defs, "P(a) ... (y=Bool)", true);
+          check_field(defs, "P(a) ... (x=Bool)", false);
+        },
+      );
     },
   );
 
@@ -1524,6 +1556,7 @@ let names_in_two_scopes =
           tuple(List.map(filler, ~f=Typ.all_ids_temp) @ rs),
         );
       };
+      check(bool, "a name and an unrolling", true, apart);
       check(bool, "in this order", apart, together(pairs));
       check(bool, "and in the other", apart, together(List.rev(pairs)));
       /* The two are one type, which the meet knows. */
@@ -1539,6 +1572,7 @@ let names_in_two_scopes =
 let tests = {
   let examples = [
     names_in_two_scopes,
+    used_in_entry,
     /* 2254/F171. */
     compared(
       "an argument that is never used",
@@ -1989,13 +2023,12 @@ let tests = {
         );
       },
     ),
-    /* Undecided, so it counts as different: issue 3384. */
     compared(
       "a step written out, the argument growing",
       "type P(a) = + Leaf(a) + Node(P((a, a))) in type Q(a) = + Leaf(a) + Node(+ Leaf((a, a)) + Node(Q(((a, a), (a, a))))) in",
       "P(Int)",
       "Q(Int)",
-      false,
+      true,
     ),
     test_case(
       "an answer that rests on a pair found to differ later",
@@ -2154,15 +2187,9 @@ let tests = {
       "C(Int)",
       false,
     ),
-    agrees(
-      ~at_least=true,
-      ~count=21,
-      "two definitions with entries",
-      two_with_entries,
-    ),
+    agrees(~count=21, "two definitions with entries", two_with_entries),
     agrees(
       ~speed_level=`Slow,
-      ~at_least=true,
       ~count=2000,
       "two definitions with entries, more",
       two_with_entries,

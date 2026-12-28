@@ -101,14 +101,6 @@ let own_entry = rs => {
       QCheck.Gen.bool(rs) ? partial : Parens(partial),
       List.take(args, count),
     );
-  /* Keep R outside the field being selected. Inside that field it can
-     hide the dependency on Z (known bug in Statics.Kinds). */
-  let next: K.ty = QCheck.Gen.bool(rs) ? Var("R") : Entry(Var("R"), "b");
-  let rec_entry: K.ty =
-    Entry(
-      Rec("R", Record([("b", Record([("c", own)])), ("e", next)])),
-      "b",
-    );
   QCheck.Gen.oneof_list(
     [
       ([], K.Entry(Entry(Record([("a", z)]), "a"), label)),
@@ -123,7 +115,7 @@ let own_entry = rs => {
       ([], Rec("R", own)),
       ([], Rec("R", Entry(Var("R"), label))),
       (["p"], Rec("R", Entry(applied, label))),
-      ([], Entry(rec_entry, "c")),
+      ([], K.Gen.nested_entry(own, "c", rs)),
       ([], Entry(z, "?")),
       ([], Entry(Rec("R", z), "?")),
       (["p"], Entry(applied, "?")),
@@ -142,7 +134,7 @@ let wrong = (~proper, rs) => {
   let x =
     K.Gen.typ(K.Gen.empty(false), Type, QCheck.Gen.int_bound(1, rs), rs);
   let option: K.ty = Var("Option");
-  switch (QCheck.Gen.int_bound(10, rs)) {
+  switch (QCheck.Gen.int_bound(11, rs)) {
   | 0
   | 7 => ("nonfunction", read(K.apply_nonfunction(x)))
   | 1
@@ -167,6 +159,15 @@ let wrong = (~proper, rs) => {
   | 9 =>
     let (params, def) = own_entry(rs);
     ("own entry", read(Signature(TypeMember(params, None), def)));
+  | 11 =>
+    let n = QCheck.Gen.int_range(1, 6, rs);
+    let label = K.Entries.label;
+    let circle =
+      List.init(n, ~f=i =>
+        (label(i), K.Entry(Var("R"), label((i + 1) % n)))
+      );
+    let fields = circle @ [("c", x)];
+    ("circular entry", read(Entry(Rec("R", Record(fields)), label(0))));
   | _ => (
       "malformed",
       G.Typ.unknown(
@@ -234,6 +235,7 @@ let type_marks = {
       "duplicate",
       "malformed",
       "own entry",
+      "circular entry",
       "missing name",
       "list",
       "tuple",

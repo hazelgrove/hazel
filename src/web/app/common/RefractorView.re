@@ -115,8 +115,7 @@ let all =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
+      ~globals: Globals.t,
       ~visible: option(Globals.VisibleRows.t)=?,
       ~refractor_rows: Id.Map.t(int)=Id.Map.empty,
       refractor_data: list(ProjectorView.Model.projector_data),
@@ -133,8 +132,7 @@ let all =
          ProjectorView.split_views(
            inject,
            make_active,
-           font_metrics,
-           ~core_settings,
+           ~globals,
            ~skip_inline=true,
            data,
            refractor_list,
