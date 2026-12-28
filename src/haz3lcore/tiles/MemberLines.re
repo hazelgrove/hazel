@@ -515,9 +515,8 @@ let member_at =
   (c, level_at(~line, ~from=floor, arr, c));
 };
 
-/* per partition of [seg]: what follows it (the next partition with
-   content's lead, [follows] after the last), and, where it ends a member
-   (its next line a member line), the id of the member's first content.
+/* For each partition that ends a member, the next member's lead.
+   After the last partition this can come from [follows].
    A member starts no earlier than the boundary that ended the one before
    it, so a part cut there reads it alike */
 let member_ends =
@@ -528,7 +527,7 @@ let member_ends =
       seg: Segment.t,
       parts: list((Segment.t, list(Tile.t))),
     )
-    : list((option(follows), option(Id.t))) => {
+    : list(option(follows)) => {
   let arr = Array.of_list(seg);
   let rec index = (id, j, ps: Segment.t) =>
     switch (ps) {
@@ -552,18 +551,14 @@ let member_ends =
           Option.bind(
             index(first.id, offset, sub),
             ~f=i => {
-              let (c, indent) = member_at(~line, ~floor, arr, i);
-              f.indent <= indent && !continues(f.head)
-                ? Some(Piece.id(arr[c])) : None;
+              let (_, indent) = member_at(~line, ~floor, arr, i);
+              f.indent <= indent && !continues(f.head) ? Some(f) : None;
             },
           );
         | _ => None
         };
       let offset' = offset + List.length(sub);
-      [
-        (next, ends),
-        ...go(Option.is_none(ends) ? floor : offset', offset', rest),
-      ];
+      [ends, ...go(Option.is_none(ends) ? floor : offset', offset', rest)];
     };
   go(0, 0, parts);
 };
@@ -586,7 +581,7 @@ let member_parts =
     let ends = member_ends(~line, ~sort, ~follows=None, item, parts);
     let rec go = (acc, parts, ends) =>
       switch (parts, ends) {
-      | ([(sub, _), ...parts], [(next, Some(_)), ...ends])
+      | ([(sub, _), ...parts], [Some(_) as next, ...ends])
           when !List.is_empty(parts) => [
           (acc @ sub, next),
           ...go([], parts, ends),
