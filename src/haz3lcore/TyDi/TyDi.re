@@ -207,6 +207,10 @@ let quoted_label_completion =
     (~ci: option(Info.t), z: Zipper.t, completion: Token.t): option(Token.t) => {
   let* tok_to_left = token_to_left(z);
   switch (ci) {
+  /* A further projection, with a dot that is not part of the name. */
+  | Some(InfoLabel({ cls: Typ(ModuleMember), _ }))
+      when String.is_suffix(completion, ~suffix=".") =>
+    None
   /* The name of a type, with a parenthesis that is not part of it */
   | Some(InfoLabel({ labels_to_apply, _ }))
       when
