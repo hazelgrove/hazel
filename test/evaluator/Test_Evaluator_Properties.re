@@ -346,8 +346,17 @@ let known_faults = {
     known_fault("a step drops the explicit nonlabel of a hole", () =>
       keeps_type("_=?, ()")
     ),
-    known_fault("a step loses precision in a column projection", () =>
-      keeps_type("[(), []].x")
+    test_case("a step keeps the list type in a column projection", `Quick, () =>
+      List.iter(
+        [
+          "[(), []].x",
+          "[(), [1]].x",
+          "[(), 1].x",
+          "[true, []].x",
+          "[(x=1), []].x",
+        ],
+        ~f=one_step_preserves,
+      )
     ),
   ];
 };

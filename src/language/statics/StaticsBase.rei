@@ -124,7 +124,6 @@ let fixpoint:
     option(Environment.t(Exp.t))
   ) =>
   Exp.term;
-let settled_elem_typ: (Ctx.t, Typ.t) => option(Typ.t);
 let carried_elem_typ: (Ctx.t, Typ.t, list(Typ.t)) => option(Typ.t);
 let without_inserted_casts: Pat.t => Pat.t;
 let ascribe_branch:

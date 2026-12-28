@@ -1195,17 +1195,15 @@ and uexp_to_info_map_core =
       let anas = List.init(List.length(es), ~f=_ => inner_ana_ty);
       let ((es, es_elabs), m) = map_m_go(m, anas, es);
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
+      /* As for Cons and ListConcat, keep the element type already on
+         an evaluated list. Dropping one element's cast to ? must not let
+         it decide the type of all the others, as in [(), []].x. */
       let meet_ty =
-        Typ.meet_all(
-          /* A value's list says what its elements were cast to. */
-          ~empty=
-            settled_elem_typ(ctx, elem_ty)
-            |> Option.value(~default=Unknown(Internal) |> Typ.temp),
-          ctx,
-          syn_tys,
-        );
-      let meet_ty =
-        Option.first_some(meet_ty, carried_elem_typ(ctx, elem_ty, syn_tys));
+        switch (carried_elem_typ(ctx, elem_ty, syn_tys)) {
+        | Some(_) as carried => carried
+        | None =>
+          Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys)
+        };
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
          inconsistent with `t` keep their own meet, so the marks stay on
