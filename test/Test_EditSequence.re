@@ -614,4 +614,47 @@ let multiline =
     )
   );
 
-let tests = ("Edit Sequence", [no_rules, across_forms, multiline, ...law]);
+let split_comment =
+  Alcotest.test_case(
+    "delete a lone # after wrapping part of a comment",
+    `Quick,
+    () => {
+      let play = (start, a, b, edge, delete, expected) =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, m) =>
+              switch (key) {
+              | Edit(Destruct(_)) =>
+                Alcotest.(check(string))(
+                  "only the outer # on that side is removed",
+                  expected,
+                  Printer.of_zipper(~holes="", ~concave_holes="", zipper(m)),
+                )
+              | _ => ()
+              },
+          start
+          @ [
+            click(at(a)),
+            shift(Point(at(b), Some(ByChar))),
+            Edit(Insert("#")),
+            Edit(Move(Line(edge))),
+            delete,
+          ],
+        );
+      play(
+        [Edit(Paste("#f((!  ) f((! )#"))],
+        12,
+        7,
+        Left,
+        Edit(Destruct(Local(Right, ByChar))),
+        "f((!  #) f((#! )#",
+      );
+      play(type_keys("#abc#"), 2, 3, Right, backspace, "#a#b#c");
+    },
+  );
+
+let tests = (
+  "Edit Sequence",
+  [no_rules, across_forms, multiline, split_comment, ...law],
+);

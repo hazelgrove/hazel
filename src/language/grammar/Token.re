@@ -46,9 +46,7 @@ let comment_regexp = regexp("^#[^#]*#$");
 /* JS regex `$` also matches before a final newline. Do not absorb the
    newline typed AFTER a closed comment into that comment. */
 let is_comment = t =>
-  String.is_suffix(~suffix="#", t)
-  && match(comment_regexp, t)
-  || String.equal(t, "#");
+  String.is_suffix(~suffix="#", t) && match(comment_regexp, t);
 let is_comment_delim = t => String.equal(t, "#");
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);

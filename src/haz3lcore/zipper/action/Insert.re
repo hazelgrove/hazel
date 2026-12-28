@@ -305,9 +305,13 @@ let preserve_grout_id = (~apart, char: string, z: t): (Id.t, t) => {
    a newline or comment splits one word into two. Restore any typed space
    before the separator and leave a new comment next to the caret. */
 let insert_at_caret = (~auto_indent, ~id, char, z: t, ~root) => {
-  let put = insert_shard(~auto_indent, ~id, ~d=Left, char, _, ~root);
+  /* Only typing # opens a comment. A lone # left by splitting an existing
+     comment has no partner to insert or to unwrap on deletion. */
+  let opens_comment = Token.is_comment_delim(char);
+  let token = opens_comment ? "##" : char;
+  let put = insert_shard(~auto_indent, ~id, ~d=Left, token, _, ~root);
   let gap =
-    char == Token.linebreak || Token.is_comment_delim(char)
+    char == Token.linebreak || opens_comment
       ? Siblings.neighbor(Left, z.relatives.siblings) : None;
   switch (gap) {
   | Some(Grout({ shape: Concave, _ })) =>
