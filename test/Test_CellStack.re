@@ -2770,7 +2770,13 @@ let mixed = {
                           };
                         try(Ok(step(m, edit_rows(ids, op)))) {
                         | Action.Failure.Exception(Entry_edit_failure(why)) =>
-                          Error(why)
+                          if (EntryEdit.equal_refusal(why, NotSiblings)
+                              && List.length(ids) == 1) {
+                            fail(
+                              "a single row cannot have different parents",
+                            );
+                          };
+                          Error(why);
                         };
                       });
                     QuickAndSlow.reach(

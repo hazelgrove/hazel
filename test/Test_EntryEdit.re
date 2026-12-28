@@ -248,6 +248,22 @@ let refusals = () => {
   no([0, 1], Delete, NotSiblings);
   no([3], Duplicate, Result);
   no([2], Move(Into(at(0))), NoMemberForm);
+  /* A declaration can be a destination without being a separate
+     item. A one-row selection cannot have incompatible parents. */
+  let joined = read("0 let x = 1 in x");
+  check(string, "nested declaration", "result [let x]", show(rows(joined)));
+  List.iter([E.Duplicate, Delete, Move(Before(id(joined, 0)))], ~f=op =>
+    switch (E.apply(~root=Exp, joined, [id(joined, 1)], op)) {
+    | Error(why) =>
+      check(
+        string,
+        "embedded item",
+        E.describe(Incomplete),
+        E.describe(why),
+      )
+    | Ok(_) => fail("moved only part of an expression")
+    }
+  );
 };
 
 let require = (why, seg, ok) =>
