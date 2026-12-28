@@ -15,14 +15,32 @@ let document = (): Js.Unsafe.any =>
   Js.Unsafe.inject(Js_of_ocaml.Dom_html.document);
 let window: Js.Unsafe.any = Js.Unsafe.inject(Js.Unsafe.global);
 
-/* Drive the observer after rendering the test page, before paint. */
-let layout = (~resized=[], ()): unit => {
+/* A client may fail without aborting the rest of the browser's pass.
+   In a test, account for every failure, including those during cleanup. */
+let layout = (~resized=[], ~errors=[], ()): unit => {
   let root = Js.Unsafe.get(document(), "documentElement");
-  Js.Unsafe.meth_call(
-    Js.Unsafe.get(window, "ResizeObserver"),
-    "deliver",
-    [|Js.Unsafe.inject(Js.array(Array.of_list([root, ...resized])))|],
+  let reports = ref([]);
+  let record = msg => reports := [Js.to_string(msg), ...reports^];
+  with_props(
+    Js.Unsafe.get(window, "console"),
+    [("error", Js.Unsafe.inject(Js.wrap_callback(record)))],
+    (): unit =>
+    Js.Unsafe.meth_call(
+      Js.Unsafe.get(window, "ResizeObserver"),
+      "deliver",
+      [|Js.Unsafe.inject(Js.array(Array.of_list([root, ...resized])))|],
+    )
   );
+  let seen = List.rev(reports^);
+  let matches = (substring, msg) => String.is_substring(msg, ~substring);
+  if (!List.equal(matches, errors, seen)) {
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "layout errors",
+      errors,
+      seen,
+    );
+  };
 };
 
 /* A 180x200 menu on a sample, given by its left, top, right and bottom, in a
