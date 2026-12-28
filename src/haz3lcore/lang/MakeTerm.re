@@ -128,18 +128,41 @@ let item_of_exp = (e: Exp.t): Mod.t =>
   IdTagged.derived(~salt="mod-exp", Exp.rep_id(e), ModExp(e): Mod.term);
 let cross_sort_item = kid => item_of_exp(cross_sort_hole(Exp.hole, kid));
 
+/* A run of items owns the separators between its immediate children.
+   Visit them in order, including a gap before a recovered item. A run
+   of gaps can itself be a child of a run of semicolons. */
+let flatten_run = (~separator, ids, kids, ~f) => {
+  let ids = ref(ids);
+  List.concat_mapi(
+    kids,
+    ~f=(i, kid) => {
+      if (i > 0) {
+        switch (ids^) {
+        | [id, ...rest] =>
+          separator(id);
+          ids := rest;
+        | [] => ()
+        };
+      };
+      f(kid);
+    },
+  );
+};
+
 /* Flatten a module term into a list of module items.
    Module sequences (from semicolons) are stored as MultiHole([Mod(m1), Mod(m2)])
    during parsing and need to be flattened into a proper list for Module(items).
    Non-Mod children (from broken parse states during editing) are wrapped as
    module items to isolate breakage — valid items keep their statics. */
-let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) => {
+let rec flatten_mod = (~separator, m: TermBase.Mod.t): list(TermBase.Mod.t) => {
   switch (m.term) {
   | MultiHole(kids) =>
-    List.concat_map(
+    flatten_run(
+      ~separator,
+      m.annotation.ids,
       ~f=
         fun
-        | Grammar.Mod(m) => flatten_mod(m)
+        | Grammar.Mod(m) => flatten_mod(~separator, m)
         /* as as_mod_exp has it for an item between semicolons */
         | Exp({ term: EmptyHole, annotation }) => [
             {
@@ -207,34 +230,15 @@ let rec flatten_sig = (~separator, s: TermBase.Sig.t): list(TermBase.Sig.t) =>
       s,
     ]
   | MultiHole(kids) =>
-    /* Each run owns the boundaries between its immediate children.
-       Visit them in order, including grout before a recovered item. */
-    let ids = ref(s.annotation.ids);
-    List.concat_mapi(
-      ~f=
-        (i, kid) => {
-          if (i > 0) {
-            switch (ids^) {
-            | [id, ...rest] =>
-              separator(id);
-              ids := rest;
-            | [] => ()
-            };
-          };
-          switch (kid) {
-          | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(~separator, s)
-          | (
-              Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
-              MPat(_) |
-              Label(_) |
-              Any(_)
-            ) as other => [
-              cross_sort_hole(Sig.hole, other),
-            ]
-          };
-        },
+    flatten_run(
+      ~separator,
+      s.annotation.ids,
       kids,
-    );
+      ~f=
+        fun
+        | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(~separator, s)
+        | other => [cross_sort_hole(Sig.hole, other)],
+    )
   | SigLet(_)
   | SigType(_, _)
   | SigModule(_)
@@ -1557,24 +1561,20 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
       | (F(Compound(ModBody)), [Mod(body)]) =>
-        /* ModBody absorption: inner Mod's semicolon IDs become part of Module.
-           With flat Skel (ModSeq is chainable), body.annotation.ids contains
-           ALL semicolon IDs when body is MultiHole. These are absorbed so the
-           Module expression gets IDs = [curly_brace_id] @ [all_semicolon_ids].
-           IMPORTANT: Only absorb for MultiHole (multiple items with semicolons).
-           Single items have ModLet/ModType IDs that would conflict with expansion. */
-        switch (body) {
-        | { term: EmptyHole, _ } => ret(Module([body]))
-        | { annotation: { ids, _ }, term: MultiHole(_) } =>
+        switch (body.term) {
+        | MultiHole(_) =>
+          let ids = ref([]);
+          let items =
+            flatten_mod(~separator=id => ids := [id, ...ids^], body);
+          let ids = List.rev(ids^);
           adopted_ids := ids @ adopted_ids^;
-          let items = flatten_mod(body);
           /* An item that was a piece of the hole until now, a stray `?`
              or token, is still there as the expression it was. */
           List.iter(items, ~f=item =>
             map := TermMap.set_all(IdTagged.ids(item), Mod(item), map^)
           );
           (Module(items), ids);
-        | _ => ret(Module(flatten_mod(body)))
+        | _ => ret(Module([body]))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
       | (F(Compound(ModBody)), [Sig(body)]) =>

@@ -2521,26 +2521,35 @@ let roundtrip_tests = (
   "Secondary Round-Trip",
   [
     test_case(
-      "A missing signature separator leaves later tile ids in place",
-      `Quick,
-      () => {
-        let seg =
-          Option.value_exn(
-            Parser.to_segment("1 : { let x y; let z }", ~root=Exp),
+      "A missing item separator leaves later tile ids in place", `Quick, () =>
+      List.iter(
+        [
+          "1 : { let x y; let z }",
+          "{ let x = 1 ?; let z = 1 }",
+          "{ module M = 1 ?; module N = 2 }",
+          "{ let x = 1 ^w^; let z = 1; let y = 2 }",
+        ],
+        ~f=text => {
+          let seg = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+          let term =
+            MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+          let printed = exp_to_segment_roundtrip(term);
+          let semis = seg =>
+            List.filter(tile_ids(seg), ~f=String.is_prefix(~prefix=";:"));
+          check(
+            int,
+            "written separators",
+            String.count(text, ~f=Char.equal(';')),
+            List.length(semis(seg)),
           );
-        let term =
-          MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
-        let printed = exp_to_segment_roundtrip(term);
-        let semis = seg =>
-          List.filter(tile_ids(seg), ~f=String.is_prefix(~prefix=";:"));
-        check(int, "one source separator", 1, List.length(semis(seg)));
-        check(
-          list(string),
-          "written semicolon",
-          semis(seg),
-          List.tl_exn(semis(printed)),
-        );
-      },
+          check(
+            list(string),
+            text,
+            semis(seg),
+            List.tl_exn(semis(printed)),
+          );
+        },
+      )
     ),
     /* Simple atoms */
     roundtrip_test({|Integer literal|}, {|42|}),
