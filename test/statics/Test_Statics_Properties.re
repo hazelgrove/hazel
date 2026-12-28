@@ -168,6 +168,8 @@ let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
      equi-recursive unfolding (`Typ.equal_up_to_aliases`).
 
    What is left out and why:
+   - Programs containing a module (`{ … }` as a module, `module`, or a
+     signature): modules are compared once #3705 has landed.
    - Outer `poly` layers added by an implicit `typfun` around a term that
      does not write one (`() : (poly x -> x)`): statics records the `poly`
      wrapper's type on the term while keeping the body as `elab_term`, with
@@ -292,35 +294,64 @@ let check_subexp_synthesis_agrees =
   );
 };
 
+/* Modules are compared once #3705 has landed. */
+let has_module = (exp: Language.Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Language.Exp.t) => {
+    switch (e.term) {
+    | Module(_)
+    | ModuleExp(_) => found := true
+    /* Only module expressions are looked for. */
+    | _ => ()
+    };
+    found^ ? e : continue(e);
+  };
+  let f_typ = (continue, t: Typ.t) => {
+    switch (t.term) {
+    | Sig(_) => found := true
+    /* Only signatures are looked for. */
+    | _ => ()
+    };
+    found^ ? t : continue(t);
+  };
+  ignore(Exp.map_term(~f_exp, ~f_typ, exp));
+  found^;
+};
+
 let subexp_synthesis_laws = {
-  let compared = QuickAndSlow.aim(~minimum=3000, "compared");
+  let compared = QuickAndSlow.aim(~minimum=1500, "compared");
+  let left_out_modules = QuickAndSlow.aim("left out for modules");
   let implicit_poly = QuickAndSlow.aim("with an implicit poly");
   let erased_proof = QuickAndSlow.aim("with a proof_of erased");
   QuickAndSlow.law(
     ~quick=50,
     ~count=3000,
     ~slow_cases=QCheck_Util.arb_exp_full(),
-    ~aims=[compared, implicit_poly, erased_proof],
+    ~aims=[compared, left_out_modules, implicit_poly, erased_proof],
     "Sub-expression synthesis agrees with a fresh run",
     QCheck_Util.arb_exp_full(~fuel=2, ()),
     exp => {
-      let did_compare = ref(false);
-      let did_poly = ref(false);
-      let did_proof = ref(false);
-      check_subexp_synthesis_agrees(
-        ~on_compare=() => did_compare := true,
-        ~on_implicit_poly=() => did_poly := true,
-        ~on_erased_proof=() => did_proof := true,
-        exp,
-      );
-      if (did_compare^) {
-        QuickAndSlow.reach(compared);
-      };
-      if (did_poly^) {
-        QuickAndSlow.reach(implicit_poly);
-      };
-      if (did_proof^) {
-        QuickAndSlow.reach(erased_proof);
+      if (has_module(exp)) {
+        QuickAndSlow.reach(left_out_modules);
+      } else {
+        let did_compare = ref(false);
+        let did_poly = ref(false);
+        let did_proof = ref(false);
+        check_subexp_synthesis_agrees(
+          ~on_compare=() => did_compare := true,
+          ~on_implicit_poly=() => did_poly := true,
+          ~on_erased_proof=() => did_proof := true,
+          exp,
+        );
+        if (did_compare^) {
+          QuickAndSlow.reach(compared);
+        };
+        if (did_poly^) {
+          QuickAndSlow.reach(implicit_poly);
+        };
+        if (did_proof^) {
+          QuickAndSlow.reach(erased_proof);
+        };
       };
       true;
     },

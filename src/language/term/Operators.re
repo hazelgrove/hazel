@@ -147,6 +147,8 @@ let replace_literal =
   };
 };
 
+/* Only an unelaborated Int op takes the ambient use mode; an operator that
+   has its kind already was elaborated before and keeps it. */
 let replace_un_op = (op: op_un, use_mode: option(mode)): op_un => {
   switch (op, use_mode) {
   | (op, None) => op
