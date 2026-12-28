@@ -971,9 +971,10 @@ let beside = (d, word: string, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t => {
 /* A key in the middle of 900 definitions, a line each. In a name or a number, and
    for a blank, nothing is looked for. For an operator the program is looked at once,
    to know that it is finished. After any other key the whole text is read, for what
-   is finished to be exactly its program (Reassociate.go): one look at each of its
-   10,000 tokens. Each has its budget in a program, and in one with an unfinished form
-   far away: there it can be asked again, after the reading, whether it is finished. */
+   is finished to be exactly its program (Reassociate.go). Reading visits each
+   token once. A complete reading is checked once more at its settled sorts,
+   even when the forms are unchanged. If the reading fails, the editor can
+   still check whether the original was a program. */
 let middle_key_test = () => {
   let lines = n =>
     parts(~sep="\n", n, i => "let x" ++ i ++ " = f(1, (2 + 3)) in") ++ "\n";
@@ -996,7 +997,7 @@ let middle_key_test = () => {
       ("a delimiter deleted", (11900, 11900), Right, "8", [], [delete]),
       (
         "a delimiter typed, that finishes the item",
-        (13900, 23800),
+        (23800, 23800),
         Right,
         "8",
         [delete],

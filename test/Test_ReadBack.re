@@ -8,10 +8,29 @@ open Haz3lcore;
 open Language;
 open ReadBack;
 
+/* Menhir's lexer cuts a symbol that it doesn't know: `===` is `==` and `=`. */
+let whole_symbols = text =>
+  Test_ParserAgreement.tokens_at(text)
+  |> List.fold(~init=[], ~f=(tokens, (start, token)) =>
+       switch (tokens) {
+       | [(prev_start, prev), ...rest]
+           when
+             prev_start
+             + String.length(prev) == start
+             && Token.is_potential_operator(prev)
+             && Token.is_potential_operator(prev ++ token) => [
+           (prev_start, prev ++ token),
+           ...rest,
+         ]
+       | _ => [(start, token), ...tokens]
+       }
+     )
+  |> List.rev_map(~f=snd);
+
 /* The lexer skips comments and whitespace. Printing chooses parentheses,
    hole markers and the quoting of labels. Keep quoted contents intact. */
 let words = text =>
-  Test_ParserAgreement.tokens_of(text)
+  whole_symbols(text)
   |> List.concat_map(~f=token =>
        switch (token) {
        | "?"
@@ -36,6 +55,14 @@ let rec same_words = (typed, printed) =>
   switch (typed, printed) {
   | ([a, ...xs], [b, ...ys]) when String.equal(a, b) => same_words(xs, ys)
   | (_, [";", ...ys]) => same_words(typed, ys)
+  /* A form that waits for the start of a symbol takes it: the first `=` of `===`
+     ends the name in `{ type t === 1 }`. */
+  | ([a, ...xs], [b, ...ys])
+      when
+        Token.is_potential_operator(a)
+        && !String.is_empty(b)
+        && String.is_prefix(a, ~prefix=b) =>
+    same_words([String.drop_prefix(a, String.length(b)), ...xs], ys)
   | ([], []) => true
   | _ => false
   };
@@ -66,6 +93,16 @@ let first_print =
     "ReadBack: the first print keeps every word in order",
     Mistyped.programs(~size=3, ~fuel=2, ()),
     check_words,
+  );
+
+let cut_symbols =
+  List.map(
+    ~f=
+      typed =>
+        test_case("the first print keeps every word, " ++ typed, `Quick, () =>
+          check(bool, typed, true, check_words(typed))
+        ),
+    ["{ type t === 1 }", "type { module x : === y = 1 }"],
   );
 
 /* Programs with a few tokens changed, left out or put in (Mistyped). Of a
@@ -690,16 +727,16 @@ let invalid_input_tests = (
         let binding = "{ type t = Int === let b = 2 }";
         check_reprint((binding, binding));
         check_reprint((
-          "{ type === ^_^ = SInt\n? }",
-          "{ type ? === ^_^ = SInt; ? }",
+          "{ type !== ^_^ = SInt\n? }",
+          "{ type ? !== ^_^ = SInt; ? }",
         ));
       },
     ),
     test_case("An unknown operator in a module stays in its item", `Slow, () =>
       List.iter(
         [
-          ("{ module M === N = 1 }", "M === N"),
-          ("{ module === N = 1 }", "=== N"),
+          ("{ module M !== N = 1 }", "M !== N"),
+          ("{ module !== N = 1 }", "!== N"),
         ],
         ~f=check_kept,
       )
@@ -1106,7 +1143,7 @@ let invalid_input_tests = (
         )
       )
     ),
-    ...List.append(first_print, typed_invalid_forms),
+    ...List.concat([cut_symbols, first_print, typed_invalid_forms]),
   ],
 );
 
