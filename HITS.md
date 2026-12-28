@@ -40,6 +40,11 @@ and typed again, or a wrap put on and taken off, on 47 programs.
 | `type t=Int=1 in 1`, `type` deleted | all, Tab | `t = (Int = 1) in 1`, the number | `type t = (Int=1) in 1`, a label | not known |
 | `module M:Int={1} in 1`, `module` deleted | all, Tab | the number 1 in brackets | the module `{1}` | not known |
 
+A form held as it was, in a text that is still unfinished: `type{= }=`, the `}` and then the `{` deleted, leaves
+`type= =`. It ran `type ? = ? = ?`; accepting gives `type =  = in `, which is read anew as `type ? = (?=?) in ?`.
+Typed in order the two are the same. `module[=]Int=` without its brackets likewise. Not named in the law, once in
+8,800: `type=type.a`, whose two `in` both land at the end.
+
 Rarer: `type{}(a`, `use Intin)(a` (with a `(` offered) ran two things side by side and is an application after
 accepting; `type=Int ipause in`: the `n` that is accepted lands directly before `pause`, so the text has `inpause`.
 

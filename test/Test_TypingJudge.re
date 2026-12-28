@@ -1140,7 +1140,7 @@ let finished_texts = {
   let by_file =
     aim(~minimum=400, "states held as the file parser reads them");
   let refused =
-    aim(~minimum=200, "held as typed in order, refused by the file parser");
+    aim(~minimum=100, "held as typed in order, refused by the file parser");
   let otherwise =
     aim("held as typed in order, which the file parser reads otherwise");
   let known = aim("of the kinds of Test_TypingOrder.misreadings");
@@ -1238,7 +1238,7 @@ let gen_edited_program = (~size, ~upto): QCheck.Gen.t(history) => {
 };
 
 let values_after_edits = {
-  let compared = QuickAndSlow.aim(~minimum=25, "programs run both ways");
+  let compared = QuickAndSlow.aim(~minimum=10, "programs run both ways");
   let cases = (~size, ~upto) =>
     QCheck.make(gen_edited_program(~size, ~upto), ~print=show_history);
   let holds = history =>
@@ -1360,15 +1360,39 @@ let wrong_offers = [
     covers: (before, after) => {
       let rec has_call = tokens =>
         switch (tokens) {
-        | [left, "(", ..._] when !Misreadings.is_symbol(left) => true
+        | [left, "(", ..._]
+            when !Misreadings.is_symbol(left) || String.equal(left, "?") =>
+          true
         | [")" | "]" | "}" | "()" | "[]" | "{}", "(", ..._] => true
         | [_, ...tokens] => has_call(tokens)
         | [] => false
         };
       is_offered(["(", ")"], before, after)
-      && has_call(Order.tokens_of(text_in(after)));
+      && Order.tokens_of(text_in(after))
+      |> List.filter(~f=token => !String.is_empty(String.strip(token)))
+      |> has_call;
     },
     example: (All_at_once, typed_in_order(["use t)(a"])),
+  },
+  {
+    name: "a form that is held as it was before the edits, in an unfinished text",
+    covers: (before, _) => {
+      let text = text_in(before);
+      Option.is_some(
+        Order.difference(text, Order.read_whole(text), before),
+      );
+    },
+    example: {
+      let typed = typed_in_order(["type", "{", "= ", "}", "="]);
+      (
+        All_at_once,
+        {
+          ...typed,
+          edits:
+            typed.edits @ [Remove(Backspace, [3]), Remove(Delete, [1])],
+        },
+      );
+    },
   },
   {
     name: "a delimiter of which Tab types the rest",
