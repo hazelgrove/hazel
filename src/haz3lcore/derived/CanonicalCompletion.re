@@ -3357,16 +3357,32 @@ let units_of =
           [seg, ...above];
         },
       );
-    /* the first of [seg]'s rules has no `case` before it */
-    let rec bare_rule = (seg: Segment.t) =>
-      switch (seg) {
-      | [Tile(t), ..._]
-          when
-            Tile.is_case(t) && Tile.has_end(Left, t) && !Tile.is_complete(t) =>
-        false
-      | [p, ...seg] => has_bare_rule(~sort, [p]) || bare_rule(seg)
-      | [] => false
-      };
+    /* An open case protects the earlier items only while it takes
+       all the rules. If a prefix already closes it, a rule below
+       can still wrap those items in another case. */
+    let bare_rule = (seg: Segment.t) => {
+      let rec go = (i, ps: Segment.t) =>
+        switch (ps) {
+        | [] => false
+        | [Tile(t), ..._] when MemberLines.is_open_case(t) =>
+          switch (
+            find_trailing_site(
+              ~sort,
+              seg,
+              ~cursor=i + 1,
+              t,
+              Tile.arity(t) - 1,
+            )
+          ) {
+          | Some(TrailWitness(j)) =>
+            has_bare_rule(~sort, List.drop(seg, j + 1))
+          | Some(TrailJunction(_))
+          | None => false
+          }
+        | [p, ...rest] => Piece.is_case_rule(p) || go(i + 1, rest)
+        };
+      has_bare_rule(~sort, seg) && go(0, seg);
+    };
     let damaged = (seg: Segment.t) =>
       has_bare_rule(~sort, seg)
       || !List.is_empty(Segment.incomplete_tiles(seg));

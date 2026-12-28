@@ -1631,26 +1631,32 @@ let deleted_end_case =
       );
     },
   );
+
+let after_edit = (~root, source, (row, col), keys) =>
+  List.fold_left(
+    [Action.Move(Point(Util.Point.mk(~row, ~col), None)), ...keys],
+    ~init=Zipper.unzip(source),
+    ~f=Test_Editing.act_exn(~root, ~statics=CachedStatics.empty),
+  )
+  |> MakeTerm.semantic_source;
+
 let edit_case = (~root=Sort.Mod, (name, program, (row, col), keys)) =>
   test_case(
     name,
     `Quick,
     () => {
-      let z =
-        List.fold_left(
-          [Action.Move(Point(Util.Point.mk(~row, ~col), None)), ...keys],
-          ~init=Zipper.unzip(CorpusUtil.seg_of(~root, program)),
-          ~f=(z, a) =>
-          Session.act(~root, z, a)
+      let source =
+        after_edit(
+          ~root,
+          CorpusUtil.seg_of(~root, program),
+          (row, col),
+          keys,
         );
       check(
         string,
         "alike",
         "",
-        String.concat(
-          ~sep="\n",
-          completion(~root, MakeTerm.semantic_source(z)),
-        ),
+        String.concat(~sep="\n", completion(~root, source)),
       );
     },
   );
@@ -1887,8 +1893,13 @@ let end_between_lines = () =>
 
 /* Keep spaces, comments and both kinds of holes visible when the
    position of a closer matters as much as the term. */
-let exact_preview = (~root, text, expected) => {
+let exact_preview = (~root, ~edit=?, text, expected) => {
   let source = typed(~root, text);
+  let source =
+    switch (edit) {
+    | Some((at, keys)) => after_edit(~root, source, at, keys)
+    | None => source
+    };
   let items = CanonicalCompletion.complete_items(~sort=root, source);
   check(list(string), text, [], agrees_with_whole(~root, source, items));
   check(
@@ -1986,6 +1997,18 @@ let trailing_in = () => {
   check("let x:(a b in\nlet y=1", "let x:(a) =b in?;\nlet y=1");
 };
 
+/* A prefix can close the case before its rule. A newly bare
+   rule can reach all the way back over the preceding statement. */
+let exposed_rule = () =>
+  List.iter(["e", "en"], ~f=prefix =>
+    exact_preview(
+      ~root=Exp,
+      ~edit=((1, 0), Test_Editing.string_to_ltr_actions(prefix)),
+      "1;case 1\n\n|1=>1",
+      "case1;case 1\nend\n|1=>1end",
+    )
+  );
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -2052,6 +2075,11 @@ let tests = (
       "a written in takes the following expression",
       `Quick,
       trailing_in,
+    ),
+    test_case(
+      "a prefix closes the case before its rule",
+      `Quick,
+      exposed_rule,
     ),
   ],
 );
