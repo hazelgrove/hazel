@@ -479,12 +479,12 @@ let cold_difference =
 /* ---- the law, after each key of an editing session ---- */
 
 /* some members on lines of their own, each a name and a definition, in a closed
-   module or at a Mod root: the names, the finished program, and which of its
+   module or at a Mod root: the bodies, the finished program, and which of its
    tokens to delete, so that any of the members are unfinished, with their `;`
    or without */
-let unfinished_members =
+let members_and_bodies =
     (~editing=false, ~uniform=false, ~root: Sort.t, seed: int)
-    : (list(string), list(Broken.token), list(int)) => {
+    : (list((string, list(Broken.token))), list(Broken.token), list(int)) => {
   let r = Stdlib.Random.State.make([|seed|]);
   let pick = xs => Broken.pick(r, xs);
   let one_in = n => Broken.int(r, n) == 0;
@@ -522,22 +522,24 @@ let unfinished_members =
               form: None,
             }
           );
-        word("let " ++ name ++ " = ")
-        @ (unfinished ? definition() : kept(definition()))
-        @ word(editing && !last ? " # before #" : "")
-        @ (
-          last
-            ? []
-            : deeper || unfinished && one_in(3) ? delim(";") : word(";")
-        )
-        @ word(pick(["", "", "", " # c #"]))
-        @ word(
+        let after =
+          word(editing && !last ? " # before #" : "")
+          @ (
             last
-              ? ""
-              : pick(["", "", "", "\n"]) ++ line ++ (deeper ? "    " : ""),
-          );
+              ? []
+              : deeper || unfinished && one_in(3) ? delim(";") : word(";")
+          )
+          @ word(pick(["", "", "", " # c #"]))
+          @ word(
+              last
+                ? ""
+                : pick(["", "", "", "\n"]) ++ line ++ (deeper ? "    " : ""),
+            );
+        let body = unfinished ? definition() : kept(definition());
+        ((name, body), word("let " ++ name ++ " = ") @ body @ after);
       },
     );
+  let (bodies, members) = List.unzip(members);
   let body =
     editing
       ? word(List.is_empty(names) ? "" : "# above #" ++ line)
@@ -553,7 +555,12 @@ let unfinished_members =
   let after =
     editing && Sort.equal(root, Exp) ? "\n} in\nlet z = 9 in 0" : after;
   let tokens = word(before) @ body @ word(after);
-  (names, tokens, Broken.delimiters(tokens));
+  (bodies, tokens, Broken.delimiters(tokens));
+};
+let unfinished_members = (~editing=false, ~uniform=false, ~root, seed) => {
+  let (bodies, tokens, gone) =
+    members_and_bodies(~editing, ~uniform, ~root, seed);
+  (List.map(bodies, ~f=fst), tokens, gone);
 };
 
 module Session = {
@@ -772,10 +779,10 @@ let kept_law =
 
 /* the members of the first module, or else of the program; None is a hole or anything
    else that is no `let` of a name */
-let members_of = (t: Language.Exp.t): list(option(string)) => {
+let definitions_of = (t: Language.Exp.t) => {
   let binder = (m: Language.Mod.t) =>
     switch (Language.IdTagged.term_of(m)) {
-    | ModLet(p, _) => Language.Pat.get_var(p)
+    | ModLet(p, e) => Option.map(Language.Pat.get_var(p), ~f=x => (x, e))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -806,23 +813,51 @@ let members_of = (t: Language.Exp.t): list(option(string)) => {
   of_exp(t);
 };
 
-/* every member written is a member, whatever is unfinished before it, whether
-   typed or left by deletions: with a hole among them, the module's type is
-   unknown */
+let members_of = term =>
+  List.map(definitions_of(term), ~f=Option.map(~f=fst));
+
+let bodies_checked =
+  QuickAndSlow.aim(~minimum=6000, "member bodies compared");
+let open_bodies = QuickAndSlow.aim("unfinished bodies");
+
+/* A member keeps the body it would have had on its own. The generator
+   knows where that body ends, even without a written separator. */
+let body_alone = (~deleted, tokens) => {
+  let gone = Broken.delimiters(tokens);
+  let source =
+    deleted
+      ? Broken.deleted(~root=Exp, tokens, gone)
+      : typed(~root=Exp, Broken.text(~without=gone, tokens));
+  let completed = Test_CompletionItems.whole_preview(~sort=Exp, source);
+  QuickAndSlow.reach(bodies_checked);
+  if (!List.is_empty(gone)) {
+    QuickAndSlow.reach(open_bodies);
+  };
+  term(~root=Exp, completed);
+};
+
+/* Typed or left by deletions, each body belongs to the name it was
+   written under, in order, even with unfinished members around it. */
 let lost_member = (~root: Sort.t, seed: int): option(string) => {
-  let (names, tokens, gone) = unfinished_members(~root, seed);
+  let (bodies, tokens, gone) = members_and_bodies(~root, seed);
   let src = Broken.text(~without=gone, tokens);
-  let lost = (how, seg) => {
+  let lost = (~deleted, seg) => {
     let items = CanonicalCompletion.complete_items(~sort=root, seg);
-    let has = members_of(term(~root, items));
+    let has = definitions_of(term(~root, items));
+    let matches = ((name, body), found) =>
+      Option.exists(found, ~f=((x, e)) =>
+        String.equal(name, x)
+        && Language.Equality.(syntactic.exp)(e, body_alone(~deleted, body))
+      );
     let differs =
-      has == List.map(~f=Option.some, names)
+      List.length(bodies) == List.length(has)
+      && List.for_all2_exn(bodies, has, ~f=matches)
         ? []
         : [
-          "has "
+          "member names or bodies differ, found "
           ++ String.concat(
                ~sep=" ",
-               List.map(~f=Option.value(~default="?"), has),
+               List.map(~f=Option.value_map(~default="?", ~f=fst), has),
              )
           ++ ":\n"
           ++ Printer.of_segment(
@@ -833,13 +868,13 @@ let lost_member = (~root: Sort.t, seed: int): option(string) => {
         ];
     switch (differs @ completion(~root, seg)) {
     | [] => []
-    | why => [how, ...why]
+    | why => [deleted ? "deleted" : "typed", ...why]
     };
   };
   switch (
-    lost("deleted", Broken.deleted(~root, tokens, gone))
+    lost(~deleted=true, Broken.deleted(~root, tokens, gone))
     @ lost(
-        "typed",
+        ~deleted=false,
         MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src)),
       )
   ) {
@@ -850,10 +885,11 @@ let lost_member = (~root: Sort.t, seed: int): option(string) => {
 
 let members_law =
   holds(
-    ~quick=2,
+    ~aims=[bodies_checked, open_bodies],
+    ~quick=1,
     ~count=1500,
     ~differs=lost_member,
-    "a module has every member written, unfinished or not",
+    "a module keeps every name and its body, unfinished or not",
   );
 
 /* a program typed key by key, and the same text loaded, are the same program */
