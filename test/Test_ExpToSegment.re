@@ -63,6 +63,14 @@ module TempGrammar =
       lexeme: None,
     };
   });
+/* What the result of [program] prints as. */
+let shown_result = (program: string): string =>
+  print_seg(
+    exp_to_segment(
+      Test_Evaluator_Prelude.(evaluate(elaborate(parse_exp(program)))),
+    ),
+  );
+
 let tests = (
   "ExpToSegment",
   [
@@ -320,6 +328,8 @@ let tests = (
           /* No parentheses: an entry of a tuple type that is a hole may still
              have a label, and one in parentheses has none */
           ("1 : (Int poly t -> ?, a)", "1:(Int  poly t -> ?, a)"),
+          /* An operator no form has binds tighter than the dot */
+          ("b.c === 1", "b.c === 1"),
           ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
@@ -372,6 +382,86 @@ let tests = (
         );
       },
     ),
+    test_case("A literal keeps its parentheses after a dot", `Quick, () =>
+      List.iter(
+        IdTagged.FreshGrammar.Exp.[
+          ("t. (1.5)", float(1.5)),
+          /* spelled as a name */
+          ("t. (infinity)", float(Float.infinity)),
+          ("t. (nan)", float(Float.nan)),
+          ("t. (neg_infinity)", float(Float.neg_infinity)),
+          ("t. (())", tuple([])),
+        ],
+        ~f=((expected, e)) =>
+        check(
+          string,
+          expected,
+          expected,
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              IdTagged.FreshGrammar.(
+                Exp.dot(Exp.var("t"), Label.multi_hole([Exp(e)]))
+              ),
+            ),
+          ),
+        )
+      )
+    ),
+    /* What stands in place of a label is not evaluated, and keeps the values of
+       its names. Compared as text: semantic equality does not look there. */
+    test_case(
+      "A stuck computed projection shows values, not names", `Quick, () =>
+      check(
+        string,
+        "result",
+        "(a=1). (2)",
+        shown_result("let x = 2 in (a=1).(x)"),
+      )
+    ),
+    /* Run and stepping show the same labels, even across shadowing. */
+    test_case(
+      "A computed label keeps the environment where it was written",
+      `Quick,
+      () => {
+        let shown = e => print_seg(exp_to_segment(e));
+        let as_shown =
+          testable(Fmt.of_to_string(shown), (a, b) =>
+            String.equal(shown(a), shown(b))
+          );
+        List.iter(["", "let x = 1 in "], ~f=outer =>
+          List.iter([".(x)", ".a"], ~f=field =>
+            Test_Evaluator_Prelude.stepper_agrees(
+              ~testable=as_shown,
+              outer ++ "let t = ((x)=1, 3) in let x = 2 in t" ++ field,
+            )
+          )
+        );
+        check(
+          string,
+          "a known field of the same tuple can still be projected",
+          "3",
+          shown_result("let x = 2 in ((x)=1, b=3).b"),
+        );
+        check(
+          string,
+          "an entry in the absence of a projection",
+          "((2)=1, 3)",
+          shown_result("let x = 2 in ((x)=1, 3)"),
+        );
+      },
+    ),
+    test_case(
+      "Known failing: an unfinished module shows lets, without types",
+      `Quick,
+      () =>
+      check(
+        string,
+        "no `type T`, no `: T`, no braces",
+        "fun y:(?) -> (let x = y in (x=x))",
+        shown_result("fun y -> { type T = Int; let x : T = y }"),
+      )
+    ),
     test_case(
       "A chain of arrows is printed in linear time",
       `Quick,
@@ -402,6 +492,46 @@ let tests = (
           short > 0 && long <= 3 * short,
         );
       },
+    ),
+    test_case(
+      "Module items, and binders in odd places, print whole and bare",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          ((show_ascriptions, text)) => {
+            let e =
+              MakeTerm.go(
+                Option.value_exn(Parser.to_segment(text, ~root=Exp)),
+              ).
+                term;
+            check(
+              Alcotest.string,
+              text,
+              text,
+              ExpToSegment.exp_to_segment(
+                ~settings={
+                  ...ExpToSegment.Settings.editable(~inline=true),
+                  show_ascriptions,
+                },
+                e,
+              )
+              |> Printer.of_segment(~holes="?", ~refractors=[]),
+            );
+          },
+        [
+          (true, "1:{ type T = A + B(Int); let x:T }"),
+          (true, "{ type T = A + B(Int); let x = 1 }"),
+          (true, "1:{ let f:Int -> Int; let x:? }"),
+          (true, "module M:S = 1 in M"),
+          (true, "module M:Void = 1 in M"),
+          (true, "type t(a) + u = Int in 1"),
+          (true, "type t(a, b) + u = Int in 1"),
+          (true, "1:(rec (a, b) -> Int)"),
+          (true, "module M:{ let x:Int } = 1 in M"),
+          (false, "type S = { let x:Int; type T = Bool } in 1"),
+        ],
+      )
     ),
     test_case(
       "Malformed signature items parenthesize their pieces",
@@ -869,6 +999,118 @@ let tests = (
     test_case("Labels in  patterns with single quotes", `Quick, () => {
       equivalent_to_make_term({|fun (``=a, ab=_) -> 3|})
     }),
+    /* A name after `.` that isn't a label keeps its parens, and the `let`
+       elaboration makes of a module binding prints as one. */
+    test_case(
+      "Names after a dot keep parentheses unless they are labels",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        module Label = IdTagged.FreshGrammar.Label;
+        let project = rhs => dot(var("t"), rhs);
+        let check_rhs = (rhs, text, parsed_rhs) => {
+          let printed = print_seg(exp_to_segment(project(rhs)));
+          check(Alcotest.string, text, text, printed);
+          let expected = project(parsed_rhs);
+          check(
+            option(testable(Exp.pp, Exp.fast_equal)),
+            printed,
+            Some(expected),
+            Parser.to_term(printed, ~root=Exp),
+          );
+          Test_Menhir.menhir_matches(expected, printed);
+        };
+        let no_label = e => Label.multi_hole([Exp(e)]);
+        let enclosed = e => no_label(parens(e));
+        check_rhs(no_label(var("x")), "t. (x)", enclosed(var("x")));
+        let c = constructor("C", None);
+        check_rhs(no_label(c), "t. (C)", enclosed(c));
+        /* Built-ins read back as variables until evaluation resolves them. */
+        check_rhs(
+          no_label(builtin_fun("float_mod")),
+          "t. (float_mod)",
+          enclosed(var("float_mod")),
+        );
+        check_rhs(Label.label("C"), "t.C", Label.label("C"));
+        check(
+          Alcotest.string,
+          "a name in parentheses is no entry's label either",
+          "((x)=1)",
+          print_seg(
+            exp_to_segment(
+              tuple_entries([labeled'(no_label(var("x")), int(1))]),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "An elaborated module binding prints as one",
+      `Quick,
+      () => {
+        let printed =
+          print_seg(
+            exp_to_segment(
+              Test_Evaluator_Prelude.(
+                elaborate(parse_exp("module M = 1 in M"))
+              ),
+            ),
+          );
+        check(string, "whole binding", "module M = 1 in M", printed);
+        Test_Menhir.alco_check(
+          "the binder, definition and body read back",
+          IdTagged.FreshGrammar.(
+            Exp.module_exp(
+              MPat.var("M"),
+              Exp.int(1),
+              Exp.constructor("M", None),
+            )
+          ),
+          Test_Evaluator_Prelude.parse_exp(printed),
+        );
+      },
+    ),
+    test_case(
+      "An elaborated lowercase module reads back as a module",
+      `Quick,
+      () => {
+        let source = "module m = fun (x:a) -> x in m";
+        let printed =
+          Test_Evaluator_Prelude.(elaborate(parse_exp(source)))
+          |> exp_to_segment
+          |> print_seg;
+        switch (AtOnce.exp(printed).term) {
+        | ModuleExp({ term: Var("m"), _ }, _, _) => ()
+        | _ =>
+          failf(
+            "Expected a module binding after printing %s, got %s",
+            source,
+            printed,
+          )
+        };
+      },
+    ),
+    test_case(
+      "An elaborated recursive module binding hides its fix",
+      `Quick,
+      () => {
+        let printed = hide_fixpoints =>
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...exp_to_segment_settings,
+                hide_fixpoints,
+              },
+              Test_Evaluator_Prelude.(
+                elaborate(parse_exp("{ module M = fun x -> M(x) }"))
+              ),
+            ),
+          );
+        let shows_fix = String.is_substring(~substring="fix ");
+        check(bool, "hidden", false, shows_fix(printed(true)));
+        check(bool, "shown", true, shows_fix(printed(false)));
+      },
+    ),
     test_case("Function call with label arguments", `Quick, () => {
       equivalent_to_make_term({|omit_labels((a=1), `a`)|})
     }),
@@ -900,6 +1142,53 @@ let tests = (
           "Match statement",
           "case x | A => 1| B => 2 end",
           serialized,
+        );
+      },
+    ),
+    /* What the settings hide in an expression is hidden also in the types that
+       hold one, wherever the type stands. */
+    test_case(
+      "An expression in a type prints as it does alone",
+      `Quick,
+      () => {
+        let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+        let settings = {
+          ...exp_to_segment_settings,
+          hide_fixpoints: true,
+        };
+        let without_ascriptions = {
+          ...settings,
+          show_ascriptions: false,
+        };
+        let print = (settings, text) =>
+          print_seg(ExpToSegment.exp_to_segment(~settings, read(text)));
+        let in_type = e => [
+          "type t = proof_of " ++ e ++ " end in 1",
+          "type s = { type t = proof_of " ++ e ++ " end } in 1",
+          "type s = { let x : proof_of " ++ e ++ " end } in 1",
+          "type s = { let (x : proof_of " ++ e ++ " end) } in 1",
+          "type s = { let x : { let y : proof_of " ++ e ++ " end } } in 1",
+        ];
+        List.iter(
+          [
+            (settings, "let f = fix f -> 1 in f", "let f = 1 in f"),
+            (
+              without_ascriptions,
+              "let (f : Int) = (1 : Int) in f",
+              "let (f) = (1) in f",
+            ),
+          ],
+          ~f=((settings, e, alone)) => {
+            check(string, e, alone, print(settings, e));
+            List.iter(in_type(e), ~f=text =>
+              check(
+                bool,
+                text ++ " prints as " ++ print(settings, text),
+                true,
+                String.is_substring(print(settings, text), ~substring=alone),
+              )
+            );
+          },
         );
       },
     ),
@@ -1645,7 +1934,7 @@ let tests = (
       check(
         string,
         "",
-        {|1.23 . 4.56|},
+        {|1.23 . (4.56)|},
         print_seg(
           exp_to_segment(
             IdTagged.FreshGrammar.(
@@ -3927,6 +4216,14 @@ let hole_operator_tests = (
     reads_back_test("fun A(x) === y -> 1", "fun A(x) === y -> 1"),
     reads_back_test("type (a === b) = Int in 1", "type (a === b) = Int in 1"),
     reads_back_test("1 : { x, y, z }", "1:{ x, y, z }"),
+    reads_back_test(
+      ~settings={
+        ...exp_to_segment_settings,
+        show_ascriptions: false,
+      },
+      "type t = { let x : Int } in 1",
+      "type t = { let x:Int } in 1",
+    ),
     reads_back_test("type a === b = Int in 1", "type a === b = Int in 1"),
     reads_back_test("fun a === -2 -> 1", "fun a === -2 -> 1"),
     reads_back_test("fun - 007 -> 1", "fun -007 -> 1"),
@@ -4891,7 +5188,161 @@ let float_text_tests = (
   ],
 );
 
+/* The programs of the two laws below, and what they look at. */
+
+/* A program's `module M<n>`s renamed `m<n>`: a module may have a lowercase
+   name, and only its binder says that it is a module. */
+let lowercase_modules = (program: string): string =>
+  Str.global_replace(Str.regexp("\\bM\\([0-9]+\\)"), "m\\1", program);
+
+/* A drawn program, put in a lowercase module, so that each case has one to
+   look at: with or without a signature, and with the drawn modules' names in
+   lowercase or not. */
+let arb_module_program: QCheck.arbitrary(string) =
+  QCheck.make(
+    ~print=Fn.id,
+    QCheck.Gen.(
+      map3(
+        (lower, signature, program) =>
+          "module m0 "
+          ++ (signature ? ": { let w : Int } " : "")
+          ++ "= {\nlet w = "
+          ++ (lower ? lowercase_modules(program) : program)
+          ++ "\n} in\nm0.w",
+        bool,
+        bool,
+        QCheck_Util.gen_program(~stuck=false),
+      )
+    ),
+  );
+
+/* What stands after the dot: half the time a leaf, as a name is where the
+   parentheses matter most and a term of size 3 is seldom one. */
+let arb_projected: QCheck.arbitrary(Exp.t) =
+  QCheck.oneof([
+    QCheck_Util.arb_exp(~minimal_idents=true, 0),
+    QCheck_Util.arb_exp(~minimal_idents=true, 3),
+  ]);
+
+/* The names that the text binds with `module`. */
+let module_names = (text: string): list(string) =>
+  String.split_on_chars(text, ~on=[' ', '\n', '(', ')', ';'])
+  |> List.fold(~init=(false, []), ~f=((after, names), word) =>
+       (String.equal(word, "module"), after ? [word, ...names] : names)
+     )
+  |> snd;
+
+/* The names of [names] that [e] binds with a `let`. */
+let let_bound_modules = (names: list(string), e: Exp.t): list(string) => {
+  let found = ref([]);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Let(p, _, _) =>
+            found :=
+              List.filter(Pat.bound_vars(p), ~f=x =>
+                List.mem(names, x, ~equal=String.equal)
+              )
+              @ found^
+          | _ => ()
+          };
+          continue(e);
+        },
+      e,
+    );
+  found^;
+};
+
+/* What a result and the steps of a program show, printed: after elaboration,
+   after each of the first six steps, and the body of a function that was
+   evaluated. */
+let shown_while_running = (text: string): list(string) => {
+  let elaborated = src => Test_Evaluator_Prelude.(elaborate(parse_exp(src)));
+  let program = elaborated(text);
+  let rec steps = (n, e) =>
+    switch (n > 0 ? Test_Evaluator_Prelude.single_step(e) : None) {
+    | Some(next) => [next, ...steps(n - 1, next)]
+    | None => []
+    };
+  let function_ =
+    Test_Evaluator_Prelude.(
+      evaluate(elaborated("fun unused -> (" ++ text ++ ")"))
+    );
+  let settings =
+    ExpToSegment.Settings.of_core(
+      ~inline=true,
+      ~fold_fn_bodies=`NoFold,
+      CoreSettings.on,
+    );
+  List.map([program, function_, ...steps(6, program)], ~f=e =>
+    print_seg(ExpToSegment.exp_to_segment(~settings, e))
+  );
+};
+
+let print_editable = (e: Exp.t): string =>
+  print_seg(
+    ExpToSegment.exp_to_segment(
+      ~settings=ExpToSegment.Settings.editable(~inline=true),
+      e,
+    ),
+  );
+let read_back = (text: string): option(Exp.t) =>
+  Parser.to_term(text, ~root=Exp);
+/* `t.` with [rhs] where a label goes. */
+let projection = (rhs: Exp.t): Exp.t =>
+  IdTagged.FreshGrammar.(
+    Exp.dot(Exp.var("t"), Label.multi_hole([Exp(rhs)]))
+  );
+
+/* Printed and read back, no state of a running program binds with `let` a name
+   that its text binds with `module`. */
+let a_module_stays_a_module = (text: string): bool => {
+  let names = module_names(text);
+  List.for_all(shown_while_running(text), ~f=shown =>
+    List.is_empty(let_bound_modules(names, AtOnce.exp(shown)))
+  );
+};
+
+/* `t.(e)`, printed with its parentheses or after a step has taken them away,
+   reads back as `t.(e)`, not as a field name, and prints the same again. */
+let a_computed_projection_stays_computed = (e: Exp.t): bool => {
+  let expected = projection(IdTagged.FreshGrammar.Exp.parens(e));
+  List.for_all(
+    [expected, projection(e)],
+    ~f=term => {
+      let printed = print_editable(term);
+      Option.exists(read_back(printed), ~f=read =>
+        Test_Menhir.same_term(expected, read)
+        && String.equal(print_editable(read), printed)
+      );
+    },
+  );
+};
+
+let shown_binding_tests = (
+  "ExpToSegment: Module bindings and computed projections",
+  List.concat([
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=40,
+      "a module stays a module",
+      arb_module_program,
+      a_module_stays_a_module,
+    ),
+    QuickAndSlow.law(
+      ~quick=8,
+      ~count=500,
+      "a computed projection stays computed",
+      arb_projected,
+      a_computed_projection_stays_computed,
+    ),
+  ]),
+);
+
 let all = [
+  shown_binding_tests,
   hole_operator_tests,
   (
     "ExpToSegment: Defensive printing",

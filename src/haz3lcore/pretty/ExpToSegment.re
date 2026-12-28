@@ -2211,7 +2211,9 @@ and parenthesize_sig_item =
       parenthesize_pat(
         ~parenthesization,
         ~show_filters,
-        ~show_ascriptions,
+        /* The type here is what the item says, not one that elaboration
+           added. */
+        ~show_ascriptions=true,
         ~in_signature=true,
         p,
       );
@@ -2543,7 +2545,9 @@ and parenthesize_any =
   | Any(_) => any
   }
 /* A label's own parts are only a malformed one's kids. They are an operand of
-   the `.` or `=` beside the label, whose precedence [beside] is. */
+   the `.` or `=` beside the label, whose precedence [beside] is, and a name
+   there would read as the label: if a step removes the parens from `t.(x)`,
+   printing `t.x` would turn the variable into one. */
 and parenthesize_label =
     (
       ~beside: Precedence.t,
@@ -2575,19 +2579,24 @@ and parenthesize_label =
       term:
         MultiHole(
           switch (parenthesization, kids) {
-          /* Only the side facing the dot or equals sign competes with it.
-             In x.a === -1 the minus on the far side cannot take the dot. */
-          | (Defensive, [kid])
-              when
-                Option.exists(
-                  sides(kid).open_at(
-                    beside == Precedence.lab ? Right : Left,
-                  ),
-                  ~f=p =>
-                  p >= beside
-                ) => [
-              enclose(kid),
-            ]
+          | (Defensive, [kid]) =>
+            let open_at = sides(kid).open_at;
+            switch (open_at(Left), open_at(Right), kid) {
+            | (
+                None,
+                None,
+                Exp({ term: Parens(_), _ }) | Pat({ term: Parens(_), _ }) |
+                Typ({ term: Parens(_), _ }),
+              ) => kids
+            /* bare, a name would be the label, and a literal a broken one */
+            | (None, None, _) => [enclose(kid)]
+            /* Only the side facing the dot or equals sign competes with it.
+               In x.a === -1 the minus on the far side cannot take the dot. */
+            | (left, right, _) =>
+              let facing = beside == Precedence.lab ? right : left;
+              Option.exists(facing, ~f=p => p >= beside)
+                ? [enclose(kid)] : kids;
+            };
           | (Defensive | Structural, _) => kids
           },
         ),
@@ -3643,6 +3652,19 @@ let hole_pieces =
   };
 };
 
+/* The `let` that elaboration makes of a module binding binds a marked name
+   (MPat.to_pat), and no signature (ModuleHelpers.moduleexp_elab). */
+let module_binder = (p: Pat.t): option(MPat.t) =>
+  switch (p.term) {
+  | Var(name) when MPat.names_module(p) =>
+    Some({
+      annotation: p.annotation,
+      term: Var(name),
+    })
+  /* what `module` binds is that name alone */
+  | _ => None
+  };
+
 /* Assumes parentheses have already been added as necessary. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
@@ -3926,13 +3948,24 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ label_to_seg(~settings, l),
     );
   | Let(p, e1, e2) =>
-    // TODO: Add optional newlines
-    let id = exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
-    and+ e1 = go(e1)
-    and+ e2 = go(e2);
-    let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
-    wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+    switch (module_binder(p)) {
+    | Some(m) =>
+      exp_to_pretty(
+        ~settings,
+        {
+          ...exp,
+          term: ModuleExp(m, e1, e2),
+        },
+      )
+    | None =>
+      // TODO: Add optional newlines
+      let id = exp |> Exp.rep_id;
+      let+ p = pat_to_pretty(~settings: Settings.t, p)
+      and+ e1 = go(e1)
+      and+ e2 = go(e2);
+      let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
+      wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+    }
   | Theorem(p, thm, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -5532,6 +5565,23 @@ let any_to_segment =
     | _ => p
     };
   };
+  let rec f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
+    switch (item.term) {
+    /* The types its pattern ascribes are the item's own (see
+       parenthesize_sig_item), so f_pat is not for that pattern. What is in
+       these types is as in any other. */
+    | SigLet(_) =>
+      Sig.map_term(
+        ~f_exp=(_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_sig, e),
+        ~f_typ=(_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_sig, t),
+        item,
+      )
+    | SigModule(_)
+    | SigType(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => continue(item)
+    };
   let any =
     settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
@@ -5540,7 +5590,7 @@ let any_to_segment =
        place by place. */
     (settings.cut_types ? Any.with_types_cut(any) : any)
     |> Any.written_apart
-    |> Any.map_term(~f_exp, ~f_pat);
+    |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
   let any =
     parenthesize_any(
       ~parenthesization=settings.parenthesization,

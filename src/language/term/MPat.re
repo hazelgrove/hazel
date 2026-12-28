@@ -87,9 +87,12 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
   };
 };
 
-let names_module = (p: TermBase.Pat.t): bool =>
-  switch (IdTagged.ids(p)) {
+let is_marked = (ids: list(Id.t)): bool =>
+  switch (ids) {
   | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
   | [_]
   | [] => false
   };
+let names_module = (p: TermBase.Pat.t): bool => is_marked(IdTagged.ids(p));
+let renamed_ids = (ids: list(Id.t), id: Id.t): list(Id.t) =>
+  is_marked(ids) ? [id, module_name_id(id)] : [id];
