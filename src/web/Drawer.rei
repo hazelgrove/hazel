@@ -3,7 +3,8 @@ open Virtual_dom.Vdom;
 let view:
   (
     ~globals: Globals.t,
-    ~report: int => Ui_effect.t(unit),
+    ~content: Haz3lcore.CachedSyntax.content,
+    ~report: (Haz3lcore.CachedSyntax.content, int) => Ui_effect.t(unit),
     ~cls: string,
     Node.t
   ) =>
@@ -25,7 +26,8 @@ let bar:
 let watch:
   (
     ~height: float,
-    ~report: int => Ui_effect.t(unit),
+    ~content: Haz3lcore.CachedSyntax.content,
+    ~report: (Haz3lcore.CachedSyntax.content, int) => Ui_effect.t(unit),
     Js.t(Dom_html.element)
   ) =>
   unit;
