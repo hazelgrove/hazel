@@ -245,12 +245,21 @@ let same_entry = ({ graph, index, bad, _ } as sample) => {
 
 /* An extra field always uses the parameter. It matters to the selected
    field precisely if there is a path to a use. Wrapping the argument in
-   another list at every edge makes unrolling until it repeats impossible. */
-let arguments_program = ((graph, index)) => {
+   another list at every edge makes unrolling until it repeats impossible.
+   A second record leaves out the extra field and renames both binders. */
+let arguments_program = ((graph: E.t, index)) => {
   let at = arg => "A(" ++ arg ++ ")." ++ E.label(index);
+  let shorter = {
+    ...graph,
+    entries: List.drop_last_exn(graph.entries),
+  };
+  let body = E.body(~grow=true, shorter, Var("R"), Var("u"));
+  let other = E.at(shorter, Rec("R", Abs(["u"], body)), Int);
   Print.item(E.definition(~grow=true, graph))
   ++ " let x : ("
   ++ Print.commas(List.map(["Int", "Bool", "?"], ~f=at))
+  ++ ", "
+  ++ Print.typ(Entry(other, E.label(index)))
   ++ ") = ? in 0";
 };
 let arguments = most => {
@@ -289,13 +298,15 @@ let uses_argument = ((graph: E.t, index) as case) => {
   let (ctx, ty) =
     Test_Statics_TypeLoops.annotation(arguments_program(case));
   switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Prod([Unlabeled(a), Unlabeled(b), Unlabeled(h)]) =>
-    Bool.equal(Typ.equal_up_to_aliases(ctx, a, b), !matters)
+  | Prod([Unlabeled(a), Unlabeled(b), Unlabeled(h), Unlabeled(other)]) =>
+    Typ.equal_up_to_aliases(ctx, a, other)
+    && Typ.equal_up_to_aliases(ctx, other, a)
+    && Bool.equal(Typ.equal_up_to_aliases(ctx, a, b), !matters)
     && Bool.equal(Typ.is_consistent(ctx, a, b), !matters)
     && Bool.equal(Typ.equal_up_to_aliases(ctx, a, h), !matters)
     && Typ.is_consistent(ctx, a, h)
-  /* The test writes exactly these three fields. */
-  | _ => QCheck.Test.fail_report("expected three uses")
+  /* The test writes exactly these four fields. */
+  | _ => QCheck.Test.fail_report("expected four uses")
   };
 };
 

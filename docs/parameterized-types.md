@@ -710,6 +710,14 @@ definitions can say more than the two types do: that of `F(a) = + N + C(a)` and
 Where the definitions say that one type is less precise, the unrollings are
 asked too, as it may not be at the arguments it has.
 
+One definition can also spell out a step of the other. For example,
+`F(a) = (a, F([a]))` and `G(a) = (a, ([a], G([[a]])))` agree at every
+argument. To see this, compare the two bodies at an arbitrary `a`. After
+two pairs with the same first component the question comes back at
+`[[a]]`. Since the argument was arbitrary and a constructor was matched,
+the comparison can stop there. The same reasoning applies to two
+recursive entries.
+
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
 that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.

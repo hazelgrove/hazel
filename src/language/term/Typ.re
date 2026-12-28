@@ -3752,22 +3752,22 @@ let arities_of = args =>
 
 /* What [found] is of, by its definition, [self] put back for the type's own name.
    One object as a function of the arguments, for all that ask. */
-let defined = ({ of_, key, self, args, head, _ }: found): t => {
-  let fn =
-    switch (
-      List.find(of_.closed, ~f=((key', self', _)) =>
-        same_self(self, self') && List.equal(String.equal, key, key')
-      )
-    ) {
-    | Some((_, _, fn)) => fn
-    | None =>
-      let fn =
-        abstract_entry(of_, head) |> subst(self, TPat.temp(Var(of_.own)));
-      of_.closed = [(key, self, fn), ...of_.closed];
-      fn;
-    };
-  at_args(fn, args);
-};
+let entry_function = (of_: opened, key, self, head) =>
+  switch (
+    List.find(of_.closed, ~f=((key', self', _)) =>
+      same_self(self, self') && List.equal(String.equal, key, key')
+    )
+  ) {
+  | Some((_, _, fn)) => fn
+  | None =>
+    let fn =
+      abstract_entry(of_, head) |> subst(self, TPat.temp(Var(of_.own)));
+    of_.closed = [(key, self, fn), ...of_.closed];
+    fn;
+  };
+
+let defined = ({ of_, key, self, args, head, _ }: found): t =>
+  at_args(entry_function(of_, key, self, head), args);
 
 /* Whether an application is all that keeps [ty] from being reduced, where they
    are left as they are. */
@@ -5815,12 +5815,18 @@ type assumed = {
   mutable came_up: bool,
 };
 
-/* What a meet asks of two types: their meet, or that of two recursive types by
-   their definitions as written. By hash (TypHash), so that each copy of a pair
-   finds what is known of it. */
+/* An instance stands for a single pair of types. A family assumes the
+   two functions agree at every argument group of the given arities. */
+type hypothesis =
+  | Instance(assumed)
+  | Family(t, t, list(int));
+
+/* A question about two types or their definitions, by hash (TypHash),
+   so that each copy of the pair finds what is known of it. */
 type question =
   | Meet((TypHash.t, TypHash.t))
-  | By_definitions((TypHash.t, TypHash.t));
+  | By_definitions((TypHash.t, TypHash.t))
+  | At_parameters((TypHash.t, TypHash.t), list(int));
 
 /* What is known while one meet is found. [settled]: the pairs met so far, None
    for two that do not meet. A type with names in it is small, and can stand for
@@ -5957,9 +5963,9 @@ let lists_all = (side: t, met: t): bool =>
    as different, though they might be the same. That is the safe side. Some(_)
    lets a value of one type be used as the other, so it is only given for a pair
    compared to its end; None at worst marks a program that is well typed, or
-   leaves a cast in place at run time. So two definitions of one type whose
-   recursion changes an argument that matters stay undecided. Issue #3384 says
-   why there is no simple way to decide them.
+   leaves a cast in place at run time. The comparison at arbitrary arguments
+   ([at_parameters]) can decide two presentations of one growing family.
+   Other pairs can still reach the limit (issue #3384).
 
    WRITING. Names, applications, projections and wrappers say nothing by
    themselves: a type is what it reduces to. Two types are met by their heads,
@@ -5990,7 +5996,7 @@ let rec meet_within =
         (
           ~work: ref(int),
           ~known: known,
-          ~assumed: list(assumed),
+          ~assumed: list(hypothesis),
           ~growing: int,
           ~at_top: bool,
           ~as_both: bool,
@@ -6043,7 +6049,7 @@ and meet_terms =
     (
       ~work: ref(int),
       ~known: known,
-      ~assumed: list(assumed),
+      ~assumed: list(hypothesis),
       ~growing: int,
       ~at_top: bool,
       ~as_both: bool,
@@ -6279,9 +6285,14 @@ and meet_terms =
       Option.value_map(call, ~default=ty, ~f=c => c.at);
     let (sides, variables) =
       anonymous([side(fst(calls), ty1), side(snd(calls), ty2)]);
-    let met_before = (pair: assumed) =>
-      List.for_all2_exn(pair.sides, sides, ~f=same);
-    switch (List.findi(assumed, ~f=(_, pair) => met_before(pair))) {
+    let met_before = (i, h) =>
+      switch (h) {
+      | Instance(pair) when List.for_all2_exn(pair.sides, sides, ~f=same) =>
+        Some((i, pair))
+      | Instance(_)
+      | Family(_) => None
+      };
+    switch (List.find_mapi(assumed, ~f=met_before)) {
     | Some((i, { name, as_both, is1, is2, _ } as pair)) =>
       pair.came_up = true;
       Some({
@@ -6307,8 +6318,13 @@ and meet_terms =
         | (Some(_) | None, Some(_) | None) => false
         };
       let grows =
-        List.exists(assumed, ~f=({ calls: (c1, c2), _ }) =>
-          again(fst(calls), c1) || again(snd(calls), c2)
+        List.exists(
+          assumed,
+          ~f=
+            fun
+            | Instance({ calls: (c1, c2), _ }) =>
+              again(fst(calls), c1) || again(snd(calls), c2)
+            | Family(_) => false,
         );
       let growing = grows ? growing + 1 : growing;
       if (growing > 0) {
@@ -6378,7 +6394,7 @@ and meet_terms =
               ~known,
               ~at_top=false,
               ~as_both,
-              ~assumed=[pair, ...assumed],
+              ~assumed=[Instance(pair), ...assumed],
               ~growing,
               ~bound,
               bind_apart(ctx, tp),
@@ -6612,54 +6628,140 @@ and meet_terms =
       };
     go(0, call1.args, call2.args);
   };
-  /* Two uses of recursive functions. The functions are one if their
-     definitions are the same, however they are written: a name in one may be
-     an alias, `N(I(a), P([a]))` for `N(a, P([a]))`, and an argument given in a
-     deferred slot, `T(b, _)([a])` for `T(b, [a])`. If the definitions only
-     meet, for a `?` in one, so do the types where [by_definitions] says. */
-  let definitions = (call1: recursive_spine, call2: recursive_spine) =>
-    same(call1.head, call2.head)
-      ? Some(is_first(call1.head))
-      : !known.by_definitions
-          ? None
-          : settle(
+  /* One unfolding at arbitrary arguments. Only a constructor guards
+     the assumption below. In particular a loop cannot prove anything
+     by referring straight back to itself. */
+  let under_parameters = (spine: recursive_spine) => {
+    let of_ = open_type(in_scope(ctx), ctx, spine);
+    switch (resolve_entry(of_, spine.path)) {
+    | Head(
+        { term: Prod(_) | Sum(_) | Arrow(_) | List(_) | Poly(_), _ } as body,
+      ) =>
+      Some(entry_function(of_, key_of(spine.path), spine.head, body))
+    /* No constructor was reached at these parameters. */
+    | Head(_)
+    | SameAs(_)
+    | Circle(_) => None
+    };
+  };
+  /* `F(a) = (a, F([a]))` and `G(a) = (a, ([a], G([[a]])))`. Taking
+     the recursive names to be one variable cannot show the bodies
+     equal, and unfolding at Int never repeats an argument.
+
+     Assume the functions agree at all arguments. Compare one unfolding
+     under their parameters. A call on one side can still unfold further.
+     Where both are called, even at larger arguments, [part_of_args]
+     compares those arguments. Since both unfoldings start with a
+     constructor, this proves equality at every finite depth.
+
+     As for any assumed pair, [settle_resting] withdraws the answers
+     that depended on the assumption if the comparison fails. */
+  let at_parameters = (call1: recursive_spine, call2: recursive_spine) => {
+    let fn1 = take_path(call1.head, call1.path);
+    let fn2 = take_path(call2.head, call2.path);
+    let arities = arities_of(call1.args);
+    let place = List.length(assumed);
+    let given = (_, h) =>
+      switch (h) {
+      | Family(l, r, args) =>
+        List.equal(Int.equal, arities, args)
+        && fast_equal(fn1, l)
+        && fast_equal(fn2, r)
+      | Instance(_) => false
+      };
+    let both = on => {
+      ...is_first(fn1),
+      on,
+    };
+    if (List.is_empty(arities)
+        || !List.equal(Int.equal, arities, arities_of(call2.args))) {
+      None;
+    } else {
+      let+ fn =
+        switch (List.findi(assumed, ~f=given)) {
+        | Some((i, _)) => Some(both(place - 1 - i))
+        | None =>
+          settle(
+            hashes => At_parameters(hashes, arities),
+            (fn1, fn2),
+            () => {
+              let* def1 = under_parameters(call1);
+              let* def2 = under_parameters(call2);
+              let before = known.resting;
+              let met =
+                meet_within(
+                  ~work,
+                  ~known,
+                  ~at_top=false,
+                  ~as_both,
+                  ~assumed=[Family(fn1, fn2, arities), ...assumed],
+                  ~growing,
+                  ~bound,
+                  ctx,
+                  def1,
+                  def2,
+                );
+              let answer =
+                switch (met) {
+                | Some(met) when is_both(met) =>
+                  Some(both(met.on >= place ? on_nothing : met.on))
+                | Some(_)
+                | None => None
+                };
+              settle_resting(~before, ~place, answer);
+              answer;
+            },
+          )
+        };
+      {
+        ...fn,
+        ty: call1.head,
+      };
+    };
+  };
+  /* A definition that only meets the other can be used at the
+     arguments where [holds_at] says so. For a projection, compare
+     the entries themselves unless the whole definitions are equal. */
+  let definitions = (call1: recursive_spine, call2: recursive_spine) => {
+    let same_entry =
+      List.equal(String.equal, key_of(call1.path), key_of(call2.path));
+    if (same_entry && same(call1.head, call2.head)) {
+      Some(is_first(call1.head));
+    } else if (!known.by_definitions) {
+      None;
+    } else {
+      let met =
+        same_entry
+          ? settle(
               hashes => By_definitions(hashes),
               (call1.head, call2.head),
               () => by_definitions(call1, call2),
-            );
-  let of_calls = (call1: recursive_spine, call2: recursive_spine) => {
+            )
+          : None;
+      switch (met) {
+      | Some({ blocked: false, _ } as fn)
+          when List.is_empty(call1.path) || is_both(fn) =>
+        Some(fn)
+      | Some(_)
+      | None => at_parameters(call1, call2)
+      };
+    };
+  };
+  let of_calls = (call1: recursive_spine, call2: recursive_spine) =>
     switch (definitions(call1, call2)) {
-    | Some({ blocked: false, _ } as fn) =>
-      let args = part_of_args(call1, call2);
-      switch (args) {
+    | Some(fn) =>
+      switch (part_of_args(call1, call2)) {
       | Some(args) when holds_at(fn, call1.args, call2.args) =>
-        Some(
-          whole(
-            List.fold(args, ~init=fn.ty, ~f=(fn, arg) =>
-              TypParamAp(fn, arg) |> temp
-            ),
-          ),
-        )
-      | None when Lazy.force(fn.is1) && Lazy.force(fn.is2) => None
+        Some(whole(take_path(at_args(fn.ty, args), call1.path)))
+      | None when is_both(fn) =>
+        /* Different arguments rule out a meet only if these are indeed
+           two uses of the same function. */
+        fn.on < on_nothing ? give_up() : None
       | Some(_)
       | None => through_recursion()
-      };
-    | Some({ blocked: true, _ })
+      }
     | None => through_recursion()
     };
-  };
-  /* Two uses of one entry of one recursive type, whose arguments meet. */
-  let of_entries = (call1: recursive_spine, call2: recursive_spine) => {
-    let is_one =
-      List.equal(String.equal, key_of(call1.path), key_of(call2.path))
-      && Option.exists(definitions(call1, call2), ~f=is_both);
-    switch (is_one ? part_of_args(call1, call2) : None) {
-    | Some(args) =>
-      Some(whole(take_path(at_args(call1.head, args), call1.path)))
-    /* Different definitions or paths can still name the same entry. */
-    | None => through_recursion()
-    };
-  };
   let is_call = ty => Option.is_some(recursive_head(ty));
   /* A side as it is compared: the head it reduces to, and whether that rests on
      a projection from a type variable (reduce_head). */
@@ -6786,12 +6888,12 @@ and meet_terms =
   /* Two types that are their own heads. */
   and of_forms = () =>
     switch (term_of(ty1), term_of(ty2)) {
-    /* An entry that is a recursive type. */
-    | (ProdProjection(_), ProdProjection(_))
+    /* A recursive application, including a recursive entry. */
+    | (ProdProjection(_) | TypParamAp(_), ProdProjection(_) | TypParamAp(_))
         when is_call(ty1) && is_call(ty2) =>
       let* call1 = recursive_spine(ty1);
       let* call2 = recursive_spine(ty2);
-      of_entries(call1, call2);
+      of_calls(call1, call2);
     | (ProdProjection(_), _) when is_call(ty1) => through_recursion()
     | (_, ProdProjection(_)) when is_call(ty2) => through_recursion()
     | (
@@ -6807,10 +6909,6 @@ and meet_terms =
       /* None of these is a head to be compared. */
       None
     | (Var(n1), Var(n2)) when TyVar.equal(n1, n2) => first
-    | (TypParamAp(_), TypParamAp(_)) when is_call(ty1) && is_call(ty2) =>
-      let* call1 = recursive_spine(ty1);
-      let* call2 = recursive_spine(ty2);
-      of_calls(call1, call2);
     /* Tried only once on the way, or types in types would be compared twice at
        every step inwards. */
     | (Rec(_), Rec(_)) when at_top && known.by_definitions =>

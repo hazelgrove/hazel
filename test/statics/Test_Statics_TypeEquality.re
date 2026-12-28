@@ -1114,6 +1114,15 @@ let agrees =
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
           QCheck.Test.fail_report("the answer depends on the order");
         };
+        if (exactly
+            && !(
+                 Typ.equal_up_to_aliases(ctx, left, right)
+                 && Typ.equal_up_to_aliases(ctx, right, left)
+               )) {
+          QCheck.Test.fail_report(
+            "the spelling of a type changed its equality",
+          );
+        };
         let same = reference(case);
         /* The first says as much as the second if it is their meet. Statics can
            miss that where the two are so at these arguments only. */
@@ -1978,13 +1987,12 @@ let tests = (
         );
       },
     ),
-    /* Undecided, so it counts as different: issue 3384. */
     compared(
       "a step written out, the argument growing",
       "type P(a) = + Leaf(a) + Node(P((a, a))) in type Q(a) = + Leaf(a) + Node(+ Leaf((a, a)) + Node(Q(((a, a), (a, a))))) in",
       "P(Int)",
       "Q(Int)",
-      false,
+      true,
     ),
     test_case(
       "an answer that rests on a pair found to differ later",
