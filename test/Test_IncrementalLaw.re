@@ -5,19 +5,11 @@ module Fuzz = Test_RoundtripFuzz;
 /* From a warm editor, compare every read used in a patch to a whole
    read on the pieces the zipper now contains. In particular, none of
    the IDs (including those in nested term maps) are normalized away. */
-let check =
+let check_and_draw =
     (~root, ~settings=?, ~info_map=?, z: Zipper.t, syntax: CachedSyntax.t) => {
-  /* The next delete in either direction must have a character there. */
-  switch (z.caret, z.selection.content) {
-  | (Inner(i), []) =>
-    require(
-      "caret is inside its token",
-      Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-        i >= 0 && i + 1 < Token.length(t)
-      ),
-    )
-  | _ => ()
-  };
+  Option.iter(Test_SelectionEdits.caret_fault(z), ~f=why =>
+    Alcotest.fail(why)
+  );
   let segment = Zipper.unselect_and_zip(z);
   require("segment", same(segment, syntax.segment));
   require(
@@ -42,9 +34,18 @@ let check =
      its newly allocated grout IDs. The choice of where to complete is
      tested independently by Test_CompletionLaw. */
   let source = MakeTerm.semantic_source(z);
-  Option.iter(CachedSyntax.semantic_source(z, syntax), ~f=s =>
-    require("cached source", same(source, s))
-  );
+  /* Only the matching zipper may use the fast path. An unparsed hint
+     belongs to display alone. In all cases check completion below. */
+  let (relatives, selection, _) = syntax.zipped;
+  let current =
+    phys_equal(relatives, z.relatives) && phys_equal(selection, z.selection);
+  switch (CachedSyntax.semantic_source(z, syntax), z.selection.mode) {
+  | (Some(_), Buffer(Unparsed)) =>
+    Alcotest.fail("semantic source includes an unparsed hint")
+  | (Some(s), _) => require("cached source", same(source, s))
+  | (None, Buffer(Unparsed)) => ()
+  | (None, _) => require("cache missed its own zipper", !current)
+  };
   {
     let (semantic, snapshot) =
       MakeTerm.from_zip_for_sem_with_completion(z, ~root);
@@ -59,28 +60,42 @@ let check =
 
   let buffer_ids =
     Selection.is_buffer(z.selection) ? syntax.selection_ids : [];
-  ignore(
-    check_drawn(
-      ~settings?,
-      ~info_map?,
-      ~shapes=syntax.shape_map,
-      ~rows=syntax.refractor_rows,
-      ~term_data=syntax.term_data,
-      ~buffer_ids,
-      "editor",
-      segment,
-      syntax.measured,
-    ),
+  check_drawn(
+    ~settings?,
+    ~info_map?,
+    ~shapes=syntax.shape_map,
+    ~rows=syntax.refractor_rows,
+    ~term_data=syntax.term_data,
+    ~buffer_ids,
+    "editor",
+    segment,
+    syntax.measured,
   );
 };
 
+let check = (~root, ~settings=?, ~info_map=?, z, syntax) =>
+  ignore(check_and_draw(~root, ~settings?, ~info_map?, z, syntax));
+
 let load = Fuzz.load;
+
+/* An unavailable command is a legitimate draw in a random history.
+   A scripted edit must actually reach the requested state. */
+let required_action = (~root, z, a) =>
+  switch (Test_Editing.perform_one(~root, ~settings=Fuzz.settings, a, z)) {
+  | Ok(next) => next
+  | Error(err) =>
+    Alcotest.failf(
+      "%s failed: %s",
+      Action.show(a),
+      Action.Failure.show(err),
+    )
+  };
 
 /* Compare local remolding and regrouting to the old entire pass on
    the same state, including the caret and all old IDs. During this
    second read regrout can allocate new grouts and give back the spaces
    a grout owed, each with its own fresh ID. Compare their positions
-   and shapes. This narrower exception is
+   and shapes, and require a distinct id for every new piece. This is
    unnecessary in the editor comparison above, which uses one edit. */
 let check_normalization = (~root, direction, z: Zipper.t) => {
   let z =
@@ -92,24 +107,36 @@ let check_normalization = (~root, direction, z: Zipper.t) => {
       ~init=Id.Set.empty,
       ~f=Id.Set.add,
     );
-  let without_fresh_ids =
+  let marker = Id.mk();
+  let without_fresh_ids = z => {
+    let used = ref(Id.Set.empty);
+    let rename = id => {
+      require(
+        "distinct fresh grout and space ids",
+        !Id.equal(id, Id.invalid) && !Id.Set.mem(used^, id),
+      );
+      used := Id.Set.add(used^, id);
+      marker;
+    };
     Zipper.MapPiece.go(
       fun
       | Grout(g) when !Id.Set.mem(original, g.id) => [
           Grout({
             ...g,
-            id: Id.invalid,
+            id: rename(g.id),
           }),
         ]
       | Secondary(w)
           when Secondary.is_space(w) && !Id.Set.mem(original, w.id) => [
           Secondary({
             ...w,
-            id: Id.invalid,
+            id: rename(w.id),
           }),
         ]
       | p => [p],
+      z,
     );
+  };
   let local = Zipper.remold_regrout(direction, z, ~root);
 
   let global = Zipper.remold(z, ~root) |> Zipper.regrout(direction);
@@ -196,12 +223,12 @@ let after_edits = (~root) => {
           case,
         ),
       );
-      Option.iter(first^, ~f=((seg, measured)) =>
-        layout_agrees(
-          "earlier snapshot",
-          M.of_segment(seg, Id.Map.empty, Id.Map.empty),
-          measured,
-        )
+      let (seg, measured) =
+        Option.value_exn(first^, ~message="no initial layout");
+      layout_agrees(
+        "earlier snapshot",
+        M.of_segment(seg, Id.Map.empty, Id.Map.empty),
+        measured,
       );
       true;
     },
@@ -431,22 +458,46 @@ let settled_cases = {
   ];
 };
 
+/* A delimiter can change the highlighting of an earlier member.
+   Only nodes whose visible output changes need to be replaced. */
+let only_changed_lines = (source, nodes, next) => {
+  require("at least one line", !List.is_empty(nodes));
+  List.iter2_exn(nodes, next, ~f=(old, now) =>
+    if (!phys_equal(old, now)) {
+      let before = Nodes.unsafe_convert_exn(old);
+      if (same(before, Nodes.unsafe_convert_exn(now))) {
+        QCheck.Test.fail_reportf(
+          "%s\nunchanged line drawn again: %s",
+          source,
+          Nodes.to_string_html(before),
+        );
+      };
+    }
+  );
+};
+
 /* A stray closer takes the preceding members into its operand. Neither
    this edit nor the next digit needs to read those members again. */
 let stray_closer = (~root) => {
   let expected = Sort.equal(root, Mod) ? 1 : 2;
   let exercise = (case, closer) => {
     let (source, move, keys) = Fuzz.stray_closer(~root, ~closer, case);
-    let z = Fuzz.apply_at(~root, load(~root, source), move);
-    let step = ((z, old), a) => {
+    let z = required_action(~root, load(~root, source), move);
+    let step = ((z, old: CachedSyntax.t, nodes), a) => {
       let fallback = MakeTerm.Incr.fell_back^;
-      let before = z;
-      let z = Fuzz.apply_at(~root, z, a);
-      require("the edit took effect", !phys_equal(before, z));
+      let z = required_action(~root, z, a);
+      require(
+        "the edit took effect",
+        !same(old.segment, Zipper.unselect_and_zip(z)),
+      );
       let count = MakeTerm.Incr.full_analyzed^;
+      let built = M.Incr.built^;
       let syntax = recalculate(~root, z, old);
       let analyzed = MakeTerm.Incr.full_analyzed^ - count;
-      check(~root, z, syntax);
+      let measured = M.Incr.built^ - built;
+      let next = check_and_draw(~root, z, syntax);
+      only_changed_lines(source, nodes, next);
+      require("only one chunk measured", measured == 1);
       let extra = MakeTerm.Incr.fell_back^ - fallback;
       if (extra > 0 || !Int.equal(analyzed, expected)) {
         QCheck.Test.fail_reportf(
@@ -457,20 +508,37 @@ let stray_closer = (~root) => {
           analyzed,
         );
       };
-      (z, syntax);
+      (z, syntax, next);
     };
-    ignore(
-      List.fold(keys, ~init=(z, CachedSyntax.init(~root, z)), ~f=step),
-    );
+    let first = CachedSyntax.init(~root, z);
+    let nodes = check_and_draw(~root, z, first);
+    ignore(List.fold(keys, ~init=(z, first, nodes), ~f=step));
   };
+  let closers = [")", "]", "}"];
+  /* One short edit sequence in quick runs. Try all three delimiters
+     in each full case, including edits before and between members. */
+  let quick =
+    QCheck.Gen.(
+      map(
+        n => ((0, 0, n, false), [List.nth_exn(closers, n mod 3)]),
+        int_bound(8),
+      )
+    );
   QuickAndSlow.law(
     ~quick=1,
     ~count=30,
+    ~slow_cases=
+      QCheck.(
+        pair(
+          quad(int_bound(3), int_bound(3), int_bound(8), bool),
+          always(closers),
+        )
+      ),
     "a stray closer rereads just the member and its enclosing level at "
     ++ Sort.show(root),
-    QCheck.(quad(int_bound(3), int_bound(3), int_bound(8), bool)),
-    case => {
-      List.iter([")", "]", "}"], ~f=exercise(case));
+    QCheck.make(quick),
+    ((case, delimiters)) => {
+      List.iter(delimiters, ~f=exercise(case));
       true;
     },
   );
@@ -909,10 +977,11 @@ module Drawn = {
   module C = Web.CellEditor;
   module H = Virtual_dom_test_helpers.Node_helpers;
   let settings = Web.Settings.Model.init;
-  let calc = (~mode=AutoProbe.Off, ~edited=true, ce) =>
+  let calc = (~mode=AutoProbe.Off, ~edited=true, ~tail_probe=false, ce) =>
     C.Update.calculate(
       ~settings=Language.CoreSettings.on,
       ~drawers=true,
+      ~tail_probe,
       ~autoprobe_mode=mode,
       ~is_edited=edited,
       ~statics_mode=Force,
@@ -953,54 +1022,73 @@ module Drawn = {
     | Element({ children, _ }) => List.sum((module Int), children, ~f=breaks)
     | Widget => 0
     };
+  let projector_row = p => {
+    let top =
+      Stdlib.Scanf.sscanf(
+        style(p), "position: absolute; left: %fpx; top: %fpx;", (_, y) =>
+        y
+      );
+    let height = Web.FontMetrics.init.row_height;
+    let row = Float.iround_nearest_exn(top /. height);
+    require(
+      "projector is on its row",
+      Float.(abs(top -. of_int(row) *. height) < 0.001),
+    );
+    row;
+  };
+
+  /* A drawer starts one row below its source line, including any
+     intervening space that the preceding drawers already occupy. */
+  let mounted = (node, selector) =>
+    H.select(node, ~selector=".refractors .projector")
+    |> List.concat_map(~f=p =>
+         H.select(p, ~selector)
+         |> List.map(~f=d => {
+              let offset =
+                Stdlib.Scanf.sscanf(
+                  style(d),
+                  "position: absolute; top: %fpx;",
+                  Fn.id,
+                );
+              require(
+                "immediately below its owner",
+                Float.(
+                  abs(offset -. Web.FontMetrics.init.row_height) < 0.001
+                ),
+              );
+              (projector_row(p), d);
+            })
+       );
+
   let inspect = (~step=0, ~proof=0, ce: C.Model.t) => {
     let node = view(ce);
     let m = ce.editor.editor.syntax.measured;
     let numbers = Measured.line_numbers(m);
     let expected = Array.create(~len=List.length(numbers), 0);
-    H.select(node, ~selector=".refractors .projector")
-    |> List.iter(~f=p => {
-         H.select(p, ~selector=".below-wrapper:not(.program-value)")
-         |> List.iter(~f=drawer => {
-              let top =
-                Stdlib.Scanf.sscanf(
-                  style(p),
-                  "position: absolute; left: %fpx; top: %fpx;",
-                  (_, y) =>
-                  y
-                );
-              let r =
-                Float.iround_nearest_exn(
-                  top /. Web.FontMetrics.init.row_height,
-                );
-              let titles =
-                H.select(drawer, ~selector=".steps-bar") |> List.length;
-              let n =
-                if (titles == 0) {
-                  let (_, suffix) =
-                    String.lsplit2_exn(style(drawer), ~on='(');
-                  Stdlib.Scanf.sscanf(suffix, "%d", Fn.id);
-                } else {
-                  /* Ignore code in hover cards, which has no chunks. */
-                  let trace =
-                    List.length(H.select(drawer, ~selector=".step-display"))
-                    + List.sum(
-                        (module Int),
-                        H.select(
-                          drawer,
-                          ~selector=".step-display .code-chunk",
-                        ),
-                        ~f=breaks,
-                      );
-                  let measured =
-                    Option.is_some(
-                      H.select_first(drawer, ~selector=".steps-drawer"),
-                    )
-                      ? step : proof;
-                  max(measured, titles + trace);
-                };
-              expected[r] = max(expected[r], n);
-            })
+    mounted(node, ".below-wrapper:not(.program-value)")
+    |> List.iter(~f=((r, drawer)) => {
+         let titles = H.select(drawer, ~selector=".steps-bar") |> List.length;
+         let n =
+           if (titles == 0) {
+             let (_, suffix) = String.lsplit2_exn(style(drawer), ~on='(');
+             Stdlib.Scanf.sscanf(suffix, "%d", Fn.id);
+           } else {
+             /* Ignore code in hover cards, which has no chunks. */
+             let trace =
+               List.length(H.select(drawer, ~selector=".step-display"))
+               + List.sum(
+                   (module Int),
+                   H.select(drawer, ~selector=".step-display .code-chunk"),
+                   ~f=breaks,
+                 );
+             let measured =
+               Option.is_some(
+                 H.select_first(drawer, ~selector=".steps-drawer"),
+               )
+                 ? step : proof;
+             max(measured, titles + trace);
+           };
+         expected[r] = max(expected[r], n);
        });
     /* Empty rows have no line number. A later line or the end of the
        document closes the gap; no drawable here means a gap of zero. */
@@ -1040,6 +1128,124 @@ module Drawn = {
     |> Option.map(~f=Language.Sample.ref_of_sample);
   let show = (~mode=?, span, ce) =>
     act(~mode?, Probe(ShowSteps(span)), ce);
+  /* The drawer and editable syntax space braces differently. The lexer
+     keeps the spelling and order of every token, including string contents. */
+  let tokens = text => {
+    let buffer = Lexing.from_string(text);
+    MenhirParser.Lexer.reset();
+    let rec read = acc =>
+      switch (MenhirParser.Lexer.token(buffer)) {
+      | MenhirParser.Parser.EOF => List.rev(acc)
+      | _ => read([Lexing.lexeme(buffer), ...acc])
+      };
+    read([]);
+  };
+
+  /* The last line has exactly one value, equal to an unprobed evaluation. */
+  let displayed_value = src => {
+    let z = Test_TailProbe.zipper(src);
+    let (expected, _) = Test_TailProbe.evaluate(z);
+    let ce =
+      C.Model.mk(Editor.Model.mk(z, ~root=Exp)) |> calc(~tail_probe=true);
+    let drawn = mounted(view(ce), ".below-wrapper.program-value");
+    let numbers = Measured.line_numbers(ce.editor.editor.syntax.measured);
+    let values =
+      List.concat_map(drawn, ~f=((row, wrapper)) =>
+        H.select(wrapper, ~selector=".value")
+        |> List.map(~f=v =>
+             (List.nth_exn(numbers, row), tokens(H.inner_text(v)))
+           )
+      );
+    let last = 1 + String.count(src, ~f=Char.equal('\n'));
+    Alcotest.(
+      check(int, "one program drawer", 1, List.length(drawn));
+      check(
+        list(pair(option(int), list(string))),
+        "value and last line",
+        [(Some(last), tokens(QCheck_Util.show_core_exp(expected)))],
+        values,
+      )
+    );
+    true;
+  };
+
+  let repeated_sample = z => {
+    let sites = Fuzz.drawer_sites(z);
+    let (_, probes) = Test_TailProbe.evaluate(Fuzz.probes(z, sites));
+    List.find_map(sites, ~f=id =>
+      switch (Id.Map.find(probes, id)) {
+      | Some([a, b, ..._]) => Some((id, a, b))
+      | _ => None
+      }
+    )
+    |> Option.value_exn(~message="no probe with two calls");
+  };
+
+  let height = (ce: C.Model.t, span) => {
+    let d = Option.value_exn(ce.editor.editor.syntax.drawers.steps);
+    require(
+      "steps of the selected call",
+      Language.Sample.equal_span_ref(d.content, span),
+    );
+    d.measured_rows;
+  };
+
+  /* A delayed measurement belongs only to the call whose steps were measured. */
+  let delayed_resize = src => {
+    let z = Test_TailProbe.zipper(src);
+    let (id, a, b) = repeated_sample(z);
+    let first = Language.Sample.ref_of_sample(a);
+    let second = Language.Sample.ref_of_sample(b);
+    require(
+      "two different calls",
+      !Language.Sample.equal_span_ref(first, second),
+    );
+    let open_ = start(Fuzz.probes(z, [id])) |> show(first);
+    let report: C.Update.t = DrawerRows(Steps(first), 17);
+    let measured = update(report, open_);
+    require(
+      "the first call accepts its height",
+      height(measured, first) == 17,
+    );
+    let next = show(second, measured);
+    require("a new call starts unmeasured", height(next, second) == 0);
+    let current = update(DrawerRows(Steps(second), 8), next);
+    require(
+      "the current call accepts its height",
+      height(current, second) == 8,
+    );
+    let late = update(report, current);
+    require("ignore the previous call", height(late, second) == 8);
+    require(
+      "the second stepper is drawn",
+      List.length(H.select(view(late), ~selector=".steps-drawer")) == 1,
+    );
+    inspect(~step=8, late);
+    true;
+  };
+
+  /* Breaking a line of proofs in two also changes the drawer that kept
+     the first theorem's id. Its former height belongs to neither half. */
+  let split_proofs = () => {
+    let first = "theorem a = true in ";
+    let ce = start(Test_TailProbe.zipper(first ++ "theorem b = true in\n1"));
+    let groups = (ce: C.Model.t) => ce.editor.editor.syntax.drawers.proofs;
+    let (id, both) = List.hd_exn(Id.Map.to_alist(groups(ce)));
+    require("two proofs in one drawer", List.length(both.content) == 2);
+    let report: C.Update.t = DrawerRows(Proofs(both.content), 15);
+    let height = ce => Id.Map.find_exn(groups(ce), id).measured_rows;
+    let measured = update(report, ce);
+    require("both together accept their height", height(measured) == 15);
+    let at =
+      act(Test_Editing.move_point(~col=String.length(first), ()), measured);
+    let split = act(Insert(Token.linebreak), at);
+    require("one drawer per line", Id.Map.length(groups(split)) == 2);
+    require("a single proof starts unmeasured", height(split) == 0);
+    let late = update(report, split);
+    require("ignore the old group", height(late) == 0);
+    inspect(late);
+  };
+
   let random = ((src, mask, k)) => {
     let z = Test_TailProbe.zipper(src);
     let ids =
@@ -1541,6 +1747,42 @@ let inline_collections = () =>
     },
   );
 
+/* Changing the first member of a saved literal preserves the entries
+   of the others, even if the editor rebuilt the list of pieces. */
+let saved_members = () => {
+  let read = ((root, src)) => {
+    let z = Test_Editing.caret_at(~root, src);
+    let before = MakeTerm.semantic_source(z);
+    let z =
+      Test_Editing.act_exn(
+        ~root,
+        ~statics=CachedStatics.empty,
+        z,
+        Insert("x"),
+      );
+    let source = MakeTerm.semantic_source(z);
+    require(
+      "inserted x before 1",
+      String.is_substring(CorpusUtil.text_of(source), ~substring="x1;"),
+    );
+    let (program, masks) = MakeTerm.semantic_segment(~root, source);
+    let (initial, cache) = MakeTerm.Incr.go_incr(~root, before);
+    records_agree("before " ++ src, whole(~root, before), initial);
+    let previous = Option.value_exn(cache);
+    let (warm, _) = MakeTerm.Incr.go_incr(~root, ~previous, ~masks, program);
+    records_agree("after " ++ src, whole(~root, ~masks, program), warm);
+  };
+  List.iter(
+    [
+      (Sort.Mod, "let a={¦1;2}"),
+      (Mod, "module A={¦1;2}"),
+      (Exp, "let a={¦1;2} in 0"),
+      (Exp, "module A={¦1;let y=2} in 0"),
+    ],
+    ~f=read,
+  );
+};
+
 let tests = (
   "IncrementalLaw",
   [Alcotest.test_case("deleted module equals", `Quick, deleted_equals)]
@@ -1577,5 +1819,35 @@ let tests = (
   @ [
     Alcotest.test_case("adopted ids in a member", `Quick, inline_collections),
   ]
-  @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)],
+  @ [
+    Alcotest.test_case("new root, same pieces", `Quick, change_root),
+    Alcotest.test_case("reloaded member list", `Quick, saved_members),
+  ]
+  @ [
+    Alcotest.test_case("a late height after switching calls", `Quick, () =>
+      require(
+        "late height",
+        Drawn.delayed_resize("let f = fun x -> x in (f(1), f(2))"),
+      )
+    ),
+    Alcotest.test_case(
+      "a late height after splitting a line of proofs",
+      `Quick,
+      Drawn.split_proofs,
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=20,
+      "steps ignore a delayed height from a different call of the same probe",
+      QCheck.make(~print=Fn.id, Fuzz.drawer_calls),
+      Drawn.delayed_resize,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=35,
+      "the value drawn under the last line agrees with an unprobed evaluation",
+      Fuzz.drawer_programs,
+      Drawn.displayed_value,
+    ),
 );

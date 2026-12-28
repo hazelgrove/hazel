@@ -913,7 +913,25 @@ let check_chain = (n, ()) => {
 };
 
 /* Code as someone wrote it can have blank lines and comments. */
-let test_one_line_of_source = () =>
+let test_one_line_of_source = () => {
+  List.iter(
+    [
+      "^^fold({ let x = 1 })",
+      "^^fold(1+2)",
+      "^^fold(1  +  2)",
+      "^^fold(\"two  words\")",
+      "^^fold(^^fold({ let x = 1 }))",
+    ],
+    ~f=invocation => {
+      let seg = Parser.to_segment(invocation, ~root=Exp) |> Option.value_exn;
+      check(
+        string,
+        "preserve spaces in a projector",
+        invocation,
+        PrettySegment.on_one_line(seg) |> u.seg_to_string,
+      );
+    },
+  );
   List.iter(
     [
       (
@@ -935,6 +953,7 @@ let test_one_line_of_source = () =>
       );
     },
   );
+};
 
 /* A constructor at a type, or cast to one, folds and opens like any other. */
 let test_type_arguments = () => {
@@ -2595,6 +2614,30 @@ let whole_line_is_printed =
     },
   );
 
+/* The sign is part of the displayed number even if the tree has two nodes. */
+let signed_numbers = () =>
+  List.iter(
+    E.[
+      (un_op(Int(Minus), int(8)), "-8"),
+      (int(-8), "-8"),
+      (un_op(Float(Minus), float(8.25)), "-8.25"),
+      (un_op(Int(Minus), int(-8)), "- (-8)"),
+      (
+        ap(Forward, var("string_sub"), un_op(Int(Minus), int(7))),
+        "string_sub(-7)",
+      ),
+    ],
+    ~f=((v, expected)) => {
+      check(
+        string,
+        "sign beside the digits",
+        expected,
+        pretty_text(~width=100, v),
+      );
+      check_lines(expected, [expected], show(v));
+    },
+  );
+
 let one_line_is_prettify =
   any_value(
     "on_one_line is prettify where nothing has to break",
@@ -3081,5 +3124,6 @@ let tests = (
     same_has_one_fingerprint,
   ]
   @ opened_list_counts
-  @ [test_case("a short chain of lets", `Quick, check_chain(4))],
+  @ [test_case("a short chain of lets", `Quick, check_chain(4))]
+  @ [test_case("signed numbers in the drawer", `Quick, signed_numbers)],
 );

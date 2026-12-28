@@ -43,16 +43,38 @@ let term = (~root: Sort.t, r: CanonicalCompletion.completion_result) => {
     term;
 };
 
-/* an added `;` was no part of the program, and has an id made from the piece
-   its member starts with, which the two find in another place */
-let is_added_semi = (seg: Segment.t, r: CanonicalCompletion.shard_record) =>
-  List.is_empty(r.original_shards)
-  && (
-    switch (Segment.find_ctx(seg, r.tile_id)) {
-    | Some((_, _, p)) => Piece.is_semi(p)
-    | None => false
-    }
-  );
+/* Each supplied separator has one distinct ID, marked as unwritten.
+   Written semicolons must stay unmarked. */
+let supplied_semis_marked =
+    (source, result: CanonicalCompletion.completion_result) => {
+  let semis = EditingPrelude.find_tiles(Tile.is_semi);
+  let written =
+    List.fold(semis(source), ~init=Id.Set.empty, ~f=(ids, t: Tile.t) =>
+      Id.Set.add(ids, t.id)
+    );
+  let marked =
+    List.fold(result.shard_records, ~init=Id.Set.empty, ~f=(ids, r) =>
+      List.is_empty(r.original_shards) ? Id.Set.add(ids, r.tile_id) : ids
+    );
+  let completed = semis(result.completed_seg);
+  !List.contains_dup(List.map(completed, ~f=t => t.id), ~compare=Id.compare)
+  && List.for_all(completed, ~f=t =>
+       Id.Set.mem(written, t.id) != Id.Set.mem(marked, t.id)
+     );
+};
+
+/* A second completion must add no delimiter and change no piece,
+   including inside a form the first pass has only just closed. */
+let settled = (~root, result: CanonicalCompletion.completion_result) => {
+  let again =
+    CanonicalCompletion.complete_segment_deep(
+      ~sort=root,
+      result.completed_seg,
+    );
+  List.is_empty(again.shard_records)
+  && List.is_empty(again.insertions)
+  && Segment.same_pieces(result.completed_seg, again.completed_seg);
+};
 
 /* the completion kept per item against the whole segment's: the terms read
    after them, and which shards of which tiles were there. Left open, as the
@@ -75,10 +97,13 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
           term(~root, items),
         )) {
     differ("read otherwise");
+  } else if (!settled(~root, items)) {
+    differ("completion left a second pass work to do");
+  } else if (!supplied_semis_marked(source, items)) {
+    differ("a semicolon has a duplicate ID or the wrong written status");
   } else {
     let records = (r: CanonicalCompletion.completion_result) =>
-      List.filter(r.shard_records, ~f=x => !is_added_semi(r.completed_seg, x))
-      |> Test_CompletionItems.records_sorted;
+      Test_CompletionItems.records_sorted(r.shard_records);
     records(whole) == records(items)
       ? []
       : differ(
@@ -916,30 +941,70 @@ let laid_out_members =
         };
       },
     )
-    |> List.intersperse(
-         ~sep=(Broken.int(r, 2) == 0 ? word : delim)(";") @ line(),
+    |> List.mapi(~f=(i, member) =>
+         (i == 0 ? [] : delim(";") @ line()) @ member
        )
     |> List.concat;
   let tokens =
     Sort.equal(root, Mod)
       ? members(1)
       : word("module M = {") @ line() @ members(1) @ word("\n} in\n1");
-  (tokens, Broken.delimiters(tokens));
+  let semis = Broken.delimiters(tokens);
+  let gone = List.filter(semis, ~f=_ => Broken.int(r, 2) == 0);
+  (tokens, List.is_empty(gone) ? [pick(semis)] : gone);
 };
 
-let formats_otherwise = (~root: Sort.t, seed: int): option(string) => {
-  let (tokens, gone) = laid_out_members(~root, seed);
-  let formatted = seg =>
+let reformatted = QuickAndSlow.aim(~minimum=1, "layouts changed");
+let mixed =
+  QuickAndSlow.aim(~minimum=1, "some separators kept, others removed");
+
+/* These comments occupy one line. Indenting can only change spaces.
+   In particular, a written semicolon keeps its identity. */
+let formatted = (~root, seg) => {
+  let out =
     Zipper.unzip(seg)
     |> Perform.reindent_zipper(~root)
-    |> Printer.of_zipper(~holes="", ~concave_holes="")
-    |> String.split_lines
-    |> List.map(~f=line =>
-         String.rstrip(String.filter(line, ~f=c => !Char.equal(c, ';')))
-       )
-    |> String.concat(~sep="\n");
-  let written = formatted(CorpusUtil.seg_of(~root, Broken.text(tokens)));
-  let missing = formatted(Broken.deleted(~root, tokens, gone));
+    |> Zipper.unselect_and_zip;
+  let content =
+    Zipper.MapPiece.of_segment(p => Piece.is_space(p) ? [] : [p]);
+  if (!Segment.same_pieces(content(seg), content(out))) {
+    fail("Format changed more than spacing in " ++ Printer.of_segment(seg));
+  };
+  if (!Segment.same_pieces(seg, out)) {
+    QuickAndSlow.reach(reformatted);
+  };
+  out;
+};
+
+/* Indentation is the same with and without line-end separators.
+   Set aside only the exact semicolons deleted from the second program. */
+let formats_otherwise = (~root: Sort.t, seed: int): option(string) => {
+  let (tokens, gone) = laid_out_members(~root, seed);
+  let written = CorpusUtil.seg_of(~root, Broken.text(tokens));
+  let missing = Broken.deleted(~root, tokens, gone);
+  let semis = EditingPrelude.find_tiles(Tile.is_semi);
+  let omit =
+    List.zip_exn(Broken.delimiters(tokens), semis(written))
+    |> List.filter_map(~f=((i, t: Tile.t)) =>
+         List.mem(gone, i, ~equal=Int.equal) ? Some(t.id) : None
+       );
+  if (List.length(semis(missing))
+      + List.length(gone) != List.length(semis(written))) {
+    fail(
+      "failed to delete the chosen semicolons in " ++ Broken.text(tokens),
+    );
+  };
+  if (!List.is_empty(semis(missing))) {
+    QuickAndSlow.reach(mixed);
+  };
+  let without =
+    Zipper.MapPiece.of_segment(p =>
+      Piece.is_semi(p) && List.mem(omit, Piece.id(p), ~equal=Id.equal)
+        ? [] : [p]
+    );
+  let print = Printer.of_segment(~holes="", ~concave_holes="");
+  let written = print(without(formatted(~root, written)));
+  let missing = print(formatted(~root, missing));
   String.equal(written, missing)
     ? None
     : Some(
@@ -953,6 +1018,7 @@ let formats_otherwise = (~root: Sort.t, seed: int): option(string) => {
 
 let format_law =
   holds(
+    ~aims=[reformatted, mixed],
     ~quick=4,
     ~count=1500,
     ~differs=formats_otherwise,
@@ -1507,6 +1573,134 @@ let changed_neighbor = () => {
   changed_context(~root, first, seg);
 };
 
+/* A member needs a separator after a missing operand. A let-in can
+   supply the operand itself. Test both with the closing brace absent. */
+let new_members = () =>
+  List.iter(
+    [
+      (Sort.Exp, "{+\n let", "{?+?;\n let?=?}"),
+      (Mod, "(\n{+\n let", "(?);\n{?+?;\n let?=?}"),
+      (Mod, "{1+\n let x=1 in x", "{1+\n let x=1 in x}"),
+      (Mod, "{1+\n type T=Int", "{1+?;\n type T=Int}"),
+      (Exp, "{1+\n module M={}", "{1+?;\n module M={}}"),
+    ],
+    ~f=((root, src, want)) => {
+      let source = typed(~root, src);
+      let items = CanonicalCompletion.complete_items(~sort=root, source);
+      check(list(string), src, [], completion(~root, source));
+      check(
+        string,
+        src,
+        want,
+        Printer.of_segment(
+          ~holes="?",
+          ~concave_holes="~",
+          items.completed_seg,
+        ),
+      );
+    },
+  );
+
+/* A closer below a completed binder belongs on its own line, even
+   when another item follows the closer. */
+let opener_line = () => {
+  let source = typed(~root=Exp, "let=in\n);\n");
+  let whole = CanonicalCompletion.complete_segment_deep(~sort=Exp, source);
+  let items = CanonicalCompletion.complete_items(~sort=Exp, source);
+  let show = Printer.of_segment(~holes="?", ~concave_holes="~");
+  let want = "let?=?in\n(?);\n?";
+  Test_CompletionItems.check_parity("unaffected binder", source);
+  check(string, "whole opener line", want, show(whole.completed_seg));
+  check(string, "item opener line", want, show(items.completed_seg));
+  check(
+    bool,
+    "opener chip points to that line",
+    true,
+    Poly.equal(
+      items.insertions,
+      CanonicalCompletion.derive_insertions(
+        ~original=source,
+        ~records=whole.shard_records,
+        whole.completed_seg,
+      ),
+    ),
+  );
+};
+
+/* When a member's last operand is missing, the separator belongs
+   to the entire chain, starting at the first binder. */
+let chain_separator = () =>
+  List.iter(
+    [
+      "let=let=(\nlet=",
+      "module[\nlet=",
+      "let f=let g=let p=1 in {\nlet z=1",
+      "let=in+\nlet=",
+      "let=in +\nlet=",
+      "let=in let=in +\nlet a=1",
+      "type=in +\nmodule A={}",
+    ],
+    ~f=src => {
+      let source = typed(~root=Mod, src);
+      let whole = Test_CompletionItems.whole_preview(~sort=Mod, source);
+      let ids = ps =>
+        List.map(EditingPrelude.find_tiles(Tile.is_semi, ps), ~f=t => t.id);
+      check(
+        int,
+        "one missing separator",
+        1,
+        List.length(ids(whole.completed_seg)),
+      );
+      check(list(string), src, [], completion(~root=Mod, source));
+    },
+  );
+
+/* A second unfinished member must end after its missing equals,
+   even when the member before it takes two passes to finish. */
+let unfinished_beside = () => {
+  let check_member = (src, expected) => {
+    let source = typed(~root=Mod, src);
+    let items = CanonicalCompletion.complete_items(~sort=Mod, source);
+    check(
+      list(string),
+      "whole and items",
+      [],
+      completion(~root=Mod, source),
+    );
+    check(
+      string,
+      "two members before the last",
+      expected,
+      Printer.of_segment(~holes="?", items.completed_seg),
+    );
+  };
+  check_member("[(\nmodule[\nlet=", "[(?)];\nmodule[?]=?;\nlet?=?");
+  check_member("([\nmodule[;\nlet=", "([?]);\nmodule[?]=?;\nlet?=?");
+};
+
+/* A bare blank line closes the case between the two line breaks,
+   even if the preceding binder ended an item. */
+let end_between_lines = () =>
+  List.iter(
+    ["let", "type"],
+    ~f=head => {
+      let src = "case 1\n|1=>" ++ head ++ "=in\n\n1";
+      let source = typed(~root=Exp, src);
+      let items = CanonicalCompletion.complete_items(~sort=Exp, source);
+      check(list(string), src, [], completion(~root=Exp, source));
+      check(
+        string,
+        "end on its own line",
+        "case 1\n|1=>" ++ head ++ "?=?in?\nend~\n1",
+        Printer.of_segment(
+          ~holes="?",
+          ~concave_holes="~",
+          items.completed_seg,
+        ),
+      );
+    },
+  );
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1545,5 +1739,14 @@ let tests = (
   @ [
     test_case("indentation changes before the item", `Quick, changed_indent),
     test_case("another member follows the item", `Quick, changed_neighbor),
+    test_case("members of a just-closed module", `Quick, new_members),
+    test_case(
+      "opener after a line break and before a cut",
+      `Quick,
+      opener_line,
+    ),
+    test_case("separator belongs to the chain", `Quick, chain_separator),
+    test_case("end between line breaks", `Quick, end_between_lines),
+    test_case("end a member once", `Quick, unfinished_beside),
   ],
 );

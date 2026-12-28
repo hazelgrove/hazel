@@ -277,7 +277,9 @@ let equality_with =
      it. Comparing that inside the comparison of the definition would take
      more stack than a browser has at a few hundred of them. So exp_forms
      compares all but what follows, which it leaves here as the last thing it
-     does, and `exp`, its only caller, goes on with that in a loop. */
+     does, and `exp`, its only caller, goes on with that in a loop.
+     A wrapper has exactly such a continuation, whether we compare its
+     outer part or ignore it on one side. */
   let rest = ref(None);
   let compare_rest = (alphas_exp, alphas_typ, e1, e2) => {
     rest := Some((alphas_exp, alphas_typ, e1, e2));
@@ -356,16 +358,26 @@ let equality_with =
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
     | _ when differs(e1, e2) => false
     // Wrappers when ignored: unwrap. These cases must come first.
-    | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
-    | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors => exp'(e1, x)
-    | (Parens(x), _) when ignore_parens => exp'(x, e2)
-    | (_, Parens(x)) when ignore_parens => exp'(e1, x)
-    | (Projector(_, x), _) when ignore_projectors => exp'(x, e2)
-    | (_, Projector(_, x)) when ignore_projectors => exp'(e1, x)
-    | (Asc(x, _), _) when ignore_ascriptions => exp'(x, e2)
-    | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
-    | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
-    | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
+    | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors =>
+      compare_rest(alphas_exp, alphas_typ, x, e2)
+    | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors =>
+      compare_rest(alphas_exp, alphas_typ, e1, x)
+    | (Parens(x), _) when ignore_parens =>
+      compare_rest(alphas_exp, alphas_typ, x, e2)
+    | (_, Parens(x)) when ignore_parens =>
+      compare_rest(alphas_exp, alphas_typ, e1, x)
+    | (Projector(_, x), _) when ignore_projectors =>
+      compare_rest(alphas_exp, alphas_typ, x, e2)
+    | (_, Projector(_, x)) when ignore_projectors =>
+      compare_rest(alphas_exp, alphas_typ, e1, x)
+    | (Asc(x, _), _) when ignore_ascriptions =>
+      compare_rest(alphas_exp, alphas_typ, x, e2)
+    | (_, Asc(x, _)) when ignore_ascriptions =>
+      compare_rest(alphas_exp, alphas_typ, e1, x)
+    | (Filter(_, x), _) when ignore_filters =>
+      compare_rest(alphas_exp, alphas_typ, x, e2)
+    | (_, Filter(_, x)) when ignore_filters =>
+      compare_rest(alphas_exp, alphas_typ, e1, x)
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -440,14 +452,17 @@ let equality_with =
 
     // Wrappers otherwise: compare.
     | (DynamicErrorHole(x, err1), DynamicErrorHole(y, err2)) =>
-      InvalidOperationError.equal(err1, err2) && exp'(x, y)
+      InvalidOperationError.equal(err1, err2)
+      && compare_rest(alphas_exp, alphas_typ, x, y)
     | (DynamicErrorHole(_), _) => false
-    | (Parens(x), Parens(y)) => exp'(x, y)
+    | (Parens(x), Parens(y)) => compare_rest(alphas_exp, alphas_typ, x, y)
     | (Parens(_), _) => false
     | (Projector(d1, x), Projector(d2, y)) =>
-      Grammar.equal_projector_data(d1, d2) && exp'(x, y)
+      Grammar.equal_projector_data(d1, d2)
+      && compare_rest(alphas_exp, alphas_typ, x, y)
     | (Projector(_), _) => false
-    | (Asc(x, t1), Asc(y, t2)) => typ'(t1, t2) && exp'(x, y)
+    | (Asc(x, t1), Asc(y, t2)) =>
+      typ'(t1, t2) && compare_rest(alphas_exp, alphas_typ, x, y)
     | (Asc(_), _) => false
     | (Filter(f1, x), Filter(f2, y)) =>
       filter'(f1, f2) && compare_rest(alphas_exp, alphas_typ, x, y)

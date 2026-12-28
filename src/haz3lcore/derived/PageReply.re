@@ -104,11 +104,18 @@ type link =
   | Definition(Mod.t)
   | Declaration(Sig.t)
   | Element(Exp.t)
+  /* Only on the wire. Consecutive links already at this offset
+     in the named answer, starting at the supplied parent. */
+  | Copy(int, int)
   | Trivia(IdTagged.IdTag.secondary_runs);
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type kept =
+  | All
+  | Revise(list(Id.t), list((Id.t, list(int))));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type patch = {
   previous: int,
-  removed: list(Id.t),
+  kept,
   reuse_marks: bool,
   reuse_pending: bool,
   link_count: int,
@@ -339,6 +346,7 @@ let unpack = reply => {
       links[n] = Ctx.extend(get(parent), List.hd_exn(c.Ctx.entries))
     | Trivia(run) => notes[n] = run
     | Element(e) => elems[n] = [e, ...elems[parent]]
+    | Copy(_) => invalid_arg("expand the reply before reading it")
     | Definition(item) => defs[n] = [item, ...defs[parent]]
     | Declaration(item) => decls[n] = [item, ...decls[parent]]
     | Parent(id) => paths[n] = [id, ...paths[parent]]
@@ -671,18 +679,86 @@ let index = list =>
   Id.Map.of_list(
     List.map(list, ~f=((id, short, info)) => (id, (short, info))),
   );
+/* One inserted list entry can renumber all the following links.
+   Only copy exact payloads. The first parent travels as usual and
+   each subsequent link must have the preceding one for its parent. */
+let shifted = (before, changes) => {
+  let positions = Hashtbl.Poly.create();
+  IntMap.iter(
+    (n, (_, x)) => Hashtbl.set(positions, ~key=x, ~data=n),
+    before,
+  );
+  let rec extend = (src, dst, count) =>
+    switch (
+      IntMap.find_opt(src + count, before),
+      IntMap.find_opt(dst + count, changes),
+    ) {
+    | (Some((_, a)), Some((parent, b)))
+        when parent == dst + count - 1 && Poly.compare(a, b) == 0 =>
+      extend(src, dst, count + 1)
+    | _ => count
+    };
+  let output = ref(changes);
+  let next = ref(1);
+  IntMap.bindings(changes)
+  |> List.sort(~compare=((a, _), (b, _)) => Int.compare(a, b))
+  |> List.iter(~f=((n, (parent, value))) =>
+       if (n >= next^) {
+         Option.iter(
+           Hashtbl.find(positions, value),
+           ~f=from => {
+             let count = extend(from, n, 1);
+             output := IntMap.add(n, (parent, Copy(from, count)), output^);
+             for (j in n + 1 to n + count - 1) {
+               output := IntMap.remove(j, output^);
+             };
+             next := n + count;
+           },
+         );
+       }
+     );
+  output^;
+};
+
+let overlay = (before, changes, kept) =>
+  IntMap.fold(
+    (n, (parent, value) as link, acc) =>
+      switch (value) {
+      | Copy(from, count) =>
+        let expanded = ref(acc);
+        for (i in 0 to count - 1) {
+          let (_, item) = IntMap.find(from + i, before);
+          expanded :=
+            IntMap.add(n + i, (i == 0 ? parent : n + i - 1, item), expanded^);
+        };
+        expanded^;
+      | _ => IntMap.add(n, link, acc)
+      },
+    changes,
+    kept,
+  );
+
 let difference = ((previous, before), after) => {
   let old = index(before.details);
   let fresh = index(after.details);
   let removed =
     List.filter(Id.Map.keys(old), ~f=id => !Id.Map.mem(fresh, id));
+  /* Renumbering the links need not repeat the details using them. */
+  let relink = ref([]);
   let details =
     List.filter(after.details, ~f=((id, refs, info)) =>
-      !
-        Option.exists(Id.Map.find(old, id), ~f=prev =>
-          Poly.compare(prev, (refs, info)) == 0
-        )
+      switch (Id.Map.find(old, id)) {
+      | Some((old_refs, prior)) when Poly.compare(info, prior) == 0 =>
+        if (!List.equal(Int.equal, refs, old_refs)) {
+          relink := [(id, refs), ...relink^];
+        };
+        false;
+      | _ => true
+      }
     );
+  let kept =
+    List.is_empty(removed) && List.is_empty(relink^)
+      ? All : Revise(removed, relink^);
   /* Link numbers are dense and start at one. A cursor move may
      release a whole signature at once. */
   let link_count = IntMap.cardinal(after.links);
@@ -696,6 +772,8 @@ let difference = ((previous, before), after) => {
       after.links,
       IntMap.empty,
     );
+  let links =
+    IntMap.cardinal(links) > 1 ? shifted(before.links, links) : links;
   let reuse_pending =
     Id.Map.equal(
       Unit.equal,
@@ -710,7 +788,7 @@ let difference = ((previous, before), after) => {
     patch:
       Some({
         previous,
-        removed,
+        kept,
         reuse_marks,
         reuse_pending,
         link_count,
@@ -733,7 +811,20 @@ let expand = (base, reply) =>
   | (None, _) => Some(reply)
   | (Some(p), Some((revision, before))) when p.previous == revision =>
     let old = index(before.details);
-    let kept = List.fold(p.removed, ~init=old, ~f=Id.Map.remove);
+    let kept =
+      switch (p.kept) {
+      | All => old
+      | Revise(removed, relink) =>
+        let kept = List.fold(removed, ~init=old, ~f=Id.Map.remove);
+        List.fold(
+          relink,
+          ~init=kept,
+          ~f=(map, (key, refs)) => {
+            let (_, info) = Id.Map.find_exn(old, key);
+            Id.Map.set(map, ~key, ~data=(refs, info));
+          },
+        );
+      };
     let links = {
       let result = ref(before.links);
       for (i in p.link_count + 1 to IntMap.cardinal(before.links)) {
@@ -741,7 +832,7 @@ let expand = (base, reply) =>
       };
       result^;
     };
-    let links = IntMap.fold(IntMap.add, reply.links, links);
+    let links = overlay(before.links, reply.links, links);
     let all =
       List.fold(reply.details, ~init=kept, ~f=(map, (id, refs, info)) =>
         Id.Map.set(map, ~key=id, ~data=(refs, info))

@@ -11,56 +11,40 @@ let ctx = Builtins.ctx_init(Some(Int));
 let whole_check = (~probe_ids, term) =>
   Statics.mk_uncached(~ana=Statics.syn, ~probe_ids, ctx, term);
 
-/* Enter through the text loader. Building the AST directly would
-   miss stack overflows in conversion, completion and item assembly. */
-let long = members => {
-  let lines =
-    List.init(4000, ~f=i => "let x" ++ Int.to_string(i) ++ " = true");
-  let src =
-    members
-      ? "module M = {\n"
-        ++ String.concat(~sep=";\n", lines)
-        ++ "\n} in M.x3999"
-      : String.concat(~sep=" in\n", lines) ++ " in\nx3999";
-  let seg = Option.value_exn(FastParse.of_text(~root=Exp, src));
-  let z =
-    Zipper.unzip(~direction=Left, seg)
-    |> Zipper.remold_regrout(Left, ~root=Exp);
-  let st =
-    CachedStatics.init(
-      ~previous=CachedStatics.empty,
-      ~settings,
-      ~root=Exp,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      z,
-    );
-  let (whole, _) = whole_check(~probe_ids=Id.Map.empty, st.term);
-  check(int, "no errors", 0, List.length(st.error_ids));
-  check(int, "all infos", Id.Map.length(whole), Id.Map.length(st.info_map));
-  check(bool, "all bindings", true, Id.Map.length(st.info_map) >= 12001);
-  let info =
-    Option.value_exn(
-      Statics.Map.lookup_exp(Exp.rep_id(st.term), st.info_map),
-    );
-  check(
-    bool,
-    "body type",
-    true,
-    Typ.fast_equal(info.syn_ty, Typ.temp(Atom(Bool))),
+/* Structural equality on the Node test runner, visiting shared tails
+   only once. Each let has an info containing the whole remaining chain
+   and all its parents. Comparing those independently is quadratic.
+   Compare every slot of each js_of_ocaml block, including its tag, and
+   require exact identity for anything other than a block. */
+let structural_equality =
+  Js_of_ocaml.Js.Unsafe.eval_string(
+    {|((left, right) => {
+          const paired = new WeakMap(), todo = [left, right];
+          while (todo.length) {
+            const b = todo.pop(), a = todo.pop();
+            if (Object.is(a, b)) continue;
+            if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+              return 0;
+            if (paired.get(a) === b) continue;
+            paired.set(a, b);
+            for (let i = 0; i < a.length; ++i) todo.push(a[i], b[i]);
+          }
+          return 1;
+        })|},
+  );
+let same_graph = (a: 'a, b: 'a): bool => {
+  Js_of_ocaml.(
+    Js.Unsafe.fun_call(
+      structural_equality,
+      [|Js.Unsafe.inject(a), Js.Unsafe.inject(b)|],
+    )
   );
 };
 
-/* Polymorphic comparison loses the sign of zero. Test the bits of
-   the input and of the elaboration, which may resolve numeric literals. */
-let signed_zero = term =>
-  FloatLitBits.has_signed_zero(
-    FloatLitBits.of_key(~ana=Statics.syn, ~ctx=Ctx.empty, term),
-  );
-
-let exact_term = (a, b) =>
-  IncrementalCheck.same(a, b)
-  && (!signed_zero(a) || Exp.sexp_of_t(a) == Exp.sexp_of_t(b));
+let exact_term = (a: Exp.t, b: Exp.t) =>
+  same_graph(a, b)
+  || IncrementalCheck.same(a, b)
+  && Exp.sexp_of_t(a) == Exp.sexp_of_t(b);
 
 /* The last semantic parse must still read the pieces under this selection. */
 let reads_current_source = (~root, z, st: CachedStatics.t) => {
@@ -203,7 +187,8 @@ let different_literals = (a, b, ()) => {
     bool,
     "two distinct literal values never compare equal",
     true,
-    !exact_term(e, other)
+    !same_graph(e, other)
+    && !exact_term(e, other)
     && Option.is_some(difference(pair(), pair(), Exp.sexp_of_t, e, other)),
   );
 };
@@ -281,13 +266,15 @@ let compare_walk =
   if (Id.Map.length(whole) != Id.Map.length(current.info_map)) {
     fail("different numbers of infos");
   };
-  /* Only bypass serialization if the complete answer already agrees
-     and there is no signed zero. Pairing a subset loses links between
-     otherwise equal and unequal records. */
-  if (signed_zero(current.term)
-      || signed_zero(elab)
-      || !IncrementalCheck.same(elab, current.elaborated)
-      || !Id.Map.equal(IncrementalCheck.same, whole, current.info_map)) {
+  /* Only bypass serialization if the complete answer already agrees.
+     Pairing a subset loses links between otherwise equal and unequal
+     records. Map insertion order may differ. */
+  let values = (e, infos) => (e, Id.Map.to_alist(infos));
+  if (!
+        same_graph(
+          values(elab, whole),
+          values(current.elaborated, current.info_map),
+        )) {
     compare_contents(~previous, whole, elab, current);
   };
 };
@@ -366,6 +353,68 @@ let analysis = (id, m) =>
 
 let reused = (before: CachedStatics.t, after: CachedStatics.t, id) =>
   phys_equal(analysis(id, before.info_map), analysis(id, after.info_map));
+
+/* Both versions must check all 4,000 bindings and the final use. */
+let many_bindings = (previous, seg) => {
+  let z =
+    Zipper.unzip(~direction=Left, seg)
+    |> Zipper.remold_regrout(Left, ~root=Exp);
+  let st = step(~root=Exp, previous, z);
+  check(int, "no errors", 0, List.length(st.error_ids));
+  check(bool, "all bindings", true, Id.Map.length(st.info_map) >= 12001);
+  let info =
+    Option.value_exn(
+      Statics.Map.lookup_exp(Exp.rep_id(st.term), st.info_map),
+    );
+  check(
+    bool,
+    "body type",
+    true,
+    Typ.fast_equal(info.syn_ty, Typ.temp(Atom(Bool))),
+  );
+  st;
+};
+
+/* Enter through the text loader. Building the AST directly would
+   miss stack overflows in conversion, completion and item assembly. */
+let long = members => {
+  let lines =
+    List.init(4000, ~f=i => "let x" ++ Int.to_string(i) ++ " = true");
+  let src =
+    members
+      ? "module M = {\n"
+        ++ String.concat(~sep=";\n", lines)
+        ++ "\n} in M.x3999"
+      : String.concat(~sep=" in\n", lines) ++ " in\nx3999";
+  let seg = Option.value_exn(FastParse.of_text(~root=Exp, src));
+  let (new_seg, changed) =
+    CorpusUtil.edit_token(
+      ~at=`First,
+      ~keep_id=true,
+      ~needle="true",
+      ~repl="false",
+      seg,
+    );
+  check(bool, "edited", true, changed);
+  let before = many_bindings(CachedStatics.empty, seg);
+  let after = many_bindings(before, new_seg);
+  let (kept, rechecked) =
+    Id.Map.fold(after.info_map, ~init=(0, 0), ~f=(~key, ~data, (k, r)) =>
+      switch ((data: Info.t)) {
+      | InfoExp({ user_term: { term: Atom(Bool(value)), _ }, _ }) =>
+        let same = reused(before, after, key);
+        if (value && same) {
+          (k + 1, r);
+        } else if (!value && !same) {
+          (k, r + 1);
+        } else {
+          fail("expected only the changed binding to be rechecked");
+        };
+      | _ => (k, r)
+      }
+    );
+  check(pair(int, int), "kept, rechecked", (3999, 1), (kept, rechecked));
+};
 
 /* The changed x is checked. Only a type change invalidates f. Neither
    edit invalidates y, whose new context still has to mention both. */
@@ -519,6 +568,13 @@ let replacements = [
   (
     "a named signature",
     "type S = { let x : Int; let y : Int } in module O = { module M : S = { let x = 1; let y = 2 } } in O.M.x",
+    "Int",
+    "Bool",
+    false,
+  ),
+  (
+    "a changed expectation under parentheses",
+    "let m = ({let a = 1; let b = a} : {let b : Int}) in m.b",
     "Int",
     "Bool",
     false,
@@ -797,6 +853,22 @@ let scopes = (~short) => {
   );
 };
 
+let checked_term = (previous, term) => {
+  let st =
+    CachedStatics.init_from_term(
+      ~previous,
+      ~settings,
+      ~is_dynamic_term=false,
+      term,
+    );
+  IncrementalCheck.require(
+    "kept a walk for the next edit",
+    Option.is_some(st.definitions),
+  );
+  compare_walk(~previous, ~probe_ids=Id.Map.empty, st);
+  st;
+};
+
 /* Inserting or deleting a binder changes the paths and contexts below.
    The untouched independent definition must still keep its analysis. */
 let keeps_independent = ((is_type, (name, body))) => {
@@ -807,20 +879,9 @@ let keeps_independent = ((is_type, (name, body))) => {
     is_type
       ? G.Exp.ty_alias(G.TPat.var(name), G.Typ.int(), base)
       : G.Exp.let_(G.Pat.var(name), G.Exp.bool(true), base);
-  let run = (previous, term) => {
-    let st =
-      CachedStatics.init_from_term(
-        ~previous,
-        ~settings,
-        ~is_dynamic_term=false,
-        term,
-      );
-    compare_walk(~previous, ~probe_ids=Id.Map.empty, st);
-    st;
-  };
-  let a = run(CachedStatics.empty, base);
-  let b = run(a, inserted);
-  let c = run(b, base);
+  let a = checked_term(CachedStatics.empty, base);
+  let b = checked_term(a, inserted);
+  let c = checked_term(b, base);
   let id = Exp.rep_id(d);
   IncrementalCheck.require("insert keeps spare", reused(a, b, id));
   IncrementalCheck.require("delete keeps spare", reused(b, c, id));
@@ -837,21 +898,126 @@ let context_law =
     keeps_independent,
   );
 
+/* Prefer an edit to a type, including within a signature, then a
+   term or a name. Try choices on the original pieces so that the
+   fixture is independent of the checker's response. */
+let item_edit = (~keep_id, ~at, ~program, seg) => {
+  let choices = [
+    ("Int", "Bool"),
+    ("1", "true"),
+    ("2", "a"),
+    (EditorWork.literal(1), "true"),
+    ("a", "arg"),
+    ("x", "value"),
+  ];
+  switch (
+    List.find_map(
+      choices,
+      ~f=((needle, repl)) => {
+        let (after, changed) =
+          CorpusUtil.edit_token(~keep_id, ~at, ~needle, ~repl, seg);
+        changed ? Some(after) : None;
+      },
+    )
+  ) {
+  | None => fail("no editable token in " ++ program)
+  | Some(s) => s
+  };
+};
+
+/* Every source, including hidden types, functions over modules and
+   quoted judgments, gets a semantic edit under both id policies. */
+let every_item = (~root, ()) => {
+  let programs = Test_RoundtripFuzz.item_programs(~root);
+  check(bool, "item sources", true, Array.length(programs) > 0);
+  Array.iter(
+    programs,
+    ~f=program => {
+      let seg =
+        MakeTerm.semantic_source(Test_RoundtripFuzz.load(~root, program));
+      let first = item_edit(~keep_id=true, ~at=`First, ~program, seg);
+      let last = item_edit(~keep_id=false, ~at=`Last, ~program, seg);
+      let start = step(~root, CachedStatics.empty, Zipper.unzip(seg));
+      List.fold(
+        [first, seg, last],
+        ~init=start,
+        ~f=(previous, s) => {
+          let next =
+            switch (step(~root, previous, Zipper.unzip(s))) {
+            | st => st
+            | exception exn => fail(program ++ "\n" ++ Exn.to_string(exn))
+            };
+          if (exact_term(previous.term, next.term)) {
+            fail("no semantic edit in " ++ program);
+          };
+          next;
+        },
+      )
+      |> ignore;
+    },
+  );
+  print_endline(
+    Printf.sprintf("All %d item programs checked", Array.length(programs)),
+  );
+};
+
+let literals = (st: CachedStatics.t) =>
+  Id.Map.fold(st.info_map, ~init=[], ~f=(~key, ~data, acc) =>
+    switch ((data: Info.t)) {
+    | InfoExp({ user_term: { term: Atom(Int(n)), _ }, _ }) => [
+        (key, n),
+        ...acc,
+      ]
+    | _ => acc
+    }
+  );
+
+/* Moving independent definitions should keep both analyses, even
+   though each is now checked under a different set of parents. */
+let independent_move = (before, after: CachedStatics.t) => {
+  check(int, "no errors after move", 0, List.length(after.error_ids));
+  let kept =
+    List.count(literals(after), ~f=((id, _)) => reused(before, after, id));
+  check(int, "both definitions kept", 2, kept);
+};
+
 /* Which of two declarations a path starts at is a matter of their order,
    and neither changes. */
-let reordered = (program, ()) => {
-  let items = items(~root=Exp, CorpusUtil.seg_of(program));
+let reordered = (~root=Sort.Exp, ~after=(_, _) => (), program, ()) => {
+  let items = items(~root, CorpusUtil.seg_of(~root, program));
   let swapped =
     switch (items) {
-    | [a, b, ...rest] => [b, a, ...rest]
-    | []
-    | [_] => fail("expected three items")
+    | [a, b, c, ...rest] => [b, a, c, ...rest]
+    | _ => fail("expected three items")
     };
+  let run = (previous, parts) =>
+    step(~root, previous, Zipper.unzip(List.concat(parts)));
+  let start = run(CachedStatics.empty, items);
   List.fold(
-    [items, swapped, items], ~init=CachedStatics.empty, ~f=(previous, items) =>
-    step(~root=Exp, previous, Zipper.unzip(List.concat(items)))
+    [swapped, items],
+    ~init=start,
+    ~f=(previous, parts) => {
+      let next = run(previous, parts);
+      check(
+        bool,
+        "items moved",
+        false,
+        exact_term(previous.term, next.term),
+      );
+      after(previous, next);
+      next;
+    },
   )
   |> ignore;
+};
+
+/* No answer at a deleted binding may survive in the next map. */
+let remove_binding = () => {
+  let seg = CorpusUtil.seg_of("let a = 1 in 2");
+  let before = step(~root=Exp, CachedStatics.empty, Zipper.unzip(seg));
+  let tail = items(~root=Exp, seg) |> List.tl_exn |> List.concat;
+  let after = step(~root=Exp, before, Zipper.unzip(tail));
+  check(int, "only the literal remains", 1, Id.Map.length(after.info_map));
 };
 
 /* Checking h first changes which fresh name the normal form of T gets. */
@@ -929,6 +1095,72 @@ let statement = () => {
     phys_equal(expression(before), expression(after)),
   );
 };
+
+/* An id under a fold can be hidden from the zipper. Use the
+   expression itself to pick this member, even if both read 1. */
+let member_targets = (~root, program, ()) => {
+  let z = Zipper.unzip(CorpusUtil.seg_of(~root, program));
+  let before = step(~root, CachedStatics.empty, z);
+  check(int, "well typed", 0, List.length(before.error_ids));
+  let members = literals(before);
+  check(int, "two identical literals", 2, List.length(members));
+  let statics = PageStatics.local(before.info_map);
+  List.iter(
+    members,
+    ~f=((id, _)) => {
+      let probe = AutoProbePerform.toplevel_def_body_id(~statics, ~id);
+      check(
+        bool,
+        "probe this literal",
+        true,
+        Option.equal(Id.equal, Some(id), probe),
+      );
+    },
+  );
+};
+
+/* Changing one member must leave its independent neighbour available. */
+let keep_member = (~root, program, ()) => {
+  let z = Zipper.unzip(CorpusUtil.seg_of(~root, program));
+  let before = step(~root, CachedStatics.empty, z);
+  let changed = ProgramEdits.apply(Number(0, false), before.term);
+  let after = checked_term(before, changed);
+  check(int, "well typed after edit", 0, List.length(after.error_ids));
+  let remaining =
+    List.filter(literals(after), ~f=((_, n)) =>
+      Util.Bigint.equal(n, Util.Bigint.one)
+    );
+  switch (remaining) {
+  | [(id, _)] =>
+    check(bool, "unchanged member kept", true, reused(before, after, id))
+  | _ => fail("expected one remaining literal")
+  };
+};
+
+let module_paths: list((string, Sort.t, string)) = [
+  ("at the module root", Mod, "let a = 1; let b = 1"),
+  ("in a bare module", Exp, "{let a = 1; let b = 1}"),
+  ("below a let", Exp, "let m = {let a = 1; let b = 1} in m.b"),
+  ("under parentheses", Exp, "let m = ({let a = 1; let b = 1}) in m.b"),
+  ("under a projector", Exp, "let m = ^^fold({let a = 1; let b = 1}) in m.b"),
+  (
+    "under an ascription",
+    Exp,
+    "let m = ({let a = 1; let b = 1} : {let b : Int}) in m.b",
+  ),
+  (
+    "under both wrappers",
+    Exp,
+    "let m = (^^fold(({let a = 1; let b = 1}) : {let b : Int})) in m.b",
+  ),
+  ("nested in a member", Mod, "let m = ({let a = 1; let b = 1})"),
+  ("as a wrapped statement", Exp, "({let a = 1; let b = 1})"),
+  (
+    "inside a written signature",
+    Exp,
+    "module M : {let b : Int} = {let a = 1; let b = 1} in M.b",
+  ),
+];
 
 let probe = () => {
   let before =
@@ -1279,7 +1511,32 @@ let tests = (
         "type T(a) = Either(a, _)(T(a)) in let h : a -> T = fun y -> 1 in let x : T(Int) = ? in x",
       ),
     ),
+    test_case(
+      "independent bindings change places",
+      `Quick,
+      reordered(~after=independent_move, "let a = 1 in let b = 2 in a + b"),
+    ),
+    test_case(
+      "independent members change places",
+      `Quick,
+      reordered(
+        ~root=Mod,
+        ~after=independent_move,
+        "let a = 1; let b = 2; a + b",
+      ),
+    ),
+    test_case("deleting a binding drops its answers", `Quick, remove_binding),
     test_case("walks retained after type changes", `Slow, retained),
+    test_case(
+      "every item program changes at Exp",
+      `Slow,
+      every_item(~root=Exp),
+    ),
+    test_case(
+      "every item program changes at Mod",
+      `Slow,
+      every_item(~root=Mod),
+    ),
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
     test_case(
@@ -1328,6 +1585,27 @@ let tests = (
         replacement(r),
       )
     )
+  @ List.concat_map(module_paths, ~f=((path, root, program)) =>
+      [
+        test_case("probe " ++ path, `Quick, member_targets(~root, program)),
+        test_case("reuse " ++ path, `Quick, keep_member(~root, program)),
+      ]
+    )
+  @ [
+    test_case(
+      "reuse inside a parenthesized chain",
+      `Quick,
+      keep_member(~root=Exp, "(let a = 1 in let b = 1 in b)"),
+    ),
+    test_case(
+      "reuse inside an annotated chain",
+      `Quick,
+      keep_member(
+        ~root=Exp,
+        "let m = (let a = 1 in let b = 1 in b) : Int in m",
+      ),
+    ),
+  ]
   @ law
   @ context_law,
 );

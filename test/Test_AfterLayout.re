@@ -60,6 +60,36 @@ let ordering = () => {
   check(list(string), "no deliveries left", [], events^);
 };
 
+/* Constant-size elements report once per observation, independently of the root. */
+let initial_reports = () => {
+  let el = Js.Unsafe.eval_string("({constantSize:true})");
+  let resized = [Js.Unsafe.inject(el)];
+  let calls = ref(0);
+  let watcher =
+    AfterLayout.watcher(
+      Place,
+      els => {
+        calls := calls^ + List.length(els);
+        () => ();
+      },
+    );
+  let frame = () => {
+    AfterLayout.schedule(((), ()) => ());
+    layout(~resized, ());
+  };
+  AfterLayout.watch(watcher, el);
+  frame();
+  check(int, "first report", 1, calls^);
+  AfterLayout.watch(watcher, el);
+  frame();
+  check(int, "same observation", 1, calls^);
+  AfterLayout.unwatch(watcher, el);
+  AfterLayout.watch(watcher, el);
+  frame();
+  AfterLayout.unwatch(watcher, el);
+  check(int, "fresh observation", 2, calls^);
+};
+
 /* One client's exception must not cost the others their turn, in this
    frame or in the next. */
 let failures = () => {
@@ -791,8 +821,9 @@ let drawer = () => {
   let writes = ref([]);
   Web.Drawer.watch(
     ~height=25.,
+    ~content=Proofs([Id.mk()]),
     ~report=
-      n => {
+      (_, n) => {
         writes := [n, ...writes^];
         Ui_effect.Ignore;
       },
@@ -824,6 +855,82 @@ let drawer = () => {
   check(list(int), "grow, shrink and detach", [1, 4, 2], writes^);
 };
 
+/* Switching samples in one box must measure the new owner even at the same size. */
+let change_owner = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,constantSize:true,getBoundingClientRect(){return {height:75}}})|},
+    );
+  let id = Id.mk();
+  let writes = ref([]);
+  let show = opened => {
+    let content =
+      Haz3lcore.CachedSyntax.Steps({
+        probe_id: id,
+        stack: [],
+        opened: Some(opened),
+      });
+    Web.Drawer.watch(
+      ~content,
+      ~height=25.,
+      ~report=
+        (key, n) => {
+          check(
+            bool,
+            "correct sample",
+            true,
+            Haz3lcore.CachedSyntax.equal_content(key, content),
+          );
+          writes := [(opened, n), ...writes^];
+          Ui_effect.Ignore;
+        },
+      el,
+    );
+    layout(~resized=[Js.Unsafe.inject(el)], ());
+  };
+  show(1);
+  show(1);
+  show(2);
+  Web.Drawer.unwatch(el);
+  check(
+    list(pair(int, int)),
+    "one height per call",
+    [(2, 3), (1, 3)],
+    writes^,
+  );
+};
+
+/* Two font changes, a resize and a detach before paint leave only live measurements. */
+let change_height = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,getBoundingClientRect(){return {height:75}}})|},
+    );
+  let content = Haz3lcore.CachedSyntax.Proofs([Id.mk()]);
+  let writes = ref([]);
+  let watch = height =>
+    Web.Drawer.watch(
+      ~content,
+      ~height,
+      ~report=
+        (_, n) => {
+          writes := [n, ...writes^];
+          Ui_effect.Ignore;
+        },
+      el,
+    );
+  let frame = () => layout(~resized=[Js.Unsafe.inject(el)], ());
+  watch(25.);
+  frame();
+  watch(20.);
+  watch(15.);
+  frame();
+  watch(30.);
+  Web.Drawer.unwatch(el);
+  frame();
+  check(list(int), "one height per frame", [5, 3], writes^);
+};
+
 let tests = (
   "AfterLayout",
   [
@@ -832,8 +939,11 @@ let tests = (
       `Quick,
       ordering,
     ),
+    test_case("first reports are per element", `Quick, initial_reports),
     test_case("an exception stays with its client", `Quick, failures),
     test_case("drawer height follows resize", `Quick, drawer),
+    test_case("same size, new sample", `Quick, change_owner),
+    test_case("latest drawer font in one pass", `Quick, change_height),
     test_case("code boxes own their measurements", `Quick, box_size),
     test_case(
       "follow the placed sample before painting its menu",

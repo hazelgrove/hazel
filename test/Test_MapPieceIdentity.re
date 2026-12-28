@@ -358,10 +358,10 @@ module Case = {
   let times = (n, f, z) =>
     List.fold(List.init(n, ~f=Fn.id), ~init=z, ~f=(z, _) => f(z));
 
-  /* Delete a piece, then settle it as the editor does before the next
-     key reads the syntax. Even deleting the last operand can need a hole. */
+  /* Token deletion must leave the token before removing it and settle
+     the new gap. A bare Zipper.delete keeps an offset into the old word. */
   let delete = (d, z) =>
-    Settle.go(~root=Exp, ~was=z, try_(Zipper.delete(d), z));
+    Test_RoundtripFuzz.apply(z, Destruct(Local(d, ByToken)));
 
   let edit = (z, n): Zipper.t => {
     let k = n / 6;
@@ -691,19 +691,21 @@ let tests = (
   law
   @ [
     test_case(
-      "the walk after deleting the only token and typing again",
-      `Quick,
-      () => {
-        let z = Option.value_exn(Parser.to_zipper(~root=Exp, "x"));
-        let z = Test_RoundtripFuzz.apply(Case.delete(Left, z), Insert("y"));
-        check(string, "replacement", "y¦", Test_Editing.printer(z));
-        check(
-          option(string),
-          "walk",
-          None,
-          wrong_in(z, List.hd_exn(Zipper.zip(z))),
-        );
-      },
+      "the walk after deleting the only token and typing again", `Quick, () =>
+      List.iter(
+        [(Util.Direction.Left, "x¦"), (Right, "a¦b")],
+        ~f=((d, text)) => {
+          let deleted = Case.delete(d, Test_Editing.mk_zipper(text));
+          let z = Test_RoundtripFuzz.apply(deleted, Insert("y"));
+          check(string, text, "y¦", Test_Editing.printer(z));
+          check(
+            option(string),
+            "walk",
+            None,
+            wrong_in(z, List.hd_exn(Zipper.zip(z))),
+          );
+        },
+      )
     ),
     test_case(
       "one tile changed: only the piece holding it changes",

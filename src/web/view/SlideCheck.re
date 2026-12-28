@@ -372,16 +372,17 @@ let prepare =
         && !EvalResult.Model.eval_is_pending(result);
       let (base, problems) =
         switch (slide.flight) {
-        | Some(f)
-            when
-              f.view_id == view_id && !WorkerClient.is_abandoned(f.request_id) => (
+        | Some(f) when f.view_id == view_id => (
+            /* Undo abandons delivery but keeps this view's program in
+               the worker. A reply already on both sides can still be
+               the base of a difference. It grants no current answer. */
             switch (f.answer) {
             | Answered(reply) => Some((f.request_id, reply))
             | Asked(base) => base
             | Retry
             | Failed => None
             },
-            f.problems,
+            WorkerClient.is_abandoned(f.request_id) ? None : f.problems,
           )
         | None
         | Some(_) => (None, None)

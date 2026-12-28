@@ -33,7 +33,24 @@ let update_manuals = (f, z: t): t => {
   },
 };
 
-let add_manual = (~model=?, id: Id.t, kind: ProjectorCore.Kind.t, z: t): t =>
+let update_ephemerals = (f, z: t): t => {
+  ...z,
+  refractors: {
+    ...z.refractors,
+    multis: {
+      ...z.refractors.multis,
+      ephemerals: f(z.refractors.multis.ephemerals),
+    },
+  },
+};
+
+let add_manual = (~model=?, id: Id.t, kind: ProjectorCore.Kind.t, z: t): t => {
+  /* A manual probe supersedes the automatic one immediately. Otherwise
+     the next run still samples it before the automatic lines are rebuilt,
+     and the following click sees that sample disappear. */
+  let z =
+    Id.Map.mem(z.refractors.multis.ephemerals, id)
+      ? update_ephemerals(m => Id.Map.remove(m, id), z) : z;
   /* Drop any existing entry for this id first: `manuals` is consumed both
    * as an assoc list (first match wins) and via Id.Map.of_list (last
    * wins), so a duplicate makes logic and rendering disagree. */
@@ -45,16 +62,6 @@ let add_manual = (~model=?, id: Id.t, kind: ProjectorCore.Kind.t, z: t): t =>
       ],
     z,
   );
-
-let update_ephemerals = (f, z: t): t => {
-  ...z,
-  refractors: {
-    ...z.refractors,
-    multis: {
-      ...z.refractors.multis,
-      ephemerals: f(z.refractors.multis.ephemerals),
-    },
-  },
 };
 
 let update_suppressed = (f, z: t): t => {
