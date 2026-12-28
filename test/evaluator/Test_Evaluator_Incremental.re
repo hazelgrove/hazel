@@ -2424,12 +2424,22 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
+/* A parent projection must agree with a fresh one in both dirty flag
+   and clean bindings, whether the scope is rebuilt or updated in place. */
+let same_projection = (fresh, from_parent) =>
+  Bool.equal(IncrEval.is_dirty(fresh), IncrEval.is_dirty(from_parent))
+  && Util.Maps.StringMap.equal(
+       Poly.equal,
+       IncrEval.bindings(fresh),
+       IncrEval.bindings(from_parent),
+     );
+
 let qcheck_dependencies = {
   open IncrEval;
   let vars =
     QCheck.(list_size(Gen.int_bound(6), pair(int_bound(3), bool)));
-  let scope = vars =>
-    List.fold(vars, ~init=empty_reuse_map, ~f=(map, (n, dirty)) =>
+  let apply = (init, vars) =>
+    List.fold(vars, ~init, ~f=(map, (n, dirty)) =>
       Util.Maps.StringMap.set(
         map,
         ~key=Int.to_string(n),
@@ -2446,27 +2456,31 @@ let qcheck_dependencies = {
     "A parent projection does not change the dependencies",
     QCheck.(triple(vars, vars, list_size(Gen.int_bound(6), int_bound(3)))),
     ((a, b, keys)) => {
-      let (before, now) = (scope(a), scope(b));
+      let before = apply(empty_reuse_map, a);
+      let next_scopes = [
+        apply(empty_reuse_map, b),
+        apply(before, b),
+        Util.Maps.StringMap.remove(before, "0"),
+      ];
       let names = List.map(keys, ~f=n => (Int.to_string(n), []));
       let original = project(~parent=None, before, names);
-      let fresh = project(~parent=None, now, names);
-      let agrees = (fresh, from_parent) =>
-        Bool.equal(is_dirty(fresh), is_dirty(from_parent))
-        && Util.Maps.StringMap.equal(
-             Poly.equal,
-             bindings(fresh),
-             bindings(from_parent),
-           );
-      let after = parent => project(~parent=Some(parent), now, names);
       /* A name missing through one extension may be bound at the next. */
       List.for_all(
         [0, 1, 2],
         ~f=n => {
           let tail = project(~parent=None, before, List.drop(names, n));
           let extended = project(~parent=Some(tail), before, names);
-          agrees(original, extended)
-          && agrees(fresh, after(tail))
-          && agrees(fresh, after(extended));
+          same_projection(original, extended)
+          && List.for_all(
+               next_scopes,
+               ~f=now => {
+                 let fresh = project(~parent=None, now, names);
+                 let after = parent =>
+                   project(~parent=Some(parent), now, names);
+                 same_projection(fresh, after(tail))
+                 && same_projection(fresh, after(extended));
+               },
+             );
         },
       );
     },
