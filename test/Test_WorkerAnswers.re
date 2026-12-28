@@ -229,7 +229,8 @@ let fresh_samples = (page, before) => {
    much the list's length changes. Check every intermediate reply. */
 let digits =
   List.init(3, ~f=i => (Test_Undo.insert("1"), String.make(i + 1, '1'), 0));
-let budget = (~at=1, ~edits=digits, name, kind, n) => {
+let budget =
+    (~at=1, ~edits=digits, ~limit=1200, ~checked_limit=?, name, kind, n) => {
   Test_UndoDuringRun.(
     with_slide_worker(() => {
       let sizes = ref([]);
@@ -360,15 +361,36 @@ let budget = (~at=1, ~edits=digits, name, kind, n) => {
                 saw(`Checked) && saw(`Result),
               );
               Printf.printf("%s %d key %d: %d bytes\n", name, n, key, bytes);
-              if (bytes > 1200) {
+              if (bytes > limit) {
                 failf(
-                  "%s %d key %d sent %d bytes (budget 1200)",
+                  "%s %d key %d sent %d bytes (budget %d)",
                   name,
                   n,
                   key,
                   bytes,
+                  limit,
                 );
               };
+              Option.iter(
+                checked_limit,
+                ~f=cap => {
+                  let checked_bytes =
+                    List.filter_map(sizes^, ~f=((tag, size)) =>
+                      Poly.equal(tag, `Checked) ? Some(size) : None
+                    )
+                    |> List.sum((module Int), ~f=Fn.id);
+                  if (checked_bytes > cap) {
+                    failf(
+                      "%s %d key %d Checked sent %d bytes (budget %d)",
+                      name,
+                      n,
+                      key,
+                      checked_bytes,
+                      cap,
+                    );
+                  };
+                },
+              );
             },
           );
         },
@@ -576,84 +598,23 @@ let space_at_end = (n, speed) =>
 /* Typing a comma after the last list item puts both the list's brackets
    and its new comma separator in details, pointing to the same Info.t.
    Packing must keep that record (and identical elab/program terms) shared
-   so Marshal sends it once instead of twice (#3628). */
-let comma_shares_list_detail = () => {
-  Test_UndoDuringRun.(
-    with_slide_worker(() => {
-      let checked_bytes = ref(None);
-      let order = messages => {
-        List.iter(messages, ~f=m =>
-          switch (m) {
-          | WorkerServer.ServerMessage.Checked(_) =>
-            checked_bytes :=
-              Some(
-                WorkerServer.Active.encode_response(m)
-                |> WorkerServer.Active.size_response
-                |> Byte_units.bytes_int_exn,
-              )
-          | _ => ()
-          }
-        );
-        messages;
-      };
-      with_page(
-        ~order,
-        (page, ~run as _, ~finish) => {
-          let src = program(`Changed, 1);
-          act(page, Globals(ActiveEditor(Paste(src))));
-          finish_all(finish);
-          let lines = String.split_lines(Test_Undo.text_of(history(page)));
-          let (row, col) =
-            List.find_mapi_exn(lines, ~f=(r, line) =>
-              String.substr_index(line, ~pattern="1")
-              |> Option.map(~f=c => (r, c + 1))
-            );
-          act(
-            page,
-            Globals(
-              ActiveEditor(
-                Move(
-                  Point(
-                    {
-                      row,
-                      col,
-                    },
-                    None,
-                  ),
-                ),
-              ),
-            ),
-          );
-          finish_all(finish);
-          let previous = Option.value_exn(cell(page).result.settled).probes;
-          checked_bytes := None;
-          act(page, Test_Undo.insert(","));
-          finish_all(finish);
-          let (_, value) = shown(page);
-          check(string, "value", "2", value);
-          fresh_samples(page, previous);
-          /* Without sharing the duplicate InfoExp(ListLit) and its
-             elab/program shells, Checked is 898 bytes; with sharing, 792. */
-          let bytes = Option.value_exn(checked_bytes^);
-          if (bytes > 840) {
-            failf(
-              "comma Checked sent %d bytes (expected <= 840 with shared list detail)",
-              bytes,
-            );
-          };
-        },
-      );
-    })
+   so Marshal sends it once instead of twice (#3628: 898 B -> 792 B). */
+let comma_shares_list_detail =
+  test_case("comma shares multi-shard list detail", `Quick, () =>
+    budget(
+      ~at=1,
+      ~edits=[(Test_Undo.insert(","), ",?", 1)],
+      ~limit=1500,
+      ~checked_limit=840,
+      "comma",
+      `Changed,
+      1,
+    )
   );
-};
 let quick = (
   "Worker reply",
   [
-    test_case(
-      "comma shares multi-shard list detail",
-      `Quick,
-      comma_shares_list_detail,
-    ),
+    comma_shares_list_detail,
     smallest,
     undo_change(2, `Quick),
     add_element(2, `Quick),

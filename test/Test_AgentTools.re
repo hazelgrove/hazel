@@ -6650,6 +6650,76 @@ let new_pattern = (~command, id, z, map) =>
     (path, pattern);
   };
 
+/* Every written reference resolves to a binding site written in this
+   editor, never to a derived entry id. */
+let binding_sites_written = (~fail, z, before) => {
+  let written = Id.Set.of_list(Segment.IDs.all(Zipper.zip(z)));
+  List.iter(Id.Set.to_list(written), ~f=uid =>
+    switch (
+      Option.bind(
+        Statics.Map.lookup(uid, before),
+        ~f=Statics.Map.binding_site_of(before),
+      )
+    ) {
+    | Some(target_site) when !Id.Set.mem(written, target_site) =>
+      ignore(
+        fail(
+          "binding site outside editor",
+          Id.to_string(uid),
+          Id.to_string(target_site),
+        ),
+      )
+    | Some(_)
+    | None => ()
+    }
+  );
+};
+
+/* Invoking Rename from any written use of a binding gives the exact
+   same edited program or refusal reason as invoking it from the binder. */
+let same_from_uses = (~fail, ~before, ~site, ~by, z, outcome) => {
+  let written = Id.Set.of_list(Segment.IDs.all(Zipper.zip(z)));
+  let uses =
+    Statics.Map.ids_referencing_binding(before, site)
+    |> Id.Set.to_list
+    |> List.filter(~f=u => !Id.equal(u, site) && Id.Set.mem(written, u));
+  List.iter(uses, ~f=use_id =>
+    switch (outcome, Test_Editing.perform_one(Rename(Some(use_id), by), z)) {
+    | (Ok(a), Ok(b)) when String.equal(render_zipper(a), render_zipper(b)) =>
+      ()
+    | (Error(e1), Error(e2)) when Action.Failure.equal(e1, e2) => ()
+    | (Ok(a), Ok(b)) =>
+      ignore(
+        fail("rename from use differs", render_zipper(a), render_zipper(b)),
+      )
+    | (Error(e1), Error(e2)) =>
+      ignore(
+        fail(
+          "refusal from use differs",
+          Action.Failure.show(e1),
+          Action.Failure.show(e2),
+        ),
+      )
+    | (Ok(a), Error(e)) =>
+      ignore(
+        fail(
+          "rename from use refused",
+          render_zipper(a),
+          Action.Failure.show(e),
+        ),
+      )
+    | (Error(e), Ok(b)) =>
+      ignore(
+        fail(
+          "rename from use accepted",
+          Action.Failure.show(e),
+          render_zipper(b),
+        ),
+      )
+    }
+  );
+};
+
 /* Taking any accepted edit back must be allowed and restore the
    program, even if the first new name was already used elsewhere. */
 let reversible = (~fail, ~edit, ~old, z, after, path, pattern) =>
@@ -6695,80 +6765,12 @@ let rename_keeps_meaning = command => {
         ? Test_Editing.perform_one(Rename(Some(site), by), z)
         : run_agent_action_on(z, Update(Pattern, path, pattern));
     if (command) {
-      let written = Id.Set.of_list(Segment.IDs.all(Zipper.zip(z)));
-      List.iter(Id.Set.to_list(written), ~f=uid =>
-        switch (
-          Option.bind(
-            Statics.Map.lookup(uid, before),
-            ~f=Statics.Map.binding_site_of(before),
-          )
-        ) {
-        | Some(target_site) when !Id.Set.mem(written, target_site) =>
-          ignore(
-            fail(
-              "binding site outside editor",
-              Id.to_string(uid),
-              Id.to_string(target_site),
-            ),
-          )
-        | Some(_)
-        | None => ()
-        }
-      );
+      binding_sites_written(~fail, z, before);
     };
     let proposal = proposed(~before, ~site, ~old, ~by, z);
     let outcome = edit(z, path, by, replace_word(~old, ~by, pattern));
     if (command) {
-      let written = Id.Set.of_list(Segment.IDs.all(Zipper.zip(z)));
-      let uses =
-        Statics.Map.ids_referencing_binding(before, site)
-        |> Id.Set.to_list
-        |> List.filter(~f=u => !Id.equal(u, site) && Id.Set.mem(written, u));
-      List.iter(
-        uses,
-        ~f=use_id => {
-          let from_use =
-            Test_Editing.perform_one(Rename(Some(use_id), by), z);
-          switch (outcome, from_use) {
-          | (Ok(a), Ok(b))
-              when String.equal(render_zipper(a), render_zipper(b)) =>
-            ()
-          | (Error(e1), Error(e2)) when Action.Failure.equal(e1, e2) => ()
-          | (Ok(a), Ok(b)) =>
-            ignore(
-              fail(
-                "rename from use differs",
-                render_zipper(a),
-                render_zipper(b),
-              ),
-            )
-          | (Error(e1), Error(e2)) =>
-            ignore(
-              fail(
-                "refusal from use differs",
-                Action.Failure.show(e1),
-                Action.Failure.show(e2),
-              ),
-            )
-          | (Ok(a), Error(e)) =>
-            ignore(
-              fail(
-                "rename from use refused",
-                render_zipper(a),
-                Action.Failure.show(e),
-              ),
-            )
-          | (Error(e), Ok(b)) =>
-            ignore(
-              fail(
-                "rename from use accepted",
-                Action.Failure.show(e),
-                render_zipper(b),
-              ),
-            )
-          };
-        },
-      );
+      same_from_uses(~fail, ~before, ~site, ~by, z, outcome);
     };
     switch (outcome) {
     | Error(e) =>
