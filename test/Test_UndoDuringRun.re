@@ -614,7 +614,9 @@ let history_posts =
       with_page(
         ~transmit,
         (page, ~run, ~finish) => {
+          let expected = ref("");
           let enter = digit => {
+            expected := expected^ ++ digit;
             type_(page, digit);
             refresh(page);
           };
@@ -622,7 +624,8 @@ let history_posts =
             page.receive();
             finish();
             let (text, value) = shown(page);
-            if (full^ || !String.equal(text, value)) {
+            check(string, "history preserved every digit", expected^, text);
+            if (full^ || !String.equal(expected^, value)) {
               QCheck.Test.fail_report(
                 "missing source or wrong result for " ++ text,
               );
@@ -638,6 +641,7 @@ let history_posts =
           List.iter(
             steps,
             ~f=((slice, again, fault)) => {
+              let before = expected^;
               enter("2");
               if (slice) {
                 run(1);
@@ -646,6 +650,8 @@ let history_posts =
               if (again) {
                 act(page, redo);
                 refresh(page);
+              } else {
+                expected := before;
               };
               /* Whichever way history went, fork from the restored state. */
               drop := fault == 0;
