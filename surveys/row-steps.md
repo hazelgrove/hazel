@@ -81,3 +81,11 @@ At 42 all 308 Abbreviate, AbbreviateCuts and TypForms tests passed, as did PerfB
 I found no lost repair or duplicate rule against f24726579e. The pending-stack shortcut stays out. The lower splice transfers a probed hole to the first operand. The `a¦b ; c ` insertion used holes_first in the first join too, through same_pieces. The operators test includes the duplicate space example. The `^x::^x ` edit stays unexcused. The corpus compares file typing with Menhir before accepting a probe's typed weave.
 
 All 152 pieces, known exceptions and MenhirCorpus tests passed at 42. Actual cuts were 163/220 token streams, 90/300 derivations, 122/180 module streams and 20/30 printed expressions. At 13585 cases 46–51 passed, including 400 paste positions and 120 multiline cases.
+
+## #2899 on #2898 · row-middle 9e40291c5c
+
+No loss from e1949bccf4 in the unfinished-print repairs, examples or three laws. The missing-delimiter pass and crossed-parenthesis check use one set of written ids (ExpToSegment.re:5650–5662). `f @< a\nx.a | x => x.a` moves from known changes to a positive check beside `let z = type T e 1` (Test_ExpToSegment.re:4503–4512). Signature exclusion moved out of is_exception with the same recursive scope.
+
+The separate 40-walk law is narrower than the round's copy. Test_RoundtripFuzz.re:306–342 skips any colon, even `x : Int`, and multiline inputs with open brackets. Both 497ffdaf95 and 436622e369 already do this. The round never changed that law. No new exclusion or restored deletion appeared here.
+
+At 42 all 103 quick IncompleteLayout, Printed Programs and edit replay tests passed. At 12899 all three new laws passed. They compared 394/400, 24/24 and 399/400 accepted inputs.
