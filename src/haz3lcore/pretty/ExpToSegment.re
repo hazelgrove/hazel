@@ -2540,7 +2540,8 @@ and parenthesize_rul =
 /* The pieces of a hole of [host]'s sort. Parentheses around part of an
    expression there would be read at that sort (`1 : (if a then b else (fun x ->
    c))`), so the expression prints only those it was read with and those of its
-   tuples, which group nothing: the `a=1` of `fun x === (a=1).a -> 1`. */
+   tuples, which group nothing: the `a=1` of `fun x === (a=1).a -> 1`. An exact
+   print adds none at all. */
 and parenthesize_pieces =
     (
       ~parenthesization: Settings.parenthesization,
@@ -2553,8 +2554,14 @@ and parenthesize_pieces =
   List.map(pieces, ~f=piece =>
     parenthesize_any(
       ~parenthesization=
-        !Sort.equal(host, Exp) && Option.is_some(Any.is_exp(piece))
-          ? Tuples : parenthesization,
+        switch (parenthesization) {
+        | Defensive
+            when !Sort.equal(host, Exp) && Option.is_some(Any.is_exp(piece)) =>
+          Tuples
+        | Defensive
+        | Structural
+        | Tuples => parenthesization
+        },
       ~show_filters,
       ~show_ascriptions,
       piece,
