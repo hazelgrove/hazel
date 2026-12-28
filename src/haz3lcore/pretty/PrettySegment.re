@@ -1532,7 +1532,13 @@ let try_prettify =
     |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
   };
   let out = render(seg);
-  if (Segment.deep_tile_complete(seg)) {
+  /* Even among complete tiles a new line can turn a keyword prefix
+     into a name (the w in `test end w`). Check the proposed lines
+     before restoring the caret and selection. Formatting must leave
+     the molds alone, hence also the holes that join them. */
+  if (!Segment.equal(out, Segment.settle(~was=seg, out, root))) {
+    None;
+  } else if (Segment.deep_tile_complete(seg)) {
     Some(out);
   } else {
     /* The indent of a contentless line, for example, can change which

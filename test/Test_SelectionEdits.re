@@ -362,6 +362,27 @@ let tests = (
       `Quick,
       extend_inside_comment,
     ),
-    ...law @ select_all_law,
+  ]
+  @ law
+  @ select_all_law
+  @ [
+    Alcotest.test_case(
+      "format a selection from a delimiter into a word", `Quick, () =>
+      List.iter(
+        ["§(a¦b, c)", "f¦(a§b, c)", "§[a¦b, c]"],
+        ~f=marked => {
+          let z = Test_Editing.mk_zipper(marked);
+          List.iter(
+            [Action.Format(Pretty), Format(Spacing), Format(Indent)],
+            ~f=format =>
+            Alcotest.(check(string))(
+              Action.show(format),
+              marked,
+              Test_Editing.printer(Test_Editing.perform(z, [format])),
+            )
+          );
+        },
+      )
+    ),
   ],
 );

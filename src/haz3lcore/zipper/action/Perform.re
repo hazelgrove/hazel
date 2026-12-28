@@ -944,10 +944,10 @@ let settle =
   | Rename(_) => z
   | _ when !Action.is_edit(a) => z
   | Format(_) =>
-    /* Only the spacing changed. Reassociating across an existing pair
-       can change the reading that PrettySegment just checked: it would
-       give the first ) of (use Int) in 1) to Int. */
-    Settle.go(~was, ~merge_tokens=false, z, ~root)
+    /* Indent and Spacing keep the lines. PrettySegment has checked
+       the molds on the new lines. Settling again can reassemble a
+       delimiter across the restored selection or give a pair a new end. */
+    z
   | Put_down =>
     /* Keep the delimiter whole. If end joins 2, spacing can put a space
        between the inner caret and end2. Settle before spacing, since a

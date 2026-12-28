@@ -373,6 +373,14 @@ let tests = [
     ]
     @ progress
     @ law
-    @ [test_case("formatting the corpus twice", `Slow, corpus)],
+    @ [
+      test_case("formatting the corpus twice", `Slow, corpus),
+      test_case("a prefix that would start a new line", `Quick, () =>
+        List.iter(
+          ["test(\nend w", "hint\ntest end t", "(use A) in 1)"], ~f=input =>
+          check(bool, input, true, holds((input, 8)))
+        )
+      ),
+    ],
   ),
 ];
