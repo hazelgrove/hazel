@@ -67,7 +67,7 @@ let stays = (~inline: bool, printed: Segment.t): bool => {
 
 /* The first property that a program's print breaks, on one line or on several,
    with that print. */
-let broken = (~settles=true, typed: string): option((string, string)) =>
+let broken = (typed: string): option((string, string)) =>
   List.find_map(
     [true, false],
     ~f=inline => {
@@ -77,7 +77,7 @@ let broken = (~settles=true, typed: string): option((string, string)) =>
           ? Some("reads_back")
           : !adds_nothing(typed, printed)
               ? Some("adds_nothing")
-              : settles && !stays(~inline, printed) ? Some("stays") : None;
+              : !stays(~inline, printed) ? Some("stays") : None;
       Option.map(property, ~f=name => (name, text(~hole="?", printed)));
     },
   );
