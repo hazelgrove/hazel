@@ -43,16 +43,19 @@ let term = (~root: Sort.t, r: CanonicalCompletion.completion_result) => {
     term;
 };
 
-/* an added `;` was no part of the program, and has an id made from the piece
-   its member starts with, which the two find in another place */
-let is_added_semi = (seg: Segment.t, r: CanonicalCompletion.shard_record) =>
-  List.is_empty(r.original_shards)
-  && (
-    switch (Segment.find_ctx(seg, r.tile_id)) {
-    | Some((_, _, p)) => Piece.is_semi(p)
-    | None => false
-    }
-  );
+/* Each semicolon supplied by completion must be marked as unwritten,
+   even if both completion paths forgot the same mark. */
+let supplied_semis_marked =
+    (source, result: CanonicalCompletion.completion_result) => {
+  let written = Segment.ids(source);
+  EditingPrelude.find_tiles(Tile.is_semi, result.completed_seg)
+  |> List.for_all(~f=t =>
+       List.mem(written, t.id, ~equal=Id.equal)
+       || List.exists(result.shard_records, ~f=r =>
+            Id.equal(r.tile_id, t.id) && List.is_empty(r.original_shards)
+          )
+     );
+};
 
 /* the completion kept per item against the whole segment's: the terms read
    after them, and which shards of which tiles were there. Left open, as the
@@ -75,10 +78,11 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
           term(~root, items),
         )) {
     differ("read otherwise");
+  } else if (!supplied_semis_marked(source, items)) {
+    differ("a supplied semicolon has no provenance");
   } else {
     let records = (r: CanonicalCompletion.completion_result) =>
-      List.filter(r.shard_records, ~f=x => !is_added_semi(r.completed_seg, x))
-      |> Test_CompletionItems.records_sorted;
+      Test_CompletionItems.records_sorted(r.shard_records);
     records(whole) == records(items)
       ? []
       : differ(
