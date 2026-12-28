@@ -1,0 +1,484 @@
+/* Drive the same update and calculation as the scratch editor. In particular
+   a Tab consults the current offer, a paste can reuse a copied segment, and
+   a key after undo sees the restored editor. Keep the input independent of
+   the interpreter so a failure can be replayed and shortened. */
+open Haz3lcore;
+open Web;
+
+type key =
+  | Edit(Action.t)
+  | Tab
+  | Undo
+  | Redo
+  | PasteClipboard;
+
+let show_key =
+  fun
+  | Edit(a) => Action.show(a)
+  | Tab => "Tab"
+  | Undo => "Undo"
+  | Redo => "Redo"
+  | PasteClipboard => "Paste clipboard";
+
+let show = keys => String.concat(~sep="; ", List.map(keys, ~f=show_key));
+let zipper = (m: History.Model.t) =>
+  Page.Update.get_editor(m.current).editor.state.zipper;
+
+let step = (clipboard, m: History.Model.t, key) => {
+  let paste = text =>
+    Action.Paste(Parser.prepare_clipboard(zipper(m), text));
+  let active = a => Page.Update.Globals(ActiveEditor(a));
+  let action: Page.Update.t =
+    switch (key) {
+    | Undo => Globals(Undo)
+    | Redo => Globals(Redo)
+    | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
+    | PasteClipboard => active(paste(clipboard^))
+    | Edit(Paste(text)) => active(paste(text))
+    | Edit((Copy | Cut) as a) =>
+      clipboard := Test_Editing.copy_selection(zipper(m));
+      active(a);
+    | Edit(a) => active(a)
+    };
+  switch (
+    History.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=_ => (),
+      action,
+      m,
+    )
+  ) {
+  /* The UI's two ways of declining an action (e.g. no undo left). */
+  | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
+  | u when u.recalculate =>
+    CodeWithStatics.StaticsDebounce.force_on_next := true;
+    History.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=u.is_edit,
+      ~dynamics=false,
+      u.model,
+    );
+  | u => u.model
+  };
+};
+
+let run = (~observe, ~attempt, keys) => {
+  let cache = Parser.segment_cache^;
+  let force = CodeWithStatics.StaticsDebounce.force_on_next^;
+  Exn.protect(
+    ~finally=
+      () => {
+        Parser.segment_cache := cache;
+        CodeWithStatics.StaticsDebounce.force_on_next := force;
+      },
+    ~f=
+      () => {
+        Parser.segment_cache := None;
+        let clipboard = ref("");
+        let edit = (before, key) => {
+          attempt(key);
+          let text = clipboard^;
+          let after = step(clipboard, before, key);
+          observe(before, key, text, after);
+          after;
+        };
+        ignore(List.fold(keys, ~init=Test_Undo.mk_model(), ~f=edit));
+      },
+  );
+};
+
+let type_keys = s => Token.to_list(s) |> List.map(~f=c => Edit(Insert(c)));
+let at = col => Util.Point.mk(~row=0, ~col);
+let backspace = Edit(Destruct(Local(Left, ByChar)));
+let left = Edit(Move(Local(Left, ByChar)));
+let shift = move => Edit(Select(Resize(move)));
+let click = p => Edit(Move(Point(p, None)));
+
+let starts = [
+  "if true then else 1",
+  "let x = 1 in f((?)",
+  "[a",
+  "if a",
+  "f(",
+  "case|(=",
+  "^^fold(1 + 2",
+  "1 + 2",
+  "foo(bar)",
+  "1 :: [2, 3]",
+  "let x = 1 in\n  x + x",
+  "if true then 1 else 0",
+  "fun (x : Int) -> x",
+  "case x | A => 1 | B => 2 end",
+  "type T = + A + B in A",
+  "let (a, b) = (3, 4) in a",
+  "([1], [2])",
+  "{a = 1, b = 2}",
+  "1 #note# + 2",
+  "\"hello world\"",
+  "fun x ->\n  (x, x)",
+  "",
+];
+
+let fragments = [
+  "x",
+  "a",
+  "1",
+  "12",
+  " ",
+  "\n",
+  "(",
+  ")",
+  "[",
+  "]",
+  "{",
+  "}",
+  ",",
+  "|",
+  ":",
+  ";",
+  "->",
+  ".",
+  "+",
+  "-",
+  "=",
+  "=>",
+  "?",
+  "!",
+  "\"",
+  "#",
+  "if",
+  "then",
+  "else",
+  "let",
+  "in",
+  "type",
+  "case",
+  "end",
+  "fun",
+];
+
+let source = {
+  open QCheck.Gen;
+  let intact = oneof_list(starts);
+  let damaged = {
+    let* s = intact;
+    let* i = int_bound(String.length(s));
+    let* n = int_range(0, String.length(s) - i);
+    let+ t = oneof_list(["", "", "(", "[", "|", "#", "a", " "]);
+    String.prefix(s, i) ++ t ++ String.drop_prefix(s, i + n);
+  };
+  let pieces =
+    list_size(int_range(1, 10), oneof_list(fragments))
+    >|= String.concat(~sep="");
+  oneof_weighted([(5, intact), (3, damaged), (2, pieces)]);
+};
+
+/* A point anywhere in a row, including inside a token. It can also
+   end up past the new end of a line the user just shortened. */
+let point = s => {
+  open QCheck.Gen;
+  let rows = String.split(s, ~on='\n');
+  let* row = int_bound(List.length(rows) - 1);
+  let+ col = int_bound(String.length(List.nth_exn(rows, row)));
+  Util.Point.mk(~row, ~col);
+};
+
+let block = s => {
+  open QCheck.Gen;
+  let move =
+    oneof_list(
+      Action.[
+        Start,
+        End,
+        Local(Left, ByChar),
+        Local(Right, ByChar),
+        Local(Left, ByToken),
+        Local(Right, ByToken),
+        Vertical(Up, ByChar),
+        Vertical(Down, ByChar),
+        Line(Left),
+        Line(Right),
+      ],
+    );
+  let selection =
+    oneof_weighted([
+      (3, move >|= (m => [shift(m)])),
+      (
+        2,
+        oneof_list([
+          [Edit(Select(All))],
+          [Edit(Select(Term(Current)))],
+          [Edit(Select(Smart(2, Right)))],
+        ]),
+      ),
+      (
+        3,
+        {
+          let* p = point(s);
+          let* q = point(s);
+          let+ style = oneof_list(Action.[ByChar, BySmart, ByToken]);
+          [click(p), shift(Point(q, Some(style)))];
+        },
+      ),
+      (
+        2,
+        {
+          let* p = point(s);
+          let+ q = point(s);
+          [Edit(Select(PointToPoint((p, q))))];
+        },
+      ),
+    ]);
+  let one = options => oneof_list(options) >|= (a => [a]);
+  let delete =
+    one([
+      backspace,
+      Edit(Destruct(Local(Right, ByChar))),
+      Edit(Destruct(Local(Left, ByToken))),
+      Edit(Destruct(Local(Right, ByToken))),
+      Edit(Destruct(Line(Left))),
+      Edit(Cut),
+    ]);
+  let wrap = oneof_list(["(", "[", "{", "\"", "#"]);
+  oneof_weighted([
+    (9, oneof_list(fragments) >|= type_keys),
+    (
+      5,
+      one([
+        backspace,
+        Edit(Destruct(Local(Right, ByChar))),
+        Edit(Insert("\n")),
+        Edit(Insert(" ")),
+      ]),
+    ),
+    (4, delete),
+    (6, one([Tab, Tab, Edit(ApplyCompletion(All))])),
+    (6, move >|= (m => [Edit(Move(m))])),
+    (4, point(s) >|= (p => [click(p)])),
+    (6, selection),
+    (
+      3,
+      {
+        let* sel = selection;
+        let+ c = wrap;
+        sel @ [Edit(Insert(c))];
+      },
+    ),
+    (
+      2,
+      {
+        let* sel = selection;
+        let* a = oneof_list([Edit(Cut), Edit(Copy)]);
+        let+ m = move;
+        sel @ [a, Edit(Move(m)), PasteClipboard];
+      },
+    ),
+    (2, oneof_list(fragments) >|= (t => [Edit(Paste(t))])),
+    (5, oneof_list([[Undo], [Redo], [Undo, Redo], [Undo, Undo]])),
+    (
+      3,
+      one([
+        Edit(Project(SetIndicated(Specific(Fold)))),
+        Edit(Project(RemoveIndicated)),
+      ]),
+    ),
+    (
+      3,
+      one([
+        Edit(Probe(ToggleManual)),
+        Edit(Probe(ToggleAuto)),
+        Edit(Probe(ToggleStatics)),
+        Edit(Probe(RemoveAll)),
+      ]),
+    ),
+    (
+      2,
+      one([
+        Edit(Format(Spacing)),
+        Edit(Format(Pretty)),
+        Edit(Format(Indent)),
+        Edit(AdjustIndent(Left, Always)),
+        Edit(AdjustIndent(Right, Always)),
+        Edit(ToggleLineComment),
+      ]),
+    ),
+    (
+      2,
+      {
+        let* p = point(s);
+        let* m = move;
+        let+ tail = delete;
+        [
+          click(p),
+          shift(m),
+          shift(Line(Left)),
+          shift(Line(Right)),
+          ...tail,
+        ];
+      },
+    ),
+  ]);
+};
+
+/* Include structured gestures as well as the keys independently. Follow
+   them with further edits, so the next key can expose a latent error. */
+let gestures = {
+  let across = col => [
+    Edit(Paste("if true then else 1")),
+    click(at(col)),
+    shift(Local(Left, ByChar)),
+    shift(Line(Left)),
+    shift(Line(Right)),
+    backspace,
+  ];
+  QCheck.Gen.oneof_list([
+    type_keys("[a")
+    @ [left, backspace, Undo, Edit(Move(Start))]
+    @ type_keys("f("),
+    [
+      Edit(Paste("let x = 1 in f((?)")),
+      Edit(Select(PointToPoint((at(8), at(16))))),
+      Edit(Insert("(")),
+    ],
+    type_keys("if a") @ [Edit(Select(All)), Edit(Insert("(")), Tab],
+    across(10),
+    across(11),
+  ]);
+};
+
+let histories = {
+  open QCheck.Gen;
+  let* s = source;
+  let* initial =
+    oneof_weighted([
+      (9, return(type_keys(s))),
+      (9, return([Edit(Paste(s))])),
+      (1, gestures),
+    ]);
+  let* p = point(s);
+  let+ steps = list_size(int_range(6, 21), block(s));
+  initial @ [click(p), ...List.concat(steps)];
+};
+
+let stack = exn =>
+  Js_of_ocaml.Js_error.of_exn(exn)
+  |> Option.bind(~f=Js_of_ocaml.Js_error.stack)
+  |> Option.value(~default="");
+
+/* With edit-traces.cjs the first project frame is the caller of e.g.
+   invalid_arg. Otherwise keep the JS location or the exception itself. */
+let location = exn => {
+  let frames = String.split_lines(stack(exn));
+  switch (
+    List.find(frames, ~f=line =>
+      String.is_prefix(line, ~prefix="    at src/")
+    )
+  ) {
+  | Some(line) => String.strip(line)
+  | None =>
+    List.find(frames, ~f=line =>
+      String.is_substring(line, ~substring=".js:")
+      && !
+           List.exists(
+             ["caml_", "at failwith ", "at invalid_arg "], ~f=substring =>
+             String.is_substring(line, ~substring)
+           )
+    )
+    |> Option.map(~f=String.strip)
+    |> Option.value(~default=Exn.to_string(exn))
+  };
+};
+
+/* Stop a history on its first exception. Keep drawing independent histories
+   so a common failure does not hide a second one in the same seed. */
+let check = (~attempt, keys) => {
+  let prefix = ref([]);
+  let record = key => {
+    attempt();
+    prefix := [key, ...prefix^];
+  };
+  switch (run(~observe=(_, _, _, _) => (), ~attempt=record, keys)) {
+  | () => None
+  | exception e => Some((location(e), List.rev(prefix^), e))
+  };
+};
+
+let rec shorten = ((where, keys, _) as fault) => {
+  let same = smaller =>
+    check(~attempt=() => (), smaller)
+    |> Option.filter(~f=((line, _, _)) => String.equal(where, line));
+  switch (
+    QCheck.Shrink.list_spine(keys)
+    |> QCheck.Iter.map(same)
+    |> QCheck.Iter.find(Option.is_some)
+    |> Option.join
+  ) {
+  | None => fault
+  | Some(found) => shorten(found)
+  };
+};
+
+let law = {
+  let actions = QuickAndSlow.aim("actions tried");
+  let crashes = QuickAndSlow.aim("crashes");
+  let faults = ref([]);
+  let trial = keys => {
+    switch (check(~attempt=() => QuickAndSlow.reach(actions), keys)) {
+    | None => ()
+    | Some((where, prefix, _) as found) =>
+      QuickAndSlow.reach(crashes);
+      let is_shorter = ((line, keys, _)) =>
+        String.equal(line, where)
+        && List.length(keys) <= List.length(prefix);
+      if (!List.exists(faults^, ~f=is_shorter)) {
+        faults :=
+          [
+            found,
+            ...List.filter(faults^, ~f=((line, _, _)) =>
+                 !String.equal(line, where)
+               ),
+          ];
+      };
+    };
+    true;
+  };
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=500,
+    ~aims=[actions, crashes],
+    "No sequence of edits raises",
+    QCheck.make(~print=show, histories),
+    trial,
+  )
+  |> List.map(~f=((name, speed, draw)) => {
+       let report = () => {
+         faults := [];
+         draw();
+         if (!List.is_empty(faults^)) {
+           let example = fault => {
+             let (line, keys, e) = shorten(fault);
+             Printf.sprintf(
+               "CRASH %s\n%s\n%s\n%s",
+               line,
+               show(keys),
+               Exn.to_string(e),
+               stack(e),
+             );
+           };
+           let by_line = ((a, _, _), (b, _, _)) => String.compare(a, b);
+           let examples =
+             List.sort(faults^, ~compare=by_line) |> List.map(~f=example);
+           Alcotest.failf(
+             "%d actions tried, %d crashes\n%s",
+             actions.reached,
+             crashes.reached,
+             String.concat(~sep="\n\n", examples),
+           );
+         };
+       };
+       (name, speed, report);
+     });
+};
+
+let tests = ("Edit Sequence", law);
