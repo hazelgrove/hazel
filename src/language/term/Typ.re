@@ -4837,8 +4837,8 @@ and normalize_term =
 
 /* At an abstract parameter the head cannot be found. The same
    projection from that parameter will agree at every argument. */
-let with_entries_kept = (ctx, ty) =>
-  weak_head_normalize(~entries=Kept, ctx, ty);
+let with_entries_kept = (~recursive_names=?, ~forms=?, ctx, ty) =>
+  weak_head_normalize(~entries=Kept, ~recursive_names?, ~forms?, ctx, ty);
 
 let weak_head =
     (
@@ -4892,17 +4892,11 @@ let new_normal_forms = () => new_normal_forms();
    grow without end, so that no two unfoldings need be equal. */
 let max_family_unfoldings = 64;
 
-/* [ty] with every application, projection and extension in it reduced that can
-   be, and names left: `T([Id(a)])` is `T([a])`. A type is written in many ways,
-   and a recursive call that writes its parameter as `Id(a)` hands on another
-   text at each step but no other type.
-
-   A type variable can block a reduction. Leave it then, and keep the
-   function of a recursive call. Reduce under binders in their own scope:
-   `poly p -> Drop(a)` need not grow when `a` does. */
-let reduce_within = (ctx: Ctx.t, ty: t): t => {
+/* Rewrite applications, projections and extensions in their own scopes.
+   Shared subtrees need only one visit while their bindings stay the same. */
+let map_reductions = (contains, at_head, ctx: Ctx.t, ty: t): t => {
   let rec reduce = (visits, ctx, ty) =>
-    !may_project(ty)
+    !contains(ty)
       ? ty
       : TypWalk.visit(
           visits,
@@ -4927,23 +4921,7 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
             switch (term_of(ty)) {
             | TypParamAp(_)
             | ProdProjection(_)
-            | ProdExtension(_) =>
-              let blocked = ref(false);
-              let ty' =
-                head_for_traversal(
-                  ~recursive_names=true,
-                  ~on_variable=_ => blocked := true,
-                  ctx,
-                  ty,
-                );
-              switch (term_of(ty')) {
-              | _ when blocked^ => TypWalk.map_parts(go, ty)
-              | TypParamAp(_)
-              | ProdProjection(_)
-              | ProdExtension(_) => TypWalk.map_parts(go, ty')
-              /* Reduced to another form, whose parts are not yet. */
-              | _ => go(ty')
-              };
+            | ProdExtension(_) => at_head(ctx, go, ty)
             | Rec(tp, body) => under(tp, body, (tp, body) => Rec(tp, body))
             | Poly(tp, body) =>
               under(tp, body, (tp, body) => Poly(tp, body))
@@ -4967,7 +4945,68 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
             };
           },
         );
-  reduce(TypWalk.visits(), ctx, ty);
+  contains(ty) ? reduce(TypWalk.visits(), ctx, ty) : ty;
+};
+
+/* [ty] with every application, projection and extension in it reduced that can
+   be, and names left: `T([Id(a)])` is `T([a])`. A type is written in many ways,
+   and a recursive call that writes its parameter as `Id(a)` hands on another
+   text at each step but no other type.
+
+   A type variable can block a reduction. Leave it then, and keep the
+   function of a recursive call. Reduce under binders in their own scope:
+   `poly p -> Drop(a)` need not grow when `a` does. */
+let reduce_within = {
+  let reduce = (ctx, go, ty) => {
+    let blocked = ref(false);
+    let ty' =
+      head_for_traversal(
+        ~recursive_names=true,
+        ~on_variable=_ => blocked := true,
+        ctx,
+        ty,
+      );
+    switch (term_of(ty')) {
+    | _ when blocked^ => TypWalk.map_parts(go, ty)
+    | TypParamAp(_)
+    | ProdProjection(_)
+    | ProdExtension(_) => TypWalk.map_parts(go, ty')
+    /* Reduced to another form, whose parts are not yet. */
+    | _ => go(ty')
+    };
+  };
+  map_reductions(may_project, reduce);
+};
+
+/* Recursive comparisons need positions for fields a user cannot name.
+   Return the actual field at the boundary of meet. Do not continue into
+   it: in A = (A ... (b=Int), x=Int) it contains that extension again. */
+let without_positions = {
+  let position = ty =>
+    switch (term_of(ty)) {
+    | ProdProjection(tuple, { term: Label(name), _ })
+        when String.is_prefix(name, ~prefix=position_mark) =>
+      Some((tuple, name))
+    /* Only an internal projection refers to a field by position. */
+    | _ => None
+    };
+  let contains = somewhere(ty => Option.is_some(position(ty)));
+  let replace = (ctx, go, ty) =>
+    switch (position(ty)) {
+    | None => TypWalk.map_parts(go, ty)
+    | Some((tuple, name)) =>
+      let forms = in_scope(ctx);
+      let tuple =
+        with_entries_kept(~recursive_names=true, ~forms, ctx, go(tuple));
+      switch (
+        entries_of(~positions=false, ~on_cycle=ignore, forms, ctx, tuple)
+      ) {
+      | (Tuple(entries), _) =>
+        Option.value(entry_at(entries, name), ~default=ty)
+      | (Variable(_) | Recursive | Own(_) | NoEntries, _) => ty
+      };
+    };
+  map_reductions(contains, replace);
 };
 
 /* A recursive type, or a recursive family at arguments, as it is defined: its
@@ -7234,7 +7273,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
 
 let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   Option.map(found_meet(~labels_known?, ctx, ty1, ty2), ~f=({ ty, _ }: met) =>
-    ty
+    without_positions(ctx, ty)
   );
 
 let has_synswitch =

@@ -2149,6 +2149,41 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "Meeting an extended recursive record does not leak positional labels",
+      `Quick,
+      () => {
+        let check = (name, src, expected) =>
+          Alcotest.(check(list(string)))(
+            name,
+            expected,
+            messages(
+              statics(Test_Statics_ParameterizedTypes.parse_menhir_exp(src)),
+            ),
+          );
+        check(
+          "if branches",
+          "type A = (A ... (b = Int), x = Int) in let p : A ... (c = Bool) = ? in let q : (?, x = Int, c = Bool) = ? in let v = if true then p else q in v + 1",
+          [
+            "Expecting type Int but got inconsistent type (A ... (b=Int), x=Int, c=Bool)",
+          ],
+        );
+        check(
+          "list elements",
+          "type A = (A.x, x = Int) in let p : A ... (c = Bool) = ? in let q : (?, x = Int, c = Bool) = ? in let v = [p, q] in v + 1",
+          [
+            "Expecting type Int but got inconsistent type [(A.x, x=Int, c=Bool)]",
+          ],
+        );
+        check(
+          "through alias",
+          "type A = (A.x, x = ?) in type E = A ... (c = Bool) in let p : E = ? in let q : (?, x = Int, c = Bool) = ? in let v = if true then p else q in v + 1",
+          [
+            "Expecting type Int but got inconsistent type (A.x, x=Int, c=Bool)",
+          ],
+        );
+      },
+    ),
     extension_is_explained,
   ],
 );
