@@ -569,17 +569,15 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
           Test_Evaluator_Incremental.rerun(~prev=incr1, exp2),
         ),
       );
-      let reused = steps => {
-        let incr2 =
-          run(
-            ~prev={
-              ...incr1,
-              steps,
-            },
-            exp2,
-          );
-        !Id.Map.is_empty(incr2.reused);
-      };
+      let run_at = steps =>
+        run(
+          ~prev={
+            ...incr1,
+            steps,
+          },
+          exp2,
+        );
+      let reused = steps => !Id.Map.is_empty(run_at(steps).reused);
       check(
         bool,
         "the worker evaluates it all anyway",
@@ -588,7 +586,16 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
       );
       let threshold = WorkerServer.incremental_min_prev_steps;
       check(bool, "just below the threshold", false, reused(threshold - 1));
-      check(bool, "at the threshold", true, reused(threshold));
+      let incr_at = run_at(threshold);
+      check(
+        bool,
+        "at the threshold",
+        true,
+        !Id.Map.is_empty(incr_at.reused),
+      );
+      check(bool, "cold run recorded steps", true, incr1.steps > 0);
+      /* Replayed entries carry their steps, so the gate stays on. */
+      check(int, "cost survives reuse", incr1.steps, incr_at.steps);
     },
   );
 
