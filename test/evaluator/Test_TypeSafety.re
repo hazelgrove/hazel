@@ -1073,6 +1073,14 @@ let tests = (
     holds_of("let (a=x,y):? = (1,2) in 0"),
     holds_of("let ((a=x,y):?) = (a=1,2) in x"),
     holds_of("let (a=x,y):(?,?) = (_=1,2) in 0"),
+    holds_of(
+      ~require_complete=true,
+      "(int_of_float(nan), int_of_float(infinity), int_of_float(neg_infinity), int_of_float(1.5))",
+    ),
+    holds_of(
+      ~require_complete=true,
+      "(nat_of_float(nan), nat_of_float(infinity), nat_of_float(neg_infinity), nat_of_float(1.5))",
+    ),
     Alcotest.test_case(
       "evidence for a partial operation",
       `Quick,

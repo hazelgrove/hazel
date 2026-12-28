@@ -34,7 +34,9 @@ let outside_domain = (name, arg: Exp.t) =>
     Option.is_none(float_of_string_opt(s))
   | ("nat_of_int", Atom(Int(n))) => Bigint.(n < zero)
   | ("nat_of_sint", Atom(SInt(n))) => n < 0
-  | ("nat_of_float", Atom(Float(n))) => Float.(n < 0.)
+  | ("int_of_float", Atom(Float(n))) => !Float.is_finite(n)
+  | ("nat_of_float", Atom(Float(n))) =>
+    !Float.is_finite(n) || Float.(n < 0.)
   | ("sint_of_int", Atom(Int(n)))
   | ("sint_of_nat", Atom(Nat(n))) => Option.is_none(Bigint.to_int(n))
   | (
