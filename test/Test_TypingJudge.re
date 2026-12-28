@@ -1591,33 +1591,50 @@ let member_with_in =
     },
   );
 
-/* A rule in the value of a let has no case of its own. Accepting
-   the arrow makes the rule whole, which offers the case around it. */
-let successive_offers =
+/* The bar comes before `in`, so its rule belongs to the value of the
+   `let`. Tab inserts just the arrow at the bar. The preview already
+   shows the case around the rule, ending before `in`. */
+let rule_in_definition =
   Alcotest.test_case(
-    "accepting one offer can make another",
+    "the arrow and the case around its rule are offered together",
     `Quick,
     () => {
       let z =
         Order.enter(Typed, Zipper.init(), "case let=Ain")
         |> Order.move_to(10)
         |> Order.perform(_, Insert("|"));
-      let rule = accept_all(z);
-      Alcotest.(check(bool))(
-        "every tile has all its delimiters",
-        true,
-        Segment.deep_tile_complete(Zipper.zip(rule)),
+      let check_offer = z => {
+        Alcotest.(check(option(list(string))))(
+          "the inner case ends before in",
+          Some([
+            "case",
+            "let",
+            "=",
+            "case",
+            "A",
+            "|",
+            "=>",
+            "end",
+            "in",
+            "end",
+          ]),
+          Option.map(offer(z), ~f=Order.tokens_in),
+        );
+        switch (accepted_is_running(~accept=accept_all, z)) {
+        | Same => ()
+        | Another(what) => Alcotest.fail(what)
+        | Not_finished =>
+          Alcotest.fail("one acceptance should finish both cases")
+        };
+      };
+      check_offer(z);
+      let rule = accept_by_tab(~tries=1, z);
+      Alcotest.(check(list(string)))(
+        "Tab at the bar inserts just the arrow",
+        ["case", "let", "=", "A", "|", "=>", "in"],
+        Order.tokens_in(Zipper.zip(rule)),
       );
-      switch (accepted_is_running(~accept=accept_all, z)) {
-      | Not_finished => ()
-      | Same
-      | Another(_) => Alcotest.fail("still offered the case")
-      };
-      switch (accepted_is_running(~accept=accept_all, rule)) {
-      | Same => ()
-      | Another(what) => Alcotest.fail(what)
-      | Not_finished => Alcotest.fail("the case should finish it")
-      };
+      check_offer(rule);
     },
   );
 
@@ -1928,7 +1945,7 @@ let tests = [
     @ [
       member_with_in,
       paste_before_form,
-      successive_offers,
+      rule_in_definition,
       member_offered,
       offer_around_middle,
     ],
