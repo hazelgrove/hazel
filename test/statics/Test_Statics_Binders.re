@@ -10,12 +10,18 @@ type seen = {
   ty: Typ.t,
   errors: list(string),
   result: string,
+  /* the result without the casts that failed; none if it stops before it is one,
+     with a function in it */
+  value: option(string),
 };
 
 /* A binder of functions, their definition, with the names in it used or not,
    and an expression that calls them. */
 type case = {
   binder: string,
+  /* the outermost type on it, and its labels, one for each name */
+  whole: string,
+  labels: list(string),
   calling: string,
   unused: string,
   /* the names stand in it, where evaluation does not look at them */
@@ -82,6 +88,50 @@ let unused_fix_is_its_body = (see, { binder, unused, calls, _ }: case): bool => 
   );
 };
 
+/* What a program shows of a function or a tuple of them to whoever has it: what
+   each gives, taken by position and by each label. */
+let looks_at = (labels: list(string), value: string): list(string) =>
+  switch (labels) {
+  | []
+  | [_] => [value ++ "(1)"]
+  | _ =>
+    let names = List.mapi(labels, ~f=(i, _) => Printf.sprintf("p%d", i));
+    let tuple = parts => "(" ++ String.concat(~sep=", ", parts) ++ ")";
+    [
+      Printf.sprintf(
+        "case %s | %s => %s end",
+        value,
+        tuple(names),
+        tuple(List.map(names, ~f=name => name ++ "(1)")),
+      ),
+      ...List.filter(labels, ~f=label => !String.is_empty(label))
+         |> List.map(~f=label => value ++ "." ++ label ++ "(1)"),
+    ];
+  };
+
+/* From outside, a `fix` whose body does not use its names looks as its body of the
+   type of the whole does, by position and by label: only that type says where the
+   entries are. The other types on the binder may only make a check fail. */
+let unused_fix_looks_as_its_body =
+    (see, { binder, whole, labels, unused, _ }: case): bool => {
+  let body = Printf.sprintf("(%s : %s)", unused, whole);
+  List.for_all2_exn(
+    looks_at(labels, fix(binder, unused)),
+    looks_at(labels, body),
+    ~f=(of_fix, of_body) => {
+      let (fixed, plain) = (see(of_fix), see(of_body));
+      Option.equal(String.equal, fixed.value, plain.value)
+      || QCheck.Test.fail_reportf(
+           "`%s` gives %s, but\n`%s` gives %s",
+           of_fix,
+           fixed.result,
+           of_body,
+           plain.result,
+         );
+    },
+  );
+};
+
 /* A recursive `let` whose names are never looked at is the `let` without them. */
 let idle_recursion_is_a_let =
     (see, { binder, unused, idle, calls, _ }: case): bool => {
@@ -135,23 +185,39 @@ let see = (src: string): seen => {
     | None => Test_Statics_ElabTypes.unknown
     };
   let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  let waits = ref(false);
-  ignore(
+  let has = (cls: Exp.cls): bool => {
+    let found = ref(false);
+    ignore(
+      Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) => {
+            if (Poly.equal(Exp.cls_of_term(e.term), cls)) {
+              found := true;
+            };
+            continue(e);
+          },
+        result,
+      ),
+    );
+    found^;
+  };
+  let rec without_cast = (e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Asc(e, _) => without_cast(e)
+    /* no cast */
+    | _ => e
+    };
+  let value =
     Exp.map_term(
-      ~f_exp=
-        (continue, e: Exp.t) => {
-          if (Poly.equal(Exp.cls_of_term(e.term), Exp.Let)) {
-            waits := true;
-          };
-          continue(e);
-        },
+      ~f_exp=(continue, e) => continue(without_cast(e)),
       result,
-    ),
-  );
+    );
+  let text = Test_Statics_ElabTypes.text;
   {
     ty,
     errors,
-    result: waits^ ? "waits" : Test_Statics_ElabTypes.text(result),
+    result: has(Exp.Let) ? "waits" : text(result),
+    value: has(Exp.Fun) || has(Exp.Let) ? None : Some(text(value)),
   };
 };
 
@@ -174,10 +240,16 @@ let case = (rs): case => {
     | 4 => Arrow(Int, pick([Int, Bool], rs))
     | _ => Arrow(Int, result)
     };
+  /* the type written last */
+  let outermost = ref("");
   let typed = (~least, ~most, binder, ty: unit => typ) =>
     Fn.apply_n_times(
       ~n=least + below(most - least + 1, rs),
-      binder => Printf.sprintf("(%s : %s)", binder, print(ty())),
+      binder => {
+        let ty = print(ty());
+        outermost := ty;
+        Printf.sprintf("(%s : %s)", binder, ty);
+      },
       binder,
     );
   let tuple = parts =>
@@ -218,17 +290,17 @@ let case = (rs): case => {
       |> tuple,
       whole,
     );
+  let whole = outermost^;
   let has_labels = below(2, rs) == 0;
   let define = (body: (string, string) => string) =>
-    List.map3_exn(
-      names,
-      labels,
-      results,
-      ~f=(name, label, result) => {
+    List.mapi(
+      List.zip_exn(names, List.zip_exn(labels, results)),
+      ~f=(i, (name, (label, result))) => {
+        /* Which function is which shows in what it gives. */
         let base =
           switch (result) {
-          | Bool => "true"
-          | _ => "1"
+          | Bool => i == 1 ? "false" : "true"
+          | _ => Int.to_string(i + 1)
           };
         labeled(
           has_labels ? label : Unwritten,
@@ -239,6 +311,15 @@ let case = (rs): case => {
     |> tuple;
   {
     binder,
+    whole,
+    labels:
+      List.map(
+        labels,
+        ~f=
+          fun
+          | Name(label) => label
+          | _ => "",
+      ),
     calling:
       define((name, base) =>
         Printf.sprintf("if n < 1 then %s else %s(n - 1)", base, name)
@@ -285,6 +366,10 @@ let tests = (
       ~aims=[without_repeated],
       "a binder's types: a fix that does not use its names is its body",
       unused_fix_is_its_body(see),
+    ),
+    law(
+      "a binder's types: a fix that does not use its names looks as its body",
+      unused_fix_looks_as_its_body(see),
     ),
     law(
       "a binder's types: a let whose recursion is idle is one without",

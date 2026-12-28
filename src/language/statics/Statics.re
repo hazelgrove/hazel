@@ -3393,7 +3393,7 @@ and uexp_to_info_map_core =
         fixpoint(ctx, ~whole=body_ana, p_elab, e_elab, e'.elab_syn_ty, env);
       add(
         ~elab_term=fixf |> rewrap,
-        ~casts=casts_around_fix(ctx, p_fix),
+        ~casts=casts_around_fix(ctx, p_fix, ~def_ty=e'.elab_syn_ty),
         ~elab_syn_ty=body_ana,
         ~syn_ty=p'.syn_ty,
         ~mark_mismatch=false,

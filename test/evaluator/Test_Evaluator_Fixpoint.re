@@ -338,6 +338,41 @@ let waits_where_the_label_is_hidden =
       )
   );
 
+/* A type on the binder says where the names find their entries. Whoever has the
+   fix sees a tuple as the body has it, wherever in the value it is. */
+let shows_the_order_of_its_body =
+  List.map(
+    [
+      (
+        "a tuple",
+        "case (fix ((y=f, x=g) : (x=?, y=?)) : ? -> (y=1, x=true)) | (p, q) => p end",
+      ),
+      (
+        "a function's result",
+        "case (fix ((f : Int -> (x=?, y=?)) : ?) -> fun n -> (y=1, x=true))(0) | (p, q) => p end",
+      ),
+      (
+        "a function's argument",
+        "(fix ((f : (x=?, y=?) -> ?) : ?) -> fun r -> case r | (p, q) => p end)((y=1, x=true))",
+      ),
+      (
+        "an element of a list",
+        "case (fix ((l : [(x=?, y=?)]) : ?) -> [(y=1, x=true)]) | [(p, q)] => p | _ => 0 end",
+      ),
+      (
+        "a constructor's payload",
+        "case (fix ((o : Option((x=?, y=?))) : ?) -> Some((y=1, x=true))) | Some((p, q)) => p | _ => 0 end",
+      ),
+    ],
+    ~f=((name, code)) =>
+    test_case(
+      "The type on a fix's names moves no entry of its value: " ++ name,
+      `Quick,
+      () =>
+      parse_and_evaluate_test("1", code)
+    )
+  );
+
 let tests = (
   "Evaluator.Fixpoints",
   runs_where_open
@@ -589,6 +624,7 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
     ),
     ...stops_at_the_cast
        @ whole_has_the_outer_type
-       @ waits_where_the_label_is_hidden,
+       @ waits_where_the_label_is_hidden
+       @ shows_the_order_of_its_body,
   ],
 );
