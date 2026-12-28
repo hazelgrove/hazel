@@ -412,5 +412,60 @@ let tests = (
         );
       },
     ),
+    /* Patterns embedded inside a type (a signature item in an unnormalized
+       Sig or a pattern in a malformed type's MultiHole) must not crash
+       substitution, and expressions inside them are still substituted
+       without renaming signature member names (#3264). */
+    test_case(
+      "substitution into a type containing a pattern or signature item",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("x", Exp.int(1))]);
+        let sig_typ = value =>
+          Language.Typ.fresh(
+            Sig([
+              Language.Sig.fresh(
+                SigLet(Pat.asc(Pat.var("x"), Typ.proof_of(value))),
+              ),
+            ]),
+          );
+        let fn_with = ty =>
+          Exp.fn(Pat.asc(Pat.var("m"), ty), Exp.var("m"), None, None);
+        check(
+          named,
+          "SigLet inside a type substitutes its expression and keeps its member name",
+          fn_with(sig_typ(Exp.int(1))),
+          Substitution.in_exp(env, fn_with(sig_typ(Exp.var("x")))),
+        );
+        let hole_typ = value =>
+          Typ.unknown(
+            Hole(
+              MultiHole([
+                Language.Grammar.Pat(
+                  Pat.asc(Pat.var("p"), Typ.proof_of(value)),
+                ),
+              ]),
+            ),
+          );
+        check(
+          named,
+          "MultiHole holding a pattern in a type substitutes its expression",
+          fn_with(hole_typ(Exp.int(1))),
+          Substitution.in_exp(env, fn_with(hole_typ(Exp.var("x")))),
+        );
+        List.iter(
+          [
+            "fun (m : [{ let x : Int } 1]) -> m",
+            "fun (m : ({ let x : Int } 1)) -> m",
+            "fun (m : + A({ let x : Int } 1)) -> m",
+            "let a = 1 in fun (m : + A({ let x : proof_of(a) } 1)) -> (m, a)",
+            "fun (x : Int(1)) -> x",
+            "fun (x : proof_of(1)) -> x",
+          ],
+          ~f=src =>
+          ignore(Test_Evaluator_Prelude.parse_and_evaluate(src))
+        );
+      },
+    ),
   ],
 );
