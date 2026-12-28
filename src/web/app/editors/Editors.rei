@@ -10,8 +10,8 @@ module Model: {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
-  /* `model` as an undo entry holds it, with none of the assistant's state. */
-  let without_chats: t => t;
+  /* Undo and redo keep neither chats nor walks for the next edit. */
+  let for_history: t => t;
   /* `model`, from the undo history, with the assistant of each slide as it is
      now; `from` is what the page shows. */
   let with_present_chats: (~from: t, t) => t;

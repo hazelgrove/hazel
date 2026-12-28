@@ -53,3 +53,14 @@ let mk:
     Exp.t
   ) =>
   (Map.t, Exp.t);
+
+/* One walk owned by the calling editor. */
+type cache;
+let incremental:
+  (
+    ~previous: option(cache),
+    ~probe_ids: Util.Id.Map.t(unit),
+    Ctx.t,
+    Exp.t
+  ) =>
+  (Map.t, Exp.t, cache);

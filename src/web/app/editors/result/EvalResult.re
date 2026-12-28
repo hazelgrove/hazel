@@ -979,7 +979,7 @@ module View = {
       | None => ("", {js|Running…|js}, "pending")
       /* A residual binding still has its continuation. The run never
          reached it, regardless of whether it was sampled. */
-      | Some({ outcome: Ok(e), _ }) when Option.is_some(Exp.value_rest(e)) => (
+      | Some({ outcome: Ok(e), _ }) when Option.is_some(Exp.item_rest(e)) => (
           "!",
           "Stopped early",
           "stuck",

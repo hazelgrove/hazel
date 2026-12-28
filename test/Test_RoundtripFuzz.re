@@ -401,6 +401,53 @@ let item_programs = (~root): array(string) => {
         "let x : (a=b=Int) = 1" ++ sep ++ "\nx",
         "module M : { let x : Int } = { let x = 1 }" ++ sep ++ " M.x",
         "module M : { module N : { type T; let x : T }",
+        Sort.equal(root, Mod)
+          ? "let a = use Float in 1 + 2; a" : "use Float in let a = 1 + 2 in a",
+        "type T(a) = Either(a, _)(T(a))"
+        ++ sep
+        ++ " let h : a -> T = fun y -> 1"
+        ++ sep
+        ++ " let x : T(Int) = R(L(true))"
+        ++ sep
+        ++ " x",
+        "type F(a) = (a, a)"
+        ++ sep
+        ++ " let id : b -> b = fun x -> x"
+        ++ sep
+        ++ " let y : F(Int) = id((1,2))"
+        ++ sep
+        ++ " y",
+        "type T = Int"
+        ++ sep
+        ++ " type U = T"
+        ++ sep
+        ++ " let a : U = 1"
+        ++ sep
+        ++ " type U = Bool"
+        ++ sep
+        ++ " let b = a"
+        ++ sep
+        ++ " b + 1",
+        "type T = + A + B(Int)" ++ sep ++ " let x = B(1)" ++ sep ++ " x",
+        "module M : { type T = Int; let x : T } = { type T = Int; let x = 1 }"
+        ++ sep
+        ++ " let y : M.T = M.x"
+        ++ sep
+        ++ " y",
+        "let p = (a=1,b=true)" ++ sep ++ " let y = p.a" ++ sep ++ " y",
+        outer(
+          "  module N = { type T = Float; let a = 1.0 };\n  let y : N.T = N.a",
+          "M.y",
+        ),
+        "module M : { module N : { let x : Int } } = { module N = { let x = 1; let y = 2 }; let z = N.y }"
+        ++ sep
+        ++ " M.N.y",
+        "module M : { type T = Int; let x : T } = { type T = Bool; let x = true; let y = x }"
+        ++ sep
+        ++ " M.x",
+        "module M : { let a : Int; let b : Bool } = { let (a, b) = (1, true); let x = a }"
+        ++ sep
+        ++ " M.a",
       |],
       programs_with_tests(~root),
     );

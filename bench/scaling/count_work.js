@@ -48,6 +48,14 @@ globalThis.takeWork = () => {
   const { result } = post("takePreciseCoverage"); // resets the counts
   const script = result.find((s) => s.url === bundle);
   if (!script) throw new Error(`No coverage for ${bundle}`);
+  // The outer range counts entries into the binding rule (including
+  // those of members). Count here so production statics needs no counter.
+  globalThis.bindingCalls = 0;
+  for (const f of script.functions) {
+    if (f.functionName === "let_binding") {
+      globalThis.bindingCalls += f.ranges[0].count;
+    }
+  }
   let work = 0;
   for (const f of script.functions) for (const r of f.ranges) work += r.count;
   return work;

@@ -311,7 +311,7 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | Match(_, rules) => List.map(~f=snd, rules)
   | Parens(e)
   | Projector(_, e) => [e]
-  | _ => Option.to_list(Exp.value_rest(e))
+  | _ => Option.to_list(Exp.item_rest(e))
   };
 
 /* The entries of a tuple literal */

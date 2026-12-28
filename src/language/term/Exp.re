@@ -1211,6 +1211,55 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
   out;
 };
 
+let item_rest = (e: t) =>
+  switch (e.term) {
+  | Let(_, _, body)
+  | ModuleExp(_, _, body)
+  | Theorem(_, _, body)
+  | TyAlias(_, _, body)
+  | Seq(_, body)
+  | Use(_, body)
+  | Filter(_, body) => Some(body)
+  | Module(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | ListLit(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Test(_)
+  | HintedTest(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Var(_)
+  | Constructor(_)
+  | Closure(_)
+  | DrvQuote(_)
+  | LivelitName(_) => None
+  };
+
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
    environment and a derivation's terms. */
 let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
@@ -1232,6 +1281,9 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     tag;
   };
   let drv = d => ignore(DrvGrammar.map_any_annotation(note, d));
+  /* This is a visit, so we can ignore the result of continue. Resume
+     item chains from a work list, even inside module members. */
+  let pending = ref([]);
   let rec f_exp = (continue, e: t): t => {
     switch (e.term) {
     | Constructor(_, Some(Some(ty))) => typ(ty)
@@ -1281,7 +1333,13 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Module(_)
     | ModuleExp(_) => ()
     };
-    f(continue, e);
+    switch (item_rest(e)) {
+    | Some(_) =>
+      note(e.annotation);
+      pending := [(() => ignore(continue(e))), ...pending^];
+      e;
+    | None => f(continue, e)
+    };
   }
   and f_pat = (continue, p: Pat.t): Pat.t => {
     switch (p.term) {
@@ -1320,23 +1378,51 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     };
     continue(any);
   }
-  and exp = e =>
-    ignore(
-      map_term(
-        ~f_exp,
-        ~f_pat,
-        ~f_typ,
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=f,
-        ~f_sig=f,
-        ~f_mpat=f,
-        ~f_label=f,
-        ~f_eq,
-        ~f_any,
-        e,
-      ),
-    )
+  /* The spines of programs and the leaves of simple bindings need no
+     rebuilt nodes. A compound pattern or another form goes through
+     map_term with the same visitors. */
+  and f_mod = (continue, item: TermBase.Mod.t) =>
+    switch (item.term) {
+    | ModLet({ term: Var(_) | Wild, annotation }, def)
+    | ModRenamed(_, { term: Var(_) | Wild, annotation }, def) =>
+      note(item.annotation);
+      note(annotation);
+      exp(def);
+      item;
+    /* The general visit, which is right for every item. */
+    | _ => f(continue, item)
+    }
+  and exp = (e: t) =>
+    switch (e.term) {
+    | Atom(_)
+    | Var(_)
+    | EmptyHole
+    | Undefined
+    | Invalid(_) => note(e.annotation)
+    | Let({ term: Var(_) | Wild, annotation }, def, scope)
+    | Theorem({ term: Var(_) | Wild, annotation }, def, scope) =>
+      note(e.annotation);
+      note(annotation);
+      exp(def);
+      exp(scope);
+    | _ =>
+      ignore(
+        map_term(
+          ~f_exp,
+          ~f_pat,
+          ~f_typ,
+          ~f_tpat=f,
+          ~f_rul=f,
+          ~f_mod,
+          ~f_sig=f,
+          ~f_mpat=f,
+          ~f_label=f,
+          ~f_eq,
+          ~f_any,
+          e,
+        ),
+      )
+    }
   and typ = ty =>
     ignore(
       Typ.map_term(
@@ -1345,7 +1431,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
         ~f_typ,
         ~f_tpat=f,
         ~f_rul=f,
-        ~f_mod=f,
+        ~f_mod,
         ~f_sig=f,
         ~f_mpat=f,
         ~f_label=f,
@@ -1355,53 +1441,13 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
       ),
     );
   exp(e);
+  let rec drain = () =>
+    switch (pending^) {
+    | [] => ()
+    | [resume, ...rest] =>
+      pending := rest;
+      resume();
+      drain();
+    };
+  drain();
 };
-
-let value_rest = (e: t): option(t) =>
-  switch (e.term) {
-  | Let(_, _, rest)
-  | TyAlias(_, _, rest)
-  | ModuleExp(_, _, rest)
-  | Use(_, rest)
-  | Theorem(_, _, rest)
-  | Seq(_, rest)
-  | Filter(_, rest) => Some(rest)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Test(_)
-  | HintedTest(_)
-  | Closure(_)
-  | Parens(_)
-  | Projector(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Module(_) => None
-  };

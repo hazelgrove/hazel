@@ -36,44 +36,59 @@ type entry = {
 /* Each co-context entry is a list of the uses of a variable
    within some scope, including their type demands */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type t = VarMap.t_(list(entry));
+type t = Maps.StringMap.t(list(entry));
 
-let empty: t = VarMap.empty;
+module Names = Maps.StringMap;
 
+let equal = (a: t, b: t) =>
+  phys_equal(a, b)
+  || Names.equal(
+       List.equal((x: entry, y: entry) =>
+         phys_equal(x, y)
+         || Id.equal(x.id, y.id)
+         && FloatLitBits.same_type(x.expected_ty, y.expected_ty)
+       ),
+       a,
+       b,
+     );
+
+let empty: t = Names.empty;
+let to_list = (t: t) => Names.to_alist(t);
+let contains = (t: t, name) => Names.mem(t, name);
+let filter = (keep, t: t) =>
+  Names.filteri(t, ~f=(~key, ~data) => keep((key, data)));
+let uses = (t: t, name) => Option.value(Names.find(t, name), ~default=[]);
+
+/* Only the variables just bound leave the co-context. Most scopes
+   consume one name, however many other names remain live. */
 let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t =>
-  switch (co_ctx) {
-  | [] => []
-  | [_, ..._] =>
-    let added_bindings = Ctx.added_bindings(ctx_after, ctx_before);
-    VarMap.filter(
-      ((name, _)) => Option.is_none(Ctx.lookup_var(added_bindings, name)),
-      co_ctx,
-    );
+  if (Names.is_empty(co_ctx)) {
+    co_ctx;
+  } else {
+    let added = Ctx.added_bindings(ctx_after, ctx_before);
+    Ctx.get_var_entries(added)
+    |> List.fold(
+         ~init=co_ctx,
+         ~f=(c, v: Ctx.var_entry) => {
+           let name = TyVar.written(v.name);
+           /* A path root alone binds the name only in a type. */
+           contains(c, name) && Option.is_some(Ctx.lookup_var(added, name))
+             ? Names.remove(c, name) : c;
+         },
+       );
   };
 
-/* Merge co-contexts, combining entry lists for the same variable name. */
-let union: list(t) => t = co_ctxs => {
-  List.fold_left(
-    ~f=
-      (acc, co_ctx) =>
-        List.fold_left(
-          ~f=
-            (acc, (name, entries)) =>
-              if (VarMap.contains(acc, name)) {
-                VarMap.update(acc, name, existing => existing @ entries);
-              } else {
-                VarMap.extend(acc, (name, entries));
-              },
-          ~init=acc,
-          co_ctx,
-        ),
-    ~init=VarMap.empty,
-    co_ctxs,
+/* Merge the smaller tree into the larger. Keep uses of the same
+   name in traversal order, including when the right tree is larger. */
+let union = (co_ctxs: list(t)): t =>
+  List.fold_right(co_ctxs, ~init=empty, ~f=(a, b) =>
+    Names.merge_skewed(a, b, ~combine=(~key as _, first, second) =>
+      first @ second
+    )
   );
-};
 
-let singleton = (name, id, expected_ty): t => [
-  (
+let singleton = (name, id, expected_ty): t =>
+  Names.singleton(
     name,
     [
       {
@@ -81,8 +96,7 @@ let singleton = (name, id, expected_ty): t => [
         expected_ty,
       },
     ],
-  ),
-];
+  );
 
 let meet: (Ctx.t, list(entry)) => Typ.t = (ctx, entries) => {
   let expected_tys = List.map(~f=entry => entry.expected_ty, entries);
@@ -94,25 +108,11 @@ let meet: (Ctx.t, list(entry)) => Typ.t = (ctx, entries) => {
   };
 };
 
-let contains_hole = (co_ctx: t): bool =>
-  Option.is_some(VarMap.lookup(co_ctx, "$hole"));
-
-let has_any = (co_ctx: t, vs: list(Var.t)): bool => {
-  List.exists(~f=v => VarMap.contains(co_ctx, v), vs);
-};
-
+let contains_hole = (co_ctx: t): bool => contains(co_ctx, "$hole");
+let has_any = (co_ctx: t, vs: list(Var.t)): bool =>
+  List.exists(~f=contains(co_ctx), vs);
 let of_bindings = (bindings: Binding.s): t =>
-  List.map(
-    ~f=
-      (b: Binding.t) =>
-        (
-          b.name,
-          [
-            {
-              id: b.id,
-              expected_ty: Typ.fresh(Unknown(Internal)),
-            },
-          ],
-        ),
-    bindings,
-  );
+  List.map(bindings, ~f=(b: Binding.t) =>
+    singleton(b.name, b.id, Typ.fresh(Unknown(Internal)))
+  )
+  |> union;
