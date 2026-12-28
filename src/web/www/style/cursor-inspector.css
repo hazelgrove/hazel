@@ -364,8 +364,14 @@
 
 #cursor-inspector > .status:has(+ .status.warning) div,
 #cursor-inspector > .status.warning div,
-#cursor-inspector > .status.error > .code-box-container:has(+ .ci-note) > .code {
+#cursor-inspector > .status.error > .code-box-container:has(+ .ci-note) div {
   display: inline;
+}
+
+/* Inline .implicit-poly loses its flex gap, so keep the space after `poly ... ->`. */
+#cursor-inspector > .status:has(+ .status.warning) .implicit-quantifier,
+#cursor-inspector > .status.error > .code-box-container:has(+ .ci-note) .implicit-quantifier {
+  margin-right: 0.5ch;
 }
 
 #cursor-inspector > .status:has(+ .status.warning) > .typ-alias-view {
