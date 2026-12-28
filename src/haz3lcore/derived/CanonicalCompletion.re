@@ -2067,8 +2067,16 @@ let rec complete_segment =
      a `{`, the member level), and so does the rest of a level [cut] before
      it; any other level by its own indentation */
   let line = at_members(sort) || cut ? line : None;
-  let partitioned = partition_segment(~use_indent_heuristic, ~line, seg);
-  let ends = member_ends(~line, ~sort, ~follows, seg, partitioned);
+  /* Only a tile missing a delimiter or a rule outside its case needs
+     a partition. Holes and open member slots are settled below either way. */
+  let (partitioned, ends) =
+    if (List.is_empty(Segment.incomplete_tiles(seg))
+        && !has_bare_rule(~sort, seg)) {
+      ([], []);
+    } else {
+      let parts = partition_segment(~use_indent_heuristic, ~line, seg);
+      (parts, member_ends(~line, ~sort, ~follows, seg, parts));
+    };
   let bounds = bounds(~follows);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
@@ -2401,25 +2409,12 @@ let rec complete_segment =
        molds. Must recurse: an opener splice can capture
        still-unmerged shard pairs inside a fresh tile's child, which a
        top-level pass never revisits. */
-    let rec deep_reassemble = (seg: Segment.t): Segment.t =>
-      seg
-      |> Segment.reassemble
-      |> List.map(~f=(p: Piece.t) =>
-           switch (p) {
-           | Tile(t) =>
-             Piece.Tile({
-               ...t,
-               children: List.map(~f=deep_reassemble, t.children),
-             })
-           | p => p
-           }
-         );
     let reassembled =
       /* A slice cut after an unfinished member can start with pieces
          molded for its slot. Its prefix is new at the member level. */
       Segment.settle(
         ~was=at_members(sort) ? [] : seg,
-        deep_reassemble(regrouted),
+        Segment.map_deep(Segment.reassemble, regrouted),
         sort,
       );
 
@@ -2627,19 +2622,23 @@ and complete_segment_deep =
       ~f=((level, _) as at, p: Piece.t) => {
         let at = MemberLines.line_step(at, p);
         switch (p) {
-        | Tile(t) =>
+        | Tile({ children: [_, ..._], _ } as t) =>
           let results = complete_children(~level, t);
           let children = List.map(~f=r => r.completed_seg, results);
+          let kept = List.equal(Segment.ptr_eq, t.children, children);
           (
             at,
             (
-              Piece.Tile({
-                ...t,
-                children,
-              }),
+              kept
+                ? p
+                : Piece.Tile({
+                    ...t,
+                    children,
+                  }),
               results,
             ),
           );
+        | Tile({ children: [], _ })
         | Grout(_)
         | Secondary(_)
         | Projector(_) => (at, (p, []))
@@ -2767,8 +2766,6 @@ let insertions_from =
         | None => t.shards
         }
       : [];
-  let shard_original = (t: Tile.t, i: int): bool =>
-    List.mem(originals_of(t), i, ~equal=Int.equal);
   let prefix_of = (t: Tile.t, i: int) =>
     switch (rec_of(t.id)) {
     | Some(r) =>
@@ -2778,33 +2775,36 @@ let insertions_from =
       )
     | None => None
     };
-  let rec leaves = (sg: Segment.t): list((leaf, bool)) =>
-    List.concat_map(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) =>
-            let rec weave = (shards, children) =>
-              switch (shards) {
-              | [] => []
-              | [i] => [(LShard(t, i), shard_original(t, i))]
-              | [i, ...rest] =>
-                let (ch, chrest) =
-                  switch (children) {
-                  | [c, ...cr] => (leaves(c), cr)
-                  | [] => ([], [])
-                  };
-                [(LShard(t, i), shard_original(t, i)), ...ch]
-                @ weave(rest, chrest);
+  /* Thread the leaves to the right through each child. Appending its
+     list here copies a nested leaf once for every enclosing tile. */
+  let rec leaves = (sg: Segment.t, tail): list((leaf, bool)) =>
+    List.fold_right(sg, ~init=tail, ~f=(p: Piece.t, tail) =>
+      switch (p) {
+      | Tile(t) =>
+        let original = originals_of(t);
+        let rec weave = (shards, children) =>
+          switch (shards) {
+          | [] => tail
+          | [i, ...rest] =>
+            let after =
+              switch (children, rest) {
+              | ([child, ...kids], [_, ..._]) =>
+                leaves(child, weave(rest, kids))
+              | _ => weave(rest, [])
               };
-            weave(t.shards, t.children);
-          | (Grout(_) | Secondary(_) | Projector(_)) as p => [
-              (LPiece(p), Stdlib.Hashtbl.mem(orig_ids, Piece.id(p))),
-            ]
-          },
-      sg,
+            [
+              (LShard(t, i), List.mem(original, i, ~equal=Int.equal)),
+              ...after,
+            ];
+          };
+        weave(t.shards, t.children);
+      | (Grout(_) | Secondary(_) | Projector(_)) as p => [
+          (LPiece(p), Stdlib.Hashtbl.mem(orig_ids, Piece.id(p))),
+          ...tail,
+        ]
+      }
     );
-  let ls = leaves(completed);
+  let ls = leaves(completed, []);
   /* a leaf that can carry an anchor from the given side */
   let anchor_of = (~right: bool, (l, orig): (leaf, bool)): option(Id.t) =>
     if (!orig) {
