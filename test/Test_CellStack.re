@@ -1470,16 +1470,55 @@ let zoom_law =
     },
   );
 
-/* Choose a caret by walking the whole zipper backwards. A closing
-   brace, an incomplete head and an empty body are all possible. */
-let within_law =
+/* The two known module bodies have distinct, literal boundaries.
+   A cut at either boundary or inside must give exactly the written
+   contents, and never include the other body. */
+let check_bodies = (~root, n) => {
+  let src = F.two_modules(~root);
+  let z = CorpusUtil.typed_zipper(~root, src);
+  let measured = CachedSyntax.init(~root, z).measured;
+  let rows = Outline.build(~root, Outline.create(), Zipper.zip(z));
+  let body = i => Option.value_exn(List.nth_exn(rows, i).body);
+  let a = body(1);
+  let b = body(2);
+  let try_at = (here, there, start, stop) => {
+    let col = start + 1 + n mod (stop - start);
+    let goal = Util.Point.mk(~row=0, ~col);
+    let at = Option.value_exn(Move.to_point(~measured, ~goal, z));
+    let text = String.sub(src, ~pos=start + 1, ~len=stop - start - 1);
+    switch (Program.within(here, at), Program.within(there, at)) {
+    | (Some((inner, put)), None)
+        when
+          Poly.equal(Zipper.Caret.point(measured, at), goal)
+          && Poly.equal(put(inner), at)
+          && String.equal(Printer.of_segment(Zipper.zip(inner)), text) =>
+      ()
+    | _ =>
+      QCheck.Test.fail_reportf(
+        "expected only [%s] at column %d of %s",
+        text,
+        col,
+        src,
+      )
+    };
+  };
+  try_at(a, b, String.index_exn(src, '{'), String.index_exn(src, '}'));
+  try_at(b, a, String.rindex_exn(src, '{'), String.rindex_exn(src, '}'));
+};
+
+/* Check membership and put-back on each draw, then visit every
+   enclosing module at a second caret in the varied corpus. */
+let within_law = {
+  let corpus_cuts = QuickAndSlow.aim("further enclosing modules");
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
     ~count=150,
-    "within and put preserve the zipper of each enclosing module",
+    ~aims=[corpus_cuts],
+    "within recovers each body alone and put restores the whole zipper",
     QCheck.(triple(bool, int_bound(80), int_bound(24))),
     ((mod_root, i, n)) => {
       let root = mod_root ? Sort.Mod : Exp;
+      check_bodies(~root, n);
       let corpus = F.item_programs(~root);
       let src = corpus[i mod Array.length(corpus)];
       let z = CorpusUtil.typed_zipper(~root, src);
@@ -1488,6 +1527,7 @@ let within_law =
         if (Option.is_some(
               ItemSpans.module_body(Tile(Ancestor.zip([], a))),
             )) {
+          QuickAndSlow.reach(corpus_cuts);
           switch (Program.within(a.id, caret)) {
           | Some((inner, put)) when Poly.equal(put(inner), caret) => ()
           | Some(_)
@@ -1498,6 +1538,7 @@ let within_law =
       true;
     },
   );
+};
 
 /* The page as last drawn. Its listeners stay as they are while [m] goes
    on, as between two frames: [press] a key on one of them. */
