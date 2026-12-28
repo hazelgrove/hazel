@@ -193,6 +193,14 @@ function main([out, dir, ...codes]) {
       const laws = path.join(dir, `${i}.laws`);
       parts.push(...JSON.parse(fs.readFileSync(laws, 'utf8')));
       reports.push(report);
+      if (ci && code !== '0' && !report.counts.failures && !report.counts.errors) {
+        const message =
+          `shard ${i}/${codes.length} exited with code ${code} after writing a passing report`;
+        console.error(`FAILED run_node.sh: ${message}`);
+        reports.push(failingEntry(
+          message, `Its log: ${path.join(dir, `${i}.log`)}`,
+          'every shard exits cleanly', 'run_node.sh', 'shard failure'));
+      }
     } catch (error) {
       console.error(`merge_junit: leaving out ${input}: ${error.message}`);
       missing.push(stopped ? i : missingReport(

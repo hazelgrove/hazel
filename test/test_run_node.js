@@ -605,7 +605,10 @@ test('four machines cover exactly the same cases as one, including failures', ()
 test('gathering requires every machine, its exit codes and both reports', () => {
   const { dir, gather } = matrix((n, args) => run({ HAZEL_TEST_SHARDS: String(n) }, args));
   fs.writeFileSync(path.join(dir, '1.exit'), '7');
-  assert.equal(gather().status, 1); // a process failed after writing a green report
+  const badExit = gather();
+  assert.equal(badExit.status, 1); // a process failed after writing a green report
+  assert.equal(parse(badExit.xml).counts.failures, 1);
+  assert.match(badExit.stderr, /shard 1\/16 exited with code 7/);
   fs.writeFileSync(path.join(dir, '1.exit'), '0');
   for (const name of ['0.exit', '1.xml', '2.laws']) {
     const file = path.join(dir, name);
