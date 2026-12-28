@@ -1691,13 +1691,12 @@ let rule_selection_tests = [
 ];
 
 /* Tab dispatch: the caret pinned to a quiver chip discharges that
-   obligation via ApplyCompletion(One) — no
+   obligation via ApplyCompletion — no
    inline buffer needed (buffers only appear on edits; Tab must work
    after pure movement too). */
 let move_l = Action.Move(Local(Left, ByChar));
 let move_r = Action.Move(Local(Right, ByChar));
-/* mirrors the editor's TAB policy exactly: paste the chip's next
-   chunk through the normal pipeline. Output is the CARET-MARKED
+/* What the editor's TAB does at a chip. Output is the CARET-MARKED
    printer (¦), so these pin text, spacing, AND caret together. */
 let tab_once = (z: Zipper.t): option(Zipper.t) =>
   CompletionQuery.tab_action(z)

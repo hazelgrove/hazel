@@ -96,7 +96,6 @@ let missing_shards = (z: Zipper.t): int =>
 
 let show_action = (a: Action.t) =>
   switch (a) {
-  | Paste(text) => Printf.sprintf("Paste %S", text)
   | ApplyCompletion(One(_)) => "ApplyCompletion(One)"
   | ApplyCompletion(Next) => "ApplyCompletion(Next)"
   | _ => "?"
@@ -104,7 +103,7 @@ let show_action = (a: Action.t) =>
 
 /* TAB FAITHFULNESS, two strengths:
    - LOCAL (default): Tab discharges the promised obligation and
-     nothing else — a Paste completes exactly one missing shard (the
+     nothing else — Next completes exactly one missing shard (the
      text became a delimiter: not glommed into a neighbor, not a new
      stranded tile), a materialization completes at least one.
    - GLOBAL (~strict): the completed program is unchanged, i.e. the
@@ -151,7 +150,6 @@ let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
       let (m, m') = (missing_shards(z), missing_shards(z'));
       let discharged =
         switch (a) {
-        | Paste(_)
         | ApplyCompletion(Next) => m' == m - 1
         | _ => m' < m
         };
