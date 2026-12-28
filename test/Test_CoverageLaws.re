@@ -536,6 +536,41 @@ let recursive = aim("rec");
 let unfolded = aim("unrolled");
 let nested = aim("nested");
 
+let renamed = aim("renamed binder");
+let self = aim("self reference");
+let mutual = aim("mutual references");
+
+/* Every entry has the same two constructors, so a C1 can lead to the
+   same entry or a sibling. Only C0 inspects the parameter. */
+let chain_spelling = (~note, rs, elem): K.ty => {
+  let ty =
+    switch (QCheck.Gen.int_bound(2, rs)) {
+    | 0 =>
+      note(renamed);
+      K.Rec("S", Sum([elem, Var("S")]));
+    | n =>
+      let more = n == 2;
+      note(more ? mutual : self);
+      let step = label =>
+        K.Sum([
+          Var("u"),
+          Entry(Ap(Var("S"), [Some(Var("u"))]), label),
+        ]);
+      let entries =
+        more
+          ? [("x", step("y")), ("y", step("x"))] : [("x", step("x"))];
+      let family = K.Rec("S", Abs(["u"], Record(entries)));
+      let record = K.Ap(family, [Some(elem)]);
+      K.Entry(G.recursive_entry(record, rs), "x");
+    };
+  if (QCheck.Gen.bool(rs)) {
+    note(unfolded);
+    K.Sum([elem, ty]);
+  } else {
+    ty;
+  };
+};
+
 /* Build both annotations together, decorating closed subterms before their
    parents so declarations can refer to earlier names. */
 let rec render = (~note, ~wrap, rs, top, ty: ty): (K.ty, K.ty) => {
@@ -563,12 +598,7 @@ let rec render = (~note, ~wrap, rs, top, ty: ty): (K.ty, K.ty) => {
     | Chain(t) =>
       note(recursive);
       let (a, b) = sub(t);
-      let chain = x => K.Rec("R", Sum([x, Var("R")]));
-      let unroll = QCheck.Gen.bool(rs);
-      if (unroll) {
-        note(unfolded);
-      };
-      (chain(a), unroll ? Sum([b, chain(b)]) : chain(b));
+      (Rec("R", Sum([a, Var("R")])), chain_spelling(~note, rs, b));
     /* Only types with both a plain and a written rendering can
        participate. Fail if the generator strays outside that fragment. */
     | _ => failwith(show_ty(ty))
@@ -774,7 +804,15 @@ let program_law =
   QuickAndSlow.law(
     ~quick=9,
     ~count=300,
-    ~aims=[recursive, unfolded, nested, ...List.map(spellings, ~f=snd)],
+    ~aims=[
+      recursive,
+      unfolded,
+      renamed,
+      self,
+      mutual,
+      nested,
+      ...List.map(spellings, ~f=snd),
+    ],
     "coverage_depends_on_what_the_type_is",
     arb_programs(false),
     p => {
