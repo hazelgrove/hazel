@@ -49,16 +49,22 @@ such reason is an undefined operation, as in `1 / 0`.
 Start with **The properties** in [Test_TypeSafety.re](evaluator/Test_TypeSafety.re).
 The laws check the elaboration, the stepper, the evaluator's result and its
 probe samples, including discarded results and individual `test` calls.
-After each edit they check the evaluator again with the original cache.
+Each edit starts from the original program. The laws check its steps too,
+and run the evaluator with the original cache.
 [Final.re](evaluator/Final.re) looks for a hole, a failed cast or unboxing,
 a static error at the operation, an unbound name or an undefined operation.
-It checks all strict operands without asking the stepper for another step.
+It checks all strict operands. [FinalPattern.re](evaluator/FinalPattern.re)
+checks which fields, tags and literals a pattern can observe.
+[FinalOps.re](evaluator/FinalOps.re) checks the data required by a primitive
+and the operands of an error. None calls the evaluator to decide finality.
 
 Both random draws include incomplete programs. Modules and builtins are
-checked too. In a full run the stepper checks up to 40 steps per original
-program while the term fits in 3,000 nodes. Evaluation has a 100,000-step
-limit. An original program exceeding it fails the test. An edit can introduce
-divergence, so the law counts those edits separately.
+checked too. In a full run the stepper follows the first offered step for
+up to 512 steps while the term fits in 3,000 expressions. The report counts
+steps checked, traces to the end and stops at each bound, separately for
+originals and edits. Evaluation has its own 100,000-step limit. An original
+program exceeding it fails the test. An edit can introduce divergence.
+The law still checks its step prefix and counts the missing evaluation.
 
 ## How to Run Tests
 

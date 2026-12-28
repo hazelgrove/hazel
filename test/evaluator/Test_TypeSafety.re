@@ -5,9 +5,8 @@
 
    Draw programs with and without holes, unknown types and marks. After
    each edit check the evaluator with the original program's cache.
-   Check up to 40 steps while the term fits in 3,000 nodes. An edit can
-   make recursion diverge, so count edits exceeding 100,000 evaluator
-   steps separately. */
+   Check step prefixes as well when evaluation runs on. Report the
+   number of steps checked and each bound separately for both streams. */
 open Language;
 module Types = Test_Statics_ElabTypes;
 
@@ -207,15 +206,24 @@ let unknown_builtins = (elab: Exp.t): list(Var.t) =>
     )
   );
 
+type endpoint =
+  | Finished
+  | Size_limit
+  | Step_limit;
+
+type trace = {
+  steps: int,
+  endpoint,
+  evaluated: bool,
+  complete: bool,
+};
 type judged =
-  | Too_long
-  | Safe({
-      stepped_to_end: bool,
-      complete: bool,
-    })
+  | Safe(trace)
   | Breaks(string);
 
 let evaluator_limit = 100_000;
+let step_limit = 512;
+let size_limit = 3000;
 
 /* A probe may have captured a closure over the local environment. */
 let sample_value = (sample: Sample.t) =>
@@ -384,23 +392,27 @@ let result_keeps_type = (v, typ) =>
 let breaks = ({ at, why }) => Breaks(why ++ "\n" ++ Types.text(at));
 
 /* Check each step, up to the work limits, and progress when no step is offered. */
-let check_steps = (~max_steps, ~complete, info_map, elab, typ) => {
+let check_steps = (~max_steps, ~complete, ~evaluated, info_map, elab, typ) => {
   /* Substitution can expose unelaborated library bodies. Only the
      additional source check needs the program to be library-free. */
   let check_statics = complete && List.is_empty(Exp.free_vars(elab));
-  let safe = stepped_to_end =>
-    Safe({
-      stepped_to_end,
-      complete,
-    });
-  let rec steps = (n, e) =>
-    if (n >= max_steps || Test_Evaluator_Prelude.is_larger_than(3000, e)) {
-      safe(false);
+  let rec steps = (n, e) => {
+    let stop = endpoint =>
+      Safe({
+        steps: n,
+        endpoint,
+        evaluated,
+        complete,
+      });
+    if (n >= max_steps) {
+      stop(Step_limit);
+    } else if (Test_Evaluator_Prelude.is_larger_than(size_limit, e)) {
+      stop(Size_limit);
     } else {
       switch (Test_Evaluator_Prelude.single_step(e)) {
       | None =>
         switch (final(~complete, info_map, e)) {
-        | Holds => safe(true)
+        | Holds => stop(Finished)
         | Fails(problem) => breaks(problem)
         }
       | Some(next) =>
@@ -410,9 +422,13 @@ let check_steps = (~max_steps, ~complete, info_map, elab, typ) => {
         }
       };
     };
+  };
   /* StepperView also starts with the library substituted. */
-  max_steps == 0
-    ? safe(false) : steps(0, Substitution.in_exp(Builtins.env_init, elab));
+  let first = Substitution.in_exp(Builtins.env_init, elab);
+  switch (property("closing over the library", has_type(first, typ))) {
+  | Holds => steps(0, first)
+  | Fails(problem) => breaks(problem)
+  };
 };
 
 let evaluate = (~prev, info, exp, elab) => {
@@ -442,7 +458,10 @@ let run = (~prev, ~max_steps, info, exp, elab) => {
   | Fails(problem) => (breaks(problem), IncrEval.empty)
   | Holds =>
     switch (evaluate(~prev, info, exp, elab)) {
-    | StepLimitExceeded => (Too_long, IncrEval.empty)
+    | StepLimitExceeded => (
+        check_steps(~max_steps, ~complete, ~evaluated=false, info, elab, typ),
+        IncrEval.empty,
+      )
     | LimitedCompleted((v, state)) =>
       let result =
         switch (
@@ -451,7 +470,8 @@ let run = (~prev, ~max_steps, info, exp, elab) => {
           &&& result_keeps_type(v, typ)
         ) {
         | Fails(problem) => breaks(problem)
-        | Holds => check_steps(~max_steps, ~complete, info, elab, typ)
+        | Holds =>
+          check_steps(~max_steps, ~complete, ~evaluated=true, info, elab, typ)
         };
       (result, EvaluatorState.get_incr_eval(state));
     }
@@ -543,11 +563,11 @@ let gen =
   };
 };
 
-/* After each edit the same evaluator laws hold with the original cache. */
-let judge_edit = (~prev, exp, edit) => {
+/* Each edit gets its own trace. Its evaluation uses the original cache. */
+let judge_edit = (~prev, ~max_steps, exp, edit) => {
   let edited = ProgramEdits.apply(edit, exp);
   let (info, elab) = StandaloneProgram.statics_and_elab(edited);
-  let (judged, cache) = run(~prev, ~max_steps=0, info, edited, elab);
+  let (judged, cache) = run(~prev, ~max_steps, info, edited, elab);
   let judged =
     switch (judged) {
     | Breaks(why) =>
@@ -559,10 +579,37 @@ let judge_edit = (~prev, exp, edit) => {
           Programs.show(edited),
         ),
       )
-    | Safe(_)
-    | Too_long => judged
+    | Safe(_) => judged
     };
   (judged, has_static_error(info), !Id.Map.is_empty(cache.reused));
+};
+
+/* Count trace prefixes separately from evaluations. An edit can make
+   a recursive call diverge even though the generated program terminates. */
+let trace_counts = what => {
+  let count = text => QuickAndSlow.aim(what ++ " " ++ text);
+  let steps = count("steps checked");
+  let finished = count("traces to the end");
+  let limited =
+    count(Printf.sprintf("traces stopped at %d steps", step_limit));
+  let large =
+    count(Printf.sprintf("traces over %d expressions", size_limit));
+  let ran_on =
+    count(Printf.sprintf("evaluations over %d steps", evaluator_limit));
+  let record = (trace: trace) => {
+    steps.reached = steps.reached + trace.steps;
+    QuickAndSlow.reach(
+      switch (trace.endpoint) {
+      | Finished => finished
+      | Size_limit => large
+      | Step_limit => limited
+      },
+    );
+    if (!trace.evaluated) {
+      QuickAndSlow.reach(ran_on);
+    };
+  };
+  ([steps, finished, limited, large, ran_on], record);
 };
 
 /* Count complete programs separately even though the laws check every draw. */
@@ -571,7 +618,8 @@ let coverage = (~original) => {
   let compared = aim(~minimum=20, "compared");
   let complete = aim(~minimum=original ? 20 : 0, "complete programs");
   let complete_edits = aim(~minimum=original ? 50 : 0, "complete edits");
-  let stepped = aim("programs stepped to the end");
+  let (program_counts, record_program) = trace_counts("program");
+  let (edit_counts, record_edit) = trace_counts("edit");
   let left_out = aim(~minimum=2, "with a quantifier left out");
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
@@ -583,30 +631,32 @@ let coverage = (~original) => {
   let marked = aim(~minimum=1, "edits with an error");
   let reused = aim(~minimum=1, "edits reusing a result");
 
-  let edited_too_long = aim("edits too long");
-  let aims = [
-    compared,
-    complete,
-    complete_edits,
-    stepped,
-    left_out,
-    at_two_types,
-    at_labels,
-    no_rules,
-    tested,
-    with_error,
-    edited,
-    marked,
-    reused,
-    edited_too_long,
-  ];
+  let aims =
+    [
+      compared,
+      complete,
+      complete_edits,
+      left_out,
+      at_two_types,
+      at_labels,
+      no_rules,
+      tested,
+      with_error,
+      edited,
+      marked,
+      reused,
+    ]
+    @ program_counts
+    @ edit_counts;
   let reach = QuickAndSlow.reach;
   let program = (info, exp, elab, judged) => {
     switch (judged) {
     | Breaks(why) => Alcotest.fail(why)
-    | Too_long =>
-      Alcotest.fail("a generated program exceeded the evaluation limit")
-    | Safe({ stepped_to_end, complete: is_complete }) =>
+    | Safe(trace) =>
+      record_program(trace);
+      if (!trace.evaluated) {
+        Alcotest.fail("a generated program exceeded the evaluation limit");
+      };
       if (has_static_error(info)) {
         reach(with_error);
       };
@@ -614,8 +664,7 @@ let coverage = (~original) => {
       List.iter(
         [
           (compared, true),
-          (complete, is_complete),
-          (stepped, stepped_to_end),
+          (complete, trace.complete),
           (left_out, Test_ImplicitQuantificationLaws.inserts(elab)),
           (at_two_types, applied.at_two_types),
           (at_labels, applied.at_labels),
@@ -630,18 +679,20 @@ let coverage = (~original) => {
   let edit = ((result, has_error, did_reuse)) => {
     switch (result) {
     | Breaks(why) => Alcotest.fail(why)
-    | Safe({ complete: is_complete, _ }) =>
-      if (is_complete) {
+    | Safe(trace) =>
+      record_edit(trace);
+      if (trace.complete) {
         reach(complete_edits);
       };
-      reach(edited);
+      if (trace.evaluated) {
+        reach(edited);
+      };
       if (has_error) {
         reach(marked);
       };
       if (did_reuse) {
         reach(reused);
       };
-    | Too_long => reach(edited_too_long)
     };
   };
   (aims, program, edit);
@@ -651,7 +702,7 @@ let coverage = (~original) => {
 let law = (~original) => {
   let (size, edits, max_steps) =
     QuickAndSlow.is_quick_run
-      ? (1, 1, 2) : original ? (5, 20, 40) : (4, 2, 40);
+      ? (1, 1, 2) : original ? (5, 20, step_limit) : (4, 2, step_limit);
   let (aims, program, edited) = coverage(~original);
   QuickAndSlow.law(
     ~quick=1,
@@ -686,23 +737,23 @@ let law = (~original) => {
       let (judged, prev) =
         run(~prev=IncrEval.empty, ~max_steps, info, exp, elab);
       program(info, exp, elab, judged);
-      List.iter(edits, ~f=edit => edited(judge_edit(~prev, exp, edit)));
-      switch (judged) {
-      | Safe({ complete: true, _ }) => true
-      | Safe({ complete: false, _ })
-      | Too_long
-      | Breaks(_) =>
-        original && QuickAndSlow.is_quick_run ? QCheck.assume_fail() : true
-      };
+      List.iter(edits, ~f=edit =>
+        edited(judge_edit(~prev, ~max_steps, exp, edit))
+      );
+      true;
     },
   );
 };
 
 let check_example = (info, exp, elab) =>
-  switch (fst(run(~prev=IncrEval.empty, ~max_steps=100, info, exp, elab))) {
-  | Safe({ complete, _ }) => complete
+  switch (
+    fst(run(~prev=IncrEval.empty, ~max_steps=step_limit, info, exp, elab))
+  ) {
+  | Safe({ evaluated: false, _ }) =>
+    Alcotest.fail("the example exceeded the evaluation limit")
+  | Safe({ endpoint: Finished, complete, _ }) => complete
+  | Safe(_) => Alcotest.fail("the example exceeded a stepper limit")
   | Breaks(why) => Alcotest.fail(why)
-  | Too_long => Alcotest.fail("the example exceeded the evaluation limit")
   };
 let holds_of = (~speed=`Slow, ~require_complete=false, src) =>
   Alcotest.test_case(
