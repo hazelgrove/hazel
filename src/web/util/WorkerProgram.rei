@@ -42,10 +42,17 @@ type update =
   | Load(Segment.t)
   | Change(int, EditIdentity.edit);
 
+/* An older history entry may have no live evaluation cache. Both
+   endpoints can still know a more recent result for sample differences. */
+[@deriving sexp]
+type base =
+  | Resume(int)
+  | Samples(int);
+
 [@deriving sexp]
 type posted = {
   request_id: int,
-  batch: list((string, (input(update), option(int)))),
+  batch: list((string, (input(update), option(base)))),
 };
 
 type prepared = {

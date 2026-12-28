@@ -117,8 +117,69 @@ let same_literal = (source: CachedStatics.t, actual) => {
   };
 };
 
+/* A list keeps its delimiters as well as the ids on each element,
+   both where it is captured and where it is passed as an argument. */
+let list_ids = (written, probes) => {
+  /* The runtime packs the argument in a fresh list on every call.
+     Keep the position and number of those ids across independent runs. */
+  let addresses =
+    List.map(~f=id => Id.Set.mem(written, id) ? Some(id) : None);
+  let ids = (value: CallStack.elided_value) =>
+    switch (value) {
+    | Val({ term: ListLit((items, _)), annotation }) =>
+      Some((
+        addresses(annotation.ids),
+        List.map(items, ~f=e => addresses(IdTagged.ids(e))),
+      ))
+    | Val(_)
+    | Opaque => None
+    };
+  Id.Map.map(
+    probes,
+    ~f=
+      List.map(~f=(s: Sample.t) =>
+        (
+          Option.bind(s.args, ~f=ids),
+          List.filter_map(s.env, ~f=e => ids(e.value)),
+        )
+      ),
+  );
+};
+
+/* With a single evaluation even the freshly allocated argument ids
+   must survive sending a difference against the preceding samples. */
+let capture_round_trip = (before, value, state: EvaluatorState.t) => {
+  let response = probes => [
+    (
+      "slide",
+      Ok((
+        value,
+        {
+          ...state,
+          probes,
+        },
+      )),
+    ),
+  ];
+  let base =
+    WorkerProgram.finished(WorkerProgram.empty, 1, response(before));
+  let (short, refs) =
+    WorkerProgram.difference(base, response(state.probes))
+    |> Test_EditReplay.copy;
+  switch (WorkerProgram.expand(base, refs, short)) {
+  | [("slide", Ok((_, expanded)))] =>
+    check(
+      bool,
+      "all sample fields including fresh ids",
+      true,
+      Id.Map.equal(Poly.equal, state.probes, expanded.probes),
+    )
+  | _ => fail("lost the result")
+  };
+};
+
 /* A change to a captured value must reach the drawer in the same answer. */
-let fresh_samples = page => {
+let fresh_samples = (page, before) => {
   open Test_UndoDuringRun;
   let cell = cell(page);
   let s = local_check(page, cell.editor);
@@ -132,18 +193,43 @@ let fresh_samples = page => {
     );
   switch (WorkerServer.evaluate_sync(fresh)) {
   | Error(_) => fail("reference evaluation failed")
-  | Ok((_, state)) =>
-    check(bool, "tail sampled", false, Id.Map.is_empty(state.probes));
+  | Ok((value, state)) =>
+    capture_round_trip(before, value, state);
+    let written = Test_Evaluator_Prelude.ids_in(s.term);
+    let actual = Option.value_exn(cell.result.settled).probes;
+    let expected = list_ids(written, state.probes);
+    check(
+      bool,
+      "list in a sample and an argument",
+      true,
+      Id.Map.exists(
+        expected,
+        ~f=
+          List.exists(~f=((arg, env)) =>
+            Option.is_some(arg) && !List.is_empty(env)
+          ),
+      ),
+    );
+    check(
+      bool,
+      "written list and separator ids",
+      true,
+      Id.Map.equal(Poly.equal, expected, list_ids(written, actual)),
+    );
     Test_Evaluator_Prelude.check_same_samples(
       "changed capture",
-      Test_Evaluator_Prelude.ids_in(s.term),
+      written,
       state.probes,
-      Option.value_exn(cell.result.settled).probes,
+      actual,
     );
   };
 };
 
-let budget = (~at=1, name, kind, n) => {
+/* What was entered, the text appended to the edited number, and how
+   much the list's length changes. Check every intermediate reply. */
+let digits =
+  List.init(3, ~f=i => (Test_Undo.insert("1"), String.make(i + 1, '1'), 0));
+let budget = (~at=1, ~edits=digits, name, kind, n) => {
   Test_UndoDuringRun.(
     with_slide_worker(() => {
       let sizes = ref([]);
@@ -223,64 +309,68 @@ let budget = (~at=1, name, kind, n) => {
                 )) {
             fail("no captured binding");
           };
-          for (key in 1 to 3) {
-            sizes := [];
-            act(page, Test_Undo.insert("1"));
-            finish_all(finish);
-            let bytes = List.sum((module Int), sizes^, ~f=snd);
-            let (text, value) = shown(page);
-            let term = Int.of_string("423" ++ String.make(key, '1'));
-            let expected =
-              switch (kind) {
-              | `Changed => n
-              | `Chain => term + 1
-              | `Signature => term + 2
-              | `SignatureMember => 2
-              | `Bound
-              | `Direct => term + n
+          List.iteri(
+            edits,
+            ~f=(i, (action, suffix, added)) => {
+              let key = i + 1;
+              let previous =
+                Option.value_exn(cell(page).result.settled).probes;
+              sizes := [];
+              act(page, action);
+              finish_all(finish);
+              let bytes = List.sum((module Int), sizes^, ~f=snd);
+              let (text, value) = shown(page);
+              let term = () => Int.of_string("423" ++ suffix);
+              let expected =
+                switch (kind) {
+                | `Changed => n + added
+                | `Chain => term() + 1
+                | `Signature => term() + 2
+                | `SignatureMember => 2
+                | `Bound
+                | `Direct => term() + n
+                };
+              check(string, "value", Int.to_string(expected), value);
+              if (Poly.equal(kind, `Changed)) {
+                let line = List.nth_exn(String.split_lines(text), at);
+                check(
+                  string,
+                  "edited the selected list element",
+                  Int.to_string(at) ++ suffix ++ (at == n ? "" : ","),
+                  String.lstrip(line),
+                );
+                fresh_samples(page, previous);
+              } else {
+                check(
+                  bool,
+                  "same captures",
+                  true,
+                  Id.Map.equal(
+                    List.equal(List.equal(same_capture)),
+                    before,
+                    captures(),
+                  ),
+                );
               };
-            check(string, "value", Int.to_string(expected), value);
-            if (Poly.equal(kind, `Changed)) {
-              let line = List.nth_exn(String.split_lines(text), at);
-              check(
-                string,
-                "edited the selected list element",
-                Int.to_string(at)
-                ++ String.make(key, '1')
-                ++ (at == n ? "" : ","),
-                String.strip(line),
-              );
-              fresh_samples(page);
-            } else {
+              let saw = tag => List.Assoc.mem(sizes^, tag, ~equal=Poly.equal);
               check(
                 bool,
-                "same captures",
+                "worker checked and evaluated",
                 true,
-                Id.Map.equal(
-                  List.equal(List.equal(same_capture)),
-                  before,
-                  captures(),
-                ),
+                saw(`Checked) && saw(`Result),
               );
-            };
-            let saw = tag => List.Assoc.mem(sizes^, tag, ~equal=Poly.equal);
-            check(
-              bool,
-              "worker checked and evaluated",
-              true,
-              saw(`Checked) && saw(`Result),
-            );
-            Printf.printf("%s %d key %d: %d bytes\n", name, n, key, bytes);
-            if (bytes > 1200) {
-              failf(
-                "%s %d key %d sent %d bytes (budget 1200)",
-                name,
-                n,
-                key,
-                bytes,
-              );
-            };
-          };
+              Printf.printf("%s %d key %d: %d bytes\n", name, n, key, bytes);
+              if (bytes > 1200) {
+                failf(
+                  "%s %d key %d sent %d bytes (budget 1200)",
+                  name,
+                  n,
+                  key,
+                  bytes,
+                );
+              };
+            },
+          );
         },
       );
     })
@@ -436,17 +526,75 @@ let smallest =
   test_case("edit a two-element capture", `Quick, () =>
     budget("changed", `Changed, 2)
   );
-let quick = ("Worker reply", [smallest]);
+let undo_change = (n, speed) =>
+  test_case("undo a digit among " ++ Int.to_string(n), speed, () =>
+    budget(
+      ~edits=[(Test_Undo.insert("1"), "1", 0), (Test_Undo.undo, "", 0)],
+      "undo",
+      `Changed,
+      n,
+    )
+  );
+let undo_twice = (n, speed) =>
+  test_case("undo two digits among " ++ Int.to_string(n), speed, () =>
+    budget(
+      ~edits=[
+        (Test_Undo.insert("1"), "1", 0),
+        (Test_Undo.insert("2"), "12", 0),
+        (Test_Undo.undo, "1", 0),
+        (Test_Undo.undo, "", 0),
+      ],
+      "twice",
+      `Changed,
+      n,
+    )
+  );
+let add_element = (~at=1, n, speed) =>
+  test_case(Printf.sprintf("insert after %d of %d", at, n), speed, () =>
+    budget(
+      ~at,
+      ~edits=[
+        (Web.Page.Update.Globals(ActiveEditor(Paste(",3"))), ",3", 1),
+      ],
+      "insert",
+      `Changed,
+      n,
+    )
+  );
+/* Moving onto the whitespace before the closing bracket and back
+   keeps the list in view. Neither answer should send it again. */
+let space_at_end = (n, speed) =>
+  test_case("space and undo after item " ++ Int.to_string(n), speed, () =>
+    budget(
+      ~at=n,
+      ~edits=[(Test_Undo.insert(" "), " ", 0), (Test_Undo.undo, "", 0)],
+      "space",
+      `Changed,
+      n,
+    )
+  );
+let quick = (
+  "Worker reply",
+  [
+    smallest,
+    undo_change(2, `Quick),
+    add_element(2, `Quick),
+    undo_twice(4, `Quick),
+    space_at_end(3, `Quick),
+  ],
+);
 let tests = (
   "Worker answers",
   punctuation
-  @ [smallest]
+  @ [smallest, undo_change(2, `Quick), undo_change(512, `Slow)]
   @ List.map([1, 257, 512], ~f=at =>
       test_case(
         "change element " ++ Int.to_string(at) ++ " of 512", `Slow, () =>
         budget(~at, "changed", `Changed, 512)
       )
     )
+  @ [add_element(2, `Quick)]
+  @ List.map([1, 257, 512], ~f=at => add_element(~at, 512, `Slow))
   @ List.concat_map(
       [("chain", `Chain), ("bound", `Bound), ("direct", `Direct)],
       ~f=((name, kind)) =>
@@ -465,5 +613,7 @@ let tests = (
       Alcotest.test_case("signature member " ++ Int.to_string(n), `Quick, () =>
         budget("signature member", `SignatureMember, n)
       )
-    ),
+    )
+  @ [undo_twice(4, `Quick), undo_twice(512, `Slow)]
+  @ [space_at_end(3, `Quick), space_at_end(512, `Slow)],
 );

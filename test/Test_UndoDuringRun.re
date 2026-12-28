@@ -10,6 +10,7 @@ open Test_Undo;
 type page = {
   mutable model: CrashHandling.Model.t,
   scheduled: Queue.t(Page.Update.t),
+  record: (History.Model.t, Page.Update.t) => unit,
   /* the page gets what the worker has posted, and applies nothing yet */
   receive: unit => unit,
 };
@@ -72,6 +73,17 @@ let apply_one = (page: page, action: Page.Update.t) => {
       action,
       page.model,
     );
+  /* Use the logger's decision, after the input gate but before replacing
+     the old model. A held action is logged only when it really runs. */
+  if (updated.logged) {
+    page.record(
+      history(page),
+      switch (action) {
+      | Released(key) => key
+      | key => key
+      },
+    );
+  };
   page.model =
     CrashHandling.Update.calculate(
       ~schedule_action,
@@ -121,11 +133,20 @@ let rec finish_all = finish => {
 
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
-let with_page = (~tail_probe=true, ~transmit=?, ~order=?, f) =>
+let with_page =
+    (
+      ~tail_probe=true,
+      ~transmit=?,
+      ~dispatch=?,
+      ~order=?,
+      ~record=(_, _) => (),
+      f,
+    ) =>
   Test_SaveLeft.with_clean_store(
     () =>
       Test_WorkerServer.Loop.with_client(
         ~transmit?,
+        ~dispatch?,
         ~order?,
         (~receive) => {
           let page = {
@@ -139,6 +160,7 @@ let with_page = (~tail_probe=true, ~transmit=?, ~order=?, f) =>
               },
             },
             scheduled: Queue.create(),
+            record,
             receive,
           };
           let run = n => {
@@ -249,10 +271,13 @@ let check_shown = (msg, expected, page) =>
 let type_ = (page, text) =>
   String.iter(text, ~f=c => act(page, insert(String.of_char(c))));
 
-/* What a user and the worker do, in any order. The page applies an answer only
- * at an `Apply`, so that one can wait while the user undoes. */
+/* The page can receive an answer and wait to apply it until after undo.
+   A request to apply when nothing can be delivered instead types a key. */
 type step =
   | Digit(int)
+  | Backspace
+  | Delete
+  | Ask
   | Refresh /* the statics debounce fires */
   | Slice /* the worker runs one */
   | Receive /* the page gets what the worker has posted */
@@ -269,10 +294,13 @@ type step =
 let show_step =
   fun
   | Digit(n) => Printf.sprintf("Digit(%d)", n)
+  | Backspace => "Backspace"
+  | Delete => "Left, Delete"
+  | Ask => "select term"
   | Refresh => "Refresh"
   | Slice => "Slice"
   | Receive => "Receive"
-  | Apply => "Apply"
+  | Apply => "Apply or type 2"
   | Undo => "Undo"
   | Redo => "Redo"
   | Pin => "Pin"
@@ -282,7 +310,7 @@ let show_step =
   | Mode(mode) => Printf.sprintf("Mode(%s)", EditorMode.show(mode))
   | Finish => "Finish";
 
-/* The digits typed go to a number at the end, which is the program's value. */
+/* Start with an integer result, optionally preceded by a longer run. */
 let programs = [
   "",
   "let f(n) = n * 2 in f(3); ",
@@ -296,6 +324,9 @@ let sessions = (~short=false, ()) => {
   let step =
     oneof_weighted([
       (18, map(n => Digit(n), int_range(1, 9))),
+      (5, return(Backspace)),
+      (5, return(Delete)),
+      (6, return(Ask)),
       (18, return(Refresh)),
       (12, return(Slice)),
       (12, return(Receive)),
@@ -309,7 +340,10 @@ let sessions = (~short=false, ()) => {
       /* rare, as an exercise's cells take long */
       (
         short ? 0 : 1,
-        map(m => Mode(m), oneof_list([EditorMode.Scratch, Exercises])),
+        map(
+          m => Mode(m),
+          oneof_list([EditorMode.Scratch, Exercises, Documentation]),
+        ),
       ),
       (6, return(Finish)),
     ]);
@@ -331,79 +365,129 @@ let sessions = (~short=false, ()) => {
   );
 };
 
-let local_check = (page, editor: CodeWithStatics.Model.t) =>
+let check_source = (h: History.Model.t, editor: CodeWithStatics.Model.t) =>
   Haz3lcore.CachedStatics.init(
-    ~settings=history(page).current.globals.settings.core,
+    ~settings=h.current.globals.settings.core,
     ~is_dynamic_term=false,
     ~root=editor.editor.root,
     ~stitch=Fn.id,
     editor.editor.state.zipper,
   );
 
-/* A cell never shows the value of another program than its own, and once
- * everything has run it shows a value. `seen` has the programs and values that
- * were found right. */
+let local_check = (page, editor) => check_source(history(page), editor);
+
+/* Check the marks and the inspector against a check of the actual zipper. */
+let check_slide = (h, editor: CodeWithStatics.Model.t, ~settled) => {
+  open Haz3lcore;
+  let fresh = check_source(h, editor);
+  if (CachedStatics.outdated(editor.statics)) {
+    if (settled) {
+      fail("a slide never received its check");
+    };
+  } else {
+    let z = editor.editor.state.zipper;
+    let display = statics => {
+      let source = PageStatics.of_cache(statics);
+      (
+        PageStatics.marks(source),
+        Option.map(Indicated.ci_of(z, source), ~f=Language.Info.cls_of),
+      );
+    };
+    if (!Poly.equal(display(fresh), display(editor.statics))) {
+      fail("marks or inspector from another program");
+    };
+  };
+  fresh;
+};
+
+/* While waiting for types, a cell cannot show progress on those types. */
+let check_progress = (statics, result: EvalResult.Model.t, ~evaluates) => {
+  open Haz3lcore;
+  if (CachedStatics.outdated(statics)) {
+    let progress =
+      EvalResult.Model.pending_eval_ids(
+        ~statics=PageStatics.of_cache(statics),
+        result,
+      );
+    if (!Util.Id.Map.is_empty(progress)) {
+      fail("progress for a check that has not arrived");
+    };
+  };
+  if (!evaluates) {
+    switch (
+      EvalResult.Model.shown(
+        ~dynamics=evaluates,
+        Util.Calc.get_value(result.result),
+      )
+    ) {
+    | Nothing => ()
+    | Message(_)
+    | Editor(_) => fail("evaluation is off but a result is shown")
+    };
+  };
+};
+
+/* A settled slide has the tests and samples of a cold local run. */
+let check_observations =
+    (term, state: Language.EvaluatorState.t, result: EvalResult.Model.t) =>
+  switch (Util.Calc.get_value(result.result)) {
+  | ResultOk({ state: actual, _ }) =>
+    Test_Evaluator_Prelude.check_same_samples(
+      "slide samples",
+      Test_Evaluator_Prelude.ids_in(term),
+      state.probes,
+      actual.probes,
+    );
+    check(
+      bool,
+      "slide tests",
+      true,
+      Poly.equal(
+        Language.TestMap.to_list(state.tests),
+        Language.TestMap.to_list(actual.tests),
+      ),
+    );
+  | _ => fail("no settled slide samples")
+  };
+
+/* During a local debounce a retained calculation must match the last
+   checked term. On a worker slide the reference is always the live source.
+   Only reuse a judgment on the identical immutable term and value. */
 let check_cells = (page, ~seen, ~settled) => {
   let evaluates = history(page).current.globals.settings.core.dynamics;
   List.iter(
     cells(page),
     ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
-      let { elaborated, info_map, targets, _ }: Haz3lcore.CachedStatics.t =
-        if (Poly.equal(WorkerClient.slide_mode^, Slides)
-            && String.is_empty(key)) {
-          if (settled && Haz3lcore.CachedStatics.outdated(editor.statics)) {
-            fail("a slide never received its check");
-          };
-          let fresh = local_check(page, editor);
-          if (!Haz3lcore.CachedStatics.outdated(editor.statics)) {
-            open Haz3lcore;
-            let expected = PageStatics.of_cache(fresh);
-            let actual = PageStatics.of_cache(editor.statics);
-            let z = editor.editor.state.zipper;
-            let here = source =>
-              Option.map(
-                Indicated.ci_of(z, source),
-                ~f=Language.Info.cls_of,
-              );
-            if (!
-                  Poly.equal(
-                    (PageStatics.marks(expected), here(expected)),
-                    (PageStatics.marks(actual), here(actual)),
-                  )) {
-              fail("marks or inspector from another program");
-            };
-          };
-          fresh;
-        } else {
-          editor.statics;
-        };
+      let slide =
+        Poly.equal(WorkerClient.slide_mode^, Slides) && String.is_empty(key);
+      let current =
+        slide
+          ? check_slide(history(page), editor, ~settled) : editor.statics;
+      check_progress(editor.statics, result, ~evaluates);
       switch (EvalResult.Model.get_value(result)) {
-      /* the statics' debounce holds back the run as well */
-      | Some(_) when Haz3lcore.CachedStatics.outdated(editor.statics) => ()
       | Some(_) when !evaluates =>
         fail(key ++ " has a value, but evaluation is off")
       | Some(value)
           when
-            List.exists(seen^, ~f=((e, v)) =>
-              phys_equal(e, elaborated) && phys_equal(v, value)
-            ) =>
+            !(slide && settled)
+            && List.exists(seen^, ~f=((e, v)) =>
+                 phys_equal(e, current.elaborated) && phys_equal(v, value)
+               ) =>
         ()
       | Some(value) =>
         let own =
-          WorkerServer.evaluate_sync({
-            expr: elaborated,
-            eval_info_map:
-              Language.EvalInfo.of_info_map(
-                ~probe_all=false,
-                ~targets,
-                ~pinned=None,
-                info_map,
-              ),
-            prev: Language.IncrEval.empty,
-          });
-        switch (own) {
-        | Ok((own, _)) when Language.Exp.fast_equal(value, own) =>
-          seen := [(elaborated, value), ...seen^]
+          WorkerProgram.of_statics(
+            ~prev=Language.IncrEval.empty,
+            ~targets=current.targets,
+            ~pinned=result.cached_pinned,
+            current,
+          );
+        switch (WorkerServer.evaluate_sync(own)) {
+        | Ok((own, state)) when Language.Exp.fast_equal(value, own) =>
+          if (slide && settled) {
+            check_observations(current.term, state, result);
+          };
+          seen := [(current.elaborated, value), ...seen^];
         | Ok(_)
         | Error(_) => fail(key ++ " has the value of another program")
         };
@@ -416,11 +500,45 @@ let check_cells = (page, ~seen, ~settled) => {
   );
 };
 
+/* Documentation asks for a name where Scratch picks the next one. */
+let with_named_slides = f => {
+  open Js_of_ocaml;
+  let prompt = Js.Unsafe.get(Dom_html.window, "prompt");
+  let n = ref(0);
+  Js.Unsafe.set(
+    Dom_html.window,
+    "prompt",
+    Js.wrap_callback((_, _) => {
+      incr(n);
+      Js.string("Worker example " ++ Int.to_string(n^));
+    }),
+  );
+  Exn.protect(
+    ~finally=() => Js.Unsafe.set(Dom_html.window, "prompt", prompt),
+    ~f=() => with_page(f),
+  );
+};
+
 let ends_with_its_own_result = ((program, steps)) => {
-  with_page((page, ~run as _, ~finish) => {
+  with_named_slides((page, ~run as _, ~finish) => {
     let seen = ref([]);
-    let apply_next = () =>
-      Option.iter(Queue.dequeue(page.scheduled), ~f=apply_one(page));
+    /* Give the answer a chance to arrive before asking for an empty frame.
+       A frame with nothing to do still allows the next key. */
+    let progress = () => {
+      if (Test_WorkerServer.Loop.queued^ > 0) {
+        Test_WorkerServer.Loop.run_slice();
+      };
+      page.receive();
+    };
+    let apply_next = () => {
+      if (Queue.is_empty(page.scheduled)) {
+        progress();
+      };
+      switch (Queue.dequeue(page.scheduled)) {
+      | Some(action) => apply_one(page, action)
+      | None => apply_one(page, insert("2"))
+      };
+    };
     let settle_all = () => {
       refresh(page);
       finish_all(finish);
@@ -429,6 +547,17 @@ let ends_with_its_own_result = ((program, steps)) => {
     let take =
       fun
       | Digit(n) => apply_one(page, insert(Int.to_string(n)))
+      | Backspace => apply_one(page, delete(Left))
+      | Delete => {
+          apply_one(
+            page,
+            Globals(ActiveEditor(Move(Local(Left, ByChar)))),
+          );
+          check_cells(page, ~seen, ~settled=false);
+          apply_one(page, delete(Right));
+        }
+      | Ask =>
+        apply_one(page, Globals(ActiveEditor(Select(Term(Current)))))
       | Refresh => apply_one(page, refresh_statics(page))
       | Slice =>
         if (Test_WorkerServer.Loop.queued^ > 0) {
@@ -442,7 +571,8 @@ let ends_with_its_own_result = ((program, steps)) => {
       | Evaluation => apply_one(page, Globals(Set(Dynamics)))
       | Slide(n) =>
         switch (history(page).current.editors) {
-        | Scratch({ scratchpads, _ }) when n < List.length(scratchpads) =>
+        | Scratch({ scratchpads, _ })
+        | Documentation({ scratchpads, _ }) when n < List.length(scratchpads) =>
           apply_one(page, Editors(Scratch(SwitchSlide(n))))
         | Scratch(_)
         | Documentation(_)
@@ -582,9 +712,15 @@ let history_posts =
             };
             full := false;
           | Change(_, _) =>
+            let prev =
+              switch (prev) {
+              | Some(Resume(n)) => Some(n)
+              | None
+              | Some(Samples(_)) => None
+              };
             if (! full^ && !Option.equal(Int.equal, cache^, prev)) {
               QCheck.Test.fail_report("lost the restored cell's cache");
-            }
+            };
           };
           last := Some(request.request_id);
         /* A single Scratch cell is the only input to these runs. */
@@ -600,7 +736,9 @@ let history_posts =
       with_page(
         ~transmit,
         (page, ~run, ~finish) => {
+          let expected = ref("");
           let enter = digit => {
+            expected := expected^ ++ digit;
             type_(page, digit);
             refresh(page);
           };
@@ -608,7 +746,8 @@ let history_posts =
             page.receive();
             finish();
             let (text, value) = shown(page);
-            if (full^ || !String.equal(text, value)) {
+            check(string, "history preserved every digit", expected^, text);
+            if (full^ || !String.equal(expected^, value)) {
               QCheck.Test.fail_report(
                 "missing source or wrong result for " ++ text,
               );
@@ -624,6 +763,7 @@ let history_posts =
           List.iter(
             steps,
             ~f=((slice, again, fault)) => {
+              let before = expected^;
               enter("2");
               if (slice) {
                 run(1);
@@ -632,6 +772,8 @@ let history_posts =
               if (again) {
                 act(page, redo);
                 refresh(page);
+              } else {
+                expected := before;
               };
               /* Whichever way history went, fork from the restored state. */
               drop := fault == 0;
@@ -701,6 +843,135 @@ let check_open = page => {
     fail("lost zoom or an open member");
   };
 };
+/* Ignore page-specific ids in a member action, but keep its meaning. */
+let input_key = (action: Page.Update.t) =>
+  switch (action) {
+  | Globals(ActiveEditor(a)) => Some(CodeEditable.Update.Perform(a))
+  | Editors(Scratch(CellAction(MainEditor(a)) | Stack(In(_, a)))) =>
+    Some(a)
+  | _ => None
+  };
+
+let key_name = (key: CodeEditable.Update.t) =>
+  switch (key) {
+  | RenameField(Open(_)) => "open rename"
+  | RenameField(Submit(field, name)) =>
+    "rename " ++ field.name ++ " to " ++ name
+  | Perform(Project(SampleFocus(_))) => "sample"
+  | _ => CodeEditable.Update.show(key)
+  };
+
+/* The tasks in these rows require a check, even if the input gate
+   forgets to ask for one. A later Tab may also put down a piece. */
+let requires_check = (~task, ~first_tab, key: CodeEditable.Update.t) =>
+  switch (key) {
+  | RenameField(Open(_) | Submit(_))
+  | Perform(Select(Term(Current)) | Introduce | Probe(_) | Move(Goal(_))) =>
+    true
+  | TAB =>
+    let completion = (task == 0 || task == 10) && first_tab^;
+    first_tab := false;
+    completion;
+  | Perform(Insert(" ")) => task == 5
+  | _ => false
+  };
+
+/* Compare each logged input with the immediate page, including its
+   program and caret before application. Settings can overtake a wait. */
+let record_input = (~task, ~first_tab, trace, h: History.Model.t, action) => {
+  open Haz3lcore;
+  let model = Page.Update.get_editor(h.current);
+  let z = model.editor.state.zipper;
+  /* A new projector has no earlier measured size. Compare the source
+     position until it settles, then the rendered endpoints as well. */
+  let remember = name => {
+    let z = Zipper.clear_unparsed_buffer(z);
+    let source = MakeTerm.semantic_source(z);
+    let measured = Measured.of_segment(source, Id.Map.empty, Id.Map.empty);
+    let point = Util.Point.show(Zipper.Caret.point(measured, z));
+    let anchor =
+      Option.value_map(
+        Zipper.selection_anchor_point(measured, z),
+        ~default="",
+        ~f=Util.Point.show,
+      );
+    trace :=
+      [
+        name
+        ++ point
+        ++ anchor
+        ++ " in "
+        ++ Printer.of_segment(~holes="?", source),
+        ...trace^,
+      ];
+  };
+  switch (input_key(action)) {
+  | Some(key) =>
+    if (Poly.equal(WorkerClient.slide_mode^, Slides)
+        && (
+          requires_check(~task, ~first_tab, key)
+          || CodeEditable.Update.reads_statics(key, model)
+        )) {
+      if (model.statics.check_failed || CachedStatics.outdated(model.statics)) {
+        fail("command before the matching check: " ++ key_name(key));
+      };
+      ignore(check_slide(h, model, ~settled=true));
+    };
+    remember(key_name(key));
+  | None =>
+    switch (action) {
+    | Globals(Undo | Redo)
+    | Editors(Scratch(AddSlide | SwitchSlide(_))) =>
+      remember(Page.Update.show(action))
+    | _ => ()
+    }
+  };
+};
+
+/* Two equal counts do not put probes on the same pieces. Number them
+   by positions in the visible source, independent of the two sets of ids. */
+let probe_positions = (z, probes) => {
+  open Haz3lcore;
+  let source = Segment.IDs.all(MakeTerm.semantic_source(z));
+  Id.Map.keys(probes)
+  |> List.map(~f=id =>
+       switch (List.findi(source, ~f=(_, piece) => Id.equal(piece, id))) {
+       | Some((i, _)) => i
+       | None => fail("probe outside the program")
+       }
+     )
+  |> List.sort(~compare=Int.compare)
+  |> List.map(~f=Int.to_string)
+  |> String.concat(~sep=",");
+};
+
+let split_checks = messages =>
+  List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+    switch (m) {
+    | Checked(_) => true
+    | NeedFull(_)
+    | Ack(_)
+    | Checking(_)
+    | Stream(_)
+    | Result(_)
+    | Coverage(_) => false
+    }
+  );
+
+/* A browser can run a slice before taking the next posted request,
+   or process another input between two replies from the same slice. */
+type cut =
+  | Together
+  | Before_check
+  | Before_result;
+
+let before_cut = (cut, m: WorkerServer.ServerMessage.t) =>
+  switch (cut, m) {
+  | (Before_check, Checked(_))
+  | (Before_result, Result(_)) => false
+  | _ => true
+  };
+
 let ordered = ((which, keys, deliveries)) => {
   let (source, first, command) =
     switch (which) {
@@ -737,23 +1008,36 @@ let ordered = ((which, keys, deliveries)) => {
         Perform(Move(Goal(NextProblem(Right)))),
       )
     };
+  let split = ref(Together);
+  let later = ref([]);
   let order = messages => {
-    let (checks, others) =
-      List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
-        switch (m) {
-        | Checked(_) => true
-        | NeedFull(_)
-        | Ack(_)
-        | Checking(_)
-        | Stream(_)
-        | Result(_)
-        | Coverage(_) => false
-        }
-      );
+    let messages = later^ @ messages;
+    later := [];
+    let (messages, rest) =
+      List.split_while(messages, ~f=before_cut(split^));
+    later := rest;
+    split := Together;
+    let (checks, others) = split_checks(messages);
     Int.bit_and(deliveries, 128) != 0 ? others @ checks @ checks : messages;
   };
   let run = remote => {
     let answer = ref("");
+    let trace = ref([]);
+    let pending = Queue.create();
+    let dispatch = send =>
+      if (remote && Int.bit_and(deliveries, 256) != 0) {
+        Queue.enqueue(pending, send);
+      } else {
+        send();
+      };
+    let deliver_requests = () => {
+      while (!Queue.is_empty(pending)) {
+        if (Test_WorkerServer.Loop.queued^ > 0) {
+          Test_WorkerServer.Loop.run_slice();
+        };
+        Queue.dequeue_exn(pending, ());
+      };
+    };
     WorkerClient.slide_mode := remote ? Slides : Local;
     Exn.protect(
       ~finally=
@@ -766,13 +1050,17 @@ let ordered = ((which, keys, deliveries)) => {
         () =>
           with_page(
             ~order,
+            ~dispatch,
+            ~record=record_input(~task=which, ~first_tab=ref(true), trace),
             (page, ~run as _, ~finish) => {
               let rec drain = budget => {
                 if (budget == 0) {
                   fail("worker requests never stopped");
                 };
+                deliver_requests();
                 finish();
-                if (Test_WorkerServer.Loop.queued^ > 0) {
+                if (Test_WorkerServer.Loop.queued^ > 0
+                    || !Queue.is_empty(pending)) {
                   drain(budget - 1);
                 };
               };
@@ -837,10 +1125,18 @@ let ordered = ((which, keys, deliveries)) => {
                     take(i + 3, Editors(Scratch(AddSlide)));
                     take(i + 3, Editors(Scratch(SwitchSlide(slide))));
                   | 19 => take(i + 3, Globals(Set(Dynamics)))
-                  | 20 =>
+                  | 20
+                  | 22
+                  | 23 =>
                     /* Arrival schedules a refresh. Before the frame applies
                        it, another key is already behind it in Bonsai's FIFO. */
+                    deliver_requests();
                     ignore(Test_WorkerServer.Loop.drain());
+                    split :=
+                      !remote
+                        ? Together
+                        : n == 22
+                            ? Before_result : n == 23 ? Before_check : Together;
                     page.receive();
                     Queue.enqueue(page.scheduled, insert("2"));
                   | 21 => Queue.enqueue(page.scheduled, insert("3"))
@@ -862,6 +1158,8 @@ let ordered = ((which, keys, deliveries)) => {
                       | 15 => Globals(ActiveEditor(Select(Term(Current))))
                       | 16 => undo
                       | 17 => redo
+                      | 24 => delete(Left)
+                      | 25 => delete(Right)
                       | _ => insert(Int.to_string(n))
                       },
                     )
@@ -873,6 +1171,15 @@ let ordered = ((which, keys, deliveries)) => {
                 refresh(page);
               };
               drain(12);
+              if (remote) {
+                check(
+                  bool,
+                  "no withheld result",
+                  true,
+                  List.is_empty(later^),
+                );
+                check_cells(page, ~seen=ref([]), ~settled=true);
+              };
               if (which >= 10 && List.equal(Int.equal, keys, [14, 16])) {
                 check_open(page);
               };
@@ -935,6 +1242,11 @@ let ordered = ((which, keys, deliveries)) => {
                     fail("finished run forgot a requested probe");
                   }
                 )
+              | _
+                  when
+                    remote
+                    && history(page).current.globals.settings.core.dynamics =>
+                fail("no finished run for the settled command")
               | _ => ()
               };
               let shown = Haz3lcore.Editor.Model.shown(editor.editor);
@@ -961,7 +1273,7 @@ let ordered = ((which, keys, deliveries)) => {
               let anchor =
                 Haz3lcore.Zipper.selection_anchor_point(measured, z);
               answer :=
-                Int.to_string(Util.Id.Map.length(probes))
+                probe_positions(z, probes)
                 ++ " probes, "
                 ++ Int.to_string(Util.Id.Map.length(shown.lines))
                 ++ " lines, "
@@ -972,7 +1284,10 @@ let ordered = ((which, keys, deliveries)) => {
             },
           ),
     );
-    answer^;
+    if (List.length(trace^) < 2) {
+      fail("no logged edits");
+    };
+    String.concat(~sep="\n", List.rev([answer^, ...trace^]));
   };
   let expected = run(false);
   let actual = run(true);
@@ -1081,6 +1396,55 @@ let with_slide_worker = f => {
     ~f,
   );
 };
+
+/* A check can add an automatic probe. A result that did not know
+   about it must not settle the request for the initial focus. */
+let automatic_focus = (~result_first, source) =>
+  with_slide_worker(() => {
+    let paired = ref(false);
+    let order = messages => {
+      let (checks, others) = split_checks(messages);
+      List.iter(checks, ~f=check =>
+        switch (check) {
+        | WorkerServer.ServerMessage.Checked({
+            request_id,
+            reply: Some(_),
+            _,
+          }) =>
+          if (List.exists(others, ~f=(m: WorkerServer.ServerMessage.t) =>
+                switch (m) {
+                | Result(r) => r.request_id == request_id
+                | _ => false
+                }
+              )) {
+            paired := true;
+          }
+        | _ => ()
+        }
+      );
+      result_first ? others @ checks : messages;
+    };
+    with_page(
+      ~order,
+      (page, ~run as _, ~finish) => {
+        act(page, Globals(Set(SetAutoprobe(All))));
+        finish_all(finish);
+        paired := false;
+        act(page, Globals(ActiveEditor(Paste(source))));
+        finish_all(finish);
+        check(bool, "check and value for the paste", true, paired^);
+        let editor = cell(page).editor.editor;
+        let shown = Haz3lcore.Editor.Model.shown(editor);
+        let chosen = Option.value_exn(shown.chosen);
+        check(
+          string,
+          "automatic focus on the first line",
+          "1",
+          QCheck_Util.show_core_exp(chosen.value),
+        );
+      },
+    );
+  });
 
 /* Resending an accepted edit must preserve the base of its samples. */
 let duplicate_edit = () =>
@@ -1669,15 +2033,25 @@ let command_rows =
             (5, int_bound(17)),
             (2, always(18)),
             (2, always(19)),
-            (3, always(20)),
+            (2, always(20)),
+            (2, always(22)),
+            (2, always(23)),
+            (1, always(24)),
+            (1, always(25)),
             (1, always(21)),
           ]),
         ),
       )
       |> set_print(Print.(list(int))),
-      int_bound(255),
+      /* Keep whole bursts behind a command as well as random gaps. */
+      oneof_weighted([
+        (1, always(0)),
+        (1, always(256)),
+        (3, int_bound(511)),
+      ]),
     )
-  );
+  )
+  |> QCheck.set_print(QCheck.Print.(triple(int, list(int), int)));
 
 /* Compare the exact same evaluation with and without caret questions.
    Count calls to the worker's slice entry point, including preparation. */
@@ -1703,6 +2077,10 @@ let no_extra_slices = ((moves, interval)) => {
                 ),
               ),
             );
+            let position = () => {
+              let e = cell(page).editor.editor;
+              Haz3lcore.Zipper.Caret.point(e.syntax.measured, e.state.zipper);
+            };
             let progress = () =>
               EvalResult.Model.pending_eval_ids(
                 ~statics=
@@ -1724,17 +2102,44 @@ let no_extra_slices = ((moves, interval)) => {
               if (i == 1 && Util.Id.Map.is_empty(progress())) {
                 fail("missing progress after the check");
               };
+              let before = position();
+              let request = cell(page).editor.statics.requested;
               act(
                 page,
                 i mod 2 == 1
                   ? Globals(ActiveEditor(Move(Local(Left, ByChar))))
                   : move_right,
               );
+              let after = position();
+              check(
+                int,
+                "one character",
+                before.col + (i mod 2 == 1 ? (-1) : 1),
+                after.col,
+              );
+              check(
+                bool,
+                "a new question",
+                true,
+                cell(page).editor.statics.requested > request,
+              );
               hidden();
             };
             slices := slices^ + Loop.drain();
             page.receive();
             settle(page);
+            check(
+              bool,
+              "answered the last question",
+              false,
+              Haz3lcore.CachedStatics.outdated(cell(page).editor.statics),
+            );
+            check(
+              bool,
+              "completed the run",
+              true,
+              Option.is_some(EvalResult.Model.get_value(cell(page).result)),
+            );
           }),
     );
     slices^;
@@ -2686,5 +3091,19 @@ let tests = (
       "However runs are overtaken and undone, a cell gets its own result",
       sessions(),
       ends_with_its_own_result,
+    )
+  @ [
+    test_case("A partial result cannot decide the automatic focus", `Quick, () =>
+      automatic_focus(~result_first=true, "1;\n2")
     ),
+    test_case("The automatic focus is independent of reply order", `Slow, () =>
+      List.iter(
+        ["1;\n2", "[1,\n2]", "let x = 1 in\nx + "],
+        ~f=source => {
+          automatic_focus(~result_first=false, source);
+          automatic_focus(~result_first=true, source);
+        },
+      )
+    ),
+  ],
 );

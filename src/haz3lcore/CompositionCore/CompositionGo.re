@@ -1171,9 +1171,17 @@ module Local = {
                 phys_equal(final_z, new_z)
                   ? new_info_map : mk_statics(final_z);
               let final_errors = ErrorPrint.all(after);
+              /* A renamed parameter can steal a use of the unchanged
+                 function. Explain the change the user actually made
+                 first, then check the other bindings as well. */
+              let (changed, kept) =
+                List.partition_tf(
+                  renamings, ~f=((old, by): GeneralTreeUtils.renaming) =>
+                  Option.for_all(old, ~f=b => !String.equal(b.name, by.name))
+                );
               let refusal =
                 switch (
-                  List.find_map(renamings, ~f=renaming =>
+                  List.find_map(changed @ kept, ~f=renaming =>
                     GeneralTreeUtils.capture(
                       ~before,
                       ~after,

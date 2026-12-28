@@ -464,11 +464,10 @@ let typed_zipper = (~zipper_init=Zipper.init(), text, ~root) => {
 let read_whole = text =>
   Option.value_exn(Parser.to_segment(text, ~root=Exp));
 
-/* The segment with ids that depend only on where each first occurs, so that the
-   terms of equal segments have the same ones. */
-let canonical_ids = (seg: Segment.t): Segment.t => {
+/* Rename IDs in order of first occurrence, retaining all equalities. */
+let canonical_id = () => {
   let ids = ref(Id.Map.empty);
-  let canonical = id =>
+  id =>
     switch (Id.Map.find(ids^, id)) {
     | Some(id) => id
     | None =>
@@ -477,6 +476,12 @@ let canonical_ids = (seg: Segment.t): Segment.t => {
       ids := Id.Map.set(ids^, ~key=id, ~data=id');
       id';
     };
+};
+
+/* The segment with ids that depend only on where each first occurs, so that the
+   terms of equal segments have the same ones. */
+let canonical_ids = (seg: Segment.t): Segment.t => {
+  let canonical = canonical_id();
   let rec go = seg => List.map(~f=go_piece, seg)
   and go_piece = (p: Piece.t): Piece.t =>
     switch (p) {

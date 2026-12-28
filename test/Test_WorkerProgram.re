@@ -473,6 +473,242 @@ let checking = (~overtake=false, ()) => {
   });
 };
 
+/* A completed evaluation has one terminal answer for this request.
+   A missing, extra or stale answer is not a successful comparison. */
+let terminal = (~copies, ~revision, messages) =>
+  switch (
+    List.filter_map(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+      switch (m) {
+      | Result(r) => Some((r.request_id, r.reuse, r.response))
+      | NeedFull(_) => fail("unexpected resynchronization")
+      | Ack(_)
+      | Stream(_)
+      | Coverage(_)
+      | Checking(_)
+      | Checked(_) => None
+      }
+    )
+  ) {
+  | [(id, reuse, response)] when id == revision =>
+    expand(copies, reuse, response)
+  | _ => fail("expected exactly one result for this revision")
+  };
+
+/* Sample comparison ignores generated ids. A call bar also displays
+   the name and links to the definition at the written site. */
+let call_bars = (probes: Sample.Map.t) =>
+  Id.Map.map(probes, ~f=rows =>
+    List.map(rows, ~f=(row: Sample.t) =>
+      List.map(row.call_stack, ~f=(f: CallStack.frame) =>
+        (f.name, f.fn_def_id)
+      )
+    )
+  );
+
+/* The worker agrees with a local run on values, tests and samples.
+   Demand actual observations so disabling tests or probes cannot pass. */
+let same_observations = (~page: CachedStatics.t, ~expected, response) =>
+  switch (expected, response: WorkerProgram.response) {
+  | (Ok((e, s: EvaluatorState.t)), [("x", Ok((actual, state)))]) =>
+    check(bool, "same result", true, Exp.fast_equal(e, actual));
+    check(bool, "same tests", true, Poly.equal(s.tests, state.tests));
+    check(
+      bool,
+      "test ran",
+      false,
+      Poly.equal(EvaluatorState.empty.tests, state.tests),
+    );
+    Test_Evaluator_Prelude.check_same_samples(
+      "same probes",
+      Test_Evaluator_Prelude.ids_in(page.term),
+      s.probes,
+      state.probes,
+    );
+    check(
+      bool,
+      "call names and definitions",
+      true,
+      Id.Map.equal(
+        Poly.equal,
+        call_bars(s.probes),
+        call_bars(state.probes),
+      ),
+    );
+    check(
+      bool,
+      "probe sampled",
+      true,
+      List.exists(Id.Map.data(state.probes), ~f=rows =>
+        !List.is_empty(rows)
+      ),
+    );
+    (actual, s.incr_eval, state);
+  | _ => fail("expected one completed evaluation")
+  };
+
+/* In the generated closed programs a single digit changes a captured
+   variable in two calls. Its declaration can be a module member. */
+let captured_calls =
+  QCheck.make(
+    ~print=Fn.id,
+    QCheck.Gen.(
+      map(
+        ((calls, member, digit)) => {
+          let def = "let n = " ++ Int.to_string(digit) ++ "¦";
+          let fn = "let g = fun a -> ^^probe(a + n)";
+          let (scope, call) =
+            member
+              ? ("module M = { " ++ def ++ "; " ++ fn ++ " }", "M.g")
+              : (def ++ " in " ++ fn, "g");
+          scope
+          ++ " in\nlet v = ("
+          ++ calls
+          ++ ") in\ntest "
+          ++ (member ? "M.n" : "n")
+          ++ " == "
+          ++ Int.to_string(digit)
+          ++ " end; "
+          ++ call
+          ++ "(v) + "
+          ++ call
+          ++ "(v+1)";
+        },
+        triple(Test_RoundtripFuzz.drawer_calls, bool, int_range(1, 9)),
+      )
+    ),
+  );
+
+let local_evaluation = (page: CachedStatics.t, prev) =>
+  WorkerServer.evaluate_sync(
+    of_statics(~targets=page.targets, ~pinned=None, ~prev, page),
+  );
+
+/* These edits are below both of the worker's cost thresholds. The
+   cache must be available on the wire even when the evaluator starts
+   cold. The fib example below checks actual reuse above the threshold. */
+let small_edit =
+    (~revision, ~page: CachedStatics.t, w: posted, state: EvaluatorState.t) => {
+  switch (w.batch) {
+  | [("x", ({ program: Pieces(Load(_), _), _ }, None))] when revision == 1 =>
+    ()
+  | [
+      (
+        "x",
+        (
+          { program: Pieces(Change(base, _), _), _ },
+          Some(Resume(cache)),
+        ),
+      ),
+    ]
+      when revision > 1 && base == revision - 1 && cache == base =>
+    ()
+  | _ => fail("edit lost its source or evaluation base")
+  };
+  check(
+    bool,
+    "small run really is below the cost threshold",
+    true,
+    state.incr_eval.steps < WorkerServer.incremental_min_prev_steps
+    && Id.Map.length(page.info_map) < WorkerServer.incremental_min_statics,
+  );
+  check(
+    bool,
+    "small run starts cold",
+    true,
+    Id.Map.is_empty(state.incr_eval.reused),
+  );
+};
+
+/* Each input has two calls and one test which changes with the edit. */
+let expected_effects = (~edited, state: EvaluatorState.t) => {
+  let reports = TestResults.mk_results(state.tests);
+  check(int, "one test", 1, reports.total);
+  check(
+    int,
+    "passes exactly before the edit and again after undo",
+    edited ? 0 : 1,
+    reports.passing,
+  );
+  check(int, "fails after the edit", edited ? 1 : 0, reports.failing);
+  check(
+    bool,
+    "two samples of the edited call",
+    true,
+    List.exists(Id.Map.data(state.probes), ~f=samples =>
+      List.length(samples) == 2
+    ),
+  );
+};
+
+/* Load the whole zipper. Loading just its segment discards the manual probe. */
+let captured_edit = text => {
+  let col = String.substr_index_exn(text, ~pattern=Test_Editing.caret_char);
+  let (program, _) = Test_Editing.split_one_caret(text);
+  let act = Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty);
+  let initial =
+    act(
+      Test_RoundtripFuzz.load(~root=Exp, program),
+      Test_Editing.move_point(~col, ()),
+    );
+  (initial, act(initial, Insert("1")));
+};
+
+/* Each step runs through the actual message loop and the page's base
+   selection and expansion. Retain the same prior run as the worker. */
+let next_value = (~send, ~take_posted, ~sent, ~prev, ~reference, revision, z) => {
+  let (page, v) = stage(z);
+  let expected = local_evaluation(page, reference);
+  let value = {
+    ...v,
+    prev: prev^,
+  };
+  let (next, w) = change(sent^, revision, value);
+  send(w);
+  ignore(Loop.drain());
+  let response = terminal(~copies=next, ~revision, take_posted());
+  let (value, warm, state) = same_observations(~page, ~expected, response);
+  sent := finished(next, revision, response);
+  prev := state.incr_eval;
+  (page, w, value, warm, state);
+};
+
+/* An edit and its undo on one wire must agree at each revision with
+   an evaluation that shares no results with either of them. */
+let fresh_evaluation = text => {
+  let (initial, edited) = captured_edit(text);
+  Loop.with_wire((~send, ~take_posted) => {
+    let next =
+      next_value(
+        ~send,
+        ~take_posted,
+        ~sent=ref(empty),
+        ~prev=ref(IncrEval.empty),
+        ~reference=IncrEval.empty,
+      );
+    let run = (revision, z) => {
+      let (page, w, value, _, state) = next(revision, z);
+      expected_effects(~edited=revision == 2, state);
+      small_edit(~revision, ~page, w, state);
+      value;
+    };
+    let at_start = run(1, initial);
+    let after = run(2, edited);
+    check(
+      bool,
+      "edit changes the observed value",
+      false,
+      Exp.fast_equal(at_start, after),
+    );
+    check(
+      bool,
+      "undo restores it",
+      true,
+      Exp.fast_equal(at_start, run(3, initial)),
+    );
+    true;
+  });
+};
+
 let same_evaluation = () => {
   let z =
     CorpusUtil.typed_zipper(
@@ -485,74 +721,16 @@ let same_evaluation = () => {
   Loop.with_messages((~post, ~take_posted) => {
     let send = request => post(Evaluate(request));
     let run = (n, z) => {
-      let (page, v) = stage(z);
-      let expected =
-        WorkerServer.evaluate_sync(
-          of_statics(~targets=page.targets, ~pinned=None, ~prev=prev^, page),
-        );
-      let (copies, w) =
-        change(
-          sent^,
-          n,
-          {
-            ...v,
-            prev: prev^,
-          },
-        );
-      send(w);
-      ignore(Loop.drain());
-      let response =
-        List.find_map_exn(
-          take_posted(),
-          ~f=
-            fun
-            | WorkerServer.ServerMessage.Result(r) =>
-              Some(expand(copies, r.reuse, r.response))
-            | Ack(_)
-            | Stream(_)
-            | Coverage(_)
-            | Checking(_)
-            | Checked(_)
-            | NeedFull(_) => None,
-        );
-      sent := finished(copies, n, response);
-      switch (expected, response) {
-      | (Ok((e, s)), [("x", Ok((actual, state)))]) =>
-        check(bool, "same result", true, Exp.fast_equal(e, actual));
-        check(bool, "same tests", true, Poly.equal(s.tests, state.tests));
-        Test_Evaluator_Prelude.check_same_samples(
-          "same probes",
-          Test_Evaluator_Prelude.ids_in(page.term),
-          s.probes,
-          state.probes,
-        );
-        check(
-          bool,
-          "same reuse",
-          true,
-          Id.Map.equal(
-            Unit.equal,
-            s.incr_eval.reused,
-            state.incr_eval.reused,
-          ),
-        );
-        check(bool, "probe sampled", false, Id.Map.is_empty(state.probes));
-        check(
-          bool,
-          "test ran",
-          false,
-          Poly.equal(EvaluatorState.empty.tests, state.tests),
-        );
-        check(
-          bool,
-          "reused on edit",
-          n > 1,
-          !Id.Map.is_empty(state.incr_eval.reused),
-        );
-        prev := state.incr_eval;
-      /* Neither this program nor the reference evaluation should fail. */
-      | _ => fail("expected one completed evaluation")
-      };
+      let (_, _, _, warm, state) =
+        next_value(~send, ~take_posted, ~sent, ~prev, ~reference=prev^, n, z);
+      let cache = state.incr_eval;
+      check(
+        bool,
+        "same reuse",
+        true,
+        Id.Map.equal(Unit.equal, warm.reused, cache.reused),
+      );
+      check(bool, "reused on edit", n > 1, !Id.Map.is_empty(cache.reused));
     };
     run(1, z);
     /* Finish in the worker, then undo before that answer reaches the
@@ -577,6 +755,29 @@ let same_evaluation = () => {
       }),
     );
     run(4, z2);
+    /* Restore a program whose evaluator cache is no longer live.
+       A sample base is not permission to reuse a different run. */
+    prev := IncrEval.empty;
+    let (_, w, _, _, state) =
+      next_value(
+        ~send,
+        ~take_posted,
+        ~sent,
+        ~prev,
+        ~reference=IncrEval.empty,
+        5,
+        z,
+      );
+    switch (w.batch) {
+    | [("x", (_, Some(Samples(4))))] => ()
+    | _ => fail("last shared samples after a cold restore")
+    };
+    check(
+      bool,
+      "restored without evaluation reuse",
+      true,
+      Id.Map.is_empty(state.incr_eval.reused),
+    );
   });
 };
 
@@ -1239,5 +1440,12 @@ let tests = (
       "a new key can precede the notice of an ongoing check", `Quick, () =>
       checking(~overtake=true, ())
     ),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=80,
+      "values, tests and samples after an edit and its undo agree with fresh evaluation",
+      captured_calls,
+      fresh_evaluation,
+    ),
 );

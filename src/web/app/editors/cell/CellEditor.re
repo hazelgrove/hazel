@@ -334,7 +334,15 @@ module Update = {
   };
 
   let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
+    /* The check can add automatic probes after the result has arrived.
+       SlideCheck will request their samples. Until then the missing lines
+       say nothing about which probes ran or which one should get focus. */
     Haz3lcore.CachedStatics.outdated(editor.statics)
+    || Option.is_some(editor.statics.relations)
+    && Haz3lcore.CachedStatics.probes_differ(
+         editor.editor.state.zipper,
+         editor.statics,
+       )
       ? Unsettled : EvalResult.Model.run(result);
 
   let calculate =

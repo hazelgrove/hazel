@@ -134,6 +134,16 @@ let editing = {
       /* Projecting without a target, moving past an edge, etc. are
          possible in these histories. Only the key's own refusal fits. */
       switch (a, e) {
+      | (Paste(text), CantPaste)
+      | (Insert(text), Cant_insert)
+          when
+            String.contains(text, '\n')
+            && Zipper.within_string_or_label(z)
+            && !ProjectorPerform.can_newline_in_string(z) =>
+        /* A multiline insertion needs a text projector. A label or a
+           non-expression literal cannot take one. */
+        QuickAndSlow.reach(refused);
+        z;
       | (Project(_), Cant_project)
       | (Select(_), Cant_select)
       | (Move(_), Cant_move)
@@ -146,9 +156,10 @@ let editing = {
         z;
       | _ =>
         QCheck.Test.fail_reportf(
-          "%s: %s",
+          "%s: %s in %s",
           Action.show(a),
           Action.Failure.show(e),
+          Test_Editing.printer(z),
         )
       }
     };
@@ -259,10 +270,11 @@ let value_sites = (c: Program.cell, initial, index, anchor, focus) => {
    same line and column, with the same directed selection. */
 let elsewhere = {
   let selected = QuickAndSlow.aim(~minimum=1, "selected ranges");
+  let offered = QuickAndSlow.aim(~minimum=1, "pending suggestions");
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=1,
     ~count=100,
-    ~aims=[selected],
+    ~aims=[selected, offered],
     "an edit in another cell has the whole editor's site and surviving ids",
     QCheck.(
       pair(
@@ -280,8 +292,21 @@ let elsewhere = {
       let seg = CorpusUtil.seg_of(~root, source);
       let initial = Zipper.unzip(seg);
       let observe = observation(root, Id.Set.of_list(Segment.ids(seg)));
-      let p = Program.divide(~root, Program.whole(initial));
-      check(initial, p);
+      /* A suggestion left in the old pane is not written text.
+         The whole control starts with just the original source. */
+      let shown =
+        if (below mod 2 == 0) {
+          let z = perform(~root, initial, Buffer(Set(LLM("7"))));
+          if (!Selection.non_empty_parsed_buffer(z.selection)) {
+            QCheck.Test.fail_report("no pending suggestion");
+          };
+          QuickAndSlow.reach(offered);
+          z;
+        } else {
+          initial;
+        };
+      let p = Program.divide(~root, Program.whole(shown));
+      check(shown, p);
       let c = List.nth_exn(Program.cells(p), index);
       if (Id.equal(c.id, Option.value_exn(Program.active(p)).id)) {
         QCheck.Test.fail_report("trial starts in active cell");
@@ -498,6 +523,79 @@ let comment_at_cut = () => {
   );
 };
 
+/* A line break in a string can open a text projector only when the
+   literal is an expression. Check both sides of the refusal guard. */
+let multiline = () => {
+  let insert = (src, action) => {
+    let z = Test_Editing.parse_with_caret(src);
+    let p = Program.divide(~root=Exp, Program.whole(z));
+    let c = Option.value_exn(Program.active(p));
+    let run = Test_Editing.perform_one(~settings=F.settings, action, _);
+    let result = ref(None);
+    let edited =
+      Program.edit(
+        c,
+        at => {
+          let answer = run(at);
+          result := Some(answer);
+          Result.ok(answer) |> Option.value(~default=at);
+        },
+        p,
+      );
+    switch (action, run(z), result^) {
+    | (_, Ok(w), Some(Ok(actual))) =>
+      check(actual, edited);
+      Alcotest.(check(string))(
+        "the new literal",
+        Test_Editing.printer(w),
+        Test_Editing.printer(actual),
+      );
+      !String.equal(Test_Editing.printer(z), Test_Editing.printer(w));
+    | (Paste(_), Error(CantPaste), Some(Error(CantPaste)))
+    | (Insert(_), Error(Cant_insert), Some(Error(Cant_insert))) =>
+      check(z, edited);
+      false;
+    | _ => Alcotest.fail(src)
+    };
+  };
+  List.iter(
+    [Action.Paste("#note#\n\n"), Insert("\n")],
+    ~f=a => {
+      Alcotest.(check(bool))(
+        "pattern",
+        false,
+        insert("let \"¦\" = 1 in 0", a),
+      );
+      Alcotest.(check(bool))(
+        "expression",
+        true,
+        insert("let x = \"¦\" in x", a),
+      );
+    },
+  );
+};
+
+/* Clicking the first cell never accepts an assistant suggestion
+   at the end of the result. */
+let leave_offer = () => {
+  let src = "let x = 1 in 0";
+  let initial = CorpusUtil.seg_of(~root=Exp, src) |> Zipper.unzip;
+  let shown = perform(~root=Exp, initial, Buffer(Set(LLM("7"))));
+  let p = Program.divide(~root=Exp, Program.whole(shown));
+  let other = List.hd_exn(Program.cells(p));
+  let at = Option.value_exn(Program.place(other, p));
+  Alcotest.(check(string))(
+    "shown",
+    src ++ "7",
+    Printer.of_segment(Zipper.zip(shown)),
+  );
+  Alcotest.(check(string))(
+    "written",
+    src,
+    Printer.of_segment(Zipper.zip(at)),
+  );
+};
+
 let tests = (
   "Program cells",
   partition
@@ -506,6 +604,12 @@ let tests = (
   @ editing
   @ elsewhere
   @ [
+    Alcotest.test_case(
+      "a suggestion stays out of the other cell",
+      `Quick,
+      leave_offer,
+    ),
+    Alcotest.test_case("newline in a literal", `Quick, multiline),
     Alcotest.test_case("type in a comment at a cut", `Quick, comment_at_cut),
   ],
 );

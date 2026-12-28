@@ -42,7 +42,7 @@ module Update: {
     ) =>
     Updated.t('m);
   /* The run that the result's dynamics come from; Unsettled also while an
-     edit's deferred statics are waiting. */
+     edit awaits statics or the slide awaits newly placed probes. */
   let run: Model.t => Language.Dynamics.run;
   let calculate:
     (

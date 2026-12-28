@@ -1882,7 +1882,7 @@ and uexp_to_info_map_core =
         );
       let scope = ImplicitQuantification.annotate(ctx, t2, e);
       let (e, e_elab, m) =
-        go(~ana=t_ty, ~ana_written=true, ~ctx=t.ctx, ~scope, e, m);
+        go(~pass, ~ana=t_ty, ~ana_written=true, ~ctx=t.ctx, ~scope, e, m);
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
       let (e_elab, m) = in_program(without_inserted_ascription, e_elab, m);
@@ -2276,7 +2276,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Parens(e) =>
-      let (e, e_elab, m) = go(~ana, ~ana_written, ~is_ap_head, e, m);
+      let (e, e_elab, m) = go(~pass, ~ana, ~ana_written, ~is_ap_head, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -2287,7 +2287,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Projector(data, e) =>
-      let (e, e_elab, m) = go(~ana, ~ana_written, ~is_ap_head, e, m);
+      let (e, e_elab, m) = go(~pass, ~ana, ~ana_written, ~is_ap_head, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -2987,28 +2987,17 @@ and uexp_to_info_map_core =
         | None => Ctx.lookup_value(ctx, ctr)
         };
       switch (marks_res, stands_for) {
-      /* A module, whose name is written as a constructor's is */
+      /* The name of a module can look like a constructor. The info
+         itself needs the variable class, since lifting into a singleton
+         stores that info again at the written name. */
       | (_, Some(Variable({ typ, _ }))) =>
-        let name = ctr;
-        let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
-        let (info, elab_term, m) =
-          add(
-            ~elab_term=Var(name) |> rewrap,
-            ~elab_syn_ty=typ,
-            ~marks=[],
-            ~co_ctx,
-            m,
-          );
-        let m =
-          add_info(
-            ids,
-            Info.InfoExp({
-              ...info,
-              cls: Exp(Var),
-            }),
-            m,
-          );
-        (info, elab_term, m);
+        add(
+          ~cls=Exp(Var),
+          ~elab_term=Var(ctr) |> rewrap,
+          ~elab_syn_ty=typ,
+          ~co_ctx=CoCtx.singleton(ctr, Exp.rep_id(uexp), ana),
+          m,
+        )
       | ([FreeConstructor(_)], Some(Constructor(_)) | None) =>
         let elab_term = Constructor(ctr, Some(None)) |> rewrap;
         /* A free constructor's type is a placeholder: being free is what

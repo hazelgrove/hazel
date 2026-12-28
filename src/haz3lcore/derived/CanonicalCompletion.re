@@ -660,7 +660,12 @@ let opener_schedule =
     };
     let at_of = (idx: int) =>
       switch (Segment.skel(subseg)) {
-      | exception _ => 0
+      | exception Skel.Nonconvex_segment =>
+        /* A cut after a semicolon can leave its operand outside this
+           segment. Start at the first piece the opener can enclose,
+           as the leftmost operand of a complete skeleton would. */
+        Segment.next_content(~skip=Segment.skip_secondary, subseg, 0)
+        |> Option.value_map(~default=idx, ~f=fst)
       | skel => opener_insertion_index(skel, idx) |> Option.value(~default=0)
       };
     /* A synthesized opener must not cross an unmatched opener (whose
@@ -1737,8 +1742,11 @@ let place_trailing_shards =
                         : wall_position(
                             seg,
                             ~from=cursor,
+                            /* A trailing shard is missing here. The
+                               member form can still have the sort of
+                               an open bracket on the line before. */
                             ~member=
-                              at_members(sort) && Tile.open_member_name(t),
+                              at_members(sort) && is_member_head(Tile(t)),
                           );
                 switch (sort_clip, wall) {
                 | (Some(a), Some(b)) => Some(min(a, b))
@@ -2323,12 +2331,13 @@ let rec complete_segment =
                subseg,
                chosen,
              );
-           /* a member ending here gets its `;`, only where this pass
-              placed material (materialize_one leaves other members as
-              typed) */
+           /* Supply the member separator with the last delimiter.
+              An inner closer can still be in the right side of a
+              missing `in` or `=`. Sealing it now would put the same
+              separator inside the member and again after it. */
            let (subseg, semis) =
-             switch (chosen, List.nth_exn(ends, pi)) {
-             | ([_, ..._], (Some(next), Some(member))) =>
+             switch (chosen, incomplete, List.nth_exn(ends, pi)) {
+             | ([_], [_], (Some(next), Some(member))) =>
                switch (seal(~sort, ~member, ~next, subseg)) {
                | Some(sealed) => (
                    sealed,
@@ -2435,12 +2444,13 @@ let rec complete_segment =
       Option.is_some(only_tile)
         ? [] : Segment.incomplete_tiles_deep(completed_seg);
     let was_incomplete = lazy(Segment.incomplete_tiles_deep(seg));
-    /* so can rules be left without a `case`, which only a level where all
-       tiles are complete gets */
-    let rules_left =
-      List.is_empty(remaining)
-      && !List.is_empty(all_incomplete)
-      && has_bare_rule(~sort, completed_seg);
+    /* Reassembly can expose a bare rule or put an open slot next to
+       a member head inside a newly closed module. Only another deep
+       pass can finish the new children. This pass closed a tile. */
+    let exposed =
+      !List.is_empty(all_incomplete)
+      && List.is_empty(remaining)
+      && has_open_end(~sort, ~follows, completed_seg);
     if (Option.is_none(only_tile)
         && (
           !List.is_empty(remaining)
@@ -2448,7 +2458,7 @@ let rec complete_segment =
             List.length(remaining) < List.length(Lazy.force(was_incomplete))
             || !List.is_empty(wrap_records)
           )
-          || rules_left
+          || exposed
         )) {
       let rest =
         complete_segment_deep(
@@ -2706,19 +2716,16 @@ type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
 
-let derive_insertions =
-    (
-      ~original: Segment.t,
-      ~records: list(shard_record),
-      completed: Segment.t,
-    )
-    : list(insertion) => {
-  let orig_ids = Hash_set.create((module Id.Key));
+/* Keep the pieces as well as their ids. The same index that tells a
+   supplied shard from an original one recovers the objects of untouched
+   members inside an open item, including on a reload with the same ids. */
+let originals = (original: Segment.t) => {
+  let orig_ids = Stdlib.Hashtbl.create(List.length(original));
   let rec collect = (sg: Segment.t) =>
     List.iter(
       ~f=
         (p: Piece.t) => {
-          Hash_set.add(orig_ids, Piece.id(p));
+          Stdlib.Hashtbl.replace(orig_ids, Piece.id(p), p);
           switch (p) {
           | Tile(t) => List.iter(~f=collect, t.children)
           | Grout(_)
@@ -2729,10 +2736,40 @@ let derive_insertions =
       sg,
     );
   collect(original);
+  orig_ids;
+};
+
+let restore_pieces = (orig_ids, completed: Segment.t) => {
+  let rec level = ps => Util.ListUtil.map_keep(piece, ps)
+  /* Work upwards. Comparing every parent with all its descendants
+     would visit the innermost changed piece once for each nested let. */
+  and piece = p => {
+    let old = Stdlib.Hashtbl.find_opt(orig_ids, Piece.id(p));
+    switch (p, old) {
+    | (_, Some(q)) when phys_equal(p, q) => q
+    | (Tile(t), _) =>
+      let t' = Tile.map_children(level, t);
+      switch (old) {
+      | Some(Tile(o) as q)
+          when
+            Tile.same_shape(t', o)
+            && List.equal(Segment.ptr_eq, t'.children, o.children) => q
+      | _ => phys_equal(t', t) ? p : Tile(t')
+      };
+    | (_, Some(q)) when Piece.identical(p, q) => q
+    | (Grout(_) | Secondary(_) | Projector(_), _) => p
+    };
+  };
+  level(completed);
+};
+
+let insertions_from =
+    (~orig_ids, ~records: list(shard_record), completed: Segment.t)
+    : list(insertion) => {
   let rec_of = (tid: Id.t) =>
     List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
   let originals_of = (t: Tile.t): list(int) =>
-    Hash_set.mem(orig_ids, t.id)
+    Stdlib.Hashtbl.mem(orig_ids, t.id)
       ? switch (rec_of(t.id)) {
         | Some(r) => r.original_shards
         | None => t.shards
@@ -2770,7 +2807,7 @@ let derive_insertions =
               };
             weave(t.shards, t.children);
           | (Grout(_) | Secondary(_) | Projector(_)) as p => [
-              (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
+              (LPiece(p), Stdlib.Hashtbl.mem(orig_ids, Piece.id(p))),
             ]
           },
       sg,
@@ -2938,6 +2975,9 @@ let derive_insertions =
      });
 };
 
+let derive_insertions = (~original, ~records, completed) =>
+  insertions_from(~orig_ids=originals(original), ~records, completed);
+
 /* === Integration Points === */
 
 /* per-item completion over ItemSpans.completion_slices. a complete item comes back
@@ -2960,13 +3000,12 @@ let item_cache:
 let items_completed: ref(int) = ref(0); /* observability for tests */
 let items_by_member: ref(int) = ref(0); /* observability for tests */
 
-/* completing an item alone grouts an edge whose operand a neighbour
-   supplies (the body after a trailing `in`). that grout is cut debris
-   (the incremental parse adds its own hole), so drop edge grout the
-   item didn't already have */
+/* Drop new edge grout only when the adjacent item supplies that
+   operand. Completing a missing opener (e.g. the bar of a rule)
+   can expose a left operand which a preceding `;` cannot supply. */
 let strip_edge_grout =
     (
-      ~leading: bool,
+      ~previous: list(completion_result),
       ~trailing: bool,
       ~original: Segment.t,
       completed: Segment.t,
@@ -2979,6 +3018,16 @@ let strip_edge_grout =
     | [Piece.Grout(_) as p, ...tl] when !had(p) => drop(tl)
     | [Grout(_) | Tile(_) | Secondary(_) | Projector(_), ..._]
     | [] => sg
+    };
+  let leading =
+    switch (completed, previous) {
+    | ([Grout(g), ..._], [prev, ..._]) =>
+      !
+        Grout.fits_shape(
+          g,
+          Segment.shape_affix(Left, prev.completed_seg, Nib.Shape.concave()),
+        )
+    | _ => false
     };
   let completed = leading ? drop(completed) : completed;
   trailing ? completed |> List.rev |> drop |> List.rev : completed;
@@ -3163,18 +3212,21 @@ let ends_open = (seg: Segment.t): bool =>
   | None => false
   };
 
-/* a member that is a let chain is cut after each `in`, unless one of its parts
-   has an unfinished form of its own. Without the parts before, that one would be
-   read as starting a member, at its own line's level; and where its missing
-   delimiter goes depends on the parts after, as a gap counts only if it is the
-   member's one gap */
+/* An unfinished member is read from the beginning of its let chain.
+   Earlier parts decide where its delimiter goes and which binder owns
+   the separator at a missing operand. Only complete chains can split. */
 let joined = (items: list(Segment.t)): list(Segment.t) =>
   List.group(items, ~break=(part, _) => !ends_open(part))
-  |> List.concat_map(~f=parts =>
-       List.exists(parts, ~f=part =>
-         !List.is_empty(Segment.incomplete_tiles(part))
-       )
-         ? [List.concat(parts)] : parts
+  |> List.concat_map(
+       ~f=
+         fun
+         | [_, _, ..._] as parts => {
+             let chain = List.concat(parts);
+             !List.is_empty(Segment.incomplete_tiles(chain))
+             || !List.is_empty(open_slots(chain))
+               ? [chain] : parts;
+           }
+         | parts => parts,
      );
 
 /* does [seg] start with the grout that parts it from what is before? */
@@ -3305,12 +3357,15 @@ let units_of =
     let damaged = (seg: Segment.t) =>
       has_bare_rule(~sort, seg)
       || !List.is_empty(Segment.incomplete_tiles(seg));
-    /* has unit j content before [hi], or no more than a hole, as what follows a
-       level's last `;`? */
+    /* A blank line can end a part between its two breaks. The first
+       belongs to the open form, even if both are in the following unit.
+       A unit with only a hole also goes with what came before. */
     let reached = (hi, j) => {
       let start = ends[j] - List.length(us[j]);
       !has_content(us[j])
-      || List.existsi(us[j], ~f=(k, p) => start + k < hi && is_content(p));
+      || List.existsi(us[j], ~f=(k, p) =>
+           start + k < hi && (is_content(p) || Piece.is_linebreak(p))
+         );
     };
     /* can [seg], here after an open form, go on with what is before it once
        that is closed, as `(x)` does as an argument, and a hole, which is then
@@ -3430,11 +3485,13 @@ let rec complete_item_uncached =
             Segment.without_owed_spaces(item),
           )
         );
+      let orig_ids = originals(item);
       {
         ...result,
+        completed_seg: restore_pieces(orig_ids, result.completed_seg),
         insertions:
-          derive_insertions(
-            ~original=item,
+          insertions_from(
+            ~orig_ids,
             ~records=result.shard_records,
             result.completed_seg,
           ),
@@ -3455,18 +3512,18 @@ and complete_item =
           Segment.ptr_eq(ps, item)
           && same_follows(f, follows)
           && Option.equal(Int.equal, l, line) => r
-    /* an untouched item comes back as itself, not as the entry's pieces */
+    /* A copy loaded under the same IDs owns its pieces, including the
+       untouched members inside a module with an unfinished sibling. */
     | Some((ps, f, l, r))
         when
           same_pieces(ps, item)
           && same_follows(f, follows)
-          && Option.equal(Int.equal, l, line) =>
-      phys_equal(r.completed_seg, ps)
-        ? {
-          ...r,
-          completed_seg: item,
-        }
-        : r
+          && Option.equal(Int.equal, l, line) => {
+        ...r,
+        completed_seg:
+          phys_equal(r.completed_seg, ps)
+            ? item : restore_pieces(originals(item), r.completed_seg),
+      }
     | _ =>
       let r = complete_item_uncached(~line, ~sort, ~follows, item);
       Swept.replace(item_cache, key, (item, follows, line, r));
@@ -3541,13 +3598,7 @@ and complete_opened =
 and complete_slices =
     (~line=None, ~sort, items: list(Segment.t)): list(completion_result) => {
   let rec go =
-          (
-            ~first: bool,
-            ~opened: bool,
-            ~line: option(int),
-            acc,
-            units: list(Segment.t),
-          )
+          (~opened: bool, ~line: option(int), acc, units: list(Segment.t))
           : list(completion_result) =>
     switch (units) {
     | [] => List.rev(acc)
@@ -3559,13 +3610,12 @@ and complete_slices =
           : complete_item(~line, ~sort, ~follows, seg);
       let completed_seg =
         strip_edge_grout(
-          ~leading=!first,
+          ~previous=acc,
           ~trailing=List.exists(List.take(rest, 1), ~f=starts_apart),
           ~original=seg,
           r.completed_seg,
         );
       go(
-        ~first=false,
         ~opened=opened || !List.is_empty(Segment.incomplete_tiles(seg)),
         ~line=MemberLines.line_after(~line, seg),
         [
@@ -3578,7 +3628,7 @@ and complete_slices =
         rest,
       );
     };
-  go(~first=true, ~opened=false, ~line, [], units_of(~line, ~sort, items));
+  go(~opened=false, ~line, [], units_of(~line, ~sort, items));
 };
 
 let complete_items = (~sort, seg: Segment.t): completion_result => {

@@ -4558,6 +4558,28 @@ let expect_failure_mentioning =
 let rename_and_path_safety_tests = (
   "AgentTools.RenameAndPathSafety",
   [
+    /* The head is unchanged. Name the parameter whose new spelling
+       would capture the recursive call. */
+    test_case(
+      "the refusal names the changed parameter",
+      `Quick,
+      () => {
+        let src = "let f(x) = f(1) in 0";
+        let reason = {|Not renaming "x" to "f": a use of "f" would refer to this definition instead.|};
+        let f2 = Test_Editing.parse_with_caret("let f(¦x) = f(1) in 0");
+        switch (Test_Editing.perform_one(Rename(None, "f"), f2)) {
+        | Error(CantRename(msg)) => check(string, "F2", reason, msg)
+        | Error(e) => fail(Action.Failure.show(e))
+        | Ok(z) => fail("captured in " ++ render_zipper(z))
+        };
+        switch (run_agent_action(src, Update(Pattern, "f", "f(f)"))) {
+        | Error(Composition_action_failure(msg)) =>
+          check(string, "parameter", reason, msg)
+        | Error(e) => fail(Action.Failure.show(e))
+        | Ok(z) => fail("captured in " ++ render_zipper(z))
+        };
+      },
+    ),
     test_case(
       "sanity: normal rename still works",
       `Quick,

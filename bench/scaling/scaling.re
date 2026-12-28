@@ -164,16 +164,14 @@ let known: list(exception_) = {
     "nested derivations",
   ];
   List.concat([
-    /* A member is looked for among all of its module's: for each item that
-       binds one, for each that is sealed to a signature, and at each use
-       (Mod.add_modval, Ascriptions.seal, Mod.member). */
-    hold(2., Eval, ["module members"]),
     /* A member is looked for among all of its signature's, for each item and
        at each use (Sig.find_value). A use `M.x` also reads the whole signature
        through the path `M`, though it takes one member from it
        (Typ.sig_members), and each name of a member's type is looked for among
        the members before it (Typ.resolved_items). */
     hold(2., Statics, ["module members"]),
+    /* Editing reassembles the signature. With coverage counters it
+       still exceeds the ordinary limit, even at 64 members. */
     hold(2., Edit, ["module members"]),
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Typ.weak_head_normalize). */
@@ -207,13 +205,10 @@ let known: list(exception_) = {
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. The last is there for statics; nesting is measured at
    the other stages by the other nested families. */
-/* "live names" isolates combining uses. The evaluator independently
-   projects its reuse map onto every name at every program point. */
 let statics_only = [
   "nested type holes",
   "nested proof types with types",
   "nested mismatched members",
-  "live names",
 ];
 
 /* Families of which only the evaluation is measured: their text is as long at
@@ -356,18 +351,20 @@ let check_declarations = (~cold, name, n) =>
 
 /* When the uses stay the same, neither half of a value binding needs
    repeating. A module still assembles its members on every walk. */
-let check_bindings = (limit, ~containers=false, ()) => {
+let check_bindings = (limit, ~finish_limit=?, ~containers=false, ()) => {
   let analyses: int =
     Js_of_ocaml.Js.Unsafe.js_expr("globalThis.bindingCalls");
   let finishes: int = Js_of_ocaml.Js.Unsafe.js_expr("globalThis.finishes");
-  let fits = calls =>
+  let finish_limit = Option.value(~default=limit, finish_limit);
+  let fits = (limit, calls) =>
     containers ? calls >= 1 && calls <= limit : calls == limit;
-  if (!fits(analyses) || !fits(finishes)) {
+  if (!fits(limit, analyses) || !fits(finish_limit, finishes)) {
     failwith(
       Printf.sprintf(
-        "expected %s%d binding checks per edit, saw %d analyses and %d finishes",
+        "expected %s%d analyses and %d finishes per edit, saw %d analyses and %d finishes",
         containers ? "at most " : "",
         limit,
+        finish_limit,
         analyses,
         finishes,
       ),
@@ -451,40 +448,70 @@ let measure =
       (cached, eval_info(cached));
     });
   check_declarations(~cold=true, family.name, n);
+  let edit_once = () => {
+    let (syntax_cache, syntax) =
+      count(() => EditorWork.syntax(zipper, cached));
+
+    let caret = point_after(~sub=family.edit_after(n), text);
+    let model: Editor.Model.t = {
+      awaiting_offer: false,
+      root: Exp,
+      state: {
+        zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+        col_target: None,
+      },
+      syntax: syntax_cache,
+    };
+    let model = calculate(~settings, ~is_edited=false, cached, model);
+    skip_uncounted();
+    let (_, unfinished) =
+      count(() => {
+        let model = update(~settings, Insert("("), cached, model);
+        MakeTerm.from_zip_for_sem(model.state.zipper, ~root=Exp);
+      });
+    let (edited, edit) =
+      count(() => {
+        let model = update(~settings, Insert("1"), cached, model);
+        let statics = statics_of(~previous=cached, model.state.zipper);
+        ignore(calculate(~settings, ~is_edited=true, statics, model));
+        statics;
+      });
+    (syntax, model, unfinished, edited, edit);
+  };
   if (List.mem(family.name, statics_only)) {
     [(Statics, statics)];
+  } else if (family.name == "live names") {
+    /* The editor changes y0's definition from x0 to x01. Every x
+       pattern records the uses in its scope, and loses the use of
+       x0. Only y0 needs its definition checked. Leave evaluation out
+       because it projects its own reuse map onto each live name. */
+    let (_, _, _, edited, edit) = edit_once();
+    if (!warmup) {
+      ignore(check_bindings(1, ~finish_limit=n + 1, ()));
+      let x0 =
+        switch (cached.term.term) {
+        | Let(p, _, _) => Pat.rep_id(p)
+        | _ => failwith("scaling: missing x0")
+        };
+      let first = Id.equal(x0);
+      if (List.exists(first, cached.warning_ids)
+          || !List.exists(first, edited.warning_ids)
+          || !
+               List.equal(
+                 Id.equal,
+                 cached.warning_ids,
+                 List.filter(id => !first(id), edited.warning_ids),
+               )) {
+        failwith("scaling: only x0 should become unused");
+      };
+    };
+    [(Statics, statics), (Edit, edit)];
   } else {
     let (state, eval) = count(() => evaluate(info, cached));
     if (List.mem(family.name, eval_only)) {
       [(Eval, eval)];
     } else {
-      let (syntax_cache, syntax) =
-        count(() => EditorWork.syntax(zipper, cached));
-
-      let caret = point_after(~sub=family.edit_after(n), text);
-      let model: Editor.Model.t = {
-        awaiting_offer: false,
-        root: Exp,
-        state: {
-          zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-          col_target: None,
-        },
-        syntax: syntax_cache,
-      };
-      let model = calculate(~settings, ~is_edited=false, cached, model);
-      skip_uncounted();
-      let (_, unfinished) =
-        count(() => {
-          let model = update(~settings, Insert("("), cached, model);
-          MakeTerm.from_zip_for_sem(model.state.zipper, ~root=Exp);
-        });
-      let (edited, edit) =
-        count(() => {
-          let model = update(~settings, Insert("1"), cached, model);
-          let statics = statics_of(~previous=cached, model.state.zipper);
-          ignore(calculate(~settings, ~is_edited=true, statics, model));
-          statics;
-        });
+      let (syntax, model, unfinished, edited, edit) = edit_once();
       /* Only the throwaway warmup also types completion templates. */
       let bindings =
         if (warmup) {
