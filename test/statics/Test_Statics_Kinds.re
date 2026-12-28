@@ -1,11 +1,13 @@
 open Language;
 open Test_Statics_Prelude;
 
-/* An entry agrees with the same entry after one unrolling. No type in an
-   error-free program of hole-free types reduces to a hole. An alias needs its
-   own entries exactly when finding its head demands them. Normalizing
-   preserves the type and a second pass leaves it unchanged. Each circle
-   of entries that need one another's heads has one mark on the circle.
+/* In an error-free program of hole-free types, an entry agrees with the
+   same entry after one unrolling. No type reduces to a hole. Normalization
+   preserves the type and a second pass leaves it unchanged.
+
+   An alias needs its own entries exactly when finding its head demands
+   them. Each circle of entries that need one another's heads has one
+   mark on the circle.
 
    The kinds that statics records of the types in a program (Info.typ_kind).
 
@@ -969,25 +971,32 @@ let normal_form_is_final = (info: Info.typ) => {
   || says(info, "has a normal form that is not final");
 };
 
+let same_type = (ctx, a, b) =>
+  Typ.equal_up_to_aliases(ctx, a, b)
+  && Typ.is_more_precise(ctx, a, b)
+  && Typ.is_more_precise(ctx, b, a);
+
 /* Normalization preserves the type, including under renamed binders. */
 let normalization_preserves_type = (info: Info.typ) => {
   let t = judged(info);
   let normal = Typ.normalize(info.ctx, t);
-  Typ.equal_up_to_aliases(info.ctx, t, normal)
-  && Typ.is_more_precise(info.ctx, t, normal)
-  && Typ.is_more_precise(info.ctx, normal, t)
+  same_type(info.ctx, t, normal)
   || says(info, "changes type under normalization");
 };
 
-let deferred_calls =
+let recursive_arguments =
   Alcotest.test_case(
-    "Filling a slot later preserves its place in a recursive call", `Quick, () =>
+    "Arguments keep their places through deferral and abstraction", `Quick, () =>
     List.iter(
       [
         "type N5(a, b) = (poly c -> N5(Int, _)(Int)) in 0",
         "type F(a, b) = (a, [F(_, _)(Int, _)(Int)]) in 0",
         "type F(a, b) = (b, [(F(_, Int))(Int)]) in 0",
         "type F(a) = abs b -> (a, [F(_)(Int)(Int)]) in 0",
+        "module M1 = { type N2(b) = (poly b, a -> (abs c, b -> N2)(Int, Int)(Int)) } in 0",
+        "type F(t) = [(abs c -> F)(Bool)(Int)] in 0",
+        "type F(t, u) = (t, [(abs x -> F(x, _))(Bool)(Int)]) in 0",
+        "type F(t) = abs u -> (u, [(abs a, b -> F)(_, Int)(Bool)(Int)(u)]) in 0",
       ],
       ~f=src => {
         let m =
@@ -1012,9 +1021,7 @@ let entry_is_entry_of_unrolling = ((ctx, recursive, label)) => {
   let entry = t =>
     Typ.weak_head_normalize(ctx, Typ.temp(ProdProjection(t, label)));
   let (a, b) = (entry(recursive), entry(body));
-  Typ.equal_up_to_aliases(ctx, a, b)
-  && Typ.is_more_precise(ctx, a, b)
-  && Typ.is_more_precise(ctx, b, a)
+  same_type(ctx, a, b)
   || QCheck.Test.fail_reportf(
        "entry_is_entry_of_unrolling: %s versus %s",
        Typ.pretty_print(a),
@@ -1819,7 +1826,7 @@ let tests = (
     from_an_unknown_type,
     recursive_entries,
     recursive_applications,
-    deferred_calls,
+    recursive_arguments,
     deferred_entry,
     check_type_errors(
       "Deferring a slot on a hole is gradual through an unrolling too",
@@ -2242,5 +2249,20 @@ let tests = (
       },
     ),
     extension_is_explained,
+    Alcotest.test_case(
+      "Returning a family through a recursive binder preserves its arguments",
+      `Quick,
+      () => {
+        let (ctx, a, b) =
+          Test_Statics_TypeEquality.pair_of(
+            "type F(t) = [(rec R -> F)(Int)] in type G(t) = [G(Bool)] in let x : (F(Int), G(Int)) = ? in 0",
+          );
+        Alcotest.(check(bool))(
+          "unused argument",
+          true,
+          same_type(ctx, a, b),
+        );
+      },
+    ),
   ],
 );

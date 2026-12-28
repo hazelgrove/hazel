@@ -5733,21 +5733,26 @@ let parameter_matters = (used: usage, i: int): bool =>
    variable [name]. */
 let without_idle_arguments = (~idle: int => bool, name: TyVar.t, ty: t): t => {
   let visits = TypWalk.visits();
-  let rec go = ty =>
-    !List.mem(free_vars(ty), name, ~equal=TyVar.equal)
-      ? ty : TypWalk.visit(visits, ty, () => within(ty))
-  /* A binder of that name hides it, and then it is not free. */
-  and within = ty =>
-    switch (term_of(ty)) {
-    | TypParamAp(_) => fst(call(ty))
-    /* A call is an application. */
-    | _ => TypWalk.map_parts(go, ty)
-    }
-  /* Which positions are idle in the next group of arguments. A deferred
-     slot keeps its place ahead of the parameters of any later groups. */
+  let none = _ => false;
+  let rec go = ty => fst(call(ty))
+  /* Which arguments of the result go to idle slots of [name]. A binder
+     of that name hides it, and then it is not free. */
   and call = (ty: t): (t, int => bool) =>
+    !List.mem(free_vars(ty), name, ~equal=TyVar.equal)
+      ? (ty, none) : TypWalk.visit(visits, ty, () => within(ty))
+  and within = ty =>
     switch (unwrap(strip_wrappers(ty))) {
     | (Var(x), _) when TyVar.equal(x, name) => (ty, idle)
+    /* In (abs c -> F)(Bool)(Int), only Int goes to F. A rec binder
+       takes no arguments of its own. */
+    | (TypAbs(tp, body), rewrap) =>
+      let (body, result) = call(body);
+      let n = List.length(TPat.binders_of(tp));
+      (TypAbs(tp, body) |> rewrap, (i => i >= n && result(i - n)));
+    | (Rec(tp, body), rewrap) =>
+      let (body, result) = call(body);
+      (Rec(tp, body) |> rewrap, result);
+    /* A deferred slot keeps its place ahead of any later groups. */
     | (TypParamAp(fn, arg), rewrap) =>
       let (fn, before) = call(fn);
       let slots = TypDeferral.slots(arg);
@@ -5764,7 +5769,8 @@ let without_idle_arguments = (~idle: int => bool, name: TyVar.t, ty: t): t => {
             ? Unknown(Internal) |> temp : go(slot)
         );
       (TypParamAp(fn, argument_group(slots')) |> rewrap, after);
-    | _ => (go(ty), (_ => false))
+    /* No other form can return the recursive function. */
+    | _ => (TypWalk.map_parts(go, ty), none)
     };
   go(ty);
 };
