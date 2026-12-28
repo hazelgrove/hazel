@@ -183,16 +183,16 @@ let rec hungry_delete = (z: t, seen_linebreak: bool): option(t) =>
 
 /* In quoted text words are runs of letters, marks, digits and underscores.
    Classify a grapheme by its first code point, so the variation selector
-   of a symbol cannot turn it into a letter. Leave both delimiters in place. */
+   of a symbol cannot turn it into a letter. */
 let word_char =
   StringUtil.(unicode_match(unicode_regexp({|^[\p{L}\p{M}\p{N}_]|})));
 
-let text_word_edge = (d: Direction.t, token, pos) => {
-  let chars = Unicode.to_array(token);
+let text_word_edge = (d: Direction.t, content: string, pos: int) => {
+  let chars = Unicode.to_array(content);
   let step = d == Left ? (-1) : 1;
   let rec skip = (words, i) => {
     let j = d == Left ? i - 1 : i;
-    j > 0 && j < Array.length(chars) - 1 && word_char(chars[j]) == words
+    j >= 0 && j < Array.length(chars) && word_char(chars[j]) == words
       ? skip(words, i + step) : i;
   };
   skip(true, skip(false, pos));
@@ -208,15 +208,40 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
     let* token = Zipper.caret_token(z);
     let pos = idx + 1;
     if (Token.is_string_or_comment(token)) {
-      let edge = text_word_edge(d, token, pos);
-      let lo = min(pos, edge);
-      let (before, _) = Token.split_nth(token, lo);
-      let (_, after) = Token.split_nth(token, max(pos, edge));
-      let next = before ++ after;
+      /* Cut the 1-byte ASCII delimiters from each side before segmenting
+         content, so a combining mark after the opener or a Prepend char
+         before the closer is treated as content rather than delimiter. */
+      let (open_d, close_d) = Token.delims(token);
+      let (left_of_caret, right_of_caret) = Token.split_nth(token, pos);
+      let left_content =
+        String.sub(
+          left_of_caret,
+          ~pos=1,
+          ~len=String.length(left_of_caret) - 1,
+        );
+      let right_content =
+        String.sub(
+          right_of_caret,
+          ~pos=0,
+          ~len=String.length(right_of_caret) - 1,
+        );
+      let (kept_left, kept_right) =
+        switch (d) {
+        | Left =>
+          let edge =
+            text_word_edge(Left, left_content, Unicode.length(left_content));
+          (fst(Token.split_nth(left_content, edge)), right_content);
+        | Right =>
+          let edge = text_word_edge(Right, right_content, 0);
+          (left_content, snd(Token.split_nth(right_content, edge)));
+        };
+      let before = open_d ++ kept_left;
+      let next = before ++ kept_right ++ close_d;
       /* Concatenating around the cut can merge adjacent clusters (e.g. a
          Prepend code point joining the closing delimiter), shortening the
          token by one grapheme. */
-      let caret_idx = max(0, min(lo - 1, Token.length(next) - 2));
+      let caret_idx =
+        max(0, min(Token.length(before) - 1, Token.length(next) - 2));
       Insert.replace_shard_inplace(Right, next, z, ~root)
       |> Option.map(~f=Caret.set(Inner(caret_idx)));
     } else {

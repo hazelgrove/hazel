@@ -229,7 +229,79 @@ let cluster_merge_caret_in_bounds =
     },
   );
 
+let delimiter_attached_content =
+  Alcotest.test_case(
+    "word deletion removes content attached to opening or closing delimiter",
+    `Quick,
+    () => {
+      let check_open = (name, delim) => {
+        /* Insert a combining acute accent (U+0301) right after the opening
+           delimiter, then move before the closing delimiter and delete left. */
+        let z =
+          Test_Editing.perform(
+            Zipper.init(),
+            [
+              Insert(delim),
+              Insert("a"),
+              Insert("b"),
+              Insert("c"),
+              Move(Local(Left, ByChar)),
+              Move(Local(Left, ByChar)),
+              Move(Local(Left, ByChar)),
+              Insert("\xcc\x81"),
+              Move(Local(Right, ByChar)),
+              Move(Local(Right, ByChar)),
+            ],
+          );
+        let after =
+          Test_Editing.perform(z, [Destruct(Local(Left, ByToken))]);
+        Alcotest.(check(string))(
+          name,
+          delim ++ "¦" ++ delim,
+          Test_Editing.text_at_caret(after),
+        );
+      };
+      check_open("string with leading combining mark", "\"");
+      check_open("comment with leading combining mark", "#");
+      check_open("quoted label with leading combining mark", "`");
+      /* Prepend char (U+0600) immediately before closing quote: two forward
+         word deletes clear `bc` and then U+0600, keeping the closing quote. */
+      let z_close =
+        Test_Editing.perform(
+          Zipper.init(),
+          [
+            Insert("\""),
+            Insert("a"),
+            Insert("b"),
+            Insert("c"),
+            Insert("\xd8\x80"),
+            Move(Local(Left, ByChar)),
+            Move(Local(Left, ByChar)),
+            Move(Local(Left, ByChar)),
+          ],
+        );
+      let after_close =
+        Test_Editing.perform(
+          z_close,
+          [
+            Destruct(Local(Right, ByToken)),
+            Destruct(Local(Right, ByToken)),
+          ],
+        );
+      Alcotest.(check(string))(
+        "string with trailing prepend character",
+        "\"a¦\"",
+        Test_Editing.text_at_caret(after_close),
+      );
+    },
+  );
+
 let tests = (
   "Editing.DeleteWord",
-  [wrapped_name, cluster_merge_caret_in_bounds, ...law],
+  [
+    wrapped_name,
+    cluster_merge_caret_in_bounds,
+    delimiter_attached_content,
+    ...law,
+  ],
 );
