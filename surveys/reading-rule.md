@@ -1,6 +1,6 @@
 # When the text determines the program
 
-Read against `origin/try/2888-with-2695` at `8f0af62508`. The reference here is the same characters entered one at a time from an empty expression editor. A hole added by the editor is shown as □. Syntax errors and type errors need not mean a delimiter is missing.
+Read against `origin/try/2888-with-2695` at `8f0af62508`. The reference here is the same characters entered one at a time from an empty expression editor unless another root is specified. A hole added by the editor is shown as □. Syntax errors and type errors need not mean a delimiter is missing. Core file references are relative to `src/haz3lcore`.
 
 ## A name vetoes a repair anywhere
 
@@ -114,6 +114,8 @@ A local stopping rule would additionally need to know that no unresolved earlier
 
 I replayed the same keys with individual branches disabled in a temporary build. The unmatched `[` below is deliberate. It makes the whole candidate fail even when the interesting part has all its delimiters.
 
+The two searches have different limits. go_request can retry with all remaining ancestors after an incomplete first candidate (Reassociate.re:603–623). flatten_and_repair tries the siblings, then one more generation each time up to 32, stopping at the first accepted depth (:666–708). Thorough changes when the latter starts. It does not remove its limit.
+
 * **Acceptance matters.** Type `(a)`, insert `(` before `a`. Normally the first opener keeps the only closer and the second waits. Accepting every constructed candidate gives the closer to the second opener and leaves the first waiting. Both have one complete group. Counting complete forms alone misses this. This is the intent of the nested-parens case at Test_Reassociate.re:315. Also, `should_accept_repair` (Reassociate.re:472) checks preserved ids only on a tie, and ids do not identify the old partners.
 * **Request matters even with fallback enabled.** Type `[let a = 1 in a`, insert `let b = ` before `1`, then append ` in c`. With go_request the first `in` closes the inner Let and the second closes the outer. Without it the first closes the outer, the inner waits and the last `in` is a singleton. The normal fallback looks for a multi-token tile missing a left shard. A bare `in` fails that test. Removing just the initial `[` lets the whole pass do this job.
 * **The paste fallback has an independent effect.** Type the two lines below. Insert `let b = ` before `1`, go to the end, toggle the comment off, then paste `x ` at the very start.
@@ -187,5 +189,17 @@ I used temporary tests in `test/Test_Reassociate.re`. The relevant path is Perfo
 * I used `test/Test_Editing.re:46–105` for Insert actions and fresh typing at Exp. Its perform requires a successful edit and reconstructs the semantic term after each action. `test/Reading.re:35` already records the tiles, words, shards and sorts at each position. Two tokens with the same tile id within one reading have the same owner. Across histories compare the owner positions. Across an edit also check actual surviving ids.
 * I reused the forms, movement, offset, selection and projector-enabled actions from `test/Test_TypingOrder.re:154,276–357,849`. Its perform_at can return the input on error, so I checked the sample spelling and verified that a fold really appeared and what was in it. The ordinary Test_Editing settings disable projectors. The temporary command interpreter extended what steps_from at :1029 can express with calls to finish, close_empty_pairs and the two older searches on an intermediate zipper. There is no new generator.
 * I would extend edit_reads_whole (:1302) with these short histories. Its reference is Parser.to_segment (:457). against_whole normalizes hole placement and ids, and some disputes can pass under Misreadings.all after the owner check. The four exceptions explicitly cover empty pairs, meeting words, module items and loose delimiters. Reading.is_loose (:191) also counts standalone delimiter spellings such as `with`. A loose token elsewhere does not excuse every dispute. Test the name in a distant body and change the binder twice. A one-step edit of a complete example misses the history in the proposed bound, too.
-* **Fresh reading.** When direct fresh keys give a finished program, the committed result agrees on text, token boundaries, owners, holes, sorts and term. Establish the expected completeness independently of is_finished, especially for legal names. Check the decision to read separately even when the two answers agree. **Stability.** Call finish again directly on its output and check identity. The existing unsettled check (:1119) tests molding and grout.
-* **Survival.** Track both ends of each unchanged form, its id and attached probes through the entire edit. must_preserve_probes (:1669) excludes paste. For a surviving word check the caret against the letters on either side. For unfinished code check the actual partner positions. **Completion.** Compare the offered program with its materialization before comparing to fresh keys. **Undo.** Compare the next edits on a restored page with the same edits on the original page in a clean process.
+
+### Properties I would test
+
+* **Fresh reading.** When direct fresh keys give a finished program, the committed result agrees on text, token boundaries, owners, holes, sorts and term. Establish the expected completeness independently of is_finished, especially for legal names. Check the decision to read separately even when the two answers agree.
+* **Stability.** Call finish again directly on its output and check identity. The existing unsettled check (:1119) tests molding and grout.
+* **Survival.** Track both ends of each unchanged form, its id and attached probes through the entire edit. must_preserve_probes (:1669) excludes paste. For a surviving word check the caret against the letters on either side. For unfinished code check the actual partner positions.
+* **Completion.** Compare the offered program with its materialization before comparing to fresh keys.
+* **Undo.** Compare the next edits on a restored page with the same edits on the original page in a clean process.
+
+### Checks and limits
+
+The last check of the revised bound used 15 edit histories and 11 standalone readings on unmodified editor code. I removed all temporary tests, instrumentation and trial deletions. This survey adds zero seconds to the quick suite. I read the dispatch paths for the assistant and drag actions without running their browser interfaces. I did no random search or exhaustive enumeration of histories.
+
+On the base sources `dune build @check`, `make fmt`, `make ci-check` and `make ci-test-quick` passed. The four quick shards ran 10,311 tests and skipped 20. `make ci-test-perf` failed two of 29 tests, also recorded in `finish/2888-judge` at `f86977d6b4`. Deleting a delimiter in 900 lines searched 6,325 pieces against 929. A string broken by a linebreak in 20 lines remolded 86 tiles against 56.
