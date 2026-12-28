@@ -221,13 +221,15 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
     |> Option.exists(~f=(i: Info.exp) =>
          Typ.is_unknown(Typ.weak_head_normalize(i.typ_ctx, i.syn_ty))
        );
-  let reads = info =>
-    List.exists(Info.ancestors_of(info), ~f=id =>
+  let reads = info => {
+    let ancestors = Info.ancestors_of(info);
+    let under = id => List.mem(ancestors, id, ~equal=Id.equal);
+    List.exists(ancestors, ~f=id =>
       switch (Statics.Map.lookup(id, m)) {
       | Some(InfoExp({ user_term: { term: Dot(e, label), _ }, _ })) =>
         Id.equal(Info.id_of(info), Label.rep_id(label)) && unknown(e)
-      | Some(InfoExp({ user_term: { term: Asc(e, _), _ }, _ })) =>
-        unknown(e)
+      | Some(InfoExp({ user_term: { term: Asc(e, ty), _ }, _ })) =>
+        under(Typ.rep_id(ty)) && unknown(e)
       | Some(InfoPat({ user_term: { term: Tuple(_), _ }, ana, ctx, _ })) =>
         Typ.is_unknown(Typ.weak_head_normalize(ctx, ana))
       | Some(
@@ -240,7 +242,9 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
         ) =>
         switch (Statics.custom_statics_of_head(ctx, fn)) {
         | Some(SelectLabels | OmitLabels | ProjectLabels | GroupByLabel) =>
-          unknown(TupleEntry.value(first))
+          !under(Exp.rep_id(fn))
+          && !under(Exp.rep_id(TupleEntry.value(first)))
+          && unknown(TupleEntry.value(first))
         | Some(ToLvs | OmitAllLabels)
         | None => false
         }
@@ -248,6 +252,7 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
       | _ => false
       }
     );
+  };
   let matches = x => String.equal(x, old) || String.equal(x, by);
   Id.Map.existsi(m, ~f=(~key as _, ~data as info) =>
     switch (info) {
@@ -258,6 +263,8 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
       && reads(info)
     | InfoSig({ user_term: { term: SigLet(p), _ }, _ }) =>
       List.exists(Pat.bound_vars(p), ~f=matches) && reads(info)
+    | InfoSig({ user_term: { term: SigModule(mp), _ }, _ }) =>
+      Option.exists(MPat.name(mp), ~f=matches) && reads(info)
     /* A tuple's or pattern's written label has its own InfoLabel. */
     | _ => false
     }
@@ -377,7 +384,9 @@ let member_refusal =
                : hidden(kind, by)
                    ? None
                    : Some("the module would gain a member \"" ++ by ++ "\".");
-           } else if (!kind && uncertain_read(m, old, by)) {
+           } else if (!kind
+                      && !(hidden(kind, old) && hidden(kind, by))
+                      && uncertain_read(m, old, by)) {
              Some(
                "a label on a value of unknown type may refer to this member.",
              );
