@@ -502,6 +502,19 @@ let is_right_convex = (p: Piece.t): bool =>
   | _ => false
   };
 
+/* A numeric sign hugs its digits in both layouts. Two signs must
+   stay apart, since together they can form a single operator. */
+let signed_number = (left: Piece.t, right: Piece.t) =>
+  switch (left, right) {
+  | (
+      Tile({ form: Form.Compound(UnaryMinus), _ }),
+      Tile({ form: Form.Tok(n), _ }),
+    ) =>
+    !Token.begins_with_potential_operator(n)
+    && (Token.is_int(n) || Token.is_float(n))
+  | _ => false
+  };
+
 /* Split pieces at the next case rule tile */
 let split_at_next_rule =
     (pieces: list(Piece.t)): (list(Piece.t), list(Piece.t)) => {
@@ -1258,16 +1271,7 @@ and seg_loop =
   | [Tile(t), ...rest] when !List.is_empty(t.children) =>
     seg_finish(acc_rev, build_tile_doc(s, t, rest))
 
-  /* The sign hugs the digits in a number. Keep the usual spacing before
-     another sign, since two adjacent minuses form a single operator. */
-  | [
-      Tile({ form: Form.Compound(UnaryMinus), _ }) as minus,
-      Tile({ form: Form.Tok(n), _ }) as number,
-      ...rest,
-    ]
-      when
-        !Token.begins_with_potential_operator(n)
-        && (Token.is_int(n) || Token.is_float(n)) =>
+  | [minus, number, ...rest] when signed_number(minus, number) =>
     seg_loop(s, [piece_doc(minus), ...acc_rev], [number, ...rest])
 
   /* Single-token prefix (leading +): keep attached via Space */
@@ -1585,10 +1589,39 @@ let spaced = (prev: Piece.t, next: Piece.t): bool =>
     || Piece.is_semi(next)
     || Piece.is_dot(next)
     || Piece.is_dot(prev)
+    || signed_number(prev, next)
     /* applied to what is in the brackets */
     || is_right_convex(prev)
     && is_paren_or_bracket(next)
   );
+
+/* Prettify leaves a projector's syntax as written. The drawer prints
+   the invocation, so join its lines without respacing the code inside. */
+let rec join_projected_lines = (p: Piece.t): Piece.t => {
+  incr(layout_visits);
+  switch (p) {
+  | Tile(t) =>
+    let rec join = (acc, pieces) =>
+      switch (pieces) {
+      | [] => List.rev(acc)
+      | [w, ...rest] when Piece.is_linebreak(w) =>
+        let space = Piece.secondary(Secondary.mk_space(Piece.id(w)));
+        join(
+          [space, ...List.drop_while(acc, ~f=Piece.is_whitespace)],
+          List.drop_while(rest, ~f=Piece.is_whitespace),
+        );
+      | [item, ...rest] => join([join_projected_lines(item), ...acc], rest)
+      };
+    Tile(Tile.map_children(join([]), t));
+  | Projector(pr) =>
+    Projector({
+      ...pr,
+      syntax: join_projected_lines(pr.syntax),
+    })
+  | Grout(_)
+  | Secondary(_) => p
+  };
+};
 
 /* The segment as prettify gives it where nothing has to break, and with a
    space for each break it always makes. One walk, as nothing has to be fitted:
@@ -1632,12 +1665,10 @@ and tile_on_one_line = (p: Piece.t): Piece.t => {
       ...t,
       children: List.map(t.children, ~f=child),
     });
-  /* Printer expands a projector back into its invocation, including the
-     syntax it wraps. Its line breaks must be flattened too. */
   | Projector(pr) =>
     Projector({
       ...pr,
-      syntax: tile_on_one_line(pr.syntax),
+      syntax: join_projected_lines(pr.syntax),
     })
   | Tile({ children: [], _ })
   | Grout(_)

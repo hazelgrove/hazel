@@ -211,8 +211,8 @@ let edits = (~steps=8, starts) =>
     )
   );
 
-let edits_of = (programs: array(string)) =>
-  edits(QCheck.int_bound(Array.length(programs) - 1));
+let edits_of = (~steps=?, programs: array(string)) =>
+  edits(~steps?, QCheck.int_bound(Array.length(programs) - 1));
 
 /* Choose the starting caret with the same token move as Move.go.
    No selection or edit yet. Going through [apply] here would compute
@@ -305,6 +305,9 @@ let drawer_programs =
             | 0 => "{ " ++ calls ++ "; let x = 2 }"
             | 1 => "module M = { let n = " ++ calls ++ " } in M.n"
             | 2 => "let n = " ++ calls ++ " in test n == n end; (n, n + 1)"
+            | 3 => "let n = " ++ calls ++ " in\n[n, n + 1]"
+            | 4 => "let n = " ++ calls ++ " in\nn < 2"
+            | 5 => "let n = " ++ calls ++ " in\nif n < 2 then \"a\" else \"b\""
             | _ => calls
             };
           switch (prefix) {
@@ -314,7 +317,7 @@ let drawer_programs =
           | _ => body
           };
         },
-        triple(drawer_calls, int_bound(5), int_bound(7)),
+        triple(drawer_calls, int_bound(5), int_bound(10)),
       )
     ),
   );

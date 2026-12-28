@@ -106,7 +106,7 @@ let pending_shift = (el: Js.t(Dom_html.element)): float =>
   };
 
 let read_size = (el: Js.t(Dom_html.element)): (float, float) => {
-  let rect = el##getBoundingClientRect;
+  let rect = Util.AfterLayout.bounds(el);
   (Js.to_float(rect##.width), Js.to_float(rect##.height));
 };
 

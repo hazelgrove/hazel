@@ -538,7 +538,8 @@ let all: list(t) = [
       repeat(n, i => Printf.sprintf("let x%d = %s in\n", i, lit(i)))
       ++ repeat(n, i => Printf.sprintf("let y%d = x%d in\n", i, i))
       ++ "y0",
-    edit_after: middle_lit,
+    /* Replacing the use of x0 by x01 leaves x0 unused. */
+    edit_after: _ => "let y0 = x0",
     largest: 64,
     by_typing: false,
     probed: false,

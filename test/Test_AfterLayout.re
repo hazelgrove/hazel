@@ -60,6 +60,94 @@ let ordering = () => {
   check(list(string), "no deliveries left", [], events^);
 };
 
+/* Two clients see one box. Each later batch sees the position that
+   the previous batch left, through the scroll and into the next pass. */
+let fresh_bounds = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({x:1,reads:0,getBoundingClientRect(){
+        ++this.reads;return {left:this.x}
+      }})|},
+    );
+  let observed = ref([]);
+  let see = () => {
+    let r = AfterLayout.bounds(el);
+    observed := [Js.Unsafe.get(r, "left"), ...observed^];
+  };
+  let read = () => {
+    see();
+    () => ();
+  };
+  let move = x => Js.Unsafe.set(el, "x", x);
+  let phase = (kind, x) => {
+    AfterLayout.prepare(
+      kind,
+      () => {
+        see();
+        () => move(x);
+      },
+      (),
+    );
+    AfterLayout.prepare(kind, read, ());
+  };
+  phase(Place, 2);
+  phase(Compensate, 3);
+  AfterLayout.scroll(
+    () => {
+      see();
+      move(4);
+    },
+    (),
+  );
+  AfterLayout.schedule(read);
+  layout();
+  move(5);
+  AfterLayout.schedule(read);
+  layout();
+  check(
+    list(float(0.)),
+    "fresh after writes",
+    [5., 4., 3., 2., 2., 1., 1.],
+    observed^,
+  );
+  check(
+    int,
+    "once in each batch and once in the scroll",
+    5,
+    Js.Unsafe.get(el, "reads"),
+  );
+};
+
+/* Constant-size elements report once per observation, independently of the root. */
+let initial_reports = () => {
+  let el = Js.Unsafe.eval_string("({constantSize:true})");
+  let resized = [Js.Unsafe.inject(el)];
+  let calls = ref(0);
+  let watcher =
+    AfterLayout.watcher(
+      Place,
+      els => {
+        calls := calls^ + List.length(els);
+        () => ();
+      },
+    );
+  let frame = () => {
+    AfterLayout.schedule(((), ()) => ());
+    layout(~resized, ());
+  };
+  AfterLayout.watch(watcher, el);
+  frame();
+  check(int, "first report", 1, calls^);
+  AfterLayout.watch(watcher, el);
+  frame();
+  check(int, "same observation", 1, calls^);
+  AfterLayout.unwatch(watcher, el);
+  AfterLayout.watch(watcher, el);
+  frame();
+  AfterLayout.unwatch(watcher, el);
+  check(int, "fresh observation", 2, calls^);
+};
+
 /* One client's exception must not cost the others their turn, in this
    frame or in the next. */
 let failures = () => {
@@ -125,10 +213,12 @@ let make_box: Js.Unsafe.any =
   Js.Unsafe.eval_string(
     {|((right, bottom) => {
       const box = {clientWidth: 640, present:true, log:'', props:{}};
-      const element = rect => ({getBoundingClientRect() {box.log+='R'; return rect}});
-      const editor=element({left:20,top:10,right:500});
-      const offside=element({right,bottom});
-      const stripe=element({left:30,right:500,bottom:80});
+      const element = (name,rect) => ({getBoundingClientRect() {
+        box.log += name; return rect
+      }});
+      const editor=element("E",{left:20,top:10,right:500});
+      const offside=element('O',{right,bottom});
+      const stripe=element('S',{left:30,right:500,bottom:80});
       box.style={
         getPropertyValue: k => box.props[k] || '',
         setProperty(k,v) {box.log+='W'; box.props[k]=v}
@@ -216,12 +306,31 @@ let box_size = () => {
         "470.00px",
         prop(b, "stripe-width"),
       );
-      check(
-        bool,
-        "no stripe read after a write",
-        false,
-        String.is_substring(trace(a), ~substring="WR"),
-      );
+      /* E is the editor, O the display, S its stripe. The same three
+         bounds serve sizing the editor and sizing the stripe. */
+      let once = box => {
+        let reads =
+          List.take_while(String.to_list(trace(box)), ~f=c =>
+            !Char.equal(c, 'W')
+          );
+        check(
+          string,
+          "one read per element before writing",
+          "EOS",
+          String.of_char_list(List.sort(reads, ~compare=Char.compare)),
+        );
+        check(
+          bool,
+          "all reads precede writes",
+          true,
+          List.for_all(
+            List.drop(String.to_list(trace(box)), List.length(reads)),
+            ~f=Char.equal('W'),
+          ),
+        );
+      };
+      once(a);
+      once(b);
       Js.Unsafe.set(a, "present", Js._false);
       Js.Unsafe.set(b, "log", Js.string(""));
       Web.ScrollWidth.fit_code_boxes();
@@ -348,8 +457,20 @@ let probes = () => {
         3,
         reads(),
       );
+      Js.Unsafe.set(container, "ends", Js.string("5,16"));
+      Js.Unsafe.set(el, "height", 40);
+      update_probes();
+      layout(~resized, ());
+      check(int, "first visible frame measures the display", 4, reads());
+      check(
+        string,
+        "first visible frame clears the long line",
+        "180.0px",
+        left(),
+      );
       Js.Unsafe.set(el, "isConnected", Js._false);
       update_probes();
+      check(int, "visible subscription released", 0, count());
     },
   );
 };
@@ -406,6 +527,25 @@ let overlapping = () => {
         ["150.0px", "150.0px", "90.0px"],
         positions(),
       );
+      /* Allow up to a fifth of a row for the edge of a card. Exactly
+         four pixels in a twenty-pixel row still belongs to the row above. */
+      let boundary = (h, expected) => {
+        Js.Unsafe.set(top, "height", h);
+        layout(~resized=[top], ());
+        check(
+          list(string),
+          Printf.sprintf("top display at %.2fpx", h),
+          expected,
+          positions(),
+        );
+      };
+      let two = ["90.0px", "150.0px", "90.0px"];
+      let three = ["150.0px", "150.0px", "90.0px"];
+      boundary(43.99, two);
+      boundary(44., two);
+      boundary(44.01, three);
+      boundary(24., ["90.0px", "90.0px", "90.0px"]);
+      boundary(24.01, two);
       live := false;
       List.iter(els, ~f=el => Js.Unsafe.set(el, "isConnected", Js._false));
       update_probes();
@@ -458,7 +598,8 @@ let sample_step = () => {
         box.getElementsByClassName=c.getElementsByClassName;
         c.ends="13,120";
         delete data.flip;
-        display.getBoundingClientRect=sample.getBoundingClientRect=()=>{
+        display.getBoundingClientRect=sample.getBoundingClientRect=function(){
+          if(this===display) this.reads++;
           const left=x()-box.scrollLeft;
           return {left,right:left+40,top:top(),bottom:top()+display.height,
                   width:40,height:display.height}
@@ -503,6 +644,7 @@ let sample_step = () => {
     );
     let reads: int = Js.Unsafe.get(prop("code"), "reads");
     let bar_reads: int = Js.Unsafe.get(prop("bar"), "reads");
+    let display_reads: int = Js.Unsafe.get(display, "reads");
     let left: float = Js.Unsafe.get(prop("box"), "scrollLeft");
     Js.Unsafe.set(display, "height", height);
     Js.Unsafe.set(prop("code"), "shift", shift);
@@ -528,6 +670,12 @@ let sample_step = () => {
       Js.Unsafe.get(prop("box"), "scrollLeft"),
     );
     layout(~resized=[display, prop("bar")], ());
+    check(
+      int,
+      "placement and scroll width share the display bounds",
+      display_reads + 1,
+      Js.Unsafe.get(display, "reads"),
+    );
     check(
       int,
       "bar measured once",
@@ -620,6 +768,26 @@ let sample_step = () => {
   update_probes();
 };
 
+/* Heights known to occupy n rows, including both sides of the edge
+   allowance. A frame resizes an existing box, even after hiding it. */
+let display_size = (el, first, targeted, h, width) => {
+  let was =
+    if (first) {
+      (-1);
+    } else {
+      Js.Unsafe.get(el, "w");
+    };
+  let rows = targeted && h == 0 && was == 0 ? 1 : h;
+  let width = rows == 0 ? 0 : width + 1;
+  let width = targeted && width == was ? width + 1 : width;
+  let height =
+    rows == 0
+      ? 0.
+      : float_of_int(20 * rows)
+        +. [|(-15.99), (-8.5), 0., 3.99, 4.|][width mod 5];
+  (rows, width, height);
+};
+
 /* Change line ends, origins and display sizes across frames. Compare
    every mounted display to a fresh twin. Also check the geometry itself,
    so an error shared by both solves cannot hide behind cache parity. */
@@ -675,7 +843,8 @@ let display_law =
       let frames_ok = () =>
         List.for_all(
           frames,
-          ~f=((changed, height, width, ends)) => {
+          ~f=((choice, height, width, ends)) => {
+            let changed = choice mod List.length(kept);
             let next = create();
             let fresh = elements(next);
             containers := [mounted, next];
@@ -689,20 +858,26 @@ let display_law =
               List.mapi(
                 displays,
                 ~f=(i, (row, origin, initial_width, h)) => {
-                  let n = i == changed ? height : h;
-                  let origin = i == changed ? 0 : origin;
-                  let w =
-                    n == 0 ? 0 : 1 + (i == changed ? width : initial_width);
-                  /* Draw a range of heights that clearly reach row n. Stay
-                     away from the small tolerance for borders and shadows. */
-                  let height_px = n * 20 - w mod 14;
                   let a = List.nth_exn(kept, i);
                   let b = List.nth_exn(fresh, i);
                   let reads: int = Js.Unsafe.get(a, "reads");
+                  let target = i == changed;
+                  let origin = target ? 0 : origin;
+                  let (n, w, height_px) =
+                    display_size(
+                      a,
+                      reads == 0,
+                      target,
+                      target ? height : h,
+                      target ? width : initial_width,
+                    );
                   let changed =
                     reads == 0
-                    || !Int.equal(Js.Unsafe.get(a, "h"), height_px)
+                    || !Float.equal(Js.Unsafe.get(a, "h"), height_px)
                     || !Int.equal(Js.Unsafe.get(a, "w"), w);
+                  if (target && !changed) {
+                    QCheck.Test.fail_report("no resize in this frame");
+                  };
                   if (changed && (n > 0 || reads > 0)) {
                     reports := [a, ...reports^];
                   };
@@ -786,13 +961,14 @@ let display_law =
 let drawer = () => {
   let el =
     Js.Unsafe.eval_string(
-      {|({isConnected:true,height:50,getBoundingClientRect(){return {height:this.height}}})|},
+      {|({isConnected:true,height:50,reads:0,getBoundingClientRect(){++this.reads;return {height:this.height}}})|},
     );
   let writes = ref([]);
   Web.Drawer.watch(
     ~height=25.,
+    ~content=Proofs([Id.mk()]),
     ~report=
-      n => {
+      (_, n) => {
         writes := [n, ...writes^];
         Ui_effect.Ignore;
       },
@@ -804,6 +980,9 @@ let drawer = () => {
       Place,
       () => {
         let prior = writes^;
+        /* Reserving room for this drawer uses the same rectangle. */
+        let box = AfterLayout.bounds(el);
+        check(int, "box height", n, Js.Unsafe.get(box, "height"));
         () =>
           check(
             int,
@@ -822,6 +1001,83 @@ let drawer = () => {
   Web.Drawer.unwatch(el);
   layout(~resized=[Js.Unsafe.inject(el)], ());
   check(list(int), "grow, shrink and detach", [1, 4, 2], writes^);
+  check(int, "one read per live drawer size", 3, Js.Unsafe.get(el, "reads"));
+};
+
+/* Switching samples in one box must measure the new owner even at the same size. */
+let change_owner = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,constantSize:true,getBoundingClientRect(){return {height:75}}})|},
+    );
+  let id = Id.mk();
+  let writes = ref([]);
+  let show = opened => {
+    let content =
+      Haz3lcore.CachedSyntax.Steps({
+        probe_id: id,
+        stack: [],
+        opened: Some(opened),
+      });
+    Web.Drawer.watch(
+      ~content,
+      ~height=25.,
+      ~report=
+        (key, n) => {
+          check(
+            bool,
+            "correct sample",
+            true,
+            Haz3lcore.CachedSyntax.equal_content(key, content),
+          );
+          writes := [(opened, n), ...writes^];
+          Ui_effect.Ignore;
+        },
+      el,
+    );
+    layout(~resized=[Js.Unsafe.inject(el)], ());
+  };
+  show(1);
+  show(1);
+  show(2);
+  Web.Drawer.unwatch(el);
+  check(
+    list(pair(int, int)),
+    "one height per call",
+    [(2, 3), (1, 3)],
+    writes^,
+  );
+};
+
+/* Two font changes, a resize and a detach before paint leave only live measurements. */
+let change_height = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,getBoundingClientRect(){return {height:75}}})|},
+    );
+  let content = Haz3lcore.CachedSyntax.Proofs([Id.mk()]);
+  let writes = ref([]);
+  let watch = height =>
+    Web.Drawer.watch(
+      ~content,
+      ~height,
+      ~report=
+        (_, n) => {
+          writes := [n, ...writes^];
+          Ui_effect.Ignore;
+        },
+      el,
+    );
+  let frame = () => layout(~resized=[Js.Unsafe.inject(el)], ());
+  watch(25.);
+  frame();
+  watch(20.);
+  watch(15.);
+  frame();
+  watch(30.);
+  Web.Drawer.unwatch(el);
+  frame();
+  check(list(int), "one height per frame", [5, 3], writes^);
 };
 
 let tests = (
@@ -832,8 +1088,11 @@ let tests = (
       `Quick,
       ordering,
     ),
+    test_case("first reports are per element", `Quick, initial_reports),
     test_case("an exception stays with its client", `Quick, failures),
     test_case("drawer height follows resize", `Quick, drawer),
+    test_case("same size, new sample", `Quick, change_owner),
+    test_case("latest drawer font in one pass", `Quick, change_height),
     test_case("code boxes own their measurements", `Quick, box_size),
     test_case(
       "follow the placed sample before painting its menu",
@@ -847,5 +1106,6 @@ let tests = (
       probes,
     ),
   ]
-  @ display_law,
+  @ display_law
+  @ [test_case("bounds shared until the next write", `Quick, fresh_bounds)],
 );

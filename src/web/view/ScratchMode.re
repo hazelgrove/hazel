@@ -613,12 +613,12 @@ module Persist = {
             )
           );
         let with_view = (stack, agent, outline): Scratchpad.t => {
-          let editor = CellStack.keep_zoom(stack, editor);
+          let (stack, editor) = CellStack.keep_view(stack, editor);
           {
             ...s,
             kind:
               Code({
-                stack: CellStack.follow(stack, editor.editor.editor),
+                stack,
                 editor,
                 agent,
                 outline,
@@ -1022,12 +1022,18 @@ module Update = {
             settings,
             schedule_agent,
           );
+        let edited = editor.is_edit;
         let* editor = editor;
+        /* Its edits need not be where the user is looking. */
+        let (stack, editor) =
+          edited
+            ? CellStack.keep_view(~rows=true, code.stack, editor)
+            : (code.stack, CellStack.keep_zoom(code.stack, editor));
         {
           ...code,
           agent,
-          /* its edits need not be where the user is looking */
-          editor: CellStack.keep_zoom(code.stack, editor),
+          stack,
+          editor,
         };
       })
     | CellAction(a) =>
@@ -1041,20 +1047,14 @@ module Update = {
           };
         let* editor =
           CellEditor.Update.update(~settings, ~mode=Editable, a, code.editor);
-        let editor =
+        let (stack, editor) =
           switch (a) {
           | MainEditor(Perform(EditEntries(_))) =>
-            CellStack.keep_zoom(code.stack, editor)
+            CellStack.keep_view(~rows=true, code.stack, editor)
+          /* A resize is quiet. The worker won't refresh the copies. */
+          | DrawerRows(_) => (CellStack.refresh(code.stack, editor), editor)
           | MainEditor(_)
-          | ResultAction(_)
-          | DrawerRows(_) => editor
-          };
-        /* A resize is quiet. The worker won't refresh the copies. */
-        let stack =
-          switch (a) {
-          | DrawerRows(_) => CellStack.refresh(code.stack, editor)
-          | MainEditor(_)
-          | ResultAction(_) => code.stack
+          | ResultAction(_) => (code.stack, editor)
           };
         {
           ...code,

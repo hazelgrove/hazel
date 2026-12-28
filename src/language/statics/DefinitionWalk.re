@@ -91,9 +91,15 @@ type pass = {
 /* Keep only a complete analysis at an item boundary. A container
    delegates to its items. An intermediate type-only pass publishes
    nothing, even for an inner definition. */
-let has_items = e => Exp.is_module(e) || Option.is_some(Exp.item_rest(e));
+let has_items = e => {
+  let body = Exp.definition_body(e);
+  Exp.is_module(body) || Option.is_some(Exp.item_rest(body));
+};
 let standalone = (~only_type, pass, def) =>
-  only_type || has_items(def) ? None : pass;
+  switch (pass) {
+  | Some(_) when !only_type && !has_items(def) => pass
+  | _ => None
+  };
 
 /* Consecutive items share the whole ancestor list but its head. */
 let same_parents = (pass, old, now) => {

@@ -334,7 +334,15 @@ module Update = {
   };
 
   let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
+    /* The check can add automatic probes after the result has arrived.
+       SlideCheck will request their samples. Until then the missing lines
+       say nothing about which probes ran or which one should get focus. */
     Haz3lcore.CachedStatics.outdated(editor.statics)
+    || Option.is_some(editor.statics.relations)
+    && Haz3lcore.CachedStatics.probes_differ(
+         editor.editor.state.zipper,
+         editor.statics,
+       )
       ? Unsettled : EvalResult.Model.run(result);
 
   let calculate =
@@ -599,6 +607,7 @@ module View = {
           : None
       );
     let steps_inject = a => inject(ResultAction(a));
+    let report = (key, n) => inject(DrawerRows(key, n));
     let syntax = model.editor.editor.syntax;
     let drawer = id =>
       switch (syntax.drawers.steps, model.result.probe_steps) {
@@ -640,7 +649,8 @@ module View = {
         Some(
           Drawer.view(
             ~globals,
-            ~report=n => inject(DrawerRows(Steps(span), n)),
+            ~content=Steps(span),
+            ~report,
             ~cls="steps-drawer",
             node,
           ),
@@ -674,7 +684,8 @@ module View = {
                  id,
                  Drawer.view(
                    ~globals,
-                   ~report=n => inject(DrawerRows(Proofs(group), n)),
+                   ~content=Proofs(group),
+                   ~report,
                    ~cls="proof-drawer",
                    Virtual_dom.Vdom.Node.div(views),
                  ),

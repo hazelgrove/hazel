@@ -794,6 +794,7 @@ module Loop = {
   let with_client =
       (
         ~transmit=(send, request) => send(request),
+        ~dispatch=send => send(),
         ~before=_ => (),
         ~order=Fn.id,
         f: (~receive: unit => unit) => unit,
@@ -802,10 +803,12 @@ module Loop = {
       let set_on_request = value =>
         Js.Unsafe.set(Js.Unsafe.global, "on_worker_request", value);
       let on_request = (_, message) => {
-        switch (WorkerServer.Active.decode_request(message)) {
-        | Cancel(_) as msg => post(msg)
-        | Evaluate(request) => transmit(r => post(Evaluate(r)), request)
-        };
+        dispatch(() =>
+          switch (WorkerServer.Active.decode_request(message)) {
+          | Cancel(_) as msg => post(msg)
+          | Evaluate(request) => transmit(r => post(Evaluate(r)), request)
+          }
+        );
       };
       set_on_request(Js.Unsafe.inject(Js.wrap_callback(on_request)));
       let receive = () =>
