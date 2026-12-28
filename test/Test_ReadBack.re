@@ -913,12 +913,22 @@ let invalid_input_tests = (
         );
       },
     ),
-    test_case("A list in a type hole reprints as a list of a tuple", `Slow, () =>
-      check(
-        option(string),
-        "reprint",
-        Some("x:(b || [(1, 2)])"),
-        reprint("x:(b || [1, 2])"),
+    /* Here [1, 2] has a single item, a pair in a type hole. The
+       brackets already group the pair. Keep any parentheses the
+       programmer supplied and check that the pair still reads back. */
+    test_case(
+      "A list in a type hole keeps the grouping of its tuple", `Slow, () =>
+      List.iter(
+        ["x:(b || [1, 2])", "x:(b || [(1, 2)])"],
+        ~f=text => {
+          check_reprint((text, text));
+          check(
+            bool,
+            text,
+            true,
+            print_reads_back(Option.value_exn(Typed.read(text))),
+          );
+        },
       )
     ),
     test_case(
