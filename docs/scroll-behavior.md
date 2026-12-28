@@ -1,6 +1,6 @@
 # Scroll Behavior
 
-Last updated 2026-12-22
+Last updated 2026-12-28
 
 ## The Problem
 
@@ -35,9 +35,12 @@ A probe drawer that opens, closes or changes height moves the code below it.
 `RefractorShift` scrolls `#main` so that the caret, or the probe that has the
 keyboard, stays where it was on screen. The browser's own scroll anchoring may
 already have done so (Chromium and Firefox have it, Safari doesn't), so it
-measures where that stood before the render and after it, and scrolls by what
-is left of the difference. If all the code was in view before the render, it
-stays where it was instead, so that its first line does not scroll away.
+measures the position before the first drawer change and again after layout.
+Several renders can precede one paint. Only the net movement counts, even if
+a drawer opens and closes again. Switching editors cancels a pending correction.
+The page scrolls by the part the browser has left uncompensated. If all the
+code still fits where it started, it stays there so that its first line
+does not scroll away.
 
 A step taken or undone in a drawer's stepper moves no caret. It scrolls the
 newest step into view (`Updated.NewStep`, read in `Main.re`).
