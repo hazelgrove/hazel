@@ -1998,13 +1998,16 @@ let repeated_constructor =
     )
   );
 
-/* A partial application takes `?` while the program does not say yet what label
-   its function's argument has. */
-let label_not_known_yet =
+let partial_application_labels =
   Alcotest.(
-    test_case("a partial application at a label not known yet", `Quick, () =>
+    test_case("the remaining input of a partial application", `Quick, () =>
       List.iter(
         [
+          /* Alignment puts the inferred label on the vacant slot. The
+             cast on the partial application says which input it takes. */
+          "let f : (a=Int,b=Bool) -> Int = ? in (f(_,b=true) : (a=Int) -> Int)",
+          "let f : (a=Int,b=Bool) -> Int = ? in (f(1,_) : (b=Bool) -> Int)",
+          /* With a label still unknown the partial application takes `?`. */
           "type T(a) = + C((?=a, Bool)) in let c : T(Int) = C(1, true) in C(_, true)",
           "type T = + C((?=Int, Bool)) in C(_, true)",
           "let f : (?=Int, Bool) -> Int = ? in f(_, true)",
@@ -2146,7 +2149,7 @@ let tests = (
     lifted_value_under_poly,
     missing_cast_in_fixpoint,
     label_from_the_type,
-    label_not_known_yet,
+    partial_application_labels,
     labels_of_the_type_only,
     repeated_constructor,
     slides(
