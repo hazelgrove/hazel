@@ -207,25 +207,31 @@ let select_all_law =
     },
   );
 
-/* `{let }y = 1 in y`: the braces cut the `let` off from its `=` and `in`. Not
-   by Test_Editing.perform, which makes the term: that fails for this program. */
+/* Wrapping a keyword leaves its other delimiters outside the wrapper.
+   Each edit, including Select All, must still yield a term. */
 let select_all_crossing = () => {
-  let z =
-    List.fold(
-      [
-        Action.Select(Resize(Local(Left, ByToken))),
-        Select(Resize(Local(Left, ByToken))),
-        Insert("{"),
-      ],
-      ~init=
-        Test_Editing.perform(
-          Zipper.init(),
-          Test_Editing.mk("let ¦y = 1 in y"),
-        ),
-      ~f=Test_RoundtripFuzz.apply,
-    );
-  Alcotest.(check(string))("program", "{let }y = 1 in y", text(z));
-  Alcotest.(check(bool))("as walked", true, all_is_walked(z));
+  let wrap = (keyword, rest, left, right) => {
+    let z =
+      Test_Editing.perform(
+        Zipper.init(),
+        Test_Editing.mk(keyword ++ " ¦" ++ rest)
+        @ [
+          Action.Select(Resize(Local(Left, ByToken))),
+          Select(Resize(Local(Left, ByToken))),
+          Insert(left),
+        ],
+      );
+    let whole = left ++ keyword ++ " " ++ right ++ rest;
+    Alcotest.(check(string))("wrapped", whole, text(z));
+    Alcotest.(check(bool))("as walked", true, all_is_walked(z));
+    let selected = Test_Editing.perform(z, [Select(All)]);
+    Alcotest.(check(string))("after Select All", whole, text(selected));
+  };
+  wrap("let", "y = 1 in y", "{", "}");
+  wrap("let", "x = 0 in x", "(", ")");
+  wrap("if", "x then 1 else 0", "[", "]");
+  wrap("type", "t = Int in 0", "{", "}");
+  wrap("module", "M = {} in 0", "(", ")");
 };
 
 /* A selection that already reaches the start, made by going left. */

@@ -1240,11 +1240,24 @@ let row_events = () => {
   );
 };
 
-let move_up =
+/* Read the mounted sibling order in the direction of the move. The
+   leading chosen row must advance one place and take the others along. */
+let advances = (~key, ~order, ~selected, ~actual) => {
+  let first = List.hd_exn(selected);
+  let index =
+    List.findi_exn(order, ~f=(_, id) => Id.equal(id, first)) |> fst;
+  let others =
+    List.filter(order, ~f=id => !List.mem(selected, id, ~equal=Id.equal));
+  let (before, after) = List.split_n(others, index - 1);
+  List.equal(Id.equal, before @ selected @ after, actual)
+  || QCheck.Test.fail_report(key ++ " moved the wrong rows");
+};
+
+let move_siblings =
   QuickAndSlow.law(
     ~quick=3,
     ~count=150,
-    "K advances the first chosen sibling one place and gathers the rest in order",
+    "K and J gather chosen siblings one place past their leading row",
     QCheck.(pair(int_bound(9), int_bound(4095))),
     ((extra, bits)) => {
       let count = 3 + extra;
@@ -1301,42 +1314,33 @@ let move_up =
                | Text(_)
                | Widget => fail("row element"),
            );
-      let selected =
-        List.filteri(ids, ~f=(i, _) =>
-          i > 0 && i < count && bits land 1 lsl i != 0
-        );
-      let selected =
-        List.is_empty(selected) ? [List.nth_exn(ids, 1)] : selected;
-      let first = List.hd_exn(selected);
-      let block = Cmd.block(~entries, ~paths, first);
-      let cmd = Option.value_exn(Cmd.of_key("k"));
-      switch (Cmd.resolve(block, selected, cmd)) {
-      | Ok(Edit(op)) =>
-        switch (EntryEdit.apply(~root=Exp, seg, selected, op)) {
-        | Error(why) => QCheck.Test.fail_report(EntryEdit.describe(why))
-        | Ok({ program, _ }) =>
-          let out =
-            Outline.build(Outline.create(), program)
-            |> List.map(~f=(r: Outline.entry) => r.id);
-          let position = xs =>
-            List.findi_exn(xs, ~f=(_, x) => Id.equal(x, first)) |> fst;
-          let others = xs =>
-            List.filter(xs, ~f=x => !List.mem(selected, x, ~equal=Id.equal));
-          position(out) == position(ids)
-          - 1
-          && List.equal(
-               Id.equal,
-               List.take(
-                 List.drop(out, position(out)),
-                 List.length(selected),
-               ),
-               selected,
-             )
-          && List.equal(Id.equal, others(ids), others(out));
-        }
-      | Ok(Show | Select | RenameAt(_) | OpenCell(_) | ZoomInto(_))
-      | Error(_) => false
+      let move = (key, orient) => {
+        let order = orient(List.drop_last_exn(ids));
+        let chosen =
+          List.filteri(order, ~f=(i, _) => i > 0 && bits land 1 lsl i != 0);
+        let selected =
+          List.is_empty(chosen) ? [List.nth_exn(order, 1)] : chosen;
+        let targets = orient(selected);
+        let block = Cmd.block(~entries, ~paths, List.hd_exn(targets));
+        let cmd = Option.value_exn(Cmd.of_key(key));
+        switch (Cmd.resolve(block, targets, cmd)) {
+        | Ok(Edit(op)) =>
+          switch (EntryEdit.apply(~root=Exp, seg, targets, op)) {
+          | Error(why) =>
+            QCheck.Test.fail_report(key ++ ": " ++ EntryEdit.describe(why))
+          | Ok({ program, _ }) =>
+            let out =
+              Outline.build(Outline.create(), program)
+              |> List.map(~f=(r: Outline.entry) => r.id);
+            let actual = orient(List.drop_last_exn(out));
+            Id.equal(List.last_exn(ids), List.last_exn(out))
+            && advances(~key, ~order, ~selected, ~actual);
+          }
+        | Ok(Show | Select | RenameAt(_) | OpenCell(_) | ZoomInto(_))
+        | Error(_) => QCheck.Test.fail_report(key ++ " did not give an edit")
+        };
       };
+      move("k", Fn.id) && move("j", List.rev);
     },
   );
 
@@ -1505,7 +1509,7 @@ let tests = (
     test_case("repeated names have their own paths", `Quick, repeated),
   ]
   @ [test_case("mounted row, menu and drop handlers", `Quick, row_events)]
-  @ move_up
+  @ move_siblings
   @ [test_case("selection, keys and drop zones", `Quick, commands)]
   @ locations(~root=Exp)
   @ locations(~root=Mod)

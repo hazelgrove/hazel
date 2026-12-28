@@ -26,23 +26,6 @@ type frame = {
 };
 let prev: ref(option(frame)) = ref(None);
 
-/* Whether drawers changed height since the last frame. Assumes CachedSyntax
- * is the sole producer of refractor_rows: it reuses the same physical map
- * while refractor shapes are unchanged. Cloning or rebuilding the map
- * elsewhere would silently defeat this, and have every frame measured. */
-let rows_changed =
-    (~editor_key: string, ~own: Id.Map.t(int), ~cells: list(Id.Map.t(int)))
-    : bool =>
-  switch (prev^) {
-  | Some(prev) =>
-    String.equal(prev.editor_key, editor_key)
-    && !(
-         phys_equal(prev.own, own)
-         && List.equal(phys_equal, prev.cells, cells)
-       )
-  | None => false
-  };
-
 type anchor =
   /* The focused probe, which is the locus itself (the caret is hidden then) */
   | Probe
@@ -54,9 +37,13 @@ type measurement = {
   anchor,
   el: Js.t(Dom_html.element),
   top: float,
+  prev_rows: Id.Map.t(int),
 };
 
+/* Until the observer runs, keep the first anchor and row map, and
+   replace only the calculation of their final displacement. */
 let before: ref(option(measurement)) = ref(None);
+let correction: ref(option(unit => float)) = ref(None);
 
 /* Relative to #main, which the sample focus bar moves when it shows or
  * hides; JsUtil.setup_focus_bar_scroll_compensation answers for that. */
@@ -92,19 +79,33 @@ let find_anchor = (): option((anchor, Js.t(Dom_html.element))) => {
 let before_render =
     (~editor_key: string, ~own: Id.Map.t(int), ~cells: list(Id.Map.t(int)))
     : unit =>
-  before :=
-    rows_changed(~editor_key, ~own, ~cells)
-      ? {
-        open Util.OptUtil.Syntax;
-        let* (anchor, el) = find_anchor();
-        let+ (top, _, _) = in_main(el);
+  switch (prev^) {
+  | Some(prev) when String.equal(prev.editor_key, editor_key) =>
+    /* CachedSyntax retains unchanged maps. Once we have a baseline,
+       reading again here could force layout of an intermediate render. */
+    if (Option.is_none(before^)
+        && !(
+             phys_equal(prev.own, own)
+             && List.equal(phys_equal, prev.cells, cells)
+           )) {
+      before :=
         {
-          anchor,
-          el,
-          top,
+          open Util.OptUtil.Syntax;
+          let* (anchor, el) = find_anchor();
+          let+ (top, _, _) = in_main(el);
+          {
+            anchor,
+            el,
+            top,
+            prev_rows: prev.own,
+          };
         };
-      }
-      : None;
+    }
+  | Some(_)
+  | None =>
+    before := None;
+    correction := None;
+  };
 
 /* Lays the code out again with the previous drawers, rather than adding up
  * what each drawer grew by: drawers can share the rows reserved under a line,
@@ -148,12 +149,12 @@ let shift =
 /* Both this and the focus bar compensate for movement of the page.
    Measure them before either correction scrolls, and apply both before
    following a caret or sample. */
-let correction = ref(None);
 let request =
   Util.AfterLayout.prepare(
     Compensate,
     () => {
       let measure = correction^;
+      before := None;
       correction := None;
       let delta = Option.value_map(measure, ~default=0., ~f=f => f());
       if (Float.equal(delta, 0.)) {
@@ -173,8 +174,8 @@ let update =
       z: Zipper.t,
     )
     : unit => {
-  switch (before^, prev^) {
-  | (Some({ anchor, el, top }), Some({ own: prev_rows, _ })) =>
+  switch (before^) {
+  | Some({ anchor, el, top, prev_rows }) =>
     correction :=
       Some(
         () =>
@@ -204,10 +205,8 @@ let update =
           },
       );
     request();
-  | (Some(_), None)
-  | (None, _) => ()
+  | None => ()
   };
-  before := None;
   prev :=
     Some({
       editor_key,

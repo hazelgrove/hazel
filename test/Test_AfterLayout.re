@@ -68,15 +68,24 @@ let failures = () => {
   let round = name => {
     AfterLayout.prepare(Place, () => failwith("placement read"), ());
     AfterLayout.prepare(Place, ((), ()) => failwith("placement write"), ());
-    AfterLayout.schedule(() => failwith("read"));
-    AfterLayout.schedule(((), ()) => failwith("write"));
-    AfterLayout.scroll(() => failwith("scroll"), ());
+    AfterLayout.schedule(() => failwith("final read"));
+    AfterLayout.schedule(((), ()) => failwith("final write"));
+    AfterLayout.scroll(() => failwith("bad scroll"), ());
     AfterLayout.scroll(() => record("scroll"), ());
     AfterLayout.schedule(() => {
       record("read");
       () => record("write");
     });
-    layout();
+    layout(
+      ~errors=[
+        "placement read",
+        "placement write",
+        "bad scroll",
+        "final read",
+        "final write",
+      ],
+      (),
+    );
     check(
       list(string),
       name,
@@ -85,16 +94,8 @@ let failures = () => {
     );
     events := [];
   };
-  let reported = ref(0);
-  with_props(
-    Js.Unsafe.get(window, "console"),
-    [("error", Js.Unsafe.inject(Js.wrap_callback(_ => incr(reported))))],
-    () => {
-      round("the others still run");
-      round("and so does the next frame");
-    },
-  );
-  check(int, "each failure was reported", 10, reported^);
+  round("the others still run");
+  round("and so does the next frame");
 };
 
 let collection: Js.Unsafe.any =
