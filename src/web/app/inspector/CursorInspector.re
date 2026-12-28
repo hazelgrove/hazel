@@ -9,7 +9,6 @@ let warnc = "warning";
 let okc = "ok";
 let div_err = div(~attrs=[clss(["status", errc])]);
 let div_ok = div(~attrs=[clss(["status", okc])]);
-let div_warn = div(~attrs=[clss(["status", warnc])]);
 /* Unmarked, but what is written does not fit what is expected: the error is
    marked further down. */
 let div_ok_or_neutral = (ok: Message.ok_common) =>
@@ -48,7 +47,8 @@ let label_list_view = (labels: list(string)): Node.t =>
 /* A type is a piece of the line of its own, as in any message: its `div` would
    break a `span` around it. */
 let parts_view =
-    (~view_type: Typ.t => Node.t, parts: list(Message.part)): list(Node.t) => {
+    (~note_ctx=?, ~view_type: Typ.t => Node.t, parts: list(Message.part))
+    : list(Node.t) => {
   let is_type: Message.part => bool =
     fun
     | Typ(_) => true
@@ -68,7 +68,19 @@ let parts_view =
        ~f=
          fun
          | [Message.Typ(_) as part] => part_view(part)
-         | parts => span(List.map(parts, ~f=part_view)),
+         | parts => {
+             let attrs =
+               switch (note_ctx) {
+               | None => []
+               | Some(ctx) => [
+                   clss(["ci-note"]),
+                   Attr.title(
+                     Haz3lcore.ErrorPrint.string_of_parts(ctx, parts),
+                   ),
+                 ]
+               };
+             span(~attrs, List.map(parts, ~f=part_view));
+           },
      );
 };
 
@@ -395,6 +407,9 @@ let core_mark_err_view =
         | _ => expectation_view(~written_size=None, ~ana, ~syn)
         }
       };
+    | ExpectedSignatureName => [
+        text("Expected a variable name in a signature"),
+      ]
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
@@ -433,23 +448,29 @@ let core_mark_err_view =
 };
 
 let warning_view = (~globals, ~in_sidebar, warnings) => {
+  /* Keep the tooltip and the styled line in the same words. */
+  let words = s => (s, text(s));
+  let literal = s => (s, code(s));
   let note = (warning: Warning.list_item) =>
     switch (warning) {
     | Pat(UnusedVar(name)) =>
-      (in_sidebar ? [text("Warning: Variable")] : [])
-      @ [code(name), text(in_sidebar ? "is unused." : "is unused")]
+      (in_sidebar ? [words("Warning: Variable")] : [])
+      @ [literal(name), words(in_sidebar ? "is unused." : "is unused")]
     | TPat(NonContractive(name)) => [
-        text(in_sidebar ? "Warning: Type" : "Type"),
-        view_typ_name(~globals, name),
-        text("is defined as itself."),
+        words(in_sidebar ? "Warning: Type" : "Type"),
+        (name, view_typ_name(~globals, name)),
+        words("is defined as itself."),
       ]
     | Typ(NonContractive(name)) => [
-        text(in_sidebar ? "Warning: Recursive type" : "Recursive type"),
-        code("rec " ++ name),
-        text("is defined as itself."),
+        words(in_sidebar ? "Warning: Recursive type" : "Recursive type"),
+        literal("rec " ++ name),
+        words("is defined as itself."),
       ]
     };
-  div_warn(List.concat_map(warnings, ~f=note));
+  let (labels, nodes) = List.concat_map(warnings, ~f=note) |> List.unzip;
+  let tooltip =
+    in_sidebar ? [] : [Attr.title(String.concat(labels, ~sep=" "))];
+  div(~attrs=[clss(["status", warnc]), ...tooltip], nodes);
 };
 
 let common_ok_view =
@@ -846,6 +867,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateVar(_) => [text("Type error")]
@@ -995,6 +1017,7 @@ let exp_mark_err_view =
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
+          ExpectedSignatureName |
           ExpectedStringLiteral |
           IsMulti |
           DuplicateLabel(_) |
@@ -1147,6 +1170,7 @@ let exp_mark_err_view =
     ])
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
@@ -1175,7 +1199,11 @@ let exp_mark_err_view =
         view_type(~together=[syn, ...Option.to_list(lifted_ty)]);
       div_err(
         colon_prefix(show_type_colon)
-        @ parts_view(~view_type, parts)
+        @ parts_view(
+            ~note_ctx=?show_type_colon ? Some(ctx) : None,
+            ~view_type,
+            parts,
+          )
         @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
         @ for_label_view(inferred_label),
       );
@@ -1511,6 +1539,7 @@ let tpat_view =
       | NoMeet(_)
       | Redundant
       | ExpectedConstructor
+      | ExpectedSignatureName
       | ExpectedStringLiteral
       | IsMulti
       | DuplicateLabel(_) => div_err([text("Type pattern error")])
@@ -1584,59 +1613,24 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      ExpectedSignatureName |
       ExpectedStringLiteral |
       DuplicateVar(_),
     ) =>
     div_err([text("Invalid label")])
   };
 
-let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
-  switch (Mark.highest(marks)) {
-  | None => div_ok([text(Cls.show(cls))])
+let item_view = (ci: Info.t) =>
+  switch (Mark.highest(Info.marks_of(ci))) {
+  | None => div_ok([text(Cls.show(Info.cls_of(ci)))])
   | Some(DuplicateLabel(name, _)) => div_err(duplicate_label_view(name))
-  | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
-  /* Not marks statics puts on a module's name. */
-  | Some(
-      InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
-      Free(_) |
-      IsBadPartialAp(_) |
-      InexhaustiveMatch(_) |
-      InvalidUseMode(_) |
-      BadTrivAp(_) |
-      DotOperatorRequiresTuple |
-      TupleExtensionRequiresTuples |
-      BadOperator(_) |
-      BadLivelitModel(_) |
-      BadTheorem(_) |
-      IsLivelitName(_) |
-      ExpectationMismatch(_) |
-      UnexpectedLabelSort(_) |
-      TPatShadowsType(_) |
-      TPatNotAVar(_) |
-      TPatParamNotAtAliasHead(_) |
-      TypFreeTypeVariable(_) |
-      TypVariableCalled(_) |
-      TypKindMismatch(_) |
-      TypParamApplyNonArrowKind(_) |
-      TypParamApplyArityMismatch(_) |
-      TypFunApplyArityMismatch(_) |
-      TypDuplicateConstructor(_) |
-      TypWantTypeFoundAp |
-      TypWantProduct(_) |
-      TypWantConstructorFoundType(_) |
-      TypWantConstructorFoundAp |
-      TypParseFailure |
-      IsDeferral(_) |
-      FreeConstructor(_) |
-      CtrPatMissingArg(_) |
-      CompareFun(_) |
-      NoMeet(_) |
-      Redundant |
-      ExpectedConstructor |
-      ExpectedStringLiteral |
-      DuplicateVar(_),
-    ) =>
-    div_err([text("Invalid module name")])
+  | Some(mark) =>
+    switch (ci) {
+    | InfoMPat(_) => div_err([text("Invalid module name")])
+    /* The command line's messages cover every mark on every other kind of info. */
+    | _ =>
+      div_err([text(Haz3lcore.ErrorPrint.string_of_marks(ci, [mark]))])
+    }
   };
 
 /* A well-formed label of a tuple's entry, with its value's type: `b : Int` */
@@ -1677,14 +1671,15 @@ let view_of_info =
           when globals.settings.core.display_warnings && !Info.is_error(ci) => [
           warning_view(~globals, ~in_sidebar=false, warnings),
         ]
-      | _ => []
+      | []
+      | [_, ..._] => []
       }
     );
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
-  | InfoMod({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoSig({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoMPat({ cls, marks, _ }) => wrapper(mpat_view(cls, marks))
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_) => wrapper(item_view(ci))
   | InfoLabel(info) =>
     wrapper(
       Option.bind(entry_value, ~f=entry_view(~globals, info))
