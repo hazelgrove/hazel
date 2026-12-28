@@ -91,3 +91,22 @@ Also tried both Unused Variable Warnings laws, 109 tests passing in the two grou
 Read scaling.re:409–435,842–860. Only the digit insertion has a precise binding count, for let chain and probed let chain (one), typed module and module members (two). The opening parenthesis is a different measurement. Warmup n=2 is exempt because of other typing, also the first measured point for largest=32. The duplicate module name shadows the loader path. Live names and module type chain measure growth without an exact dependency count. These are work checks, not comparisons of answers.
 
 Before running tests I chose removal of old probes, changed uses, retirement, moved parents, second names, pattern constructors, operator mode, signed zero in scope sharing, history retention and declaration reuse as ten places to try a mistake. This first push precedes planting.
+
+### Which mistakes the original tests noticed
+
+Tried ten, chosen before the first test. One local build selected a single change per process by environment, two processes together. Seed 42, TypesByDefinition 0–10 and 14–31 (omitting GC and cold stack cases), except 8 and 9 as named. First failing case below. I used -e as suggested. This Alcotest uses --bail to stop, so 1 and 2 also reached later cases before I enabled bail. No repeats for detected mistakes.
+
+| #3609 change switched off or mistake inserted | First detection |
+|---|---|
+| 1 Ignore probe removals in the set difference | 9, move from binder to definition then remove. Wrong expression witness |
+| 2 Reuse a finish regardless of changed uses | 15, replace 2 with a in `let a = 1 in let b = 2 in b`. Extra warning |
+| 3 Leave vanished bindings in the merged map | 31 only, slow edits, shrunk to inner seed 22966 on `module M : { let x : Int } = { let x = 1 } in M.x`. Two extra error ids |
+| 4 Keep the old parents after moving an item | 5, exchange a module and a type named A. Wrong type ancestors |
+| 5 Stop following stands_for | 6, constructed “path behind a module alias”. This checks the invalidation decision, not an editor result |
+| 6 Ignore constructors named by patterns | 19, rename A behind module A. Wrong elaboration |
+| 7 Ignore use_mode both at entry and in dependency comparison | 26, change Float to Int. Old operator elaboration |
+| 8 Use ordinary equality when sharing exported entries | Statics.MemoKey 9, proof type changed from +0 to −0. Old bits |
+| 9 Leave walks in history snapshots | Undo 0, restored walk still present |
+| 10 Always recompute type declarations | All 29 selected cases pass, including all 500 slow draws at 42 |
+
+These are individual reversals of decisions, including the probe change, use comparison, scope bit check and history release. I did not revert entire refactors or independently undo every repair. In particular no forced lazy chain leak, signature trial reuse, stack recursion, auto-probe target change, or co-context merge reversal. The separated-delimiter fix e3d993ea7e is in the side history, not in #3609's first-parent diff. I did not test the neighbouring subjects.
