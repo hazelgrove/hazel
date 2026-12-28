@@ -173,9 +173,6 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested proof types", "nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* Checking a match for exhaustive and redundant rules goes through all of
-       them for each constructor (Coverage.check_matrix). */
-    hold(2., Statics, ["sum type"]),
     /* The source has n² dots. The labels offered at them, and the shape
        of the product, are shared by all the uses of its name. */
     hold(
