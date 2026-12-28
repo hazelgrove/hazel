@@ -618,6 +618,46 @@ let tests = (
       },
     ),
     test_case(
+      "an evaluated member compares with its written binder through ignored wrappers",
+      `Quick,
+      () => {
+        let value = Language.Mod.fresh(ModVal("x", Exp.int(1)));
+        let both = (eq: Equality.equality, expected, literal) => {
+          check(bool, "value first", expected, eq.mod_(value, literal));
+          check(bool, "value last", expected, eq.mod_(literal, value));
+        };
+        let bind = p => Mod.mod_let(p, Exp.int(1));
+        let x = Pat.var("x");
+        let folded =
+          Pat.projector(
+            {
+              kind: ProjectorKind.Fold,
+              model: "",
+            },
+            x,
+          );
+        List.iter(
+          [Pat.parens(x), folded],
+          ~f=p => {
+            both(Equality.semantic, true, bind(p));
+            both(Equality.syntactic, false, bind(p));
+          },
+        );
+        List.iter(
+          [
+            bind(Pat.asc(x, Typ.int())),
+            bind(Pat.parens(Pat.asc(folded, Typ.int()))),
+            Mod.module_mod(MPat.asc(MPat.var("x"), Typ.int()), Exp.int(1)),
+          ],
+          ~f=item => {
+            both(Equality.ignoring_ascriptions, true, item);
+            both(Equality.semantic, false, item);
+          },
+        );
+        both(Equality.semantic, false, bind(Pat.parens(Pat.var("y"))));
+      },
+    ),
+    test_case(
       "an evaluated module binding is alpha-equivalent to its literal binding, either side",
       `Quick,
       () => {
