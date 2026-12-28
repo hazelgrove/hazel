@@ -244,9 +244,15 @@ jobs:
       # sources, including the generated lexer and parser, is needed.
       - name: Collect coverage
         if: ${{ inputs.upload-coverage }}
+        env:
+          PARTS: ${{ strategy.job-total }}
         run: |
+          # Each shard writes one file, also an empty one.
+          shopt -s nullglob
+          files=(bisect*.coverage)
+          test "${#files[@]}" -eq $((FULL_TEST_SHARDS / PARTS))
           mkdir "full-reports/coverage-$PART"
-          mv bisect*.coverage "full-reports/coverage-$PART/"
+          mv "${files[@]}" "full-reports/coverage-$PART/"
           if [ "$PART" = 0 ]; then
             find _build/default/src -type f \( -name '*.re' -o -name '*.ml' \) ! -name '*.pp.ml' -print0 |
               tar --zstd -cf full-reports/sources.tar.zst --null -T -
@@ -309,7 +315,11 @@ jobs:
 
       - name: Restore sources for bisect-ppx-report
         if: ${{ inputs.upload-coverage }}
-        run: tar -xf _build/full-reports/sources.tar.zst
+        run: |
+          shopt -s nullglob
+          files=(_build/full-reports/coverage-*/bisect*.coverage)
+          test "${#files[@]}" -eq "$FULL_TEST_SHARDS"
+          tar -xf _build/full-reports/sources.tar.zst
 
       # Informational, as in coverage.yml: a Codecov outage must not fail the run.
       # Merges with Coverage's upload for the same commit.
