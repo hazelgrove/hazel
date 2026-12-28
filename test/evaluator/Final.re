@@ -117,12 +117,15 @@ let rec parameters = (v: Exp.t) =>
    with the wrong label can only be the field when that field may itself
    be a tuple. A recursive chain of labels with no end cannot be built. */
 let lifts = (v: Exp.t, ~singleton, inner) => {
+  /* T(T(Int)) visits the same family twice with different arguments.
+     Count the allowed 16 unfoldings per family inside the outer label.
+     Looking only for a repeated application would miss R(a) = (x=R([a])). */
   let rec finite = (seen, t) =>
     switch (Types.head(t)) {
     | Prod([Labeled(_, { term: Label(_), _ }, child)]) =>
-      switch (Typ.recursive_head(t)) {
+      switch (Typ.recursive_head(Typ.weak_head_normalize(Ctx.empty, t))) {
       | Some(h) =>
-        !List.mem(seen, h, ~equal=Typ.fast_equal)
+        List.count(seen, ~f=Typ.fast_equal(h)) < 16
         && finite([h, ...seen], child)
       | None => finite(seen, child)
       }

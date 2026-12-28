@@ -1172,6 +1172,41 @@ let operations = () => {
   );
 };
 
+/* Ask about the proposed stop before requiring a visible mark. A missing
+   mark would otherwise make even a failed cast look like a missed step. */
+let check_cast = (~steps, e) => {
+  let judge =
+    switch (Final.observe(Statics.Map.empty, e).status) {
+    | Unexplained(site) when phys_equal(site, e) => true
+    | Indeterminate(Failed_cast) => false
+    | _ => Alcotest.fail("unexpected reason for " ++ Types.text(e))
+    };
+  Alcotest.(check(bool))("judge on " ++ Types.text(e), steps, judge);
+  Alcotest.(check(bool))(
+    "stepper on " ++ Types.text(e),
+    steps,
+    Option.is_some(Test_Evaluator_Prelude.single_step(e)),
+  );
+};
+
+let recursive_labels = () => {
+  let typ = Test_Statics_Prelude.parse_typ;
+  let family = typ("rec R -> abs a -> (x=a)");
+  let rec nested = n =>
+    n == 0 ? typ("Int") : Typ.temp(TypParamAp(family, nested(n - 1)));
+  let cast = ty => Exp.fresh(Asc(Exp.fresh(Atom(Int(Bigint.one))), ty));
+  check_cast(~steps=true, cast(nested(3)));
+  /* The outer field can wrap a chain of 16 further unfoldings. */
+  check_cast(~steps=true, cast(nested(17)));
+  check_cast(~steps=false, cast(nested(18)));
+  check_cast(~steps=false, cast(typ("rec R -> (x=R)")));
+  let growing = typ("rec R -> abs a -> (x=R([a]))");
+  check_cast(
+    ~steps=false,
+    cast(Typ.temp(TypParamAp(growing, typ("Int")))),
+  );
+};
+
 let observations = () => {
   let one = Exp.temp(Atom(Int(Bigint.one)));
   let hole = Exp.temp(EmptyHole);
@@ -1614,6 +1649,11 @@ let tests = (
       "evidence for a partial operation",
       `Quick,
       operations,
+    ),
+    Alcotest.test_case(
+      "lifting through recursive labels",
+      `Quick,
+      recursive_labels,
     ),
     Alcotest.test_case(
       "observations through patterns and casts",
