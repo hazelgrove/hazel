@@ -44,50 +44,96 @@ let labeled_prod = () =>
     F.Typ.labeled("b", F.Typ.int()),
   ]);
 
-/* Exp.iter_ids goes in a loop where map_term recurses, and visits the same. */
+let visited = iter => {
+  let found = ref([]);
+  iter(ids => found := [ids, ...found^]);
+  List.rev(found^);
+};
+
+let same_visits = List.equal(List.equal(Id.equal));
+/* Pattern visits can move before expression visits. The clients that
+   request patterns use membership. Still compare multiplicities. */
+let same_members = (xs, ys) => {
+  let sorted = List.sort(~compare=List.compare(Id.compare));
+  same_visits(sorted(xs), sorted(ys));
+};
+
+let by_map_term = (~patterns, e, note) => {
+  let visit = (continue, t) => {
+    note(IdTagged.ids(t));
+    continue(t);
+  };
+  let _: Exp.t =
+    patterns
+      ? Exp.map_term(
+          ~f_exp=visit,
+          ~f_mod=visit,
+          ~f_pat=visit,
+          ~f_mpat=visit,
+          e,
+        )
+      : Exp.map_term(~f_exp=visit, ~f_mod=visit, e);
+  ();
+};
+
+/* Expressions and module items have map_term's order, patterns its membership. */
+let visits_agree = e =>
+  same_visits(
+    visited(f => Exp.iter_ids(~f, e)),
+    visited(by_map_term(~patterns=false, e)),
+  )
+  && same_members(
+       visited(f => Exp.iter_ids(~f, ~patterns=true, e)),
+       visited(by_map_term(~patterns=true, e)),
+     );
+
+/* Skipping a member's value visits neither it nor its children. It must
+   still visit both binders, the item, the module and what follows. */
+let skips_only_the_value = e => {
+  let x = F.Pat.var("x");
+  let m = F.MPat.var("M");
+  let item = F.Mod.mod_let(x, e);
+  let def = F.Exp.module_([item]);
+  let body = F.Exp.int(1);
+  let root = F.Exp.module_exp(m, def, body);
+  let visited_ids = (~patterns) => {
+    let asked = ref([]);
+    let skip_exp = exp => {
+      asked := [IdTagged.ids(exp), ...asked^];
+      phys_equal(exp, e);
+    };
+    let actual = visited(f => Exp.iter_ids(~f, ~patterns, ~skip_exp, root));
+    let ids = IdTagged.ids;
+    let expected = [ids(root), ids(def), ids(item), ids(body)];
+    same_members(asked^, [ids(root), ids(def), ids(e), ids(body)])
+    && same_members(
+         actual,
+         patterns ? [ids(x), ids(m), ...expected] : expected,
+       );
+  };
+  visited_ids(~patterns=false)
+  && visited_ids(~patterns=true)
+  && List.is_empty(visited(f => Exp.iter_ids(~f, ~skip_exp=_ => true, root)));
+};
+
 let iter_ids_laws =
   QuickAndSlow.law(
     ~quick=25,
     ~count=1000,
-    "iter_ids visits what map_term does, in its order",
+    "iter_ids preserves expression order, pattern membership and the rest of a skipped module member",
     QCheck_Util.arb_exp_full(~size=12, ~fuel=3, ~loose_rules=true, ()),
     e => {
-      let visited = iter => {
-        let found = ref([]);
-        iter(ids => found := [ids, ...found^]);
-        found^;
-      };
-      let by_map_term = (~patterns, note) => {
-        let visit = (continue, t) => {
-          note(IdTagged.ids(t));
-          continue(t);
-        };
-        let _: Exp.t =
-          patterns
-            ? Exp.map_term(
-                ~f_exp=visit,
-                ~f_mod=visit,
-                ~f_pat=visit,
-                ~f_mpat=visit,
-                e,
-              )
-            : Exp.map_term(~f_exp=visit, ~f_mod=visit, e);
-        ();
-      };
-      let equal = List.equal(List.equal(Id.equal));
-      /* A pattern is visited with what it is written in, before the
-         expressions there, so with patterns the order differs. */
-      let sorted = List.sort(~compare=List.compare(Id.compare));
-      equal(
-        visited(note => Exp.iter_ids(~f=note, e)),
-        visited(by_map_term(~patterns=false)),
-      )
-      && equal(
-           sorted(visited(note => Exp.iter_ids(~patterns=true, ~f=note, e))),
-           sorted(visited(by_map_term(~patterns=true))),
-         );
-    },
-  );
+    (
+      visits_agree(e)
+      || QCheck.Test.fail_report("iter_ids disagrees with map_term")
+    )
+    && (
+      skips_only_the_value(e)
+      || QCheck.Test.fail_report(
+           "iter_ids skipped a neighbour or entered a skipped expression",
+         )
+    )
+  });
 
 let tests = (
   "Exp",
