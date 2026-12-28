@@ -134,11 +134,19 @@ let rec finish_all = finish => {
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
 let with_page =
-    (~tail_probe=true, ~transmit=?, ~order=?, ~record=(_, _) => (), f) =>
+    (
+      ~tail_probe=true,
+      ~transmit=?,
+      ~dispatch=?,
+      ~order=?,
+      ~record=(_, _) => (),
+      f,
+    ) =>
   Test_SaveLeft.with_clean_store(
     () =>
       Test_WorkerServer.Loop.with_client(
         ~transmit?,
+        ~dispatch?,
         ~order?,
         (~receive) => {
           let page = {
@@ -850,6 +858,20 @@ let probe_positions = (z, probes) => {
   |> String.concat(~sep=",");
 };
 
+/* A browser can run a slice before taking the next posted request,
+   or process another input between two replies from the same slice. */
+type cut =
+  | Together
+  | Before_check
+  | Before_result;
+
+let before_cut = (cut, m: WorkerServer.ServerMessage.t) =>
+  switch (cut, m) {
+  | (Before_check, Checked(_))
+  | (Before_result, Result(_)) => false
+  | _ => true
+  };
+
 let ordered = ((which, keys, deliveries)) => {
   let (source, first, command) =
     switch (which) {
@@ -886,27 +908,15 @@ let ordered = ((which, keys, deliveries)) => {
         Perform(Move(Goal(NextProblem(Right)))),
       )
     };
-  /* A browser can process another input between two posted replies. */
-  let split = ref(false);
+  let split = ref(Together);
   let later = ref([]);
   let order = messages => {
     let messages = later^ @ messages;
     later := [];
-    let messages =
-      if (split^) {
-        split := false;
-        let (early, rest) =
-          List.split_while(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
-            switch (m) {
-            | Result(_) => false
-            | _ => true
-            }
-          );
-        later := rest;
-        early;
-      } else {
-        messages;
-      };
+    let (messages, rest) =
+      List.split_while(messages, ~f=before_cut(split^));
+    later := rest;
+    split := Together;
     let (checks, others) =
       List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
         switch (m) {
@@ -924,6 +934,21 @@ let ordered = ((which, keys, deliveries)) => {
   let run = remote => {
     let answer = ref("");
     let trace = ref([]);
+    let pending = Queue.create();
+    let dispatch = send =>
+      if (remote && Int.bit_and(deliveries, 256) != 0) {
+        Queue.enqueue(pending, send);
+      } else {
+        send();
+      };
+    let deliver_requests = () => {
+      while (!Queue.is_empty(pending)) {
+        if (Test_WorkerServer.Loop.queued^ > 0) {
+          Test_WorkerServer.Loop.run_slice();
+        };
+        Queue.dequeue_exn(pending, ());
+      };
+    };
     WorkerClient.slide_mode := remote ? Slides : Local;
     Exn.protect(
       ~finally=
@@ -936,14 +961,17 @@ let ordered = ((which, keys, deliveries)) => {
         () =>
           with_page(
             ~order,
+            ~dispatch,
             ~record=record_input(trace),
             (page, ~run as _, ~finish) => {
               let rec drain = budget => {
                 if (budget == 0) {
                   fail("worker requests never stopped");
                 };
+                deliver_requests();
                 finish();
-                if (Test_WorkerServer.Loop.queued^ > 0) {
+                if (Test_WorkerServer.Loop.queued^ > 0
+                    || !Queue.is_empty(pending)) {
                   drain(budget - 1);
                 };
               };
@@ -1009,11 +1037,17 @@ let ordered = ((which, keys, deliveries)) => {
                     take(i + 3, Editors(Scratch(SwitchSlide(slide))));
                   | 19 => take(i + 3, Globals(Set(Dynamics)))
                   | 20
-                  | 22 =>
+                  | 22
+                  | 23 =>
                     /* Arrival schedules a refresh. Before the frame applies
                        it, another key is already behind it in Bonsai's FIFO. */
+                    deliver_requests();
                     ignore(Test_WorkerServer.Loop.drain());
-                    split := remote && n == 22;
+                    split :=
+                      !remote
+                        ? Together
+                        : n == 22
+                            ? Before_result : n == 23 ? Before_check : Together;
                     page.receive();
                     Queue.enqueue(page.scheduled, insert("2"));
                   | 21 => Queue.enqueue(page.scheduled, insert("3"))
@@ -1035,6 +1069,8 @@ let ordered = ((which, keys, deliveries)) => {
                       | 15 => Globals(ActiveEditor(Select(Term(Current))))
                       | 16 => undo
                       | 17 => redo
+                      | 24 => delete(Left)
+                      | 25 => delete(Right)
                       | _ => insert(Int.to_string(n))
                       },
                     )
@@ -1861,13 +1897,20 @@ let command_rows =
             (2, always(19)),
             (2, always(20)),
             (2, always(22)),
+            (2, always(23)),
+            (1, always(24)),
+            (1, always(25)),
             (1, always(21)),
           ]),
         ),
       )
       |> set_print(Print.(list(int))),
       /* Keep whole bursts behind a command as well as random gaps. */
-      oneof_weighted([(1, always(0)), (2, int_bound(255))]),
+      oneof_weighted([
+        (1, always(0)),
+        (1, always(256)),
+        (3, int_bound(511)),
+      ]),
     )
   )
   |> QCheck.set_print(QCheck.Print.(triple(int, list(int), int)));
