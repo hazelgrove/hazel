@@ -3399,10 +3399,11 @@ let tests = (
   @ history_posts
   @ cells_that_go
   @ QuickAndSlow.law(
-      ~quick=2,
+      ~quick=1,
       ~count=500,
+      ~slow_cases=sessions(),
       "However runs are overtaken and undone, a cell gets its own result",
-      sessions(),
+      sessions(~short=true, ()),
       ends_with_its_own_result,
     )
   @ [

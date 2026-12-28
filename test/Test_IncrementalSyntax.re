@@ -72,18 +72,25 @@ let buffer_shrinks_and_grows = () => {
   );
 };
 
-let small_programs = () => {
+let complete_programs = () =>
   List.iter(CorpusUtil.edge_programs, ~f=((name, src)) =>
     ignore(check_program(~root=Exp, name, CorpusUtil.seg_of(src)))
   );
+
+let check_incomplete = programs =>
   List.iter(
-    CorpusUtil.incomplete_programs,
+    programs,
     ~f=((name, src)) => {
       let seg = Option.value_exn(CorpusUtil.typed_seg(src), ~message=name);
       ignore(check_program(~root=Exp, name, seg));
     },
   );
-};
+
+let (unfinished_forms, unfinished_nested) =
+  List.split_n(
+    CorpusUtil.incomplete_programs,
+    List.length(CorpusUtil.incomplete_programs) / 2,
+  );
 
 /* A comment above a blank line is already in an earlier chunk when
    the member's let chain begins. Neither partition may emit it again. */
@@ -657,7 +664,13 @@ let tests = (
       `Quick,
       buffer_shrinks_and_grows,
     ),
-    test_case("complete and unfinished programs", `Quick, small_programs),
+    test_case("complete programs", `Quick, complete_programs),
+    test_case("unfinished forms", `Quick, () =>
+      check_incomplete(unfinished_forms)
+    ),
+    test_case("unfinished nested programs", `Quick, () =>
+      check_incomplete(unfinished_nested)
+    ),
     test_case("only keep chunks for active editors", `Quick, chunk_lifetime),
     test_case(
       "a changed number of spaces in a hole",
