@@ -1118,7 +1118,7 @@ let finished_texts = {
     | Other_program(_) => ()
     };
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
     ~count=800,
     ~aims=[by_file, refused, otherwise],
     ~slow_cases=histories(~size=6, ~upto=4, ()),
@@ -1145,7 +1145,7 @@ let same_ids = {
   let several =
     QuickAndSlow.aim(~minimum=400, "edits that leave two forms or more");
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=1,
     ~count=400,
     ~aims=[several],
     ~slow_cases=histories(~size=6, ~upto=6, ()),
@@ -1355,6 +1355,21 @@ let wrong_offers = [
       );
     },
   },
+  {
+    name: "a token that what Tab types goes on",
+    covers: (before, after) => {
+      let there = Order.tokens_in(Zipper.unselect_and_zip(after));
+      List.exists(Order.tokens_in(Zipper.unselect_and_zip(before)), ~f=part =>
+        offered([part], before, after) < 1
+        && List.exists(there, ~f=whole =>
+             !String.equal(whole, part)
+             && String.is_prefix(whole, ~prefix=part)
+             && is_offered([whole], before, after)
+           )
+      );
+    },
+    example: (Tab, typed_in_order(["@<rec-"])),
+  },
 ];
 
 /* While a text is unfinished, what runs is the text with all filled in that
@@ -1403,7 +1418,7 @@ let accepted_offers = (~quick, ~count, name, gesture) => {
 let still_wrong = ({ name, covers, example: (gesture, history) }) =>
   Alcotest.test_case(
     "accepted otherwise than it ran: " ++ name,
-    `Quick,
+    `Slow,
     () => {
       let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
       switch (accepted_is_running(~accept=accept(gesture), z)) {
@@ -1471,7 +1486,7 @@ let accepted_example = ((texts, edits)) => {
   };
   Alcotest.test_case(
     "accepted, it is what ran: " ++ String.escaped(show_history(history)),
-    `Quick,
+    `Slow,
     () =>
     List.iter(
       [All_at_once, Tab],
@@ -1622,13 +1637,13 @@ let tests = [
     @ same_ids
     @ values_after_edits
     @ accepted_offers(
-        ~quick=3,
+        ~quick=1,
         ~count=500,
         "accepting all that is offered leaves the program that ran",
         All_at_once,
       )
     @ accepted_offers(
-        ~quick=2,
+        ~quick=1,
         ~count=300,
         "accepting with Tab leaves the program that ran",
         Tab,

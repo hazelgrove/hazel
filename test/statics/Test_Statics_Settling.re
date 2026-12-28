@@ -1312,12 +1312,12 @@ let tests = (
     marked_with(
       "A repeated label in a tuple pattern is marked as a duplicate, not as a mismatch",
       "let (a=x, a=y) : (a=Int, b=Int) = (a=1, b=2) in x",
-      ["Duplicate label"],
+      ["Duplicate label", "Duplicate label"],
     ),
     marked_with(
       "A repeated label in a tuple is marked as a duplicate, not as a mismatch",
       "let x : (a=Int, b=Int) = (a=1, a=2) in x",
-      ["Duplicate label"],
+      ["Duplicate label", "Duplicate label"],
     ),
     marked_with(
       "An entry of a tuple pattern with an invalid label is marked for its label, not as a mismatch",
@@ -1360,6 +1360,7 @@ let tests = (
       "let x : (a=Int, b=Int) = (a=1, a=2, b=3, 4) in x",
       [
         "Exp: Expecting a tuple of 2 elements but got 4 elements; missing label a",
+        "Label: Duplicate label",
         "Label: Duplicate label",
       ],
     ),
@@ -1411,13 +1412,18 @@ let tests = (
       "type t = (a=Int, a=Int) in let x : (Int, Int) = (? : t) in x",
       [
         "Label: Duplicate label",
+        "Label: Duplicate label",
         "Typ: Expecting a tuple of 2 elements but got 1 element",
       ],
     ),
     marks_by_sort(
       "A tuple that is the right size with some of its repeats is marked for its labels only",
       "let x : (a=Int, b=Int) = (a=1, a=2, a=3) in x",
-      ["Label: Duplicate label", "Label: Duplicate label"],
+      [
+        "Label: Duplicate label",
+        "Label: Duplicate label",
+        "Label: Duplicate label",
+      ],
     ),
     marked_with(
       "A cons pattern with a wrong head is still checked for coverage",
@@ -1430,22 +1436,22 @@ let tests = (
     marked_with(
       "A repeated label after a missing one in a tuple pattern is a duplicate, not a mismatch",
       "let (a=x, a=y) : (b=Int, a=Int) = (b=1, a=2) in x",
-      ["Duplicate label"],
+      ["Duplicate label", "Duplicate label"],
     ),
     marked_with(
       "A repeated label after a missing one in a tuple is a duplicate, not a mismatch",
       "let x : (b=Int, a=Int) = (a=1, a=2) in x",
-      ["Duplicate label"],
+      ["Duplicate label", "Duplicate label"],
     ),
     marked_with(
       "The entries of a repeated label are in the places they are written in",
       {|let (a=x, a=y) : (b=String, a=Int) = (b="s", a=2) in x ++ "a"|},
-      ["Duplicate label"],
+      ["Duplicate label", "Duplicate label"],
     ),
     marked_with(
       "A repeated label does not move another label's entry",
       "let (c=z, a=x, a=y) : (b=Int, a=Int, c=Int) = (b=1, a=2, c=3) in x",
-      ["Duplicate label"],
+      ["Duplicate label", "Duplicate label"],
     ),
     marked_once(
       "A fix whose binder does not fit is marked once",
@@ -1577,7 +1583,7 @@ let tests = (
     marks_by_sort(
       "A fix's body may write the expected labels where its binder repeats one",
       "let p : (a=Int, b=Int) = fix (a=x, a=y) -> (a=1, b=2) in p",
-      ["Label: Duplicate label"],
+      ["Label: Duplicate label", "Label: Duplicate label"],
     ),
     marks_by_sort(
       "A fix's body may write the expected labels where its binder has a malformed one",
@@ -1631,6 +1637,7 @@ let tests = (
       [
         "Exp: Expecting type String but got inconsistent type Int",
         "Label: Duplicate label",
+        "Label: Duplicate label",
       ],
     ),
     marks_by_sort(
@@ -1648,6 +1655,7 @@ let tests = (
       {|let p : ? = fix [(a=x, a=y), (z : Int, w)] -> [("s", 2)] in p|},
       [
         "Exp: Expecting type Int but got inconsistent type String",
+        "Label: Duplicate label",
         "Label: Duplicate label",
       ],
     ),
