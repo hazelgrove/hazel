@@ -551,8 +551,23 @@ module Gen = {
       let self = apply(Var("A"), Var("t"));
       let x = family ? Var("t") : terminal;
       let next = Entry(self, "x");
-      let y =
-        oneof_list([next, List(next), Tuple(next, Entry(self, "y"))], rs);
+      let (x, y) =
+        if (one_in(4, rs)) {
+          /* The extension needs x while A is abstract. A projection
+             through another recursive type can hide this dependency. */
+          let operand =
+            bool(rs) ? recursive_entry(next, rs) : Rec("S", next);
+          let extended = Extend(operand, Record([("other", Int)]));
+          (Record([("value", x)]), Entry(extended, "value"));
+        } else {
+          (
+            x,
+            oneof_list(
+              [next, List(next), Tuple(next, Entry(self, "y"))],
+              rs,
+            ),
+          );
+        };
       let def =
         bool(rs)
           ? Record([("x", x), ("y", y)])

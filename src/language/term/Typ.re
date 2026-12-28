@@ -3981,7 +3981,7 @@ let rec weak_head_normalize =
     | ProdExtension(left, right) =>
       let (_, rewrap) = unwrap(ty);
       let (t1, t2) = (operand(left), operand(right));
-      let blocked = () =>
+      let blocked = (t1, t2) =>
         if (is_kept) {
           phys_equal(t1, left) && phys_equal(t2, right)
             ? ty : ProdExtension(t1, t2) |> rewrap;
@@ -3992,16 +3992,20 @@ let rec weak_head_normalize =
       if (!apply && (rests_on_application(t1) || rests_on_application(t2))) {
         ty;
       } else {
-        switch (fst(entries_of(t1)), fst(entries_of(t2))) {
-        | (Variable(_), _)
-        | (_, Variable(_)) => blocked()
-        | (Tuple(tys1), Tuple(tys2)) =>
+        /* Keep the operand at which the extension is blocked. A
+           variable can be hidden in another recursive type's entry.
+           A later projection must still see what is blocking it. */
+        switch (entries_of(t1), entries_of(t2)) {
+        | ((Variable(_), a), (Variable(_), b)) => blocked(a, b)
+        | ((Variable(_), a), _) => blocked(a, t2)
+        | (_, (Variable(_), b)) => blocked(t1, b)
+        | ((Tuple(tys1), _), (Tuple(tys2), _)) =>
           product_extension(tys1, tys2)
           |> Option.value_map(~default=Unknown(Internal): term, ~f=term_of)
           |> rewrap
         /* Only products extend each other. It would be better to do this via a
            more direct error recovery mechanism in statics. */
-        | (Tuple(_) | Recursive | Own(_) | NoEntries, _) =>
+        | ((Tuple(_) | Recursive | Own(_) | NoEntries, _), _) =>
           Unknown(Internal) |> rewrap
         };
       };
