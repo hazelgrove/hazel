@@ -68,11 +68,14 @@ let show_delims = (ds: list(CanonicalCompletion.delimiter_info)) =>
   )
   ++ "]";
 
-/* Tab's paste text at this caret, if the caret owns a chip */
+/* What Tab puts in at this caret, if the caret owns a chip: the whole
+   delimiter, also where a prefix of it is typed */
 let tab_head = (z: Zipper.t): option(string) =>
-  CompletionQuery.chip_at_caret(z)
-  |> Option.map(~f=ins => CompletionQuery.tab_text(z, ins))
-  |> Option.join;
+  switch (CompletionQuery.next_input(z)) {
+  | None => None
+  | Some((_, `Extend(text) | `ProtectHoles(text) | `Plain(text))) =>
+    Some(text)
+  };
 
 /* the completed program, whitespace and holes erased */
 let completed_text = (z: Zipper.t): string => {
@@ -346,8 +349,8 @@ let curated = [
     stack_col0,
   ),
   check_tab("stack, blank line", ~expected="else ", stack_blank),
-  /* typed e: witness chip pastes the remainder */
-  check_tab("stack, Enter, typed e", ~expected="lse", stack_witness),
+  /* typed e: the witness grows to its delimiter */
+  check_tab("stack, Enter, typed e", ~expected="else", stack_witness),
   /* the caret owns the ] (anchored on the stranded `)`); the ( rests
      by the `[` and must not lead */
   check_tab(

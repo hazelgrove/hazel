@@ -304,15 +304,6 @@ let padded_text = (z, d: CanonicalCompletion.delimiter_info) => {
   before ++ d.text ++ after;
 };
 
-let tab_text = (z, ins) => {
-  open OptUtil.Syntax;
-  let+ d = offered_delimiter(ins);
-  switch (d.typed_len) {
-  | Some(n) => String.sub(d.text, ~pos=n, ~len=String.length(d.text) - n)
-  | None => padded_text(z, d)
-  };
-};
-
 let next_delimiter = (~seg=?, z) =>
   chip_at_caret(~seg?, z) |> Option.bind(~f=offered_delimiter);
 
