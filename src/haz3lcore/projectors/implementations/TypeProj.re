@@ -147,16 +147,29 @@ module M: Projector = {
       [text(glyph)],
     );
 
-  let typ_view = (content, ~ctx, view_typ) => {
+  let typ_view = (content, ~statics, view_typ) => {
+    let ctx = Info.typ_ctx_of(statics);
     let (typ, against): (Typ.t, option(Typ.t)) =
       switch (content) {
       | OfTyp(typ)
       | FromRuntime({ dynamic: None, static: typ }) => (typ, None)
       | FromRuntime({ dynamic: Some(typ), static }) => (typ, Some(static))
       };
+    /* Expected and Self are compared across clicks. Read their names
+       together, in the same order as in the inspector's comparison. */
+    let together: option(list(Typ.t)) =
+      switch (against) {
+      | Some(_) => None
+      | None =>
+        Option.map(
+          Option.both(self_ty(statics), expected_ty(statics)),
+          ~f=((syn, ana)) =>
+          [syn, ana]
+        )
+      };
     div(
       ~attrs=[Attr.classes(["type-cell"])],
-      [view_typ(~against?, ~ctx, typ)],
+      [view_typ(~against?, ~together?, ~ctx, typ)],
     );
   };
 
@@ -212,7 +225,7 @@ module M: Projector = {
                 reading(~samples=samples_of(info), model, statics);
               [
                 mode_view(~local, glyph, description),
-                typ_view(content, view_typ, ~ctx=Info.typ_ctx_of(statics)),
+                typ_view(content, view_typ, ~statics),
               ];
             },
           ),

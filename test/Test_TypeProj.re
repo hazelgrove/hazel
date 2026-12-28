@@ -123,9 +123,9 @@ let reading = (info, model) =>
   | _ => fail("expected a reading and its type cell")
   };
 
-let same_text = (info, ctx, projected, typ) => {
+let same_text = (~together=?, info, ctx, projected, typ) => {
   let inspected =
-    Web.CursorInspector.view_type(~globals, ~ctx, typ)
+    Web.CursorInspector.view_type(~globals, ~ctx, ~together?, typ)
     |> H.unsafe_convert_exn
     |> Test_CursorInspector.text_content;
   String.equal(projected, inspected)
@@ -144,8 +144,8 @@ let readings_match = (info: Info.t) =>
     let (glyph, text) = reading(info, "Expected");
     switch (glyph) {
     | "⇐" =>
-      same_text(info, ctx, text, ana)
-      && same_text(info, ctx, snd(reading(info, "Self")), syn_ty)
+      let compare = same_text(~together=[syn_ty, ana], info, ctx);
+      compare(text, ana) && compare(snd(reading(info, "Self")), syn_ty);
     /* The ↔ reading displays the self type, which can differ in spelling. */
     | "⇒"
     | "↔" => same_text(info, ctx, text, syn_ty)
@@ -256,6 +256,25 @@ let tests = (
       ~show_implicit_quantifiers=false,
       "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
       "⇒Int -> Int",
+    ),
+    test_case(
+      "switching readings preserves the inspector's primes",
+      `Quick,
+      () => {
+        let info =
+          Info.InfoExp(
+            Test_ImplicitQuantificationDisplay.(
+              find_exp_info(
+                "let f : (a, Int) = ? in typfun a -> let g : (a', ?) = f in g",
+                ~f=is_var("f"),
+              )
+            ),
+          );
+        let text = model =>
+          snd(reading(info, model)) |> Test_CursorInspector.squeeze;
+        check(string, "expected", "(a',?)", text("Expected"));
+        check(string, "self", "(a'',Int)", text("Self"));
+      },
     ),
     linked(~hidden=true, "let f = fun (x : a) -> type a = Bool in x in f"),
     linked(~hidden=false, "let f = fun (x : a) -> x in f"),

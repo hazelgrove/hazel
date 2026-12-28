@@ -84,7 +84,12 @@ module View: {
     parent: external_action => Ui_effect.t(unit),
     view_seg: seg,
     view_typ:
-      (~against: Language.Typ.t=?, ~ctx: Language.Ctx.t, Language.Typ.t) =>
+      (
+        ~against: Language.Typ.t=?,
+        ~together: list(Language.Typ.t)=?,
+        ~ctx: Language.Ctx.t,
+        Language.Typ.t
+      ) =>
       Virtual_dom.Vdom.Node.t,
     status,
     core_settings: Language.CoreSettings.t,

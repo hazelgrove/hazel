@@ -529,8 +529,14 @@ let mk_view =
             };
           | a => inject(handle(idx, p.kind, a))
           },
-        view_typ: (~against=?, ~ctx, typ) =>
-          CodeViewable.view_linked_typ(~globals, ~against?, ~ctx, typ),
+        view_typ: (~against=?, ~together=?, ~ctx, typ) =>
+          CodeViewable.view_linked_typ(
+            ~globals,
+            ~against?,
+            ~together?,
+            ~ctx,
+            typ,
+          ),
         view_seg:
           (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
           flex_code(

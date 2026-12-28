@@ -167,10 +167,16 @@ module View = {
     /* Creates a non-interactive embedded syntax view,
      * provided here to address a dependency cycle */
     view_seg: seg,
-    /* An inspector type. For a runtime reading, colour what [against]
+    /* Read names among the types compared [together]. For a runtime
+       reading, colour what [against]
        (the static type) does not account for. */
     view_typ:
-      (~against: Language.Typ.t=?, ~ctx: Language.Ctx.t, Language.Typ.t) =>
+      (
+        ~against: Language.Typ.t=?,
+        ~together: list(Language.Typ.t)=?,
+        ~ctx: Language.Ctx.t,
+        Language.Typ.t
+      ) =>
       Virtual_dom.Vdom.Node.t,
     /* Parent editor context on the projector */
     status,
