@@ -80,8 +80,7 @@ let rec target_subterm_ids =
         when Poly.equal(f_expr, v) => [
         IdTagged.rep_id(ap),
       ]
-    /* The commas in its brackets are this term's too. */
-    | _ => [IdTagged.rep_id(v)]
+    | _ => [id]
     }
   | info when !Info.is_typable_term(info) => []
   /* rep_id: multi-tile forms (tuples, lists, case) must match between probe_map and the evaluator. */

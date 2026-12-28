@@ -2323,38 +2323,6 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   mk_duo(sort, seg);
 };
 
-let argument_group_id = Id.derive(~salt="invocation-argument");
-
-/* The brackets of an invocation hold its argument together. The next operator is
-   not known yet, so keep them on a compound argument and pin the group itself.
-   With `loading`, the group's id says where it is from: ProbeTerms.open_groups
-   takes away those that the finished text does not need. */
-let probe_argument = (~loading, seg: t) => {
-  let tree = skel(seg);
-  let (lo, hi) = Skel.range(tree);
-  let root = List.nth_exn(seg, Aba.first_a(Skel.root(tree)));
-  /* A call already ends in its own delimiter and is one operand.
-     Its probe must sample the application to see arguments and frames.
-     Grouping a labeled entry would construct a singleton tuple. */
-  let single =
-    switch (root) {
-    | Tile({ form: Compound(Ap | ApEmpty), _ }) => true
-    | Tile(t) => Tile.is_tuple_label_eq(t)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
-  if (lo == hi || single) {
-    (Piece.id(root), seg);
-  } else {
-    let id = loading ? argument_group_id(Piece.id(root)) : Id.mk();
-    (
-      id,
-      [Piece.mk_tile(~id, Form.parens_form(sort_of(tree, seg)), [seg])],
-    );
-  };
-};
-
 let unparenthesize = (seg: t): t =>
   switch (seg) {
   | [piece] => Piece.unparenthesize(piece)

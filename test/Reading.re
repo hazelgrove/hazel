@@ -31,8 +31,8 @@ type t = {
   holes: list(hole),
 };
 
-/* What is folded is read as its code. A hole stands before the spaces that it
-   is among. */
+/* What is folded is one operand, whatever is in it. A hole stands before the
+   spaces that it is among. */
 let of_segment = (~print, seg: Segment.t): t => {
   let width = seg => String.length(print(seg));
   let rec go = (place, at, seg: Segment.t): (list(token), list(hole)) => {
@@ -95,8 +95,8 @@ let of_segment = (~print, seg: Segment.t): t => {
                   },
                 ],
               )
-            | Secondary(_) => ([], [])
-            | Projector(pr) => go(place, at, Piece.unparenthesize(pr.syntax))
+            | Secondary(_)
+            | Projector(_) => ([], [])
             };
           (at + width([p]), found);
         },
