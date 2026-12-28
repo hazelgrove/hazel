@@ -936,7 +936,8 @@ let paren_typ_beside =
   | Structural => parens(typ)
   };
 
-/* A following expression can start with syntax molded as a type.
+/* Whether a piece reads the same bare after one that ends in a type.
+   A following expression can start with syntax molded as a type.
    In `x:a b(c) + 1` the left operand of `+` still holds the type pieces
    of `b(c)`. Closing the ascription would make them expressions. */
 let rec starts_in_type = (piece: Any.t): bool =>
@@ -968,37 +969,38 @@ let rec starts_in_type = (piece: Any.t): bool =>
     /* A literal is no type, so it reads the same after one (`x:Int  2`). */
     | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | String(_)) =>
       external_precedence(Exp(e)) == Precedence.max
+    /* Nor do these start with anything a type could go on with. */
+    | Atom(Bool(_))
+    | Undefined
+    | LivelitName(_)
+    | DrvQuote(_)
+    | ProofObject(_)
+    | Test(_)
+    | HintedTest(_)
+    | Match(_)
+    | If(_)
+    | Fun(_)
+    | TypFun(_)
+    | FixF(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Filter(_)
+    | ModuleExp(_) => true
     | MultiHole([])
     | ListLit(_)
     | Invalid(_)
     | EmptyHole
     | Deferral(_)
-    | Undefined
-    | Atom(Bool(_))
-    | DrvQuote(_)
     | Constructor(_)
     | LabelLit(_)
-    | LivelitName(_)
     | Var(_)
-    | ProofObject(_)
-    | Test(_)
-    | HintedTest(_)
     | Parens(_)
     | Projector(_)
     | BuiltinFun(_)
-    | Match(_)
     | Module(_)
-    | Fun(_)
-    | TypFun(_)
-    | FixF(_)
-    | Forall(_)
-    | Let(_)
-    | Theorem(_)
-    | TyAlias(_)
-    | Use(_)
-    | Filter(_)
-    | ModuleExp(_)
-    | If(_)
     | UnOp(_)
     | Tuple(_)
     | DynamicErrorHole(_)
@@ -1451,9 +1453,6 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
-  /* As a constructor's cast to its own type (StaticsBase.ascribe_constructor). */
-  | Asc(e, t) when show_ascriptions && Ascriptions.says_nothing_new(e, t) =>
-    parenthesize(e)
   | Asc(e, t) when show_ascriptions =>
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),
@@ -1494,21 +1493,8 @@ let rec parenthesize =
   | UnOp(Bool(Not), e) =>
     UnOp(Bool(Not), parenthesize(e) |> paren_at(Precedence.not_)) |> rewrap
   | UnOp(Float(Minus), e) =>
-    let e = parenthesize(e);
-    if (is_float_by_form(e)) {
-      UnOp(Float(Minus), e |> paren_at(Precedence.neg)) |> rewrap;
-    } else {
-      /* MakeTerm reads a unary - as Int(Minus), and Statics may leave it so
-         here. -0.0 -. e is -. e bit for bit; 0.0 -. 0.0 would give 0.0, not
-         -0.0 */
-      let zero = Exp.fresh(Atom(Float(-0.0)));
-      BinOp(
-        Float(Minus),
-        parenthesize(zero) |> paren_assoc_at(Precedence.plus),
-        e |> paren_at(Precedence.plus),
-      )
-      |> rewrap;
-    };
+    UnOp(Float(Minus), parenthesize(e) |> paren_at(Precedence.neg))
+    |> rewrap
   | UnOp((Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
     UnOp(op, parenthesize(e) |> paren_assoc_at(Precedence.neg)) |> rewrap
   | BinOp(op, e1, e2) =>
@@ -1712,6 +1698,25 @@ and parenthesize_mod_item =
         ),
         payload(e),
       )
+    /* With the outer equals missing, `module M:S {let x=1} in e`
+       can have a bare keyword and a labeled expression as one item.
+       Parens around either make the keyword start a new binding. */
+    | ModExp(
+        {
+          term:
+            MultiHole([
+              Exp({ term: Var("let" | "module" | "type"), _ }) as word,
+              Exp(rhs),
+            ]),
+          _,
+        } as e,
+      )
+        when Option.is_none(op_lexeme(e.annotation)) =>
+      ModExp({
+        ...e,
+        term:
+          MultiHole([word, Exp(parenthesize(~already_paren=true, rhs))]),
+      })
     | ModExp(e) => ModExp(payload(~at_start=true, e))
     | ModType(tp, t) =>
       ModType(
@@ -2603,6 +2608,12 @@ and parenthesize_label =
               ) => kids
             /* bare, a name would be the label, and a literal a broken one */
             | (None, None, _) => [enclose(kid)]
+            /* A prefix such as `use T in` can take the next comma
+               into its body, as in [x.(use T in y), z]. */
+            | (None, Some(p), _)
+                when beside == Precedence.dot && p >= Precedence.if_ => [
+                enclose(kid),
+              ]
             /* Only the side facing the dot or equals sign competes with it.
                In x.a === -1 the minus on the far side cannot take the dot. */
             | (left, right, _) =>
@@ -2956,7 +2967,7 @@ let hide_matching_fixpoint = (e: Exp.t): Exp.t =>
   switch (e.term) {
   | Let(p, { term: FixF(bound, def, _), _ }, body)
       when
-        Pat.fast_equal(
+        Printed.equal.pat(
           StaticsBase.without_inserted_casts(p),
           StaticsBase.without_inserted_casts(bound),
         ) => {
@@ -3309,7 +3320,7 @@ and drv_typ_to_pretty = (~settings: Settings.t, syntax: Drv.Typ.t): pretty => {
   let content =
     switch (syntax |> Drv.Typ.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
-    | Quote(e) => text_to_pretty(id, Sort.Drv(Exp), e)
+    | Quote(e) => text_to_pretty(id, Sort.Drv(Typ), e)
     | Parens(e) =>
       let+ e = go(e);
       [mk_form(Parens, id, [e])];
@@ -3342,7 +3353,7 @@ and drv_tpat_to_pretty = (~settings: Settings.t, syntax: Drv.TPat.t): pretty => 
   let content =
     switch (syntax |> Drv.TPat.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
-    | Quote(e) => text_to_pretty(id, Sort.Drv(Exp), e)
+    | Quote(e) => text_to_pretty(id, Sort.Drv(TPat), e)
     | Var(s) => text_to_pretty(id, Sort.Drv(TPat), s)
     };
   wrap_with_secondary(~secondary=settings.secondary, syntax, content);
@@ -6060,8 +6071,7 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
-let any_to_segment =
-    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
@@ -6080,11 +6090,24 @@ let any_to_segment =
     | DynamicErrorHole(x, _)
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
-    | Asc(x, _) when hidden_asc => x
+    | Asc(x, t) when hidden_asc || Ascriptions.says_nothing_new(x, t) => x
     | Atom(_) when hidden_spelling(e.annotation) => {
         ...e,
         annotation: without_spelling(e.annotation),
       }
+    | Fun(p, body, Some(_), name) when hidden_asc => {
+        ...e,
+        term: Fun(p, body, None, name),
+      }
+    /* A bare minus reads as integer negation until statics. Where the
+       operand cannot settle it, subtract from negative zero to preserve
+       the sign even for 0.0. */
+    | UnOp(Float(Minus), x) when !is_float_by_form(x) =>
+      let zero = IdTagged.FreshGrammar.Exp.(un_op(Int(Minus), float(0.0)));
+      {
+        ...e,
+        term: BinOp(Float(Minus), zero, x),
+      };
     /* The fixpoint added by elaboration binds the same pattern, possibly
        with a cast inserted by cast_param. Compare before adding parens. */
     | Let(_) when settings.hide_fixpoints => hide_matching_fixpoint(e)
@@ -6165,12 +6188,16 @@ let any_to_segment =
   let any =
     settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
-  let written =
-    /* Cut before anything else goes through the term, as all of that does so
-       place by place. */
-    (settings.cut_types ? Any.with_types_cut(any) : any)
-    |> Any.written_apart
-    |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
+  /* Cut before anything else goes through the term, as all of that does so
+     place by place. */
+  (settings.cut_types ? Any.with_types_cut(any) : any)
+  |> Any.written_apart
+  |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
+};
+
+let any_to_segment =
+    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+  let written = displayed(~settings, any);
   let any =
     parenthesize_any(
       ~parenthesization=settings.parenthesization,

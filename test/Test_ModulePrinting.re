@@ -106,6 +106,8 @@ let around_modules = [
   "module ?:Int = 1 in 2",
   "1 : w { x } + 2",
   "1 : w { x; y } + 2",
+  "1 : { x y }",
+  "1 : { module M = 1 }",
   "type (a) = Int in 1",
   "let (x y) = 1 in 2",
 ];
@@ -124,13 +126,6 @@ let quick_programs =
   @ bodies(List.map(module_members, ~f=m => m ++ "; x"))
   @ signatures(signature_items)
   @ around_modules;
-
-/* KNOWN TO FAIL, from dev too: a signature has no place for a second
-   expression, and its hole does not keep the two together. This one prints as
-   `1:({ x; y })`. Also failing, and not asserted because a later change to
-   signatures repairs it: `1 : { module M = 1 }`, which prints as
-   `1:({ module M  1 })`. */
-let known_not_to_read_back = ["1 : { x y }"];
 
 /* THE LAW */
 
@@ -183,17 +178,6 @@ let tests = (
       "modules and signatures are typed as read, more",
       `Slow,
       all_bodies @ all_signatures @ around_modules,
-    ),
-    Alcotest.test_case(
-      "known to fail: junk in a signature does not read back", `Quick, () =>
-      List.iter(known_not_to_read_back, ~f=text =>
-        Alcotest.check(
-          Alcotest.bool,
-          text ++ " reads back now: move it into the law",
-          false,
-          prints_and_reads_back(text),
-        )
-      )
     ),
   ],
 );

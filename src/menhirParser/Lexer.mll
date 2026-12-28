@@ -64,6 +64,9 @@ let ident_or_keyword = function
   | "of_prop" | "of_ctx" | "of_jdmt"
   | "of_alfa_exp" | "of_alfa_typ" | "of_alfa_pat" | "of_alfa_tpat" as k ->
       raise (Failure ("Lex error: derivation keyword: '" ^ k ^ "'"))
+  (* The byte classes overapproximate Unicode names, including spaces. *)
+  | i when Char.equal i.[0] '$' && not (Language.Token.is_unqualified_var i) ->
+      raise (Failure ("Lex error: invalid dollar name: '" ^ i ^ "'"))
   | i -> IDENT i
 
 (* A word, or `^` and a word, with a character outside ASCII, by what the editor
@@ -177,7 +180,9 @@ let name_start = ['a'-'z' '_'] | nonascii
 let name_rest = ['a'-'z' 'A'-'Z' '0'-'9' '_'] | nonascii
 (* `'` continues a name but does not start one, as in the editor. *)
 let var_rest = name_rest | '\''
-let identifier = name_start var_rest*
+(* Token.is_unqualified_var also accepts a dollar before a name of
+   either case, even outside derivation quotations. *)
+let identifier = (name_start | '$' (name_start | ['A'-'Z'])) var_rest*
 let constructor_ident = ['A'-'Z'] var_rest*
 let sexp_string = '`' [^'`']* '`'
 let ints = ['0'-'9']+

@@ -888,7 +888,8 @@ let settle =
          behind the key. Put a new hole on the side just deleted. */
       | (Destruct(Local(d, ByChar | BySmart)), Inner(_), [])
           when z.caret == Outer => d
-      | (Destruct(Local(Right, _)), _, _)
+      /* Deleting a selection works like Cut in either direction. */
+      | (Destruct(Local(Right, _)), _, [])
       | (Insert(_), Inner(_), []) => Left
       | (Insert(c), _, [_, ..._]) when Token.is_string_or_comment_delim(c) =>
         Left

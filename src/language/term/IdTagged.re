@@ -257,6 +257,16 @@ let unwrap = (x: t('a)) => (
 let rep_id = ({ annotation: { ids, _ }, _ }: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 
+let elab_ascription_salt = "elab-ascription";
+let elab_ascription = (inner, term) =>
+  derived(~salt=elab_ascription_salt, rep_id(inner), term);
+
+let is_elab_ascription = (outer, inner) =>
+  Id.equal(
+    rep_id(outer),
+    Id.derive(~salt=elab_ascription_salt, rep_id(inner)),
+  );
+
 /* Copy term with a new id, discarding secondary.
    Note: This discards secondary (formatting) information. If preserving
    formatting through evaluation becomes important, this would need to

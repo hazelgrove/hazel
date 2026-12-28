@@ -181,6 +181,12 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) => {
 let rec flatten_sig = (~separator, s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
   | MultiHole(_) when Option.is_some(s.annotation.lexeme) => [s]
+  /* A gap between expressions in a signature is a hole in one item.
+     There is no declaration to recover by splitting it (as in as_mod_exp). */
+  | MultiHole([_, _, ..._] as kids)
+      when List.for_all(kids, ~f=kid => Option.is_some(Any.is_exp(kid))) => [
+      s,
+    ]
   | MultiHole(kids) =>
     /* Each run owns the boundaries between its immediate children.
        Visit them in order, including grout before a recovered item. */
@@ -1031,6 +1037,89 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
   typ_args(arg) |> TypDeferral.map_slots(~f=defer_slot);
 };
 
+/* Skel gives grout in a module the precedence of a missing semicolon.
+   When the pieces after a definition still have the sort of its body,
+   the missing operator belongs inside the body instead. Group it there
+   before recording term ranges. A stray hole or invalid token, and a
+   following declaration, still start separate items. */
+let module_body = (skel: Skel.t, level: level): Skel.t =>
+  switch (skel) {
+  | Bin(first, (ops, middle), last)
+      when List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
+    /* Keep each gap paired with its right operand. Split at every
+       declaration, including one whose own body has a missing operator. */
+    let join = (left, rest) =>
+      switch (rest) {
+      | [] => left
+      | _ =>
+        let (gaps, parts) = List.unzip(rest);
+        let (inner, right) = ListUtil.split_last(parts);
+        Skel.Bin(left, Aba.mk(gaps, inner), right);
+      };
+    let group = (part: Skel.t, rest) =>
+      switch (part) {
+      | Pre(header, body)
+          when
+            Sort.equal(
+              fst(Piece.sort(level.pieces[Aba.first_a(header)])),
+              Mod,
+            ) =>
+        let (_, sort) = Piece.nib_sorts(level.pieces[Aba.first_a(header)]);
+        let (inside, rest) =
+          List.split_while(rest, ~f=((_, next)) =>
+            switch (level.pieces[Aba.first_a(Skel.root(next))]) {
+            | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
+            | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+            }
+          );
+        /* Module precedence found the boundary. Reparse just the body
+           at its own precedence, keeping indices into the original level. */
+        let body =
+          switch (List.last(inside)) {
+          | None => body
+          | Some((_, last)) =>
+            let (lo, _) = Skel.range(body);
+            let (_, hi) = Skel.range(last);
+            List.range(lo, hi + 1)
+            |> List.filter_map(~f=i => {
+                 let p = level.pieces[i];
+                 Piece.is_secondary(p) ? None : Some((i, p));
+               })
+            |> Skel.mk(~sort);
+          };
+        (Skel.Pre(header, body), rest);
+      | Op(_)
+      | Pre(_)
+      | Post(_)
+      | Bin(_) => (part, rest)
+      };
+    let rec items = (acc, rest) =>
+      switch (rest) {
+      | [] => List.rev(acc)
+      | [(gap, part), ...tail] =>
+        let (item, rest) = group(part, tail);
+        items([(gap, item), ...acc], rest);
+      };
+    let (head, rest) = group(first, List.zip_exn(ops, middle @ [last]));
+    join(head, items([], rest));
+  /* Only a definition followed by grout can lose part of its body. */
+  | _ => skel
+  };
+
+let module_definition: unsorted => option(TermBase.Mod.term) =
+  fun
+  /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
+  | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
+    Some(ModLet(p, e))
+  /* ModuleMod: module M = e - MPat inside tile, expression is the body */
+  | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
+    Some(ModuleMod(mp, e))
+  /* ModType: type t = T - the tpat is inside the tile, type is the body */
+  | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
+    Some(ModType(tp, ty))
+  /* No other form binds a name in a module. */
+  | _ => None;
+
 let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   switch (s) {
   | Drv(drv) =>
@@ -1050,7 +1139,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   | Typ => Typ(typ(unsorted(Typ, skel, level)))
   | Exp => Exp(exp(unsorted(Exp, skel, level)))
   | Rul => Rul(rul(unsorted(Rul, skel, level)))
-  | Mod => Mod(mod_(unsorted(Mod, skel, level))) /* Phase 1.2: proper module parsing */
+  | Mod => Mod(mod_(unsorted(Mod, module_body(skel, level), level)))
   | Sig => Sig(sig_(unsorted(Sig, skel, level)))
   | MPat => MPat(mpat(unsorted(MPat, skel, level)))
   | Label =>
@@ -2197,7 +2286,16 @@ and mod_term: unsorted => TermBase.Mod.term = {
     | _ => ModExp(e)
     };
   };
+  /* An item's own form is left over only without its operands. As an
+     expression it would come back as a guest. */
+  let leftover = (tm: unsorted): TermBase.Mod.term =>
+    is_guest(~guest=Mod, ~host=Exp, tm) ? hole(tm) : as_mod_exp(tm);
   fun
+  | Pre(_) as tm =>
+    switch (module_definition(tm)) {
+    | Some(item) => item
+    | None => leftover(tm)
+    }
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -2224,23 +2322,10 @@ and mod_term: unsorted => TermBase.Mod.term = {
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
     }
-  /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
-  | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
-    ret(ModLet(p, e))
-  /* ModuleMod: module M = e - MPat inside tile, expression is the body */
-  | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
-    ret(ModuleMod(mp, e))
-  /* ModType: type t = T - the tpat is inside the tile, type is the body */
-  | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(ModType(tp, ty))
   /* Wrap as ModExp whenever `exp` can form a real term (including
      `e:T` = Bin(Exp, Typ)); only true leftovers become a hole, which
      flatten_mod would split into separate items. */
-  | (Bin(_) | Pre(_) | Post(_)) as tm =>
-    /* An item's own form gets here only without its operands. As an
-       expression it would come back as a guest. */
-    is_guest(~guest=Mod, ~host=Exp, tm)
-      ? ret(hole(tm)) : ret(as_mod_exp(tm));
+  | (Bin(_) | Post(_)) as tm => leftover(tm);
 }
 and sig_ = unsorted => {
   let term = sig_term(unsorted);
@@ -2478,6 +2563,28 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   let root: Aba.t(Piece.t, Skel.t) =
     Skel.root(skel) |> Aba.map_a(i => level.pieces[i]);
 
+  let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
+    switch (Aba.first_a(root), s) {
+    /* A bare labeled entry beside a signature gap belongs to the signature,
+       just as after a semicolon. As a singleton tuple it would gain parens
+       and turn the preceding piece into a call. */
+    | (Grout(_), _) when sort == Sig =>
+      switch (level.pieces[Aba.first_a(Skel.root(operand))]) {
+      | Tile(t) when Tile.is_tuple_label_eq(t) => Sort.Sig
+      | _ => s
+      }
+    /* In a derivation, an operator that stands in for the rest of a delimiter
+       (the `-` of `->`) makes no term, only parts. A part without a form at its
+       sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
+       as (Segment.remold_stray): read as a pattern, nothing would be left. */
+    | (Tile(t), Drv(_))
+        when
+          Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
+          && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
+      Drv(Exp)
+    | _ => s
+    };
+
   // maintaining this alternating ordered structure
   // for handling incomplete forms later
   let tiles =
@@ -2486,7 +2593,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
          let (_, s_l) = Piece.nib_sorts(p_l);
          let (s_r, _) = Piece.nib_sorts(p_r);
          let s = s_l == s_r ? s_l : Sort.Any;
-         go_s(s, kid, level);
+         go_s(operand_sort(s, kid), kid, level);
        })
     |> Aba.map_a(p
          // TODO throw proper exception
@@ -2500,20 +2607,6 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
-  /* In a derivation, an operator that stands in for the rest of a delimiter
-     (the `-` of `->`) makes no term, only parts. A part without a form at its
-     sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
-     as (Segment.remold_stray): read as a pattern, nothing would be left. */
-  let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
-    switch (Aba.first_a(root), s) {
-    | (Tile(t), Drv(_))
-        when
-          Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
-          && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
-      Drv(Exp)
-    | _ => s
-    };
-
   switch (skel) {
   | Op(_) => Op(tiles)
   | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))

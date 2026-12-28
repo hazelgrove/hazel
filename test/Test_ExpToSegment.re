@@ -1189,6 +1189,35 @@ let tests = (
         check(bool, "shown", true, shows_fix(printed(false)));
       },
     ),
+    test_case(
+      "A constructor's cast is hidden only if its own type says it all",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let shows_cast = (own, cast) =>
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...exp_to_segment_settings,
+              show_ascriptions: true,
+            },
+            Exp.asc(Exp.constructor("A", Some(Some(own))), cast),
+          )
+          |> print_seg
+          |> String.is_substring(~substring=":");
+        let to_t = arg => Typ.arrow(arg, Typ.var("T"));
+        let unknown = Typ.unknown(Hole(EmptyHole));
+        let int = Typ.int();
+        check(bool, "same type", false, shows_cast(to_t(int), to_t(int)));
+        check(bool, "less", false, shows_cast(to_t(int), to_t(unknown)));
+        check(bool, "more", true, shows_cast(to_t(unknown), to_t(int)));
+        check(
+          bool,
+          "another",
+          true,
+          shows_cast(to_t(int), to_t(Typ.bool())),
+        );
+      },
+    ),
     test_case("Function call with label arguments", `Quick, () => {
       equivalent_to_make_term({|omit_labels((a=1), `a`)|})
     }),
@@ -3692,6 +3721,86 @@ let defensive_paren_tests = (
   ],
 );
 
+let value_of = (term: Exp.t): Exp.t => {
+  let (elab, eval_info) = StandaloneProgram.prepare(term);
+  fst(Evaluator.evaluate(~env=Builtins.env_init, ~eval_info, elab));
+};
+
+let as_result = (~core=CoreSettings.on, term: Exp.t): string =>
+  term
+  |> ExpToSegment.exp_to_segment(
+       ~settings=ExpToSegment.Settings.of_core(~inline=false, core),
+     )
+  |> PrettySegment.prettify
+  |> print_seg;
+
+let result_text = (~show_ascriptions, ~show_fixpoints, src) =>
+  AtOnce.exp(src)
+  |> value_of
+  |> as_result(
+       ~core={
+         ...CoreSettings.on,
+         evaluation: {
+           ...CoreSettings.Evaluation.init,
+           show_ascriptions,
+           show_fixpoints,
+           show_fn_bodies: true,
+         },
+       },
+     );
+
+let evaluated_binding_tests = (
+  "ExpToSegment: Evaluated bindings",
+  [
+    test_case(
+      "Evaluating a proof in a binder keeps one pair of parentheses",
+      `Quick,
+      () => {
+        let src = "typfun (proof_object x end) -> x";
+        check(
+          string,
+          "binder",
+          src,
+          result_text(~show_ascriptions=false, ~show_fixpoints=false, src),
+        );
+      },
+    ),
+    test_case(
+      "The result hides an elaborated fixpoint with its casts shown",
+      `Quick,
+      () => {
+        let show = show_fixpoints =>
+          result_text(
+            ~show_ascriptions=true,
+            ~show_fixpoints,
+            "1 === (let f = fun x -> f(x) in f(1))",
+          )
+          |> String.is_substring(~substring="fix ");
+        check(bool, "shown", true, show(true));
+        check(bool, "hidden", false, show(false));
+      },
+    ),
+    test_case(
+      "A written type on a different fix binder stays visible",
+      `Quick,
+      () => {
+        let text =
+          result_text(
+            ~show_ascriptions=true,
+            ~show_fixpoints=false,
+            "1 === (let f = fix f:Int -> 0 in f)",
+          );
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring="fix "),
+        );
+      },
+    ),
+  ],
+);
+
 /* A recursive `let` elaborates to a fixpoint, which printing hides when
    asked, whether or not ascriptions show. */
 let hidden_fixpoint_tests = (
@@ -4494,6 +4603,21 @@ let strip_open_parens = (~depth: int, pieces: Segment.t) => {
 let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
+    test_case("Negative integer at the head of a stuck call", `Quick, () =>
+      List.iter(
+        [true, false],
+        ~f=show_ascriptions => {
+          let text =
+            result_text(
+              ~show_ascriptions,
+              ~show_fixpoints=false,
+              "let x = -1 in x(3)",
+            );
+          check(string, "grouped", "(-1)(3)", text);
+        },
+      )
+    ),
+    reads_back_test("(a= -5)", "(a= -5)"),
     reads_back_test("debug (x in 1", "debug (x in 1"),
     test_case(
       "A missing type operand prints stably",
@@ -4917,6 +5041,7 @@ let incomplete_layout_tests = (
       "if 1 then 2\n3",
       "if 1 then let x = 2 in x",
       "let y = if 1 then 2",
+      "{ type u = (a\nx }",
       "fun x",
       "fun x -> if 1 then 2",
       "type T",
@@ -5683,22 +5808,6 @@ let operator_hole_operand_tests = {
 
 /* ===== Floats read back ===== */
 
-let value_of = (term: Exp.t): Exp.t => {
-  let (_, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  fst(Evaluator.evaluate(~env=Builtins.env_init, elab))
-  |> DHExp.strip_ascriptions;
-};
-
-/* The text of a term, printed as a result is. */
-let as_result = (term: Exp.t): string =>
-  term
-  |> ExpToSegment.exp_to_segment(
-       ~settings=
-         ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
-     )
-  |> Printer.of_segment(~holes="?");
-
 /* Expressions with the floats `f` and `g` in them, and the float each is. */
 let float_contexts: list((string, (float, float) => (Exp.t, float))) =
   IdTagged.FreshGrammar.[
@@ -5894,8 +6003,7 @@ let float_contexts: list((string, (float, float) => (Exp.t, float))) =
 /* `text` parsed and elaborated, as a program is read */
 let elaborated = (text: string): Exp.t =>
   switch (Parser.to_term(text, ~root=Exp)) {
-  | Some(term) =>
-    snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term))
+  | Some(term) => snd(StandaloneProgram.statics_and_elab(term))
   | None => Alcotest.fail("Failed to parse " ++ text)
   };
 
@@ -6000,7 +6108,7 @@ let float_text_tests = (
           /* the equality of float atoms is `FloatUtil.same` */
           let is_it = term =>
             Exp.fast_equal(
-              value_of(term),
+              DHExp.strip_ascriptions(value_of(term)),
               IdTagged.FreshGrammar.Exp.float(float),
             );
           is_it(term)
@@ -6412,5 +6520,6 @@ let all = [
   roundtrip_projector_tests,
   defensive_paren_tests,
   hidden_fixpoint_tests,
+  evaluated_binding_tests,
   property_tests,
 ];

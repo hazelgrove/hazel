@@ -44,6 +44,8 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+/* The term left visible before adding grouping parentheses. */
+let displayed: (~settings: Settings.t, Language.Any.t) => Language.Any.t;
 let parenthesize:
   (
     ~parenthesization: Settings.parenthesization,
