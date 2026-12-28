@@ -1502,14 +1502,22 @@ module Selection = {
     let cursor =
       switch (selection, scratchpad.kind) {
       | (Cell(selection), Code({ editor, _ })) =>
+        /* ActiveEditor uses the returned action. The palette runs
+           the injected effect. Both must resolve the current pane. */
+        let wrap = (a: CellEditor.Update.t): Update.t =>
+          switch (a) {
+          | MainEditor(a) => Stack(Here(a))
+          | ResultAction(_)
+          | DrawerRows(_) => CellAction(a)
+          };
         let+ a =
           CellEditor.Selection.get_cursor_info(
-            ~inject=a => inject(CellAction(a)),
+            ~inject=a => inject(wrap(a)),
             ~selection,
             ~mode=Editable,
             editor,
           );
-        Update.CellAction(a);
+        wrap(a);
       | (Drv(selection), Drv(m)) =>
         let+ a =
           DerivationExerciseMode.Selection.get_cursor_info(

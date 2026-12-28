@@ -1570,6 +1570,84 @@ let selected_body = (body, before, after) => {
   };
 };
 
+/* Invoke the actual contextual action installed in the command palette. */
+let palette_select_all = (m: History.Model.t) => {
+  let captured = ref(None);
+  let cursor =
+    Page.Selection.get_cursor_info(
+      ~inject=a => Ui_effect.of_sync_fun(() => captured := Some(a), ()),
+      ~selection=m.current.selection,
+      m.current,
+    );
+  let command =
+    List.find_exn(cursor.contextual_actions, ~f=(a: ContextualAction.t) =>
+      Poly.equal(a.id, ShortcutAction.SelectAll)
+    );
+  Ui_effect.Expert.handle(
+    ~on_exn=raise,
+    Option.value_exn(command.update_action),
+  );
+  Option.value_exn(captured^);
+};
+
+/* Each route must select exactly the visible body, even before any deletion. */
+let command_zoom = select_all =>
+  with_slide("module M = {let x = 1} in 2", (step, m, rows) => {
+    let body = Option.value_exn(List.hd_exn(rows).body);
+    let zoom = step(m, act(Zoom(body)));
+    let chosen = step(zoom, select_all(zoom));
+    selected_body(body, zoom, chosen);
+    check(bool, "selection still in zoom", true, inside(body, chosen));
+    let cleared =
+      step(chosen, Globals(ActiveEditor(Destruct(Local(Left, ByChar)))));
+    check(
+      string,
+      "remove only the selection",
+      "module M = {} in 2",
+      U.text_of(cleared),
+    );
+    let undone = step(cleared, Globals(Undo));
+    check(
+      string,
+      "one undo restores the body",
+      U.text_of(m),
+      U.text_of(undone),
+    );
+    check(bool, "undo still in zoom", true, inside(body, undone));
+  });
+
+/* A palette command is local to an open item. Joining restores whole selection. */
+let command_cell = () =>
+  with_slide("let x = 1 in let y = 2 in x", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let pane = step(m, act(Open(x)));
+    let selected_here = selected(step, pane, Select(All));
+    let chosen = step(pane, palette_select_all(pane));
+    check(
+      bool,
+      "selection agrees with the cell key",
+      true,
+      Poly.equal(edit_site(selected_here), edit_site(chosen)),
+    );
+    let chosen_ids =
+      Id.Set.of_list(Segment.ids(zipper(chosen).selection.content));
+    check(bool, "x is selected", true, Id.Set.mem(chosen_ids, x));
+    check(
+      bool,
+      "y stays outside",
+      false,
+      Id.Set.mem(chosen_ids, List.nth_exn(rows, 1).id),
+    );
+    let joined = step(chosen, act(Join));
+    let whole = step(joined, palette_select_all(joined));
+    check(
+      string,
+      "all rows after joining",
+      U.text_of(m),
+      CorpusUtil.text_of(zipper(whole).selection.content),
+    );
+  });
+
 /* A bare deletion stops if its first character would cross a brace. */
 let hidden_edge = (body, m, a: Action.t) => {
   let z = zipper(m);
@@ -3023,6 +3101,17 @@ let tests = (
       "backspace and delete stop before hidden braces",
       `Quick,
       edges,
+    ),
+    test_case("global Select All inside a zoom", `Quick, () =>
+      command_zoom(_ => Page.Update.Globals(ActiveEditor(Select(All))))
+    ),
+    test_case("palette Select All inside a zoom", `Quick, () =>
+      command_zoom(palette_select_all)
+    ),
+    test_case(
+      "palette selection in a cell and after joining",
+      `Quick,
+      command_cell,
     ),
     test_case(
       "clear and refill, including a one-member cell",
