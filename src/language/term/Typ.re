@@ -3490,8 +3490,9 @@ and opened = {
   forms: normal_forms,
   found: Hashtbl.t(list(string), entry),
   /* The entries whose heads are being looked for, the latest first, each with
-     the ids of the projection that asks for it. */
-  mutable asked: list((list(string), Id.t)),
+     the id of the projection that asks for it. The type itself (the
+     empty path) has no projection. */
+  mutable asked: list((list(string), option(Id.t))),
   /* Whether the other entries named in the normal form lead back here. */
   recursive: Hashtbl.t(list(string), bool),
   /* Each as a function of the parameters, with a type for [own]. */
@@ -3503,7 +3504,7 @@ and entry =
   /* The entry it is another name of, as an entry of [own]. */
   | SameAs(t)
   /* Finding its head comes back to an entry on the way: the projections on
-     that circle. */
+     that circle. An empty list is a loop of recursive types alone. */
   | Circle(list(Id.t));
 let steps_to_keep = 50;
 let new_normal_forms =
@@ -4307,13 +4308,13 @@ and resolve_entry = (of_: opened, path: list(step)): entry => {
   | None =>
     let site =
       List.last(path)
-      |> Option.value_map(~default=Id.invalid, ~f=((annotation, _)) =>
+      |> Option.map(~f=((annotation, _)) =>
            IdTagged.IdTag.rep_id(annotation)
          );
     let is_this = ((asked, _)) => List.equal(String.equal, asked, key);
     if (List.exists(of_.asked, ~f=is_this)) {
       let since = List.take_while(of_.asked, ~f=asked => !is_this(asked));
-      Circle([site, ...List.map(since, ~f=snd)]);
+      Circle(List.filter_opt([site, ...List.map(since, ~f=snd)]));
     } else {
       let before = of_.asked;
       of_.asked = [(key, site), ...before];
@@ -4351,11 +4352,18 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
       /* What an argument is taken from can be known here. */
       | Ok(found) => settle(defined(found))
       }
-    | (None, Recursive) when !is_type =>
+    /* Follow a nested recursive binder while this demand is still
+       active. In `rec R -> rec S -> R`, closing R before entering S
+       would keep reopening the two forever to look for a tuple. */
+    | (None, Recursive)
+        when !is_type || List.mem(free_vars(ty), own, ~equal=TyVar.equal) =>
       switch (find(ty)) {
+      /* A loop within this type needs no entry. It remains the type
+         of the field, just as `rec S -> S` does when written alone. */
+      | Error([]) when is_type => Head(ty)
       | Error(sites) => Circle(sites)
       | Ok({ of_, head, ty, _ })
-          when shows_head(of_.forms.within, of_.scope, head) =>
+          when !is_type && shows_head(of_.forms.within, of_.scope, head) =>
         Head(ty)
       | Ok(found) => settle(defined(found))
       }

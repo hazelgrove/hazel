@@ -1699,6 +1699,31 @@ let tests = (
     recursive_entries,
     recursive_applications,
     check_type_errors(
+      "Finding the entries of a loop through nested binders terminates",
+      [
+        (
+          "type A = rec B -> A in let x : A ... (z=Int) = ? in x",
+          ["Type variable: TypWantProduct"],
+        ),
+        (
+          "type A(t) = rec B -> A([t]) in let x : A(Int).z = ? in x",
+          ["Type parameter application: TypWantProduct"],
+        ),
+        (
+          "type A = (x=rec S -> A.x) in let x : A.x ... (z=Int) = ? in x",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A = (x=rec S -> rec U -> S, y=A.x) in 1 : A.y",
+          ["Number literal: ExpectationMismatch"],
+        ),
+        (
+          "type A = rec S -> (x=Int, y=A.x, z=[S]) in true : (A ... (w=Int)).y",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+      ],
+    ),
+    check_type_errors(
       "An entry needs its operand even through deferral, a missing label or a recursive binder",
       [
         (
