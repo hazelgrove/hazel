@@ -1,7 +1,8 @@
 /* The type projector shows each type as the inspector does at the same place.
    The law checks static readings on generated programs with implicit quantifiers
    hidden. Runtime samples and the setting that reveals quantifiers have their
-   own examples. */
+   own examples. For reversed binder orders the full inspector message,
+   the projector and the debug sidebar must all show the same distinction. */
 
 open Alcotest;
 open Haz3lcore;
@@ -126,9 +127,16 @@ let reading = (info, model) =>
   | _ => fail("expected a reading and its type cell")
   };
 
-let same_text = (~together=?, info, ctx, projected, typ) => {
+let same_text =
+    (~of_constructor=false, ~together=?, info, ctx, projected, typ) => {
   let inspected =
-    Web.CursorInspector.view_type(~globals, ~ctx, ~together?, typ)
+    Web.CursorInspector.view_type(
+      ~globals,
+      ~ctx,
+      ~of_constructor,
+      ~together?,
+      typ,
+    )
     |> H.unsafe_convert_exn
     |> Test_CursorInspector.text_content;
   String.equal(projected, inspected)
@@ -144,14 +152,25 @@ let readings_match = (info: Info.t) =>
   switch (info) {
   | InfoExp({ typ_ctx: ctx, syn_ty, ana, _ })
   | InfoPat({ ctx, syn_ty, ana, _ }) =>
+    let declaration = ConstructorStaticsHelpers.typ_if_unsaid(info);
+    let self = Option.value(declaration, ~default=syn_ty);
+    let of_constructor = Option.is_some(declaration);
     let (glyph, text) = reading(info, "Expected");
     switch (glyph) {
     | "⇐" =>
-      let compare = same_text(~together=[syn_ty, ana], info, ctx);
-      compare(text, ana) && compare(snd(reading(info, "Self")), syn_ty);
+      let together = [self, ana];
+      same_text(~together, info, ctx, text, ana)
+      && same_text(
+           ~of_constructor,
+           ~together,
+           info,
+           ctx,
+           snd(reading(info, "Self")),
+           self,
+         );
     /* The ↔ reading displays the self type, which can differ in spelling. */
     | "⇒"
-    | "↔" => same_text(info, ctx, text, syn_ty)
+    | "↔" => same_text(~of_constructor, info, ctx, text, self)
     | glyph => failf("unexpected static reading %s", glyph)
     };
   /* Only expressions and patterns have type readings. */
@@ -222,33 +241,37 @@ let reversed_binders =
     ),
   );
 
-/* The inspector, both projector readings and the sidebar must distinguish the same two types. */
-let compared_readings_match = code => {
-  let exp =
-    Test_ImplicitQuantificationDisplay.(find_exp_info(code, ~f=is_var("f")));
+let sidebar_readings = info => {
+  let fields = debug_fields(~inject_global=globals.inject_global, info);
+  List.map(["syn_ty", "ana"], ~f=name =>
+    H.select_first_exn(
+      debug_field(fields, name),
+      ~selector=".debug-field-value",
+    )
+    |> Test_CursorInspector.text_content
+  );
+};
+
+let inspector_readings = exp => {
   let inspector =
     Test_ImplicitQuantificationDisplay.inspect_exp(
       ~show_implicit_quantifiers=false,
       exp,
     );
-  let inspected =
-    H.select(inspector, ~selector=".implicit-poly")
-    |> List.map(~f=Test_CursorInspector.text_content);
+  H.select(inspector, ~selector=".implicit-poly")
+  |> List.map(~f=Test_CursorInspector.text_content);
+};
+
+/* The inspector, both projector readings and the sidebar must distinguish the same two types. */
+let compared_readings_match = code => {
+  let exp =
+    Test_ImplicitQuantificationDisplay.(find_exp_info(code, ~f=is_var("f")));
+  let inspected = inspector_readings(exp);
   let projected =
     List.map(["Self", "Expected"], ~f=model =>
       snd(reading(InfoExp(exp), model))
     );
-
-  let fields =
-    debug_fields(~inject_global=globals.inject_global, InfoExp(exp));
-  let sidebar =
-    List.map(["syn_ty", "ana"], ~f=name =>
-      H.select_first_exn(
-        debug_field(fields, name),
-        ~selector=".debug-field-value",
-      )
-      |> Test_CursorInspector.text_content
-    );
+  let sidebar = sidebar_readings(InfoExp(exp));
   let equal = List.equal(String.equal, inspected);
   (
     switch (inspected) {
@@ -402,7 +425,11 @@ let tests = (
           Test_DynamicTypInfer.evaluate_probes(
             "let f = fun x -> ^^probe((1, x)) in f(true)",
           );
-        let (id, samples) = Id.Map.to_alist(probes) |> List.hd_exn;
+        let (id, samples) =
+          switch (Id.Map.to_alist(probes)) {
+          | [(id, [_] as samples)] => (id, samples)
+          | _ => fail("expected a single probe with one sample")
+          };
         let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
         let view =
           offside(
