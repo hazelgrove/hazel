@@ -331,6 +331,15 @@ let sessions = (~short=false, ()) => {
   );
 };
 
+let local_check = (page, editor: CodeWithStatics.Model.t) =>
+  Haz3lcore.CachedStatics.init(
+    ~settings=history(page).current.globals.settings.core,
+    ~is_dynamic_term=false,
+    ~root=editor.editor.root,
+    ~stitch=Fn.id,
+    editor.editor.state.zipper,
+  );
+
 /* A cell never shows the value of another program than its own, and once
  * everything has run it shows a value. `seen` has the programs and values that
  * were found right. */
@@ -345,14 +354,7 @@ let check_cells = (page, ~seen, ~settled) => {
           if (settled && Haz3lcore.CachedStatics.outdated(editor.statics)) {
             fail("a slide never received its check");
           };
-          let fresh =
-            Haz3lcore.CachedStatics.init(
-              ~settings=history(page).current.globals.settings.core,
-              ~is_dynamic_term=false,
-              ~root=editor.editor.root,
-              ~stitch=Fn.id,
-              editor.editor.state.zipper,
-            );
+          let fresh = local_check(page, editor);
           if (!Haz3lcore.CachedStatics.outdated(editor.statics)) {
             open Haz3lcore;
             let expected = PageStatics.of_cache(fresh);
@@ -940,15 +942,7 @@ let ordered = ((which, keys, deliveries)) => {
                 fail("no call bar after clicking a sample");
               };
               if (remote && !List.is_empty(shown.bar)) {
-                open Haz3lcore;
-                let fresh =
-                  CachedStatics.init(
-                    ~settings=history(page).current.globals.settings.core,
-                    ~is_dynamic_term=false,
-                    ~root=editor.editor.root,
-                    ~stitch=Fn.id,
-                    z,
-                  );
+                let fresh = local_check(page, editor);
                 List.iter(shown.bar, ~f=(frame: Language.CallStack.frame) =>
                   List.iter(
                     [frame.id, ...Option.to_list(frame.fn_def_id)], ~f=id =>
