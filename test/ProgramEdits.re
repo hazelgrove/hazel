@@ -290,17 +290,25 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   /* Use the same binding as jump-to-definition, including under a
      signature or shadowing. */
   let types = ref(Id.Map.empty);
+  let remember = (p, t) =>
+    types :=
+      Id.Map.set(types^, ~key=TPat.rep_id(TPat.unwrap_parens(p)), ~data=t);
   let f_mod = (continue, item: Mod.t) => {
     switch (item.term) {
-    | ModType(p, t) =>
-      types :=
-        Id.Map.set(types^, ~key=TPat.rep_id(TPat.unwrap_parens(p)), ~data=t)
-    /* Only type members define a type to copy. */
+    | ModType(p, t) => remember(p, t)
     | _ => ()
     };
     continue(item);
   };
-  ignore(Exp.map_term(~f_mod, exp));
+  /* For a signed module the path refers to its declaration. */
+  let f_sig = (continue, item: Sig.t) => {
+    switch (item.term) {
+    | SigType(p, t) => remember(p, t)
+    | _ => ()
+    };
+    continue(item);
+  };
+  ignore(Exp.map_term(~f_mod, ~f_sig, exp));
   let statics = lazy(fst(StandaloneProgram.statics_and_elab(exp)));
   let meant = (t: Typ.t): option(Typ.t) =>
     switch (t.term) {

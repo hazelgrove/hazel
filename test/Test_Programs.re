@@ -131,6 +131,14 @@ let test_spell_out = () => {
   );
   let signed = "module M : { type T = Int } = { type T = Int } in ";
   edits_reach(signed ++ "(1 : M.T)", spell, [signed ++ "(1 : Int)"]);
+  /* The public declaration, even when its spelling differs from the
+     implementation, is where the member is bound. */
+  let manifest = "type U = Int in module M : { type T = U } = { type T = Int } in ";
+  edits_reach(manifest ++ "(1 : M.T)", spell, [manifest ++ "(1 : U)"]);
+  let hidden = manifest ++ "type U = String in (1 : M.T)";
+  edits_reach(hidden, spell, [hidden]);
+  let second_name = manifest ++ "module N = M in ";
+  edits_reach(second_name ++ "(1 : N.T)", spell, [second_name ++ "(1 : U)"]);
   let nested = "module M = { module N = { type T = Int } } in ";
   edits_reach(nested ++ "(1 : M.N.T)", spell, [nested ++ "(1 : Int)"]);
   let outer = "type U = Int in module M = { type T = U } in ";
