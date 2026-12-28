@@ -1890,13 +1890,13 @@ and uexp_to_info_map_core =
       };
       let labels_of = ts =>
         List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
+      let ty = whnf_dot(info_e1.elab_syn_ty);
       let dot_labels =
-        switch (whnf_dot(info_e1.elab_syn_ty).term) {
+        switch (ty.term) {
         | Prod(ts)
         | List({ term: Prod(ts), _ }) => labels_of(ts)
         | _ => []
         };
-      let ty = whnf_dot(info_e1.elab_syn_ty);
       let holder: Mark.label_holder =
         ModuleHelpers.names_module(e1) ? Module : Tuple;
       /* The field's type, or why the label names no field */
@@ -5116,11 +5116,9 @@ and resolved_utyp_to_info_map_once =
     };
   };
   /* What a part of the type as written is, for a message about it. */
-  let shape = (m, ty) =>
-    MatchedTyp.head(
-      ctx,
-      Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx, ty),
-    );
+  let judged = (m, ty) =>
+    Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx, ty);
+  let shape = (m, ty) => Kinding.product(ctx, judged(m, ty)).head;
   /* The kind of this type, from those recorded in [m] of its parts. */
   let kind = m => Kinding.kind_of_typ(~known=Map.kind_of(m), ctx, utyp);
   let ids = Typ.info_ids(utyp);
@@ -5128,7 +5126,6 @@ and resolved_utyp_to_info_map_once =
   let status_for_node =
       (
         ~expects=expects,
-        ~projection,
         ~typ_kind: TypKind.t,
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         utyp: Typ.t,
@@ -5149,77 +5146,6 @@ and resolved_utyp_to_info_map_once =
       };
     switch (expects, utyp.term) {
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
-    | (
-        TypeExpected | AnyKindExpected | ProductExpected,
-        ProdProjection(pty, l),
-      ) =>
-      switch (shape(m, pty), l.term) {
-      | ({ term: Prod(tys), _ }, Label(name)) =>
-        switch (Typ.project_type(tys, name)) {
-        | Some(ty') =>
-          /* Report a cycle once, at the first of its projections
-             checked. At other uses explain why the entry is unknown. */
-          switch (projection) {
-          | Some((_, [_, ..._] as sites)) =>
-            let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
-            let seen =
-              List.exists(sites, ~f=id =>
-                Option.is_some(Map.lookup_typ(id, m))
-              );
-            here && !seen
-              ? err(TypEntryDependsOnItself(utyp))
-              : ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)));
-          | Some((whnormalized, [])) =>
-            ok_of_kind(
-              Message.WHNormalizedTo({
-                unnormalized: utyp,
-                whnormalized,
-              }),
-            )
-          | None =>
-            ok_of_kind(
-              Message.WHNormalizedTo({
-                unnormalized: utyp,
-                whnormalized: ty',
-              }),
-            )
-          }
-        | None =>
-          ok(
-            Message.TypeUnderdetermined(
-              Message.ProdProjectionMissingLabel(
-                name,
-                List.filter_map(
-                  ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
-                  tys,
-                ),
-              ),
-            ),
-          )
-        }
-      | (t1, _) =>
-        ok(
-          Message.TypeUnderdetermined(
-            Message.ProdProjectionBadArgs({
-              product:
-                switch (t1.term) {
-                | Prod(_) => None
-                /* Only a tuple type has entries, so a type of any other form
-                   is what the message has to name. */
-                | _ => Some(shape(m, utyp))
-                },
-              label:
-                switch (l.term) {
-                | Label(_) => None
-                | ExplicitNonlabel
-                | Invalid(_)
-                | EmptyHole
-                | MultiHole(_) => Some(l)
-                },
-            }),
-          ),
-        )
-      }
     | (
         TypeExpected | AnyKindExpected | ProductExpected,
         ProdExtension(t1, t2),
@@ -5469,13 +5395,15 @@ and resolved_utyp_to_info_map_once =
       (
         ~expects=expects,
         ~typ_kind=kind(m),
-        ~projection=?,
+        ~status=?,
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
         ~warnings=[],
         m,
       ) => {
     let (marks, ok_msg) =
-      status_for_node(~expects, ~typ_kind, ~projection, ~ap_kinds?, utyp, m)
+      Option.value_or_thunk(status, ~default=() =>
+        status_for_node(~expects, ~typ_kind, ~ap_kinds?, utyp, m)
+      )
       |> (
         status =>
           TypExpectation.equal(expects, ProductExpected)
@@ -5489,11 +5417,6 @@ and resolved_utyp_to_info_map_once =
       ~warnings,
       m,
     );
-  };
-  let add_projection = m => {
-    let (typ_kind, projection) =
-      Kinding.kind_and_projection(~known=Map.kind_of(m), ctx, utyp);
-    add(~typ_kind, ~projection?, m);
   };
   let ancestors_inclusive = [Typ.rep_id(utyp)] @ ancestors;
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
@@ -5510,9 +5433,114 @@ and resolved_utyp_to_info_map_once =
       m,
     );
   switch (term) {
+  | ProdProjection(t, label) =>
+    let m = only_type ? m : go(~expects=ProductExpected, t, m) |> snd;
+    let operand = judged(m, t);
+    let product = Kinding.product(ctx, operand);
+    let (typ_kind, whnormalized, sites) =
+      Kinding.projection(~at=utyp.annotation, ctx, operand, label);
+    let undetermined = reason => (
+      [],
+      Some(Message.TypeUnderdetermined(reason)),
+    );
+    let (marks, status) =
+      switch (Typ.tuple_type(product.head), label.term) {
+      | (Entries(ts), Label(name))
+          when Option.is_none(Typ.project_type(ts, name)) => (
+          [Mark.InvalidLabel(name, product.labels)],
+          undetermined(
+            Message.ProdProjectionMissingLabel(name, product.labels),
+          ),
+        )
+      | (Entries(_), Label(_)) =>
+        let status =
+          switch (sites) {
+          | [] =>
+            switch (kind_marks_for_expected_type(~expects, typ_kind)) {
+            | [] => (
+                [],
+                Some(
+                  Message.WHNormalizedTo({
+                    unnormalized: utyp,
+                    whnormalized,
+                  }),
+                ),
+              )
+            | marks => (marks, None)
+            }
+          | [_, ..._] =>
+            /* Report a cycle once, on the first of its own projections
+               checked. At other uses explain why the entry is unknown. */
+            let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
+            let seen =
+              List.exists(sites, ~f=id =>
+                Option.is_some(Map.lookup_typ(id, m))
+              );
+            here && !seen
+              ? ([Mark.TypEntryDependsOnItself(utyp)], None)
+              : undetermined(EntryDependsOnItself(utyp));
+          };
+        ([], status);
+      /* A projection needs both a tuple and a name. Report whichever is missing. */
+      | (entries, _) =>
+        let product =
+          switch (entries) {
+          | Entries(_) => None
+          | MayBeTuple
+          | NoTuple => Some(product.head)
+          };
+        let marks =
+          switch (label.term) {
+          | ExplicitNonlabel => [Mark.BadLabel(Label(label))]
+          | Label(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => []
+          };
+        let label = Option.is_none(Label.name(label)) ? Some(label) : None;
+        (
+          marks,
+          undetermined(
+            Message.ProdProjectionBadArgs({
+              product,
+              label,
+            }),
+          ),
+        );
+      };
+    let m =
+      if (only_type) {
+        m;
+      } else {
+        let labels_to_apply =
+          switch (expects) {
+          | TypeExpected
+          | ProductExpected => Lazy.force(product.to_apply)
+          | AnyKindExpected
+          | ConstructorExpected(_)
+          | VariantExpected(_) => []
+          };
+        label_to_info_map(
+          ~only_type,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          ~marks,
+          ~dot_labels=product.labels,
+          ~labels_to_apply,
+          label,
+          m,
+        )
+        |> (((_, _, m)) => m);
+      };
+    switch (expects) {
+    | TypeExpected
+    | ProductExpected
+    | AnyKindExpected => add(~typ_kind, ~status, m)
+    | ConstructorExpected(_)
+    | VariantExpected(_) => add(~typ_kind, m)
+    };
   /* Whatever the form: only this node's info can be read (see
      any_to_info_map). */
-  | ProdProjection(_) when only_type => add_projection(m)
   | _ when only_type => add(m)
   | Unknown(Hole(MultiHole(tms))) =>
     let (_, _, m) =
@@ -5616,62 +5644,6 @@ and resolved_utyp_to_info_map_once =
         },
       );
     add(m);
-  | ProdProjection(t, label) =>
-    let m = go(~expects=ProductExpected, t, m) |> snd;
-    let entries =
-      switch (Typ.tuple_type(shape(m, t))) {
-      | Entries(ts) => Some(ts)
-      | MayBeTuple
-      | NoTuple => None
-      };
-    let fields =
-      Option.map(entries, ~f=List.filter_map(~f=Typ.match_tup_label));
-    let labels = Option.map(fields, ~f=List.map(~f=fst));
-    let labels_to_apply =
-      switch (expects) {
-      | TypeExpected
-      | ProductExpected =>
-        Option.value(fields, ~default=[])
-        |> List.filter_map(~f=((name, ty)) =>
-             switch (Kinding.kind_of_typ(ctx, ty)) {
-             | Arrow(_) => Some(name)
-             | Unknown
-             | Type => None
-             }
-           )
-      | AnyKindExpected
-      | ConstructorExpected(_)
-      | VariantExpected(_) => []
-      };
-    let marks =
-      switch (label.term) {
-      | Label(name) =>
-        switch (entries) {
-        | Some(ts) when Option.is_none(Typ.project_type(ts, name)) => [
-            Mark.InvalidLabel(name, Option.value(labels, ~default=[])),
-          ]
-        | Some(_)
-        | None => []
-        }
-      /* `_` leaves an entry unlabeled; it names no field to project */
-      | ExplicitNonlabel => [Mark.BadLabel(Label(label))]
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => []
-      };
-    let m =
-      label_to_info_map(
-        ~only_type,
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~marks,
-        ~dot_labels=Option.value(labels, ~default=[]),
-        ~labels_to_apply,
-        label,
-        m,
-      )
-      |> (((_, _, m)) => m);
-    add_projection(m);
   | ProdExtension(t1, t2) =>
     let m = go(~expects=ProductExpected, t1, m) |> snd;
     let m = go(~expects=ProductExpected, t2, m) |> snd;

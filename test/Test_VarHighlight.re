@@ -958,6 +958,48 @@ let test_ctr_and_module_of_one_name =
     },
   );
 
+let recursive_label =
+  test_case(
+    "A projection points to the same field through a recursive type and an alias",
+    `Quick,
+    () => {
+      let m =
+        statics(
+          parse_exp(
+            "type T(a) = (item=a, more=[T(a)]) in type A = T(Int) in let u : T(Int).item = 1 in let v : A.item = u in v",
+          ),
+        );
+      let uses =
+        Id.Map.fold(
+          nodes(m), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+          switch (info) {
+          | InfoTyp({
+              user_term:
+                { term: ProdProjection(_, { term: Label("item"), _ }), _ },
+              _,
+            }) => [
+              Statics.Map.binding_site_of(m, info),
+              ...acc,
+            ]
+          /* Only the two uses of item, not the declaring label. */
+          | _ => acc
+          }
+        );
+      switch (uses) {
+      | [Some(a), Some(b)] =>
+        check(bool, "one declaration", true, Id.equal(a, b));
+        switch (Id.Map.find(m, a)) {
+        | Some(InfoLabel({ user_term: { term: Label("item"), _ }, _ })) =>
+          ()
+        /* Only the label item in the record declares the field. */
+        | _ => fail("missing declaring label")
+        };
+      /* Both uses must have a binding site. */
+      | _ => fail("missing field")
+      };
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
@@ -980,6 +1022,7 @@ let tests = (
     test_ctr_type_directed_disambiguation,
     test_ctr_use_from_outside_module,
     test_ctr_through_alias,
+    recursive_label,
     test_qualified_type_label_highlight,
     test_qualified_type_label_highlight_parameterized,
     test_ctr_def_named_like_its_type,

@@ -187,9 +187,9 @@ let known: list(exception_) = {
         "doubled entries, of a variable",
       ],
     ),
-    /* Quadratic in the text, which is n^2 long: Statics offers all the
-       fields for each of the n^2 dots. One path at a time was n! and more. */
-    hold(4., Statics, ["mutual entries"]),
+    /* The source has n² dots. The labels offered at them, and the shape
+       of the product, are shared by all the uses of its name. */
+    hold(2., Statics, ["mutual entries"]),
     /* Each dot offers all n fields. The kinds at those dots used to
        open the recursive type again for every field. */
     hold(

@@ -92,21 +92,19 @@ module Map = {
         Some(carrier)
       | _ => None
       };
-    let* entries =
-      switch (Typ.weak_head_normalize(ctx, carrier).term) {
-      | Prod(entries) => Some(entries)
-      | _ => None
-      };
+    let product =
+      Kinding.product(ctx, Kinding.erase_kind_errors(ctx, carrier));
     let* label =
-      List.find_map(entries, ~f=entry =>
-        switch (entry) {
-        | Labeled(_, { term: Label(name), _ } as label, _)
-            when String.equal(name, label_name) =>
-          Some(label)
-        | Labeled(_)
-        | Unlabeled(_) => None
+      switch (Typ.tuple_type(product.head)) {
+      | Entries(ts) =>
+        switch (Typ.project_entry(ts, label_name)) {
+        | Some(Labeled(_, label, _)) => Some(label)
+        | Some(Unlabeled(_))
+        | None => None
         }
-      );
+      | MayBeTuple
+      | NoTuple => None
+      };
     switch (label.annotation.ids) {
     | [id, ..._] when !Id.equal(id, Id.invalid) => Some(id)
     | _ => None

@@ -487,11 +487,6 @@ let align_entries =
   };
 };
 
-/* match_tup_label in the shape LabeledTuple's helpers take */
-let get_label =
-    (entry: TupleEntry.t(t))
-    : option((LabeledTuple.label, TupleEntry.t(t))) =>
-  match_tup_label(entry) |> Option.map(~f=((name, _)) => (name, entry));
 /* The ids ty's statics info is stored under: a product also owns its
    entries' `=` tiles */
 let info_ids = (ty: t): list(Id.t) =>
@@ -3179,8 +3174,34 @@ let fast_equal = Equality.semantic.typ;
 let fast_equal_with_annotations = Equality.semantic_with_annotations.typ;
 let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 
+/* Looking up every label of one product should take one pass through
+   the entries. VALID for the lifetime of the (immutable) list. */
+let project_entry:
+  (list(TupleEntry.t(t)), string) => option(TupleEntry.t(t)) = {
+  let products = ObjectTable.create();
+  let index = entries => {
+    let by_name = Hashtbl.create((module String));
+    List.iter(entries, ~f=entry =>
+      Option.iter(TupleEntry.known_label_name(entry), ~f=name =>
+        Hashtbl.set(by_name, ~key=name, ~data=entry)
+      )
+    );
+    by_name;
+  };
+  (entries, label) =>
+    switch (entries) {
+    | [] => None
+    | [_] => LabeledTuple.find_label(TupleEntry.get_label, entries, label)
+    | [_, _, ..._] =>
+      Hashtbl.find(
+        ObjectTable.find_or_add(products, entries, () => index(entries)),
+        label,
+      )
+    };
+};
+
 let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
-  switch (LabeledTuple.find_label(get_label, tys, label)) {
+  switch (project_entry(tys, label)) {
   | Some(entry) => Some(TupleEntry.value(entry))
   | None =>
     List.exists(tys, ~f=is_open_entry)

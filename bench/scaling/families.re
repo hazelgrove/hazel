@@ -633,7 +633,7 @@ let all: list(t) = [
     name: "mutual entries",
     text: mutual_entries,
     edit_after: _ => "in 1",
-    largest: 16,
+    largest: 32,
     probed: false,
   },
   {

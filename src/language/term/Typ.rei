@@ -152,10 +152,6 @@ let value_label_claim: TupleEntry.t(t) => TupleEntry.claim;
 /* A product entry's label and type, if it is labeled */
 let match_tup_label: TupleEntry.t(t) => option((LabeledTuple.label, t));
 
-/* match_tup_label in the shape LabeledTuple's helpers take */
-let get_label:
-  TupleEntry.t(t) => option((LabeledTuple.label, TupleEntry.t(t)));
-
 /* The ids ty's statics info is stored under: a product also owns its
    entries' `=` tiles */
 let info_ids: t => list(Id.t);
@@ -502,6 +498,10 @@ let fast_equal_with_annotations: (t, t) => bool;
 let equal: (t, t) => bool;
 
 let equal_with_annotations: (t, t) => bool;
+
+/* The named field of a reduced product, with the label that declares it. */
+let project_entry:
+  (list(TupleEntry.t(t)), string) => option(TupleEntry.t(t));
 
 /* The type of a product's field, or None if it has no such field. It is
    unknown while an open entry (is_open_entry) may be that field. */

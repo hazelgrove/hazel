@@ -82,7 +82,7 @@ let type_ = Lazy.from_val(TypKind.Type);
    is found by reducing it. */
 let rec judge = (scope: scope, ctx: Ctx.t, ty: Typ.t): judgement =>
   TypWalk.visit(scope.found, ty, () => judge_form(scope, ctx, ty))
-and judge_form = (~on_projection=ignore, scope, ctx, ty) => {
+and judge_form = (scope, ctx, ty) => {
   let part = judge(scope, ctx);
   let proper_part = t => as_proper(scope, ctx, part(t));
   /* The body of a binder [tp], in the ctx it is read in. */
@@ -178,20 +178,8 @@ and judge_form = (~on_projection=ignore, scope, ctx, ty) => {
          parameterized export reports its full `(Type, …) -> Type` kind. */
       kind:
         kind(() => {
-          let cycle = ref([]);
-          let resolved =
-            Typ.weak_head_normalize(
-              ~on_cycle=sites => cycle := sites,
-              ~forms=scope.forms,
-              ctx,
-              rewrap(projection()),
-            );
-          on_projection((resolved, cycle^));
-          switch (resolved.term) {
-          | ProdProjection(_) => Type
-          /* It has been reduced to the entry it takes. */
-          | _ => kind_of_judged(scope, ctx, resolved)
-          };
+          let (kind, _, _) = project(scope, ctx, rewrap(projection()));
+          kind;
         }),
       typ:
         typ(() => rewrap(taking_entries([Lazy.force(t)], projection()))),
@@ -292,6 +280,26 @@ and judge_form = (~on_projection=ignore, scope, ctx, ty) => {
         }),
     };
   };
+}
+/* The kind, the entry to show at the dot and the projections on a circle,
+   all from one reduction of the judged operand. */
+and project = (scope, ctx, ty) => {
+  let cycle = ref([]);
+  let resolved =
+    Typ.weak_head_normalize(
+      ~on_cycle=sites => cycle := sites,
+      ~forms=scope.forms,
+      ctx,
+      ty,
+    );
+  let kind =
+    switch (resolved.term) {
+    /* A folded recursive entry is a proper type. */
+    | ProdProjection(_) => TypKind.Type
+    /* Any other entry has the kind of its head. */
+    | _ => kind_of_judged(scope, ctx, resolved)
+    };
+  (kind, resolved, cycle^);
 }
 /* In A = (x=Int, y=A.x(Int)), the callee has unknown kind while A is abstract.
    Only if a callee's kind was missing, all is judged again with the first
@@ -425,20 +433,15 @@ let kind_of_typ = (~known=?, ctx: Ctx.t, ty: Typ.t): TypKind.t =>
       kind,
   );
 
-/* Only the outer judgement reports the entry. A projection in its
-   operand or in the type it selects has an inspector of its own. */
-let kind_and_projection = (~known, ctx, ty) => {
-  let entry = ref(None);
-  let j =
-    judge_form(
-      ~on_projection=p => entry := Some(p),
-      new_scope(~known, ~forms=Typ.normal_forms_in(ctx), ()),
-      ctx,
-      ty,
-    );
-  let kind = Lazy.force(j.kind);
-  (kind, entry^);
-};
+let projection = (~at, ctx, operand, label) =>
+  project(
+    new_scope(~forms=Typ.normal_forms_in(ctx), ()),
+    ctx,
+    {
+      annotation: at,
+      term: ProdProjection(operand, label),
+    },
+  );
 
 let recursive_body = (ctx, tp, params, typ_kind, body) =>
   recursive_body_in(new_scope(), ctx, tp, params, typ_kind, body);
@@ -448,4 +451,60 @@ let erase_kind_errors =
   let scope = new_scope(~known?, ());
   let judged = judge(scope, ctx, ty);
   any_kind ? Lazy.force(judged.typ) : as_proper(scope, ctx, judged);
+};
+
+/* A dot asks for all the labels that can follow it. Judge their kinds
+   only if a type function would need to be applied at that dot. */
+type product = {
+  head: Typ.t,
+  labels: list(string),
+  to_apply: Lazy.t(list(string)),
+};
+let product: (Ctx.t, Typ.t) => product = {
+  let read = (ctx, ty) => {
+    let head = MatchedTyp.head(ctx, ty);
+    let fields =
+      switch (Typ.tuple_type(head)) {
+      | Entries(ts) => List.filter_map(ts, ~f=Typ.match_tup_label)
+      | NoTuple
+      | MayBeTuple => []
+      };
+    {
+      head,
+      labels: List.map(fields, ~f=fst),
+      to_apply:
+        lazy(
+          List.filter_map(fields, ~f=((name, ty)) =>
+            switch (kind_of_typ(ctx, ty)) {
+            | Arrow(_) => Some(name)
+            | Unknown
+            | Type => None
+            }
+          )
+        ),
+    };
+  };
+  /* VALID for a binding in one type scope. A use's ids must not occur in the
+     unfolding shared by all the uses, so put the name back without them. */
+  let scopes = ObjectTable.create();
+  (ctx, ty) =>
+    switch (
+      Option.bind(
+        Typ.var_of(Typ.strip_wrappers(ty)),
+        ~f=Ctx.lookup_tvar_entry(ctx),
+      )
+    ) {
+    | Some({ kind: Singleton(_), name, _ } as binding) =>
+      let table =
+        ObjectTable.find_or_add(
+          scopes,
+          Typ.normal_forms_in(ctx),
+          ObjectTable.create,
+        );
+      ObjectTable.find_or_add(table, binding, () =>
+        read(ctx, Typ.temp(Var(name)))
+      );
+    | Some({ kind: Abstract | Called(_), _ })
+    | None => read(ctx, ty)
+    };
 };
