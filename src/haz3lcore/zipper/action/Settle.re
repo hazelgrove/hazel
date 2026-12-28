@@ -75,7 +75,7 @@ let without_gap = (~was, z: Zipper.t) => {
   };
 };
 
-/* A symbol, or what is left of a number that was split (`.5`). Not `^x`. */
+/* Not `^x` */
 let is_symbol = (t: Token.t): bool =>
   Token.is_potential_operator(fst(Token.split_nth(t, 1)));
 
@@ -173,8 +173,7 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
   let is_run =
     switch (tokens) {
     | [] => false
-    /* `.5` waits for the digit before it, `.a` for nothing. */
-    | [t] => is_symbol(t) && !Token.is_float(t)
+    | [t] => is_symbol(t)
     | [_, _, ..._] => List.exists(tokens, ~f=is_symbol)
     };
   let wanted = is_run ? Form.tokens_of_run(String.concat(tokens)) : tokens;
@@ -238,7 +237,7 @@ let merging =
     | Some(_) =>
       seam
       |> Insert.merge_or_noop(~root)
-      |> Insert.join_decimal
+      |> Insert.read_on(~root)
       |> around_caret(~deleted, ~was, ~settled, ~d=Left, ~root)
     | None =>
       around_caret(
@@ -246,7 +245,7 @@ let merging =
         ~was,
         ~settled,
         ~d,
-        Insert.join_decimal(z),
+        Insert.read_on(z, ~root),
         ~root,
       )
     }

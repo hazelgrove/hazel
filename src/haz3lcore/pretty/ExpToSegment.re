@@ -906,10 +906,19 @@ let paren_juxtaposed =
   let after_operator = i =>
     i > 0 || List.length(pieces) == 1 && Option.is_some(op_lexeme(ann));
   let last = List.length(pieces) - 1;
-  let operand = (i, piece) => {
+  /* A `+` ends a type that stands in an expression (MakeTerm), so a sum there
+     was in parens: the `(A + a)` of `x:u t(A + a)`. */
+  let ends_at_plus = (piece: Any.t) =>
+    switch (piece) {
+    | Typ({ term: Sum(_), _ }) => Sort.equal(sort, Exp)
+    /* no other piece starts or ends with a type's `+` */
+    | _ => false
+    };
+  let operand = (i, piece: Any.t) => {
     let edges = sides(piece);
     let open_at = edges.open_at;
-    (!after_operator(i) || reads_bare(Right, open_at(Left)))
+    !ends_at_plus(piece)
+    && (!after_operator(i) || reads_bare(Right, open_at(Left)))
     && (i == last || reads_bare(Left, open_at(Right)))
       ? (piece, edges) : (enclose(piece), closed);
   };
@@ -1415,16 +1424,22 @@ and parenthesize_mod_item =
      open an item, not an expression's `… in` form. So an item that is an
      expression takes parens when it opens with one of those, and any
      expression takes them when its last part is a sequence that nothing
-     closes (`fun x -> a; b`). Any other reads the same without them
+     closes (`fun x -> a; b`). The `in` after a definition does not close a
+     sequence in it for the file parser, which ends the item at the `;`
+     (`let y = let x = 1; 2 in x`). Any other reads the same without them
      (`let f = fun x -> x`, `let y = let z = 1 in z`). */
   let rec needs_parens = (~at_start, e: Exp.t): bool =>
     switch (e.term) {
     | Seq(_) => true
-    | Let(_, _, body)
-    | TyAlias(_, _, body)
-    | ModuleExp(_, _, body) =>
-      at_start || needs_parens(~at_start=false, body)
-    | Theorem(_, _, body)
+    | Let(_, def, body)
+    | ModuleExp(_, def, body) =>
+      at_start
+      || needs_parens(~at_start=false, def)
+      || needs_parens(~at_start=false, body)
+    | TyAlias(_, _, body) => at_start || needs_parens(~at_start=false, body)
+    | Theorem(_, def, body) =>
+      needs_parens(~at_start=false, def)
+      || needs_parens(~at_start=false, body)
     | Fun(_, body, _, _)
     | FixF(_, body, _)
     | TypFun(_, body, _)

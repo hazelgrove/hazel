@@ -719,6 +719,8 @@ let gen_run = {
       ("let x ", "b in x"),
       ("fun x", "b"),
       ("case 1|x", "b end"),
+      /* A bar among them is the only one that the case has. */
+      ("case 1", "b end"),
       ("of_jdmt a", "b end"),
     ]);
   {
@@ -1960,6 +1962,58 @@ let action_sequences = {
   );
 };
 
+/* The rules of a `case` that is broken stay rules, where the same text read whole
+   has a loose `|` and `=>`, and a hole after the `end`. The exception
+   Misreadings.rule_of_a_case covers it. Once one fails, the fault is repaired:
+   strike it, and put the edit among `edits_of_delimiters`. */
+let rules_outlive_their_case = {
+  let shown = seg => {
+    let rules =
+      EditingPrelude.find_tiles(
+        t => Tile.is_case_rule(t) && Tile.is_complete(t),
+        seg,
+      );
+    (
+      Printer.of_segment(
+        ~holes="?",
+        ~concave_holes="~",
+        ~refractors=[],
+        holes_first(seg),
+      ),
+      List.length(rules),
+    );
+  };
+  List.map(
+    [
+      (
+        ("case x | a => 0 end", Key(0, Util.Direction.Right)),
+        "ase~ x | a => 0 end",
+        "ase~ x | a => 0 end?",
+      ),
+      (
+        ("case x | a => 0 end", Key(5, Left)),
+        "casex | a => 0 end",
+        "casex | a => 0 end?",
+      ),
+    ],
+    ~f=((edit, left, whole)) =>
+    Alcotest.test_case(
+      "known fault: rules outlive their case: " ++ show_edit(edit),
+      `Quick,
+      () => {
+        let (text, z) = List.last_exn(steps(fst(edit), snd(edit)));
+        let check = Alcotest.(check(pair(string, int)));
+        check(
+          "after the edit, one rule",
+          (left, 1),
+          shown(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+        );
+        check("read whole, no rule", (whole, 0), shown(read_whole(text)));
+      },
+    )
+  );
+};
+
 /* From action sequences at seed 8. Once this fails, the fault is repaired:
    strike it and deselects_a_blank. */
 let wrapped_blank =
@@ -2310,28 +2364,11 @@ let misreadings:
   list((Reading.exception_, list((example, (string, int))))) = [
   (
     Misreadings.empty_pair,
-    [
-      (Edited("f(f())", Wrap(5, 6, "(")), ("()", 5)),
-      (Edited("f(", Complete_all(0)), ("()", 1)),
-    ],
-  ),
-  (
-    Misreadings.rest_of_a_decimal,
-    [
-      (Edited("1.2", Key(0, Right)), (".", 0)),
-      (Edited("let x = 1.2 in x", Key(8, Right)), (".", 8)),
-    ],
+    [(Edited("f(f())", Wrap(5, 6, "(")), ("()", 5))],
   ),
   (
     Misreadings.words_that_meet,
-    [
-      (reversed("typ", "fun t -> 1"), ("typfun", 0)),
-      (Edited("a ; true && let x = A in b", Cut(6, 12)), ("trlet", 4)),
-    ],
-  ),
-  (
-    Misreadings.rule_of_a_case,
-    [(Edited("case a | b => c", Key(4, Left)), ("|", 6))],
+    [(Edited("a ; true && let x = A in b", Cut(6, 12)), ("trlet", 4))],
   ),
   (
     Misreadings.item_of_a_module,
@@ -2343,46 +2380,8 @@ let misreadings:
     ],
   ),
   (
-    Misreadings.word_of_a_type,
-    [(reversed("type t ", "= proof_of"), ("proof_of", 9))],
-  ),
-  (
-    Misreadings.delimiter_with_a_double,
-    [
-      (
-        Pieces(
-          example(
-            leaf(E, "let (a = 1, b = 2) = a in a"),
-            ["let (a = 1", ", b = 2) = a", " in a"],
-            [3, 1, 2],
-          ),
-        ),
-        ("(", 4),
-      ),
-      (
-        Edited(
-          "typfun T(t , ?) -> of_alfa_typ a -> ? end",
-          Copied(10, 39, 12),
-        ),
-        ("typfun", 0),
-      ),
-    ],
-  ),
-  (
     Misreadings.loose_delimiter,
     [
-      (reversed("hint ", "1 test 2 end"), ("hint", 0)),
-      (reversed("of_ctx valid a * 1 ", "end end"), ("of_ctx", 0)),
-      (
-        Edited("(test (if 1 then) else a) end)", Type(16, " (")),
-        ("test", 1),
-      ),
-      (
-        Edited("(test (if 1 then) else a) end)", Over(Pasted, 16, 16, " (")),
-        ("test", 1),
-      ),
-      (Edited("hint a test true end", Cut(0, 7)), ("test", 0)),
-      (Edited("(a, c)", Wrap(0, 2, "(")), ("(", 0)),
       /* On its way to `funny` the name is a `fun`, which takes the `->`. From
          seeds 4, 6 and 10. */
       (
@@ -2394,16 +2393,6 @@ let misreadings:
           side: Left,
         }),
         ("->", 12),
-      ),
-      (
-        Changed({
-          text: "of_alfa_typ rec a -> 1 + a -> a + ? end",
-          at: 16,
-          word: "a",
-          into: "funny",
-          side: Left,
-        }),
-        ("rec", 12),
       ),
     ],
   ),
@@ -2669,8 +2658,16 @@ let edits_out_of_order = [
   /* Completed: a child is split between two slots, or goes in brackets. */
   ("type t  a in 1", Complete_all(6)),
   ("let x : Int} in a", Complete_all(4)),
+  /* Also around a hole, `=>` and `|` are two tokens. */
+  ("case 1|b(x|x=>1 end", Complete_all(5)),
   /* The selection ends between the two brackets of an empty pair. */
   ("?? @< }{ >", Wrap(0, 7, "{")),
+  /* All delimiters are there, once read from left to right: no form is kept
+     that was there before. */
+  ("(a, c)", Wrap(0, 2, "(")),
+  ("fun t -> 1", Type(0, "typ")),
+  ("(test (if 1 then) else a) end)", Type(16, " (")),
+  ("(test (if 1 then) else a) end)", Over(Pasted, 16, 16, " (")),
 ];
 
 /* What a token opens depends on the sort around it. An edit outside of a form can
@@ -2678,6 +2675,12 @@ let edits_out_of_order = [
 let edits_around = [
   ("use module M={let x=1} in x", Cut(4, 13)),
   ("{module M:a={let x=1}}", Key(4, Right)),
+  /* And so can one before it: the `test` is the `hint`'s, `proof_of` is a
+     type's, and `|` is a `case`'s. */
+  ("1 test 2 end", Type(0, "hint ")),
+  ("hint a test true end", Cut(0, 7)),
+  ("= proof_of", Type(0, "type t ")),
+  ("cas a | b => c", Type(3, "e")),
   ("{modulemodule M : a={let x=1}}", Over(Pasted, 1, 19, "x")),
   ("{type t = {let x : Int; type u}; let y = 1}", Cut(1, 10)),
   (
@@ -2719,6 +2722,22 @@ let edits_beside_decimals = [
   ("a.2", Over(Typed, 0, 1, "1")),
 ];
 
+/* A bracket or an `if` typed into a member of a module or of a signature, whose
+   sort is not the body's (#2575). */
+let edits_of_members = [
+  ("module M = { type T = Int } in 1", Type(22, "+A(")),
+  ("module M = { type T = +A(Int } in 1", Type(28, ")")),
+  ("let M = { type T = Int } in 1", Type(19, "+A(")),
+  ("module M : { type T = Int } = { type T = Int } in 1", Type(22, "+A(")),
+  ("module M = { let x = foo } in 1", Type(22, "(")),
+  ("module M = { module N = foo } in 1", Type(25, "(")),
+  ("module M = { foo } in 1", Type(14, "(")),
+  ("module M = { let x = 1; foo } in 1", Type(25, "(")),
+  ("module M = { foo } in 1", Type(13, "f(")),
+  ("module M = { type T = Int } in 1", Type(25, " if")),
+  ("type T = Int in 1", Type(12, " if")),
+];
+
 /* A key typed into symbols, or into a number, cuts all that touches it as typed
    from the left: `++` `>` `>`, and `12a` `.` `5`. */
 let edits_into_a_run = [
@@ -2726,8 +2745,21 @@ let edits_into_a_run = [
   ("a +>> b", Type(3, "+")),
   ("12.5", Type(2, "a")),
   ("1 + 12.5", Type(6, "a")),
+  /* Around a part of the run, both parts begin anew. */
+  ("a>=<b", Wrap(2, 5, "(")),
+  ("a>=<b", Wrap(0, 2, "(")),
+  ("a1.2", Wrap(1, 4, "(")),
   /* Also over the hole that a symbol has after it. */
   ("(x &, y)", Type(4, "&")),
+  /* `1.ules.1.2` is one token, a number that is not finished; what is left of
+     it is three. */
+  ("modules.1.2", Type(3, ".1.2 .")),
+  ("1.b.2", Cut(0, 2)),
+  ("1.b.2", Wrap(2, 5, "(")),
+  ("1.let.2", Cut(0, 2)),
+  /* Nor is `.2` a token. */
+  ("let x = 1.2 in x", Key(8, Right)),
+  ("let x = 1.2 in x", Over(Typed, 8, 9, "3")),
 ];
 
 let edits = [
@@ -3356,6 +3388,16 @@ let strings_over_lines = [
   ("\"a\\\"++\"\nb\"", "\"a\\\nb\""),
 ];
 
+let value_of = z => {
+  let (_, elaborated) =
+    Statics.mk(
+      settings,
+      Builtins.ctx_init(Some(Int)),
+      MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    );
+  Test_MenhirFuzz.print_core(Test_Evaluator_Prelude.evaluate(elaborated));
+};
+
 /* Pasted, loaded, and saved and loaded again, and `typed` too if it can be, the
    text stays as it is and has the value. */
 let has_value = (~typed, (text, value)) =>
@@ -3369,19 +3411,7 @@ let has_value = (~typed, (text, value)) =>
           text,
           print(Zipper.zip(z)),
         );
-        let (_, elaborated) =
-          Statics.mk(
-            settings,
-            Builtins.ctx_init(Some(Int)),
-            MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
-          );
-        Alcotest.(check(string))(
-          entry,
-          value,
-          Test_MenhirFuzz.print_core(
-            Test_Evaluator_Prelude.evaluate(elaborated),
-          ),
-        );
+        Alcotest.(check(string))(entry, value, value_of(z));
       };
       let load = text =>
         PersistentZipper.parse_text(~source="test", ~root=Exp, text)
@@ -3395,6 +3425,77 @@ let has_value = (~typed, (text, value)) =>
       check("loaded", loaded);
       check("saved and loaded", load(PersistentZipper.to_string(loaded)));
     },
+  );
+
+/* A space makes a word a `case`, and the bars and arrows after it its rules
+   (#1955). */
+let space_after_case = {
+  let text = "let xs = 1 in casexs | 1 => 2 | _ => 3 end";
+  let edit = Type(18, " ");
+  [
+    edit_case(`Quick, (text, edit)),
+    Alcotest.test_case(show_edit((text, edit)) ++ " is 2", `Quick, () =>
+      Alcotest.(check(string))(
+        "value",
+        "2",
+        value_of(snd(List.last_exn(steps(text, edit)))),
+      )
+    ),
+  ];
+};
+
+/* What is cut from between the two, and pasted back, reads whole. The `)` that
+   it leaves closes the bracket of the type while it is pasted (#2308). */
+let cut_and_pasted_back = ((left, cut, right)) =>
+  Alcotest.test_case(
+    left ++ "[" ++ cut ++ "]" ++ right,
+    `Quick,
+    () => {
+      let text = left ++ cut ++ right;
+      let from = String.length(left);
+      let until = from + String.length(cut);
+      let selected =
+        Zipper.unzip(read_whole(text))
+        |> move_to(from)
+        |> select_until(from, until);
+      let copied =
+        Printer.copied(~shown=false, ~holes="", ~concave_holes="", selected).
+          text;
+      Alcotest.(check(string))("copied", cut, copied);
+      let rest = perform(selected, Cut);
+      Alcotest.(check(string))(
+        "left by the cut",
+        left ++ right,
+        print(Zipper.zip(rest)),
+      );
+      Alcotest.(check(option(string)))(
+        "pasted back",
+        None,
+        difference(text, read_whole(text), perform(rest, Paste(copied))),
+      );
+    },
+  );
+
+let cut_across_a_type =
+  List.map(
+    ~f=cut_and_pasted_back,
+    [
+      ("", "let f: (Int) = g(x", ") in f"),
+      ("", "let f: (Int) = fun x -> (x", ") in f"),
+      ("", "let f: (Int) = if a then b else (c", ") in f"),
+      ("", "let f: (Int) = case a | b => (c", ") end in f"),
+      ("", "let f: (Int) = fix g -> (g", ") in f"),
+      ("", "let f: (Int) = fun a -> if b then c else (d", ") in f"),
+      ("", "let f: (Int) = if a then if b then c else d else (e", ") in f"),
+      ("", "let f: (Int) = fun a -> fun b -> fun c -> (d", ") in f"),
+      ("", "let f: (Int) = let b = f(a", ") in b in f"),
+      ("", "let f: (Int) = let (x) = f(tl", ") in x in f"),
+      (
+        "",
+        "let partition_at : ([Int], Int) -> ([Int], [Int]) = fun (xs, x) -> case xs | [] => ([], []) | hd::tl => let (s, b) = partition_at(tl",
+        ", x) in (s, b) end in partition_at",
+      ),
+    ],
   );
 
 /* The parser of finished programs refuses these. */
@@ -3584,7 +3685,7 @@ let agent_members = {
         list
           ? "["
             ++ String.concat(
-                 ~sep=", ",
+                 ~sep=",",
                  List.init(size / 5 + 1, ~f=i => Int.to_string((-100) - i)),
                )
             ++ "]"
@@ -3610,8 +3711,8 @@ let agent_members = {
   );
 };
 
-/* Menhir now rejects adjacent operators that typing joins. Supply
-   the gap required to read both operators in an agent edit. */
+/* Form an expression with a junction between two operators. Menhir reads
+   each operator on its own even with no space there. */
 let agent_expression = {
   open QCheck.Gen;
   let* i = int_bound(99);
@@ -3621,9 +3722,9 @@ let agent_expression = {
   let left = Int.to_string(i);
   let right = "-" ++ Int.to_string(j);
   switch (op) {
-  | "," => "[" ++ left ++ ", " ++ right ++ "]"
-  | "!" => "! !" ++ Bool.to_string(flag)
-  | _ => left ++ op ++ " " ++ right
+  | "," => "[" ++ left ++ "," ++ right ++ "]"
+  | "!" => "!!" ++ Bool.to_string(flag)
+  | _ => left ++ op ++ right
   };
 };
 
@@ -4920,6 +5021,7 @@ let tests = [
     ],
   ),
   ("Typing Order: Histories", histories),
+  ("Typing Order: Cut And Pasted Back", cut_across_a_type),
   ("Typing Order: Suggestions", suggestions),
   ("Typing Order: Ranges", range_tests @ layout),
   (
@@ -5288,7 +5390,8 @@ let tests = [
         edits_around
         @ edits_beside_decimals
         @ edits_into_a_run
-        @ edits_of_delimiters,
+        @ edits_of_delimiters
+        @ edits_of_members,
         ~f=edit_case(`Quick, _),
       )
     @ List.map(edits, ~f=edit_case(`Slow, _))
@@ -5313,8 +5416,10 @@ let tests = [
     @ [projected]
     @ owed_spaces
     @ kept
+    @ space_after_case
     @ single_edits
     @ action_sequences
+    @ rules_outlive_their_case
     @ [wrapped_blank]
     @ digit_edits,
   ),
@@ -5378,8 +5483,9 @@ let tests = [
     )
     @ List.map(
         [
-          /* #2884 ends an expression ascription before +. With no type
-             before it the typing fallback supplies the missing operand. */
+          /* An expression's ascription ends before a `+`, in the editor and in
+             the grammar, so `1 : + A` is `(1 : ?) + A`. The grammar has no rule
+             for a type that is not there: the editor reads it. */
           ("(1 : + ?)", false),
           ("(1 : A + B)", true),
           ("(a:A ... b)", true),

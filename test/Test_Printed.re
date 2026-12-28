@@ -955,7 +955,19 @@ module Law = {
         if (!Printed.equal.exp(a, b)) {
           QuickAndSlow.reach(changed);
         };
-        must("equal_as_their_prints", equal_as_their_prints(a, b), [a, b]);
+        let printed = read_back(a);
+        must("equal_as_their_prints", equal_as_their_prints(a, b), [a, b])
+        /* And with its own print, but where that is known to be another
+           program, which prints as the same text. */
+        && (
+          !reads_back(a)
+          && known_open(a)
+          || must(
+               "equal_as_their_prints",
+               equal_as_their_prints(a, printed),
+               [a, printed],
+             )
+        );
       },
     );
   };
@@ -1070,6 +1082,9 @@ let first_print_tests =
       ("(1 : poly a -> 1()) + 2", "(1:poly a -> 1()) + 2"),
       ("fun x : 1().a -> 1", "fun x:1().a -> 1"),
       ("1 : 2().a(1)", "1:2().a(1)"),
+      /* A `+` would end the type. */
+      ("1 : u t(A + a)", "1:u t(A + a)"),
+      ("1 : u t(() + )", "1:u t(() + ?)"),
       /* A type with no piece of another sort has the parentheses as before. */
       ("1 : poly a -> 1", "1:(poly a -> 1)"),
       /* A type binder keeps its brackets. */

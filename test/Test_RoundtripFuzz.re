@@ -635,6 +635,22 @@ let replay_regressions = (
         878011,
       ],
     ),
+    /* From fuzz seed 116: `:\n2():i` */
+    replay_case(
+      "a call in a type, on a line of its own",
+      [
+        920151,
+        293981,
+        38549,
+        53136,
+        369602,
+        682984,
+        287457,
+        954320,
+        142622,
+        592452,
+      ],
+    ),
     deleted_in_an_unfinished_form,
     hole_between_delimiters,
     hole_turned,

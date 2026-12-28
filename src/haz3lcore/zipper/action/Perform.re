@@ -910,6 +910,11 @@ let settle =
         Left
       | _ => Right
       };
+    let one_key =
+      switch (a, Zipper.clear_buffer(was).selection.content) {
+      | (Insert(_) | Destruct(Local(_, ByChar | BySmart)), []) => Some(was)
+      | _ => None
+      };
     let z =
       Settle.go(
         ~was,
@@ -920,7 +925,7 @@ let settle =
           | Cut => true
           | _ => false
           },
-        ~reassociate=Reassociate.go(~root),
+        ~reassociate=Reassociate.go(~was=?one_key, ~root),
         z,
         ~root,
       );

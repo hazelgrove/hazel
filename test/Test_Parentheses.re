@@ -252,12 +252,73 @@ let each_pair_is_needed = (program: Exp.t): bool =>
     Option.is_some(Exceptions.of_pair(pair))
   );
 
-let holds = (program: Exp.t): bool =>
+/* Menhir reads a module's item up to the first `;` outside brackets, also
+   within `test`, `hint`, `if`, `case`, `proof_of` and `hide`: it refuses
+   `{ test x; y end }`. The printer adds no parentheses for that yet. */
+let rec has_sequence_among_items = (~in_item=false, seg: Segment.t): bool =>
+  List.exists(
+    List.filter_map(seg, ~f=Piece.is_tile),
+    ~f=tile => {
+      let is = families => Exceptions.is(families, [Exp, Typ], tile);
+      let words =
+        is([
+          Test,
+          HintedTest,
+          If,
+          Case,
+          ProofObject,
+          ProofOf,
+          FilterHide,
+          FilterEval,
+          FilterPause,
+          FilterDebug,
+        ]);
+      let brackets = is([Parens, Ap, ListLit]);
+      let in_item = is([ModBody]) || in_item && !brackets;
+      List.exists(tile.children, ~f=child =>
+        in_item
+        && words
+        && Exceptions.has([CellJoin], [Exp], child)
+        || has_sequence_among_items(~in_item, child)
+      );
+    },
+  );
+
+/* Nor does it read an item that is an ascription: `{ x:A }`. */
+let has_ascription_as_item = (program: Exp.t): bool => {
+  let found = ref(false);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_mod=
+        (continue, item) => {
+          switch (item.term) {
+          | ModExp({ term: Asc(_), _ }) => found := true
+          /* It reads any other item. */
+          | _ => ()
+          };
+          continue(item);
+        },
+      program,
+    );
+  found^;
+};
+
+/* Menhir reads the print of a program that it reads as the editor does. */
+let menhir_still_reads = (source: string, program: Exp.t): bool => {
+  let printed = print(program);
+  !Option.exists(menhir(source), ~f=same(program))
+  || Option.exists(menhir(text(printed)), ~f=same(program))
+  || has_sequence_among_items(printed)
+  || has_ascription_as_item(program);
+};
+
+let holds = (source: string, program: Exp.t): bool =>
   List.for_all(
     [
       ("reads back", reads_back),
       ("the second print is the same", second_print_is_the_same),
       ("each pair is needed", each_pair_is_needed),
+      ("Menhir still reads it", menhir_still_reads(source)),
     ],
     ~f=((name, property)) =>
     property(program)
@@ -401,6 +462,23 @@ module Programs = {
       )
     });
 
+  /* A sequence as each operand of each form that is an item, or an item's
+     definition. */
+  let sequence_among_items = (): list(string) =>
+    List.concat_map(of_sort(Exp), ~f=((_, def) as form) =>
+      List.concat_mapi(operands(def), ~f=(i, sort) =>
+        if (Sort.equal(sort, Exp)) {
+          let text =
+            atoms(form)
+            |> List.mapi(~f=(j, atom) => j == i ? "(x ; x)" : atom)
+            |> fill(def);
+          [item(text), "{ let x = (" ++ text ++ ") }"];
+        } else {
+          [];
+        }
+      )
+    );
+
   /* Forms in forms in forms. */
   let nested: QCheck.Gen.t(string) = {
     open QCheck.Gen;
@@ -495,6 +573,15 @@ let examples = [
   ("{ type t = (A + B) }", "{ type t = A + B }"),
   ("{ let x = (let y = 1 in y) }", "{ let x = let y = 1 in y }"),
   ("{ (let y = 1 in y) }", "{ (let y = 1 in y) }"),
+  ("{ let y = (let x = (1; 2) in x) }", "{ let y = (let x = 1; 2 in x) }"),
+  (
+    "{ module M = (let x = (1; 2) in x) }",
+    "{ module M = (let x = 1; 2 in x) }",
+  ),
+  (
+    "{ let y = (module M = (x; y) in x) }",
+    "{ let y = (module M = x; y in x) }",
+  ),
   ("type t = (A -> B) ... C in 1", "type t = A -> B ... C in 1"),
   ("(x.a).b", "x.a.b"),
   ("- (- x)", "- - x"),
@@ -554,13 +641,22 @@ let tests = (
         },
       )
     ),
+    Alcotest.test_case("a sequence in each form among items", `Slow, () =>
+      List.iter(Programs.sequence_among_items(), ~f=source =>
+        ignore(holds(source, Programs.read(source)))
+      )
+    ),
     Alcotest.test_case(
       "each form as each operand of each form",
       `Slow,
       () => {
         let programs =
-          List.map(Programs.(items() @ form_in_form()), ~f=Programs.read);
-        List.iter(programs, ~f=program => ignore(holds(program)));
+          List.map(Programs.(items() @ form_in_form()), ~f=source =>
+            (source, Programs.read(source))
+          );
+        List.iter(programs, ~f=((source, program)) =>
+          ignore(holds(source, program))
+        );
         /* A change here is a print with more or fewer needless parentheses. */
         Alcotest.(
           check(
@@ -576,7 +672,7 @@ let tests = (
               ("a sum type in another type", 18),
               ("an operand of `...`", 29),
             ],
-            counts(programs),
+            counts(List.map(programs, ~f=snd)),
           )
         );
       },
@@ -592,7 +688,7 @@ let tests = (
            if (is_read_by_menhir(program)) {
              QuickAndSlow.reach(read_by_menhir);
            };
-           holds(program);
+           holds(source, program);
          },
        ),
   ],

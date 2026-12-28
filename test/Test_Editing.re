@@ -7410,10 +7410,31 @@ let after_other_symbol: list(sign_place) = [
 let spell_a_delimiter = (symbol: Token.t, sign: Token.t): bool =>
   List.exists(Form.delims, ~f=String.is_prefix(~prefix=symbol ++ sign));
 
+/* The pieces but for space and comments, at every depth */
+let rec without_secondary = (seg: Segment.t): Segment.t =>
+  List.filter_map(seg, ~f=(piece: Piece.t) =>
+    switch (piece) {
+    | Secondary(_) => None
+    | Tile(t) =>
+      Some(
+        Piece.Tile({
+          ...t,
+          children: List.map(t.children, ~f=without_secondary),
+        }),
+      )
+    | Grout(_)
+    | Projector(_) => Some(piece)
+    }
+  );
+
 /* A sign typed right after a symbol gives the same program as with a space
  * between the two. */
-let glued_sign_is_spaced_sign = (~glued: Zipper.t, ~spaced: Zipper.t): bool =>
-  List.equal(String.equal, tokens_of(glued), tokens_of(spaced));
+let glued_sign_is_spaced_sign = (~glued: Zipper.t, ~spaced: Zipper.t): bool => {
+  let pieces = z => without_secondary(Zipper.unselect_and_zip(z));
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  EditingPrelude.equal_segment(pieces(glued), pieces(spaced))
+  && Language.Equality.syntactic.exp(term(glued), term(spaced));
+};
 
 /* A comparison of two broken programs would show nothing */
 let is_whole = (z: Zipper.t): bool =>
@@ -7439,13 +7460,21 @@ let glued_sign_test = {
     |> List.partition_tf(~f=((_, symbol, sign, _)) =>
          spell_a_delimiter(symbol, sign)
        );
+  /* reading both results whole takes time: a quick run takes one surrounding
+     for each symbol and sign */
+  let one_per_pair =
+    List.dedup_and_sort(cases, ~compare=((_, s, p, _), (_, s', p', _)) =>
+      Poly.compare((s, p), (s', p'))
+    );
+  let run = QuickAndSlow.is_quick_run ? one_per_pair : cases;
   let exceptions =
     excepted
     |> List.map(~f=((_, symbol, sign, _)) => symbol ++ sign)
     |> Token.sort_uniq;
   test_case(
     Printf.sprintf(
-      "glued sign is spaced sign: %d cases, and %d excepted as they spell a delimiter (%s)",
+      "glued sign is spaced sign: %d of %d cases, and %d excepted as they spell a delimiter (%s)",
+      List.length(run),
       List.length(cases),
       List.length(excepted),
       String.concat(~sep=" ", exceptions),
@@ -7464,7 +7493,7 @@ let glued_sign_test = {
         "glued sign is spaced sign fails on",
         [],
         List.filter_map(
-          cases,
+          run,
           ~f=((before, symbol, sign, after) as case) => {
             let glued = typed(before ++ symbol, sign ++ after);
             let spaced = typed(before ++ symbol, " " ++ sign ++ after);
