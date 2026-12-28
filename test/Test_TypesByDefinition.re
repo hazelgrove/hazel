@@ -47,14 +47,44 @@ let long = members => {
   );
 };
 
+/* The last semantic parse must still read the pieces under this selection. */
+let reads_current_source = (~root, z, st: CachedStatics.t) => {
+  let source = MakeTerm.semantic_source(z);
+  let (completed, masks) = MakeTerm.semantic_segment(~root, source);
+  let whole = IncrementalCheck.whole(~root, ~masks, completed);
+  IncrementalCheck.require(
+    "the term agrees with a whole read of this zipper",
+    IncrementalCheck.same(whole.term, st.term),
+  );
+};
+
+/* The editor must keep the requested probes and capture what a whole check sees. */
+let probes_agree = (~probe_ids, whole, st: CachedStatics.t) => {
+  IncrementalCheck.require(
+    "all requested probes and no others",
+    Id.Map.equal(Unit.equal, probe_ids, st.probe_ids),
+  );
+  let targets =
+    CachedStatics.compute_targets(
+      ~settings,
+      ~term=st.term,
+      ~info_map=whole,
+      ~probe_ids,
+    );
+  IncrementalCheck.require(
+    "capture targets agree with a whole check",
+    Id.Map.equal(Sample.equal_capture_spec, targets, st.targets),
+  );
+};
+
 /* Check every field, including contexts, rather than projecting marks to
    their names. Elaboration can mint new ids on each run. Pair these by
    first occurrence, keeping source ids and the temporary id except
    on bound type variables. Only serialize when plain equality does
    not settle the question. */
-let compare_walk = (current: CachedStatics.t) => {
-  let (whole, elab) =
-    Statics.mk(~probe_ids=current.probe_ids, settings, ctx, current.term);
+let compare_walk = (~probe_ids, current: CachedStatics.t) => {
+  let (whole, elab) = Statics.mk(~probe_ids, settings, ctx, current.term);
+  probes_agree(~probe_ids, whole, current);
   let source = ref(Id.Set.add(Id.Set.empty, Id.invalid));
   Exp.each_tag(
     tag => List.iter(tag.ids, ~f=id => source := Id.Set.add(source^, id)),
@@ -183,7 +213,8 @@ let step = (~root, previous, z) => {
       ~stitch=Fn.id,
       z,
     );
-  compare_walk(st);
+  reads_current_source(~root, z, st);
+  compare_walk(~probe_ids=CachedStatics.probe_ids_of_zipper(z), st);
   st;
 };
 
@@ -590,7 +621,7 @@ let probe = () => {
           ~probe_ids,
           before.term,
         );
-      compare_walk(after);
+      compare_walk(~probe_ids, after);
       shared(before, after);
       after;
     },
