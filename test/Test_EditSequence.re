@@ -404,12 +404,42 @@ let check = (~attempt, keys) => {
   };
 };
 
+/* Drop chunks anywhere, down to individual keys. Do the same inside
+   pasted text so an entire source file need not be a single step. */
+let deletions = (xs, yield) => {
+  let rec chunks = width =>
+    if (width > 0) {
+      let rec drop = (before, after) =>
+        if (!List.is_empty(after)) {
+          let (chunk, rest) = List.split_n(after, width);
+          yield(List.rev_append(before, rest));
+          drop(List.rev_append(chunk, before), rest);
+        };
+      drop([], xs);
+      chunks(width / 2);
+    };
+  chunks(List.length(xs));
+};
+
+let shrink = (keys, yield) => {
+  deletions(keys, yield);
+  let pasted = (key, give) =>
+    switch (key) {
+    | Edit(Paste(s)) =>
+      deletions(Token.to_list(s), cs =>
+        give(Edit(Paste(String.concat(cs))))
+      )
+    | _ => ()
+    };
+  QCheck.Shrink.list_elems(pasted, keys, yield);
+};
+
 let rec shorten = ((where, keys, _) as fault) => {
   let same = smaller =>
     check(~attempt=() => (), smaller)
     |> Option.filter(~f=((line, _, _)) => String.equal(where, line));
   switch (
-    QCheck.Shrink.list_spine(keys)
+    shrink(keys)
     |> QCheck.Iter.map(same)
     |> QCheck.Iter.find(Option.is_some)
     |> Option.join

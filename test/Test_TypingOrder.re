@@ -2012,8 +2012,17 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
    change with that reading before the next action can repair it. */
 let action_sequence = ((root, text, actions)) => {
   let step = (z, a) =>
-    perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
-    |> observe(~root, z, a);
+    switch (perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)) {
+    | after => observe(~root, z, a, after)
+    | exception e =>
+      QCheck.Test.fail_reportf(
+        "CRASH %s during %s\n%s\n%s",
+        Test_EditSequence.location(e),
+        Action.show(a),
+        Exn.to_string(e),
+        Test_EditSequence.stack(e),
+      )
+    };
   let z =
     String.fold(text, ~init=Zipper.init(), ~f=(z, c) =>
       step(z, Insert(String.of_char(c)))
