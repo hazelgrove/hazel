@@ -2329,5 +2329,92 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Dynamic unmatched-value mark renders rejected value message",
+      `Quick,
+      () => {
+        let render_unmatched = code => {
+          let (_, elab) =
+            StandaloneProgram.statics_and_elab(parse_exp(code));
+          let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+          let cs =
+            Haz3lcore.CachedStatics.init_from_term(
+              ~settings=CoreSettings.on,
+              ~is_dynamic_term=true,
+              result,
+            );
+          let marked =
+            List.filter_map(cs.error_ids, ~f=id =>
+              switch (Id.Map.find(cs.info_map, id)) {
+              | Some(InfoExp({ marks, _ }) as info)
+                  when
+                    List.exists(
+                      marks,
+                      ~f=
+                        fun
+                        | InexhaustiveMatch(_, _, Exp(_)) => true
+                        | _ => false,
+                    ) =>
+                Some(info)
+              | _ => None
+              }
+            );
+          switch (marked) {
+          | [info] =>
+            view_of(~inject_global=_ => Ui_effect.Ignore, info)
+            |> H.inner_text
+          | found =>
+            failf(
+              "expected one dynamic unmatched mark in %s, got %d",
+              code,
+              List.length(found),
+            )
+          };
+        };
+        let plain_msg = render_unmatched("(fun 3 : ? -> 3)(2)");
+        check(
+          bool,
+          "plain dynamic unmatched message: " ++ plain_msg,
+          true,
+          String.is_substring(
+            plain_msg,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(plain_msg, ~substring="2"),
+        );
+        let ctr_msg =
+          render_unmatched("type T = + C(?) in case C(2) | C(1) => 0 end");
+        check(
+          bool,
+          "constructor dynamic unmatched message: " ++ ctr_msg,
+          true,
+          String.is_substring(
+            ctr_msg,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(ctr_msg, ~substring="C"),
+        );
+        let static_nomeet =
+          find(
+            infos("case 1 | 2 => 0 | 3 => true end"),
+            ~f=
+              fun
+              | InfoExp({ cls: Exp(Match), _ }) => true
+              | _ => false,
+          )
+          |> view_of(~inject_global=_ => Ui_effect.Ignore)
+          |> H.inner_text;
+        check(
+          bool,
+          "static inexhaustive with NoMeet: " ++ static_nomeet,
+          true,
+          String.is_substring(
+            static_nomeet,
+            ~substring=
+              ". Case expression is inexhaustive. An example of a missing pattern is",
+          ),
+        );
+      },
+    ),
   ],
 );
