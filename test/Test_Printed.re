@@ -1134,6 +1134,9 @@ let first_print_tests =
       ("1 : Int === 1x %% A", "1:Int === 1x %% A"),
       /* The operator of a hole has the sort of the operand before it. */
       ("1 + a : () el 1 : Int", "1 + a:() el 1:Int"),
+      /* There the `-` is a minus too, and not the start of `->`. */
+      ("2 - 1 : ? el x", "2 - 1:? el x"),
+      ("2 - 1 : ? el () : A", "2 - 1:? el():A"),
       ("1 : (1 + 1 : Int)", "1:(1 + 1:Int)"),
       ("fun x : a el a : A :: 1 -> 1", "fun x:a el a:A:: 1 -> 1"),
       ("fun x : + a : Int -> 1", "fun x: + a:Int -> 1"),

@@ -270,14 +270,22 @@ let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t =>
   };
 
 /* Only shared infix forms need disambiguation by their operands. A
-   stranded delimiter (`1:a -> 1(z)`) keeps the printed fallback mold. */
+   stranded delimiter (`1:a -> 1(z)`) keeps the printed fallback mold. The start
+   of a keyword has a form at every sort, so where the operands have an
+   operator of that name, it is that one: the `-` of `2 - 1:? el x` is a minus
+   in a type's hole, and not the start of `->`. */
 let hole_infix = (sort, pieces, op) => {
   let host = infix_op_form(sort, op);
+  let inferred = operator_sort(sort, pieces);
   switch (host) {
-  | (TokInfix(_) | Tok(_), _) => host
-  | _ =>
-    let inferred = operator_sort(sort, pieces);
-    Sort.equal(inferred, sort) ? host : infix_op_form(inferred, op);
+  | (Tok(_), _) => host
+  | _ when Sort.equal(inferred, sort) => host
+  | (TokInfix(_), _) =>
+    switch (infix_op_form(inferred, op)) {
+    | (TokInfix(_) | Tok(_), _) => host
+    | operator => operator
+    }
+  | _ => infix_op_form(inferred, op)
   };
 };
 
