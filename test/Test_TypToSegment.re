@@ -1194,6 +1194,38 @@ let labeled_singleton_sum_entry_ids_emitted =
     },
   );
 
+let repeated_written_parens_kept =
+  test_case(
+    "repeated written parens keep their parentheses when an incomplete tile is present",
+    `Quick,
+    () => {
+      let parse_ty = src =>
+        switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+        | Asc(_, t) => t
+        /* the program is an ascription; any other parse is a failure */
+        | _ => failf("not an ascription: %s", src)
+        };
+      let p1 = parse_ty("(Int)");
+      let p2 = parse_ty("(Int)");
+      let incomplete = parse_ty("[Int");
+      let mk = (a, b) =>
+        IdTagged.FreshGrammar.Typ.unknown(
+          Hole(MultiHole([Typ(a), Typ(b), Typ(incomplete)])),
+        );
+      let print = ty =>
+        Printer.of_segment(
+          ~holes="?",
+          TypToSegment.typ_to_segment(~settings, ty),
+        );
+      check(
+        string,
+        "shared id prints like distinct ids",
+        print(mk(p1, p2)),
+        print(mk(p1, p1)),
+      );
+    },
+  );
+
 let tests = [
   ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
@@ -1206,6 +1238,7 @@ let tests = [
       labeled_singleton_ids_emitted,
       malformed_label_test,
       labeled_singleton_sum_entry_ids_emitted,
+      repeated_written_parens_kept,
     ]
     @ qcheck_dynamic_ids_are_emitted
     @ qcheck_fully_dynamic_colours_everything
