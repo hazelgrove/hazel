@@ -1183,14 +1183,14 @@ let test_active_row = () =>
     },
   );
 
-let test_warning_message = () => {
+let check_warning_message = (code, expected) => {
   let collection =
     ProblemCollection.make(
       ~display_warnings=true,
       [
         {
           label: None,
-          sources: [source_from_string("let x = 1 in 2")],
+          sources: [source_from_string(code)],
         },
       ],
     );
@@ -1204,10 +1204,28 @@ let test_warning_message = () => {
     |> unsafe_convert_exn;
   check(
     list(string),
-    "the warning alone",
-    ["Warning: Variable x is unused."],
+    code,
+    [expected],
     select(sidebar, ~selector=".problem-row .status")
-    |> List.map(~f=node => String.strip(inner_text(node))),
+    |> List.map(~f=node =>
+         inner_text(node)
+         |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+         |> String.split_on_chars(~on=[' ', '\n', '\t'])
+         |> List.filter(~f=word => !String.is_empty(word))
+         |> String.concat(~sep=" ")
+       ),
+  );
+};
+
+let test_warning_message = () => {
+  check_warning_message("let x = 1 in 2", "Warning: Variable x is unused.");
+  check_warning_message(
+    "type T = T in 1",
+    "Warning: Type T is defined as itself.",
+  );
+  check_warning_message(
+    "let x : rec a -> a = ? in x",
+    "Warning: Recursive type rec a is defined as itself.",
   );
 };
 
