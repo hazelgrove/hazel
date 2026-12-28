@@ -2295,8 +2295,9 @@ let labels_once = (n: int): Gen.t(list(string)) =>
     Gen.shuffle_list(["", "", "", "", "x=", "y=", "z="]),
   );
 
-/* A let asks for a label left open by the type of its value. The
-   value may have that label in the same place, elsewhere or nowhere. */
+/* A let asks for a label left open by the type of its value, either
+   at top level or inside a nested tuple. The value may have that label
+   in the same place, elsewhere or nowhere. */
 let open_let = {
   let* n = Gen.int_range(2, 4);
   let* labels = labels_once(n);
@@ -2309,14 +2310,30 @@ let open_let = {
       (name, "v : Int"),
       ...List.init(n - 1, ~f=_ => ("", "_")),
     ]);
-  Gen.return(
-    Printf.sprintf(
-      "let t : %s = %s in let %s = t in v",
-      ty,
-      value,
-      written(ps),
-    ),
-  );
+  let* nested = Gen.bool;
+  if (nested) {
+    let* outer_label = pick(["", "a="]);
+    Gen.return(
+      Printf.sprintf(
+        "let t : (%s%s, b=Int) = (%s%s, b=9) in let (%s%s, b=_) = t in v",
+        outer_label,
+        ty,
+        outer_label,
+        value,
+        outer_label,
+        written(ps),
+      ),
+    );
+  } else {
+    Gen.return(
+      Printf.sprintf(
+        "let t : %s = %s in let %s = t in v",
+        ty,
+        value,
+        written(ps),
+      ),
+    );
+  };
 };
 
 /* And with y repeated, written `@y=`. x twice would be a repeated label too, and
@@ -3821,6 +3838,12 @@ let tests = (
     holds("A let shows the label that its value's type leaves open", () =>
       soundness(
         "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
+      )
+    ),
+    holds(
+      "A nested let pattern shows a label its value's type leaves open", () =>
+      soundness(
+        "let t : ((?, ?), Int) = ((1, 2), 3) in let ((a=x, _), _) = t in x",
       )
     ),
     holds("A function that another calls shows the labels it asks for", () =>
