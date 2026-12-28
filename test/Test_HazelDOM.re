@@ -24,11 +24,9 @@ let variant_names = (ty: Typ.t): list(string) =>
 
 let sorted = l => List.sort(l, ~compare=String.compare);
 
-/* The type and the renderer agree on the allowed elements: nothing the
-   type allows goes undrawn, and nothing is drawn that the type rules
-   out. */
+/* The names in each renderer table agree with the corresponding sum. */
 let allowed_tests = [
-  test_case("every HTML constructor is drawn, and only those", `Quick, () =>
+  test_case("Html and the renderer list the same constructors", `Quick, () =>
     check(
       list(string),
       "elements",
@@ -36,7 +34,7 @@ let allowed_tests = [
       sorted(HazelDOM.element_names),
     )
   ),
-  test_case("every Attr constructor is drawn, and only those", `Quick, () =>
+  test_case("Attr and the renderer list the same constructors", `Quick, () =>
     check(
       list(string),
       "attributes",
@@ -442,6 +440,11 @@ let drawn_namespace_table: list((string, string)) = [
   (
     {|Node("svg", [], [Node("foreignObject", [], [Div([], [Node("svg", [], [])])])])|},
     "svg:SVG(foreignobject:SVG(div:HTML(svg:SVG)))",
+  ),
+  /* A named Div makes HTML children even with the wrong parent namespace. */
+  (
+    {|Node("svg", [], [Node("foreignObject", [], [Node("div", [], [])])])|},
+    "svg:SVG(foreignobject:SVG(div:HTML))",
   ),
   ({|Div([], [Node("x-widget", [], [])])|}, "div:HTML(x-widget:HTML)"),
   ({|Div([], [Node("a", [], [])])|}, "div:HTML(a:HTML)"),
@@ -1233,6 +1236,105 @@ let keep_keys_tests = {
   ];
 };
 
+/* Check every mark, including the two types of an action mismatch. */
+let check_marks = (src, expected) => {
+  let marks = Test_Statics_Prelude.(errors(statics(parse_exp(src))));
+  let mark = testable(Mark.pp, Test_Statics_Prelude.equal_mark);
+  check(list(mark), src, expected, List.concat_map(marks, ~f=snd));
+};
+
+/* The same Int action fits Html(Int) and gets a mismatch at Html(String). */
+let child_actions = (name, view) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let mismatch =
+        Mark.ExpectationMismatch({
+          ana: IdTagged.FreshGrammar.Typ.string(),
+          syn: IdTagged.FreshGrammar.Typ.int(),
+          written_size: None,
+        });
+      check_marks(view ++ " : Html(Int)", []);
+      check_marks(view ++ " : Html(String)", [mismatch]);
+    },
+  );
+
+/* A captured variable in a handler has the same value at dispatch. */
+let captured_action = () => {
+  open IdTagged.FreshGrammar;
+  let handler =
+    Exp.closure(
+      Environment.of_list([("answer", int_exp(42))]),
+      Exp.fn(Pat.var("x"), Exp.var("answer"), None, None),
+    );
+  check(
+    result(Test_Evaluator_Prelude.dhexp_typ, string),
+    "captured action",
+    Ok(int_exp(42)),
+    HazelDOM.msg_of(handler, int_exp(7)),
+  );
+};
+
+let modifier_names = ["ctrlKey", "shiftKey", "altKey", "metaKey"];
+
+let with_one_modifier = active =>
+  List.map(event_fields, ~f=((name, v)) =>
+    (
+      name,
+      List.mem(modifier_names, name, ~equal=String.equal)
+        ? Js.Unsafe.inject(Js.bool(String.equal(name, active))) : v,
+    )
+  );
+
+/* With one modifier held, the action reports that one alone. */
+let modifier_bits = () => {
+  let src = {|Div([OnKeyDown(fun e -> (e.ctrl, e.shift, e.alt, e.meta))], []) : Html((Bool, Bool, Bool, Bool))|};
+  check_marks(src, []);
+  let html = Test_Evaluator_Prelude.parse_and_evaluate(src);
+  List.iter(
+    modifier_names,
+    ~f=active => {
+      let (msgs, stopped) =
+        fire(html, (node, extra) =>
+          H.trigger(
+            node,
+            ~event_name="onkeydown",
+            ~extra_fields=extra @ with_one_modifier(active),
+          )
+        );
+      let expected =
+        IdTagged.FreshGrammar.Exp.(
+          tuple(
+            List.map(modifier_names, ~f=name =>
+              bool(String.equal(name, active))
+            ),
+          )
+        );
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        active,
+        [expected],
+        msgs,
+      );
+      check(bool, "stopped", false, stopped);
+    },
+  );
+};
+
+let action_tests = [
+  child_actions(
+    "Node keeps the action of its child",
+    {|Node("div", [], [Button([OnClick(7)], [])])|},
+  ),
+  child_actions(
+    "OnChange produces the action of its view",
+    {|Input([OnChange(fun s -> 7)])|},
+  ),
+  test_case("a handler retains its environment", `Quick, captured_action),
+  test_case("key modifiers are independent", `Quick, modifier_bits),
+];
+
 let tests = (
   "HazelDOM",
   allowed_tests
@@ -1249,7 +1351,8 @@ let tests = (
   @ prevent_tests
   @ livelit_tests
   @ strip_tests
-  @ keep_keys_tests,
+  @ keep_keys_tests
+  @ action_tests,
 );
 
 /* A value of type ty, drawn by following the type, so that a constructor
@@ -1297,8 +1400,12 @@ let rec gen_value =
         ),
       ),
     )
-  /* A handler, and a msg: drawing looks into neither. */
-  | Arrow(_) => pure(Exp.fn(Pat.var("x"), Exp.var("x"), None, None))
+  /* All handlers in one view return its action type, here Int. */
+  | Arrow(_, result) =>
+    map(
+      action => Exp.fn(Pat.var("x"), action, None, None),
+      gen_value(~fuel, ~shortest, result),
+    )
   | Sum(variants) =>
     let* (name, arg) =
       oneof_list(
@@ -1366,13 +1473,28 @@ let leaves_a_trace = (attr: DHExp.t): bool => {
   };
 };
 
-/* The types and the renderer agree on what each constructor takes, where
-   allowed_tests compares only the names. */
+/* The syntax of a generated value checks at its chosen action type. */
+let has_int_actions = (name, value) => {
+  open IdTagged.FreshGrammar;
+  let term = Exp.asc(value, Typ.typ_param_ap(Typ.var(name), Typ.int()));
+  List.is_empty(Test_Statics_Prelude.(errors(statics_unchecked(term))));
+};
+
+let action_law = (name, ty, shortest) =>
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=300,
+    "generated " ++ name ++ " values check at " ++ name ++ "(Int)",
+    arb_value(~shortest, ty),
+    has_int_actions(name),
+  );
+
+/* These two observations concern the rendering of the generated subset. */
 let type_laws =
   QuickAndSlow.law(
     ~quick=100,
     ~count=300,
-    "every value of type Html(m) is drawn without a marked hole",
+    "generated Html(Int) using supported names draws without a marked hole",
     arb_value(~shortest=0, BuiltinsADT.HTML.t),
     html =>
     List.is_empty(H.select(drawn(html), ~selector=".hazel-dom-error"))
@@ -1380,10 +1502,16 @@ let type_laws =
   @ QuickAndSlow.law(
       ~quick=100,
       ~count=300,
-      "every value of type Attr(m) is read",
+      "generated Attr(Int) with true flags and nonempty lists leaves a trace",
       /* No list is empty: Classes([]) rightly draws nothing. */
       arb_value(~shortest=1, BuiltinsADT.HTML.attr),
       leaves_a_trace,
     );
 
-let tests = (fst(tests), snd(tests) @ type_laws);
+let tests = (
+  fst(tests),
+  snd(tests)
+  @ type_laws
+  @ action_law("Html", BuiltinsADT.HTML.t, 0)
+  @ action_law("Attr", BuiltinsADT.HTML.attr, 1),
+);
