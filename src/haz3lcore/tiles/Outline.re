@@ -21,6 +21,7 @@ type entry = {
   children: list(entry),
   /* The brace of the module literal, when this row has one. */
   body: option(Id.t),
+  fixed: bool,
   owned: list(Id.t),
 };
 type t = list(entry);
@@ -306,6 +307,7 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
         label,
         cls,
         body,
+        fixed: Poly.equal(kind, Result),
         children: inside.rows,
         owned: inside.outside,
       };
@@ -331,6 +333,27 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
         "statement",
         Some(Sort.equal(sort, Sort.Mod) ? Cls.Mod(ModExp) : Cls.Exp(Seq)),
       ));
+    /* A test can fill the last expression slot by itself. It keeps
+       its label and signs, but has the editing rules of a result.
+       A test in a module literal is a member, even at the end. */
+    let as_tail = (pieces, block) =>
+      switch (block.rows) {
+      | [{ kind: Test, id, _ } as test]
+          when
+            List.for_all(pieces, ~f=p =>
+              Segment.skip_secondary_and_grout(p)
+              || Id.equal(Piece.id(p), id)
+            ) => {
+          ...block,
+          rows: [
+            {
+              ...test,
+              fixed: true,
+            },
+          ],
+        }
+      | _ => block
+      };
     let rec level = (~tail, lv: S.level) =>
       collect((add, own) =>
         Array.iteri(
@@ -406,7 +429,7 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
           pieces,
           Option.first_some(ending, statement(lv.sort)),
         )
-      | (_, Tail) => expression(below, pieces, ending)
+      | (_, Tail) => as_tail(pieces, expression(below, pieces, ending))
       | (_, Def | Use) =>
         switch (List.drop_while(pieces, ~f=Piece.is_secondary)) {
         | [] => scan(below, pieces)
@@ -447,7 +470,7 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
       switch (
         List.find(pieces, ~f=p => Segment.is_in_tile(p) || Piece.is_semi(p))
       ) {
-      | None => scan(~collection, below, pieces)
+      | None => as_tail(pieces, scan(~collection, below, pieces))
       | Some(p) =>
         /* Recovery can put a member sequence inside an unfinished
            module name. Its Mod semicolon also introduces a last

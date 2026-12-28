@@ -70,10 +70,7 @@ let block = (~entries, ~paths, id) =>
   };
 
 let choose = (~range, ~anchor, ~selected, { siblings, _ }, id) => {
-  let ids =
-    List.filter_map(siblings, ~f=e =>
-      Poly.equal(e.kind, Result) ? None : Some(e.id)
-    );
+  let ids = List.filter_map(siblings, ~f=e => e.fixed ? None : Some(e.id));
   let index = x =>
     List.findi(ids, ~f=(_, k) => Id.equal(x, k)) |> Option.map(~f=fst);
   switch (index(id), Option.bind(anchor, ~f=index)) {
@@ -105,8 +102,7 @@ let resolve = ({ siblings, parent }, ids, cmd) => {
       switch (rs) {
       | [] => None
       | [r, ..._] when Id.Set.mem(ids, r.id) => prev
-      | [r, ...rest] =>
-        go(Poly.equal(r.kind, Result) ? prev : Some(r), rest)
+      | [r, ...rest] => go(r.fixed ? prev : Some(r), rest)
       };
     go(None, rows);
   };

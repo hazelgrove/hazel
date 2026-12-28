@@ -1096,7 +1096,7 @@ let commands = () => {
     let (mark, place) =
       Cmd.landing(
         ~module_=Poly.equal(row.kind, Outline.Module),
-        ~result=Poly.equal(row.kind, Outline.Result),
+        ~result=row.fixed,
         ~fraction,
         row.id,
       );
@@ -1718,10 +1718,132 @@ let sequence_caret = () =>
     },
   );
 
+/* Reusing the panel must change both the drop target and the menu
+   when a semicolon turns the same test into a statement. */
+let buttons = (panel, rows, id) => {
+  let node =
+    Web.OutlineSidebar.view(
+      ~jump=_ => Ui_effect.Ignore,
+      ~toggle=_ => Ui_effect.Ignore,
+      ~marks=Tree.empty,
+      ~path=[],
+      panel,
+      rows,
+    )
+    |> H.unsafe_convert_exn;
+  let selector = "#" ++ Web.OutlineFollow.row_id(id);
+  switch (H.select_first_exn(node, ~selector)) {
+  | Element({ attributes, _ }) =>
+    let has = key => List.Assoc.mem(attributes, key, ~equal=String.equal);
+    (
+      has("data-result"),
+      has("draggable"),
+      List.length(H.select(node, ~selector=selector ++ " .outline-more")),
+    );
+  | Text(_)
+  | Widget => fail("expected an outline row")
+  };
+};
+
+/* J and range selection stop at the same result. */
+let test_commands = (~fixed, entries: Outline.t) => {
+  let x = List.hd_exn(entries);
+  let t = List.nth_exn(entries, 1);
+  let paths = EntryPath.update(EntryPath.empty, entries);
+  let block = Cmd.block(~entries, ~paths, x.id);
+  check(bool, "test keeps its kind", true, Poly.equal(t.kind, Outline.Test));
+  let down =
+    fixed
+      ? Error("Already at the bottom") : Ok(Cmd.Edit(Move(After(t.id))));
+  check(
+    bool,
+    "J stops before the result",
+    true,
+    Poly.equal(Cmd.resolve(block, [x.id], Cmd.Down), down),
+  );
+  check(
+    bool,
+    "selection omits the result",
+    fixed,
+    List.is_empty(
+      Cmd.choose(~range=false, ~anchor=None, ~selected=[], block, t.id),
+    ),
+  );
+  t;
+};
+
+/* Inserting a separator changes the controls without changing the test id. */
+let tail_test = () => {
+  let z = Test_Editing.parse_with_caret("let x = 1 in test true end¦");
+  let cache = Outline.create();
+  let panel = Web.OutlineSidebar.create();
+  let inspect = (~fixed, z) => {
+    let seg = MakeTerm.semantic_source(z);
+    let entries = Outline.build(cache, seg);
+    let cold = Outline.build(Outline.create(), seg);
+    check(bool, "warm rows match cold", true, Poly.equal(entries, cold));
+    let t = test_commands(~fixed, entries);
+    let controls = buttons(panel, entries, t.id);
+    check(
+      bool,
+      "same controls as a new panel",
+      true,
+      Poly.equal(controls, buttons(Web.OutlineSidebar.create(), cold, t.id)),
+    );
+    check(
+      bool,
+      "drop target, drag and menu",
+      true,
+      Poly.equal(controls, (fixed, !fixed, fixed ? 0 : 1)),
+    );
+    t.id;
+  };
+  let id = inspect(~fixed=true, z);
+  let next = Test_Editing.perform(z, [Insert(";"), Insert("0")]);
+  check(
+    bool,
+    "same tile becomes a statement",
+    true,
+    Id.equal(id, inspect(~fixed=false, next)),
+  );
+  ignore(inspect(~fixed=true, z));
+};
+
+/* The controls and the edit agree about the same test in a value,
+   a pair of parentheses, a sequence, and a member list. */
+let test_positions = () => {
+  let expect = (~root=Sort.Exp, src, fixed) => {
+    let seg = CorpusUtil.seg_of(~root, src);
+    let entries = Outline.build(~root, Outline.create(), seg);
+    let row =
+      List.find_exn(flatten(entries), ~f=r =>
+        Poly.equal(r.kind, Outline.Test)
+      );
+    check(bool, src, fixed, row.fixed);
+    switch (EntryEdit.apply(~root, seg, [row.id], Delete)) {
+    | Ok(_) => check(bool, src, false, fixed)
+    | Error(Result) => check(bool, src, true, fixed)
+    | Error(reason) => failf("%s in %s", EntryEdit.describe(reason), src)
+    };
+  };
+  expect("test true end", true);
+  expect("hint \"a\" test true end", true);
+  expect("let f = test true end in f", true);
+  expect("(test true end)", true);
+  expect("test true end; 0", false);
+  expect("{test true end}", false);
+  expect(~root=Mod, "test true end;", false);
+};
 let tests = (
   "EntryPath",
   [
-    test_case("closing brace changes the cached buttons", `Quick, zoom_button),
+    test_case("bare tests in result position", `Quick, tail_test),
+    test_case("a test as a value or member", `Quick, test_positions),
+    test_case(
+      "closing brace changes the cached buttons",
+      `Quick,
+      zoom_button,
+    ),
     test_case(
       "sequence inside a tuple attributes later tuple errors to parent",
       `Quick,
