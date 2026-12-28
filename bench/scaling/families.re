@@ -545,8 +545,9 @@ let all: list(t) = [
   },
   {
     name: "loaded module",
+    /* Keep = and - separate so loading does not fall back to typing. */
     text: n =>
-      "let change=-5 in\nmodule M = {\n"
+      "let change = -5 in\nmodule M = {\n"
       ++ String.concat(
            ";\n",
            List.init(n, i => Printf.sprintf("let x%d = %s", i, lit(i))),
