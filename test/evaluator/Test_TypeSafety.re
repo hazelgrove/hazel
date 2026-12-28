@@ -303,6 +303,10 @@ let module_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t) => {
 
 let evaluator_limit = 100_000;
 
+/* A probe may have captured a closure over the local environment. */
+let sample_value = (sample: Sample.t) =>
+  Substitution.in_exp(Builtins.env_init, sample.value);
+
 /* A test itself steps to (). Check every Indet against a non-Bool
    return from its body. Each return is also checked as a probe below. */
 let bad_test = (~complete, info, state) =>
@@ -328,15 +332,16 @@ let bad_test = (~complete, info, state) =>
            };
          let samples = probes(body);
          let non_bool =
-           List.count(samples, ~f=(s: Sample.t) =>
-             switch (s.value.term) {
+           List.count(samples, ~f=(s: Sample.t) => {
+             let e = sample_value(s);
+             switch (e.term) {
              | Atom(Bool(_)) => false
              /* Each other return must explain an indeterminate test.
                 In a complete program only a partial operation can. */
              | _ =>
                !complete
                || (
-                 switch (Final.classify(~probe=true, info, s.value)) {
+                 switch (Final.classify(~probe=true, info, e)) {
                  | Indeterminate(Undefined_operation) => true
                  | Value
                  | Indeterminate(_)
@@ -344,7 +349,7 @@ let bad_test = (~complete, info, state) =>
                  }
                )
              }
-           );
+           });
          non_bool == List.length(indets) ? None : Some(body);
        | [r, ..._] => Some(r.exp)
        };
@@ -473,7 +478,7 @@ let nothing_stuck_inside =
     all(
       samples(state),
       ~f=(sample: Sample.t) => {
-        let e = Substitution.in_exp(Builtins.env_init, sample.value);
+        let e = sample_value(sample);
         let status = Final.classify(~probe=true, info, e);
         switch (status) {
         | Indeterminate(Undefined_operation) => ()
@@ -890,6 +895,7 @@ let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> 
 let tests = (
   "TypeSafety",
   [
+    holds_of("let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)"),
     /* In an ordinary let the matching label binds the field. Unlike the
        module member in Test_Evaluator_Properties, the dot itself is marked. */
     Alcotest.test_case(
