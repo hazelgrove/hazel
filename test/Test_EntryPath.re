@@ -206,10 +206,14 @@ let extent = ((e, continuation)) => {
    before the next operand of a sequence. */
 let error_regions = (term_data, term) => {
   let expressions = ref(Id.Map.empty);
-  let at_expression = (e: Exp.t) =>
+  let rec starts_with_seq = (e: Exp.t) =>
     switch (e.term) {
-    | Seq(_) => ()
-    | _ =>
+    | Seq(_) => true
+    | Tuple([Unlabeled(first), ..._]) => starts_with_seq(first)
+    | _ => false
+    };
+  let at_expression = (e: Exp.t) =>
+    if (!starts_with_seq(e)) {
       TermData.segment(Exp.rep_id(e), term_data)
       |> Option.bind(
            ~f=List.find(~f=p => !Segment.skip_secondary_and_grout(p)),
@@ -219,7 +223,7 @@ let error_regions = (term_data, term) => {
            if (!Id.Map.mem(expressions^, key)) {
              expressions := Id.Map.set(expressions^, ~key, ~data=(e, None));
            };
-         })
+         });
     };
   let definitions = parsed_items(~term_data, ~at_expression, term);
   id =>
@@ -1643,10 +1647,41 @@ let alias_drop_target = () => {
   );
 };
 
+let seq_in_tuple = () => {
+  /* Semicolon binds tighter than comma, so `(1; 2, bad)` parses as a
+     tuple whose first entry is a sequence. Only the sequence's left
+     operand belongs to the statement row; `bad` stays with `root`. */
+  let e =
+    Exp.fresh(
+      Parens(
+        Exp.fresh(
+          Tuple([
+            Unlabeled(
+              Exp.fresh(
+                Seq(
+                  Exp.fresh(Atom(Int(Bigint.of_int(1)))),
+                  Exp.fresh(Atom(Int(Bigint.of_int(2)))),
+                ),
+              ),
+            ),
+            Unlabeled(Exp.fresh(Var("bad"))),
+          ]),
+        ),
+      ),
+    );
+  check(bool, "Exp", true, check_errors(~root=Exp, e));
+  check(bool, "Mod", true, check_errors(~root=Mod, e));
+};
+
 let tests = (
   "EntryPath",
   [
     test_case("closing brace changes the cached buttons", `Quick, zoom_button),
+    test_case(
+      "sequence inside a tuple attributes later tuple errors to parent",
+      `Quick,
+      seq_in_tuple,
+    ),
     test_case(
       "module alias is not a drop-into container",
       `Quick,
