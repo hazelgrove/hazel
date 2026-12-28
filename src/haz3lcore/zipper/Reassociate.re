@@ -718,7 +718,8 @@ let is_owned: Token.t => bool = {
 };
 
 /* A delimiter without a form, as a lone `in`. A word that is no keyword everywhere,
-   as `with` or `val`, is a name where it is an operand by itself. */
+   as `with` or `val`, is a name where it is an operand by itself. No word is an
+   operator: the `t` of `a t b` may become a `then`. */
 let is_alone = (t: Tile.t): bool => {
   let is_name = token =>
     Form.Expansion.is_leading(token)
@@ -728,7 +729,10 @@ let is_alone = (t: Tile.t): bool => {
   switch (t.form) {
   | Compound(_) => false
   | Tok(_) => is_owned(token) && !is_name(token)
-  | TokInfix(_) => is_owned(token) && !Form.Expansion.is_leading(token)
+  | TokInfix(_) =>
+    Token.is_wordish(token)
+    || is_owned(token)
+    && !Form.Expansion.is_leading(token)
   };
 };
 
@@ -757,6 +761,8 @@ let rec lacks_an_operator = (seg: Segment.t): bool =>
       | Secondary(_)
       | Projector(_) => false,
   );
+
+let is_program = seg => is_finished(seg) && !lacks_an_operator(seg);
 
 /* The tokens of the program, its forms taken apart. A form's first token keeps
    its id, so a form that is put together again is the same. */
@@ -805,12 +811,16 @@ let joins = (left: Token.t, right: Token.t): bool => {
   !is_closed(left) && !is_closed(right) && SpaceNormalize.joins(left, right);
 };
 
+/* Whether a file reads a word across the two as well: `fun1.2` begins with `fun1` */
+let joins_in_a_word = (left: Token.t, right: Token.t): bool =>
+  Token.is_var(Token.append(left, fst(Token.split_nth(right, 1))));
+
 /* What join_touching makes */
 type joined = {
   tokens: Segment.t,
   caret: place,
   is_changed: bool,
-  /* Whether a keyword became a part of another word */
+  /* Whether a keyword became a part of what is no word in a file */
   keyword_is_lost: bool,
 };
 
@@ -871,12 +881,14 @@ let join_touching =
           ~f=((l, holes, before, t)) => {
             let olds = [word(l), word(t)];
             let news = Form.tokens_of_run(String.concat(olds));
+            let is_a_word = joins_in_a_word(word(l), word(t));
             let is_lost =
-              List.exists(olds, ~f=old =>
-                is_owned(old)
-                && Token.is_wordish(old)
-                && !List.mem(news, old, ~equal=String.equal)
-              );
+              !is_a_word
+              && List.exists(olds, ~f=old =>
+                   is_owned(old)
+                   && Token.is_wordish(old)
+                   && !List.mem(news, old, ~equal=String.equal)
+                 );
             List.equal(String.equal, olds, news)
               ? None : Some((l, holes, before, t, news, is_lost));
           },
@@ -952,6 +964,17 @@ let read_tokens = (~root, tokens: Segment.t): option(Segment.t) => {
     ...place,
     local: Segment.next_sort(place.local, t),
   };
+  /* The type in `1 : Int` ends at a `,` or `+`, by the rule of
+     Segment.remold_typ_uni. */
+  let past_a_type = (place: Form.Expansion.place, token) => {
+    ...place,
+    local:
+      switch (place.local, place.parent, token) {
+      | (Typ, Exp | Mod | Rul, "," | "+") => Exp
+      | (Typ, Pat, ",") => Pat
+      | (local, _, _) => local
+      },
+  };
   /* `waiting` are the missing delimiters of the forms before, the innermost
      form first, each with its place. */
   let rec go =
@@ -970,8 +993,54 @@ let read_tokens = (~root, tokens: Segment.t): option(Segment.t) => {
       let token = Tile.token(t, Tile.l_shard(t));
       let is_it = shard =>
         String.equal(Tile.token(shard, Tile.l_shard(shard)), token);
-      /* A delimiter of a form that stands at `place` */
-      let next = (shard: Tile.t, place, around) => {
+      /* The delimiter, the place of its form, and what is waiting around that */
+      let taken =
+        switch (waiting) {
+        | [([first, ..._], outside), ...around] when is_it(first) =>
+          Some((first, outside, around))
+        /* Typed, it goes to that form, and leaves out what is waiting before. */
+        | _
+            when
+              !can_start(token)
+              && List.exists(waiting, ~f=((missing, _)) =>
+                   List.exists(missing, ~f=is_it)
+                 ) =>
+          None
+        | _ =>
+          let place = past_a_type(place, token);
+          let (sort, label) =
+            switch (Form.Expansion.typed(place, token)) {
+            | (sort, label, Left) => (sort, label)
+            /* Between members a `;` is not the one of an expression, though a
+               definition's body is right before it (Expansion.effective_sort). */
+            | (sort, _, Right) when String.equal(token, ";") => (
+                sort,
+                [token],
+              )
+            | (_, _, Right) => (place.local, [token])
+            };
+          /* A label can have several forms of one sort: then what was there is the
+             better guess. In another place it is another form, as a module's `{`
+             in a type. */
+          let t =
+            if (Sort.equal(sort, t.sort)
+                && List.equal(String.equal, label, Tile.label(t))) {
+              t;
+            } else {
+              let (form, sort) = Form.classify_label(sort, label);
+              {
+                ...t,
+                form,
+                sort,
+                shards: [0],
+              };
+            };
+          Some((t, place, waiting));
+        };
+      /* Not a function that calls `go`: that would take a frame for each token. */
+      switch (taken) {
+      | None => None
+      | Some((shard, place, around)) =>
         let acc = [Piece.Tile(shard), ...acc];
         Tile.has_end(Right, shard)
           ? go(around, after(place, shard), acc, tl)
@@ -985,47 +1054,6 @@ let read_tokens = (~root, tokens: Segment.t): option(Segment.t) => {
               acc,
               tl,
             );
-      };
-      switch (waiting) {
-      | [([first, ..._], outside), ...around] when is_it(first) =>
-        next(first, outside, around)
-      /* Typed, it goes to that form, and leaves out what is waiting before. */
-      | _
-          when
-            !can_start(token)
-            && List.exists(waiting, ~f=((missing, _)) =>
-                 List.exists(missing, ~f=is_it)
-               ) =>
-        None
-      | _ =>
-        let (sort, label) =
-          switch (Form.Expansion.typed(place, token)) {
-          | (sort, label, Left) => (sort, label)
-          /* Between members a `;` is not the one of an expression, though a
-             definition's body is right before it (Expansion.effective_sort). */
-          | (sort, _, Right) when String.equal(token, ";") => (
-              sort,
-              [token],
-            )
-          | (_, _, Right) => (place.local, [token])
-          };
-        /* A label can have several forms of one sort: then what was there is the
-           better guess. In another place it is another form, as a module's `{`
-           in a type. */
-        let t =
-          if (Sort.equal(sort, t.sort)
-              && List.equal(String.equal, label, Tile.label(t))) {
-            t;
-          } else {
-            let (form, sort) = Form.classify_label(sort, label);
-            {
-              ...t,
-              form,
-              sort,
-              shards: [0],
-            };
-          };
-        next(t, place, waiting);
       };
     };
   let place: Form.Expansion.place = {
@@ -1086,19 +1114,16 @@ let place_of = (~index, z: t): place => {
    `join` is whether tokens that touch become one. */
 let finish = (~join: bool, ~root, z: t): option(t) => {
   let code = Zipper.zip(z);
-  let is_program = seg => is_finished(seg) && !lacks_an_operator(seg);
   let { tokens, caret, keyword_is_lost, _ } =
     join_touching(
       ~is_probed=id => !join || Zipper.has_manual(z, id),
       ~caret=place_of(~index=Relatives.tokens_before(z.relatives), z),
       taken_apart(code),
     );
+  /* A file, or a paste of all of it, can have a keyword touch a word, as in
+     `typfun?`, which is one word if it is typed. */
   if (keyword_is_lost && is_program(code)) {
-    /* A file, or a paste of all of it, can have a keyword touch a word, as in
-       `typfun?`, which is one word if it is typed. */
-    Some(
-      z,
-    );
+    Some(z);
   } else {
     read_tokens(~root, tokens)
     |> Option.filter(~f=is_finished)
@@ -1167,20 +1192,20 @@ let differences = (a: Segment.t, b: Segment.t) => {
       |> List.concat;
     Direction.equal(d, Left) ? items : List.rev(items);
   };
-  /* From the `d` side, where the items of both start */
-  let rec skip_common = (~last=None, d, a, b) => {
-    let skip = (item, a, b) => skip_common(~last=Some(item), d, a, b);
+  /* From the `d` side, where the items of both start. No helper calls this, which
+     would take a frame for each item. */
+  let rec skip_common = (~last=None, d, a, b) =>
     switch (a, b) {
     | ([Whole(Grout(_)), ...a], b)
     | (a, [Whole(Grout(_)), ...b]) => skip_common(~last, d, a, b)
     | ([Whole(p) as item, ...a], [Whole(p'), ...b]) when phys_equal(p, p') =>
-      skip(item, a, b)
+      skip_common(~last=Some(item), d, a, b)
     | ([Whole(Secondary(s)) as item, ...a], [Whole(Secondary(s')), ...b])
         when s.content == s'.content =>
-      skip(item, a, b)
+      skip_common(~last=Some(item), d, a, b)
     | ([Token(t) as item, ...a], [Token(t'), ...b])
         when String.equal(t, t') =>
-      skip(item, a, b)
+      skip_common(~last=Some(item), d, a, b)
     | ([Whole(Tile(t)), ...a], [Whole(Tile(t')), ...b]) =>
       skip_common(~last, d, opened(d, t) @ a, opened(d, t') @ b)
     | ([Whole(Tile(t)), ...a], [_, ..._]) =>
@@ -1189,7 +1214,6 @@ let differences = (a: Segment.t, b: Segment.t) => {
       skip_common(~last, d, a, opened(d, t) @ b)
     | _ => (last, a, b)
     };
-  };
   let items = List.map(~f=p => Whole(p));
   let (before, a, b) = skip_common(Left, items(a), items(b));
   let (after, a, b) = skip_common(Right, List.rev(a), List.rev(b));
@@ -1246,6 +1270,8 @@ let go = (~was: Segment.t, ~join: bool, ~root, z: t): t => {
   let read_or_repair = (~needs_repair) =>
     switch (finish(~join, ~root, z)) {
     | Some(z) => z
+    /* Pasted, `_...x` is a program, as in a file, though it is none if typed. */
+    | None when is_program(Zipper.zip(z)) => z
     | None =>
       let repaired = go_request(~root, z);
       let repaired =
