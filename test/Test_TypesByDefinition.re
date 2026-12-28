@@ -949,21 +949,59 @@ let every_item = (~root, ()) => {
   );
 };
 
+/* Moving independent definitions should keep both analyses, even
+   though each is now checked under a different set of parents. */
+let independent_move = (before, after: CachedStatics.t) => {
+  check(int, "no errors after move", 0, List.length(after.error_ids));
+  let kept =
+    Id.Map.fold(after.info_map, ~init=0, ~f=(~key, ~data, count) =>
+      switch ((data: Info.t)) {
+      | InfoExp({ user_term: { term: Atom(Int(_)), _ }, _ })
+          when reused(before, after, key) =>
+        count + 1
+      | _ => count
+      }
+    );
+  check(int, "both definitions kept", 2, kept);
+};
+
 /* Which of two declarations a path starts at is a matter of their order,
    and neither changes. */
-let reordered = (program, ()) => {
-  let items = items(~root=Exp, CorpusUtil.seg_of(program));
+let reordered = (~root=Sort.Exp, ~after=(_, _) => (), program, ()) => {
+  let items = items(~root, CorpusUtil.seg_of(~root, program));
   let swapped =
     switch (items) {
-    | [a, b, ...rest] => [b, a, ...rest]
-    | []
-    | [_] => fail("expected three items")
+    | [a, b, c, ...rest] => [b, a, c, ...rest]
+    | _ => fail("expected three items")
     };
+  let run = (previous, parts) =>
+    step(~root, previous, Zipper.unzip(List.concat(parts)));
+  let start = run(CachedStatics.empty, items);
   List.fold(
-    [items, swapped, items], ~init=CachedStatics.empty, ~f=(previous, items) =>
-    step(~root=Exp, previous, Zipper.unzip(List.concat(items)))
+    [swapped, items],
+    ~init=start,
+    ~f=(previous, parts) => {
+      let next = run(previous, parts);
+      check(
+        bool,
+        "items moved",
+        false,
+        exact_term(previous.term, next.term),
+      );
+      after(previous, next);
+      next;
+    },
   )
   |> ignore;
+};
+
+/* No answer at a deleted binding may survive in the next map. */
+let remove_binding = () => {
+  let seg = CorpusUtil.seg_of("let a = 1 in 2");
+  let before = step(~root=Exp, CachedStatics.empty, Zipper.unzip(seg));
+  let tail = items(~root=Exp, seg) |> List.tl_exn |> List.concat;
+  let after = step(~root=Exp, before, Zipper.unzip(tail));
+  check(int, "only the literal remains", 1, Id.Map.length(after.info_map));
 };
 
 /* Checking h first changes which fresh name the normal form of T gets. */
@@ -1391,6 +1429,21 @@ let tests = (
         "type T(a) = Either(a, _)(T(a)) in let h : a -> T = fun y -> 1 in let x : T(Int) = ? in x",
       ),
     ),
+    test_case(
+      "independent bindings change places",
+      `Quick,
+      reordered(~after=independent_move, "let a = 1 in let b = 2 in a + b"),
+    ),
+    test_case(
+      "independent members change places",
+      `Quick,
+      reordered(
+        ~root=Mod,
+        ~after=independent_move,
+        "let a = 1; let b = 2; a + b",
+      ),
+    ),
+    test_case("deleting a binding drops its answers", `Quick, remove_binding),
     test_case("walks retained after type changes", `Slow, retained),
     test_case(
       "every item program changes at Exp",
