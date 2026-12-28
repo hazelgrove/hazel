@@ -862,6 +862,30 @@ let preview = () => {
   );
 };
 
+/* The inferred case is the result. A statement in its rule is editable. */
+let bare_rule = () => {
+  let seg = without_case("case 0 | _ => 0 end¦");
+  switch (E.apply(~root=Exp, seg, [id(seg, 0)], Delete)) {
+  | Error(Result) => ()
+  | Error(why) => fail(E.describe(why))
+  | Ok(_) => fail("deleted the result")
+  };
+  let seg = without_case("case 0 | _ => 0; 1 end¦");
+  check(
+    string,
+    "a statement in the rule",
+    "result [statement]",
+    show(rows(seg)),
+  );
+  let change = edit(seg, [id(seg, 1)], Delete);
+  check(
+    string,
+    "the following result",
+    "case 0 | _ => 1 end",
+    String.strip(text(change.program)),
+  );
+};
+
 let tests = (
   "EntryEdit",
   [
@@ -875,5 +899,6 @@ let tests = (
     test_case("atomic refusals", `Quick, refusals),
   ]
   @ laws(Exp)
-  @ laws(Mod),
+  @ laws(Mod)
+  @ [test_case("bare rule", `Quick, bare_rule)],
 );
