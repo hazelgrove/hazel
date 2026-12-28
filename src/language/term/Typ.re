@@ -2186,24 +2186,32 @@ let map_types_in_exp =
 
 /* Whether a path may go on from [ty], or, if [is_value], from a value of that type:
    from a module, or from a type with members or entries. */
-let rec leads_on = (~is_value: bool, ctx: Ctx.t, ty: t): bool =>
+let rec leads_on = (~reduce, ~is_value: bool, ctx: Ctx.t, ty: t): bool =>
   switch (term_of(ty)) {
   | Parens(ty)
-  | Projector(_, ty) => leads_on(~is_value, ctx, ty)
+  | Projector(_, ty) => leads_on(~reduce, ~is_value, ctx, ty)
   /* An alias is defined by older ones, so this ends. */
   | Var(x) =>
     switch (Ctx.lookup_tvar(ctx, x)) {
-    | Some(Singleton(def)) => leads_on(~is_value, ctx, def)
+    | Some(Singleton(def)) => leads_on(~reduce, ~is_value, ctx, def)
     | Some(Abstract | Called(_))
     | None => false
     }
-  | Rec(tp, body) => leads_on(~is_value, keep_written(ctx, tp), body)
+  | Rec(tp, body) =>
+    leads_on(~reduce, ~is_value, keep_written(ctx, tp), body)
   | Prod(_) => !is_value
-  | Unknown(_)
-  | Sig(_)
   | TypParamAp(_)
   | ProdProjection(_)
-  | ProdExtension(_)
+  | ProdExtension(_) =>
+    /* A scalar hidden behind an application or projection has no
+       members. A product has entries only as a type. */
+    let exposed = reduce(ctx, ty);
+    switch (term_of(exposed)) {
+    | Prod(_) => !is_value
+    | _ => Ctx.may_be_module(exposed)
+    };
+  | Unknown(_)
+  | Sig(_)
   | TypeMember(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -2219,14 +2227,21 @@ let rec leads_on = (~is_value: bool, ctx: Ctx.t, ty: t): bool =>
   };
 
 /* Whether a path may go on from what [entry] binds. */
-let is_path_root = (ctx: Ctx.t, entry: Ctx.entry): bool =>
+let is_path_root = (~reduce, ctx: Ctx.t, entry: Ctx.entry): bool =>
   switch (entry) {
-  | VarEntry({ typ, _ }) => leads_on(~is_value=true, ctx, typ)
+  | VarEntry({ typ, _ }) => leads_on(~reduce, ~is_value=true, ctx, typ)
   | TVarEntry({ kind: Singleton(def), _ }) =>
-    leads_on(~is_value=false, ctx, def)
+    leads_on(~reduce, ~is_value=false, ctx, def)
   | TVarEntry({ kind: Abstract | Called(_), _ })
   | ConstructorEntry(_)
   | LivelitEntry(_) => false
+  };
+
+let type_function = (params: list(TPat.t), body: t): t =>
+  switch (params) {
+  | [] => body
+  | [param] => TypAbs(param, body) |> temp
+  | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> temp
   };
 
 /* What an alias of [params] parameters is bound as while names are resolved: it
@@ -2235,12 +2250,14 @@ let is_path_root = (ctx: Ctx.t, entry: Ctx.entry): bool =>
    for types alone (products). That is settled here, in the scope of its
    definition: a name in that may mean another type below, or the alias itself.
    One with parameters is a type function, which has no members. */
-let kind_as_root = (ctx_def: Ctx.t, ~params: list(TPat.t), def: t): Ctx.kind =>
+let kind_as_root =
+    (~reduce=(_, ty) => ty, ctx_def: Ctx.t, ~params: list(TPat.t), def: t)
+    : Ctx.kind =>
   if (!List.is_empty(params)) {
     Abstract;
-  } else if (leads_on(~is_value=true, ctx_def, def)) {
+  } else if (leads_on(~reduce, ~is_value=true, ctx_def, def)) {
     Singleton(Unknown(Internal) |> temp);
-  } else if (leads_on(~is_value=false, ctx_def, def)) {
+  } else if (leads_on(~reduce, ~is_value=false, ctx_def, def)) {
     Singleton(Prod([]) |> temp);
   } else {
     Abstract;
@@ -2324,15 +2341,15 @@ let resolved_exps:
   ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
 
-let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
+let rec resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   let under = (~recursive=false, tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
     let ctx = recursive ? recursive_binder(ctx, tp, body) : ctx;
-    (tp, resolve_vars(~on_line, ctx, body));
+    (tp, resolve_vars(~reduce, ~on_line, ctx, body));
   };
   map_term(
     /* An expression in a type hole: it binds names, as a proof type's does. */
-    ~f_exp=(_, e) => resolve_vars_in_exp(ctx, e),
+    ~f_exp=(_, e) => resolve_vars_in_exp(~reduce, ctx, e),
     ~f_typ=
       TypWalk.once((continue, ty) => {
         let (term, rewrap) = unwrap(ty);
@@ -2347,7 +2364,11 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           switch (path_root(left)) {
           | Some({ name, rename, _ }) =>
             let left =
-              Ctx.lookup_root_in_term(~leads=is_path_root(ctx), ctx, name)
+              Ctx.lookup_root_in_term(
+                ~leads=is_path_root(~reduce, ctx),
+                ctx,
+                name,
+              )
               |> Option.value_map(~default=left, ~f=rename);
             ProdProjection(left, label) |> rewrap;
           | None => continue(ty)
@@ -2362,19 +2383,21 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           let (tp, body) = under(~recursive=true, tp, body);
           Rec(tp, body) |> rewrap;
         | Sig(Open(items)) =>
-          Sig(Open(resolve_vars_in_items(~on_line, ctx, items))) |> rewrap
+          Sig(Open(resolve_vars_in_items(~reduce, ~on_line, ctx, items)))
+          |> rewrap
         /* No item of a closed signature is in scope in another. */
         | Sig(Closed(items)) =>
           Sig(
             Closed(
               ClosedSig.map(
-                Sig.map_typ(resolve_vars(~on_line, ctx)),
+                Sig.map_typ(resolve_vars(~reduce, ~on_line, ctx)),
                 items,
               ),
             ),
           )
           |> rewrap
-        | ProofOf(e) => ProofOf(resolve_vars_in_exp(ctx, e)) |> rewrap
+        | ProofOf(e) =>
+          ProofOf(resolve_vars_in_exp(~reduce, ctx, e)) |> rewrap
         /* Leaves: no type variables in them. */
         | Deferral
         | Atom(_)
@@ -2400,7 +2423,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
 /* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
    leave to what the declaration is part of. */
 and resolve_vars_in_decl =
-    (~on_line=(_, p) => p, ctx: Ctx.t, tp: TPat.t, def: t)
+    (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, tp: TPat.t, def: t)
     : (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
   let bound_as = kind =>
@@ -2415,7 +2438,7 @@ and resolve_vars_in_decl =
       bind_tpat_abstract(~site=false, ctx, p)
     );
   let ctx_read = recursive_binder(~params, def_ctx, head, def);
-  let def = resolve_vars(~on_line, ctx_read, def);
+  let def = resolve_vars(~reduce, ~on_line, ctx_read, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
     | Parens(inner) => {
@@ -2432,14 +2455,18 @@ and resolve_vars_in_decl =
     | EmptyHole
     | MultiHole(_) => tp
     };
-  (bound_as(kind_as_root(def_ctx, ~params, def)), with_params(tp), def);
+  (
+    bound_as(kind_as_root(~reduce, def_ctx, ~params, def)),
+    with_params(tp),
+    def,
+  );
 }
 /* Written items scope sequentially. A type member is in scope in its own
    definition; a value member roots the paths after it. Each is bound by its
    site, as a declaration in the program is, which is how closing the
    signature knows its mentions (to_member_refs). */
 and resolve_vars_in_items =
-    (~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
+    (~reduce, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
   Sig.declarations(items)
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
@@ -2450,17 +2477,25 @@ and resolve_vars_in_items =
            | None => ctx
            };
          let (ctx_def, tp') = bind_member_params(bound_as(Abstract), tp);
-         let (_, params) = head_and_params(tp);
+         let (_, params) = head_and_params(tp');
          let ctx_read =
            Option.value_map(declares, ~default=ctx_def, ~f=((_, name)) =>
              recursive_root(~params, ctx_def, name, def)
            );
-         let def = resolve_vars(~on_line, ctx_read, def);
+         let def = resolve_vars(~reduce, ~on_line, ctx_read, def);
          let item: Sig.t = {
            ...item,
            term: SigType(tp', def),
          };
-         (bound_as(kind_as_root(ctx_def, ~params, def)), item);
+         /* A later item can apply this type or select one of its
+            entries to decide between two roots. A closed definition
+            can already answer that question, unlike a placeholder. */
+         let body = type_function(params, def);
+         let kind =
+           !has_open_sig(body) && List.is_empty(free_vars(body))
+             ? Ctx.Singleton(body)
+             : kind_as_root(~reduce, ctx_def, ~params, def);
+         (bound_as(kind), item);
        | SigLet(_)
        | SigModule(_)
        | Invalid(_)
@@ -2480,7 +2515,7 @@ and resolve_vars_in_items =
            };
          let item' =
            TermBase.Sig.map_term(
-             ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
+             ~f_typ=(_, ty) => resolve_vars(~reduce, ~on_line, ctx, ty),
              item,
            );
          (
@@ -2497,7 +2532,8 @@ and resolve_vars_in_items =
    Statics resolves an annotation each time it looks at it, and an expression
    nested in types once more for each type around it. What is resolved already
    is taken as it is, so that this does not grow with the nesting. */
-and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
+and resolve_vars_in_exp =
+    (~reduce, ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
   if (!needs_resolution(exp)) {
     exp;
   } else {
@@ -2509,9 +2545,10 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
       let resolved =
         map_types_in_exp(
           {
-            f_typ: (ctx, ty) => resolve_vars(ctx, ty),
+            f_typ: (ctx, ty) => resolve_vars(~reduce, ctx, ty),
             f_binder: (ctx, tp) => keep_written(ctx, tp),
-            f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
+            f_decl: (ctx, tp, def) =>
+              resolve_vars_in_decl(~reduce, ctx, tp, def),
           },
           ctx,
           exp,
@@ -2656,21 +2693,23 @@ let members_as_vars =
 
 let members_as_written = (ty: t) => members_as_vars(ty);
 
-let read_in = (~as_root: bool, ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
+let read_in =
+    (~reduce, ~as_root: bool, ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
   as_root
     ? Ctx.lookup_root_as_written(
-        ~leads=is_path_root(ctx),
+        ~leads=is_path_root(~reduce, ctx),
         ctx,
         TyVar.written(x),
       )
     : Ctx.lookup_tvar_as_written(ctx, TyVar.written(x));
 
 let bind_alias =
-    (ctx: Ctx.t, tp: TPat.t, ~params: list(TPat.t), def: t): (Ctx.t, Ctx.t) => {
+    (~reduce, ctx: Ctx.t, tp: TPat.t, ~params: list(TPat.t), def: t)
+    : (Ctx.t, Ctx.t) => {
   let heads = TPat.binders_of(tp);
   let ctx_def =
     bind_binders(ctx, heads @ List.concat_map(params, ~f=TPat.binders_of));
-  let kind = kind_as_root(ctx_def, ~params, def);
+  let kind = kind_as_root(~reduce, ctx_def, ~params, def);
   (
     recursive_binder(~params, ctx_def, tp, def),
     bind_binders(~kind, ctx, heads),
@@ -2680,7 +2719,7 @@ let bind_alias =
 /* The type variables of a type that is shown together with [tys] where [ctx] is
    in scope, all in the form they are displayed in. */
 let occurrences_among =
-    (outside: Ctx.t, tys: list(t)): (t => list(var_occurrence)) => {
+    (~reduce, outside: Ctx.t, tys: list(t)): (t => list(var_occurrence)) => {
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
   let unbound_in = ty =>
@@ -2706,7 +2745,7 @@ let occurrences_among =
     let in_term =
       as_root
         ? None : Ctx.lookup_in_term(ctx, TyVar.of_written(TyVar.written(x)));
-    switch (Option.first_some(in_term, read_in(~as_root, ctx, x))) {
+    switch (Option.first_some(in_term, read_in(~reduce, ~as_root, ctx, x))) {
     | Some(y) => TyVar.equal(x, y)
     | None =>
       Option.is_some(TyVar.as_written(x))
@@ -2846,7 +2885,7 @@ let occurrences_among =
   /* Those of `type tp = def`, and ctx below it. */
   and in_decl = (~unbound, ctx, tp, def) => {
     let (head, params) = head_and_params(tp);
-    let (ctx_def, ctx) = bind_alias(ctx, head, ~params, def);
+    let (ctx_def, ctx) = bind_alias(~reduce, ctx, head, ~params, def);
     (
       ctx,
       List.concat_map([head, ...params], ~f=binders)
@@ -3093,9 +3132,9 @@ let names_of_occurrences =
 
 /* show_vars_in, for types in the form they are displayed in. */
 let show_vars_in_displayed =
-    (~ctx: Ctx.t, ~beside: names, tys: list(t))
+    (~reduce, ~ctx: Ctx.t, ~beside: names, tys: list(t))
     : (t => (t, Id.Map.t(shown_var))) => {
-  let occurrences = occurrences_among(ctx, tys);
+  let occurrences = occurrences_among(~reduce, ctx, tys);
   let names =
     names_of_occurrences(
       ~beside,
@@ -3934,11 +3973,12 @@ let as_displayed = (ty: t): t => ty |> forget_projectors |> apply_written_abs;
    under a binder that shadows it, and repeats nodes, each copy of which is to
    have ids of its own. */
 let show_vars_in =
-    (~ctx: Ctx.t=Ctx.empty, ~beside=no_names, tys: list(t))
+    (~reduce, ~ctx: Ctx.t=Ctx.empty, ~beside=no_names, tys: list(t))
     : (t => (t, Id.Map.t(shown_var))) => {
   let among = List.map(tys, ~f=as_displayed);
   let cut = cut_to_show(~among);
-  let show = show_vars_in_displayed(~ctx, ~beside, List.map(among, ~f=cut));
+  let show =
+    show_vars_in_displayed(~reduce, ~ctx, ~beside, List.map(among, ~f=cut));
   ty => show(cut(as_displayed(ty)));
 };
 
@@ -4130,14 +4170,7 @@ let recurs = (tp, body) =>
 let recursive_def = (tpat: TPat.t, def: t): alias_def =>
   recurs(tpat, def) ? Recursive(Rec(tpat, def) |> temp) : Plain;
 
-let type_function = (params: list(TPat.t), body: t): t =>
-  switch (params) {
-  | [] => body
-  | [param] => TypAbs(param, body) |> temp
-  | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> temp
-  };
-
-let names_beside = (ctx: Ctx.t, tys: list(t)): names =>
+let names_beside = (~reduce, ctx: Ctx.t, tys: list(t)): names =>
   names_of_occurrences(
     ~beside=no_names,
     ctx,
@@ -4146,7 +4179,7 @@ let names_beside = (ctx: Ctx.t, tys: list(t)): names =>
         tys,
         ~f=ty => {
           let ty = cut_to_show(as_displayed(ty));
-          occurrences_among(ctx, [ty], ty);
+          occurrences_among(~reduce, ctx, [ty], ty);
         },
       )
     ),
@@ -6222,6 +6255,23 @@ let unfold_once = (ctx: Ctx.t, ty: t): option(t) =>
 let head_type = (ctx: Ctx.t, ty: t): t =>
   unfold_recursive(ctx, ty)
   |> Option.value_or_thunk(~default=() => weak_head_normalize(ctx, ty));
+
+/* Resolve and display paths with the same test for a possible root.
+   An open signature may not be reduced until its items are closed. */
+let root_head = (ctx, ty) => {
+  let unresolved = name =>
+    Option.exists(Ctx.lookup_var_named(ctx, name), ~f=entry =>
+      has_open_sig(entry.typ)
+    );
+  has_open_sig(ty) || List.exists(free_vars(ty), ~f=unresolved)
+    ? ty : head_type(ctx, ty);
+};
+let is_path_root = is_path_root(~reduce=root_head);
+let resolve_vars = resolve_vars(~reduce=root_head);
+let read_in = read_in(~reduce=root_head);
+let bind_alias = bind_alias(~reduce=root_head);
+let show_vars_in = show_vars_in(~reduce=root_head);
+let names_beside = names_beside(~reduce=root_head);
 
 /* A path can continue through a module, even when a type member
    of the same name would end the path. */

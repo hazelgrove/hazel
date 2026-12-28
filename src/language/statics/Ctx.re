@@ -396,10 +396,11 @@ let lookup_root =
     };
   switch (first(of_either)) {
   | None => None
-  | Some((name, entry, _)) when leads(entry) => Some(name)
-  | Some((name, _, of_other)) =>
+  | Some((name, latest, of_other)) =>
+    /* No reason to reduce a type unless both namespaces claim a root. */
     switch (first(of_other)) {
-    | Some((other, entry)) when leads(entry) => Some(other)
+    | Some((other, entry)) when !leads(latest) && leads(entry) =>
+      Some(other)
     | Some(_)
     | None => Some(name)
     }

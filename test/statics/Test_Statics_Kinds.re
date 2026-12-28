@@ -2034,6 +2034,68 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "Only a value whose type reduces to a signature starts a path before an older type",
+      [
+        ("type p = (t=Bool) in let p : p.t = true in (p : p.t)", []),
+        (
+          "type p = (t=Bool) in let p : Option(Int) = None in (true : p.t)",
+          [],
+        ),
+        (
+          "module M = { type T = Bool } in type M = Option(Int) in (true : M.T)",
+          [],
+        ),
+        (
+          "module M = {type T = Int} in type M = (x=Bool).x in let x : M.T = 1 in x",
+          [],
+        ),
+        (
+          "module M = {type T = Int} in type M = (abs a -> a)(Bool) in let x : M.T = 1 in x",
+          [],
+        ),
+        (
+          "type Id(a) = a in type p = { type T = Int } in let p : Id(Bool) = true in (1 : p.T)",
+          [],
+        ),
+        (
+          "type p = (t=Bool) in let p : (x=Bool) = (x=true) in (true : p.t)",
+          [],
+        ),
+        (
+          "type t = (x = Int) in let t : (q = Bool).q = true in (true : t.x)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type t = (x = Int) in let t : (q = Bool) ... (p = Int) = (q=true, p=1) in (true : t.x)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module M = { type T = Bool } in type M = (k = (T=Int)).k in (true : M.T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type t = (x = Int) in let t : (k = { type x = Bool }).k = {type x = Bool} in (true : t.x)",
+          [],
+        ),
+        (
+          "module M = { type T = Bool } in type S = { type M = Option(Int); let y : M.T } in fun (s:S) -> (s.y : Int)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+        (
+          "type p = (t=Bool) in type S = {let p:Option(Int); let y:p.t} in fun (s:S) -> (s.y:Int)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+        (
+          "module M = {type T=Int} in type S = {type Id(a)=a; type M = Id(Bool); let y:M.T} in fun (s:S) -> (s.y:Bool)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+        (
+          "module M = {type T=Int} in type S = {type P = (t=Bool); type M = P.t; let y:M.T} in fun (s:S) -> (s.y:Bool)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
