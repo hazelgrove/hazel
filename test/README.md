@@ -97,10 +97,12 @@ term fits in 3,000 expressions. About a quarter of draws choose at random
 among all offered steps. The rest take the first. A failure reports the
 seed for replaying the choices. The report counts steps, choices beyond
 the first, traces to the end and stops at each bound, separately for
-originals and edits. Evaluation has its own 100,000-step limit. An
-original program exceeding it fails the test. An edit can introduce
-divergence. The law still checks its step prefix and counts the missing
-evaluation.
+originals and edits. Evaluation has its own 100,000-step limit. Programs
+drawn by `Programs` must return within that limit. The statics generator
+`Test_Statics_Let.gen_labeled` can draw a recursive call with no base case,
+and an edit can introduce one too. If either runs past the limit, the law
+checks its step prefix and counts the missing evaluation separately.
+Only returned results count as compared.
 
 ## How to Run Tests
 

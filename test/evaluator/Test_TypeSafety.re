@@ -644,13 +644,15 @@ type case = {
   exp: Exp.t,
   edit: ProgramEdits.edit,
   order: option(int),
+  may_diverge: bool,
 };
 
 /* Most draws show just one result. Keep the full generator in both
    streams, including programs that show every recursive call together.
    Long runs and sweeps add new programs as well as new edits. */
 let gen = (~original, st): case => {
-  let wide = !QuickAndSlow.is_quick_run && Programs.percent(5, st);
+  let quick = QuickAndSlow.is_quick_run;
+  let wide = !quick && Programs.percent(5, st);
   let size = wide && Programs.percent(20, st) ? Programs.running.size : 1;
   let options =
     original
@@ -669,28 +671,29 @@ let gen = (~original, st): case => {
         quotations: Programs.percent(50, st),
         size,
       };
+  /* Also exercise other orders, including substituting a definition
+     before it has been evaluated. Replay the choices on an edit. */
+  let order =
+    Programs.percent(25, st)
+      ? Some(QCheck.Gen.int_bound(1_000_000, st)) : None;
+  let edit =
+    Programs.percent(75, st)
+      ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 5999, st))
+      : ProgramEdits.gen(st);
+  /* The statics generator draws arbitrary patterns, label builtins and
+     mutually recursive functions. Only Programs ensures calls terminate. */
+  let labeled = !original && (quick || Programs.percent(10, st));
+  let src =
+    labeled
+      ? Test_Statics_Let.gen_labeled(quick ? 1 : 2, st)
+      : quick
+          ? Programs.gen_typed(options, st).alone
+          : Programs.gen(~one_result=!wide, options, st);
   {
-    /* The statics generator also draws arbitrary patterns with
-       repeated binders and calls to the label-dependent builtins. */
-    exp:
-      Programs.parse(
-        QuickAndSlow.is_quick_run
-          ? original
-              ? Programs.gen_typed(options, st).alone
-              : Test_Statics_Let.gen_labeled(1, st)
-          : !original && Programs.percent(10, st)
-              ? Test_Statics_Let.gen_labeled(2, st)
-              : Programs.gen(~one_result=!wide, options, st),
-      ),
-    edit:
-      Programs.percent(75, st)
-        ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 5999, st))
-        : ProgramEdits.gen(st),
-    /* Also exercise other orders, including substituting a definition
-       before it has been evaluated. Replay the choices on an edit. */
-    order:
-      Programs.percent(25, st)
-        ? Some(QCheck.Gen.int_bound(1_000_000, st)) : None,
+    exp: Programs.parse(src),
+    edit,
+    order,
+    may_diverge: labeled,
   };
 };
 
@@ -715,8 +718,8 @@ let judge_edit = (~prev, ~order, ~max_steps, exp, edit) => {
   (judged, has_static_error(info), !Id.Map.is_empty(cache.reused));
 };
 
-/* Count trace prefixes separately from evaluations. An edit can make
-   a recursive call diverge even though the generated program terminates. */
+/* A labeled let or an edit can introduce an unbounded recursive call.
+   Count its checked step prefix separately from a returned result. */
 let trace_counts = what => {
   let count = text => QuickAndSlow.aim(what ++ " " ++ text);
   let steps = count("steps checked");
@@ -728,7 +731,7 @@ let trace_counts = what => {
     count(Printf.sprintf("traces over %d expressions", size_limit));
   let ran_on =
     count(Printf.sprintf("evaluations over %d steps", evaluator_limit));
-  let record = (trace: trace) => {
+  let record = (~compared, trace: trace) => {
     steps.reached = steps.reached + trace.steps;
     other.reached = other.reached + trace.other_steps;
     QuickAndSlow.reach(
@@ -738,9 +741,7 @@ let trace_counts = what => {
       | Step_limit => limited
       },
     );
-    if (!trace.evaluated) {
-      QuickAndSlow.reach(ran_on);
-    };
+    QuickAndSlow.reach(trace.evaluated ? compared : ran_on);
   };
   ([steps, other, finished, limited, large, ran_on], record);
 };
@@ -782,12 +783,12 @@ let coverage = (~original) => {
     @ program_counts
     @ edit_counts;
   let reach = QuickAndSlow.reach;
-  let program = (info, exp, elab, judged) => {
+  let program = (~may_diverge, info, exp, elab, judged) => {
     switch (judged) {
     | Breaks(why) => Alcotest.fail(why)
     | Safe(trace) =>
-      record_program(trace);
-      if (!trace.evaluated) {
+      record_program(~compared, trace);
+      if (!trace.evaluated && !may_diverge) {
         Alcotest.fail("a generated program exceeded the evaluation limit");
       };
       if (has_static_error(info)) {
@@ -796,7 +797,6 @@ let coverage = (~original) => {
       let applied = applied(elab);
       List.iter(
         [
-          (compared, true),
           (complete, trace.complete),
           (left_out, Test_ImplicitQuantificationLaws.inserts(elab)),
           (at_two_types, applied.at_two_types),
@@ -813,12 +813,9 @@ let coverage = (~original) => {
     switch (result) {
     | Breaks(why) => Alcotest.fail(why)
     | Safe(trace) =>
-      record_edit(trace);
+      record_edit(~compared=edited, trace);
       if (trace.complete) {
         reach(complete_edits);
-      };
-      if (trace.evaluated) {
-        reach(edited);
       };
       if (has_error) {
         reach(marked);
@@ -864,15 +861,47 @@ let law = (~original) => {
           ),
       gen(~original),
     ),
-    ({ exp, edit, order }) => {
+    ({ exp, edit, order, may_diverge }) => {
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
       let (judged, prev) =
         run(~prev=IncrEval.empty, ~order?, ~max_steps, info, exp, elab);
-      program(info, exp, elab, judged);
+      program(~may_diverge, info, exp, elab, judged);
       edited(judge_edit(~prev, ~order, ~max_steps, exp, edit));
       true;
     },
   );
+};
+
+/* Use the same limits and counters as a draw from gen_labeled. */
+let recursive_let = () => {
+  let (aims, program, _) = coverage(~original=false);
+  let check = src => {
+    let exp = Programs.parse(src);
+    let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+    let (judged, _) =
+      run(~prev=IncrEval.empty, ~max_steps=step_limit, info, exp, elab);
+    program(~may_diverge=true, info, exp, elab, judged);
+  };
+  let count = (what, expected) => {
+    let aim = List.find_exn(aims, ~f=a => String.equal(a.what, what));
+    Alcotest.(check(int))(what, expected, aim.reached);
+  };
+  check("(let (f, g) = (fun x -> f(1), fun y -> 1) in f(1))");
+  count("program steps checked", step_limit);
+  count(
+    Printf.sprintf("program evaluations over %d steps", evaluator_limit),
+    1,
+  );
+  count("compared", 0);
+  check("(let (f, g) = (fun x -> 1, fun y -> 1) in f(1))");
+  count("program traces to the end", 1);
+  count("compared", 1);
+  /* The call finished. For static completeness the parameters also need
+     known types. */
+  check(
+    "(let (f : Int -> Int, g : Int -> Int) = (fun x -> 1, fun y -> 1) in f(1))",
+  );
+  count("complete programs", 1);
 };
 
 let check_example = (info, exp, elab) =>
@@ -1801,6 +1830,11 @@ let tests = (
     holds_of("type T = + C(?) in let _ = (case C(2) | C(1) => 0 end) in 3"),
     holds_of("type T = + C(?) in test case C(2) | C(1) => true end end"),
     holds_of("case ((a=1):?) | (b=x) => x | (a=y) => y end"),
+    Alcotest.test_case(
+      "a recursive let can keep stepping without returning",
+      `Slow,
+      recursive_let,
+    ),
     ...List.concat([
          law(~original=true),
          law(~original=false),
