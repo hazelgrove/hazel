@@ -16,7 +16,7 @@ let restore_selection = (~before: t, seg, z: t) => {
     && (
       switch (a, b) {
       | (Tile(a), Tile(b)) => List.equal(Int.equal, a.shards, b.shards)
-      | _ => true
+      | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => true
       }
     );
   let rec seek = (first, last, rs, acc) => {

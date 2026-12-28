@@ -28,9 +28,10 @@
    - Without labels: a partial application where a function of arguments without
      labels is expected gives the same as without that type.
    - Repeated labels: a program has the type, the errors other than of labels and
-     the elaboration that it has with the repeated labels of its tuples taken
-     away. Each of these labels has one mark, and the marks at a tuple's labels do
-     not depend on the order of its entries.
+     the elaboration that it has with the repeated labels of its tuples and tuple
+     types taken away. Each of these labels has one mark, and the marks at a
+     tuple's labels do not depend on the order of its entries, nor those at a tuple
+     type's, if the type expected there is put in the same order.
 
    Ascription, filling and precision are about programs without marks as well
    (other than Redundant), both the one that is changed and the one it is
@@ -1988,6 +1989,7 @@ let same_program = (src: string, src': string): verdict => {
 /* A program with its repeated labels written `@y=` */
 let with_repeated = String.substr_replace_all(~pattern="@", ~with_="");
 let without_repeated = String.substr_replace_all(~pattern="@y=", ~with_="");
+let without_y = String.substr_replace_all(~pattern="y=", ~with_="");
 
 /* Each node's info once: the map has a node by each of its ids. */
 let primary_infos = (map: Statics.Map.t): list(Info.t) =>
@@ -1995,8 +1997,9 @@ let primary_infos = (map: Statics.Map.t): list(Info.t) =>
     Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
   );
 
-/* The ids of the tuples, tuple patterns and arguments of partial applications of
-   a program, in the order they are written, and whether each repeats a label */
+/* The ids of the tuples, tuple patterns, tuple types and arguments of partial
+   applications of a program, in the order they are written, and whether each
+   repeats a label */
 let tuples_written = (e: Exp.t): list((Id.t, bool)) => {
   let found = ref([]);
   let find = (id, entries) =>
@@ -2029,6 +2032,15 @@ let tuples_written = (e: Exp.t): list((Id.t, bool)) => {
           };
           continue(p);
         },
+      ~f_typ=
+        (continue, t: Typ.t) => {
+          switch (t.term) {
+          | Prod(entries) => find(Typ.rep_id(t), entries)
+          /* only what has entries is looked for */
+          | _ => ()
+          };
+          continue(t);
+        },
       e,
     ),
   );
@@ -2036,41 +2048,25 @@ let tuples_written = (e: Exp.t): list((Id.t, bool)) => {
 };
 
 /* The errors that are not on a label, each as its node's sort and its message.
-   Left out is that one of the tuples `repeating` a label does not fit a tuple
-   type: there may be no such error, as that on the label says enough. */
+   A message shows a type as it is written, so no `y=`, the label that is
+   repeated, is kept in it. Left out is that one of the tuples `repeating` a
+   label does not fit a tuple type: there may be no such error, as that on the
+   label says enough. */
 let errors_beside_labels =
     (~repeating: list(Id.t), map: Statics.Map.t): list(string) => {
-  let is_tuple = ty =>
-    switch (Typ.strip_wrappers(ty).term) {
-    | Prod(_) => true
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_, _)
-    | Sum(_)
-    | Deferral
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => false
+  let is_tuple = (info, ty) =>
+    switch (Typ.tuple_type(MatchedTyp.head(Info.ctx_of(info), ty))) {
+    | Entries(_) => true
+    | MayBeTuple
+    | NoTuple => false
     };
   let is_beside_labels = info =>
     fun
     | Mark.ExpectationMismatch({ ana, syn, _ }) =>
       !(
         List.mem(repeating, Info.id_of(info), ~equal=Id.equal)
-        && is_tuple(ana)
-        && is_tuple(syn)
+        && is_tuple(info, ana)
+        && is_tuple(info, syn)
       )
     /* Every other error is meant, also one of a kind that is still to come: a
        repeated label must bring no error but those left out here. */
@@ -2085,7 +2081,9 @@ let errors_beside_labels =
          |> List.map(~f=mark =>
               Sort.show(sort)
               ++ ": "
-              ++ Haz3lcore.ErrorPrint.string_of_marks(info, [mark])
+              ++ without_y(
+                   Haz3lcore.ErrorPrint.string_of_marks(info, [mark]),
+                 )
             )
        }
      )
@@ -2329,8 +2327,23 @@ let repeated_have_one_mark = (src: string): verdict => {
 /* An entry's label has the same marks wherever the entry stands in its tuple:
    the programs differ only in the order of one tuple's entries. */
 let marks_go_with_entries = ((src, reordered): (string, string)): verdict => {
+  /* A message lists the expected labels in the order of the type they are of. */
+  let in_any_order = message =>
+    String.split_on_chars(message, ~on=[' ', ','])
+    |> List.sort(~compare=String.compare)
+    |> String.concat(~sep=" ");
   let marks = src =>
-    show_tuples(labeled_tuples(fst(statics(parse_exp(src)))));
+    labeled_tuples(fst(statics(parse_exp(src))))
+    |> List.map(
+         ~f=
+           List.map(~f=entry =>
+             {
+               ...entry,
+               marks: List.map(entry.marks, ~f=in_any_order),
+             }
+           ),
+       )
+    |> show_tuples;
   String.equal(marks(src), marks(reordered))
     ? Holds
     : Fails(
@@ -2355,66 +2368,73 @@ let marks_of_repeated = ((src, reordered)): verdict =>
 /* A program with a repeated label on a tuple, a tuple pattern, a tuple type or
    the arguments of a partial application, and the same with these entries in
    another order. No two of them are alike beside their labels. The type
-   expected there, if any, may have these labels, others or none. */
+   expected there, if any, may have these labels, others or none. The entries of a
+   type are not put in order, so there it is in the other order too. */
 let program_reordered: Gen.t((string, string)) = {
   let* n = weighted([(3, 3), (1, 4)]);
   let* repeated = labels_repeated(n);
   let* expected = {
     let* labels = Gen.oneof([labels_once(n), Gen.return(repeated)]);
     let* parts = Gen.list_size(Gen.return(n), pick(["Int", "?"]));
-    pick([
-      None,
-      Some(with_repeated(written(List.zip_exn(labels, parts)))),
-    ]);
+    pick([None, Some(List.zip_exn(labels, parts))]);
   };
-  let of_expected =
-    Option.value_map(expected, ~default="", ~f=ty => " : " ++ ty);
+  let* order = Gen.shuffle_list(List.init(n, ~f=Fn.id));
+  let in_order = entries => List.map(order, ~f=List.nth_exn(entries));
+  let tuple = entries => with_repeated(written(entries));
+  let of_type =
+    Option.value_map(~default="", ~f=entries => " : " ++ tuple(entries));
+  let of_expected = of_type(expected);
   let names = ["a", "b", "c", "d"];
   let ints = ["1", "2", "3", "4"];
-  let* (parts, program) =
-    pick([
-      (ints, entries => entries ++ of_expected),
-      (
-        names,
-        entries => Printf.sprintf("fun %s%s -> 0", entries, of_expected),
-      ),
-      (
-        names,
-        entries => Printf.sprintf("let %s%s = ? in 0", entries, of_expected),
-      ),
-      (
-        names,
-        entries => Printf.sprintf("(fix %s -> ?)%s", entries, of_expected),
-      ),
-      (
-        names,
-        entries =>
-          Printf.sprintf("case ?%s | %s => 0 end", of_expected, entries),
-      ),
-      (
-        ["Int", "Bool", "String", "Float"],
-        entries =>
-          Printf.sprintf("let v%s = (? : %s) in 0", of_expected, entries),
-      ),
-      (
-        ["_", ...ints],
-        entries =>
-          Printf.sprintf(
-            "let f : %s -> Int = ? in f%s",
-            Option.value(expected, ~default="?"),
-            entries,
-          ),
-      ),
-    ]);
-  let entries = List.zip_exn(repeated, List.take(parts, n));
-  let* reordered = Gen.shuffle_list(entries);
-  let program = entries => program(with_repeated(written(entries)));
-  Gen.return((program(entries), program(reordered)));
+  /* The entries' parts, and the program with them as they are or reordered */
+  let entries_in = (parts, program) => {
+    let entries = List.zip_exn(repeated, List.take(parts, n));
+    (program(tuple(entries)), program(tuple(in_order(entries))));
+  };
+  let of_types = (expected, entries) =>
+    Printf.sprintf(
+      "let v%s = (? : %s) in 0",
+      of_type(expected),
+      tuple(entries),
+    );
+  let types =
+    List.zip_exn(
+      repeated,
+      List.take(["Int", "Bool", "String", "Float"], n),
+    );
+  pick([
+    entries_in(ints, entries => entries ++ of_expected),
+    entries_in(names, entries =>
+      Printf.sprintf("fun %s%s -> 0", entries, of_expected)
+    ),
+    entries_in(names, entries =>
+      Printf.sprintf("let %s%s = ? in 0", entries, of_expected)
+    ),
+    entries_in(names, entries =>
+      Printf.sprintf("(fix %s -> ?)%s", entries, of_expected)
+    ),
+    entries_in(names, entries =>
+      Printf.sprintf("case ?%s | %s => 0 end", of_expected, entries)
+    ),
+    (
+      of_types(expected, types),
+      of_types(Option.map(expected, ~f=in_order), in_order(types)),
+    ),
+    entries_in(["_", ...ints], entries =>
+      Printf.sprintf(
+        "let f : %s -> Int = ? in f%s",
+        Option.value_map(expected, ~default="?", ~f=tuple),
+        entries,
+      )
+    ),
+  ]);
 };
 
 /* A program with a repeated label on a tuple, the pattern of a let or a case, the
-   binder of a fix or a recursive let, or the arguments of a partial application.
-   Beside it there may be other labels, and types that lack them. */
+   binder of a fix or a recursive let, the arguments of a partial application, or
+   a tuple type: in an annotation, by a name, from a type function, of a
+   constructor's argument or of a signature's member. Beside it there may be other
+   labels, and types that lack them. */
 let program_with_repeated: Gen.t(string) = {
   let* n = weighted([(3, 3), (1, 4)]);
   let tuple = (labels, parts) => written(List.zip_exn(labels, parts));
@@ -2457,8 +2477,9 @@ let program_with_repeated: Gen.t(string) = {
   let calls = written(List.map(names, ~f=name => ("", name ++ "(2)")));
   let results = written(List.map(names, ~f=name => ("", name)));
   let* labels = Gen.oneof([labels_once(n), Gen.return(repeated)]);
+  let* repeated_type = labels_repeated(n);
   let type_of = known => {
-    let* labels = labels_once(n);
+    let* labels = Gen.oneof([labels_once(n), Gen.return(repeated_type)]);
     let* parts =
       Gen.list_size(
         Gen.return(n),
@@ -2478,7 +2499,46 @@ let program_with_repeated: Gen.t(string) = {
   let* left_out = Gen.int_bound(n - 1);
   let first = List.mapi(ints, ~f=(i, v) => i == left_out ? "_" : v);
   let value = tuple(labels, ints);
+  let* ty = type_of("Int");
+  /* Types that become `?` only once the name is looked up or given */
+  let* of_alias = type_of("U");
+  let* of_parameter = type_of("t");
+  let* by_name =
+    pick([
+      Printf.sprintf(
+        "type U = ? in type T = %s in let v : T = %s",
+        of_alias,
+        value,
+      ),
+      Printf.sprintf(
+        "type T(t) = %s in let v : T(?) = %s",
+        of_parameter,
+        value,
+      ),
+      Printf.sprintf("type T = %s in let v : T = %s", ty, value),
+      Printf.sprintf("type T(t) = %s in let v : T(Int) = %s", ty, value),
+      Printf.sprintf(
+        "type T(t) = (t, %s) in let (_, v) : T(Int) = (0, %s)",
+        ty,
+        value,
+      ),
+    ]);
   pick([
+    Printf.sprintf("%s in v", by_name),
+    Printf.sprintf("%s in v.y", by_name),
+    Printf.sprintf("type T = %s in (? : T.y)", ty),
+    Printf.sprintf(
+      "type T = + C%s in case C%s | C%s => %s end",
+      ty,
+      value,
+      binder,
+      results,
+    ),
+    Printf.sprintf(
+      "let m : { let v : %s } = { let v = %s } in m.v",
+      ty,
+      value,
+    ),
     Printf.sprintf("%s%s", tuple(repeated, ints), of_ints),
     Printf.sprintf("let v%s = %s in v", of_ints, tuple(repeated, ints)),
     Printf.sprintf("let %s%s = %s in %s", binder, of_ints, value, results),
@@ -3079,6 +3139,8 @@ let tests = (
         "let f : (y=Int, z=Int, w=Int) -> ? = fun (y=a, z=b, w=c) -> (a, b, c) in f(@y=1, @y=2, _)(3)",
         "let f : (Int, Int, Int) -> ? = fun (a, b, c) -> (a, b, c) in f(@y=1, _, @y=3)(2)",
         "let f : (Int, Int, Int) -> ? = fun (a, b, c) -> (a, b, c) in f(@y=_, 2, @y=_)(1, 3)",
+        "type U = ? in let v : (@y=U, @y=Int) = (x=1, 2) in 1",
+        "type T(t) = (@y=t, @y=Int) in let v : T(?) = (x=1, 2) in 1",
       ],
       ~f=marked =>
       holds("Repeated labels: " ++ with_repeated(marked), () =>

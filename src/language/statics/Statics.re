@@ -3104,8 +3104,7 @@ and uexp_to_info_map_core =
                 ),
                 p_syn.ty |> Typ.term_of,
               ) {
-              /* A type that repeats a label has more entries as written than
-                 the definition, which is given it once. */
+              /* Entry by entry, where each has as many */
               | ((Prod(ty_fns1), Prod(ty_fns2)), Prod(ty_ps))
                   when
                     List.length(ty_fns1) == List.length(ty_ps)
