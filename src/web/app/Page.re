@@ -284,11 +284,6 @@ module Update = {
           ~action,
           ~settings=model.globals.settings,
         );
-      /* Inspector types in projectors show spaces according to this UI setting,
-         which is outside the core settings in the cache key. */
-      if (settings.secondary_icons != model.globals.settings.secondary_icons) {
-        ProjectorView.ViewCache.clear();
-      };
       {
         ...model,
         globals: {

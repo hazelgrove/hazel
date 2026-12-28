@@ -19,7 +19,9 @@ module ViewCache = {
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
     elaborated: option(Language.Exp.t),
+    /* Code.view reads these even when history restores the settings. */
     core_settings: Language.CoreSettings.t,
+    secondary_icons: bool,
     settings_version: int,
     open_menu: option((string, Menu.state)),
     status: View.status,
@@ -36,7 +38,7 @@ module ViewCache = {
         ~dynamics_map,
         ~sample_focus,
         ~elaborated,
-        ~core_settings,
+        ~settings: Settings.Model.t,
         ~status,
         ~model,
       )
@@ -48,7 +50,8 @@ module ViewCache = {
           && phys_equal(e.dynamics_map, dynamics_map)
           && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
-          && Poly.equal(e.core_settings, core_settings)
+          && Poly.equal(e.core_settings, settings.core)
+          && e.secondary_icons == settings.secondary_icons
           && e.settings_version == ProbeProj.Settings.version^
           && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
           && Poly.equal(e.status, status)
@@ -64,7 +67,7 @@ module ViewCache = {
         ~dynamics_map,
         ~sample_focus,
         ~elaborated,
-        ~core_settings,
+        ~settings: Settings.Model.t,
         ~status,
         ~model,
         ~view,
@@ -77,7 +80,8 @@ module ViewCache = {
         dynamics_map,
         sample_focus,
         elaborated,
-        core_settings,
+        core_settings: settings.core,
+        secondary_icons: settings.secondary_icons,
         settings_version: ProbeProj.Settings.version^,
         open_menu: OpenMenu.of_probe(id),
         status,
@@ -489,7 +493,7 @@ let mk_view =
         ~dynamics_map,
         ~sample_focus,
         ~elaborated,
-        ~core_settings,
+        ~settings=globals.settings,
         ~status,
         ~model=p.model,
       )
@@ -559,7 +563,7 @@ let mk_view =
       ~dynamics_map,
       ~sample_focus,
       ~elaborated,
-      ~core_settings,
+      ~settings=globals.settings,
       ~status,
       ~model=p.model,
       ~view,

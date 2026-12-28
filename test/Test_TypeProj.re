@@ -11,7 +11,7 @@ open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* Render a type projector on one term without editing the program to put it there. */
-let offside = (~globals: Web.Globals.t, ~model, ~dynamics=?, statics) => {
+let cached_offside = (~globals: Web.Globals.t, ~model, ~dynamics=?, statics) => {
   let info = {
     ...Test_TypeProjToggle.probe_info(statics),
     dynamics,
@@ -52,8 +52,13 @@ let offside = (~globals: Web.Globals.t, ~model, ~dynamics=?, statics) => {
       data,
       [id],
     );
-  Web.ProjectorView.ViewCache.clear();
   view.offside |> Option.value_exn |> H.unsafe_convert_exn;
+};
+
+let offside = (~globals, ~model, ~dynamics=?, statics) => {
+  let view = cached_offside(~globals, ~model, ~dynamics?, statics);
+  Web.ProjectorView.ViewCache.clear();
+  view;
 };
 
 /* What the type probe shows on the last use of [x] in [code], or on its binder. */
@@ -393,6 +398,40 @@ let tests = (
       ~show_implicit_quantifiers=false,
       "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
       "⇒Int -> Int",
+    ),
+    test_case(
+      "a cached type follows whitespace and quantifier settings through undo and redo",
+      `Quick,
+      () => {
+        let info =
+          Info.InfoExp(
+            Test_ImplicitQuantificationDisplay.(
+              find_exp_info(
+                "let q : a -> a = fun x -> x in q",
+                ~f=is_var("q"),
+              )
+            ),
+          );
+        let shown = (page: Web.History.Model.t, expected) => {
+          let globals = page.current.globals;
+          cached_offside(~globals, ~model="Self", info)
+          |> Test_CursorInspector.text_content
+          |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+          |> check(string, "type", expected);
+        };
+        let start = Test_Undo.mk_model();
+        let toggle = (setting, expected) => {
+          shown(start, "⇒a -> a");
+          let toggled = Test_Undo.apply(start, Globals(Set(setting)));
+          shown(toggled, expected);
+          let undone = Test_Undo.apply(toggled, Globals(Undo));
+          shown(undone, "⇒a -> a");
+          shown(Test_Undo.apply(undone, Globals(Redo)), expected);
+        };
+        toggle(SecondaryIcons, "⇒a·->·a");
+        toggle(ShowImplicitQuantifiers, "⇒poly a ->a -> a");
+        Web.ProjectorView.ViewCache.clear();
+      },
     ),
     test_case(
       "switching readings preserves the inspector's primes",

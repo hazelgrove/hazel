@@ -1,43 +1,5 @@
 let offside_offset: int;
 module ViewCache: {
-  type entry = {
-    statics_map: Language.Statics.Map.t,
-    dynamics_map: Language.Dynamics.Map.t,
-    sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
-    core_settings: Language.CoreSettings.t,
-    settings_version: int,
-    open_menu: option((string, Util.Menu.state)),
-    status: Haz3lcore.ProjectorBase.View.status,
-    model: string,
-    view: Haz3lcore.ProjectorBase.View.t,
-  };
-  let cache: Core.Hashtbl.t(Util.Id.t, entry);
-  let lookup:
-    (
-      Core.Hashtbl.key(Util.Id.t),
-      ~statics_map: Language.Statics.Map.t,
-      ~dynamics_map: Language.Dynamics.Map.t,
-      ~sample_focus: Language.Sample.Focus.t,
-      ~elaborated: option(Language.Exp.t),
-      ~core_settings: Language.CoreSettings.t,
-      ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string
-    ) =>
-    option(Haz3lcore.ProjectorBase.View.t);
-  let store:
-    (
-      Core.Hashtbl.key(Util.Id.t),
-      ~statics_map: Language.Statics.Map.t,
-      ~dynamics_map: Language.Dynamics.Map.t,
-      ~sample_focus: Language.Sample.Focus.t,
-      ~elaborated: option(Language.Exp.t),
-      ~core_settings: Language.CoreSettings.t,
-      ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string,
-      ~view: Haz3lcore.ProjectorBase.View.t
-    ) =>
-    unit;
   /* Drop all views: for what the lookup does not compare. */
   let clear: unit => unit;
   let hits: ref(int);
