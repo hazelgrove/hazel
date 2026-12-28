@@ -150,8 +150,7 @@ and judge_form = (~on_projection=ignore, scope, ctx, ty) => {
   | Projector(_, t) => part(t)
   | List(t) => proper(() => List(proper_part(t)))
   | Arrow(t1, t2) => proper(() => Arrow(proper_part(t1), proper_part(t2)))
-  | Prod(ts) =>
-    proper(() => Prod(List.map(~f=TupleEntry.map_type(proper_part), ts)))
+  | Prod(ts) => proper(() => Prod(TupleEntry.map_types(proper_part, ts)))
   | Sum(variants) =>
     proper(() => Sum(ConstructorMap.map_preserving(proper_part, variants)))
   /* No kind on its own: it is only ever the arguments of an application,

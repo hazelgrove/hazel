@@ -297,8 +297,8 @@ let tests =
               );
             check(
               option(exp),
-              "Duplicate labels should introduce single label",
-              Some(Exp.(tuple_entries([labeled("a", empty_hole())]))),
+              "An entry each, without the label",
+              Some(Exp.(tuple([empty_hole(), empty_hole()]))),
               introduce_expression(duplicate_prod),
             );
           },

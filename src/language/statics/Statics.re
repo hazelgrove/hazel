@@ -1662,7 +1662,6 @@ and uexp_to_info_map_core =
       /* A label hole could still be filled with a label inferred for another
          entry, which then has it only in its type. */
       let labels_known = !List.exists(es, ~f=TupleEntry.label_unknown);
-      let first_labels = LabeledTupleStaticsHelpers.first_labels(es);
       let (inferred_es, ana_tys, fits_without_unexpected) =
         LabeledTupleStaticsHelpers.match_entries(
           ctx,
@@ -1707,28 +1706,21 @@ and uexp_to_info_map_core =
                   type_of_unlabeled(value_info.syn_ty),
                 );
               };
-            let label_to_info_map = (~expected_labels, l, m) =>
-              label_to_info_map(
+            let entry_label_to_info_map =
+              entry_label_to_info_map(
                 ~only_type,
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
                 ~probe_ids,
-                ~marks=
-                  LabeledTupleStaticsHelpers.check_label(
-                    ~expected_labels,
-                    ~first_labels,
-                    l,
-                  ),
-                l,
-                m,
               );
             /* A label that was taken away still has its error. */
             let (taken_co_ctx, m) =
               switch (taken_label) {
               | Some((_, l)) =>
                 let (co_ctx, _, m) =
-                  label_to_info_map(
+                  entry_label_to_info_map(
                     ~expected_labels=expected_as_written,
+                    ~is_repeated=true,
                     l,
                     m,
                   );
@@ -1756,7 +1748,12 @@ and uexp_to_info_map_core =
                 }
               | Labeled(eq, l, _) =>
                 let (label_co_ctx, l_elab, m) =
-                  label_to_info_map(~expected_labels, l, m);
+                  entry_label_to_info_map(
+                    ~expected_labels,
+                    ~is_repeated=false,
+                    l,
+                    m,
+                  );
                 let elab: TupleEntry.t(Exp.t) =
                   Labeled(eq, l_elab, value_elab);
                 (
@@ -2473,36 +2470,38 @@ and uexp_to_info_map_core =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in, taken);
       let expected_as_written =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ty_in, args);
-      let first_labels = LabeledTupleStaticsHelpers.first_labels(args);
-      let label_to_info_map = (~expected_labels, l, m) =>
-        label_to_info_map(
+      let entry_label_to_info_map =
+        entry_label_to_info_map(
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
           ~probe_ids,
-          ~marks=
-            LabeledTupleStaticsHelpers.check_label(
-              ~expected_labels,
-              ~first_labels,
-              l,
-            ),
-          l,
-          m,
         );
+      let as_written = args;
       /* The arguments with their labels elaborated */
       let ((label_co_ctxs, m), args) =
         List.fold_map(taken, ~init=([], m), ~f=((co_ctxs, m), arg) =>
           switch (arg) {
           | Grammar.Labeled(eq, l, (_, value)) =>
             let (co_ctx, l_elab, m) =
-              label_to_info_map(~expected_labels, l, m);
+              entry_label_to_info_map(
+                ~expected_labels,
+                ~is_repeated=false,
+                l,
+                m,
+              );
             (
               ([co_ctx, ...co_ctxs], m),
               Grammar.Labeled(eq, l_elab, value),
             );
           | Unlabeled((Some((_, l)), value)) =>
             let (co_ctx, _, m) =
-              label_to_info_map(~expected_labels=expected_as_written, l, m);
+              entry_label_to_info_map(
+                ~expected_labels=expected_as_written,
+                ~is_repeated=true,
+                l,
+                m,
+              );
             (([co_ctx, ...co_ctxs], m), Unlabeled(value));
           | Unlabeled((None, value)) => ((co_ctxs, m), Unlabeled(value))
           }
@@ -2530,6 +2529,7 @@ and uexp_to_info_map_core =
                let add = add;
              }),
             m,
+            ~as_written,
             args,
           )
         | None =>
@@ -3104,8 +3104,7 @@ and uexp_to_info_map_core =
                 ),
                 p_syn.ty |> Typ.term_of,
               ) {
-              /* A type that repeats a label has more entries as written than
-                 the definition, which is given it once. */
+              /* Entry by entry, where each has as many */
               | ((Prod(ty_fns1), Prod(ty_fns2)), Prod(ty_ps))
                   when
                     List.length(ty_fns1) == List.length(ty_ps)
@@ -3200,7 +3199,7 @@ and uexp_to_info_map_core =
             in_program(Exp.add_name(Pat.is_var(p)), def_elab, m);
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
-          let (p_elab, fixf) = {
+          let fixf = {
             let def_elab =
               def_elab
               |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.is_var(p)));
@@ -3215,17 +3214,16 @@ and uexp_to_info_map_core =
             let fun_id = Exp.rep_id(def_elab);
             let def_elab =
               IdTagged.fresh_deterministic(fun_id, def_elab.term);
-            let (p_elab, fixf, _) =
+            let fixf =
               fixpoint(
                 ctx,
-                m,
                 ~whole=binder_typ(ctx, m, ty_p_ana, p_elab),
                 p_elab,
                 def_elab,
                 def.elab_syn_ty,
                 None,
               );
-            (p_elab, IdTagged.mk_internal([fun_id], fixf));
+            IdTagged.mk_internal([fun_id], fixf);
           };
           /* The fixpoint binds the names that the function uses recursively. A
              probe at this id samples where they are not bound yet. So they go
@@ -3379,25 +3377,10 @@ and uexp_to_info_map_core =
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      /* As in a recursive let, whose pattern then casts the fixpoint to the
-         outermost types. Here the whole is cast to what the body was checked
-         against, if another type inside that says something else. Where that
-         does not fit ana, the binder is marked for it, and the fix only
-         settles on ana. */
-      let (_, fixf, fix_ty) =
-        fixpoint(
-          ctx,
-          m_pat,
-          ~whole=body_ana,
-          p_elab,
-          e_elab,
-          e'.elab_syn_ty,
-          env,
-        );
+      let fixf =
+        fixpoint(ctx, ~whole=body_ana, p_elab, e_elab, e'.elab_syn_ty, env);
       add(
         ~elab_term=fixf |> rewrap,
-        ~casts=
-          d => add_cast(ascribe(ctx, Some(body_ana), _, fix_ty), d, []),
         ~elab_syn_ty=body_ana,
         ~syn_ty=p'.syn_ty,
         ~mark_mismatch=false,
@@ -4211,7 +4194,7 @@ and upat_to_info_map =
           let marks =
             LabeledTupleStaticsHelpers.check_label(
               ~expected_labels,
-              ~first_labels=LabeledTupleStaticsHelpers.no_labels,
+              ~is_repeated=false,
               label,
             );
           (
@@ -4566,7 +4549,6 @@ and upat_to_info_map =
       let original_labels = List.map(~f=TupleEntry.known_label_name, taken);
       /* As for expressions */
       let labels_known = !List.exists(ps, ~f=TupleEntry.label_unknown);
-      let first_labels = LabeledTupleStaticsHelpers.first_labels(ps);
       let (inferred_ps, modes, fits_without_unexpected) =
         LabeledTupleStaticsHelpers.match_entries(
           ctx,
@@ -4598,20 +4580,12 @@ and upat_to_info_map =
                 info,
                 m,
               );
-            let label_to_info_map = (~expected_labels, l, m) =>
-              label_to_info_map(
+            let entry_label_to_info_map =
+              entry_label_to_info_map(
                 ~only_type,
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
                 ~probe_ids,
-                ~marks=
-                  LabeledTupleStaticsHelpers.check_label(
-                    ~expected_labels,
-                    ~first_labels,
-                    l,
-                  ),
-                l,
-                m,
               );
             let m =
               switch (taken_label) {
@@ -4622,7 +4596,13 @@ and upat_to_info_map =
                    nothing of it. */
                 let expected_labels =
                   is_of_value || cast_variables ? None : expected_as_written;
-                let (_, _, m) = label_to_info_map(~expected_labels, l, m);
+                let (_, _, m) =
+                  entry_label_to_info_map(
+                    ~expected_labels,
+                    ~is_repeated=true,
+                    l,
+                    m,
+                  );
                 m;
               | None => m
               };
@@ -4641,7 +4621,12 @@ and upat_to_info_map =
                 }
               | Labeled(eq, l, _) =>
                 let (_, l_elab, m) =
-                  label_to_info_map(~expected_labels, l, m);
+                  entry_label_to_info_map(
+                    ~expected_labels,
+                    ~is_repeated=false,
+                    l,
+                    m,
+                  );
                 let elab: TupleEntry.t(Pat.t) =
                   Labeled(eq, l_elab, value_elab);
                 (Some(Label.for_type(l)), elab, m);
@@ -5606,7 +5591,7 @@ and resolved_utyp_to_info_map_once =
     let m = map_m(t => go(t), ts, m) |> snd;
     add(m);
   | Prod(ts) =>
-    let first_labels = LabeledTupleStaticsHelpers.first_labels(ts);
+    let has_repeated_label = TupleEntry.has_repeated_label(ts);
     let m =
       List.fold(
         ts,
@@ -5615,21 +5600,16 @@ and resolved_utyp_to_info_map_once =
           let m =
             switch (entry) {
             | Labeled(_, l, _) =>
-              let marks =
-                LabeledTupleStaticsHelpers.check_label(
-                  ~expected_labels=None,
-                  ~first_labels,
-                  l,
-                );
-              label_to_info_map(
+              entry_label_to_info_map(
                 ~only_type,
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
-                ~marks,
+                ~expected_labels=None,
+                ~is_repeated=has_repeated_label(entry),
                 l,
                 m,
               )
-              |> (((_, _, m)) => m);
+              |> (((_, _, m)) => m)
             | Unlabeled(_) => m
             };
           go(TupleEntry.value(entry), m) |> snd;
@@ -5860,9 +5840,12 @@ and resolved_utyp_to_info_map_once =
     /* The names are the labels of the signature's tuple, and repeated as those
        of a tuple type are. */
     let labels = List.map(items, ~f=ModuleHelpers.signature_label);
-    let first_labels =
-      LabeledTupleStaticsHelpers.first_of_labels(
-        List.filter_map(labels, ~f=Option.map(~f=fst)),
+    let is_repeated =
+      TupleEntry.is_repeated_name(() =>
+        List.filter_map(
+          labels,
+          ~f=Option.bind(~f=((l, _)) => Label.name(l)),
+        )
       );
     let (_, m) =
       List.fold(
@@ -5881,7 +5864,7 @@ and resolved_utyp_to_info_map_once =
             Option.fold(label, ~init=m, ~f=(m, (l, at)) =>
               LabeledTupleStaticsHelpers.check_label(
                 ~expected_labels=None,
-                ~first_labels,
+                ~is_repeated=Option.exists(Label.name(l), ~f=is_repeated),
                 l,
               )
               |> append_mark_any(m, at)
@@ -6503,6 +6486,34 @@ and mpat_to_info_map =
   };
   (CoCtx.empty, MPat(mp_term), show_as_name(~ancestors, mp_term, m));
 }
+/* The label of a tuple's entry, with the error that only its tuple can see
+   (LabeledTupleStaticsHelpers.check_label) */
+and entry_label_to_info_map =
+    (
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      ~expected_labels,
+      ~is_repeated,
+      l: Label.t,
+      m: Map.t,
+    )
+    : (CoCtx.t, Label.t, Map.t) =>
+  label_to_info_map(
+    ~only_type,
+    ~ctx,
+    ~ancestors,
+    ~probe_ids,
+    ~marks=
+      LabeledTupleStaticsHelpers.check_label(
+        ~expected_labels,
+        ~is_repeated,
+        l,
+      ),
+    l,
+    m,
+  )
 /* ~marks are the errors only the label's context can see, like a label
    the analyzed type doesn't have */
 and label_to_info_map =
