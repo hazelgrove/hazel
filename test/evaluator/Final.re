@@ -12,7 +12,7 @@ module Types = Test_Statics_ElabTypes;
 
 type reason =
   | Hole
-  | Failed_cast(option((Exp.t, Typ.t)))
+  | Failed_cast
   | Marked
   | Unbound
   | Undefined_operation;
@@ -25,10 +25,10 @@ let both = (left, right) =>
   switch (left) {
   /* A partial operation must never hide a failed cast in a sibling. */
   | Some(Undefined_operation) => Option.first_some(right, left)
-  | Some(Hole | Failed_cast(_) | Marked | Unbound)
+  | Some(Hole | Failed_cast | Marked | Unbound)
   | None => Option.first_some(left, right)
   };
-let failed = Some(Failed_cast(None));
+let failed = Some(Failed_cast);
 
 let typ = v =>
   Types.type_of(
@@ -221,7 +221,7 @@ let cast = (e, v: Exp.t, t, reason) =>
   /* Every other cast must either propagate an indeterminacy,
      fail on incompatible types or step. */
   | _ when Option.is_some(reason) => reason
-  | _ when incompatible(v, t) => Some(Failed_cast(Some((v, t))))
+  | _ when incompatible(v, t) => failed
   | _ => raise(Not_final(e))
   };
 

@@ -157,6 +157,7 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
           name: name(x),
           in_term: name(x),
           id: Id.mk(),
+          written_at: None,
           kind: Abstract,
           typ_kind,
         },

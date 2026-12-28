@@ -10,8 +10,7 @@
    The evaluator has 100,000 steps. An edit can make recursion diverge.
    Check the first 40 steps while the term fits in 3,000 nodes, counting
    separately the runs that reach the end. The known module faults are
-   counted separately too. Partial operations and the hidden unknowns of
-   option_bind are discussed at the stronger property below. */
+   counted separately too. */
 open Language;
 module Types = Test_Statics_ElabTypes;
 
@@ -24,13 +23,11 @@ type verdict =
 and problem = {
   at: Exp.t,
   why: string,
-  cast: option((Exp.t, Typ.t)),
 };
-let fails = (~cast=?, at, why) =>
+let fails = (at, why) =>
   Fails({
     at,
     why,
-    cast,
   });
 let (&&&) = (first, second) =>
   switch (first) {
@@ -71,6 +68,7 @@ let read = (~source=?, e: Exp.t): said => {
     };
   let at = (e: Exp.t, said: Types.said) =>
     switch (said) {
+    | More(_)
     | Type(_) => ()
     | Missing => note(() => "no type for " ++ Types.text(e))
     | Types(ts) =>
@@ -140,7 +138,7 @@ let has_no_static_error = (e: Exp.t): verdict => {
 
 /* What makes a term incomplete: a hole, and a type that is `?` as written or as
    statics leaves it, which is that of a parameter that nothing says, or of an
-   empty list. The `?` in the type of a builtin does not count. */
+   empty list. For the type of a builtin see [unknown_builtins]. */
 type gaps = {
   hole: bool,
   typ: bool,
@@ -203,6 +201,16 @@ let gaps = (e: Exp.t): gaps => {
 let has_hole = e => gaps(e).hole;
 let has_unknown_type = e => gaps(e).typ;
 
+/* The builtins with a `?` in their type that a program names, given its
+   elaboration. A name that the program defines itself is not free in it. */
+let unknown_builtins = (elab: Exp.t): list(Var.t) =>
+  List.filter(Exp.free_vars(elab), ~f=x =>
+    Option.exists(
+      Ctx.lookup_var(Builtins.ctx_init(None), x), ~f=(entry: Ctx.var_entry) =>
+      Typ.has_unknown(entry.typ)
+    )
+  );
+
 type fault =
   | Module_exports
   | Escaping_type;
@@ -211,7 +219,6 @@ type fault =
 type value_check =
   | Incomplete
   | Complete
-  | Known_option_bind
   | Counterexample(problem);
 
 type judged =
@@ -293,55 +300,6 @@ let module_fault = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t) => {
   );
   found^;
 };
-
-/* The two Option(?)s of option_bind lose the link between the callback
-   and the argument and result. Require the very cast that stuck to cross
-   the types that disagree at this call. */
-let option_bind_cast = (operand, target, arg, fn, expected) => {
-  let head = e => Option.map(read(e).typ, ~f=Types.head);
-  switch (read(operand).typ, head(arg), head(fn)) {
-  | (Some(actual), Some(Sum(opts)), Some(Arrow(input, output)))
-      when !Typ.is_consistent(Ctx.empty, actual, target) =>
-    switch (ConstructorMap.get_entry("Some", opts), Exp.ctr_name(operand)) {
-    | (Some(Some(payload)), _)
-        when Typ.fast_equal(actual, payload) && Typ.fast_equal(target, input) =>
-      true
-    | (_, Some("None")) =>
-      Typ.fast_equal(actual, output) && Typ.fast_equal(target, expected)
-    /* Neither the payload cast nor the None result cast. */
-    | _ => false
-    }
-  /* The fault needs a known option, callback and incompatible cast. */
-  | _ => false
-  };
-};
-
-let known_cast = (info_map, elab, cast) =>
-  switch (cast) {
-  | None => false
-  | Some((op, target)) =>
-    let found = ref(false);
-    let f_exp = (continue, e: Exp.t) => {
-      switch (e.term, Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
-      | (
-          Ap(
-            _,
-            { term: Var("option_bind"), _ },
-            { term: Tuple([Unlabeled(arg), Unlabeled(fn)]), _ },
-          ),
-          Some({ ana, ctx, _ }),
-        ) =>
-        if (option_bind_cast(op, target, arg, fn, Typ.normalize(ctx, ana))) {
-          found := true;
-        }
-      /* Only a direct call supplies both types used by option_bind_cast. */
-      | _ => ()
-      };
-      continue(e);
-    };
-    ignore(Exp.map_term(~f_exp, elab));
-    found^;
-  };
 
 let evaluator_limit = 100_000;
 
@@ -436,17 +394,21 @@ let final =
 let reason =
   fun
   | Final.Hole => "A hole needs filling, as in ? + 1."
-  | Failed_cast(_) => "A value fails a type demand, as in (true : ?) + 1."
+  | Failed_cast => "A value fails a type demand, as in (true : ?) + 1."
   | Marked => "Statics marks the operation, as in let a = (a=3) in a.a."
   | Unbound => "A name has no binding, as in nope + 1."
   | Undefined_operation => "The operation has no value on its arguments, as in 1 / 0.";
 
-/* A program is complete if there is no static error, no hole and no `?` in it or
-   in its elaboration. (Statics leaves out some annotations of a module's
-   members, so the elaboration alone does not show every `?`.) */
+/* A program is complete if it has no static error, no hole and no `?`: neither as
+   written, nor in its elaboration, nor in the type of a builtin that it uses.
+   (Statics leaves out some annotations of a module's members, so the elaboration
+   alone does not show every `?`.) */
 let is_complete = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =>
   !has_static_error(info_map)
-  && List.for_all([exp, elab], ~f=e => !has_hole(e) && !has_unknown_type(e));
+  && List.for_all([exp, elab], ~f=e =>
+       !has_hole(e) && !has_unknown_type(e)
+     )
+  && List.is_empty(unknown_builtins(elab));
 
 /* If a program has type typ, so does its elaboration. */
 let elaboration_keeps_type = (info, elab: Exp.t, typ: Typ.t): verdict =>
@@ -476,8 +438,6 @@ let progress =
 let is_value = (e, status) =>
   switch (status) {
   | Final.Value => Holds
-  | Indeterminate(Failed_cast(cast) as why) =>
-    fails(~cast?, e, "expected a value. " ++ reason(why))
   | Indeterminate(why) => fails(e, "expected a value. " ++ reason(why))
   | Unexplained(stuck) => fails(stuck, "no reason to stop")
   };
@@ -485,8 +445,7 @@ let is_value = (e, status) =>
 /* A complete program that cannot step gives a value of its type.
    As in #3551 the value claim excludes operations without a value
    such as 1 / 0, 2 ** (-1), int_of_string("a") and string_sub("abc",5,9).
-   The unknowns in option_bind's library type are invisible to is_complete.
-   The counterexamples below still have to satisfy general progress. */
+ */
 let progress_for_complete_programs = (e, observation, typ) =>
   switch (observation) {
   | Steps
@@ -539,21 +498,15 @@ let run =
   /* #3551 checked source statics on library-free steps only. Substituting
      the library can expose bodies that have never been elaborated. */
   let check_statics = complete && List.is_empty(Exp.free_vars(elab));
-  /* Keep checking general progress after a failure of the stronger
-     claim, even for the known option_bind counterexamples. */
   let value = ref(complete ? Complete : Incomplete);
   let require_value = f =>
     switch (value^) {
     | Incomplete
     | Counterexample(_) => ()
-    | Complete
-    | Known_option_bind =>
+    | Complete =>
       switch (f()) {
       | Holds => ()
-      | Fails(problem) =>
-        value :=
-          known_cast(info_map, elab, problem.cast)
-            ? Known_option_bind : Counterexample(problem)
+      | Fails(problem) => value := Counterexample(problem)
       }
     };
   let check_progress = (e, ~next) => {
@@ -752,8 +705,6 @@ let law = (~original) => {
   let compared = aim(~minimum=20, "compared");
   let complete = aim(~minimum=original ? 20 : 0, "complete programs");
   let complete_edits = aim(~minimum=original ? 50 : 0, "complete edits");
-  let counterexample =
-    aim("known option_bind counterexamples to the value claim");
   let stepped = aim("of them stepped to the end");
   let left_out = aim(~minimum=2, "with a quantifier left out");
   let at_two_types = aim("with a type function at two types");
@@ -776,7 +727,6 @@ let law = (~original) => {
       compared,
       complete,
       complete_edits,
-      counterexample,
       stepped,
       left_out,
       at_two_types,
@@ -821,10 +771,7 @@ let law = (~original) => {
         | Complete => true
         | Incomplete
         | Counterexample(_) => false
-        | Known_option_bind => {
-            reach(counterexample);
-            false;
-          };
+        ;
       switch (report(judged)) {
       | Breaks(why) => Alcotest.fail(why)
       | Known_fault(_) => reach(known_fault)
@@ -874,7 +821,7 @@ let law = (~original) => {
       );
       switch (report(judged)) {
       | Safe(_, _, Complete) => true
-      | Safe(_, _, Incomplete | Known_option_bind | Counterexample(_))
+      | Safe(_, _, Incomplete | Counterexample(_))
       | Known_fault(_)
       | Too_long
       | Breaks(_) =>
@@ -910,21 +857,35 @@ let export_fault = src =>
     }
   );
 
+/* No static error and no hole, and yet no complete program: it names a builtin
+   with a `?` in its type. The other types are written, as `Some(1)` in an argument
+   of option_bind is `Some@<?>(1)`. */
+let names_unknown_builtin = src =>
+  Alcotest.test_case(
+    "Not complete: " ++ src,
+    `Quick,
+    () => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      Alcotest.(check(bool))(
+        "no other `?`",
+        false,
+        has_unknown_type(exp) || has_unknown_type(elab),
+      );
+      Alcotest.(check(bool))(
+        "a `?` in the type of a builtin",
+        true,
+        !has_static_error(info) && !List.is_empty(unknown_builtins(elab)) && (switch(report(law_of(src))) { | Safe(_,_,Incomplete) => true | Breaks(why) => Alcotest.fail(why) | _ => false }),
+      );
+    },
+  );
+
+/* A definition of the same name whose type is written in full, and a call */
+let own_option_bind = "let option_bind : (Option(Int), Int -> Option(Int)) -> Option(Int) = fun (o, f) -> case o | None => None | Some(x) => f(x) end";
+let bound_number = "case option_bind(Some(3), fun (x : Int) -> Some(x + 1)) | None => 0 | Some(y) => y end";
 /* The result of option_bind has an unknown payload type. Its caller can
    use the string as a number, a Bool or a function without a static error. */
 let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some("s") : Option(String))) | None => |};
-let option_bind_fault = (~known=false, name, src) =>
-  Test_Evaluator_Prelude.known_fault(name, () =>
-    switch (law_of(src)) {
-    | Safe(_, _, Known_option_bind) when known => false
-    | Safe(_, _, Counterexample(_)) when !known => false
-    | Safe(_, _, Counterexample({ why, _ }))
-    | Breaks(why) => Alcotest.fail(why)
-    | Safe(_) => true
-    | Known_fault(_)
-    | Too_long => Alcotest.fail("wrong fault")
-    }
-  );
 
 let tests = (
   "TypeSafety",
@@ -983,39 +944,45 @@ let tests = (
     holds_of(
       "(fun f : (Void -> Int) -> fun y : Void -> f(y) + 1)(fun x -> case x end)",
     ),
-    /* A punning let is not the known fault with module members. */
-    option_bind_fault(
-      "what the function given to option_bind returns",
+    /* These went wrong without an error when they counted as complete. */
+    names_unknown_builtin(
+      "case option_bind((Some(3) : Option(Int)), fun (x : Int) -> (Some(1) : Option(Int))) | None => true | Some(y) => y end",
+    ),
+    names_unknown_builtin(
       "let a = (a=1) in " ++ bound_string ++ "0 | Some(y) => y + 1 end",
     ),
-    option_bind_fault(
-      "a non-Boolean test body from option_bind",
-      bound_string ++ "() | Some(y) => test y end end",
-    ),
-    option_bind_fault(
-      "a discarded cast of a string to a function from option_bind",
+    names_unknown_builtin(bound_string ++ "() | Some(y) => test y end end"),
+    names_unknown_builtin(
       "let _ = "
       ++ bound_string
       ++ "(fun x : Int -> x) | Some(f) => (f : Int -> Int) end in 0",
     ),
-    option_bind_fault(
-      "a partial application of a string from option_bind",
+    names_unknown_builtin(
       bound_string
       ++ "(fun (x : Int, y : Int) -> x + y)(_, 1) | Some(f) => f(_, 1) end",
     ),
-    option_bind_fault(
-      "a partial application of a nullary constructor from option_bind",
+    names_unknown_builtin(
       "type T = + A + B(Int) in case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some(A) : Option(T))) | None => (fun (x : Int, y : Int) -> x)(_, 1) | Some(f) => f(_, 1) end",
     ),
-    option_bind_fault(
-      ~known=true,
-      "option_bind passes an Int to Some at Bool",
+    names_unknown_builtin(
       "option_bind((Some(0) : Option(Int)), Some@<Bool>)",
     ),
-    option_bind_fault(
-      ~known=true,
-      "option_bind returns None at Int where Float is expected",
+    names_unknown_builtin(
       "let x : Option(Float) = option_bind((Some(2) : Option(Int)), fun f : Int -> (None : Option(Int))) in x",
+    ),
+    /* These do not go wrong, but name such a builtin too. */
+    names_unknown_builtin(
+      "fun (x : Int) -> option_bind((Some(x) : Option(Int)), Some@<Int>)",
+    ),
+    names_unknown_builtin("(map : ([Int], (Int -> Int)) -> [Int])"),
+    /* A program's own function of the same name, also as a module's member */
+    holds_of(own_option_bind ++ " in " ++ bound_number),
+    holds_of(
+      "module M = { "
+      ++ own_option_bind
+      ++ "; let x = "
+      ++ bound_number
+      ++ " } in M.x",
     ),
     export_fault("module M : { let x : Int } = { let x : ? = true } in M.x"),
     export_fault(
@@ -1051,10 +1018,23 @@ let tests = (
     holds_of("let f = string_length in (f, 1)"),
     holds_of("let f = range in (f, 1)"),
     holds_of("range(1, _)"),
-    holds_of("(map : ([Int], (Int -> Int)) -> [Int])"),
-    holds_of("let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>"),
-    holds_of("module M : { ?; let x : Int } = { let x = 1 } in M"),
-    holds_of("of_alfa_exp ? + 1 end"),
+    Alcotest.test_case(
+      "holes in binders, signatures and quotations", `Quick, () =>
+      List.iter(
+        [
+          "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
+          "module M : { ?; let x : Int } = { let x = 1 } in M",
+          "of_alfa_exp ? + 1 end",
+        ],
+        ~f=src =>
+        Alcotest.check(
+          Alcotest.bool,
+          src,
+          true,
+          has_hole(Test_Evaluator_Prelude.parse_exp(src)),
+        )
+      )
+    ),
     holds_of("let a = (a=3) in a.a"),
     holds_of("(?, 1 / 0, 2 ** (-1), true + 1, nope)"),
     holds_of({|int_of_string("a")|}),
@@ -1080,9 +1060,7 @@ let tests = (
     holds_of("?(_,1)"),
     holds_of("(_=false):(?=Bool)"),
     holds_of("case true | None => 1 | Some(x) => 0 end"),
-    holds_of(
-      "fun (x : Int) -> option_bind((Some(x) : Option(Int)), Some@<Int>)",
-    ),
+
     holds_of(
       {|let $e = of_alfa_exp 1 end in fun (y : Int) -> (string_length("a"), of_alfa_exp $e + 2 end)|},
     ),
