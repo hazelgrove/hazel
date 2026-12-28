@@ -187,30 +187,36 @@ let agree_on_root = (ctx: Ctx.t, x: TyVar.t): bool => {
     | TVarEntry(_) => true
     | _ => false,
   ];
-  List.for_all(leads_on, ~f=leads =>
-    Option.equal(
-      TyVar.equal,
-      Ctx.lookup_root_as_written(~leads, ctx, written),
-      scan_root(
-        ~leads,
-        ctx,
-        ~is_type=v => is_written(v.name),
-        ~is_value=is_written,
-      ),
-    )
-    && Option.equal(
+  Option.equal(
+    TyVar.equal,
+    Ctx.lookup_tvar_as_written(ctx, written),
+    scan_tvar_entry(ctx, v => is_written(v.name))
+    |> Option.map(~f=(v: Ctx.tvar_entry) => v.name),
+  )
+  && List.for_all(leads_on, ~f=leads =>
+       Option.equal(
          TyVar.equal,
-         Ctx.lookup_root_in_term(~leads, ctx, x),
+         Ctx.lookup_root_as_written(~leads, ctx, written),
          scan_root(
            ~leads,
            ctx,
-           ~is_type=v => TyVar.equal(v.in_term, x),
-           ~is_value=
-             Option.is_some(TyVar.as_written(x))
-               ? is_written : TyVar.equal(x),
+           ~is_type=v => is_written(v.name),
+           ~is_value=is_written,
          ),
        )
-  );
+       && Option.equal(
+            TyVar.equal,
+            Ctx.lookup_root_in_term(~leads, ctx, x),
+            scan_root(
+              ~leads,
+              ctx,
+              ~is_type=v => TyVar.equal(v.in_term, x),
+              ~is_value=
+                Option.is_some(TyVar.as_written(x))
+                  ? is_written : TyVar.equal(x),
+            ),
+          )
+     );
 };
 
 let agree_on_name = (ctx: Ctx.t, name: string): bool =>

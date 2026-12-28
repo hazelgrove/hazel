@@ -74,8 +74,11 @@ type value =
   | Variable(var_entry)
   | Constructor(var_entry);
 
-/* What a name is bound to as a term: a variable, constructors, or both. */
+/* A written name is indexed once, for both expressions and paths. */
 type named = {
+  /* All the types and values that a path can start at, newest first.
+     A type is also indexed by what the term calls it. */
+  roots: list(entry),
   var: option(var_entry),
   /* All of them, the newest first. */
   ctrs: list(var_entry),
@@ -84,14 +87,11 @@ type named = {
 
 /* The newest entry of each name among some entries. */
 type names = {
-  terms: Maps.StringMap.t(named),
+  written: Maps.StringMap.t(named),
   tvars: TyVarMap.t(tvar_entry),
   /* By what a term calls the variable (in_term). */
   tvars_in_term: TyVarMap.t(tvar_entry),
   livelits: Maps.StringMap.t(LivelitCtx.raw_livelit),
-  /* The types and values written as a name, all of them, the newest first: what a
-     path may start at. A type is also at what a term calls it. */
-  roots: Maps.StringMap.t(list(entry)),
   /* These entries from the newest on that a type can name (see the function
      below). */
   type_scope: list(entry),
@@ -122,11 +122,10 @@ let of_entries = (~use_mode=None, entries: list(entry)): t => {
 };
 
 let no_names: names = {
-  terms: Maps.StringMap.empty,
+  written: Maps.StringMap.empty,
   tvars: TyVarMap.empty,
   tvars_in_term: TyVarMap.empty,
   livelits: Maps.StringMap.empty,
-  roots: Maps.StringMap.empty,
   type_scope: [],
 };
 
@@ -168,75 +167,57 @@ let is_in_types: entry => bool =
   | ConstructorEntry(_)
   | LivelitEntry(_) => false;
 
-/* Whether an expression finds the binding by [name]. */
-let binds_value = (v: var_entry, name: string): bool =>
-  String.equal(TyVar.written(v.name), name)
-  && (
-    switch (TyVar.site(v.name)) {
-    | Some(PathRoot(_)) => false
-    | Some(Builtin | Binder(_))
-    | None => true
-    }
-  );
-
-let add_root = (name: TyVar.t, entry: entry, names: names): names => {
-  ...names,
-  roots:
-    Maps.StringMap.add_multi(
-      names.roots,
-      ~key=TyVar.written(name),
-      ~data=entry,
-    ),
+let unbound = {
+  var: None,
+  ctrs: [],
+  ctr_is_newest: false,
+  roots: [],
 };
 
 let add_name = (entry: entry, names: names): names => {
-  let named = name =>
-    Maps.StringMap.find(names.terms, name)
-    |> Option.value(
-         ~default={
-           var: None,
-           ctrs: [],
-           ctr_is_newest: false,
-         },
-       );
+  let update = (index, name, f) =>
+    Maps.StringMap.update(index, TyVar.written(name), ~f=previous =>
+      f(Option.value(previous, ~default=unbound))
+    );
+  let root = named => {
+    ...named,
+    roots: [entry, ...named.roots],
+  };
   switch (entry) {
-  | VarEntry(v) =>
-    let written = TyVar.written(v.name);
-    let names = add_root(v.name, entry, names);
-    if (binds_value(v, written)) {
-      let data = {
-        ...named(written),
-        var: Some(v),
-        ctr_is_newest: false,
-      };
-      {
-        ...names,
-        terms: Maps.StringMap.set(names.terms, ~key=written, ~data),
-      };
-    } else {
-      names;
-    };
-  | ConstructorEntry(c) =>
-    let written = TyVar.written(c.name);
-    let { var, ctrs, _ } = named(written);
-    let data = {
-      var,
-      ctrs: [c, ...ctrs],
-      ctr_is_newest: true,
-    };
+  | VarEntry(v) => {
+      ...names,
+      written:
+        update(names.written, v.name, named =>
+          switch (TyVar.site(v.name)) {
+          /* Only a path can refer to this binding. */
+          | Some(PathRoot(_)) => root(named)
+          | Some(Builtin | Binder(_))
+          | None => {
+              ...root(named),
+              var: Some(v),
+              ctr_is_newest: false,
+            }
+          }
+        ),
+    }
+  | ConstructorEntry(c) => {
+      ...names,
+      written:
+        update(names.written, c.name, named =>
+          {
+            ...named,
+            ctrs: [c, ...named.ctrs],
+            ctr_is_newest: true,
+          }
+        ),
+    }
+  | TVarEntry(v) =>
+    let written = update(names.written, v.name, root);
     {
       ...names,
-      terms: Maps.StringMap.set(names.terms, ~key=written, ~data),
-    };
-  | TVarEntry(v) =>
-    let called =
-      String.equal(TyVar.written(v.name), TyVar.written(v.in_term))
-        ? [v.name] : [v.name, v.in_term];
-    {
-      ...
-        List.fold(called, ~init=names, ~f=(names, x) =>
-          add_root(x, entry, names)
-        ),
+      written:
+        String.equal(TyVar.written(v.name), TyVar.written(v.in_term))
+          ? written : update(written, v.in_term, root),
       tvars: TyVarMap.set(names.tvars, ~key=v.name, ~data=v),
       tvars_in_term:
         TyVarMap.set(names.tvars_in_term, ~key=v.in_term, ~data=v),
@@ -351,12 +332,15 @@ let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
 let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
   TyVarMap.find(names(ctx).tvars_in_term, x) |> Option.map(~f=v => v.name);
 
+let lookup_named = (ctx: t, name: string): option(named) =>
+  Maps.StringMap.find(names(ctx).written, name);
+
 /* The newest of the types and values written as [written] for which [entry]
    answers. */
 let newest_root =
     (~entry: entry => option('a), ctx: t, written: string): option('a) =>
-  Maps.StringMap.find(names(ctx).roots, written)
-  |> Option.bind(~f=List.find_map(_, ~f=entry));
+  lookup_named(ctx, written)
+  |> Option.bind(~f=named => List.find_map(named.roots, ~f=entry));
 
 /* The type that would be read if [written] were displayed as a type
    name by itself, even if a value of that name is newer. */
@@ -457,9 +441,6 @@ let get_id: entry => Id.t =
   | ConstructorEntry({ id, _ })
   | TVarEntry({ id, _ }) => id
   | LivelitEntry({ name, _ }) => Id.mk_str(name);
-
-let lookup_named = (ctx: t, name: string): option(named) =>
-  Maps.StringMap.find(names(ctx).terms, name);
 
 /* The newest value written as [name], as an expression refers to it. */
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
