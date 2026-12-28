@@ -5579,6 +5579,7 @@ let tests = [
           "(a:A ... b)",
           "f(1 : A + B)",
           "let x = (1 : A + B) in x",
+          {|(`a\b` = 1)|},
         ],
         ~f=text =>
         Alcotest.test_case(
