@@ -4,6 +4,8 @@
    remembered. See IdentityTable.re. */
 type t('k, 'v);
 
+/* Backend support for clients whose fallback skips hashing entirely. */
+let on_js: bool;
 let create: unit => t('k, 'v);
 let find_opt: (t('k, 'v), 'k) => option('v);
 let replace: (t('k, 'v), 'k, 'v) => unit;
