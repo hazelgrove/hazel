@@ -397,8 +397,47 @@ let rec definition_head = (e: t) =>
     | Some(entry) => definition_head(entry)
     | None => e
     }
-  /* No other form selects a definition. */
-  | _ => e
+  | TypFun(_)
+  | Fun(_)
+  | BuiltinFun(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | LabelLit(_)
+  | ListLit(_)
+  | Tuple(_)
+  | TupleExtension(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Cons(_)
+  | ListConcat(_)
+  | Closure(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | Constructor(_)
+  | Module(_)
+  | ModuleExp(_) => e
   };
 
 let is_fun = (e: t) => {
