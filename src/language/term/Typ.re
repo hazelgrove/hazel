@@ -4787,20 +4787,23 @@ and normalize_term =
   | ProdProjection(_)
   | ProdExtension(_) =>
     let blocked = ref(false);
-    let reduct =
+    let head = entries =>
       weak_head_normalize(
         ~apply,
         ~recursive_names=true,
-        ~entries=Defined,
+        ~entries,
         ~forms=?shared,
         ~on_variable=_ => blocked := true,
         ~on_cycle=_ => blocked := true,
         ctx,
         ty,
       );
-    /* Keep the whole path of a blocked projection too. Reducing A.x
-       in A.x.y can introduce A.x.y again, if y is circular. */
-    let reduct = blocked^ ? ty : reduct;
+    let reduct = head(Defined);
+    /* Preserve the blocked path, including all of its labels, but
+       do not bring back fields discarded on the way to it. In
+       (x=A.b, y=A.a).x, A.b might be circular while A.a is the
+       very definition being normalized. */
+    let reduct = blocked^ ? head(Kept) : reduct;
     switch (term_of(reduct)) {
     | ProdProjection(_) =>
       let (operand, path) = operand_and_path(reduct);

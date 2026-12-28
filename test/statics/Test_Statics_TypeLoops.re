@@ -298,6 +298,29 @@ let tests = (
         },
       )
     ),
+    Alcotest.test_case(
+      "A blocked field never needs a discarded sibling", `Quick, () =>
+      List.iter(
+        ["(x=A.b,y=A.a).x", "((x=A.b) ... (y=A.a)).x"],
+        ~f=body => {
+          let src =
+            "type A = (a=[" ++ body ++ "], b=A.b) in let x : A.a = ? in 0";
+          let normal = src => {
+            let (ctx, typ) = annotation(src);
+            Typ.normalize(ctx, typ);
+          };
+          let expected =
+            normal("type A = (a=[A.b], b=A.b) in let x : A.a = ? in 0");
+          let actual = normal(src);
+          Alcotest.check(
+            Alcotest.bool,
+            Typ.pretty_print(actual),
+            true,
+            Typ.fast_equal(expected, actual),
+          );
+        },
+      )
+    ),
     /* Deciding each family twice would double the work at every one. */
     Test_TypWalk.at_once(
       ~count=TypWalk.work,
