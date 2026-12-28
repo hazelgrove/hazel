@@ -69,6 +69,7 @@ let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
     | None =>
       Move.jump_to_side_of_id(Left, z, body)
       |> Option.bind(~f=Move.by_char(Right))
+      |> Option.filter(~f=z => Option.is_some(Program.within(body, z)))
     }
   )
   |> Option.map(~f=zipper =>

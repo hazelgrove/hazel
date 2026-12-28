@@ -1494,6 +1494,28 @@ let edge_offer = action =>
     protect(step(zoomed, act(Open(List.hd_exn(md.children).id))));
   });
 
+/* A stale zoom action must not move the caret to a different kind of tile. */
+let no_zoom = (step, m, id) => {
+  let at_end = step(m, Page.Update.Globals(ActiveEditor(Move(End))));
+  let after = step(at_end, act(Zoom(id)));
+  check(
+    bool,
+    "same caret",
+    true,
+    Poly.equal(zipper(at_end), zipper(after)),
+  );
+  check(bool, "no zoom", true, Option.is_none(stack(after).zoom));
+};
+
+let invalid_zoom = () => {
+  with_slide("(1)", (step, m, _) =>
+    no_zoom(step, m, Piece.id(List.hd_exn(Zipper.zip(zipper(m)))))
+  );
+  with_slide("let a = 1 in a", (step, m, rows) =>
+    no_zoom(step, m, List.hd_exn(rows).id)
+  );
+};
+
 let unfinished = () =>
   with_slide(
     ~typed=true,
@@ -1505,6 +1527,11 @@ let unfinished = () =>
         "a missing right brace offers no zoom",
         true,
         Option.is_none(entry.body),
+      );
+      no_zoom(
+        step,
+        m,
+        List.hd_exn(editor(m).editor.syntax.missing_shards).id,
       );
       let finished = step(m, Globals(ActiveEditor(Insert("}"))));
       let source = Zipper.zip(zipper(finished));
@@ -3348,6 +3375,7 @@ let tests = (
       `Quick,
       rename_use,
     ),
+    test_case("zoom needs a module brace", `Quick, invalid_zoom),
     test_case("an unfinished brace offers no zoom", `Quick, unfinished),
     test_case(
       "backspace and delete stop before hidden braces",

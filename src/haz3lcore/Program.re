@@ -251,8 +251,10 @@ let within = (body, z: Zipper.t) => {
       },
       (_ => z),
     ))
-  | ([], _, _) => None
-  | ([_, ..._], _, _) =>
+  /* A saved id can now name an incomplete brace or a different tile.
+     Check the enclosing form with the member slot left empty. */
+  | ([(a, _), ..._], _, _)
+      when Option.is_some(ItemSpans.module_body(Tile(Ancestor.zip([], a)))) =>
     Some((
       path(z, inside),
       (
@@ -260,5 +262,7 @@ let within = (body, z: Zipper.t) => {
           path(edited, edited.relatives.ancestors @ around)
       ),
     ))
+  | ([], _, _)
+  | ([_, ..._], _, _) => None
   };
 };
