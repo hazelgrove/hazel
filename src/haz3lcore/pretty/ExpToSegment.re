@@ -22,7 +22,8 @@ module Settings = {
      See plans/secondary-in-terms-v2.md for detailed analysis. */
   type parenthesization =
     | Defensive /* Add parens based on precedence to ensure correct re-parsing (original behavior) */
-    | Structural; /* Only emit parens that exist in term structure (for round-tripping) */
+    | Structural /* Only emit parens that exist in term structure (for round-tripping) */
+    | Tuples; /* As Structural, and those that a tuple lacks: without them it is none */
 
   /* How to format labels (backtick quoting).
      Note: Neither option gives perfect round-tripping because the original
@@ -743,7 +744,7 @@ let external_precedence_typ = (typ: Typ.t): Precedence.t =>
 
 /* Conditional parenthesization helpers.
    With Defensive: add parens based on precedence comparison (original behavior).
-   With Structural: never add parens here; only explicit Parens nodes in the term are emitted. */
+   With Structural or Tuples: never add parens here; only explicit Parens nodes in the term are emitted. */
 let paren_at =
     (
       ~parenthesization: Settings.parenthesization,
@@ -752,7 +753,8 @@ let paren_at =
     )
     : Exp.t =>
   switch (parenthesization) {
-  | Structural => exp
+  | Structural
+  | Tuples => exp
   | Defensive =>
     external_precedence(Exp(exp)) >= internal_precedence
       ? Exp.fresh(Parens(exp)) : exp
@@ -766,7 +768,8 @@ let paren_assoc_at =
     )
     : Exp.t =>
   switch (parenthesization) {
-  | Structural => exp
+  | Structural
+  | Tuples => exp
   | Defensive =>
     external_precedence(Exp(exp)) > internal_precedence
       ? Exp.fresh(Parens(exp)) : exp
@@ -780,7 +783,8 @@ let paren_pat_at =
     )
     : Pat.t =>
   switch (parenthesization) {
-  | Structural => pat
+  | Structural
+  | Tuples => pat
   | Defensive =>
     if (external_precedence(Pat(pat)) < internal_precedence) {
       pat;
@@ -806,7 +810,8 @@ let paren_pat_assoc_at =
     )
     : Pat.t =>
   switch (parenthesization) {
-  | Structural => pat
+  | Structural
+  | Tuples => pat
   | Defensive =>
     external_precedence(Pat(pat)) > internal_precedence
       ? Pat.fresh(Parens(pat)) : pat
@@ -821,7 +826,8 @@ let paren_param =
   | Defensive when external_precedence(Pat(pat)) >= Precedence.fun_ =>
     Pat.fresh(Parens(pat))
   | Defensive
-  | Structural => pat
+  | Structural
+  | Tuples => pat
   };
 
 let paren_typ_at =
@@ -832,7 +838,8 @@ let paren_typ_at =
     )
     : Typ.t =>
   switch (parenthesization) {
-  | Structural => typ
+  | Structural
+  | Tuples => typ
   | Defensive =>
     external_precedence_typ(typ) >= internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
@@ -965,7 +972,8 @@ let paren_item_typ =
   | Defensive when ends_in_items(typ) || !lacks_equals && is_cut_short(typ) =>
     Typ.fresh(Parens(typ))
   | Defensive => paren_last_piece(typ)
-  | Structural => typ
+  | Structural
+  | Tuples => typ
   };
 
 /* The type that a form of an expression closes with `closer`. Pieces are safe at
@@ -995,7 +1003,8 @@ let paren_typ_assoc_at =
     )
     : Typ.t =>
   switch (parenthesization) {
-  | Structural => typ
+  | Structural
+  | Tuples => typ
   | Defensive =>
     external_precedence_typ(typ) > internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
@@ -1043,7 +1052,8 @@ let paren_typ_beside =
     )
       ? Typ.fresh(Parens(typ)) : typ;
   | Defensive
-  | Structural => parens(typ)
+  | Structural
+  | Tuples => parens(typ)
   };
 
 /* Whether a piece reads the same bare after one that ends in a type.
@@ -1220,7 +1230,8 @@ let paren_juxtaposed =
     | [] => []
     };
   switch (parenthesization) {
-  | Structural => pieces
+  | Structural
+  | Tuples => pieces
   | Defensive =>
     let operands = List.mapi(pieces, ~f=operand);
     /* In a type binder a `:` is no ascription, and no type goes on after it. */
@@ -1334,7 +1345,7 @@ let rec parenthesize =
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
   /* For tuples: with Structural, don't auto-wrap in parens */
-  let should_auto_wrap_tuple = parenthesization == Defensive;
+  let should_auto_wrap_tuple = parenthesization != Structural;
   /* Menhir reads a tuple, also one of a single labeled entry (`a=1`), only
      inside parens, so one takes its own unless a parent (parens, an
      application's argument) already encloses it. */
@@ -1809,7 +1820,7 @@ and parenthesize_pat =
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_pat_assoc_at = paren_pat_assoc_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
-  let should_auto_wrap_tuple = parenthesization == Defensive;
+  let should_auto_wrap_tuple = parenthesization != Structural;
   /* As for expressions. */
   let enclosed = inner =>
     already_paren || !should_auto_wrap_tuple
@@ -1955,7 +1966,7 @@ and parenthesize_typ =
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_typ_beside = paren_typ_beside(~parenthesization);
   let paren_at = paren_at(~parenthesization);
-  let should_auto_wrap_tuple = parenthesization == Defensive;
+  let should_auto_wrap_tuple = parenthesization != Structural;
   /* As for expressions. */
   let enclosed = inner =>
     already_paren || !should_auto_wrap_tuple
@@ -2485,7 +2496,8 @@ and parenthesize_rul =
 
 /* The pieces of a hole of [host]'s sort. Parentheses around part of an
    expression there would be read at that sort (`1 : (if a then b else (fun x ->
-   c))`), so the expression prints only those it was read with. */
+   c))`), so the expression prints only those it was read with and those of its
+   tuples, which group nothing: the `a=1` of `fun x === (a=1).a -> 1`. */
 and parenthesize_pieces =
     (
       ~parenthesization: Settings.parenthesization,
@@ -2499,7 +2511,7 @@ and parenthesize_pieces =
     parenthesize_any(
       ~parenthesization=
         !Sort.equal(host, Exp) && Option.is_some(Any.is_exp(piece))
-          ? Structural : parenthesization,
+          ? Tuples : parenthesization,
       ~show_filters,
       ~show_ascriptions,
       piece,
@@ -2672,7 +2684,7 @@ and parenthesize_label =
               Option.exists(facing, ~f=p => p >= beside)
                 ? [enclose(kid)] : kids;
             };
-          | (Defensive | Structural, _) => kids
+          | (Defensive | Structural | Tuples, _) => kids
           },
         ),
     };

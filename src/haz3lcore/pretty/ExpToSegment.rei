@@ -4,7 +4,8 @@ module Settings: {
     | AutoFormat;
   type parenthesization =
     | Defensive
-    | Structural;
+    | Structural
+    | Tuples;
   type label_format =
     | QuoteWhenNecessary
     | AlwaysQuote;

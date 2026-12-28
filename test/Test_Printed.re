@@ -1040,8 +1040,6 @@ let law_tells_sums_apart =
 let known_open_tests =
   List.map(
     [
-      /* The missing operand of `===` is an expression, the `?` a type. The
-         printer would have to write a hole with its sort. */
       /* The reader would have to take an expression out of a type's
          parentheses, and no label may come from that. */
       (
@@ -1128,6 +1126,15 @@ let first_print_tests =
       ("fun x : + a : Int -> 1", "fun x: + a:Int -> 1"),
       /* A piece on its own has the parentheses of its hole, not two pairs. */
       ("fun (`a`=1) + [1] -> 1", "fun (`a`=1) + [1] -> 1"),
+      /* A tuple is none without its parentheses, also as an expression that is
+         a piece of a pattern or a type. */
+      ("fun x === (a=1) -> 1", "fun x === (a=1) -> 1"),
+      ("fun x === (a=1).a -> 1", "fun x === (a=1).a -> 1"),
+      ("fun x + (a=1) : Int -> 1", "fun x + (a=1):Int -> 1"),
+      ("fun x + (1, 2) : Int -> 1", "fun x + (1, 2):Int -> 1"),
+      ("fun a a === (a=1) -> 1", "fun a ⧖a === (a=1) -> 1"),
+      ("fun 1x ?? %% (?=_) -> 1", "fun 1x ⧖?? %% (?=_) -> 1"),
+      ("type t === (_=a) = Int in 1", "type t === (_ = a) = Int in 1"),
       /* A hole ends as its last piece does: that takes the next entry or piece. */
       ("(1 let x = 1 in 1), 2", "((1 ⧖let x = 1 in 1), 2)"),
       ("fun (y + x : A) y -> 1", "fun (y + x:A) ⧖y -> 1"),
