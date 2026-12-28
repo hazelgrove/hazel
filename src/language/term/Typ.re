@@ -4864,6 +4864,64 @@ and normalize_term =
 let with_entries_kept = (ctx, ty) =>
   weak_head_normalize(~entries=Kept, ctx, ty);
 
+let has_position_label =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | ProdProjection(_, { term: Label(name), _ }) =>
+      String.is_prefix(name, ~prefix=position_mark)
+    /* Only a projection carries a synthetic position label. */
+    | _ => false
+    }
+  );
+
+/* Replace internal positional projections produced during a meet's traversal
+   with the written entries of their tuples, without recursing into the
+   replacements. */
+let without_positions = (ctx: Ctx.t, ty: t): t => {
+  let rec go = (ctx, forms, ty) =>
+    if (!has_position_label(ty)) {
+      ty;
+    } else {
+      let under = (tp, body, form) => {
+        let (ctx, tp', body') = under_binder(ctx, tp, body);
+        let body' = go(ctx, under_names(TPat.tyvars_of(tp'), forms), body');
+        phys_equal(tp, tp') && phys_equal(body, body')
+          ? ty
+          : {
+            ...ty,
+            term: form(tp', body'),
+          };
+      };
+      switch (term_of(ty)) {
+      | ProdProjection(tuple, { term: Label(name), _ })
+          when String.is_prefix(name, ~prefix=position_mark) =>
+        let tuple =
+          weak_head_normalize(
+            ~recursive_names=true,
+            ~entries=Kept,
+            ~positions=false,
+            ~forms,
+            ctx,
+            go(ctx, forms, tuple),
+          );
+        switch (
+          entries_of(~positions=false, ~on_cycle=ignore, forms, ctx, tuple)
+        ) {
+        | (Tuple(entries), _) =>
+          Option.value(entry_at(entries, name), ~default=ty)
+        | (Variable(_) | Recursive | Own(_) | NoEntries, _) => ty
+        };
+      | Rec(tp, body) => under(tp, body, (tp, body) => Rec(tp, body))
+      | Poly(tp, body) => under(tp, body, (tp, body) => Poly(tp, body))
+      | TypAbs(tp, body) => under(tp, body, (tp, body) => TypAbs(tp, body))
+      /* Only projections carry synthetic position labels; binders are
+         handled above so every other form recurses into its parts. */
+      | _ => TypWalk.map_parts(go(ctx, forms), ty)
+      };
+    };
+  has_position_label(ty) ? go(ctx, in_scope(ctx), ty) : ty;
+};
+
 let weak_head =
     (
       ~positions,
@@ -7258,7 +7316,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
 
 let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   Option.map(found_meet(~labels_known?, ctx, ty1, ty2), ~f=({ ty, _ }: met) =>
-    ty
+    without_positions(ctx, ty)
   );
 
 let has_synswitch =
