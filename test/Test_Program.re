@@ -10,10 +10,11 @@ let check = (z, program) => {
         Program.cells(program),
         ~f=(i, c) => {
           let first = i == 0;
-          Zipper.zip(
-            Program.from_editor(~first, c, Program.for_editor(~first, c)).
-              zipper,
-          );
+          let local = Program.for_editor(~first, c);
+          if (!Poly.equal(local.refractors, z.refractors)) {
+            QCheck.Test.fail_report("probes differ in a copy");
+          };
+          Zipper.zip(Program.from_editor(~first, c, local).zipper);
         },
       ),
     );
@@ -219,50 +220,87 @@ let elsewhere =
       && !String.equal(text(expected), text(initial));
     },
   );
-/* Selecting splits the delimiters around either end of the selection.
-   They must not be read as unfinished definitions, which would take in
-   the ones that follow. */
-let selecting =
+
+/* The selection must join exactly the cells containing selected
+   pieces. Read their ids before selecting, including nested pieces. */
+let selected_cells = (~root, before, z: Zipper.t) => {
+  let cut = Program.divide(~root, Program.whole(z));
+  check(z, cut);
+  let selected = Id.Set.of_list(Segment.ids(z.selection.content));
+  let reached =
+    List.filter(before, ~f=(c: Program.cell) =>
+      List.exists(
+        Segment.ids(Zipper.zip(c.zipper)),
+        ~f=Id.Set.mem(selected),
+      )
+    );
+  let pieces = cs =>
+    List.concat_map(cs, ~f=(c: Program.cell) =>
+      Zipper.unselect_and_zip(c.zipper)
+    );
+  let same =
+    !List.is_empty(reached)
+    && Segment.same_pieces(
+         pieces(reached),
+         pieces(Option.to_list(Program.active(cut))),
+       );
+  if (!same) {
+    QCheck.Test.fail_reportf(
+      "selection %s reached %d cells: expected [%s], got [%s]",
+      Test_Editing.printer(z),
+      List.length(reached),
+      Printer.of_segment(pieces(reached)),
+      Printer.of_segment(pieces(Option.to_list(Program.active(cut)))),
+    );
+  };
+  List.length(reached);
+};
+
+/* Growing in either direction, by piece or by character, reaches
+   the same original cells as the written selection. */
+let selecting = {
+  let joined = QuickAndSlow.aim(~minimum=1, "multi-cell selections");
+  let nonempty = QuickAndSlow.aim(~minimum=1, "nonempty selections");
   QuickAndSlow.law(
-    ~quick=20,
+    ~aims=[joined, nonempty],
+    /* Four selections per starting position, twenty in quick. */
+    ~quick=5,
     ~count=300,
-    "a selection joins only the definitions it reaches",
+    "a selection joins exactly the definitions it reaches",
     QCheck.(quad(bool, int_bound(100), int_bound(24), int_range(1, 24))),
     ((mod_root, start, left, n)) => {
       let root = mod_root ? Sort.Mod : Exp;
       let programs = F.item_programs(~root);
       let src = programs[start mod Array.length(programs)];
-      let rec grow = (z, n) =>
-        switch (n == 0 ? None : Zipper.select(Left, z)) {
+      let seg = CorpusUtil.seg_of(~root, src);
+      let initial = F.position(Zipper.unzip(seg), left);
+      let before =
+        Program.cells(Program.divide(~root, Program.whole(initial)));
+      let rec grow = (select, z, n) =>
+        switch (n == 0 ? None : select(z)) {
         | None => z
-        | Some(z) => grow(z, n - 1)
+        | Some(z) => grow(select, z, n - 1)
         };
-      let z =
-        grow(
-          F.position(Zipper.unzip(CorpusUtil.seg_of(~root, src)), left),
-          n,
-        );
-      let divide = z => Program.divide(~root, Program.whole(z));
-      let ids = p => List.map(Program.cells(p), ~f=c => c.id);
-      let p = divide(z);
-      check(z, p);
-      let current = Option.value_exn(Program.active(p)).id;
-      let others = List.filter(ids(p), ~f=id => !Id.equal(id, current));
-      let joined =
-        List.filter(Program.cells(divide(Zipper.unselect(z))), ~f=c =>
-          !List.mem(others, c.id, ~equal=Id.equal)
-        );
-      let selected = List.map(z.selection.content, ~f=Piece.id);
-      let reached = (c: Program.cell) =>
-        List.exists(Zipper.zip(c.zipper), ~f=p =>
-          List.mem(selected, Piece.id(p), ~equal=Id.equal)
-        );
-      switch (joined) {
-      | [_] => true
-      | _ => List.for_all(joined, ~f=reached)
-      };
+      List.iter([Util.Direction.Left, Right], ~f=d =>
+        List.iter(
+          [Zipper.select(d), Select.local_by_char(d)],
+          ~f=select => {
+            let z = grow(select, initial, n);
+            if (Selection.is_empty(z.selection)) {
+              check(z, Program.divide(~root, Program.whole(z)));
+            } else {
+              QuickAndSlow.reach(nonempty);
+              if (selected_cells(~root, before, z) > 1) {
+                QuickAndSlow.reach(joined);
+              };
+            };
+          },
+        )
+      );
+      true;
     },
   );
+};
 
 /* [join] gives the same program whichever cell has the caret, so the laws
    above say nothing about which one it is. */
