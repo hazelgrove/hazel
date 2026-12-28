@@ -69,24 +69,35 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The status and any notes, without the cursor inspector's header. */
-let statuses = (~inject_global, info: Info.t) => {
+/* The whole bar the cursor inspector renders at [info]. */
+let bar = (~inject_global, ~display_warnings=true, info: Info.t): H.t => {
+  let settings = Web.Settings.Model.init;
+  let settings = {
+    ...settings,
+    core: {
+      ...settings.core,
+      display_warnings,
+    },
+  };
   let globals =
     Web.Globals.Model.{
-      ...init(~settings=Web.Settings.Model.init, ()),
+      ...init(~settings, ()),
       inject_global,
     };
-  let bar =
-    Web.CursorInspector.view(
-      ~globals,
-      {
-        ...Web.Cursor.empty,
-        inspected: Some(info),
-      },
-    )
-    |> H.unsafe_convert_exn;
-  H.select(bar, ~selector="#cursor-inspector > .status");
+  Web.CursorInspector.view(
+    ~globals,
+    {
+      ...Web.Cursor.empty,
+      inspected: Some(info),
+    },
+  )
+  |> H.unsafe_convert_exn;
 };
+
+/* The status and any notes, without the cursor inspector's header. */
+let statuses = (~inject_global, ~display_warnings=?, info: Info.t) =>
+  bar(~inject_global, ~display_warnings?, info)
+  |> H.select(~selector="#cursor-inspector > .status");
 
 let view_of = (~inject_global, info) =>
   List.hd_exn(statuses(~inject_global, info));
@@ -374,7 +385,16 @@ let tooltip_matches_note = (note: H.t) =>
   | Widget => false
   };
 
-/* A warning leaves the same type or kind, including its tags and link targets, before the note. */
+/* The classes of [node], which colour it. */
+let classes = (node: H.t): option(string) =>
+  switch (node) {
+  | Element({ attributes, _ }) =>
+    List.Assoc.find(attributes, "class", ~equal=String.equal)
+  | Text(_)
+  | Widget => None
+  };
+
+/* A warning leaves the same type or kind, including its status class, tags and link targets, before the note. */
 let a_warning_hides_no_type = info => {
   let bare = without_warnings(info);
   let render = statuses(~inject_global=_ => Ui_effect.Ignore);
@@ -385,6 +405,7 @@ let a_warning_hides_no_type = info => {
     && !String.is_empty(text_content(expected))
     && !String.is_empty(text_content(note))
     && tooltip_matches_note(note)
+    && Option.equal(String.equal, classes(expected), classes(actual))
     && String.equal(text_content(expected), text_content(actual))
     && List.equal(Alcotest.equal(token), inspect(bare), inspect(info))
   | _ => false
@@ -411,10 +432,63 @@ let warning_law =
     },
   );
 
+/* Each `x` is a duplicate, which is an error, and unused, which is a warning. */
+let error_and_warning = "let (x, x) = (1, 2) in 3";
+
+let an_error_hides_the_warning = () => {
+  let marked =
+    List.filter(infos(error_and_warning), ~f=info =>
+      Info.is_error(info) && Info.is_warning(info)
+    );
+  check(
+    list(list(option(string))),
+    "the inspector shows each x's error alone",
+    [[Some("error status")], [Some("error status")]],
+    List.map(marked, ~f=info =>
+      statuses(~inject_global=_ => Ui_effect.Ignore, info)
+      |> List.map(~f=classes)
+    ),
+  );
+  Test_ProblemCollection.check_row_statuses(
+    ~rows=
+      ".problem-row."
+      ++ Web.SidebarModel.Settings.category_row_cls(
+           Haz3lcore.ProblemCollection.Static,
+         ),
+    error_and_warning,
+    ["Duplicate Variable: x", "Duplicate Variable: x"],
+  );
+};
+
+let warnings_switched_off = () => {
+  let info = find(infos("let x = 1 in 2"), ~f=Info.is_warning);
+  let shown =
+    bar(~inject_global=_ => Ui_effect.Ignore, ~display_warnings=false, info);
+  check(
+    list(string),
+    "the type alone",
+    [":Int"],
+    H.select(shown, ~selector="#cursor-inspector > .status")
+    |> List.map(~f=node => squeeze(text_content(node))),
+  );
+  check(
+    int,
+    "nothing is coloured as a warning",
+    0,
+    List.length(H.select(shown, ~selector=".warning")),
+  );
+};
+
 let tests = (
   "CursorInspector",
   warning_law
   @ [
+    test_case(
+      "an error hides the warning",
+      `Quick,
+      an_error_hides_the_warning,
+    ),
+    test_case("warnings switched off", `Quick, warnings_switched_off),
     test_case("types and kinds precede warnings", `Quick, () =>
       List.iter(
         [
@@ -430,10 +504,10 @@ let tests = (
           ("let (x, _) = (1, true) in 2", ": Int x is unused"),
           ("let (x) = 1 in 2", ": Int x is unused"),
           ("let x : [Int] = [] in 2", ": [Int] x is unused"),
-          ("type T = T in 1", "T has kind ? Type T is defined as itself."),
+          ("type T = T in 1", "T has kind ? Type T is defined as itself"),
           (
             "let x : rec a -> a = ? in x",
-            "rec a -> a is a type Recursive type rec a is defined as itself.",
+            "rec a -> a is a type Recursive type rec a is defined as itself",
           ),
         ],
         ~f=((code, expected)) => {

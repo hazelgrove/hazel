@@ -1209,7 +1209,9 @@ let test_active_row = () =>
     },
   );
 
-let check_warning_message = (code, expected) => {
+/* The status shown on each row of the sidebar for [code], or on each of the
+   [rows] selected. */
+let check_row_statuses = (~rows=".problem-row", code, expected) => {
   let collection =
     ProblemCollection.make(
       ~display_warnings=true,
@@ -1231,8 +1233,8 @@ let check_warning_message = (code, expected) => {
   check(
     list(string),
     code,
-    [expected],
-    select(sidebar, ~selector=".problem-row .status")
+    expected,
+    select(sidebar, ~selector=rows ++ " > .status")
     |> List.map(~f=node =>
          inner_text(node)
          |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
@@ -1244,14 +1246,14 @@ let check_warning_message = (code, expected) => {
 };
 
 let test_warning_message = () => {
-  check_warning_message("let x = 1 in 2", "Warning: Variable x is unused.");
-  check_warning_message(
+  check_row_statuses("let x = 1 in 2", ["Warning: Variable x is unused."]);
+  check_row_statuses(
     "type T = T in 1",
-    "Warning: Type T is defined as itself.",
+    ["Warning: Type T is defined as itself."],
   );
-  check_warning_message(
+  check_row_statuses(
     "let x : rec a -> a = ? in x",
-    "Warning: Recursive type rec a is defined as itself.",
+    ["Warning: Recursive type rec a is defined as itself."],
   );
 };
 
