@@ -3728,13 +3728,7 @@ let every_operator_after_a_type =
 
 /* The fast reader must handle annotated atoms. */
 let fast_reader_accepts = text =>
-  Result.is_ok(
-    FastParse.parsed_of_text(
-      ~loading=true,
-      ~root=Exp,
-      text,
-    ),
-  );
+  Result.is_ok(FastParse.parsed_of_text(~loading=true, ~root=Exp, text));
 
 let annotated_child_reads_as_typed = ((term, text)) => {
   /* A call to f with no arguments can require the fallback. */
@@ -5446,11 +5440,7 @@ let tests = [
       ),
   ),
   ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),
-  (
-    "Typing Order: Paste",
-    open_quotes
-    @ cached_copy,
-  ),
+  ("Typing Order: Paste", open_quotes @ cached_copy),
   (
     "Typing Order: Touching Symbols",
     List.map(touching_symbols, ~f=has_value(~typed=true)),
