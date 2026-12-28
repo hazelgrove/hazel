@@ -107,75 +107,12 @@ let regrout = (d: Direction.t, z: t): t => {
   );
 };
 
-/* Remolding normally reads parentheses after an operand as
-   application. A probe on the group still owns only that group.
-   A probe that was already on a call keeps the call. */
-let keep_probe_groups = (~was=[], before: t, z: t) =>
-  if (List.is_empty(z.refractors.manuals)) {
-    z;
-  } else {
-    let old = lazy(zip(before));
-    MapPiece.go(
-      p =>
-        switch (p) {
-        | Tile({ form: Compound(Ap | ApEmpty), id, _ } as t)
-            when has_manual(z, id) =>
-          /* If the function was just typed (or retyped), let it
-             take the parentheses. A group placed after an existing
-             operand keeps the missing operator between them. */
-          switch (Segment.find_ctx(Lazy.force(old), id)) {
-          | Some((scope, i, Tile(orig)))
-              when Tile.label(t) == Tile.label(orig) =>
-            let call =
-              switch (Segment.find_ctx(was, id)) {
-              | Some((_, _, Tile({ form: Compound(Ap | ApEmpty), _ }))) =>
-                true
-              /* A stray closer is not a group. Retyping its opener
-                 in f() restores an application, even with the same id. */
-              | Some((_, _, Tile(previous)))
-                  when !Tile.has_end(Left, previous) =>
-                true
-              | Some(_) =>
-                Option.exists(
-                  Segment.prev_content(
-                    ~skip=Segment.skip_secondary_and_grout,
-                    scope,
-                    i,
-                  ),
-                  ~f=((_, fn)) =>
-                  Option.is_none(Segment.find_ctx(was, Piece.id(fn)))
-                )
-              | None => false
-              };
-            [
-              call
-                ? p
-                : Piece.Tile({
-                    ...t,
-                    form: orig.form,
-                  }),
-            ];
-          | None
-          | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_))) => [
-              p,
-            ]
-          }
-        | Tile(_)
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => [p]
-        },
-      z,
-    );
-  };
-
 let remold = (z: t, ~root): t => {
   assert(Selection.is_empty(z.selection));
   {
     ...z,
     relatives: Relatives.remold(z.relatives, root),
-  }
-  |> keep_probe_groups(z);
+  };
 };
 
 let remold_regrout = (d: Direction.t, z: t, ~root): t =>
@@ -204,7 +141,6 @@ let settle = (~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
     ...z,
     relatives,
   }
-  |> keep_probe_groups(~was, z)
   |> regrout(Direction.toggle(d))
   |> keep_inside;
 };
@@ -487,6 +423,25 @@ let has_char_selection = (z: t): bool =>
     }
   );
 
+/* An inner boundary is in the first or last token, even when selection
+   has put its form back together. Expose just the ends that are cut. */
+let selected_pieces = (z: t) => {
+  let (left, right) = char_selection_offsets(z);
+  let content =
+    switch (left, z.selection.content) {
+    | (Some(_), [p, ...rest]) => Piece.disassemble(p) @ rest
+    | (None, content)
+    | (Some(_), [] as content) => content
+    };
+  let content =
+    switch (right, ListUtil.split_last_opt(content)) {
+    | (Some(_), Some((rest, p))) => rest @ Piece.disassemble(p)
+    | (None, _)
+    | (Some(_), None) => content
+    };
+  (left, content, right);
+};
+
 /* Splitting a string/comment literal would strand its delimiters, so those
  * boundary tokens are kept whole; everything else splits on the offset. */
 let splittable_token = (p: Piece.t): option(Token.t) =>
@@ -503,8 +458,7 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
   if (!has_char_selection(z)) {
     ([], z.selection.content, []);
   } else {
-    let content = z.selection.content;
-    let (left_offset, right_offset) = char_selection_offsets(z);
+    let (left_offset, content, right_offset) = selected_pieces(z);
     /* What a token leaves can be several: the `..a` of `1...a` is `..` and `a`.
        A label in quotes that is cut stays as it is. */
     let seg = (tok: Token.t): Segment.t =>
@@ -559,42 +513,18 @@ let normalize_char_selection = (z: t, ~root): t =>
   if (!has_char_selection(z)) {
     z;
   } else {
-    let content = z.selection.content;
-    let (left_offset, right_offset) = char_selection_offsets(z);
+    let (left_offset, content, right_offset) = selected_pieces(z);
 
-    /* Compute left remainder (exterior chars before left boundary) */
-    let left_remainder =
-      switch (left_offset) {
-      | None => None
-      | Some(n) =>
-        switch (content) {
-        | [] => None
-        | [p, ..._] =>
-          switch (Piece.token_of(p)) {
-          | Some(tok) =>
-            let (rest, _) = Token.split_nth(tok, n + 1);
-            String.equal(rest, "") ? None : Some(rest);
-          | None => None
-          }
-        }
+    let outside = (edge, offset, keep) =>
+      switch (Option.bind(edge, ~f=Piece.token_of), offset) {
+      | (Some(tok), Some(n)) =>
+        let rest = keep(Token.split_nth(tok, n + 1));
+        String.is_empty(rest) ? None : Some(rest);
+      | (None, _)
+      | (Some(_), None) => None
       };
-
-    /* Compute right remainder (exterior chars after right boundary) */
-    let right_remainder =
-      switch (right_offset) {
-      | None => None
-      | Some(n) =>
-        switch (List.last(content)) {
-        | None => None
-        | Some(p) =>
-          switch (Piece.token_of(p)) {
-          | Some(tok) =>
-            let (_, rest) = Token.split_nth(tok, n + 1);
-            String.equal(rest, "") ? None : Some(rest);
-          | None => None
-          }
-        }
-      };
+    let left_remainder = outside(List.hd(content), left_offset, fst);
+    let right_remainder = outside(List.last(content), right_offset, snd);
 
     /* A string or comment cut by a selection boundary must stay closed:
      * add back each of its delimiters that falls inside the selection.
@@ -1303,16 +1233,10 @@ let selection_trim_offsets =
   let content = z.selection.content;
   let printed = Option.value(printed, ~default=content);
   let boundary = (side: Direction.t, seg: Segment.t): option(Token.t) => {
-    let p =
-      switch (side) {
-      | Left => List.hd_exn(seg)
-      | Right => List.last_exn(seg)
-      };
-    let shards = Piece.disassemble(p);
     Piece.token_of(
       switch (side) {
-      | Left => List.hd_exn(shards)
-      | Right => List.last_exn(shards)
+      | Left => Piece.l_shard_of(List.hd_exn(seg))
+      | Right => Piece.r_shard_of(List.last_exn(seg))
       },
     );
   };
