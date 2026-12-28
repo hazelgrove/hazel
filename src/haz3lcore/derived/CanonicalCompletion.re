@@ -2712,19 +2712,16 @@ type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
 
-let derive_insertions =
-    (
-      ~original: Segment.t,
-      ~records: list(shard_record),
-      completed: Segment.t,
-    )
-    : list(insertion) => {
-  let orig_ids = Hash_set.create((module Id.Key));
+/* Keep the pieces as well as their ids. The same index that tells a
+   supplied shard from an original one recovers the objects of untouched
+   members inside an open item, including on a reload with the same ids. */
+let originals = (original: Segment.t) => {
+  let orig_ids = Stdlib.Hashtbl.create(List.length(original));
   let rec collect = (sg: Segment.t) =>
     List.iter(
       ~f=
         (p: Piece.t) => {
-          Hash_set.add(orig_ids, Piece.id(p));
+          Stdlib.Hashtbl.replace(orig_ids, Piece.id(p), p);
           switch (p) {
           | Tile(t) => List.iter(~f=collect, t.children)
           | Grout(_)
@@ -2735,10 +2732,40 @@ let derive_insertions =
       sg,
     );
   collect(original);
+  orig_ids;
+};
+
+let restore_pieces = (orig_ids, completed: Segment.t) => {
+  let rec level = ps => Util.ListUtil.map_keep(piece, ps)
+  /* Work upwards. Comparing every parent with all its descendants
+     would visit the innermost changed piece once for each nested let. */
+  and piece = p => {
+    let old = Stdlib.Hashtbl.find_opt(orig_ids, Piece.id(p));
+    switch (p, old) {
+    | (_, Some(q)) when phys_equal(p, q) => q
+    | (Tile(t), _) =>
+      let t' = Tile.map_children(level, t);
+      switch (old) {
+      | Some(Tile(o) as q)
+          when
+            Tile.same_shape(t', o)
+            && List.equal(Segment.ptr_eq, t'.children, o.children) => q
+      | _ => phys_equal(t', t) ? p : Tile(t')
+      };
+    | (_, Some(q)) when Piece.identical(p, q) => q
+    | (Grout(_) | Secondary(_) | Projector(_), _) => p
+    };
+  };
+  level(completed);
+};
+
+let insertions_from =
+    (~orig_ids, ~records: list(shard_record), completed: Segment.t)
+    : list(insertion) => {
   let rec_of = (tid: Id.t) =>
     List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
   let originals_of = (t: Tile.t): list(int) =>
-    Hash_set.mem(orig_ids, t.id)
+    Stdlib.Hashtbl.mem(orig_ids, t.id)
       ? switch (rec_of(t.id)) {
         | Some(r) => r.original_shards
         | None => t.shards
@@ -2776,7 +2803,7 @@ let derive_insertions =
               };
             weave(t.shards, t.children);
           | (Grout(_) | Secondary(_) | Projector(_)) as p => [
-              (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
+              (LPiece(p), Stdlib.Hashtbl.mem(orig_ids, Piece.id(p))),
             ]
           },
       sg,
@@ -2943,6 +2970,9 @@ let derive_insertions =
        };
      });
 };
+
+let derive_insertions = (~original, ~records, completed) =>
+  insertions_from(~orig_ids=originals(original), ~records, completed);
 
 /* === Integration Points === */
 
@@ -3445,14 +3475,13 @@ let rec complete_item_uncached =
             Segment.without_owed_spaces(item),
           )
         );
+      let orig_ids = originals(item);
       {
         ...result,
-        /* An open unit can also hold untouched items such as the hole
-           after its last semicolon. Recover their original objects. */
-        completed_seg: EditIdentity.restore(item, result.completed_seg),
+        completed_seg: restore_pieces(orig_ids, result.completed_seg),
         insertions:
-          derive_insertions(
-            ~original=item,
+          insertions_from(
+            ~orig_ids,
             ~records=result.shard_records,
             result.completed_seg,
           ),
@@ -3483,7 +3512,7 @@ and complete_item =
         ...r,
         completed_seg:
           phys_equal(r.completed_seg, ps)
-            ? item : EditIdentity.restore(item, r.completed_seg),
+            ? item : restore_pieces(originals(item), r.completed_seg),
       }
     | _ =>
       let r = complete_item_uncached(~line, ~sort, ~follows, item);
