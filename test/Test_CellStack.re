@@ -572,14 +572,19 @@ let reversal =
       true;
     },
   );
-/* Use the same DOM keys in both editors. Coordinates in the comparison
-   are always the whole slide's. Stop when a move would cross a cut,
-   where the next *open* editor may be several definitions away. */
-let key_law =
+/* A key at a cut can change the owner of the caret. Only navigation
+   can choose a different destination, since a closed editor is skipped. */
+let key_law = {
+  let compared = QuickAndSlow.aim(~minimum=80, "keys compared");
+  let typed = QuickAndSlow.aim(~minimum=1, "changes of text");
+  let crossed = QuickAndSlow.aim("edits across cuts");
+  let navigation = QuickAndSlow.aim("handoffs with different destinations");
+  let rejected = QuickAndSlow.aim("paired refusals");
   QuickAndSlow.law(
+    ~aims=[compared, typed, crossed, navigation, rejected],
     ~quick=1,
     ~count=80,
-    "keys in the current copy agree with the whole editor until its edge",
+    "keys in the current copy edit the same site, even across a cut",
     QCheck.(
       triple(
         int_bound(80),
@@ -599,11 +604,20 @@ let key_law =
         ~typed=true,
         src,
         (step, m, rows) => {
-          /* CrashHandling leaves the editor in place for inapplicable
-             actions, e.g. Backspace at the very start. */
-          let step = (m, a) =>
-            try(step(m, a)) {
-            | Action.Failure.Exception(_) => m
+          let owner = (m, id) =>
+            Program.divide(
+              ~root=Exp,
+              ~prefer=id,
+              Program.whole(editor(m).editor.state.zipper),
+            )
+            |> Program.active
+            |> Option.map(~f=(c: Program.cell) => c.id);
+          let apply = (m, f) =>
+            try((f(), None)) {
+            | Action.Failure.Exception((Cant_destruct | Cant_move) as reason) => (
+                m,
+                Some(reason),
+              )
             };
           let send = (m, a) =>
             step(
@@ -632,9 +646,7 @@ let key_law =
                 "+",
               |];
               let name = names[k];
-              let id = List.hd_exn(stack(m).ids);
-
-              let w =
+              let whole = w =>
                 switch (dispatch(editor(w), name)) {
                 | Action(a) => send(w, a)
                 | Escape(_)
@@ -643,59 +655,84 @@ let key_law =
                 | Paste
                 | Cut => fail("unexpected clipboard key")
                 };
-              let m = press(step, m, name);
-              let caret = editor(w).editor.state.zipper;
-              let edge =
-                switch (
-                  Program.active(
-                    Program.divide(
-                      ~root=Exp,
-                      ~prefer=id,
-                      Program.whole(caret),
-                    ),
-                  )
-                ) {
-                | None => true
-                | Some(c) => !Id.equal(c.id, id)
-                };
-              if (!edge) {
-                let active =
-                  List.Assoc.find_exn(
-                    stack(m).panes,
-                    List.hd_exn(stack(m).ids),
-                    ~equal=Id.equal,
-                  );
-                if (!Poly.equal(site(m), site(w))
-                    || !
-                         Option.equal(
-                           Int.equal,
-                           active.editor.state.col_target,
-                           editor(w).editor.state.col_target,
-                         )) {
+              let id = List.hd(stack(m).ids);
+              let key = Option.value(id, ~default=Id.invalid);
+              let before = owner(w, key);
+              let prior = U.text_of(w);
+              let (w, right) = apply(w, () => whole(w));
+              let (m, left) =
+                apply(m, () =>
+                  Option.is_some(id) ? press(step, m, name) : whole(m)
+                );
+              let edge = !Option.equal(Id.equal, before, owner(w, key));
+              let check = (ok, what) =>
+                if (!ok) {
                   QCheck.Test.fail_reportf(
-                    "after %s in %s, cell [%s] whole [%s]",
+                    "%s after %s in %s, cell [%s] whole [%s]",
+                    what,
                     name,
-                    src,
+                    prior,
                     U.text_of(m),
                     U.text_of(w),
                   );
                 };
+              QuickAndSlow.reach(compared);
+              check(
+                String.equal(U.text_of(m), U.text_of(w)),
+                "different text",
+              );
+              if (!String.equal(prior, U.text_of(m))) {
+                QuickAndSlow.reach(typed);
+              };
+              if (edge && k >= 6) {
+                QuickAndSlow.reach(crossed);
+              };
+              Option.iter(
+                List.hd(stack(m).ids),
+                ~f=id => {
+                  let active =
+                    List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal);
+                  check(
+                    Option.equal(
+                      Int.equal,
+                      active.editor.state.col_target,
+                      editor(m).editor.state.col_target,
+                    ),
+                    "lost column goal",
+                  );
+                },
+              );
+              if (edge && k < 6) {
+                /* A handoff visits the next open pane. Resume the whole
+                   editor at that destination for the very next key. */
+                QuickAndSlow.reach(navigation);
+                walk(m, step(m, act(Join)), ks);
+              } else {
+                check(
+                  Option.equal(Action.Failure.equal, left, right),
+                  "different refusal",
+                );
+                if (Option.is_some(left)) {
+                  QuickAndSlow.reach(rejected);
+                };
+                check(
+                  Poly.equal(site(m), site(w)),
+                  "different caret or goal",
+                );
                 walk(m, w, ks);
               };
             };
-          switch (rows) {
-          | [] => ()
-          | [first, ..._] =>
-            let open_ = step(m, act(Open(first.id)));
-            let id = List.hd_exn(stack(open_).ids);
-            let start = step(open_, act(In(id, point(0, col))));
-            walk(start, step(start, act(Join)), keys);
-          };
+          let first = List.hd_exn(rows);
+          let open_ = step(m, act(Open(first.id)));
+          let id = List.hd_exn(stack(open_).ids);
+          let start = step(open_, act(In(id, point(0, col))));
+          walk(start, step(start, act(Join)), keys);
         },
       );
       true;
     },
   );
+};
 
 let scrolling = () =>
   with_slide("let x = 1 in\nlet y = x in\nlet z = y in\nz", (step, m, rows) => {
