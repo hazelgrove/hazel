@@ -39,14 +39,6 @@ type said = {
   /* the first part that its own types do not allow */
   misfit: option(string),
 };
-let label_hole =
-  Typ.somewhere(t =>
-    switch (Typ.term_of(t)) {
-    | Prod(es) => List.exists(es, ~f=TupleEntry.label_unknown)
-    /* Only a product has field labels. Typ.somewhere visits subtypes. */
-    | _ => false
-    }
-  );
 let variables = (a, b) =>
   List.fold(
     Typ.free_vars(a) @ Typ.free_vars(b), ~init=Ctx.empty, ~f=(ctx, x) =>
@@ -75,13 +67,9 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
         )
       )
     | Cast(from, to_) =>
-      /* Retain the stronger check of the elaboration of a complete
-         program. A mark can introduce a failing cast. A label hole
-         can still change the placement of the tuple's other entries. */
-      if (unmarked
-          && !Typ.is_consistent(variables(from, to_), from, to_)
-          && !label_hole(from)
-          && !label_hole(to_)) {
+      /* Only recovery from an error can introduce an inconsistent
+         cast. Consistency already allows an unknown label. */
+      if (unmarked && !Typ.is_consistent(variables(from, to_), from, to_)) {
         note(() =>
           Printf.sprintf(
             "unmarked cast from %s to %s in %s",
@@ -911,6 +899,16 @@ let arguments = () => {
   );
   wrong("a complete call must agree", true, read(~complete=true, demand));
   wrong("a call can expose a failed demand", false, read(demand));
+  let label_hole = entry =>
+    Grammar.Labeled(IdTagged.IdTag.temp(), Label.temp(EmptyHole), entry);
+  let b = Exp.temp(Atom(Bool(true)));
+  let pair = Exp.temp(Tuple([Unlabeled(b), label_hole(b)]));
+  let target = Typ.temp(Prod([Unlabeled(i), label_hole(Types.unknown)]));
+  wrong(
+    "a label hole cannot justify a cast of Bool to Int",
+    true,
+    read(~source=Statics.Map.empty, Exp.temp(Asc(pair, target))),
+  );
 };
 
 let operations = () => {
