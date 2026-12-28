@@ -35,33 +35,49 @@ let scope = (s, e: Editor.t) => {
     }
   };
 };
-let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
+/* A move made on a copy bypasses Editor.Update.update on the whole.
+   It cancels a pending offer there too. The displayed layout includes
+   the old suggestion until the next calculation. */
+let moved = (whole: CellEditor.Model.t, state: Editor.Model.state) => {
   let w = whole.editor.editor;
+  let syntax =
+    Selection.is_buffer(w.state.zipper.selection)
+      ? CachedSyntax.mark_old(w.syntax) : w.syntax;
+  CellEditor.Model.with_editor(
+    {
+      ...w,
+      state,
+      awaiting_offer: false,
+      syntax,
+    },
+    whole,
+  );
+};
+
+let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
+  let z = Buffer.buffer_clear(whole.editor.editor.state.zipper);
   /* Returning to a zoom after an unrelated edit should not open
      the first member when another one was active. */
   let member =
     prefer
     |> Option.filter(~f=id => !Id.equal(body, id))
-    |> Option.bind(~f=Move.jump_to_tile(w.state.zipper, _))
+    |> Option.bind(~f=Move.jump_to_tile(z, _))
     |> Option.filter(~f=z => Option.is_some(Program.within(body, z)));
   (
     switch (member) {
     | Some(_) => member
     | None =>
-      Move.jump_to_side_of_id(Left, w.state.zipper, body)
+      Move.jump_to_side_of_id(Left, z, body)
       |> Option.bind(~f=Move.by_char(Right))
     }
   )
   |> Option.map(~f=zipper =>
-       CellEditor.Model.with_editor(
-         {
-           ...w,
-           state: {
-             zipper,
-             col_target: None,
-           },
-         },
+       moved(
          whole,
+         {
+           zipper,
+           col_target: None,
+         },
        )
      );
 };
@@ -329,15 +345,12 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
     let zipper = local.editor.state.zipper;
     /* The program as it is, if the item is gone from it. */
     Option.value_map(place(id, zipper), ~default=whole, ~f=zipper =>
-      CellEditor.Model.with_editor(
-        {
-          ...w,
-          state: {
-            ...local.editor.state,
-            zipper: put_back(zipper),
-          },
-        },
+      moved(
         whole,
+        {
+          ...local.editor.state,
+          zipper: put_back(zipper),
+        },
       )
     );
   };

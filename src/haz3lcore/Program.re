@@ -53,7 +53,10 @@ let join =
   fun
   | Whole(z) => z
   | Divided(before, current, after) => {
-      let pieces = List.concat_map(~f=c => Zipper.zip(c.zipper));
+      /* Only the current pane still has a selection. Moving to another
+         pane must not write the old pane's suggestion into the program. */
+      let pieces =
+        List.concat_map(~f=c => Zipper.zip(Buffer.buffer_clear(c.zipper)));
       let ((left, right), put) = outer(current.zipper);
       put((pieces(before) @ left, right @ pieces(after)));
     };

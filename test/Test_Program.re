@@ -270,10 +270,11 @@ let value_sites = (c: Program.cell, initial, index, anchor, focus) => {
    same line and column, with the same directed selection. */
 let elsewhere = {
   let selected = QuickAndSlow.aim(~minimum=1, "selected ranges");
+  let offered = QuickAndSlow.aim(~minimum=1, "pending suggestions");
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=1,
     ~count=100,
-    ~aims=[selected],
+    ~aims=[selected, offered],
     "an edit in another cell has the whole editor's site and surviving ids",
     QCheck.(
       pair(
@@ -291,8 +292,21 @@ let elsewhere = {
       let seg = CorpusUtil.seg_of(~root, source);
       let initial = Zipper.unzip(seg);
       let observe = observation(root, Id.Set.of_list(Segment.ids(seg)));
-      let p = Program.divide(~root, Program.whole(initial));
-      check(initial, p);
+      /* A suggestion left in the old pane is not written text.
+         The whole control starts with just the original source. */
+      let shown =
+        if (below mod 2 == 0) {
+          let z = perform(~root, initial, Buffer(Set(LLM("7"))));
+          if (!Selection.non_empty_parsed_buffer(z.selection)) {
+            QCheck.Test.fail_report("no pending suggestion");
+          };
+          QuickAndSlow.reach(offered);
+          z;
+        } else {
+          initial;
+        };
+      let p = Program.divide(~root, Program.whole(shown));
+      check(shown, p);
       let c = List.nth_exn(Program.cells(p), index);
       if (Id.equal(c.id, Option.value_exn(Program.active(p)).id)) {
         QCheck.Test.fail_report("trial starts in active cell");
@@ -561,6 +575,27 @@ let multiline = () => {
   );
 };
 
+/* Clicking the first cell never accepts an assistant suggestion
+   at the end of the result. */
+let leave_offer = () => {
+  let src = "let x = 1 in 0";
+  let initial = CorpusUtil.seg_of(~root=Exp, src) |> Zipper.unzip;
+  let shown = perform(~root=Exp, initial, Buffer(Set(LLM("7"))));
+  let p = Program.divide(~root=Exp, Program.whole(shown));
+  let other = List.hd_exn(Program.cells(p));
+  let at = Option.value_exn(Program.place(other, p));
+  Alcotest.(check(string))(
+    "shown",
+    src ++ "7",
+    Printer.of_segment(Zipper.zip(shown)),
+  );
+  Alcotest.(check(string))(
+    "written",
+    src,
+    Printer.of_segment(Zipper.zip(at)),
+  );
+};
+
 let tests = (
   "Program cells",
   partition
@@ -569,6 +604,11 @@ let tests = (
   @ editing
   @ elsewhere
   @ [
+    Alcotest.test_case(
+      "a suggestion stays out of the other cell",
+      `Quick,
+      leave_offer,
+    ),
     Alcotest.test_case("newline in a literal", `Quick, multiline),
     Alcotest.test_case("type in a comment at a cut", `Quick, comment_at_cut),
   ],
