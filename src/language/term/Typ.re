@@ -3495,7 +3495,7 @@ and opened = {
   /* Whether the other entries named in the normal form lead back here. */
   recursive: Hashtbl.t(list(string), bool),
   /* Each as a function of the parameters, with a type for [own]. */
-  mutable closed: list((list(string), t, t)),
+  closed: t => Hashtbl.t(list(string), t),
 }
 and entry =
   /* The type of this entry, reduced to its head. */
@@ -3741,10 +3741,18 @@ let argument_group = (slots: list(t)): t =>
   | _ => TypTuple(slots) |> temp
   };
 
-let same_self = (self1: t, self2: t): bool =>
-  phys_equal(self1, self2)
-  || Option.equal(TyVar.equal, var_of(self1), var_of(self2))
-  && Option.is_some(var_of(self1));
+/* Entries of one definition by the name put back for [own], or by the
+   recursive type itself where it was written inline. VALID in one opening. */
+let closed_entries = () => {
+  let named = lazy(Hashtbl.create((module TyVar)));
+  let inline = ObjectTable.create();
+  let empty = () => Hashtbl.Poly.create();
+  self =>
+    switch (var_of(self)) {
+    | Some(x) => Hashtbl.find_or_add(Lazy.force(named), x, ~default=empty)
+    | None => ObjectTable.find_or_add(inline, self, empty)
+    };
+};
 
 /* An entry as a function of the recursive type's parameters. */
 let abstract_entry = (of_: opened, head) =>
@@ -3758,18 +3766,9 @@ let arities_of = args =>
 /* What [found] is of, by its definition, [self] put back for the type's own name.
    One object as a function of the arguments, for all that ask. */
 let entry_function = (of_: opened, key, self, head) =>
-  switch (
-    List.find(of_.closed, ~f=((key', self', _)) =>
-      same_self(self, self') && List.equal(String.equal, key, key')
-    )
-  ) {
-  | Some((_, _, fn)) => fn
-  | None =>
-    let fn =
-      abstract_entry(of_, head) |> subst(self, TPat.temp(Var(of_.own)));
-    of_.closed = [(key, self, fn), ...of_.closed];
-    fn;
-  };
+  Hashtbl.find_or_add(of_.closed(self), key, ~default=() =>
+    abstract_entry(of_, head) |> subst(self, TPat.temp(Var(of_.own)))
+  );
 
 let defined = ({ of_, key, self, args, head, _ }: found): t =>
   at_args(entry_function(of_, key, self, head), args);
@@ -4227,7 +4226,7 @@ and open_type =
       found: Hashtbl.Poly.create(),
       asked: [],
       recursive: Hashtbl.Poly.create(),
-      closed: [],
+      closed: closed_entries(),
     };
     ObjectTable.set(table, head, [opened, ...known]);
     opened;
