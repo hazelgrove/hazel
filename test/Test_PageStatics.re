@@ -326,8 +326,16 @@ let delayed = (~root, previous, z) => {
 let cases =
   Fuzz.edits(
     ~steps=QuickAndSlow.is_quick_run ? 1 : 5,
-    QCheck.int_bound(Array.length(Fuzz.item_programs(~root=Exp)) - 1),
+    QCheck.int_bound(
+      QuickAndSlow.is_quick_run
+        ? 6 : Array.length(Fuzz.item_programs(~root=Exp)) - 1,
+    ),
   );
+/* A wide edit can type a whole definition. Exercise one key per draw
+   in the quick run and preserve whole sequences in the full laws. */
+let page_edit = n =>
+  QuickAndSlow.is_quick_run ? [Fuzz.wide_action_of(n)] : Fuzz.wide_edit(n);
+
 let through_edits = (check, (start, left, actions)) => {
   List.iter(
     [Sort.Exp, Mod],
@@ -340,7 +348,7 @@ let through_edits = (check, (start, left, actions)) => {
           ~load=Test_IncrementalLaw.load,
           ~observe=(_, z) => observe(z),
           programs,
-          ~edit=Fuzz.wide_edit,
+          ~edit=page_edit,
           (start mod Array.length(programs), left, actions),
         ),
       );
@@ -1338,9 +1346,7 @@ let tests = (
     ~count=100,
     "late and duplicate replies agree with a local check",
     /* One change exercises a full answer and a patch at both roots. */
-    QuickAndSlow.is_quick_run
-      ? Fuzz.edits(~steps=1, QCheck.oneof_list([3, 4, 6, 8, 9, 12, 14]))
-      : cases,
+    cases,
     inputs => {
       Test_WorkerServer.Loop.with_worker((~send, ~take_posted) =>
         ignore(
