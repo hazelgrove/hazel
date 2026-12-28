@@ -189,6 +189,10 @@ let rec expected_pat_type =
                   switch (p) {
                   | Labeled(_, l, _) =>
                     Labeled(IdTagged.IdTag.temp(), Label.for_type(l), ty)
+                  /* The signature fixes the member's type, but a variable
+                     without a label can still take the definition's. */
+                  | Unlabeled(p) when Option.is_some(Pat.is_var(p)) =>
+                    Labeled(IdTagged.IdTag.temp(), Label.temp(EmptyHole), ty)
                   | Unlabeled(_) => Unlabeled(ty)
                   };
                 },
