@@ -5626,6 +5626,33 @@ let tests = (
     test_item_infos_are_module_items,
     test_bare_item_in_a_hole_is_its_expression,
     test_probed_module_hole,
+    Alcotest.test_case(
+      "a member error leaves the module consistent after narrowing", `Quick, () =>
+      List.iter(
+        [
+          "module A : { let x : Int } = { let h = 1; let x : Bool = true } in A",
+          "module A : { let x : Int } = { let x : Bool = true } in A",
+          "let a : { let x : Int } = { type T = Int; let x : Bool = true } in a",
+        ],
+        ~f=source => {
+          let info =
+            info_where(
+              statics(parse_exp(source)),
+              fun
+              | Module(_) => true
+              | _ => false,
+            );
+          Alcotest.(check(bool))(
+            source,
+            true,
+            switch (info.marks, info.message) {
+            | ([], Exp(Common(Ana(Consistent(_))))) => true
+            | _ => false
+            },
+          );
+        },
+      )
+    ),
     test_item_scope_references_are_variables,
     /* Sig annotation tests */
     test_empty_sig_annotation,
