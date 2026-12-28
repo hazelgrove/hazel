@@ -82,24 +82,22 @@ let probes_agree =
    Keys, source addresses and strings in the program remain literal. The
    same numbering spans the elaboration and all infos of a single walk. */
 let annotation_ids = fixed => {
-  let names = ref(Id.Map.empty);
-  atom => {
-    let id = Id.t_of_sexp(atom);
-    if (fixed(id)) {
-      atom;
-    } else {
-      let n =
-        Option.value_or_thunk(
-          Id.Map.find(names^, id),
-          ~default=() => {
-            let n = Id.Map.length(names^);
-            names := Id.Map.set(names^, ~key=id, ~data=n);
-            n;
-          },
-        );
-      Sexplib.Sexp.Atom("fresh" ++ Int.to_string(n));
-    };
-  };
+  /* The same address occurs in many types and ancestor records.
+     Decode a UUID once per answer, including fixed addresses. */
+  let names = Hashtbl.create((module String));
+  let next = ref(0);
+  fun
+  | Sexplib.Sexp.Atom(key) as atom =>
+    Hashtbl.find_or_add(names, key, ~default=() =>
+      if (fixed(Id.t_of_sexp(atom))) {
+        atom;
+      } else {
+        let name = "fresh" ++ Int.to_string(next^);
+        incr(next);
+        Sexplib.Sexp.Atom(name);
+      }
+    )
+  | List(_) => fail("expected a node id");
 };
 
 let normalize = fixed => {
