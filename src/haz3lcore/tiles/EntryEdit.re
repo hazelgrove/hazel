@@ -126,6 +126,9 @@ type item = {
   /* An arrival needs a new boundary. An existing boundary can be
      empty, as in two items written against the same semicolon. */
   gap: option(Segment.t),
+  /* If the preceding separator is an operator hole, its position in
+     this boundary. Reordering elsewhere must leave it exactly there. */
+  hole: option((Id.t, int)),
   above: Segment.t,
   body: Segment.t,
   sep: Segment.t,
@@ -191,6 +194,12 @@ let block = (~top=false, lv: S.level, finish) => {
         let last = eol < n && Piece.is_linebreak(arr[eol]) ? eol : last;
         /* The missing operator can follow the next line's indent.
            The separator belongs to this slot, the indent to the next. */
+        let hole =
+          if (start^ > 0 && Piece.is_grout(arr[start^ - 1])) {
+            Some((Piece.id(arr[start^ - 1]), List.length(indent^)));
+          } else {
+            None;
+          };
         let (gap, above) =
           switch (indent^) {
           | [lb, ...rest] when Piece.is_linebreak(lb) =>
@@ -214,6 +223,7 @@ let block = (~top=false, lv: S.level, finish) => {
           kind: sp.kind,
           col: sp.base_col,
           gap: Some(gap),
+          hole,
           above,
           body: slice(lv, h, end_),
           sep,
@@ -337,7 +347,14 @@ let render = (~permutation=false, b, items) => {
             [];
           | _ => sep
           };
-        gap @ above @ before @ i.body @ sep @ i.trail;
+        let leading =
+          switch (before, i.hole) {
+          | ([p], Some((id, at))) when Id.equal(Piece.id(p), id) =>
+            let (left, right) = List.split_n(gap @ above, at);
+            left @ [p, ...right];
+          | _ => gap @ above @ before
+          };
+        leading @ i.body @ sep @ i.trail;
       },
     );
   let ps = b.prefix @ pieces @ b.suffix;
@@ -448,6 +465,7 @@ let arrive = (sort, col, i: item) => {
     sort,
     col,
     gap: None,
+    hole: None,
     above: shift(i.above),
     trail: shift(i.trail),
     body: shift(body),
@@ -462,6 +480,7 @@ let copy = (i: item) => {
     ...i,
     id,
     gap: None,
+    hole: None,
     above: fst(Segment.IDs.replace(i.above)),
     body,
     sep: fst(Segment.IDs.replace(i.sep)),
