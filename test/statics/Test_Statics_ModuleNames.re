@@ -52,6 +52,11 @@ let a = Some("A");
 let inner = Some("A.Inner");
 
 let note_tests = [
+  test_case("an incomplete projection in a partial binding", `Quick, () =>
+    ignore(statics(parse_exp("let :{}=].")))
+  ),
+  notes_test("missing field", "let m:{}=[]. in", [("m", None)]),
+  notes_test("invalid field", "module M:{}=[].1 in", [("M", None)]),
   notes_test("module", "module B = A in", [("B", a), ("A", None)]),
   notes_test("let", "let b = A in", [("b", a)]),
   notes_test("A member", "let i = A.Inner in", [("i", inner)]),
