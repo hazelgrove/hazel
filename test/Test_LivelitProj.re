@@ -128,14 +128,7 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       };
       Ui_effect.Ignore;
     },
-    view_typ:
-      (
-        ~against as _=?,
-        ~of_constructor as _=?,
-        ~together as _=?,
-        ~ctx as _,
-        _,
-      ) => Virtual_dom.Vdom.Node.none,
+    view_typ: _ => [],
     view_seg:
       (
         ~background as _=?,

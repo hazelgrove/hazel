@@ -283,14 +283,7 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
-            view_typ:
-              (
-                ~against as _=?,
-                ~of_constructor as _=?,
-                ~together as _=?,
-                ~ctx as _,
-                _,
-              ) => Virtual_dom.Vdom.Node.none,
+            view_typ: _ => [],
             view_seg:
               (
                 ~background as _=?,
@@ -350,14 +343,7 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
-            view_typ:
-              (
-                ~against as _=?,
-                ~of_constructor as _=?,
-                ~together as _=?,
-                ~ctx as _,
-                _,
-              ) => Virtual_dom.Vdom.Node.none,
+            view_typ: _ => [],
             view_seg:
               (
                 ~background as _=?,

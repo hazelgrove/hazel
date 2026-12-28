@@ -1,8 +1,5 @@
-/* The type projector shows each type as the inspector does at the same place.
-   The law checks static readings on generated programs with implicit quantifiers
-   hidden. Runtime samples and the setting that reveals quantifiers have their
-   own examples. For reversed binder orders the full inspector message,
-   the projector and the debug sidebar must all show the same distinction. */
+/* Compare both readings with the rendered cursor bar at every expression
+   and pattern, including type argument suggestions and binding links. */
 
 open Alcotest;
 open Haz3lcore;
@@ -62,10 +59,15 @@ let offside = (~globals, ~model, ~dynamics=?, statics) => {
 
 /* Each example picks a variable that occurs once in the requested role. */
 let shown_on = (~show_implicit_quantifiers, ~on_binder=false, x, code) => {
+  /* Lifting a tuple entry also creates a copy with a fresh id. */
+  let term = AtOnce.exp(code);
+  let written = Test_Evaluator_Prelude.written_ids(term);
   let info =
     Test_CursorInspector.(
       find(
-        infos(code),
+        List.filter(term_infos(term), ~f=info =>
+          Id.Set.mem(written, Info.id_of(info))
+        ),
         ~f=
           fun
           | InfoExp({ user_term: { term: Var(y), _ }, _ }) =>
@@ -127,32 +129,7 @@ let reading = (info, model) =>
 /* What is written in a type, including holes drawn as pictures, titles and
    the destination of every link. Observe the destination by clicking. */
 let observe = (globals: Web.Globals.t) => {
-  let jumped = ref([]);
-  let inject_global: Web.Globals.Action.t => Ui_effect.t(unit) =
-    fun
-    | JumpToTileInActiveEditor(site) => {
-        jumped := [site, ...jumped^];
-        Ui_effect.Ignore;
-      }
-    | _ => fail("a type link should only jump to a binding");
-  let jump = link => {
-    jumped := [];
-    H.User_actions.click_on(
-      link,
-      ~extra_event_fields=[
-        (
-          "stopPropagation",
-          Js_of_ocaml.Js.Unsafe.inject(
-            Js_of_ocaml.Js.wrap_callback(() => ()),
-          ),
-        ),
-      ],
-    );
-    switch (jumped^) {
-    | [site] => Id.to_string(site)
-    | _ => fail("expected one jump from a type link")
-    };
-  };
+  let (inject_global, jumps_to) = Test_CursorInspector.binding_links();
   let rec read = (node: H.t) =>
     switch (node) {
     | Text(t) => t
@@ -165,7 +142,8 @@ let observe = (globals: Web.Globals.t) => {
         List.Assoc.find(attributes, "title", ~equal=String.equal)
         |> Option.value_map(~default="", ~f=t => "[" ++ t ++ "]");
       let link =
-        H.has_class(node, ~cls="binding-link") ? "@" ++ jump(node) : "";
+        H.has_class(node, ~cls="binding-link")
+          ? "@" ++ Id.to_string(jumps_to(node)) : "";
       contents ++ title ++ link;
     };
   (
@@ -177,10 +155,13 @@ let observe = (globals: Web.Globals.t) => {
   );
 };
 
+let suggestions =
+  QuickAndSlow.aim(~minimum=50, "examples of a type argument");
+
 /* The first status describes the term. A warning is in a separate line.
    A lifted tuple, if shown, follows the term's types and is not another
    reading of the term as written. */
-let at_cursor = (~globals, info) => {
+let at_cursor = (~globals, read, info) => {
   let bar =
     Web.CursorInspector.view(
       ~globals,
@@ -200,6 +181,8 @@ let at_cursor = (~globals, info) => {
         List.filter(children, ~f=child =>
           H.has_class(child, ~cls="code-box-container")
         );
+      let note =
+        List.find(children, ~f=child => H.has_class(child, ~cls="ci-note"));
       switch (children, info) {
       | ([Text(":"), ..._], _)
       | (
@@ -208,18 +191,22 @@ let at_cursor = (~globals, info) => {
           InfoPat({ cls: Pat(EmptyHole), _ }),
         )
       | (_, InfoExp({ message: Exp(AnaDeferralConsistent(_)), _ })) =>
-        switch (boxes, info) {
+        switch (boxes, note, info) {
+        | ([ty, ..._], Some(note), _) =>
+          QuickAndSlow.reach(suggestions);
+          [read(ty) ++ read(note)];
         | (
             [self, _],
+            None,
             InfoExp({
               label_inference: Some(SingletonLabelInference(_)),
               _,
             }) |
             InfoPat({ label_inference: Some(SingletonLabelInference(_)), _ }),
           ) => [
-            self,
+            read(self),
           ]
-        | _ => boxes
+        | _ => List.map(boxes, ~f=read)
         }
       | _ => []
       };
@@ -260,15 +247,23 @@ let readings_match = (~globals, read, info) => {
   switch (info) {
   | InfoExp({ syn_ty, ana, _ })
   | InfoPat({ syn_ty, ana, _ }) =>
-    switch (at_cursor(~globals, info)) {
-    | [self, expected, ..._] => pair(read(self), read(expected))
-    | [only] =>
-      let text = read(only);
-      pair(text, text);
+    switch (at_cursor(~globals, read, info)) {
+    | [self, expected, ..._] => pair(self, expected)
+    | [only] => pair(only, only)
     | [] =>
       /* An unrestricted hole, a label, or a diagnostic about other
          terms has no type in the bar. Ask its type view about the
          available statics at that place. */
+      switch (Info.cls_of(info), syn_ty.term) {
+      | (Exp(EmptyHole | MultiHole) | Pat(EmptyHole | MultiHole), _)
+      | (_, Label(_)) => ()
+      | _ when Info.is_error(info) => ()
+      | _ =>
+        failf(
+          "missing type in cursor bar for %s",
+          ErrorPrint.term_string_of(info),
+        )
+      };
       let ctx = Info.typ_ctx_of(info);
       let inspect = (~together=?, ty) =>
         Web.CursorInspector.view_type(~globals, ~ctx, ~together?, ty)
@@ -286,6 +281,62 @@ let readings_match = (~globals, read, info) => {
   };
 };
 
+/* Bind a fresh type name and let it escape, be shadowed, or meet a
+   higher-order argument. A misplaced variable can change both the type
+   and the example offered to the programmer. */
+let applications = {
+  QCheck.Gen.(
+    map(
+      ((i, use)) => {
+        let a = "t" ++ Int.to_string(i);
+        let q = "q" ++ Int.to_string(i);
+        let arrow = a ++ " -> " ++ a;
+        let def = "let " ++ q ++ " : " ++ arrow ++ " = fun x -> x in ";
+        let shadow = "type " ++ a ++ " = Int in ";
+        switch (use) {
+        | 0 => def ++ shadow ++ q ++ "(1)"
+        | 1 => def ++ "let t : (f=Int -> Int) = " ++ q ++ " in t"
+        | 2 =>
+          def
+          ++ "let g : "
+          ++ a
+          ++ " -> Int = fun x -> let t : (f="
+          ++ arrow
+          ++ ") = "
+          ++ q
+          ++ " in 1 in g"
+        | 3 =>
+          "let "
+          ++ q
+          ++ " : ("
+          ++ a
+          ++ ", b) -> (b, "
+          ++ a
+          ++ ") = fun (x, y) -> (y, x) in "
+          ++ q
+          ++ "((1,2))"
+        | 4 =>
+          "let "
+          ++ q
+          ++ " : "
+          ++ a
+          ++ " -> ? = ? in "
+          ++ shadow
+          ++ "let t : (f=Int -> (poly "
+          ++ a
+          ++ "' -> "
+          ++ a
+          ++ "')) = "
+          ++ q
+          ++ " in t"
+        | _ => def ++ q ++ "@<Int>(1)"
+        };
+      },
+      pair(int_bound(99), int_bound(5)),
+    )
+  );
+};
+
 let programs = {
   let implicit = (~ill) =>
     QCheck.Gen.map(
@@ -297,6 +348,7 @@ let programs = {
     QCheck.Gen.oneof([
       implicit(~ill=true),
       implicit(~ill=false),
+      applications,
       Programs.gen({
         ...Programs.running,
         shadows: true,
@@ -307,16 +359,51 @@ let programs = {
   );
 };
 
-let projector_shows_what_the_inspector_shows = code => {
-  let (globals, read) = observe(globals);
-  let (map, _) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Int)),
-      Programs.parse(code),
-    );
-  Test_CursorInspector.infos_in(map)
-  |> List.for_all(~f=readings_match(~globals, read));
+let settings = reveal => {
+  ...globals,
+  settings: {
+    ...globals.settings,
+    core: {
+      ...globals.settings.core,
+      show_implicit_quantifiers: reveal,
+    },
+  },
+};
+
+let holes = QuickAndSlow.aim(~minimum=20, "with holes");
+let errors = QuickAndSlow.aim(~minimum=100, "with errors");
+let warnings = QuickAndSlow.aim(~minimum=50, "with warnings");
+let implicit = QuickAndSlow.aim(~minimum=100, "implicitly quantified");
+let aliases = QuickAndSlow.aim(~minimum=50, "with aliases");
+
+let projector_shows_what_the_inspector_shows = ((reveal, program)) => {
+  let (globals, read) = observe(settings(reveal));
+  let (map, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), program);
+  let infos = Test_CursorInspector.infos_in(map);
+  let count = (aim, f) =>
+    if (List.exists(infos, ~f)) {
+      QuickAndSlow.reach(aim);
+    };
+  count(errors, Info.is_error);
+  count(warnings, Info.is_warning);
+  count(
+    holes,
+    fun
+    | InfoExp({ cls: Exp(EmptyHole), _ })
+    | InfoPat({ cls: Pat(EmptyHole), _ }) => true
+    | _ => false,
+  );
+  count(
+    aliases,
+    fun
+    | InfoExp({ cls: Exp(TyAlias), _ }) => true
+    | _ => false,
+  );
+  if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+    QuickAndSlow.reach(implicit);
+  };
+  List.for_all(infos, ~f=readings_match(~globals, read));
 };
 
 let debug_fields = (~inject_global, info) => {
@@ -529,6 +616,16 @@ let tests = (
       "⇒Int -> Int",
     ),
     shows("let q = fun (x : Int) -> x in q(1)", "⇒Int -> Int"),
+    shows(
+      ~show_implicit_quantifiers=false,
+      "let q : a -> a = fun x -> x in q(1)",
+      "⇒a -> a; needs a type argument, e.g. q@<Int>",
+    ),
+    shows(
+      ~show_implicit_quantifiers=false,
+      "let q : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = q in t",
+      "⇒a'' -> ?; needs a type argument, e.g. q@<Int>",
+    ),
     test_case(
       "a pattern annotation with no other expectation shows what it declares",
       `Quick,
@@ -696,10 +793,16 @@ let tests = (
   ]
   @ compared_readings
   @ QuickAndSlow.law(
-      ~quick=1,
+      ~quick=2,
       ~count=1000,
+      ~aims=[holes, errors, warnings, implicit, aliases, suggestions],
+      ~slow_cases=QCheck.pair(QCheck.bool, programs),
       "projector_shows_what_the_inspector_shows",
-      programs,
-      projector_shows_what_the_inspector_shows,
+      QCheck.pair(QCheck.bool, QCheck.make(~print=Fn.id, applications)),
+      ((reveal, code)) =>
+      projector_shows_what_the_inspector_shows((
+        reveal,
+        Programs.parse(code),
+      ))
     ),
 );

@@ -533,15 +533,28 @@ let mk_view =
             };
           | a => inject(handle(idx, p.kind, a))
           },
-        view_typ: (~against=?, ~of_constructor=?, ~together=?, ~ctx, typ) =>
-          CodeViewable.view_linked_typ(
-            ~globals,
-            ~against?,
-            ~of_constructor?,
-            ~together?,
-            ~ctx,
-            typ,
-          ),
+        view_typ:
+          fun
+          | Static(
+              { ctx, suggestion, _ } as readings,
+              { typ, of_constructor },
+            ) => {
+              let view_type =
+                CodeViewable.view_linked_typ(
+                  ~globals,
+                  ~ctx,
+                  ~of_constructor,
+                  ~together=?TypeReadings.together(readings),
+                );
+              switch (suggestion) {
+              | None => [view_type(typ)]
+              | Some(parts) =>
+                MessageView.parts_view(~note_ctx=ctx, ~view_type, parts)
+              };
+            }
+          | Runtime({ ctx, typ, against }) => [
+              CodeViewable.view_linked_typ(~globals, ~ctx, ~against?, typ),
+            ],
         view_seg:
           (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
           flex_code(

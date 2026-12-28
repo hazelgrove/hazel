@@ -3,6 +3,7 @@ open Node;
 open Util.WebUtil;
 open Language;
 open Poly;
+open MessageView;
 module Readings = Haz3lcore.TypeReadings;
 
 let errc = "error";
@@ -27,65 +28,11 @@ let colon_prefix = show_type_colon => show_type_colon ? [text(":")] : [];
 
 let code = (code: string): Node.t => div_c("code", [text(code)]);
 
-/* An inline code name wearing its sort's token color (editor.css's
-   `.code .token.<Sort>`), also inside error messages. */
-let token_view = (cls: string, name: string): Node.t =>
-  span(
-    ~attrs=[clss(["code", "code-name"])],
-    [span(~attrs=[clss(["token", cls])], [text(name)])],
-  );
-
-let label_view = (label: string): Node.t =>
-  token_view("Label", Haz3lcore.Token.quote_label_when_necessary(label));
-
-let member_view = (name: string): Node.t =>
-  token_view("Mod", Haz3lcore.Token.quote_label_when_necessary(name));
-
 let name_list_view = (view: string => Node.t, names: list(string)): Node.t =>
   span(List.intersperse(List.map(~f=view, names), ~sep=text(", ")));
 
 let label_list_view = (labels: list(string)): Node.t =>
   name_list_view(label_view, labels);
-
-/* A type is a piece of the line of its own, as in any message: its `div` would
-   break a `span` around it. */
-let parts_view =
-    (~note_ctx=?, ~view_type: Typ.t => Node.t, parts: list(Message.part))
-    : list(Node.t) => {
-  let is_type: Message.part => bool =
-    fun
-    | Typ(_) => true
-    | Text(_)
-    | Label(_)
-    | Code(_) => false;
-  let part_view: Message.part => Node.t =
-    fun
-    | Text(s) => text(s)
-    | Label(l) => label_view(l)
-    /* Within the line, which code's own `div` would break. */
-    | Code(s) => span_c("code", [text(s)])
-    | Typ(ty) => view_type(ty);
-  parts
-  |> List.group(~break=(a, b) => is_type(a) || is_type(b))
-  |> List.map(
-       ~f=
-         fun
-         | [Message.Typ(_) as part] => part_view(part)
-         | parts => {
-             let attrs =
-               switch (note_ctx) {
-               | None => []
-               | Some(ctx) => [
-                   clss(["ci-note"]),
-                   Attr.title(
-                     Haz3lcore.ErrorPrint.string_of_parts(ctx, parts),
-                   ),
-                 ]
-               };
-             span(~attrs, List.map(parts, ~f=part_view));
-           },
-     );
-};
 
 let invalid_label_view =
     (name: string, expected: list(string)): list(Node.t) =>
@@ -833,7 +780,7 @@ let exp_mark_err_view =
       cls: Cls.t,
       m: Mark.t,
       info: Info.exp,
-      { ctx, lifted_ty, introduced_labels, _ }: Readings.t,
+      { ctx, lifted_ty, introduced_labels, suggestion, _ } as readings: Readings.t,
     ) => {
   let inferred_label = info.inferred_label;
   let view_type = view_type(~globals, ~ctx);
@@ -1070,20 +1017,10 @@ let exp_mark_err_view =
   | DuplicateVar(_, _)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
-  | ExpectationMismatch({ ana, syn, _ }) =>
-    switch (
-      ImplicitQuantification.type_arguments_message(
-        ctx,
-        info.user_term,
-        /* A row of the problems sidebar, which has no colon, stands alone. */
-        ~with_subject=!show_type_colon,
-        ~ana,
-        ~syn,
-      )
-    ) {
+  | ExpectationMismatch(_) =>
+    switch (suggestion) {
     | Some(parts) =>
-      let view_type =
-        view_type(~together=[syn, ...Option.to_list(lifted_ty)]);
+      let view_type = view_type(~together=?Readings.together(readings));
       div_err(
         colon_prefix(show_type_colon)
         @ parts_view(
@@ -1101,7 +1038,7 @@ let exp_mark_err_view =
 
 let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
   let cls = info.cls;
-  let readings = Readings.exp(info);
+  let readings = Readings.exp(~with_subject=!show_type_colon, info);
   switch (readings.mark) {
   | Some(m) =>
     exp_mark_err_view(~globals, ~show_type_colon, cls, m, info, readings)

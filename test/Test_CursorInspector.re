@@ -103,20 +103,14 @@ let statuses = (~inject_global, ~display_warnings=?, info: Info.t) =>
 let view_of = (~inject_global, info) =>
   List.hd_exn(statuses(~inject_global, info));
 
-/* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it, and the click must go no further than the link:
-   the view is also shown inside things that are themselves clicked. */
-let inspect = (~render=view_of, info: Info.t): list(token) => {
+/* A link in a type can also be inside a clickable projector or a
+   Problems row. Follow it to its target and check that the click stops. */
+let binding_links = (~check_pointer=false, ()) => {
   let injected = ref([]);
-  let view =
-    render(
-      ~inject_global=
-        action => {
-          injected := [action, ...injected^];
-          Ui_effect.Ignore;
-        },
-      info,
-    );
+  let inject_global = (action: Web.Globals.Action.t) => {
+    injected := [action, ...injected^];
+    Ui_effect.Ignore;
+  };
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
     let stopped = ref(false);
@@ -145,10 +139,12 @@ let inspect = (~render=view_of, info: Info.t): list(token) => {
         stopped^,
       );
     };
-    stops("onpointerdown", 0, true);
-    stops("ondblclick", 0, true);
-    /* The editor opens its context menu on right pointerdown. */
-    stops("onpointerdown", 2, false);
+    if (check_pointer) {
+      stops("onpointerdown", 0, true);
+      stops("ondblclick", 0, true);
+      /* The editor opens its context menu on right pointerdown. */
+      stops("onpointerdown", 2, false);
+    };
     stopped := false;
     H.User_actions.click_on(link, ~extra_event_fields=extra_fields);
     switch (injected^) {
@@ -158,6 +154,13 @@ let inspect = (~render=view_of, info: Info.t): list(token) => {
     | _ => fail("a binding link jumps to one binding")
     };
   };
+  (inject_global, jumps_to);
+};
+
+/* The tokens of the inspector's view of [info], in order. */
+let inspect = (~render=view_of, info: Info.t): list(token) => {
+  let (inject_global, jumps_to) = binding_links(~check_pointer=true, ());
+  let view = render(~inject_global, info);
   let text = node => String.strip(H.inner_text(node));
   let rec go = (~jumps_to as link: option(Id.t), node: H.t): list(token) =>
     switch (node) {

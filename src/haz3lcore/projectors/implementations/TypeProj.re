@@ -47,27 +47,21 @@ module M: Projector = {
   /* If the inspector gives only one reading, both stored modes show
      it. An edit can leave either mode on the term. */
   let static_reading = (model: model, types: TypeReadings.types) => {
-    let self = ({ typ, of_constructor }: TypeReadings.own) => (
-      "⇒",
-      "Self type",
-      of_constructor,
+    let self = (own: TypeReadings.own) => ("⇒", "Self type", own);
+    let plain = (typ): TypeReadings.own => {
       typ,
-    );
-    let expected = typ => ("⇐", "Expected type", false, typ);
+      of_constructor: false,
+    };
+    let expected = typ => ("⇐", "Expected type", plain(typ));
     switch (types) {
     | Self(own) => self(own)
     | Expected(ty) => expected(ty)
     /* The bundled font has no bidirectional double arrow (proj-type.css). */
-    | Equal(ty) => ("↔", "Self type matches expected type", false, ty)
+    | Equal(ty) => ("↔", "Self type matches expected type", plain(ty))
     | Consistent(own, ana) =>
       Poly.equal(model, Expected) ? expected(ana) : self(own)
     | Inconsistent(syn, ana) =>
-      Poly.equal(model, Expected)
-        ? expected(ana)
-        : self({
-            typ: syn,
-            of_constructor: false,
-          })
+      Poly.equal(model, Expected) ? expected(ana) : self(plain(syn))
     };
   };
 
@@ -96,19 +90,12 @@ module M: Projector = {
         readings: TypeReadings.t,
         view_typ: View.typ,
       ) => {
-    let (glyph, description, of_constructor, typ) =
-      static_reading(model, readings.types);
-    let from_statics = () =>
-      view_typ(
-        ~ctx=readings.ctx,
-        ~of_constructor,
-        ~together=?TypeReadings.together(readings),
-        typ,
-      );
+    let (glyph, description, own) = static_reading(model, readings.types);
+    let from_statics = View.Static(readings, own);
     let (glyph, description, cell) =
       switch (model) {
       | Self
-      | Expected => (glyph, description, from_statics())
+      | Expected => (glyph, description, from_statics)
       | Dynamic =>
         let samples =
           Option.value_map(
@@ -124,19 +111,19 @@ module M: Projector = {
           ) {
           /* Compare against the inferred instance even if the declaration is
              what shows. When nothing ran, keep the same names and links. */
-          | Some(dynamic) =>
-            view_typ(
-              ~ctx=Info.typ_ctx_of(statics),
-              ~against=?self_ty(statics),
-              dynamic,
-            )
-          | None => from_statics()
+          | Some(typ) =>
+            View.Runtime({
+              ctx: Info.typ_ctx_of(statics),
+              against: self_ty(statics),
+              typ,
+            })
+          | None => from_statics
           };
         ("⇓", "Dynamic type (from runtime values)", cell);
       };
     [
       mode_view(~local, glyph, description),
-      div(~attrs=[Attr.classes(["type-cell"])], [cell]),
+      div(~attrs=[Attr.classes(["type-cell"])], view_typ(cell)),
     ];
   };
 

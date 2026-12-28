@@ -156,16 +156,17 @@ module View = {
     ) =>
     Node.t;
 
+  /* A static reading needs the other types the inspector shows with
+     it. On a sample, colour what its static type does not account for. */
+  type reading =
+    | Static(TypeReadings.t, TypeReadings.own)
+    | Runtime({
+        ctx: Language.Ctx.t,
+        typ: Language.Typ.t,
+        against: option(Language.Typ.t),
+      });
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type typ =
-    (
-      ~against: Language.Typ.t=?,
-      ~of_constructor: bool=?,
-      ~together: list(Language.Typ.t)=?,
-      ~ctx: Language.Ctx.t,
-      Language.Typ.t
-    ) =>
-    Virtual_dom.Vdom.Node.t;
+  type typ = reading => list(Virtual_dom.Vdom.Node.t);
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
@@ -178,9 +179,6 @@ module View = {
     /* Creates a non-interactive embedded syntax view,
      * provided here to address a dependency cycle */
     view_seg: seg,
-    /* Read names among the types compared [together]. For a runtime
-       reading, colour what [against]
-       (the static type) does not account for. */
     view_typ: typ,
     /* Parent editor context on the projector */
     status,
