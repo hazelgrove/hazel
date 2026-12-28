@@ -592,9 +592,15 @@ let gen_shadowing = (~quick): Gen.t(string) => {
                 in_fun,
                 sp("if %s < 1 then 0 else %s(%s - 1) + %s", y, x, y, in_fun),
               ]);
+            /* The parameter can take the field or the whole tuple. */
+            let* label = oneof_list(["x", "y"]);
             oneof_list([
               (x, sp("fun %s -> %s", y, body)),
               (sp("%s : Int -> Int", x), sp("fun %s -> %s", y, body)),
+              (
+                sp("%s : (%s=Int) -> Int", x, label),
+                sp("fun %s -> %s", y, body),
+              ),
               (sp("%s(%s)", x, y), body),
               (sp("%s(%s : %s): Int", x, y, t), body),
             ]);
@@ -645,7 +651,9 @@ let gen_shadowing = (~quick): Gen.t(string) => {
         @ (depth > 0 ? [(1, modul(depth - 1, scope))] : []),
       );
     let* m = oneof_list(["M", "N"]);
-    let* n = int_range(1, 3);
+    /* A quick rename still enters a module and its signature. Keep
+       just one member per level because each use runs the editor again. */
+    let* n = quick ? return(1) : int_range(1, 3);
     let* (members, added) = sequence(n, member, scope);
     /* A signature has the members that are numbers, functions or types. */
     let signature =

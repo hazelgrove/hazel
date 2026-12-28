@@ -623,7 +623,6 @@ let last_use = (before: CachedStatics.t, after) => {
   );
 };
 
-/* Editing a use below an unchanged type declaration keeps its analysis. */
 /* The written parameter owns its uses, highlights and unused warning,
    including when the checker supplies a label around it. */
 let parameter_sites = (binder, use, st: CachedStatics.t) => {
@@ -694,6 +693,7 @@ let parameter = text =>
     },
   );
 
+/* Editing a use below an unchanged type declaration keeps its analysis. */
 let kept_declaration = (before: CachedStatics.t, after: CachedStatics.t) => {
   let id =
     switch (before.term.term) {

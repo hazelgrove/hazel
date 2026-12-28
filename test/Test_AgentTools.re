@@ -16,8 +16,9 @@ let mk_zipper = (code: string): Zipper.t => {
 let analyse = (z: Zipper.t) => {
   let exp = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (map, elab) =
-    Statics.mk(
-      CoreSettings.on,
+    Statics.mk_uncached(
+      ~ana=Statics.syn,
+      ~probe_ids=Id.Map.empty,
       Builtins.ctx_init(Some(Operators.default_mode)),
       exp,
     );
@@ -6139,7 +6140,7 @@ let addressable = (z: Zipper.t, map) => {
                 (
                   id,
                   numbered(1),
-                  Printer.of_segment(~holes="?", segment),
+                  segment,
                   Statics.Map.lookup(pat, map)
                   |> Option.value_map(
                        ~default=[],
@@ -6247,7 +6248,7 @@ let names_bound = (pattern: string): list(string) =>
 /* Reconstruct the proposed spelling independently of whether it was
    accepted. Use the pre-edit binding links even for a name already used
    elsewhere. Test_Rename supplies a separate lexical oracle for the links. */
-let proposed = (~before, ~site, ~old, ~by, z) => {
+let proposed = (~before, ~site, ~old, ~by) => {
   let ids = Statics.Map.ids_referencing_binding(before, site);
   GeneralTreeUtils.map_tiles(
     t =>
@@ -6257,7 +6258,7 @@ let proposed = (~before, ~site, ~old, ~by, z) => {
             form: Tok(by),
           })
         : None,
-    z,
+    _,
   );
 };
 
@@ -6346,6 +6347,26 @@ let new_error = (~mark=_ => true, before, after) =>
     && List.exists(Info.marks_of(data), ~f=mark)
   );
 
+/* The proposed spelling must change whether this parameter matches
+   the field with its name. Read the tuple that would run. */
+let takes_field = (m, site) =>
+  Id.Map.exists(m, ~f=(info: Info.t) =>
+    switch (info) {
+    | InfoPat({ user_term, elab_term: { term: Tuple([entry]), _ }, _ }) =>
+      let p = Pat.strip_wrappers(user_term);
+      switch (p.term) {
+      | Var(name) when Id.equal(Pat.rep_id(p), site) =>
+        Option.equal(
+          String.equal,
+          Some(name),
+          TupleEntry.known_label_name(entry),
+        )
+      | _ => false
+      };
+    | _ => false
+    }
+  );
+
 /* Check the cause as well as the words. Internal failures never
    explain a refused rename. */
 let justified =
@@ -6378,6 +6399,12 @@ let justified =
     || says("a label on a value of unknown type may refer to this member.")
     && in_module(before, site, (is_type, _) => !is_type)
     && hidden_label(before, old, by)
+    || says("a parameter would match a different label.")
+    && !
+         Bool.equal(
+           takes_field(before, site),
+           takes_field(Lazy.force(after), site),
+         )
     || says(Printf.sprintf("a use would refer to another \"%s\".", by))
     && captured()
     || says("a use of it would no longer be in its scope.")
@@ -6484,7 +6511,7 @@ let command_binders = (z, map) => {
           );
         if (Option.equal(Id.equal, site, Some(t.id))) {
           Option.iter(Tile.single_token(t), ~f=x =>
-            found := [(t.id, x, x, x, t.id), ...found^]
+            found := [(t.id, x, [Piece.Tile(t)], x, t.id), ...found^]
           );
         };
         None;
@@ -6494,6 +6521,8 @@ let command_binders = (z, map) => {
   found^;
 };
 
+let pattern_text = segment => Printer.of_segment(~holes="?", segment);
+
 /* A command can address any declaration. The assistant needs a
    writable path and a name in the pattern at that path. */
 let targets = (~command, z, map) =>
@@ -6501,7 +6530,7 @@ let targets = (~command, z, map) =>
     ? command_binders(z, map)
     : List.concat_map(
         addressable(z, map), ~f=((id, path, pattern, bindings)) =>
-        List.filter_map(names_bound(pattern), ~f=x =>
+        List.filter_map(names_bound(pattern_text(pattern)), ~f=x =>
           List.find(bindings, ~f=(b: Binding.t) => String.equal(b.name, x))
           |> Option.map(~f=(b: Binding.t) => (id, path, pattern, x, b.id))
         )
@@ -6604,7 +6633,7 @@ let same_meaning = (~fail, ~old, ~by, ~fresh, initial, result) => {
 
 let new_pattern = (~command, id, z, map) =>
   if (command) {
-    let (_, _, x, _, _) =
+    let (_, _, _, x, _) =
       List.find_exn(command_binders(z, map), ~f=((i, _, _, _, _)) =>
         Id.equal(i, id)
       );
@@ -6614,8 +6643,60 @@ let new_pattern = (~command, id, z, map) =>
       List.find_exn(addressable(z, map), ~f=((i, _, _, _)) =>
         Id.equal(id, i)
       );
-    (path, pattern);
+    (path, pattern_text(pattern));
   };
+
+/* In these programs every resolved written reference names a
+   written binding, including references under inferred labels. */
+let binding_sites_written = (~fail, ~written, before) =>
+  List.for_all(Id.Set.to_list(written), ~f=id =>
+    switch (
+      Option.bind(
+        Statics.Map.lookup(id, before),
+        ~f=Statics.Map.binding_site_of(before),
+      )
+    ) {
+    | Some(site) =>
+      Id.Set.mem(written, site)
+      || fail(
+           "binding site outside editor",
+           Id.to_string(id),
+           Id.to_string(site),
+         )
+    | None => true
+    }
+  );
+
+/* Rename from every written use must give the identical edit, including
+   tile ids, or the identical refusal as rename from the binder. */
+let same_from_uses =
+    (~fail, ~from_uses, ~written, ~before, ~site, ~by, z, outcome) => {
+  let show =
+    fun
+    | Ok(zipper) => render_zipper(zipper)
+    | Error(error) => Action.Failure.show(error);
+  let uses =
+    Statics.Map.ids_referencing_binding(before, site)
+    |> Id.Set.to_list
+    |> List.filter(~f=u => !Id.equal(u, site) && Id.Set.mem(written, u));
+  List.for_all(
+    uses,
+    ~f=id => {
+      let other = Test_Editing.perform_one(Rename(Some(id), by), z);
+      QuickAndSlow.reach(from_uses);
+      switch (outcome, other) {
+      | (Ok(a), Ok(b)) => exact_edit(~command=true, ~fail, z, a, b)
+      | (Error(a), Error(b)) when Action.Failure.equal(a, b) => true
+      | _ =>
+        fail(
+          "rename from use " ++ Id.to_string(id),
+          show(outcome),
+          show(other),
+        )
+      };
+    },
+  );
+};
 
 /* Taking any accepted edit back must be allowed and restore the
    program, even if the first new name was already used elsewhere. */
@@ -6634,6 +6715,8 @@ let rename_keeps_meaning = command => {
   let refused = QuickAndSlow.aim("refusals with evidence");
   let inverse = QuickAndSlow.aim(~minimum=1, "inverses checked");
   let unused = QuickAndSlow.aim(~minimum=1, "unused names accepted");
+  let from_uses = QuickAndSlow.aim(~minimum=1, "renames from uses checked");
+  let aims = [changed, same_name, refused, inverse, unused];
 
   let check = ((code, (binder, name))) => {
     let z = Zipper.unzip(AgentToolResult.segment_of_text(code));
@@ -6643,7 +6726,7 @@ let rename_keeps_meaning = command => {
     if (List.is_empty(choices)) {
       QCheck.Test.fail_report("no addressable binder in " ++ code);
     };
-    let (id, path, pattern, old, site) =
+    let (id, path, pieces, old, site) =
       List.nth_exn(choices, binder mod List.length(choices));
     let (by, fresh) = destination(code, old, name);
     let fail = (what, before, after) =>
@@ -6661,8 +6744,31 @@ let rename_keeps_meaning = command => {
       command
         ? Test_Editing.perform_one(Rename(Some(site), by), z)
         : run_agent_action_on(z, Update(Pattern, path, pattern));
-    let proposal = proposed(~before, ~site, ~old, ~by, z);
-    switch (edit(z, path, by, replace_word(~old, ~by, pattern))) {
+    /* Ask for a change to the binding only. Replacing every matching
+       word would change an unrelated label in its annotation too. */
+    let rename = proposed(~before, ~site, ~old, ~by);
+    let proposal = rename(z);
+    let pattern = pattern_text(pieces);
+    let requested =
+      command ? by : render_zipper(rename(Zipper.unzip(pieces)));
+    let outcome = edit(z, path, by, requested);
+    let consistent =
+      !command
+      || {
+        let written = Id.Set.of_list(Segment.IDs.all(Zipper.zip(z)));
+        binding_sites_written(~fail, ~written, before)
+        && same_from_uses(
+             ~fail,
+             ~from_uses,
+             ~written,
+             ~before,
+             ~site,
+             ~by,
+             z,
+             outcome,
+           );
+      };
+    switch (outcome) {
     | Error(e) =>
       if (!justified(~command, ~before, ~site, ~old, ~by, proposal, e)) {
         fail(
@@ -6672,7 +6778,7 @@ let rename_keeps_meaning = command => {
         );
       };
       QuickAndSlow.reach(refused);
-      true;
+      consistent;
     | Ok(after) =>
       let final = analyse(after);
       let (path', pattern') = new_pattern(~command, id, after, fst(final));
@@ -6701,14 +6807,30 @@ let rename_keeps_meaning = command => {
         QuickAndSlow.reach(unused);
       };
       QuickAndSlow.reach(inverse);
-      holds;
+      consistent && holds;
     };
   };
+
+  let examples =
+    command
+      ? []
+      : [
+        test_case("renaming y preserves the field called y", `Quick, () =>
+          Alcotest.(check(bool))(
+            "binding only",
+            true,
+            check((
+              "let y : (y=Int) -> Int = fun x -> 1 in y",
+              (0, Some(("f", "T", "M"))),
+            )),
+          )
+        ),
+      ];
 
   /* Each proposed rename must be justified by the old and proposed
      programs or preserve spelling, meaning and the inverse edit. */
   QuickAndSlow.law(
-    ~aims=[changed, same_name, refused, inverse, unused],
+    ~aims=command ? [from_uses, ...aims] : aims,
     ~quick=1,
     ~count=100,
     ~slow_cases=arb_rename(~quick=false),
@@ -6716,7 +6838,8 @@ let rename_keeps_meaning = command => {
     ++ " preserves value, type and errors",
     arb_rename(~quick=true),
     check,
-  );
+  )
+  @ examples;
 };
 
 let rename_law_tests = (
