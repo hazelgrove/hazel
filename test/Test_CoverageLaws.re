@@ -864,6 +864,7 @@ let literal_arms_leave_a_fresh_literal = ((ty, arms)) =>
        switch (p.term) {
        | Atom(_) =>
          has_shape_of(ty, p) && !covered(~holes=true, arms, of_example(p))
+       /* A wildcard can witness a gap without naming a fresh literal. */
        | _ => false
        }
      );
