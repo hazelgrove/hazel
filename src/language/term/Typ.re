@@ -5225,14 +5225,26 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
    that it was written by, as in `Tag(m.T)` where `type Tag(a) = Int`. leave_scope runs at the end of
    every scope: for a type that has none, as most do, this saves comparing the
    contexts, which showed in the scaling check. */
-let has_projection: t => bool =
-  somewhere(~in_names=true, ty =>
-    switch (term_of(ty)) {
-    | ProdProjection(_) => true
-    /* No other form is one. */
-    | _ => false
-    }
-  );
+let has_projection: t => bool = {
+  let anywhere =
+    somewhere(~in_names=true, ty =>
+      switch (term_of(ty)) {
+      | ProdProjection(_) => true
+      /* No other form is one. */
+      | _ => false
+      }
+    );
+  ty =>
+    switch (ty.term, ty.annotation.called) {
+    /* These leaves have no parts or arguments. A hole can hold a type. */
+    | (
+        Atom(_) | Unknown(Internal | SynSwitch) | Var(_) | Deferral | Label(_),
+        Names([]),
+      ) =>
+      false
+    | _ => anywhere(ty)
+    };
+};
 
 let leave_scope =
     (~keep: TyVar.t => bool=_ => false, ~inner: Ctx.t, ~outer: Ctx.t, ty: t)

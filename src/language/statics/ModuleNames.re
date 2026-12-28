@@ -28,17 +28,15 @@ let as_matched =
 
 /* [m] has what the parts of [e] were found to be. */
 let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
+  /* Look up a definition only where it can give another name to a
+     module. In a block only the body can do so. */
   let analyzed =
-    switch (StaticsBase.Map.lookup(Exp.rep_id(e), m)) {
-    | Some(InfoExp(info)) => Some(info)
-    | Some(
-        InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
-        InfoSig(_) |
-        InfoMPat(_) |
-        InfoLabel(_) |
-        Secondary(_),
-      )
-    | None => None
+    switch (e.term) {
+    | Var(_)
+    | Constructor(_)
+    | Dot(_)
+    | Tuple(_) => StaticsBase.Map.lookup_exp(Exp.rep_id(e), m)
+    | _ => None
     };
   switch (e.term, analyzed) {
   | (Var(_) | Constructor(_), Some({ ctx, _ })) =>
@@ -190,35 +188,39 @@ let note =
       (def: Exp.t, m_def: StaticsBase.Map.t),
     )
     : Ctx.t => {
-  let is_declared = ((x, _)) =>
-    List.mem(declared, TyVar.written(x), ~equal=String.equal);
-  let is_bound = path =>
-    Typ.long_path_root(path)
-    |> Option.exists(~f=root =>
-         Option.is_some(Ctx.lookup_var_named(ctx, root))
-       );
-  /* A module before those in it, `P` before `P.A`, whatever the order they are
-     bound in: they are named by it. */
-  let paths =
-    paths_of_vars(m_pat, pat, named_by(m_def, def))
-    |> List.filter(~f=Fn.non(is_declared))
-    |> List.stable_sort(~compare=((_, path1), (_, path2)) =>
-         Int.compare(depth(path1), depth(path2))
-       );
-  /* [own]: the paths of modules that are gone, each with the first name bound
-     to it here, which is that of a module of its own. */
-  let (_, notes) =
-    List.fold(paths, ~init=([], []), ~f=((own, notes), (x, path)) =>
-      switch (Ctx.lookup_var_named(scope, x)) {
-      /* What does not fit where it is bound is no module there. */
-      | Some({ typ, _ }) when !Typ.is_module(scope, typ) => (own, notes)
-      | None => (own, notes)
-      | Some({ name, _ }) =>
-        let named = by_name(own, path);
-        is_bound(named) || !Typ.equal(named, path)
-          ? (own, [(name, named), ...notes])
-          : ([(path, Var(name) |> Typ.temp), ...own], notes);
-      }
-    );
-  Ctx.note_modules(notes, scope);
+  switch (named_by(m_def, def)) {
+  | Nothing => scope
+  | (Module(_) | Parts(_)) as names =>
+    let is_declared = ((x, _)) =>
+      List.mem(declared, TyVar.written(x), ~equal=String.equal);
+    let is_bound = path =>
+      Typ.long_path_root(path)
+      |> Option.exists(~f=root =>
+           Option.is_some(Ctx.lookup_var_named(ctx, root))
+         );
+    /* A module before those in it, `P` before `P.A`, whatever the order they are
+       bound in: they are named by it. */
+    let paths =
+      paths_of_vars(m_pat, pat, names)
+      |> List.filter(~f=Fn.non(is_declared))
+      |> List.stable_sort(~compare=((_, path1), (_, path2)) =>
+           Int.compare(depth(path1), depth(path2))
+         );
+    /* [own]: the paths of modules that are gone, each with the first name bound
+       to it here, which is that of a module of its own. */
+    let (_, notes) =
+      List.fold(paths, ~init=([], []), ~f=((own, notes), (x, path)) =>
+        switch (Ctx.lookup_var_named(scope, x)) {
+        /* What does not fit where it is bound is no module there. */
+        | Some({ typ, _ }) when !Typ.is_module(scope, typ) => (own, notes)
+        | None => (own, notes)
+        | Some({ name, _ }) =>
+          let named = by_name(own, path);
+          is_bound(named) || !Typ.equal(named, path)
+            ? (own, [(name, named), ...notes])
+            : ([(path, Var(name) |> Typ.temp), ...own], notes);
+        }
+      );
+    Ctx.note_modules(notes, scope);
+  };
 };

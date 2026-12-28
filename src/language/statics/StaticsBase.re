@@ -1377,121 +1377,132 @@ let without_modules = (): ((~level: int, Typ.t) => Typ.t) => {
    cast is not one that `ascribe` inserted, as a written `: ?` does not repeat it. */
 let at_unknown =
     (ctx: Ctx.t, ~ana: Typ.t, d: Exp.t, ty: Typ.t): option((Typ.t, Exp.t)) => {
-  let without_modules = without_modules();
-  let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
-  /* Both normalized. None if it stays as it is. [visits]: those of this level. */
-  let rec go = (~visits, ~level, ~ana, ty) =>
-    TypWalk.visit_pair(visits, ty, ana, () =>
-      Typ.knows_a_module(ty) ? within(~visits, ~level, ~ana, ty) : None
-    )
-  and within = (~visits, ~level, ~ana, ty) => {
-    let go_with = (~visits) => go(~visits, ~level);
-    let go = go(~visits, ~level);
-    switch (
-      Typ.term_of(Typ.strip_wrappers(ty)),
-      Typ.term_of(Typ.strip_wrappers(ana)),
-    ) {
-    | (_, Unknown(SynSwitch)) => None
-    | (_, Unknown(_)) => Some(without_modules(~level, ty))
-    | (Arrow(ty_in, ty), Arrow(_, ana)) =>
-      go(~ana, ty) |> Option.map(~f=ty => Arrow(ty_in, ty) |> Typ.temp)
-    | (List(ty), List(ana)) =>
-      go(~ana, ty) |> Option.map(~f=ty => List(ty) |> Typ.temp)
-    | (Prod(tys), Prod(anas))
-        when
-          List.length(tys) == List.length(anas)
-          && (
-            switch (
-              TupleEntry.line_up_all(
-                List.map(tys, ~f=Typ.label_claim),
-                List.map(anas, ~f=Typ.label_claim),
-              )
-            ) {
-            | Fit(_) => true
-            | MayFit(_)
-            | Misfit => false
-            }
-          ) =>
-      let changed =
-        List.map2_exn(tys, anas, ~f=(entry, ana) =>
-          go(~ana=TupleEntry.value(ana), TupleEntry.value(entry))
-        );
-      List.exists(changed, ~f=Option.is_some)
-        ? Some(
-            Prod(
-              TupleEntry.close_types_as(
-                tys,
-                List.map2_exn(tys, changed, ~f=(entry, ty) =>
-                  Option.value_map(ty, ~default=entry, ~f=ty =>
-                    TupleEntry.map(_ => ty, entry)
-                  )
-                ),
-              ),
-            )
-            |> Typ.temp,
-          )
-        : None;
-    | (Sig(s), Sig(ana)) =>
-      let anas = Typ.sig_members(ana);
-      let items = Typ.resolved_items(s);
-      let changed =
-        Sig.map_values(items, ~f=(x, ty) =>
-          Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
-        );
-      List.equal(phys_equal, items, changed)
-        ? None : Some(Sig(Closed(ClosedSig.of_items(changed))) |> Typ.temp);
-    | (Poly(tp, ty), Poly(tp', ana)) =>
-      switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
-      | Some((tp, ty, ana)) =>
-        go_with(~visits=TypWalk.under(TPat.tyvars_of(tp), visits), ~ana, ty)
-        |> Option.map(~f=ty => Poly(tp, ty) |> Typ.temp)
-      | None => None
-      }
-    | (Sum(sm), Sum(ana_sm)) =>
-      let ana_has_hole = ConstructorMap.has_bad_entry(ana_sm);
-      let changed =
-        List.map(
-          sm,
-          ~f=
-            fun
-            | ConstructorMap.Variant(c, ann, Some(ty)) => {
-                let ana_ty =
-                  switch (ConstructorMap.get_entry(c, ana_sm)) {
-                  | Some(Some(ana_ty)) => Some(ana_ty)
-                  | Some(None) => None
-                  | None => ana_has_hole ? Some(unknown) : None
-                  };
-                let ty' = Option.bind(ana_ty, ~f=ana => go(~ana, ty));
-                (
-                  Option.is_some(ty'),
-                  ConstructorMap.Variant(
-                    c,
-                    ann,
-                    Some(Option.value(ty', ~default=ty)),
-                  ),
-                );
+  /* No cast for synthesis or a scalar. Do this before building the
+     tables for a walk, since this is asked at every expression. */
+  switch (ana.term, ty.term) {
+  | (Unknown(SynSwitch), _)
+  | (_, Atom(_) | Unknown(Internal | SynSwitch) | Label(_) | Deferral) =>
+    None
+  | _
+      when
+        !holds_of_definitions(ctx, ~holds=Typ.knows_a_module, ty)
+        || !holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana) =>
+    None
+  | _ =>
+    let without_modules = without_modules();
+    let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
+    /* Both normalized. None if it stays as it is. [visits]: those of this level. */
+    let rec go = (~visits, ~level, ~ana, ty) =>
+      TypWalk.visit_pair(visits, ty, ana, () =>
+        Typ.knows_a_module(ty) ? within(~visits, ~level, ~ana, ty) : None
+      )
+    and within = (~visits, ~level, ~ana, ty) => {
+      let go_with = (~visits) => go(~visits, ~level);
+      let go = go(~visits, ~level);
+      switch (
+        Typ.term_of(Typ.strip_wrappers(ty)),
+        Typ.term_of(Typ.strip_wrappers(ana)),
+      ) {
+      | (_, Unknown(SynSwitch)) => None
+      | (_, Unknown(_)) => Some(without_modules(~level, ty))
+      | (Arrow(ty_in, ty), Arrow(_, ana)) =>
+        go(~ana, ty) |> Option.map(~f=ty => Arrow(ty_in, ty) |> Typ.temp)
+      | (List(ty), List(ana)) =>
+        go(~ana, ty) |> Option.map(~f=ty => List(ty) |> Typ.temp)
+      | (Prod(tys), Prod(anas))
+          when
+            List.length(tys) == List.length(anas)
+            && (
+              switch (
+                TupleEntry.line_up_all(
+                  List.map(tys, ~f=Typ.label_claim),
+                  List.map(anas, ~f=Typ.label_claim),
+                )
+              ) {
+              | Fit(_) => true
+              | MayFit(_)
+              | Misfit => false
               }
-            | ConstructorMap.Variant(_, _, None) as v => (false, v)
-            | ConstructorMap.BadEntry(ty) as entry =>
-              switch (ana_has_hole ? go(~ana=unknown, ty) : None) {
-              | Some(ty') => (true, ConstructorMap.BadEntry(ty'))
-              | None => (false, entry)
-              },
-        );
-      List.exists(changed, ~f=fst)
-        ? Some(Sum(List.map(changed, ~f=snd)) |> Typ.temp) : None;
-    /* Two types of any other forms do not show that a module goes where [ana] has
-       a `?`, and a module that does not must not wait: recursive types, and
-       tuples whose entries are not lined up yet. */
-    | _ => None
+            ) =>
+        let changed =
+          List.map2_exn(tys, anas, ~f=(entry, ana) =>
+            go(~ana=TupleEntry.value(ana), TupleEntry.value(entry))
+          );
+        List.exists(changed, ~f=Option.is_some)
+          ? Some(
+              Prod(
+                TupleEntry.close_types_as(
+                  tys,
+                  List.map2_exn(tys, changed, ~f=(entry, ty) =>
+                    Option.value_map(ty, ~default=entry, ~f=ty =>
+                      TupleEntry.map(_ => ty, entry)
+                    )
+                  ),
+                ),
+              )
+              |> Typ.temp,
+            )
+          : None;
+      | (Sig(s), Sig(ana)) =>
+        let anas = Typ.sig_members(ana);
+        let items = Typ.resolved_items(s);
+        let changed =
+          Sig.map_values(items, ~f=(x, ty) =>
+            Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
+          );
+        List.equal(phys_equal, items, changed)
+          ? None
+          : Some(Sig(Closed(ClosedSig.of_items(changed))) |> Typ.temp);
+      | (Poly(tp, ty), Poly(tp', ana)) =>
+        switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
+        | Some((tp, ty, ana)) =>
+          go_with(
+            ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
+            ~ana,
+            ty,
+          )
+          |> Option.map(~f=ty => Poly(tp, ty) |> Typ.temp)
+        | None => None
+        }
+      | (Sum(sm), Sum(ana_sm)) =>
+        let ana_has_hole = ConstructorMap.has_bad_entry(ana_sm);
+        let changed =
+          List.map(
+            sm,
+            ~f=
+              fun
+              | ConstructorMap.Variant(c, ann, Some(ty)) => {
+                  let ana_ty =
+                    switch (ConstructorMap.get_entry(c, ana_sm)) {
+                    | Some(Some(ana_ty)) => Some(ana_ty)
+                    | Some(None) => None
+                    | None => ana_has_hole ? Some(unknown) : None
+                    };
+                  let ty' = Option.bind(ana_ty, ~f=ana => go(~ana, ty));
+                  (
+                    Option.is_some(ty'),
+                    ConstructorMap.Variant(
+                      c,
+                      ann,
+                      Some(Option.value(ty', ~default=ty)),
+                    ),
+                  );
+                }
+              | ConstructorMap.Variant(_, _, None) as v => (false, v)
+              | ConstructorMap.BadEntry(ty) as entry =>
+                switch (ana_has_hole ? go(~ana=unknown, ty) : None) {
+                | Some(ty') => (true, ConstructorMap.BadEntry(ty'))
+                | None => (false, entry)
+                },
+          );
+        List.exists(changed, ~f=fst)
+          ? Some(Sum(List.map(changed, ~f=snd)) |> Typ.temp) : None;
+      /* Two types of any other forms do not show that a module goes where [ana] has
+         a `?`, and a module that does not must not wait: recursive types, and
+         tuples whose entries are not lined up yet. */
+      | _ => None
+      };
     };
-  };
-  /* Most programs have no such module, and are not normalized for this. */
-  if (Typ.is_syn_switch(ana)
-      || !holds_of_definitions(ctx, ~holds=Typ.knows_a_module, ty)
-      || !holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana)) {
-    None;
-  } else {
     let ana = Typ.normalize(ctx, ana);
     let ty = Typ.normalize(ctx, ty);
     List.range(0, module_depth(ty))
