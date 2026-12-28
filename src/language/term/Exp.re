@@ -747,26 +747,64 @@ let rec get_num_of_functions = (e: t) =>
     };
   };
 
-let (replace_all_ids, replace_all_ids_typ) = {
+let (replace_all_ids, replace_all_ids_typ, derive_all_ids) = {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
      keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
      so re-idded results still display faithfully. Secondary and
      shard provenance stay dropped: display of results is
      AutoFormat and the tile-id references are invalidated. */
-  let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    let id =
-      switch (tag.ids) {
-      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
-      | [_, ..._]
-      | [] => Id.mk()
-      };
+  let retag = (next_id, tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    let id = next_id(tag.ids);
     {
       ...IdTagged.IdTag.mk_internal([id]),
       lexeme: tag.lexeme,
       called: tag.called,
     };
   };
-  let f
+  let fresh =
+    retag(
+      fun
+      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+      | [_, ..._]
+      | [] => Id.mk(),
+    );
+  let derive = (~salt) =>
+    retag(
+      fun
+      | [id, ..._] when Id.is_implicit(id) => Id.derive_implicit(~salt, id)
+      | [id, ..._] => Id.derive(~salt, id)
+      | [] => Id.mk(),
+    );
+  let walk = (tag_fn, e) => {
+    let f
+        :
+            'a.
+            (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+            IdTagged.t('a)
+           =
+        (continue, exp) =>
+      {
+        ...exp,
+        annotation: tag_fn(exp.annotation),
+      }
+      |> continue;
+    let fresh_pat = (continue, original) =>
+      Pat.keep_inserted_cast(~original, f(continue, original));
+    map_term(
+      ~f_exp=f,
+      ~f_pat=fresh_pat,
+      ~f_typ=TypWalk.once_in_term(f),
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
+      ~f_label=f,
+      ~f_eq=tag_fn,
+      e,
+    );
+  };
+  let f_fresh
       :
           'a.
           (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
@@ -779,39 +817,27 @@ let (replace_all_ids, replace_all_ids_typ) = {
     }
     |> continue;
   let fresh_pat = (continue, original) =>
-    Pat.keep_inserted_cast(~original, f(continue, original));
+    Pat.keep_inserted_cast(~original, f_fresh(continue, original));
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
      own: a type variable is named by the site that bound it, whatever ids the
      copies of that binder have. */
   (
-    e =>
-      map_term(
-        ~f_exp=f,
-        ~f_pat=fresh_pat,
-        ~f_typ=TypWalk.once_in_term(f),
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=f,
-        ~f_sig=f,
-        ~f_mpat=f,
-        ~f_label=f,
-        ~f_eq=fresh,
-        e,
-      ),
+    walk(fresh),
     ty =>
       Typ.map_term(
-        ~f_exp=f,
+        ~f_exp=f_fresh,
         ~f_pat=fresh_pat,
-        ~f_typ=TypWalk.once(f),
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=f,
-        ~f_sig=f,
-        ~f_mpat=f,
-        ~f_label=f,
+        ~f_typ=TypWalk.once(f_fresh),
+        ~f_tpat=f_fresh,
+        ~f_rul=f_fresh,
+        ~f_mod=f_fresh,
+        ~f_sig=f_fresh,
+        ~f_mpat=f_fresh,
+        ~f_label=f_fresh,
         ~f_eq=fresh,
         ty,
       ),
+    (~salt, e) => walk(derive(~salt), e),
   );
 };
 

@@ -1990,6 +1990,85 @@ let theorem_rename = () => {
     );
   refused(result.historic, result.model.cells.lemmas);
 };
+let theorem_prelude_capture = () => {
+  /* TheoremExerciseMode stitches Prelude twice (before Lemmas, and again
+     stripped of theorems after Lemmas). Renaming Prelude's `a` to `b`
+     must not silently capture `b` in the theorem (which resolved to Lemmas). */
+  let start =
+    TheoremExerciseMode.Model.of_spec(
+      TheoremExercise.blank_spec(~title="test", ~module_name="test"),
+    );
+  let cells: TheoremExerciseMode.Model.cells = {
+    prelude: CellEditor.Model.mk(editor_at_end("let a = 1 in a")),
+    lemmas: CellEditor.Model.mk(editor_at_end("let b = 2 in b")),
+    theorem: CellEditor.Model.mk(editor_at_end("b + 1")),
+  };
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  let model =
+    TheoremExerciseMode.Update.calculate(
+      ~settings=settings.core,
+      ~autoprobe_mode=Off,
+      ~is_edited=true,
+      ~schedule_action=_ => (),
+      {
+        ...start,
+        cells,
+      },
+    );
+  let result =
+    TheoremExerciseMode.Update.update(
+      ~settings={
+        ...settings,
+        instructor_mode: true,
+      },
+      Prelude(submit_rename(model.cells.prelude)),
+      model,
+    );
+  refused(result.historic, result.model.cells.prelude);
+};
+let code_exercise_tests_sync = () => {
+  /* Renaming inside YourTestsTesting shares its zipper with
+     test_validation; test_validation's completion must reflect the rename. */
+  let start = code_exercise();
+  let editors = {
+    ...start.editors,
+    prelude: editor_at_end("0"),
+    your_impl: editor_at_end("0"),
+    your_tests: {
+      ...start.editors.your_tests,
+      tests: editor_at_end("let a = 1 in a"),
+    },
+  };
+  let cells =
+    CodeExercise.stitch_term(editors)
+    |> CodeExercise.map_stitched((_, item: CodeExercise.TermItem.t) =>
+         checked_cell(item.editor, item.term)
+       );
+  let result =
+    CodeExerciseMode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      Editor(YourTestsTesting, submit_rename(cells.user_tests)),
+      {
+        ...start,
+        editors,
+        cells,
+      },
+    );
+  check(bool, "rename succeeded", true, result.historic);
+  let validation_source =
+    Option.value_exn(
+      result.model.cells.test_validation.editor.statics.completion,
+    ).
+      source
+    |> Printer.of_segment(~holes="?", ~refractors=[]);
+  check(
+    string,
+    "test_validation completion uses post-rename zipper",
+    "let b = 1 in b",
+    validation_source,
+  );
+};
 let derivation_rename = () => {
   let start =
     DerivationExerciseMode.Model.of_spec(
@@ -2108,6 +2187,16 @@ let tests = (
   [
     test_case("renaming preserves a tutorial test", `Quick, tutorial_rename),
     test_case("renaming preserves a theorem", `Quick, theorem_rename),
+    test_case(
+      "renaming prelude cannot silently capture theorem binding",
+      `Quick,
+      theorem_prelude_capture,
+    ),
+    test_case(
+      "renaming YourTestsTesting updates test_validation completion",
+      `Quick,
+      code_exercise_tests_sync,
+    ),
     test_case(
       "renaming preserves a derivation setup",
       `Quick,

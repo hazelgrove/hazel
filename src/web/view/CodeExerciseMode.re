@@ -370,8 +370,17 @@ module Update = {
               ...m,
               cells:
                 CodeExercise.map2_stitched(
-                  (_, item: CodeExercise.TermItem.t, c) =>
-                    check(c, item.term),
+                  (p, item: CodeExercise.TermItem.t, c) =>
+                    check(
+                      CellEditor.Model.with_editor(
+                        CodeExercise.main_editor_of_state(
+                          ~selection=p,
+                          m.editors,
+                        ),
+                        c,
+                      ),
+                      item.term,
+                    ),
                   CodeExercise.stitch_term(m.editors),
                   m.cells,
                 ),
