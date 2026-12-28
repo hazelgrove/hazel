@@ -1340,7 +1340,7 @@ let place_of = (~index, z: t): place => {
    unfinished as long as a form lacks a delimiter, or two operands an operator: the
    `->` of `fu x -> x` waits for the `n`, and the `let` of `xlet y = 1` for a space.
    `join` is whether tokens that touch become one. */
-let try_finish = (~join: bool, ~root, z: t) => {
+let finish = (~join: bool, ~root, z: t) => {
   let code = Zipper.zip(z);
   let apart = taken_apart(code);
   let is_probed = id => !join || Zipper.has_manual(z, id);
@@ -1378,11 +1378,6 @@ let try_finish = (~join: bool, ~root, z: t) => {
            ? Lazy.force(original) : as_program(~root, settled(read))
        );
   (finished, is_changed, original);
-};
-
-let finish = (~join, ~root, z) => {
-  let (finished, changed, _) = try_finish(~join, ~root, z);
-  (finished, changed);
 };
 
 /* Tokens on the level of the caret that an edit let touch, as where a paste ends,
@@ -1656,7 +1651,7 @@ let go = (~was: Segment.t, ~join: bool, ~root, z: t): t => {
       ? flatten_and_repair(~root, z) : repaired;
   };
   let read_or_repair = repair =>
-    switch (try_finish(~join, ~root, z)) {
+    switch (finish(~join, ~root, z)) {
     | (Some(z), _, _) => z
     /* Pasted, `_...x` is a program, as in a file, though it is none if typed. */
     | (None, _, original) when Option.is_some(Lazy.force(original)) => z
