@@ -1,7 +1,5 @@
 open StaticsBase;
 
-// TODO[Matt]: I'm not sure I've gotten elaboration right on here.
-
 type tuple_type = list(TupleEntry.t(Typ.t));
 
 // Constants and helper functions
@@ -246,10 +244,21 @@ let add_builtin_ap =
       ~elab_syn_ty,
       ~marks,
       m,
-    ) =>
+    ) => {
+  /* The result can depend on the arguments. The declared input still
+     applies, for instance the list in group_by_label(?, `a`). */
+  let ctx = fn_info.ctx;
+  let (ty_in, _) = MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty);
+  let (arg, m) =
+    cast_in_program(
+      ascribe_argument(ctx, ty_in),
+      arg_info.elab_term,
+      arg_info.elab_syn_ty,
+      m,
+    );
   S.add(
     ~elab_term={
-      term: Ap(Forward, fn_info.elab_term, arg_info.elab_term),
+      term: Ap(Forward, fn_info.elab_term, arg),
       annotation,
     },
     ~casts?,
@@ -263,6 +272,7 @@ let add_builtin_ap =
       ]),
     m,
   );
+};
 
 /* The arguments' elaborations, given the arguments, those after the first
    being labels. A malformed label stays malformed: elaborating it can drop
@@ -865,6 +875,14 @@ let custom_statics_deferred_ap =
         m,
       )
     };
+  let (args_elabs, m) =
+    cast_arguments(
+      ctx,
+      List.map(partial.placed, ~f=((field, _)) => TupleEntry.value(field)),
+      args_info,
+      args_elabs,
+      m,
+    );
   let elab_entries =
     TupleEntry.with_values(
       List.map(partial.placed, ~f=snd),

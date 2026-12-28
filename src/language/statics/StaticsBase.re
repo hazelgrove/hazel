@@ -1296,6 +1296,51 @@ let rec ascribe_parts =
 let ascribe_argument = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
   ascribe_parts(~fits=Typ.is_more_precise(ctx), ctx);
 
+/* `cast` applied to `d`, of type `t`: the argument of a function, or an element
+   of a list. `cast` can put its casts inside a tuple or parentheses, so in
+   several places. in_program follows one, so this records them itself. */
+let cast_in_program =
+    (cast: (Exp.t, Typ.t) => Exp.t, d: Exp.t, t: Typ.t, m: Map.t)
+    : (Exp.t, Map.t) => {
+  let rec changed = (d: Exp.t): list(Exp.t) =>
+    switch (d.term) {
+    | Parens(inner)
+    | Projector(_, inner) => [d, ...changed(inner)]
+    | Tuple(es) => [
+        d,
+        ...List.concat_map(es, ~f=e => changed(TupleEntry.value(e))),
+      ]
+    /* ascribe_parts goes into these only: any other term is as it was, or has
+       the cast around it. */
+    | _ => []
+    };
+  let casted = cast(d, t);
+  (casted, phys_equal(casted, d) ? m : record_program(changed(casted), m));
+};
+
+/* A deferred application passes the supplied arguments on just as
+   an ordinary application does. Cast them now, leaving its slots open. */
+let cast_arguments = (ctx, ty_ins, infos, elabs, m) => {
+  let (m, elabs) =
+    List.fold_map(
+      List.zip_exn(elabs, List.zip_exn(infos, ty_ins)),
+      ~init=m,
+      ~f=(m, (elab, (arg: Info.exp, ty_in))) => {
+        let (elab, m) =
+          Exp.is_deferral(arg.user_term)
+            ? (elab, m)
+            : cast_in_program(
+                ascribe_argument(ctx, ty_in),
+                elab,
+                arg.elab_syn_ty,
+                m,
+              );
+        (m, elab);
+      },
+    );
+  (elabs, m);
+};
+
 /* For what goes into a list of `ty`, or into a constructor that takes a `ty`:
    only what is of that very type fits, as a list says of its elements what they
    are, and a constructor of its argument. */
@@ -1377,12 +1422,16 @@ let rec without_idle_types = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): Pat.t => {
   | (Projector(data, p), _) => Projector(data, go(ty, p)) |> rewrap
   | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
     Tuple(
-      List.map2_exn(ps, tys, ~f=(p, ty) =>
+      List.map2_exn(ps, tys, ~f=(p, ty)
         /* The entry in this position supplies no type to a name whose
            label it cannot have. Keep the name's own annotation then. */
-        TupleEntry.may_line_up(TupleEntry.term_claim(p), Typ.label_claim(ty))
-          ? TupleEntry.map(go(TupleEntry.value(ty)), p) : p
-      ),
+        =>
+          TupleEntry.may_line_up(
+            TupleEntry.term_claim(p),
+            Typ.label_claim(ty),
+          )
+            ? TupleEntry.map(go(TupleEntry.value(ty)), p) : p
+        ),
     )
     |> rewrap
   /* A type on a part of anything else stays there. It is always right to leave

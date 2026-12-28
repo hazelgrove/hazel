@@ -106,6 +106,11 @@ let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_argument: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_argument_of: (Ctx.t, ~fn: Exp.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_element: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
+let cast_in_program:
+  ((Exp.t, Typ.t) => Exp.t, Exp.t, Typ.t, Map.t) => (Exp.t, Map.t);
+let cast_arguments:
+  (Ctx.t, list(Typ.t), list(Info.exp), list(Exp.t), Map.t) =>
+  (list(Exp.t), Map.t);
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;

@@ -1208,6 +1208,11 @@ let tests = (
     ),
     holds_of("omit_labels(((a=1,?=true):?),`b`)"),
     holds_of("omit_labels((a=1,?=true),`a`)"),
+    holds_of("group_by_label(?,`a`)"),
+    holds_of("group_by_label(5,`a`)"),
+    holds_of("group_by_label()"),
+    holds_of("group_by_label((1:?),_)(`a`)"),
+    holds_of({|let t : ? = [(a="x",b=2)] in group_by_label(t,`a`)|}),
     ...List.append(law(~original=true), law(~original=false)),
   ],
 );

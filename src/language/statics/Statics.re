@@ -94,28 +94,6 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   );
 };
 
-/* `cast` applied to `d`, of type `t`: the argument of a function, or an element
-   of a list. `cast` can put its casts inside a tuple or parentheses, so in
-   several places. in_program follows one, so this records them itself. */
-let cast_in_program =
-    (cast: (Exp.t, Typ.t) => Exp.t, d: Exp.t, t: Typ.t, m: Map.t)
-    : (Exp.t, Map.t) => {
-  let rec changed = (d: Exp.t): list(Exp.t) =>
-    switch (d.term) {
-    | Parens(inner)
-    | Projector(_, inner) => [d, ...changed(inner)]
-    | Tuple(es) => [
-        d,
-        ...List.concat_map(es, ~f=e => changed(TupleEntry.value(e))),
-      ]
-    /* ascribe_parts goes into these only: any other term is as it was, or has
-       the cast around it. */
-    | _ => []
-    };
-  let casted = cast(d, t);
-  (casted, phys_equal(casted, d) ? m : record_program(changed(casted), m));
-};
-
 /* Does the pattern name a field the type leaves open? A written label
    hole (?=1, b=2) must stay on the value. */
 let names_open_field = (ctx, ps, ty) => {
@@ -2601,23 +2579,8 @@ and uexp_to_info_map_core =
             let ty_ins = List.map(fields, ~f=TupleEntry.value);
             let ((args_infos, args_elabs), m) =
               map_m_go(m, ty_ins, arg_values);
-            let (m, args_elabs) =
-              List.fold_map(
-                List.zip_exn(args_elabs, List.zip_exn(args_infos, ty_ins)),
-                ~init=m,
-                ~f=(m, (elab, (arg: Info.exp, ty_in))) => {
-                  let (elab, m) =
-                    Option.is_some(Exp.deferral_number(arg.user_term))
-                      ? (elab, m)
-                      : cast_in_program(
-                          ascribe_argument(ctx, ty_in),
-                          elab,
-                          arg.elab_syn_ty,
-                          m,
-                        );
-                  (m, elab);
-                },
-              );
+            let (args_elabs, m) =
+              cast_arguments(ctx, ty_ins, args_infos, args_elabs, m);
             let arg_co_ctx =
               CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
             let arg_probe_targets =
