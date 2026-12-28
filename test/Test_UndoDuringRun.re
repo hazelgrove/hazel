@@ -365,19 +365,21 @@ let sessions = (~short=false, ()) => {
   );
 };
 
-let local_check = (page, editor: CodeWithStatics.Model.t) =>
+let check_source = (h: History.Model.t, editor: CodeWithStatics.Model.t) =>
   Haz3lcore.CachedStatics.init(
-    ~settings=history(page).current.globals.settings.core,
+    ~settings=h.current.globals.settings.core,
     ~is_dynamic_term=false,
     ~root=editor.editor.root,
     ~stitch=Fn.id,
     editor.editor.state.zipper,
   );
 
+let local_check = (page, editor) => check_source(history(page), editor);
+
 /* Check the marks and the inspector against a check of the actual zipper. */
-let check_slide = (page, editor: CodeWithStatics.Model.t, ~settled) => {
+let check_slide = (h, editor: CodeWithStatics.Model.t, ~settled) => {
   open Haz3lcore;
-  let fresh = local_check(page, editor);
+  let fresh = check_source(h, editor);
   if (CachedStatics.outdated(editor.statics)) {
     if (settled) {
       fail("a slide never received its check");
@@ -459,7 +461,8 @@ let check_cells = (page, ~seen, ~settled) => {
       let slide =
         Poly.equal(WorkerClient.slide_mode^, Slides) && String.is_empty(key);
       let current =
-        slide ? check_slide(page, editor, ~settled) : editor.statics;
+        slide
+          ? check_slide(history(page), editor, ~settled) : editor.statics;
       check_progress(editor.statics, result, ~evaluates);
       switch (EvalResult.Model.get_value(result)) {
       | Some(_) when !evaluates =>
@@ -852,9 +855,24 @@ let key_name = (key: CodeEditable.Update.t) =>
   | _ => CodeEditable.Update.show(key)
   };
 
+/* The tasks in these rows require a check, even if the input gate
+   forgets to ask for one. A later Tab may also put down a piece. */
+let requires_check = (~task, ~first_tab, key: CodeEditable.Update.t) =>
+  switch (key) {
+  | RenameField(Open(_) | Submit(_))
+  | Perform(Select(Term(Current)) | Introduce | Probe(_) | Move(Goal(_))) =>
+    true
+  | TAB =>
+    let completion = (task == 0 || task == 10) && first_tab^;
+    first_tab := false;
+    completion;
+  | Perform(Insert(" ")) => task == 5
+  | _ => false
+  };
+
 /* Compare each logged input with the immediate page, including its
    program and caret before application. Settings can overtake a wait. */
-let record_input = (trace, h: History.Model.t, action) => {
+let record_input = (~task, ~first_tab, trace, h: History.Model.t, action) => {
   open Haz3lcore;
   let model = Page.Update.get_editor(h.current);
   let z = model.editor.state.zipper;
@@ -884,9 +902,14 @@ let record_input = (trace, h: History.Model.t, action) => {
   switch (input_key(action)) {
   | Some(key) =>
     if (Poly.equal(WorkerClient.slide_mode^, Slides)
-        && CodeEditable.Update.reads_statics(key, model)
-        && CachedStatics.outdated(model.statics)) {
-      fail("command before the matching check: " ++ key_name(key));
+        && (
+          requires_check(~task, ~first_tab, key)
+          || CodeEditable.Update.reads_statics(key, model)
+        )) {
+      if (model.statics.check_failed || CachedStatics.outdated(model.statics)) {
+        fail("command before the matching check: " ++ key_name(key));
+      };
+      ignore(check_slide(h, model, ~settled=true));
     };
     remember(key_name(key));
   | None =>
@@ -1020,7 +1043,7 @@ let ordered = ((which, keys, deliveries)) => {
           with_page(
             ~order,
             ~dispatch,
-            ~record=record_input(trace),
+            ~record=record_input(~task=which, ~first_tab=ref(true), trace),
             (page, ~run as _, ~finish) => {
               let rec drain = budget => {
                 if (budget == 0) {
