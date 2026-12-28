@@ -12,9 +12,14 @@ let contains = (sub: string, s: string): bool =>
   | exception Stdlib.Not_found => false
   };
 
+let probe_samples =
+  Test_DynamicTypInfer.first_probe_samples_and_ctx(
+    ~parse=CorpusUtil.load_at_end(~root=Exp, ~source="value outline"),
+  );
+
 /* The value the first probe in [code] saw first. */
 let value = (code: string): Language.Exp.t =>
-  switch (Test_DynamicTypInfer.first_probe_samples_and_ctx(code)) {
+  switch (probe_samples(code)) {
   | ([s, ..._], _) => s.value
   | ([], _) => failf("no samples in: %s", code)
   };
@@ -531,7 +536,7 @@ let test_drawer_width_floor = () => {
 
 /* Whose width a resize changes, and which width each sample then has. */
 let test_drawer_widths = () =>
-  switch (Test_DynamicTypInfer.first_probe_samples_and_ctx(root_leaf)) {
+  switch (probe_samples(root_leaf)) {
   | ([a, ..._], _) =>
     let b = {
       ...a,
@@ -2937,7 +2942,7 @@ let layout_is_total =
 
 let test_scope = () => {
   let (samples, ctx) =
-    Test_DynamicTypInfer.first_probe_samples_and_ctx(
+    probe_samples(
       "type Local = + A + B in let f = typfun a -> 1 in ^^probe(fun _ -> f@<Local>)",
     );
   let v = List.hd_exn(samples).value;

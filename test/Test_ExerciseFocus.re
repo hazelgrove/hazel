@@ -108,8 +108,9 @@ let open_page =
 /* Every cell of an exercise has this code: a call for each of two samples, and
    a value that the next cell's code can follow. */
 let code = (): Haz3lcore.Zipper.t =>
-  Haz3lcore.Parser.to_zipper(
+  CorpusUtil.load_at_end(
     ~root=Exp,
+    ~source="exercise focus",
     "let f = fun x -> ^^probe(x * 10) in f(1) + f(2)",
   )
   |> Option.value_exn;

@@ -119,17 +119,15 @@ let read = text =>
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
 let print_reads_back_test =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="a type with shadowing equals its print read back",
-      ~count=300,
-      QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
-      ty => {
-        let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
-        Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
-      },
-    ),
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=300,
+    "a type with shadowing equals its print read back",
+    QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
+    ty => {
+      let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
+      Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
+    },
   );
 
 /* The law of `Printed.equal`: two programs are equal exactly when their prints
@@ -940,8 +938,6 @@ let tests = (
             true,
             Printed.equal.exp(read(a), read(b)),
           );
-        let differ = (a, b) =>
-          printing_keeps(a ++ " vs " ++ b, eq => eq.exp(read(a), read(b)));
         same("(`a`=1, 2)", "(a=1, 2)");
         same("x.`a`", "x.a");
         same("fun (`a`=x, y) -> 1", "fun (a=x, y) -> 1");
@@ -953,14 +949,23 @@ let tests = (
             l => "fun (" ++ l ++ "=x, y) -> 1",
             l => "1 : (" ++ l ++ "=Int, Bool)",
           ],
-          ~f=program =>
-          List.iteri(labels, ~f=(i, a) =>
-            List.iteri(labels, ~f=(j, b) =>
-              if (i < j) {
-                differ(program(a), program(b));
-              }
-            )
-          )
+          ~f=program => {
+            let cases =
+              List.map(
+                labels,
+                ~f=l => {
+                  let text = program(l);
+                  (text, read(text));
+                },
+              );
+            List.iteri(cases, ~f=(i, (a, x)) =>
+              List.iteri(cases, ~f=(j, (b, y)) =>
+                if (i < j) {
+                  printing_keeps(a ++ " vs " ++ b, eq => eq.exp(x, y));
+                }
+              )
+            );
+          },
         );
       },
     ),
@@ -1594,7 +1599,6 @@ let tests = (
         },
       )
     ),
-    print_reads_back_test,
-    ...Law.tests @ normal_form_tests,
+    ...print_reads_back_test @ Law.tests @ normal_form_tests,
   ],
 );

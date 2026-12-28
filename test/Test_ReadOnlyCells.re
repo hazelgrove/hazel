@@ -10,7 +10,7 @@ let settings = Settings.Model.init;
 
 /* An editor on [code], with the caret at its end. */
 let editor_at_end = (code: string): Editor.t =>
-  switch (Parser.to_zipper(code, ~root=Exp)) {
+  switch (CorpusUtil.load_at_end(~root=Exp, ~source="read-only cell", code)) {
   | Some(z) =>
     let editor = Editor.Model.mk(z, ~root=Exp);
     switch (

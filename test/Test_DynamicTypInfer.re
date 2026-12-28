@@ -5,8 +5,10 @@ open Language;
 /* Pipeline: parse code with probes → statics → elaborate → evaluate → get samples.
    Returns (samples_by_probe_id, info_map) so tests can exercise
    DynamicTypInfer.dynamic_typ_of_samples with the real program context. */
-let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
-  switch (Parser.to_zipper(~root=Exp, code)) {
+let evaluate_probes =
+    (~parse=s => Parser.to_zipper(~root=Exp, s), code: string)
+    : (Sample.Map.t, Statics.Map.t) => {
+  switch (parse(code)) {
   | None => failf("did not parse: %s", code)
   | Some(z) =>
     let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
@@ -55,8 +57,9 @@ let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
    sampled in. Both are assertions: a program that stopped parsing or stopped
    carrying a probe would otherwise report no samples, and a type met from no
    samples passes the tests that expect None. */
-let first_probe_samples_and_ctx = (code: string): (list(Sample.t), Ctx.t) => {
-  let (probes, info_map) = evaluate_probes(code);
+let first_probe_samples_and_ctx =
+    (~parse=?, code: string): (list(Sample.t), Ctx.t) => {
+  let (probes, info_map) = evaluate_probes(~parse?, code);
   switch (Id.Map.to_alist(probes)) {
   | [] => failf("no probe recorded anything in: %s", code)
   | [(probe_id, samples), ..._] =>

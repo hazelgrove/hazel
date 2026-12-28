@@ -54,7 +54,7 @@ let ephemeral_on_row =
 /* ~unprobed_rows: lines whose probe is suppressed before evaluating. */
 let load = (~unprobed_rows: list(int)=[], code: string): editor => {
   let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
+    switch (CorpusUtil.load_at_end(~root=Exp, ~source="probe focus", code)) {
     | Some(z) => z
     | None => fail("Failed to parse: " ++ code)
     };
@@ -572,7 +572,7 @@ module Live = {
     Web.CodeWithStatics.StaticsDebounce.timer_id := None;
     refresh_waits := false;
     let z =
-      switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
+      switch (CorpusUtil.load_at_end(~root=Exp, ~source="probe focus", code)) {
       | Some(z) => z
       | None => fail("Failed to parse: " ++ code)
       };

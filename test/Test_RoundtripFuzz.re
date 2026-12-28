@@ -251,17 +251,9 @@ let edited =
   (moves @ actions, final);
 };
 
-/* The editor loader restores a trailing hole where a fragment needs
-   one. Keep even a final blank line and start the moves at the end. */
-let load = (~root, src) => {
-  let z =
-    PersistentZipper.parse_text(~root, ~source="random edits", src ++ "\n")
-    |> Option.value_exn;
-  {
-    ...Zipper.unzip(Zipper.zip(z)),
-    refractors: z.refractors,
-  };
-};
+let load = (~root, src) =>
+  CorpusUtil.load_at_end(~root, ~source="random edits", src)
+  |> Option.value_exn;
 
 /* Closed, terminating programs. Compose the body of a function called
    with different arguments, then vary its surroundings independently.

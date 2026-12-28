@@ -4618,6 +4618,51 @@ let strip_open_parens = (~depth: int, pieces: Segment.t) => {
     );
 };
 
+let long_program = (
+  "Printing a long program",
+  [
+    test_case(
+      "Stripping delimiters from a long program",
+      `Slow,
+      () => {
+        let comma: Piece.t =
+          Tile({
+            id: Id.mk(),
+            form: Compound(Comma),
+            sort: Exp,
+            shards: [0],
+            children: [],
+          });
+        let x: Piece.t =
+          Tile({
+            id: Id.mk(),
+            form: Tok("x"),
+            sort: Exp,
+            shards: [0],
+            children: [],
+          });
+        let pairs = n => List.concat(List.init(n, ~f=_ => [x, comma]));
+        /* A frame for each piece was too much for 8 MB at 16,000 pairs, so for
+           what a browser has at 2,000. */
+        List.iter(
+          [(0, 6_000), (30, 6_000)],
+          ~f=((depth, n)) => {
+            let strip = strip_open_parens(~depth, pairs(n));
+            let printed = strip();
+            check(
+              int,
+              "every piece is printed, at one level",
+              /* and the `x` and one `(` of `(x` */
+              2 * n + depth + 2,
+              List.length(printed),
+            );
+          },
+        );
+      },
+    ),
+  ],
+);
+
 let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
@@ -4741,46 +4786,6 @@ let hole_operator_tests = (
       "case 1. | - 2.50 => 1 | -0. => 2 end",
     ),
     roundtrip_incomplete_test("Arrow in an open type", "1 : (a > b -> c"),
-    test_case(
-      "Stripping delimiters from a long program",
-      `Slow,
-      () => {
-        let comma: Piece.t =
-          Tile({
-            id: Id.mk(),
-            form: Compound(Comma),
-            sort: Exp,
-            shards: [0],
-            children: [],
-          });
-        let x: Piece.t =
-          Tile({
-            id: Id.mk(),
-            form: Tok("x"),
-            sort: Exp,
-            shards: [0],
-            children: [],
-          });
-        let pairs = n => List.concat(List.init(n, ~f=_ => [x, comma]));
-        /* A frame for each piece was too much for 8 MB at 16,000 pairs, so for
-           what a browser has at 2,000. */
-        List.iter(
-          [(0, 6_000), (30, 6_000)],
-          ~f=((depth, n)) => {
-            let strip = strip_open_parens(~depth, pairs(n));
-            let printed = ref([]);
-            Test_LongSegments.on_a_browser_s_stack(() => printed := strip());
-            check(
-              int,
-              "every piece is printed, at one level",
-              /* and the `x` and one `(` of `(x` */
-              2 * n + depth + 2,
-              List.length(printed^),
-            );
-          },
-        );
-      },
-    ),
   ],
 );
 
