@@ -812,13 +812,14 @@ let loads_otherwise = (~root: Sort.t, seed: int): option(string) => {
       Broken.program(~loads=true, Stdlib.Random.State.make([|seed|]), ~root),
     );
   let completed = CanonicalCompletion.complete_items(~sort=root);
-  switch (CorpusUtil.parse(~root, src)) {
-  /* loaded by the parser that reads it key by key */
-  | None => None
-  | Some(loaded) =>
-    let typed =
-      MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src));
-    let (typed, loaded) = (completed(typed), completed(loaded));
+  let loaded = CorpusUtil.load_at_end(~root, ~source="load law", src);
+  let typed = Test_TypingOrder.typed_zipper(~root, src);
+  let read = z => completed(MakeTerm.semantic_source(z));
+  switch (typed, loaded) {
+  | (None, _) => Some("could not type " ++ src)
+  | (_, None) => Some("could not load " ++ src)
+  | (Some(typed), Some(loaded)) =>
+    let (typed, loaded) = (read(typed), read(loaded));
     let (term_typed, term_loaded) = (
       term(~root, typed),
       term(~root, loaded),
