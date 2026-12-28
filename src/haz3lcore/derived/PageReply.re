@@ -531,17 +531,17 @@ let answer =
             | None => Some(parent)
             }
           );
-        children
-        @ Option.to_list(parent)
-        /* The inspector stops at the first value of a nested label.
-           A probe follows the entry chain all the way down. */
-        @ Option.to_list(
-            Option.map(
-              Q.optional(Q.entry_value(source, id)),
-              ~f=Any.rep_id,
-            ),
-          )
-        @ [ProbeTargets.entry_to_value(id, source)];
+        /* Keep the intermediate entries too. A type probe follows
+           the chain again on the receiving side. */
+        let entries = ref([]);
+        ignore(
+          ProbeTargets.entry_to_value(
+            ~visit=key => entries := [key, ...entries^],
+            id,
+            source,
+          ),
+        );
+        children @ Option.to_list(parent) @ entries^;
       },
     );
   /* A separator can indicate a term under another of its ids. The
@@ -587,6 +587,15 @@ let answer =
   let targets_of =
     collect(probe_ids @ List.concat(values(params)), id =>
       Some(ProbeTargets.target_subterm_ids(id, source))
+    );
+  /* A type probe on a member requires a type at each of its targets.
+     The target ids suffice for a value probe, but not for this menu row. */
+  let ids =
+    Id.Map.fold(targets_of, ~init=ids, ~f=(~key, ~data, ids) =>
+      switch (Q.optional(Q.lookup(key, source))) {
+      | Some(InfoMod(_)) => data @ ids
+      | _ => ids
+      }
     );
   /* Row layout is local. MultiProbe asks just two type questions of
      candidates in TermData. Send the exceptions to the ordinary case

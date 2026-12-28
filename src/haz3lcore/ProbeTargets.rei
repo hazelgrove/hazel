@@ -1,4 +1,7 @@
-let entry_to_value: (Language.Id.t, PageStatics.t) => Language.Id.t;
+/* The receiver follows every intermediate equality on the way to the value. */
+let entry_to_value:
+  (~visit: Language.Id.t => unit=?, Language.Id.t, PageStatics.t) =>
+  Language.Id.t;
 let indicated: (~info_map: PageStatics.t, Zipper.t) => option(Language.Id.t);
 let target_subterm_ids:
   (~drill_let: bool=?, Language.Id.t, PageStatics.t) => list(Util.Id.t);

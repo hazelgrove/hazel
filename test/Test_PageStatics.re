@@ -1270,6 +1270,16 @@ let projection_answers = (~z, ~request_id, now: Code.Model.t, local, remote) => 
       z,
     );
   require("context menu", Poly.equal(menu(local), menu(remote)));
+  /* The keyboard can also ask at a member without a menu row. */
+  Option.iter(Indicated.index(z), ~f=id =>
+    require(
+      "type probe available at the same piece",
+      Bool.equal(
+        ProbePerform.can_statics(id, local),
+        ProbePerform.can_statics(id, remote),
+      ),
+    )
+  );
   /* Both the selection menu and existing projectors read projections. */
   let same_projection = id =>
     require(
@@ -1481,17 +1491,17 @@ let unfinished_binder = () => {
 };
 
 /* What the page reads of the worker's answer to its own question */
-let answered = z => {
+let answered = (~root=Sort.Exp, z) => {
   let st =
     CachedStatics.init(
       ~settings,
-      ~root=Exp,
+      ~root,
       ~stitch=Fn.id,
       ~is_dynamic_term=false,
       z,
     );
   let reply =
-    PageReply.answer(PageReply.question(Editor.Model.mk(~root=Exp, z)), st);
+    PageReply.answer(PageReply.question(Editor.Model.mk(~root, z)), st);
   let remote =
     PageReply.receive(
       ~request_id=st.revision,
@@ -1502,6 +1512,24 @@ let answered = z => {
       },
     );
   (Q.of_cache(st), Q.of_cache(remote));
+};
+
+/* Type probes must reach the member value through each intervening entry,
+   before a probe has asked for any details at the value itself. */
+let member_probe = () => {
+  let root = Sort.Mod;
+  let offered_at = z => {
+    let id = Option.value_exn(Indicated.index(z));
+    let (local, remote) = answered(~root, z);
+    let offered = source => ProbePerform.can_statics(id, source);
+    Alcotest.(check(bool))("a type probe fits", true, offered(local));
+    Alcotest.(check(bool))("the worker offers it", true, offered(remote));
+  };
+  let key = Test_Editing.act_exn(~root, ~statics=CachedStatics.empty);
+  let slider =
+    key(Test_Editing.caret_at(~root, "let¦ y = 1"), Paste("^^slider(42)"));
+  offered_at(key(slider, Insert("=")));
+  offered_at(Test_Editing.caret_at(~root, "let x =¦ 1"));
 };
 
 let coverage = () => {
@@ -1746,5 +1774,6 @@ let tests = (
       `Quick,
       unfinished_binder,
     ),
+    Alcotest.test_case("type probe on a module member", `Quick, member_probe),
   ],
 );

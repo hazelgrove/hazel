@@ -5,7 +5,8 @@ open Language;
 
 /* A labeled entry of a tuple is no term, so it is never evaluated: at its `=`
  * or its label, a probe is on its value. Any other id is itself. */
-let rec entry_to_value = (id: Id.t, info_map: PageStatics.t): Id.t => {
+let rec entry_to_value =
+        (~visit=_ => (), id: Id.t, info_map: PageStatics.t): Id.t => {
   let value =
     switch (PageStatics.optional(PageStatics.lookup(id, info_map))) {
     | Some(InfoLabel(_)) =>
@@ -16,7 +17,10 @@ let rec entry_to_value = (id: Id.t, info_map: PageStatics.t): Id.t => {
       |> Option.bind(~f=Any.value_at_eq(id))
     };
   switch (value) {
-  | Some(value) => entry_to_value(Any.rep_id(value), info_map)
+  | Some(value) =>
+    let next = Any.rep_id(value);
+    visit(next);
+    entry_to_value(~visit, next, info_map);
   | None => id
   };
 };
