@@ -43,6 +43,7 @@ let own = (unsaid, syn) => {
 let is_label = (ty: Typ.t) =>
   switch (ty.term) {
   | Label(_) => true
+  /* No other form is a label. */
   | _ => false
   };
 
@@ -79,6 +80,7 @@ let common =
 let marked = (mark: Mark.t, syn, ana) =>
   switch (mark) {
   | ExpectationMismatch({ syn, ana, _ }) => Inconsistent(syn, ana)
+  /* Marks other than ExpectationMismatch carry no type pair of their own. */
   | _ when Typ.is_syn(ana) => Self(own(None, syn))
   | _ when Typ.fast_equal(syn, ana) => Equal(syn)
   | _ => Consistent(own(None, syn), ana)
@@ -162,6 +164,7 @@ let exp = (~with_subject=false, info: Info.exp) => {
         ~ana,
         ~syn,
       )
+    /* Only ExpectationMismatch can report a missing type argument. */
     | _ => None
     };
   let lifted_ty = lifted_ty_exp(~m=?mark, info);
@@ -205,7 +208,8 @@ let pat = (info: Info.pat) => {
   let lifted_ty =
     switch (info.label_inference) {
     | Some(SingletonLabelInference(_)) => Some(info.ty)
-    | _ => None
+    | Some(MultiLabelInference(_))
+    | None => None
     };
   let introduced_labels =
     introduced((i: Info.pat) => i.label_inference, info.label_inference);
