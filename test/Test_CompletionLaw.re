@@ -1983,6 +1983,31 @@ let remold_exposes_incomplete = () => {
     [],
     completion(~root=Mod, s3),
   );
+  let z4 =
+    Test_RoundtripFuzz.load(
+      ~root=Mod,
+      "module M = {\n  let x = 1;\n  let y = (2",
+    )
+    |> (z => Test_RoundtripFuzz.position(z, 16))
+    |> (
+      z =>
+        List.fold(
+          [
+            Action.Destruct(Local(Right, ByToken)),
+            Select(Resize(Local(Right, ByChar))),
+            Insert("2"),
+            Insert("\n"),
+          ],
+          ~init=z,
+          ~f=Test_RoundtripFuzz.apply_at(~root=Mod),
+        )
+    );
+  check(
+    list(string),
+    "concave grout before leading space keeps line indent",
+    [],
+    completion(~root=Mod, MakeTerm.semantic_source(z4)),
+  );
 };
 
 let tests = (
