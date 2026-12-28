@@ -642,6 +642,21 @@ f|},
         ),
       )
     ),
+    Alcotest.test_case(
+      "An unlabeled tuple entry that elaborates to a hole leaves its slot open",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "((type x = A in ?), `x`)",
+          "(use Int in ?, 1)",
+          "(_, 1)",
+          "(_, y=y) ... { let h = _ }",
+        ],
+        ~f=src =>
+        check_subexp_synthesis_agrees(parse_exp(src))
+      )
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     qcheck_elab_term_ids_in_user_term_disabled,
