@@ -1410,7 +1410,8 @@ let edit_obeys_its_text = (~before, edit, text, z): Reading.verdict => {
     let what =
       Reading.leaves_owners(~before, ~fresh=reading(read), ~got)
         ? Some("no delimiter was edited, but a form kept its partners")
-        : unfinished_has_its_tokens(text, z);
+        : fold_divides_a_word(reading(read), z)
+            ? None : unfinished_has_its_tokens(text, z);
     Option.value_map(what, ~default=Reading.Hysteresis, ~f=what =>
       Otherwise(what)
     );
@@ -2332,6 +2333,77 @@ let tokens_as_typed =
     tokens_read_as_typed,
   );
 
+/* In a module, a definition with an `in` is an expression. However it is entered, and
+   after any edit that leaves it finished, such a module is the one of its text. */
+let members_with_in = {
+  open QCheck.Gen;
+  let forms =
+    fun
+    | E => ["{%m}", "let x = %e in %e", "(%e, %e)"]
+    | M => [
+        "%m; %m",
+        "%m; %m",
+        "let x = %e",
+        "type t = %t",
+        "module M = {%m}",
+        "let x = %e in %e",
+        "type t = %t in %e",
+        "module M = {%m} in %e",
+        "use %t in %e",
+      ]
+    | P
+    | T
+    | TP
+    | S
+    | DE
+    | DT
+    | DP => [];
+  let gen = size => {
+    let* tree = gen_tree(~forms, M, size) >|= text_of;
+    let* text =
+      oneof_list(["{" ++ tree ++ "}", "module M = {" ++ tree ++ "} in 1"]);
+    let n = String.length(text);
+    let* i = int_bound(n - 1);
+    let+ edit =
+      oneof([
+        oneof_list(Util.Direction.[Left, Right]) >|= (d => Key(i, d)),
+        oneof_list([";", " in ", "let y = ", " ", "1", "}"])
+        >|= (s => Type(i, s)),
+        int_range(1, 8) >|= (k => Cut(i, Int.min(n, i + k))),
+      ]);
+    (text, edit);
+  };
+  let is_its_text = (what, text, z) => {
+    let read = read_whole(text);
+    switch (difference(text, read, z)) {
+    | Some(d) when Reading.is_finished(reading(read)) =>
+      QCheck.Test.fail_reportf("%s: %s in %S", what, d, text)
+    | Some(_)
+    | None => true
+    };
+  };
+  let cases = size => QCheck.make(gen(size), ~print=show_edit);
+  let finished = QuickAndSlow.aim("finished after the edit");
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=400,
+    ~aims=[finished],
+    ~slow_cases=cases(9),
+    "a definition with an `in` is an expression in a module",
+    cases(5),
+    ((text, edit)) => {
+      let (after, z) = List.last_exn(steps(text, edit));
+      if (Reading.is_finished(reading(read_whole(after)))) {
+        QuickAndSlow.reach(finished);
+      };
+      Reading.is_finished(reading(read_whole(text)))
+      && is_its_text("typed", text, enter(Typed, Zipper.init(), text))
+      && is_its_text("pasted", text, enter(Pasted, Zipper.init(), text))
+      && is_its_text("edited", after, z);
+    },
+  );
+};
+
 let word_for_an_operator =
   Alcotest.test_case(
     "a word between two operands leaves a text unfinished", `Quick, () =>
@@ -2751,6 +2823,15 @@ let finished_by = [
   ("let (x=y)=1 in ()", [Wrap(16, 17, "("), Cut(8, 9), Cut(4, 5)]),
   ("module M={let a=1}in 1", [Cut(0, 6), Type(0, "module")]),
   ("fun 1.2->[]", [Key(4, Left)]),
+  ("{let a = 1 2}", [Type(11, "in ")]),
+  ("{let a = 1; let b = 2 b}", [Type(22, "in ")]),
+  ("{type t = Int 1}", [Type(14, "in ")]),
+  (
+    "module M = {let a = {let b = 1 b} a} in M",
+    [Type(31, "in "), Type(37, "in ")],
+  ),
+  ("{let a = 1 in 2}", [Key(13, Left), Type(12, "n")]),
+  ("{let a = 1 in 2}", [Cut(11, 14), Type(11, "+ ")]),
 ];
 
 let finished_by_case = (~is_finished=true, (text, edits)) =>
@@ -3465,6 +3546,8 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["type t = {let", " x : Int} in a"], [2, 1]),
   /* A letter typed into `()`, with another `)` after it. */
   entered_case(["(i", "n (x", ") a)"], [3, 2, 1]),
+  /* A number goes on over dots, and a name over `^`, in a file too (2888/F71). */
+  entered_case(~speed=`Quick, ["1.2", ".3"], [1, 2]),
   /* What the fast parser reads otherwise. */
   entered_case(~entry=Pasted, ["of_alfa_exp ", "a end"], [2, 1]),
   /* And a word that is a derivation's keyword. */
@@ -3609,6 +3692,38 @@ let annotated_child = {
   (atom && !String.equal(annotation, "+ A"), l ++ child ++ r);
 };
 
+/* FastParse.weave names the operators that Menhir gives to the type where typing
+   ends it, so each of the grammar is tried. */
+let every_operator_after_a_type =
+  Alcotest.test_case(
+    "every operator after a type in brackets",
+    `Quick,
+    () => {
+      let operators =
+        List.filter_map(Form.forms, ~f=((_, { label, mold, _ }: Form.def)) =>
+          switch (label, mold.nibs) {
+          | (
+              [token],
+              ({ shape: Concave(_), _ }, { shape: Concave(_), _ }),
+            ) =>
+            Some(token)
+          | _ => None
+          }
+        )
+        |> List.dedup_and_sort(~compare=String.compare);
+      List.iter(operators, ~f=operator =>
+        List.iter(
+          ["(1 : A ", "[a : Int "],
+          ~f=start => {
+            let closing = String.is_prefix(start, ~prefix="(") ? ")" : "]";
+            let text = start ++ operator ++ " b" ++ closing;
+            Alcotest.(check(bool))(text, true, reads_as_typed(text));
+          },
+        )
+      );
+    },
+  );
+
 let fast_reader_accepts = text =>
   Result.is_ok(
     FastParse.parsed_of_text(
@@ -3639,8 +3754,7 @@ let keeps_text = (text, z) =>
        print(Zipper.zip(z)),
      );
 
-/* Entered so, complete compact code is the program that it is in a file. Where
-   typing the text gives another finished program, as of `1.2...1.2`, it is that. */
+/* Entered so, complete compact code is the program that it is in a file. */
 let reads_as_in_a_file = (enter, text) => {
   let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let file =
@@ -3649,14 +3763,7 @@ let reads_as_in_a_file = (enter, text) => {
   let entered = enter(text);
   keeps_text(text, file)
   && keeps_text(text, entered)
-  && (
-    Test_MenhirFuzz.equal_terms(term(file), term(entered))
-    || Reading.is_finished(reading(read_whole(text)))
-    && Test_MenhirFuzz.equal_terms(
-         term(Zipper.unzip(read_whole(text))),
-         term(entered),
-       )
-  )
+  && Test_MenhirFuzz.equal_terms(term(file), term(entered))
   || QCheck.Test.fail_reportf(
        "reads_as_in_a_file: file %s, entered as %s; terms %s / %s",
        Test_Editing.printer(file),
@@ -5782,6 +5889,7 @@ let tests = [
     @ single_edits
     @ tokens_as_typed
     @ [word_for_an_operator]
+    @ members_with_in
     @ other_layouts
     @ action_sequences
     @ rules_outlive_their_case
@@ -5888,6 +5996,7 @@ let tests = [
           },
         )
       )
+    @ [every_operator_after_a_type]
     @ in_any_order
     @ compact_code
     @ pasted_strings

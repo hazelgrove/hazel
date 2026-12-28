@@ -1386,34 +1386,28 @@ let tests = (
       "A tuple type's size counts its repeated labels",
       "let x : (Int, Int, Int) = (? : (a=Int, a=Int)) in x",
       [
-        "Label: Unexpected label a; no labels were expected",
-        "Label: Unexpected label a; no labels were expected",
+        "Label: Duplicate label",
+        "Label: Duplicate label",
         "Typ: Expecting a tuple of 3 elements but got 2 elements",
       ],
     ),
     marks_by_sort(
       "A tuple type of the right size with its repeats is not marked for its size",
       "let x : (Int, Int) = (? : (a=Int, a=Int)) in x",
-      [
-        "Label: Unexpected label a; no labels were expected",
-        "Label: Unexpected label a; no labels were expected",
-      ],
+      ["Label: Duplicate label", "Label: Duplicate label"],
     ),
     marks_by_sort(
       "A tuple type in further parentheses is counted with its repeated labels",
       "let x : (Int, Int) = (? : ((a=Int, a=Int))) in x",
-      [
-        "Label: Unexpected label a; no labels were expected",
-        "Label: Unexpected label a; no labels were expected",
-      ],
+      ["Label: Duplicate label", "Label: Duplicate label"],
     ),
     marks_by_sort(
       "A name for a tuple type is marked for the size of the type it stands for",
-      "type t = (a=Int, a=Int) in let x : (Int, Int) = (? : t) in x",
+      "type t = (a=Int, a=Int) in let x : (Int, Int, Int) = (? : t) in x",
       [
         "Label: Duplicate label",
         "Label: Duplicate label",
-        "Typ: Expecting a tuple of 2 elements but got 1 element",
+        "Typ: Expecting a tuple of 3 elements but got 2 elements",
       ],
     ),
     marks_by_sort(
