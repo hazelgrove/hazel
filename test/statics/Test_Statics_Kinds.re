@@ -1977,6 +1977,18 @@ let tests = (
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
+          "type A(t) = (a=A(A(t).a).b,b=t) in let x : A(Int).a = true in x + 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type B(u) = (x=u,rest=[B(u)]) in type A = (a=B(A.a).x) in let v : A.a = true in v + 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A(t) = (x=rec S -> t,y=A(A(t).y).x) in let v : A(Int).y = true in v + 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
           "type A = (a=(x=A.a.y,y=Int)) in true : A.a.x",
           ["Boolean literal: ExpectationMismatch"],
         ),
