@@ -951,11 +951,10 @@ let tests = (
               }
             );
           switch (info) {
-          | InfoExp({ cls, message, _ } as exp_info) =>
+          | InfoExp(exp_info) =>
             let globals =
               Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
-            let view =
-              Web.CursorInspector.exp_view(~globals, cls, message, exp_info);
+            let view = Web.CursorInspector.exp_view(~globals, exp_info);
             let rendered = H.inner_text(H.unsafe_convert_exn(view));
             check(
               bool,
@@ -1206,8 +1205,8 @@ let tests = (
           );
         let typap_arity_text =
           switch (typap_arity) {
-          | InfoExp({ cls, message, _ } as ie) =>
-            Web.CursorInspector.exp_view(~globals, cls, message, ie)
+          | InfoExp(ie) =>
+            Web.CursorInspector.exp_view(~globals, ie)
             |> H.unsafe_convert_exn
             |> H.inner_text
           /* `f@<Int>` is an expression, so any other info is a failure. */

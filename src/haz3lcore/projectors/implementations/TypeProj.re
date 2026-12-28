@@ -4,16 +4,6 @@ open ProjectorBase;
 open Language;
 open Util;
 
-/* The expectation statics holds a term to, where it holds it to one. A term in
-   synthetic position is held to none: statics writes Unknown(SynSwitch) for the
-   expectation there, and that is the absence of one, not an unknown type. */
-let expected_ty = (info: Info.t): option(Typ.t) =>
-  switch (info) {
-  | InfoExp({ ana, _ })
-  | InfoPat({ ana, _ }) => Typ.is_syn(ana) ? None : Some(ana)
-  | _ => None
-  };
-
 /* The type of what is written: not its elab syn type, which is settled on
    the expected type exactly where the two disagree. */
 let self_ty = (info: Info.t): option(Typ.t) =>
@@ -23,10 +13,12 @@ let self_ty = (info: Info.t): option(Typ.t) =>
   | _ => None
   };
 
-let totalize_ty = (expected_ty: option(Typ.t)): Typ.t =>
-  switch (expected_ty) {
-  | Some(expected_ty) => expected_ty
-  | None => Typ.fresh(Unknown(Internal))
+let readings = (statics: Info.t) =>
+  switch (statics) {
+  | InfoExp(e) => Some(TypeReadings.exp(e))
+  | InfoPat(p) => Some(TypeReadings.pat(p))
+  /* A probe can be put on a hole before its sort is known. */
+  | _ => None
   };
 
 module M: Projector = {
@@ -52,82 +44,30 @@ module M: Projector = {
   let elaborate_syntax = false;
   let focusable = Focusable.non;
 
-  /* Whether the two readings are the same type. Not (==): that compares ids
-     too, and statics builds types with Typ.temp, so two types it built
-     compare equal on the Id.invalid sentinel while a written annotation --
-     carrying its own tokens' ids -- never equals its synthesized twin. An
-     expression with no expectation has nothing to agree with. */
-  let readings_agree = (statics: Info.t): bool =>
-    switch (self_ty(statics), expected_ty(statics)) {
-    | (Some(self), Some(expected)) => Typ.fast_equal(self, expected)
-    | _ => false
-    };
-
-  /* What the cell shows: the model says which reading was asked for, this
-     says which it came to. The dynamic reading carries the static type
-     beside the one runtime supplied, since colouring names the tokens the
-     static type does not account for; None where runtime supplied nothing,
-     which is not the same as its having supplied `?`. */
-  type content =
-    | FromRuntime({
-        dynamic: option(Typ.t),
-        static: Typ.t,
-      })
-    | OfSelf
-    | OfExpected(Typ.t);
-
-  /* The arrow, its tooltip and the content are one decision, so one cascade
-     settles all three and none can drift from the others. */
-  type reading = {
-    glyph: string,
-    description: string,
-    content,
-  };
-
-  let samples_of = (info: info): list(Sample.t) =>
-    Option.value_map(
-      info.dynamics, ~default=[], ~f=(dynamics: Dynamics.Info.t) =>
-      dynamics.samples
+  /* If the inspector gives only one reading, both stored modes show
+     it. An edit can leave either mode on the term. */
+  let static_reading = (model: model, types: TypeReadings.types) => {
+    let self = ({ typ, of_constructor }: TypeReadings.own) => (
+      "⇒",
+      "Self type",
+      of_constructor,
+      typ,
     );
-
-  let reading =
-      (~samples: list(Sample.t), model: model, statics: Info.t): reading => {
-    let self = () => {
-      glyph: "⇒",
-      description: "Self type",
-      content: OfSelf,
-    };
-    switch (model) {
-    | Dynamic => {
-        glyph: "⇓",
-        description: "Dynamic type (from runtime values)",
-        content:
-          FromRuntime({
-            dynamic:
-              DynamicTypInfer.dynamic_typ_of_samples(
-                ~ctx=Info.ctx_of(statics),
-                samples,
-              ),
-            static: totalize_ty(self_ty(statics)),
-          }),
-      }
-    /* ↔ not ⇔: the bundled font has no bidirectional double arrow, and a
-       fallback renders differently per browser (see proj-type.css). */
-    | _ when readings_agree(statics) => {
-        glyph: "↔",
-        description: "Self type matches expected type",
-        content: OfSelf,
-      }
-    | Self => self()
-    | Expected =>
-      switch (expected_ty(statics)) {
-      | None => self()
-      | Some(expected) => {
-          glyph: "⇐",
-          description: "Expected type",
-          content: OfExpected(expected),
-        }
-      }
+    let expected = typ => ("⇐", "Expected type", false, typ);
+    switch (types) {
+    | Self(own) => self(own)
+    | Expected(ty) => expected(ty)
+    /* The bundled font has no bidirectional double arrow (proj-type.css). */
+    | Equal(ty) => ("↔", "Self type matches expected type", false, ty)
+    | Consistent(own, ana) =>
+      Poly.equal(model, Expected) ? expected(ana) : self(own)
+    | Inconsistent(syn, ana) =>
+      Poly.equal(model, Expected)
+        ? expected(ana)
+        : self({
+            typ: syn,
+            of_constructor: false,
+          })
     };
   };
 
@@ -147,38 +87,57 @@ module M: Projector = {
       [text(glyph)],
     );
 
-  let typ_view = (content, ~statics, view_typ: View.typ) => {
-    let ctx = Info.typ_ctx_of(statics);
-    let static_cell = expected => {
-      let unsaid = ConstructorStaticsHelpers.typ_if_unsaid(statics);
-      let self = Option.first_some(unsaid, self_ty(statics));
-      let together =
-        Option.map(
-          Option.both(self, expected_ty(statics)), ~f=((syn, ana)) =>
-          [syn, ana]
-        );
-      switch (expected) {
-      | Some(typ) => view_typ(~ctx, ~together?, typ)
-      | None =>
-        view_typ(
-          ~ctx,
-          ~of_constructor=Option.is_some(unsaid),
-          ~together?,
-          totalize_ty(self),
-        )
+  let typ_view =
+      (
+        ~model,
+        ~local,
+        info: info,
+        statics,
+        readings: TypeReadings.t,
+        view_typ: View.typ,
+      ) => {
+    let (glyph, description, of_constructor, typ) =
+      static_reading(model, readings.types);
+    let from_statics = () =>
+      view_typ(
+        ~ctx=readings.ctx,
+        ~of_constructor,
+        ~together=?TypeReadings.together(readings),
+        typ,
+      );
+    let (glyph, description, cell) =
+      switch (model) {
+      | Self
+      | Expected => (glyph, description, from_statics())
+      | Dynamic =>
+        let samples =
+          Option.value_map(
+            info.dynamics, ~default=[], ~f=(d: Dynamics.Info.t) =>
+            d.samples
+          );
+        let cell =
+          switch (
+            DynamicTypInfer.dynamic_typ_of_samples(
+              ~ctx=Info.ctx_of(statics),
+              samples,
+            )
+          ) {
+          /* Compare against the inferred instance even if the declaration is
+             what shows. When nothing ran, keep the same names and links. */
+          | Some(dynamic) =>
+            view_typ(
+              ~ctx=Info.typ_ctx_of(statics),
+              ~against=?self_ty(statics),
+              dynamic,
+            )
+          | None => from_statics()
+          };
+        ("⇓", "Dynamic type (from runtime values)", cell);
       };
-    };
-    let cell =
-      switch (content) {
-      /* Colour against the inferred instance, even when Self would
-         show the constructor's declaration. */
-      | FromRuntime({ dynamic: Some(typ), static }) =>
-        view_typ(~ctx, ~against=static, typ)
-      | OfExpected(typ) => static_cell(Some(typ))
-      | OfSelf
-      | FromRuntime({ dynamic: None, _ }) => static_cell(None)
-      };
-    div(~attrs=[Attr.classes(["type-cell"])], [cell]);
+    [
+      mode_view(~local, glyph, description),
+      div(~attrs=[Attr.classes(["type-cell"])], [cell]),
+    ];
   };
 
   /* Statics are absent when the user has turned them off, and briefly while
@@ -193,23 +152,13 @@ module M: Projector = {
       [text("unavailable")],
     );
 
-  /* Skip Self when it would show the same ↔ reading as Expected, so every
-     toggle moves to a visually distinct reading. */
-  let update = (model, info, a: action) => {
-    let has_expected =
-      Option.bind(info.statics, ~f=expected_ty) |> Option.is_some;
-    let agree = Option.exists(info.statics, ~f=readings_agree);
-    switch (a, model) {
-    | (ToggleDisplay, Expected) =>
-      if (has_expected && !agree) {
-        Self;
-      } else {
-        Dynamic;
-      }
-    | (ToggleDisplay, Self) => Dynamic
-    | (ToggleDisplay, Dynamic) => if (has_expected) {Expected} else {Self}
+  /* Cycle over just the readings that the inspector distinguishes. */
+  let update = (model, info: info, ToggleDisplay) =>
+    switch (model, Option.bind(info.statics, ~f=readings)) {
+    | (Dynamic, _) => Expected
+    | (Expected, Some({ types: Consistent(_) | Inconsistent(_), _ })) => Self
+    | (Expected | Self, _) => Dynamic
     };
-  };
 
   let placeholder = (_, _) => ProjectorCore.Shape.default;
   let error = (_, _): option(ProjectorBase.error) => None;
@@ -229,12 +178,11 @@ module M: Projector = {
             switch (info.statics) {
             | None => [unavailable_view()]
             | Some(statics) =>
-              let { glyph, description, content } =
-                reading(~samples=samples_of(info), model, statics);
-              [
-                mode_view(~local, glyph, description),
-                typ_view(content, view_typ, ~statics),
-              ];
+              switch (readings(statics)) {
+              | Some(readings) =>
+                typ_view(~model, ~local, info, statics, readings, view_typ)
+              | None => [unavailable_view()]
+              }
             },
           ),
         ),

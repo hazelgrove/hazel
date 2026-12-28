@@ -41,22 +41,10 @@ let mk_globals =
 };
 
 let inspect_exp =
-    (
-      ~show_implicit_quantifiers: bool,
-      ~show_type_colon=?,
-      ~message=?,
-      info: Info.exp,
-    )
+    (~show_implicit_quantifiers: bool, ~show_type_colon=?, info: Info.exp)
     : H.t => {
   let globals = mk_globals(~show_implicit_quantifiers, ());
-  let msg = Option.value(message, ~default=info.message);
-  Web.CursorInspector.exp_view(
-    ~globals,
-    ~show_type_colon?,
-    info.cls,
-    msg,
-    info,
-  )
+  Web.CursorInspector.exp_view(~globals, ~show_type_colon?, info)
   |> H.unsafe_convert_exn;
 };
 
@@ -424,11 +412,9 @@ let tests = (
           Id.Map.fold(
             statics(parse_exp(src)), ~init=[], ~f=(~key as _, ~data, acc) =>
             switch (data) {
-            | InfoPat({ cls: Pat(Constructor), message, _ } as pat) => [
+            | InfoPat({ cls: Pat(Constructor), _ } as pat) => [
                 Web.CursorInspector.pat_view(
                   ~globals=mk_globals(~show_implicit_quantifiers=false, ()),
-                  pat.cls,
-                  message,
                   pat,
                 )
                 |> H.unsafe_convert_exn

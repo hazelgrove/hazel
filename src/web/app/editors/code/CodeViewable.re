@@ -109,10 +109,7 @@ let shown_typ =
   | Poly_left_out(_, typ)
   | Poly_dimmed(_, typ) => typ;
 
-type own_typ = {
-  typ: Language.Typ.t,
-  of_constructor: bool,
-};
+type own_typ = Haz3lcore.TypeReadings.own;
 
 /* Whether the "Implicit quantifiers" setting is on. */
 let shows_polys = (globals: Globals.t): bool =>

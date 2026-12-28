@@ -7,7 +7,6 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
-open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* Render a type projector on one term without editing the program to put it there. */
@@ -61,36 +60,29 @@ let offside = (~globals, ~model, ~dynamics=?, statics) => {
   view;
 };
 
-/* What the type probe shows on the last use of [x] in [code], or on its binder. */
-let shown_on =
-    (~show_implicit_quantifiers, ~on_binder=false, x: string, code: string)
-    : string => {
-  let last_use =
-    Id.Map.fold(
-      statics(parse_exp(code)), ~init=None, ~f=(~key as _, ~data, found) =>
-      switch (data) {
-      | InfoExp({ user_term: { term: Var(y), _ }, _ })
-          when !on_binder && String.equal(x, y) =>
-        Some(data)
-      | InfoPat({ user_term: { term: Var(y), _ }, _ })
-          when on_binder && String.equal(x, y) =>
-        Some(data)
-      /* Only the variable is probed. */
-      | _ => found
-      }
+/* Each example picks a variable that occurs once in the requested role. */
+let shown_on = (~show_implicit_quantifiers, ~on_binder=false, x, code) => {
+  let info =
+    Test_CursorInspector.(
+      find(
+        infos(code),
+        ~f=
+          fun
+          | InfoExp({ user_term: { term: Var(y), _ }, _ }) =>
+            !on_binder && String.equal(x, y)
+          | InfoPat({ user_term: { term: Var(y), _ }, _ }) =>
+            on_binder && String.equal(x, y)
+          | _ => false,
+      )
     );
-  switch (last_use) {
-  | None => failf("no use of %s in: %s", x, code)
-  | Some(info) =>
-    let globals =
-      Test_ImplicitQuantificationDisplay.mk_globals(
-        ~show_implicit_quantifiers,
-        (),
-      );
-    offside(~globals, ~model="Expected", info)
-    |> Test_ContextInspector.text
-    |> String.substr_replace_all(~pattern="\u{200B}", ~with_="");
-  };
+  let globals =
+    Test_ImplicitQuantificationDisplay.mk_globals(
+      ~show_implicit_quantifiers,
+      (),
+    );
+  offside(~globals, ~model="Expected", info)
+  |> Test_ContextInspector.text
+  |> String.substr_replace_all(~pattern="\u{200B}", ~with_="");
 };
 
 let shows = (~show_implicit_quantifiers=true, code: string, expected: string) =>
@@ -132,63 +124,200 @@ let reading = (info, model) =>
   | _ => fail("expected a reading and its type cell")
   };
 
-let same_text =
-    (~of_constructor=false, ~together=?, info, ctx, projected, typ) => {
-  let inspected =
-    Web.CursorInspector.view_type(
-      ~globals,
-      ~ctx,
-      ~of_constructor,
-      ~together?,
-      typ,
-    )
-    |> H.unsafe_convert_exn
-    |> Test_CursorInspector.text_content;
-  String.equal(projected, inspected)
-  || QCheck.Test.fail_reportf(
-       "projector_shows_what_the_inspector_shows at %s: %s vs %s",
-       ErrorPrint.term_string_of(info),
-       projected,
-       inspected,
-     );
+/* What is written in a type, including holes drawn as pictures, titles and
+   the destination of every link. Observe the destination by clicking. */
+let observe = (globals: Web.Globals.t) => {
+  let jumped = ref([]);
+  let inject_global: Web.Globals.Action.t => Ui_effect.t(unit) =
+    fun
+    | JumpToTileInActiveEditor(site) => {
+        jumped := [site, ...jumped^];
+        Ui_effect.Ignore;
+      }
+    | _ => fail("a type link should only jump to a binding");
+  let jump = link => {
+    jumped := [];
+    H.User_actions.click_on(
+      link,
+      ~extra_event_fields=[
+        (
+          "stopPropagation",
+          Js_of_ocaml.Js.Unsafe.inject(
+            Js_of_ocaml.Js.wrap_callback(() => ()),
+          ),
+        ),
+      ],
+    );
+    switch (jumped^) {
+    | [site] => Id.to_string(site)
+    | _ => fail("expected one jump from a type link")
+    };
+  };
+  let rec read = (node: H.t) =>
+    switch (node) {
+    | Text(t) => t
+    | Widget => ""
+    | Element({ attributes, children, _ }) =>
+      let contents =
+        H.has_class(node, ~cls="empty-hole")
+          ? "□" : String.concat(List.map(children, ~f=read));
+      let title =
+        List.Assoc.find(attributes, "title", ~equal=String.equal)
+        |> Option.value_map(~default="", ~f=t => "[" ++ t ++ "]");
+      let link =
+        H.has_class(node, ~cls="binding-link") ? "@" ++ jump(node) : "";
+      contents ++ title ++ link;
+    };
+  (
+    {
+      ...globals,
+      inject_global,
+    },
+    read,
+  );
 };
 
-let readings_match = (info: Info.t) =>
-  switch (info) {
-  | InfoExp({ typ_ctx: ctx, syn_ty, ana, _ })
-  | InfoPat({ ctx, syn_ty, ana, _ }) =>
-    let declaration = ConstructorStaticsHelpers.typ_if_unsaid(info);
-    let self = Option.value(declaration, ~default=syn_ty);
-    let of_constructor = Option.is_some(declaration);
-    let (glyph, text) = reading(info, "Expected");
-    switch (glyph) {
-    | "⇐" =>
-      let together = [self, ana];
-      same_text(~together, info, ctx, text, ana)
-      && same_text(
-           ~of_constructor,
-           ~together,
-           info,
-           ctx,
-           snd(reading(info, "Self")),
-           self,
-         );
-    /* The ↔ reading displays the self type, which can differ in spelling. */
-    | "⇒"
-    | "↔" => same_text(~of_constructor, info, ctx, text, self)
-    | glyph => failf("unexpected static reading %s", glyph)
+/* The first status describes the term. A warning is in a separate line.
+   A lifted tuple, if shown, follows the term's types and is not another
+   reading of the term as written. */
+let at_cursor = (~globals, info) => {
+  let bar =
+    Web.CursorInspector.view(
+      ~globals,
+      {
+        ...Web.Cursor.empty,
+        inspected: Some(info),
+      },
+    )
+    |> H.unsafe_convert_exn;
+  let rec status = (node: H.t) =>
+    switch (node) {
+    | Element({ children: [Element({ children: [nested], _ }), ..._], _ })
+        when H.has_class(nested, ~cls="status") =>
+      status(nested)
+    | Element({ children, _ }) =>
+      let boxes =
+        List.filter(children, ~f=child =>
+          H.has_class(child, ~cls="code-box-container")
+        );
+      switch (children, info) {
+      | ([Text(":"), ..._], _)
+      | (
+          _,
+          InfoExp({ cls: Exp(EmptyHole), _ }) |
+          InfoPat({ cls: Pat(EmptyHole), _ }),
+        )
+      | (_, InfoExp({ message: Exp(AnaDeferralConsistent(_)), _ })) =>
+        switch (boxes, info) {
+        | (
+            [self, _],
+            InfoExp({
+              label_inference: Some(SingletonLabelInference(_)),
+              _,
+            }) |
+            InfoPat({ label_inference: Some(SingletonLabelInference(_)), _ }),
+          ) => [
+            self,
+          ]
+        | _ => boxes
+        }
+      | _ => []
+      };
+    | _ => fail("missing inspector status")
     };
-  /* Only expressions and patterns have type readings. */
+  switch (bar) {
+  | Element({ children: [Element({ children: [_, first, ..._], _ })], _ }) =>
+    status(first)
+  | _ => fail("missing inspector")
+  };
+};
+
+let readings_match = (~globals, read, info) => {
+  let projected = model =>
+    switch (offside(~globals, ~model, info)) {
+    | Element({ children: [mode, cell], _ })
+        when H.has_class(cell, ~cls="type-cell") => (
+        H.inner_text(mode),
+        read(cell),
+      )
+    | _ => fail("missing projector type")
+    };
+  let check_reading = (model, inspected) => {
+    let (glyph, shown) = projected(model);
+    String.equal(shown, inspected)
+    || QCheck.Test.fail_reportf(
+         "%s %s at %s (%s): projector %s vs cursor %s",
+         model,
+         glyph,
+         ErrorPrint.term_string_of(info),
+         Cls.show(Info.cls_of(info)),
+         shown,
+         inspected,
+       );
+  };
+  let pair = (self, expected) =>
+    check_reading("Expected", expected) && check_reading("Self", self);
+  switch (info) {
+  | InfoExp({ syn_ty, ana, _ })
+  | InfoPat({ syn_ty, ana, _ }) =>
+    switch (at_cursor(~globals, info)) {
+    | [self, expected, ..._] => pair(read(self), read(expected))
+    | [only] =>
+      let text = read(only);
+      pair(text, text);
+    | [] =>
+      /* An unrestricted hole, a label, or a diagnostic about other
+         terms has no type in the bar. Ask its type view about the
+         available statics at that place. */
+      let ctx = Info.typ_ctx_of(info);
+      let inspect = (~together=?, ty) =>
+        Web.CursorInspector.view_type(~globals, ~ctx, ~together?, ty)
+        |> H.unsafe_convert_exn
+        |> read;
+      if (Typ.is_syn(ana) || Typ.fast_equal(syn_ty, ana)) {
+        let text = inspect(syn_ty);
+        pair(text, text);
+      } else {
+        let together = [syn_ty, ana];
+        pair(inspect(~together, syn_ty), inspect(~together, ana));
+      };
+    }
   | _ => true
   };
+};
 
-/* At every expression and pattern the projector shows the same type text as the inspector there. */
-let projector_shows_what_the_inspector_shows =
-    (program: Test_ImplicitQuantificationLaws.src) =>
-  Test_ImplicitQuantificationLaws.checked(program.implicit)
-  |> fst
-  |> Test_CursorInspector.infos_in
-  |> List.for_all(~f=readings_match);
+let programs = {
+  let implicit = (~ill) =>
+    QCheck.Gen.map(
+      (p: Test_ImplicitQuantificationLaws.src) => p.implicit,
+      Test_ImplicitQuantificationLaws.gen_program(~ill),
+    );
+  QCheck.make(
+    ~print=Fn.id,
+    QCheck.Gen.oneof([
+      implicit(~ill=true),
+      implicit(~ill=false),
+      Programs.gen({
+        ...Programs.running,
+        shadows: true,
+        stuck: true,
+        size: 3,
+      }),
+    ]),
+  );
+};
+
+let projector_shows_what_the_inspector_shows = code => {
+  let (globals, read) = observe(globals);
+  let (map, _) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      Programs.parse(code),
+    );
+  Test_CursorInspector.infos_in(map)
+  |> List.for_all(~f=readings_match(~globals, read));
+};
 
 let debug_fields = (~inject_global, info) => {
   let settings = globals.settings;
@@ -362,7 +491,7 @@ let tests = (
       "⇒(?, Int)",
     ),
     shows(
-      "module M : { type Pair(a) = (a, Int); let q : Pair(?) } = { let q = (1, 2) } in let q = M.q in q",
+      "module M : { type Pair(a) = (a, Int); let p : Pair(?) } = { let p = (1, 2) } in let q = M.p in q",
       "⇒(?, Int)",
     ),
     shows(
@@ -398,6 +527,53 @@ let tests = (
       ~show_implicit_quantifiers=false,
       "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
       "⇒Int -> Int",
+    ),
+    shows("let q = fun (x : Int) -> x in q(1)", "⇒Int -> Int"),
+    test_case(
+      "a pattern annotation with no other expectation shows what it declares",
+      `Quick,
+      () => {
+        let info =
+          Test_CursorInspector.(
+            find(
+              infos("(fun (x : Int) -> 1) : ? -> Int"),
+              ~f=
+                fun
+                | InfoPat({ cls: Pat(Asc), _ }) => true
+                | _ => false,
+            )
+          );
+        check(
+          string,
+          "annotation",
+          "Int",
+          snd(reading(info, "Expected")) |> Test_CursorInspector.squeeze,
+        );
+      },
+    ),
+    test_case(
+      "an equal constructor type shows the instance named by the inspector",
+      `Quick,
+      () => {
+        let info =
+          Test_CursorInspector.(
+            find(
+              infos("type P(a) = + E + F(a) in (E : P(?))"),
+              ~f=
+                fun
+                | InfoExp({ cls: Exp(Constructor), _ }) => true
+                | _ => false,
+            )
+          );
+        let inspected =
+          Test_CursorInspector.view_of(
+            ~inject_global=_ => Ui_effect.Ignore,
+            info,
+          )
+          |> H.select_first_exn(~selector=".code-box-container")
+          |> Test_CursorInspector.text_content;
+        check(string, "constructor", inspected, snd(reading(info, "Self")));
+      },
     ),
     test_case(
       "a cached type follows whitespace and quantifier settings through undo and redo",
@@ -519,10 +695,11 @@ let tests = (
     linked(~hidden=false, "let f = fun (x : a) -> x in f"),
   ]
   @ compared_readings
-  @ Test_ImplicitQuantificationLaws.law(
+  @ QuickAndSlow.law(
       ~quick=1,
+      ~count=1000,
       "projector_shows_what_the_inspector_shows",
-      ~ill=false,
+      programs,
       projector_shows_what_the_inspector_shows,
     ),
 );

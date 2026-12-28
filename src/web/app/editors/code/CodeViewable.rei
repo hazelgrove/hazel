@@ -22,10 +22,7 @@ let view_segment:
   Util.WebUtil.Node.t;
 /* A type to view. [of_constructor]: it is a constructor's own, whose `poly` over
    its type's parameters nobody wrote either. */
-type own_typ = {
-  typ: Language.Typ.t,
-  of_constructor: bool,
-};
+type own_typ = Haz3lcore.TypeReadings.own;
 /* The names of types that are shown near each other, as the rows of a list,
    where the ctx is in scope: made once, for [~beside] of each. */
 let names_beside:

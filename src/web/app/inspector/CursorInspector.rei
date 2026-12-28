@@ -14,23 +14,11 @@ let view_type:
   Virtual_dom.Vdom.Node.t;
 
 let exp_view:
-  (
-    ~globals: Globals.t,
-    ~show_type_colon: bool=?,
-    Language.Cls.t,
-    Language.Message.t,
-    Language.Info.exp
-  ) =>
+  (~globals: Globals.t, ~show_type_colon: bool=?, Language.Info.exp) =>
   Virtual_dom.Vdom.Node.t;
 
 let pat_view:
-  (
-    ~globals: Globals.t,
-    ~show_type_colon: bool=?,
-    Language.Cls.t,
-    Language.Message.t,
-    Language.Info.pat
-  ) =>
+  (~globals: Globals.t, ~show_type_colon: bool=?, Language.Info.pat) =>
   Virtual_dom.Vdom.Node.t;
 
 let typ_view:
