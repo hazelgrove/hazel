@@ -626,7 +626,16 @@ and uexp_to_info_map =
         marks,
         message: source.message,
       };
-      let m = add_info(Exp.info_ids(uexp), InfoExp(visible(entry)), m);
+      /* If the body itself was lifted, the cursor is on its innermost
+         entry, inside the implicit function. A lift around the function
+         instead leaves the function as the entry at the cursor. */
+      let written =
+        switch (inner.label_inference) {
+        | Some(SingletonLabelInference(_)) => inner
+        | Some(MultiLabelInference(_))
+        | None => entry
+        };
+      let m = add_info(Exp.info_ids(uexp), InfoExp(visible(written)), m);
       /* The enclosing expression uses the elaboration of the whole wrapper. */
       let value = visible(info);
       (

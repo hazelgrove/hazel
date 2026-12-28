@@ -755,31 +755,10 @@ let text = (e: Exp.t): string =>
   )
   |> EditingPrelude.print_seg;
 
-/* A known fault (lifted_value_under_poly): of a value that is put into a tuple
-   of one under a `poly` that the program does not write, statics records the type
-   of the whole. */
-let is_lifted_under_poly = (ty: Typ.t, recorded: Typ.t): bool =>
-  switch (recorded.term) {
-  | Poly(_, body) =>
-    switch (head(body)) {
-    | Prod([Labeled(_, _, value)]) => agree(ty, value)
-    /* no tuple of one */
-    | _ => false
-    }
-  /* no `poly` */
-  | _ => false
-  };
-
 /* The expressions of a program whose elaboration does not have the type that
    statics recorded, as text; without [exactly], or more. */
 let differing =
-    (
-      ~exactly=true,
-      ~is_known_fault=is_lifted_under_poly,
-      info_map: Statics.Map.t,
-      elab: Exp.t,
-    )
-    : list(string) => {
+    (~exactly=true, info_map: Statics.Map.t, elab: Exp.t): list(string) => {
   let said = Hashtbl.create((module Id));
   let differences = ref([]);
   /* Parts that should be of one type and are not are wrong whatever statics
@@ -823,8 +802,7 @@ let differing =
         | Some((e, ty)) =>
           let recorded = Typ.normalize(ctx, elab_syn_ty);
           if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
-              && Exp.fast_equal(e, elab_term)
-              && !is_known_fault(ty, recorded)) {
+              && Exp.fast_equal(e, elab_term)) {
             differences :=
               [
                 Printf.sprintf(
@@ -1919,24 +1897,30 @@ let marked_field_in_fix =
           "fix (a=(x:Int),_) : (b=Int,Bool) -> (if true then 1 else x,true)",
           "let (y=f,z=(g:Int -> Int)) : (x=Int -> Bool,Int -> Int) = (y=fun n -> true,z=fun n -> g(n)) in g",
         ],
-        ~f=src => check(bool, src, true, holds(src))
+        ~f=src =>
+        check(bool, src, true, holds(src))
       )
     )
   );
 
 let lifted_value_under_poly =
-  Test_Evaluator_Prelude.known_fault(
-    "a value put into a tuple of one under a poly has the type of the whole",
-    () => {
-      let exp =
-        Test_Statics_ParameterizedTypes.parse_menhir_exp(
+  Alcotest.(
+    test_case(
+      "the value at the cursor under labels and implicit type functions",
+      `Quick,
+      () =>
+      List.iter(
+        [
           "let v : (poly p -> (x=Int)) = 1 in v",
-        );
-      let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
-      List.is_empty(
-        differing(~is_known_fault=(_, _) => false, info_map, elab),
-      );
-    },
+          "let v : (x=poly p -> Int) = 1 in v",
+          "let v : (poly p -> (x=(y=Int))) = 1 in v",
+          "let v : (poly p -> (x=poly q -> Int)) = 1 in v",
+          "let v : (poly p -> (x=p -> p)) = fun a -> a in v",
+        ],
+        ~f=src =>
+        check(bool, src, true, holds(src))
+      )
+    )
   );
 
 /* The programs of the documentation have far more forms than those above. A
