@@ -4407,6 +4407,13 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   let (@) = concat_segment(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Typ, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
+  /* Both T() and + A() keep the single tile that supplied the unit. */
+  let application = (id, arg: Typ.t) =>
+    switch (arg.term) {
+    | Prod([]) when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
+      mk_form(ApEmpty, id, [])
+    | _ => mk_form(Ap, id, [go(arg)])
+    };
   /* Wrap a segment with secondary from a variant annotation */
   let wrap_variant_secondary =
       (ann: ConstructorMap.variant_ann, seg: Segment.t): Segment.t =>
@@ -4440,10 +4447,9 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           ann,
           constructor
           @ [
-            mk_form(
-              Ap,
+            application(
               Option.value_or_thunk(List.nth(ann.ids, 1), ~default=Id.mk),
-              [go(x)],
+              x,
             ),
           ],
         );
@@ -4582,9 +4588,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, [mk_form(TypAbs, id, [tp])] @ t);
   | TypParamAp(t1, t2) =>
     let id = typ |> Typ.rep_id;
-    let+ t1 = go(t1)
-    and+ t2 = go(t2);
-    wrap(typ, t1 @ [mk_form(Ap, id, [t2])]);
+    let+ t1 = go(t1);
+    wrap(typ, t1 @ [application(id, t2)]);
   | TypTuple([]) => wrap(typ, [])
   | TypTuple([t, ...ts]) =>
     /* The bare argument list of `T(a, b)`: its parens are the enclosing

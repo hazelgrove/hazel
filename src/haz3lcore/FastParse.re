@@ -395,7 +395,7 @@ let weave =
            to fresh annotations); the source spells f() — land the POSTFIX
            empty-ap tile (operand-molded unit would read as juxtaposition) */
         let (gap, _) = expect("()");
-        let sort = Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
+        let sort = Tile.mold(ap_tile).out;
         let tail = weave_seg(rest);
         gap_pieces(gap)
         @ [Piece.mk_tile((Form.Compound(ApEmpty), sort), []), ...tail];

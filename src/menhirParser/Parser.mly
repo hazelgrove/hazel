@@ -685,6 +685,7 @@ typ_no_hole:
 typ_proj:
     | t = typ_operand { t }
     | t1 = typ_proj; DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
+    | t = typ_proj; UNIT { TypParamAp(left_typ t, TupleType([])) }
     | t = typ_proj; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(left_typ t, arg) }
 
 (* A binder type. `body` is the type sort its body is of. *)

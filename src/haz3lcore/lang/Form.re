@@ -211,6 +211,7 @@ let rows_of: family => list(row) =
   | ApEmpty => [
       mk_post_c(LT, P.ap, Exp, []),
       mk_post_c(LT, P.ap, Pat, []),
+      mk_post_c(LT, P.type_sum_ap, Typ, []),
       mk_post_c(LT, P.ap, Drv(Exp), []),
     ]
   | Ap => [
