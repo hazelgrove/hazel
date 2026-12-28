@@ -168,8 +168,13 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Asc(_)
         | LivelitName(_)
         | ProofObject(_)
-        | Undefined
-        | ModuleExp(_) => cont(e)
+        | Undefined => cont(e)
+        | ModuleExp(mp, def, body) =>
+          let (mp, def) = MPat.desugar(mp, def);
+          cont({
+            ...e,
+            term: ModuleExp(mp, def, body),
+          });
         };
       },
     exp,
@@ -200,7 +205,14 @@ and go_mod_items =
       |> Set.of_list((module String)),
     );
   let binding =
-      (env, item: Mod.t, p, e, unrenamed: (Pat.t, Exp.t) => Mod.term) => {
+      (
+        env,
+        item: Mod.t,
+        p,
+        e,
+        ~rename=(labels, p, e): Mod.term => ModRenamed(labels, p, e),
+        unrenamed: (Pat.t, Exp.t) => Mod.term,
+      ) => {
     let e = go(avoid, env, e);
     let (env', p') =
       in_pat(~renames=Set.mem(captured^), avoid, env, env, p);
@@ -217,7 +229,7 @@ and go_mod_items =
     let term: Mod.term =
       switch (renamed) {
       | [] => unrenamed(p', e)
-      | [_, ..._] => ModRenamed(renamed, p', e)
+      | [_, ..._] => rename(renamed, p', e)
       };
     (
       env',
@@ -234,10 +246,35 @@ and go_mod_items =
       ~f=((env, acc), item: Mod.t) => {
         let (env', item') =
           switch (item.term) {
-          | ModLet(p, e)
+          | ModTheorem(_, p, e) =>
+            binding(
+              env,
+              item,
+              p,
+              e,
+              ~rename=(labels, p, e) => ModTheorem(labels, p, e),
+              (p, e) => ModTheorem([], p, e),
+            )
+          | ModUse(t) => (
+              env,
+              {
+                ...item,
+                term: (ModUse(in_typ(avoid, env, t)): Mod.term),
+              },
+            )
+          | ModFilter(a, e) => (
+              env,
+              {
+                ...item,
+                term: (ModFilter(a, go(avoid, env, e)): Mod.term),
+              },
+            )
+          | ModLet(_, p, e)
           | ModRenamed(_, p, e) =>
-            binding(env, item, p, e, (p, e) => ModLet(p, e))
-          | ModuleMod(mp, e) =>
+            let (p, e) = SugaredLet.desugar(p, e);
+            binding(env, item, p, e, (p, e) => ModLet(Plain, p, e));
+          | ModuleMod(_, mp, e) =>
+            let (mp, e) = MPat.desugar(mp, e);
             let mp' =
               TermBase.MPat.map_term(
                 ~f_exp=_ => go(avoid, env),
@@ -245,7 +282,7 @@ and go_mod_items =
                 mp,
               );
             binding(env, item, MPat.to_pat(mp), e, (_, e) =>
-              ModuleMod(mp', e)
+              ModuleMod(Plain, mp', e)
             );
           | ModVal(x, e) => (
               env,
@@ -261,11 +298,11 @@ and go_mod_items =
                 term: (ModExp(go(avoid, env, e)): Mod.term),
               },
             )
-          | ModType(tp, ty) => (
+          | ModType(_, tp, ty) => (
               env,
               {
                 ...item,
-                term: (ModType(tp, in_typ(avoid, env, ty)): Mod.term),
+                term: (ModType(Plain, tp, in_typ(avoid, env, ty)): Mod.term),
               },
             )
           | MultiHole(_) => (
@@ -361,6 +398,7 @@ and in_pat =
     let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     let (env'', p2') = in_pat(~renames?, avoid, env_outer, env', p2);
     (env'', Cons(p1', p2') |> Pat.fresh);
+  | TypeParams(_) => (env_acc, p)
   | Ap(p1, p2) =>
     let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     let (env'', p2') = in_pat(~renames?, avoid, env_outer, env', p2);

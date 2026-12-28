@@ -229,7 +229,7 @@ let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
          |> Sig.members
          |> List.filter_map(~f=(member: Sig.member) =>
               switch (member) {
-              | Type(t, _, _) => Some(name ++ "." ++ t)
+              | Type(t, _) => Some(name ++ "." ++ t)
               | Val(_) => None
               }
             );
@@ -245,7 +245,7 @@ let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
        );
      });
 
-let sig_let_not_a_name = "Not a member name: a signature declares members one at a time, each as let name : Type";
+let sig_let_not_a_name = "Not a member name: a signature declares members one at a time, each as let name : Type or module Name : Type";
 
 let want_module_parts = (name: Var.t, typ: Typ.t): list(part) => [
   Code(name),
@@ -341,6 +341,7 @@ let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
   );
 let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
 
+let bad_theorem = "A theorem needs a variable name.";
 let hidden_error: Mark.hidden_error => string =
   fun
   | Unnamed(name) =>
@@ -376,14 +377,33 @@ let hidden_error: Mark.hidden_error => string =
     ++ owner
     ++ "."
     ++ name
-    ++ " or make the type a parameter of the signature";
-let extra_member = name =>
-  "Module has members its signature does not declare: " ++ name;
+    ++ " or make the type a parameter of the signature"
+  | ExpectedSum => "Expected a sum type after readonly; type T without a definition hides it"
+  | PatternOnly(ctr, owner, name, maker) =>
+    "Constructor "
+    ++ ctr
+    ++ " of "
+    ++ owner
+    ++ "."
+    ++ name
+    ++ " can only be used in patterns outside of "
+    ++ owner
+    ++ Option.value_map(maker, ~default="", ~f=x =>
+         "; " ++ owner ++ "." ++ x ++ " makes one"
+       )
+  | PrivateMember(name, owner) =>
+    "Member " ++ name ++ " is private to " ++ owner
+  | PrivateDeclared(name) =>
+    "Member " ++ name ++ " is private but its signature declares it"
+  | ExposedReadonly(name) =>
+    "Type member " ++ name ++ " is readonly but its signature shows it"
+  | MisplacedPrivate => "private can only precede let"
+  | PrivateInSignature => "A signature cannot declare private members"
+  | MisplacedReadonly => "readonly must precede a type with a sum definition";
 
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
-  | ModuleExtraMember(name) => extra_member(name)
   | HiddenType(problem) => hidden_error(problem)
   | BadLabel(_) => "Invalid label"
   | InvalidLabel(name, []) =>
@@ -412,11 +432,7 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
-    ++ (
-      Option.is_some(Typ.name_of(ana))
-      && fits_at_written_signature(ctx, ~ana, ~syn)
-        ? write_signature : ""
-    )
+    ++ (fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     let tys = Typ.of_source(tys);
@@ -552,14 +568,9 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
-  | BadTheorem(typ) =>
-    prn(
-      "Theorem pattern is not of the form p : t, got %s",
-      Print.typ(~ctx, typ),
-    )
+  | BadTheorem(_) => bad_theorem
   | LabelNotFound(name, labels) =>
     string_of_parts(~ctx, label_not_found_parts(name, labels))
-  | ModuleExtraMember(name) => extra_member(name)
   | HiddenType(problem) => hidden_error(problem)
   | ModuleMissingMembers(names) =>
     string_of_parts(~ctx, module_missing_members_parts(names))
@@ -672,7 +683,6 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
   | TypWantProduct(ty) => string_of_parts(~ctx, want_product_parts(ty))
-  | ModuleExtraMember(name) => extra_member(name)
   | HiddenType(problem) => hidden_error(problem)
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
@@ -753,11 +763,12 @@ let sig_not_an_item = "A signature item begins with let, type or module";
 
 let sig_mark_string: Mark.t => string =
   fun
+  | HiddenType(problem) => hidden_error(problem)
   | SigDuplicateMember(member) => {
       let (kind, name) =
         switch (member) {
         | Val(name, _) => ("Member", name)
-        | Type(name, _, _) => ("Type member", name)
+        | Type(name, _) => ("Type member", name)
         };
       prn("%s %s is declared more than once in this signature", kind, name);
     }
@@ -773,8 +784,6 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleExtraMember(_)
-  | HiddenType(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -818,7 +827,7 @@ let sig_mark_string: Mark.t => string =
 
 let tpat_mark_string: Mark.t => string =
   fun
-  | ModuleExtraMember(name) => extra_member(name)
+  | HiddenType(problem) => hidden_error(problem)
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
@@ -837,7 +846,6 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | HiddenType(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -967,7 +975,7 @@ let term_string_of: Info.t => string =
   | InfoLabel({ user_term, _ }) => Print.term(Label(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
-let all = (info_map: Statics.Map.t): list(string) => {
+let all_with = (f, info_map: Statics.Map.t) => {
   Id.Map.fold(
     info_map, ~init=[], ~f=(~key as _id: Id.t, ~data as info: Info.t, acc) =>
     Info.is_error(info) ? [info, ...acc] : acc
@@ -975,6 +983,11 @@ let all = (info_map: Statics.Map.t): list(string) => {
   |> List.dedup_and_sort(~compare=Poly.compare)
   |> List.map(~f=info => {
        let term = term_string_of(info);
-       format_error(term, string_of_marks(info, Info.marks_of(info)));
+       f(
+         info,
+         format_error(term, string_of_marks(info, Info.marks_of(info))),
+       );
      });
 };
+
+let all = info_map => all_with((_, msg) => msg, info_map);

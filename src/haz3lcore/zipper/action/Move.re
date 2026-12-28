@@ -381,15 +381,71 @@ let vertical =
   do_towards_point(~force_progress=true, ~measured, local(ByChar), goal, z);
 };
 
-let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
+/* A move across a complete program can reuse its assembled pieces.
+   Keep walking through missing shards, where reassembly can change the
+   shape of the tree, or from a partial selection. */
+let assembled = (z: t) =>
+  if (!Selection.is_empty(z.selection)) {
+    None;
+  } else {
+    let seg = Zipper.zip(z);
+    List.is_empty(Segment.incomplete_tiles_deep(seg)) ? Some(seg) : None;
+  };
+
+/* For a distant click, skip to the line break on the approach side
+   of the desired row. Walk the remaining columns with the usual tie
+   breaking, including inner carets and wide characters. */
+let near_row = (~measured, ~goal: Point.t, z: t) => {
+  let row = Caret.point(measured, z).row;
+  if (abs(row - goal.row) < 2) {
+    z;
+  } else {
+    let down = row < goal.row;
+    let jump = () => {
+      let* seg = assembled(z);
+      let at_row = (p: Piece.t) =>
+        Piece.is_linebreak(p)
+        && Option.exists(
+             Measured.find_opt_by_id(Piece.id(p), measured),
+             ~f=(m: Measured.measurement) =>
+             (down ? m.last.row : m.origin.row) == goal.row
+           );
+      let (left, right) = List.split_while(seg, ~f=p => !at_row(p));
+      switch (right) {
+      | [] => None
+      | [br, ...rest] =>
+        Some({
+          ...z,
+          caret: Outer,
+          relatives: {
+            ancestors: [],
+            siblings: down ? (left @ [br], rest) : (left, right),
+          },
+        })
+      };
+    };
+    Option.value(jump(), ~default=z);
+  };
+};
+
+let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) => {
+  let z = near_row(~measured, ~goal, z);
   Some(
     do_towards_point(~measured, local(ByChar), goal, z)
     |> Option.value(~default=z),
   );
+};
 
-let to_start: t => t = do_to_extreme(local(ByToken, Left));
-
-let to_end: t => t = do_to_extreme(local(ByToken, Right));
+let extreme = (direction, z) =>
+  switch (assembled(z)) {
+  | None => do_to_extreme(local(ByToken, direction), z)
+  | Some(seg) => {
+      ...Zipper.unzip(~direction, seg),
+      refractors: z.refractors,
+    }
+  };
+let to_start = z => extreme(Left, z);
+let to_end = z => extreme(Right, z);
 
 /* Neighbor in direction d is horizontal whitespace (space, not linebreak) */
 let space_on = (d: Direction.t, z: t): bool =>

@@ -97,11 +97,11 @@ let entry_name: Ctx.entry => string =
   | LivelitEntry({ name, _ }) => name;
 
 /* Every ctx statics records for a program. */
-let ctxs_of = (name, text): list(Ctx.t) =>
-  switch (PersistentZipper.parse_text(~source=name, ~root=Exp, text)) {
+let ctxs_of = (~root=Sort.Exp, name, text): list(Ctx.t) =>
+  switch (PersistentZipper.parse_text(~source=name, ~root, text)) {
   | None => fail(name ++ ": failed to parse")
   | Some(z) =>
-    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root);
     let (info_map, _) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
     Id.Map.data(info_map) |> List.map(~f=Info.ctx_of);
@@ -571,6 +571,7 @@ let tests = (
         "probes",
         sample(
           ctxs_of(
+            ~root=ScratchProgram.root,
             "probes",
             read_file("hazel-programs/docs/reference/probes.hz"),
           ),

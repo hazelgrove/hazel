@@ -651,7 +651,7 @@ let key_nodes_test = () => {
           /* loaded, the caret at its end, and moved once, which dismisses the
              completion offered there */
           let cell =
-            EditorWork.zipper_of(EditorWork.let_chain(n))
+            EditorWork.zipper_of(~root=Exp, EditorWork.let_chain(n))
             |> Haz3lcore.Editor.Model.mk(~root=Exp)
             |> Web.CellEditor.Model.mk
             |> calculate(~is_edited=true)

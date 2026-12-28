@@ -274,7 +274,9 @@ let tests = (
       `Quick,
       () => {
         let sig_ty = p =>
-          Language.Typ.temp(Sig(Open([Language.Sig.temp(SigLet(p))])));
+          Language.Typ.temp(
+            Sig(Open([Language.Sig.temp(SigLet(Plain, p))])),
+          );
         let eq = (settings: Equality.equality, p1, p2) =>
           settings.typ(sig_ty(p1), sig_ty(p2));
         check(
@@ -689,7 +691,12 @@ let tests = (
               Haz3lcore.CanonicalCompletion.masks_of_records(
                 result.shard_records,
               );
-            Haz3lcore.MakeTerm.go_impl(~masks, result.completed_seg).term;
+            Haz3lcore.MakeTerm.go_impl(
+              ~root=Exp,
+              ~masks,
+              result.completed_seg,
+            ).
+              term;
           | None => Alcotest.fail("parse failed: " ++ src)
           };
 

@@ -77,11 +77,14 @@ let pinned = (model: History.Model.t) =>
 
 /* Probe UI actions */
 
-/* "1" with a manual probe on it; placing one needs statics. */
+/* Probe the second operand. A whole expression on a scratch slide
+   already has a result probe, so toggling it hides that result. */
 let with_probe = (): History.Model.t => {
   CodeWithStatics.StaticsDebounce.force_on_next := true;
   let m =
-    apply(mk_model(), insert("1"))
+    List.fold(["1", "+", "2"], ~init=mk_model(), ~f=(m, s) =>
+      apply(m, insert(s))
+    )
     |> History.Update.calculate(
          ~schedule_action=_ => (),
          ~is_edited=true,

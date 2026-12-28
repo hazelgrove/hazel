@@ -179,7 +179,7 @@ the same edit and identical work and reuse counts on that side.
 
 The headline is the median of the per-round median ratios of incremental
 to from-scratch time, with the range across rounds. Every round on both
-sides uses the same programs, requiring a successful measurement and a
+sides uses the same program paths, requiring a successful measurement and a
 positive median from-scratch time in every round. Over the programs
 measured on both sides the report also shows how often incremental
 evaluation is slower (by more than `TIME_PCT` percent), the median step
@@ -260,7 +260,9 @@ build is not an option, as the core libraries call JavaScript (for instance
 The measurement code is the PR's whenever it can be. `bench/perf-compare.sh`
 copies the head's `bench/dune`, `bench/editorWork.re`, `bench/editorWork.rei`,
 `bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
-and in the head; both sides run on the head's programs.
+and in the head. Each side reads the programs from its own checkout.
+The report matches them by relative path so that a syntax change can
+be measured with the slides that go with each parser.
 
 If the head's harness does not compile against the base, typically because
 the PR changes an API the harness calls and updates the harness to match, the

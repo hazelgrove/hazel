@@ -17,7 +17,7 @@
 # Elaboration Type: Int                                                     #
 # Elaboration: The current value of the slider, which is between 0 and 100. #
 # Internal Model: Int                                                       #
-let slider_val = ^^livelit(^slider(85)) in
+let slider_val = ^^livelit(^slider(85));
 
 # 2. ^emotion #
 # Elaboration Type: String                                      #
@@ -27,4 +27,4 @@ let slider_val = ^^livelit(^slider(85)) in
 #                if value > 70 then "happy"                     #
 #                otherwise "neutral"                            #
 # Internal Model: Int                                           #
-let current_mood = ^^livelit(^emotion(0)) in¿
+let current_mood = ^^livelit(^emotion(0));¿

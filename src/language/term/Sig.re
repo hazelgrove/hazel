@@ -31,8 +31,8 @@ let cls_of_term: Grammar.sig_term('a) => cls =
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
   | SigLet(_) => SigLet
-  | SigType(_, None) => SigTypeAbstract
-  | SigType(_, Some(_)) => SigType
+  | SigType(_, _, None) => SigTypeAbstract
+  | SigType(_, _, Some(_)) => SigType
   | SigModule(_) => SigModule;
 
 let show_cls: cls => string =
@@ -53,17 +53,22 @@ let temp: term => t = term => {
 /* ==================== Member view ====================
    A signature type is a dependent record: later items may mention earlier
    type members by their bare name. Canonical items are
-   `SigLet(Asc(Var x, τ))`, `SigModule(Asc(Var m, τ))` and
-   `SigType(Var T, τ)`; a `module m : S` member is a value member. In a
+   `SigLet(Plain, Asc(Var x, τ))`, `SigModule(Plain, Asc(Var m, τ))` and
+   `SigType(Plain, Var T, τ)`; a `module m : S` member is a value member. In a
    closed signature (TypeDecl.close) every item declares a member, and no two
    members share a name and kind. */
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type exposure =
+  | Visible(TermBase.Typ.t)
+  /* The optional sum describes the patterns available through the path.
+     It never defines the member for type comparison or normalization. */
+  | Hidden(list(TermBase.TPat.t), option(TermBase.Typ.t));
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
-  /* A definition includes its type abstractions. Only a declaration without
-     a definition carries the parameter patterns separately. */
-  | Type(Var.t, list(TermBase.TPat.t), option(TermBase.Typ.t));
+  | Type(Var.t, exposure);
 
 /* What a written item declares. */
 [@deriving show({ with_path: false })]
@@ -71,7 +76,7 @@ type reading =
   | Member(member)
   /* A hole or invalid piece where the member would be named. */
   | Incomplete
-  /* A `let` whose pattern is not a name, `let (a, b) : (Int, Int)`. */
+  /* A declaration whose pattern is not a name, `let (a, b) : (Int, Int)`. */
   | NotAName;
 
 /* The name is read under the same wrappers as its annotation. */
@@ -95,35 +100,53 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => NotAName
   };
 
-let read_mpat = (mp: TermBase.MPat.t): reading =>
-  switch (mp.term) {
-  | Var(x) => Member(Val(x, Build.Typ.unknown(Internal)))
-  | Asc(inner, ty) =>
-    switch (MPat.name(inner)) {
-    | Some(x) => Member(Val(x, ty))
-    | None => Incomplete
-    }
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => Incomplete
+/* Look through only the binders of a sum declaration. A hole can
+   become a sum while editing, but offers no constructors yet. */
+let rec sum_body = (ty: TermBase.Typ.t) =>
+  switch (ty.term) {
+  | Rec(_, body)
+  | TypAbs(_, body)
+  | Parens(body)
+  | Projector(_, body) => sum_body(body)
+  | _ => ty
   };
+let is_sum = ty =>
+  switch (sum_body(ty).term) {
+  | Sum(_)
+  | Unknown(_) => true
+  | _ => false
+  };
+let hidden_sum = (ty: TermBase.Typ.t) => {
+  let rec parameters = (ty: TermBase.Typ.t) =>
+    switch (ty.term) {
+    | Rec(_, body) => parameters(body)
+    | TypAbs(tp, _) => TermBase.TPat.binders_of(tp)
+    | _ => []
+    };
+  Hidden(parameters(ty), Some(ty));
+};
 
 let read_item = (item: t): reading =>
   switch (item.term) {
-  | SigLet(p) => read_pat(p)
-  | SigModule(mp) => read_mpat(mp)
-  | SigType({ term: Var(name), _ }, Some(ty)) =>
-    Member(Type(TyVar.written(name), [], Some(ty)))
-  | SigType(tp, None) =>
+  | SigLet(_, p) => read_pat(p)
+  /* Only definitions take parameters. A signature declares a name
+     with its whole type, including any explicit poly and arrows. */
+  | SigModule(_, mp) => read_pat(MPat.to_pat(mp))
+  | SigType(Readonly, { term: Var(name), _ }, Some(ty)) =>
+    Member(Type(TyVar.written(name), hidden_sum(ty)))
+  | SigType(_, { term: Var(name), _ }, Some(ty)) =>
+    Member(Type(TyVar.written(name), Visible(ty)))
+  | SigType(_, tp, None) =>
     switch (TermBase.TPat.alias_head(tp)) {
     | Some((name, _, params)) =>
-      Member(Type(TyVar.written(name), params, None))
+      Member(Type(TyVar.written(name), Hidden(params, None)))
     | None => Incomplete
     }
-  | SigType(_, _)
+  | SigType(_, _, _)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => Incomplete
@@ -176,15 +199,18 @@ let closed = (s: TermBase.signature): ClosedSig.t(t) =>
 let item_of_member = (m: member): t =>
   switch (m) {
   | Val(x, ty) => Build.Sig.sig_let(Build.Pat.asc(Build.Pat.var(x), ty))
-  | Type(name, params, None) =>
+  | Type(name, Hidden(_, Some(ty))) =>
+    temp(SigType(Readonly, Build.TPat.var(name), Some(ty)))
+  | Type(name, Hidden(params, None)) =>
     let head = Build.TPat.var(name);
     temp(
       SigType(
+        Plain,
         List.is_empty(params) ? head : Build.TPat.param(head, params),
         None,
       ),
     );
-  | Type(name, _, Some(ty)) => Build.Sig.sig_type(Build.TPat.var(name), ty)
+  | Type(name, Visible(ty)) => Build.Sig.sig_type(Build.TPat.var(name), ty)
   };
 
 let named_by = (id: Id.t, name: Annotated.t('a, IdTagged.IdTag.t)) => {
@@ -195,8 +221,15 @@ let named_by = (id: Id.t, name: Annotated.t('a, IdTagged.IdTag.t)) => {
   },
 };
 
-let type_item = (~id: Id.t, name: string, ty: TermBase.Typ.t): t =>
-  Build.Sig.sig_type(named_by(id, Build.TPat.var(name)), ty);
+let type_item =
+    (~readonly=false, ~id: Id.t, name: string, ty: TermBase.Typ.t): t =>
+  temp(
+    SigType(
+      readonly ? Readonly : Plain,
+      named_by(id, Build.TPat.var(name)),
+      Some(ty),
+    ),
+  );
 
 /* `let x : ty` — a value member. */
 let val_item = (~id: Id.t=Id.invalid, name: Var.t, ty: TermBase.Typ.t): t =>
@@ -227,11 +260,12 @@ let declared_value = (item: t): option((Var.t, Id.t)) => {
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => None
     };
   switch (item.term) {
-  | SigLet(p) => in_pat(p)
-  | SigModule(mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
+  | SigLet(_, p) => in_pat(p)
+  | SigModule(_, mp) => in_pat(MPat.to_pat(mp))
   | SigType(_)
   | Invalid(_)
   | EmptyHole
@@ -285,6 +319,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => p
     };
   let mpat_map = (mp: TermBase.MPat.t): TermBase.MPat.t =>
@@ -301,22 +336,24 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
         }
       | None => mp
       }
+    | Arguments(_)
+    | TypeParams(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => mp
     };
   switch (item.term) {
-  | SigLet(p) => {
+  | SigLet(q, p) => {
       ...item,
-      term: SigLet(pat_map(p)),
+      term: SigLet(q, pat_map(p)),
     }
-  | SigType(tp, ty) => {
+  | SigType(q, tp, ty) => {
       ...item,
-      term: SigType(tp, Option.map(ty, ~f)),
+      term: SigType(q, tp, Option.map(ty, ~f)),
     }
-  | SigModule(mp) => {
+  | SigModule(q, mp) => {
       ...item,
-      term: SigModule(mpat_map(mp)),
+      term: SigModule(q, mpat_map(mp)),
     }
   | Invalid(_)
   | EmptyHole
@@ -342,7 +379,7 @@ let has_unknown_type = (item: t): bool =>
    variable. */
 let declared_by = (item: t): option((string, TyVar.t)) =>
   switch (item.term) {
-  | SigType(tp, _) =>
+  | SigType(_, tp, _) =>
     TermBase.TPat.alias_head(tp)
     |> Option.map(~f=((name, head, _)) =>
          (TyVar.written(name), TyVar.named_at(name, IdTagged.rep_id(head)))
@@ -398,20 +435,19 @@ let type_names = (ms: list(member)): list(Var.t) =>
   List.filter_map(
     ~f=
       fun
-      | Type(x, _, _) => Some(x)
+      | Type(x, _) => Some(x)
       | Val(_) => None,
     ms,
   );
 
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
-let same_kind = (a: member, b: member) =>
-  switch (a, b) {
-  | (Val(x, _), Val(y, _))
-  | (Type(x, _, _), Type(y, _, _)) => String.equal(x, y)
-  | (Val(_), Type(_))
-  | (Type(_), Val(_)) => false
-  };
+let member_key: member => (bool, string) =
+  fun
+  | Val(x, _) => (false, x)
+  | Type(x, _) => (true, x);
+
+let same_kind = (a, b) => Poly.equal(member_key(a), member_key(b));
 
 let find_value = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
   List.find_map(
@@ -427,28 +463,30 @@ let find_type_def = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
   List.find_map(
     ~f=
       fun
-      | Type(x, _, Some(ty)) when String.equal(x, name) => Some(ty)
+      | Type(x, Visible(ty)) when String.equal(x, name) => Some(ty)
       | Val(_)
       | Type(_) => None,
     ms,
   );
 
-let hidden_params = (ms: list(member), name) =>
+let find_hidden = (ms: list(member), name) =>
   List.find_map(
     ms,
     ~f=
       fun
-      | Type(x, params, None) when String.equal(x, name) => Some(params)
+      | Type(x, Hidden(params, patterns)) when String.equal(x, name) =>
+        Some((params, patterns))
       | Type(_)
       | Val(_) => None,
   );
-
+let hidden_params = (ms, name) => Option.map(find_hidden(ms, name), ~f=fst);
+let patterns = (ms, name) => Option.bind(find_hidden(ms, name), ~f=snd);
 let hidden_kind = params => TypKind.of_param_count(List.length(params));
 let has_type = (ms, name) =>
   List.exists(
     ms,
     ~f=
       fun
-      | Type(x, _, _) => String.equal(x, name)
+      | Type(x, _) => String.equal(x, name)
       | Val(_) => false,
   );

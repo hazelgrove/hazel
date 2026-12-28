@@ -6,19 +6,21 @@ let settings = CoreSettings.on;
 
 /* let x0 = 0 in let x1 = x0 + 1 in ... in x{n-1} + 0. The trailing 0 is
    what the edit scenario changes. */
-let let_chain = (n: int): string => {
+let chain = (~root: Sort.t, n: int): string => {
   let buf = Stdlib.Buffer.create(n * 24);
   for (i in 0 to n - 1) {
     Stdlib.Buffer.add_string(
       buf,
-      i == 0
-        ? "let x0 = 0 in\n"
-        : Printf.sprintf("let x%d = x%d + 1 in\n", i, i - 1),
+      (i == 0 ? "let x0 = 0" : Printf.sprintf("let x%d = x%d + 1", i, i - 1))
+      ++ (root == Mod ? ";\n" : " in\n"),
     );
   };
   Stdlib.Buffer.add_string(buf, Printf.sprintf("x%d + 0", n - 1));
   Stdlib.Buffer.contents(buf);
 };
+
+let let_chain = chain(~root=Exp);
+let slide = chain(~root=Mod);
 
 /* 0, 1, ..., n-1 between LEFT and RIGHT: a list or a tuple literal. */
 let items = (left: string, right: string, n: int): string =>
@@ -46,11 +48,10 @@ let nested_functions = (~name: int => string, n: int): string => {
 };
 
 /* A zipper with the caret after the whole program, as if just typed. */
-let zipper_of = (text: string): Zipper.t =>
-  switch (FastParse.of_text(~root=Exp, text)) {
+let zipper_of = (~root, text: string): Zipper.t =>
+  switch (FastParse.of_text(~root, text)) {
   | Some(seg) =>
-    Zipper.unzip(~direction=Right, seg)
-    |> Zipper.remold_regrout(Left, ~root=Exp)
+    Zipper.unzip(~direction=Right, seg) |> Zipper.remold_regrout(Left, ~root)
   | None => failwith("editorWork: cannot parse a generated program")
   };
 
@@ -63,17 +64,13 @@ let fresh_copy = (z: Zipper.t): Zipper.t =>
 /* --- The pipeline --- */
 
 let statics =
-    (~settings=settings, ~is_dynamic_term=true, z: Zipper.t): CachedStatics.t =>
-  CachedStatics.init(
-    ~settings,
-    ~is_dynamic_term,
-    ~stitch=Fun.id,
-    ~root=Exp,
-    z,
-  );
+    (~root, ~settings=settings, ~is_dynamic_term=true, z: Zipper.t)
+    : CachedStatics.t =>
+  CachedStatics.init(~settings, ~is_dynamic_term, ~stitch=Fun.id, ~root, z);
 
-let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
+let syntax = (~root, z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
   CachedSyntax.mk(
+    ~root,
     ~show_implicit_quantifiers=false,
     ~info_map=st.info_map,
     ~dyn_map=Id.Map.empty,
@@ -81,17 +78,18 @@ let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
     z,
   );
 
-let prime = (z: Zipper.t): unit => ignore(syntax(z, statics(z)));
+let prime = (~root, z: Zipper.t): unit =>
+  ignore(syntax(~root, z, statics(~root, z)));
 
-let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
+let perform = (~root, z: Zipper.t, actions: list(Action.t)): Zipper.t =>
   List.fold_left(
     (z, a) =>
       switch (
         Perform.go(
           ~settings,
           ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
-          ~root=Exp,
+          ~syntax=CachedSyntax.init(~root, z),
+          ~root,
           a,
           {
             zipper: z,

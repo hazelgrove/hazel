@@ -146,6 +146,7 @@ let tests = (
         check(bool, "the caret moved", false, Zipper.equal(moved, z));
         let mk_syntax = z =>
           CachedSyntax.mk(
+            ~root=Exp,
             ~show_implicit_quantifiers=false,
             ~info_map=Id.Map.empty,
             ~dyn_map=Id.Map.empty,

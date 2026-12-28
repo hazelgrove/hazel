@@ -29,7 +29,7 @@ module Model = {
       zipper,
       col_target: None,
     },
-    syntax: CachedSyntax.init(zipper),
+    syntax: CachedSyntax.init(~root, zipper),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -203,6 +203,7 @@ module Update = {
     let zipper =
       if (settings.assist && settings.statics && is_edited) {
         Buffer.set_tydi_buffer(
+          ~root,
           Indicated.ci_for_completion(state.zipper, statics.info_map),
           state.zipper,
         );

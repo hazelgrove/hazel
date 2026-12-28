@@ -1428,7 +1428,8 @@ let leading_witness_roundtrip_tests = [
       let result =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-      let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+      let term =
+        MakeTerm.go_impl(~root=Exp, ~masks, result.completed_seg).term;
       let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
       check(string_testable, "buffer", "typ~ T = Int in 2", print_seg(seg));
       check(
@@ -1609,7 +1610,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
     | Some(i) => "ci:" ++ (Language.Info.cls_of(i) |> Language.Cls.show)
     };
   let buf =
-    switch (TyDi.set_buffer(~ci, z)) {
+    switch (TyDi.set_buffer(~root=Exp, ~ci, z)) {
     | None => "buf:NONE"
     | Some(z') =>
       "buf:" ++ Option.value(TyDi.get_unparsed_buffer(z'), ~default="???")
@@ -1705,7 +1706,7 @@ let move_r = Action.Move(Local(Right, ByChar));
    chunk through the normal pipeline. Output is the CARET-MARKED
    printer (¦), so these pin text, spacing, AND caret together. */
 let tab_once = (z: Zipper.t): option(Zipper.t) =>
-  CompletionQuery.tab_action(z)
+  CompletionQuery.tab_action(~root=Exp, z)
   |> Option.map(~f=a => Test_Editing.perform(z, [a]));
 
 let tab_dispatch = (~tabs=1, acts: list(Action.t)): string => {
@@ -2047,9 +2048,14 @@ let clippable_guard_tests = {
            89 -> 90 labels, one more at each sort but Rul: a signature's
            `module M`, whose bare `module` is an identifier's token too.
            90 -> 91 adds the declaration `type T` in signatures.
-           Typ 18 -> 19 adds @<...> inside module paths. The
-           type sort still accepts only a minority of the forms. */
-        "Exp 69/91 | Pat 11/91 | Typ 19/91 | TPat 7/91 | Rul 1/91",
+           Typ 18 -> 19 adds @<...> inside module paths. Pat also accepts it
+           for type parameters (11 -> 12).
+           91 -> 93 adds `readonly` and `private`. Like `module`,
+           each has identifier molds as well as the item prefix.
+           93 -> 99 adds the theorem item and the five bare use/filter
+           labels. The latter also have identifier molds. Pat, Typ and TPat
+           still cover at most 26 of 99 labels. */
+        "Exp 76/99 | Pat 19/99 | Typ 26/99 | TPat 14/99 | Rul 1/99",
         table,
       )
     ),

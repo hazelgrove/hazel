@@ -75,13 +75,25 @@ let mk_diff =
        program's, the tool path offered the new program's — a fresh pass
        here was ~2 s of a 2.8 s update_definition */
     let mk_statics = (z: Zipper.t) =>
-      switch (CachedStatics.offered_for(~settings, z)) {
+      switch (CachedStatics.offered_for(~root=old_editor.root, ~settings, z)) {
       | Some(st) => st.info_map
       | None =>
-        switch (CachedStatics.for_zipper(~settings, z, old_statics)) {
+        switch (
+          CachedStatics.for_zipper(
+            ~root=old_editor.root,
+            ~settings,
+            z,
+            old_statics,
+          )
+        ) {
         | Some(st) when !Id.Map.is_empty(st.info_map) => st.info_map
         | Some(_)
-        | None => CompositionGo.Public.mk_statics(z)
+        | None =>
+          CompositionGo.Public.mk_statics_with(
+            ~root=old_editor.root,
+            Language.CoreSettings.on,
+            z,
+          )
         }
       };
     switch (

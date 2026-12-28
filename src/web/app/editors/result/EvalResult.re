@@ -243,6 +243,7 @@ module Update = {
 
   let calculate =
       (
+        ~inline_results=false,
         ~settings: CoreSettings.t,
         ~queue_worker: option(WorkerServer.Request.value => unit),
         ~is_edited: bool,
@@ -419,6 +420,10 @@ module Update = {
             let.calc settings = settings
             and.calc result = result;
             switch (result) {
+            | ResultOk({ result: exp, _ })
+                when
+                  Haz3lcore.ScratchProgram.shown_inline(~inline_results, exp) =>
+              None
             | ResultOk({ result: exp, _ }) =>
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
@@ -564,6 +569,7 @@ module View = {
      result editor is only built (via [code_view]) when there is a result. */
   let result_bar =
       (
+        ~inline_results=false,
         ~code_view: unit => option(Node.t),
         result: ProgramResult.t(ProgramResult.inner),
       )
@@ -598,12 +604,14 @@ module View = {
         ~status="pending",
         ~status_classes=["pending", "pending-evaluating"],
       )
+    | ResultOk(_) when inline_results => []
     | ResultOk(_) => status_and_result(~status="ok", ~status_classes=["ok"])
     };
   };
 
   let live_eval =
       (
+        ~inline_results=false,
         ~globals: Globals.t,
         ~signal: event => Ui_effect.t(unit),
         ~inject: Update.t => Ui_effect.t(unit),
@@ -637,7 +645,13 @@ module View = {
     Node.(
       div(
         ~attrs=[Attr.classes(["cell-item", "cell-result"])],
-        result_bar(~code_view, result)
+        /* An inline value has no result editor. A stuck program
+           keeps its editor. Reuse that decision on every render. */
+        result_bar(
+          ~inline_results=inline_results && Option.is_none(editor),
+          ~code_view,
+          result,
+        )
         @ (
           locked
             ? []
@@ -653,6 +667,7 @@ module View = {
 
   let footer =
       (
+        ~inline_results=false,
         ~globals: Globals.t,
         ~signal,
         ~inject,
@@ -664,6 +679,7 @@ module View = {
     | _ when !globals.settings.core.dynamics => []
     | Evaluation(editor) => [
         live_eval(
+          ~inline_results,
           ~globals,
           ~signal,
           ~inject,
@@ -724,6 +740,7 @@ module View = {
 
   let view =
       (
+        ~inline_results=false,
         ~globals: Globals.t,
         ~signal: event => Ui_effect.t(unit),
         ~inject: Update.t => Ui_effect.t(unit),
@@ -747,7 +764,16 @@ module View = {
     | `JustTheorems when globals.settings.core.dynamics =>
       let result =
         result_kind == `JustTheorems
-          ? [] : footer(~globals, ~signal, ~inject, ~selected, ~locked, model);
+          ? []
+          : footer(
+              ~inline_results,
+              ~globals,
+              ~signal,
+              ~inject,
+              ~selected,
+              ~locked,
+              model,
+            );
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
         switch (Model.test_results(model)) {
         | Some(result) => [

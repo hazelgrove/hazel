@@ -114,13 +114,22 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
     | Var(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => None
     };
   switch (item.term) {
-  | SigLet(p) => of_pat(p)
-  | SigType(_, ty) => ty
-  | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
-  | SigModule({ term: Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _ })
+  | SigLet(_, p) => of_pat(p)
+  | SigType(_, _, ty) => ty
+  | SigModule(_, { term: Asc(_, ty), _ }) => Some(ty)
+  | SigModule(
+      _,
+      {
+        term:
+          Arguments(_) | TypeParams(_) | Var(_) | Invalid(_) | EmptyHole |
+          MultiHole(_),
+        _,
+      },
+    )
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
@@ -273,9 +282,9 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | MultiHole(_) => true
     | Invalid(_)
     | EmptyHole => false
-    | SigLet(p) => in_pat(p)
-    | SigType(tp, ty) => in_tpat(tp) || Option.exists(ty, ~f=go)
-    | SigModule(mp) => in_mpat(mp)
+    | SigLet(_, p) => in_pat(p)
+    | SigType(_, tp, ty) => in_tpat(tp) || Option.exists(ty, ~f=go)
+    | SigModule(_, mp) => in_mpat(mp)
     }
   and in_mpat = (mp: mpat_t) =>
     switch (mp.term) {
@@ -283,6 +292,8 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Invalid(_)
     | EmptyHole
     | Var(_) => false
+    | Arguments(mp, p) => in_mpat(mp) || in_pat(p)
+    | TypeParams(mp, tp) => in_mpat(mp) || in_tpat(tp)
     | Asc(mp, ty) => in_mpat(mp) || go(ty)
     }
   and in_pat = (p: pat_t) =>
@@ -297,6 +308,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Constructor(_, None | Some(None)) => false
     | Constructor(_, Some(Some(ty))) => go(ty)
     | ListLit(ps) => List.exists(ps, ~f=in_pat)
+    | TypeParams(p, tp) => in_pat(p) || in_tpat(tp)
     | Cons(p1, p2)
     | Ap(p1, p2) => in_pat(p1) || in_pat(p2)
     | Tuple(entries) =>
@@ -864,6 +876,20 @@ and Pat: {
         ~f_eq,
         ~f_any,
       );
+    let tpat_map_term =
+      TPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
     let typ_map_term =
       Typ.map_term(
         ~f_exp,
@@ -919,6 +945,8 @@ and Pat: {
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | ListLit(ts) => ListLit(List.map(~f=pat_map_term, ts))
+        | TypeParams(p, tp) =>
+          TypeParams(pat_map_term(p), tpat_map_term(tp))
         | Ap(e1, e2) => Ap(pat_map_term(e1), pat_map_term(e2))
         | Cons(e1, e2) => Cons(pat_map_term(e1), pat_map_term(e2))
         | Tuple(xs) =>
@@ -1607,10 +1635,16 @@ and Mod: {
         | EmptyHole
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
-        | ModLet(p, e) => ModLet(pat_map_term(p), exp_map_term(e))
-        | ModType(tp, t) => ModType(tpat_map_term(tp), typ_map_term(t))
+        | ModTheorem(ls, p, e) =>
+          ModTheorem(ls, pat_map_term(p), exp_map_term(e))
+        | ModUse(t) => ModUse(typ_map_term(t))
+        | ModFilter(a, e) => ModFilter(a, exp_map_term(e))
+        | ModLet(q, p, e) => ModLet(q, pat_map_term(p), exp_map_term(e))
+        | ModType(q, tp, t) =>
+          ModType(q, tpat_map_term(tp), typ_map_term(t))
         | ModExp(e) => ModExp(exp_map_term(e))
-        | ModuleMod(mp, e) => ModuleMod(mpat_map_term(mp), exp_map_term(e))
+        | ModuleMod(q, mp, e) =>
+          ModuleMod(q, mpat_map_term(mp), exp_map_term(e))
         | ModRenamed(labels, p, e) =>
           ModRenamed(labels, pat_map_term(p), exp_map_term(e))
         | ModVal(x, e) => ModVal(x, exp_map_term(e))
@@ -1743,10 +1777,10 @@ and Sig: {
         | EmptyHole
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
-        | SigLet(p) => SigLet(pat_map_term(p))
-        | SigType(tp, t) =>
-          SigType(tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
-        | SigModule(mp) => SigModule(mpat_map_term(mp))
+        | SigLet(q, p) => SigLet(q, pat_map_term(p))
+        | SigType(q, tp, t) =>
+          SigType(q, tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
+        | SigModule(q, mp) => SigModule(q, mpat_map_term(mp))
         },
     };
     let rec_call = node => {
@@ -1815,6 +1849,34 @@ and MPat: {
         ~f_eq,
         ~f_any,
       );
+    let pat_map_term =
+      Pat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
+    let tpat_map_term =
+      TPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
     let typ_map_term =
       Typ.map_term(
         ~f_exp,
@@ -1841,6 +1903,10 @@ and MPat: {
         | Invalid(_)
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | Arguments(mp, p) =>
+          Arguments(f_mpat(rec_call, mp), pat_map_term(p))
+        | TypeParams(mp, tp) =>
+          TypeParams(f_mpat(rec_call, mp), tpat_map_term(tp))
         | Asc(inner, ty) => Asc(f_mpat(rec_call, inner), typ_map_term(ty))
         },
     };

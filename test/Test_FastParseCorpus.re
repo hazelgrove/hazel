@@ -171,7 +171,7 @@ let tests = (
                     : FastParse.of_text(
                         ~materialize=Triggers.invoked_projector,
                         ~collect_refractors=true,
-                        ~root=Exp,
+                        ~root=ParsedCorpus.root_for(path),
                         src,
                       );
                 let ms = (Stdlib.Sys.time() -. f0) *. 1000.;

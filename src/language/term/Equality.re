@@ -580,6 +580,8 @@ let equality_with =
       mod_items(alphas_exp, alphas_typ, items1, items2)
     | (Module(_), _) => false
     | (ModuleExp(mp1, def1, body1), ModuleExp(mp2, def2, body2)) =>
+      let (mp1, def1) = exp_alpha ? MPat.desugar(mp1, def1) : (mp1, def1);
+      let (mp2, def2) = exp_alpha ? MPat.desugar(mp2, def2) : (mp2, def2);
       switch (
         mpat(
           ~exp_alpha,
@@ -599,7 +601,7 @@ let equality_with =
              body2,
            )
       | None => false
-      }
+      };
     | (ModuleExp(_, _, _), _) => false
     | (DrvQuote(d1, s1), DrvQuote(d2, s2)) => s1 == s2 && drv_equal(d1, d2)
     | (DrvQuote(_, _), _) => false
@@ -717,7 +719,16 @@ let equality_with =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
-    | (ModLet(p1, e1), ModLet(p2, e2)) =>
+    | (ModTheorem(l, p, e), ModTheorem(r, q, f)) =>
+      binds(renamed((l, p), (r, q)), e, f)
+    | (ModFilter(a, e), ModFilter(b, f)) =>
+      binds_nothing(FilterAction.equal(a, b) && exp'(e, f))
+    | (ModUse(t), ModUse(u)) => binds_nothing(any'(Typ(t), Typ(u)))
+    | (ModTheorem(_) | ModUse(_) | ModFilter(_), _) => None
+    | (ModLet(q1, p1, e1), ModLet(q2, p2, e2))
+        when Grammar.equal_modifier(q1, q2) =>
+      let (p1, e1) = exp_alpha ? SugaredLet.desugar(p1, e1) : (p1, e1);
+      let (p2, e2) = exp_alpha ? SugaredLet.desugar(p2, e2) : (p2, e2);
       binds(
         pat_with(
           ~exp_alpha=false,
@@ -729,27 +740,28 @@ let equality_with =
         ),
         e1,
         e2,
-      )
+      );
     /* An evaluated binding equals the literal binding `let x = e`, and, as it
        prints so if its name is capitalized, `module X = e` (ExpToSegment). */
-    | (ModVal(x1, e1), ModLet({ term: Var(x2), _ }, e2))
-    | (ModLet({ term: Var(x1), _ }, e1), ModVal(x2, e2))
-    | (ModVal(x1, e1), ModuleMod({ term: Var(x2), _ }, e2))
-    | (ModuleMod({ term: Var(x1), _ }, e1), ModVal(x2, e2))
+    | (ModVal(x1, e1), ModLet(_, { term: Var(x2), _ }, e2))
+    | (ModLet(_, { term: Var(x1), _ }, e1), ModVal(x2, e2))
+    | (ModVal(x1, e1), ModuleMod(_, { term: Var(x2), _ }, e2))
+    | (ModuleMod(_, { term: Var(x1), _ }, e1), ModVal(x2, e2))
     | (ModVal(x1, e1), ModVal(x2, e2)) =>
       String.equal(x1, x2)
         ? binds(Some(Alphas.singleton(x1, x1)), e1, e2) : None
     /* A renamed binder compares as the member it is: under the same label. */
     | (ModRenamed(ls1, p1, e1), ModRenamed(ls2, p2, e2)) =>
       binds(renamed((ls1, p1), (ls2, p2)), e1, e2)
-    | (ModRenamed(ls1, p1, e1), ModLet(p2, e2)) =>
+    | (ModRenamed(ls1, p1, e1), ModLet(_, p2, e2)) =>
       binds(renamed((ls1, p1), ([], p2)), e1, e2)
-    | (ModLet(p1, e1), ModRenamed(ls2, p2, e2)) =>
+    | (ModLet(_, p1, e1), ModRenamed(ls2, p2, e2)) =>
       binds(renamed(([], p1), (ls2, p2)), e1, e2)
     | (ModRenamed(_, _, _), _) => None
     | (ModVal(_, _), _) => None
-    | (ModLet(_, _), _) => None
-    | (ModType(tp1, t1), ModType(tp2, t2)) =>
+    | (ModLet(_, _, _), _) => None
+    | (ModType(q1, tp1, t1), ModType(q2, tp2, t2))
+        when Grammar.equal_modifier(q1, q2) =>
       type_def(
         ~type_alpha=false,
         ~equal_to=TypWalk.visits(),
@@ -761,10 +773,13 @@ let equality_with =
       |> Option.map(~f=alphas_typ' =>
            (alphas_exp, Alphas.combine(alphas_typ', alphas_typ))
          )
-    | (ModType(_, _), _) => None
+    | (ModType(_, _, _), _) => None
     | (ModExp(e1), ModExp(e2)) => binds_nothing(exp'(e1, e2))
     | (ModExp(_), _) => None
-    | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
+    | (ModuleMod(q1, mp1, e1), ModuleMod(q2, mp2, e2))
+        when Grammar.equal_modifier(q1, q2) =>
+      let (mp1, e1) = exp_alpha ? MPat.desugar(mp1, e1) : (mp1, e1);
+      let (mp2, e2) = exp_alpha ? MPat.desugar(mp2, e2) : (mp2, e2);
       binds(
         mpat(
           ~exp_alpha=false,
@@ -776,8 +791,8 @@ let equality_with =
         ),
         e1,
         e2,
-      )
-    | (ModuleMod(_, _), _) => None
+      );
+    | (ModuleMod(_, _, _), _) => None
     };
   }
   and pat =
@@ -906,6 +921,10 @@ let equality_with =
       let* alphas2 = pat'(p2, p4);
       Some(Alphas.combine(alphas2, alphas1));
     | (Cons(_, _), _) => None
+    | (TypeParams(p, tp), TypeParams(q, tq))
+        when any'(TPat(tp), TPat(tq)) =>
+      pat'(p, q)
+    | (TypeParams(_), _) => None
     | (Ap(p1, p2), Ap(p3, p4)) =>
       open OptUtil.Syntax;
       let* alphas1 = pat'(p1, p3);
@@ -1183,14 +1202,16 @@ let equality_with =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
-    | (SigLet(p1), SigLet(p2)) =>
+    | (SigLet(q1, p1), SigLet(q2, p2)) when Grammar.equal_modifier(q1, q2) =>
       pat_with(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, p1, p2)
       |> Option.is_some
       |> binds_nothing
     | (SigLet(_), _) => None
-    | (SigType(tp1, None), SigType(tp2, None)) =>
+    | (SigType(q1, tp1, None), SigType(q2, tp2, None))
+        when Grammar.equal_modifier(q1, q2) =>
       tpat(~type_alpha=false, tp1, tp2)
-    | (SigType(tp1, Some(t1)), SigType(tp2, Some(t2))) =>
+    | (SigType(q1, tp1, Some(t1)), SigType(q2, tp2, Some(t2)))
+        when Grammar.equal_modifier(q1, q2) =>
       type_def(
         ~type_alpha=false,
         ~equal_to,
@@ -1199,8 +1220,9 @@ let equality_with =
         (tp1, t1),
         (tp2, t2),
       )
-    | (SigType(_, _), _) => None
-    | (SigModule(mp1), SigModule(mp2)) =>
+    | (SigType(_, _, _), _) => None
+    | (SigModule(q1, mp1), SigModule(q2, mp2))
+        when Grammar.equal_modifier(q1, q2) =>
       mpat(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)
       |> Option.is_some
       |> binds_nothing
@@ -1235,6 +1257,12 @@ let equality_with =
     | (Var(v1), Var(v2)) when String.equal(v1, v2) =>
       Some(Alphas.singleton(v1, v1))
     | (Var(_), _) => None
+    | (Arguments(a, p), Arguments(b, q)) when any'(Pat(p), Pat(q)) =>
+      mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, a, b)
+    | (TypeParams(a, tp), TypeParams(b, tq))
+        when any'(TPat(tp), TPat(tq)) =>
+      mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, a, b)
+    | (Arguments(_) | TypeParams(_), _) => None
     | (Asc(mp1, t1), Asc(mp2, t2)) =>
       switch (mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)) {
       | Some(alphas) when typ_among(equal_to, alphas_exp, alphas_typ, t1, t2) =>

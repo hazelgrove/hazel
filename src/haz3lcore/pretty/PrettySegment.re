@@ -993,7 +993,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
 
   /* Prefix binding forms with no trailing delimiter (module items
      let/= and type/=): header stays together, body nests after = */
-  | Form.Compound(ModLet | ModType | ModuleMod) =>
+  | Form.Compound(ModTheorem | ModLet | ModType | ModuleMod) =>
     switch (triples) {
     | [(_, pat_child, _)] =>
       let prefix =

@@ -93,11 +93,10 @@ let rm_multi =
 
 let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   Zipper.update_manuals(
-    map =>
-      List.filter(
-        ~f=((id, _)) => !List.mem(ids, id, ~equal=Id.equal),
-        map,
-      ),
+    map => {
+      let removed = Id.Set.of_list(ids);
+      List.filter(map, ~f=((id, _)) => !Id.Set.mem(removed, id));
+    },
     z,
   )
   |> maybe_rm_pin(ids)
@@ -251,37 +250,31 @@ let add_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
     z,
   );
 
-let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
+let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t => {
+  let ids = Id.Set.of_list(ids);
   Zipper.update_suppressed(
     suppressed =>
       Id.Map.filteri(suppressed, ~f=(~key as id, ~data as _) =>
-        !List.mem(ids, id, ~equal=Id.equal)
+        !Id.Set.mem(ids, id)
       ),
     z,
   );
+};
 
 let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
   let auto_ids =
     Id.Map.to_alist(z.refractors.multis.ids) |> List.map(~f=fst);
-  let all_ids =
+  let multi_ids =
     List.concat_map(~f=ids_from_term(~syntax, ~info_map), auto_ids);
+  let all_ids = Id.Set.of_list(syntax.result_probes @ multi_ids);
   let z =
     Zipper.update_suppressed(
       suppressed =>
         Id.Map.filteri(suppressed, ~f=(~key as id, ~data as _) =>
-          List.mem(all_ids, id, ~equal=Id.equal)
+          Id.Set.mem(all_ids, id)
         ),
       z,
-    );
-  let manual_ids = List.map(~f=fst, z.refractors.manuals);
-  let ids =
-    List.filter(
-      ~f=
-        id =>
-          !List.mem(manual_ids, id, ~equal=Id.equal)
-          && !Id.Map.mem(z.refractors.multis.suppressed, id),
-      all_ids,
     );
   let manual_end_rows =
     List.filter_map(
@@ -290,16 +283,29 @@ let add_ids_from_multi_term =
           TermData.extreme_measures(id, syntax.term_data, syntax.measured)
           |> Option.map(~f=((_, end_loc: Measured.Point.t)) => end_loc.row),
       z.refractors.manuals,
-    );
-  let ids =
+    )
+    |> Int.Set.of_list;
+  let by_row =
     List.filter(
       ~f=
         id =>
           TermData.extreme_measures(id, syntax.term_data, syntax.measured)
           |> Option.for_all(~f=((_, end_loc: Measured.Point.t)) =>
-               !List.mem(manual_end_rows, end_loc.row, ~equal=Int.equal)
+               !Set.mem(manual_end_rows, end_loc.row)
              ),
-      ids,
+      multi_ids,
+    );
+  /* A manual probe takes precedence on its term. The per-row limit
+     only applies to multi probes. It must not hide the value of
+     another expression sharing the same line. */
+  let manual_ids = List.map(~f=fst, z.refractors.manuals) |> Id.Set.of_list;
+  let ids =
+    List.filter(
+      ~f=
+        id =>
+          !Id.Set.mem(manual_ids, id)
+          && !Id.Map.mem(z.refractors.multis.suppressed, id),
+      syntax.result_probes @ by_row,
     );
   let old_ephemerals = z.refractors.multis.ephemerals;
   /* Preserve surviving ephemeral entries; a fresh mk_entry per id would wipe per-probe state (e.g. drawer_mode). */
@@ -515,9 +521,7 @@ let function_sugar_param_anchors =
           /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
           if (Id.equal(def_id, IdTagged.rep_id(def))) {
             SugaredLet.detect(pat)
-            |> Option.map(~f=((_, args, _)) =>
-                 List.map(args, ~f=Pat.rep_id)
-               );
+            |> Option.map(~f=((_, args, _)) => SugaredLet.value_ids(args));
           } else {
             None;
           }

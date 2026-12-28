@@ -809,7 +809,7 @@ let second_names_left_out = {
       m
       ++ "module N = M in\nlet f = fun (m : { let x : (Int, Int) }) -> m.x in\nf(N)",
       Errors([
-        "N: Expecting type { let x:(Int, Int) } but got inconsistent type { type T = (Int, Int); let h:Int; let x:T }",
+        "N: Expecting type { let x:(Int, Int) } but got inconsistent type { type T = (Int, Int); let h:Int; let x:T }; to leave out its other members, write the signature at the module, e.g. (m : S)",
       ]),
     ),
     (
@@ -840,15 +840,14 @@ let second_names_left_out = {
      );
 };
 
-/* A literal can leave out helpers except when passed directly as an argument. */
-let extra_member = x =>
-  x ++ ": Module has members its signature does not declare: " ++ x;
+/* A module that is written out may have members that the signature does not
+   list, wherever it is checked against one. */
 let wide_literals =
   [
     (
       "an argument",
       "let greet = fun (m : { let x : Int }) -> m.x in\ngreet({ let x = 1; let y = 2 })",
-      Errors(["y: Module has members its signature does not declare: y"]),
+      Runs("1"),
     ),
     (
       "an element of a list",
@@ -873,7 +872,7 @@ let wide_literals =
     (
       "a constructor's argument",
       "type Box = + Box({ let x : Int }) in let b : Box = Box({ let x = 1; let y = 2 }) in case b | Box(m) => m end",
-      Errors([extra_member("y")]),
+      Runs("{ let x = 1 }"),
     ),
     (
       "a labeled entry",
@@ -940,9 +939,13 @@ let wide_literals =
 let wide_modules = {
   let w = "let w = { type T = Int; let h = 1; let x : T = 2 } in ";
   let p = "module P = { module I = { let h = 1; let x = 2 }; let y = 3 } in ";
+  let help = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
   let wide = "{ type T = Int; let h:Int; let x:T }";
   let refused = (~found=wide, at) => [
-    at ++ ": Expecting type { let x:Int } but got inconsistent type " ++ found,
+    at
+    ++ ": Expecting type { let x:Int } but got inconsistent type "
+    ++ found
+    ++ help,
   ];
   [
     /* Written */
@@ -1425,8 +1428,7 @@ type at_signature = {
   /* As an error shows it written out, where it shows it. */
   shown: string,
   takes: string,
-  /* Extra names, which are errors only at a direct argument. */
-  modules: list((list(string), string, string, outcome)),
+  modules: list((string, string, outcome)),
 };
 
 let at_signatures = [
@@ -1436,19 +1438,16 @@ let at_signatures = [
     takes: ".x",
     modules: [
       (
-        [],
         "a member of the wrong type",
         "{ let x = true }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
-        [],
         "a member bound again, at last with the wrong type",
         "{ let x = 1; let x = true }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
-        [],
         "a missing member",
         "{ let z = 1 }",
         Errors([
@@ -1456,34 +1455,29 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "no member",
         "{}",
         Errors([
           "{}: Module is missing members required by its signature: x",
         ]),
       ),
-      (["y"], "a member too many", "{ let x = 1; let y = 2 }", Runs("1")),
+      ("a member too many", "{ let x = 1; let y = 2 }", Runs("1")),
       (
-        ["g"],
         "a function too many, and a member of the wrong type",
         "{ let g(n) = n; let x = true }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
-        [],
         "a member ascribed with the wrong type",
         "{ let x : Bool = true }",
         Errors(["Bool: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
-        [],
         "a member too many in a branch",
         "(if true then { let x = 1 } else { let x = 2; let y = 3 })",
         Runs("1"),
       ),
       (
-        [],
         "a type for a value",
         "{ type x = Int }",
         Errors([
@@ -1491,13 +1485,11 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a value for a module",
         "1",
         Errors(["1: Expecting type S but got inconsistent type Int"]),
       ),
       (
-        [],
         "a value of the wrong type for a module",
         "true",
         Errors(["true: Expecting type S but got inconsistent type Bool"]),
@@ -1511,9 +1503,8 @@ let at_signatures = [
     shown: "{ let f:Int -> Int }",
     takes: ".f(1)",
     modules: [
-      ([], "right", "{ let f = fun m -> m + 1 }", Runs("2")),
+      ("right", "{ let f = fun m -> m + 1 }", Runs("2")),
       (
-        [],
         "a function with a body of the wrong type",
         "{ let f = fun m -> \"x\" }",
         Errors([
@@ -1521,7 +1512,6 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a function by its parameters, with a body of the wrong type",
         "{ let f(m) = \"x\" }",
         Errors([
@@ -1535,40 +1525,34 @@ let at_signatures = [
     shown: "{ let x:Int; let y:Bool }",
     takes: ".x",
     modules: [
-      ([], "right", "{ let x = 1; let y = true }", Runs("1")),
-      ([], "in the other order", "{ let y = true; let x = 1 }", Runs("1")),
+      ("right", "{ let x = 1; let y = true }", Runs("1")),
+      ("in the other order", "{ let y = true; let x = 1 }", Runs("1")),
       (
-        [],
         "in the other order, as a name is bound again",
         "{ let x = \"\"; let y = true; let x = 1 }",
         Runs("1"),
       ),
       (
-        [],
         "in the other order, by one pattern",
         "{ let (y, x) = (true, 1) }",
         Runs("1"),
       ),
       (
-        [],
         "a member of the wrong type, in the other order",
         "{ let y = true; let x = true }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
-        [],
         "a member of the wrong type, by one pattern",
         "{ let (y, x) = (1, 1) }",
         Errors(["1: Expecting type Bool but got inconsistent type Int"]),
       ),
       (
-        ["z"],
         "a member too many, in the other order",
         "{ let z = 2; let y = true; let x = 1 }",
         Runs("1"),
       ),
       (
-        [],
         "a member too many for one that is missing",
         "{ let y = true; let z = 1 }",
         Errors([
@@ -1576,13 +1560,11 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a member of the wrong type",
         "{ let x = true; let y = true }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
-        [],
         "a missing member",
         "{ let x = 1 }",
         Errors([
@@ -1590,7 +1572,6 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a type for a value",
         "{ type x = Int; let y = true }",
         Errors([
@@ -1598,7 +1579,6 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a value for a module",
         "1",
         Errors(["1: Expecting type S but got inconsistent type Int"]),
@@ -1611,31 +1591,26 @@ let at_signatures = [
     takes: ".n.x",
     modules: [
       (
-        [],
         "right",
         "{ let n = { let x = 1; let y = true }; let z = 2 }",
         Runs("1"),
       ),
       (
-        [],
         "in other orders",
         "{ let z = 2; let n = { let y = true; let x = 1 } }",
         Runs("1"),
       ),
       (
-        ["w"],
         "a member too many in it, and one beside it",
         "{ let w = 1; let z = 2; let n = { let x = 1; let v = 1; let y = true } }",
         Runs("1"),
       ),
       (
-        [],
         "a member of the wrong type",
         "{ let n = { let x = true; let y = true }; let z = 2 }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
-        [],
         "a missing member",
         "{ let n = { let x = 1 }; let z = 2 }",
         Errors([
@@ -1643,7 +1618,6 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a value for a module",
         "{ let n = 1; let z = 2 }",
         Errors([
@@ -1658,31 +1632,26 @@ let at_signatures = [
     takes: ".n.x",
     modules: [
       (
-        [],
         "right",
         "{ module n = { let x = 1; let y = true }; let z = 2 }",
         Runs("1"),
       ),
       (
-        [],
         "in other orders",
         "{ let z = 2; module n = { let y = true; let x = 1 } }",
         Runs("1"),
       ),
       (
-        ["w"],
         "a member too many in it, and one beside it",
         "{ let w = 1; let z = 2; module n = { let x = 1; let v = 1; let y = true } }",
         Runs("1"),
       ),
       (
-        [],
         "a member of the wrong type",
         "{ module n = { let x = true; let y = true }; let z = 2 }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
-        [],
         "a missing member",
         "{ module n = { let x = 1 }; let z = 2 }",
         Errors([
@@ -1690,7 +1659,6 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a value for a module",
         "{ module n = 1; let z = 2 }",
         Errors([
@@ -1698,13 +1666,11 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a value of its name",
         "{ let n = { let x = 1; let y = true }; let z = 2 }",
         Runs("1"),
       ),
       (
-        [],
         "a type of its name",
         "{ type n = Int; let z = 2 }",
         Errors([
@@ -1712,7 +1678,6 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "another module of its name before it",
         "{ module n = { let x = true }; module n = { let x = 1; let y = true }; let z = 2 }",
         Runs("1"),
@@ -1724,9 +1689,8 @@ let at_signatures = [
     shown: "(n=(x=Int, y=Int))",
     takes: ".n.x",
     modules: [
-      ([], "right", "{ module n = { let y = 2; let x = 1 } }", Runs("1")),
+      ("right", "{ module n = { let y = 2; let x = 1 } }", Runs("1")),
       (
-        [],
         "the members of its module by themselves",
         "{ let x = 1; let y = 2 }",
         Errors([
@@ -1734,13 +1698,11 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a member too many",
         "{ module n = { let x = 1; let z = 3; let y = 2 } }",
         Runs("1"),
       ),
       (
-        ["o"],
         "a module too many",
         "{ module o = { let x = 1 }; module n = { let x = 1; let y = 2 } }",
         Runs("1"),
@@ -1752,9 +1714,8 @@ let at_signatures = [
     shown: "(n=(x=Int))",
     takes: ".n.x",
     modules: [
-      ([], "right", "{ module n = { let x = 1 } }", Runs("1")),
+      ("right", "{ module n = { let x = 1 } }", Runs("1")),
       (
-        [],
         "the member of its module by itself",
         "{ let x = 1 }",
         Errors([
@@ -1762,7 +1723,6 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a member too many",
         "{ module n = { let x = 1; let y = 2 } }",
         Runs("1"),
@@ -1778,7 +1738,6 @@ let at_signatures = [
     takes: ".x",
     modules: [
       (
-        [],
         "a module",
         "{ let x = true }",
         Errors([
@@ -1794,7 +1753,6 @@ let at_signatures = [
     takes: ".x",
     modules: [
       (
-        [],
         "a module",
         "{ let x = true }",
         Errors([
@@ -1810,7 +1768,6 @@ let at_signatures = [
     takes: ".y",
     modules: [
       (
-        [],
         "a module",
         "{ let y = 1; let x = true }",
         Errors([
@@ -1826,7 +1783,6 @@ let at_signatures = [
     takes: ".x.a",
     modules: [
       (
-        [],
         "a module",
         "{ module x = { let a = true } }",
         Errors([
@@ -1841,26 +1797,18 @@ let at_signatures = [
     shown: "{ type T = Int; let x:T; let y:T -> Bool }",
     takes: ".x",
     modules: [
+      ("right", "{ type T = Int; let x = 1; let y(n) = n < 1 }", Runs("1")),
       (
-        [],
-        "right",
-        "{ type T = Int; let x = 1; let y(n) = n < 1 }",
-        Runs("1"),
-      ),
-      (
-        [],
         "in another order",
         "{ let y(n) = n < 1; type T = Int; let x = 1 }",
         Runs("1"),
       ),
       (
-        [],
         "a member of the wrong type",
         "{ type T = Int; let x = true; let y(n) = n < 1 }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
-        [],
         "a missing member",
         "{ type T = Int; let x = 1 }",
         Errors([
@@ -1868,13 +1816,11 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a value for a module",
         "1",
         Errors(["1: Expecting type S but got inconsistent type Int"]),
       ),
       (
-        [],
         "another type for T",
         "{ type T = Bool; let x = 1; let y(n) = n < 1 }",
         Errors([
@@ -1882,7 +1828,6 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "a type function for T",
         "{ type T(a) = a; let x = 1; let y(n) = n < 1 }",
         Errors([
@@ -1890,7 +1835,6 @@ let at_signatures = [
         ]),
       ),
       (
-        [],
         "no T",
         "{ let x = 1; let y(n) = n < 1 }",
         Errors([
@@ -1930,22 +1874,10 @@ let ways =
 
 let checked_at =
   List.concat_map(at_signatures, ~f=({ signature, shown, takes, modules }) =>
-    List.concat_map(modules, ~f=((extra, name, m, expected)) =>
+    List.concat_map(modules, ~f=((name, m, expected)) =>
       List.concat_map(
         ways,
         ~f=((way, program)) => {
-          let expected =
-            String.equal(way, "fun (m)") && !List.is_empty(extra)
-              ? Errors(
-                  List.map(extra, ~f=extra_member)
-                  @ (
-                    switch (expected) {
-                    | Errors(es) => es
-                    | _ => []
-                    }
-                  ),
-                )
-              : expected;
           let name = way ++ " : " ++ signature ++ ", " ++ name;
           [
             line(
@@ -2843,7 +2775,7 @@ type errors_of_faults = {
   certain: list(string),
   possible: list(string),
 };
-let errors_of_faults = (~argument, members: list(member)): errors_of_faults => {
+let errors_of_faults = (members: list(member)): errors_of_faults => {
   let is_missing =
     fun
     | Value(_, _, Missing | Wrong_kind)
@@ -2852,7 +2784,7 @@ let errors_of_faults = (~argument, members: list(member)): errors_of_faults => {
     | Value(_)
     | Module(_)
     | Type(_) => false;
-  let rec of_members = (~argument, ~around, ~redefined, members) => {
+  let rec of_members = (~around, ~redefined, members) => {
     let certain = errors => {
       certain: errors,
       possible: [],
@@ -2864,15 +2796,6 @@ let errors_of_faults = (~argument, members: list(member)): errors_of_faults => {
         ~f=((scope, redefined), member) => {
           let (redefined, errors) =
             switch (member) {
-            | Value({ name, _ }, _, Too_many)
-            | Module({ name, _ }, _, Too_many)
-                when
-                  argument
-                  && List.is_empty(around)
-                  && !List.exists(members, ~f=is_missing) => (
-                redefined,
-                certain([name ++ ": ModuleExtraMember"]),
-              )
             /* One that the signature does not list is left out, as is one of a
                wrong kind, a type of its name. */
             | Value(_, _, Too_many | Wrong_kind)
@@ -2901,12 +2824,7 @@ let errors_of_faults = (~argument, members: list(member)): errors_of_faults => {
               )
             | Module(_, members, Right) => (
                 redefined,
-                of_members(
-                  ~argument=false,
-                  ~around=scope,
-                  ~redefined,
-                  members,
-                ),
+                of_members(~around=scope, ~redefined, members),
               )
             | Type(name, ty, fault) =>
               let others =
@@ -2938,7 +2856,7 @@ let errors_of_faults = (~argument, members: list(member)): errors_of_faults => {
       possible: List.concat_map(errors, ~f=errors => errors.possible),
     };
   };
-  of_members(~argument, ~around=[], ~redefined=[], members);
+  of_members(~around=[], ~redefined=[], members);
 };
 
 /* The errors at each term, each as often as it is there. Those on types are left
@@ -2988,12 +2906,11 @@ let faults_are_errors =
       ~print=(((members, order), (_, program))) =>
       program(signature_text(members), "", module_text(~order, [], members))
     ),
-    (((members, order), (way, program))) => {
+    (((members, order), (_, program))) => {
       QCheck.assume(names_no_type_in_itself(members));
       /* A type declared twice is an error of the signature. */
       QCheck.assume(declares_types_once(members));
-      let { certain, possible } =
-        errors_of_faults(~argument=String.equal(way, "fun (m)"), members);
+      let { certain, possible } = errors_of_faults(members);
       let found =
         errors_by_term(
           program(

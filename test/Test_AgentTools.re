@@ -6,8 +6,8 @@ open CompositionActions;
 open Util;
 open Poly;
 
-let mk_zipper = (code: string): Zipper.t => {
-  switch (Parser.to_zipper(~root=Exp, code)) {
+let mk_zipper = (~root=Sort.Exp, code: string): Zipper.t => {
+  switch (Parser.to_zipper(~root, code)) {
   | Some(z) => z
   | None => Alcotest.fail("Failed to parse: " ++ code)
   };
@@ -25,13 +25,13 @@ let mk_statics = (z: Zipper.t): StaticsBase.Map.t =>
 let render_zipper = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", z);
 
-let run_agent_action = (code: string, a: Action.Structural.t) => {
-  let z = mk_zipper(code);
+let run_agent_action = (~root=Sort.Exp, code: string, a: Action.Structural.t) => {
+  let z = mk_zipper(~root, code);
   Perform.go(
     ~settings=CoreSettings.on,
     ~statics=CachedStatics.empty,
-    ~syntax=CachedSyntax.init(z),
-    ~root=Exp,
+    ~syntax=CachedSyntax.init(~root, z),
+    ~root,
     Structural(a),
     {
       zipper: z,
@@ -62,6 +62,8 @@ let run_insert_at_program_boundary =
     );
   switch (
     CompositionGo.Local.PerformUtils.introduce(
+      ~root=Exp,
+      ~splice_root=Exp,
       ~fast=true,
       ~keep_edge_ws=true,
       z_at_boundary,
@@ -84,6 +86,7 @@ let run_insert_at_program_boundary =
          re-indent like the dispatch path. */
       Ok(
         CompositionGo.Local.PerformUtils.normalize_top_level(
+          ~root=Exp,
           ~before=z,
           Materialize.all(new_z, ~root=Exp),
         )
@@ -136,8 +139,9 @@ let check_rendered_exact = (name: string, expected: string, actual: string) => {
   );
 };
 
-let apply_and_render = (code: string, a: Action.Structural.t): string => {
-  switch (run_agent_action(code, a)) {
+let apply_and_render =
+    (~root=Sort.Exp, code: string, a: Action.Structural.t): string => {
+  switch (run_agent_action(~root, code, a)) {
   | Ok(z) => render_zipper(z)
   | Error(err) =>
     Alcotest.fail(
@@ -160,7 +164,7 @@ let apply_chain_render =
         Perform.go(
           ~settings=CoreSettings.on,
           ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
+          ~syntax=CachedSyntax.init(~root=Exp, z),
           Structural(a),
           {
             zipper: z,
@@ -2603,7 +2607,7 @@ let sequential_operations_tests = (
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
+            ~syntax=CachedSyntax.init(~root=Exp, z),
             ~root=Exp,
             Structural(Update(Definition, "b", "a + 1")),
             {
@@ -2642,7 +2646,7 @@ let sequential_operations_tests = (
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
+            ~syntax=CachedSyntax.init(~root=Exp, z),
             ~root=Exp,
             Structural(Update(Body, "b", "a * b")),
             {
@@ -2844,7 +2848,7 @@ let blast_amount(i: Item): Int =
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
+            ~syntax=CachedSyntax.init(~root=Exp, z),
             ~root=Exp,
             Structural(Insert(Before, "c", "let d = a * 2 in")),
             {
@@ -2886,7 +2890,7 @@ let blast_amount(i: Item): Int =
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
+            ~syntax=CachedSyntax.init(~root=Exp, z),
             ~root=Exp,
             Structural(Update(Definition, "x", "100")),
             {
@@ -3705,7 +3709,7 @@ let statics_refractor_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "x")) {
           | None => Alcotest.fail("expected path x")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.place_statics_at(~syntax, id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Statics(_) => ()
@@ -3737,7 +3741,7 @@ let statics_refractor_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "x")) {
           | None => Alcotest.fail("expected path x")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Manual(_) => ()
@@ -3833,7 +3837,7 @@ let agent_tools_with_projectors_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "v")) {
           | None => Alcotest.fail("expected path v")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.place_statics_at(~syntax, id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Statics(_) => ()
@@ -3859,7 +3863,7 @@ let agent_tools_with_projectors_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "rows")) {
           | None => Alcotest.fail("expected path rows")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Manual(_) => ()
@@ -4243,7 +4247,7 @@ let ascribed_binding_tests = (
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(old_z),
+            ~syntax=CachedSyntax.init(~root=Exp, old_z),
             Structural(Delete(BindingClause, "Piece")),
             {
               zipper: old_z,
@@ -4255,7 +4259,7 @@ let ascribed_binding_tests = (
         | Error(e) =>
           Alcotest.fail("Delete itself failed: " ++ Action.Failure.show(e))
         | Ok(new_z) =>
-          let syntax = CachedSyntax.init(old_z);
+          let syntax = CachedSyntax.init(~root=Exp, old_z);
           let diff =
             CompositionGo.Local.get_diff(
               old_z,
@@ -4263,7 +4267,7 @@ let ascribed_binding_tests = (
               Delete(BindingClause, "Piece"),
               mk_statics,
               ~old_syntax=syntax,
-              ~new_syntax=CachedSyntax.init(new_z),
+              ~new_syntax=CachedSyntax.init(~root=Exp, new_z),
             );
           switch (diff) {
           | None => Alcotest.fail("get_diff returned None unexpectedly")
@@ -4290,7 +4294,7 @@ let ascribed_binding_tests = (
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(old_z),
+            ~syntax=CachedSyntax.init(~root=Exp, old_z),
             Structural(Delete(BindingClause, "Piece")),
             {
               zipper: old_z,
@@ -4302,7 +4306,7 @@ let ascribed_binding_tests = (
         | Error(e) =>
           Alcotest.fail("Delete itself failed: " ++ Action.Failure.show(e))
         | Ok(new_z) =>
-          let syntax = CachedSyntax.init(old_z);
+          let syntax = CachedSyntax.init(~root=Exp, old_z);
           /* Before fix, this raised:
                Failure "Path \"Piece\" not found in node map ..."
              Now should return Some((old, None)). */
@@ -4313,7 +4317,7 @@ let ascribed_binding_tests = (
               Delete(BindingClause, "Piece"),
               mk_statics,
               ~old_syntax=syntax,
-              ~new_syntax=CachedSyntax.init(new_z),
+              ~new_syntax=CachedSyntax.init(~root=Exp, new_z),
             );
           check(bool, "diff computation did not raise", true, diff != None);
         };
@@ -4354,7 +4358,7 @@ fib(10)|};
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "fib")) {
           | None => Alcotest.fail("expected path fib to resolve")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
             let info_map2 = mk_statics(z2);
             check(
@@ -5049,7 +5053,7 @@ let fn_sugar_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "f")) {
           | None => Alcotest.fail("expected path f")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Manual(_) => ()
@@ -5210,7 +5214,40 @@ let whitespace_normalization_tests = (
    work at member granularity. */
 let module_member_tests = (
   "AgentTools.ModuleMembers",
-  [
+  List.concat_mapi(
+    ["x", "y", "z"],
+    ~f=(i, name) => {
+      let items = ["let x = 1", "let y = 2", "let z = 3"];
+      let (left, rest) = List.split_n(items, i);
+      let item = List.hd_exn(rest);
+      let right = List.tl_exn(rest);
+      let join = String.concat(~sep="; ");
+      let test = (action, expected) =>
+        test_case("Slide " ++ Action.Structural.show(action), `Quick, () =>
+          check_rendered(
+            name,
+            join(left @ expected @ right),
+            apply_and_render(~root=ScratchProgram.root, join(items), action),
+          )
+        );
+      [
+        test(Update(Definition, name, "4"), ["let " ++ name ++ " = 4"]),
+        test(
+          Update(Pattern, name, "w"),
+          ["let w = " ++ Int.to_string(i + 1)],
+        ),
+        test(
+          Update(BindingClause, name, "let " ++ name ++ " = 4"),
+          ["let " ++ name ++ " = 4"],
+        ),
+        test(Update(BindingClause, name, "let w = 4"), ["let w = 4"]),
+        test(Delete(BindingClause, name), []),
+        test(Insert(Before, name, "let w = 4"), ["let w = 4", item]),
+        test(Insert(After, name, "let w = 4"), [item, "let w = 4"]),
+      ];
+    },
+  )
+  @ [
     test_case(
       "a module's definition is folded, a member or not",
       `Quick,

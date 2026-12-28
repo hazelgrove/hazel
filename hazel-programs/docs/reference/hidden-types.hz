@@ -8,39 +8,39 @@ type Counter = {
   let start : T;
   let next : T -> T;
   let read : T -> Int
-} in
+};
 
 module A : Counter = {
   type T = Int;
   let start = 0;
   let next(n) = n + 1;
   let read(n) = n
-} in
+};
 
 # A.start has type A.T. Try replacing A.next(A.start) with 1. #
 # B is another name for A, so the two names share the same type. #
 
-module B = A in
-let one : B.T = A.next(A.start) in
+module B = A;
+let one : B.T = A.next(A.start);
 test B.read(one) == 1 end;
 
 # Giving a module a signature hides the representation afresh. #
 # Try passing one to Other.read. #
 
-module Other : Counter = A in
+module Other : Counter = A;
 
 # A choice of modules gets its own name. Use that name for both #
 # the operation and the value. #
 
-let chosen = if true then A else Other in
-let n : chosen.T = chosen.start in
+let chosen = if true then A else Other;
+let n : chosen.T = chosen.start;
 
 # To share a type between two views, give each view the same type #
 # as a parameter. Both can use A.T without knowing its definition. #
 
-type Reader(t) = { let read : t -> Int } in
-type Stepper(t) = { let next : t -> t } in
-module Read : Reader(A.T) = A in
-module Step : Stepper(A.T) = A in
+type Reader(t) = { let read : t -> Int };
+type Stepper(t) = { let next : t -> t };
+module Read : Reader(A.T) = A;
+module Step : Stepper(A.T) = A;
 
 (Read.read(Step.next(one)), chosen.read(n))

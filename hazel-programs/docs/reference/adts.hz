@@ -10,20 +10,20 @@
 type Response =
   + Approved
   + Declined(String)
-  + Pending in
+  + Pending;
 
 # The constructors are introduced alongside type definitions as values #
-let r1 = Approved in # r1 : Response #
+let r1 = Approved; # r1 : Response #
 
 # If the constructor has an argument, it has a function type #
-let r2 = Declined("no permission") in
+let r2 = Declined("no permission");
 
 # The expected type can be used to disambiguate shadowed constructors #
 type Response' =
   + Approved
-  + Declined in
-let r3 = Declined("does not work") in
-let r3 : Response = Declined("works") in
+  + Declined;
+let r3 = Declined("does not work");
+let r3 : Response = Declined("works");
 
 
 # B. PATTERN MATCHING #
@@ -37,7 +37,7 @@ let not_finally_declined(r : Response) =
     if reason == "resubmit" then true
     else false
   | Pending => true
-  end in
+  end;
 
 # The coverage checker warns about exhaustiveness and redundancy issues #
 # (holes in patterns are handled as described in Yuan et al, OOPSLA 2023) #
@@ -46,7 +46,7 @@ let declined(r: Response) =
   | Approved => false
   | Declined(_) => true
   | Approved => false
-  end in
+  end;
 
 
 # C. STRUCTURAL EQUIVALENCE #
@@ -56,9 +56,9 @@ let declined(r: Response) =
 type Response2 =
   + Approved
   + Pending
-  + Declined(String) in
-let x : Response = Pending in
-let y : Response2 = x in # no error, Response == Response2 #
+  + Declined(String);
+let x : Response = Pending;
+let y : Response2 = x; # no error, Response == Response2 #
 
 
 # D. RECURSIVE SUM TYPES #
@@ -70,16 +70,16 @@ let y : Response2 = x in # no error, Response == Response2 #
 type Exp =
   + Var(String)
   + Lam(String, Exp)
-  + Ap(Exp, Exp) in
+  + Ap(Exp, Exp);
 
 # Recursive types can be written explicitly if you want #
 type Exp2 = rec Exp ->
   + Var(String)
   + Lam(String, Exp)
-  + Ap(Exp, Exp) in
+  + Ap(Exp, Exp);
 
-let e1 : Exp = Var("abc") in
-let e2 : Exp2 = e1 in # no error, Exp == Exp2 #
+let e1 : Exp = Var("abc");
+let e2 : Exp2 = e1; # no error, Exp == Exp2 #
 
 # Substitute Exp v for variable x in Exp e #
 let subst(v: Exp, x: String, e: Exp): Exp =
@@ -91,26 +91,26 @@ let subst(v: Exp, x: String, e: Exp): Exp =
     else Lam(y, subst(v, x, body))
   | Ap(f, arg) =>
     Ap(subst(v, x, f), subst(v, x, arg))
-  end in
+  end;
 
 # Evaluation can result in either an Exp or an Error #
 type Result =
   + Error(String)
   + Ok(Exp)
-in
+;
 
 # A sum type with no constructors is the built-in Void type. #
 # Since Void has no inhabitants, an eliminator on a Void value can #
 # return any type -- here, any Result -- without ever producing one. #
 let absurd: Void -> Result =
   fun v -> case v end
-in
+;
 
 # Since Void has no inhabitants, any complete expression of type Void #
 # must fail to terminate -- there is no Void value to produce. #
 let diverge: () -> Void =
   fun () -> diverge()
-in
+;
 
 # Evaluation by substitution #
 let evaluate(e : Exp): Result =
@@ -126,12 +126,12 @@ let evaluate(e : Exp): Result =
       end
     | _ => Error("Not a Function")
     end
-  end in
+  end;
 
-let res1 = evaluate(Var("yo")) in
-let res2 = evaluate(Ap(Var("no"), Lam("bro", Var("bro")))) in
-let res3 = evaluate(Lam("yo", Var("yo"))) in
-let res4 = evaluate(Ap(Lam("yo", Var("yo")), Lam("bro", Var("bro")))) in
+let res1 = evaluate(Var("yo"));
+let res2 = evaluate(Ap(Var("no"), Lam("bro", Var("bro"))));
+let res3 = evaluate(Lam("yo", Var("yo")));
+let res4 = evaluate(Ap(Lam("yo", Var("yo")), Lam("bro", Var("bro"))));
 
 test res1 == Error("Free Variable: yo") end;
 test res2 == Error("Not a Function") end;
@@ -145,119 +145,119 @@ test res4 == Ok(Lam("bro", Var("bro"))) end;
 # arguments gives a type. Parameters are lowercase by convention. #
 
 # 1. Any type alias can take parameters #
-type Pair(a) = (a, a) in
-type Fn(a, b) = a -> b in
-let p : Pair(Int) = (1, 2) in
-let pos : Fn(Int, Bool) = fun n -> n > 0 in
+type Pair(a) = (a, a);
+type Fn(a, b) = a -> b;
+let p : Pair(Int) = (1, 2);
+let pos : Fn(Int, Bool) = fun n -> n > 0;
 
 # 2. A parameterized ADT's constructors work at any type arguments; #
 # the expected type picks them, and payloads are checked against them #
 type Result(err, ok) =
   + Error(err)
-  + Ok(ok) in
-let ok : Result(String, Int) = Ok(1) in
-let no : Result(Bool, Int) = Error(false) in
+  + Ok(ok);
+let ok : Result(String, Int) = Ok(1);
+let no : Result(Bool, Int) = Error(false);
 
 # 3. Equivalence is structural: an applied type equals its expansion #
-let ok' : + Ok(Int) + Error(String) = ok in
+let ok' : + Ok(Int) + Error(String) = ok;
 
 # 4. Matching works as for any sum type, with coverage checking #
 let get(r : Result(String, Int)) : Int =
   case r
   | Ok(n) => n
   | Error(_) => 0
-  end in
+  end;
 test get(ok) == 1 end;
 
 # 5. Option(a) and Either(a, b) are built in #
-let o : Option(Int) = Some(3) in
-let e : Either(Int, String) = R("right") in
+let o : Option(Int) = Some(3);
+let e : Either(Int, String) = R("right");
 test o == Some(3) end;
 
 # 6. type Name(a, b) = body is sugar for type Name = abs a, b -> body #
 type Result2 = abs err, ok ->
   + Error(err)
-  + Ok(ok) in
-let ok2 : Result2(String, Int) = ok in # same type #
+  + Ok(ok);
+let ok2 : Result2(String, Int) = ok; # same type #
 
 # 7. Nested abs is curried: apply one argument at a time #
 # Arity must match: Curried(String, Int) and Result(String)(Int) are errors #
 type Curried = abs err -> abs ok ->
   + Error(err)
-  + Ok(ok) in
-let ok3 : Curried(String)(Int) = ok in
-type StringCurried = Curried(String) in
-let ok4 : StringCurried(Int) = ok in
+  + Ok(ok);
+let ok3 : Curried(String)(Int) = ok;
+type StringCurried = Curried(String);
+let ok4 : StringCurried(Int) = ok;
 
 # 8. abs can also be applied inline #
-let p2 : (abs a -> (a, a))(Int) = p in
+let p2 : (abs a -> (a, a))(Int) = p;
 
 # 9. Partial application: _ marks an argument to supply later. #
 # Result(String, _) is the type function abs ok -> Result(String, ok) #
-type StringResult = Result(String, _) in
-let ok5 : StringResult(Int) = ok in
-type IntResult = Result(_, Int) in
-let ok6 : IntResult(String) = ok in
+type StringResult = Result(String, _);
+let ok5 : StringResult(Int) = ok;
+type IntResult = Result(_, Int);
+let ok6 : IntResult(String) = ok;
 
 # 10. Several slots can be deferred; later arguments fill them in order #
-type Triple(a, b, c) = (a, b, c) in
-type IntTriple = Triple(Int, _, _) in
-type IntBoolTriple = IntTriple(Bool, _) in
-let t : IntBoolTriple(String) = (1, true, "s") in
-let ok7 : Result(String, _)(Int) = ok in # applied inline #
+type Triple(a, b, c) = (a, b, c);
+type IntTriple = Triple(Int, _, _);
+type IntBoolTriple = IntTriple(Bool, _);
+let t : IntBoolTriple(String) = (1, true, "s");
+let ok7 : Result(String, _)(Int) = ok; # applied inline #
 
 # 11. Kinds: only kind Type has values. Result : (Type, Type) -> Type #
 # and Result(String, _) : Type -> Type are type functions, not types. #
 # Error: an unapplied type function is not a type #
-let bad : Result = Ok(1) in
+let bad : Result = Ok(1);
 
 # 12. Limitation: parameters have kind Type, so a type function cannot #
 # be passed as a type argument (no higher-kinded types) #
 # Error: f is a type, not a type function #
-type Apply(f, a) = f(a) in
+type Apply(f, a) = f(a);
 
 # 13. Recursive parameterized types, implicitly or with rec #
 type Tree(a) =
   + Leaf
-  + Node(Tree(a), a, Tree(a)) in
-let tr : Tree(Int) = Node(Leaf, 1, Node(Leaf, 2, Leaf)) in
+  + Node(Tree(a), a, Tree(a));
+let tr : Tree(Int) = Node(Leaf, 1, Node(Leaf, 2, Leaf));
 type Tree2 = abs a -> rec T ->
   + Leaf
-  + Node(T, a, T) in
-let tr2 : Tree2(Int) = tr in # no error, Tree(Int) == Tree2(Int) #
+  + Node(T, a, T);
+let tr2 : Tree2(Int) = tr; # no error, Tree(Int) == Tree2(Int) #
 
 # The recursive type function itself can be written with rec, too. #
 # R is then a type function, like T, so its recursive use is R(a) #
 type T(a) =
   + Leaf
-  + Branch(T(a)) in
+  + Branch(T(a));
 type T' = rec R -> abs a ->
   + Leaf
-  + Branch(R(a)) in
-let b : T(Int) = Branch(Branch(Leaf)) in
-let b' : T'(Int) = b in # no error, T(Int) == T'(Int) #
+  + Branch(R(a));
+let b : T(Int) = Branch(Branch(Leaf));
+let b' : T'(Int) = b; # no error, T(Int) == T'(Int) #
 
 # 14. Recursion can be non-uniform: the recursive use changes the argument #
 type NUList(a) =
   + Nil
-  + Cons(a, NUList((Int, a))) in
+  + Cons(a, NUList((Int, a)));
 let nu : NUList(String) =
-  Cons("a", Cons((1, "b"), Cons((1, (2, "c")), Nil))) in
+  Cons("a", Cons((1, "b"), Cons((1, (2, "c")), Nil)));
 
 # 15. Modules can export parameterized types #
 module M = {
   type Box(a) = (a, a);
   type Res(err, ok) = + Fail(err) + Done(ok)
-} in
-let bx : M.Box(Int) = (1, 2) in
-type IntRes = M.Res(_, Int) in
-let d : IntRes(String) = Done(3) in
+};
+let bx : M.Box(Int) = (1, 2);
+type IntRes = M.Res(_, Int);
+let d : IntRes(String) = Done(3);
 
 # 16. abs vs poly: abs a -> T is a type function, applied in types: F(Int). #
 # poly a -> T is the type of polymorphic values (typfun), instantiated #
 # in expressions: e@<Int> (see Polymorphism): #
 let swap : poly a -> Pair(a) -> Pair(a) =
-  typfun a -> fun (x, y) -> (y, x) in
+  typfun a -> fun (x, y) -> (y, x);
 test swap@<Int>(p) == (2, 1) end;
 
 # 17. Constructors are polymorphic values: Some : poly a -> a -> Option(a). #

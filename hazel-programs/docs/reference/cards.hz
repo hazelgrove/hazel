@@ -1,21 +1,21 @@
 # PLAYING CARD LITERALS #
 
 type Suit =
-  + Hearts + Diamonds + Clubs + Spades in
+  + Hearts + Diamonds + Clubs + Spades;
 
 type Rank =
   + Ace + Jack + Queen + King
   + Two + Three + Four + Five
-  + Six + Seven + Eight + Nine + Ten in
+  + Six + Seven + Eight + Nine + Ten;
 
-type Card = (Suit, Rank) in
-type Hand = [Card] in
+type Card = (Suit, Rank);
+type Hand = [Card];
 
 # Use Alt/Option-L to individual toggle card display #
-let _card = ^^card((Spades,Jack)) in
+let _card = ^^card((Spades,Jack));
 
 # Hands (list of cards) can also be displayed as cards #
-let _deck: [Card] = ^^card([(Hearts, King), (Clubs, Queen), (Clubs, Four), (Clubs, Ace), (Diamonds, Four), (Hearts, Nine), (Clubs, Ace), (Diamonds, Ten), (Diamonds, Nine),((Hearts, King)), (Spades, Two), (Spades, Ace), (Clubs, Ace)]) in
+let _deck: [Card] = ^^card([(Hearts, King), (Clubs, Queen), (Clubs, Four), (Clubs, Ace), (Diamonds, Four), (Hearts, Nine), (Clubs, Ace), (Diamonds, Ten), (Diamonds, Nine),((Hearts, King)), (Spades, Two), (Spades, Ace), (Clubs, Ace)]);
 
 # Clicking on a card flips it over (just for fun) #
 # Shift-clicking on a card lets you pick a different card #
@@ -29,7 +29,7 @@ let flush = fun hand ->
   | ^^card([(Diamonds,_),(Diamonds,_),(Diamonds,_),(Diamonds,_),(Diamonds,_)]) => true
   | ^^card([(Spades,_),(Spades,_),(Spades,_),(Spades,_),(Spades,_)]) => true
   | _ => false
-  end in
+  end;
 
 test flush([^^card((Hearts, King)),^^card((Hearts, Queen)),^^card((Hearts, Jack)),^^card((Hearts, Ten)),^^card((Hearts, Ace))]) end;
 
@@ -38,7 +38,7 @@ let value((_, rank) : Card) : Int =
   | Ace => 14 | King => 13 | Queen => 12 | Jack => 11
   | Ten => 10 | Nine => 9 | Eight => 8 | Seven => 7 | Six => 6
   | Five => 5 | Four => 4 | Three => 3 | Two => 2
-  end in
+  end;
 
 # The probes below show intermediate hands as actual cards #
 # This is controlled by the rich views toggle in the probes sidebar #
@@ -53,13 +53,13 @@ let insert(card : Card, hand : Hand) : Hand =
     case ^^probe(value(card) <= value(hd))
     | true => ^^probe(card :: hand)
     | false => ^^probe(hd :: insert((card, tl)))
-    end end in
+    end end;
 
 let sort(hand : Hand) : Hand =
   case hand
   | [] => []
   | hd :: tl => ^^probe(insert(hd, sort(tl)))
-  end in
+  end;
 
 # Quicksort #
 
@@ -70,7 +70,7 @@ let filter_le(pivot : Card, hand : Hand) : Hand =
     case value(hd) <= value(pivot)
     | true => ^^probe(hd :: filter_le(pivot, tl))
     | false => ^^probe(filter_le(pivot, tl))
-    end end in
+    end end;
 
 let filter_gt(pivot : Card, hand : Hand) : Hand  =
   case hand
@@ -79,7 +79,7 @@ let filter_gt(pivot : Card, hand : Hand) : Hand  =
     case value(hd) <= value(pivot)
     | true => ^^probe(filter_gt(pivot, tl))
     | false => ^^probe(hd :: filter_gt(pivot, tl))
-    end end in
+    end end;
 
 let quicksort(hand : Hand) : Hand =
   case ^^probe(hand)
@@ -87,10 +87,10 @@ let quicksort(hand : Hand) : Hand =
   | p :: rest =>
     ^^probe(quicksort(filter_le((p, rest)))
     @ [p] @ quicksort(filter_gt((p, rest))))
-  end in
+  end;
 
 let five : Hand =
-  ^^card([(Clubs, Jack), (Hearts, Ace), (Spades, Three), (Diamonds, King), (Hearts, Seven)]) in
+  ^^card([(Clubs, Jack), (Hearts, Ace), (Spades, Three), (Diamonds, King), (Hearts, Seven)]);
 
 quicksort(^^probe(five));
 

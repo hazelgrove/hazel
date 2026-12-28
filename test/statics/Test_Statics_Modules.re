@@ -3380,7 +3380,7 @@ let duplicate_value = name =>
   duplicate_member(Val(name, Language.Typ.temp(Unknown(Internal))));
 let duplicate_type = name =>
   duplicate_member(
-    Type(name, [], Some(Language.Typ.temp(Unknown(Internal)))),
+    Type(name, Visible(Language.Typ.temp(Unknown(Internal)))),
   );
 let not_a_name = (m: Language.Mark.t) =>
   switch (m) {
@@ -4182,7 +4182,7 @@ let test_sig_items_carry_their_members =
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoSig({ member: Some(Type(name, _, Some(ty))), ctx, _ }) =>
+             | InfoSig({ member: Some(Type(name, Visible(ty))), ctx, _ }) =>
                Some(("type " ++ name, ctx, ty))
              | InfoSig({ member: Some(Val(name, ty)), ctx, _ }) =>
                Some(("let " ++ name, ctx, ty))
@@ -5477,6 +5477,11 @@ let tests = (
     test_later_declaration_is_not_the_member,
     test_first_type_member_scopes_later_items,
     test_sig_let_not_a_name,
+    single_mark_test(
+      "A signature cannot discard the parameters of a module declaration",
+      {|type S = { module M@<a>(x : Int) : Int } in 1|},
+      not_a_name,
+    ),
     test_sig_let_wildcard_not_a_name,
     test_sig_let_hole_declares_nothing,
     test_sig_let_not_a_name_declares_nothing,

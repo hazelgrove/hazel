@@ -33,12 +33,17 @@ in length([1, 2, 3])
 
 ## Running Programs
 
+The CLI reads files in a `reference` directory as module bodies. Other
+paths and standard input default to expressions. Use `--root mod` or
+`--root exp` to choose explicitly, including for `format`, `test`,
+`probe`, `analyze` and `bench-eval`.
+
 ```bash
 # From repository root:
 ./hazel run hazel-programs/docs/reference/basic-reference.hz
 
-# Or from stdin:
-cat hazel-programs/docs/reference/basic-reference.hz | ./hazel run -
+# Stdin defaults to an expression. Select the slide root explicitly.
+./hazel run --root mod - < hazel-programs/docs/reference/basic-reference.hz
 
 # Check for type errors:
 ./hazel analyze hazel-programs/docs/reference/basic-reference.hz

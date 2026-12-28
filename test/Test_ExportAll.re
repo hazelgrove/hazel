@@ -302,7 +302,7 @@ let pre_configuration_import_keeps_configuration = () => {
 };
 
 /* Share sets `name` only together with `share`. A derivation slide has no
-   text to share, so it removes both: a previously shared slide's link must
+   text to share, so it removes the share parameters: a previously shared slide's link must
    not survive Share on this one. */
 let share_params_need_text = () => {
   HazelDB.kv_clear();
@@ -329,8 +329,8 @@ let share_params_need_text = () => {
   let drv = ScratchMode.Update.share_params(drv_slide);
   check(
     list(pair(string, option(string))),
-    "derivation slide removes both",
-    [("name", None), ("share", None)],
+    "derivation slide removes the share parameters",
+    [("name", None), ("root", None), ("share", None)],
     drv,
   );
   let code_slide = load(code_slides);
@@ -338,15 +338,69 @@ let share_params_need_text = () => {
   let code = ScratchMode.Update.share_params(code_slide);
   check(
     list(pair(string, bool)),
-    "code slide sets both",
-    [("name", true), ("share", true)],
+    "code slide sets the share parameters",
+    [("name", true), ("root", true), ("share", true)],
     List.map(~f=((k, v)) => (k, Option.is_some(v)), code),
   );
 };
 
+let share_roundtrip = () => {
+  open Haz3lcore;
+  let errors = (editor: CellEditor.Model.t) => {
+    let e = editor.editor.editor;
+    let term = MakeTerm.from_zip_for_sem(e.state.zipper, ~root=e.root).term;
+    let (map, _) =
+      Language.Statics.mk(
+        settings,
+        Language.Builtins.ctx_init(Some(Int)),
+        term,
+      );
+    ErrorPrint.all(map) |> List.sort(~compare=String.compare);
+  };
+  Lazy.force(Init.startup).documentation
+  |> snd
+  |> List.iter(~f=((name, persistent)) => {
+       let editor = CellEditor.Model.unpersist(~settings, persistent);
+       let slide = ScratchMode.Scratchpad.mk_code(~name, ~editor, ());
+       let params = ScratchMode.Update.share_params(slide);
+       let get_param = k =>
+         List.Assoc.find(params, k, ~equal=String.equal) |> Option.join;
+       let model =
+         ScratchMode.integrate_share(
+           ~get_param,
+           ~settings,
+           {
+             current: 0,
+             scratchpads: [],
+           },
+         );
+       switch (List.hd_exn(model.scratchpads).kind) {
+       | Drv(_) => fail(name)
+       | Code({ editor: reopened, _ }) =>
+         check(
+           bool,
+           name,
+           true,
+           Sort.equal(editor.editor.editor.root, reopened.editor.editor.root),
+         );
+         check(
+           string,
+           name,
+           CellEditor.Model.to_string(editor),
+           CellEditor.Model.to_string(reopened),
+         );
+         check(list(string), name, errors(editor), errors(reopened));
+       };
+     });
+};
 let tests = (
   "ExportAll",
   [
+    test_case(
+      "Every shipped slide keeps its errors through its share link",
+      `Slow,
+      share_roundtrip,
+    ),
     test_case(
       "derivation doc slides are exported before Documentation is opened",
       `Quick,

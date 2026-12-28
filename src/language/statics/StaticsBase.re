@@ -131,7 +131,7 @@ module Map = {
         let declared = (~as_module) =>
           List.find_map(resolved, ~f=(item: Sig.t) =>
             switch (item.term) {
-            | SigType(tp, _)
+            | SigType(_, tp, _)
                 when
                   !as_module
                   && Option.exists(TPat.head_name_of(tp), ~f=x =>
@@ -267,14 +267,16 @@ module Map = {
       | [ancestor_id, ...rest] =>
         let* ci = lookup(ancestor_id, statics);
         switch (ci) {
+        | InfoExp({ user_term: { term: Theorem(pat, def, _), _ }, _ })
+        | InfoMod({ user_term: { term: ModTheorem(_, pat, def), _ }, _ })
         | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })
-        | InfoMod({ user_term: { term: ModLet(pat, def), _ }, _ }) =>
+        | InfoMod({ user_term: { term: ModLet(_, pat, def), _ }, _ }) =>
           List.exists(
             ~f=(b: Binding.t) => Id.equal(b.id, binding_id),
             Pat.bindings(SugaredLet.binder(pat)),
           )
             ? Some(IdTagged.rep_id(def)) : climb(rest)
-        | InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ }) =>
+        | InfoMod({ user_term: { term: ModuleMod(_, mp, def), _ }, _ }) =>
           List.exists(Pat.bindings(MPat.to_pat(mp)), ~f=(b: Binding.t) =>
             Id.equal(b.id, binding_id)
           )
@@ -896,6 +898,7 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
       Constructor(_) |
       Cons(_) |
       LabelLit(_) |
+      TypeParams(_) |
       Ap(_),
       _,
     ) => ty
@@ -1018,6 +1021,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     | Var(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => ([], Some(p))
     };
@@ -1122,6 +1126,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
       Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | Constructor(_) |
       Var(_) |
       LabelLit(_) |
+      TypeParams(_) |
       Ap(_),
       _,
     ) =>

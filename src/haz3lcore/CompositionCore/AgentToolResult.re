@@ -111,10 +111,10 @@ let mk_skipped = (tool_call: OpenRouter.Reply.Model.tool_call): tool_result => {
 };
 
 /* a snapshot back into syntax (timeline navigation) */
-let segment_of_text = (text: string): Segment.t =>
+let segment_of_text = (~root, text: string): Segment.t =>
   Zipper.unselect_and_zip(
     ~erase_buffer=true,
-    PersistentZipper.from_backup_text(text, ~root=Sort.Exp),
+    PersistentZipper.from_backup_text(text, ~root),
   );
 
 /* Diffs can be binding fragments or module members, not complete programs.
@@ -127,7 +127,7 @@ let segment_of_diff_text = (text: string): Segment.t => {
   | None =>
     switch (parse(Sort.Mod)) {
     | Some(segment) => segment
-    | None => segment_of_text(text ++ "\n")
+    | None => segment_of_text(~root=Exp, text ++ "\n")
     }
   };
 };

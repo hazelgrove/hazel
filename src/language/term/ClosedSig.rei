@@ -10,7 +10,10 @@
 type t('a);
 
 /* Items whose types the caller has already written so; they are not checked. */
-let of_items: list('a) => t('a);
+/* Names omitted from a synthesized signature, for projection diagnostics
+   only. A private binding has no type or definition in this interface. */
+let of_items: (~private_names: list(string)=?, list('a)) => t('a);
+let is_private: (t('a), string) => bool;
 
 let items: t('a) => list('a);
 

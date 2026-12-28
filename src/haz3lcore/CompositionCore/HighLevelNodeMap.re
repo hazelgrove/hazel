@@ -76,6 +76,7 @@ module Utils = {
       switch (start_point) {
       | InfoExp({ user_term: term, _ }) =>
         switch (Exp.term_of(term)) {
+        | Module(_) => Some(start_point)
         | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
         | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
         | ModuleExp(_) => Some(start_point) // if it is a module binding, then this term is a nominee
@@ -127,6 +128,9 @@ module Utils = {
               } else {
                 nominee;
               };
+            /* A scratch slide starts at a module with no enclosing
+               binding. The module already records all of its members. */
+            | Module(_) => Some(candidate)
             | ModuleExp(mp, def, body) =>
               let mp_id = MPat.rep_id(mp);
               let def_id = Exp.rep_id(def);
@@ -207,6 +211,7 @@ module Namer = {
     | MultiHole(_) => "{multi hole}"
     /* Fn-definition sugar `let f(x, y) = ...`: the binding is addressed by
        the bare head name; collisions fall to the #k ambiguity machinery. */
+    | TypeParams(pat1, _)
     | Ap(pat1, _) => mk_name_from_pat(pat1)
     | Atom(_) => "{atom}"
     | Invalid(_) => "{invalid}"
@@ -232,6 +237,8 @@ module Namer = {
   let rec mk_name_from_mpat = (mp: MPat.t) => {
     switch (mp.term) {
     | Var(name) => name
+    | Arguments(mp_inner, _)
+    | TypeParams(mp_inner, _)
     | Asc(mp_inner, _) => mk_name_from_mpat(mp_inner)
     | Invalid(name) => name
     | EmptyHole => "{empty module pattern hole}"
@@ -250,10 +257,13 @@ module Namer = {
       }
     | InfoMod({ user_term: item, _ }) =>
       switch (item.term) {
-      | ModLet(pat, _)
+      | ModUse(_) => "use"
+      | ModFilter(_) => "filter"
+      | ModTheorem(_, pat, _)
+      | ModLet(_, pat, _)
       | ModRenamed(_, pat, _) => mk_name_from_pat(pat)
-      | ModType(tpat, _) => mk_name_from_tpat(tpat)
-      | ModuleMod(mp, _) => mk_name_from_mpat(mp)
+      | ModType(_, tpat, _) => mk_name_from_tpat(tpat)
+      | ModuleMod(_, mp, _) => mk_name_from_mpat(mp)
       | ModVal(name, _) => name
       | ModExp(_) => "{expression}"
       | Invalid(name) => name
@@ -491,6 +501,9 @@ let rec build_children =
             | Invalid(_)
             | EmptyHole
             | MultiHole(_)
+            | ModUse(_)
+            | ModFilter(_)
+            | ModTheorem(_)
             | ModLet(_)
             | ModRenamed(_)
             | ModType(_)

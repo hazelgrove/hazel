@@ -101,7 +101,7 @@ let tests = (
       |> List.iter(~f=path =>
            In_channel.read_all(path)
            |> ParsedCorpus.normalize
-           |> AtOnce.exp
+           |> ParsedCorpus.term(~root=ParsedCorpus.root_for(path))
            |> StandaloneProgram.statics_and_elab
            |> snd
            |> resolves(path)

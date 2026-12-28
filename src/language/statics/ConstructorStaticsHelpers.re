@@ -11,13 +11,14 @@ let syn_marks_match =
   };
 
 let ctr_ana_typ =
-    (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
+    (~pattern=false, ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t)
+    : option(Typ.t) => {
   Util.OptUtil.Syntax.(
     /* Normalize the head so an alias for an arrow (or a parenthesized
        arrow) is recognized as one. */
     switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty_ana))) {
     | Arrow(_, ty_out) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
+      let* ctrs = Typ.get_sum_constructors(~pattern, ctx, ty_out);
       let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
       let+ ty_in = ty_entry;
       Arrow(ty_in, ty_out) |> Typ.temp;
@@ -43,7 +44,7 @@ let ctr_ana_typ =
     | Path(_)
     | TypeMember(_)
     | Sig(_) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
+      let* ctrs = Typ.get_sum_constructors(~pattern, ctx, ty_ana);
       let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
       switch (ty_entry) {
       | None => ty_ana
@@ -73,7 +74,13 @@ let lookup_ctr_for_ana =
   };
 
 let syn_marks_ctr =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
+    (
+      ~pattern=false,
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty: option(option(Typ.t)),
+    )
     : (Typ.t, list(Mark.t)) =>
   switch (ty) {
   /* The type elaboration recorded, its names read where the constructor now
@@ -81,7 +88,7 @@ let syn_marks_ctr =
   | Some(Some(ty)) => (Typ.resolve_vars(ctx, ty), [])
   | Some(None) => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
   | None =>
-    switch (ctr_ana_typ(ctx, ana, name)) {
+    switch (ctr_ana_typ(~pattern, ctx, ana, name)) {
     | Some(ty) => (ty, [])
     | None =>
       switch (lookup_ctr_for_ana(ctx, name, ana)) {
@@ -435,7 +442,7 @@ let pat_typ =
       ty: option(option(Typ.t)),
     )
     : (Typ.t, list(Mark.t)) => {
-  let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
+  let (syn, marks) = syn_marks_ctr(~pattern=true, ctx, name, ana, ty);
   /* When the expected type says nothing about a polymorphic constructor's
      type arguments (`case o | Some(n) => …` with `o` unannotated), it is
      used at unknown ones, as in expressions, rather than as its `poly`
@@ -452,4 +459,102 @@ let pat_typ =
     && List.is_empty(marks)
     && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn));
   (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
+};
+
+/* A suggestion must be usable without first making a value of the type.
+   Inspect the closed signature so sibling references identify this member
+   even under a parameter binder or inside another signature. */
+let maker = (members, name) => {
+  let refers = (r: Grammar.member_ref) =>
+    switch (r.root, r.path) {
+    | (TypeRoot(x), []) => String.equal(x, name)
+    | _ => false
+    };
+  let needs = input => {
+    let found = ref(false);
+    ignore(
+      Typ.map_member_refs(
+        input,
+        ~f=(r, t) => {
+          if (refers(r)) {
+            found := true;
+          };
+          t;
+        },
+      ),
+    );
+    found^;
+  };
+  let rec makes = (applied, ty) =>
+    switch (Typ.term_of(Typ.strip_wrappers(ty))) {
+    | Poly(_, body) => makes(applied, body)
+    | Arrow(input, output) => !needs(input) && makes(true, output)
+    | _ =>
+      applied
+      && (
+        switch (Typ.term_of(Typ.callee(ty))) {
+        | TypeMember(r) => refers(r)
+        | _ => false
+        }
+      )
+    };
+  List.find_map(
+    members,
+    ~f=
+      fun
+      | Sig.Val(x, ty) when makes(false, ty) => Some(x)
+      | _ => None,
+  );
+};
+
+/* This is a diagnostic after lookup fails. A readonly name never enters
+   the constructor context, even through a type alias. */
+let pattern_only = (ctx: Ctx.t, ctr, ana) => {
+  let from = (path, name, members) => {
+    let declares = ty =>
+      switch (Typ.term_of(Sig.sum_body(ty))) {
+      | Sum(cs) => Option.is_some(ConstructorMap.get_entry(ctr, cs))
+      | _ => false
+      };
+    switch (Sig.patterns(members, name)) {
+    | Some(def) when declares(def) =>
+      Some(
+        Mark.HiddenType(
+          PatternOnly(
+            ctr,
+            Typ.pretty_print(path),
+            name,
+            maker(members, name),
+          ),
+        ),
+      )
+    | _ => None
+    };
+  };
+  let ty =
+    switch (Typ.term_of(Typ.weak_head_normalize(ctx, ana))) {
+    | Arrow(_, result) => result
+    | _ => ana
+    };
+  switch (
+    Typ.hidden_path(ctx, Typ.callee(Typ.weak_head_normalize(ctx, ty)))
+  ) {
+  | Some((path, name, _)) =>
+    Option.bind(Typ.path_sig(ctx, path), ~f=items =>
+      from(path, name, Sig.members(ClosedSig.items(items)))
+    )
+  | None =>
+    List.find_map(
+      Ctx.filter_shadowed(ctx).entries,
+      ~f=
+        fun
+        | VarEntry({ typ: { term: Sig(s), _ }, name, _ }) => {
+            let members = Sig.members(Sig.items(s));
+            List.find_map(Sig.type_names(members), ~f=label =>
+              from(Typ.temp(Var(name)), label, members)
+            );
+          }
+        | _ => None,
+    )
+  };
 };

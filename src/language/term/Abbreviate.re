@@ -1341,13 +1341,34 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         available := available^ - gaps; /* spaces */
         MultiHole(List.map(~f=abbreviate_any, things));
       };
-    | ModLet(p, e) =>
+    | ModTheorem(ls, p, e) =>
+      if (available^ < 13) {
+        elide();
+      } else {
+        let (p, e) = binding(~keyword=8, ~name=() => abbreviate_pat(p), e);
+        ModTheorem(ls, p, e);
+      }
+    | ModUse(t) =>
+      if (available^ < 5) {
+        elide();
+      } else {
+        available := available^ - 4;
+        ModUse(abbreviate_typ(t));
+      }
+    | ModFilter(a, e) =>
+      if (available^ < 7) {
+        elide();
+      } else {
+        available := available^ - 6;
+        ModFilter(a, abbreviate_exp(e));
+      }
+    | ModLet(q, p, e) =>
       if (available^ < 9) {
         elide();
       } else {
         let (p', e') =
           binding(~keyword=4, ~name=() => abbreviate_pat(p), e);
-        ModLet(p', e');
+        ModLet(q, p', e');
       }
     | ModRenamed(labels, p, e) =>
       abbreviate_mod_item({
@@ -1355,7 +1376,7 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         term: Mod.renamed_as_written(labels, p, e),
       }).
         term
-    | ModType(tp, t) =>
+    | ModType(q, tp, t) =>
       if (available^ < 10) {
         elide();
       } else {
@@ -1363,16 +1384,16 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         available := available^ - 9;
         let tp' = abbreviate_tpat(tp);
         available := available^ + 1;
-        ModType(tp', abbreviate_typ(t));
+        ModType(q, tp', abbreviate_typ(t));
       }
     | ModExp(e) => ModExp(abbreviate_exp(e))
-    | ModuleMod(mp, e) =>
+    | ModuleMod(q, mp, e) =>
       if (available^ < 12) {
         elide();
       } else {
         let (mp', e') =
           binding(~keyword=7, ~name=() => abbreviate_mpat(mp), e);
-        ModuleMod(mp', e');
+        ModuleMod(q, mp', e');
       }
     /* One of a module's name is the `module` item it reads as
        (Exp.module_items_as_written). */
@@ -1401,18 +1422,18 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
       available := available^ - 1;
       EmptyHole;
     | MultiHole(things) => MultiHole(List.map(~f=abbreviate_any, things))
-    | SigLet(p) =>
+    | SigLet(q, p) =>
       if (available^ <= 4) {
         available := available^ - ellipsis_cost;
         Invalid(flat_ellipses);
       } else {
         available := available^ - 4; /* "let " */
-        SigLet(abbreviate_pat(p));
+        SigLet(q, abbreviate_pat(p));
       }
-    | SigType(tp, None) =>
+    | SigType(q, tp, None) =>
       available := available^ - 5;
-      SigType(abbreviate_tpat(tp), None);
-    | SigType(tp, Some(t)) =>
+      SigType(q, abbreviate_tpat(tp), None);
+    | SigType(q, tp, Some(t)) =>
       if (available^ < 10) {
         available := available^ - ellipsis_cost;
         Invalid(flat_ellipses);
@@ -1421,16 +1442,16 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
         available := available^ - 9;
         let tp' = abbreviate_tpat(tp);
         available := available^ + 1;
-        SigType(tp', Some(abbreviate_typ(t)));
+        SigType(q, tp', Some(abbreviate_typ(t)));
       }
-    | SigModule(mp) =>
+    | SigModule(q, mp) =>
       /* "module " <mp> */
       if (available^ < 8) {
         available := available^ - ellipsis_cost;
         Invalid(flat_ellipses);
       } else {
         available := available^ - 7;
-        SigModule(abbreviate_mpat(mp));
+        SigModule(q, abbreviate_mpat(mp));
       }
     };
   rewrap(term);
@@ -1443,6 +1464,10 @@ and abbreviate_mpat = (mp: MPat.t): MPat.t => {
   let term: MPat.term =
     switch (mp.term) {
     | Var(v) => Var(abbreviate_str(available^, v))
+    | Arguments(inner, p) =>
+      Arguments(abbreviate_mpat(inner), abbreviate_pat(p))
+    | TypeParams(inner, tp) =>
+      TypeParams(abbreviate_mpat(inner), abbreviate_tpat(tp))
     | Asc(inner, typ) =>
       if (available^ <= 2) {
         Var(flat_ellipses);
@@ -1598,6 +1623,8 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
           };
         }
 
+      | TypeParams(p, tp) =>
+        TypeParams(abbreviate_pat(p), abbreviate_tpat(tp))
       | Ap(p1, p2) =>
         if (available^ < 3) {
           available := available^ - ellipsis_cost;

@@ -1,4 +1,6 @@
 open Sexplib.Std;
+let gen_modifier =
+  QCheck.Gen.oneof_list(Language.Grammar.[Plain, Plain, Readonly, Private]);
 
 [@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type filter_action =
@@ -520,6 +522,7 @@ and pat =
   | ConsPat(pat, pat)
   | ListPat([@gen gen_ppx_list(gen_pat_sized(n / 2))] list(pat))
   | ApPat(pat, pat)
+  | TypeParamsPat(pat, [@gen gen_ppx_binders] tpat)
   | InvalidPat([@gen gen_invalid_token] string)
   /* Also injected as tuple fields via TuplePat above. */
   | TupLabelPat(
@@ -624,10 +627,13 @@ and exp =
   | ModuleExp(mpat, exp, exp)
 
 and mod_item =
-  | ModItemLet(pat, exp)
-  | ModItemType(tpat, typ)
+  | ModItemTheorem(pat, exp)
+  | ModItemUse(typ)
+  | ModItemFilter(filter_action, exp)
+  | ModItemLet([@gen gen_modifier] Language.Grammar.modifier, pat, exp)
+  | ModItemType([@gen gen_modifier] Language.Grammar.modifier, tpat, typ)
   | ModItemExp(exp)
-  | ModItemModule(mpat, exp)
+  | ModItemModule([@gen gen_modifier] Language.Grammar.modifier, mpat, exp)
 
 /* A module binder, MakeTerm's MPat sort. */
 and mpat =
@@ -637,13 +643,15 @@ and mpat =
   | InvalidMPat([@gen gen_invalid_token] string)
   | EmptyHoleMPat
   | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
+  | ArgumentsMPat(mpat, pat)
+  | TypeParamsMPat(mpat, [@gen gen_ppx_binders] tpat)
   | AscMPat(mpat, typ)
 
 and sig_item =
-  | SigItemLet(pat)
-  | SigItemType(tpat, typ)
-  | SigItemTypeAbstract(tpat)
-  | SigItemModule(mpat);
+  | SigItemLet([@gen gen_modifier] Language.Grammar.modifier, pat)
+  | SigItemType([@gen gen_modifier] Language.Grammar.modifier, tpat, typ)
+  | SigItemTypeAbstract([@gen gen_modifier] Language.Grammar.modifier, tpat)
+  | SigItemModule([@gen gen_modifier] Language.Grammar.modifier, mpat);
 
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
@@ -992,6 +1000,28 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             Let(p, e1, e2);
           },
           {
+            /* Draw definition headers as well as applications. */
+            let* tp = gen_tpat_binder;
+            let* x = gen_ident;
+            let* m = bool;
+            let* def = self((n - 1) / 3);
+            let+ body = self((n - 1) / 3);
+            m
+              ? ModuleExp(
+                  ArgumentsMPat(
+                    TypeParamsMPat(VarMPat("M"), tp),
+                    VarPat(x),
+                  ),
+                  def,
+                  body,
+                )
+              : Let(
+                  ApPat(TypeParamsPat(VarPat("f"), tp), VarPat(x)),
+                  def,
+                  body,
+                );
+          },
+          {
             let* p = gen_pat_sized((n - 1) / 2);
             let+ e = self((n - 1) / 2);
             Fun(p, e, None);
@@ -1070,14 +1100,30 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                     (size: int) =>
                       oneof([
                         {
-                          let* p = gen_pat_sized(size / 2);
+                          let* x = gen_ident;
                           let+ e = self(size / 2);
-                          ModItemLet(p, e);
+                          ModItemTheorem(VarPat(x), e);
+                        },
+                        {
+                          let+ t = gen_typ_sized(size / 2);
+                          ModItemUse(t);
+                        },
+                        {
+                          let* a = gen_filter_action;
+                          let+ e = self(size / 2);
+                          ModItemFilter(a, e);
+                        },
+                        {
+                          let* p = gen_pat_sized(size / 2);
+                          let* q = gen_modifier;
+                          let+ e = self(size / 2);
+                          ModItemLet(q, p, e);
                         },
                         {
                           let* tp = gen_tpat_alias;
+                          let* q = gen_modifier;
                           let+ t = gen_typ_sized(size / 2);
-                          ModItemType(tp, t);
+                          ModItemType(q, tp, t);
                         },
                       ]),
                   sizes,
@@ -1102,11 +1148,11 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                 ~init=None,
                 ~f=(earlier, (item, name_earlier)) =>
                 switch (item, earlier) {
-                | (ModItemType(tp, t), Some(x)) when name_earlier => (
+                | (ModItemType(q, tp, t), Some(x)) when name_earlier => (
                     name_of(tp),
-                    ModItemType(tp, ArrowType(TypVar(x), t)),
+                    ModItemType(q, tp, ArrowType(TypVar(x), t)),
                   )
-                | (ModItemType(tp, _), _) => (name_of(tp), item)
+                | (ModItemType(_, tp, _), _) => (name_of(tp), item)
                 /* No other item names a type. */
                 | _ => (earlier, item)
                 }
@@ -1269,16 +1315,17 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                           {
                             let* x = gen_ident;
                             let+ t = self(size);
-                            SigItemLet(AscPat(VarPat(x), t));
+                            SigItemLet(Plain, AscPat(VarPat(x), t));
                           },
                           {
                             let* tp = gen_tpat;
+                            let* q = gen_modifier;
                             let+ t = self(size);
-                            SigItemType(tp, t);
+                            SigItemType(q, tp, t);
                           },
                           {
                             let+ tp = gen_tpat_alias(~minimal_idents);
-                            SigItemTypeAbstract(tp);
+                            SigItemTypeAbstract(Plain, tp);
                           },
                         ]),
                     sizes,
@@ -1883,9 +1930,12 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             List.filter_map(
               ~f=
                 fun
-                | ModItemLet(_, e)
+                | ModItemUse(_) => None
+                | ModItemTheorem(_, e)
+                | ModItemFilter(_, e)
+                | ModItemLet(_, _, e)
                 | ModItemExp(e)
-                | ModItemModule(_, e) => Some(e)
+                | ModItemModule(_, _, e) => Some(e)
                 | ModItemType(_) => None,
               items,
             ),
@@ -1908,17 +1958,22 @@ and shrink_mod_item: QCheck.Shrink.t(mod_item) =
     (item: mod_item) =>
       Iter.(
         switch (item) {
-        | ModItemLet(p, e) =>
+        | ModItemUse(t) => shrink_typ(t) >|= (t => ModItemUse(t))
+        | ModItemFilter(a, e) =>
+          shrink_exp(e) >|= (e => ModItemFilter(a, e))
+        | ModItemTheorem(p, e) =>
+          shrink_exp(e) >|= (e => ModItemTheorem(p, e))
+        | ModItemLet(q, p, e) =>
           shrink_exp(e)
-          >|= ((e: exp) => ModItemLet(p, e))
-          <+> (shrink_pat(p) >|= ((p: pat) => ModItemLet(p, e)))
-        | ModItemType(tpat, t) =>
-          shrink_typ(t) >|= ((t: typ) => ModItemType(tpat, t))
+          >|= ((e: exp) => ModItemLet(q, p, e))
+          <+> (shrink_pat(p) >|= ((p: pat) => ModItemLet(q, p, e)))
+        | ModItemType(q, tpat, t) =>
+          shrink_typ(t) >|= ((t: typ) => ModItemType(q, tpat, t))
         | ModItemExp(e) => shrink_exp(e) >|= ((e: exp) => ModItemExp(e))
-        | ModItemModule(mp, e) =>
+        | ModItemModule(q, mp, e) =>
           shrink_exp(e)
-          >|= ((e: exp) => ModItemModule(mp, e))
-          <+> (shrink_mpat(mp) >|= ((mp: mpat) => ModItemModule(mp, e)))
+          >|= ((e: exp) => ModItemModule(q, mp, e))
+          <+> (shrink_mpat(mp) >|= ((mp: mpat) => ModItemModule(q, mp, e)))
         }
       )
   )
@@ -1976,6 +2031,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             let* shrunk = shrink_typ(t);
             return(AscPat(p, shrunk));
           }
+        | TypeParamsPat(p, _) => Iter.return(p)
         | ApPat(p1, p2) =>
           {
             of_list([p1, p2]);
@@ -2043,6 +2099,8 @@ and shrink_mpat: QCheck.Shrink.t(mpat) =
       Iter.(
         switch (mp) {
         | VarMPat(x) => shrink_ident(x) >|= ((x: string) => VarMPat(x))
+        | ArgumentsMPat(mp, _)
+        | TypeParamsMPat(mp, _) => Iter.return(mp)
         | AscMPat(mp, t) =>
           return(mp)
           <+> {
@@ -2229,12 +2287,13 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
     (item: sig_item) =>
       Iter.(
         switch (item) {
-        | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
+        | SigItemLet(q, p) =>
+          shrink_pat(p) >|= ((p: pat) => SigItemLet(q, p))
         | SigItemTypeAbstract(_) => Iter.empty
-        | SigItemType(tpat, t) =>
-          shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
-        | SigItemModule(mp) =>
-          shrink_mpat(mp) >|= ((mp: mpat) => SigItemModule(mp))
+        | SigItemType(q, tpat, t) =>
+          shrink_typ(t) >|= ((t: typ) => SigItemType(q, tpat, t))
+        | SigItemModule(q, mp) =>
+          shrink_mpat(mp) >|= ((mp: mpat) => SigItemModule(q, mp))
         }
       )
   );

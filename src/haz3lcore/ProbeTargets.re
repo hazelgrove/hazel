@@ -50,7 +50,7 @@ let rec target_subterm_ids =
       /* Function-sugar keeps params in the binder, so anchor the args pattern too. */
       switch (SugaredLet.detect(pat)) {
       | Some((_f_name, args, _ret_ty)) =>
-        def_targets @ List.map(args, ~f=Pat.rep_id)
+        def_targets @ SugaredLet.value_ids(args)
       | None => def_targets
       };
     };
@@ -60,7 +60,8 @@ let rec target_subterm_ids =
     switch (Mod.def(item)) {
     | Some(Exp(def)) =>
       switch (item.term) {
-      | ModLet(pat, _) =>
+      | ModTheorem(_, pat, _)
+      | ModLet(_, pat, _) =>
         /* As a `let`: the def, and the args pattern of the function sugar. */
         let def_targets =
           target_subterm_ids(
@@ -70,12 +71,14 @@ let rec target_subterm_ids =
           );
         switch (SugaredLet.detect(pat)) {
         | Some((_f_name, args, _ret_ty)) =>
-          def_targets @ List.map(~f=Pat.rep_id, args)
+          def_targets @ SugaredLet.value_ids(args)
         | None => def_targets
         };
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
+      | ModUse(_)
+      | ModFilter(_)
       | ModType(_)
       | ModExp(_)
       | ModuleMod(_)
@@ -115,9 +118,13 @@ let rec target_subterm_ids =
       ]
     | _ => [id]
     }
+  /* A type declaration has no runtime type of its own, but the
+     expression following it has a value. Resolve it before the guard. */
+  | Some(InfoExp({ user_term, _ })) as info =>
+    let target = Exp.runtime_id(user_term);
+    Info.is_typable_term(info) || !Id.equal(target, Exp.rep_id(user_term))
+      ? [target] : [];
   | info when !Info.is_typable_term(info) => []
-  /* rep_id: multi-tile forms (tuples, lists, case) must match between probe_map and the evaluator. */
-  | Some(InfoExp({ user_term, _ })) => [IdTagged.rep_id(user_term)]
   | Some(InfoPat({ user_term, _ })) => [Pat.rep_id(user_term)]
   | _ => [id]
   };

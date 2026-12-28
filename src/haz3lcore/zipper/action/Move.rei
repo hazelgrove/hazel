@@ -38,6 +38,7 @@ let vertical:
     ZipperBase.t
   ) =>
   option(ZipperBase.t);
+let assembled: Zipper.t => option(Segment.t);
 let to_point:
   (~measured: Measured.t, ~goal: Util.Point.t, Zipper.t) => option(Zipper.t);
 let to_start: Zipper.t => Zipper.t;

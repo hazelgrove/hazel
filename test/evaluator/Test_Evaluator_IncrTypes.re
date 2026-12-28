@@ -1032,7 +1032,7 @@ let spell_out_type = (~index: int, exp: Exp.t): option(Exp.t) => {
       ) =>
       List.iter(items, ~f=(item: Mod.t) =>
         switch (item.term) {
-        | ModType({ term: Var(name), _ }, t) =>
+        | ModType(_, { term: Var(name), _ }, t) =>
           types := [((m, TyVar.written(name)), t), ...types^]
         /* Only these give a type a name in a module, as the generator writes
            them. */

@@ -242,7 +242,7 @@ module Update = {
                the quiver draws at the caret), whether or not an inline
                buffer is showing (buffers only appear on edits; the
                chip is always live) */
-            switch (CompletionQuery.tab_action(z)) {
+            switch (CompletionQuery.tab_action(~root=model.editor.root, z)) {
             | Some(a) => a
             | None =>
               Zipper.can_put_down(z)
@@ -542,7 +542,10 @@ module View = {
       Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
     let completion =
       Lazy.from_fun(() =>
-        CanonicalCompletion.for_editor(Lazy.force(engine_seg))
+        CanonicalCompletion.for_editor(
+          ~root=syntax.root,
+          Lazy.force(engine_seg),
+        )
       );
     [
       CaretDec.view(
@@ -586,9 +589,14 @@ module View = {
       globals.settings.quiver
         ? [
           QuiverDec.view(
+            ~root=syntax.root,
             ~flagpole=globals.settings.quiver_flagpole,
             ~head_padding=
-              CompletionQuery.chip_at_caret(~seg=Lazy.force(engine_seg), z)
+              CompletionQuery.chip_at_caret(
+                ~root=syntax.root,
+                ~seg=Lazy.force(engine_seg),
+                z,
+              )
               |> Option.bind(_, ~f=(i: CanonicalCompletion.insertion) =>
                    List.hd(i.delimiters)
                  )
@@ -614,7 +622,11 @@ module View = {
                 : None,
             /* the caret's chips — the same query Tab dispatches */
             ~owned=
-              CompletionQuery.chips_at_caret(~seg=Lazy.force(engine_seg), z),
+              CompletionQuery.chips_at_caret(
+                ~root=syntax.root,
+                ~seg=Lazy.force(engine_seg),
+                z,
+              ),
             Lazy.force(engine_seg),
           ),
         ]
@@ -916,7 +928,11 @@ module View = {
             Arms.Refractors.all(
               ~font_metrics=globals.font_metrics,
               ~syntax=model.editor.syntax,
-              ~completion=Arms.lazy_completion(model.editor.state.zipper),
+              ~completion=
+                Arms.lazy_completion(
+                  ~root=model.editor.root,
+                  model.editor.state.zipper,
+                ),
               model.editor.state.zipper,
             ),
           ]

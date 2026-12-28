@@ -87,6 +87,7 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Wild
   | Atom(_)
   | Constructor(_)
+  | TypeParams(_)
   | LabelLit(_) => []
   }
 and element = (ty: found): found =>
@@ -369,18 +370,18 @@ let rec type_of =
       let (_, members) =
         List.fold(items, ~init=(env, []), ~f=((env, members), item: Mod.t) =>
           switch (item.term) {
-          | ModType(tp, ty) => (
+          | ModType(_, tp, ty) => (
               env,
               switch (TPat.tyvar_of_utpat(tp)) {
               | Some(name) => [
-                  Some(Sig.Type(TyVar.written(name), [], Some(ty))),
+                  Some(Sig.Type(TyVar.written(name), Visible(ty))),
                   ...members,
                 ]
               | None => [None, ...members]
               },
             )
-          | ModLet(_, def)
-          | ModuleMod(_, def) =>
+          | ModLet(_, _, def)
+          | ModuleMod(_, _, def) =>
             let def = type_of(~at, env, def);
             let vars =
               Option.value_map(
@@ -395,6 +396,17 @@ let rec type_of =
               )
               @ members,
             );
+          | ModTheorem(_, p, e) =>
+            let vars = bound(p, Some(Typ.temp(ProofOf(e))));
+            (
+              vars @ env,
+              List.map(vars, ~f=((x, t)) =>
+                Option.map(t, ~f=t => Sig.Val(x, t))
+              )
+              @ members,
+            );
+          | ModUse(_) => (env, members)
+          | ModFilter(_, e)
           | ModExp(e) =>
             ignore(type_of(~at, env, e));
             (env, members);
@@ -1434,7 +1446,7 @@ let slides = (~speed_level, name, of_slides) =>
           of_slides(name)
         ),
         ~f=((name, slide: Haz3lcore.PersistentZipper.t)) => {
-          let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
+          let exp = ParsedCorpus.reference(slide.backup_text);
           let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
           check(
             list(string),

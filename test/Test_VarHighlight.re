@@ -1289,7 +1289,7 @@ let tests = (
         let code = "module M = { type L(a) = (a, a) } in let x : M.L(Int) = (1, 2) in x";
         let z0 =
           Option.value_exn(Haz3lcore.Parser.to_zipper(~root=Exp, code));
-        let syntax = Haz3lcore.CachedSyntax.init(z0);
+        let syntax = Haz3lcore.CachedSyntax.init(~root=Exp, z0);
         let (info_map, _) =
           Statics.mk(
             CoreSettings.on,

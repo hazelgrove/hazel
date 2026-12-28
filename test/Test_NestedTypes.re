@@ -767,11 +767,18 @@ let programs =
     |> List.filter_map(~f=file =>
          PersistentZipper.parse_text(
            ~source=file,
-           ~root=Exp,
+           ~root=ParsedCorpus.root_for(file),
            In_channel.read_all(file),
          )
          |> Option.map(~f=z =>
-              (file, MakeTerm.from_zip_for_sem(z, ~root=Exp).term)
+              (
+                file,
+                MakeTerm.from_zip_for_sem(
+                  z,
+                  ~root=ParsedCorpus.root_for(file),
+                ).
+                  term,
+              )
             )
        )
   );
@@ -1025,7 +1032,7 @@ let walks = [
           Sig(
             Open([
               Sig.fresh(
-                SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), deep))),
+                SigLet(Plain, Pat.fresh(Asc(Pat.fresh(Var("a")), deep))),
               ),
             ]),
           ),
@@ -1086,7 +1093,10 @@ let walks = [
             Sig(
               Open([
                 Sig.fresh(
-                  SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
+                  SigLet(
+                    Plain,
+                    Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty())),
+                  ),
                 ),
               ]),
             ),

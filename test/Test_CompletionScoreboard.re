@@ -73,7 +73,7 @@ let rec tokens = (seg: Segment.t): list(string) =>
 /* Delimiter-shard targets: every shard of every multi-token tile,
    with the caret point just after its last char */
 let targets = (z: Zipper.t): list((Token.t, Point.t)) => {
-  let measured = CachedSyntax.init(z).measured;
+  let measured = CachedSyntax.init(~root=Exp, z).measured;
   let acc = ref([]);
   let rec walk = (sg: Segment.t) =>
     List.iter(
@@ -113,7 +113,7 @@ let perform_soft = (z: Zipper.t, acts: list(Action.t)): option(Zipper.t) => {
       Perform.go(
         ~settings,
         ~statics,
-        ~syntax=CachedSyntax.init(z),
+        ~syntax=CachedSyntax.init(~root=Exp, z),
         a,
         {
           zipper: z,
@@ -139,7 +139,7 @@ let completed_tokens = (z: Zipper.t): list(string) => {
     z
     |> Zipper.clear_unparsed_buffer
     |> Zipper.unselect_and_zip(~erase_buffer=true);
-  let result = CanonicalCompletion.for_editor(seg);
+  let result = CanonicalCompletion.for_editor(~root=Exp, seg);
   tokens(result.completed_seg);
 };
 
@@ -266,7 +266,7 @@ let run_class = (~prefix_only: bool, name: string, text: string): outcome => {
    result is delimiter-complete. */
 
 let closer_targets = (z: Zipper.t): list((Token.t, Point.t)) => {
-  let measured = CachedSyntax.init(z).measured;
+  let measured = CachedSyntax.init(~root=Exp, z).measured;
   let acc = ref([]);
   let rec walk = (sg: Segment.t) =>
     List.iter(
@@ -354,7 +354,7 @@ let run_pairs = (name: string, text: string): joint_outcome => {
             z'
             |> Zipper.clear_unparsed_buffer
             |> Zipper.unselect_and_zip(~erase_buffer=true);
-          let result = CanonicalCompletion.for_editor(seg);
+          let result = CanonicalCompletion.for_editor(~root=Exp, seg);
           let got = tokens(result.completed_seg);
           let ok = got == original;
           let inc =
@@ -403,7 +403,7 @@ type accept_outcome = {
 
 let entries_of =
     (seg: Segment.t): list((Id.t, Util.Direction.t, string, Id.t)) =>
-  CanonicalCompletion.for_editor(seg).insertions
+  CanonicalCompletion.for_editor(~root=Exp, seg).insertions
   |> List.concat_map(~f=(i: CanonicalCompletion.insertion) =>
        i.delimiters
        |> List.filter_map(~f=(d: CanonicalCompletion.delimiter_info) =>

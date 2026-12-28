@@ -211,11 +211,13 @@ let rows_of: family => list(row) =
   | ApEmpty => [
       mk_post_c(LT, P.ap, Exp, []),
       mk_post_c(LT, P.ap, Pat, []),
+      mk_post_c(LT, P.ap, MPat, []),
       mk_post_c(LT, P.ap, Drv(Exp), []),
     ]
   | Ap => [
       mk_post_c(LT, P.ap, Exp, [Exp]),
       mk_post_c(LT, P.ap, Pat, [Pat]),
+      mk_post_c(LT, P.ap, MPat, [Pat]),
       mk_post_c(LT, P.type_sum_ap, Typ, [Typ]),
       /* parameterized alias head: `type T(a, b) = …` */
       mk_post_c(LT, P.ap, TPat, [TPat]),
@@ -225,6 +227,8 @@ let rows_of: family => list(row) =
   | ApExpTyp => [
       mk_post_c(L, P.ap, Exp, [Typ]),
       mk_post_c(L, P.type_sum_ap, Typ, [Typ]),
+      mk_post_c(L, P.ap, Pat, [TPat]),
+      mk_post_c(L, P.ap, MPat, [TPat]),
     ]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
@@ -312,6 +316,14 @@ let rows_of: family => list(row) =
   | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
+  | Private
+  | Readonly => [mk_pre_c(L, P.let_, Mod, []), mk_pre_c(L, P.let_, Sig, [])]
+  | ModTheorem => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
+  | ModUse => [mk_pre_c'(L, P.let_, Mod, [], Typ)]
+  | ModHide
+  | ModEval
+  | ModPause
+  | ModDebug => [mk_pre_c'(L, P.let_, Mod, [], Exp)]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
   | ModType => [
       mk_pre_c'(L, P.let_, Mod, [TPat], Typ),
@@ -981,11 +993,22 @@ let parens_form = (sort: Sort.t): (t, Sort.t) =>
   | _ => classify_label(sort, Token.tuple_lbl)
   };
 
-let remold_candidates =
+let remold_candidates_uncached =
     (label: FormLabel.t, sort: Sort.t): list((t, Sort.t)) =>
   base_candidates(label)
   |> List.filter(~f=((_, m): (t, Mold.t)) => m.out == sort)
   |> List.map(~f=((id, _)) => (id, sort));
+
+/* As with atomic_candidates, these depend only on the spelling and
+   the requested sort. A long slide repeats both at each separator,
+   and remolding asks again on every keystroke. */
+let remold_candidates = {
+  let table = Hashtbl.Poly.create(~size=1024, ());
+  (label, sort) =>
+    Hashtbl.find_or_add(table, (label, sort), ~default=() =>
+      remold_candidates_uncached(label, sort)
+    );
+};
 
 /* Like remold_candidates, but compound forms only: a single token never
    resolves to an atomic form (a variable) here. */

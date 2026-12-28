@@ -304,6 +304,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
   let rec go =
           (path: list(projection), pat: Pat.t): list((string, provenance)) =>
     switch (pat.term) {
+    | TypeParams(_)
     | EmptyHole
     | MultiHole(_)
     | Wild

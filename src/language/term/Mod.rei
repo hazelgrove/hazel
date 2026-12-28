@@ -3,6 +3,9 @@ type cls =
   | Invalid
   | EmptyHole
   | MultiHole
+  | ModTheorem
+  | ModUse
+  | ModFilter
   | ModLet
   | ModType
   | ModExp

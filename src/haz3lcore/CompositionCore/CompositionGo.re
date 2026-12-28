@@ -600,13 +600,17 @@ module Local = {
     /* The edit's old program supplies boundary witnesses and sharing.
        Unchanged subtrees are skipped; only new joins receive formatting.
        Unchanged results avoid reconstruction; rebuilt results retain overlays. */
-    let normalize_top_level = (~before=?, z: Zipper.t): Zipper.t => {
+    let normalize_top_level = (~root, ~before=?, z: Zipper.t): Zipper.t => {
       let after = Zipper.unselect_and_zip(z);
       let old =
         Option.value_map(before, ~default=[], ~f=Zipper.unselect_and_zip);
       let next =
-        after
-        |> normalize_top_level_whitespace(~before=old)
+        (
+          root == Sort.Mod
+            ? clean_member_separators(~before=old, after)
+              |> normalize_member_whitespace(~before=old)
+            : normalize_top_level_whitespace(~before=old, after)
+        )
         |> normalize_module_bodies(~before=old)
         |> EditIdentity.restore(Option.is_none(before) ? after : old, _);
       Segment.ptr_eq(next, after)
@@ -742,10 +746,8 @@ module Local = {
     /* ~root: the sort the CODE is parsed at (Mod for module members, so
        their `;` is the member separator). ~splice_root: the sort of the
        program the result is spliced into — the whole zipper is remolded at
-       that root after the splice, and a scratch program's root is Exp
-       whatever the code's own root. Remolding the program at Mod re-derived
-       every mold from the wrong root: case rules inside a spliced member
-       came out with Any/Exp-sorted patterns (dungeon runs: `nth`). */
+       that root after the splice. A member may be inside a braced module
+       in an expression editor or at the root of a scratch slide. */
     /* one leading and/or one trailing `;` of a module-member chunk, with
        the whitespace between it and the member: (lead, core, trail) */
     let split_separators =
@@ -816,8 +818,8 @@ module Local = {
 
     let rec introduce =
             (
-              ~root=Sort.Exp,
-              ~splice_root=Sort.Exp,
+              ~root,
+              ~splice_root,
               ~fast=false,
               ~keep_edge_ws=false,
               z: Zipper.t,
@@ -912,7 +914,7 @@ module Local = {
       };
     }
     and introduce_slow =
-        (~root, ~splice_root=Sort.Exp, z: Zipper.t, code: string)
+        (~root, ~splice_root, z: Zipper.t, code: string)
         : result(Zipper.t, Action.Failure.t) =>
       if (String.length(code) > max_chunk_chars) {
         Error(
@@ -975,7 +977,7 @@ module Local = {
         )
       ) {
       | Some(z') =>
-        switch (Destruct.go(Local(Left, ByChar), z', ~root=Exp)) {
+        switch (Destruct.go(Local(Left, ByChar), z', ~root=syntax.root)) {
         | None => Error(Action.Failure.Cant_destruct)
         | Some(z'') => Ok(z'')
         }
@@ -985,7 +987,7 @@ module Local = {
 
     let overwrite_term =
         (
-          ~root=Sort.Exp,
+          ~root,
           z: Zipper.t,
           target_id: Id.t,
           code: string,
@@ -1004,7 +1006,7 @@ module Local = {
       ) {
       | Some(z') =>
         // Paste the code over the selected tile
-        introduce(~root, ~fast=true, z', code)
+        introduce(~root, ~splice_root=syntax.root, ~fast=true, z', code)
       | None => Error(Action.Failure.Cant_select)
       };
     };
@@ -1062,7 +1064,7 @@ module Local = {
 
     let insert_member =
         (
-          ~root=Sort.Mod,
+          ~root,
           ~fast=true,
           z: Zipper.t,
           target_id: Id.t,
@@ -1100,6 +1102,7 @@ module Local = {
           | Ok(z) =>
             introduce(
               ~root,
+              ~splice_root=syntax.root,
               ~fast,
               ~keep_edge_ws=true,
               z,
@@ -1130,7 +1133,15 @@ module Local = {
       ) {
       | Some(z') =>
         switch (Move.by_token(d, z')) {
-        | Some(z'') => introduce(~fast=true, ~keep_edge_ws=true, z'', code)
+        | Some(z'') =>
+          introduce(
+            ~root=Exp,
+            ~splice_root=syntax.root,
+            ~fast=true,
+            ~keep_edge_ws=true,
+            z'',
+            code,
+          )
         | None => Error(Action.Failure.Cant_move)
         }
       | None => Error(Action.Failure.Cant_select)
@@ -1147,12 +1158,43 @@ module Local = {
         ~syntax: CachedSyntax.t,
         ~mk_statics: Zipper.t => StaticsBase.Map.t,
       ) => {
+    /* Separators have no high-level node. Prefer the path. A pattern
+       rename can change that path while preserving the binding tile.
+       A whole clause can replace both name and tile. */
+    let replacement = (path, old, nodes, z, info) =>
+      switch (path_to_id_opt(nodes, path)) {
+      | Some(_) => path_to_node(nodes, path)
+      | None =>
+        switch (Id.Map.find(nodes, id_of(old))) {
+        | Some(node) => node
+        | None when Utils.is_module_member(old) =>
+          /* Replacing the whole clause can also rename it. Its position
+             under the enclosing module still identifies the new node. */
+          let parent = List.drop_last(old.path);
+          Id.Map.data(nodes)
+          |> List.find(~f=(n: node) =>
+               n.sibling_idx == old.sibling_idx
+               && List.drop_last(n.path) == parent
+             )
+          |> OptUtil.get_or_fail(
+               "No replacement binding at the edited position",
+             );
+        | None => node_of_cursor(nodes, z, info)
+        }
+      };
     switch (e) {
     | Update(Definition, path, code) =>
       let initial_node = path_to_node(initial_node_map, path);
       let target_id = Utils.get_inner_term_id(Def, initial_node);
       switch (
-        PerformUtils.overwrite_term(initial_z, target_id, code, false, syntax)
+        PerformUtils.overwrite_term(
+          ~root=Exp,
+          initial_z,
+          target_id,
+          code,
+          false,
+          syntax,
+        )
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
@@ -1160,12 +1202,15 @@ module Local = {
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
+          /* Replacing a definition keeps its binding. At an item boundary
+             the caret can indicate the module's separator instead. */
+          let binding_node = path_to_node(new_node_map, path);
           switch (
             PerformUtils.static_error_check(
               ~edit_action=e,
               ~initial_node=Some(initial_node),
               ~initial_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              ~new_node=binding_node,
               ~new_info_map,
             )
           ) {
@@ -1180,8 +1225,7 @@ module Local = {
           | None =>
             let z_after_projectors =
               try({
-                let fresh_syn = CachedSyntax.init(new_z);
-                let binding_node = path_to_node(new_node_map, path);
+                let fresh_syn = CachedSyntax.init(~root=syntax.root, new_z);
                 let def_id = Utils.get_inner_term_id(Def, binding_node);
                 switch (
                   Select.term(
@@ -1208,7 +1252,7 @@ module Local = {
               | Failure(_) => new_z
               };
             Ok(z_after_projectors);
-          }
+          };
         };
       };
     | Update(Body, path, code)
@@ -1219,7 +1263,14 @@ module Local = {
       let initial_node = path_to_node(initial_node_map, path);
       let target_id = Utils.get_inner_term_id(Body, initial_node);
       switch (
-        PerformUtils.overwrite_term(initial_z, target_id, code, false, syntax)
+        PerformUtils.overwrite_term(
+          ~root=Exp,
+          initial_z,
+          target_id,
+          code,
+          false,
+          syntax,
+        )
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
@@ -1257,7 +1308,14 @@ module Local = {
              "Failed trying to rename all occurences of the pattern. Could not find the old pattern in the statics map.",
            );
       switch (
-        PerformUtils.overwrite_term(initial_z, target_id, code, false, syntax)
+        PerformUtils.overwrite_term(
+          ~root=Exp,
+          initial_z,
+          target_id,
+          code,
+          false,
+          syntax,
+        )
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
@@ -1265,7 +1323,14 @@ module Local = {
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
-          let new_node = node_of_cursor(new_node_map, new_z, new_info_map);
+          let new_node =
+            replacement(
+              path,
+              initial_node,
+              new_node_map,
+              new_z,
+              new_info_map,
+            );
           switch (
             PerformUtils.static_error_check(
               ~edit_action=e,
@@ -1349,6 +1414,7 @@ module Local = {
                   List.is_empty(old_names)
                     ? new_z
                     : GeneralTreeUtils.update_use_sites_of_pat(
+                        ~root=syntax.root,
                         ~z=new_z,
                         ~co_ctx=
                           GeneralTreeUtils.get_refs_to_after_pattern_edit(
@@ -1404,7 +1470,14 @@ module Local = {
               ~initial_info_map,
               ~initial_node=Some(initial_node),
               ~new_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              ~new_node=
+                replacement(
+                  path,
+                  initial_node,
+                  new_node_map,
+                  new_z,
+                  new_info_map,
+                ),
             )
           ) {
           | Some(e) =>
@@ -1427,6 +1500,7 @@ module Local = {
       switch (
         is_member
           ? PerformUtils.insert_member(
+              ~root=Mod,
               initial_z,
               target_id,
               code,
@@ -1466,6 +1540,7 @@ module Local = {
       switch (
         is_member
           ? PerformUtils.insert_member(
+              ~root=Mod,
               initial_z,
               target_id,
               code,
@@ -1572,8 +1647,9 @@ module Local = {
         | Ok(new_z) =>
           Ok(
             PerformUtils.normalize_top_level(
+              ~root=syntax.root,
               ~before=z,
-              Materialize.all(new_z, ~root=Exp),
+              Materialize.all(new_z, ~root=syntax.root),
             ),
           )
         | Error(e) => Error(e)
@@ -1597,26 +1673,44 @@ module Local = {
 };
 
 module Public = {
-  let mk_statics_with = (settings: Language.CoreSettings.t, z: Zipper.t) =>
+  let mk_statics_with =
+      (~root, settings: Language.CoreSettings.t, z: Zipper.t) =>
     Language.(
       fst(
         Statics.mk(
           settings,
           Builtins.ctx_init(Some(Operators.default_mode)),
-          MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+          MakeTerm.from_zip_for_sem(z, ~root).term,
         ),
       )
     );
-  let mk_statics = (z: Zipper.t): Language.StaticsBase.Map.t =>
-    mk_statics_with(Language.CoreSettings.on, z);
-  let go = Local.go(~mk_statics, ~initial_info_map=None);
+  let mk_statics = (~root, z: Zipper.t): Language.StaticsBase.Map.t =>
+    mk_statics_with(~root, Language.CoreSettings.on, z);
+  let go = (~syntax: CachedSyntax.t, ~z, ~a) =>
+    Local.go(
+      ~syntax,
+      ~z,
+      ~a,
+      ~mk_statics=
+        mk_statics_with(~root=syntax.root, Language.CoreSettings.on),
+      ~initial_info_map=None,
+    );
   /* With the editor's statics for this zipper in hand (CachedStatics.
      for_zipper), both maps of the error check are computed the editor's
      way — same settings — so the comparison stays fair while the initial
      pass is skipped. */
   let go_with_editor_statics =
-      (~settings: Language.CoreSettings.t, ~initial: CachedStatics.t) =>
+      (
+        ~settings: Language.CoreSettings.t,
+        ~initial: CachedStatics.t,
+        ~syntax: CachedSyntax.t,
+        ~z,
+        ~a,
+      ) =>
     Local.go(
+      ~syntax,
+      ~z,
+      ~a,
       ~mk_statics=
         z => {
           /* The full record, computed with the editor's settings and
@@ -1627,7 +1721,7 @@ module Public = {
               ~settings,
               ~is_dynamic_term=false,
               ~stitch=x => x,
-              ~root=Sort.Exp,
+              ~root=syntax.root,
               z,
             );
           CachedStatics.offer(~settings, z, full);

@@ -3,6 +3,9 @@ type cls =
   | Invalid
   | EmptyHole
   | MultiHole
+  | ModTheorem
+  | ModUse
+  | ModFilter
   | ModLet
   | ModType
   | ModExp
@@ -34,9 +37,12 @@ let cls_of_term: Grammar.mod_term('a) => cls =
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
-  | ModLet(_, _)
+  | ModTheorem(_) => ModTheorem
+  | ModUse(_) => ModUse
+  | ModFilter(_) => ModFilter
+  | ModLet(_, _, _)
   | ModRenamed(_, _, _) => ModLet
-  | ModType(_, _) => ModType
+  | ModType(_, _, _) => ModType
   | ModExp(_) => ModExp
   | ModuleMod(_) => ModuleMod
   | ModVal(_, _) => ModVal;
@@ -46,6 +52,9 @@ let show_cls: cls => string =
   | Invalid => "Invalid module"
   | MultiHole => "Broken module"
   | EmptyHole => "Module hole"
+  | ModTheorem => "Theorem"
+  | ModUse => "Use"
+  | ModFilter => "Filter"
   | ModLet => "Let declaration"
   | ModType => "Type declaration"
   | ModExp => "Module expression"
@@ -61,11 +70,14 @@ let temp: term => t = term => {
    `module` item's name. */
 let binder = (item: t): option(TermBase.Pat.t) =>
   switch (item.term) {
-  | ModLet(p, _) => Some(SugaredLet.binder(p))
+  | ModLet(_, p, _) => Some(SugaredLet.binder(p))
+  | ModTheorem(_, p, _)
   | ModRenamed(_, p, _) => Some(p)
-  | ModuleMod(mp, _) => Some(MPat.to_pat(mp))
+  | ModuleMod(_, mp, _) => Some(SugaredLet.binder(MPat.to_pat(mp)))
   | ModVal(_, _)
-  | ModType(_, _)
+  | ModType(_, _, _)
+  | ModUse(_)
+  | ModFilter(_)
   | ModExp(_)
   | Invalid(_)
   | EmptyHole
@@ -77,11 +89,14 @@ let binder = (item: t): option(TermBase.Pat.t) =>
    written pattern. */
 let pat = (item: t): option(TermBase.Any.t) =>
   switch (item.term) {
-  | ModLet(p, _)
+  | ModLet(_, p, _)
+  | ModTheorem(_, p, _)
   | ModRenamed(_, p, _) => Some(Pat(p))
-  | ModuleMod(mp, _) => Some(MPat(mp))
-  | ModType(tp, _) => Some(TPat(tp))
+  | ModuleMod(_, mp, _) => Some(MPat(mp))
+  | ModType(_, tp, _) => Some(TPat(tp))
   | ModVal(_, _)
+  | ModUse(_)
+  | ModFilter(_)
   | ModExp(_)
   | Invalid(_)
   | EmptyHole
@@ -90,12 +105,15 @@ let pat = (item: t): option(TermBase.Any.t) =>
 
 let def = (item: t): option(TermBase.Any.t) =>
   switch (item.term) {
-  | ModLet(_, e)
+  | ModUse(t) => Some(Typ(t))
+  | ModFilter(_, e)
+  | ModTheorem(_, _, e)
+  | ModLet(_, _, e)
   | ModRenamed(_, _, e)
-  | ModuleMod(_, e)
+  | ModuleMod(_, _, e)
   | ModExp(e)
   | ModVal(_, e) => Some(Exp(e))
-  | ModType(_, ty) => Some(Typ(ty))
+  | ModType(_, _, ty) => Some(Typ(ty))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
@@ -108,7 +126,10 @@ let bound_names = (item: t): list(Var.t) =>
   | ModLet(_)
   | ModRenamed(_)
   | ModuleMod(_)
-  | ModType(_, _)
+  | ModType(_, _, _)
+  | ModTheorem(_)
+  | ModUse(_)
+  | ModFilter(_)
   | ModExp(_)
   | Invalid(_)
   | EmptyHole
@@ -122,13 +143,16 @@ let bound_names = (item: t): list(Var.t) =>
    substitution renamed the binder. */
 let label = (item: t, name: Var.t): Var.t =>
   switch (item.term) {
+  | ModTheorem(labels, _, _)
   | ModRenamed(labels, _, _) =>
     Util.ListUtil.assoc_opt_by(String.equal, name, labels)
     |> Option.value(~default=name)
   | ModLet(_)
   | ModuleMod(_)
   | ModVal(_)
-  | ModType(_, _)
+  | ModType(_, _, _)
+  | ModUse(_)
+  | ModFilter(_)
   | ModExp(_)
   | Invalid(_)
   | EmptyHole
@@ -143,6 +167,7 @@ let renamed_as_written =
     (labels: list((Var.t, Var.t)), p: TermBase.Pat.t, e: TermBase.Exp.t)
     : term =>
   ModLet(
+    Plain,
     Pat.map_term(
       ~f_pat=
         (cont, p) =>
@@ -167,6 +192,7 @@ let renamed_as_written =
           | LabelLit(_)
           | Parens(_)
           | Projector(_)
+          | TypeParams(_)
           | Ap(_)
           | Asc(_) => cont(p)
           },
@@ -182,18 +208,27 @@ let renamed_as_written =
 /* Replace the definition carried by an item. */
 let with_def = (item: t, d: TermBase.Exp.t): t =>
   switch (item.term) {
-  | ModLet(p, _) => {
+  | ModLet(_, p, _) => {
       ...item,
-      term: (ModLet(p, d): term),
+      term: (ModLet(Plain, p, d): term),
     }
   | ModRenamed(labels, p, _) => {
       ...item,
       term: (ModRenamed(labels, p, d): term),
     }
-  | ModuleMod(mp, _) => {
+  | ModuleMod(_, mp, _) => {
       ...item,
-      term: (ModuleMod(mp, d): term),
+      term: (ModuleMod(Plain, mp, d): term),
     }
+  | ModTheorem(ls, p, _) => {
+      ...item,
+      term: (ModTheorem(ls, p, d): term),
+    }
+  | ModFilter(a, _) => {
+      ...item,
+      term: (ModFilter(a, d): term),
+    }
+  | ModUse(_) => item
   | ModExp(_) => {
       ...item,
       term: (ModExp(d): term),
@@ -202,7 +237,7 @@ let with_def = (item: t, d: TermBase.Exp.t): t =>
       ...item,
       term: (ModVal(x, d): term),
     }
-  | ModType(_, _)
+  | ModType(_, _, _)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => item
@@ -213,21 +248,24 @@ let with_def = (item: t, d: TermBase.Exp.t): t =>
    constructor. */
 let module_item_as_written = (item: t): t =>
   switch (item.term) {
-  | ModLet(p, d) =>
+  | ModLet(_, p, d) =>
     switch (MPat.of_pat(p)) {
     | Some(mp) => {
         ...item,
-        term: (ModuleMod(mp, d): term),
+        term: (ModuleMod(Plain, mp, d): term),
       }
     | None => item
     }
   | ModVal(x, d) when Token.is_ctr(x) => {
       ...item,
-      term: (ModuleMod(MPat.fresh(Var(x)), d): term),
+      term: (ModuleMod(Plain, MPat.fresh(Var(x)), d): term),
     }
   | ModVal(_)
   | ModRenamed(_)
   | ModuleMod(_)
+  | ModTheorem(_)
+  | ModUse(_)
+  | ModFilter(_)
   | ModExp(_)
   | ModType(_)
   | Invalid(_)
@@ -253,11 +291,14 @@ let is_hole_item = (item: t): bool =>
   switch (item.term) {
   | EmptyHole
   | MultiHole(_) => true
-  | ModType(tp, _) => has_hole_head(tp)
+  | ModType(_, tp, _) => has_hole_head(tp)
   | ModLet(_)
+  | ModTheorem(_)
   | ModRenamed(_)
   | ModuleMod(_) => Option.exists(binder(item), ~f=Pat.has_hole_binder)
   | Invalid(_)
+  | ModUse(_)
+  | ModFilter(_)
   | ModExp(_)
   | ModVal(_) => false
   };
@@ -272,6 +313,9 @@ let has_run = (item: t): bool =>
   | ModLet(_)
   | ModRenamed(_)
   | ModType(_)
+  | ModTheorem(_)
+  | ModUse(_)
+  | ModFilter(_)
   | ModExp(_)
   | ModuleMod(_) => false
   };
@@ -283,7 +327,10 @@ let split_pending = (items: list(t)): (list(t), option((t, list(t)))) => {
     switch (items) {
     | [] => (List.rev(prefix), None)
     | [
-        { term: ModVal(_, _) | ModType(_, _) | EmptyHole | MultiHole(_), _ } as item,
+        {
+          term: ModVal(_, _) | ModType(_, _, _) | EmptyHole | MultiHole(_),
+          _,
+        } as item,
         ...rest,
       ] =>
       go([item, ...prefix], rest)
@@ -309,11 +356,14 @@ let modval_defs = (items: list(t)): list(TermBase.Exp.t) =>
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | ModLet(_, _)
+        | ModLet(_, _, _)
         | ModRenamed(_, _, _)
-        | ModType(_, _)
+        | ModType(_, _, _)
+        | ModTheorem(_)
+        | ModUse(_)
+        | ModFilter(_)
         | ModExp(_)
-        | ModuleMod(_, _) => None
+        | ModuleMod(_, _, _) => None
         },
     items,
   );
@@ -351,7 +401,7 @@ let value_bindings =
     (items: list(t)): option(list((Var.t, TermBase.Exp.t))) =>
   List.fold_right(items, ~init=Some([]), ~f=(item: t, bindings) =>
     switch (item.term) {
-    | ModType(_, _)
+    | ModType(_, _, _)
     | EmptyHole
     | MultiHole(_) => bindings
     | ModVal(x, d) =>
@@ -359,10 +409,13 @@ let value_bindings =
         [(x, member_value(d)), ...bindings]
       )
     | Invalid(_)
-    | ModLet(_, _)
+    | ModLet(_, _, _)
     | ModRenamed(_, _, _)
+    | ModTheorem(_)
+    | ModUse(_)
+    | ModFilter(_)
     | ModExp(_)
-    | ModuleMod(_, _) => None
+    | ModuleMod(_, _, _) => None
     }
   );
 
@@ -409,11 +462,14 @@ let member = (items: list(t), name: Var.t): option(TermBase.Exp.t) => {
             | Invalid(_)
             | EmptyHole
             | MultiHole(_)
-            | ModLet(_, _)
+            | ModLet(_, _, _)
             | ModRenamed(_, _, _)
-            | ModType(_, _)
+            | ModType(_, _, _)
+            | ModTheorem(_)
+            | ModUse(_)
+            | ModFilter(_)
             | ModExp(_)
-            | ModuleMod(_, _) => None
+            | ModuleMod(_, _, _) => None
             },
         evaluated,
       );
@@ -439,11 +495,14 @@ let add_modval = (items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) =>
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | ModLet(_, _)
+        | ModLet(_, _, _)
         | ModRenamed(_, _, _)
-        | ModType(_, _)
+        | ModType(_, _, _)
+        | ModTheorem(_)
+        | ModUse(_)
+        | ModFilter(_)
         | ModExp(_)
-        | ModuleMod(_, _) => true
+        | ModuleMod(_, _, _) => true
         },
     items,
   )
@@ -475,11 +534,14 @@ let run_names: list(t) => String.Set.t = {
           | Invalid(_)
           | EmptyHole
           | MultiHole(_)
-          | ModLet(_, _)
+          | ModLet(_, _, _)
           | ModRenamed(_, _, _)
-          | ModType(_, _)
+          | ModType(_, _, _)
+          | ModTheorem(_)
+          | ModUse(_)
+          | ModFilter(_)
           | ModExp(_)
-          | ModuleMod(_, _) => names
+          | ModuleMod(_, _, _) => names
           };
         ObjectTable.set(table, items, names);
         names;
@@ -499,11 +561,14 @@ let in_front = (items: list(t), ~rest: list(t)): list(t) =>
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | ModLet(_, _)
+        | ModLet(_, _, _)
         | ModRenamed(_, _, _)
-        | ModType(_, _)
+        | ModType(_, _, _)
+        | ModTheorem(_)
+        | ModUse(_)
+        | ModFilter(_)
         | ModExp(_)
-        | ModuleMod(_, _) => false
+        | ModuleMod(_, _, _) => false
         };
       bound_again ? rest : [item, ...rest];
     },

@@ -123,6 +123,9 @@ let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
    module items to isolate breakage — valid items keep their statics. */
 let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   switch (m.term) {
+  /* A rejected modifier contains a single item. Keep it grouped so
+     it cannot contribute bindings to the enclosing module. */
+  | MultiHole([Mod(_)]) => [m]
   | MultiHole(kids) =>
     kids
     |> List.map(
@@ -133,10 +136,13 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
            | other => [Mod.of_exp(Exp.fresh(MultiHole([other])))],
        )
     |> List.concat
-  | ModLet(_, _)
-  | ModType(_, _)
+  | ModLet(_, _, _)
+  | ModType(_, _, _)
+  | ModTheorem(_)
+  | ModUse(_)
+  | ModFilter(_)
   | ModExp(_)
-  | ModuleMod(_, _)
+  | ModuleMod(_, _, _)
   | ModRenamed(_, _, _)
   | ModVal(_, _)
   | EmptyHole
@@ -169,7 +175,7 @@ let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
        )
     |> List.concat
   | SigLet(_)
-  | SigType(_, _)
+  | SigType(_, _, _)
   | SigModule(_)
   | EmptyHole
   | Invalid(_) => [s]
@@ -637,6 +643,23 @@ let is_exp_only_head = (~host: Sort.t, h: head): bool =>
   | Sec => false
   };
 
+let module_body = (body: Mod.t): (Exp.term, list(Id.t)) => {
+  /* ModBody absorption: inner Mod's semicolon IDs become part of Module.
+     With flat Skel (ModSeq is chainable), body.annotation.ids contains
+     ALL semicolon IDs when body is MultiHole. These are absorbed so the
+     Module expression gets IDs = [curly_brace_id] @ [all_semicolon_ids].
+     IMPORTANT: Only absorb for MultiHole (multiple items with semicolons).
+     Single items have ModLet/ModType IDs that would conflict with expansion. */
+  switch (body) {
+  | { term: EmptyHole | MultiHole([Mod(_)]), _ } => (Module([body]), [])
+  | { annotation: { ids, _ }, term: MultiHole(_) } =>
+    adopted_ids := ids @ adopted_ids^;
+    (Module(flatten_mod(body)), ids);
+  /* Any other body is a single item, whatever it is. */
+  | _ => (Module(flatten_mod(body)), [])
+  };
+};
+
 let root_heads: unsorted => list(head) = tm => {
   let of_tiles = (tiles: tiles) =>
     Aba.get_as(tiles) |> List.map(~f=((_, (h, _))) => h);
@@ -1080,21 +1103,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         ret(LivelitName(Token.parse_livelit(t)))
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
-      | (F(Compound(ModBody)), [Mod(body)]) =>
-        /* ModBody absorption: inner Mod's semicolon IDs become part of Module.
-           With flat Skel (ModSeq is chainable), body.annotation.ids contains
-           ALL semicolon IDs when body is MultiHole. These are absorbed so the
-           Module expression gets IDs = [curly_brace_id] @ [all_semicolon_ids].
-           IMPORTANT: Only absorb for MultiHole (multiple items with semicolons).
-           Single items have ModLet/ModType IDs that would conflict with expansion. */
-        switch (body) {
-        | { term: EmptyHole, _ } => ret(Module([body]))
-        | { annotation: { ids, _ }, term: MultiHole(_) } =>
-          adopted_ids := ids @ adopted_ids^;
-          (Module(flatten_mod(body)), ids);
-        /* Any other body is a single item, whatever it is. */
-        | _ => ret(Module(flatten_mod(body)))
-        }
+      | (F(Compound(ModBody)), [Mod(body)]) => module_body(body)
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [Exp(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
@@ -1477,6 +1486,8 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
             },
           )
         | (F(Compound(Ap)), [Pat(arg)]) => Ap(l, arg)
+        | (F(Compound(ApExpTyp)), [TPat(tp)]) =>
+          TypeParams(l, binder_of_tpat(tp))
         | _ => hole(tm)
         },
       )
@@ -1562,6 +1573,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | LabelLit(_)
       | Parens(_)
       | Projector(_)
+      | TypeParams(_)
       | Ap(_)
       | Asc(_) =>
         set_lexeme("-");
@@ -1878,11 +1890,46 @@ and tpat_term: unsorted => TPat.term = {
       ret(hole(tm));
     };
 }
-/* Phase 1.2: Module parsing - placeholder implementation */
+/* Module items, including expressions lifted into item position. */
 and mod_ = unsorted => {
-  let term = mod_term(unsorted);
+  let (term, ids) =
+    switch (unsorted) {
+    | Pre(
+        ([(_, (F(Compound((Private | Readonly) as word)), []))], []),
+        Mod(inner),
+      ) =>
+      let q: Grammar.modifier = word == Private ? Private : Readonly;
+      switch (inner.term) {
+      | ModLet(Plain, p, d) => (
+          Grammar.ModLet(q, p, d),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | ModuleMod(Plain, p, d) => (
+          Grammar.ModuleMod(q, p, d),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | ModType(Plain, p, d) => (
+          Grammar.ModType(q, p, d),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | ModLet(Private | Readonly, _, _)
+      | ModType(Private | Readonly, _, _)
+      | ModuleMod(Private | Readonly, _, _)
+      | ModTheorem(_)
+      | ModUse(_)
+      | ModFilter(_)
+      | ModExp(_)
+      | ModVal(_)
+      | ModRenamed(_)
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_) =>
+        set_lexeme(word == Private ? "private" : "readonly");
+        (Grammar.MultiHole([Mod(inner)]), ids(unsorted));
+      };
+    | _ => (mod_term(unsorted), ids(unsorted))
+    };
   let lexeme = take_lexeme();
-  let ids = ids(unsorted);
   return(m => Mod(m), ~lexeme, ids, term);
 }
 and mod_term: unsorted => TermBase.Mod.term = {
@@ -1918,15 +1965,26 @@ and mod_term: unsorted => TermBase.Mod.term = {
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
     }
+  | Pre(([(_, (F(Compound(ModTheorem)), [Pat(p)]))], []), Exp(e)) =>
+    ModTheorem([], p, e)
+  | Pre(([(_, (F(Compound(ModUse)), []))], []), Typ(t)) => ModUse(t)
+  | Pre(([(_, (F(Compound(ModHide)), []))], []), Exp(e)) =>
+    ModFilter((Eval, One), e)
+  | Pre(([(_, (F(Compound(ModEval)), []))], []), Exp(e)) =>
+    ModFilter((Eval, All), e)
+  | Pre(([(_, (F(Compound(ModPause)), []))], []), Exp(e)) =>
+    ModFilter((Step, One), e)
+  | Pre(([(_, (F(Compound(ModDebug)), []))], []), Exp(e)) =>
+    ModFilter((Step, All), e)
   /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
   | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
-    ret(ModLet(p, e))
+    ret(ModLet(Plain, p, e))
   /* ModuleMod: module M = e - MPat inside tile, expression is the body */
   | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
-    ret(ModuleMod(mp, e))
+    ret(ModuleMod(Plain, mp, e))
   /* ModType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(ModType(tp, ty))
+    ret(ModType(Plain, tp, ty))
   /* Expression-level structures (binary ops, prefix, postfix) - wrap as ModExp */
   /* A projection's right side is a label. */
   | Bin(Exp(_), _, Exp(_) | Label(_)) as tm => ret(ModExp(exp(tm)))
@@ -1935,9 +1993,31 @@ and mod_term: unsorted => TermBase.Mod.term = {
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and sig_ = unsorted => {
-  let term = sig_term(unsorted);
+  let (term, ids) =
+    switch (unsorted) {
+    | Pre(
+        ([(_, (F(Compound((Private | Readonly) as word)), []))], []),
+        Sig(inner),
+      ) =>
+      let q: Grammar.modifier = word == Private ? Private : Readonly;
+      switch (inner.term) {
+      | SigLet(Plain, p) => (
+          Grammar.SigLet(q, p),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | SigType(Plain, p, d) => (
+          Grammar.SigType(q, p, d),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | SigModule(Plain, p) => (
+          Grammar.SigModule(q, p),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | _ => (sig_term(unsorted), ids(unsorted))
+      };
+    | _ => (sig_term(unsorted), ids(unsorted))
+    };
   let lexeme = take_lexeme();
-  let ids = ids(unsorted);
   return(s => Sig(s), ~lexeme, ids, term);
 }
 and sig_term: unsorted => TermBase.Sig.term = {
@@ -1973,16 +2053,16 @@ and sig_term: unsorted => TermBase.Sig.term = {
     }
   /* SigLet: let p - the pattern is the body */
   | Pre(([(_id, (F(Compound(SigLet)), []))], []), Pat(p)) =>
-    ret(SigLet(p))
+    ret(SigLet(Plain, p))
   /* SigType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(SigType(tp, Some(ty)))
+    ret(SigType(Plain, tp, Some(ty)))
   /* SigTypeAbstract: type T - an abstract type member */
   | Pre(([(_id, (F(Compound(SigTypeAbstract)), []))], []), TPat(tp)) =>
-    ret(SigType(tp, None))
+    ret(SigType(Plain, tp, None))
   /* SigModule: module m : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
-    ret(SigModule(mp))
+    ret(SigModule(Plain, mp))
   | (Bin(Exp(_), _, Exp(_) | Label(_)) | Pre(_, Exp(_)) | Post(Exp(_), _)) as tm =>
     hosted(tm)
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
@@ -2008,6 +2088,17 @@ and mpat_term: unsorted => TermBase.MPat.term = {
     | ([(_id, (F(Tok(t)), []))], []) => ret(Invalid(t))
     | _ => ret(hole(tm))
     }
+  | Post(MPat(mp), ([(_, (F(Compound(ApExpTyp)), [TPat(tp)]))], [])) =>
+    ret(TypeParams(mp, binder_of_tpat(tp)))
+  | Post(MPat(mp), ([(_, (F(Compound(Ap)), [Pat(p)]))], [])) =>
+    ret(Arguments(mp, p))
+  | Post(MPat(mp), ([(_, (F(f), []))], [])) when is_empty_tuple_form(f) =>
+    ret(
+      Arguments(
+        mp,
+        IdTagged.mk_internal([Id.nullary_ap_flag], Tuple([]): Pat.term),
+      ),
+    )
   | Bin(MPat(mp), tiles, Typ(ty)) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(TypeAsc)), []))], []) => ret(Asc(mp, ty))
@@ -2266,7 +2357,11 @@ let consolidate_adopted = (): unit => {
  * folded into a segment-keyed memo because the same completed segment can
  * arise from different visible segments with different masks. */
 let go_impl =
-    (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) => {
+    (
+      ~root,
+      ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty,
+      seg,
+    ) => {
   map := TermMap.empty;
   term_data := Id.Map.empty;
   projectors := Id.Map.empty;
@@ -2275,7 +2370,16 @@ let go_impl =
   secondary_map := Segment.SecondaryCollection.collect(seg);
   shard_masks := masks;
   pending_lexeme := None;
-  let term = exp(unsorted(Exp, Segment.skel(seg), seg));
+  let term =
+    if (root == Sort.Mod) {
+      /* A slide has no brace tile. Give its module a separate id so the
+         first item (including a single expression) keeps its own info. */
+      let body = mod_(unsorted(Mod, Segment.skel(~sort=Mod, seg), seg));
+      let (term, ids) = module_body(body);
+      return(e => Exp(e), [Id.mk(), ...ids], term);
+    } else {
+      exp(unsorted(Exp, Segment.skel(seg), seg));
+    };
   consolidate_adopted();
   {
     term,
@@ -2286,12 +2390,14 @@ let go_impl =
   };
 };
 
-let go =
+let go_at =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
-    go_impl(~masks=Id.Map.empty),
+    ((root, seg)) =>
+    go_impl(~root, seg)
   );
+let go = seg => go_at((Sort.Exp, seg));
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
@@ -2365,6 +2471,7 @@ let for_projection =
    completion run may mint different grout IDs, even for the same source. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_snapshot = {
+  root: Language.Sort.t,
   source: Segment.t,
   completed: Segment.t,
 };
@@ -2384,13 +2491,13 @@ let of_semantic_source =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=16,
-    (seg: Segment.t) => {
-      let result =
-        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+    ((root, seg)) => {
+      let result = CanonicalCompletion.complete_segment_deep(~sort=root, seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
       (
-        go_impl(~masks, result.completed_seg),
+        go_impl(~root, ~masks, result.completed_seg),
         {
+          root,
           source: seg,
           completed: result.completed_seg,
         },
@@ -2399,22 +2506,11 @@ let of_semantic_source =
   );
 
 let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
-  /* Semantic terms come from the canonical completion of the visible
-   * segment (caret-independent, provenance-recorded), replacing the
-   * old caret-sensitive missing-shard dump. The ~root parameter matches the
-   * dev signature; completion is invoked at Exp. */
-  let _ = root;
-  of_semantic_source(semantic_source(z));
+  /* Derivation terms are still lifted to expressions by exp. */
+  let root = root == Sort.Mod ? Sort.Mod : Sort.Exp;
+  of_semantic_source((root, semantic_source(z)));
 };
 
-/* Keyed on the (zipper, root) pair. Memoizing the curried function on the
-   zipper alone cached only its partial application, so every call reran
-   completion and MakeTerm (Tutorial's stitch does, on every calculate).
-   Results are whole-program terms and maps, hence the small bound. This
-   outer memo only saves a repeat semantic_source on an equal zipper; the
-   caret-move win comes from of_semantic_source. root is part of the key
-   but ignored by the body (completion is always at Exp), so different roots
-   hold separate entries with equal results. */
 let from_zip_for_sem_with_completion = {
   let memo =
     Core.Memo.general(

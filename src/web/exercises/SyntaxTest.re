@@ -59,6 +59,7 @@ let rec find_in_let =
       );
     }
   | (Var(_), _)
+  | (TypeParams(_), _)
   | (Tuple(_), _)
   | (
       EmptyHole | Wild | Invalid(_) | MultiHole(_) | Atom(_) | LabelLit(_) |
@@ -127,12 +128,15 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
       ~f=
         (acc, item: Mod.t) =>
           switch (item.term) {
-          | ModLet(p, def)
+          | ModLet(_, p, def)
           | ModRenamed(_, p, def) => acc |> find_in_let(name, p, def)
-          | ModuleMod(_, def)
+          | ModuleMod(_, _, def)
           | ModVal(_, def)
+          | ModTheorem(_, _, def)
+          | ModFilter(_, def)
           | ModExp(def) => acc |> find_fn(name, def)
-          | ModType(_, _)
+          | ModUse(_)
+          | ModType(_, _, _)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => acc
@@ -182,6 +186,7 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
   | Projector(_, up) => var_mention_upat(name, up)
   | Ap(up1, up2) =>
     var_mention_upat(name, up1) || var_mention_upat(name, up2)
+  | TypeParams(up, _)
   | Asc(up, _) => var_mention_upat(name, up)
   };
 };
@@ -189,6 +194,9 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
 let rec var_mention_mpat = (name: string, mp: MPat.t): bool => {
   switch (mp.term) {
   | Var(x) => String.equal(x, name)
+  | Arguments(inner, p) =>
+    var_mention_mpat(name, inner) || var_mention_upat(name, p)
+  | TypeParams(inner, _)
   | Asc(inner, _) => var_mention_mpat(name, inner)
   | EmptyHole
   | Invalid(_)
@@ -217,12 +225,15 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
       ~f=
         (item: Mod.t) =>
           switch (item.term) {
-          | ModLet(_, def)
+          | ModLet(_, _, def)
           | ModRenamed(_, _, def)
-          | ModuleMod(_, def)
+          | ModuleMod(_, _, def)
           | ModVal(_, def)
+          | ModTheorem(_, _, def)
+          | ModFilter(_, def)
           | ModExp(def) => var_mention(name, def)
-          | ModType(_, _)
+          | ModUse(_)
+          | ModType(_, _, _)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => false
@@ -312,12 +323,15 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
       ~f=
         (item: Mod.t) =>
           switch (item.term) {
-          | ModLet(_, def)
+          | ModLet(_, _, def)
           | ModRenamed(_, _, def)
-          | ModuleMod(_, def)
+          | ModuleMod(_, _, def)
           | ModVal(_, def)
+          | ModTheorem(_, _, def)
+          | ModFilter(_, def)
           | ModExp(def) => var_applied(name, def)
-          | ModType(_, _)
+          | ModUse(_)
+          | ModType(_, _, _)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => false
@@ -437,12 +451,15 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
         ~f=
           (item: Mod.t) =>
             switch (item.term) {
-            | ModLet(_, def)
+            | ModLet(_, _, def)
             | ModRenamed(_, _, def)
-            | ModuleMod(_, def)
+            | ModuleMod(_, _, def)
             | ModVal(_, def)
+            | ModTheorem(_, _, def)
+            | ModFilter(_, def)
             | ModExp(def) => var_mention(name, def)
-            | ModType(_, _)
+            | ModUse(_)
+            | ModType(_, _, _)
             | Invalid(_)
             | EmptyHole
             | MultiHole(_) => false

@@ -40,7 +40,7 @@ let perform = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
     Perform.go(
       ~settings=Language.CoreSettings.off,
       ~statics=CachedStatics.empty,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root=Exp, z),
       ~root=Exp,
       a,
       {
@@ -974,7 +974,7 @@ let drawn_at = (program: string, col: int): string => {
     | None => Alcotest.fail("Failed to parse: " ++ program)
     | Some(z) => perform(z, mv_l(String.length(program) - col))
     };
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root=Exp, z);
   let cols =
     switch (Indicated.for_decoration(z)) {
     | Some({ piece: Tile(t), _ }) =>
@@ -1119,7 +1119,7 @@ let walk = (program: string): list(string) => {
     | None => Alcotest.fail("Failed to parse: " ++ program)
     | Some(z) => z
     };
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root=Exp, z);
   let form_ids = (id: Id.t): list(Id.t) =>
     Id.Map.find_exn(syntax.terms, id) |> Language.Any.form_ids;
   let shown =

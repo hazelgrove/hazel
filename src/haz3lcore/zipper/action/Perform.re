@@ -518,7 +518,12 @@ let rec go =
     /* accepting a TyDi suggestion inserts delimiter text like typing
        it, but via a separate path from the Insert arm */
     LocalReformat.around_res(~enabled=settings.auto_reindent, z, z =>
-      Buffer.go(~ci=Indicated.ci_for_completion(z, statics.info_map), a, z)
+      Buffer.go(
+        ~root,
+        ~ci=Indicated.ci_for_completion(z, statics.info_map),
+        a,
+        z,
+      )
     )
   | Project(a) =>
     ProjectorPerform.go(
@@ -761,7 +766,7 @@ let rec go =
     |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (
-      CompletionQuery.chip_at_caret(z)
+      CompletionQuery.chip_at_caret(~root, z)
       |> Option.bind(_, ~f=CompletionQuery.tab_text(z))
     ) {
     | None => Error(Cant_put_down)
@@ -786,7 +791,7 @@ let rec go =
         );
       /* Preserve the positions of existing operand holes and their spaces
          on both sides of the caret while the parser reassembles the tile. */
-      let protect_right = CompletionQuery.accepts_right_hole(z);
+      let protect_right = CompletionQuery.accepts_right_hole(~root, z);
       let protect =
         List.map(
           ~f=
@@ -860,7 +865,7 @@ let rec go =
        describe this very program (CachedStatics.for_zipper); the new
        program's statics are computed once and offered to the editor */
     let run =
-      switch (CachedStatics.for_zipper(~settings, z, statics)) {
+      switch (CachedStatics.for_zipper(~root, ~settings, z, statics)) {
       | Some(initial) when initial.info_map != Language.Id.Map.empty =>
         CompositionGo.Public.go_with_editor_statics(~settings, ~initial)
       | _ => CompositionGo.Public.go

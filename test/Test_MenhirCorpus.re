@@ -69,11 +69,16 @@ let check_file = (path: string): unit => {
      form the editor ever sees, and it lets ParsedCorpus share the parse with
      DocSlides.ReparseBackuptext, which checks the same programs. */
   let txt = In_channel.read_all(path) |> ParsedCorpus.normalize;
+  let root = ParsedCorpus.root_for(path);
   let mk =
-    ParsedCorpus.to_segment(~root=Exp, txt)
-    |> Option.map(~f=seg => MakeTerm.go(seg).term);
+    ParsedCorpus.to_segment(~root, txt)
+    |> Option.map(~f=seg => MakeTerm.go_at((root, seg)).term);
   let mh =
-    switch (MenhirParser.Interface.parse_program(txt)) {
+    switch (
+      MenhirParser.Interface.parse_program(
+        Haz3lcore.Sort.equal(root, Mod) ? "{" ++ txt ++ "}" : txt,
+      )
+    ) {
     | ast =>
       Ok(
         Grammar.map_exp_annotation(

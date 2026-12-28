@@ -67,14 +67,14 @@ def last_line(text):
     return lines[-1][-300:] if lines else ""
 
 
-def run_json(cmd, out_path, timeout):
+def run_json(cmd, out_path, timeout, cwd=None):
     """Run a harness that writes JSON to out_path. Returns (data, None), or
     (None, failure) if it exits non-zero or outlives the timeout; failure
     says which, with the last line it wrote to stderr (the harnesses name
     the program or benchmark they start on there)."""
     print("+ " + " ".join(cmd), file=sys.stderr, flush=True)
     try:
-        result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        result = subprocess.run(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                 text=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         err = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else e.stderr
@@ -94,11 +94,11 @@ def run_json(cmd, out_path, timeout):
 # it with), "unsupported" (the harness has no such measurement) or "ok".
 
 
-def measure_work(js, programs, scratch, side, timeout):
+def measure_work(js, programs, scratch, side, timeout, cwd=None):
     if js is None:
         return {"status": "unbuilt"}
     out = os.path.join(scratch, f"work-{side}.json")
-    data, failure = run_json(NODE + [js, "--out", out] + programs, out, timeout)
+    data, failure = run_json(NODE + [js, "--out", out] + programs, out, timeout, cwd)
     if data is None:
         return {"status": "failed", "failure": failure}
     return {"status": "ok", "programs": {p["program"]: p for p in data["programs"]},
@@ -228,7 +228,7 @@ def compare_work(base, head):
 # --- Incremental re-evaluation ---
 
 
-def incr_sides(incr_js, rounds, reps, programs, scratch, timeout):
+def incr_sides(incr_js, rounds, reps, programs, scratch, timeout, roots):
     """Alternate rounds between base and head when both bundles exist.
     Stop at the first failed harness run, as a hang would only repeat."""
     sides = {s: {"status": "ok" if incr_js[s] else "unbuilt", "programs": {},
@@ -243,7 +243,7 @@ def incr_sides(incr_js, rounds, reps, programs, scratch, timeout):
             # Forcing a full collection twice per program dominates this run.
             cmd = NODE + [incr_js[side], "--reps", str(reps),
                           "--budget-ms", str(INCR_BUDGET_MS), "--out", out] + programs
-            data, failure = run_json(cmd, out, timeout)
+            data, failure = run_json(cmd, out, timeout, roots[side])
             if data is None:
                 sides[side]["status"] = "failed"
                 sides[side]["failure"] = failure
@@ -431,7 +431,7 @@ def compare_incr(base, head):
 # --- Timings ---
 
 
-def measure_timings(js_by_side, rounds, reps, eval_bench, scratch, timeout):
+def measure_timings(js_by_side, rounds, reps, eval_bench, scratch, timeout, roots):
     """Alternating rounds. Stops at the first round that fails: a harness
     that crashed or hung once will again, and each hang costs a timeout."""
     sides = {s: {"status": "ok", "samples": {}, "skipped": {}, "rounds": 0}
@@ -443,7 +443,7 @@ def measure_timings(js_by_side, rounds, reps, eval_bench, scratch, timeout):
             cmd = (["node", "--expose-gc", "--stack-size=8192", js_by_side[side],
                     "--reps", str(reps), "--out", out]
                    + (["--eval-bench", eval_bench] if eval_bench else []))
-            data, failure = run_json(cmd, out, timeout)
+            data, failure = run_json(cmd, out, timeout, roots[side])
             if data is None:
                 sides[side]["status"] = "failed"
                 sides[side]["failure"] = failure
@@ -1144,20 +1144,25 @@ def main():
     ap.add_argument("--incr-reps", type=positive_int, default=INCR_REPS)
     ap.add_argument("--timeout", type=float, default=RUN_TIMEOUT_S,
                     help="seconds per harness run before it counts as hung")
+    ap.add_argument("--base-dir", default=".",
+                    help="checkout supplying the base harness's program files")
     ap.add_argument("--base-label", default="base")
     ap.add_argument("--head-label", default="head")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
-    scratch = os.path.join(args.out, "raw")
+    # Keep program names relative and identical for comparison. Each
+    # version must parse the source on its side of a syntax migration.
+    roots = {"base": args.base_dir, "head": "."}
+    scratch = os.path.abspath(os.path.join(args.out, "raw"))
     os.makedirs(scratch, exist_ok=True)
     dirs = {"base": args.base_bundles, "head": args.head_bundles}
 
     work_js = {s: bundle(d, "perf_work.bc.js") for s, d in dirs.items()}
     base_work, head_work = work_sides(
         work_js, lambda side: measure_work(work_js[side], args.programs, scratch,
-                                           side, args.timeout))
+                                           side, args.timeout, roots[side]))
     editor = compare_editor(*editor_sides(
         base_work, head_work, lambda side: measure_editor(
             work_js[side], scratch, side, min(args.timeout, EDITOR_TIMEOUT_S))))
@@ -1165,12 +1170,12 @@ def main():
 
     incr_js = {s: bundle(d, "perf_incr.bc.js") for s, d in dirs.items()}
     incr = compare_incr(*incr_sides(incr_js, args.incr_rounds, args.incr_reps,
-                                    args.programs, scratch, args.timeout))
+                                    args.programs, scratch, args.timeout, roots))
 
     time_js = {s: bundle(d, "hazel_bench.bc.js") for s, d in dirs.items()}
     if time_js["base"] and time_js["head"]:
         sides = measure_timings(time_js, args.rounds, args.reps,
-                                args.eval_bench, scratch, args.timeout)
+                                args.eval_bench, scratch, args.timeout, roots)
     else:
         sides = {s: {"status": "ok" if time_js[s] else "unbuilt", "samples": {},
                      "skipped": {}, "rounds": 0} for s in dirs}

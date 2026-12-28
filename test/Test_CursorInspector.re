@@ -789,6 +789,26 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "type parameters at both the delimiters and the name", `Quick, () =>
+      List.iter(
+        ["let id@<a>(x:a) = x in id", "module M@<a>(x:a) = x in M"],
+        ~f=code => {
+          let is_param: Info.t => bool =
+            fun
+            | InfoTPat({ user_term: { term: Var(_), _ }, _ })
+            | InfoPat({ user_term: { term: TypeParams(_), _ }, _ }) => true
+            | _ => false;
+          check(
+            list(string),
+            code,
+            ["Type parameter", "Type parameter"],
+            List.filter(infos(code), ~f=is_param)
+            |> List.map(~f=Info.cls_label),
+          );
+        },
+      )
+    ),
     module_path_links,
     module_member_views,
     left_out_names,
@@ -928,10 +948,20 @@ let tests = (
           ~is_at=
             at_sig(
               fun
-              | SigType(_, None) => true
+              | SigType(_, _, None) => true
               | _ => false,
             ),
           "Hidden type T(a)",
+        );
+        shows(
+          "let m : { readonly type T = + C } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | SigType(Readonly, _, _) => true
+              | _ => false,
+            ),
+          "Readonly type T = + C",
         );
         shows(
           "let m : { let x : Int; ? } = ? in m",
@@ -1634,7 +1664,7 @@ let tests = (
           | Some(z) => z
           | None => fail("failed to parse M.L(Int) program")
           };
-        let syntax = CachedSyntax.init(z0);
+        let syntax = CachedSyntax.init(~root=Exp, z0);
         let exp = MakeTerm.go(syntax.segment).term;
         let (info_map, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);

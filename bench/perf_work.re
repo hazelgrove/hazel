@@ -44,20 +44,19 @@ type outcome =
    over the limit, not counted. */
 let default_step_limit = 20_000_000;
 
-let work_or_raise = (~step_limit: int, path: string): outcome =>
+let work_or_raise = (~step_limit: int, path: string): outcome => {
+  let root = ScratchProgram.root_for_file(path);
   switch (
     read_file(path)
     |> Util.StringUtil.trim_leading
     /* as a slide or the CLI loads it: the fast parser, falling back to
        typing the text in */
-    |> PersistentZipper.parse_text(~source="perf_work", ~root=Exp)
+    |> PersistentZipper.parse_text(~source="perf_work", ~root)
   ) {
   | None => Unparsed
   | Some(z) =>
     let (elab, eval_info) =
-      StandaloneProgram.prepare(
-        MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
-      );
+      StandaloneProgram.prepare(MakeTerm.from_zip_for_sem(z, ~root).term);
     /* Under a limit, so a program that diverges cannot hang the report. */
     switch (
       Evaluator.evaluate_counting_work_limited(
@@ -71,6 +70,7 @@ let work_or_raise = (~step_limit: int, path: string): outcome =>
     | Some((_, steps)) => Steps(steps)
     };
   };
+};
 
 let work = (~step_limit: int, path: string): outcome =>
   try(work_or_raise(~step_limit, path)) {
@@ -136,21 +136,23 @@ let editor_calls = () => {
     );
   EditorWork.(
     List.concat_map(
-      n => {
-        let z = zipper_of(let_chain(n));
+      ((root, label_prefix, text, n)) => {
+        let z = zipper_of(~root, text(n));
         List.map(
           ((label, actions)) => {
             let copy = fresh_copy(z);
-            prime(copy);
-            let changed = perform(copy, actions);
-            let name = Printf.sprintf("let%d/%s", n, label);
+            prime(~root, copy);
+            let changed = perform(~root, copy, actions);
+            let name = Printf.sprintf("%s%d/%s", label_prefix, n, label);
             /* so that a crash or hang names the pass */
             Printf.eprintf("editor calls: %s\n%!", name);
             let calls: int =
               Js.Unsafe.fun_call(
                 count,
                 [|
-                  Js.Unsafe.inject(Js.wrap_callback(() => prime(changed))),
+                  Js.Unsafe.inject(
+                    Js.wrap_callback(() => prime(~root, changed)),
+                  ),
                 |],
               );
             if (calls <= 0) {
@@ -161,7 +163,12 @@ let editor_calls = () => {
           [("move", move), ("edit", edit)],
         );
       },
-      [100, 500],
+      [
+        (Exp, "let", let_chain, 100),
+        (Exp, "let", let_chain, 500),
+        (Mod, "slide", slide, 100),
+        (Mod, "slide", slide, 500),
+      ],
     )
   );
 };

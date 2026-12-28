@@ -26,21 +26,88 @@ inconsistent with each other. The reference slides `modules.hz` and
 
 An item is one of:
 
-- `let pat = exp`. Each variable of the pattern is a member.
+- `let pat = exp`. Each variable of the pattern is a member. Prefix the item
+  with `private` to keep these names local.
 - `type T = typ`. A type member may have parameters: `type Box(a) = (a, a)` is
   used as `M.Box(Int)` (`docs/parameterized-types.md`).
+- `readonly type T = + C(Int)` gives clients a pattern for reading a value.
 - `module M = exp`, which is `let M = exp` for a name that may be capitalized. A
   `let` cannot bind such a name, as it is read as a constructor. The same form
   binds a module in a program: `module M : { let x : Int } = { let x = 42 } in M.x`.
+- `theorem p = true` exports a proof, declared as `let p : proof_of true end`.
+  The proposition must have type Bool. It is recorded without running it.
+- `use Float` sets the number mode for the following items. As in an
+  expression, a later `use` can change it again.
+- `hide e`, `eval e`, `pause e` and `debug e` filter steps in the following
+  items. The filter and any number mode end at the closing brace.
 - An expression, which is run and is no member.
 
 An item sees the items before it. Where several bind one name the last is the
 member, and the items between them see the earlier one.
 
+### Parameters on definitions
+
+Write type parameters in `@<…>` and value parameters in parentheses after
+the name. Both `module` and `let` accept successive groups. The order is
+the order of application. A type after the last group describes the result.
+
+```
+type Source(a) = { let value : a } in
+module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
+let first@<a>(x : a)(y : a) : a = x in
+module One = { let value = 1 } in
+Twice@<Int>(One).pair
+```
+
+A module parameter such as `X` binds a name even when capitalized.
+The definition of `first` means `let first = typfun a -> fun (x : a) ->
+fun (y : a) -> (x : a)`. A signature declares the whole type with
+`poly` and arrows, as in `let first : poly a -> a -> a -> a`.
+
+### Readonly sums and private values
+
+A module can let its clients inspect a value while controlling how they
+construct it. Here every count starts at zero or above.
+
+```
+module Count = {
+  readonly type T = + Count(Int);
+  private let floor = 0;
+  let make(n : Int) : T = Count(if n < floor then floor else n)
+} in
+case Count.make(3) | Count(n) => n end
+```
+
+The pattern reads the integer and the program gives `3`. Try `Count.make(-1)`
+to see the lower bound. In the body, `Count(3)` constructs a value. Outside,
+use `Count.make(3)` to create one. A matching constructor in an ordinary type
+you declare yourself remains available in expressions.
+
+The inferred signature is
+`{ readonly type T = + Count(Int); let make : Int -> T }`. A private let
+is in scope for the following items. Clients cannot select `Count.floor`.
+Only `let` can be private. A signature cannot declare a private value.
+When a public value needs a type from a private module, export that
+module too so that clients have a name for the type.
+
+A written signature can supply the `readonly` even when the module
+defines an ordinary sum.
+If the signature simply says `type T`, clients lose the patterns too.
+A signature cannot expose a readonly declaration as an ordinary sum.
+
+Readonly types have the identity of hidden types. A second name of the
+same module works with the original values. A separate module with the
+same constructors has its own type. A pattern gets its constructors from
+the type of the value it matches, including the parameters of a type such
+as `readonly type T(a) = + Box(a, Int)`. Recursive parts keep the module
+path. Coverage checks and equality work on these values. Stepping and
+probing show the values inside the module too. Try the **Readonly Types**
+reference slide.
+
 ## Signatures
 
-The items of a signature are `let x : typ`, `type T`, `type T = typ` and
-`module M : signature`. An item may mention the types and modules before it. A
+The items of a signature are `let x : typ`, `type T`, `type T = typ`,
+`readonly type T = + C(Int)` and `module M : signature`. An item may mention the types and modules before it. A
 value member without a type has type `?`. A signature declares a name once; values and
 modules share their names, and types have names of their own.
 
@@ -107,14 +174,14 @@ A view can also declare `type T = A.T`. Both approaches keep the choice of
 A module may have more members than the signature in two cases. The others are then
 left out, values and types alike:
 
-1. **A module that is written out**, except as a direct function argument.
+1. **A module that is written out**, including a direct function argument.
 2. **Any module at which the signature is written**: `(m : S)`, `let a : S = m`,
    `module M : S = m`, the last two also as items.
 
 ```
 let a : { let x : Int } = { let h = 1; let x = h } in a.x                 -- 1
 let a : { let x : Int } = { let h = 1; let x = h } in a.h                 -- error: no member h
-let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1; let x = h })   -- error at h
+let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1; let x = h })   -- 1
 let m = { let h = 1; let x = 2 } in (m : { let x : Int }).x               -- 2
 let m = { let h = 1; let x = 2 } in
 let f = fun (m : { let x : Int }) -> m.x in f(m)                          -- error at m
@@ -182,12 +249,11 @@ type Ticket(a) = { type T; let issue : a -> T; let read : T -> a } in
 type Desk = { let id : Int } in
 module Red = { let id = 1 } in
 module Blue = { let id = 1 } in
-let make : poly a -> Desk -> Ticket(a) =
-  typfun a -> fun d -> {
-    type T = (Int, a);
-    let issue = fun x -> (d.id, x);
-    let read = fun (_, x) -> x
-  } in
+let make@<a>(d : Desk) : Ticket(a) = {
+  type T = (Int, a);
+  let issue = fun x -> (d.id, x);
+  let read = fun (_, x) -> x
+} in
 let r = make@<String>(Red) in
 let t : make@<String>(Red).T = r.issue("Ada") in
 r.read(t)
@@ -291,6 +357,12 @@ Two rules hold across the code:
   raises `Sig.OpenSignature`: it is a bug where the type was read, not a user's error.
 - **A label is not a binder.** Substitution may rename what an item binds, and the
   member keeps its label (`ModRenamed` in `Grammar.re`).
+
+A readonly member carries its sum on `Sig.Hidden`. The pattern checker,
+coverage and completion use `Typ.pattern_head` to open the sum while
+keeping recursive occurrences tied to the module path. Ordinary type
+comparison keeps that path abstract. A closed signature remembers omitted
+private names for diagnostics only.
 
 Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
 one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`

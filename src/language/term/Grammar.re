@@ -1,3 +1,8 @@
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type modifier =
+  | Plain
+  | Private
+  | Readonly;
 open Util;
 
 /* Projector metadata for term-level projector wrappers */
@@ -165,6 +170,7 @@ and pat_term('a) =
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
   | Ap(pat_t('a), pat_t('a))
+  | TypeParams(pat_t('a), tpat_t('a))
   | Asc(pat_t('a), typ_t('a))
 and pat_t('a) = Annotated.t(pat_term('a), 'a)
 and typ_term('a) =
@@ -232,10 +238,13 @@ and mod_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
-  | ModLet(pat_t('a), exp_t('a))
-  | ModType(tpat_t('a), typ_t('a))
+  | ModTheorem(list((Var.t, Var.t)), pat_t('a), exp_t('a))
+  | ModUse(typ_t('a))
+  | ModFilter(FilterAction.t, exp_t('a))
+  | ModLet(modifier, pat_t('a), exp_t('a))
+  | ModType(modifier, tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))
-  | ModuleMod(mpat_t('a), exp_t('a))
+  | ModuleMod(modifier, mpat_t('a), exp_t('a))
   /* Dynamics only: a `let` item some of whose binders substitution renamed,
      so that none captures a name of a value put under it. The list pairs each
      new name with the label the member keeps. */
@@ -248,17 +257,19 @@ and sig_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
-  | SigLet(pat_t('a))
-  | SigType(tpat_t('a), option(typ_t('a)))
+  | SigLet(modifier, pat_t('a))
+  | SigType(modifier, tpat_t('a), option(typ_t('a)))
   /* `module M : S` declares a sub-module member (the MPat carries the
      optional signature). */
-  | SigModule(mpat_t('a))
+  | SigModule(modifier, mpat_t('a))
 and sig_t('a) = Annotated.t(sig_term('a), 'a)
 and mpat_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(Var.t)
+  | Arguments(mpat_t('a), pat_t('a))
+  | TypeParams(mpat_t('a), tpat_t('a))
   | Asc(mpat_t('a), typ_t('a))
 and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
 and stepper_filter_kind_t('a) =
@@ -463,6 +474,8 @@ and map_pat_annotation: 'a 'b. ('a => 'b, pat_t('a)) => pat_t('b) = (f, e) => {
       | LabelLit(l) => LabelLit(l)
       | Parens(p) => Parens(map_pat_annotation(f, p))
       | Projector(data, p) => Projector(data, map_pat_annotation(f, p))
+      | TypeParams(p, tp) =>
+        TypeParams(map_pat_annotation(f, p), map_tpat_annotation(f, tp))
       | Ap(p1, p2) =>
         Ap(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
       | Asc(p, t) =>
@@ -581,13 +594,17 @@ and map_mod_annotation: 'a 'b. ('a => 'b, mod_t('a)) => mod_t('b) = (f, e) => {
       | EmptyHole => EmptyHole
       | MultiHole(l) =>
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
-      | ModLet(p, e) =>
-        ModLet(map_pat_annotation(f, p), map_exp_annotation(f, e))
-      | ModType(tp, t) =>
-        ModType(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
+      | ModTheorem(ls, p, e) =>
+        ModTheorem(ls, map_pat_annotation(f, p), map_exp_annotation(f, e))
+      | ModUse(t) => ModUse(map_typ_annotation(f, t))
+      | ModFilter(a, e) => ModFilter(a, map_exp_annotation(f, e))
+      | ModLet(q, p, e) =>
+        ModLet(q, map_pat_annotation(f, p), map_exp_annotation(f, e))
+      | ModType(q, tp, t) =>
+        ModType(q, map_tpat_annotation(f, tp), map_typ_annotation(f, t))
       | ModExp(e) => ModExp(map_exp_annotation(f, e))
-      | ModuleMod(mp, e) =>
-        ModuleMod(map_mpat_annotation(f, mp), map_exp_annotation(f, e))
+      | ModuleMod(q, mp, e) =>
+        ModuleMod(q, map_mpat_annotation(f, mp), map_exp_annotation(f, e))
       | ModRenamed(labels, p, e) =>
         ModRenamed(
           labels,
@@ -609,13 +626,14 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
       | EmptyHole => EmptyHole
       | MultiHole(l) =>
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
-      | SigLet(p) => SigLet(map_pat_annotation(f, p))
-      | SigType(tp, t) =>
+      | SigLet(q, p) => SigLet(q, map_pat_annotation(f, p))
+      | SigType(q, tp, t) =>
         SigType(
+          q,
           map_tpat_annotation(f, tp),
           Option.map(t, ~f=map_typ_annotation(f)),
         )
-      | SigModule(mp) => SigModule(map_mpat_annotation(f, mp))
+      | SigModule(q, mp) => SigModule(q, map_mpat_annotation(f, mp))
       },
     annotation: new_annotation,
   };
@@ -632,6 +650,10 @@ and map_mpat_annotation: 'a 'b. ('a => 'b, mpat_t('a)) => mpat_t('b) =
       | MultiHole(l) =>
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
       | Var(v) => Var(v)
+      | Arguments(mp, p) =>
+        Arguments(map_mpat_annotation(f, mp), map_pat_annotation(f, p))
+      | TypeParams(mp, tp) =>
+        TypeParams(map_mpat_annotation(f, mp), map_tpat_annotation(f, tp))
       | Asc(mp, t) =>
         Asc(map_mpat_annotation(f, mp), map_typ_annotation(f, t))
       },
@@ -1296,11 +1318,11 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let mod_let = (~ann=?, p, e): mod_t(DefaultAnnotation.t) => {
-      term: ModLet(p, e),
+      term: ModLet(Plain, p, e),
       annotation: default_annotation(ann),
     };
     let mod_type = (~ann=?, tp, t): mod_t(DefaultAnnotation.t) => {
-      term: ModType(tp, t),
+      term: ModType(Plain, tp, t),
       annotation: default_annotation(ann),
     };
     let mod_exp = (~ann=?, e): mod_t(DefaultAnnotation.t) => {
@@ -1308,7 +1330,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let module_mod = (~ann=?, mp, e): mod_t(DefaultAnnotation.t) => {
-      term: ModuleMod(mp, e),
+      term: ModuleMod(Plain, mp, e),
       annotation: default_annotation(ann),
     };
   };
@@ -1327,15 +1349,15 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       annotation: default_annotation(ann),
     };
     let sig_let = (~ann=?, p): sig_t(DefaultAnnotation.t) => {
-      term: SigLet(p),
+      term: SigLet(Plain, p),
       annotation: default_annotation(ann),
     };
     let sig_type = (~ann=?, tp, t): sig_t(DefaultAnnotation.t) => {
-      term: SigType(tp, Some(t)),
+      term: SigType(Plain, tp, Some(t)),
       annotation: default_annotation(ann),
     };
     let sig_module = (~ann=?, mp): sig_t(DefaultAnnotation.t) => {
-      term: SigModule(mp),
+      term: SigModule(Plain, mp),
       annotation: default_annotation(ann),
     };
   };

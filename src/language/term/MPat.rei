@@ -26,3 +26,5 @@ let names_module: TermBase.Pat.t => bool;
 /* What to_pat makes of a capitalized name, as that name again; None for any
    other pattern. */
 let of_pat: TermBase.Pat.t => option(t);
+/* Keep the module binder, moving its parameters to the definition. */
+let desugar: (t, TermBase.Exp.t) => (t, TermBase.Exp.t);

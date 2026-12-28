@@ -18,17 +18,26 @@ type row = {
   /* What it gives once a function's result can have a type of its parameter,
      and a call of a module's maker is a path: `makeSet(Up).S`. */
   later: option(gives),
+  /* An equivalent spelling with an explicit signature. */
+  stands_for: option(string),
   /* Another answer that is reasonable too, not the one proposed. */
   instead: option(gives),
 };
 
-let row = (~later=?, ~instead=?, name, program, gives) => {
+let row = (~later=?, ~instead=?, ~stands_for=?, name, program, gives) => {
   name,
   program,
   gives,
   later,
+  stands_for,
   instead,
 };
+
+let int = value =>
+  Gives({
+    ty: "Int",
+    value,
+  });
 
 let counter = "type Counter = { type T; let start : T; let next : T -> T; let read : T -> Int } in\n";
 let a =
@@ -262,7 +271,7 @@ let programs: list((string, list(row))) = [
         "an argument with another member",
         "let f = fun (m : { let x : Int }) -> m.x in\nmodule W = { let x = 1; let y = 2 } in\nf(W)",
         Errors([
-          "W: Expecting type { let x:Int } but got inconsistent type { let x:Int; let y:Int }",
+          "W: Expecting type { let x:Int } but got inconsistent type { let x:Int; let y:Int }; to leave out its other members, write the signature at the module, e.g. (m : S)",
         ]),
       ),
       row(
@@ -560,14 +569,35 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~instead=
-          Gives({
-            ty: "Int",
-            value: "1",
-          }),
         "a module written out as an argument, with another member",
         "let f = fun (m : { let x : Int }) -> m.x in\nf({ let x = 1; let y = 2 })",
-        Errors(["y: Module has members its signature does not declare: y"]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "helper beside a hidden type",
+        "let f = fun (m : { type T; let x : T }) -> 1 in f({ type T = Int; let helper = 1; let x = helper })",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "helper beside a nested hidden type",
+        "let f = fun (m : { module I : { type T; let x : T } }) -> 1 in f({ module I = { type T = Int; let helper = 1; let x = helper } })",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "an existing module needs an explicit signature",
+        "let f = fun (m : { type T; let x : T }) -> 1 in module W = { type T = Int; let helper = 1; let x = helper } in f(W)",
+        Errors([
+          "W: Expecting type { type T; let x:T' } but got inconsistent type { type T = Int; let helper:Int; let x:Int }; to leave out its other members, write the signature at the module, e.g. (m : S)",
+        ]),
       ),
       row(
         "a value of unknown type at a hidden type",
@@ -688,32 +718,36 @@ let steps_where_hidden =
     },
   );
 
+let named_rows = groups =>
+  List.concat_map(groups, ~f=((group, rows)) =>
+    List.map(rows, ~f=row => (group ++ ": " ++ row.name, row))
+  );
+
+let case = ((name, { program, gives, later, instead, _ })) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let or_else = (what, gives) =>
+        Option.value_map(gives, ~default="", ~f=gives =>
+          Printf.sprintf(
+            "\n(%s: %s)",
+            what,
+            String.concat(~sep="; ", show(gives)),
+          )
+        );
+      Alcotest.(check(list(string)))(
+        program
+        ++ or_else("with functions that depend on modules", later)
+        ++ or_else("the other answer", instead),
+        show(gives),
+        show(given(program)),
+      );
+    },
+  );
+
 let cases =
-  List.concat_map(programs, ~f=((group, rows)) =>
-    List.map(rows, ~f=({ name, program, gives, later, instead }) =>
-      Alcotest.test_case(
-        group ++ ": " ++ name,
-        `Quick,
-        () => {
-          let or_else = (what, gives) =>
-            Option.value_map(gives, ~default="", ~f=gives =>
-              Printf.sprintf(
-                "\n(%s: %s)",
-                what,
-                String.concat(~sep="; ", show(gives)),
-              )
-            );
-          Alcotest.(check(list(string)))(
-            program
-            ++ or_else("with functions that depend on modules", later)
-            ++ or_else("the other answer", instead),
-            show(gives),
-            show(given(program)),
-          );
-        },
-      )
-    )
-  )
+  List.map(named_rows(programs), ~f=case)
   @ [
     steps_where_hidden,
     Alcotest.test_case(

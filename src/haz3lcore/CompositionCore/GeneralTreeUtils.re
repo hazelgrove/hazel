@@ -159,6 +159,7 @@ let rec var_names_of_pat = (pat: Pat.t): list(string) => {
   | Var(name) => [name]
   | Ap(pat1, pat2)
   | Cons(pat1, pat2) => var_names_of_pat(pat1) @ var_names_of_pat(pat2)
+  | TypeParams(pat, _)
   | Parens(pat)
   | Asc(pat, _) => var_names_of_pat(pat)
   | ListLit(pats) => List.concat_map(~f=var_names_of_pat, pats)
@@ -270,9 +271,9 @@ let get_refs_to_after_pattern_edit =
         body_coctx,
       );
     switch (pre_item.user_term.term) {
-    | ModLet(p_old, _) when is_sugar(p_old) =>
+    | ModLet(_, p_old, _) when is_sugar(p_old) =>
       switch (item_after.user_term.term) {
-      | ModLet(p_new, def) when is_sugar(p_new) =>
+      | ModLet(_, p_new, def) when is_sugar(p_new) =>
         refs_after_sugar_edit(~p_old, ~def, ~body_coctx)
       | Invalid(_)
       | EmptyHole
@@ -280,6 +281,9 @@ let get_refs_to_after_pattern_edit =
       | ModLet(_)
       | ModRenamed(_)
       | ModType(_)
+      | ModTheorem(_)
+      | ModUse(_)
+      | ModFilter(_)
       | ModExp(_)
       | ModuleMod(_)
       | ModVal(_) => unaffected()
@@ -290,6 +294,9 @@ let get_refs_to_after_pattern_edit =
     | ModLet(_)
     | ModRenamed(_)
     | ModType(_)
+    | ModTheorem(_)
+    | ModUse(_)
+    | ModFilter(_)
     | ModExp(_)
     | ModuleMod(_)
     | ModVal(_) => unaffected()
@@ -344,7 +351,7 @@ let name_occurs_within =
 };
 
 let update_use_sites_of_var =
-    (z: Zipper.t, co_ctx: CoCtx.t, old_name: string, new_name: string)
+    (~root, z: Zipper.t, co_ctx: CoCtx.t, old_name: string, new_name: string)
     : Zipper.t => {
   /*
    Updates the use sites of the given variables in the co-context.
@@ -362,7 +369,7 @@ let update_use_sites_of_var =
                 let id = entry.CoCtx.id;
                 switch (Select.tile(id, acc_z')) {
                 | Some(z') =>
-                  Parser.to_zipper(~root=Exp, ~zipper_init=z', new_name)
+                  Parser.to_zipper(~root, ~zipper_init=z', new_name)
                   |> Option.value(~default=z')
                 | None => acc_z'
                 };
@@ -380,6 +387,7 @@ let update_use_sites_of_var =
 
 let update_use_sites_of_pat =
     (
+      ~root,
       ~z: Zipper.t,
       ~co_ctx: CoCtx.t,
       ~old_names: list(string),
@@ -409,7 +417,7 @@ let update_use_sites_of_pat =
     List.fold_left(
       ~f=
         (acc_z, (old_name, new_name)) =>
-          update_use_sites_of_var(acc_z, co_ctx, old_name, new_name),
+          update_use_sites_of_var(~root, acc_z, co_ctx, old_name, new_name),
       ~init=z,
       pairs,
     )

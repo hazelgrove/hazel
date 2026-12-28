@@ -24,7 +24,7 @@ let advance_line lexbuf =
   } in
   lexbuf.lex_curr_p <- pos'
 
-let parse_float_string s = 
+let parse_float_string s =
   try
     let f = float_of_string s in
     f
@@ -106,8 +106,8 @@ let projector_invoke = "^^" ['a'-'z' 'A'-'Z' '0'-'9' '_']+
 let livelit_ident = '^' name_start name_rest*
 let comment = '#' [^ '#']* '#'
 
-rule token = 
-    parse 
+rule token =
+    parse
     | "undefined" { UNDEF }
     | whitespace {token lexbuf }
     | comment as text {
@@ -141,6 +141,8 @@ rule token =
     | "true" { TRUE }
     | "false" { FALSE }
     | "module" { MODULE }
+    | "private" { PRIVATE }
+    | "readonly" { READONLY }
     | "let" { LET }
     | "in" { IN }
     | "end" { END }
@@ -248,7 +250,7 @@ rule token =
     | "named_fun" {NAMED_FUN}
     | "poly" {POLY}
     | "rec" {REC}
-    | identifier as i { IDENT(i) }
+    | identifier as i { if String.equal i "theorem" then THEOREM else IDENT(i) }
     | constructor_ident as i { CONSTRUCTOR_IDENT(i)}
     | eof { EOF }
     | _ { raise (Failure ("Lex error: unknown char: '" ^ Lexing.lexeme lexbuf ^ "'")) }

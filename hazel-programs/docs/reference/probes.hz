@@ -30,18 +30,18 @@
 
 # The expression 10 * 10 below has a probe.  #
 # Its value, 20, is shown in a cell to the right. #
-let chips = ^^probe(10 + 10) in
+let chips = ^^probe(10 + 10);
 
 # To probe the below expression, put your caret to #
 # left of the `(` and either press ctrl/cmd-E or #
 # context-click and select `Add probe` from the menu. #
-let mult = (1 + 2 * 3) in
+let mult = (1 + 2 * 3);
 # The expression should be underlined in green, #
 # and a cell reading `7` should appear to the right. #
 # The same shortcut or context menu toggle removes it. #
 
 # Click the below cell (with value 140) to select it. #
-let score = ^^probe(chips * mult) in
+let score = ^^probe(chips * mult);
 # Now right-click the cell: the menu that opens #
 # shows the values of any contained variables. #
 
@@ -50,13 +50,13 @@ let score = ^^probe(chips * mult) in
 # Hover over the empty set symbol to see a tooltip. #
 let check = case ^^check(false)
 | false => ^^probe("checks out")
-| true => ^^probe("you cheated")  
-end in
+| true => ^^probe("you cheated")
+end;
 
 # Probes can be placed on expressions #
-let pow = ^^probe(50 ** 2) in
+let pow = ^^probe(50 ** 2);
 # And also on patterns (e.g. variables) #
-let ^^probe(pow) = ^^slider(54) ** 2 in
+let ^^probe(pow) = ^^slider(54) ** 2;
 
 # FUNCTIONS #
 
@@ -69,7 +69,7 @@ let celsius = fun ^^probe(farenheit) ->
   let diff = ^^probe(farenheit -. 32.) in
   # This highlights cells below corresponding to the same #
   # function call: the cells reading 40.5 and 22.5) #
-  ^^probe(5./.9. *. diff) in
+  ^^probe(5./.9. *. diff);
 
 # It also accents the text of the sample of the #
 # relevant function call site in pink#
@@ -88,15 +88,15 @@ let celsius = fun ^^probe(farenheit) ->
 # this means that the sample cursor is aligned to #
 # another function. Just click on the sign to realign it) #
 let cases= fun ^^probe(x) ->
-  case x 
-  # Note how each activate exactly one branch below: #
+  case x
+    # Note how each activate exactly one branch below: #
   | 4 => ^^probe(true)
-  # Select the `5` above and then the `false` below: #
+    # Select the `5` above and then the `false` below: #
   | 5 => ^^probe(false)
-  # Note the same things are highlit as both cells are #
-  # from the same call to cases#
-  | _ => ^^probe(true) end    
-in
+    # Note the same things are highlit as both cells are #
+    # from the same call to cases#
+  | _ => ^^probe(true) end
+;
 # Select `true` below and then the `4` cell #
 # for the argument x to `cases` above. #
 ^^probe(cases(4));
@@ -113,18 +113,18 @@ in
 # FUNCTIONS CALLING FUNCTIONS #
 
 # Select `9` below. Note four cells below become pink #
-let fourth = fun f -> 4 * ^^probe(f) - 4 in
+let fourth = fun f -> 4 * ^^probe(f) - 4;
 # This is because they represent function calls #
 # above the `9` cell in the function call stack. #
 # For example 32 below represents the call producing `9`.  #
-let third = fun t -> ^^probe(fourth(t - 3)) / 3 in
+let third = fun t -> ^^probe(fourth(t - 3)) / 3;
 # Now, select `32` above. Note the 9 now has blue text. #
 # This represents that it is below the `32` call in the stack. #
 # Now select `10` below, which is a call to `third`: #
-let second = fun s -> ^^probe(third(2 * s)) + 2 in
+let second = fun s -> ^^probe(third(2 * s)) + 2;
 # Note that `9` and `32` both have blue text as the are below in the stack. #
 # Now select 12 below, representing a call to `second` #
-let first = fun f -> ^^probe(second(f + 1)) * 2 in
+let first = fun f -> ^^probe(second(f + 1)) * 2;
 # Note how the colors have changed. Finally, select `24` below, #
 # and then again select 12, 10, 32, and 9 in turn. #
 ^^probe(first(5));
@@ -136,9 +136,9 @@ let fact = fun ^^probe(x) ->
   case ^^probe(x)
   | 1 => ^^probe(1)
   | _ =>
-    let r = ^^probe(fact(x-1)) 
-    in x*^^probe(r)  
-  end in
+    let r = ^^probe(fact(x-1))
+    in x*^^probe(r)
+  end;
 test ^^probe(fact(5)) == 120 end;
 
 # TAIL RECURSION #
@@ -148,10 +148,10 @@ let fact1 = let go =
     case ^^probe(x)
     | 1 => ^^probe(acc)
     | _ =>
-      let r = ^^probe(x*acc) 
-      in ^^probe(go(x-1, r)) 
+      let r = ^^probe(x*acc)
+      in ^^probe(go(x-1, r))
     end in
-fun x -> ^^probe(go(x,1)) in
+fun x -> ^^probe(go(x,1));
 test ^^probe(fact1(5)) == 120 end;
 
 
@@ -160,13 +160,13 @@ let fib: Int -> Int =
   fun x -> ^^probe(case ^^probe(x)
   | 0 => ^^probe(1)
   | 1 => ^^probe(1)
-  | n =>   
+  | n =>
     # Select the first `1` below, and use left/right arrow keys #
     # to move between samples, considering how the other samples change. #
     ^^probe(fib(x-1))
-    + ^^probe(fib(x-2)) 
+    + ^^probe(fib(x-2))
   end)
-in
+;
 test ^^probe(fib(1)) == 1 end;
 test ^^probe(fib(2)) == 2 end;
 test ^^probe(fib(3)) == 3 end;
@@ -185,13 +185,13 @@ let frunk_factory = fun ^^probe(y) ->
     ^^probe(x + factor) in
   let factor =
     ^^probe(refactor(factor))
-    - ^^probe(refactor(y)) in 
+    - ^^probe(refactor(y)) in
   let perturb = fun ^^probe(s) ->
     factor + ^^probe(refactor(s)) in
   fun ^^probe(z) ->
     ^^probe(perturb(3*z))
-    + ^^probe(perturb(5*z))  
-in let new_frunk = ^^probe(frunk_factory(7)) in
+    + ^^probe(perturb(5*z))
+; let new_frunk = ^^probe(frunk_factory(7));
 test ^^probe(new_frunk(4)) == 314 end;
 test ^^probe(new_frunk(6)) == 330 end;
 
@@ -200,11 +200,11 @@ test ^^probe(new_frunk(6)) == 330 end;
 # and dynamic type. For dynamic type the dynamic component is shown in green. #
 # The first one below is a type error on purpose: a Bool is expected, and 1 is an Int. #
 
-let a: Bool = ^^statics(1) in
-let b: Bool = ^^statics(true) in 
-let c: (String, ?) = ^^statics((?, 1)) in
+let a: Bool = ^^statics(1);
+let b: Bool = ^^statics(true);
+let c: (String, ?) = ^^statics((?, 1));
 let d = ^^statics(from_lvs([(label="a", value=a),
-                (label="b", value=b)])) in
+  (label="b", value=b)]));
 b;
 
 
@@ -224,7 +224,7 @@ let inventory = ^^table([
   (item="Cheese", qty= 3, price=6.20),
   (item="Donut",  qty=12, price=1.10),
   (item="Eggs",   qty= 6, price=3.40)
-]) in
+]);
 ^^probe_table(inventory)
 
 

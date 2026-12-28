@@ -579,7 +579,7 @@ let tests = (
            `case` and its `|`s) is in the map once per id. */
         let error_names = name =>
           Id.Map.fold(
-            statics(AtOnce.exp(ParsedCorpus.normalize(text(name)))),
+            statics(ParsedCorpus.reference(text(name))),
             ~init=Id.Map.empty,
             ~f=(~key as _, ~data as info, acc) =>
             Id.Map.set(

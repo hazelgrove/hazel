@@ -180,15 +180,14 @@ if [ -n "$FAILED" ]; then
   done
 fi
 
-# Programs as paths relative to the head checkout, so they read the same in
-# both sides' results.
+# Relative paths identify the same program in each checkout.
 cd "$HEAD"
 own_flags=()
 for target in perf_work perf_incr hazel_bench; do
   if own_harness "$target"; then own_flags+=(--base-own-harness "$target"); fi
 done
 python3 bench/perf_report.py \
-  --base-bundles "$OUT/bundles/base" --head-bundles "$OUT/bundles/head" \
+  --base-dir "$BASE" --base-bundles "$OUT/bundles/base" --head-bundles "$OUT/bundles/head" \
   --base-work-harness "$WORK_HARNESS" --base-incr-harness "$INCR_HARNESS" \
   --base-time-harness "$TIME_HARNESS" \
   ${own_flags[@]+"${own_flags[@]}"} \

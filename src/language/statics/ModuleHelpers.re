@@ -6,7 +6,7 @@
 let hides_member = s =>
   List.exists(Sig.items(s), ~f=item =>
     switch (Sig.member_of_item(item)) {
-    | Some(Type(_, _, None)) => true
+    | Some(Type(_, Hidden(_))) => true
     | _ => false
     }
   );
@@ -149,13 +149,16 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
       let values = Mod.labels(item);
       let type_ =
         switch (item.term) {
-        | ModType(tpat, _) =>
+        | ModType(_, tpat, _) =>
           TPat.head_name_of(tpat) |> Option.map(~f=TyVar.written)
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
         | ModLet(_)
         | ModRenamed(_)
+        | ModTheorem(_)
+        | ModUse(_)
+        | ModFilter(_)
         | ModExp(_)
         | ModuleMod(_)
         | ModVal(_) => None
@@ -178,6 +181,7 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
 
 let exported_type =
     (
+      ~on_hidden=?,
       ~inner: Ctx.t,
       ~outer: Ctx.t,
       ~siblings: list((TyVar.t, Grammar.member_root)),
@@ -186,7 +190,7 @@ let exported_type =
     : Typ.t => {
   let keep = List.map(siblings, ~f=fst);
   let rec spell_out = (ty: Typ.t): Typ.t => {
-    let ty = Typ.leave_scope(~keep, ~inner, ~outer, ty);
+    let ty = Typ.leave_scope(~on_hidden?, ~keep, ~inner, ~outer, ty);
     let local =
       List.find_map(Typ.free_vars(ty), ~f=x =>
         List.mem(keep, x, ~equal=TyVar.equal)
@@ -309,6 +313,7 @@ let rec expected_pat_type =
       ~ctx,
       List.map(~f=p => Option.map(~f=list_of, go(p)), ps),
     )
+  | TypeParams(_)
   | Ap(_, _)
   | Invalid(_)
   | EmptyHole
@@ -323,17 +328,15 @@ let rec expected_pat_type =
 /* The items a body exports: of several bindings of a name and kind, the
    last; an item that binds no member is kept. */
 let exports = (bound: list(Sig.t)): list(Sig.t) =>
-  List.rev(
-    Util.ListUtil.dedup_f(
-      (a, b) =>
-        switch (Sig.member_of_item(a), Sig.member_of_item(b)) {
-        | (Some(a), Some(b)) => Sig.same_kind(a, b)
-        | (None, _)
-        | (_, None) => false
-        },
-      List.rev(bound),
-    ),
-  );
+  List.fold_right(
+    bound, ~init=(Set.Poly.empty, []), ~f=(item, (seen, items)) =>
+    switch (Option.map(Sig.member_of_item(item), ~f=Sig.member_key)) {
+    | None => (seen, [item, ...items])
+    | Some(key) when Set.mem(seen, key) => (seen, items)
+    | Some(key) => (Set.add(seen, key), [item, ...items])
+    }
+  )
+  |> snd;
 
 /* The analyzed signature's items the module does not define. */
 let missing_items =
@@ -343,7 +346,7 @@ let missing_items =
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
-       | Some(Type(t, _, _)) => !Sig.has_type(have, t)
+       | Some(Type(t, _)) => !Sig.has_type(have, t)
        | None => false
        }
      );
@@ -357,7 +360,7 @@ let declared_items =
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(Type(t, _, _)) => Sig.has_type(want, t)
+       | Some(Type(t, _)) => Sig.has_type(want, t)
        | None => false
        }
      );
@@ -410,6 +413,7 @@ let without_extra_members =
    Opening A at CounterOf(A.T) exposes only the name A.T. */
 let named_items = (path, items) =>
   Typ.define_hidden(
+    ~open_patterns=false,
     ~by=(name, _) => Some(Typ.project(path, [name])),
     items,
   );
@@ -492,12 +496,7 @@ let at_written_signature =
       let signature = items =>
         Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
       let kept = signature(items);
-      List.exists(written, ~f=item =>
-        switch (item.term) {
-        | SigType(_, None) => true
-        | _ => false
-        }
-      )
+      hides_member(ana_sig)
       && Typ.is_consistent(ctx, signature(filled), kept)
         ? ana : kept;
     | (None, _)
@@ -578,7 +577,7 @@ let sealed =
         Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item);
       | None => item
       }
-    | Some(Type(name, _, _))
+    | Some(Type(name, _))
         when List.exists(~f=String.equal(name), mismatched_types) =>
       switch (Sig.find_type_def(expected, name)) {
       | Some(expected) => Sig.map_typ(_ => expected, item)

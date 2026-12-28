@@ -9,7 +9,7 @@ let zip = (~sel=Segment.empty, (pre, suf): t) =>
 
 let prepend = (d: Direction.t, seg: Segment.t, (l, r): t): t =>
   switch (d) {
-  | Left => (l @ seg, r)
+  | Left => (List.is_empty(seg) ? l : l @ seg, r)
   | Right => (l, seg @ r)
   };
 
@@ -42,7 +42,7 @@ let pop = (from: Direction.t, (pre, suf): t): option((Piece.t, t)) =>
     ListUtil.split_last_opt(pre)
     |> Option.map(~f=((pre, p)) => {
          let (pre', p) = Piece.pop_r(p);
-         (p, (pre @ pre', suf));
+         (p, (List.is_empty(pre') ? pre : pre @ pre', suf));
        })
   | Right =>
     ListUtil.split_first_opt(suf)
@@ -70,13 +70,18 @@ let reassemble = Tuple2.map(~f=Segment.reassemble);
  * (so incomplete tiles on one side can match monotiles on the other),
  * then split back. Pre-split multi-shard orphans into singletons
  * first so each shard can be matched independently. */
-let rescan = ((pre, suf): t): t => {
-  let pre = Segment.presplit_orphans(pre);
-  let suf = Segment.presplit_orphans(suf);
-  let n = List.length(pre);
-  let combined = Segment.rescan(pre @ suf);
-  ListUtil.split_n(n, combined);
-};
+let rescan = ((pre, suf) as sibs: t): t =>
+  /* A complete segment cannot have orphans. Keep both lists intact
+     so the caller can also skip comparing every piece. */
+  if (!Segment.has_incomplete(pre) && !Segment.has_incomplete(suf)) {
+    sibs;
+  } else {
+    let pre = Segment.presplit_orphans(pre);
+    let suf = Segment.presplit_orphans(suf);
+    let n = List.length(pre);
+    let combined = Segment.rescan(pre @ suf);
+    ListUtil.split_n(n, combined);
+  };
 
 let regrout = ((pre, suf): t) => {
   let s = Nib.Shape.concave();

@@ -116,7 +116,9 @@ module ViewComponents = {
       );
     let static_error_lines =
       ErrorPrint.all(
-        CompositionGo.Public.mk_statics(
+        CompositionGo.Public.mk_statics_with(
+          ~root=code_with_statics.editor.root,
+          Language.CoreSettings.on,
           code_with_statics.editor.state.zipper,
         ),
       );
@@ -835,7 +837,12 @@ let view =
   // for stale-path detection and cmd/ctrl-click jump targets.
   let node_map: option(HighLevelNodeMap.t) = {
     let z = code_with_statics.editor.state.zipper;
-    let info_map = CompositionGo.Public.mk_statics(z);
+    let info_map =
+      CompositionGo.Public.mk_statics_with(
+        ~root=code_with_statics.editor.root,
+        Language.CoreSettings.on,
+        z,
+      );
     HighLevelNodeMap.build(z, info_map);
   };
 
@@ -1534,7 +1541,10 @@ let view =
                 Effect.Many([
                   agent_inject(
                     Agent.Update.Action.LoadTimelineSegment(
-                      AgentToolResult.segment_of_text(segment),
+                      AgentToolResult.segment_of_text(
+                        ~root=code_with_statics.editor.root,
+                        segment,
+                      ),
                       node.index,
                     ),
                   ),

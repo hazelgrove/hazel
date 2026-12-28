@@ -368,9 +368,6 @@ let core_mark_err_view =
 
     | DuplicateVar(name, _) => [text("Duplicate Variable:"), code(name)]
     | DuplicateLabel(name, _) => duplicate_label_view(name)
-    | ModuleExtraMember(name) => [
-        text(Haz3lcore.ErrorPrint.extra_member(name)),
-      ]
     | HiddenType(problem) => [
         text(Haz3lcore.ErrorPrint.hidden_error(problem)),
       ]
@@ -851,9 +848,6 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | TypParseFailure => [text("Parse failure")]
   | TypWantProduct(ty) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.want_product_parts(ty))
-  | ModuleExtraMember(name) => [
-      text(Haz3lcore.ErrorPrint.extra_member(name)),
-    ]
   | HiddenType(problem) => [
       text(Haz3lcore.ErrorPrint.hidden_error(problem)),
     ]
@@ -1027,7 +1021,6 @@ let exp_mark_err_view =
           DotOperatorRequiresTuple |
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
-          ModuleExtraMember(_) |
           HiddenType(_) |
           ModuleMissingMembers(_) |
           ModuleMemberNotFound(_) |
@@ -1186,8 +1179,6 @@ let exp_mark_err_view =
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
   | LabelNotFound(name, labels) =>
     div_err(label_not_found_view(~view_type, name, labels))
-  | ModuleExtraMember(name) =>
-    div_err([text(Haz3lcore.ErrorPrint.extra_member(name))])
   | HiddenType(problem) =>
     div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
   | ModuleMissingMembers(names) =>
@@ -1223,11 +1214,7 @@ let exp_mark_err_view =
       ),
     )
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
-  | BadTheorem(typ) =>
-    div_err([
-      text("Theorem pattern is not of the form p : t, got "),
-      view_type(typ),
-    ])
+  | BadTheorem(_) => div_err([text(Haz3lcore.ErrorPrint.bad_theorem)])
   | TypFreeTypeVariable(_)
   | TypVariableCalled(_)
   | TypKindMismatch(_)
@@ -1571,15 +1558,20 @@ let mod_view =
     )
     : Node.t =>
   switch (Mark.highest(marks)) {
+  | Some(InvalidUseMode({ bad_typ, _ })) =>
+    div_err([
+      text("Cannot use type "),
+      view_type(~globals, ~ctx, bad_typ),
+      text(" for number operators and literals."),
+    ])
+  | Some(BadTheorem(_)) => div_err([text(Haz3lcore.ErrorPrint.bad_theorem)])
   | Some(InexhaustiveMatch(_, example)) =>
     div_err(inexhaustive_view(~globals, Cls.show(cls), example))
   | Some(
-      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InvalidUseMode(_) |
-      BadTrivAp(_) |
+      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ModuleExtraMember(_) |
       HiddenType(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
@@ -1588,7 +1580,6 @@ let mod_view =
       SigLetNotAName |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       ModuleTypeMemberMismatch(_) |
@@ -1633,7 +1624,7 @@ let mod_view =
        term view already names the class). */
     let subject =
       switch (user_term.term) {
-      | ModType(tp, _) =>
+      | ModType(_, tp, _) =>
         switch (TPat.alias_head(tp)) {
         | Some((name, _, _)) => code(TyVar.written(name))
         | None => text(Cls.show(cls))
@@ -1643,6 +1634,9 @@ let mod_view =
       | MultiHole(_)
       | ModLet(_)
       | ModRenamed(_)
+      | ModTheorem(_)
+      | ModUse(_)
+      | ModFilter(_)
       | ModExp(_)
       | ModuleMod(_)
       | ModVal(_) =>
@@ -1664,6 +1658,9 @@ let mod_view =
         | MultiHole(_)
         | ModLet(_)
         | ModRenamed(_)
+        | ModTheorem(_)
+        | ModUse(_)
+        | ModFilter(_)
         | ModExp(_)
         | ModuleMod(_)
         | ModVal(_) => ":"
@@ -1719,8 +1716,6 @@ let tpat_view =
     | None => div_err([text("(internal) missing type pattern mark")])
     | Some(m) =>
       switch (m) {
-      | ModuleExtraMember(name) =>
-        div_err([text(Haz3lcore.ErrorPrint.extra_member(name))])
       | TPatNotAVar(NotCapitalized) =>
         div_err([text("Not a valid type name")])
       | TPatNotAVar(NotAParameter) =>
@@ -1744,6 +1739,8 @@ let tpat_view =
           text("Can't shadow existing type variable"),
           view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
+      | HiddenType(problem) =>
+        div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
       | TPatParamNotAtAliasHead(_) =>
         div_err([
           text("This form is only allowed as the head of a type alias"),
@@ -1789,7 +1786,6 @@ let tpat_view =
       | ExpectedConstructor
       | ExpectedStringLiteral
       | IsMulti
-      | HiddenType(_)
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
@@ -1871,8 +1867,6 @@ let label_info_view =
         Haz3lcore.ErrorPrint.member_not_found_parts("member", not_found),
       ),
     )
-  | Some(ModuleExtraMember(name)) =>
-    div_err([text(Haz3lcore.ErrorPrint.extra_member(name))])
   | Some(HiddenType(problem)) =>
     div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
   | Some(ModuleMemberIsType(name)) =>
@@ -1948,14 +1942,23 @@ let sig_view =
     switch (member) {
     | Some(Val(name, ty)) =>
       div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
-    | Some(Type(name, _, None)) =>
+    | Some(Type(name, Hidden(_, patterns))) =>
       let head =
         switch (user_term.term) {
-        | SigType(tp, _) => Typ.pretty_print_tvar(tp)
+        | SigType(_, tp, _) => Typ.pretty_print_tvar(tp)
         | _ => name
         };
-      div_ok([text("Hidden type "), code(head)]);
-    | Some(Type(name, _, Some(ty))) =>
+      switch (patterns) {
+      | None => div_ok([text("Hidden type "), code(head)])
+      | Some(sum) =>
+        div_ok([
+          text("Readonly type "),
+          code(head),
+          text(" = "),
+          view_type(~globals, ~ctx, sum),
+        ])
+      };
+    | Some(Type(name, Visible(ty))) =>
       div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
     | None =>
       switch (cls) {
@@ -1967,13 +1970,15 @@ let sig_view =
     let (kind, name) =
       switch (member) {
       | Val(name, _) => ("Member ", name)
-      | Type(name, _, _) => ("Type member ", name)
+      | Type(name, _) => ("Type member ", name)
       };
     div_err([
       text(kind),
       code(name),
       text(" is declared more than once in this signature"),
     ]);
+  | Some(HiddenType(problem)) =>
+    div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
   | Some(SigLetNotAName) =>
     div_err([text(Haz3lcore.ErrorPrint.sig_let_not_a_name)])
   | Some(BadToken(_) | IsMulti) =>
@@ -1985,8 +1990,6 @@ let sig_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ModuleExtraMember(_) |
-      HiddenType(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -2039,6 +2042,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
     | EmptyHole => div_ok([text("Fillable by any module name")])
     | Invalid(_)
     | MultiHole(_)
+    | Arguments(_)
+    | TypeParams(_)
     | Asc(_) => div_ok([text(Cls.show(cls))])
     }
   /* Not marks statics puts on a module's name. */
@@ -2052,7 +2057,6 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
-      ModuleExtraMember(_) |
       HiddenType(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |

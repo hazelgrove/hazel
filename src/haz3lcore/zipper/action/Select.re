@@ -949,7 +949,19 @@ let to_start: t => t = Zipper.do_to_extreme(local(Left));
 
 let to_end: t => t = Zipper.do_to_extreme(local(Right));
 
-let all = (z: t): t => z |> Move.to_start |> to_end;
+let all = (z: t): t =>
+  switch (Move.assembled(z)) {
+  | None => z |> Move.to_start |> to_end
+  | Some(seg) => {
+      ...z,
+      caret: Outer,
+      selection: Selection.mk(~focus=Right, seg),
+      relatives: {
+        siblings: ([], []),
+        ancestors: [],
+      },
+    }
+  };
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(

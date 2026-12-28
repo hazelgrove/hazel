@@ -91,12 +91,13 @@ let rec open_for_colon = function
 %token <string> CONSTRUCTOR_IDENT
 %token <string> STRING
 %token <string> QUOTED_LABEL
-%token TRUE 
+%token TRUE
 %token FALSE
 %token <Bigint.t> INT
 %token <float> FLOAT
+%token PRIVATE READONLY
 %token LET
-%token USE
+%token THEOREM USE
 %token MODULE
 %token FUN
 %token CASE
@@ -392,8 +393,8 @@ tupTypeEntry:
 // We don't support sum types without the leading plus in the parser syntax
 sumTyp:
     | PLUS; s = sumTerm; { [s] } %prec SUM_TYP
-    | PLUS; s = sumTerm; t = sumTyp { [s] @ t } 
-    
+    | PLUS; s = sumTerm; t = sumTyp { [s] @ t }
+
 typ:
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
@@ -462,12 +463,16 @@ nonAscriptingPat:
     | s = STRING { AtomPat (String s)}
     | TRUE {AtomPat (Bool true)}
     | FALSE {AtomPat (Bool false)}
-    | f = pat; OPEN_PAREN; a = pat; CLOSE_PAREN { ApPat(f, a) }
-    | f = pat; UNIT { ApPat(f, TuplePat([])) }
-    | f = pat; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(pat_label(l), p)])) }
+    | f = pat; p = patArgs { ApPat(f, p) }
+    | f = pat; TYP_AP_SYMBOL; tp = polyTpat; GREATER_THAN { TypeParamsPat(f, tp) }
+
+%inline patArgs:
+    | OPEN_PAREN; a = pat; CLOSE_PAREN { a }
+    | UNIT { TuplePat([]) }
+    | OPEN_PAREN; l = expLabel; SINGLE_EQUAL; p = pat; CLOSE_PAREN { TuplePat([TupLabelPat(pat_label(l), p)]) }
     (* Multi-argument constructor patterns, labels allowed:
        Down(x, y), Some(value=v, count=c) — mirror of the exp side. *)
-    | f = pat; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
+    | OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { TuplePat(a :: tl) }
 
 (* One fun parameter, optionally ascribed. The ascription binds to the
    ELEMENT (MakeTerm parity: fun a, b : T -> e ascribes only b). Bare
@@ -528,7 +533,7 @@ pat:
     | p1 = pat; COLON; t1 = typ;  { AscPat(p1, t1) } %prec PAT_ASC
     | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(p1, t1), q) }
     (* | p1 = pat; AS; p2 = pat; { AsPat(p1, p2) } *)
-    | p1 = pat; CONS; p2 = pat { ConsPat(p1, p2) } 
+    | p1 = pat; CONS; p2 = pat { ConsPat(p1, p2) }
     | p1 = pat; CONCAVE_HOLE; p2 = pat { BinHolePat(p1, p2) }
     | p = nonAscriptingPat; { p }
 
@@ -583,7 +588,7 @@ ascTyp:
    Fun(x, Seq(1, 2))). Module member boundaries are safe regardless:
    the lexer emits MOD_SEMI for member separators, which no exp
    production consumes. *)
-funExp: 
+funExp:
     | FUN; p = funPat; DASH_ARROW; e1 = exp; { Fun (p, e1, None) } %prec BINDER_BODY
     | NAMED_FUN; name = expIdent; p = funPat; DASH_ARROW; e1 = exp { Fun (p, e1, Some(name)) } %prec BINDER_BODY
 
@@ -658,6 +663,7 @@ exp:
     | f = exp; UNIT { ApExp(f, TupleExp([])) }
     | f = exp; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(f, TupleExp([TupLabel(exp_label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
+    | THEOREM; p = pat; SINGLE_EQUAL; d = exp; IN; e = exp { Theorem(p,d,e) } %prec LET_EXP
     | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)
     | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP
@@ -715,6 +721,8 @@ mpat:
     | n = baseTypName { VarMPat(n) }
     | QUESTION { EmptyHoleMPat }
     | WILD { InvalidMPat("_") }
+    | mp = mpat; p = patArgs { ArgumentsMPat(mp, p) }
+    | mp = mpat; TYP_AP_SYMBOL; tp = polyTpat; GREATER_THAN { TypeParamsMPat(mp, tp) }
     /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
        MakeTerm. Reject a second `:` after a type with an unparenthesized
        form looser than `:` in the editor. */
@@ -722,25 +730,35 @@ mpat:
         match mp with
         | AscMPat(_, t1) when open_for_colon t1 ->
             raise Stdlib.Parsing.Parse_error
+        | ArgumentsMPat _
+        | TypeParamsMPat _
         | AscMPat _
         | VarMPat _
         | InvalidMPat _
         | EmptyHoleMPat -> AscMPat(mp, t)
       }
 
+%inline modifier:
+    | PRIVATE { Language.Grammar.Private }
+    | READONLY { Language.Grammar.Readonly }
+    | { Language.Grammar.Plain }
+
 modItem:
-    | LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(i, e) }
+    | THEOREM; p = pat; SINGLE_EQUAL; d = modItemExp { ModItemTheorem(p,d) }
+    | USE; t = typ { ModItemUse(t) }
+    | a = filterAction; d = modItemExp { ModItemFilter(a,d) }
+    | q = modifier; LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(q, i, e) }
     (* Bare tuples, as at an expression let *)
-    | LET; p = bareTuplePat; SINGLE_EQUAL; e = modItemExp { ModItemLet(p, e) }
-    | LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(i, e) }
-    | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
-    | MODULE; mp = mpat; SINGLE_EQUAL; e = modItemExp { ModItemModule(mp, e) }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
+    | q = modifier; LET; p = bareTuplePat; SINGLE_EQUAL; e = modItemExp { ModItemLet(q, p, e) }
+    | q = modifier; LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(q, i, e) }
+    | q = modifier; LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(q, p, e) }
+    | q = modifier; MODULE; mp = mpat; SINGLE_EQUAL; e = modItemExp { ModItemModule(q, mp, e) }
+    | q = modifier; TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(q, tp, ty) }
     | e = modItemExp { ModItemExp(e) }
 
 sigItem:
-    | LET; p = pat { SigItemLet(p) }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
-    | TYP; tp = tpat { SigItemTypeAbstract(tp) }
-    | MODULE; mp = mpat { SigItemModule(mp) }
+    | q = modifier; LET; p = pat { SigItemLet(q, p) }
+    | q = modifier; TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(q, tp, ty) }
+    | q = modifier; TYP; tp = tpat { SigItemTypeAbstract(q, tp) }
+    | q = modifier; MODULE; mp = mpat { SigItemModule(q, mp) }
 
