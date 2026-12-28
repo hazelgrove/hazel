@@ -36,6 +36,13 @@ let memo = (~is_large, f) => {
 
 let is_large = Segment.has_more_pieces(~than=1000);
 
+/* Pure (hash, piece_count) memoized on immutable compound Piece.t pointers
+   via JS WeakMap (dropped with the piece, no invalidation invariants).
+   Keeps caret moves O(1) on unchanged large subtrees and avoids re-hashing
+   unchanged sibling definitions on edits. */
+let piece_summary: Util.PhysMemo.t(Piece.t, (int, int)) =
+  Util.PhysMemo.create();
+
 /* One structural summary of a segment: a content hash over all nested
    pieces (so edits inside a top-level let or module body do not collide
    in the hash bucket and force whole-program structural equality) and
@@ -43,40 +50,43 @@ let is_large = Segment.has_more_pieces(~than=1000);
    Segment.has_more_pieces ~than:1000). Cached on the Segment.t pointer in
    [shared] so MakeTerm, Measured, and prior-hint lookups compute it once. */
 let seg_summary = (seg: Segment.t): (int, bool) => {
-  let count = ref(0);
-  let hash = ref(0);
-  let rec go_seg = (seg: Segment.t) =>
+  let rec go_seg = (count, hash, seg: Segment.t) =>
     switch (seg) {
-    | [] => ()
+    | [] => (count, hash)
     | [Secondary({ content: Whitespace(s), _ }), ...tl] =>
-      incr(count);
       let len = String.length(s);
-      hash := hash^ * 31 + (len > 0 ? Char.to_int(s.[0]) + len : 0);
-      go_seg(tl);
+      go_seg(
+        count + 1,
+        hash * 31 + (len > 0 ? Char.to_int(s.[0]) + len : 0),
+        tl,
+      );
     | [
         Tile({ form: Form.Tok(tok) | Form.TokInfix(tok), children: [], _ }),
         ...tl,
       ] =>
-      incr(count);
-      hash := hash^ * 31 + String.hash(tok);
-      go_seg(tl);
+      go_seg(count + 1, hash * 31 + String.hash(tok), tl)
+    | [Tile({ children: [_, ..._], _ }) as p, ...tl] =>
+      let (pc, ph) =
+        Util.PhysMemo.find_or_add(piece_summary, p, ~compute=() =>
+          go_inner(1, 0, p)
+        );
+      go_seg(count + pc, hash * 31 + ph, tl);
     | [p, ...tl] =>
-      incr(count);
-      go_inner(p);
-      go_seg(tl);
+      let (count, hash) = go_inner(count + 1, hash, p);
+      go_seg(count, hash, tl);
     }
-  and go_kids = (kids: list(Segment.t)) =>
+  and go_kids = (count, hash, kids: list(Segment.t)) =>
     switch (kids) {
-    | [] => ()
+    | [] => (count, hash)
     | [k, ...ks] =>
-      go_seg(k);
-      go_kids(ks);
+      let (count, hash) = go_seg(count, hash, k);
+      go_kids(count, hash, ks);
     }
-  and go_inner = (p: Piece.t) =>
+  and go_inner = (count, hash, p: Piece.t) =>
     switch (p) {
     | Tile({ form, children, _ }) =>
-      hash :=
-        hash^
+      let hash =
+        hash
         * 31
         + (
           switch (form) {
@@ -85,17 +95,19 @@ let seg_summary = (seg: Segment.t): (int, bool) => {
           | Form.Compound(fam) => Stdlib.Hashtbl.hash(fam)
           }
         );
-      go_kids(children);
-    | Projector({ syntax, _ }) => go_inner(syntax)
+      go_kids(count, hash, children);
+    | Projector({ syntax, _ }) => go_inner(count, hash, syntax)
     | Secondary({ content: Whitespace(s), _ }) =>
       let len = String.length(s);
-      hash := hash^ * 31 + (len > 0 ? Char.to_int(s.[0]) + len : 0);
-    | Secondary({ content: Comment(s), _ }) =>
-      hash := hash^ * 31 + String.hash(s)
-    | Grout(_) => hash := hash^ * 31 + 1
+      (count, hash * 31 + (len > 0 ? Char.to_int(s.[0]) + len : 0));
+    | Secondary({ content: Comment(s), _ }) => (
+        count,
+        hash * 31 + String.hash(s),
+      )
+    | Grout(_) => (count, hash * 31 + 1)
     };
-  go_seg(seg);
-  (hash^, count^ > 1000);
+  let (count, hash) = go_seg(0, 0, seg);
+  (hash, count > 1000);
 };
 
 /* On undo or deletion a newly zipped segment can equal one already
