@@ -96,7 +96,17 @@ let try_segment_paste =
       || String.is_empty(text)
       || !List.is_empty(Zipper.local_missing_shards(z))
       || !String.equal(trim(cached), text)
-      || boundary_merges(text, z)) {
+      || boundary_merges(text, z)
+      /* A cached operator can close the surrounding form on its first
+         key. Let the ordinary paste read it in that context. */
+      || Option.exists(Zipper.next_delimiter(z), ~f=delimiter =>
+           List.exists(seg, ~f=p =>
+             Option.exists(
+               Piece.token_of(p),
+               ~f=Token.operator_extends(~delimiter),
+             )
+           )
+         )) {
     None;
   } else {
     /* A signature's let can open a different form here. */
@@ -118,12 +128,11 @@ let try_segment_paste =
 let keys_of = (text: string): list(string) =>
   Token.to_list(Util.StringUtil.unix_linebreaks(text));
 
-/* The next characters to type at once, and those after them: one, but inside a
-   string, a comment or a quoted label all that only make it longer. The rest of
-   a program after an odd quote is such a token, and typed key by key, each key
-   would go over the whole of it. */
+/* Read a run of characters together when it can only lengthen a token.
+   In a string, comment or quoted label this also avoids walking the
+   whole rest of the program for each key after an odd quote. */
 let next_keys = (z: Zipper.t, cs: list(string)) => {
-  let is_text =
+  let continues =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
     | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) =>
       /* A grapheme cluster can hold the closing delimiter with combining marks
@@ -137,9 +146,26 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
           '`';
         };
       (c => !String.contains(c, delim));
-    | _ => (_ => false)
+    /* Before existing code, a prefix of a pasted name must not claim a
+       delimiter to its right (`forall2` before `->`). Where a character
+       can join the right token, insertion must still place the caret
+       inside it one character at a time. */
+    | (Outer, [], Some(right))
+        when
+          !Token.is_potential_operand(right)
+          && !String.is_prefix(right, ~prefix=".") => Token.is_potential_operand
+    | (Outer | Inner(_), _, _) => (_ => false)
     };
-  switch (List.split_while(cs, ~f=is_text), cs) {
+  switch (List.split_while(cs, ~f=continues), cs) {
+  /* A delimiter the surrounding form awaits has to fill the hole at
+     the caret on its first key, before the form closes. */
+  | (([_, _, ..._] as keys, _), [c, ...rest])
+      when
+        z.caret == Outer
+        && Option.is_some(Zipper.find_missing_shard(String.concat(keys), z)) => (
+      [c],
+      rest,
+    )
   | (([_, ..._], _) as run, _) => run
   | (([], _), [c, ...cs]) => ([c], cs)
   | (([], _), []) => ([], [])
@@ -163,8 +189,28 @@ let ended = (~last: string, z: Zipper.t): bool =>
          )
   );
 
-/* Type `keys`, after `last`, without auto_indent, so that the input is
-   reproduced faithfully, with no spaces added. */
+/* On disk a trigger also separates its argument on the left (Lexer.gap_matters).
+   Look ahead before the first caret can join a name, as in `in^^probe((x))`. */
+let starts_trigger = cs =>
+  switch (cs) {
+  | ["^", "^", ...rest] =>
+    switch (List.split_while(rest, ~f=Token.is_wordish)) {
+    | (body, ["(", ..._]) =>
+      let token = "^^" ++ String.concat(body);
+      Token.is_projector_invoke(token)
+      || Triggers.is_refractor_trigger(token);
+    | _ => false
+    }
+  | _ => false
+  };
+
+/* Whether the first of `cs`, after `last`, is typed apart from what is before */
+let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
+  ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs);
+
+/* Type the first of `cs`, after `last`, without auto_indent, so that the input
+   is reproduced faithfully, with no spaces added. Also what was typed and what is
+   left. */
 let type_keys =
     (
       ~loading,
@@ -172,22 +218,26 @@ let type_keys =
       ~root,
       ~last: string,
       z: Zipper.t,
-      keys: list(string),
-    ) =>
-  try(
-    Settle.type_text(
-      ~loading,
-      ~auto_indent=false,
-      ~apart=ended(~last, z),
-      [String.concat(keys)],
-      z,
-      ~root,
-    )
-  ) {
-  | exn =>
-    print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
-    None;
-  };
+      cs: list(string),
+    ) => {
+  let (keys, rest) = next_keys(z, cs);
+  let z =
+    try(
+      Settle.type_text(
+        ~loading,
+        ~auto_indent=false,
+        ~apart=is_apart(~loading, ~last, z, cs),
+        [String.concat(keys)],
+        z,
+        ~root,
+      )
+    ) {
+    | exn =>
+      print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
+      None;
+    };
+  Option.map(z, ~f=z => (z, keys, rest));
+};
 
 /* What has to hold at a cut. Reading goes on after a cut with the same zipper,
    only without the settled pieces at its left. So the caret's place (between
@@ -374,7 +424,8 @@ type cut = {
   offset: int,
   piece: Segment.t,
   /* Whether an `in` could turn a module definition into an expression
-     in this cut or any older one. Popping a cut restores the old answer. */
+     in this cut or any older one, with or without the piece. Popping a cut
+     restores the old answer. */
   in_member: bool,
 };
 
@@ -408,9 +459,13 @@ let inside = (~root, ancestors, cuts, l) => {
     let offset = List.length(prefix);
     let in_member =
       in_member(cuts)
-      || Option.is_some(
-           Segment.take_in(List.rev_append(piece, List.rev(prefix))),
-         );
+      /* In `{let=,)= in` the stray `)` hides the member from take_in.
+         Putting it aside exposes the member to an `in` across the cut. */
+      || {
+        let before = List.rev(prefix);
+        Option.is_some(Segment.take_in(before))
+        || Option.is_some(Segment.take_in(List.rev_append(piece, before)));
+      };
     (
       {
         opener,
@@ -595,10 +650,9 @@ let read =
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      let (keys, rest) = next_keys(z, cs);
-      switch (type_keys(~loading, ~name, ~root, ~last, z, keys)) {
+      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
-      | Some(next) =>
+      | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
            it took in a cut, or the whole is read again, settle that key with
            its full contents. */
@@ -633,7 +687,7 @@ let read =
           | Some((settled, cuts, z)) => go(~last, settled, cuts, 0, z, rest)
           };
         };
-      };
+      }
     };
   go(~last="", [], [], 0, z, keys_of(str));
 };

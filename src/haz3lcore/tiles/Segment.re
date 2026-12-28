@@ -1147,6 +1147,20 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
   List.drop(remolded, List.length(from));
 };
 
+/* A missing semicolon can sit on either side of the line break, with
+   spaces and comments between them. Look only at this gap's secondary. */
+let is_item_gap = (pieces: array(Piece.t), gap) => {
+  let rec scan = (i, step) =>
+    i >= 0
+    && i < Array.length(pieces)
+    && Piece.is_secondary(pieces[i])
+    && (Piece.is_linebreak(pieces[i]) || scan(i + step, step));
+  switch (pieces[gap]) {
+  | Grout({ shape: Concave, _ }) => scan(gap - 1, -1) || scan(gap + 1, 1)
+  | _ => false
+  };
+};
+
 /* Note: This was previously memoized via Core.Memo.general(~cache_size_bound=10000, ...).
    The ~sort parameter (added for Mod/Sig grout precedence) broke the single-arg cache.
    Memoization is likely not a net win here anyway: the cache key is a full segment list
@@ -1748,11 +1762,16 @@ let reopen_forms =
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
       let is_open = is_open || !Tile.has_end(Right, t);
-      let place_after = {
-        ...place,
-        local: next_sort(place.local, t),
-        in_case: is_open_case(p) ? lazy(true) : place.in_case,
-      };
+      /* The rest is inside an open form even before its last delimiter
+         arrives. A stray operator can change the local sort without
+         ending that context, as in `of_jdmt 1 / val 1 end end`. */
+      let place_after =
+        Tile.has_end(Right, t)
+          ? {
+            ...place,
+            local: next_sort(place.local, t),
+          }
+          : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
       let stays =
         (
           Tile.has_end(Left, t)
@@ -2079,9 +2098,23 @@ let settle_reading =
         /* From where the item with the change begins, to where it ends */
         let (item_rev, before_rev) =
           List.split_while(pre_rev, ~f=p => !ends_item(p));
+        /* A form that is open around the item is its place, as it is where
+           reopen_forms goes on past an opener: `@< ; - let` in a module. */
+        let parent =
+          List.find_map(before_rev, ~f=p =>
+            switch (p) {
+            | Tile(t) when !Tile.has_end(Right, t) =>
+              Some(place_inside(~in_case, t, Tile.r_shard(t)).parent)
+            | Tile(_)
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => None
+            }
+          )
+          |> Option.value(~default=s);
         let place: Form.Expansion.place = {
           local: sort_after(~skip_labels=true, s, before_rev),
-          parent: s,
+          parent,
           in_case:
             lazy(
               Lazy.force(in_case) || List.exists(before_rev, ~f=is_open_case)
@@ -2365,33 +2398,6 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
    * specified, sort will be Any (see Piece.Sort) */
   let sort = Option.value(sort, ~default=sort_of(skel(seg), seg));
   mk_duo(sort, seg);
-};
-
-/* On entry the next operator is unknown. Keep the invocation's pair
-   on a compound argument and pin the group itself. */
-let probe_argument = (~loading, seg: t) => {
-  let tree = skel(seg);
-  let (lo, hi) = Skel.range(tree);
-  let root = List.nth_exn(seg, Aba.first_a(Skel.root(tree)));
-  /* A call already ends in its own delimiter and is one operand.
-     Its probe must sample the application to see arguments and frames.
-     Grouping a labeled entry would construct a singleton tuple. */
-  let single =
-    switch (root) {
-    | Tile({ form: Compound(Ap | ApEmpty), _ }) => true
-    | Tile(t) => Tile.is_tuple_label_eq(t)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
-  /* On disk, the invocation is only a decoration. Any pair in the
-     program has already been printed inside it. */
-  if (loading || lo == hi || single) {
-    (Piece.id(root), seg);
-  } else {
-    let group = mk_duo(sort_of(tree, seg), seg);
-    (Piece.id(group), [group]);
-  };
 };
 
 let unparenthesize = (seg: t): t =>
