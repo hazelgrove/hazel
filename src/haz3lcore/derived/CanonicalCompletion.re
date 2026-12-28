@@ -3231,16 +3231,6 @@ let rec starts_apart = (seg: Segment.t): bool =>
   | [] => false
   };
 
-/* a hole is content: the operand of what is before it */
-let is_content = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(_)
-  | Grout({ shape: Concave, _ }) => false
-  | Grout({ shape: Convex, _ })
-  | Tile(_)
-  | Projector(_) => true
-  };
-
 /* A level's items as the units they are completed in, each as completing the
    whole level reads it. No unit is tried first and then again with more of the
    level, so completing them all costs no more than completing the whole.
@@ -3350,16 +3340,11 @@ let units_of =
     let damaged = (seg: Segment.t) =>
       has_bare_rule(~sort, seg)
       || !List.is_empty(Segment.incomplete_tiles(seg));
-    /* A blank line can end a part between its two breaks. The first
-       belongs to the open form, even if both are in the following unit.
-       A unit with only a hole also goes with what came before. */
-    let reached = (hi, j) => {
-      let start = ends[j] - List.length(us[j]);
-      !has_content(us[j])
-      || List.existsi(us[j], ~f=(k, p) =>
-           start + k < hi && (is_content(p) || Piece.is_linebreak(p))
-         );
-    };
+    /* A closer can land after the spaces or comment following an
+       item, or between the breaks of a blank line. Keep every unit
+       the partition overlaps, even by one such piece. A unit with
+       only a hole also belongs to the preceding operand slot. */
+    let reached = (hi, j) => ends[j - 1] < hi || !has_content(us[j]);
     /* can [seg], here after an open form, go on with what is before it once
        that is closed, as `(x)` does as an argument, and a hole, which is then
        none? */

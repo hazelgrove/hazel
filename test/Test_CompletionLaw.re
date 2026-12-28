@@ -1885,21 +1885,24 @@ let end_between_lines = () =>
     },
   );
 
+/* Keep spaces, comments and both kinds of holes visible when the
+   position of a closer matters as much as the term. */
+let exact_preview = (~root, text, expected) => {
+  let source = typed(~root, text);
+  let items = CanonicalCompletion.complete_items(~sort=root, source);
+  check(list(string), text, [], agrees_with_whole(~root, source, items));
+  check(
+    string,
+    text,
+    expected,
+    Printer.of_segment(~holes="?", ~concave_holes="~", items.completed_seg),
+  );
+};
+
 /* The two line breaks of a blank line straddle the closer, even
    when the member cut has already separated them. */
 let blank_member_line = () => {
-  let root = Sort.Mod;
-  let check_break = (text, expected) => {
-    let source = typed(~root, text);
-    check(list(string), text, [], completion(~root, source));
-    let items = CanonicalCompletion.complete_items(~sort=root, source);
-    check(
-      string,
-      text,
-      expected,
-      Printer.of_segment(~holes="?", items.completed_seg),
-    );
-  };
+  let check_break = exact_preview(~root=Mod);
   let open_case = "case 1\n| _ => 1";
   check_break(open_case ++ "\n\nx", open_case ++ "\nend;\nx");
   check_break(open_case ++ "\nx", open_case ++ "end;\nx");
@@ -1907,6 +1910,21 @@ let blank_member_line = () => {
   check_break(
     "module M = {\n  type T = Int \n\nlet x = 1",
     "module M = {\n  type T = Int \n};\nlet x = 1",
+  );
+};
+
+/* A multiline closer can follow spaces or a comment that fall
+   across an item boundary. */
+let trailing_comment = () => {
+  let check_closer = exact_preview(~root=Exp);
+  List.iter(
+    [" ", " # c #"],
+    ~f=tail => {
+      let body = "case 1\n| _ => let x = 1 in";
+      check_closer(body ++ tail ++ "\nx", body ++ "?" ++ tail ++ "end~\nx");
+      let body = "if true then\n  1;";
+      check_closer(body ++ tail ++ "\n2", body ++ "?" ++ tail ++ "else\n2");
+    },
   );
 };
 
@@ -1961,5 +1979,10 @@ let tests = (
     test_case("several missing separators", `Quick, two_boundaries),
     test_case("a type molds the member below", `Quick, molded_below),
     test_case("a blank line ends a member", `Quick, blank_member_line),
+    test_case(
+      "a multiline closer after trailing comments",
+      `Quick,
+      trailing_comment,
+    ),
   ],
 );
