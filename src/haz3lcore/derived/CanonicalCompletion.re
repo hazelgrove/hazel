@@ -2048,12 +2048,13 @@ let verify_holes =
    pass — strongest evidence first (witness > junction > fallback),
    weak ties innermost-first — then recurse on the result. The
    suggestion set is the trace, so joint application reproduces the
-   computed result by construction. Each pass strictly reduces the
-   incomplete-tile count; recursion continues exactly while it does.
+   computed result by construction. A pass can expose a new obligation
+   while closing another. Keep track of the IDs we have discharged.
    Expects the children of seg's tiles as complete_segment_deep leaves
    them, regrouted at every level. */
 let rec complete_segment =
         (
+          ~closed: Id.Set.t,
           ~use_indent_heuristic=true,
           ~only_tile: option(Id.t)=None,
           ~follows: option(follows)=None,
@@ -2444,17 +2445,30 @@ let rec complete_segment =
       !List.is_empty(all_incomplete)
       && List.is_empty(remaining)
       && has_open_end(~sort, ~follows, completed_seg);
-    if (Option.is_none(only_tile)
-        && (
-          !List.is_empty(remaining)
-          && (
-            List.length(remaining) < List.length(Lazy.force(was_incomplete))
-            || !List.is_empty(wrap_records)
-          )
-          || exposed
-        )) {
+    /* Remolding can turn a signature's one-token let into an
+       unfinished binder. If the number of obligations did not fall,
+       require a newly discharged ID. Each ID can justify this once. */
+    let progress =
+      if (Option.is_some(only_tile)) {
+        None;
+      } else if (List.is_empty(remaining)) {
+        exposed ? Some(closed) : None;
+      } else if (List.length(remaining)
+                 < List.length(Lazy.force(was_incomplete))
+                 || !List.is_empty(wrap_records)) {
+        Some(closed);
+      } else {
+        List.find_map(chosen_all, ~f=(t: Tile.t) =>
+          Id.Set.mem(closed, t.id)
+          || List.exists(remaining, ~f=(r: Tile.t) => Id.equal(r.id, t.id))
+            ? None : Some(Id.Set.add(closed, t.id))
+        );
+      };
+    switch (progress) {
+    | Some(closed) =>
       let rest =
         complete_segment_deep(
+          ~closed,
           ~use_indent_heuristic,
           ~follows,
           ~line,
@@ -2579,7 +2593,7 @@ let rec complete_segment =
         shard_records: shard_records @ rest.shard_records,
         insertions: coalesce_insertions(insertions @ rest_insertions),
       };
-    } else {
+    | None =>
       let (completed_seg, semis) = seal_slots(completed_seg);
       {
         completed_seg,
@@ -2595,6 +2609,7 @@ let rec complete_segment =
  * level of [seg]'s first line, when it starts mid-line */
 and complete_segment_deep =
     (
+      ~closed: Id.Set.t,
       ~use_indent_heuristic=true,
       ~only_tile: option(Id.t)=None,
       ~follows: option(follows)=None,
@@ -2612,6 +2627,7 @@ and complete_segment_deep =
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
          complete_segment_deep(
+           ~closed,
            ~use_indent_heuristic,
            ~only_tile,
            ~line=Some(MemberLines.child_level(sort, level)),
@@ -2656,6 +2672,7 @@ and complete_segment_deep =
 
   let top_result =
     complete_segment(
+      ~closed,
       ~use_indent_heuristic,
       ~only_tile,
       ~follows,
@@ -2675,6 +2692,8 @@ and complete_segment_deep =
       @ top_result.shard_records,
   };
 };
+
+let complete_segment_deep = complete_segment_deep(~closed=Id.Set.empty);
 
 /* Materialization: the virtual reading, committed. ALL = the joint
    result verbatim; ONE = a single pass pinned to the given tile.

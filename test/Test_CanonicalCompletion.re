@@ -2184,7 +2184,7 @@ let severance_tests = [
   ),
 ];
 
-/* Completion recurses while the incomplete count strictly decreases —
+/* Completion recurses while it discharges obligations —
    no fixed pass ceiling. 30 obligations (the old fuel of 24 left 5). */
 let depth_tests = [
   test(

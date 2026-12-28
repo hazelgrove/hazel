@@ -1928,6 +1928,15 @@ let trailing_comment = () => {
   );
 };
 
+/* Closing a signature can turn the next word into an incomplete
+   binder. It gets its delimiters without asking for completion twice. */
+let newly_open = () => {
+  let check = exact_preview(~root=Exp);
+  check(":{\nlet", "?:{?}~\nlet?=?in?");
+  check("1:{\nmodule", "1:{?}~\nmodule?=?in?");
+  check("1:{let x:T\nlet y", "1:{let x:T}~\nlet y=?in?");
+};
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1984,5 +1993,6 @@ let tests = (
       `Quick,
       trailing_comment,
     ),
+    test_case("one pass finishes a newly exposed binder", `Quick, newly_open),
   ],
 );
