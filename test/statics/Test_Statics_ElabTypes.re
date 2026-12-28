@@ -1909,6 +1909,21 @@ let label_placed_twice =
     )
   );
 
+/* The label and the type can disagree about which field a name takes.
+   Equality of the types at the same position does not make a cast idle. */
+let marked_field_in_fix =
+  Alcotest.(
+    test_case("a marked field keeps its own type inside a fix", `Quick, () =>
+      List.iter(
+        [
+          "fix (a=(x:Int),_) : (b=Int,Bool) -> (if true then 1 else x,true)",
+          "let (y=f,z=(g:Int -> Int)) : (x=Int -> Bool,Int -> Int) = (y=fun n -> true,z=fun n -> g(n)) in g",
+        ],
+        ~f=src => check(bool, src, true, holds(src))
+      )
+    )
+  );
+
 let lifted_value_under_poly =
   Test_Evaluator_Prelude.known_fault(
     "a value put into a tuple of one under a poly has the type of the whole",
@@ -2087,6 +2102,7 @@ let tests = (
     parameter_binding_nothing,
     label_twice_in_fix,
     label_placed_twice,
+    marked_field_in_fix,
     lifted_value_under_poly,
     missing_cast_in_fixpoint,
     label_from_the_type,

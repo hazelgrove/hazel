@@ -1378,7 +1378,10 @@ let rec without_idle_types = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): Pat.t => {
   | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
     Tuple(
       List.map2_exn(ps, tys, ~f=(p, ty) =>
-        TupleEntry.map(go(TupleEntry.value(ty)), p)
+        /* The entry in this position supplies no type to a name whose
+           label it cannot have. Keep the name's own annotation then. */
+        TupleEntry.may_line_up(TupleEntry.term_claim(p), Typ.label_claim(ty))
+          ? TupleEntry.map(go(TupleEntry.value(ty)), p) : p
       ),
     )
     |> rewrap
