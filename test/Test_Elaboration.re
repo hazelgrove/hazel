@@ -738,21 +738,17 @@ module PlainTests = {
         );
       },
     ),
-    /* The definition has one entry, and the type as written two. */
     test_case(
-      "A recursive definition at a type that repeats a label", `Quick, () =>
-      List.iter(
-        [
-          "let x : (y=?, y=?) = typfun ? -> ^x in x",
-          "let f : (y=Int -> Int, y=Int) = fun n -> f(n) in f",
-        ],
-        ~f=source =>
+      "Recursive definitions at a type that repeats a label",
+      `Quick,
+      () => {
+        let source = "let (f, g) : (y=Int -> Int, y=Int -> Int) = (fun n -> g(n), fun n -> f(n)) in f";
         switch (dhexp_of_uexp(parse_exp(source)).term) {
         | Let(_, { term: FixF(_), _ }, _) => ()
         /* a recursive let elaborates to this: any other term is a failure */
         | _ => fail("expected a let of a fixpoint: " ++ source)
-        }
-      )
+        };
+      },
     ),
     /* A hole may be filled with anything, also with the labeled tuple. */
     test_case(

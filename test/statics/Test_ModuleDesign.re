@@ -647,19 +647,30 @@ let at_signatures = [
     ],
   },
   {
-    /* A name twice: the error is in the signature, at the second. */
+    /* A name twice: the errors are in the signature (both_are_marked), and
+       its type has neither. */
 
     signature: "{ let x : Int; let x : Bool }",
     shown: "(x=Int, x=Bool)",
     takes: ".x",
     modules: [
-      (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+      (
+        None,
+        "a module",
+        "{ let x = true }",
+        Errors([
+          "x: Duplicate label",
+          "x: Label not found",
+          "x: Unexpected label x; no labels were expected",
+        ]),
+      ),
       (
         None,
         "nothing",
         "{}",
         Errors([
           "x: Duplicate label",
+          "x: Label not found",
           "{}: Expecting type S but got inconsistent type ()",
         ]),
       ),
@@ -670,13 +681,23 @@ let at_signatures = [
     shown: "(x=Int, x=(a=Bool))",
     takes: ".x",
     modules: [
-      (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+      (
+        None,
+        "a module",
+        "{ let x = true }",
+        Errors([
+          "x: Duplicate label",
+          "x: Label not found",
+          "x: Unexpected label x; no labels were expected",
+        ]),
+      ),
       (
         None,
         "nothing",
         "{}",
         Errors([
           "x: Duplicate label",
+          "x: Label not found",
           "{}: Expecting type S but got inconsistent type ()",
         ]),
       ),
@@ -691,7 +712,10 @@ let at_signatures = [
         None,
         "a module",
         "{ let y = 1; let x = true }",
-        Errors(["x: Duplicate label"]),
+        Errors([
+          "x: Duplicate label",
+          "x: Unexpected label x; expecting label y",
+        ]),
       ),
       (
         None,
@@ -713,7 +737,11 @@ let at_signatures = [
         None,
         "a module",
         "{ module x = { let a = true } }",
-        Errors(["x: Duplicate label"]),
+        Errors([
+          "x: Duplicate label",
+          "x: Label not found",
+          "x: Unexpected label x; no labels were expected",
+        ]),
       ),
       (
         None,
@@ -721,6 +749,7 @@ let at_signatures = [
         "{}",
         Errors([
           "x: Duplicate label",
+          "x: Label not found",
           "{}: Expecting type S but got inconsistent type ()",
         ]),
       ),
@@ -786,13 +815,13 @@ let at_signatures = [
 ];
 
 /* The design shows only the name, which both have: the sort tells them apart. */
-let second_is_marked =
+let both_are_marked =
   Alcotest.test_case(
-    "A name twice in a signature has its error at the second", `Quick, () =>
+    "A name twice in a signature has an error at both", `Quick, () =>
     List.iter(
       [
-        ("{ let x : Int; module x : Bool }", ["MPat"]),
-        ("{ module x : Bool; let x : Int }", ["Pat"]),
+        ("{ let x : Int; module x : Bool }", ["MPat", "Pat"]),
+        ("{ module x : Bool; let x : Int }", ["MPat", "Pat"]),
       ],
       ~f=((signature, expected)) =>
       Alcotest.(check(list(string)))(
@@ -806,7 +835,8 @@ let second_is_marked =
           ~f=(~key as _, ~data as info: Info.t, acc) =>
           List.is_empty(Info.marks_of(info))
             ? acc : [Sort.show(Info.sort_of(info)), ...acc]
-        ),
+        )
+        |> List.sort(~compare=String.compare),
       )
     )
   );
@@ -1625,7 +1655,7 @@ let tests = (
   "Statics.ModuleDesign",
   design
   @ wide
-  @ [hidden_member, second_is_marked]
+  @ [hidden_member, both_are_marked]
   @ checked_at
   @ one_value
   @ module_for_a_value

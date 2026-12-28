@@ -197,17 +197,17 @@ let rec misfits =
     let labels_misfit = (entries: list(TupleEntry.t(Typ.t))) => {
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, entries);
+      let taken = TupleEntry.take_repeated_labels(entries);
       let unexpected =
         List.concat_map(
-          entries,
+          taken,
           ~f=
             fun
             | Unlabeled(_) => []
             | Labeled(_, l, _) =>
               LabeledTupleStaticsHelpers.check_label(
                 ~expected_labels,
-                /* marked by the type's own statics */
-                ~first_labels=LabeledTupleStaticsHelpers.no_labels,
+                ~is_repeated=false,
                 l,
               )
               |> List.map(~f=mark => (l, mark)),
@@ -217,7 +217,7 @@ let rec misfits =
           ctx,
           ~expected_labels,
           ana,
-          TupleEntry.take_repeated_labels(entries),
+          taken,
         );
       let repeats_only =
         LabeledTupleStaticsHelpers.(
@@ -308,8 +308,6 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
            part: Some((ann, ana)),
          },
        );
-  /* One error per label: a repeated label that is not expected either is
-     marked for that only, as in a tuple (check_label). */
   let m =
     List.fold(labels, ~init=m, ~f=(m, (l, mark)) =>
       StaticsBase.set_marks_label(m, l, [mark])

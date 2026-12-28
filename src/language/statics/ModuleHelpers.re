@@ -510,7 +510,7 @@ let match_signature =
         | Grammar.Labeled(_, l, export) =>
           switch (
             LabeledTupleStaticsHelpers.(
-              check_label(~expected_labels, ~first_labels=no_labels, l)
+              check_label(~expected_labels, ~is_repeated=false, l)
             )
           ) {
           | [] => None

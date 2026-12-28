@@ -65,7 +65,6 @@ let read = (~source=?, e: Exp.t): said => {
     };
   let at = (e: Exp.t, said: Types.said) =>
     switch (said) {
-    | More(_)
     | Type(_) => ()
     | Missing => note(() => "no type for " ++ Types.text(e))
     | Types(ts) =>
