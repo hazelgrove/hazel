@@ -73,3 +73,11 @@ At 42 all 163 Format reading and PrettyPrint tests passed, including the corpus.
 I found no dropped repair, duplicated rule or further weakening against aeebfd224a. The new search tries the first item without a count before omitting it. At nine columns 10,000 integers now show `[0, …]`. The all-omitted check still runs on 10,000 records. The string law adds 100 draws. The lower TypingWork interface already matches.
 
 At 42 all 308 Abbreviate, AbbreviateCuts and TypForms tests passed, as did PerfBudgets 0 separately. At 13587 the value-width law passed 4,000 full draws, including 2,312 partial cuts.
+
+## #3585 on #3577 · row-upper dea12d4352
+
+**Fewer actual joins are required.** For a short input such as `x`, reading one piece cannot expose a broken join. The lower Test_ParserPieces.re:134–197 redrew up to 200 times to get a cut on every case. Lines 308–337 count uncut texts too. Quick runs need no cut (QuickAndSlow.re:77–90). Full expression programs now require 10 cuts among 30 instead of 20 cut examples. Quick module bodies also drop from fuel 2 to 1 for both expressions and types (287–301,1316–1322). These changes are in the round. The comparison itself is stronger, including selections and owed spaces.
+
+I found no lost repair or duplicate rule against f24726579e. The pending-stack shortcut stays out. The lower splice transfers a probed hole to the first operand. The `a¦b ; c ` insertion used holes_first in the first join too, through same_pieces. The operators test includes the duplicate space example. The `^x::^x ` edit stays unexcused. The corpus compares file typing with Menhir before accepting a probe's typed weave.
+
+All 152 pieces, known exceptions and MenhirCorpus tests passed at 42. Actual cuts were 163/220 token streams, 90/300 derivations, 122/180 module streams and 20/30 printed expressions. At 13585 cases 46–51 passed, including 400 paste positions and 120 multiline cases.
