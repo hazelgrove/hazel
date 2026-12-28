@@ -27,6 +27,8 @@ let prepare =
     (as_shown ? Typ.as_shown(shown) : shown)
     |> Typ.cut_to_show
     |> Typ.forget_tokens;
+  /* [finish] knows the parentheses added for grouping by their ids, which
+     [written] lacks. So ids are made distinct before any are added. */
   let (written, _) =
     (
       settings.hide_fixpoints
@@ -39,15 +41,14 @@ let prepare =
         : typ
     )
     |> Typ.uniquify_ids;
-  let (typ, _) =
+  let typ =
     written
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,
          ~show_ascriptions=settings.show_ascriptions,
        )
-    |> PadIds.pad_typ_ids
-    |> Typ.uniquify_ids;
+    |> PadIds.pad_typ_ids;
   {
     typ,
     written,
