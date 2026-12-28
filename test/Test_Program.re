@@ -134,6 +134,16 @@ let editing = {
       /* Projecting without a target, moving past an edge, etc. are
          possible in these histories. Only the key's own refusal fits. */
       switch (a, e) {
+      | (Paste(text), CantPaste)
+      | (Insert(text), Cant_insert)
+          when
+            String.contains(text, '\n')
+            && Zipper.within_string_or_label(z)
+            && !ProjectorPerform.can_newline_in_string(z) =>
+        /* A multiline insertion needs a text projector. A label or a
+           non-expression literal cannot take one. */
+        QuickAndSlow.reach(refused);
+        z;
       | (Project(_), Cant_project)
       | (Select(_), Cant_select)
       | (Move(_), Cant_move)
@@ -146,9 +156,10 @@ let editing = {
         z;
       | _ =>
         QCheck.Test.fail_reportf(
-          "%s: %s",
+          "%s: %s in %s",
           Action.show(a),
           Action.Failure.show(e),
+          Test_Editing.printer(z),
         )
       }
     };
@@ -498,6 +509,58 @@ let comment_at_cut = () => {
   );
 };
 
+/* A line break in a string can open a text projector only when the
+   literal is an expression. Check both sides of the refusal guard. */
+let multiline = () => {
+  let insert = (src, action) => {
+    let z = Test_Editing.parse_with_caret(src);
+    let p = Program.divide(~root=Exp, Program.whole(z));
+    let c = Option.value_exn(Program.active(p));
+    let run = Test_Editing.perform_one(~settings=F.settings, action, _);
+    let result = ref(None);
+    let edited =
+      Program.edit(
+        c,
+        at => {
+          let answer = run(at);
+          result := Some(answer);
+          Result.ok(answer) |> Option.value(~default=at);
+        },
+        p,
+      );
+    switch (action, run(z), result^) {
+    | (_, Ok(w), Some(Ok(actual))) =>
+      check(actual, edited);
+      Alcotest.(check(string))(
+        "the new literal",
+        Test_Editing.printer(w),
+        Test_Editing.printer(actual),
+      );
+      !String.equal(Test_Editing.printer(z), Test_Editing.printer(w));
+    | (Paste(_), Error(CantPaste), Some(Error(CantPaste)))
+    | (Insert(_), Error(Cant_insert), Some(Error(Cant_insert))) =>
+      check(z, edited);
+      false;
+    | _ => Alcotest.fail(src)
+    };
+  };
+  List.iter(
+    [Action.Paste("#note#\n\n"), Insert("\n")],
+    ~f=a => {
+      Alcotest.(check(bool))(
+        "pattern",
+        false,
+        insert("let \"¦\" = 1 in 0", a),
+      );
+      Alcotest.(check(bool))(
+        "expression",
+        true,
+        insert("let x = \"¦\" in x", a),
+      );
+    },
+  );
+};
+
 let tests = (
   "Program cells",
   partition
@@ -506,6 +569,7 @@ let tests = (
   @ editing
   @ elsewhere
   @ [
+    Alcotest.test_case("newline in a literal", `Quick, multiline),
     Alcotest.test_case("type in a comment at a cut", `Quick, comment_at_cut),
   ],
 );
