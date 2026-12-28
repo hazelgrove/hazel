@@ -421,7 +421,10 @@ and at_unknown_args = (scope, ctx: Ctx.t, ty: Typ.t): Typ.t => {
 };
 
 let kind_of_typ = (~known=?, ctx: Ctx.t, ty: Typ.t): TypKind.t =>
-  Lazy.force(judge(new_scope(~known?, ~forms=Typ.normal_forms_in(ctx), ()), ctx, ty).kind);
+  Lazy.force(
+    judge(new_scope(~known?, ~forms=Typ.normal_forms_in(ctx), ()), ctx, ty).
+      kind,
+  );
 
 /* Only the outer judgement reports the entry. A projection in its
    operand or in the type it selects has an inspector of its own. */

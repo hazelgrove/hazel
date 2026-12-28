@@ -45,10 +45,10 @@
      TypDeferral.expand, MatchedTyp, ConstructorStaticsHelpers. A step can still
      go through a whole type, by one of those above: beta, unfold and unroll
      substitute, expand looks for the names in the arguments, and taking an
-     entry of a recursive tuple type normalizes it (Typ.pick_entries). Who
-     reduces many types in one ctx passes on what that found
-     (Typ.normal_forms). The kind of an application is no such thing: it takes
-     those of all its arguments.
+     entry of a recursive tuple type can normalize its definition
+     (Typ.refers_to). Kind checking and elaboration share what they find
+     for each type scope (Typ.normal_forms_in). Finding the kind of an
+     application also takes the kinds of all its arguments.
    - Written text, on purpose place by place, as each place has ids or a name of
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
      show_vars_in, written_apart (which passes over a type that names no

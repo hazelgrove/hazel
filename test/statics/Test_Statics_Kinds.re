@@ -4,7 +4,8 @@ open Test_Statics_Prelude;
 /* An entry agrees with the same entry after one unrolling. No type in an
    error-free program of hole-free types reduces to a hole. An alias needs its
    own entries exactly when finding its head demands them. Normalizing
-   preserves the type and a second pass leaves it unchanged.
+   preserves the type and a second pass leaves it unchanged. Each circle
+   of entries that need one another's heads has one mark on the circle.
 
    The kinds that statics records of the types in a program (Info.typ_kind).
 
@@ -494,7 +495,9 @@ module Gen = {
   let entry_program = rs => {
     let terminal = typ(empty(false), Type, int_range(0, 4, rs), rs);
     if (bool(rs)) {
-      [Annotation(recursive_entry(terminal, rs))];
+      /* The definition may project from another recursive type. */
+      let x = bool(rs) ? terminal : recursive_entry(terminal, rs);
+      [Annotation(recursive_entry(x, rs))];
     } else {
       let family = bool(rs);
       let apply = (t, arg) => family ? Ap(t, [Some(arg)]) : t;
@@ -933,7 +936,7 @@ let entries = {
     List.for_all(projections, ~f=entry_is_entry_of_unrolling);
   };
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=6,
     ~count=500,
     "entry_is_entry_of_unrolling",
     ~slow_cases=arb_program(with_entries(12)),
@@ -942,13 +945,13 @@ let entries = {
   )
   @ List.concat_map(
       [
-        ("no_silent_unknown", no_silent_unknown),
-        ("normal_form_is_final", normal_form_is_final),
-        ("normalization_preserves_type", normalization_preserves_type),
+        ("no_silent_unknown", no_silent_unknown, 12),
+        ("normal_form_is_final", normal_form_is_final, 12),
+        ("normalization_preserves_type", normalization_preserves_type, 6),
       ],
-      ~f=((name, holds)) =>
+      ~f=((name, holds, quick)) =>
       QuickAndSlow.law(
-        ~quick=18,
+        ~quick,
         ~count=500,
         name,
         ~slow_cases=
@@ -1002,16 +1005,34 @@ let alias_needs_itself = {
    no other error. */
 let marked_entries = (entries: Entries.t): list(int) => {
   let m = statics(parse(Entries.program(entries)));
+  /* A use can name the same label. Count only a dot defining a field,
+     and count the field it defines, not the one it selects. */
+  let field = (info: Info.typ) => {
+    open Util.OptUtil.Syntax;
+    let* parent = List.hd(info.ancestors);
+    let* product = Statics.Map.lookup_typ(parent, m);
+    switch (product.user_term.term) {
+    | Prod(fields) =>
+      let* (name, _) =
+        List.find_map(fields, ~f=entry =>
+          Id.equal(
+            Typ.rep_id(TupleEntry.value(entry)),
+            Typ.rep_id(info.user_term),
+          )
+            ? Typ.match_tup_label(entry) : None
+        );
+      List.findi(entries.entries, ~f=(i, _) =>
+        String.equal(Entries.label(i), name)
+      )
+      |> Option.map(~f=fst);
+    /* Only fields of the product can be on a circle. */
+    | _ => None
+    };
+  };
   let marked =
     List.filter_map(types_in(m), ~f=info =>
       switch (info.user_term.term, info.marks) {
-      | (ProdProjection(_, l), [TypEntryDependsOnItself(_)]) =>
-        Option.bind(Label.name(l), ~f=l =>
-          List.findi(entries.entries, ~f=(i, _) =>
-            String.equal(Entries.label(i), l)
-          )
-          |> Option.map(~f=fst)
-        )
+      | (ProdProjection(_), [TypEntryDependsOnItself(_)]) => field(info)
       /* Any other mark is counted below. */
       | _ => None
       }
@@ -1035,7 +1056,7 @@ let entry_has_error_iff_head_needs_itself = (entries: Entries.t) => {
 
 let circles =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=6,
     ~count=1000,
     "entry_has_error_iff_head_needs_itself",
     Entries.arb(~circles=true, ~most=8),

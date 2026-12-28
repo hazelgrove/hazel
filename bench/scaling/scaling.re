@@ -192,7 +192,11 @@ let known: list(exception_) = {
     hold(4., Statics, ["mutual entries"]),
     /* Each dot offers all n fields. The kinds at those dots used to
        open the recursive type again for every field. */
-    hold(2., Statics, ["circle of entries", "circle with growing arguments"]),
+    hold(
+      2.,
+      Statics,
+      ["circle of entries", "circle with growing arguments"],
+    ),
     /* Statics judges the type at each level (Kinding.recursive_body), and there
        the head of `T.x` goes through every level around it. */
     hold(3., Statics, ["nested mistakes"]),

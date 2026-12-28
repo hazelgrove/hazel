@@ -640,12 +640,19 @@ knowing that same head. So `type A = A.b` fails at the definition and
 `type A = (a=A.a)` fails at the projection. In `type A = (a=[A.a])`, the
 list already gives the entry a head.
 
-`Typ.pick_entries` opens the recursive binder to see the tuple. It follows
-a demand for a field in that scope, keeping the labels whose heads are
-still needed. Repeating a pending label is a cycle even at growing arguments.
-Under a constructor, the entry can instead refer to itself through a fresh
-recursive binder. This keeps `T.a` finite for `type T = (a=(T.a,T.a))`.
-An extension exposes the fields without demanding their heads.
+`Typ.open_type` gives the recursive type its own name and parameters.
+`Typ.resolve_entry` finds each field's head once in that scope. It follows
+only the projections needed for that head. Repeating a pending path is a
+cycle even at growing arguments. Statics marks one projection on each
+cycle. An extension exposes the fields without demanding their heads.
+
+A field that refers back to itself below a constructor stays a projection.
+For `type T = (a=(T.a,T.a))`, the normal form of the entry is still `T.a`
+with the name expanded. Unrolling it once gives the pair. Other projections
+reduce to their definitions, even when the definition selects a field of
+another recursive type. Kind checking and elaboration share the results
+for each type scope through `Typ.normal_forms_in`. In particular, offering
+all the labels at each dot can reuse the heads found at previous dots.
 
 The meet of two tuples lines their entries up by what each says of its label
 (`TupleEntry.line_up_all`), and then meets their types as any others. An entry
@@ -775,9 +782,12 @@ Focused coverage lives in:
 - `test/statics/Test_Statics_Kinds.re` checks that taking an entry commutes
   with unrolling, that reduction of an error-free, hole-free type introduces
   no unknown, and that an alias has the entry error exactly when finding its
-  head demands its own entries. The generator covers aliases, modules and type
-  functions. It leaves out proof types. `Test_Statics_Marks.re` checks that a
-  wrong type keeps its marks in a larger type.
+  head demands its own entries. Normalization preserves the type and a
+  second pass leaves it unchanged. Random chains and circles check for one
+  mark per head cycle, on a field of that cycle. The generator covers aliases,
+  modules and type functions. It leaves out proof types.
+  `Test_Statics_Marks.re` checks that a wrong type keeps its marks in a
+  larger type.
 - `test/statics/Test_Statics_ParameterizedTypes.re` for kind errors,
   multi-arg applications, arity mismatches, constructor elaboration, and
   curried `abs` aliases.

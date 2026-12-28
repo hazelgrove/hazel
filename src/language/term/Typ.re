@@ -4032,7 +4032,7 @@ let rec weak_head_normalize =
                 switch (term_of(definition)) {
                 | ProdProjection(_) => go_in(definition)
                 | _ => definition
-                }
+                };
               | Reduced => go_in(defined(found))
               }
             /* What its head is, it is at any arguments. */
@@ -5314,7 +5314,8 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
           && List.is_empty(TPat.duplicate_binders(bs));
         };
         if (List.equal(TyVar.equal, ns1, ns2)
-            || named(tp1, ns1) && named(tp2, ns2)) {
+            || named(tp1, ns1)
+            && named(tp2, ns2)) {
           switch (shared_binders(ctx, tp1, x, tp2, y)) {
           | Some((tp, x, y)) =>
             go_under(TPat.tyvars_of(tp), bind_apart(ctx, tp), x, y)
@@ -6686,8 +6687,10 @@ and meet_terms =
   let of_entries = (call1: recursive_spine, call2: recursive_spine) => {
     let is_one =
       List.equal(String.equal, key_of(call1.path), key_of(call2.path))
-      && (same(call1.head, call2.head)
-          || equal_up_to_aliases(ctx, call1.head, call2.head));
+      && (
+        same(call1.head, call2.head)
+        || equal_up_to_aliases(ctx, call1.head, call2.head)
+      );
     switch (
       is_one
         ? part_of_args(call1.head, call2.head, call1.args, call2.args) : None
