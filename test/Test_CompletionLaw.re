@@ -76,13 +76,16 @@ let settled = (~root, result: CanonicalCompletion.completion_result) => {
   && Segment.same_pieces(result.completed_seg, again.completed_seg);
 };
 
-/* the completion kept per item against the whole segment's: the terms read
-   after them, and which shards of which tiles were there. Left open, as the
-   term shows neither: the ids of the grout each run mints, and on which side
-   of a space or line break a restored word goes */
-let completion = (~root: Sort.t, source: Segment.t): list(string) => {
-  let items = CanonicalCompletion.complete_items(~sort=root, source);
-  let whole = CanonicalCompletion.complete_segment_deep(~sort=root, source);
+/* The item pass gives the whole preview, with the same term, ordered
+   insertions and records keyed by the tiles they describe. */
+let agrees_with_whole =
+    (
+      ~root: Sort.t,
+      source: Segment.t,
+      items: CanonicalCompletion.completion_result,
+    )
+    : list(string) => {
+  let whole = Test_CompletionItems.whole_preview(~sort=root, source);
   let text = Printer.of_segment(~holes="?", ~concave_holes="~");
   let differ = why => [
     why
@@ -97,6 +100,15 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
           term(~root, items),
         )) {
     differ("read otherwise");
+  } else if (!
+               Test_CompletionItems.same_preview(
+                 source,
+                 whole.completed_seg,
+                 items.completed_seg,
+               )) {
+    differ("different completed pieces or source IDs");
+  } else if (!Poly.equal(items.insertions, whole.insertions)) {
+    differ("different chips, anchors or holes");
   } else if (!settled(~root, items)) {
     differ("completion left a second pass work to do");
   } else if (!supplied_semis_marked(source, items)) {
@@ -114,6 +126,13 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
         );
   };
 };
+
+let completion = (~root, source) =>
+  agrees_with_whole(
+    ~root,
+    source,
+    CanonicalCompletion.complete_items(~sort=root, source),
+  );
 
 /* ---- the law, on programs with a delimiter or two deleted ---- */
 
@@ -677,13 +696,13 @@ module Session = {
       MakeTerm.semantic_source(z),
     );
 
-  let finished = (r, ~root): Segment.t =>
-    CorpusUtil.seg_of(~root, Broken.text(Broken.program(r, ~root)));
+  let finished = (~short, r, ~root): Segment.t =>
+    CorpusUtil.seg_of(~root, Broken.text(Broken.program(~short, r, ~root)));
   /* or a module with unfinished members, whose completion reads what follows
      them */
-  let any = (r, ~root): Segment.t =>
+  let any = (~short, r, ~root): Segment.t =>
     if (Broken.int(r, 2) == 0) {
-      finished(r, ~root);
+      finished(~short, r, ~root);
     } else {
       let (_, tokens, gone) =
         unfinished_members(~root, Broken.int(r, 0xffffff));
@@ -694,21 +713,25 @@ module Session = {
      key so that coming back to an earlier version can hit the cache. */
   let cached = (~root, source) => {
     let warm = CanonicalCompletion.complete_items(~sort=root, source);
-    () => cold_difference(~root, source, warm);
+    () =>
+      cold_difference(~root, source, warm)
+      @ agrees_with_whole(~root, source, warm);
   };
 
   /* The first difference after any key, with the edit that led to it. */
   let run =
       (
         ~observe: (~root: Sort.t, Segment.t, unit) => list(string),
-        ~program: (Stdlib.Random.State.t, ~root: Sort.t) => Segment.t,
+        ~program:
+           (~short: bool, Stdlib.Random.State.t, ~root: Sort.t) => Segment.t,
+        ~short,
         ~root: Sort.t,
         ~steps: int,
         seed: int,
       )
       : option(string) => {
     let r = Stdlib.Random.State.make([|seed|]);
-    let z = Zipper.unzip(program(r, ~root));
+    let z = Zipper.unzip(program(~short, r, ~root));
     let checks = ref([]);
     ignore(
       CanonicalCompletion.complete_items(
@@ -773,10 +796,9 @@ module Session = {
   };
 };
 
-/* in a program with several broken places the whole reading of one depends on
-   the others, which are other items: so one edit of a finished program */
+/* One edit of a finished program must agree with a whole preview at each key. */
 let one_edit_law =
-  holds(
+  sized(
     ~aims=Session.aims,
     ~quick=2,
     ~count=3000,
@@ -790,13 +812,15 @@ let one_edit_law =
       ),
     "completion by items is completion, after each key of an edit",
   );
+/* Five edits, also starting unfinished, agree at every key with a
+   cold cache and with the whole preview. */
 let kept_law =
-  holds(
+  sized(
     ~aims=Session.aims,
     ~quick=1,
     ~count=1500,
     ~differs=Session.(run(~observe=cached, ~program=any, ~steps=5)),
-    "what completion keeps is what it computes from nothing",
+    "warm completion agrees with cold and whole completion after each key",
   );
 
 /* ---- the members of a module, some unfinished ---- */
@@ -1687,6 +1711,30 @@ let opener_line = () => {
   );
 };
 
+/* The zipper owes a space before 2. A preview cannot spend it. Accepting
+   completion removes the hole and gives back exactly that space. */
+let reserved_space = () => {
+  let root = Sort.Exp;
+  let z = Zipper.unzip(typed(~root, "2"));
+  let at = Action.Move(Point(Util.Point.mk(~row=0, ~col=0), None));
+  let keys = Test_Editing.string_to_ltr_actions("type T ");
+  let z =
+    List.fold([at, ...keys], ~init=z, ~f=(z, k) =>
+      Session.act(~root, z, k)
+    );
+  let source = MakeTerm.semantic_source(z);
+  let show = Printer.of_segment(~holes="?", ~concave_holes="~");
+  let preview = CanonicalCompletion.complete_items(~sort=root, source);
+  check(string, "preview", "type T=?in2", show(preview.completed_seg));
+  check(
+    string,
+    "accepted",
+    "type T=?in 2",
+    show(CanonicalCompletion.materialize_all(~sort=root, source)),
+  );
+  check(list(string), "the previews agree", [], completion(~root, source));
+};
+
 /* A chain with a missing operand gets one separator at its end.
    Its ID is the same on either side of a cut. */
 let chain_separator = () =>
@@ -1822,6 +1870,7 @@ let tests = (
       `Quick,
       opener_line,
     ),
+    test_case("only Tab redeems a reserved space", `Quick, reserved_space),
     test_case("separator belongs to the chain", `Quick, chain_separator),
     test_case("end between line breaks", `Quick, end_between_lines),
     test_case("end a member once", `Quick, unfinished_beside),
