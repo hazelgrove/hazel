@@ -712,9 +712,15 @@ let history_posts =
             };
             full := false;
           | Change(_, _) =>
+            let prev =
+              switch (prev) {
+              | Some(Resume(n)) => Some(n)
+              | None
+              | Some(Samples(_)) => None
+              };
             if (! full^ && !Option.equal(Int.equal, cache^, prev)) {
               QCheck.Test.fail_report("lost the restored cell's cache");
-            }
+            };
           };
           last := Some(request.request_id);
         /* A single Scratch cell is the only input to these runs. */

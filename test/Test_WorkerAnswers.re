@@ -535,6 +535,20 @@ let undo_change = (n, speed) =>
       n,
     )
   );
+let undo_twice = (n, speed) =>
+  test_case("undo two digits among " ++ Int.to_string(n), speed, () =>
+    budget(
+      ~edits=[
+        (Test_Undo.insert("1"), "1", 0),
+        (Test_Undo.insert("2"), "12", 0),
+        (Test_Undo.undo, "1", 0),
+        (Test_Undo.undo, "", 0),
+      ],
+      "twice",
+      `Changed,
+      n,
+    )
+  );
 let add_element = (~at=1, n, speed) =>
   test_case(Printf.sprintf("insert after %d of %d", at, n), speed, () =>
     budget(
@@ -549,7 +563,12 @@ let add_element = (~at=1, n, speed) =>
   );
 let quick = (
   "Worker reply",
-  [smallest, undo_change(2, `Quick), add_element(2, `Quick)],
+  [
+    smallest,
+    undo_change(2, `Quick),
+    add_element(2, `Quick),
+    undo_twice(4, `Quick),
+  ],
 );
 let tests = (
   "Worker answers",
@@ -581,5 +600,6 @@ let tests = (
       Alcotest.test_case("signature member " ++ Int.to_string(n), `Quick, () =>
         budget("signature member", `SignatureMember, n)
       )
-    ),
+    )
+  @ [undo_twice(4, `Quick), undo_twice(512, `Slow)],
 );

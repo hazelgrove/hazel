@@ -41,10 +41,17 @@ type update =
   | Load(Segment.t)
   | Change(int, EditIdentity.edit);
 
+/* An older history entry may have no live evaluation cache. Both
+   endpoints can still know a more recent result for sample differences. */
+[@deriving sexp]
+type base =
+  | Resume(int)
+  | Samples(int);
+
 [@deriving sexp]
 type posted = {
   request_id: int,
-  batch: list((string, (input(update), option(int)))),
+  batch: list((string, (input(update), option(base)))),
 };
 
 type prepared = {
@@ -189,10 +196,33 @@ let empty = {
 /* A result can be in transit when the next edit leaves the page. Keep
    the cache the page used, plus at most one newer, unconfirmed result.
    Each request selects one on both sides before another can finish. */
-let select = (caches, key, matches) => {
-  let found = Option.bind(Map.find(caches^, key), ~f=List.find(~f=matches));
+let choose = (known, prev) =>
+  switch (List.find(known, ~f=((_, old)) => phys_equal(old.incr, prev))) {
+  | Some((n, _)) => Some(Resume(n))
+  | None =>
+    switch (
+      List.find(known, ~f=((_, old)) => !Id.Map.is_empty(old.captures))
+    ) {
+    | Some((n, _)) => Some(Samples(n))
+    | None => None
+    }
+  };
+
+let select = (caches, key, base) => {
+  let found =
+    switch (base) {
+    | None => None
+    | Some(Resume(n) | Samples(n)) =>
+      Option.bind(
+        Map.find(caches^, key),
+        ~f=List.find(~f=((r, _)) => r == n),
+      )
+    };
   caches := Map.set(caches^, ~key, ~data=Option.to_list(found));
-  found;
+  switch (base, found) {
+  | (Some(Resume(_)), Some((_, old))) => old.incr
+  | _ => IncrEval.empty
+  };
 };
 
 let finished = (copies, revision, response) => {
@@ -439,9 +469,8 @@ let post = (copies, { request_id, batch }: t) => {
     List.map(
       batch,
       ~f=((key, { input, prev, _ }: value)) => {
-        let cache =
-          select(caches, key, ((_, old)) => phys_equal(old.incr, prev))
-          |> Option.map(~f=fst);
+        let cache = choose(Map.find_multi(caches^, key), prev);
+        ignore(select(caches, key, cache));
         let program =
           switch (input.program) {
           | Stitched(term) =>
@@ -491,13 +520,7 @@ let receive = (copies, { request_id, batch }: posted) => {
     List.map(
       batch,
       ~f=((key, (input, cache))) => {
-        let prev =
-          select(caches, key, ((revision, _)) =>
-            Option.equal(Int.equal, Some(revision), cache)
-          )
-          |> Option.value_map(~default=IncrEval.empty, ~f=((_, old)) =>
-               old.incr
-             );
+        let prev = select(caches, key, cache);
         let%map program =
           switch (input.program) {
           | Stitched(term) =>
