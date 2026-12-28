@@ -812,7 +812,9 @@ let evaluator_law = {
     p => {
       let v = inspect(p.written, p.arms);
       switch (v.missing) {
-      | Some(_) => true
+      | Some(_) =>
+        /* A spurious mark would skip evaluation even with a wildcard. */
+        List.exists(values(p.ty), ~f=x => !covered(~holes=true, p.arms, x))
       | None =>
         QuickAndSlow.reach(accepted);
         if (!List.is_empty(v.redundant)) {
