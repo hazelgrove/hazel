@@ -1,0 +1,11 @@
+patch('slots37=[],memo37=[],zSeed37=null,','slots37=[],memo37=[],zSeed37=null,ownerState37={size:bO,tree:null},')
+patch('var val;globalThis.__config37=o;', '''var val;globalThis.__config37=o;
+if(globalThis.__lane37===1)globalThis.__updatesByOwner37=new Map();''')
+patch('if(memo37[c])memo37[c].out=step37;', '''if(memo37[c])memo37[c].out=step37;
+if(globalThis.__lane37===1&&globalThis.__root37)globalThis.__updatesByOwner37.set(c,{state:ownerState37,ops:memo37[c]?.ops});''')
+patch('function diagnosticRoot37(map){',Path('../ordered/order.js').read_text()+'function diagnosticRoot37(map){')
+patch('?diagnosticRoot37(g):null','?orderRoot37(g,diagnosticRoot37(g)):null')
+patch('if(check37[0]!==m[4]||check37[1]!==m[5]||','''const bag37=xs=>{const ids=[];for(;xs;xs=xs[2])ids.push(aL(0,xs[1]));return JSON.stringify(ids.sort())};
+        if(bag37(check37[0])!==bag37(m[4])||check37[1]!==m[5]||''')
+patch('throw Error("diagnostic root disagreement")','throw Error("diagnostic root disagreement "+JSON.stringify([JSON.parse(bag37(check37[0])).length,JSON.parse(bag37(m[4])).length,globalThis.__traffic37,globalThis.__updatesByOwner37.size]))')
+patch('!XD(aS4(m[3]),m[4])','!XD(aS4(m[3]),check37[0])')

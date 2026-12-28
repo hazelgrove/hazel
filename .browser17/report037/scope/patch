@@ -1,0 +1,48 @@
+# Flat fixed-layout audit. Only the second binder may be edited.
+patch('var val;globalThis.__config37=o;', '''var val;globalThis.__config37=o;
+if(globalThis.__lane37===1)globalThis.__scopeCounts37={steps:0,finishes:0,puts:0,sites:[],cuts:0};''')
+patch('C(a,b,c){if(aF(c,0))var','''C(a,b,c){if(globalThis.__lane37===1){
+ const counts=globalThis.__scopeCounts37??={steps:0,finishes:0,puts:0,sites:[],cuts:0};counts.steps++;if(counts.steps<=8)counts.sites.push(c)
+}
+if(aF(c,0))var''')
+patch('finishBody37=function(ct){','''finishBody37=function(ct){
+ if(globalThis.__lane37===1&&globalThis.__scopeCounts37)globalThis.__scopeCounts37.finishes++;''')
+patch('if(globalThis.__cut37 && c<bO-1 && bO>1 && old37 && memo37[c] &&','''if(globalThis.__lane37===1 && c<bO-1 && bO>1 && old37 && memo37[c] &&''')
+patch('XD(old37.args[5],n) && XD(old37.args[8],p[1])','XD(old37.args[5],n) && (c===1 || XD(old37.args[8],p[1]))')
+patch('globalThis.__cuts37++;','globalThis.__cuts37++;globalThis.__scopeCounts37.cuts++;')
+patch('bRe(z,a);$d(b,function(a,b){return bRe(N(A,a)[1+a],b)});D(0);','''if(b.length!==A.length)throw Error('layout change');
+globalThis.__scopeCounts37.puts++;
+bRe(A[2],b[2]);D(0);''')
+patch('if(false){\n  for(var pair37 of updates37)', '''if(c>1&&memo37[c]){
+  const changed=updates37.get(1);
+  if(changed&&memo37[c].deps.has(changed[1][1]))i=aji(i,changed)
+}
+if(false){
+  for(var pair37 of updates37)''')
+patch('frame37={ctx:i,root:c?', 'frame37={slot:c,handles:handles37,first:roots37[0],ctx:i,root:c?')
+patch('if(cell)frame.refs.add(cell);','''if(frame.slot>1&&(!cell||cell===frame.handles[0]||cell===frame.handles[1])){
+  var candidate=a$f(frame.handles[1],aRc);
+  if(candidate[1]===key)cell=frame.handles[1];
+  else{
+    var base=frame.first;
+    for(var j=0;j<9&&base;j++)base=base[h>>>j&1];
+    cell=base&&base.get(key)
+  }
+}
+if(cell)frame.refs.add(cell);''')
+patch('function saveAudit37(a,g,l,m,lane37){','''function saveAudit37(a,g,l,m,lane37){
+  const scopeCounts=lane37===1?globalThis.__scopeCounts37:null;''')
+patch('return {sameSet37,clean37,withoutPayload:', '''if(scopeCounts){
+    let mismatches=0,total=0;
+    L(n5,function(id,item,acc){
+      if(item[0]!==1)return acc;
+      const rhs=bi(id,ref37[3]);
+      if(!rhs||rhs[1][0]!==1)return acc;
+      const before=item[1][4],after=rhs[1][1][4];
+      total++;
+      if(['a','a0','ax'].some(name=>!XD(list37(before,name),list37(after,name))))mismatches++;
+      return acc
+    },m[3],0);
+    scopeCounts.contexts=[mismatches,total]
+  }
+  return {scopeCounts,sameSet37,clean37,withoutPayload:''')

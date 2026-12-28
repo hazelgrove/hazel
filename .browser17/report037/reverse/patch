@@ -1,0 +1,20 @@
+patch('function\nc0d(e,d){var',Path('../reverse/index.js').read_text()+'''function
+c0d(e,d){
+ const index=byMap37.get(e);
+ if(index){
+   const answer=occurrences37(index,d);
+   index.checks.push([d,answer]);return answer
+ }
+ var''')
+patch('version37=null,site37=f,','version37=null,reverseSession37={binders:[]},site37=f,')
+patch('globalThis.__version37=version37;', '''globalThis.__version37=version37;
+  globalThis.__indexSession37=reverseSession37;
+  if(c<2)reverseSession37.binders[c]=value37[2];
+  if(reverseSession37.reverse){
+    for(const rec of [old37,memo37[c]])for(const op of rec.ops)
+      for(let ids=op[0];ids;ids=ids[2])globalThis.__dirtyIds37.add(ids[1])
+  }''')
+patch('var val;globalThis.__config37=o;', '''var val;globalThis.__config37=o;
+if(globalThis.__lane37===1){globalThis.__dirtyIds37=new Set();globalThis.__indexSession37=null}''')
+patch('})(),q=By(d),t437=performance.now();','''})(),q=By(d),indexWork37=globalThis.__lane37===1&&globalThis.__indexSession37?updateIndex37(c[3],globalThis.__indexSession37):0,t437=performance.now();''')
+patch('return {scopeCounts,sameSet37,','return {reverse:lane37===1?auditIndex37(m[3],ref37[3]):null,scopeCounts,sameSet37,')

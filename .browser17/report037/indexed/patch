@@ -1,0 +1,25 @@
+# The generator guarantees edits only at the second top-level binder.
+# Verify the contract after the result and outside the work counts.
+patch('bN=u,bM=0;', '''bounded37=globalThis.__lane37===1&&globalThis.__root37,
+fixed37=bounded37&&globalThis.__spine37,
+skipInput37=fixed37&&fixed37.key===tailKey37,
+found37=0,bN=u,bM=0;''')
+patch('bN=iz;bM=iC;if(fast37)break','''bN=iz;bM=iC;found37++;
+if(skipInput37&&found37===2)break;
+if(fast37)break''')
+patch('bO=fast37?prevTail37.size:aT.length-1,pp=', 'bO=skipInput37?fixed37.size:fast37?prevTail37.size:aT.length-1,pp=')
+patch('aV=[0,s,bP,E,Y,i];aym[1]', '''aV=[0,s,bP,E,Y,i];
+if(bounded37&&globalThis.__scopeCounts37){
+  globalThis.__scopeCounts37.discovered=found37;
+  if(skipInput37){
+     const saved=fixed37,input=aT,rest=bN,seed=aV;
+     globalThis.__assertions37.push(function(){
+       return input.length===3 && !!XD(saved.seed,seed) && !!XD(saved.first,input[1]) &&
+         !!XD(saved.id,input[2][1]) && !!XD(saved.rhs,input[2][3]) && !!XD(saved.after,rest)
+     });
+  }else if(found37>2){
+     globalThis.__spine37={size:bO,key:tailKey37,seed:aV,first:aT[1],id:aT[2][1],rhs:aT[2][3],after:iW(iW(u)[1][3])[1][3]}
+  }
+}
+aym[1]''')
+patch("if(b.length!==A.length)throw Error('layout change');","if(b.length!==3)throw Error('missing indexed update');")

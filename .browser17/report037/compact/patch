@@ -1,0 +1,31 @@
+patch('var todo=[],result=visit37(s,b,c,bP,e,f,g,u,i);','''var todo=[],result=visit37(s,b,c,bP,e,f,g,u,i),record37=null;
+  if(globalThis.__diag37&&globalThis.__root37&&result.next37&&result.next37[6]){
+    record37={src:u,lets:[],args:null};
+    globalThis.__candidate37=record37;
+  }''')
+patch('todo.push(result.finish37);','''todo.push(result.finish37);
+    if(record37){
+      record37.args=result.next37;
+      if(!result.next37[6])globalThis.__writes37=new Map()
+    }''')
+patch('if(todo.length&&globalThis.__diag37){','''if(record37){
+     record37.body=result;
+     var map37=result[3],ops37=[],writes37=globalThis.__writes37;
+     globalThis.__writes37=null;
+     while(map37!==record37.args[8]&&writes37&&writes37.has(map37)){
+        const [parent,ids,item]=writes37.get(map37);
+        ops37.push([ids,item]);map37=parent
+     }
+     record37.ops=ops37.reverse();
+     record37.complete=map37===record37.args[8];
+  }
+  if(todo.length&&globalThis.__diag37){''')
+patch('while(todo.length)result=todo.pop()(result);\n p.finish', '''while(todo.length){
+   result=todo.pop()(result);
+   if(record37)record37.lets.push(result[1])
+ }
+ if(record37)record37.full=result;
+ p.finish''')
+patch('function saveAudit37(a,g,l,m,lane37){',Path('../compact/kernel.js').read_text()+'''function saveAudit37(a,g,l,m,lane37){
+ const captured37=lane37===1?globalThis.__candidate37:null;''')
+patch('return {sameSet37,clean37,withoutPayload:', '''return {compact:captured37?probeCompact37(captured37):null,sameSet37,clean37,withoutPayload:''')

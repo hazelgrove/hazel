@@ -1,0 +1,22 @@
+patch('var scope37=null;',Path('../scope/view.js').read_text()+'\nvar scope37=null;')
+patch('handles37=[],site37=f,','handles37=[],version37=null,site37=f,')
+patch('var value37=xs37[1][1],keyName37=value37[1];','''var value37=xs37[1][1],keyName37=value37[1];
+if(globalThis.__lane37===1){
+  if(!version37)version37={seed:i,size:bO,top:null};
+  if(c)ranks37.set(i[2],c);
+  ranks37.set(xs37,c+1);
+  version37=bind37(version37,c,old37?old37.binding[6][2][1][1][1]:null,value37);
+  globalThis.__version37=version37;
+}''')
+patch('const scopeCounts=lane37===1?', 'const currentVersion37=globalThis.__version37,scopeCounts=lane37===1?')
+patch('let mismatches=0,total=0;', '''let mismatches=0,total=0,wrong=0,unknown=0,history=0;
+    const prior37=globalThis.__initialScope37??={v:currentVersion37,reference:ref37[3]};
+    const keys37=['a','a0','ax','a99','a199','b1','b99','absent'];''')
+patch("total++;\n      if(['a','a0','ax']",'''total++;
+      try{
+        if(keys37.some(key=>!XD(resolve37(currentVersion37,before,key),list37(after,key))))wrong++;
+        const init=bi(id,prior37.reference);
+        if(init&&keys37.some(key=>!XD(resolve37(prior37.v,before,key),list37(init[1][1][4],key))))history++
+      }catch(err){unknown++;scopeCounts.reason=String(err).slice(0,110)}
+      if(['a','a0','ax']''')
+patch('scopeCounts.contexts=[mismatches,total]', 'scopeCounts.view=[wrong,unknown,history];scopeCounts.contexts=[mismatches,total]')
