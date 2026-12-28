@@ -13,3 +13,13 @@ For `1 : + A`, even in `^^fold(1 : + A)`, the lower law required fast parsing. N
 All five ParserAgreement checks and the expanded draws remain (10/20,000, at least 7,000 fast). Only an unclosed quote keeps the quote excuse. The single printed-program law retains 1,000 draws. Both compact laws require 480 comparisons in 800 cases without the annotation excuse. The agent preview and edited-grout examples remain, including fallback for `1 : Int y`.
 
 At 42 all 148 quick tests selected in ParserAgreement, AgentPersist and the two EditedGrout suites passed. At 12884 MenhirFuzz passed both runs including 1,000 full draws.
+
+## #2894 on #2884 · 335f87553e
+
+**Unresolved survey conflict.** `COUNTS.md:1,104,215` contains both tours inside Git conflict markers. For example the counts for `module ?:Int` share a file with the preceding parser counts. This is outside the program and tests. #2895 removes the file.
+
+**All repairs and tests in 8c9ab30f02 are in.** The lower step did not handle the missing name in `1 : { module ?:Int }`. Segment.re:967–988 continues a concave module pattern only for a written or agent hole. ExpToSegment drops the three redundant wrappers and the single-piece type-binder special case. A labeled sequence stays one member, as in `{ a=(1; 2); x }`. The nested-type scaling allowance stays out.
+
+The new ModulePrinting file and registration match the round. The two laws cover printing and typing, including the sequence inside `use Int in (let z = 1 in (1; 2))`. The negative case `1 : { x y }` remains. AST.re:1059–1066,1243–1270 adds expression and module members and nonempty signatures with alias binders. MakeTerm checks actual tile ids, including projectors, and excuses a judgment only for a shared id. The lower split of `!!!` explains the use of `===` for the unknown operator in Test_MakeTerm.re:517–524. I found no competing rule, restored deletion, smaller count or wider exception.
+
+At 42 all five ModulePrinting tests passed, including both extended tables. At 12894 all 109 MakeTerm tests passed, including 800 full editor-action cases.
