@@ -3485,9 +3485,7 @@ and opened = {
   /* The entries whose heads are being looked for, the latest first, each with
      the ids of the projection that asks for it. */
   mutable asked: list((list(string), Id.t)),
-  /* The entries that each refers to in its normal form, and whether these lead
-     back to it. */
-  refers: Hashtbl.t(list(string), list(list(string))),
+  /* Whether the other entries named in the normal form lead back here. */
   recursive: Hashtbl.t(list(string), bool),
   /* Each as a function of the parameters, with a type for [own]. */
   mutable closed: list((list(string), t, t)),
@@ -4221,7 +4219,6 @@ and open_type =
       },
       found: Hashtbl.Poly.create(),
       asked: [],
-      refers: Hashtbl.Poly.create(),
       recursive: Hashtbl.Poly.create(),
       closed: [],
     };
@@ -4392,73 +4389,89 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
     };
   };
 }
-/* Whether the entry [key] leads back to itself. */
+/* A reference under a constructor is recursive just when it leads back.
+   Find the strongly connected components on demand (Tarjan). The entries
+   from [start] to the top of the stack are one component when none can
+   reach an earlier entry still on it. A singleton needs an edge to itself.
+   Every entry is then settled once, even if all the others name it. */
 and is_recursive = (of_: opened, key: list(string)): bool =>
-  Hashtbl.find_or_add(
-    of_.recursive,
-    key,
-    ~default=() => {
-      let seen = Hash_set.Poly.create();
-      let rec leads_back = from =>
-        List.exists(
-          refers_to(of_, from),
-          ~f=next => {
-            incr(TypWalk.work);
-            List.equal(String.equal, next, key)
-            || !Hash_set.mem(seen, next)
-            && {
-              Hash_set.add(seen, next);
-              leads_back(next);
-            };
-          },
-        );
-      leads_back(key);
-    },
-  )
-/* The entries of its type that the entry [key] refers to, once it is reduced as
-   far as it can be in the definition. */
-and refers_to = (of_: opened, key: list(string)): list(list(string)) =>
-  Hashtbl.find_or_add(
-    of_.refers,
-    key,
-    ~default=() => {
-      let refers = ty =>
-        may_project(ty)
-        && List.mem(free_vars(ty), of_.own, ~equal=TyVar.equal);
-      let found = Hash_set.Poly.create();
-      let rec collect = ty =>
-        if (refers(ty)) {
-          switch (operand_and_path(ty)) {
-          | (operand, [_, ..._] as path)
-              when
-                Option.exists(
-                  var_of(callee(operand)),
-                  ~f=TyVar.equal(of_.own),
-                ) =>
-            Hash_set.add(found, key_of(path));
-            List.iter(snd(head_and_args(operand)), ~f=once);
-          | _ => List.iter(parts(ty), ~f=once)
+  switch (Hashtbl.find(of_.recursive, key)) {
+  | Some(answer) => answer
+  | None =>
+    let seen = Hashtbl.Poly.create();
+    let stack = ref([]);
+    let rec finish = (start, recursive) =>
+      switch (stack^) {
+      | [(i, key), ...rest] =>
+        stack := rest;
+        Hashtbl.set(of_.recursive, ~key, ~data=recursive || i != start);
+        if (i != start) {
+          finish(start, true);
+        };
+      | [] => failwith("Typ.is_recursive: missing component")
+      };
+    let rec visit = key => {
+      incr(TypWalk.work);
+      if (Hashtbl.mem(of_.recursive, key)) {
+        Int.max_value;
+      } else {
+        switch (Hashtbl.find(seen, key)) {
+        | Some(index) => index
+        | None =>
+          let start = Hashtbl.length(seen);
+          Hashtbl.set(seen, ~key, ~data=start);
+          stack := [(start, key), ...stack^];
+          let low = ref(start);
+          let self = ref(false);
+          references(of_, key, next =>
+            if (List.equal(String.equal, next, key)) {
+              self := true;
+            } else {
+              let other = visit(next);
+              low := min(low^, other);
+            }
+          );
+          if (low^ == start) {
+            finish(start, self^);
           };
-        }
-      and once = {
-        let seen = ObjectTable.create();
-        ty => ObjectTable.find_or_add(seen, ty, () => collect(ty));
+          low^;
+        };
       };
-      let path =
-        List.map(key, ~f=l =>
-          (IdTagged.IdTag.temp(), Label.temp(Label(l)))
-        );
-      switch (resolve_entry(of_, path)) {
-      | Circle(_) => ()
-      | Head(ty)
-      | SameAs(ty) =>
-        if (refers(ty)) {
-          once(normalize(~forms=of_.forms, of_.scope, ty));
-        }
+    };
+    ignore(visit(key));
+    Hashtbl.find_exn(of_.recursive, key);
+  }
+/* Visit the entries named by the reduced type in the definition's scope. */
+and references = (of_: opened, key: list(string), f) => {
+  let refers = ty =>
+    may_project(ty) && List.mem(free_vars(ty), of_.own, ~equal=TyVar.equal);
+  let rec collect = ty =>
+    if (refers(ty)) {
+      switch (operand_and_path(ty)) {
+      | (operand, [_, ..._] as path)
+          when
+            Option.exists(var_of(callee(operand)), ~f=TyVar.equal(of_.own)) =>
+        f(key_of(path));
+        List.iter(snd(head_and_args(operand)), ~f=once);
+      /* Only a projection from this definition is an edge. */
+      | _ => List.iter(parts(ty), ~f=once)
       };
-      Hash_set.to_list(found);
-    },
-  )
+    }
+  and once = {
+    let seen = ObjectTable.create();
+    ty => ObjectTable.find_or_add(seen, ty, () => collect(ty));
+  };
+  let path =
+    List.map(key, ~f=l => (IdTagged.IdTag.temp(), Label.temp(Label(l))));
+  switch (resolve_entry(of_, path)) {
+  | Circle(_) => ()
+  | Head(ty)
+  | SameAs(ty) =>
+    if (refers(ty)) {
+      once(normalize(~forms=of_.forms, of_.scope, ty));
+    }
+  };
+}
 /* The normal form of an entry that is recursive. */
 and recursive_entry =
     (
