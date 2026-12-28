@@ -28,6 +28,7 @@ let infix_delimiter_words: list(string);
 let infix_delimiter_ops_prefixes: list(Token.t);
 let symbolic_delim_prefixes: list(Token.t);
 let is_infix_delimiter_op_prefix: Token.t => bool;
+let is_compound_delimiter_prefix: Token.t => bool;
 let is_op_lexeme: Token.t => bool;
 let is_infix_delimiter_prefix_mold: Mold.t => bool;
 let is_ambiguous_polymorph: Token.t => bool;

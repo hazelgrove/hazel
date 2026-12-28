@@ -451,6 +451,23 @@ let is_infix_delimiter_op_prefix: Token.t => bool = {
   t => Hash_set.mem(tbl, t);
 };
 
+/* Proper prefixes of any delimiter of a multi-delimiter form (leading or
+   trailing). CanonicalCompletion only records a witness prefix (typed_len)
+   for a token that strictly prefixes a missing shard of such a form. */
+let is_compound_delimiter_prefix: Token.t => bool = {
+  let tbl =
+    forms
+    |> List.filter_map(~f=((_, { label, _ }: def)) =>
+         List.length(label) >= 2 ? Some(label) : None
+       )
+    |> List.concat
+    |> List.concat_map(~f=t =>
+         List.filter(Token.prefixes(t), ~f=p => !Token.equal(p, t))
+       )
+    |> Hash_set.of_list((module String));
+  t => Hash_set.mem(tbl, t);
+};
+
 /* A lexeme the printer writes back as an operator tile: a hole that
    records one (MakeTerm.lone_op) prints it between or before its
    operands (ExpToSegment), where any other lexeme is dropped. */

@@ -15,7 +15,10 @@ let min_prefix_len = 2;
 let suggest_witnesses =
     (~root: Sort.t, ~seg: option(Segment.t)=?, z: Zipper.t): list(t) =>
   switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
-  | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
+  | (Outer, [Tile({ id, _ } as t), ..._])
+      when
+        Tile.arity(t) == 1
+        && Form.is_compound_delimiter_prefix(Tile.token(t, 0)) =>
     let tok = Tile.token(t, 0);
     let seg = Zipper.completion_source(~seg?, z);
     let result = CanonicalCompletion.for_editor(~root, seg);
@@ -152,8 +155,7 @@ let suggest =
       @ TyDiForms.suggest_operand(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
-      TyDiCtx.suggest_variable(~prefix?, ci)
-      @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
+      TyDiCtx.suggest(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
       TyDiForms.suggest_operator(~prefix?, ci)

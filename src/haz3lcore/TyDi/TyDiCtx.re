@@ -198,15 +198,26 @@ let could_start = (~prefix: option(string), head: string): bool =>
 
 let could_qualify = (~prefix, name) => could_start(~prefix, name ++ ".");
 
+/* Digits and quotes can never start a variable, constructor, type name,
+   or livelit (`^`). Skip scanning and filtering the whole context for them. */
+let could_match_ctx_entry = (tok: string): bool =>
+  String.length(tok) == 0
+  || {
+    let c = tok.[0];
+    !Char.is_digit(c) && !Char.equal(c, '"') && !Char.equal(c, '\'');
+  };
+
 /* Even lookahead only appends to the written head. Skip incompatible
    entries before testing their types. Keep shadowing in the full scope:
    a livelit and an ordinary variable may shadow one another even though
    their suggestions begin differently. */
-let candidates = (~prefix, scope) => {
-  let visible = Ctx.filter_shadowed(scope);
+let candidates = (~prefix, scope: Ctx.t) =>
   switch (prefix) {
-  | None => visible
+  | Some(tok) when !could_match_ctx_entry(tok) =>
+    Ctx.of_entries(~use_mode=scope.use_mode, [])
+  | None => Ctx.filter_shadowed(scope)
   | Some(_) =>
+    let visible = Ctx.filter_shadowed(scope);
     Ctx.of_entries(
       ~use_mode=visible.use_mode,
       List.filter(
@@ -219,9 +230,8 @@ let candidates = (~prefix, scope) => {
             could_start(~prefix, TyVar.written(name))
           | LivelitEntry({ name, _ }) => could_start(~prefix, "^" ++ name),
       ),
-    )
+    );
   };
-};
 
 /* The named fields of a labeled tuple type or the value members of a
  * signature type, with their types (a signature's own manifest type members
@@ -363,12 +373,12 @@ let bound_types =
   );
 };
 
-let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
-  let ctx = Info.ctx_of(ci);
-  let scope = ctx;
-  let ctx = candidates(~prefix, scope);
+let suggest_variable_in =
+    (~prefix, ~scope, ~ctx: Lazy.t(Ctx.t), ci: Info.t)
+    : list(TyDiSuggestion.t) =>
   switch (ci) {
   | InfoExp({ ana, _ }) =>
+    let ctx = Lazy.force(ctx);
     /* A constructor, applied or not, is checked under the implicit typfuns
        that an expected `poly` gives it; a variable or a function's
        application is not. */
@@ -382,10 +392,11 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     @ bound_constructors(exp_position(scope_intro), ana_intro, ctx)
     @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
   | InfoPat({ ana, co_ctx, _ }) =>
+    let ctx = Lazy.force(ctx);
     free_variables(~scope, ana, co_ctx)
     @ bound_constructors(pat_position(scope), ana, ctx)
-    @ bound_constructor_aps(pat_position(scope), ana, ctx)
-  | InfoTyp({ expects, _ }) => bound_types(expects, ctx)
+    @ bound_constructor_aps(pat_position(scope), ana, ctx);
+  | InfoTyp({ expects, _ }) => bound_types(expects, Lazy.force(ctx))
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)
@@ -394,6 +405,15 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   | InfoLabel(_)
   | Secondary(_) => []
   };
+
+let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
+  let scope = Info.ctx_of(ci);
+  suggest_variable_in(
+    ~prefix,
+    ~scope,
+    ~ctx=lazy(candidates(~prefix, scope)),
+    ci,
+  );
 };
 
 /* Suggest lookahead tokens:
@@ -418,55 +438,60 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
  *
  */
 
-let suggest_lookahead_variable =
-    (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
+let suggest_lookahead_variable_in =
+    (~prefix, ~scope, ~ctx: Lazy.t(Ctx.t), ci: Info.t)
+    : list(TyDiSuggestion.t) => {
   let restrategize = (suffix, { content, strategy }) => {
     content: content ++ suffix,
     strategy,
   };
-  let ctx = Info.ctx_of(ci);
-  let scope = ctx;
-  let ctx = candidates(~prefix, scope);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A list or a tuple literal is checked under implicit typfuns, as in
        suggest_variable; a comparison is not. */
     let (scope_intro, ana_intro) =
       ImplicitQuantification.under_typfuns(scope, ana);
-    let intro = (
+    let intro = () => (
       scope_intro,
       phys_equal(scope_intro, scope)
-        ? ctx : candidates(~prefix, scope_intro),
+        ? Lazy.force(ctx) : candidates(~prefix, scope_intro),
     );
-    let exp_refs = (~within as (scope, ctx)=(scope, ctx), ty) =>
+    let exp_refs = (~within, ty) => {
+      let (scope, ctx) = within;
       bound_variables(~scope, ty, ctx)
       @ bound_qualified(~scope, ~prefix?, ty, ctx)
       @ bound_constructors(exp_position(scope), ty, ctx);
-    let exp_aps = (~within as (scope, ctx)=(scope, ctx), ty) =>
+    };
+    let exp_aps = (~within, ty) => {
+      let (scope, ctx) = within;
       bound_aps(~scope, ty, ctx)
       @ bound_qualified_aps(~scope, ~prefix?, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
+    };
     /* Under a `poly`, a tuple type keeps its written parentheses. */
     switch (Typ.strip_wrappers(ana_intro) |> Typ.term_of) {
     | List(ty) =>
-      List.map(~f=restrategize(" )::"), exp_aps(~within=intro, ty))
-      @ List.map(~f=restrategize("::"), exp_refs(~within=intro, ty))
+      let within = intro();
+      List.map(~f=restrategize(" )::"), exp_aps(~within, ty))
+      @ List.map(~f=restrategize("::"), exp_refs(~within, ty));
     | Prod([entry, ...tys]) =>
+      let within = intro();
       let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
-      List.map(~f=restrategize(" )" ++ commas), exp_aps(~within=intro, ty))
-      @ List.map(~f=restrategize(commas), exp_refs(~within=intro, ty));
+      List.map(~f=restrategize(" )" ++ commas), exp_aps(~within, ty))
+      @ List.map(~f=restrategize(commas), exp_refs(~within, ty));
     | Atom(Bool) when phys_equal(ana, ana_intro) =>
+      let within = (scope, Lazy.force(ctx));
       /* TODO: Find a UI to make these less confusing */
-      exp_refs(Atom(Int) |> Typ.fresh)
-      @ exp_refs(Atom(SInt) |> Typ.fresh)
-      @ exp_refs(Atom(Nat) |> Typ.fresh)
-      @ exp_refs(Atom(Float) |> Typ.fresh)
-      @ exp_refs(Atom(String) |> Typ.fresh)
-      @ exp_aps(Atom(Int) |> Typ.fresh)
-      @ exp_aps(Atom(Float) |> Typ.fresh)
-      @ exp_aps(Atom(String) |> Typ.fresh)
+      exp_refs(~within, Atom(Int) |> Typ.fresh)
+      @ exp_refs(~within, Atom(SInt) |> Typ.fresh)
+      @ exp_refs(~within, Atom(Nat) |> Typ.fresh)
+      @ exp_refs(~within, Atom(Float) |> Typ.fresh)
+      @ exp_refs(~within, Atom(String) |> Typ.fresh)
+      @ exp_aps(~within, Atom(Int) |> Typ.fresh)
+      @ exp_aps(~within, Atom(Float) |> Typ.fresh)
+      @ exp_aps(~within, Atom(String) |> Typ.fresh);
     | Prod([])
     | Atom(Bool)
     | Atom(Int | SInt | Nat | Float | String)
@@ -491,20 +516,23 @@ let suggest_lookahead_variable =
     | TypeMember(_) => []
     };
   | InfoPat({ ana, co_ctx, _ }) =>
-    let pat_refs = ty =>
+    let pat_refs = (ctx, ty) =>
       free_variables(~scope, ty, co_ctx)
       @ bound_constructors(pat_position(scope), ty, ctx);
-    let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
+    let pat_aps = (ctx, ty) =>
+      bound_constructor_aps(pat_position(scope), ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
-      List.map(~f=restrategize(" )::"), pat_aps(ty))
-      @ List.map(~f=restrategize("::"), pat_refs(ty))
+      let ctx = Lazy.force(ctx);
+      List.map(~f=restrategize(" )::"), pat_aps(ctx, ty))
+      @ List.map(~f=restrategize("::"), pat_refs(ctx, ty));
     | Prod([entry, ...tys]) =>
+      let ctx = Lazy.force(ctx);
       let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
-      List.map(~f=restrategize(" )" ++ commas), pat_aps(ty))
-      @ List.map(~f=restrategize(commas), pat_refs(ty));
+      List.map(~f=restrategize(" )" ++ commas), pat_aps(ctx, ty))
+      @ List.map(~f=restrategize(commas), pat_refs(ctx, ty));
     | Prod([])
     | Unknown(_)
     | Atom(_)
@@ -536,4 +564,22 @@ let suggest_lookahead_variable =
   | InfoLabel(_)
   | Secondary(_) => []
   };
+};
+
+let suggest_lookahead_variable =
+    (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
+  let scope = Info.ctx_of(ci);
+  suggest_lookahead_variable_in(
+    ~prefix,
+    ~scope,
+    ~ctx=lazy(candidates(~prefix, scope)),
+    ci,
+  );
+};
+
+let suggest = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
+  let scope = Info.ctx_of(ci);
+  let ctx = lazy(candidates(~prefix, scope));
+  suggest_variable_in(~prefix, ~scope, ~ctx, ci)
+  @ suggest_lookahead_variable_in(~prefix, ~scope, ~ctx, ci);
 };
