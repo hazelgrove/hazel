@@ -350,7 +350,12 @@ let without_warnings = (info: Info.t): Info.t =>
       ...i,
       warnings: [],
     })
-  | _ => fail("unexpected warning")
+  | InfoDrv(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => fail("unexpected warning")
   };
 
 /* A warning leaves the same type or kind, including its tags and link targets, before the note. */
@@ -358,6 +363,7 @@ let a_warning_hides_no_type = info => {
   let bare = without_warnings(info);
   let render = statuses(~inject_global=_ => Ui_effect.Ignore);
   switch (render(bare), render(info)) {
+  /* One status alone becomes that same status plus exactly one warning note. */
   | ([expected], [actual, note]) =>
     H.has_class(note, ~cls="warning")
     && !String.is_empty(text_content(expected))

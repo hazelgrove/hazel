@@ -1692,7 +1692,8 @@ let view_of_info =
           when globals.settings.core.display_warnings && !Info.is_error(ci) => [
           warning_view(~globals, ~in_sidebar=false, warnings),
         ]
-      | _ => []
+      | []
+      | [_, ..._] => []
       }
     );
   switch (ci) {

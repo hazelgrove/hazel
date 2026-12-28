@@ -44,6 +44,7 @@ let jump_to = (~globals: Globals.t, id: Id.t, _) =>
 
 let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
   switch (ci) {
+  /* Warnings share one rendering across all sorts. Errors take precedence. */
   | _ when Language.Info.is_warning(ci) && !Language.Info.is_error(ci) =>
     CursorInspector.warning_view(
       ~globals,
