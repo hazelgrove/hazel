@@ -1040,6 +1040,83 @@ module Drawn = {
     |> Option.map(~f=Language.Sample.ref_of_sample);
   let show = (~mode=?, span, ce) =>
     act(~mode?, Probe(ShowSteps(span)), ce);
+  let repeated_sample = z => {
+    let sites = Fuzz.drawer_sites(z);
+    let (_, probes) = Test_TailProbe.evaluate(Fuzz.probes(z, sites));
+    List.find_map(sites, ~f=id =>
+      switch (Id.Map.find(probes, id)) {
+      | Some([a, b, ..._]) => Some((id, a, b))
+      | _ => None
+      }
+    )
+    |> Option.value_exn(~message="no probe with two calls");
+  };
+
+  let height = (ce: C.Model.t, span) => {
+    let d = Option.value_exn(ce.editor.editor.syntax.drawers.steps);
+    require(
+      "steps of the selected call",
+      Language.Sample.equal_span_ref(d.content, span),
+    );
+    d.measured_rows;
+  };
+
+  /* A delayed measurement belongs only to the call whose steps were measured. */
+  let delayed_resize = src => {
+    let z = Test_TailProbe.zipper(src);
+    let (id, a, b) = repeated_sample(z);
+    let first = Language.Sample.ref_of_sample(a);
+    let second = Language.Sample.ref_of_sample(b);
+    require(
+      "two different calls",
+      !Language.Sample.equal_span_ref(first, second),
+    );
+    let open_ = start(Fuzz.probes(z, [id])) |> show(first);
+    let report: C.Update.t = DrawerRows(Steps(first), 17);
+    let measured = update(report, open_);
+    require(
+      "the first call accepts its height",
+      height(measured, first) == 17,
+    );
+    let next = show(second, measured);
+    require("a new call starts unmeasured", height(next, second) == 0);
+    let current = update(DrawerRows(Steps(second), 8), next);
+    require(
+      "the current call accepts its height",
+      height(current, second) == 8,
+    );
+    let late = update(report, current);
+    require("ignore the previous call", height(late, second) == 8);
+    require(
+      "the second stepper is drawn",
+      List.length(H.select(view(late), ~selector=".steps-drawer")) == 1,
+    );
+    inspect(~step=8, late);
+    true;
+  };
+
+  /* Breaking a line of proofs in two also changes the drawer that kept
+     the first theorem's id. Its former height belongs to neither half. */
+  let split_proofs = () => {
+    let first = "theorem a = true in ";
+    let ce = start(Test_TailProbe.zipper(first ++ "theorem b = true in\n1"));
+    let groups = (ce: C.Model.t) => ce.editor.editor.syntax.drawers.proofs;
+    let (id, both) = List.hd_exn(Id.Map.to_alist(groups(ce)));
+    require("two proofs in one drawer", List.length(both.content) == 2);
+    let report: C.Update.t = DrawerRows(Proofs(both.content), 15);
+    let height = ce => Id.Map.find_exn(groups(ce), id).measured_rows;
+    let measured = update(report, ce);
+    require("both together accept their height", height(measured) == 15);
+    let at =
+      act(Test_Editing.move_point(~col=String.length(first), ()), measured);
+    let split = act(Insert(Token.linebreak), at);
+    require("one drawer per line", Id.Map.length(groups(split)) == 2);
+    require("a single proof starts unmeasured", height(split) == 0);
+    let late = update(report, split);
+    require("ignore the old group", height(late) == 0);
+    inspect(late);
+  };
+
   let random = ((src, mask, k)) => {
     let z = Test_TailProbe.zipper(src);
     let ids =
@@ -1577,5 +1654,25 @@ let tests = (
   @ [
     Alcotest.test_case("adopted ids in a member", `Quick, inline_collections),
   ]
-  @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)],
+  @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)]
+  @ [
+    Alcotest.test_case("a late height after switching calls", `Quick, () =>
+      require(
+        "late height",
+        Drawn.delayed_resize("let f = fun x -> x in (f(1), f(2))"),
+      )
+    ),
+    Alcotest.test_case(
+      "a late height after splitting a line of proofs",
+      `Quick,
+      Drawn.split_proofs,
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=20,
+      "steps ignore a delayed height from a different call of the same probe",
+      QCheck.make(~print=Fn.id, Fuzz.drawer_calls),
+      Drawn.delayed_resize,
+    ),
 );

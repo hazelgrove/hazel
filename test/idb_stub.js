@@ -12,11 +12,10 @@ if (typeof document === "undefined") {
   // js_of_ocaml also captures this constructor when loaded. FakePage
   // supplies the targets that change size in each layout pass.
   globalThis.ResizeObserver ??= class ResizeObserver {
-    constructor(callback) { this.callback = callback; }
+    constructor(callback) { this.callback = callback; this.fresh = new WeakSet(); }
     observe(target) {
       const observers = (target.observers ??= new Set());
-      // A root with a constant size reports only when observed afresh.
-      if (target === document.documentElement && !observers.has(this)) this.fresh = true;
+      if (!observers.has(this)) this.fresh.add(target);
       observers.add(this);
     }
     unobserve(target) { target.observers?.delete(this); }
@@ -24,10 +23,8 @@ if (typeof document === "undefined") {
       const changes = new Map();
       for (const target of targets) {
         for (const observer of target.observers ?? []) {
-          if (target === document.documentElement) {
-            if (!observer.fresh) continue;
-            observer.fresh = false;
-          }
+          // A box of constant positive size reports only when observed afresh.
+          if (target.constantSize && !observer.fresh.delete(target)) continue;
           if (!changes.has(observer)) changes.set(observer, []);
           changes.get(observer).push({target});
         }
@@ -36,14 +33,13 @@ if (typeof document === "undefined") {
     }
   };
   globalThis.document = {
-    documentElement: {style: {setProperty: () => {}}},
     addEventListener: () => {},
     getElementById: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
     getElementsByClassName: () => [],
     activeElement: null,
-    documentElement: {style: {setProperty: () => {}}},
+    documentElement: {constantSize: true, style: {setProperty: () => {}}},
   };
 }
 // The page's evaluation worker, which js_of_ocaml also looks up when the bundle
