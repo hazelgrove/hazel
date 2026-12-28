@@ -100,8 +100,9 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
   List.iteri(ItemSpans.completion_slices(seg), ~f=(k, item) =>
     if (complete(~sort, item)
         && all_in(unreached, item)
-        && Option.is_none(
+        && Option.for_all(
              CanonicalCompletion.remolded(~sort, ~follows=None, item),
+             ~f=Segment.same_pieces(item),
            )) {
       check(
         bool,
