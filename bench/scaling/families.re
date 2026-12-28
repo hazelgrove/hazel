@@ -544,7 +544,7 @@ let all: list(t) = [
     probed: false,
   },
   {
-    name: "typed module",
+    name: "loaded module",
     text: n =>
       "let change=-5 in\nmodule M = {\n"
       ++ String.concat(

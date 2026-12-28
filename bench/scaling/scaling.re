@@ -409,17 +409,20 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       /* The changed binding, and for a module its enclosing binding.
          Ignore the size-two warmup, which types completion templates.
          A zero means the coverage hook no longer sees the rule. */
-      let bindings =
+      let expected =
         switch (family.name) {
         | "let chain"
+        | "probed let chain" => Some(1)
         | "typed module"
-        | "probed let chain"
-        | "module members" =>
+        | "loaded module"
+        | "module members" => Some(2)
+        | _ => None
+        };
+      let bindings =
+        switch (expected) {
+        | Some(expected) =>
           let calls: int =
             Js_of_ocaml.Js.Unsafe.js_expr("globalThis.bindingCalls");
-          let expected =
-            family.name == "module members" || family.name == "typed module"
-              ? 2 : 1;
           if (n > 2 && calls != expected) {
             failwith(
               Printf.sprintf(
@@ -430,7 +433,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
             );
           };
           [(Bindings, calls)];
-        | _ => []
+        | None => []
         };
       let edited_info = eval_info(edited);
       skip_uncounted();
@@ -1114,8 +1117,16 @@ let () =
     large_item_budget();
     siblings_budget();
     table_budget();
-    print_endline(probe);
-    List.iter((f: Families.t) => print_endline(f.name), Families.all);
+    /* The runner selects by name. A duplicate would silently skip a family. */
+    let names = [
+      probe,
+      ...List.map((f: Families.t) => f.name, Families.all),
+    ];
+    if (List.length(List.sort_uniq(String.compare, names))
+        != List.length(names)) {
+      failwith("scaling: duplicate family name");
+    };
+    List.iter(print_endline, names);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
   | []
