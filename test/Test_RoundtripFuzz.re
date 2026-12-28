@@ -154,8 +154,8 @@ let wide_action_of = (n: int): Action.t => {
       Cut,
       ...deletions(Left) @ deletions(Right),
     ];
-    /* Every fourth k went to bulk edits above. Counting those slots
-       would make Left ByToken and Right BySmart unreachable. */
+    /* Every fourth k went to bulk edits above. Count just the remaining
+       choices or token Backspace and smart Delete are unreachable. */
     let index = k - k / 4;
     List.nth_exn(edits, index mod List.length(edits));
   /* Punctuation that makes and breaks members and comments. */
@@ -981,6 +981,9 @@ let typed_regressions = (
     typed_case("a hole that owes a space", "1 x"),
     typed_case("A missing operator in a module definition", "{let x=1 2}"),
     typed_case("A gap in a module type definition", "{type t=Int Bool}"),
+    typed_case("A gap before a signature semicolon", ":{x y;}"),
+    typed_case("A gap before a signature member", ":{x\nlet y}"),
+    typed_case("A stray closer before a new signature line", ":{)x\ny}"),
     typed_case("A gap in a nested module definition", "{module M=1 2}"),
     typed_case("Two gaps before a semicolon", "{let x=1 2 3; x}"),
     typed_case("A missing operator before a stray closer", "{let=1 2)"),

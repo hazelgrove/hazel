@@ -8,3 +8,6 @@ let parsed_items:
   (~term_data: TermData.t=?, Language.Exp.t) =>
   Id.Map.t((Language.Exp.t, option(Language.Exp.t)));
 let check_locations: (~root: Sort.t=?, Segment.t) => bool;
+
+/* Erase case and end from a program with the caret after end. */
+let without_case: string => Segment.t;

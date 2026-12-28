@@ -128,6 +128,8 @@ type mode =
   | Flat
   | Breaking;
 
+let layout_visits = ref(0);
+
 /* Check if the remaining doc fits on this line (first-line check only).
  * Indent is irrelevant to first-line fitting, so cmds carry only (mode, doc). */
 let rec fits = (remaining: int, cmds: list((mode, doc))): bool =>
@@ -137,7 +139,9 @@ let rec fits = (remaining: int, cmds: list((mode, doc))): bool =>
     switch (cmds) {
     | [] => true
     | [(_, Empty), ...rest] => fits(remaining, rest)
-    | [(_, Piece(_, w)), ...rest] => fits(remaining - w, rest)
+    | [(_, Piece(_, w)), ...rest] =>
+      incr(layout_visits);
+      fits(remaining - w, rest);
     | [(_, Space), ...rest] => fits(remaining - 1, rest)
     | [(m, Cat(x, y)), ...rest] =>
       fits(remaining, [(m, x), (m, y), ...rest])
@@ -175,7 +179,8 @@ let layout =
     | [] => List.rev(acc)
     | [(_, _, Empty), ...rest] => go(acc, col, rest)
     | [(_, _, Piece(p, w)), ...rest] =>
-      go([OPiece(p), ...acc], col + w, rest)
+      incr(layout_visits);
+      go([OPiece(p), ...acc], col + w, rest);
     | [(_, _, Space), ...rest] => go([OSpace, ...acc], col + 1, rest)
     | [(i, m, Cat(x, y)), ...rest] =>
       go(acc, col, [(i, m, x), (i, m, y), ...rest])
@@ -1532,7 +1537,13 @@ let try_prettify =
     |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
   };
   let out = render(seg);
-  if (Segment.deep_tile_complete(seg)) {
+  /* Even among complete tiles a new line can turn a keyword prefix
+     into a name (the w in `test end w`). Check the proposed lines
+     before restoring the caret and selection. Formatting must leave
+     the molds alone, hence also the holes that join them. */
+  if (!Segment.equal(out, Segment.settle(~was=seg, out, root))) {
+    None;
+  } else if (Segment.deep_tile_complete(seg)) {
     Some(out);
   } else {
     /* The indent of a contentless line, for example, can change which
@@ -1596,7 +1607,8 @@ let rec on_one_line = (seg: Segment.t): Segment.t => {
     };
   go([], strip_whitespace(seg));
 }
-and tile_on_one_line = (p: Piece.t): Piece.t =>
+and tile_on_one_line = (p: Piece.t): Piece.t => {
+  incr(layout_visits);
   switch (p) {
   | Tile({ children: [_, ..._], _ } as t) =>
     let padded = (child: Segment.t): Segment.t => {
@@ -1631,6 +1643,7 @@ and tile_on_one_line = (p: Piece.t): Piece.t =>
   | Grout(_)
   | Secondary(_) => p
   };
+};
 
 /* === Legacy API (used by ExpToSegment.re) === */
 

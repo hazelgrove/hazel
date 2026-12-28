@@ -207,3 +207,16 @@ let check_locations = (~root=Sort.Exp, seg) => {
     };
   };
 };
+
+/* Erase the end just before the caret and the case at the start.
+   Typing the rule alone need not give the same tiles. */
+let without_case = src =>
+  Test_Editing.perform(
+    Test_Editing.parse_with_caret(src),
+    [
+      Destruct(Local(Left, ByToken)),
+      Move(Start),
+      Destruct(Local(Right, ByToken)),
+    ],
+  )
+  |> MakeTerm.semantic_source;

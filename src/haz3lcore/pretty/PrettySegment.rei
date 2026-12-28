@@ -26,6 +26,9 @@ type output =
   | OPiece(Piece.t)
   | OSpace
   | ONewline;
+/* For work budgets: pieces visited for layout, including repeated
+   visits in fit checks and the one pass for on_one_line. */
+let layout_visits: ref(int);
 let layout: (int, int, list((int, mode, doc))) => list(output);
 /* None when the proposed layout of unfinished code fails its reading
    or stability check. prettify keeps the original segment in that case. */

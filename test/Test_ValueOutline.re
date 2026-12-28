@@ -884,25 +884,32 @@ let test_strings_over_lines = () => {
   );
 };
 
-/* A chain of lets is one segment. Laying it out took over 6 s when the time
-   grew with the square of its length, and takes 0.05 s. */
-let test_long_chain = () => {
+/* A chain of lets is one segment. Fitting its entire tail at each
+   let was quadratic. A flat rendering needs at most one visit per
+   token: five per let, plus the function header and final zero. */
+let check_chain = (n, ()) => {
   module E = Language.IdTagged.FreshGrammar.Exp;
   let x = () => Language.IdTagged.FreshGrammar.Pat.var("x");
   let chain =
-    List.fold(List.range(0, 1600), ~init=E.int(0), ~f=(body, i) =>
+    List.fold(List.range(0, n), ~init=E.int(0), ~f=(body, i) =>
       E.let_(x(), E.int(i), body)
     );
   let v = E.fn(x(), chain, None, None);
-  let start = Stdlib.Sys.time();
+  let before = PrettySegment.layout_visits^;
   let text = summary(u, build(u, v), 100_000);
+  let visits = PrettySegment.layout_visits^ - before;
+  let body =
+    String.concat(
+      List.init(n, ~f=i => Printf.sprintf("let x = %d in ", n - i - 1)),
+    )
+    ++ "0";
+  check(bool, "all of it", true, contains(body, text));
   check(
     bool,
-    "all of it",
+    Printf.sprintf("%d layout visits for %d bindings", visits, n),
     true,
-    contains("let x = 1599 in let x = 1598", text),
+    visits >= n && visits <= 5 * n + 4,
   );
-  check(bool, "in time", true, Float.(Stdlib.Sys.time() -. start < 2.));
 };
 
 /* Code as someone wrote it can have blank lines and comments. */
@@ -2989,7 +2996,7 @@ let tests = (
     test_case("printed parts", `Quick, test_printed_parts),
     test_case("strings over several lines", `Quick, test_strings_over_lines),
     test_case("parts share steps", `Slow, test_parts_share_steps),
-    test_case("a long chain of lets", `Slow, test_long_chain),
+    test_case("a long chain of lets", `Slow, check_chain(1600)),
     test_case(
       "source with blank lines on one line",
       `Quick,
@@ -3073,5 +3080,6 @@ let tests = (
     same_is_printed_alike,
     same_has_one_fingerprint,
   ]
-  @ opened_list_counts,
+  @ opened_list_counts
+  @ [test_case("a short chain of lets", `Quick, check_chain(4))],
 );

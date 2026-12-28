@@ -362,6 +362,56 @@ let tests = (
       `Quick,
       extend_inside_comment,
     ),
-    ...law @ select_all_law,
+  ]
+  @ law
+  @ select_all_law
+  @ [
+    Alcotest.test_case(
+      "format before an inner caret in a delimiter", `Quick, () =>
+      List.iter(
+        [
+          ("test()e¦nd", "end"),
+          ("let x = ()i¦n x", "in"),
+          ("if ()t¦hen b else c", "then"),
+        ],
+        ~f=((marked, token)) => {
+          let z = Test_Editing.mk_zipper(marked);
+          List.iter(
+            [Action.Format(Pretty), Format(Spacing)],
+            ~f=format => {
+              let after = Test_Editing.perform(z, [format]);
+              Alcotest.(check(option(string)))(
+                marked,
+                Some(token),
+                Zipper.caret_token(after),
+              );
+              Alcotest.(check(option(int)))(
+                marked,
+                Some(0),
+                inner_caret(after),
+              );
+            },
+          );
+        },
+      )
+    ),
+    Alcotest.test_case(
+      "format a selection from a delimiter into a word", `Quick, () =>
+      List.iter(
+        ["f§(a¦b)", "§(a¦b, c)", "f¦(a§b, c)", "§[a¦b, c]"],
+        ~f=marked => {
+          let z = Test_Editing.mk_zipper(marked);
+          List.iter(
+            [Action.Format(Pretty), Format(Spacing), Format(Indent)],
+            ~f=format =>
+            Alcotest.(check(string))(
+              Action.show(format),
+              marked,
+              Test_Editing.printer(Test_Editing.perform(z, [format])),
+            )
+          );
+        },
+      )
+    ),
   ],
 );
