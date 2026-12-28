@@ -652,6 +652,13 @@ let accept_offers = z => {
   if (Option.is_some(tab) && !Selection.is_empty(z.selection)) {
     QuickAndSlow.reach(selected_tabs);
   };
+  /* With no offer at the caret, the editor's Tab puts down a delimiter that
+     is missing elsewhere. */
+  let tab =
+    Option.first_some(
+      tab,
+      Zipper.can_put_down(z) ? Some(Action.Put_down) : None,
+    );
   keeps_tokens(z, ApplyCompletion(All))
   && Option.value_map(tab, ~default=true, ~f=keeps_tokens(z));
 };
@@ -705,8 +712,22 @@ let preservation =
     List.for_all(completion_states(case), ~f=accept_offers)
   );
 
+let put_down_tests = [
+  test_case(
+    "a delimiter put down beside selected code keeps that code",
+    `Quick,
+    () => {
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, "if a + b"));
+      let select_b = Action.Select(Resize(Local(Left, ByToken)));
+      let z = Test_Editing.perform(~settings, z, [select_b, Put_down]);
+      check(string, "code", "if a +? then¦ b", Test_Editing.printer(z));
+    },
+  ),
+];
+
 let tests = [
   ("TabDispatch: preservation", preservation),
+  ("TabDispatch: put down", put_down_tests),
   ("TabDispatch: padding", padding_tests),
   ("TabDispatch: curated", curated),
   (

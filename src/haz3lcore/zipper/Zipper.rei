@@ -28,6 +28,7 @@ let toggle_focus: t => t;
 let set_focus: (t, Util.Direction.t) => t;
 let directional_unselect: (Util.Direction.t, t) => t;
 let unselect: t => t;
+let insertion_caret: t => t;
 let move: (Util.Direction.t, t) => option(t);
 let select: (Util.Direction.t, t) => option(t);
 let generalized_neighbor: (Util.Direction.t, t) => option(Piece.t);

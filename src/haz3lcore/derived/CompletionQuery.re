@@ -22,11 +22,6 @@ let fuses_empty = (left: Segment.t, text: string): bool =>
        )
      );
 
-/* The offer is at the selection's focus. Its content stays in the
-   program, including when wrapping just selected it again. */
-let insertion_caret = z =>
-  z |> Zipper.clear_unparsed_buffer |> Zipper.unselect;
-
 /* Every obligation whose insertion zone contains the caret, in ENGINE
    order — landing-site order in the completed program, which is both
    the order the quiver bubble draws them and the order Tab applies.
@@ -91,7 +86,7 @@ let chips_at_caret =
             )
             @ probe(rest, ~facing, ~adjacent=false)
       };
-    let (l, r) = insertion_caret(z).relatives.siblings;
+    let (l, r) = Zipper.insertion_caret(z).relatives.siblings;
     /* PARTITION GATE: the caret's segment, partitioned as the engine
        partitions it. A linebreak that starts a new partition is where
        the completion's reading changes, so a delimiter typed past it
@@ -254,7 +249,7 @@ let accepts_right_hole = (z: Zipper.t): bool =>
    implicit-hole marker is converted to Grout by ApplyCompletion(Next). */
 let padding =
     (z: Zipper.t, d: CanonicalCompletion.delimiter_info): (string, string) => {
-  let (l, r) = insertion_caret(z).relatives.siblings;
+  let (l, r) = Zipper.insertion_caret(z).relatives.siblings;
   let word =
     SpaceNormalize.spaced(d.text)
     || List.mem(["=", "->"], d.text, ~equal=String.equal);
@@ -325,7 +320,7 @@ let next_delimiter = (~seg=?, z) =>
    token. An atomic empty form needs its placeholder hole to disappear. */
 let next_input = z => {
   open OptUtil.Syntax;
-  let z = insertion_caret(z);
+  let z = Zipper.insertion_caret(z);
   let+ d = next_delimiter(z);
   let input =
     switch (d.typed_len) {

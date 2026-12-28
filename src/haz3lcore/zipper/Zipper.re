@@ -762,6 +762,10 @@ let unselect = (z: t): t =>
   List.is_empty(z.selection.content)
     ? z : directional_unselect(z.selection.focus, z);
 
+/* Where Tab inserts: at the selection's focus. The selected code stays in the
+   program, including when wrapping just selected it again. */
+let insertion_caret = (z: t): t => z |> clear_unparsed_buffer |> unselect;
+
 let move = (d: Direction.t, z: t): option(t) =>
   if (Selection.is_empty(z.selection)) {
     let+ (p, relatives) = Relatives.pop(d, z.relatives);
@@ -904,7 +908,7 @@ let local_missing_shards = (z: t): list(Tile.t) =>
   Relatives.local_missing_shards(z.relatives);
 
 let missing_shards_hd = (z: t): option(Tile.t) =>
-  z |> local_missing_shards |> List.hd;
+  z |> insertion_caret |> local_missing_shards |> List.hd;
 
 let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
   /* These tokens can also start a form or stand alone: the `test` of
@@ -976,10 +980,7 @@ let put_down_seg = (d: Direction.t, seg: Segment.t, z: t): t =>
   z |> put_down_core(seg) |> adj_pos(d);
 
 let can_put_down = z =>
-  switch (local_missing_shards(z)) {
-  | [] => false
-  | _ => z.caret == Outer
-  };
+  z.caret == Outer && Option.is_some(missing_shards_hd(z));
 
 let put_down_target = (d: Direction.t, target: Tile.t, z: t, ~root): t =>
   z
@@ -990,6 +991,7 @@ let put_down_target = (d: Direction.t, target: Tile.t, z: t, ~root): t =>
 let put_down = (z: t, ~root): option(t) =>
   z.caret == Outer
     ? {
+      let z = insertion_caret(z);
       let+ target = missing_shards_hd(z);
       put_down_target(Left, target, z, ~root);
     }
