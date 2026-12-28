@@ -8,7 +8,7 @@ type type_export = {
 };
 type value_export = {
   name: Var.t,
-  /* The item's whole pattern, whose context holds the member's bound type. */
+  /* What has the member's type: its name, or `f(x)` for a function's. */
   pat: Pat.t,
   /* Its name, where an error about it is shown. */
   name_pat: Pat.t,

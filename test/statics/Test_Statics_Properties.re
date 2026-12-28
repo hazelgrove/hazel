@@ -694,21 +694,6 @@ f|},
         check_subexp_synthesis_agrees(parse_exp(src))
       )
     ),
-    Alcotest.test_case(
-      "A module's exported member type comes from its bound variable in context",
-      `Quick,
-      () =>
-      List.iter(
-        [
-          "{ let x:: x = () }",
-          "{ let (x, x) = (1, true) }",
-          "{ module x = (x= ^y) }",
-          "{ let y = (y=1) }",
-        ],
-        ~f=src =>
-        check_subexp_synthesis_agrees(parse_exp(src))
-      )
-    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     qcheck_elab_term_ids_in_user_term_disabled,

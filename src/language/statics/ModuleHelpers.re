@@ -156,11 +156,13 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
                    pat,
                    name_pat: pat_for_bound_name(name, f_name),
                  }
-               | None => {
+               | None =>
+                 let pat = pat_for_bound_name(name, pat);
+                 {
                    name,
                    pat,
-                   name_pat: pat_for_bound_name(name, pat),
-                 }
+                   name_pat: pat,
+                 };
                }
              );
         | ModuleMod(mp, _) =>
@@ -168,11 +170,12 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
           Option.to_list(MPat.name(mp))
           |> List.filter(~f=keep)
           |> List.map(~f=name => {
+               let pat = pat_for_bound_name(name, pat);
                {
                  name,
                  pat,
-                 name_pat: pat_for_bound_name(name, pat),
-               }
+                 name_pat: pat,
+               };
              });
         | ModType(_, _)
         | ModExp(_)
@@ -662,10 +665,7 @@ let reclassify_expanded_module_items =
 
 /* Construct module export product type from lowered value exports. `ctx`
    is the module's enclosing context: the aliases a member's context adds
-   to it are the module's own. Each member's type is what its name is bound
-   to in its item pattern's context, matching the lowered `let` for punned
-   members (`{ module x = (x=1) }`) and duplicate binders
-   (`{ let x:: x = () }`). */
+   to it are the module's own. */
 let module_actual_type =
     (~ctx: Ctx.t, value_exports: list(value_export), m: StaticsBase.Map.t)
     : Typ.t => {
@@ -675,11 +675,6 @@ let module_actual_type =
          let ty =
            switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
            | Some({ ty, ctx: pat_ctx, _ }) =>
-             let ty =
-               switch (Ctx.lookup_var(pat_ctx, name)) {
-               | Some({ typ, _ }) => typ
-               | None => ty
-               };
              /* Scope escape: only module-LOCAL aliases must be inlined
                 (they are unbound outside the braces); globals/builtins
                 stay compact per the type-normalization invariant. */
