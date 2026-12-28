@@ -1654,6 +1654,52 @@ let paste_inside_a_form =
     },
   );
 
+/* The first keys of a paste can temporarily enclose the next form.
+   Its own delimiters must survive that intermediate sort together. */
+let paste_before_form =
+  Alcotest.test_case(
+    "a complete form keeps its delimiters when a paste starts like it",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("of_alfa_typ ", "reca->", "rec->->"),
+        ("of_alfa_typ ", "rec a->", "rec->->"),
+        ("of_alfa_typ ", "reca->", "rec a -> a end"),
+        ("1 : ", "reca->", "rec a -> a"),
+        ("", "funa ", "fun x -> x"),
+        ("", "leta ", "let x = 1 in x"),
+      ],
+      ~f=((before, pasted, form)) => {
+        let tokens = words_of(form);
+        let history = {
+          ...typed_in_order([before, pasted, ...tokens]),
+          edits: [
+            Add(Typed, [0, ...List.range(2, 2 + List.length(tokens))]),
+            Add(Pasted, [1]),
+          ],
+        };
+        let old_form = ({ after, steps, _ }: stage) => {
+          let { z, _ } = List.last_exn(steps);
+          let (ids, tile) =
+            List.find_exn(forms(after, z), ~f=((ids, t)) =>
+              Poly.equal(List.hd(ids), Some(2)) && Tile.is_complete(t)
+            );
+          (ids, tile.id);
+        };
+        let stages = stages(history);
+        Alcotest.(check(bool))(
+          before ++ pasted ++ form,
+          true,
+          Poly.equal(
+            old_form(List.hd_exn(stages)),
+            old_form(List.last_exn(stages)),
+          ),
+        );
+      },
+    )
+  );
+
 let tests = [
   (
     "Typing Judge",
@@ -1677,6 +1723,6 @@ let tests = [
         "accepting with Tab leaves the program that ran",
         Tab,
       )
-    @ [member_with_in],
+    @ [member_with_in, paste_before_form],
   ),
 ];

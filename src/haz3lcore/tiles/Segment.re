@@ -1660,14 +1660,13 @@ let can_continue_or_open: Token.t => bool = {
    (`from`). None if there is no such form.
    Nor does a token open a form that one before it waits for, as `hint` does for
    the `test` of `test a end`; without the `hint`, it opens that one.
-   With `keep_forms`, one whose first token opens nothing there stays: only what
-   stands before it is new, and may be new again before the program is finished,
-   as in `cas a | b => c`.
+   A form allowed by `keep_forms` stays if its first token opens nothing here:
+   what stands before it may change again, as in `cas a | b => c`.
    `waiting` are the forms unfinished before `seg` (waiting_after). Where `stops`
    holds and no form of `seg` is open, the rest is read as it was. */
 let reopen_forms =
     (
-      ~keep_forms: bool,
+      ~keep_forms: Tile.t => bool,
       ~from: Lazy.t(int),
       ~place: Form.Expansion.place,
       ~waiting: Lazy.t(list((Id.t, list(Tile.t)))),
@@ -1728,7 +1727,7 @@ let reopen_forms =
             ? !is_waited_for(waiting, t)
               && (
                 opens_as_typed(place, t)
-                || keep_forms
+                || keep_forms(t)
                 && Tile.is_multidelimiter(t)
                 && !opens_one(place, t)
               )
@@ -1915,15 +1914,20 @@ let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => 
         when phys_equal(before, seg) && Sort.equal(sort, s) => seg
     | Some((before, sort)) when Sort.equal(sort, s) =>
       settle_from(
-        ~keep_forms=true,
+        ~keep_forms=_ => true,
         ~in_case,
         [],
         List.filter(before, ~f=p => !is_gap(p)),
         seg,
         s,
       )
-    | Some(_)
-    | None => settle_from(~in_case, [], [], seg, s)
+    /* A change of sort, as from module to signature, changes what
+       the same words open. A new parent can be temporary: pasting
+       `rec a->` before `rec->->` first puts the old rec in the new
+       one's binder. Keep its partners until the whole edit is read. */
+    | Some(_) => settle_from(~in_case, [], [], seg, s)
+    | None =>
+      settle_from(~keep_forms=Tile.is_complete, ~in_case, [], [], seg, s)
     }
   /* `pre` is what stands before, reversed, molded as it was. What a token opens
      depends on the sort where it stands, so on what is around it and on what is
@@ -1932,7 +1936,7 @@ let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => 
   and settle_from =
       (
         ~from=0,
-        ~keep_forms=false,
+        ~keep_forms=_ => false,
         ~in_case,
         pre: t,
         before: t,
@@ -2108,7 +2112,7 @@ let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => 
   };
   let seg =
     settle_from(
-      ~keep_forms=true,
+      ~keep_forms=_ => true,
       ~in_case=lazy(false),
       [],
       List.filter(was, ~f=p => !is_gap(p)),
