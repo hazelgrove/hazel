@@ -1388,24 +1388,37 @@ let check_recorded = (m, info: Info.typ) => {
 
 let deferred_entry =
   Alcotest.test_case(
-    "A deferred call can expose a type function at another field", `Quick, () =>
-    List.iter(
-      [
-        "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self.x)).y = ? in 0",
-        "type D = rec R -> R in let x : (rec S -> (y=[S.x], x=D(_))).y = ? in 0",
-        "let x : (rec S -> (x=(rec R -> R)(_), y=S.x, z=S.y)).z = ? in 0",
-      ],
-      ~f=src => {
+    "Deferred calls distinguish a loop from an unknown after an error",
+    `Quick,
+    () => {
+      let check = (mark, src) => {
         let m =
           statics(Test_Statics_ParameterizedTypes.parse_menhir_exp(src));
         Alcotest.(check(list(string)))(
           src,
-          ["Type parameter application: TypKindMismatch"],
+          [mark],
           Test_Statics_AlphaRenaming.errors_in(m),
         );
         List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));
-      },
-    )
+      };
+      List.iter(
+        [
+          "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self.x)).y = ? in 0",
+          "type D = rec R -> R in let x : (rec S -> (y=[S.x], x=D(_))).y = ? in 0",
+          "let x : (rec S -> (x=(rec R -> R)(_), y=S.x, z=S.y)).z = ? in 0",
+        ],
+        ~f=check("Type parameter application: TypKindMismatch"),
+      );
+      List.iter(
+        [
+          "type A = (a=A.a) in type D = rec R -> A.a in let x : D(_) = 1 in 0",
+          "type A = (a=A.a) in type D = rec R -> A.a in let x : (rec S -> (a=D(_), b=S.a)).b = 1 in 0",
+          "type A = (a=A.a) in type D = rec R -> A.a in let x : (rec S -> (a=D(_, _), b=S.a, c=[S.b])).c = [1] in 0",
+          "type A(t) = (a=A(t).b(_), b=A(t).a) in 0",
+        ],
+        ~f=check("Tuple projection: TypEntryDependsOnItself"),
+      );
+    },
   );
 
 let qcheck_recorded =
@@ -2061,6 +2074,26 @@ let tests = (
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
+          "type A(t) = (b=(rec B -> (x=t,rest=[B])).x,a=A([A(t).a]).b) in [] : A(Int).a",
+          [],
+        ),
+        (
+          "type A(t) = (b=(rec B -> (x=t,rest=[B])).x,a=A(A(t).a).b) in let v : A(Int).a = true in v + 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A(t) = (b=(rec B -> (x=rec S -> t,rest=[B])).x,a=A(A(t).a).b) in let v : A(Int).a = true in v + 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A(t) = (b=rec B -> (x=t,rest=[B]),a=A(A(t).a).b.x) in let v : A(Int).a = true in v + 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type B(u) = (x=(rec C -> (y=u,r=[C])).y,r=[B(u)]) in type A = (a=B(A.a).x) in let v : A.a = true in v + 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
           "type A = (a=(x=A.a.y,y=Int)) in true : A.a.x",
           ["Boolean literal: ExpectationMismatch"],
         ),
@@ -2126,6 +2159,73 @@ let tests = (
             /* An error on the definition alone would leave this use unexplained. */
             | _ => false,
           ),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "Meeting an extended recursive record does not leak positional labels",
+      `Quick,
+      () => {
+        let check = (name, src, expected) =>
+          Alcotest.(check(list(string)))(
+            name,
+            expected,
+            messages(
+              statics(Test_Statics_ParameterizedTypes.parse_menhir_exp(src)),
+            ),
+          );
+        check(
+          "if branches",
+          "type A = (A ... (b = Int), x = Int) in let p : A ... (c = Bool) = ? in let q : (?, x = Int, c = Bool) = ? in let v = if true then p else q in v + 1",
+          [
+            "Expecting type Int but got inconsistent type (A ... (b=Int), x=Int, c=Bool)",
+          ],
+        );
+        check(
+          "list elements",
+          "type A = (A.x, x = Int) in let p : A ... (c = Bool) = ? in let q : (?, x = Int, c = Bool) = ? in let v = [p, q] in v + 1",
+          [
+            "Expecting type Int but got inconsistent type [(A.x, x=Int, c=Bool)]",
+          ],
+        );
+        check(
+          "through alias",
+          "type A = (A.x, x = ?) in type E = A ... (c = Bool) in let p : E = ? in let q : (?, x = Int, c = Bool) = ? in let v = if true then p else q in v + 1",
+          [
+            "Expecting type Int but got inconsistent type (A.x, x=Int, c=Bool)",
+          ],
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "Deferred loop application reports TypeFunction in AnyKindExpected position",
+      `Quick,
+      () => {
+        let m =
+          statics(
+            Test_Statics_ParameterizedTypes.parse_menhir_exp(
+              "type F = (rec R -> R)(_) in 0",
+            ),
+          );
+        Alcotest.(check(bool))(
+          "(rec R -> R)(_) is a TypeFunction",
+          true,
+          types_in(m)
+          |> List.exists(~f=(info: Info.typ) =>
+               switch (info.user_term.term, info.message) {
+               | (
+                   TypParamAp(_),
+                   Some(
+                     Message.TypOk(
+                       Message.TypeFunction(_, Arrow([Type], Unknown)),
+                     ),
+                   ),
+                 ) =>
+                 true
+               /* Only the deferred application is checked here. */
+               | _ => false
+               }
+             ),
         );
       },
     ),

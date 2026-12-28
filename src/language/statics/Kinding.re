@@ -203,7 +203,8 @@ and judge_form = (scope, ctx, ty) => {
       List.map(TypDeferral.slots(arg), ~f=slot =>
         (slot, TypDeferral.is_deferral(slot) ? None : Some(part(slot)))
       );
-    /* A hole absorbs a deferral. A loop like rec R -> R has no result
+    /* An unknown absorbs a deferral, including one from an error in
+       an earlier definition. A loop like rec R -> R has no result
        kind to offer but still abstracts over the indicated slots. */
     let at_slots =
       lazy({
@@ -213,8 +214,8 @@ and judge_form = (scope, ctx, ty) => {
           | None =>
             let params = List.map(slots, ~f=_ => TypKind.Type);
             (TypKind.arrows(params, Unknown), false);
-          | Some({ term: Unknown(Hole(_)), _ }) => (k, true)
-          /* A blocked or circular projection is no hole. */
+          | Some({ term: Unknown(_), _ }) => (k, true)
+          /* Other heads, including an unbound variable, keep the call. */
           | Some(_) => (k, false)
           };
         } else {
@@ -254,7 +255,7 @@ and judge_form = (scope, ctx, ty) => {
                 term: TypTuple(slots),
               }
             };
-          let (fn_kind, hole) = Lazy.force(at_slots);
+          let (fn_kind, absorbs) = Lazy.force(at_slots);
           let callee = Lazy.force(fn.typ);
           Option.iter(scope.recursion, ~f=({ missing, _ }) =>
             if (TypKind.equal(fn_kind, Unknown)
@@ -265,9 +266,9 @@ and judge_form = (scope, ctx, ty) => {
               missing := true;
             }
           );
-          /* Retain the name of a hole instead of moving a recovered
+          /* Retain the name of the callee to avoid moving a recovered
              error from a definition to a use of it. */
-          let ap = hole ? callee : rewrap(TypParamAp(callee, arg));
+          let ap = absorbs ? callee : rewrap(TypParamAp(callee, arg));
           Option.is_some(TypKind.apply_slots(fn_kind, slot_kinds))
             ? ap : at_unknown_args(scope, ctx, ap);
         }),
