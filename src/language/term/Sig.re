@@ -244,12 +244,9 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
         ...p,
         term: (Projector(d, pat_map(p')): TermBase.Pat.term),
       }
-    | Var(x) =>
+    | Var(_) =>
       switch (refined()) {
-      | Some(ty) => {
-          ...p,
-          term: (Asc(Build.Pat.var(x), ty): TermBase.Pat.term),
-        }
+      | Some(ty) => Build.Pat.asc(p, ty)
       | None => p
       }
     | Invalid(_)
@@ -270,12 +267,9 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
         ...mp,
         term: (Asc(inner, f(ty)): TermBase.MPat.term),
       }
-    | Var(x) =>
+    | Var(_) =>
       switch (refined()) {
-      | Some(ty) => {
-          ...mp,
-          term: (Asc(Build.MPat.var(x), ty): TermBase.MPat.term),
-        }
+      | Some(ty) => Build.MPat.asc(mp, ty)
       | None => mp
       }
     | Invalid(_)

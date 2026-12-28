@@ -1185,6 +1185,27 @@ let test_value_member_highlight = {
     "Module: a value member and its name",
     `Quick,
     () => {
+      List.iter(
+        [
+          "let f = fun (a : { let x; let y : Int }) -> fun (b : { let x : Int; let y }) -> ((if true then a else b).x, (if true then a else b).y) in f",
+          "let f = fun (a : { module x; module y : Int }) -> fun (b : { module x : Int; module y }) -> ((if true then a else b).x, (if true then a else b).y) in f",
+        ],
+        ~f=src => {
+          let map = statics(parse_exp(src));
+          List.iter(
+            ["x", "y"],
+            ~f=name => {
+              let site = Statics.Map.binding_site_of(map, label(map, name));
+              check(
+                bool,
+                "a refined member keeps its site in " ++ src,
+                true,
+                Option.exists(site, ~f=Id.Map.mem(map)),
+              );
+            },
+          );
+        },
+      );
       check_member("module M = { let x = 1 } in M.x");
       check_member("let m = { let (x, y) = (1, 2) } in (m).x");
       check_member("let m : { let x : Int } = ? in m.x");
