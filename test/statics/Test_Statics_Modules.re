@@ -719,6 +719,53 @@ let test_holes_assume_missing_members =
     )
   );
 
+let test_hole_binder_namespace =
+  Alcotest.test_case(
+    "A hole for a name covers only missing members of its kind",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          ("x", {|let m : { let x : Int } = { type ? = Int } in m.x|}),
+          ("T", {|let m : { type T = Int } = { let ? = 1 } in m|}),
+          (
+            "x",
+            {|let m : { let x : Int; type T = Int } = { type (?) = Int } in m|},
+          ),
+          (
+            "T",
+            {|let m : { let x : Int; type T = Int } = { let (a, ?) = (1, 2) } in m|},
+          ),
+          ("T", {|let m : { type T = Int } = { module ? = {} } in m|}),
+          ("P", {|module M : { module P : {} } = { type ? = Int } in M|}),
+        ],
+        ~f=((name, program)) =>
+        Alcotest.check(
+          Alcotest.bool,
+          program,
+          true,
+          switch (marks_of(program)) {
+          | [ModuleMissingMembers([missing])] => String.equal(name, missing)
+          | _ => false
+          },
+        )
+      );
+      List.iter(
+        [
+          {|let m : { type T = Int; let x : Int } = { type ? = Int; let ? = 1 } in m|},
+          {|let m : { type T = Int; let x : Int } = { ? } in m|},
+        ],
+        ~f=program =>
+        Alcotest.check(
+          Alcotest.int,
+          program,
+          0,
+          List.length(marks_of(program)),
+        )
+      );
+    },
+  );
+
 /* The mirror of a hole binder: a hole item in the signature may declare
    the members the module adds. */
 let test_signature_hole_declares_extra_members =
@@ -5693,6 +5740,7 @@ let tests = (
     test_paths_at_a_parameter_are_not_free,
     /* Hole binders */
     test_holes_assume_missing_members,
+    test_hole_binder_namespace,
     test_signature_hole_declares_extra_members,
     test_type_member_in_an_entry_that_is_no_constructor,
     test_signature_hole_member_is_unknown,

@@ -27,7 +27,15 @@ type reading =
 let read_item: t => reading;
 let member_of_item: t => option(member);
 let members: list(t) => list(member);
-/* A hole item could declare any member. */
+/* Values (including modules) and types have separate names. A whole
+   item hole can be either, a hole for a name can be just one. */
+type holes = {
+  values: bool,
+  types: bool,
+};
+let no_holes: holes;
+let covers: (holes, t) => bool;
+
 let is_hole: t => bool;
 let has_hole_item: list(t) => bool;
 /* An open signature reached an operation that reads its members' types.

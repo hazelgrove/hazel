@@ -268,18 +268,27 @@ let rec has_hole_head = (tp: TermBase.TPat.t): bool =>
   };
 
 /* Holes in definitions and annotations do not count. */
-let is_hole_item = (item: t): bool =>
+let is_type_hole = (item: t): bool =>
   switch (item.term) {
   | EmptyHole
   | MultiHole(_) => true
   | ModType(tp, _) => has_hole_head(tp)
+  | _ => false
+  };
+let is_value_hole = (item: t): bool =>
+  switch (item.term) {
+  | EmptyHole
+  | MultiHole(_) => true
   | ModLet(_)
   | ModRenamed(_)
   | ModuleMod(_) => Option.exists(binder(item), ~f=Pat.has_hole_binder)
-  | Invalid(_)
-  | ModExp(_)
-  | ModVal(_) => false
+  | _ => false
   };
+let holes = (items: list(t)): Sig.holes => {
+  values: List.exists(items, ~f=is_value_hole),
+  types: List.exists(items, ~f=is_type_hole),
+};
+let is_hole_item = item => is_type_hole(item) || is_value_hole(item);
 let has_hole_item: list(t) => bool = List.exists(~f=is_hole_item);
 
 let has_run = (item: t): bool =>
@@ -423,7 +432,7 @@ let member = (items: list(t), name: Var.t): option(TermBase.Exp.t) => {
 let member_through_unknown =
     (items: list(t), name: Var.t): option(TermBase.Exp.t) =>
   List.rev(items)
-  |> List.take_while(~f=item => !is_hole_item(item))
+  |> List.take_while(~f=item => !is_value_hole(item))
   |> List.rev
   |> member(_, name);
 

@@ -295,10 +295,16 @@ let left_in =
 };
 
 let narrowed =
-    (~is_inside=false, ~has_hole=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
+    (
+      ~is_inside=false,
+      ~holes=Sig.no_holes,
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      ty: Typ.t,
+    )
     : Typ.t => {
   /* Inside, a recursive type is not unfolded, so this ends. */
-  let rec go = (~has_hole=false, ~sig_of, ana, ty) =>
+  let rec go = (~holes=Sig.no_holes, ~sig_of, ana, ty) =>
     switch (sig_of(ana), sig_of(ty)) {
     | (Some(ana_sig), Some(ty_sig)) =>
       let ana_items = Typ.resolved_items(ana_sig);
@@ -320,9 +326,12 @@ let narrowed =
          [ty_sig] lacks; without a hole in [ana], the cast drops both the
          extra members and the hole, so it assumes the missing ones too. */
       let assumed =
-        !Sig.has_hole_item(ana_items)
-        && (has_hole || Sig.has_hole_item(ty_items))
-          ? listed @ missing_items(~ana_items, listed) : listed;
+        Sig.has_hole_item(ana_items)
+          ? listed
+          : listed
+            @ List.filter(missing_items(~ana_items, listed), ~f=item =>
+                Sig.has_hole_item(ty_items) || Sig.covers(holes, item)
+              );
       let items =
         Sig.map_values(assumed, ~f=(x, _) =>
           List.Assoc.find(narrowed, x, ~equal=String.equal)
@@ -337,12 +346,12 @@ let narrowed =
     /* No other type is a signature. */
     | _ => None
     };
-  go(~has_hole, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
+  go(~holes, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
 };
 let at_written_signature =
-    (~is_inside=?, ~has_hole=?, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
+    (~is_inside=?, ~holes=?, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
     : option(Typ.t) => {
-  let kept = narrowed(~is_inside?, ~has_hole?, ctx, ~ana, ty);
+  let kept = narrowed(~is_inside?, ~holes?, ctx, ~ana, ty);
   Typ.is_consistent(ctx, ana, kept) ? Some(kept) : None;
 };
 

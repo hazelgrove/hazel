@@ -137,7 +137,26 @@ let member_of_item = (item: t): option(member) =>
 let members = (items: list(t)): list(member) =>
   List.filter_map(~f=member_of_item, items);
 
-/* A hole item could declare any member. */
+/* Values (including modules) and types have separate names. A whole
+   item hole can be either, a hole for a name can be just one. */
+type holes = {
+  values: bool,
+  types: bool,
+};
+let no_holes = {
+  values: false,
+  types: false,
+};
+let covers = (holes: holes, item: t) =>
+  switch (item.term) {
+  | SigType(_) => holes.types
+  | SigLet(_)
+  | SigModule(_) => holes.values
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => false
+  };
+
 let is_hole = (item: t): bool =>
   switch (item.term) {
   | EmptyHole

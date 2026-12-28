@@ -839,8 +839,8 @@ and uexp_to_info_map_core =
     switch (leaves_out) {
     | Nothing => None
     | At_signature => ModuleHelpers.at_written_signature(ctx, ~ana, ty)
-    | If_written_out({ has_hole }) =>
-      ModuleHelpers.at_written_signature(~has_hole, ctx, ~ana, ty)
+    | If_written_out(holes) =>
+      ModuleHelpers.at_written_signature(~holes, ctx, ~ana, ty)
     };
   let add =
       (
@@ -897,8 +897,8 @@ and uexp_to_info_map_core =
        fit. */
     let found =
       switch (met, leaves_out) {
-      | (None, If_written_out({ has_hole })) =>
-        ModuleHelpers.narrowed(~has_hole, ctx, ~ana, elab_syn_ty)
+      | (None, If_written_out(holes)) =>
+        ModuleHelpers.narrowed(~holes, ctx, ~ana, elab_syn_ty)
       | (None, At_signature | Nothing)
       | (Some(_), _) => elab_syn_ty
       };
@@ -4537,9 +4537,21 @@ and uexp_to_info_map_core =
               );
             | None =>
               let (c, m) = go_rest(~ctx, ~siblings, m);
-              /* One without a name yet may be any member, as a hole item. */
+              /* An unnamed type can still be a type member, never a value. */
               let c =
-                Mod.is_hole_item(item) ? with_item(c, item, EmptyHole) : c;
+                Mod.is_type_hole(item)
+                  ? with_item(
+                      c,
+                      item,
+                      ModType(
+                        TPat.to_written(tpat),
+                        embedded_typ(
+                          ctx,
+                          Typ.unbound_to_unknown(ctx, d.def_info.ty),
+                        ),
+                      ),
+                    )
+                  : c;
               let co_ctx = CoCtx.union([d.co_ctx, c.co_ctx]);
               let m =
                 add_item(
@@ -4698,33 +4710,28 @@ and uexp_to_info_map_core =
       let have_items = c.members;
       let as_sig = items =>
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
-      let leaves_out =
-        If_written_out({ has_hole: Mod.has_hole_item(items) });
+      let holes = Mod.holes(items);
+      let leaves_out = If_written_out(holes);
       /* [syn_items] are the members with what is marked in one, or not known of
          one, as the signature has it. */
       let (syn_items, marks, fits_without_marked) =
         switch (ana_items) {
         | None => (have_items, [], false)
         | Some(ana_items) =>
-          /* A hole among the items may bind the missing members: assume
-             them. */
-          let (assumed_items, missing_marks) =
-            switch (ModuleHelpers.missing_items(~ana_items, have_items)) {
-            | [] => (have_items, [])
-            | missing when Mod.has_hole_item(items) => (
-                have_items @ missing,
-                [],
-              )
-            | missing =>
+          /* Report just the members that no hole can supply. */
+          let (assumed, missing) =
+            ModuleHelpers.missing_items(~ana_items, have_items)
+            |> List.partition_tf(~f=Sig.covers(holes));
+          let missing_marks =
+            switch (missing) {
+            | [] => []
+            | _ =>
               let ms = Sig.members(missing);
-              (
-                have_items,
-                [
-                  Mark.ModuleMissingMembers(
-                    Sig.value_names(ms) @ Sig.type_names(ms),
-                  ),
-                ],
-              );
+              [
+                Mark.ModuleMissingMembers(
+                  Sig.value_names(ms) @ Sig.type_names(ms),
+                ),
+              ];
             };
           let sealed =
             ModuleHelpers.sealed(
@@ -4732,7 +4739,7 @@ and uexp_to_info_map_core =
               ~expected,
               ~checked=c.checked,
               ~mismatched_types=c.mismatched_types,
-              assumed_items,
+              have_items @ assumed,
             );
           /* The module with the missing members as the signature declares
              them. */

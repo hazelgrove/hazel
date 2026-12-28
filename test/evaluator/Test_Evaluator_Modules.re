@@ -66,8 +66,8 @@ let test_bare_expression =
     parse_and_evaluate_test("{ let x = 2 }", {|{ 1 + 1; let x = 2 }|})
   });
 
-/* A hole binder may still bind any member, as a hole item may be one, and what it
-   is to match stays undecided, as at a `let`. */
+/* A value binder may still bind any value, and what it is to match
+   stays undecided, as at a `let`. An unnamed type is inert. */
 let test_hole_binder =
   test_case(
     "A module waits at a hole binder",
@@ -84,22 +84,9 @@ let test_hole_binder =
             "{ let x = 1; let ? = { let z = 2 }; let y = 1 + 1 }",
             "{ let x = 1; module ? = { let z = 1 + 1 }; let y = 1 + 1 }",
           ),
-          ("{ let x = 1; ? }", "{ let x = 1; type (?) = Int }"),
-          ("{ let x = 1; ? }", "{ let x = 1; type ?(a) = Int }"),
+          ("1", "({ let x = 1; type (?) = Int } : ?).x"),
+          ("1", "({ let x = 1; type ?(a) = Int } : ?).x"),
           ("1", "{ let x = 1; let ? = 2 }.x"),
-        ],
-      );
-      let waited =
-        parse_and_evaluate(
-          "(({ type T = Bool; ?; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
-        );
-      List.iter(
-        ~f=
-          program =>
-            check(dhexp_typ, program, waited, parse_and_evaluate(program)),
-        [
-          "(({ type T = Bool; type (?) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
-          "(({ type T = Bool; type ?(a) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
         ],
       );
       /* An unfinished function shorthand `let ?(x) = 1` may still bind any
@@ -779,6 +766,32 @@ let test_hole_items_through_unknown =
         (
           "({ let x = 1; ? }:{ ? }).x",
           {|let m : ? = { let x = 1; ? } in m.x|},
+        ),
+        /* An unnamed type can replace a type, never a value. */
+        (
+          "({ type ? = Int }:{ let x:Int }).x",
+          {|let m : { let x : Int } = { type ? = Int } in m.x|},
+        ),
+        (
+          "{ let ? = 1 }:{ type T = Int }",
+          {|let m : { type T = Int } = { let ? = 1 } in m|},
+        ),
+        ("1", {|(({ let x = 1; type ? = Int } : ?) : { let x : Int }).x|}),
+        (
+          "{ type T = Int }",
+          {|let m : { type T = Int } = { type ? = Int } in m|},
+        ),
+        (
+          "{ type T = Bool; type ? = Int }:{ ? }:{ type T = Bool }",
+          {|(({ type T = Bool; type ? = Int } : ?) : { type T = Bool })|},
+        ),
+        (
+          "({ type T = Bool; type (?) = Int; let x = 1 }:{ ? }:{ type T = Bool; let x:Int }).x",
+          {|(({ type T = Bool; type (?) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x|},
+        ),
+        (
+          "({ type T = Bool; type ?(a) = Int; let x = 1 }:{ ? }:{ type T = Bool; let x:Int }).x",
+          {|(({ type T = Bool; type ?(a) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x|},
         ),
         /* An item after all the holes is the one of its name. */
         ("{ let x = 1 }", {|(({ ?; let x = 1 } : ?) : { let x : Int })|}),

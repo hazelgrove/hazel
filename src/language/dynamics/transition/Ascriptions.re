@@ -472,12 +472,13 @@ let seal =
          | TypeManifest(_) => None
          }
        );
-  let has_hole = Mod.has_hole_item(items);
+  let holes = Mod.holes(items);
   let sig_has_hole = Sig.has_hole_item(Sig.items(s));
-  let last_hole =
+  let last_hole = is_hole =>
     List.foldi(items, ~init=-1, ~f=(i, last, item) =>
-      Mod.is_hole_item(item) ? i : last
+      is_hole(item) ? i : last
     );
+  let last_type_hole = last_hole(Mod.is_type_hole);
   /* A type item sealing drops, one shadowed by a later item of its name
      or one the signature neither declares nor lets a hole item keep, is
      replaced in later items by its definition, so the sealed module
@@ -510,7 +511,7 @@ let seal =
       );
   let is_declared = x =>
     List.exists(members, ~f=((y, _)) => String.equal(x, y));
-  let keeps_holes = sig_has_hole && has_hole;
+  let keeps_holes = sig_has_hole && (holes.values || holes.types);
   let kept_type = (i, name) =>
     is_last_of_name(i, name) && (is_type_member(name) || sig_has_hole);
   let substituted = () =>
@@ -605,11 +606,11 @@ let seal =
   let type_member = (name, ty) =>
     switch (Map.find(own_types, name)) {
     | Some((_, own)) => meet_for_good(own, ty)
-    | None => has_hole ? Some(ty) : None
+    | None => holes.types ? Some(ty) : None
     };
   let after_holes =
     lazy(
-      List.drop(items, last_hole + 1)
+      List.drop(items, last_hole(Mod.is_value_hole) + 1)
       |> List.concat_map(~f=Mod.labels)
       |> String.Set.of_list
     );
@@ -617,7 +618,9 @@ let seal =
     switch (m) {
     | Val(x, _) => Set.mem(Lazy.force(after_holes), x)
     | TypeManifest(name, _) =>
-      Option.exists(Map.find(own_types, name), ~f=((i, _)) => i > last_hole)
+      Option.exists(Map.find(own_types, name), ~f=((i, _)) =>
+        i > last_type_hole
+      )
     };
   let fits = bindings => {
     let names = String.Set.of_list(List.map(bindings, ~f=fst));
@@ -627,7 +630,7 @@ let seal =
       )
       && (
         switch (m) {
-        | Val(x, _) => has_hole || Set.mem(names, x)
+        | Val(x, _) => holes.values || Set.mem(names, x)
         | TypeManifest(name, ty) => Option.is_some(type_member(name, ty))
         }
       )
