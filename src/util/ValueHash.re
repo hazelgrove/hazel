@@ -14,7 +14,7 @@
    worker's cached elaboration and the one in a new request, unmarshaled
    into fresh objects every time. Identical terms are equal under any of
    Equality's settings, so `same` can short-circuit a structural
-   comparison; see Equality.equality's ~hash_shortcut.
+   comparison. Only Equality.syntactic_with_annotations_remembering uses it.
 
    It assumes the value is not mutated after it is hashed (terms are
    immutable). A value it cannot hash soundly -- a function, a lazy value
