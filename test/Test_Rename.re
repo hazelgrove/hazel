@@ -23,11 +23,14 @@ let renames = (~name, init, new_name, expected) =>
     check(result, name, Ok(expected), rename(init, new_name))
   );
 
-let refuses = (~name, init, new_name) =>
+let refuses = (~name, ~reason=?, init, new_name) =>
   test_case(name, `Quick, () =>
     switch (rename(init, new_name)) {
     | Ok(printed) => fail("Expected a refusal, got " ++ printed)
-    | Error(CantRename(_)) => ()
+    | Error(CantRename(actual)) =>
+      Option.iter(reason, ~f=expected =>
+        check(string, name, expected, actual)
+      )
     | Error(e) => fail("Expected CantRename, got " ++ Action.Failure.show(e))
     }
   );
@@ -230,11 +233,14 @@ let tests = (
     ),
     refuses(
       ~name="new name captures an inner reference",
+      ~reason={|Not renaming "x" to "y": a use would refer to another "y".|},
       "let ¦x = 1 in let y = 2 in x + y",
       "y",
     ),
     refuses(
       ~name="new name captures an outer reference",
+      ~reason=
+        {|Not renaming "y" to "x": a use of "x" would refer to this definition instead.|},
       "let x = 1 in let ¦y = 2 in x + y",
       "x",
     ),
