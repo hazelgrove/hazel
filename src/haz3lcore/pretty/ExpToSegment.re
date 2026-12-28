@@ -445,6 +445,17 @@ let rec sides = (piece: Any.t): sides => {
       },
   };
   switch (piece) {
+  /* A negative literal groups as a negation in either sort: `(-5)(x)`,
+     `fun (-5)(x) -> 1`. At zero only the retained spelling carries the minus. */
+  | Exp({ term: Atom(a), _ })
+  | Pat({ term: Atom(a), _ }) when Atom.is_negative(a) =>
+    prefix(Precedence.neg)
+  | Exp({ term: Atom(Int(n)), annotation })
+  | Pat({ term: Atom(Int(n)), annotation })
+      when
+        Option.exists(annotation.lexeme, ~f=String.is_prefix(~prefix="-"))
+        && Bigint.(n == zero) =>
+    prefix(Precedence.neg)
   | Exp(e) =>
     switch (e.term) {
     // Forms which we are about to strip, so we just look inside
@@ -507,19 +518,6 @@ let rec sides = (piece: Any.t): sides => {
     }
   | Pat(p) =>
     switch (p.term) {
-    /* A negative literal is written with its minus and read as a negation. */
-    | Atom(Int(n)) when Bigint.(n < zero) => prefix(Precedence.neg)
-    /* Folding the minus into a pattern can leave its sign only in the spelling. */
-    | Atom(Int(n))
-        when
-          Bigint.(n == zero)
-          && Option.exists(
-               p.annotation.lexeme,
-               ~f=String.is_prefix(~prefix="-"),
-             ) =>
-      prefix(Precedence.neg)
-    | Atom(SInt(n)) when n < 0 => prefix(Precedence.neg)
-    | Atom(Float(f)) when Float.ieee_negative(f) => prefix(Precedence.neg)
     | Cons(_, r) => ending(Pat(r), infix(Precedence.cons))
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Tuple([]) => closed
@@ -2583,6 +2581,15 @@ and parenthesize_label =
           | (Defensive, [kid]) =>
             let open_at = sides(kid).open_at;
             switch (open_at(Left), open_at(Right), kid) {
+            /* Keep a negative literal's minus inside the field. */
+            | (
+                None,
+                Some(_),
+                Exp({ term: Atom(_), _ }) | Pat({ term: Atom(_), _ }),
+              )
+                when beside != Precedence.lab => [
+                enclose(kid),
+              ]
             | (
                 None,
                 None,
@@ -4165,10 +4172,33 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
     wrap(exp, [mk_form(Not, id, [])] @ e);
-  | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), e) =>
+  | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), operand) =>
     let id = exp |> Exp.rep_id;
-    let+ e = go(e);
-    wrap(exp, [mk_form(UnaryMinus, id, [])] @ e);
+    let+ e = go(operand);
+    /* A negated literal is written as a negative literal prints, `-5`:
+       the reader takes either text as the negation, so a negative result
+       reads back to something that prints the same. Not before a literal
+       that is itself negative, whose `-` would join this one (`--5` is
+       one unknown operator before a `5`). */
+    let is_literal =
+      switch (operand.term) {
+      | Atom(Bool(_) | String(_)) => false
+      | Atom(a) => !Atom.is_negative(a)
+      /* Only numeric atoms have a signed spelling. Any other expression,
+         including a future prefix form, may start with an operator that
+         would merge with the minus, so keep the normal separator. */
+      | _ => false
+      };
+    wrap(
+      exp,
+      is_literal
+        ? concat_tight(
+            ~secondary=settings.secondary,
+            [mk_form(UnaryMinus, id, [])],
+            e,
+          )
+        : [mk_form(UnaryMinus, id, [])] @ e,
+    );
   /* TODO: this isn't actually correct because we could the builtin
      could have been overriden in this scope; worth fixing when we fix
      closures. */
@@ -5979,6 +6009,14 @@ let any_to_segment =
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
+  /* Likewise a literal's own spelling, when it is the value that is printed:
+     a `-0` shown as `0` groups as `0` does. */
+  let without_spelling = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...ann,
+    lexeme: None,
+  };
+  let hidden_spelling = (ann: IdTagged.IdTag.t) =>
+    !settings.use_literal_lexemes && Option.is_some(ann.lexeme);
   let f_exp = (continue: Exp.t => Exp.t, e: Exp.t) => {
     let e = continue(e);
     switch (e.term) {
@@ -5987,6 +6025,10 @@ let any_to_segment =
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
     | Asc(x, _) when hidden_asc => x
+    | Atom(_) when hidden_spelling(e.annotation) => {
+        ...e,
+        annotation: without_spelling(e.annotation),
+      }
     /* The fixpoint added by elaboration binds the same pattern, possibly
        with a cast inserted by cast_param. Compare before adding parens. */
     | Let(_) when settings.hide_fixpoints => hide_matching_fixpoint(e)
@@ -6039,6 +6081,10 @@ let any_to_segment =
     let p = continue(p);
     switch (p.term) {
     | Asc(x, _) when hidden_asc => x
+    | Atom(_) when hidden_spelling(p.annotation) => {
+        ...p,
+        annotation: without_spelling(p.annotation),
+      }
     /* every other form prints as itself */
     | _ => p
     };

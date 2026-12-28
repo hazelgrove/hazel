@@ -1113,7 +1113,7 @@ let first_print_tests =
       ("fun (y + x : A) y -> 1", "fun (y + x:A) ⧖y -> 1"),
       ("1 ⧖(1 + x : A) ⧖y", "1 ⧖(1 + x:A) ⧖y"),
       /* The start of a keyword is no operator that a type ends before. */
-      ("(1 : a) el - 2", "(1:a) el - 2"),
+      ("(1 : a) el - 2", "(1:a) el -2"),
     ],
     ~f=((text, printed)) =>
     test_case(
