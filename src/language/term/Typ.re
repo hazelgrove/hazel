@@ -3643,6 +3643,8 @@ type entries =
   | Reduced
   /* To the definition of the entry, at the arguments. */
   | Defined
+  /* The head that an application needs while finding an entry. */
+  | Callee
   /* Not at all, and no more is one from a type variable. */
   | Kept;
 
@@ -3888,7 +3890,16 @@ let rec weak_head_normalize =
   | TypParamAp(_) when !apply => ty
   | TypParamAp(fn, arg) =>
     let (_, rewrap) = unwrap(ty);
-    let fn_whnf = go(fn);
+    /* To find the head of an application we need the head of its
+       callee, even when just finding which entries a type has. For
+       A = (x=A.x(Int)) this is a demand for x while finding x. */
+    let fn_whnf =
+      switch (entries) {
+      | Kept => reduce(~recursive_names, ~entries=Callee, ~forms, fn)
+      | Callee
+      | Reduced
+      | Defined => go(fn)
+      };
     /* `T(String, _)` is the type function `abs d -> T(String, d)`, a weak
        head normal form, kept over its callee as written. A hole applied
        to arguments, deferred or not, is a hole (`beta`). */
@@ -3931,11 +3942,12 @@ let rec weak_head_normalize =
     let forms = Option.value_or_thunk(forms, ~default=() => in_scope(ctx));
     /* What entries are taken from, by its name if it is recursive, which then
        stands for it in them. */
-    let is_kept =
+    let (is_kept, callee) =
       switch (entries) {
-      | Kept => true
+      | Kept => (true, false)
+      | Callee => (true, true)
       | Reduced
-      | Defined => false
+      | Defined => (false, false)
       };
     let operand =
       reduce(~recursive_names=true, ~entries=Kept, ~forms=Some(forms));
@@ -4021,9 +4033,9 @@ let rec weak_head_normalize =
         | (Recursive | Own(_), None) =>
           report(written);
           unknown();
-        | (Own(_), Some(_)) => kept()
-        | (Recursive, Some(_)) when is_kept => kept()
-        | (Recursive, Some(_)) =>
+        | (Own(_), Some(_)) when !callee => kept()
+        | (Recursive, Some(_)) when is_kept && !callee => kept()
+        | (Recursive | Own(_), Some(_)) =>
           switch (find_entry(forms, ctx, kept())) {
           | Error(sites) =>
             on_cycle(sites);
@@ -4031,7 +4043,11 @@ let rec weak_head_normalize =
           | Ok(found) =>
             let go_in =
               reduce(~recursive_names, ~entries, ~forms=Some(forms));
-            switch (recursive_entry(~recursive_names, ctx, found)) {
+            /* A callee needs its definition. Asking whether the entry
+               is recursive may itself be what sent us here. */
+            let recursive =
+              callee ? None : recursive_entry(~recursive_names, ctx, found);
+            switch (recursive) {
             | None =>
               switch (entries) {
               | Defined
@@ -4044,6 +4060,7 @@ let rec weak_head_normalize =
                 | ProdProjection(_) => go_in(definition)
                 | _ => definition
                 };
+              | Callee
               | Reduced => go_in(defined(found))
               }
             /* What its head is, it is at any arguments. */

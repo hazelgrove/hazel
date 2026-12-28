@@ -778,12 +778,14 @@ module Entries = {
     });
 
   /* A, and a use of each entry. */
-  let program = ({ entries, _ } as t): list(item) => [
-    definition(t),
+  let uses = (decl, { entries, _ } as t): list(item) => [
+    decl,
     ...List.mapi(entries, ~f=(i, _) =>
          Annotation(Entry(at(t, Var("A"), Int), label(i)))
        ),
   ];
+
+  let program = t => uses(definition(t), t);
 
   /* The entries that finding the head of entry [i] comes to after it. */
   let on_the_way = ({ entries, _ }, i): list(int) => {
@@ -824,9 +826,25 @@ module Entries = {
           }
       )
     );
-  let arb = (~circles, ~most) =>
-    QCheck.make(gen(~circles, ~most), ~shrink, ~print=t =>
-      Print.program(program(t))
+  /* An application needs the head of its callee. A reference to
+     an entry on a circle may thus be used as a callee without changing
+     which entries need one another. */
+  let circle_program = ((t, call)) => {
+    let called = call ? List.map(List.concat(circles(t)), ~f=label) : [];
+    let via = (edge: ty) =>
+      switch (edge) {
+      | Entry(_, name) when List.mem(called, name, ~equal=String.equal) =>
+        Ap(edge, [Some(Int)])
+      /* Only references to a circular entry may be called here. */
+      | _ => edge
+      };
+    uses(definition(~via, t), t);
+  };
+  let arb = (~most) =>
+    QCheck.make(
+      QCheck.Gen.pair(gen(~circles=true, ~most), QCheck.Gen.bool),
+      ~shrink=((t, call)) => QCheck.Iter.map(t => (t, call), shrink(t)),
+      ~print=sample => Print.program(circle_program(sample)),
     );
 };
 
@@ -1117,16 +1135,19 @@ let one_mark_per_circle = (entries: Entries.t, m) => {
      );
 };
 
-let entry_has_error_iff_head_needs_itself = entries =>
-  one_mark_per_circle(entries, statics(parse(Entries.program(entries))));
+let entry_has_error_iff_head_needs_itself = ((entries, _) as sample) =>
+  one_mark_per_circle(
+    entries,
+    statics(parse(Entries.circle_program(sample))),
+  );
 
 let circles =
   QuickAndSlow.law(
     ~quick=6,
     ~count=1000,
     "entry_has_error_iff_head_needs_itself",
-    Entries.arb(~circles=true, ~most=8),
-    ~slow_cases=Entries.arb(~circles=true, ~most=40),
+    Entries.arb(~most=8),
+    ~slow_cases=Entries.arb(~most=40),
     entry_has_error_iff_head_needs_itself,
   );
 
@@ -1706,6 +1727,23 @@ let tests = (
     from_an_unknown_type,
     recursive_entries,
     recursive_applications,
+    check_type_errors(
+      "A type application demands its callee, even inside a recursive field",
+      [
+        (
+          "type A = (x=A.x(Int)) in 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A(t) = (x=A([t]).y(_)(t),y=A(t).x) in 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A = (x=[A.x(Int).y]) in 1",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+      ],
+    ),
     check_type_errors(
       "A loop through more or fewer arguments still has no entries",
       [
