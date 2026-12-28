@@ -91,11 +91,17 @@ module M: Projector = {
         view_typ: View.typ,
       ) => {
     let (glyph, description, own) = static_reading(model, readings.types);
-    let from_statics = View.Static(readings, own);
+    let from_statics = () =>
+      view_typ(
+        ~ctx=readings.ctx,
+        ~together=?TypeReadings.together(readings),
+        ~of_constructor=own.of_constructor,
+        own.typ,
+      );
     let (glyph, description, cell) =
       switch (model) {
       | Self
-      | Expected => (glyph, description, from_statics)
+      | Expected => (glyph, description, from_statics())
       | Dynamic =>
         let samples =
           Option.value_map(
@@ -112,18 +118,18 @@ module M: Projector = {
           /* Compare against the inferred instance even if the declaration is
              what shows. When nothing ran, keep the same names and links. */
           | Some(typ) =>
-            View.Runtime({
-              ctx: Info.typ_ctx_of(statics),
-              against: self_ty(statics),
+            view_typ(
+              ~ctx=Info.typ_ctx_of(statics),
+              ~against=?self_ty(statics),
               typ,
-            })
-          | None => from_statics
+            )
+          | None => from_statics()
           };
         ("⇓", "Dynamic type (from runtime values)", cell);
       };
     [
       mode_view(~local, glyph, description),
-      div(~attrs=[Attr.classes(["type-cell"])], view_typ(cell)),
+      div(~attrs=[Attr.classes(["type-cell"])], [cell]),
     ];
   };
 

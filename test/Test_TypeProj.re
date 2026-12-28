@@ -1,6 +1,6 @@
-/* Compare the rendered cursor bar and the type projector on each
-   expression and pattern. Check links by following them. For runtime
-   samples, inspect the corresponding value. */
+/* For each expression and pattern, compare the whole projected type with
+   the type in the cursor bar. Advice belongs only to the bar. Follow links
+   to compare their targets. For runtime samples, inspect the value. */
 
 open Alcotest;
 open Haz3lcore;
@@ -158,7 +158,7 @@ let observe = (globals: Web.Globals.t) => {
 };
 
 let suggestions =
-  QuickAndSlow.aim(~minimum=50, "examples of a type argument");
+  QuickAndSlow.aim(~minimum=50, "terms with advice in the bar");
 
 /* The first status describes the term. A warning is in a separate line.
    A lifted tuple, if shown, follows the term's types and is not another
@@ -183,8 +183,11 @@ let at_cursor = (~globals, read, info) => {
         List.filter(children, ~f=child =>
           H.has_class(child, ~cls="code-box-container")
         );
-      let note =
-        List.find(children, ~f=child => H.has_class(child, ~cls="ci-note"));
+      if (List.exists(children, ~f=child =>
+            H.has_class(child, ~cls="ci-note")
+          )) {
+        QuickAndSlow.reach(suggestions);
+      };
       switch (children, info) {
       | ([Text(":"), ..._], _)
       | (
@@ -193,13 +196,9 @@ let at_cursor = (~globals, read, info) => {
           InfoPat({ cls: Pat(EmptyHole), _ }),
         )
       | (_, InfoExp({ message: Exp(AnaDeferralConsistent(_)), _ })) =>
-        switch (boxes, note, info) {
-        | ([ty, ..._], Some(note), _) =>
-          QuickAndSlow.reach(suggestions);
-          [read(ty) ++ read(note)];
+        switch (boxes, info) {
         | (
             [self, _],
-            None,
             InfoExp({
               label_inference: Some(SingletonLabelInference(_)),
               _,
@@ -316,9 +315,8 @@ let readings_match = (~globals, read, info) => {
   };
 };
 
-/* Bind a fresh type name and let it escape, be shadowed, or meet a
-   higher-order argument. A misplaced variable can change both the type
-   and the example offered to the programmer. */
+/* A missing type argument can change which type the bar shows.
+   Let the quantified name escape, be shadowed, or meet a lifted tuple. */
 let applications = {
   QCheck.Gen.(
     map(
@@ -723,12 +721,12 @@ let tests = (
     shows(
       ~show_implicit_quantifiers=false,
       "let q : a -> a = fun x -> x in q(1)",
-      "⇒a -> a; needs a type argument, e.g. q@<Int>",
+      "⇒a -> a",
     ),
     shows(
       ~show_implicit_quantifiers=false,
       "let q : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = q in t",
-      "⇒a'' -> ?; needs a type argument, e.g. q@<Int>",
+      "⇒a'' -> ?",
     ),
     test_case(
       "a pattern annotation with no other expectation shows what it declares",

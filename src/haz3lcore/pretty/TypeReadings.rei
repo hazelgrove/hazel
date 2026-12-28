@@ -27,8 +27,7 @@ type t = {
   reordered: bool,
 };
 
-/* The problems sidebar supplies a subject for the suggestion. The bar
-   and the projector are already next to the term. */
+/* The problems sidebar supplies a subject for the suggestion. */
 let exp: (~with_subject: bool=?, Info.exp) => t;
 let pat: Info.pat => t;
 let together: t => option(list(Typ.t));

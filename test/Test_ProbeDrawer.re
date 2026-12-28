@@ -119,7 +119,7 @@ let view =
     info,
     local: _ => Ui_effect.Ignore,
     parent,
-    view_typ: _ => [],
+    view_typ: ProjectorStubs.view_typ,
     view_seg:
       (
         ~background as _=?,

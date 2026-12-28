@@ -76,17 +76,18 @@ module View: {
       list(syntax)
     ) =>
     Virtual_dom.Vdom.Node.t;
-  /* A static reading needs the other types the inspector shows with
-     it. On a sample, colour what its static type does not account for. */
-  type reading =
-    | Static(TypeReadings.t, TypeReadings.own)
-    | Runtime({
-        ctx: Language.Ctx.t,
-        typ: Language.Typ.t,
-        against: option(Language.Typ.t),
-      });
+  /* Name a type among those compared [together]. For a sample, colour
+     what the static type [against] does not account for. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type typ = reading => list(Virtual_dom.Vdom.Node.t);
+  type typ =
+    (
+      ~against: Language.Typ.t=?,
+      ~ctx: Language.Ctx.t,
+      ~together: list(Language.Typ.t)=?,
+      ~of_constructor: bool=?,
+      Language.Typ.t
+    ) =>
+    Virtual_dom.Vdom.Node.t;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {

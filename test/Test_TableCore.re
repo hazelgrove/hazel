@@ -283,16 +283,8 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
-            view_typ: _ => [],
-            view_seg:
-              (
-                ~background as _=?,
-                ~classes as _=?,
-                ~text_only as _=?,
-                ~bare as _=?,
-                _,
-                _,
-              ) => Virtual_dom.Vdom.Node.none,
+            view_typ: ProjectorStubs.view_typ,
+            view_seg: ProjectorStubs.view_seg,
             status: {
               kind: Table,
               sort: Exp,
@@ -343,7 +335,7 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
-            view_typ: _ => [],
+            view_typ: ProjectorStubs.view_typ,
             view_seg:
               (
                 ~background as _=?,

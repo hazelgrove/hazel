@@ -42,7 +42,7 @@ let checkbox_view = (~parent=_ => Ui_effect.Ignore, b: bool): Node.t => {
     info: info(b),
     local: _ => Ui_effect.Ignore,
     parent,
-    view_typ: _ => [],
+    view_typ: ProjectorStubs.view_typ,
     view_seg:
       (
         ~background as _=?,
