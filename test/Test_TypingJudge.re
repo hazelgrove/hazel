@@ -48,7 +48,13 @@ let may_be_finished = (text: string): bool => {
   let words = Order.tokens_of(text);
   let count = w => List.count(words, ~f=String.equal(w));
   List.for_all(
-    [("(", ")"), ("[", "]"), ("{", "}"), ("if", "then"), ("then", "else")],
+    [
+      ("(", ")"),
+      ("[", "]"),
+      ("{", "}"),
+      ("if", "then"),
+      ("then", "else"),
+    ],
     ~f=((a, b)) =>
     count(a) == count(b)
   );
@@ -87,8 +93,7 @@ let judge = (z: Zipper.t): verdict => {
     let typed = Order.read_whole(text);
     let program = term_of(typed);
     !is_finished(typed, program)
-      ? Unfinished
-      : holds(program, z) ? Held(judge) : Other_program(judge);
+      ? Unfinished : holds(program, z) ? Held(judge) : Other_program(judge);
   };
   switch (program_of(text)) {
   | Some(program) when holds(program, z) => Held(File)
@@ -172,7 +177,8 @@ let cut_and_paste = (z, from, until, place): Zipper.t => {
 
 /* The states after each key of the edit, of which each leaves the words that
    are then there. */
-let steps_of = (words, there: list(word), z, edit): (list(word), list(step)) => {
+let steps_of =
+    (words, there: list(word), z, edit): (list(word), list(step)) => {
   let is_there = id => List.exists(there, ~f=w => w.id == id);
   let among = (ids, w) => List.mem(ids, w.id, ~equal=Int.equal);
   let with_ = ids =>
@@ -193,7 +199,13 @@ let steps_of = (words, there: list(word), z, edit): (list(word), list(step)) => 
           let more = Order.steps_from(z, text, edit);
           (
             List.last(more) |> Option.value(~default=(text, z)),
-            steps @ List.map(more, ~f=((now, z)) => {now, z}),
+            steps
+            @ List.map(more, ~f=((now, z)) =>
+                {
+                  now,
+                  z,
+                }
+              ),
           );
         },
       );
@@ -261,8 +273,7 @@ let steps_of = (words, there: list(word), z, edit): (list(word), list(step)) => 
       | Over(_)
       | Undo(_) => []
       };
-    let after =
-      List.filter(with_(new_), ~f=w => !among(removed, w));
+    let after = List.filter(with_(new_), ~f=w => !among(removed, w));
     switch (run, new_) {
     | ([first, ..._], [new_first, ..._]) =>
       let from = offset_of(there, first.id);
@@ -285,7 +296,8 @@ let steps_of = (words, there: list(word), z, edit): (list(word), list(step)) => 
     let old = run(old, there);
     let ids = List.filter(ids, ~f=id => !is_there(id));
     let old_ids = List.map(old, ~f=w => w.id);
-    let new_ = run(ids, List.filter(with_(ids), ~f=w => !among(old_ids, w)));
+    let new_ =
+      run(ids, List.filter(with_(ids), ~f=w => !among(old_ids, w)));
     let after =
       List.filter(with_(List.map(new_, ~f=w => w.id)), ~f=w =>
         !among(old_ids, w)
@@ -295,7 +307,10 @@ let steps_of = (words, there: list(word), z, edit): (list(word), list(step)) => 
         when offset_of(there, first.id) == offset_of(after, new_first.id) =>
       let from = offset_of(there, first.id);
       let until = from + length(old);
-      (after, apply(there, [Order.Over(entry, from, until, text_of(new_))]));
+      (
+        after,
+        apply(there, [Order.Over(entry, from, until, text_of(new_))]),
+      );
     | _ => (there, [])
     };
   /* `states_of` knows what was there. */
@@ -304,12 +319,13 @@ let steps_of = (words, there: list(word), z, edit): (list(word), list(step)) => 
     let after = with_([first, last]);
     let from = offset_of(after, first);
     switch (List.find(words, ~f=w => w.id == first)) {
-    | Some({text: ("(" | "[" | "{") as opening, _})
+    | Some({ text: ("(" | "[" | "{") as opening, _ })
         when
           List.exists(words, ~f=w => w.id == last)
           && !is_there(first)
           && !is_there(last)
-          && offset_of(after, last) > from + 1 =>
+          && offset_of(after, last) > from
+          + 1 =>
       let until = offset_of(after, last) - 1;
       (
         after,
@@ -354,7 +370,18 @@ let stages = ({ words, edits }: history): list(stage) => {
         switch (edit) {
         | Undo(n) =>
           switch (List.nth(past, n - 1)) {
-          | Some((there, z)) => (there, [{ now: text_of(there), z }])
+          | Some((there, z)) =>
+            /* `id_in_use_twice` is the fault that this leaves out. */
+            Grout.cache_id(None);
+            (
+              there,
+              [
+                {
+                  now: text_of(there),
+                  z,
+                },
+              ],
+            );
           | None => (there, [])
           }
         | Add(_)
@@ -368,7 +395,11 @@ let stages = ({ words, edits }: history): list(stage) => {
         List.take_while(steps, ~f=({ now, z }) =>
           String.equal(text_in(z), now)
         );
-      let stage = steps => { edit, after, steps };
+      let stage = steps => {
+        edit,
+        after,
+        steps,
+      };
       List.length(as_expected) < List.length(steps)
         ? [stage(as_expected)]
         : [
@@ -427,9 +458,7 @@ let show_history = ({ words, _ } as history: history): string => {
       )
     };
   List.folding_map(
-    stages(history),
-    ~init=[],
-    ~f=(there, { edit, after, _ }) =>
+    stages(history), ~init=[], ~f=(there, { edit, after, _ }) =>
     (after, Printf.sprintf("%s -> %S", show(there, edit), text_of(after)))
   )
   |> String.concat(~sep="\n  ");
@@ -475,7 +504,10 @@ let forms = (there: list(word), z: Zipper.t): list((list(int), Tile.t)) => {
 /* A finished form that has the same words before and after an edit has the same
    id: what hangs on it, as a probe, stays there. The first that has not */
 let lost_id =
-    ((there, z): (list(word), Zipper.t), (after, z'): (list(word), Zipper.t))
+    (
+      (there, z): (list(word), Zipper.t),
+      (after, z'): (list(word), Zipper.t),
+    )
     : option(string) => {
   let before = forms(there, z);
   List.find_map(forms(after, z'), ~f=((words, t')) =>
@@ -490,45 +522,59 @@ let lost_id =
   );
 };
 
-/* The first state, after the first text was typed, that breaks the property */
-let first_other =
-    (~observe=_ => (), ~known=_ => false, history): option(step) => {
-  let stages = stages(history);
-  let stages =
-    switch (stages) {
-    | [{ edit: Add(Typed, _), _ }, ...rest] => rest
-    | _ => stages
+/* What is selected and typed over, or around, has some of a form's delimiters and
+   not all. */
+let splits_a_form = ((there, z): (list(word), Zipper.t), after, edit): bool => {
+  let selected =
+    switch (edit) {
+    | Over(_, old, _) => old
+    | Wrap(first, last) =>
+      List.drop_while(after, ~f=w => w.id != first)
+      |> List.take_while(~f=w => w.id != last)
+      |> List.map(~f=w => w.id)
+    | Add(_)
+    | Remove(_)
+    | Move(_)
+    | Copy(_)
+    | Undo(_) => []
     };
-  List.concat_map(stages, ~f=stage => stage.steps)
-  |> List.find(~f=({ z, _ }) => {
-       let verdict = judge(z);
-       observe(verdict);
-       switch (verdict) {
-       | Other_program(_) => !known(z)
-       | Unfinished
-       | Held(_) => false
-       };
-     });
+  let is_selected = id => List.mem(selected, id, ~equal=Int.equal);
+  List.exists(forms(there, z), ~f=((words, _)) =>
+    List.exists(words, ~f=is_selected)
+    && !List.for_all(words, ~f=is_selected)
+  );
 };
 
-/* The first edit after which a form has another id, and the form */
-let first_lost_id = (history): option((string, string)) =>
+/* The first edit after which a form has another id, and the form. Not of an edit
+   of several keys, where the form can be another one in between, nor of an undo,
+   which brings the ids of then. */
+let first_lost_id =
+    (~observe=_ => (), ~known=(_, _, _) => false, history)
+    : option((string, string)) =>
   List.folding_map(
     stages(history),
     ~init=([], Zipper.init()),
-    ~f=((there, z), { after, steps, _ }) => {
-      let z' = Option.value_map(List.last(steps), ~default=z, ~f=s => s.z);
-      let is_whole =
-        String.equal(text_in(z'), text_of(after))
-        && String.equal(text_in(z), text_of(there));
+    ~f=((there, z), { edit, after, steps }) =>
+    switch (edit, steps) {
+    | (Undo(_), _)
+    | (_, []) => (
+        (
+          after,
+          List.last(steps) |> Option.value_map(~default=z, ~f=s => s.z),
+        ),
+        None,
+      )
+    | (_, [{ z: z', _ }]) =>
+      observe(List.length(forms(after, z')));
       (
         (after, z'),
-        is_whole
-          ? lost_id((there, z), (after, z'))
-            |> Option.map(~f=form => (form, text_of(after)))
-          : None,
+        known((there, z), after, edit)
+          ? None
+          : lost_id((there, z), (after, z'))
+            |> Option.map(~f=form => (form, text_of(after))),
       );
-    },
+    | (_, [_, ..._]) => ((after, List.last_exn(steps).z), None)
+    }
   )
   |> List.find_map(~f=Fn.id);
 
@@ -542,9 +588,10 @@ let accept_all = (z: Zipper.t): Zipper.t =>
   Order.perform(z, ApplyCompletion(All));
 
 let is_unfinished = (z: Zipper.t): bool =>
-  !Segment.deep_tile_complete(
-     Zipper.unselect_and_zip(~erase_buffer=true, z),
-   );
+  !
+    Segment.deep_tile_complete(
+      Zipper.unselect_and_zip(~erase_buffer=true, z),
+    );
 
 /* Tab at the caret, as long as it accepts something */
 let rec accept_by_tab = (~tries=30, z: Zipper.t): Zipper.t =>
@@ -653,11 +700,13 @@ let rec two_texts =
 };
 
 /* What several forms have, and the words that open them */
-let is_delimiter = (w: word) => Reading.is_member(Reading.delimiters, w.text);
+let is_delimiter = (w: word) =>
+  Reading.is_member(Reading.delimiters, w.text);
 
 /* From the one text to the other: some edits of delimiters, then, to `finish`,
    what is missing is added and what is too much is taken away, in any order. */
-let gen_edits = (~finish=true, ~upto, texts: list((string, bool, bool)), st): history => {
+let gen_edits =
+    (~finish=true, ~upto, texts: list((string, bool, bool)), st): history => {
   let int = Stdlib.Random.State.int(st);
   let pick = l => List.nth_exn(l, int(List.length(l)));
   let typed_or_pasted = () => int(3) == 0 ? Order.Pasted : Typed;
@@ -665,7 +714,14 @@ let gen_edits = (~finish=true, ~upto, texts: list((string, bool, bool)), st): hi
   let line =
     ref(
       List.mapi(texts, ~f=(id, (text, first, last)) =>
-        ({id, text}, first, last)
+        (
+          {
+            id,
+            text,
+          },
+          first,
+          last,
+        )
       ),
     );
   /* A delimiter can be in two words, so that one letter makes it: `i`, `n`. */
@@ -676,9 +732,22 @@ let gen_edits = (~finish=true, ~upto, texts: list((string, bool, bool)), st): hi
         let n = String.length(w.text);
         if (n > 1 && int(3) == 0) {
           let k = 1 + int(n - 1);
-          let more = { id: List.length(texts) + w.id, text: String.drop_prefix(w.text, k) };
+          let more = {
+            id: List.length(texts) + w.id,
+            text: String.drop_prefix(w.text, k),
+          };
           delimiters := Set.add(Set.add(delimiters^, w.id), more.id);
-          [({ ...w, text: String.prefix(w.text, k) }, first, last), (more, first, last)];
+          [
+            (
+              {
+                ...w,
+                text: String.prefix(w.text, k),
+              },
+              first,
+              last,
+            ),
+            (more, first, last),
+          ];
         } else {
           delimiters := Set.add(delimiters^, w.id);
           [(w, first, last)];
@@ -709,7 +778,11 @@ let gen_edits = (~finish=true, ~upto, texts: list((string, bool, bool)), st): hi
   let add = ids => do_(Add(typed_or_pasted(), ids), ids);
   let remove = ids => do_(Remove(removal(), ids), ~gone=ids, []);
   let move = pairs =>
-    do_(Move(pairs), ~gone=List.map(pairs, ~f=fst), List.map(pairs, ~f=snd));
+    do_(
+      Move(pairs),
+      ~gone=List.map(pairs, ~f=fst),
+      List.map(pairs, ~f=snd),
+    );
   /* New words before the word or at the end, not there yet */
   let insert = (~before: option(int), texts: list(string)): list(int) => {
     let new_ =
@@ -717,7 +790,10 @@ let gen_edits = (~finish=true, ~upto, texts: list((string, bool, bool)), st): hi
         texts,
         ~f=text => {
           incr(fresh);
-          let w = { id: fresh^, text };
+          let w = {
+            id: fresh^,
+            text,
+          };
           if (is_delimiter(w)) {
             delimiters := Set.add(delimiters^, w.id);
           };
@@ -752,19 +828,19 @@ let gen_edits = (~finish=true, ~upto, texts: list((string, bool, bool)), st): hi
     List.zip_exn(ids_of(run), new_);
   };
   let wrap = () => {
-      let opening = pick(["(", "[", "{"]);
-      let run = range();
-      let last = List.last_exn(run);
-      let first = insert(~before=Some(List.hd_exn(run).id), [opening]);
-      let after =
-        List.drop_while(there(), ~f=w => w.id != last.id) |> List.tl_exn;
-      let closing =
-        insert(
-          ~before=Option.map(List.hd(after), ~f=w => w.id),
-          [Order.closing(opening)],
-        );
-      do_(Wrap(List.hd_exn(first), List.hd_exn(closing)), first @ closing);
-      (first, closing);
+    let opening = pick(["(", "[", "{"]);
+    let run = range();
+    let last = List.last_exn(run);
+    let first = insert(~before=Some(List.hd_exn(run).id), [opening]);
+    let after =
+      List.drop_while(there(), ~f=w => w.id != last.id) |> List.tl_exn;
+    let closing =
+      insert(
+        ~before=Option.map(List.hd(after), ~f=w => w.id),
+        [Order.closing(opening)],
+      );
+    do_(Wrap(List.hd_exn(first), List.hd_exn(closing)), first @ closing);
+    (first, closing);
   };
   let edit_once = () =>
     switch (int(11)) {
@@ -795,8 +871,7 @@ let gen_edits = (~finish=true, ~upto, texts: list((string, bool, bool)), st): hi
     | 3 =>
       let pairs = moved(range(), place());
       do_(Copy(pairs), List.map(pairs, ~f=snd));
-    | 4 =>
-      move(moved(range(), place()));
+    | 4 => move(moved(range(), place()))
     | 5 =>
       /* To beside another one of the same */
       let w = some_word();
@@ -823,38 +898,40 @@ let gen_edits = (~finish=true, ~upto, texts: list((string, bool, bool)), st): hi
     };
   };
   if (finish) {
-  /* A word that is too much can be moved to where one is missing. */
-  List.iter(line^, ~f=((w, is_there, last)) =>
-    if (is_there && !last && Set.mem(delimiters^, w.id) && int(2) == 0) {
-      let missing =
-        List.filter(line^, ~f=((w', there', last')) =>
-          last' && !there' && String.equal(w.text, w'.text)
-        );
-      if (!List.is_empty(missing)) {
-        let (w', _, _) = pick(missing);
-        move([(w.id, w'.id)]);
-      };
-    }
-  );
-  let parts = pick([1, 3, 6]);
-  let runs =
-    List.filter(line^, ~f=((_, there, last)) => there || last)
-    |> List.group(~break=((_, there, last), (_, there', last')) =>
-         !(Bool.equal(there, there') && Bool.equal(last, last'))
-         || int(parts) == parts - 1 && parts > 1
-       )
-    |> List.filter(~f=run => {
-         let (_, there, last) = List.hd_exn(run);
-         !Bool.equal(there, last);
-       });
-  List.iter(
-    QCheck.Gen.shuffle_list(runs, st),
-    ~f=run => {
-      let ids = List.map(run, ~f=((w, _, _)) => w.id);
-      let (_, there, _) = List.hd_exn(run);
-      there ? remove(ids) : add(ids);
-    },
-  );
+    /* A word that is too much can be moved to where one is missing. */
+    List.iter(line^, ~f=((w, is_there, last)) =>
+      if (is_there && !last && Set.mem(delimiters^, w.id) && int(2) == 0) {
+        let missing =
+          List.filter(line^, ~f=((w', there', last')) =>
+            last' && !there' && String.equal(w.text, w'.text)
+          );
+        if (!List.is_empty(missing)) {
+          let (w', _, _) = pick(missing);
+          move([(w.id, w'.id)]);
+        };
+      }
+    );
+    let parts = pick([1, 3, 6]);
+    let runs =
+      List.filter(line^, ~f=((_, there, last)) => there || last)
+      |> List.group(~break=((_, there, last), (_, there', last')) =>
+           !(Bool.equal(there, there') && Bool.equal(last, last'))
+           || int(parts) == parts
+           - 1
+           && parts > 1
+         )
+      |> List.filter(~f=run => {
+           let (_, there, last) = List.hd_exn(run);
+           !Bool.equal(there, last);
+         });
+    List.iter(
+      QCheck.Gen.shuffle_list(runs, st),
+      ~f=run => {
+        let ids = List.map(run, ~f=((w, _, _)) => w.id);
+        let (_, there, _) = List.hd_exn(run);
+        there ? remove(ids) : add(ids);
+      },
+    );
   };
   {
     words: List.map(line^, ~f=((w, _, _)) => w),
@@ -865,10 +942,12 @@ let gen_edits = (~finish=true, ~upto, texts: list((string, bool, bool)), st): hi
 /* Forms with a delimiter that does not come first, and one in ten of the others */
 let sharing = {
   let shares = form =>
-    List.exists(words_of(form), ~f=Reading.is_member(Reading.later_delimiters));
+    List.exists(
+      words_of(form),
+      ~f=Reading.is_member(Reading.later_delimiters),
+    );
   kind => {
-    let (sharing, others) =
-      List.partition_tf(Order.forms(kind), ~f=shares);
+    let (sharing, others) = List.partition_tf(Order.forms(kind), ~f=shares);
     sharing @ List.take(others, List.length(sharing) / 10);
   };
 };
@@ -891,7 +970,8 @@ let rec with_plain_leaves = (Node(kind, parts): Order.tree): Order.tree =>
   };
 
 /* Ends in a finished text, unless none of 20 trees gives one. */
-let rec gen_history = (~tries=20, ~finish=true, ~forms, ~plain, ~size, ~upto, st): history => {
+let rec gen_history =
+        (~tries=20, ~finish=true, ~forms, ~plain, ~size, ~upto, st): history => {
   let tree = Order.gen_tree(~forms, E, size, st);
   let texts =
     two_texts(
@@ -904,12 +984,20 @@ let rec gen_history = (~tries=20, ~finish=true, ~forms, ~plain, ~size, ~upto, st
     List.filter_map(texts, ~f=((s, _, last)) => last ? Some(s) : None)
     |> String.concat;
   tries > 0 && !is_program(last)
-    ? gen_history(~tries=tries - 1, ~finish, ~forms, ~plain, ~size, ~upto, st)
+    ? gen_history(
+        ~tries=tries - 1,
+        ~finish,
+        ~forms,
+        ~plain,
+        ~size,
+        ~upto,
+        st,
+      )
     : gen_edits(~finish, ~upto, texts, st);
 };
 
 /* One edit less, some words less, or words replaced by a number */
-let shrink_history = ({words, edits}: history): QCheck.Iter.t(history) => {
+let shrink_history = ({ words, edits }: history): QCheck.Iter.t(history) => {
   let n = List.length(words);
   let rec sizes = k => k == 0 ? [] : [k, ...sizes(k / 2)];
   let chunks =
@@ -919,10 +1007,16 @@ let shrink_history = ({words, edits}: history): QCheck.Iter.t(history) => {
   QCheck.Iter.(
     of_list(
       List.mapi(edits, ~f=(i, _) =>
-        {words, edits: List.filteri(edits, ~f=(j, _) => i != j)}
+        {
+          words,
+          edits: List.filteri(edits, ~f=(j, _) => i != j),
+        }
       )
       @ List.map(chunks, ~f=((i, j)) =>
-          {edits, words: List.filteri(words, ~f=(k, _) => k < i || k >= j)}
+          {
+            edits,
+            words: List.filteri(words, ~f=(k, _) => k < i || k >= j),
+          }
         )
       @ List.filter_map(chunks, ~f=((i, j)) =>
           j - i > 1
@@ -931,7 +1025,10 @@ let shrink_history = ({words, edits}: history): QCheck.Iter.t(history) => {
                 words:
                   List.filter_mapi(words, ~f=(k, w) =>
                     k == i
-                      ? Some({...w, text: "1"})
+                      ? Some({
+                          ...w,
+                          text: "1",
+                        })
                       : k > i && k < j ? None : Some(w)
                   ),
               })
@@ -940,3 +1037,546 @@ let shrink_history = ({words, edits}: history): QCheck.Iter.t(history) => {
     )
   );
 };
+
+/* --- The laws --- */
+
+/* Each is one of the random histories that end in a finished text, unless
+   `finish` is false: then they stop anywhere. */
+let histories = (~finish=true, ~forms=sharing, ~size, ~upto, ()) => {
+  open QCheck.Gen;
+  let gen = {
+    let* size = int_range(1, size);
+    st => gen_history(~finish, ~forms, ~plain=true, ~size, ~upto, st);
+  };
+  QCheck.make(gen, ~print=show_history, ~shrink=shrink_history);
+};
+
+let fail = (property, history, what) =>
+  QCheck.Test.fail_reportf(
+    "%s:\n  %s\n%s",
+    property,
+    show_history(history),
+    what,
+  );
+
+/* What Test_TypingOrder.misreadings still has an example of. Whatever leaves
+   that list is no longer let by here. */
+let is_known_misreading = (z: Zipper.t): bool => {
+  let text = text_in(z);
+  switch (
+    Order.against_whole(
+      ~exceptions=Misreadings.all,
+      text,
+      Order.read_whole(text),
+      z,
+    )
+  ) {
+  | Excused(_) => true
+  | Alike
+  | Otherwise(_) => false
+  };
+};
+
+/* The states after each key, but for those of the first text */
+let edited_states = (history): list(step) =>
+  switch (stages(history)) {
+  | [] => []
+  | [_, ...stages] => List.concat_map(stages, ~f=stage => stage.steps)
+  };
+
+/* If the text reads as a finished program, the editor holds that program,
+   whatever edits led there. */
+let finished_text_is_the_program = (~count, history): bool =>
+  List.for_all(
+    edited_states(history),
+    ~f=({ now, z }) => {
+      let verdict = judge(z);
+      let is_known =
+        switch (verdict) {
+        | Other_program(_) => is_known_misreading(z)
+        | Unfinished
+        | Held(_) => false
+        };
+      count(is_known ? None : Some(verdict));
+      switch (verdict) {
+      | Other_program(_) when !is_known =>
+        fail(
+          "finished_text_is_the_program",
+          history,
+          Printf.sprintf(
+            "%S is held as %s",
+            now,
+            Test_MenhirFuzz.print_core(running(z)),
+          ),
+        )
+      | Other_program(_)
+      | Held(_)
+      | Unfinished => true
+      };
+    },
+  );
+
+let finished_texts = {
+  let aim = QuickAndSlow.aim;
+  let by_file =
+    aim(~minimum=400, "states held as the file parser reads them");
+  let refused =
+    aim(~minimum=200, "held as typed in order, refused by the file parser");
+  let otherwise =
+    aim("held as typed in order, which the file parser reads otherwise");
+  let known = aim("of the kinds of Test_TypingOrder.misreadings");
+  let count = verdict =>
+    switch (verdict) {
+    | None => QuickAndSlow.reach(known)
+    | Some(Held(File)) => QuickAndSlow.reach(by_file)
+    | Some(Held(Typed_refused_by_file)) => QuickAndSlow.reach(refused)
+    | Some(Held(Typed_other_than_file)) => QuickAndSlow.reach(otherwise)
+    | Some(Unfinished | Other_program(_)) => ()
+    };
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=800,
+    ~aims=[by_file, refused, otherwise, known],
+    ~slow_cases=histories(~size=6, ~upto=4, ()),
+    "a finished text is the program, whatever edits led there",
+    histories(~size=2, ~upto=2, ()),
+    finished_text_is_the_program(~count),
+  );
+};
+
+/* A finished form that has the same words before and after an edit keeps its
+   id. `id_lost_by_splitting` is why some edits are left out. */
+let forms_keep_their_ids = (~observe, history): bool =>
+  switch (first_lost_id(~observe, ~known=splits_a_form, history)) {
+  | None => true
+  | Some((form, text)) =>
+    fail(
+      "forms_keep_their_ids",
+      history,
+      Printf.sprintf("%s has another id in %S", form, text),
+    )
+  };
+
+let same_ids = {
+  let several =
+    QuickAndSlow.aim(~minimum=400, "edits that leave two forms or more");
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=400,
+    ~aims=[several],
+    ~slow_cases=histories(~size=6, ~upto=6, ()),
+    "a form that is the same before and after an edit keeps its id",
+    histories(~size=3, ~upto=3, ()),
+    forms_keep_their_ids(~observe=n =>
+      if (n > 1) {
+        QuickAndSlow.reach(several);
+      }
+    ),
+  );
+};
+
+/* A program without static errors has the value of its text run from a file. */
+let has_the_value_of_its_text =
+    (text, z: Zipper.t): option((string, string)) => {
+  let from_file =
+    PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+    |> Option.value_exn
+    |> Order.value_of;
+  let edited = Order.value_of(z);
+  String.equal(from_file, edited) ? None : Some((from_file, edited));
+};
+
+/* A program that runs, on one line, edited and put right again. It is pasted, as
+   a quote that is typed brings its partner. */
+let gen_edited_program = (~size, ~upto): QCheck.Gen.t(history) => {
+  open QCheck.Gen;
+  let* text =
+    Programs.gen({
+      ...Programs.running,
+      quotations: false,
+      size,
+    });
+  let words =
+    String.split_lines(text)
+    |> List.map(~f=String.strip)
+    |> String.concat(~sep=" ")
+    |> words_of
+    |> List.map(~f=w => (w, true, true));
+  st => {
+    let history = gen_edits(~upto, words, st);
+    let edits =
+      List.mapi(history.edits, ~f=(i, edit) =>
+        switch (edit) {
+        | Add(Typed, words) when i == 0 => Add(Pasted, words)
+        | _ => edit
+        }
+      );
+    {
+      ...history,
+      edits,
+    };
+  };
+};
+
+let values_after_edits = {
+  let compared = QuickAndSlow.aim(~minimum=25, "programs run both ways");
+  let cases = (~size, ~upto) =>
+    QCheck.make(gen_edited_program(~size, ~upto), ~print=show_history);
+  let holds = history =>
+    switch (stages(history)) {
+    | [{ after, _ }, ...edited] =>
+      let program = text_of(after);
+      switch (List.last(List.concat_map(edited, ~f=stage => stage.steps))) {
+      | Some({ now, z })
+          when String.equal(now, program) && !is_known_misreading(z) =>
+        QuickAndSlow.reach(compared);
+        switch (has_the_value_of_its_text(program, z)) {
+        | None => true
+        | Some((from_file, edited)) =>
+          fail(
+            "has_the_value_of_its_text",
+            history,
+            Printf.sprintf("from a file %s, edited %s", from_file, edited),
+          )
+        };
+      | Some(_)
+      | None => true
+      };
+    | [] => true
+    };
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=150,
+    ~aims=[compared],
+    ~slow_cases=cases(~size=3, ~upto=4),
+    "an edited program has the value of its text run from a file",
+    cases(~size=1, ~upto=2),
+    holds,
+  );
+};
+
+/* --- Completion, the law --- */
+
+/* Where accepting still gives another program: whether an offer is of the kind,
+   by what is there before it and after, and an example, typed or as a history. Each is
+   to be repaired; then its example fails, and it leaves the list. */
+type wrong_offer = {
+  name: string,
+  covers: (Zipper.t, Zipper.t) => bool,
+  example: history,
+};
+
+let typed_in_order = (texts: list(string)): history => {
+  words:
+    List.mapi(texts, ~f=(id, text) =>
+      {
+        id,
+        text,
+      }
+    ),
+  edits: [Add(Typed, List.mapi(texts, ~f=(id, _) => id))],
+};
+
+let is_offered = (words: list(string), before, after): bool => {
+  let count = z =>
+    List.count(
+      Order.tokens_in(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+      ~f=Reading.is_member(words),
+    );
+  count(after) > count(before);
+};
+
+let wrong_offers = [
+  {
+    name: "a hole in brackets that are closed around nothing",
+    covers: is_offered(Reading.empty_pairs),
+    example: typed_in_order(["let x = ("]),
+  },
+  {
+    name: "a rule without its pattern, where the bar and the arrow meet",
+    covers: is_offered(["|=>"]),
+    example: typed_in_order(["case x |"]),
+  },
+  {
+    name: "a definition whose first word is gone",
+    covers: is_offered(["let", "module", "theorem", "type", "use"]),
+    example: {
+      let typed = typed_in_order(["type", " t = Int = 1 in 1"]);
+      {
+        ...typed,
+        edits: typed.edits @ [Remove(Cut, [0])],
+      };
+    },
+  },
+  {
+    name: "a derivation that lacks its `end` and something in it",
+    covers: (before, after) =>
+      List.exists(
+        Order.tokens_of(text_in(before)) @ Order.tokens_of(text_in(after)),
+        ~f=word =>
+        String.is_prefix(word, ~prefix="of_")
+        || String.equal(word, "proof_object")
+      ),
+    example: typed_in_order(["of_prop (a"]),
+  },
+];
+
+type gesture =
+  | All_at_once
+  | Tab;
+
+let accept = (gesture, z) =>
+  switch (gesture) {
+  | All_at_once => accept_all(z)
+  /* `tab_over_a_selection` is why nothing is selected. */
+  | Tab => accept_by_tab(Zipper.unselect(z))
+  };
+
+/* While a text is unfinished, what runs is the text with all filled in that
+   completion offers. Accepting that leaves the program that was running. */
+let accepting_leaves_what_runs = (~count, gesture, history): bool =>
+  List.for_all(stages(history), ~f=({ steps, _ }) =>
+    switch (List.last(steps)) {
+    | None => true
+    | Some({ z, _ }) =>
+      let accept = accept(gesture);
+      switch (accepted_is_running(~accept, z)) {
+      | Not_finished => true
+      | Same =>
+        count(None);
+        true;
+      | Another(what) =>
+        let after = accept(z);
+        switch (List.find(wrong_offers, ~f=o => o.covers(z, after))) {
+        | Some(offer) =>
+          count(Some(offer));
+          true;
+        | None => fail("accepting_leaves_what_runs", history, what)
+        };
+      };
+    }
+  );
+
+let accepted_offers = (~quick, ~count, name, gesture) => {
+  let accepted =
+    QuickAndSlow.aim(~minimum=count / 8, "unfinished texts, all accepted");
+  let known = QuickAndSlow.aim("of the kinds of wrong_offers");
+  let histories = histories(~finish=false, ~forms=Order.forms);
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=[accepted, known],
+    ~slow_cases=histories(~size=5, ~upto=8, ()),
+    name,
+    histories(~size=3, ~upto=3, ()),
+    accepting_leaves_what_runs(gesture, ~count=offer =>
+      QuickAndSlow.reach(Option.is_none(offer) ? accepted : known)
+    ),
+  );
+};
+
+let still_wrong = ({ name, example, _ }) =>
+  Alcotest.test_case("accepted otherwise than it ran: " ++ name, `Quick, () =>
+    switch (List.last_exn(List.last_exn(stages(example)).steps)) {
+    | { z, _ } =>
+      switch (accepted_is_running(~accept=accept(All_at_once), z)) {
+      | Another(_) => ()
+      | Same
+      | Not_finished =>
+        Alcotest.fail("it is repaired: strike it from wrong_offers")
+      }
+    }
+  );
+
+/* --- Examples --- */
+
+/* `type_("a ( b")` is a history of the words between the bars. */
+let of_bars = (text): list(string) => String.split(text, ~on='|');
+
+/* The brackets, words 1 and 3, are deleted in either order. Before the whole
+   text was read anew, the order decided which `=`, `->` or `test` belongs to
+   what: every form was complete, and one text was two programs. */
+let bracket_was_there = text =>
+  Alcotest.test_case(
+    "without its brackets: " ++ String.concat(of_bars(text)), `Quick, () =>
+    List.iter(
+      [[1, 3], [3, 1]],
+      ~f=order => {
+        let typed = typed_in_order(of_bars(text));
+        let edits =
+          typed.edits @ List.map(order, ~f=id => Remove(Backspace, [id]));
+        ignore(
+          finished_text_is_the_program(
+            ~count=ignore,
+            {
+              ...typed,
+              edits,
+            },
+          ),
+        );
+      },
+    )
+  );
+
+let brackets_that_were_there =
+  List.map(
+    ~f=bracket_was_there,
+    [
+      "let |(|x = y|)| = 1 in 2",
+      "let x : |(|a = b|)| = 1 in x",
+      "fun x : |(|Int -> Int|)| -> x",
+      "fix f : |(|Int -> Int|)| -> f",
+      "hint |(|test a end|)| test b end",
+    ],
+  );
+
+/* Unfinished texts of several lines, or with a bracket too much or too few */
+let accepted_example = ((texts, edits)) => {
+  let typed = typed_in_order(of_bars(texts));
+  let history = {
+    ...typed,
+    edits: typed.edits @ edits,
+  };
+  Alcotest.test_case(
+    "accepted, it is what ran: " ++ String.escaped(show_history(history)),
+    `Quick,
+    () =>
+    List.iter(
+      [All_at_once, Tab],
+      ~f=gesture => {
+        let accepted = ref(0);
+        let count = _ => incr(accepted);
+        ignore(accepting_leaves_what_runs(~count, gesture, history));
+        if (Poly.equal(gesture, All_at_once) && accepted^ == 0) {
+          Alcotest.fail("nothing was accepted");
+        };
+      },
+    )
+  );
+};
+
+let accepted_examples =
+  List.map(
+    ~f=accepted_example,
+    [
+      ("let a = |(|1 in a + 2", []),
+      ("(|(a|, c)", []),
+      ("let x : |(|a = b|)| = 1 in x", [Remove(Backspace, [3])]),
+      ("let a = (1 + 2\\nlet b = 3 in\\na + b", []),
+    ],
+  );
+
+/* After a wrap what was wrapped stays selected, and Tab types what is offered
+   over it: `if a` in brackets becomes `(then )`. To be repaired; then this
+   fails, and `accept` need not unselect. */
+let tab_over_a_selection =
+  Alcotest.test_case(
+    "Tab after a wrap replaces the code",
+    `Quick,
+    () => {
+      let history = {
+        words:
+          List.mapi(["(", "if a", ")"], ~f=(id, text) =>
+            {
+              id,
+              text,
+            }
+          ),
+        edits: [Add(Typed, [1]), Wrap(0, 2)],
+      };
+      let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
+      Alcotest.(check(string))("wrapped", "(if a)", text_in(z));
+      Alcotest.(check(string))(
+        "after Tab",
+        "(then )",
+        text_in(accept_by_tab(z)),
+      );
+    },
+  );
+
+/* `[` is deleted, which stores its id for the next hole, and the undo brings it
+   back: so the hole after `f` has the id of the `[`, and the `(` that is typed
+   there is taken for another delimiter of one form. To be repaired; then this
+   fails, and `stages` need not clear the stored id. */
+let id_in_use_twice =
+  Alcotest.test_case(
+    "an undo leaves the id of what was deleted for the next hole",
+    `Quick,
+    () => {
+      let before = Order.enter(Typed, Zipper.init(), "[a");
+      ignore(
+        Order.perform(
+          Order.move_to(0, before),
+          Destruct(Local(Right, ByChar)),
+        ),
+      );
+      let raises =
+        try(
+          {
+            ignore(Order.enter(Typed, Order.move_to(0, before), "f("));
+            false;
+          }
+        ) {
+        | Invalid_argument(_) => true
+        };
+      Grout.cache_id(None);
+      Alcotest.(check(bool))("typing `f(` raises", true, raises);
+    },
+  );
+
+/* In `((a))` a `(` is pasted over `(a`: the brackets around it stay as they are,
+   but get another id. To be repaired; then this fails, and `splits_a_form` can
+   go. */
+let id_lost_by_splitting =
+  Alcotest.test_case(
+    "a paste over one half of a form renames the form around it",
+    `Quick,
+    () => {
+      let typed = typed_in_order(["(", "(", "a", ")", ")"]);
+      let history = {
+        words:
+          List.concat_map(typed.words, ~f=w =>
+            w.id == 1
+              ? [
+                w,
+                {
+                  id: 5,
+                  text: "(",
+                },
+              ]
+              : [w]
+          ),
+        edits: typed.edits @ [Over(Pasted, [1, 2], [5])],
+      };
+      Alcotest.(check(option(pair(string, string))))(
+        "the first form with another id",
+        Some(("( )", "(())")),
+        first_lost_id(history),
+      );
+    },
+  );
+
+let tests = [
+  (
+    "Typing Judge",
+    brackets_that_were_there
+    @ accepted_examples
+    @ List.map(~f=still_wrong, wrong_offers)
+    @ [tab_over_a_selection, id_in_use_twice, id_lost_by_splitting]
+    @ finished_texts
+    @ same_ids
+    @ values_after_edits
+    @ accepted_offers(
+        ~quick=3,
+        ~count=500,
+        "accepting all that is offered leaves the program that ran",
+        All_at_once,
+      )
+    @ accepted_offers(
+        ~quick=2,
+        ~count=300,
+        "accepting with Tab leaves the program that ran",
+        Tab,
+      ),
+  ),
+];
