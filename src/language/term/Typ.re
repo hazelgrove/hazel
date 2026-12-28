@@ -4798,8 +4798,10 @@ and normalize_term =
         ctx,
         ty,
       );
+    /* Keep the whole path of a blocked projection too. Reducing A.x
+       in A.x.y can introduce A.x.y again, if y is circular. */
+    let reduct = blocked^ ? ty : reduct;
     switch (term_of(reduct)) {
-    | _ when blocked^ => TypWalk.map_parts(normalize(ctx), ty)
     | ProdProjection(_) =>
       let (operand, path) = operand_and_path(reduct);
       take_path(normalize(ctx, operand), path);

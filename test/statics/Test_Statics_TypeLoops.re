@@ -274,6 +274,30 @@ let tests = (
         },
       )
     ),
+    Alcotest.test_case(
+      "A blocked path does not expand its own prefix", `Quick, () =>
+      List.iter(
+        ["A.x.y", "A.x.y(_)(Int)"],
+        ~f=body => {
+          let src = "type A = (x=(y=" ++ body ++ ")) in let a : A.x = ? in 0";
+          let (ctx, typ) = annotation(src);
+          let normal = Typ.normalize(ctx, typ);
+          let products = ref(0);
+          TypWalk.each(
+            ty =>
+              switch (ty.term) {
+              | Prod(_) => incr(products)
+              /* Count the products only. */
+              | _ => ()
+              },
+            normal,
+          );
+          /* One for x, and at most the two in A at the start of the
+             blocked projection. */
+          Alcotest.check(Alcotest.bool, src, true, products^ <= 3);
+        },
+      )
+    ),
     /* Deciding each family twice would double the work at every one. */
     Test_TypWalk.at_once(
       ~count=TypWalk.work,
