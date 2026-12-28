@@ -64,7 +64,7 @@ module ServerMessage = {
   type t =
     | NeedFull(ack)
     | Ack(ack)
-    | Checking(ack)
+    | Checking(int, key)
     | Checked({
         key: string,
         request_id: int,
@@ -528,7 +528,7 @@ let rec evaluate_next_batch_item =
   | [(key, req_value), ...remaining] =>
     /* While this cell parses and checks, even a new request's Ack
        must wait. Always end this phase, including on a cell error. */
-    post_message(Checking({ request_id: request_id }));
+    post_message(Checking(request_id, key));
     let prepare = () =>
       switch (req_value.Request.input.question) {
       | None => (model, None, Some(Request.prepare(req_value)))
@@ -826,7 +826,7 @@ let install_message_handler = (~step_limit=total_step_limit, ~on_walk=?, ()) => 
               && Request.same_input(input, value.input) =>
           /* The slice is already queued. Retarget the response, preserving
              the trampoline, its step count, stream and evaluation clock. */
-          post_message(Checking({ request_id: request_id }));
+          post_message(Checking(request_id, key));
           switch (answer(current, request_id, value, question, walk)) {
           | (next, reply) =>
             post_message(

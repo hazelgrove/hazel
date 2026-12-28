@@ -44,7 +44,7 @@ module ServerMessage: {
   type t =
     | NeedFull(ack)
     | Ack(ack)
-    | Checking(ack)
+    | Checking(int, key)
     | Checked({
         key: string,
         request_id: int,

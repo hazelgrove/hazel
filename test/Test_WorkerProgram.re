@@ -1521,6 +1521,97 @@ let restart_after_checked = (start, edit) => {
   });
 };
 
+/* If a new edit overtakes the first of two checks, give the second
+   check its own time even if the first Checked is repeated. */
+let overtaken_batch = timing => {
+  module Client = Web.WorkerClient;
+  let first = Client.new_request_id();
+  Loop.with_timers(advance => {
+    let values = ref([]);
+    let ask = (request_id, batch) =>
+      Client.request(
+        ~request_id,
+        batch,
+        ~on_ack=_ => (),
+        ~on_stream=(_, _) => (),
+        ~on_timeout=_ => fail("timeout"),
+        ~on_result=
+          (~value_answer as _, results) =>
+            List.iter(
+              results,
+              ~f=
+                fun
+                | (key, Ok(({ term: Atom(Int(n)), _ }, _))) =>
+                  values :=
+                    [(request_id, key, Bigint.to_string(n)), ...values^]
+                | _ => fail("expected an integer"),
+            ),
+      );
+    let second = Client.new_request_id();
+    let started = ref(0);
+    let finished = ref(false);
+    let before = (m: WorkerServer.ServerMessage.t) =>
+      switch (m) {
+      | Checking(request_id, _) when request_id == first =>
+        incr(started);
+        if (started^ == 1) {
+          ask(second, [("a", program("3"))]);
+        } else if (Poly.equal(timing, `Lost)) {
+          advance(40000.);
+        };
+      | Checked({ request_id, key: "b", _ }) when request_id == first =>
+        finished := true;
+        advance(Poly.equal(timing, `Lost) ? 25000. : 10000.);
+      | _ => ()
+      };
+    let order =
+      List.concat_map(~f=(m: WorkerServer.ServerMessage.t) =>
+        switch (m) {
+        | Checked({ request_id, key: "a", _ })
+            when request_id == first && !Poly.equal(timing, `Repeat) =>
+          []
+        | Checked({ request_id, key: "b", _ })
+            when request_id == first && !Poly.equal(timing, `Lost) => [
+            WorkerServer.ServerMessage.Checked({
+              request_id,
+              key: "a",
+              reply: None,
+            }),
+            m,
+          ]
+        | _ => [m]
+        }
+      );
+    Loop.with_client(
+      ~before,
+      ~order,
+      (~receive) => {
+        let original = Client.get_worker();
+        ask(first, [("a", program("1")), ("b", program("2"))]);
+        Loop.run_slice();
+        Loop.run_slice();
+        receive();
+        check(int, "both checks started", 2, started^);
+        check(bool, "second check ended", true, finished^);
+        check(
+          bool,
+          "worker survived the second check",
+          true,
+          phys_equal(original, Client.get_worker()),
+        );
+        ignore(Loop.drain());
+        receive();
+        check(
+          list(triple(int, string, string)),
+          "new and carried cells answer once",
+          [(second, "a", "3"), (first, "b", "2")],
+          values^,
+        );
+      },
+    );
+  });
+};
+
 let tests = (
   "WorkerProgram",
   edit_law
@@ -1611,6 +1702,9 @@ let tests = (
     ),
     test_case("restart after a digit", `Quick, () =>
       restart_after_checked(Test_Editing.parse_zipper("1¦"), Insert("2"))
+    ),
+    test_case("overtaken batch checks the second cell", `Quick, () =>
+      List.iter([`Repeat, `Late, `Lost], ~f=overtaken_batch)
     ),
   ]
   @ QuickAndSlow.law(

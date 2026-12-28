@@ -69,14 +69,24 @@ let eval_started = ref(0.);
    must neither forget nor extend a check already in progress. */
 let check_timeout_id = ref(None);
 let checking = ref(None);
-/* There is one preparation per key, even in a multi-editor batch.
-   A repeated Checked must not resume the clock a second time. */
-let unchecked = ref([]);
-/* An earlier request may start checking before the worker has heard
-   about a new key. Only a message from the worker proves it is past
-   that request. A fresh worker can retry the same number. */
-let checked_through = ref(0);
-let past = id => checked_through := Int.max(checked_through^, id);
+/* A worker may still be checking an earlier batch. Keep each batch's
+   unfinished keys until the worker proves it has moved on. */
+let unchecked: ref(Int.Map.t(list(string))) = ref(Int.Map.empty);
+/* Cells start in the order posted. Reaching one proves every earlier
+   cell finished, even if its Checked was lost. A later message about
+   an earlier key must not start or stop this cell's timer. */
+let from_key = (id, key) =>
+  Option.value_map(
+    Map.find(unchecked^, id),
+    ~default=[],
+    ~f=List.drop_while(~f=k => !String.equal(k, key)),
+  );
+let remaining = (id, keys) => {
+  let (_, _, later) = Map.split(unchecked^, id);
+  unchecked :=
+    List.is_empty(keys) ? later : Map.set(later, ~key=id, ~data=keys);
+};
+let past = id => remaining(id, []);
 
 let clear_timer = timer_ref => {
   switch (timer_ref^) {
@@ -180,7 +190,12 @@ let shared_check = ref(None);
  * Encodes once: the Evaluation panel needs the posted byte length, and records
  * the send here so its latency clock starts as close to the post as it can. */
 let post_evaluate = (worker, request: Request.t) => {
-  unchecked := List.map(request.batch, ~f=fst);
+  unchecked :=
+    Map.set(
+      unchecked^,
+      ~key=request.request_id,
+      ~data=List.map(request.batch, ~f=fst),
+    );
   let (next, posted) =
     Request.post(
       ~has_answer=id => Option.exists(shared_check^, ~f=Int.equal(id)),
@@ -260,7 +275,8 @@ let rec setup_worker_message_handler = worker => {
             /* The new Ack proves that the worker finished any check
                overtaken by this request, even if its Checked was lost. */
             past(request_id - 1);
-            let overtook = Option.exists(checking^, ~f=id => id < request_id);
+            let overtook =
+              Option.exists(checking^, ~f=((id, _)) => id < request_id);
             if (overtook) {
               stop_check();
               start_eval_timeout(latest);
@@ -271,28 +287,24 @@ let rec setup_worker_message_handler = worker => {
             };
           },
         )
-      | ServerMessage.Checking({ request_id }) =>
-        if (request_id > checked_through^
-            && !Option.exists(checking^, ~f=id => id >= request_id)) {
+      | ServerMessage.Checking(request_id, key) =>
+        let next = Some((request_id, key));
+        let keys = from_key(request_id, key);
+        if (!List.is_empty(keys) && !Poly.equal(checking^, next)) {
+          remaining(request_id, keys);
           stop_check();
-          checking := Some(request_id);
+          checking := next;
           start_check_timeout(request_id, now);
-        }
+        };
       | ServerMessage.Checked({ key, request_id, reply }) =>
         let current =
           Option.exists(latest_request^, ~f=l =>
             l.request.request_id == request_id
           );
-        if (!current || List.mem(unchecked^, key, ~equal=String.equal)) {
-          if (current) {
-            unchecked :=
-              List.filter(unchecked^, ~f=k => !String.equal(key, k));
-          };
-          past(
-            current && !List.is_empty(unchecked^)
-              ? request_id - 1 : request_id,
-          );
-          if (Option.exists(checking^, ~f=id => id <= request_id)) {
+        switch (from_key(request_id, key)) {
+        | [_, ...rest] =>
+          remaining(request_id, rest);
+          if (Option.is_some(checking^)) {
             stop_check();
             Option.iter(
               latest_request^,
@@ -304,6 +316,7 @@ let rec setup_worker_message_handler = worker => {
               },
             );
           };
+        | [] => ()
         };
         with_latest(
           request_id,
@@ -396,7 +409,7 @@ and get_worker = () =>
 and retire_worker = (): unit => {
   stop_check();
   shared_check := None;
-  checked_through := 0;
+  unchecked := Int.Map.empty;
   copies := Request.empty;
   EvalMetrics.incr_restarts();
   switch (worker_ref.contents) {
