@@ -2200,6 +2200,38 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "Deferred loop application reports TypeFunction in AnyKindExpected position",
+      `Quick,
+      () => {
+        let m =
+          statics(
+            Test_Statics_ParameterizedTypes.parse_menhir_exp(
+              "type F = (rec R -> R)(_) in 0",
+            ),
+          );
+        Alcotest.(check(bool))(
+          "(rec R -> R)(_) is a TypeFunction",
+          true,
+          types_in(m)
+          |> List.exists(~f=(info: Info.typ) =>
+               switch (info.user_term.term, info.message) {
+               | (
+                   TypParamAp(_),
+                   Some(
+                     Message.TypOk(
+                       Message.TypeFunction(_, Arrow([Type], Unknown)),
+                     ),
+                   ),
+                 ) =>
+                 true
+               /* Only the deferred application is checked here. */
+               | _ => false
+               }
+             ),
+        );
+      },
+    ),
     extension_is_explained,
   ],
 );

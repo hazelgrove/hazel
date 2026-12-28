@@ -5325,7 +5325,13 @@ and resolved_utyp_to_info_map_once =
       | TypKind.Unknown =>
         /* No second mark for an unbound callee. A deferred application
            can still have an arrow kind when the callee is a loop. */
-        ok_of_kind(Message.Type(utyp))
+        ok_of_kind(
+          switch (typ_kind) {
+          | Arrow(_) => Message.TypeFunction(utyp, typ_kind)
+          | Type
+          | Unknown => Message.Type(utyp)
+          },
+        )
       | TypKind.Type => err(Mark.TypParamApplyNonArrowKind(fn_kind))
       | TypKind.Arrow(expected, _) =>
         /* The callee's result, abstracted over any deferred slots,
