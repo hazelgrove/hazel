@@ -1328,22 +1328,19 @@ let invalid_input_tests = (
         },
       )
     ),
-    /* The `;` that a signature lacks changes what follows. The law above can
-       draw such a program, so a run at another seed may fail on one. */
+    /* A `;` that nobody typed would change what follows. */
     test_case(
-      "Known to fail: a signature without a `;` between its items",
+      "A signature without a `;` between its items",
       `Quick,
       () => {
         let typed = "y : {let (_ = _) let";
         let term = Option.value_exn(Typed.read(typed));
-        let holds =
-          try(
-            check_prints(~typed, prints(term)) && same_term_over_lines(term)
-          ) {
-          /* A property fails by raising as well. */
-          | _ => false
-          };
-        check(bool, typed, false, holds);
+        check(
+          bool,
+          typed,
+          true,
+          check_prints(~typed, prints(term)) && same_term_over_lines(term),
+        );
       },
     ),
     test_case("Unfinished programs keep their grouping", `Quick, () =>

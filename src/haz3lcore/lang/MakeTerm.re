@@ -128,40 +128,60 @@ let item_of_exp = (e: Exp.t): Mod.t =>
   IdTagged.derived(~salt="mod-exp", Exp.rep_id(e), ModExp(e): Mod.term);
 let cross_sort_item = kid => item_of_exp(cross_sort_hole(Exp.hole, kid));
 
+/* The items of each kid of a run, and in order the ids of what is between them:
+   `;`s, or grout before an item that one is missing before. */
+let concat_items = (~separator, ids, kids, ~items_of) => {
+  let ids = ref(ids);
+  List.concat_mapi(
+    ~f=
+      (i, kid) => {
+        if (i > 0) {
+          switch (ids^) {
+          | [id, ...rest] =>
+            separator(id);
+            ids := rest;
+          | [] => ()
+          };
+        };
+        items_of(kid);
+      },
+    kids,
+  );
+};
+
 /* Flatten a module term into a list of module items.
    Module sequences (from semicolons) are stored as MultiHole([Mod(m1), Mod(m2)])
    during parsing and need to be flattened into a proper list for Module(items).
    Non-Mod children (from broken parse states during editing) are wrapped as
    module items to isolate breakage — valid items keep their statics. */
-let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) => {
+let rec flatten_mod = (~separator, m: TermBase.Mod.t): list(TermBase.Mod.t) => {
   switch (m.term) {
   | MultiHole(kids) =>
-    List.concat_map(
-      ~f=
-        fun
-        | Grammar.Mod(m) => flatten_mod(m)
-        /* as as_mod_exp has it for an item between semicolons */
-        | Exp({ term: EmptyHole, annotation }) => [
-            {
-              term: EmptyHole,
-              annotation,
-            },
-          ]
-        | Exp({ term: Invalid(s), annotation }) => [
-            {
-              term: Invalid(s),
-              annotation,
-            },
-          ]
-        | Exp(e) => [item_of_exp(e)]
-        | (
-            Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
-            Label(_) |
-            Any(_)
-          ) as other => [
-            cross_sort_item(other),
-          ],
-      kids,
+    concat_items(~separator, m.annotation.ids, kids, ~items_of=kid =>
+      switch (kid) {
+      | Grammar.Mod(m) => flatten_mod(~separator, m)
+      /* as as_mod_exp has it for an item between semicolons */
+      | Exp({ term: EmptyHole, annotation }) => [
+          {
+            term: EmptyHole,
+            annotation,
+          },
+        ]
+      | Exp({ term: Invalid(s), annotation }) => [
+          {
+            term: Invalid(s),
+            annotation,
+          },
+        ]
+      | Exp(e) => [item_of_exp(e)]
+      | (
+          Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
+          Label(_) |
+          Any(_)
+        ) as other => [
+          cross_sort_item(other),
+        ]
+      }
     )
   | ModLet(_, _)
   | ModType(_, _)
@@ -205,34 +225,19 @@ let rec flatten_sig = (~separator, s: TermBase.Sig.t): list(TermBase.Sig.t) =>
       s,
     ]
   | MultiHole(kids) =>
-    /* Each run owns the boundaries between its immediate children.
-       Visit them in order, including grout before a recovered item. */
-    let ids = ref(s.annotation.ids);
-    List.concat_mapi(
-      ~f=
-        (i, kid) => {
-          if (i > 0) {
-            switch (ids^) {
-            | [id, ...rest] =>
-              separator(id);
-              ids := rest;
-            | [] => ()
-            };
-          };
-          switch (kid) {
-          | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(~separator, s)
-          | (
-              Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
-              MPat(_) |
-              Label(_) |
-              Any(_)
-            ) as other => [
-              cross_sort_hole(Sig.hole, other),
-            ]
-          };
-        },
-      kids,
-    );
+    concat_items(~separator, s.annotation.ids, kids, ~items_of=kid =>
+      switch (kid) {
+      | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(~separator, s)
+      | (
+          Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
+          MPat(_) |
+          Label(_) |
+          Any(_)
+        ) as other => [
+          cross_sort_hole(Sig.hole, other),
+        ]
+      }
+    )
   | SigLet(_)
   | SigType(_, _)
   | SigModule(_)
@@ -328,6 +333,11 @@ let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
       |> List.filter_map(~f=id =>
            Id.Map.find(shard_masks^, id) |> Option.map(~f=mask => (id, mask))
          );
+
+/* The grout between two items of one line, where a `;` is missing. Written only
+ * by item_body; read where a run of items is split (split_items). Between lines
+ * a `;` is printed: there a hole in one item would read the same. */
+let gaps: ref(Id.Set.t) = ref(Id.Set.empty);
 
 /* The parens a hole keeps for a postfix `(…)` carry the paren tile's incomplete
    mask under that tile's id, so a `)` not yet typed isn't printed. */
@@ -540,12 +550,33 @@ let return = (wrap, ~lexeme=None, ids, term) => {
   tm;
 };
 
+/* The items [flatten] splits a body into, and the ids of the `;`s between them.
+ * One that is missing is masked like any delimiter that is, so that it is not
+ * printed (ExpToSegment.strip_synthesized_shards). */
+let split_items = (flatten, body) => {
+  let ids = ref([]);
+  let items = flatten(~separator=id => ids := [id, ...ids^], body);
+  List.iter(ids^, ~f=id =>
+    if (Id.Set.mem(gaps^, id)) {
+      shard_masks :=
+        Id.Map.set(
+          shard_masks^,
+          ~key=id,
+          ~data={
+            IdTagged.IdTag.present: [],
+            prefixes: [],
+          },
+        );
+    }
+  );
+  (items, List.rev(ids^));
+};
+
 /* The items of a signature's body. A stray form was in a hole with its ids
  * (guest), as an item; flatten_sig puts it into one with an id of its
  * own, so the ids are the form's again. */
 let split_sig = (body: Sig.t) => {
-  let ids = ref([]);
-  let items = flatten_sig(~separator=id => ids := [id, ...ids^], body);
+  let (items, ids) = split_items(flatten_sig, body);
   List.iter(items, ~f=item =>
     switch (item.term) {
     | MultiHole(kids) =>
@@ -559,7 +590,7 @@ let split_sig = (body: Sig.t) => {
     | Invalid(_) => ()
     }
   );
-  (items, List.rev(ids^));
+  (items, ids);
 };
 
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
@@ -1095,8 +1126,12 @@ let item_body = (sort: Sort.t, skel: Skel.t, level: level) =>
       when
         (sort == Mod || sort == Sig)
         && List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
-    let between_lines =
-      List.exists(ops, ~f=Segment.is_item_gap(level.pieces));
+    let (line_ends, on_one_line) =
+      List.partition_tf(ops, ~f=Segment.is_item_gap(level.pieces));
+    let between_lines = !List.is_empty(line_ends);
+    List.iter(on_one_line, ~f=i =>
+      gaps := Id.Set.add(gaps^, Piece.id(level.pieces[i]))
+    );
     /* Keep each gap paired with its right operand. On one line a
        same-sort operand can continue the definition, but another
        declaration, a stray hole or an invalid token still ends it. */
@@ -1563,16 +1598,16 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
            Single items have ModLet/ModType IDs that would conflict with expansion. */
         switch (body) {
         | { term: EmptyHole, _ } => ret(Module([body]))
-        | { annotation: { ids, _ }, term: MultiHole(_) } =>
+        | { term: MultiHole(_), _ } =>
+          let (items, ids) = split_items(flatten_mod, body);
           adopted_ids := ids @ adopted_ids^;
-          let items = flatten_mod(body);
           /* An item that was a piece of the hole until now, a stray `?`
              or token, is still there as the expression it was. */
           List.iter(items, ~f=item =>
             map := TermMap.set_all(IdTagged.ids(item), Mod(item), map^)
           );
           (Module(items), ids);
-        | _ => ret(Module(flatten_mod(body)))
+        | _ => ret(Module([body]))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
       | (F(Compound(ModBody)), [Sig(body)]) =>
@@ -2719,6 +2754,7 @@ let reset = (~masks=Id.Map.empty, ()) => {
   levels := Stdlib.Hashtbl.create(1);
   secondary_map := Id.Map.empty;
   shard_masks := masks;
+  gaps := Id.Set.empty;
   pending_lexeme := None;
 };
 

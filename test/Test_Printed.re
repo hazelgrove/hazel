@@ -859,17 +859,13 @@ module Law = {
   };
 
   /* An expression with a body in a type that prints in parentheses, which are
-     read as a type's: any `let`, as in `1 : (Int, let y = 1 in 1)`, and a
-     function after an operator, as in `1 : 1x(1 A == fun a -> 1)`. */
+     read as a type's: `1 : (Int, let y = 1 in 1)`. */
   let has_a_body_in_a_type = e =>
     in_a_type(e, e =>
       switch (e.term) {
       | Let(_)
       | TyAlias(_)
-      | ModuleExp(_)
-      | BinOp(_, _, { term: Fun(_), _ })
-      | Seq(_, { term: Fun(_), _ })
-      | Cons(_, { term: Fun(_), _ }, _) => true
+      | ModuleExp(_) => true
       /* The generator draws no other form that ends in a body. */
       | _ => false
       }
@@ -1075,12 +1071,6 @@ let known_open_tests =
         "1:(Int, (let y = 1 in 1))",
         Law.has_a_body_in_a_type,
       ),
-      (
-        "1 : 1x(1 A == fun a -> 1)",
-        "1:1x(1 ⧖A == (fun a -> 1))",
-        "1:1x(1 ⧖A == (fun a -> 1))",
-        Law.has_a_body_in_a_type,
-      ),
       /* The same. */
       (
         "1 : ? 1x ?a",
@@ -1119,7 +1109,8 @@ let first_print_tests =
       ("let - - x = 1 in 1", "let - -x = 1 in 1"),
       ("let ! - x = 1 in 1", "let ! - x = 1 in 1"),
       /* The operand of a pattern's `!` is an expression, in parentheses too. */
-      ("let ! ! ! x = 1 in 1", "let ! ! (! x) = 1 in 1"),
+      ("let ! ! ! x = 1 in 1", "let ! ! ! x = 1 in 1"),
+      ("1 : 1x(1 A == fun a -> 1)", "1:1x(1 ⧖A == fun a -> 1)"),
       ("case 1 | - - x => 1 end", "case 1 | - -x => 1 end"),
       /* In parentheses a type has no empty call. */
       ("fun x : 1() -> 1", "fun x:1() -> 1"),

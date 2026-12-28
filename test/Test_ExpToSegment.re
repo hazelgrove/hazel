@@ -2305,7 +2305,7 @@ let roundtrip_tests = (
   "Secondary Round-Trip",
   [
     test_case(
-      "A missing signature separator leaves later tile ids in place",
+      "A missing signature separator is not printed, and the next keeps its id",
       `Quick,
       () => {
         let seg =
@@ -2322,7 +2322,7 @@ let roundtrip_tests = (
           list(string),
           "written semicolon",
           semis(seg),
-          List.tl_exn(semis(printed)),
+          semis(printed),
         );
       },
     ),
