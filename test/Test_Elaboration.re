@@ -1712,12 +1712,65 @@ module EmbeddedTypes = {
     );
   };
 
+  /* In T(Int) -> T(Int) where T(a) = a, each Int belongs to its
+     own side of the arrow even after other types have been embedded. */
+  let argument_sites = () => {
+    let id =
+      Typ.fresh(
+        TypAbs(TPat.fresh(Var(TyVar.of_written("a"))), var("a")),
+      );
+    let ctx = Ctx.empty |> alias("T", id);
+    /* Enough preceding work to exercise shared applications. */
+    let many =
+      Typ.temp(
+        Prod(
+          List.init(60, ~f=_ => Grammar.Unlabeled(Typ.fresh(Prod([])))),
+        ),
+      );
+    ignore(StaticsBase.embedded_typ(ctx, many));
+    let sides = ty =>
+      switch (Typ.term_of(ty)) {
+      | Arrow(a, b) => [a, b]
+      | _ => fail("expected an arrow")
+      };
+    let site = ty =>
+      switch (Typ.term_of(ty)) {
+      | TypParamAp(_, arg) => Typ.rep_id(Typ.strip_wrappers(arg))
+      | _ => fail("expected an application of T")
+      };
+    List.iter(
+      ["Int", "ALFAExp", "[Int]", "(a=Int)", "Int -> Int"],
+      ~f=arg => {
+        let source = Printf.sprintf("T(%s) -> T(%s)", arg, arg);
+        let ty = Test_Statics_Prelude.parse_typ(source);
+        let actual = StaticsBase.embedded_typ(ctx, ty);
+        check(
+          list(id_typ),
+          source,
+          List.map(sides(ty), ~f=site),
+          List.map(sides(actual), ~f=Typ.rep_id),
+        );
+        check(
+          bool,
+          "as with fresh types",
+          true,
+          Poly.equal(Typ.normalize(ctx, ty), actual),
+        );
+      },
+    );
+  };
+
   let tests = [
     test_case("Equal types are one object", `Quick, one_object),
     test_case("Types in many scopes", `Quick, many_scopes),
     test_case("A type past the depth limit", `Quick, past_the_limit),
     test_case("A type is resolved in its own scope", `Quick, by_scope),
     test_case("A name in and out of a binder", `Quick, under_binder),
+    test_case(
+      "Two equal arguments keep their own ids",
+      `Quick,
+      argument_sites,
+    ),
   ];
 };
 
