@@ -144,7 +144,8 @@ module M: Projector = {
     switch (model, Option.bind(info.statics, ~f=readings)) {
     | (Dynamic, _) => Expected
     | (Expected, Some({ types: Consistent(_) | Inconsistent(_), _ })) => Self
-    | (Expected | Self, _) => Dynamic
+    | (Expected, Some({ types: Self(_) | Expected(_) | Equal(_), _ }) | None)
+    | (Self, _) => Dynamic
     };
 
   let placeholder = (_, _) => ProjectorCore.Shape.default;
