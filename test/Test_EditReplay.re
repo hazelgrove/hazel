@@ -219,7 +219,12 @@ let separated = () => {
 let deletion_coverage = () => {
   let actions = List.concat_map(List.range(0, 160), ~f=wide_edit);
   List.iter(deletions(Left) @ deletions(Right), ~f=a =>
-    check(bool, Action.show(a), true, List.mem(actions, a, ~equal=Poly.equal))
+    check(
+      bool,
+      Action.show(a),
+      true,
+      List.mem(actions, a, ~equal=Poly.equal),
+    )
   );
 };
 

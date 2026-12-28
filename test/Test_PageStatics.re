@@ -19,7 +19,8 @@ let current = (revision, answer) =>
 let same_names = (ids, peers) =>
   !List.contains_dup(peers, ~compare=Id.compare)
   && List.for_all(peers, ~f=Id.Set.mem(ids))
-  && List.length(Id.Set.to_list(ids)) == List.length(peers) + 1;
+  && List.length(Id.Set.to_list(ids)) == List.length(peers)
+  + 1;
 
 /* Compare answers with the checker and check the group of names from
    every member. Include ids that are neither binders nor uses. */
@@ -1132,7 +1133,10 @@ let delivered =
         ),
       );
     if (!Selection.is_empty(z.selection) && !Selection.is_buffer(z.selection)) {
-      Option.iter(Segment.root_id_opt(z.selection.content), ~f=same_projection);
+      Option.iter(
+        Segment.root_id_opt(z.selection.content),
+        ~f=same_projection,
+      );
     };
     Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
       Option.iter(ProjectorInfo.projection_id(p), ~f=same_projection)
