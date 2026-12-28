@@ -186,7 +186,7 @@ let quote_left_open = (text: string): bool =>
    an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
    `^^probe(x + 1) * 2` loads as `x + 1 * 2`, with the probe on all of it, as
    both readers take a saved probe for a mark on what is written, and not for
-   parentheses (Segment.probe_argument). The editor writes
+   parentheses. The editor writes
    `^^probe((x + 1)) * 2`. */
 let probe_around_an_operator = (text: string): bool => {
   let rec holds_operator = (depth, tokens) =>
