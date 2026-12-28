@@ -681,6 +681,70 @@ let split_comment =
     },
   );
 
+/* After accepting a case around a bare rule, break the new end.
+   Pretty puts the remaining case on a line of its own. The rule
+   needs another wrapper while the first case still owns its ID. */
+let wrap_again =
+  Alcotest.test_case(
+    "format a rule separated from its accepted case",
+    `Quick,
+    () => {
+      let check_wrap = z => {
+        let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+        let wrapper = () =>
+          switch (
+            CanonicalCompletion.for_make_term(seg).shard_records
+            |> List.filter(~f=(r: CanonicalCompletion.shard_record) =>
+                 List.is_empty(r.original_shards)
+               )
+          ) {
+          | [r] => r.tile_id
+          | _ => Alcotest.fail("expected a new case around the rules")
+          };
+        let id = wrapper();
+        Alcotest.(check(bool))(
+          "wrapper is fresh",
+          false,
+          List.mem(Segment.IDs.all(seg), id, ~equal=Util.Id.equal),
+        );
+        Alcotest.(check(bool))(
+          "wrapper is stable",
+          true,
+          Util.Id.equal(id, wrapper()),
+        );
+      };
+      let play = (start, opener, closer) =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, m) =>
+              switch (key) {
+              | Edit(Format(Pretty)) => check_wrap(zipper(m))
+              | _ => ()
+              },
+          start
+          @ [
+            click(at(4)),
+            opener,
+            Edit(ApplyCompletion(All)),
+            Edit(Move(Line(Right))),
+            closer,
+            Edit(Format(Pretty)),
+            Edit(ApplyCompletion(All)),
+            Undo,
+            Redo,
+          ],
+        );
+      play(type_keys("case|(="), Edit(Insert("x")), Edit(Paste("f")));
+      play([Edit(Paste("case|x=>"))], backspace, backspace);
+      play(
+        [Edit(Paste("case|1=>0|2=>1"))],
+        backspace,
+        Edit(Insert("f")),
+      );
+    },
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -688,6 +752,7 @@ let tests = (
     across_forms,
     multiline,
     split_comment,
+    wrap_again,
     ...law("No sequence of edits raises"),
   ],
 );
