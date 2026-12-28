@@ -5158,11 +5158,9 @@ let collect_ids = (any: Any.t): Id.Set.t => {
 
 /* Parentheses the printer put around a part that turns out to lack its own
    first or last delimiter come off again: they would pair with the delimiter
-   it has (`(1 : (a > b, c)` closes the type and not the tuple). [written] are
-   the ids of the term as it was before any were added. */
+   it has (`(1 : (a > b, c)` closes the type and not the tuple). */
 let rec drop_crossed_parens =
-        (~secondary: Settings.secondary_handling, ~written: Id.Set.t, seg)
-        : Segment.t => {
+        (~secondary: Settings.secondary_handling, ~added, seg): Segment.t => {
   let is_open = (p: Piece.t) =>
     switch (p) {
     | Tile(t) => !Tile.has_end(Left, t) || !Tile.has_end(Right, t)
@@ -5185,10 +5183,9 @@ let rec drop_crossed_parens =
     switch (p) {
     | Tile(t) =>
       let children =
-        List.map(t.children, ~f=drop_crossed_parens(~secondary, ~written));
-      switch (t.form, children) {
-      | (Compound(Parens), [child])
-          when !Id.Set.mem(written, t.id) && List.exists(child, ~f=is_open) => (
+        List.map(t.children, ~f=drop_crossed_parens(~secondary, ~added));
+      switch (children) {
+      | [child] when added(t) && List.exists(child, ~f=is_open) => (
           join(before, child),
           true,
         )
@@ -5213,7 +5210,7 @@ let rec drop_crossed_parens =
    printed is where it belongs, so while `remold` runs a projector stands for a
    missing operand and an operator of no form for a missing operator. */
 let heeding_grout =
-    (remold: Segment.t => Segment.t, seg: Segment.t): Segment.t => {
+    (~added=?, remold: Segment.t => Segment.t, seg: Segment.t): Segment.t => {
   let grout = ref(Id.Map.empty);
   let stand_in = (p: Piece.t): Piece.t =>
     switch (p) {
@@ -5235,10 +5232,40 @@ let heeding_grout =
     | Some(g) => Grout(g)
     | None => p
     };
+  /* MakeTerm reads a prefix operator's operand at its right nib's sort.
+     A pair added to group it must enclose that sort too. Leave the written
+     pieces molded in context: in `1 : (f !!! x.a)` the added parentheses
+     enclose expressions but the dot is still a type projection. */
+  let restore_level =
+    switch (added) {
+    | None => List.map(~f=restore)
+    | Some(added) =>
+      List.folding_map(
+        ~init=None,
+        ~f=(operand, p) => {
+          let p = restore(p);
+          switch (p, operand) {
+          | (Secondary(_), _) => (operand, p)
+          | (Tile(t), Some(sort)) when added(t) => (
+              None,
+              Piece.Tile({
+                ...t,
+                sort,
+              }),
+            )
+          | (Tile(t), _) when Mold.is_prefix_op(Tile.mold(t)) => (
+              Some(snd(Tile.nibs(t)).sort),
+              p,
+            )
+          | _ => (None, p)
+          };
+        },
+      )
+    };
   seg
   |> Segment.map_deep(List.map(~f=stand_in))
   |> remold
-  |> Segment.map_deep(List.map(~f=restore));
+  |> Segment.map_deep(restore_level);
 };
 
 /* The mold of a tile depends on the text around it, which a term's node does
@@ -5381,6 +5408,10 @@ let finish =
       seg: Segment.t,
     )
     : Segment.t => {
+  let ids = lazy(Option.map(written, ~f=collect_ids));
+  let added = (t: Tile.t) =>
+    t.form == Compound(Parens)
+    && Option.exists(Lazy.force(ids), ~f=ids => !Id.Set.mem(ids, t.id));
   let masks = collect_shard_masks(any);
   let seg =
     if (Id.Map.is_empty(masks)) {
@@ -5389,12 +5420,8 @@ let finish =
       let seg = strip_synthesized_shards(masks, seg);
       switch (written) {
       | None => seg
-      | Some(written) =>
-        drop_crossed_parens(
-          ~secondary=settings.secondary,
-          ~written=collect_ids(written),
-          seg,
-        )
+      | Some(_) =>
+        drop_crossed_parens(~secondary=settings.secondary, ~added, seg)
       };
     };
   let sort = sort_of_any(any);
@@ -5404,12 +5431,14 @@ let finish =
        whole term, needs grout for MakeTerm to read it. Run regrout inside
        heeding_grout so printed (concave, convex) grout pairs in a hole
        holding an empty hole or unknown type are not cancelled out. */
+    let pieces = has_pieces(any);
     heeding_grout(
-      seg => (has_pieces(any) ? remold_printed(sort, seg) : seg) |> regrout,
+      ~added=?pieces ? Some(added) : None,
+      seg => (pieces ? remold_printed(sort, seg) : seg) |> regrout,
       seg,
     );
   } else {
-    /* An unfinished text has the grout that it has when it is typed. By that
+    /* An unfinished text keeps the molds and grout it has when typed. By that
        CanonicalCompletion tells where a missing delimiter goes: the `in` of
        `let x = 1 x`. A hole that a completed form had goes with its delimiter
        (`if 2 then type u = a ; x`). */
