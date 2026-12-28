@@ -180,6 +180,31 @@ let tests = (
       },
     ),
     test_case(
+      "an arrow does not leave from a caret older than the click",
+      `Quick,
+      () => {
+        let at_start = model_of(zipper("¦1 + 2"));
+        let moves =
+          switch (
+            CodeEditable.View.dispatch_key(
+              ~takes=_ => true,
+              ~handoff=false,
+              at_start,
+              plain_key("ArrowLeft"),
+            )
+          ) {
+          | Action(Perform(Move(_))) => true
+          | Action(_)
+          | Escape(_)
+          | Copy
+          | Cut
+          | Paste
+          | Ignore => false
+          };
+        check(bool, "ArrowLeft is a move in the editor", true, moves);
+      },
+    ),
+    test_case(
       "dispatch_key collapses a selected whole buffer on any arrow", `Quick, () => {
       List.iter(
         ~f=

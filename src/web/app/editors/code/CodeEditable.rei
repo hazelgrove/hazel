@@ -177,7 +177,14 @@ module View: {
     | Action(Update.t)
     | Ignore;
   let dispatch_key:
-    (~takes: ContextMenu.command => bool, Model.t, Util.Key.t) => key_dispatch;
+    (
+      ~takes: ContextMenu.command => bool,
+      /* Whether a key may leave the editor from where the model's caret is */
+      ~handoff: bool=?,
+      Model.t,
+      Util.Key.t
+    ) =>
+    key_dispatch;
   let view:
     (
       ~globals: Globals.t,
@@ -194,6 +201,7 @@ module View: {
       ~pending_eval_ids: Language.EvalWorklist.t=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
+      ~keys_on_focus: bool=?,
       /* The code is a result, not a program: see CutTypes. */
       ~shown: bool,
       Model.t

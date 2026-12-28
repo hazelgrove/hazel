@@ -485,7 +485,8 @@ let item_programs = (~root): array(string) => {
 
 /* A closer can take earlier members into its operand. Keep at least
    one before it. With none after, the closer can be the body's root. */
-let stray_closer = (~root, ~closer, (before, after, digit, nested)) => {
+let stray_closer =
+    (~zoom=false, ~root, ~closer, (before, after, digit, nested)) => {
   let member = i => {
     let value =
       nested ? "fun x -> (x + " ++ string_of_int(i) ++ ", [1, 2, x])" : "1";
@@ -494,8 +495,11 @@ let stray_closer = (~root, ~closer, (before, after, digit, nested)) => {
   let body =
     List.init(before + after + 2, ~f=member) |> String.concat(~sep=";\n");
   let (source, first) =
-    Sort.equal(root, Sort.Mod)
-      ? (body, 0) : ("module M = {\n" ++ body ++ "\n} in 3", 1);
+    switch (root, zoom) {
+    | (Sort.Mod, false) => (body, 0)
+    | (Sort.Mod, true) => ("module M = {\n" ++ body ++ "\n}; 3", 1)
+    | _ => ("module M = {\n" ++ body ++ "\n} in 3", 1)
+    };
   let move =
     Action.Move(
       Point(
@@ -509,13 +513,10 @@ let stray_closer = (~root, ~closer, (before, after, digit, nested)) => {
   (
     source,
     move,
-    [
-      Action.Insert(closer),
-      /* A second closer wraps the first recovery, including its members. */
-      Insert(closer),
-      Insert(string_of_int(digit + 1)),
-      Insert("2"),
-    ],
+    /* A zoom continues typing after the first recovery. The incremental
+       reader also wraps that recovery, including its members. */
+    List.init(zoom ? 1 : 2, ~f=_ => Action.Insert(closer))
+    @ [Insert(string_of_int(digit + 1)), Insert("2")],
   );
 };
 

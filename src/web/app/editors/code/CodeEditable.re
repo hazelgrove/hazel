@@ -809,12 +809,17 @@ module View = {
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
   let dispatch_key =
-      (~takes: ContextMenu.command => bool, model: Model.t, key: Key.t)
+      (
+        ~takes: ContextMenu.command => bool,
+        ~handoff=true,
+        model: Model.t,
+        key: Key.t,
+      )
       : key_dispatch =>
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
-    switch (bare_caret_handoff(~takes, model, key)) {
+    switch (handoff ? bare_caret_handoff(~takes, model, key) : None) {
     | Some(result) => result
     | None =>
       /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
@@ -907,6 +912,7 @@ module View = {
         ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
         ~show_active_eval: bool=false,
         ~expand_selection=?,
+        ~keys_on_focus=false,
         ~shown,
         model: Model.t,
       ) => {
@@ -1359,8 +1365,10 @@ module View = {
     let display_line_numbers: bool = lines && globals.settings.line_numbers;
 
     let key_handler_attr =
-      if (!selected) {
-        /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
+      /* A click focuses a sibling editor immediately. Its selection
+         arrives on the next frame. Keep the listener on each sibling
+         so a key in that interval goes to the editor that got the click. */
+      if (!selected && !keys_on_focus) {
         Attr.empty;
       } else {
         /* Key.listener (not Key.handler): handler adds its own tabindex(0),
@@ -1374,7 +1382,9 @@ module View = {
               inject(Perform(Probe(HideSteps))),
             ])
           | _ =>
-            switch (dispatch_key(~takes, model, key)) {
+            /* Before the selection arrives, this model's caret is still where
+               it was before the click, so it cannot decide a handoff. */
+            switch (dispatch_key(~takes, ~handoff=selected, model, key)) {
             | Escape(dir) =>
               Effect.Many([Effect.Prevent_default, escape(dir)])
             | Copy =>
