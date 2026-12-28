@@ -5415,6 +5415,24 @@ let tests = [
     )
     @ [
       Alcotest.test_case(
+        "a late token needing recovery keeps a probe in an earlier piece",
+        `Quick,
+        () => {
+          let text =
+            "let first = ^^probe(4) in "
+            ++ EditorWork.let_chain(20)
+            ++ " + 1.2.3";
+          let z = load_probe(text);
+          Alcotest.(check(bool))("probe", true, has_one_probe(z));
+          Alcotest.(check(string))("file", text, MarkerParse.to_text(z));
+          Alcotest.(check(bool))(
+            "tokens and term",
+            true,
+            reads_as_typed(text),
+          );
+        },
+      ),
+      Alcotest.test_case(
         "a probe stays on an annotated fold",
         `Quick,
         () => {
