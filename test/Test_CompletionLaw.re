@@ -1663,8 +1663,8 @@ let opener_line = () => {
   );
 };
 
-/* When a member's last operand is missing, the separator belongs
-   to the entire chain, starting at the first binder. */
+/* A chain with a missing operand gets one separator at its end.
+   Its ID is the same on either side of a cut. */
 let chain_separator = () =>
   List.iter(
     [
@@ -1713,6 +1713,21 @@ let unfinished_beside = () => {
   check_member("[(\nmodule[\nlet=", "[(?)];\nmodule[?]=?;\nlet?=?");
   check_member("([\nmodule[;\nlet=", "([?]);\nmodule[?]=?;\nlet?=?");
 };
+
+/* A single unfinished line can need two separators. Their IDs
+   must be distinct whichever boundary is discovered first. */
+let two_boundaries = () =>
+  List.iter(
+    ["let let=let=1", "let let=1\nlet=", "let module A=1\nlet="],
+    ~f=src => {
+      let source = typed(~root=Mod, src);
+      let items = CanonicalCompletion.complete_items(~sort=Mod, source);
+      let semis =
+        EditingPrelude.find_tiles(Tile.is_semi, items.completed_seg);
+      check(int, src, 2, List.length(semis));
+      check(list(string), src, [], completion(~root=Mod, source));
+    },
+  );
 
 /* A bare blank line closes the case between the two line breaks,
    even if the preceding binder ended an item. */
@@ -1784,5 +1799,6 @@ let tests = (
     test_case("separator belongs to the chain", `Quick, chain_separator),
     test_case("end between line breaks", `Quick, end_between_lines),
     test_case("end a member once", `Quick, unfinished_beside),
+    test_case("several missing separators", `Quick, two_boundaries),
   ],
 );
