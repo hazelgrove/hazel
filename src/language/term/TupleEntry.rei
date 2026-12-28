@@ -145,6 +145,8 @@ let has_repeated_label: (list(t('e)), t('e)) => bool;
    (2, x=1, 3), as a label that the type does not know fits only the `?`, and so
    does (x=1, y=2, y=3) : (Int, ?, Int). */
 let take_repeated_labels: list(t('e)) => list(t((slot, 'e)));
+/* The same, without what was taken; the very list if no label is repeated */
+let without_repeated_labels: list(t('e)) => list(t('e));
 /* The label an entry placed at a field named `name` is inferred to have:
    only an unlabeled entry takes it. One whose label slot was written,
    even as _ or ?, keeps what it wrote. */

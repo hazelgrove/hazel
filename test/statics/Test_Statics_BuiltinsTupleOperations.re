@@ -438,8 +438,9 @@ module SelectLabels = {
       annotated_tree_test(
         {|select_labels((a=1,b=2,c=3), `c`, `a`, `c`)|},
         prod_entries([
-          labeled("c", unknown(Internal)),
+          Unlabeled(int()),
           labeled("a", int()),
+          Unlabeled(int()),
         ]),
         FIError.Exp.(
           let repeated =

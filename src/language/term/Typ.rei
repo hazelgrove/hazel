@@ -510,21 +510,6 @@ let drop_explicit_nonlabel: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let product_extension:
   (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => option(t);
 
-/**
- * Removes duplicate labels from a given list of types inside a tuple.
- *
- * For each label in the list of duplicate labels, keeps only the first occurrence,
- * replacing its type with Unknown(Internal), and removes all subsequent occurrences.
- *
- * @param duplicate_labels - The list of duplicate labels.
- * @param tys - The list of types to remove duplicates from.
- * @return A new list of types where, for each duplicate label, only the first occurrence
- *         is kept (with type Unknown(Internal)), and all subsequent occurrences are removed.
- */
-let remove_duplicate_labels:
-  (~duplicate_labels: list(LabeledTuple.label), list(TupleEntry.t(t))) =>
-  list(TupleEntry.t(t));
-
 /* The normal forms found on one way through types in one ctx, to be passed on
    where many types there are reduced: reducing one that takes an entry of a
    recursive tuple type normalizes what is in it. Under a binder of these
@@ -657,7 +642,7 @@ let unfold_recursive: (Ctx.t, t) => option(t);
 
 /* Whether [ty] is certain, by its form alone, to be its own weak head normal
    form and not recursive, so that there is nothing to unfold. False for a
-   tuple, which can have duplicate labels to remove. */
+   tuple, which can have repeated labels to take away. */
 let is_own_head: t => bool;
 
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);

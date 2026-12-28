@@ -242,6 +242,10 @@ let take_repeated_labels = (entries: list(t('e))): list(t((slot, 'e))) => {
   );
 };
 
+let without_repeated_labels = (entries: list(t('e))): list(t('e)) =>
+  List.exists(entries, ~f=has_repeated_label(entries))
+    ? List.map(take_repeated_labels(entries), ~f=map(snd)) : entries;
+
 /* The claims of a tuple's entries, as if those with a repeated label had
    none */
 let without_repeated = (claims: list(claim)): list(claim) => {
