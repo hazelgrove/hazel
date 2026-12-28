@@ -265,10 +265,13 @@ let is_comment = (p: Piece.t): bool =>
   };
 
 /* Only comments following content on the same line may be absorbed.
-   Share the original classification across every child and layout pass. */
+   Share the original classification across every child and layout pass.
+   [starts_item]: the holes between the pieces of a module or a signature, and
+   whether what is after them is an item on a line of its own. */
 type doc_context = {
   settings,
   trailing: Id.Map.t(unit),
+  starts_item: Id.Map.t(bool),
 };
 
 let with_soft_semis = (s, soft_semis) => {
@@ -290,7 +293,32 @@ let shard_index = (p: Piece.t) =>
   | Projector(_) => 0
   };
 
-let classify_breaks = (seg: Segment.t) => {
+/* Those holes in the order of the program */
+let item_holes = (seg: Segment.t): list((Id.t, bool)) => {
+  let rec go = (~sort, holes, seg: Segment.t) => {
+    let has_items = Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
+    let pieces = Array.of_list(seg);
+    List.foldi(seg, ~init=holes, ~f=(i, holes, p) =>
+      switch (p) {
+      | Piece.Grout({ shape: Concave, id, _ }) when has_items => [
+          (id, Segment.is_item_gap(pieces, i)),
+          ...holes,
+        ]
+      | Tile(t) =>
+        List.fold_left(
+          Tile.sorted_children(t), ~init=holes, ~f=(holes, (sort, child)) =>
+          go(~sort, holes, child)
+        )
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => holes
+      }
+    );
+  };
+  List.rev(go(~sort=Exp, [], seg));
+};
+
+let classify_breaks = (~starts_item, seg: Segment.t) => {
   let blanks = ref(Id.Map.empty);
   let trailing = ref(Id.Map.empty);
   let before = (lines, key, shard) =>
@@ -302,6 +330,10 @@ let classify_breaks = (seg: Segment.t) => {
     | [] => lines
     | [p, ...rest] when Piece.is_linebreak(p) => go(lines + 1, rest)
     | [p, ...rest] when Piece.is_space(p) => go(~first, lines, rest)
+    /* A blank line at a missing `;` belongs to the item after it. */
+    | [Grout({ id, _ }), ...rest]
+        when Id.Map.find(starts_item, id) == Some(true) =>
+      go(~first, lines, rest)
     | [p, ...rest] =>
       before(lines, Piece.id(p), shard_index(p));
       if (!first && lines == 0 && is_comment(p)) {
@@ -629,10 +661,44 @@ let piece_with_comments = (p: Piece.t, comments: list(Piece.t)): doc =>
     comments,
   );
 
+/* The lines of a module's items that lack their `;`. As at a `;`, the hole there
+   and a comment on its line stay with the item before. */
+let split_at_items = (s: doc_context, child: Segment.t): list(Segment.t) => {
+  let rec go = (lines, line, seg: Segment.t) =>
+    switch (seg) {
+    | [] => List.rev([List.rev(line), ...lines])
+    | [Grout({ id, _ }) as hole, ...rest]
+        when Id.Map.find(s.starts_item, id) == Some(true) =>
+      let (gap, next) = List.split_while(rest, ~f=Piece.is_secondary);
+      let is_trailing = p =>
+        is_comment(p) && Id.Map.mem(s.trailing, Piece.id(p));
+      let (after, comments) =
+        List.split_while(List.rev(gap), ~f=p => !is_trailing(p));
+      go(
+        [List.rev(line) @ [hole, ...List.rev(comments)], ...lines],
+        after,
+        next,
+      );
+    | [p, ...rest] => go(lines, [p, ...line], rest)
+    };
+  go([], [], child);
+};
+
 /* Ask completion before stripping whitespace, including in a tile's
    children. A boundary ends the preceding form even when its two sides
    fit on one line. Give each side its own width decision. */
-let rec child_doc = (s: doc_context, child: Segment.t): doc => {
+let rec child_doc = (s: doc_context, child: Segment.t): doc =>
+  switch (split_at_items(s, child)) {
+  | [_]
+  | [] => partitions_doc(s, child)
+  | lines =>
+    lines
+    |> List.map(~f=line => Group(partitions_doc(s, line)))
+    |> List.intersperse(~sep=HardBreak)
+    |> cats
+  }
+
+and partitions_doc = (s: doc_context, child: Segment.t): doc => {
   let part = seg =>
     switch (strip_whitespace(seg)) {
     /* Completion can drop a leading operator hole. A space after it
@@ -1522,6 +1588,32 @@ let tighten_applications = (outputs: list(output)): list(output) => {
   go([], outputs);
 };
 
+/* A new line at a hole among a module's pieces would start an item. */
+let keep_items = (s: doc_context, outputs: list(output)): list(output) => {
+  let hole = (out: output) =>
+    switch (out) {
+    | OPiece(p) => Id.Map.find(s.starts_item, Piece.id(p))
+    | OSpace
+    | ONewline => None
+    };
+  let is_space = out => out == OSpace;
+  let rec go = (acc, outputs) =>
+    switch (outputs) {
+    | [ONewline, ...rest] =>
+      let (indent, next) = List.split_while(rest, ~f=is_space);
+      let starts_no_item =
+        List.find(acc, ~f=out => !is_space(out))
+        |> Option.bind(~f=hole) == Some(false)
+        || Option.is_some(Option.bind(List.hd(next), ~f=hole));
+      starts_no_item
+        ? go([OSpace, ...List.drop_while(acc, ~f=is_space)], next)
+        : go(List.rev_append(indent, [ONewline, ...acc]), next);
+    | [out, ...rest] => go([out, ...acc], rest)
+    | [] => List.rev(acc)
+    };
+  go([], outputs);
+};
+
 /* === Main formatting === */
 
 /* Take out the whitespace between each minus and its number before layout.
@@ -1544,23 +1636,21 @@ let hug_signs: Segment.t => Segment.t =
 
 let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   /* Step 1: Detect blank lines in original segment before stripping */
-  let (blank_lines, trailing, blank_end) = classify_breaks(seg);
+  let starts_item = Id.Map.of_list(item_holes(seg));
+  let (blank_lines, trailing, blank_end) =
+    classify_breaks(~starts_item, seg);
 
   /* Step 2: Strip whitespace, build doc */
-  let doc =
-    Group(
-      child_doc(
-        {
-          settings,
-          trailing,
-        },
-        hug_signs(seg),
-      ),
-    );
+  let context = {
+    settings,
+    trailing,
+    starts_item,
+  };
+  let doc = Group(child_doc(context, hug_signs(seg)));
   /* Step 3: Layout */
   let outputs = layout(settings.width, 0, [(0, Breaking, doc)]);
-  /* Step 4: Post-process (tight application) */
-  let outputs = tighten_applications(outputs);
+  /* Step 4: Post-process (holes among items, tight application) */
+  let outputs = outputs |> keep_items(context) |> tighten_applications;
   /* Step 5: Convert to segment */
   let seg = output_to_segment(outputs);
   /* Step 6: Restore blank lines and standalone comments */
@@ -1572,21 +1662,29 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
 /* A new break or different indentation can *create* a boundary. Missing
    openers also depend on lines within a partition. Check the completed
    pieces that MakeTerm would see, including nested tiles and hole shapes.
-   Grout.equal already disregards the fresh ids from regrouting. */
-let completion = seg =>
-  Segment.map_deep(
-    List.filter(~f=(p: Piece.t) =>
-      switch (p) {
-      /* Layout keeps every comment. Only its place beside a completed
-         closer can change, which nobody reads. */
-      | Secondary(_) => false
-      | Tile(_)
-      | Grout(_)
-      | Projector(_) => true
-      }
-    ),
-    CanonicalCompletion.for_make_term(seg).completed_seg,
-  );
+   Grout.equal already disregards the fresh ids from regrouting. The lines
+   that start an item in a module without its closing brace are known only in
+   the completed pieces, so they are compared as well. */
+let same_completion = (seg1, seg2) => {
+  let completed = seg => CanonicalCompletion.for_make_term(seg).completed_seg;
+  let pieces =
+    Segment.map_deep(
+      List.filter(~f=(p: Piece.t) =>
+        switch (p) {
+        /* Layout keeps every comment. Only its place beside a completed
+           closer can change, which nobody reads. */
+        | Secondary(_) => false
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => true
+        }
+      ),
+    );
+  let item_lines = seg => List.map(item_holes(seg), ~f=snd);
+  let (seg1, seg2) = (completed(seg1), completed(seg2));
+  Segment.equal(pieces(seg1), pieces(seg2))
+  && List.equal(Bool.equal, item_lines(seg1), item_lines(seg2));
+};
 
 /* Check the actual result of the command, including any movement of
    comment lines. Finished syntax does not depend on the line breaks. */
@@ -1615,7 +1713,7 @@ let try_layout = (~segment, render, input) => {
         ),
       );
     let proposed = segment(out);
-    if (Segment.equal(completion(seg), completion(proposed))
+    if (same_completion(seg, proposed)
         && Segment.equal(layout(proposed), layout(segment(render(out))))) {
       Some(out);
     } else {
