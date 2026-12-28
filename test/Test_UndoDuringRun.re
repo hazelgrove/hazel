@@ -1156,6 +1156,66 @@ let lost_check = () =>
     })
   );
 
+/* Losing only Result ends in a visible timeout, with the check intact
+   and without silently evaluating the program a second time. */
+let lost_result = () => {
+  let sends = ref(0);
+  let dropped = ref(0);
+  let transmit = (send, request) => {
+    incr(sends);
+    send(request);
+  };
+  let order = messages =>
+    List.filter(messages, ~f=(msg: WorkerServer.ServerMessage.t) =>
+      switch (msg) {
+      | Result(_) =>
+        incr(dropped);
+        false;
+      | _ => true
+      }
+    );
+  with_slide_worker(() =>
+    Test_WorkerServer.Loop.with_timers(advance =>
+      with_page(
+        ~transmit,
+        ~order,
+        (page, ~run as _, ~finish) => {
+          act(page, insert("1"));
+          finish_all(finish);
+          check(int, "one lost result", 1, dropped^);
+          let statics = cell(page).editor.statics;
+          check(
+            bool,
+            "current check",
+            false,
+            Haz3lcore.CachedStatics.outdated(statics),
+          );
+          advance(float_of_int(WorkerClient.eval_timeout_ms) +. 1.);
+          settle(page);
+          finish_all(finish);
+          check(int, "no repeated evaluation", 1, sends^);
+          check(
+            int,
+            "retained revision",
+            statics.revision,
+            cell(page).editor.statics.revision,
+          );
+          check(
+            bool,
+            "still current",
+            false,
+            Haz3lcore.CachedStatics.outdated(cell(page).editor.statics),
+          );
+          switch (Util.Calc.get_value(cell(page).result.result)) {
+          | ResultFail(Timeout) => ()
+          | _ => fail("the missing evaluation did not time out")
+          };
+        },
+      )
+    )
+  );
+};
+
 /* Never acknowledge the edit. A deadline must release everything after
    the command, even when it still cannot answer that command. */
 let no_answer = () => {
@@ -2590,6 +2650,7 @@ let tests = (
       duplicate_edit,
     ),
   ]
+  @ [test_case("lose only the evaluation", `Quick, lost_result)]
   @ history_posts
   @ cells_that_go
   @ QuickAndSlow.law(
