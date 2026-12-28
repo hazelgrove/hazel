@@ -26,7 +26,7 @@ let parens_edge_case: (string, Zipper.t) => bool;
 let take_grout:
   (~accept: Util.Id.t => bool, Zipper.t) => option((Util.Id.t, Zipper.t));
 let will_merge: Zipper.t => option((Token.t, Token.t));
-let join_decimal: Zipper.t => Zipper.t;
+let read_on: (Zipper.t, ~root: Sort.t) => Zipper.t;
 let merge_or_noop: (Zipper.t, ~root: Sort.t) => Zipper.t;
 /* Text actually covered by the selection: a char-level selection keeps whole
  * boundary pieces in `selection.content`, so trim their unselected parts.
