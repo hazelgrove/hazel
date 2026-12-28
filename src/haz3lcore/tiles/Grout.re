@@ -20,24 +20,8 @@ let shapes = g =>
   | Concave => Nib.Shape.(Concave(Precedence.min), Concave(Precedence.min))
   };
 
-let grout_cache: ref(option(Id.t)) = ref(None);
-
-let cache_id = (id: option(Id.t)) => {
-  grout_cache := id;
-};
-
-let get_cached_id = () =>
-  switch (grout_cache.contents) {
-  | Some(id) =>
-    grout_cache := None;
-    id;
-  | None =>
-    grout_cache := None;
-    Id.mk();
-  };
-
-let mk_fits_shape = (s: Nib.Shape.t): t => {
-  id: get_cached_id(),
+let mk_fits_shape = (~id=Id.mk(), s: Nib.Shape.t): t => {
+  id,
   shape:
     switch (s) {
     | Convex => Concave

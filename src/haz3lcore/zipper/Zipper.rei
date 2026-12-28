@@ -6,9 +6,10 @@ let zip: t => Segment.t;
 let unzip: (~direction: Util.Direction.t=?, Segment.t) => t;
 let caret_to_start: t => t;
 let refresh_ids: t => t;
-let regrout: (Util.Direction.t, t) => t;
+let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
-let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
+let remold_regrout:
+  (~grout_id: Util.Id.t=?, Util.Direction.t, t, ~root: Sort.t) => t;
 let rescan_reassemble:
   (~with_parent: bool=?, Util.Direction.t, t, ~root: Sort.t) => t;
 let clear_unparsed_buffer: t => t;

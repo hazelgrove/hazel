@@ -11,5 +11,5 @@ let local_missing_shards: t => list(Tile.t);
 let parent: (~sel: list(Base.piece)=?, t) => option(Piece.t);
 let sort: (~root: Sort.t, t) => Sort.t;
 let remold: (t, Sort.t) => t;
-let regrout: (Util.Direction.t, t) => t;
+let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
 let reassemble: t => t;

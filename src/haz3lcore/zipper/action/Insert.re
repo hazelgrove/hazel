@@ -302,7 +302,7 @@ let sibling_appendability = (char: string, z: t): appendability =>
 
 /* If the insertion will 'fill a hole', i.e. replace an
  * existing grout,we make a best-effort approach to transfer
- * the UUID. See also Destruct.capture */
+ * the UUID. See also Destruct.remove_selection */
 let preserve_grout_id = (char: string, z: t): (Id.t, t) =>
   switch (Siblings.neighbors(z.relatives.siblings)) {
   | _ when Token.is_comment_delim(char) || Token.is_secondary(char) => (

@@ -45,9 +45,9 @@ let caret_to_start = (z: t): t => {
   refractors: z.refractors,
 };
 
-let regrout = (d: Direction.t, z: t): t => {
+let regrout = (~grout_id=?, d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
-  let relatives = Relatives.regrout(d, z.relatives);
+  let relatives = Relatives.regrout(~grout_id?, d, z.relatives);
   {
     ...z,
     relatives,
@@ -62,8 +62,8 @@ let remold = (z: t, ~root): t => {
   };
 };
 
-let remold_regrout = (d: Direction.t, z: t, ~root): t =>
-  z |> remold(~root) |> regrout(d);
+let remold_regrout = (~grout_id=?, d: Direction.t, z: t, ~root): t =>
+  z |> remold(~root) |> regrout(~grout_id?, d);
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that
  * match a parent ancestor's missing shards, giving them the parent's

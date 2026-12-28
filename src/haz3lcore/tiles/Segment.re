@@ -1129,8 +1129,8 @@ module Trim = {
     };
   };
 
-  let add_grout = (shape: Nib.Shape.t, (wss, gs): t): t =>
-    cons_g(Grout.mk_fits_shape(shape), (wss, gs));
+  let add_grout = (~id=?, shape: Nib.Shape.t, (wss, gs): t): t =>
+    cons_g(Grout.mk_fits_shape(~id?, shape), (wss, gs));
 
   // assumes grout in trim fit r but may not fit l
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
