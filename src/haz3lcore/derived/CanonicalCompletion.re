@@ -484,9 +484,15 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
           let slot_lo = lo + j;
           switch (plan) {
           | Some((m, left, _, _)) when slot_lo == m - 1 => left
-          /* It was molded for the slot that it is taken out of. */
+          /* Read a moved expression in its new slot, as inserting the missing
+             delimiter does. In `let:B {let=}in` the braces now hold module
+             definitions, so even what the inner `let` opens changes. In a
+             type, keep the signature items of `type T { let x; let y } in 1`. */
           | Some((m, _, right, _)) when slot_lo == m =>
-            Segment.remold(right, Mold.child_sort(Tile.mold(t), m))
+            let sort = Mold.child_sort(Tile.mold(t), m);
+            Sort.equal(sort, Exp)
+              ? Segment.settle(~was=[], right, sort)
+              : Segment.remold(right, sort);
           | _ =>
             switch (index_in_shards(slot_lo)) {
             | Some(k) when k < List.length(t.children) =>
@@ -1901,10 +1907,10 @@ let verify_holes =
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (~only_tile, seg: Segment.t): Segment.t => {
+let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
   let ((_, changed), items) =
     List.fold_map(
-      seg, ~init=(false, false), ~f=((at_item, changed), p: Piece.t) =>
+      seg, ~init=(after_gap, false), ~f=((at_item, changed), p: Piece.t) =>
       switch (p) {
       | Secondary(_) => ((at_item, changed), p)
       | Grout(g) => ((Poly.equal(g.shape, Concave), changed), p)
@@ -1916,9 +1922,11 @@ let module_items = (~only_tile, seg: Segment.t): Segment.t => {
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
-        switch (Form.Expansion.try_get(Mod, Tile.token(t, 0))) {
-        | Some((label, _)) =>
-          let (form, sort) = Form.classify_label(Mod, label);
+        let (label, _) = Form.Expansion.get(sort, Tile.token(t, 0));
+        /* A signature's let or module is one token. Never discard an
+           equals sign that was already typed along with the opener. */
+        if (Tile.r_shard(t) < List.length(label)) {
+          let (form, sort) = Form.classify_label(sort, label);
           (
             (false, true),
             Piece.Tile({
@@ -1927,13 +1935,37 @@ let module_items = (~only_tile, seg: Segment.t): Segment.t => {
               sort,
             }),
           );
-        | None => ((false, changed), p)
-        }
+        } else {
+          ((false, changed), p);
+        };
       | Tile(_)
       | Projector(_) => ((false, changed), p)
       }
     );
-  changed ? Segment.remold(items, Mod) : seg;
+  after_gap || changed ? Segment.remold(items, sort) : seg;
+};
+
+/* After a missing semicolon, a type or pattern can have taken the
+   following item as its own (even the word module as a type name).
+   Remold each run at its own sort before completion regrouts it. */
+let item_lines = (~only_tile, sort, seg: Segment.t) => {
+  let first = seg =>
+    Sort.equal(sort, Mod)
+      ? module_items(~only_tile, ~sort, ~after_gap=false, seg) : seg;
+  if (!List.exists(seg, ~f=Piece.is_grout)) {
+    first(seg);
+  } else {
+    let pieces = Array.of_list(seg);
+    let split = (i, p) =>
+      Segment.is_item_gap(pieces, i) ? Either.Second(p) : Either.First(p);
+    let (lines, gaps) = Util.Aba.split(Fn.id, List.mapi(seg, ~f=split));
+    let (head, tail) = Util.ListUtil.split_first(lines);
+    let rest =
+      List.map2_exn(gaps, tail, ~f=(gap, line) =>
+        [gap, ...module_items(~only_tile, ~sort, ~after_gap=true, line)]
+      );
+    first(head) @ List.concat(rest);
+  };
 };
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
@@ -2415,7 +2447,9 @@ and complete_segment_deep =
     )
     : completion_result => {
   let seg = Segment.take_back(seg);
-  let seg = Sort.equal(sort, Mod) ? module_items(~only_tile, seg) : seg;
+  let seg =
+    Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
+      ? item_lines(~only_tile, sort, seg) : seg;
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>

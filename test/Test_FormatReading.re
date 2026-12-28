@@ -36,14 +36,22 @@ let without_whitespace = z =>
 
 /* The places of the blank lines: how much text stands before each. Several
    in a row may become one, and one before all text separates nothing. The
-   mark of a hole is text, too. */
-let blank_lines = z =>
-  String.split_lines(marked_text(z))
+   mark of a hole for an operand is text, too. One for an operator is not to be
+   seen and may change sides, so it does not count. A line with nothing else is
+   blank only if ~holes_blank. */
+let blank_lines = (~holes_blank, z) =>
+  MakeTerm.semantic_source(z)
+  |> Printer.of_segment(~holes="?", ~concave_holes="\001")
+  |> String.split_lines
   |> List.folding_map(
        ~init=0,
        ~f=(before, row) => {
-         let n = String.count(row, ~f=c => !Char.is_whitespace(c));
-         (before + n, n == 0 && before > 0 ? Some(before) : None);
+         let is_hole = Char.equal('\001');
+         let n =
+           String.count(row, ~f=c => !Char.is_whitespace(c) && !is_hole(c));
+         let blank =
+           n == 0 && (holes_blank || !String.exists(row, ~f=is_hole));
+         (before + n, blank && before > 0 ? Some(before) : None);
        },
      )
   |> List.filter_opt
@@ -94,8 +102,14 @@ let same_pieces = (z, out) =>
   Segment.equal(without_whitespace(z), without_whitespace(out));
 
 /* The blank lines stay where they are. */
-let same_blank_lines = (z, out) =>
-  List.equal(Int.equal, blank_lines(z), blank_lines(out));
+let same_blank_lines = (z, out) => {
+  let kept = (a, b) =>
+    List.for_all(
+      blank_lines(~holes_blank=false, a),
+      ~f=List.mem(blank_lines(~holes_blank=true, b), ~equal=Int.equal),
+    );
+  kept(z, out) && kept(out, z);
+};
 
 /* A comment stays on the line of its code, or on a line of its own. */
 let same_comment_lines = (z, out) =>
@@ -345,7 +359,7 @@ let programs = (~size, ~fuel) => {
         pure("type T = Int"),
       ]);
     let* items = list_size(int_range(1, 3), item);
-    let* sep = oneof_list(["; ", ";\n", ";\n\n"]);
+    let* sep = oneof_list(["; ", ";\n", ";\n\n", "\n", "\n\n"]);
     let* next = words(Test_Printed.Law.exp(0));
     let+ close = oneof_list(["}", "\n}", "\n" ++ next, "\n\n" ++ next]);
     "{ " ++ String.concat(~sep, items) ++ close;
@@ -575,6 +589,44 @@ let example = (~auto_indent=true, ~format=pretty, ~expected, name, input) =>
       check(string, "text", expected, text(format(z)));
       check(bool, "keeps the program", true, formatting_keeps(format, z));
     },
+  );
+
+/* A line break at a missing `;` starts an item, and no other hole in a module or
+   a signature may get one. */
+let items_without_semicolons =
+  List.map(
+    ~f=
+      text =>
+        test_case("items keep their lines, " ++ text, `Quick, () =>
+          List.iter([10, 17, 60], ~f=width =>
+            check(
+              bool,
+              Int.to_string(width),
+              true,
+              formatting_keeps(
+                or_same(at_width(width)),
+                Option.value_exn(Parser.to_zipper(~root=Exp, text)),
+              ),
+            )
+          )
+        ),
+    [
+      "{ let a = 1\nlet b = 2 }",
+      "{ let a = 1\n\nlet b = 2 }",
+      "{ let a = 1 # c #\nlet b = 2 }",
+      "{ let a = 1\n# c #\nlet b = 2 }",
+      "module M = {\n let a = (1, 2)\n f(a)\n\n type t = Int\n} in 1",
+      "type t = { let x : Int\nlet y : Int } in 1",
+      "type t = { let x : Int let y : Int } in 1",
+      "{ let a = 1 let b = 2 }",
+      "{ let abcdefgh = 1234567 89012345 }",
+      "{ module === ?_?  007  o^o @< String > }",
+      "( 1\n2 )",
+      "{ let a = - 1x fun a -> A a == ()",
+      "{ let a = 12345678 let b = 2",
+      "{ let a = 1\nlet b = 2",
+      "type t = { let a : Int\nlet b : Int",
+    ],
   );
 
 let tests = [
@@ -828,6 +880,7 @@ let tests = [
         check(bool, "one break", true, keeps_program(("let: ,\nT )", 6)))
       ),
     ]
+    @ items_without_semicolons
     @ keeps_law
     @ caret_law
     @ spaces_law
