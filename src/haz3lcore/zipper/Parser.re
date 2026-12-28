@@ -85,45 +85,15 @@ let splice = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   Zipper.insert_segment(Option.value(filled, ~default=z), seg);
 };
 
-/* Reuse a complete copy only if its forms agree with typing here.
-   Give it fresh IDs on every paste. */
-let try_segment_paste =
-    (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let* (cached, seg) = segment_cache^;
-  let trim = Token.trim_leading_code_whitespace;
-  let text = trim(clipboard);
-  if (z.caret != Outer
-      || String.is_empty(text)
-      || !List.is_empty(Zipper.local_missing_shards(z))
-      || !String.equal(trim(cached), text)
-      || boundary_merges(text, z)) {
-    None;
-  } else {
-    /* A signature's let can open a different form here. */
-    let place = Insert.place(z, ~root);
-    let place =
-      place.local == Label
-        ? {
-          ...place,
-          local: Relatives.sort(~root, ~skip_labels=true, z.relatives),
-        }
-        : place;
-    let+ seg = FastParse.as_typed(~place, seg);
-    let (seg, _) = Segment.IDs.replace(seg);
-    splice(z, seg);
-  };
-};
-
 /* The keys that type a text. */
 let keys_of = (text: string): list(string) =>
   Token.to_list(Util.StringUtil.unix_linebreaks(text));
 
-/* The next characters to type at once, and those after them: one, but inside a
-   string, a comment or a quoted label all that only make it longer. The rest of
-   a program after an odd quote is such a token, and typed key by key, each key
-   would go over the whole of it. */
+/* Read a run of characters together when it can only lengthen a token.
+   In a string, comment or quoted label this also avoids walking the
+   whole rest of the program for each key after an odd quote. */
 let next_keys = (z: Zipper.t, cs: list(string)) => {
-  let is_text =
+  let continues =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
     | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) =>
       /* A grapheme cluster can hold the closing delimiter with combining marks
@@ -137,9 +107,26 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
           '`';
         };
       (c => !String.contains(c, delim));
-    | _ => (_ => false)
+    /* Before existing code, a prefix of a pasted name must not claim a
+       delimiter to its right (`forall2` before `->`). Where a character
+       can join the right token, insertion must still place the caret
+       inside it one character at a time. */
+    | (Outer, [], Some(right))
+        when
+          !Token.is_potential_operand(right)
+          && !String.is_prefix(right, ~prefix=".") => Token.is_potential_operand
+    | (Outer | Inner(_), _, _) => (_ => false)
     };
-  switch (List.split_while(cs, ~f=is_text), cs) {
+  switch (List.split_while(cs, ~f=continues), cs) {
+  /* A delimiter the surrounding form awaits has to fill the hole at
+     the caret on its first key, before the form closes. */
+  | (([_, _, ..._] as keys, _), [c, ...rest])
+      when
+        z.caret == Outer
+        && Option.is_some(Zipper.find_missing_shard(String.concat(keys), z)) => (
+      [c],
+      rest,
+    )
   | (([_, ..._], _) as run, _) => run
   | (([], _), [c, ...cs]) => ([c], cs)
   | (([], _), []) => ([], [])
@@ -566,14 +553,31 @@ let fast_paste =
    evidence (Test_Indentation flush pins). Sits between fast_paste and
    the char-by-char to_zipper fallback. */
 let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
-  let len = String.length(clipboard);
-  len > 0
-  && z.caret == Outer
-  && List.is_empty(z.relatives.ancestors)
-  && List.is_empty(Zipper.local_missing_shards(z))
-  && Relatives.sort(~root, z.relatives) == Sort.Exp
-  && has_balanced_delimiters(clipboard)
-  && !boundary_merges(clipboard, z);
+  List.is_empty(z.relatives.ancestors)
+  && Option.is_none(fast_paste_blocker(clipboard, z, ~root));
+};
+
+/* Reuse a copy only where its text would be spliced even if the file
+   parser refused it. Otherwise the intermediate keys matter: the `-`
+   of `->` can end a type and change the forms to its right. */
+let try_segment_paste =
+    (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+  let* (cached, seg) = segment_cache^;
+  /* Paste reindents the lines after each new line break. The first
+     line goes at the caret, so its leading spaces must match exactly. */
+  let matches =
+    String.equal(cached, clipboard)
+    || Option.exists(String.index(cached, '\n'), ~f=n =>
+         String.is_prefix(clipboard, ~prefix=String.prefix(cached, n))
+         && String.equal(prepare_clipboard(z, cached), clipboard)
+       );
+  if (!matches || !can_splice_paste(clipboard, z, ~root)) {
+    None;
+  } else {
+    let+ seg = FastParse.as_typed(~place=Insert.place(z, ~root), seg);
+    let (seg, _) = Segment.IDs.replace(seg);
+    splice(z, seg);
+  };
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
