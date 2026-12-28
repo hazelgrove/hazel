@@ -234,6 +234,42 @@ module Law = {
             };
             continue(tp);
           },
+        ~f_mod=
+          (continue, m) => {
+            switch (m.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(m.annotation)
+            | Invalid(_)
+            | ModLet(_)
+            | ModType(_)
+            | ModExp(_)
+            | ModuleMod(_) => ()
+            };
+            continue(m);
+          },
+        ~f_sig=
+          (continue, s) => {
+            switch (s.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(s.annotation)
+            | Invalid(_)
+            | SigLet(_)
+            | SigType(_)
+            | SigModule(_) => ()
+            };
+            continue(s);
+          },
+        ~f_mpat=
+          (continue, mp) => {
+            switch (mp.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(mp.annotation)
+            | Invalid(_)
+            | Var(_)
+            | Asc(_) => ()
+            };
+            continue(mp);
+          },
         ~f_label=
           (continue, l) => {
             switch (l.term) {
@@ -310,7 +346,7 @@ module Law = {
 
   let rec exp = n =>
     if (n <= 0) {
-      one(["1", "2.5", "x", "fst", "A", "a", "true", "()"] @ holes);
+      one(["1", "2.5", "x", "fst", "A", "a", "true", "()", "_"] @ holes);
     } else {
       let e = exp(n / 2);
       let p = pat(n / 2);
@@ -326,7 +362,21 @@ module Law = {
         (2, parens(field(e))),
         (2, parens(between(field(e), [","], e))),
         (1, list_of(e)),
+        (1, map(ts => ["{"] @ ts @ ["}"], one(holes))),
         (2, map2((f, x) => f @ ["("] @ x @ [")"], e, e)),
+        /* A `_` is a slot of the call, and one in parentheses is not. */
+        (
+          1,
+          {
+            let slot = one(["_", "1"]);
+            let argument = oneof([slot, parens(slot)]);
+            map2(
+              (f, args) => f @ ["("] @ args @ [")"],
+              exp(0),
+              between(argument, [","], argument),
+            );
+          },
+        ),
         (4, map2((p, e) => ["fun"] @ p @ ["->"] @ e, p, e)),
         (
           3,
@@ -344,7 +394,7 @@ module Law = {
           1,
           map2(
             (mp, body) => ["module"] @ mp @ ["=", "1", "in"] @ body,
-            applied(~heads=["M", "N"], exp(0)),
+            oneof([applied(~heads=["M", "N"], exp(0)), one(holes)]),
             e,
           ),
         ),
@@ -401,6 +451,7 @@ module Law = {
         (1, parens(t)),
         (1, parens(field(t))),
         (1, list_of(t)),
+        (1, map(ts => ["{"] @ ts @ ["}"], one(holes))),
         (4, parens(map(ts => ["+"] @ ts, entry))),
         (2, parens(between(entry, ["+"], entry))),
         (1, map(ts => ["poly", "a", "->"] @ ts, t)),
@@ -1222,6 +1273,65 @@ let law_tells_calls_apart =
     },
   );
 
+let law_tells_holes_apart =
+  test_case(
+    "the law compares the token of a hole wherever one can stand", `Quick, () =>
+    List.iter(
+      [
+        ("{?}", "{??}"),
+        ("{let ? = 1}", "{let ?? = 1}"),
+        ("module ? = 1 in 1", "module ?? = 1 in 1"),
+        ("x : {?}", "x : {??}"),
+        ("x : {module ? : Int}", "x : {module ?? : Int}"),
+      ],
+      ~f=((a, b)) => {
+        let (e, e') = (read(a), read(b));
+        check(bool, a ++ ", to the law", false, Law.same_reading(e, e'));
+        check(
+          bool,
+          a ++ ", to the printer",
+          false,
+          Printed.equal.exp(e, e'),
+        );
+      },
+    )
+  );
+
+/* With another slot, or an argument that is one, a call is another program. */
+let slot_is_no_grouped_wildcard =
+  test_case(
+    "a `_` in parentheses is no slot of a call",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          ("f(_, (_))", "f(_, _)"),
+          ("f((_), _)", "f(_, _)"),
+          ("f(a=_, b=(_))", "f(a=_, b=_)"),
+          ("f((_), 1)", "f(_, 1)"),
+        ],
+        ~f=((a, b)) => {
+          let (e, e') = (read(a), read(b));
+          check(bool, a ++ ", to the law", false, Law.same_reading(e, e'));
+          check(
+            bool,
+            a ++ ", to the printer",
+            false,
+            Printed.equal.exp(e, e'),
+          );
+        },
+      );
+      let slot = n =>
+        Exp.deferred_ap(Exp.var("f"), [Exp.deferral(n), Exp.int(1)]);
+      check(
+        bool,
+        "the number that statics gives a slot",
+        true,
+        Printed.equal.exp(slot(InAp), slot(InApNth(0))),
+      );
+    },
+  );
+
 /* The pieces `1` and `()` of a label's hole, as one applied and as two. No
    program has them in a label, so they are a type's. */
 let calls_in_a_label =
@@ -1349,6 +1459,8 @@ let tests = (
     ),
     law_tells_sums_apart,
     law_tells_calls_apart,
+    law_tells_holes_apart,
+    slot_is_no_grouped_wildcard,
     calls_in_a_label,
     postfix_unit_test,
     /* A stranded argument keeps its attachment in every sort that can
