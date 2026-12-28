@@ -313,11 +313,17 @@ let view_linked_typ =
       typ,
     ) => {
   open Virtual_dom.Vdom;
-  /* The click is the link's alone: a type is also shown inside things that
-     are themselves clicked, such as a row of the problems sidebar. */
+  /* A click follows the link without also focusing or toggling a projector
+     or activating a Problems row. The editor needs right pointerdown to
+     open its context menu, as on the rest of the projector. */
   let link = site => [
     Attr.class_("binding-link"),
-    Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
+    Attr.on_pointerdown_js_of_ocaml(evt =>
+      switch (Pointer.Event.button(evt)) {
+      | Right => Effect.Ignore
+      | _ => Effect.Stop_propagation
+      }
+    ),
     Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
     Attr.on_click(_ =>
       Effect.Many([

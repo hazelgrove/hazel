@@ -106,7 +106,7 @@ let view_of = (~inject_global, info) =>
 /* The tokens of the inspector's view of [info], in order. A link's target
    is read by clicking it, and the click must go no further than the link:
    the view is also shown inside things that are themselves clicked. */
-let inspect = (~render=view_of, ~stop_events=[], info: Info.t): list(token) => {
+let inspect = (~render=view_of, info: Info.t): list(token) => {
   let injected = ref([]);
   let view =
     render(
@@ -128,14 +128,28 @@ let inspect = (~render=view_of, ~stop_events=[], info: Info.t): list(token) => {
         ),
       ),
     ];
-    List.iter(
-      stop_events,
-      ~f=event_name => {
-        H.trigger(link, ~event_name, ~extra_fields);
-        check(bool, event_name ++ " stops at the link", true, stopped^);
-        stopped := false;
-      },
-    );
+    let stops = (event_name, button, expected) => {
+      stopped := false;
+      H.trigger(
+        link,
+        ~event_name,
+        ~extra_fields=[
+          ("button", Js_of_ocaml.Js.Unsafe.inject(button)),
+          ...extra_fields,
+        ],
+      );
+      check(
+        bool,
+        Printf.sprintf("%s button %d stops at the link", event_name, button),
+        expected,
+        stopped^,
+      );
+    };
+    stops("onpointerdown", 0, true);
+    stops("ondblclick", 0, true);
+    /* The editor opens its context menu on right pointerdown. */
+    stops("onpointerdown", 2, false);
+    stopped := false;
     H.User_actions.click_on(link, ~extra_event_fields=extra_fields);
     switch (injected^) {
     | [JumpToTileInActiveEditor(site)] when stopped^ => site

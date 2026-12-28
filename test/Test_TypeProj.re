@@ -338,11 +338,7 @@ let linked = (~hidden, code) =>
         list(token),
         "projector link and tag",
         expected,
-        inspect(
-          ~render=project,
-          ~stop_events=["onpointerdown", "ondblclick"],
-          info,
-        ),
+        inspect(~render=project, info),
       );
     },
   );
