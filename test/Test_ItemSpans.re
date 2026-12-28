@@ -614,8 +614,24 @@ let replacement = () => {
   };
 };
 
-/* a level is rebuilt only when its pieces change: an edit inside one
-   module's member rebuilds the top level and that module's members */
+/* A token and an empty module can have identical shapes. Only
+   the latter owns a body. Check insertion and removal under one ID. */
+let literal_body = () => {
+  let replace = (seg, needle, repl) => {
+    let (seg, changed) =
+      CorpusUtil.edit_token(~keep_id=true, ~needle, ~repl, seg);
+    check(bool, needle, true, changed);
+    let lv = S.top(~root=Mod, seg);
+    check(bool, repl, true, Poly.equal(lv, S.rebuild(lv)));
+    seg;
+  };
+  let seg = CorpusUtil.seg_of(~root=Mod, "let x = 1; let y = x");
+  ignore(S.top(~root=Mod, seg));
+  ignore(replace(replace(seg, "1", "{}"), "{}", "1"));
+};
+
+/* A digit changed under the same ID leaves all written cuts
+   intact. Every level must still equal a rebuild on the new pieces. */
 let memo = seg => {
   /* every span, child levels included, as (level, index) */
   let all = (seg: Segment.t) => {
@@ -658,7 +674,17 @@ let memo = seg => {
   check(bool, "a token to edit", true, found);
   let b1 = S.built^;
   let after = all(edited);
-  check(int, "the top level and one module's members", 2, S.built^ - b1);
+  check(int, "no new cuts for a digit", 0, S.built^ - b1);
+  List.iter(after, ~f=((lv, k)) =>
+    if (k == 0) {
+      check(
+        bool,
+        "written spans after editing",
+        true,
+        Poly.equal(lv, S.rebuild(lv)),
+      );
+    }
+  );
   let levels = l =>
     List.dedup_and_sort(
       ~compare=Poly.compare,
@@ -744,6 +770,7 @@ let tests = (
       memo(CorpusUtil.mega_seg(~root=Mod, "mega-1k.hz"))
     ),
     test_case("replace a right-hand side", `Quick, replacement),
+    test_case("a literal can appear under the same ID", `Quick, literal_body),
     test_case("corpus", `Slow, corpus),
     test_case("Read: a finished program as written", `Slow, read_finished),
     test_case("one boundary after an unfinished member", `Quick, () =>

@@ -955,6 +955,10 @@ let same_for_spans = (p: Piece.t, q: Piece.t) => {
       && Sort.equal(a.sort, b.sort)
       && Skel.alike(p, q)
       && Bool.equal(Tile.ends_with_in(a), Tile.ends_with_in(b))
+      && Bool.equal(
+           Option.is_some(literal(~empty=true, p)),
+           Option.is_some(literal(~empty=true, q)),
+         )
       && Option.equal(Int.equal, last_line_tile(a), last_line_tile(b))
       && Option.equal(Id.equal, brace(a), brace(b))
     | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) =>
@@ -992,9 +996,9 @@ let memo =
     && Bool.equal(lv.eol, eol);
   let can_reuse = lv =>
     switch (lv.sort, lv.ends) {
-    | (Exp, _) => true
+    | (Exp, _)
+    | (Mod, Written) => true
     | (Mod, Read) => List.for_all(seg, ~f=Piece.is_complete)
-    | (Mod, Written)
     | (Drv(_) | Any | Pat | Typ | TPat | Rul | Sig | MPat | Label, _) => false
     };
   switch (Option.filter(Swept.find_opt(cache, key), ~f=same_context)) {
