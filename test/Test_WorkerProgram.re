@@ -1188,7 +1188,8 @@ let tests = (
       replay(
         ~root=Exp,
         [|"module M = {\n  let a = 1;\n  let b = \n} in\nM.a"|],
-        (0, 9, [69690, 855680, 799342]),
+        /* The last action deletes left by smart chunk. */
+        (0, 9, [69690, 855680, 27]),
       )
     ),
     test_case("fold just after an unfinished module member", `Quick, ()

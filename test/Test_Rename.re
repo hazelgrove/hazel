@@ -71,6 +71,74 @@ let selection_ends = () => {
   selected("fun abc -> a¦b§c", "xy", "fun xy -> x¦y§");
 };
 
+/* Construct uses before and after the second binder. Local binders,
+   labels and member names stay literal while we vary the two names. */
+let scoped_text = (~inner, ~at_use, ~outer_read, contexts, x, y) => {
+  let mark = (here, name) => here ? "¦" ++ name : name;
+  let context =
+    fun
+    | 0 => "(let x = 0 in x)"
+    | 1 => "(fun x -> x)(" ++ y ++ ")"
+    | 2 => "(case " ++ y ++ " | x => x end)"
+    | 3 => "(module M = { let x = " ++ y ++ " } in M.x)"
+    | 4 => "(x=" ++ y ++ ", y=0).x"
+    | _ => "(let y = 0 in y)";
+
+  Printf.sprintf(
+    "let %s = 1 in let k = %s in let %s = 2 in %s",
+    mark(!inner && !at_use, x),
+    mark(!inner && at_use, x),
+    mark(inner && !at_use, y),
+    String.concat(
+      ~sep=" + ",
+      [mark(inner && at_use, y)]
+      @ (outer_read ? [x] : [])
+      @ List.map(contexts, ~f=context),
+    ),
+  );
+};
+
+/* F2 changes just the chosen occurrences. Giving both bindings the
+   same name is safe exactly when the later body never reads the first. */
+let scoped_rename = {
+  let allowed = QuickAndSlow.aim(~minimum=1, "required renames");
+  let blocked = QuickAndSlow.aim(~minimum=1, "required capture refusals");
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=160,
+    ~aims=[allowed, blocked],
+    "only a use across the second binder prevents shadowing",
+    QCheck.(
+      pair(int_bound(15), list_size(Gen.int_range(0, 4), int_bound(5)))
+    ),
+    ((bits, contexts)) => {
+      let inner = bits land 1 == 0;
+      let outer_read = bits land 2 != 0;
+      let at_use = bits land 4 != 0;
+      let fresh = bits land 8 != 0;
+      let code = scoped_text(~inner, ~at_use, ~outer_read, contexts);
+      let src = code("x", "y");
+      let by = fresh ? "z" : inner ? "x" : "y";
+      let expected =
+        if (outer_read && !fresh) {
+          QuickAndSlow.reach(blocked);
+          Error(
+            Action.Failure.CantRename(
+              inner
+                ? {|Not renaming "y" to "x": a use of "x" would refer to this definition instead.|}
+                : {|Not renaming "x" to "y": a use would refer to another "y".|},
+            ),
+          );
+        } else {
+          QuickAndSlow.reach(allowed);
+          Ok(inner ? code("x", by) : code(by, "y"));
+        };
+      check(result, src, expected, rename(src, by));
+      true;
+    },
+  );
+};
+
 let tests = (
   "Rename",
   [
@@ -506,5 +574,6 @@ let tests = (
       `Quick,
       selection_ends,
     ),
-  ],
+  ]
+  @ scoped_rename,
 );

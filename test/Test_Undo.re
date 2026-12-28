@@ -969,12 +969,17 @@ let undo_is_a_list_of_states =
     },
   );
 
+let source_of = (m: History.Model.t) =>
+  Page.Update.get_editor(m.current).editor.state.zipper
+  |> Haz3lcore.MakeTerm.semantic_source;
+
 /* Check the source after each real history step. The shards of a tile
    may be apart. They agree on its form and never claim the same shard.
    A projector and its wrapped syntax intentionally share an id. */
 let unique = (m: History.Model.t) => {
   open Haz3lcore;
   let seen = Hashtbl.create((module Id.Key));
+  let split = ref(false);
   let rec visit = (p: Piece.t) =>
     switch (p) {
     | Projector(pr) => visit(pr.syntax)
@@ -982,7 +987,9 @@ let unique = (m: History.Model.t) => {
       let earlier =
         switch (Hashtbl.find(seen, t.id)) {
         | None => []
-        | Some(Some((form, shards))) when Poly.equal(form, t.form) => shards
+        | Some(Some((form, shards))) when Poly.equal(form, t.form) =>
+          split := true;
+          shards;
         | Some(_) => QCheck.Test.fail_report("id shared with another piece")
         };
       let shards = earlier @ t.shards;
@@ -998,49 +1005,114 @@ let unique = (m: History.Model.t) => {
       };
       Hashtbl.set(seen, ~key=Piece.id(p), ~data=None);
     };
-  Page.Update.get_editor(m.current).editor.state.zipper
-  |> MakeTerm.semantic_source
-  |> List.iter(~f=visit);
+  let source = source_of(m);
+  List.iter(source, ~f=visit);
+  if (split^
+      && List.contains_dup(
+           Segment.ids(Segment.reassemble(source)),
+           ~compare=Id.compare,
+         )) {
+    QCheck.Test.fail_reportf(
+      "shards still apart after reassembly in %s",
+      text_of(m),
+    );
+  };
   m;
 };
 
-let unique_after_history = {
-  let delete: Page.Update.t =
-    Globals(ActiveEditor(Destruct(Local(Left, ByChar))));
-  let actions = n =>
-    switch (n mod 10) {
-    | 0 => [undo]
-    | 1 => [redo]
-    | 2 => [delete]
-    | 3 => [delete, undo]
-    /* Delete an operand, undo, then fork history with a new hole. */
-    | 4 => [insert(" "), insert("y"), delete, undo, insert("+")]
-    /* The remaining draws use the ordinary local-edit generator. */
-    | _ => [Globals(ActiveEditor(Test_RoundtripFuzz.action_of(n / 10)))]
+/* The independent copy follows every real History transition, including
+   a fork after undo. Rejected moves are still checked as unchanged states. */
+let reached = (m, next) => {
+  ignore(Test_EditReplay.replay(source_of(m), source_of(next)));
+  unique(next);
+};
+let history_step = (m, key) => reached(m, apply(m, key));
+
+let delete = (direction: Util.Direction.t): Page.Update.t =>
+  Globals(ActiveEditor(Destruct(Local(direction, ByChar))));
+
+/* Both delete keys must remove y and undo must restore y with its id.
+   No error in this prefix is an impossible random move. */
+let fork = right => {
+  let start =
+    List.fold(
+      [insert("x"), insert(" "), insert("y")],
+      ~init=mk_model(),
+      ~f=history_step,
+    );
+  let at =
+    right
+      ? history_step(
+          start,
+          Globals(ActiveEditor(Move(Local(Left, ByChar)))),
+        )
+      : start;
+  let gone = history_step(at, delete(right ? Right : Left));
+  if (String.is_substring(text_of(gone), ~substring="y")) {
+    QCheck.Test.fail_report("deletion did not remove y");
+  };
+  let restore = m => {
+    let back = history_step(m, undo);
+    if (!Poly.equal(source_of(at), source_of(back))) {
+      QCheck.Test.fail_report("undo did not restore the operand and its id");
     };
+    back;
+  };
+  let again = history_step(restore(gone), redo);
+  if (!Poly.equal(source_of(gone), source_of(again))) {
+    QCheck.Test.fail_report("redo did not repeat the deletion");
+  };
+  history_step(restore(again), insert("+"));
+};
+
+let history_keys = n =>
+  switch (n mod 10) {
+  | 0 => [undo]
+  | 1 => [redo]
+  | 2 => [delete(n / 10 mod 2 == 0 ? Left : Right)]
+  | 3 => [delete(n / 10 mod 2 == 0 ? Left : Right), undo]
+  | 4 => [insert(" "), insert("y"), delete(Left), undo, insert("+")]
+  | _ => [Globals(ActiveEditor(Test_RoundtripFuzz.action_of(n / 10)))]
+  };
+
+/* A random key can be refused at this cursor. No other exception is a key refusal. */
+let random_history_step = (m, key) => {
+  let next =
+    try(apply(m, key)) {
+    | Updated.InvalidAction
+    | Haz3lcore.Action.Failure.Exception(
+        Cant_move | Cant_destruct | Cant_insert,
+      ) => m
+    };
+  reached(m, next);
+};
+
+/* Every reached state has unique ids and replays with those ids on a separate copy. */
+let unique_after_history =
   QuickAndSlow.law(
     ~quick=3,
     ~count=400,
-    "only shards share a piece id across edits, undo and redo",
-    QCheck.(list_size(Gen.int_range(1, 20), int_bound(100000))),
-    ns => {
-      let keys = [insert("x"), ...List.concat_map(ns, ~f=actions)];
+    "undo, redo and a new branch keep a single owner for each replayed id",
+    QCheck.(
+      pair(
+        int_bound(2),
+        list_size(Gen.int_range(1, 20), int_bound(100000)),
+      )
+    ),
+    ((start, ns)) => {
+      let first =
+        start == 0
+          ? history_step(mk_model(), insert("x")) : fork(start == 2);
       ignore(
-        List.fold(keys, ~init=mk_model(), ~f=(m, a) =>
-          unique(
-            try(apply(m, a)) {
-            | Updated.InvalidAction
-            | Haz3lcore.Action.Failure.Exception(
-                Cant_move | Cant_destruct | Cant_insert,
-              ) => m
-            },
-          )
+        List.fold(
+          List.concat_map(ns, ~f=history_keys),
+          ~init=first,
+          ~f=random_history_step,
         ),
       );
       true;
     },
   );
-};
 
 let tests = (
   "Undo",

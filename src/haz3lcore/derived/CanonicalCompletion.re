@@ -3028,8 +3028,9 @@ let remolded =
 let same_pieces = Segment.same_pieces;
 
 /* [remolded], memoized like items (only items after an unfinished one ask).
-   A miss keeps the last reading's pieces where the new ones equal them,
-   so the layers keyed on pieces (MakeTerm's member memo) still hit */
+   Cache an unchanged item as None, so even a hit on a copy with the
+   same IDs returns the caller's pieces. Where remolding did change it,
+   reuse what we can from the previous result for MakeTerm's member memo. */
 let remold_cache:
   Swept.t((Sort.t, Id.t), (Segment.t, option(follows), option(Segment.t))) =
   Swept.mk();
@@ -3046,6 +3047,7 @@ let remolded_item =
     | last =>
       let r =
         switch (last, remolded(~sort, ~follows, item)) {
+        | (_, Some(neu)) when same_pieces(item, neu) => None
         | (Some((_, _, Some(old))), Some(neu)) =>
           Some(fst(Segment.restore_identity_dirty(old, neu)))
         | (_, r) => r
@@ -3369,13 +3371,18 @@ let units_of =
           j + 1 < n && reached(hi, j + 1) ? last(j + 1) : j;
         let j = last(i);
         let rec from = a => a < j && !damaged(us[a]) ? from(a + 1) : a;
-        glue(from(i), j);
+        /* A layout break may fall inside unit i. An opener on its
+           previous line does not reach this part or its later units. */
+        let needs_completion = damaged(seg);
+        if (needs_completion) {
+          glue(from(i), j);
+        };
         if (bare_rule(seg)) {
           glue(0, n - 1);
         };
         if (j
             + 1 < n
-            && damaged(seg)
+            && needs_completion
             && (
               switch (next) {
               /* an `in` added at a member's end takes the next line as its

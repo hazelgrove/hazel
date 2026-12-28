@@ -862,6 +862,89 @@ let preview = () => {
   );
 };
 
+/* The inferred case is the result. A statement in its rule is editable. */
+let bare_rule = () => {
+  let seg = without_case("case 0 | _ => 0 end¦");
+  switch (E.apply(~root=Exp, seg, [id(seg, 0)], Delete)) {
+  | Error(Result) => ()
+  | Error(why) => fail(E.describe(why))
+  | Ok(_) => fail("deleted the result")
+  };
+  let seg = without_case("case 0 | _ => 0; 1 end¦");
+  check(
+    string,
+    "a statement in the rule",
+    "result [statement]",
+    show(rows(seg)),
+  );
+  let change = edit(seg, [id(seg, 1)], Delete);
+  check(
+    string,
+    "the following result",
+    "case 0 | _ => 1 end",
+    String.strip(text(change.program)),
+  );
+};
+
+/* Only the copy needs space. An empty gap after a semicolon or
+   after a missing operator at the start of a line is already a choice. */
+let gap_missing = () => {
+  let duplicate = (root, src) => {
+    let seg = Test_CompletionLaw.typed(~root, src);
+    let target =
+      List.nth_exn(
+        flatten(Outline.build(~root, Outline.create(), seg)),
+        Sort.equal(root, Mod) ? 1 : 2,
+      );
+    let out = edit(~root, seg, [target.id], Duplicate);
+    let returned =
+      edit(~root, out.program, [Option.value_exn(out.focus)], Delete);
+    check(string, src, text(seg), text(returned.program));
+  };
+  List.iter(
+    [
+      "let x = 0;let y = 1",
+      "let x = 0\nlet y = 1",
+      "let x = 0 # c #\n  let y = 1",
+    ],
+    ~f=src => {
+      duplicate(Mod, src);
+      duplicate(Exp, "module M = {\n" ++ src ++ "\n} in 0");
+    },
+  );
+};
+
+/* At a missing separator the following member keeps its own line,
+   even when the previous member moves into another block. */
+let gap_move = () => {
+  let seg =
+    Test_CompletionLaw.typed(
+      ~root=Exp,
+      "module M = {\n  let b = 1\n      let c = 2\n} in 0",
+    );
+  check(
+    string,
+    "two sibling definitions",
+    "module M [let b, let c], result",
+    show(rows(seg)),
+  );
+  let (b, c) = (id(seg, 1), id(seg, 2));
+  let out = edit(seg, [b], Move(After(id(seg, 0)))).program;
+  let line = program =>
+    String.split_lines(
+      Printer.of_segment(~holes="", ~concave_holes="", program),
+    )
+    |> List.find_exn(~f=s => String.is_substring(s, ~substring="let c"));
+  check(string, "the row below keeps its line", line(seg), line(out));
+  let returned = edit(out, [b], Move(Before(c))).program;
+  check(
+    string,
+    "b follows c's indentation",
+    "module M = {\n      let b = 1;\n      let c = 2\n} in 0",
+    text(returned),
+  );
+};
+
 let tests = (
   "EntryEdit",
   [
@@ -875,5 +958,18 @@ let tests = (
     test_case("atomic refusals", `Quick, refusals),
   ]
   @ laws(Exp)
-  @ laws(Mod),
+  @ laws(Mod)
+  @ [
+    test_case("bare rule", `Quick, bare_rule),
+    test_case(
+      "copy and delete keep a written empty gap",
+      `Quick,
+      gap_missing,
+    ),
+    test_case(
+      "missing separator keeps the following indentation",
+      `Quick,
+      gap_move,
+    ),
+  ],
 );

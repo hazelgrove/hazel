@@ -7,6 +7,10 @@ open Poly;
 let settings = CoreSettings.on;
 let ctx = Builtins.ctx_init(Some(Int));
 
+/* Even a replay of an old program must get a fresh answer. */
+let whole_check = (~probe_ids, term) =>
+  Statics.mk_uncached(~ana=Statics.syn, ~probe_ids, ctx, term);
+
 /* Enter through the text loader. Building the AST directly would
    miss stack overflows in conversion, completion and item assembly. */
 let long = members => {
@@ -31,7 +35,7 @@ let long = members => {
       ~stitch=Fn.id,
       z,
     );
-  let (whole, _) = Statics.mk(settings, ctx, st.term);
+  let (whole, _) = whole_check(~probe_ids=Id.Map.empty, st.term);
   check(int, "no errors", 0, List.length(st.error_ids));
   check(int, "all infos", Id.Map.length(whole), Id.Map.length(st.info_map));
   check(bool, "all bindings", true, Id.Map.length(st.info_map) >= 12001);
@@ -47,6 +51,17 @@ let long = members => {
   );
 };
 
+/* Polymorphic comparison loses the sign of zero. Test the bits of
+   the input and of the elaboration, which may resolve numeric literals. */
+let signed_zero = term =>
+  FloatLitBits.has_signed_zero(
+    FloatLitBits.of_key(~ana=Statics.syn, ~ctx=Ctx.empty, term),
+  );
+
+let exact_term = (a, b) =>
+  IncrementalCheck.same(a, b)
+  && (!signed_zero(a) || Exp.sexp_of_t(a) == Exp.sexp_of_t(b));
+
 /* The last semantic parse must still read the pieces under this selection. */
 let reads_current_source = (~root, z, st: CachedStatics.t) => {
   let source = MakeTerm.semantic_source(z);
@@ -54,7 +69,7 @@ let reads_current_source = (~root, z, st: CachedStatics.t) => {
   let whole = IncrementalCheck.whole(~root, ~masks, completed);
   IncrementalCheck.require(
     "the term agrees with a whole read of this zipper",
-    IncrementalCheck.same(whole.term, st.term),
+    exact_term(whole.term, st.term),
   );
 };
 
@@ -77,118 +92,154 @@ let probes_agree = (~probe_ids, whole, st: CachedStatics.t) => {
   );
 };
 
-/* Check all fields. A normal form can choose a different bound name
-   when an alias is first expanded in a different scope. Only that
-   name may change, never the tag on a binder or any of its uses. */
-let compare_walk = (~probe_ids, current: CachedStatics.t) => {
-  let (whole, elab) = Statics.mk(~probe_ids, settings, ctx, current.term);
-  probes_agree(~probe_ids, whole, current);
-  let source = ref(Id.Set.add(Id.Set.empty, Id.invalid));
-  Exp.each_tag(
-    tag => List.iter(tag.ids, ~f=id => source := Id.Set.add(source^, id)),
-    current.term,
-  );
-  /* A key in the whole map is an observable address, even when it
-     belongs to an implicit binder. Never rename a reference to it. */
-  let fixed = id => Id.Set.mem(source^, id) || Id.Map.mem(whole, id);
-  let normalize = () => {
-    let names = ref(Id.Map.empty);
-    let rec go = (bound, s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
-      switch (s) {
-      | Atom(a) when String.length(a) == 36 =>
-        switch (Id.of_string(a)) {
-        | Some(id) when !fixed(id) =>
-          let n =
-            Option.value_or_thunk(
-              Id.Map.find(names^, id),
-              ~default=() => {
-                let n = Id.Map.length(names^);
-                names := Id.Map.set(names^, ~key=id, ~data=n);
-                n;
-              },
-            );
-          Atom("fresh" ++ Int.to_string(n));
-        | _ => s
-        }
-      | Atom(_) => s
-      /* Embedded normal forms may freshen a binder differently. Compare
-         each use by the position of its binder, preserving free names,
-         shadowing and the rest of the annotation. The same types occur
-         inside infos as well as the elaborated expression. */
-      | List([
-          Atom("Rec" | "Poly" | "TypAbs" | "TypFun") as form,
-          List([List([Atom("term"), _]), ..._]) as tp,
-          body,
-          ...args,
-        ]) =>
-        let pattern = TPat.t_of_sexp(tp);
-        let vars = TPat.tyvars_of(pattern);
-        let inside = List.map(vars, ~f=TyVar.sexp_of_t) @ bound;
-        List([
-          form,
-          /* Renaming preserves the binder's own annotation. */
-          go([], TPat.sexp_of_t(TPat.to_written(pattern))),
-          go(inside, body),
-          ...List.map(args, ~f=go(bound)),
-        ]);
-      | List(
-          [
-            List([Atom("term"), List([Atom("Var"), x])]),
-            List([
-              Atom("annotation"),
-              List([List([Atom("ids"), ids]), ...tags]),
-            ]),
-          ] as xs,
-        ) =>
-        switch (List.findi(bound, ~f=(_, name) => name == x)) {
-        | Some((i, _)) =>
-          List([
-            Atom("bound"),
-            Atom(Int.to_string(i)),
-            go(bound, ids),
-            go(bound, List(tags)),
-          ])
-        | None => List(List.map(xs, ~f=go(bound)))
-        }
-      | List(xs) => List(List.map(xs, ~f=go(bound)))
-      };
-    go([]);
-  };
-  let left = normalize();
-  let right = normalize();
-  let same = (what, sexp, a, b) =>
-    if (Poly.compare(a, b) != 0) {
-      let x = left(sexp(a));
-      let y = right(sexp(b));
-      let rec why = (x: Sexplib.Sexp.t, y: Sexplib.Sexp.t) =>
-        switch (x, y) {
-        | (List(xs), List(ys)) when List.length(xs) == List.length(ys) =>
-          List.find_map(List.zip_exn(xs, ys), ~f=((a, b)) =>
-            a != b ? Some(why(a, b)) : None
-          )
-          |> Option.value(~default="")
-        | _ =>
-          Sexplib.Sexp.to_string(x) ++ " vs " ++ Sexplib.Sexp.to_string(y)
-        };
-      if (x != y) {
-        failwith(what ++ " differs: " ++ why(x, y));
-      };
+/* Only an annotation's id field can contain a freshly minted node id.
+   Keys, source addresses and strings in the program remain literal. The
+   same numbering spans the elaboration and all infos of a single walk. */
+let annotation_ids = fixed => {
+  let names = ref(Id.Map.empty);
+  atom => {
+    let id = Id.t_of_sexp(atom);
+    if (fixed(id)) {
+      atom;
+    } else {
+      let n =
+        Option.value_or_thunk(
+          Id.Map.find(names^, id),
+          ~default=() => {
+            let n = Id.Map.length(names^);
+            names := Id.Map.set(names^, ~key=id, ~data=n);
+            n;
+          },
+        );
+      Sexplib.Sexp.Atom("fresh" ++ Int.to_string(n));
     };
-  same("elaboration", Exp.sexp_of_t, elab, current.elaborated);
-  let ids = ids => Sexplib.Sexp.List(List.map(ids, ~f=Id.sexp_of_t));
-  same("error ids", ids, Statics.Map.error_ids(whole), current.error_ids);
-  same(
-    "warning ids",
-    ids,
-    Statics.Map.warning_ids(whole),
-    current.warning_ids,
+  };
+};
+
+let normalize = fixed => {
+  let name = annotation_ids(fixed);
+  let rec go = (bound, s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
+    switch (s) {
+    | Atom(_) => s
+    | List([
+        List([Atom("ids"), List(ids)]),
+        List([Atom("secondary"), _]) as secondary,
+        ...rest,
+      ]) =>
+      List([
+        List([Atom("ids"), List(List.map(ids, ~f=name))]),
+        secondary,
+        ...List.map(rest, ~f=go(bound)),
+      ])
+    /* Embedded normal forms may freshen a binder differently. Compare
+       each use by the position of its binder, preserving free names,
+       shadowing and the rest of the annotation. The same types occur
+       inside infos as well as the elaborated expression. */
+    | List([
+        Atom("Rec" | "Poly" | "TypAbs" | "TypFun") as form,
+        List([List([Atom("term"), _]), ..._]) as tp,
+        body,
+        ...args,
+      ]) =>
+      let pattern = TPat.t_of_sexp(tp);
+      let vars = TPat.tyvars_of(pattern);
+      let inside = List.map(vars, ~f=TyVar.sexp_of_t) @ bound;
+      List([
+        form,
+        /* Renaming preserves the binder's own annotation. */
+        go([], TPat.sexp_of_t(TPat.to_written(pattern))),
+        go(inside, body),
+        ...List.map(args, ~f=go(bound)),
+      ]);
+    | List(
+        [
+          List([Atom("term"), List([Atom("Var"), x])]),
+          List([Atom("annotation"), _]) as annotation,
+        ] as xs,
+      ) =>
+      switch (List.findi(bound, ~f=(_, name) => name == x)) {
+      | Some((i, _)) =>
+        List([
+          Atom("bound"),
+          Atom(Int.to_string(i)),
+          go(bound, annotation),
+        ])
+      | None => List(List.map(xs, ~f=go(bound)))
+      }
+    | List(xs) => List(List.map(xs, ~f=go(bound)))
+    };
+  go([]);
+};
+
+let rec why = (x: Sexplib.Sexp.t, y: Sexplib.Sexp.t) =>
+  switch (x, y) {
+  | (List(xs), List(ys)) when List.length(xs) == List.length(ys) =>
+    List.find_map(List.zip_exn(xs, ys), ~f=((a, b)) =>
+      a != b ? Some(why(a, b)) : None
+    )
+    |> Option.value(~default="")
+  | _ => Sexplib.Sexp.to_string(x) ++ " vs " ++ Sexplib.Sexp.to_string(y)
+  };
+
+/* Polymorphic comparison equates the two signed zeros. Also register
+   ids in equal records, since another record may refer back to one. */
+let difference = (left, right, sexp, a, b) => {
+  let x = left(sexp(a));
+  let y = right(sexp(b));
+  x == y ? None : Some(why(x, y));
+};
+
+/* The comparison must distinguish literal values even with identical tags. */
+let different_literals = (a, b, ()) => {
+  let e = Exp.fresh(Atom(a));
+  let other: Exp.t = {
+    ...e,
+    term: Atom(b),
+  };
+  let pair = () => normalize(Id.equal(Exp.rep_id(e)));
+  check(
+    bool,
+    "two distinct literal values never compare equal",
+    true,
+    !exact_term(e, other)
+    && Option.is_some(difference(pair(), pair(), Exp.sexp_of_t, e, other)),
   );
+};
+
+/* Protect the addresses of removed nodes as well. An old address
+   cannot legitimately be paired with a new synthetic one. */
+let source_ids = terms => {
+  let source = ref(Id.Set.empty);
+  List.iter(terms, ~f=term =>
+    Exp.each_tag(
+      tag => List.iter(tag.ids, ~f=id => source := Id.Set.add(source^, id)),
+      term,
+    )
+  );
+  source^;
+};
+
+let compare_contents =
+    (~previous: CachedStatics.t, whole, elab, current: CachedStatics.t) => {
+  let source = source_ids([previous.term, current.term]);
+  /* Keys are observable addresses even for implicit binders. */
+  let fixed = id =>
+    Id.equal(id, Id.invalid)
+    || Id.equal(id, Id.nullary_ap_flag)
+    || Id.is_implicit(id)
+    || Id.Set.mem(source, id)
+    || Id.Map.mem(whole, id)
+    || Id.Map.mem(previous.info_map, id);
+  let left = normalize(fixed);
+  let right = normalize(fixed);
+  let same = (what, sexp, a, b) =>
+    Option.iter(difference(left, right, sexp, a, b), ~f=reason =>
+      failwith(what ++ " differs: " ++ reason)
+    );
+  same("elaboration", Exp.sexp_of_t, elab, current.elaborated);
   let trim = Ctx.retail(~from=ctx, ~onto=Ctx.empty);
   let sexp = i =>
     Info.sexp_of_t(Option.value(Info.map_ctx(trim, i), ~default=i));
-  if (Id.Map.length(whole) != Id.Map.length(current.info_map)) {
-    fail("different numbers of infos");
-  };
   Id.Map.iteri(whole, ~f=(~key, ~data) =>
     switch (Id.Map.find(current.info_map, key)) {
     | Some(actual) => same(Info.class_of(data), sexp, data, actual)
@@ -198,6 +249,44 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
       )
     }
   );
+};
+
+/* Check all fields. A normal form can choose a different bound name
+   when an alias is first expanded in a different scope. Only that
+   name may change, never the tag on a binder or any of its uses. */
+let compare_walk = (~previous, ~probe_ids, current: CachedStatics.t) => {
+  let (whole, elab) = whole_check(~probe_ids, current.term);
+  IncrementalCheck.require(
+    "a completed check with an info at the root",
+    !current.check_failed
+    && !CachedStatics.outdated(current)
+    && Id.Map.mem(current.info_map, Exp.rep_id(current.term)),
+  );
+  probes_agree(~probe_ids, whole, current);
+  IncrementalCheck.require(
+    "same error ids",
+    List.equal(Id.equal, Statics.Map.error_ids(whole), current.error_ids),
+  );
+  IncrementalCheck.require(
+    "same warning ids",
+    List.equal(
+      Id.equal,
+      Statics.Map.warning_ids(whole),
+      current.warning_ids,
+    ),
+  );
+  if (Id.Map.length(whole) != Id.Map.length(current.info_map)) {
+    fail("different numbers of infos");
+  };
+  /* Only bypass serialization if the complete answer already agrees
+     and there is no signed zero. Pairing a subset loses links between
+     otherwise equal and unequal records. */
+  if (signed_zero(current.term)
+      || signed_zero(elab)
+      || !IncrementalCheck.same(elab, current.elaborated)
+      || !Id.Map.equal(IncrementalCheck.same, whole, current.info_map)) {
+    compare_contents(~previous, whole, elab, current);
+  };
 };
 
 let step = (~root, previous, z) => {
@@ -210,8 +299,16 @@ let step = (~root, previous, z) => {
       ~stitch=Fn.id,
       z,
     );
+  IncrementalCheck.require(
+    "the editor kept a walk",
+    Option.is_some(st.definitions),
+  );
   reads_current_source(~root, z, st);
-  compare_walk(~probe_ids=CachedStatics.probe_ids_of_zipper(z), st);
+  compare_walk(
+    ~previous,
+    ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
+    st,
+  );
   st;
 };
 
@@ -467,67 +564,134 @@ let with_probe = (rand, z) => {
   };
 };
 
+let edit = n =>
+  switch (n mod 5) {
+  | 0 => Test_RoundtripFuzz.label_edit(n / 5)
+  | 1 => [
+      Action.Select(Resize(Local(Left, ByToken))),
+      Paste(n mod 2 == 0 ? "true" : "1"),
+    ]
+  | _ => [Test_RoundtripFuzz.wide_action_of(n / 5)]
+  };
+
+/* The quick draw uses one action group on a short source. The full
+   draw keeps all sources, including arbitrary omissions, and all steps. */
+let draw = (~root, ~short, seed, rand) => {
+  let items = Test_RoundtripFuzz.item_programs(~root);
+  let programs =
+    if (short) {
+      Array.filter(items, ~f=s => String.length(s) <= 32);
+    } else {
+      let (tokens, gone) = Test_CompletionLaw.Broken.source(~root, seed);
+      let broken = Test_CompletionLaw.Broken.text(~without=gone, tokens);
+      Array.append(items, [|broken|]);
+    };
+  let (i, left, actions) =
+    QCheck.Gen.generate1(~rand, Test_RoundtripFuzz.edits_of(programs).gen);
+  let i = !short && seed mod 4 == 0 ? Array.length(programs) - 1 : i;
+  let actions = short ? List.take(actions, 1) : actions;
+  (programs[i], left, actions);
+};
+
+let revisions = (~root, ~short, seed) => {
+  let rand = Stdlib.Random.State.make([|seed|]);
+  let (program, left, actions) = draw(~root, ~short, seed, rand);
+  let history = ref([]);
+  let observe = (_, z) => history := [z, ...history^];
+  ignore(
+    Test_RoundtripFuzz.edited(
+      ~root,
+      ~observe,
+      [|program|],
+      ~edit,
+      (0, left, actions),
+    ),
+  );
+  let moved = move_item(~root, rand, List.hd_exn(history^));
+  let history = List.map(moved @ history^, ~f=with_probe(rand));
+  let forward = List.rev(history);
+  /* Walk back and forward with a live cache. Editor undo, which drops
+     that cache, has a separate law in Test_Undo. */
+  let replay = List.tl_exn(history) @ List.tl_exn(forward);
+  (program, forward, replay);
+};
+
+module Counts = {
+  open QuickAndSlow;
+  let compared = aim("whole comparisons");
+  let forward = aim("forward steps");
+  let changed = aim("forward term changes");
+  let probes = aim("forward probe changes");
+  let kept = aim(~minimum=1, "forward term changes keeping an info");
+  let all = [compared, forward, changed, probes, kept];
+
+  /* A lower bound. Moving a definition may copy every info to give it
+     a new context, even when the analysis was kept. */
+  let transition = (a: CachedStatics.t, b: CachedStatics.t) => {
+    reach(forward);
+    if (!Id.Map.equal(Unit.equal, a.probe_ids, b.probe_ids)) {
+      reach(probes);
+    };
+    if (!exact_term(a.term, b.term)) {
+      reach(changed);
+      if (Id.Map.existsi(a.info_map, ~f=(~key, ~data) =>
+            Option.exists(Id.Map.find(b.info_map, key), ~f=phys_equal(data))
+          )) {
+        reach(kept);
+      };
+    };
+  };
+};
+
+/* Every revision, even one left unchanged by an inapplicable action,
+   agrees with reading and checking it anew. */
+let agrees_after_edits = ((short, members, seed)) => {
+  let root: Sort.t = members ? Mod : Exp;
+  let (program, forward, replay) = revisions(~root, ~short, seed);
+  let check = (previous, z) =>
+    switch (step(~root, previous, z)) {
+    | st =>
+      QuickAndSlow.reach(Counts.compared);
+      st;
+    | exception exn =>
+      QCheck.Test.fail_reportf(
+        "checking a revision, seed %d, %s\n%s",
+        seed,
+        program,
+        Exn.to_string(exn),
+      )
+    };
+  let initial = check(CachedStatics.empty, List.hd_exn(forward));
+  let last =
+    List.fold(
+      List.tl_exn(forward),
+      ~init=initial,
+      ~f=(previous, z) => {
+        let next = check(previous, z);
+        Counts.transition(previous, next);
+        next;
+      },
+    );
+  ignore(List.fold(replay, ~init=last, ~f=check));
+  true;
+};
+
+let histories = (~short) =>
+  QCheck.map(
+    ~rev=((_, members, seed)) => (members, seed),
+    ((members, seed)) => (short, members, seed),
+    QCheck.(pair(bool, int_bound(0xffffff))),
+  );
+
 let law =
   QuickAndSlow.law(
     ~quick=1,
     ~count=500,
-    "after edits, undo and redo every info agrees with a whole walk",
-    QCheck.(pair(bool, int_bound(0xffffff))),
-    ((members, seed)) => {
-      let root: Sort.t = members ? Mod : Exp;
-      let rand = Stdlib.Random.State.make([|seed|]);
-      let (tokens, gone) = Test_CompletionLaw.Broken.source(~root, seed);
-      let broken = Test_CompletionLaw.Broken.text(~without=gone, tokens);
-      let programs =
-        Array.append(Test_RoundtripFuzz.item_programs(~root), [|broken|]);
-      let (i, left, actions) =
-        QCheck.Gen.generate1(
-          ~rand,
-          Test_RoundtripFuzz.edits_of(programs).gen,
-        );
-      let i = seed mod 4 == 0 ? Array.length(programs) - 1 : i;
-      let history = ref([]);
-      let observe = (_, z) => history := [z, ...history^];
-      let edit = n =>
-        switch (n mod 5) {
-        | 0 => Test_RoundtripFuzz.label_edit(n / 5)
-        | 1 => [
-            Action.Select(Resize(Local(Left, ByToken))),
-            Paste(n mod 2 == 0 ? "true" : "1"),
-          ]
-        | _ => [Test_RoundtripFuzz.wide_action_of(n / 5)]
-        };
-      ignore(
-        Test_RoundtripFuzz.edited(
-          ~root,
-          ~observe,
-          programs,
-          ~edit,
-          (i, left, actions),
-        ),
-      );
-      let moved = move_item(~root, rand, List.hd_exn(history^));
-      let history = List.map(moved @ history^, ~f=with_probe(rand));
-      let forward = List.rev(history);
-      let states = forward @ List.tl_exn(history) @ List.tl_exn(forward);
-      ignore(
-        List.fold(states, ~init=CachedStatics.empty, ~f=(previous, z) =>
-          switch (step(~root, previous, z)) {
-          | st => st
-          | exception exn =>
-            QCheck.Test.fail_report(
-              Printf.sprintf(
-                "seed %d, %s\n%s",
-                seed,
-                programs[i],
-                Exn.to_string(exn),
-              ),
-            )
-          }
-        ),
-      );
-      true;
-    },
+    ~slow_cases=histories(~short=false),
+    ~aims=Counts.all,
+    "each edit, move and replay agrees with a fresh whole check",
+    histories(~short=true),
+    agrees_after_edits,
   );
 
 /* Which of two declarations a path starts at is a matter of their order,
@@ -653,7 +817,7 @@ let probe = () => {
           ~probe_ids,
           before.term,
         );
-      compare_walk(~probe_ids, after);
+      compare_walk(~previous, ~probe_ids, after);
       shared(before, after);
       after;
     },
@@ -870,6 +1034,19 @@ let tests = (
       ),
     ),
     test_case("renaming never erases occurrence ids", `Quick, capture),
+    test_case(
+      "signed zero is observable in an elaboration",
+      `Quick,
+      different_literals(Float(0.0), Float(-0.0)),
+    ),
+    test_case(
+      "strings shaped like ids are literal data",
+      `Quick,
+      different_literals(
+        String(Id.to_string(Id.mk())),
+        String(Id.to_string(Id.mk())),
+      ),
+    ),
   ]
   @ List.map(replacements, ~f=((name, _, _, _, _) as r) =>
       test_case(

@@ -32,6 +32,7 @@ let suites =
       Test_Id.tests,
       Test_EditReplay.tests,
       Test_WorkerProgram.tests,
+      Test_WorkerAnswers.quick,
       Test_PageStatics.tests,
       Test_OptUtil.tests,
       Test_MapUtil.tests,

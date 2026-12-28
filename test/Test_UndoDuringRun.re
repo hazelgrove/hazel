@@ -331,6 +331,15 @@ let sessions = (~short=false, ()) => {
   );
 };
 
+let local_check = (page, editor: CodeWithStatics.Model.t) =>
+  Haz3lcore.CachedStatics.init(
+    ~settings=history(page).current.globals.settings.core,
+    ~is_dynamic_term=false,
+    ~root=editor.editor.root,
+    ~stitch=Fn.id,
+    editor.editor.state.zipper,
+  );
+
 /* A cell never shows the value of another program than its own, and once
  * everything has run it shows a value. `seen` has the programs and values that
  * were found right. */
@@ -345,14 +354,7 @@ let check_cells = (page, ~seen, ~settled) => {
           if (settled && Haz3lcore.CachedStatics.outdated(editor.statics)) {
             fail("a slide never received its check");
           };
-          let fresh =
-            Haz3lcore.CachedStatics.init(
-              ~settings=history(page).current.globals.settings.core,
-              ~is_dynamic_term=false,
-              ~root=editor.editor.root,
-              ~stitch=Fn.id,
-              editor.editor.state.zipper,
-            );
+          let fresh = local_check(page, editor);
           if (!Haz3lcore.CachedStatics.outdated(editor.statics)) {
             open Haz3lcore;
             let expected = PageStatics.of_cache(fresh);
@@ -940,15 +942,7 @@ let ordered = ((which, keys, deliveries)) => {
                 fail("no call bar after clicking a sample");
               };
               if (remote && !List.is_empty(shown.bar)) {
-                open Haz3lcore;
-                let fresh =
-                  CachedStatics.init(
-                    ~settings=history(page).current.globals.settings.core,
-                    ~is_dynamic_term=false,
-                    ~root=editor.editor.root,
-                    ~stitch=Fn.id,
-                    z,
-                  );
+                let fresh = local_check(page, editor);
                 List.iter(shown.bar, ~f=(frame: Language.CallStack.frame) =>
                   List.iter(
                     [frame.id, ...Option.to_list(frame.fn_def_id)], ~f=id =>
@@ -1161,6 +1155,66 @@ let lost_check = () =>
       );
     })
   );
+
+/* Losing only Result ends in a visible timeout, with the check intact
+   and without silently evaluating the program a second time. */
+let lost_result = () => {
+  let sends = ref(0);
+  let dropped = ref(0);
+  let transmit = (send, request) => {
+    incr(sends);
+    send(request);
+  };
+  let order = messages =>
+    List.filter(messages, ~f=(msg: WorkerServer.ServerMessage.t) =>
+      switch (msg) {
+      | Result(_) =>
+        incr(dropped);
+        false;
+      | _ => true
+      }
+    );
+  with_slide_worker(() =>
+    Test_WorkerServer.Loop.with_timers(advance =>
+      with_page(
+        ~transmit,
+        ~order,
+        (page, ~run as _, ~finish) => {
+          act(page, insert("1"));
+          finish_all(finish);
+          check(int, "one lost result", 1, dropped^);
+          let statics = cell(page).editor.statics;
+          check(
+            bool,
+            "current check",
+            false,
+            Haz3lcore.CachedStatics.outdated(statics),
+          );
+          advance(float_of_int(WorkerClient.eval_timeout_ms) +. 1.);
+          settle(page);
+          finish_all(finish);
+          check(int, "no repeated evaluation", 1, sends^);
+          check(
+            int,
+            "retained revision",
+            statics.revision,
+            cell(page).editor.statics.revision,
+          );
+          check(
+            bool,
+            "still current",
+            false,
+            Haz3lcore.CachedStatics.outdated(cell(page).editor.statics),
+          );
+          switch (Util.Calc.get_value(cell(page).result.result)) {
+          | ResultFail(Timeout) => ()
+          | _ => fail("the missing evaluation did not time out")
+          };
+        },
+      )
+    )
+  );
+};
 
 /* Never acknowledge the edit. A deadline must release everything after
    the command, even when it still cannot answer that command. */
@@ -2596,6 +2650,7 @@ let tests = (
       duplicate_edit,
     ),
   ]
+  @ [test_case("lose only the evaluation", `Quick, lost_result)]
   @ history_posts
   @ cells_that_go
   @ QuickAndSlow.law(

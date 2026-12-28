@@ -98,7 +98,8 @@ type response =
   );
 let finished: (copies, int, response) => copies;
 
-/* Reuse equal captures against the same finished run as the evaluator.
+/* Reuse captured bindings, arguments and unchanged list elements against
+   the same finished run as the evaluator.
    Expand before recording the new result or showing it to any reader. */
 [@deriving (show, sexp, yojson)]
 type reuse;
