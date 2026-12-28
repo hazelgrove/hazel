@@ -175,7 +175,7 @@ let prepare = value => from_check(value, check_program(value));
    may have finished in the worker without the page ever hearing of it. */
 type saved = {
   incr: EvaluatorState.incr_eval,
-  envs: Id.Map.t(list(Sample.Env.entry)),
+  captures: Id.Map.t(list((option(Binding.t), CallStack.elided_value))),
 };
 type copies = {
   sources: String.Map.t((int, Segment.t)),
@@ -207,9 +207,12 @@ let finished = (copies, revision, response) => {
             revision,
             {
               incr: state.incr_eval,
-              envs:
+              captures:
                 Id.Map.map(state.probes, ~f=rows =>
-                  List.concat_map(rows, ~f=(row: Sample.t) => row.env)
+                  List.concat_map(rows, ~f=(row: Sample.t) =>
+                    List.map(row.env, ~f=e => (Some(e.binding), e.value))
+                    @ List.map(Option.to_list(row.args), ~f=v => (None, v))
+                  )
                 ),
             },
           ),
@@ -223,51 +226,93 @@ let finished = (copies, revision, response) => {
   };
 };
 
-/* Within each probe, number captured bindings in sample and environment
-   order. Only their values are omitted. The binding itself and the sample
-   boundaries travel as usual, including genuinely opaque entries. */
+/* Only the captured values can be omitted. Bindings and sample boundaries
+   always travel. Within each sample visit the environment, then the
+   argument of the call, which can itself be a large captured value. */
 [@deriving (show, sexp, yojson)]
-type reuse = list((string, int, Id.Map.t(list(int))));
+type capture =
+  | Sent
+  | Entire
+  | Elements(int, int, list(Exp.t), option((IdTagged.IdTag.t, Typ.t)));
+[@deriving (show, sexp, yojson)]
+type reuse = list((string, int, Id.Map.t(list(capture))));
 
-let map_entries = (rows, f) => {
-  let index = ref(0);
+let map_captures = (rows, f) =>
   List.map(
     rows,
     ~f=(row: Sample.t) => {
       let env =
-        List.map(
-          row.env,
-          ~f=entry => {
-            let i = index^;
-            incr(index);
-            f(i, entry);
-          },
+        List.map(row.env, ~f=entry =>
+          {
+            ...entry,
+            value: f(Some(entry.binding), entry.value),
+          }
         );
+      let args = Option.map(row.args, ~f=f(None));
       {
         ...row,
         env,
+        args,
       };
     },
   );
-};
 
-/* Re-evaluating a module or signature seal mints fresh ids on its ModVal and
-   ModType items, so structural equality alone misses unchanged captures. Keep
-   every semantic and display-significant detail (closure env ids, floats,
-   written type names, lexemes), ignoring only fresh node ids. */
-let same_entry = (a: Sample.Env.entry, b: Sample.Env.entry) =>
-  phys_equal(a, b)
-  || Poly.equal(a, b)
-  || Binding.equal(a.binding, b.binding)
-  && (
-    switch (a.value, b.value) {
-    | (Val(x), Val(y)) =>
-      phys_equal(x, y) || Equality.syntactic_with_annotations.exp(x, y)
-    | (Opaque, Opaque) => true
-    | (Val(_), Opaque)
-    | (Opaque, Val(_)) => false
+/* Preserve exact list elements. A list at a use can have different
+   notation from the same list at its binding. For other values, a
+   re-evaluated module or signature seal can mint fresh internal ids. */
+let capture_change =
+    (was: CallStack.elided_value, value: CallStack.elided_value) =>
+  switch (was, value) {
+  | (_, Opaque)
+  | (Opaque, Val(_)) => Sent
+  | (Val(x), Val(y)) when phys_equal(x, y) || Poly.equal(x, y) => Entire
+  | (
+      Val({ term: ListLit((before, t)), annotation: a }),
+      Val({ term: ListLit((after, u)), annotation: b }),
+    ) =>
+    let (left, old, fresh, right) =
+      EditIdentity.split_change(~equal=Poly.equal, before, after);
+    if (List.is_empty(left) && List.is_empty(right)) {
+      Sent;
+    } else {
+      let header = Poly.equal((a, t), (b, u)) ? None : Some((b, u));
+      Elements(List.length(left), List.length(old), fresh, header);
+    };
+  | (Val(x), Val(y)) =>
+    Equality.syntactic_with_annotations.exp(x, y) ? Entire : Sent
+  };
+
+let restore_capture = (was: CallStack.elided_value, value, change) =>
+  switch (change, was) {
+  | (Sent, _) => value
+  | (Entire, _) => was
+  | (
+      Elements(skip, count, items, header),
+      Val({ term: ListLit((before, t)), annotation }),
+    ) =>
+    let (left, rest) = ListUtil.split_n(skip, before);
+    let (_, right) = ListUtil.split_n(count, rest);
+    let (annotation, t) = Option.value(header, ~default=(annotation, t));
+    CallStack.Val({
+      annotation,
+      term: ListLit((left @ items @ right, t)),
+    });
+  | (Elements(_), _) => invalid_arg("capture base is not a list")
+  };
+
+/* Only compare like slots. A shifted binding or a new sample stays
+   whole. The binding ids themselves always cross the wire. */
+let with_previous = (prior, rows, f) => {
+  let previous = ref(prior);
+  map_captures(rows, (binding, value) =>
+    switch (previous^) {
+    | [] => value
+    | [(site, was), ...rest] =>
+      previous := rest;
+      Option.equal(Binding.equal, site, binding) ? f(was, value) : value;
     }
   );
+};
 
 let shorten = (copies, key, probes) =>
   switch (Map.find(copies.caches, key)) {
@@ -275,31 +320,27 @@ let shorten = (copies, key, probes) =>
     let reused = ref(Id.Map.empty);
     let short =
       Id.Map.mapi(probes, ~f=(~key as id, ~data as rows) =>
-        switch (Id.Map.find(old.envs, id)) {
+        switch (Id.Map.find(old.captures, id)) {
         | None
         | Some([]) => rows
-        | Some(entries) =>
-          let previous = ref(entries);
-          let refs = ref([]);
+        | Some(prior) =>
+          let changes = ref([]);
           let rows =
-            map_entries(rows, (i, entry) =>
-              switch (previous^) {
-              | [] => entry
-              | [was, ...rest] =>
-                previous := rest;
-                if (same_entry(was, entry)) {
-                  refs := [i, ...refs^];
-                  {
-                    ...entry,
-                    value: Opaque,
-                  };
-                } else {
-                  entry;
+            with_previous(
+              prior,
+              rows,
+              (was, value) => {
+                let change = capture_change(was, value);
+                changes := [change, ...changes^];
+                switch (change) {
+                | Sent => value
+                | Entire
+                | Elements(_) => CallStack.Opaque
                 };
-              }
+              },
             );
-          if (!List.is_empty(refs^)) {
-            reused := Id.Map.set(reused^, ~key=id, ~data=List.rev(refs^));
+          if (List.exists(changes^, ~f=c => !Poly.equal(c, Sent))) {
+            reused := Id.Map.set(reused^, ~key=id, ~data=List.rev(changes^));
           };
           rows;
         }
@@ -324,17 +365,18 @@ let restore = (copies, reuse: reuse, key, probes) =>
     Id.Map.fold(
       refs,
       ~init=probes,
-      ~f=(~key as id, ~data as indices, acc) => {
-        let entries = Array.of_list(Id.Map.find_exn(old.envs, id));
-        let pending = ref(indices);
+      ~f=(~key as id, ~data as edits, acc) => {
+        let prior = Id.Map.find_exn(old.captures, id);
+        let pending = ref(edits);
         let rows =
-          map_entries(Id.Map.find_exn(acc, id), (i, entry) =>
-            switch (pending^) {
-            | [j, ...rest] when i == j =>
-              pending := rest;
-              entries[i];
-            | _ => entry
-            }
+          with_previous(
+            prior,
+            Id.Map.find_exn(acc, id),
+            (was, value) => {
+              let change = List.hd_exn(pending^);
+              pending := List.tl_exn(pending^);
+              restore_capture(was, value, change);
+            },
           );
         Id.Map.set(acc, ~key=id, ~data=rows);
       },
