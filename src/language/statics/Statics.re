@@ -349,6 +349,18 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   inferred_label: None,
 };
 
+/* A definition's body is the rest of the program. [next] leaves it to
+   Trampoline.run, along with the work that needs its answer (checking for
+   unused variables, rebuilding the let, inserting casts). [go] starts a
+   separate run for a nested expression such as the definition itself. */
+open Trampoline.Syntax;
+type check = Trampoline.t((Info.exp, Exp.t, Map.t));
+
+let after_check = (step, finish) => {
+  let.trampoline value = step;
+  Trampoline.return(finish(value));
+};
+
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
    of any sort but expressions, has no part in that type, so the functions below
@@ -376,7 +388,7 @@ let rec any_to_info_map =
   | _ when only_type => (CoCtx.empty, any, m)
   | Exp(e) =>
     let ({ co_ctx, _ }: Info.exp, elab, m) =
-      uexp_to_info_map(~ctx, ~ancestors, ~probe_ids, e, m);
+      Trampoline.run(check_exp(~ctx, ~ancestors, ~probe_ids, e, m));
     (co_ctx, Exp(elab), m);
   | Pat(p) =>
     let (_, elab, m) =
@@ -613,7 +625,7 @@ and drv_to_info_map =
   let m = go(drv, m, ~sort);
   (CoCtx.union(List.rev(quoted^)), m);
 }
-and uexp_to_info_map =
+and check_exp =
     (
       ~ctx: Ctx.t,
       ~ana=syn,
@@ -641,7 +653,7 @@ and uexp_to_info_map =
       uexp: Exp.t,
       m: Map.t,
     )
-    : (Info.exp, Exp.t, Map.t) => {
+    : check => {
   let scope = ImplicitQuantification.enter(scope, uexp);
   let go =
     uexp_to_info_map_core(
@@ -667,7 +679,8 @@ and uexp_to_info_map =
     /* The user sees the body of an implicit typfun. Lifting it into a
        singleton returns the tuple's types to the caller, but records the
        entry's types, marks and inferred labels on the wrapper. */
-    let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
+    let (let+) = after_check;
+    let+ (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
     let entry =
       Map.lookup_exp(Exp.rep_id(wrapped), m) |> Option.value(~default=info);
     let m = set_marks_exp(m, wrapped, []);
@@ -718,11 +731,12 @@ and uexp_to_info_map_core =
       uexp: Exp.t,
       m: Map.t,
     )
-    : (Info.exp, Exp.t, Map.t) => {
+    : check => {
   let ids = Exp.info_ids(uexp);
   let (term, rewrap) = Exp.unwrap(uexp);
-  let add =
+  let add_with =
       (
+        finish,
         ~user_term=uexp,
         ~elab_term as program_term: Exp.t,
         /* The casts that the rule puts around that, outermost first */
@@ -749,8 +763,7 @@ and uexp_to_info_map_core =
         /* How many entries a tuple is written with, for that mark. */
         ~written_size: option(int)=?,
         m: Map.t,
-      )
-      : (Info.exp, Exp.t, Map.t) => {
+      ) => {
     let met = Typ.meet(ctx, ana, elab_syn_ty);
     let mismatch =
       expectation_mismatch_mark(~written_size?, ~met, ana, elab_syn_ty);
@@ -836,8 +849,14 @@ and uexp_to_info_map_core =
       label_inference,
       inferred_label,
     };
-    (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
+    finish((
+      info,
+      elab_term,
+      add_info(Exp.info_ids(user_term), InfoExp(info), m),
+    ));
   };
+  let add_now = add_with(Fn.id);
+  let add = add_with(Trampoline.return);
   let ancestors_inclusive = [Exp.rep_id(uexp)] @ ancestors;
   // Deliberately shadowed so there's no risk of using it by mistake. Nothing
   // reads it, which is the point, so it is exempt from the unused warning.
@@ -845,8 +864,9 @@ and uexp_to_info_map_core =
   let ancestors = ();
   let ignored =
     only_type ? parts_type_ignores(~reads_binders, ctx, uexp) : [];
-  let go =
+  let visit =
       (
+        schedule,
         ~ctx=ctx,
         ~ana=syn,
         ~is_in_filter=is_in_filter,
@@ -859,25 +879,32 @@ and uexp_to_info_map_core =
         ~chain=ImplicitQuantification.empty_chain,
         uexp: Exp.t,
         m: Map.t,
-      )
-      : (Info.exp, Exp.t, Map.t) =>
-    List.exists(ignored, ~f=phys_equal(uexp))
-      ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
-      : uexp_to_info_map(
-          ~ctx,
-          ~ana,
-          ~is_in_filter,
-          ~is_ap_head,
-          ~only_type,
-          ~reads_binders,
-          ~ancestors,
-          ~probe_ids,
-          ~own_tvars,
-          ~scope,
-          ~chain,
-          uexp,
-          m,
-        );
+      ) =>
+    schedule(() =>
+      List.exists(ignored, ~f=phys_equal(uexp))
+        ? Trampoline.return((
+            ignored_info(~ctx, ~ana, ~ancestors, uexp),
+            uexp,
+            m,
+          ))
+        : check_exp(
+            ~ctx,
+            ~ana,
+            ~is_in_filter,
+            ~is_ap_head,
+            ~only_type,
+            ~reads_binders,
+            ~ancestors,
+            ~probe_ids,
+            ~own_tvars,
+            ~scope,
+            ~chain,
+            uexp,
+            m,
+          )
+    );
+  let go = visit(start => Trampoline.run(start()));
+  let next = visit(start => Trampoline.Next(start));
   let map_m_go = (m, anas, es) => {
     let (pairs, m) =
       map_m2(
@@ -953,7 +980,7 @@ and uexp_to_info_map_core =
         Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp
       );
     let (info, elab, m) =
-      add(
+      add_now(
         ~elab_term=Tuple([TupleEntry.labeled(l, value)]) |> rewrap,
         ~elab_syn_ty=singleton_type(entry.elab_syn_ty),
         ~syn_ty=singleton_type(entry.syn_ty),
@@ -2163,7 +2190,7 @@ and uexp_to_info_map_core =
       );
     | Filter(Filter({ pat: cond, act }), body) =>
       let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
-      let (body, body_elab, m) = go(~ana, body, m);
+      let.trampoline (body, body_elab, m) = next(~ana, body, m);
       add(
         ~elab_term=
           Filter(
@@ -2186,7 +2213,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Filter(Residue(i, act), body) =>
-      let (body, body_elab, m) = go(~ana, body, m);
+      let.trampoline (body, body_elab, m) = next(~ana, body, m);
       add(
         ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
@@ -2198,7 +2225,7 @@ and uexp_to_info_map_core =
       );
     | Seq(e1, e2) =>
       let (e1, e1_elab, m) = go(~ana=syn, e1, m);
-      let (e2, e2_elab, m) = go(~ana, e2, m);
+      let.trampoline (e2, e2_elab, m) = next(~ana, e2, m);
       add(
         ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
@@ -2224,7 +2251,7 @@ and uexp_to_info_map_core =
       | (_, Some(Variable({ name, typ, _ }))) =>
         let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
         let (info, elab_term, m) =
-          add(
+          add_now(
             ~elab_term=Var(name) |> rewrap,
             ~elab_syn_ty=typ,
             ~marks=[],
@@ -2240,7 +2267,7 @@ and uexp_to_info_map_core =
             }),
             m,
           );
-        (info, elab_term, m);
+        Trampoline.return((info, elab_term, m));
       | ([FreeConstructor(_)], Some(Constructor(_)) | None) =>
         let elab_term = Constructor(ctr, Some(None)) |> rewrap;
         add(~elab_term, ~elab_syn_ty=syn_ty, ~marks, ~co_ctx=CoCtx.empty, m);
@@ -2293,7 +2320,7 @@ and uexp_to_info_map_core =
           switch (expand(arg.user_term)) {
           | Some(expanded) =>
             let (info, elab, m) =
-              add(
+              add_now(
                 ~elab_term=expanded,
                 ~elab_syn_ty=expansion_t,
                 ~marks=[],
@@ -2305,12 +2332,12 @@ and uexp_to_info_map_core =
                   ]),
                 m,
               );
-            (
+            Trampoline.return((
               info,
               elab,
               IdTagged.ids(expanded)
               |> add_missing_info(_, Info.InfoExp(info), m),
-            );
+            ));
           | None =>
             // if we can't expand, flag as improper model
             add(
@@ -2367,20 +2394,22 @@ and uexp_to_info_map_core =
         let (fn, fn_elab, m) = go(~ana=fn_ana, ~is_ap_head=true, fn, m);
         switch (custom_statics) {
         | Some(kind) =>
-          CustomStatics.custom_statics_ap(
-            ~annotation=uexp.annotation,
-            ~ctx,
-            ~fn_info=fn,
-            kind,
-            (module
-             {
-               let uexp_to_info_map =
-                   (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
-                 go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-               let add = add;
-             }),
-            m,
-            arg,
+          Trampoline.return(
+            CustomStatics.custom_statics_ap(
+              ~annotation=uexp.annotation,
+              ~ctx,
+              ~fn_info=fn,
+              kind,
+              (module
+               {
+                 let uexp_to_info_map =
+                     (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
+                   go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
+                 let add = add_now;
+               }),
+              m,
+              arg,
+            ),
           )
         | None =>
           let (ty_in, ty_out) =
@@ -2497,6 +2526,7 @@ and uexp_to_info_map_core =
         m,
       );
     | DeferredAp(fn, args) =>
+      let add = add_now;
       /* If this is a builtin with custom statics */
       let custom_statics = custom_statics_of_head(ctx, fn);
 
@@ -2752,7 +2782,7 @@ and uexp_to_info_map_core =
             );
           };
         };
-      (info, elab, m);
+      Trampoline.return((info, elab, m));
     | Fun(p, e, typ, n) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (mode_pat, mode_body) = MatchedTyp.arrow_tolerant(ctx, ana);
@@ -2876,8 +2906,8 @@ and uexp_to_info_map_core =
         };
       /* Only an inserted TypFun passes its chain through to the same
          source expression. A written TypFun starts with an empty chain. */
-      let (body, body_elab, m) =
-        go(~ctx=ctx_body, ~ana=mode_body, ~chain, body, m);
+      let.trampoline (body, body_elab, m) =
+        next(~ctx=ctx_body, ~ana=mode_body, ~chain, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=Poly(utpat, leave(body.elab_syn_ty)) |> Typ.temp,
@@ -2898,8 +2928,8 @@ and uexp_to_info_map_core =
       let rewritten = Let(f_name, fun_exp, body) |> rewrap;
       /* add_binder_infos gives the binder the definition's type, which a module
          that holds the let exports. */
-      let (rewritten_info, rewritten_elab, m) =
-        go(~ana, ~reads_binders=true, rewritten, m);
+      let.trampoline (rewritten_info, rewritten_elab, m) =
+        next(~ana, ~reads_binders=true, rewritten, m);
       let m = FunctionSugar.add_binder_infos(m, ~user_pat=p, ~f_name);
       add(
         ~elab_term=rewritten_elab,
@@ -3210,7 +3240,8 @@ and uexp_to_info_map_core =
             )
           }
         };
-      let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, body, m);
+      let.trampoline (body, body_elab, m) =
+        next(~ctx=p_ana_ctx, ~ana, body, m);
       /* add co_ctx to pattern */
       let (p_ana, p_elab, m) =
         go_pat(
@@ -3345,7 +3376,7 @@ and uexp_to_info_map_core =
             ),
           p,
         );
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
+      let.trampoline (e2, e2_elab, m) = next(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,
@@ -3378,7 +3409,7 @@ and uexp_to_info_map_core =
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let p' = binder_info(~ana=syn, p);
-      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
+      let.trampoline (e2, e2_elab, m) = next(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,
@@ -3598,7 +3629,7 @@ and uexp_to_info_map_core =
         let ty_def = decl.typ;
         let ctx_body =
           TypeDecl.bind_constructors(TypeDecl.bind(ctx, decl), decl);
-        let (
+        let.trampoline (
           {
             co_ctx,
             probe_targets,
@@ -3609,7 +3640,7 @@ and uexp_to_info_map_core =
           body_elab,
           m,
         ) =
-          go(~ctx=ctx_body, ~ana, body, m);
+          next(~ctx=ctx_body, ~ana, body, m);
         /* Make sure types don't escape their scope */
         let ty_escape = Typ.subst(ty_def, decl.binder, ty_body);
         let typ_refs =
@@ -3639,7 +3670,7 @@ and uexp_to_info_map_core =
             m,
           )
           |> snd;
-        let (
+        let.trampoline (
           {
             co_ctx,
             probe_targets,
@@ -3650,7 +3681,7 @@ and uexp_to_info_map_core =
           body_elab,
           m,
         ) =
-          go(~ctx, ~ana, body, m);
+          next(~ctx, ~ana, body, m);
         let m =
           utyp_to_info_map(
             ~only_type,
@@ -3699,7 +3730,7 @@ and uexp_to_info_map_core =
         | Some(mode) => Ctx.set_use_mode(ctx, Some(mode))
         | None => ctx
         };
-      let (body, body_elab, m) = go(~ctx=ctx', ~ana, body, m);
+      let.trampoline (body, body_elab, m) = next(~ctx=ctx', ~ana, body, m);
       switch (use_mode) {
       | Some(_) =>
         add(
@@ -3765,7 +3796,7 @@ and uexp_to_info_map_core =
           expanded_elab,
         );
       let add = (~mark_mismatch) =>
-        add(
+        add_now(
           ~elab_term=module_elab,
           ~elab_syn_ty=actual_ty,
           ~marks=[],
@@ -3817,7 +3848,7 @@ and uexp_to_info_map_core =
              path,
            )
         |> record_program(~co_ctx=members, [List.last_exn(path)]);
-      (info, elab, m);
+      Trampoline.return((info, elab, m));
     | ModuleExp(mp, def, body) =>
       /* Expand module M = def in body → let M = def in body.
          Process the MPat for cursor info, then expand to Let and type-check. */
@@ -3836,17 +3867,20 @@ and uexp_to_info_map_core =
           Exp.rep_id(uexp),
           Exp.fresh(Let(pat, def, body)),
         );
-      let (expanded_info, expanded_elab, m) =
-        uexp_to_info_map_core(
-          ~ctx,
-          ~ana,
-          ~is_in_filter,
-          ~only_type,
-          ~ancestors=ancestors_inclusive,
-          ~probe_ids,
-          ~scope,
-          expanded,
-          m,
+      let.trampoline (expanded_info, expanded_elab, m) =
+        Trampoline.Next(
+          () =>
+            uexp_to_info_map_core(
+              ~ctx,
+              ~ana,
+              ~is_in_filter,
+              ~only_type,
+              ~ancestors=ancestors_inclusive,
+              ~probe_ids,
+              ~scope,
+              expanded,
+              m,
+            ),
         );
       /* Override cls to show "Module binding" */
       let m =
@@ -3878,7 +3912,7 @@ and uexp_to_info_map_core =
      its elaboration synthesizes. The `_` of a partial application stays bare:
      it takes a value that has been cast. [only_if] is asked last, as it may go
      through all of ana. */
-  let cast_unknown = (~only_if=() => true, (info: Info.exp, elab, m)) =>
+  let cast_unknown = (~only_if, (info: Info.exp, elab, m)) =>
     switch (Typ.tuple_type(MatchedTyp.head(ctx, info.elab_syn_ty))) {
     | MayBeTuple when !Exp.is_deferral(uexp) && only_if() =>
       let ty = Typ.synswitch_to_internal(ana);
@@ -3912,13 +3946,15 @@ and uexp_to_info_map_core =
       );
     switch (missing) {
     | Some((entries, ([l, ...inner_labels], inner_ty))) =>
-      refused_literal(entries, inner_ty, l, ~inner_labels, m)
+      Trampoline.return(
+        refused_literal(entries, inner_ty, l, ~inner_labels, m),
+      )
     | Some((_, ([], _)))
     | None => default_case()
     };
   | Some((_, l1, ana_ty))
       when LabeledTupleStaticsHelpers.is_constructed_exp(ctx, uexp) =>
-    lift_into_singleton(l1, ana_ty, m)
+    Trampoline.return(lift_into_singleton(l1, ana_ty, m))
   | Some((ana_entry, l1, ana_ty)) =>
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
 
@@ -3939,23 +3975,26 @@ and uexp_to_info_map_core =
     /* Only the value tells whether it is the one-entry tuple or that entry's
        value, so a cast decides as the program runs
        (Ascriptions.is_value_of_field). */
-    | MayBeTuple => cast_unknown(default_case())
+    | MayBeTuple =>
+      after_check(default_case(), cast_unknown(~only_if=() => true))
     /* A branch whose type is not known may be the tuple, though another is
        known to be the entry's value: each is lifted by itself. */
     | Entries(_)
     | NoTuple when has_branch_of_unknown_type(ctx, m_types, uexp) =>
       default_case()
     | Entries(_)
-    | NoTuple => lift_into_singleton(l1, ana_ty, m)
+    | NoTuple => Trampoline.return(lift_into_singleton(l1, ana_ty, m))
     };
   // So for performance reasons we'll just do it here.
   | None =>
     /* The value does not get the labels of ana as the program runs. If it does
        not have them, or has one where ana says that there is none, the cast
        shows what was asked for. */
-    cast_unknown(
-      ~only_if=() => LabeledTupleStaticsHelpers.asks_for_labels(ctx, ana),
+    after_check(
       default_case(),
+      cast_unknown(~only_if=() =>
+        LabeledTupleStaticsHelpers.asks_for_labels(ctx, ana)
+      ),
     )
   };
 }
@@ -5788,13 +5827,15 @@ and resolved_utyp_to_info_map_once =
     add(m);
   | ProofOf(e) =>
     let (_, _, m) =
-      uexp_to_info_map(
-        ~only_type,
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~ana=Atom(Bool) |> Typ.temp,
-        e,
-        publish(m),
+      Trampoline.run(
+        check_exp(
+          ~only_type,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          ~ana=Atom(Bool) |> Typ.temp,
+          e,
+          publish(m),
+        ),
       );
     add(m);
   | Rec(utpat, tbody) =>
@@ -6651,7 +6692,34 @@ and label_to_info_map =
 /* Only a rule knows that what it goes to is applied, or reads what its binders
    have. */
 let uexp_to_info_map =
-  uexp_to_info_map(~is_ap_head=false, ~reads_binders=false);
+    (
+      ~ctx,
+      ~ana=?,
+      ~is_in_filter=?,
+      ~only_type=?,
+      ~ancestors,
+      ~probe_ids=?,
+      ~own_tvars=?,
+      ~scope=?,
+      ~chain=?,
+      e,
+      m,
+    ) =>
+  Trampoline.run(
+    check_exp(
+      ~ctx,
+      ~ana?,
+      ~is_in_filter?,
+      ~only_type?,
+      ~ancestors,
+      ~probe_ids?,
+      ~own_tvars?,
+      ~scope?,
+      ~chain?,
+      e,
+      m,
+    ),
+  );
 
 /* Outside of a let's passes, every info is wanted. The other arguments say
    where in a rule a pattern stands: outside, it stands on its own. */

@@ -678,26 +678,36 @@ let module_actual_type =
    those are the user's. And the tuple that closes the module gets the
    module's id, which elaborating the tuple has lost. Also the path to that
    tuple: the items, each inside the one before, and the tuple. */
-let rec module_elab =
-        (~module_exp_id: Id.t, expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
-  let (term, rewrap) = Exp.unwrap(expanded_elab);
-  let around = (body, item_of) => {
-    let (body, path) = module_elab(~module_exp_id, body);
-    let item = item_of(body) |> rewrap;
-    (item, [item, ...path]);
+let module_elab =
+    (~module_exp_id: Id.t, expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
+  let rec collect = (e, pending) => {
+    let (term, rewrap) = Exp.unwrap(e);
+    switch (term) {
+    | Let(p, def, body) =>
+      let item = body =>
+        Let(strip_module_sig_pats_in_pat(p), def, body) |> rewrap;
+      collect(body, [item, ...pending]);
+    | TyAlias(tpat, typ, body) =>
+      collect(
+        body,
+        [body => TyAlias(tpat, typ, body) |> rewrap, ...pending],
+      )
+    | Parens(body) =>
+      collect(body, [body => Parens(body) |> rewrap, ...pending])
+    | Tuple(_) => (IdTagged.fast_copy(module_exp_id, e), pending)
+    /* Not made by an item (lower): no more items are inside it. */
+    | _ => (e, pending)
+    };
   };
-  switch (term) {
-  | Let(p, def, body) =>
-    around(body, body => Let(strip_module_sig_pats_in_pat(p), def, body))
-  | TyAlias(tpat, typ, body) =>
-    around(body, body => TyAlias(tpat, typ, body))
-  | Parens(body) => around(body, body => Parens(body))
-  | Tuple(_) =>
-    let tuple = IdTagged.fast_copy(module_exp_id, expanded_elab);
-    (tuple, [tuple]);
-  /* Not made by an item (lower): no more items are inside it. */
-  | _ => (expanded_elab, [expanded_elab])
-  };
+  let (last, pending) = collect(expanded_elab, []);
+  List.fold(
+    pending,
+    ~init=(last, [last]),
+    ~f=((body, path), wrap) => {
+      let item = wrap(body);
+      (item, [item, ...path]);
+    },
+  );
 };
 
 /* Strip the module pattern's signature, keeping the definition checked
