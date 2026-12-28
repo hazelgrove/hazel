@@ -33,14 +33,67 @@ module VisibleRows = {
     };
   };
 
-  /* Check if visible_rows changed significantly (threshold of 2 rows) */
-  let changed = (old: option(t), new_rows: t): bool =>
-    switch (old) {
-    | None => true
-    | Some(old) =>
+  /* The rows of the active code editor now on the screen, as
+     JsUtil.code_viewport_geometry finds it */
+  let measure = (~font_metrics: FontMetrics.t): option(t) =>
+    JsUtil.code_viewport_geometry()
+    |> Option.map(~f=((scroll_top, client_height)) =>
+         compute(
+           ~scroll_top,
+           ~client_height,
+           ~row_height=font_metrics.row_height,
+           (),
+         )
+       );
+
+  /* What touches the visible rows with any of its own, not just its first */
+  let filter =
+      (visible: option(t), items: list('a), row_range: 'a => (int, int))
+      : list('a) =>
+    switch (visible) {
+    | None => items
+    | Some(rows) =>
+      List.filter(
+        ~f=
+          item => {
+            let (first, last) = row_range(item);
+            first <= rows.last && rows.first <= last;
+          },
+        items,
+      )
+    };
+
+  /* Check if visible_rows changed significantly (threshold of 2 rows). At the
+     top there are no extra rows above, so there every change counts. */
+  let changed = (old: option(t), measured: option(t)): bool =>
+    switch (old, measured) {
+    | (None, None) => false
+    | (None, Some(_))
+    | (Some(_), None) => true
+    | (Some(old), Some(new_rows)) =>
       abs(old.first - new_rows.first) > 2
+      || new_rows.first == 0
+      && old.first > 0
       || abs(old.last - new_rows.last) > 2
     };
+};
+
+module Live = {
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type t = {
+    font_metrics: FontMetrics.t,
+    meta_down: bool,
+    visible_rows: option(VisibleRows.t),
+    /* the settings panel's filter text */
+    settings_filter: string,
+  };
+
+  let init = {
+    font_metrics: FontMetrics.init,
+    meta_down: false,
+    visible_rows: None,
+    settings_filter: "",
+  };
 };
 
 module Action = {
@@ -73,7 +126,7 @@ module Action = {
     | Log(log)
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
-    | UpdateVisibleRows(VisibleRows.t)
+    | UpdateVisibleRows(option(VisibleRows.t))
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException
@@ -87,11 +140,7 @@ module Model = {
     // Persistent:
     settings: Settings.t,
     // State:
-    font_metrics: FontMetrics.t,
-    meta_down: bool,
-    visible_rows: option(VisibleRows.t),
-    /* the settings panel's filter text; not saved */
-    settings_filter: string,
+    live: Live.t,
     // Calculated:
     color_highlights: option(ColorSteps.colorMap),
     // Other:
@@ -99,39 +148,24 @@ module Model = {
     /* inject_global is not really part of the model, but added here for
        convenience to avoid having to pass it around everywhere. Can only
        be used in view functions. */
-    get_log_and: (string => unit) => unit,
     get_log_count: (int => unit) => unit,
-    export_all:
-      (
-        ~settings: Language.CoreSettings.t,
-        ~instructor_mode: bool,
-        ~log: string
-      ) =>
-      Yojson.Safe.t,
+    export_submission: (~filename: string) => unit,
     export_persistent: unit => unit,
   };
 
-  let init =
-      (~settings=Settings.Model.init, ~font_metrics=FontMetrics.init, ()) => {
+  let init = (~settings=Settings.Model.init, ()) => {
     settings,
-    font_metrics,
-    meta_down: false,
-    visible_rows: None,
-    settings_filter: "",
+    live: Live.init,
     color_highlights: None,
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),
-    get_log_and: _ =>
-      failwith(
-        "Cannot use get_log_and outside of the main view or update functions!",
-      ),
     get_log_count: _ =>
       failwith(
         "Cannot use get_log_count outside of the main view or update functions!",
       ),
-    export_all: (~settings as _, ~instructor_mode as _, ~log as _) =>
+    export_submission: (~filename as _) =>
       failwith(
-        "Cannot use export_all outside of the main view or update functions!",
+        "Cannot use export_submission outside of the main view or update functions!",
       ),
     export_persistent: () =>
       failwith(

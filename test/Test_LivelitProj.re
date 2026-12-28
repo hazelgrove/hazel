@@ -25,6 +25,7 @@ let infos_of_projectors = (source: string) => {
       let p = Id.Map.find_exn(parsed.projectors, id);
       let info =
         ProjectorInfo.mk_info(
+          ~show_implicit_quantifiers=CoreSettings.on.show_implicit_quantifiers,
           p,
           ~sample_focus=Sample.Focus.init,
           ~statics=statics.info_map,
@@ -61,6 +62,7 @@ let exp_info = (info: ProjectorBase.info): Info.exp =>
   | Some(InfoMod(_))
   | Some(InfoSig(_))
   | Some(InfoMPat(_))
+  | Some(InfoLabel(_))
   | Some(Secondary(_))
   | None => failwith("no expression statics at the projector")
   };
@@ -94,6 +96,7 @@ let model_of = (any: Any.t): option(Exp.t) =>
   | Sig(_)
   | MPat(_)
   | Drv(_)
+  | Label(_)
   | Any () => None
   };
 

@@ -6,18 +6,22 @@ type expansion =
   | L
   | LT;
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type expansions = list((Token.t, (Label.t, Util.Direction.t)));
+type expansions = list((Token.t, (FormLabel.t, Util.Direction.t)));
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type sorted_expansions = list((Token.t, Sort.t, Label.t, Util.Direction.t));
+type sorted_expansions =
+  list((Token.t, Sort.t, FormLabel.t, Util.Direction.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type def = {
-  label: Label.t,
+  label: FormLabel.t,
   mold: Mold.t,
   expansion,
 };
 type row = (expansion, Mold.t);
 let same_label_rank: (family, Sort.t) => int;
 let forms: list((family, def));
+/* Whether typing, deletion and paste make one token of this string: the one
+ * place that says where a run of symbols comes apart. */
+let is_potential_token: Token.t => bool;
 let is_annoying_delim: string => bool;
 /* Returns a list of all strings which are proper prefixes of
  * a non-leading alphanumeric concave delimiter of a compount form.
@@ -36,15 +40,17 @@ module Expansion: {
   let sorted_expanding_of: def => option(sorted_expansions);
   let expansions: expansions;
   let sorted_expansions: sorted_expansions;
-  let try_get: (Sort.t, Token.t) => option((Label.t, Util.Direction.t));
-  let get: (Sort.t, Token.t) => (Label.t, Util.Direction.t);
+  let try_get: (Sort.t, Token.t) => option((FormLabel.t, Util.Direction.t));
+  let get: (Sort.t, Token.t) => (FormLabel.t, Util.Direction.t);
   let is_leading: Token.t => bool;
 };
-let compound_defs: Label.t => list((family, Mold.t));
-let base_candidates: Label.t => list((t, Mold.t));
-let base_molds: Label.t => list(Mold.t);
+let compound_defs: FormLabel.t => list((family, Mold.t));
+let base_candidates: FormLabel.t => list((t, Mold.t));
+/* How many tokens' candidates are kept, which has a bound. */
+let remembered_tokens: unit => int;
+let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
-let classify_label: (Sort.t, Label.t) => (t, Sort.t);
+let classify_label: (Sort.t, FormLabel.t) => (t, Sort.t);
 let parens_form: Sort.t => (t, Sort.t);
-let remold_candidates: (Label.t, Sort.t) => list((t, Sort.t));
+let remold_candidates: (FormLabel.t, Sort.t) => list((t, Sort.t));

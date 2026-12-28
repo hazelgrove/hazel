@@ -13,7 +13,6 @@ type step_kind =
   | TypFunAp
   | FunAp
   | DeferredAp
-  | AscriptionTypAp
   | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(string)
@@ -32,12 +31,15 @@ type step_kind =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens;
+  | RemoveParens
+  | RemoveExplicitNonlabel;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
   | Administrative({may_delegate: bool});
 let provenance_of_kind: step_kind => provenance;
+let stays_in_place: step_kind => bool;
+let pushed_ascription: (step_kind, DHExp.t) => option(Typ.t);
 type rule =
   | Step({
       expr: DHExp.t,

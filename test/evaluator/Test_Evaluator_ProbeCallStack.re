@@ -558,14 +558,31 @@ let ids_of_term = (e: Exp.t): list(Id.t) => {
     acc := List.rev_append(t.annotation.ids, acc^);
     continue(t);
   };
+  let f_eq = (ann: IdTagged.IdTag.t) => {
+    acc := List.rev_append(ann.ids, acc^);
+    ann;
+  };
   let _: Exp.t =
-    Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, e);
+    Exp.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_label=f,
+      ~f_eq,
+      e,
+    );
   List.rev(acc^);
 };
 
 /* The term with every id replaced by a fresh Id.mk one, as another process
  * building it would mint. */
 let with_fresh_ids = (e: Exp.t): Exp.t => {
+  let f_eq = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...ann,
+    ids: List.map(~f=_ => Id.mk(), ann.ids),
+  };
   let f
       :
           'a.
@@ -575,13 +592,19 @@ let with_fresh_ids = (e: Exp.t): Exp.t => {
       (continue, t) =>
     {
       ...t,
-      annotation: {
-        ...t.annotation,
-        ids: List.map(~f=_ => Id.mk(), t.annotation.ids),
-      },
+      annotation: f_eq(t.annotation),
     }
     |> continue;
-  Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, e);
+  Exp.map_term(
+    ~f_exp=f,
+    ~f_pat=f,
+    ~f_typ=f,
+    ~f_tpat=f,
+    ~f_rul=f,
+    ~f_label=f,
+    ~f_eq,
+    e,
+  );
 };
 
 let library_term = (name: string): Exp.t =>
@@ -671,6 +694,15 @@ let library_frame_tests = [
         true,
         ids_of_term(BuiltinsUtil.with_stable_ids("map", elsewhere))
         == ids_of_term(map),
+      );
+      let record = parse_exp("(a=1, b=2).a");
+      let stable = e =>
+        ids_of_term(BuiltinsUtil.with_stable_ids("record", e));
+      check(
+        bool,
+        "nor do those of labels and their `=`",
+        true,
+        stable(with_fresh_ids(record)) == stable(record),
       );
       /* Id.mk mints version 4 UUIDs; stable ids are version 5 */
       check(

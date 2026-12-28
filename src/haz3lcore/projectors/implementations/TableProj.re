@@ -33,22 +33,13 @@ let table =
     ) => {
   let numeric = numeric_columns(rows);
   table_view(
-    /* Same shape as TableRenderer's headers, `.column-label` included: the
-       stylesheet hangs header typography off that class, so a bare <th> gets
-       whatever color it happens to inherit -- which in dark was the muted
-       code color, 22 points of lightness off the header's own fill. */
     ~header_cells=
       List.mapi(
         ~f=
           (i, h) =>
             Node.th(
               ~attrs=numeric_attrs(numeric, i),
-              [
-                Node.span(
-                  ~attrs=[Attr.classes(["column-label"])],
-                  [Node.text(h)],
-                ),
-              ],
+              [heading_view(info.utility, view_seg, h)],
             ),
         headers,
       ),
@@ -88,8 +79,9 @@ module M: Projector = {
       /* Outer space reserved for the table frame itself (border + the
        * .table-inner wrapper's 5px horizontal padding, approximated). */
       let outer_padding_chars = 4;
-      /* Per-column cell padding, in characters: proj-table.css pads a cell by
-       * 1.6ch on each side, in a font a little smaller than the code's. */
+      /* Per-column padding, in characters: proj-table.css pads a heading and a
+       * cell by 1.6ch on each side, and draws both in a font a little smaller
+       * than the editor's. */
       let per_column_padding_chars = 3;
       /* Beyond this row count the table switches to scrolled mode with
        * sticky headers — see proj-table.css's `:has(tbody tr:nth-child(10))`
@@ -101,7 +93,7 @@ module M: Projector = {
       let content_chars =
         List.fold(
           rows,
-          ~init=List.map(~f=Unicode.Width.columns_of_string, header),
+          ~init=List.map(~f=heading_width(info.utility), header),
           ~f=(widths, row) =>
           List.mapi(widths, ~f=(i, width) =>
             switch (List.nth(row, i)) {

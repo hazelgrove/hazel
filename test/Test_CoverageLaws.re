@@ -14,10 +14,15 @@ type ty =
   | Int
   | SInt
   | Nat
+  | Float
   | String
   | Sum(list((string, option(ty))))
   | List(ty)
-  | Tuple(list(ty));
+  | Tuple(list((label, ty)))
+and label =
+  | Named(string)
+  | NoLabel
+  | NotKnown;
 
 let void = Sum([]);
 
@@ -28,6 +33,7 @@ let rec to_typ = (ty: ty): Typ.t => {
     | Int => int()
     | SInt => sint()
     | Nat => nat()
+    | Float => float()
     | String => string()
     | Sum(variants) =>
       sum(
@@ -40,7 +46,17 @@ let rec to_typ = (ty: ty): Typ.t => {
         ),
       )
     | List(ty) => list(to_typ(ty))
-    | Tuple(tys) => prod(List.map(tys, ~f=to_typ))
+    | Tuple(entries) =>
+      prod_entries(
+        List.map(entries, ~f=((label, ty)) =>
+          switch (label) {
+          | Named(name) => labeled(name, to_typ(ty))
+          | NoLabel => Grammar.Unlabeled(to_typ(ty))
+          | NotKnown =>
+            labeled'(IdTagged.FreshGrammar.Label.empty_hole(), to_typ(ty))
+          }
+        ),
+      )
     }
   );
 };
@@ -51,12 +67,13 @@ let rec has_void = (ty: ty): bool =>
   | Int
   | SInt
   | Nat
+  | Float
   | String => false
   | Sum([]) => true
   | Sum(variants) =>
     List.exists(variants, ~f=((_, arg)) => Option.exists(arg, ~f=has_void))
   | List(ty) => has_void(ty)
-  | Tuple(tys) => List.exists(tys, ~f=has_void)
+  | Tuple(entries) => List.exists(entries, ~f=((_, ty)) => has_void(ty))
   };
 
 let big = n => C.BigInt(Bigint.of_int(n));
@@ -77,6 +94,7 @@ let rec values = (ty: ty): list(C.t) =>
   | Int => List.map([(-1), 0, 1, 2, 3], ~f=big)
   | SInt => List.map([(-1), 0, 1, 2, 3], ~f=n => C.SInt(n))
   | Nat => List.map([0, 1, 2, 3], ~f=big)
+  | Float => List.map([(-1.5), (-0.), 0., 1., 2., 3.], ~f=x => C.Float(x))
   | String => List.map(["", "*", "**"], ~f=s => C.String(s))
   | Sum(variants) =>
     List.concat_map(variants, ~f=((ctr, arg)) =>
@@ -91,22 +109,27 @@ let rec values = (ty: ty): list(C.t) =>
       product(List.init(n, ~f=_ => elts))
       |> List.map(~f=List.fold_right(~f=C.cons, ~init=C.nil))
     );
-  | Tuple(tys) =>
-    product(List.map(tys, ~f=values)) |> List.map(~f=vs => C.Tuple(vs))
+  | Tuple(entries) =>
+    product(List.map(entries, ~f=((_, ty)) => values(ty)))
+    |> List.map(~f=vs => C.Tuple(vs))
   };
 
-let rec matches = (p: C.t, v: C.t): bool =>
+/* Whether [p] may match [v], or with [~holes=false], whether it surely does.
+   A hole may match any value and may miss it, so an arm that matches only
+   through one does not rule out a later arm. A mismatch elsewhere still wins. */
+let rec matches = (~holes, p: C.t, v: C.t): bool =>
   switch (p, v) {
-  | (Truth | Hole(_), _) => true
+  | (Truth, _) => true
+  | (Hole(_), _) => holes
   | (BigInt(m), BigInt(n)) => Bigint.equal(m, n)
   | (SInt(m), SInt(n)) => m == n
   | (Float(x), Float(y)) => Util.FloatUtil.same(x, y)
   | (String(s), String(t)) => s == t
   | (Ap(c, None), Ap(d, None)) => c == d
-  | (Ap(c, Some(p)), Ap(d, Some(v))) => c == d && matches(p, v)
+  | (Ap(c, Some(p)), Ap(d, Some(v))) => c == d && matches(~holes, p, v)
   | (Tuple(ps), Tuple(vs)) =>
     List.length(ps) == List.length(vs)
-    && List.for_all2_exn(ps, vs, ~f=matches)
+    && List.for_all2_exn(ps, vs, ~f=matches(~holes))
   /* Whatever a value is, a pattern of another form does not match it. */
   | (BigInt(_) | SInt(_) | Float(_) | String(_) | Ap(_) | Tuple(_), _) =>
     false
@@ -124,7 +147,8 @@ let rec of_example = (p: Pat.t): C.t =>
   | Constructor(c, _) => Ap(c, None)
   | Ap({ term: Constructor(c, _), _ }, arg) =>
     Ap(c, Some(of_example(arg)))
-  | Tuple(ps) => Tuple(List.map(ps, ~f=of_example))
+  | Tuple(ps) =>
+    Tuple(List.map(ps, ~f=p => of_example(TupleEntry.value(p))))
   | Cons(hd, tl) => C.cons(of_example(hd), of_example(tl))
   | ListLit(ps) =>
     List.fold_right(ps, ~init=C.nil, ~f=(p, tl) =>
@@ -134,13 +158,45 @@ let rec of_example = (p: Pat.t): C.t =>
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
-  | ExplicitNonlabel
   | Var(_)
-  | Label(_)
-  | TupLabel(_)
+  | LabelLit(_)
   | Parens(_)
   | Projector(_)
   | Asc(_) => failwith("not a form examples have: " ++ Pat.show(p))
+  };
+
+/* Whether each tuple in an example has the labels known of its type, and no
+   others */
+let rec has_labels_of = (ty: ty, p: Pat.t): bool =>
+  switch (ty, p.term) {
+  | (Tuple(entries), Tuple(ps)) =>
+    List.length(entries) == List.length(ps)
+    && List.for_all2_exn(
+         entries,
+         ps,
+         ~f=((label, ty), p) => {
+           let label_agrees =
+             switch (label, p) {
+             | (Named(name), Labeled(_)) =>
+               TupleEntry.known_label_name(p) == Some(name)
+             | (NoLabel | NotKnown, Unlabeled(_)) => true
+             | (Named(_), Unlabeled(_))
+             | (NoLabel | NotKnown, Labeled(_)) => false
+             };
+           label_agrees && has_labels_of(ty, TupleEntry.value(p));
+         },
+       )
+  | (List(ty), Cons(hd, tl)) =>
+    has_labels_of(ty, hd) && has_labels_of(List(ty), tl)
+  | (Sum(variants), Ap({ term: Constructor(ctr, _), _ }, arg)) =>
+    switch (List.Assoc.find(variants, ctr, ~equal=String.equal)) {
+    | Some(Some(ty)) => has_labels_of(ty, arg)
+    | Some(None)
+    | None => false
+    }
+  /* No other pattern has a tuple in it: the types and forms are `ty`'s and
+     `of_example`'s, which fails at any other form. */
+  | _ => true
   };
 
 let small_types: list(ty) = [
@@ -148,11 +204,12 @@ let small_types: list(ty) = [
   Int,
   SInt,
   Nat,
+  Float,
   String,
   void,
   Sum([("A", None), ("B", None), ("C", None)]),
   Sum([("A", Some(Bool)), ("B", None)]),
-  Tuple([Bool, Bool]),
+  Tuple([(Named("c"), Bool), (NotKnown, Bool)]),
   List(Bool),
 ];
 
@@ -163,17 +220,42 @@ let gen_type: QCheck.Gen.t(ty) =
       (
         4,
         map(
-          tys => Tuple(tys),
-          list_size(int_range(2, 3), oneof_list(small_types)),
+          entries =>
+            Tuple(
+              List.mapi(entries, ~f=(i, (label, ty)) =>
+                (
+                  switch (label) {
+                  /* no tuple has a label twice */
+                  | Named(name) => Named(name ++ string_of_int(i))
+                  | NoLabel
+                  | NotKnown => label
+                  },
+                  ty,
+                )
+              ),
+            ),
+          list_size(
+            int_range(2, 3),
+            pair(
+              oneof_list([Named("l"), NoLabel, NotKnown]),
+              oneof_list(small_types),
+            ),
+          ),
         ),
       ),
     ])
   );
 
+/* Both an empty pattern and a written `?` give Hole(None). A hole
+   around a marked pattern retains that pattern in statics. */
+let gen_hole =
+  QCheck.Gen.oneof_list([C.Hole(None), C.Hole(Some(C.true_))]);
+
 let rec gen_pat = (ty: ty): QCheck.Gen.t(C.t) =>
   QCheck.Gen.(
     oneof_weighted([
-      (3, return(C.Truth)),
+      (2, return(C.Truth)),
+      (2, gen_hole),
       (1, oneof_list(small_types) >>= gen_own_pat),
       (6, gen_own_pat(ty)),
     ])
@@ -188,6 +270,7 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
   | Int => map(big, int_range(-1, 1))
   | SInt => map(n => C.SInt(n), int_range(-1, 1))
   | Nat => map(big, int_range(0, 1))
+  | Float => map(x => C.Float(x), oneof_list([(-1.5), (-0.), 0., 1.]))
   | String => map(s => C.String(s), oneof_list(["", "*"]))
   | Sum([]) => return(C.Truth)
   | Sum(variants) =>
@@ -201,14 +284,36 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
     )
   | List(ty) =>
     /* at most two elements long, as `values` has lists of three */
-    let tail = oneof_list([C.nil, C.Truth]);
+    let tail = oneof([return(C.nil), return(C.Truth), gen_hole]);
     let cons = tail => map2(C.cons, gen_pat(ty), tail);
     oneof([return(C.nil), cons(tail), cons(cons(tail))]);
-  | Tuple(tys) => tuple(tys)
+  | Tuple(entries) => tuple(List.map(entries, ~f=snd))
   };
 };
 
-let arb_match: QCheck.arbitrary((ty, list(C.t))) =
+/* A tuple of wildcards covers a later wildcard or hole. A list arm
+   beside it puts that later arm in a foreign branch with arguments
+   whenever the list pattern is a cons. */
+let gen_arm = ty =>
+  switch (ty) {
+  | Tuple(fields) =>
+    QCheck.Gen.oneof_weighted([
+      (8, gen_pat(ty)),
+      (1, QCheck.Gen.return(C.Tuple(List.map(fields, ~f=_ => C.Truth)))),
+      (1, gen_own_pat(List(Bool))),
+    ])
+  /* Only tuple matches need the extra weight. */
+  | Bool
+  | Int
+  | SInt
+  | Nat
+  | Float
+  | String
+  | Sum(_)
+  | List(_) => gen_pat(ty)
+  };
+
+let arb_match = (gen_type, gen_pat) =>
   QCheck.make(
     ~print=
       ((ty, arms)) =>
@@ -229,21 +334,107 @@ let arb_match: QCheck.arbitrary((ty, list(C.t))) =
 
 let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 
-let covered = (arms: list(C.t), v: C.t): bool =>
-  List.exists(arms, ~f=matches(_, v));
+let covered = (~holes, arms: list(C.t), v: C.t): bool =>
+  List.exists(arms, ~f=matches(~holes, _, v));
+
+/* Keep foreign constructors. Their arguments have unknown types, where
+   one fresh string stands for everything no generated literal names. */
+let rec instances = (ty: option(ty), p: C.t): list(C.t) =>
+  switch (p) {
+  | Truth
+  | Hole(_) => Option.value_map(ty, ~default=[C.String("fresh")], ~f=values)
+  | Tuple(ps) =>
+    let types =
+      switch (ty) {
+      | Some(Tuple(ts)) when List.length(ts) == List.length(ps) =>
+        List.map(ts, ~f=((_, t)) => Some(t))
+      /* A foreign tuple has no known field types. */
+      | _ => List.map(ps, ~f=_ => None)
+      };
+    List.map2_exn(types, ps, ~f=instances)
+    |> product
+    |> List.map(~f=vs => C.Tuple(vs));
+  | Ap(c, Some(arg)) =>
+    let arg_ty =
+      switch (ty) {
+      | Some(Sum(ts)) =>
+        List.Assoc.find(ts, c, ~equal=String.equal) |> Option.join
+      | Some(List(t)) when c == "cons" =>
+        Some(Tuple([(NoLabel, t), (NoLabel, List(t))]))
+      /* No other type gives this constructor an argument type. */
+      | _ => None
+      };
+    List.map(instances(arg_ty, arg), ~f=v => C.Ap(c, Some(v)));
+  | BigInt(_)
+  | SInt(_)
+  | Float(_)
+  | String(_)
+  | Ap(_, None) => [p]
+  };
+
+let surely_covered = (arms, idx, vs) =>
+  List.for_all(vs, ~f=covered(~holes=false, List.take(arms, idx)));
 
 let law = (name, holds) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(~name, ~count=3000, arb_match, holds),
+  QuickAndSlow.law(
+    ~quick=500,
+    ~count=3000,
+    name,
+    arb_match(gen_type, gen_arm),
+    holds,
   );
 
 let tests = (
   "Pattern Coverage Laws",
-  [
-    law("A match called complete has an arm for every value", ((ty, arms)) =>
+  List.concat([
+    /* Only shrinking can leave zero arms. The example is then `_`.
+       With only literals the example can name a fresh one. A wildcard
+       would pass the missing-value law even if no literal was recognized.
+       Statics shares BigInt for Int and Nat, but their examples differ. */
+    QuickAndSlow.law(
+      ~quick=50,
+      ~count=500,
+      "Literal arms leave a fresh literal of their own type",
+      arb_match(
+        QCheck.Gen.oneof_list([Int, SInt, Nat, Float, String]),
+        gen_own_pat,
+      ),
+      ((ty, arms)) =>
+      List.is_empty(arms)
+      || {
+        let fresh = (p: Pat.t) =>
+          switch (ty, p.term) {
+          | (Int, Atom(Int(_)))
+          | (Nat, Atom(Nat(_)))
+          | (SInt, Atom(SInt(_)))
+          | (Float, Atom(Float(_)))
+          | (String, Atom(String(_))) =>
+            !covered(~holes=true, arms, of_example(p))
+          /* Neither a wildcard nor a literal of another type names
+             a missing literal of this type. */
+          | _ => false
+          };
+        /* A wildcard in a second column leaves the same literals missing. */
+        let pair: ty = Tuple([(NoLabel, ty), (NoLabel, Bool)]);
+        let rows = List.map(arms, ~f=a => C.Tuple([a, Truth]));
+        switch (
+          check((ty, arms)).exhaustiveness,
+          check((pair, rows)).exhaustiveness,
+        ) {
+        | (
+            Inexhaustive(Pat(p)),
+            Inexhaustive(Pat({ term: Tuple([first, _]), _ })),
+          ) =>
+          fresh(p) && fresh(TupleEntry.value(first))
+        /* Both matches must give an example of the expected shape. */
+        | _ => false
+        };
+      }
+    ),
+    law("Every value of a complete match has a possible arm", ((ty, arms)) =>
       switch (check((ty, arms)).exhaustiveness) {
-      | Exhaustive => List.for_all(values(ty), ~f=covered(arms))
+      | Exhaustive =>
+        List.for_all(values(ty), ~f=covered(~holes=true, arms))
       | Inexhaustive(_) => true
       }
     ),
@@ -252,7 +443,7 @@ let tests = (
        an empty part is left out: a match can be told it lacks a case there
        that has no values. */
     law(
-      "A missing-case example stands for a value without an arm",
+      "A missing-case example stands for a value without a possible arm",
       ((ty, arms)) =>
       switch (check((ty, arms)).exhaustiveness) {
       | Exhaustive => true
@@ -260,32 +451,57 @@ let tests = (
         let example = of_example(example);
         has_void(ty)
         || List.exists(values(ty), ~f=v =>
-             matches(example, v) && !covered(arms, v)
+             matches(~holes=false, example, v)
+             && !covered(~holes=true, arms, v)
            );
+      /* Only a pattern can witness a missing case. */
       | Inexhaustive(_) => false
       }
     ),
     law(
-      "Every value of an arm marked redundant has an earlier arm",
-      ((ty, arms)) =>
-      List.for_all(
-        check((ty, arms)).redundant_rows,
-        ~f=idx => {
-          let earlier = List.take(arms, idx);
-          let arm = List.nth_exn(arms, idx);
-          List.for_all(values(ty), ~f=v =>
-            !matches(arm, v) || covered(earlier, v)
-          );
-        },
-      )
+      "A missing-case example has the labels known of its type", ((ty, arms)) =>
+      switch (check((ty, arms)).exhaustiveness) {
+      | Exhaustive => true
+      | Inexhaustive(Pat(example)) => has_labels_of(ty, example)
+      /* A non-pattern cannot witness the required field labels. */
+      | Inexhaustive(_) => false
+      }
     ),
+    /* An empty column can make a row unreachable even without a prior
+       match. On Void itself every row must be marked. */
     law(
-      "An arm that repeats an earlier one is marked redundant", ((ty, arms)) => {
+      "Every instance of a redundant arm has a sure earlier match",
+      ((ty, arms)) =>
+      has_void(ty)
+      || List.for_all(
+           check((ty, arms)).redundant_rows,
+           ~f=idx => {
+             let arm = List.nth_exn(arms, idx);
+             surely_covered(arms, idx, instances(Some(ty), arm));
+           },
+         )
+    ),
+    law("An arm surely covered by earlier arms is redundant", ((ty, arms)) => {
       let redundant_rows = check((ty, arms)).redundant_rows;
       List.for_alli(arms, ~f=(idx, arm) =>
-        !List.mem(List.take(arms, idx), arm, ~equal=(==))
+        List.mem(redundant_rows, idx, ~equal=Int.equal)
+        || ty != void
+        && {
+          let vs = instances(Some(ty), arm);
+          List.is_empty(vs) || !surely_covered(arms, idx, vs);
+        }
+      );
+    }),
+    /* Exact repeats must be marked even among arms that fit no value. */
+    law("Repeating a hole-free arm is redundant", ((ty, arms)) => {
+      let redundant_rows = check((ty, arms)).redundant_rows;
+      /* Mutual matching excludes holes and distinguishes the two float zeros. */
+      let same = (a, b) =>
+        matches(~holes=false, a, b) && matches(~holes=false, b, a);
+      List.for_alli(arms, ~f=(idx, arm) =>
+        !List.mem(List.take(arms, idx), arm, ~equal=same)
         || List.mem(redundant_rows, idx, ~equal=Int.equal)
       );
     }),
-  ],
+  ]),
 );

@@ -22,6 +22,62 @@ let persist = (zipper: Zipper.t) => {
   };
 };
 
+/* A multi probe has no printed trigger. Compare its anchors and the
+   probes hidden by the user by piece position, ignoring automatic anchors
+   that follow the caret. Do no extra walk in the common case. */
+let multi_positions = (z: Zipper.t) => {
+  let r = z.refractors;
+  let anchors =
+    Id.Map.filteri(r.multis.ids, ~f=(~key, ~data as _) =>
+      !List.mem(r.autoprobe_target, key, ~equal=Id.equal)
+    );
+  if (Id.Map.is_empty(anchors)) {
+    [];
+  } else {
+    Zipper.unselect_and_zip(~erase_buffer=true, z)
+    |> Segment.IDs.all
+    |> List.filter_mapi(~f=(i, id) => {
+         let anchor = Id.Map.mem(anchors, id);
+         let hidden = Id.Map.mem(r.multis.suppressed, id);
+         anchor || hidden ? Some((i, anchor, hidden)) : None;
+       });
+  };
+};
+
+/* The printed triggers omit display state. Collect the models of manual
+   probes and syntax projectors in print order, including those inside other
+   projectors. The ids of the probed terms are left out: a text-backed
+   original mints fresh ones on every load. */
+let text_and_models = (z: Zipper.t) => {
+  let models = ref([]);
+  let record = model => models := [model, ...models^];
+  let projector_to_segment = (p: Base.projector) => {
+    record(p.model);
+    Triggers.projector_to_invoke(p);
+  };
+  let refractor_seg_to_seg =
+    Triggers.refractor_seg_to_seg_recording(~on_entry=entry =>
+      record(entry.model)
+    );
+  let text =
+    MarkerParse.to_text(~projector_to_segment, ~refractor_seg_to_seg, z);
+  (text, (models^, multi_positions(z)));
+};
+
+let changed = (~text, ~models, z) => {
+  let (current, current_models) = text_and_models(z);
+  !String.equal(current, text)
+  || !Poly.equal(current_models, Lazy.force(models));
+};
+
+/* Leave untouched instructor cells to the exercise so later changes to
+   the exercise are seen. Ignore caret, selection and transient probes. */
+let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) => {
+  let (text, models) = text_and_models(original);
+  changed(~text, ~models=lazy(models), zipper)
+    ? Some(persist(zipper)) : None;
+};
+
 /* A text-backed slide: the program text (a committed .hz file) is the
    only source. The empty zipper string marks the text path as
    intentional, so unpersist takes it without the stale-serialization
@@ -134,3 +190,11 @@ let unpersist = (persisted: t, ~root) =>
       from_backup_text(persisted.backup_text, ~root);
     };
   };
+
+/* For a built-in slide, read the original models only once, and only if
+   the text matches. Keep no parsed editor or generated ids. */
+let changed_from_source = (~root, source) => {
+  let text = StringUtil.strip_final_newline(source.backup_text);
+  let models = lazy(unpersist(source, ~root) |> text_and_models |> snd);
+  changed(~text, ~models);
+};

@@ -85,142 +85,263 @@ let check_status_and_editor =
   );
 };
 
-/* Pending marks over a run of quick edits, as when dragging a slider: each
-   edit sends a new request to the worker, and the request's own reuse plan
-   may come long after it. */
-module Incr = Test_Evaluator_Incremental;
+/* A cell with a result, so that its editor is cached. */
+let cached_result_cell = (): Web.CellEditor.Model.t => {
+  let settings = Web.Settings.Model.init;
+  let z = Haz3lcore.Parser.to_zipper(~root=Exp, "1 + 1") |> Option.value_exn;
+  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+  Web.CellEditor.Model.mk(editor)
+  |> Web.CellEditor.Update.calculate(
+       ~settings=settings.core, ~is_edited=true, ~queue_worker=None, ~stitch=x =>
+       x
+     );
+};
 
-let statics_of = (exp: Language.Exp.t): Haz3lcore.CachedStatics.t => {
-  let (info_map, elaborated) = Incr.statics_and_elab(exp);
-  {
-    term: exp,
-    elaborated,
-    info_map,
-    error_ids: [],
-    warning_ids: [],
-    completion: None,
-    targets: Language.Sample.no_targets,
+let with_result =
+    (
+      result: Language.ProgramResult.t(Language.ProgramResult.inner),
+      cell: Web.CellEditor.Model.t,
+    )
+    : Web.CellEditor.Model.t => {
+  let settings = Web.Settings.Model.init;
+  Web.CellEditor.Update.update(
+    ~settings,
+    ResultAction(UpdateResult(result)),
+    cell,
+  ).
+    model
+  |> Web.CellEditor.Update.calculate(
+       ~settings=settings.core, ~is_edited=false, ~queue_worker=None, ~stitch=x =>
+       x
+     );
+};
+
+let check_hidden_result = () => {
+  let cell_ok = cached_result_cell();
+  let cell_pending = with_result(ResultPending(Evaluating), cell_ok);
+  let cell_fail = with_result(ResultFail(Timeout), cell_pending);
+  let cursor_of = (cell: Web.CellEditor.Model.t) =>
+    Web.EvalResult.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=Evaluation(),
+      cell.result,
+    );
+  check(
+    bool,
+    "ok result exposes cursor editor",
+    true,
+    Option.is_some(cursor_of(cell_ok).editor),
+  );
+  check(
+    bool,
+    "pending result keeps cached cursor editor",
+    true,
+    Option.is_some(cursor_of(cell_pending).editor),
+  );
+  let fail_cursor = cursor_of(cell_fail);
+  check(
+    bool,
+    "failed result hides cursor editor",
+    false,
+    Option.is_some(fail_cursor.editor),
+  );
+  check(
+    int,
+    "failed result exposes no contextual actions",
+    0,
+    List.length(fail_cursor.contextual_actions),
+  );
+};
+
+let check_result_hidden_by_settings = () => {
+  let settings = {
+    ...Web.Settings.Model.init.core,
+    dynamics: false,
   };
+  let cell =
+    cached_result_cell()
+    |> Web.CellEditor.Update.calculate(
+         ~settings, ~is_edited=false, ~queue_worker=None, ~stitch=x =>
+         x
+       );
+  let cursor =
+    Web.EvalResult.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=Evaluation(),
+      cell.result,
+    );
+  check(
+    bool,
+    "evaluation off hides cursor editor",
+    false,
+    Option.is_some(cursor.editor),
+  );
 };
 
-let request = (exp, model) =>
+let calculate = (~queue_worker=None, model, term) => {
+  open Language;
+  let settings = {
+    ...CoreSettings.off,
+    statics: true,
+    elaborate: true,
+    dynamics: true,
+  };
   Web.EvalResult.Update.calculate(
-    ~settings=Language.CoreSettings.on,
-    ~queue_worker=Some(_ => ()),
+    ~settings,
+    ~queue_worker,
     ~is_edited=true,
-    statics_of(exp),
-    model,
-  );
-
-let plan_arrives = (plan, model) =>
-  Web.EvalResult.Update.update(
-    ~settings=Web.Settings.Model.init,
-    Web.EvalResult.Update.UpdateStreamingEval(
-      Language.IncrEval.outbox_of_completed(plan),
+    Haz3lcore.CachedStatics.init_from_term(
+      ~settings,
+      ~is_dynamic_term=false,
+      term,
     ),
     model,
-  ).Web.Updated.model;
-
-let is_pending = (def: Language.Exp.t, model) =>
-  List.mem(
-    Web.EvalResult.Model.pending_eval_ids(model),
-    Language.Exp.rep_id(def),
-    ~equal=Language.Id.equal,
-  );
-
-let test_quick_edits_keep_reused_unmarked = () => {
-  let exp1 =
-    Test_Evaluator_Prelude.parse_exp(
-      "let slider = 1 in let table = 10 + 20 in slider + table",
-    );
-  /* Each edit changes only the slider's number, keeping every id. */
-  let exp2 = Incr.replace_int_lit(~from=1, ~to_=2, exp1);
-  let exp3 = Incr.replace_int_lit(~from=2, ~to_=3, exp2);
-  let exp4 = Incr.replace_int_lit(~from=3, ~to_=4, exp3);
-  let slider = Incr.nth_top_level_rhs(0, exp1);
-  let table = Incr.nth_top_level_rhs(1, exp1);
-  let (_, _, prev) = Incr.eval_incr(exp1);
-  let plan2 = Incr.reuse_plan(~prev, exp2);
-  check(
-    bool,
-    "the plan for the first edit reuses table",
-    true,
-    List.mem(
-      Language.IncrEval.visible_ids(plan2),
-      Language.Exp.rep_id(table),
-      ~equal=Language.Id.equal,
-    ),
-  );
-  let model = Web.EvalResult.Model.init |> request(exp2);
-  check(
-    bool,
-    "before any plan, table is pending",
-    true,
-    is_pending(table, model),
-  );
-  let model = model |> plan_arrives(plan2) |> request(exp3);
-  check(
-    bool,
-    "next edit: table is not pending",
-    false,
-    is_pending(table, model),
-  );
-  check(
-    bool,
-    "next edit: slider is pending",
-    true,
-    is_pending(slider, model),
-  );
-  let model = model |> request(exp4);
-  check(
-    bool,
-    "an edit before the last request's plan: table is not pending",
-    false,
-    is_pending(table, model),
-  );
-  let model = model |> plan_arrives(Language.IncrEval.empty);
-  check(
-    bool,
-    "a plan that does not reuse table puts it back",
-    true,
-    is_pending(table, model),
   );
 };
 
-let fail = model =>
-  Web.EvalResult.Update.update(
-    ~settings=Web.Settings.Model.init,
-    Web.EvalResult.Update.UpdateResult(
-      Language.ProgramResult.(ResultFail(Timeout)),
-    ),
-    model,
-  ).Web.Updated.model;
-
-/* A failed run empties the reuse cache, so the next request reruns every
-   definition: the last plan must not hide any of their pending marks. */
-let test_failure_drops_the_last_plan = () => {
-  let exp1 =
+let test_after_empty_case = () => {
+  open Language;
+  let before =
     Test_Evaluator_Prelude.parse_exp(
-      "let slider = 1 in let table = 10 + 20 in slider + table",
+      "let absurd : Void -> Int = fun v -> case v end in test 1 + 1 == 2 end",
     );
-  let exp2 = Incr.replace_int_lit(~from=1, ~to_=2, exp1);
-  let exp3 = Incr.replace_int_lit(~from=2, ~to_=3, exp2);
-  let table = Incr.nth_top_level_rhs(1, exp1);
-  let (_, _, prev) = Incr.eval_incr(exp1);
-  let plan2 = Incr.reuse_plan(~prev, exp2);
-  /* The second request(exp2) is no edit: it takes in the failure. */
-  let model =
-    Web.EvalResult.Model.init
-    |> request(exp2)
-    |> plan_arrives(plan2)
-    |> fail
-    |> request(exp2)
-    |> request(exp3);
+  let after =
+    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=3, before);
+  let statuses = model =>
+    Web.EvalResult.Model.test_results(model)
+    |> Option.value_exn
+    |> (tests => List.map(tests.statuses, ~f=TestStatus.to_string));
+  let first = calculate(Web.EvalResult.Model.init, before);
+  check(list(string), "before", ["Pass"], statuses(first));
+  check(
+    list(string),
+    "after",
+    ["Fail"],
+    statuses(calculate(first, after)),
+  );
+};
+
+/* An edit is evaluated in the worker, and before that has finished another
+   comes. Meanwhile the marks of what was reused are of the evaluation that runs.
+   The next one gets the cache of the last that finished: entries hold for each
+   other only if one evaluation made or reused them all, and the unfinished one
+   has made only a part. */
+let test_superseded_evaluation = () => {
+  open Language;
+  let requests = ref([]);
+  let calculate =
+    calculate(
+      ~queue_worker=Some(request => requests := [request, ...requests^]),
+    );
+  let update = (model, term, action) =>
+    calculate(
+      Web.EvalResult.Update.update(
+        ~settings=Web.Settings.Model.init,
+        action,
+        model,
+      ).
+        model,
+      term,
+    );
+  let last_request = (): WorkerServer.Request.value => List.hd_exn(requests^);
+  let start = () => {
+    let { expr, eval_info_map, prev }: WorkerServer.Request.value =
+      last_request();
+    Evaluator.start_yielding_evaluation(
+      ~prev,
+      ~eval_info=eval_info_map,
+      ~env=Builtins.env_init,
+      expr,
+    );
+  };
+  let finish = evaluation =>
+    switch (
+      Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
+    ) {
+    | EvaluationCompleted((result, state)) =>
+      Web.EvalResult.Update.UpdateResult(
+        ResultOk({
+          result,
+          state,
+        }),
+      )
+    | EvaluationYielded(_) => fail("evaluation yielded")
+    };
+  let reused = model =>
+    Web.EvalResult.Model.latest_incr_eval(model).reused |> Id.Map.length;
+  let exp =
+    Test_Evaluator_Prelude.parse_exp(
+      "let x = 1 + 2 in let y = 5 + 6 in let z = 100 in (x, y, z)",
+    );
+  let edited = n =>
+    Test_Evaluator_Incremental.replace_int_lit(~from=100, ~to_=n, exp);
+
+  let model = calculate(Web.EvalResult.Model.init, exp);
+  let model = update(model, exp, StartStreamingEval);
+  let model = update(model, exp, finish(start()));
+  let finished = last_request().prev;
+  check(bool, "the first has no cache", true, IncrEval.is_empty(finished));
+  check(int, "and reuses nothing", 0, reused(model));
+
+  let model = calculate(model, edited(101));
+  let cache = last_request().prev;
+  check(bool, "the second has one", false, IncrEval.is_empty(cache));
+  let model = update(model, edited(101), StartStreamingEval);
+  check(int, "no marks when it starts", 0, reused(model));
+  let evaluation = start();
+  let rec until_reuse = evaluation =>
+    switch (Evaluator.run_yielding_slice(~step_budget=1, evaluation)) {
+    | EvaluationCompleted(_) => fail("finished without reuse")
+    | EvaluationYielded(evaluation) =>
+      let stream = Evaluator.drain_streaming_outbox(evaluation);
+      Id.Map.is_empty(stream.completed.reused)
+        ? until_reuse(evaluation) : (evaluation, stream);
+    };
+  let (evaluation, stream) = until_reuse(evaluation);
+  let model = update(model, edited(101), MergeStreamingEval(stream));
+  check(int, "a mark once the first part is reused", 1, reused(model));
+
+  let superseding = calculate(model, edited(102));
   check(
     bool,
-    "after a failure, table is pending",
+    "a third has the cache that the second had",
     true,
-    is_pending(table, model),
+    phys_equal(last_request().prev, cache),
+  );
+  check(int, "and no marks yet", 0, reused(superseding));
+
+  let model = update(model, edited(101), finish(evaluation));
+  check(bool, "all marks at the end", true, reused(model) >= 2);
+
+  let pending = model => Web.EvalResult.Model.pending_eval_ids(model);
+  let reused_ids =
+    IncrEval.frozen_ids(Web.EvalResult.Model.latest_incr_eval(model));
+  let pending_reused = model =>
+    List.exists(reused_ids, ~f=id => Id.Map.mem(pending(model), id));
+  let quick = calculate(model, edited(102));
+  check(bool, "hide reused boxes before ack", false, pending_reused(quick));
+  check(
+    bool,
+    "changed definition still waits",
+    false,
+    Id.Map.is_empty(pending(quick)),
+  );
+  let again = calculate(quick, edited(103));
+  check(bool, "another edit keeps the hint", false, pending_reused(again));
+  let started = update(again, edited(103), StartStreamingEval);
+  check(
+    bool,
+    "the worker starts with the full worklist",
+    true,
+    pending_reused(started),
+  );
+  let failed =
+    update(started, edited(103), UpdateResult(ResultFail(Timeout)));
+  check(
+    bool,
+    "failure clears the hint",
+    true,
+    pending_reused(calculate(failed, edited(104))),
   );
 };
 
@@ -285,14 +406,24 @@ let tests = (
       )
     ),
     test_case(
-      "quick edits leave definitions the last plan reused unmarked",
+      "a failed run says nothing of the last result's editor",
       `Quick,
-      test_quick_edits_keep_reused_unmarked,
+      check_hidden_result,
     ),
     test_case(
-      "a failed run drops the last plan, so every definition shows pending",
+      "with evaluation off, nothing is said of the last result's editor",
       `Quick,
-      test_failure_drops_the_last_plan,
+      check_result_hidden_by_settings,
+    ),
+    test_case(
+      "an edit after an empty case updates the cell's tests",
+      `Quick,
+      test_after_empty_case,
+    ),
+    test_case(
+      "an edit during an evaluation: marks and cache",
+      `Quick,
+      test_superseded_evaluation,
     ),
   ],
 );

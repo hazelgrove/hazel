@@ -130,11 +130,13 @@ async function run({ github, context, core, env = process.env, results = 'result
       const key = `${group} :: ${name}`;
       if (!failing.has(key)) failing.set(key, { group, name, runs: [], found: [] });
       const c = failing.get(key);
-      if (c.runs.includes(run)) continue;
-      c.runs.push(run);
+      if (!c.runs.includes(run)) c.runs.push(run);
       const same = c.found.find((f) => essence(f.detail) === essence(detail));
-      if (same) same.runs.push(run);
-      else c.found.push({ kind: kindOf(result[1], detail), detail, runs: [run] });
+      if (same) {
+        if (!same.runs.includes(run)) same.runs.push(run);
+      } else {
+        c.found.push({ kind: kindOf(result[1], detail), detail, runs: [run] });
+      }
     }
     if (named) continue;
     const suite = (xml || '').match(/<testsuite\b[^>]*>/);

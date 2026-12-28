@@ -1,7 +1,8 @@
 let tight_after: list(string);
 let tight_before: list(string);
-let spaced: Token.t => bool;
-let needs_space: (Token.t, Token.t) => bool;
+let spaced: (~sort: Sort.t=?, Token.t) => bool;
+let needs_space:
+  (~sort_prev: Sort.t=?, ~sort_next: Sort.t=?, Token.t, Token.t) => bool;
 let space: unit => Piece.piece;
 let last_token: Piece.t => option(Token.t);
 let first_token: Piece.t => option(Token.t);

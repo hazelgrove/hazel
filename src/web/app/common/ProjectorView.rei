@@ -1,4 +1,3 @@
-type visible_rows = Globals.VisibleRows.t;
 let offside_offset: int;
 module ViewCache: {
   type entry = {
@@ -45,8 +44,6 @@ module ViewCache: {
   let misses: ref(int);
   let log_frame: unit => unit;
 };
-let filter_by_visibility:
-  (option(visible_rows), list('a), 'a => (int, int)) => list('a);
 module Model: {
   type status = Haz3lcore.ProjectorBase.View.status;
   type projector_data = {
@@ -92,6 +89,28 @@ module Model: {
     ) =>
     list(projector_data);
 };
+/* A segment as plain code, with no projectors or probes. */
+let simple_code:
+  (
+    ~core_settings: Language.CoreSettings.t=?,
+    ~background: bool=?,
+    ~bare: bool=?,
+    ~classes: Util.Id.t => list(string)=?,
+    FontMetrics.t,
+    Haz3lcore.Sort.t,
+    Haz3lcore.Segment.t
+  ) =>
+  Util.WebUtil.Node.t;
+let mk_view:
+  (
+    Haz3lcore.Action.t => Ui_effect.t(unit),
+    Virtual_dom.Vdom.Effect.t(unit),
+    FontMetrics.t,
+    ~core_settings: Language.CoreSettings.t,
+    Model.projector_data,
+    list(Util.Id.t)
+  ) =>
+  Haz3lcore.ProjectorBase.View.t;
 let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
@@ -110,7 +129,7 @@ let all:
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
-    ~visible: visible_rows=?,
+    ~visible: Globals.VisibleRows.t=?,
     list(Model.projector_data),
     list(Util.Id.t)
   ) =>

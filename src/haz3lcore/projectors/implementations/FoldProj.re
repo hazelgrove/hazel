@@ -30,7 +30,21 @@ module M: Projector = {
   type action =
     | Toggle;
 
-  let init = _ => Some(default);
+  /* A label is part of its tuple entry or projection, not a term to fold */
+  let init = (any: Language.Any.t) =>
+    switch (any) {
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Any(_) => Some(default)
+    | Label(_) => None
+    };
 
   let focusable = Focusable.non;
   let elaborate_syntax = false;

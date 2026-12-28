@@ -1,0 +1,1295 @@
+open Language;
+open Test_Statics_Prelude;
+
+/* The kinds that statics records of the types in a program (Info.typ_kind).
+
+   A random program declares types and annotates holes with them. Each type is
+   generated for a kind, so what kind statics should find comes from how the
+   type was made, and not from another reading of the rules for kinds. With
+   [wild], parts of any kind stand anywhere, applications take any number of
+   arguments, and names may be unbound, or be a recursive type's own where that
+   says nothing.
+
+   Generated: declarations with several parameters, recursive ones too, modules
+   of such definitions, `rec`, `abs` and `poly`, applications in full, with
+   deferred slots, and curried, sums, records, and entries of modules and of
+   records, extensions of tuple types and signatures. Not generated: the types
+   of proofs. */
+
+type member =
+  | ValueMember
+  | TypeMember(list(string), option(ty))
+  | Submodule
+and ty =
+  | Int
+  | Var(string)
+  | List(ty)
+  | Arrow(ty, ty)
+  | Tuple(ty, ty)
+  | Record(list((string, ty)))
+  | Sum(list(ty))
+  | Parens(ty)
+  | Poly(list(string), ty)
+  | Abs(list(string), ty)
+  | Rec(string, ty)
+  /* None for a deferred slot */
+  | Ap(ty, list(option(ty)))
+  | Entry(ty, string)
+  | Extend(ty, ty)
+  | Signature(member, ty);
+
+type decl = {
+  name: string,
+  params: list(string),
+  def: ty,
+  /* What the declaration was made for. */
+  kind: TypKind.t,
+};
+
+type item =
+  | Alias(decl)
+  | Module(string, list(decl))
+  /* `let x : … = ? in` */
+  | Annotation(ty)
+  /* `let y : … = x in` */
+  | Use(ty);
+
+/* The types a type is made of, each with whether a proper type must stand there,
+   whatever is around, and with the type that has another in its place. */
+let parts = (t: ty): list((bool, ty, ty => ty)) => {
+  let entries = (ts, make) =>
+    List.mapi(ts, ~f=(i, (_, t)) =>
+      (
+        true,
+        t,
+        t' =>
+          make(
+            List.mapi(ts, ~f=(j, (l, t)) => (l, Int.equal(i, j) ? t' : t)),
+          ),
+      )
+    );
+  switch (t) {
+  | Int
+  | Var(_) => []
+  | List(t) => [(true, t, (t => List(t)))]
+  | Arrow(t1, t2) => [
+      (true, t1, (t1 => Arrow(t1, t2))),
+      (true, t2, (t2 => Arrow(t1, t2))),
+    ]
+  | Tuple(t1, t2) => [
+      (true, t1, (t1 => Tuple(t1, t2))),
+      (true, t2, (t2 => Tuple(t1, t2))),
+    ]
+  | Record(ts) => entries(ts, ts => Record(ts))
+  | Sum(ts) =>
+    entries(List.map(ts, ~f=t => ((), t)), ts => Sum(List.map(ts, ~f=snd)))
+  | Parens(t) => [(false, t, (t => Parens(t)))]
+  | Poly(xs, t) => [(true, t, (t => Poly(xs, t)))]
+  | Abs(xs, t) => [(false, t, (t => Abs(xs, t)))]
+  | Rec(x, t) => [(false, t, (t => Rec(x, t)))]
+  | Ap(fn, slots) => [
+      (false, fn, (fn => Ap(fn, slots))),
+      ...List.filter_mapi(slots, ~f=(i, slot) =>
+           Option.map(slot, ~f=t =>
+             (
+               true,
+               t,
+               (
+                 t' =>
+                   Ap(
+                     fn,
+                     List.mapi(slots, ~f=(j, slot) =>
+                       Int.equal(i, j) ? Some(t') : slot
+                     ),
+                   )
+               ),
+             )
+           )
+         ),
+    ]
+  | Extend(a, b) => [
+      (true, a, (a => Extend(a, b))),
+      (true, b, (b => Extend(a, b))),
+    ]
+  | Signature(TypeMember(params, later), t) => [
+      (false, t, (t => Signature(TypeMember(params, later), t))),
+      ...Option.to_list(later)
+         |> List.map(~f=ty =>
+              (
+                true,
+                ty,
+                (ty => Signature(TypeMember(params, Some(ty)), t)),
+              )
+            ),
+    ]
+  | Signature((ValueMember | Submodule) as member, t) => [
+      (true, t, (t => Signature(member, t))),
+    ]
+  | Entry(Record(ts), l) => entries(ts, ts => Entry(Record(ts), l))
+  /* What a module exports is no type of its own. */
+  | Entry(_) => []
+  };
+};
+
+module Print = {
+  let commas = String.concat(~sep=", ");
+
+  let parameters = xs => List.is_empty(xs) ? "" : "(" ++ commas(xs) ++ ")";
+
+  let rec typ =
+    fun
+    | Int => "Int"
+    | Var(x) => x
+    | List(t) => "[" ++ typ(t) ++ "]"
+    | Arrow(t1, t2) => "(" ++ typ(t1) ++ " -> " ++ typ(t2) ++ ")"
+    | Tuple(t1, t2) => "(" ++ typ(t1) ++ ", " ++ typ(t2) ++ ")"
+    | Record(ts) =>
+      "(" ++ commas(List.map(ts, ~f=((l, t)) => l ++ "=" ++ typ(t))) ++ ")"
+    | Sum(ts) =>
+      "("
+      ++ String.concat(
+           ~sep=" ",
+           List.mapi(ts, ~f=(i, t) =>
+             "+ C" ++ string_of_int(i) ++ "(" ++ typ(t) ++ ")"
+           ),
+         )
+      ++ ")"
+    | Parens(t) => "(" ++ typ(t) ++ ")"
+    | Poly(xs, t) => "(poly " ++ commas(xs) ++ " -> " ++ typ(t) ++ ")"
+    | Abs(xs, t) => "(abs " ++ commas(xs) ++ " -> " ++ typ(t) ++ ")"
+    | Rec(x, t) => "(rec " ++ x ++ " -> " ++ typ(t) ++ ")"
+    | Ap(t, slots) =>
+      typ(t)
+      ++ "("
+      ++ commas(List.map(slots, ~f=Option.value_map(~default="_", ~f=typ)))
+      ++ ")"
+    | Extend(a, b) => "(" ++ typ(a) ++ " ... " ++ typ(b) ++ ")"
+    | Signature(member, t) => {
+        let item =
+          switch (member) {
+          | ValueMember => "let x : " ++ typ(t)
+          | TypeMember(params, later) =>
+            "type Z"
+            ++ parameters(params)
+            ++ " = "
+            ++ typ(t)
+            ++ Option.value_map(later, ~default="", ~f=t =>
+                 "; let x : " ++ typ(t)
+               )
+          | Submodule => "module M : " ++ typ(t)
+          };
+        "{ " ++ item ++ " }";
+      }
+    | Entry(t, l) => typ(t) ++ "." ++ l;
+
+  let decl = ({ name, params, def, _ }) =>
+    "type " ++ name ++ parameters(params) ++ " = " ++ typ(def);
+
+  let item =
+    fun
+    | Alias(d) => decl(d) ++ " in"
+    | Module(m, ds) =>
+      "module "
+      ++ m
+      ++ " = { "
+      ++ String.concat(~sep="; ", List.map(ds, ~f=decl))
+      ++ " } in"
+    | Annotation(t) => "let x : " ++ typ(t) ++ " = ? in"
+    | Use(t) => "let y : " ++ typ(t) ++ " = x in";
+
+  let program = items =>
+    String.concat(~sep="\n", List.map(items, ~f=item) @ ["0"]);
+};
+
+module Gen = {
+  open QCheck.Gen;
+
+  type env = {
+    wild: bool,
+    counter: ref(int),
+    /* The names in scope, newest first. */
+    types: list((string, TypKind.t)),
+    /* The names of the recursive types around, which say what their kind is
+       only inside a former of proper types. */
+    own: list((string, TypKind.t)),
+    entries: list((ty, TypKind.t)),
+  };
+
+  let hide = (x, names) =>
+    List.filter(names, ~f=((y, _)) => !String.equal(x, y));
+  let bind = (x, kind, env) => {
+    ...env,
+    types: [(x, kind), ...hide(x, env.types)],
+    own: hide(x, env.own),
+  };
+  let bind_own = (x, kind, env) =>
+    env.wild
+      ? bind(x, kind, env)
+      : {
+        ...env,
+        types: hide(x, env.types),
+        own: [(x, kind), ...hide(x, env.own)],
+      };
+  let guarded = env => {
+    ...env,
+    types: env.own @ env.types,
+    own: [],
+  };
+
+  let one_in = (n, rs) => int_bound(n - 1, rs) == 0;
+
+  /* From a few names, so that some shadow others, or a new one. */
+  let name = (~pool, ~fresh, env, rs) =>
+    if (bool(rs)) {
+      oneof_list(pool, rs);
+    } else {
+      incr(env.counter);
+      fresh ++ string_of_int(env.counter^);
+    };
+  let params = (n, rs) => {
+    let names =
+      List.init(max(3, n), ~f=i => String.make(1, "abcdefghijklmnop".[i]));
+    List.take(shuffle_list(names, rs), n);
+  };
+  let proper = List.map(~f=_ => TypKind.Type);
+
+  let kind = (rs): TypKind.t => {
+    let arity = rs => 1 + int_bound(1, rs);
+    let arrow = (n, result): TypKind.t =>
+      Arrow(List.init(n, ~f=_ => TypKind.Type), result);
+    switch (int_bound(5, rs)) {
+    | 0
+    | 1
+    | 2 => Type
+    | 3
+    | 4 => arrow(arity(rs), Type)
+    | _ => arrow(arity(rs), arrow(arity(rs), Type))
+    };
+  };
+
+  /* u and v do not capture a generated name of t. The recursive
+     mention and the later use both require the declared arity. */
+  let family = (t, rs) => {
+    let ps = List.take(["u", "v"], 1 + int_bound(1, rs));
+    let call = arg => Ap(Var("Z"), List.map(ps, ~f=x => Some(arg(x))));
+    Signature(
+      TypeMember(ps, Some(call(_ => Int))),
+      Tuple(t, List(call(x => Var(x)))),
+    );
+  };
+  let signature = (t, rs) =>
+    switch (int_bound(3, rs)) {
+    | 0 => Signature(ValueMember, t)
+    | 1 => Signature(Submodule, t)
+    | 2 => Signature(TypeMember([], None), t)
+    | _ => family(t, rs)
+    };
+
+  let rec typ = (env, k: TypKind.t, fuel, rs): ty => {
+    let k = env.wild && one_in(8, rs) ? kind(rs) : k;
+    let fuel = fuel - 1;
+    let part = (env, rs) => typ(guarded(env), Type, fuel / 2, rs);
+    let names =
+      List.filter_map(env.types, ~f=((x, k')) =>
+        TypKind.equal(k, k') ? Some(return(Var(x))) : None
+      )
+      @ List.filter_map(env.entries, ~f=((t, k')) =>
+          TypKind.equal(k, k') ? Some(return(t)) : None
+        );
+    let unbound = env.wild ? [return(Var("Unbound"))] : [];
+    let under = (xs, env) =>
+      List.fold(xs, ~init=env, ~f=(env, x) => bind(x, Type, env));
+    let leaves =
+      switch (k) {
+      | Arrow(ks, result) => [
+          (
+            rs => {
+              let xs = params(List.length(ks), rs);
+              Abs(xs, typ(under(xs, env), result, fuel, rs));
+            }
+          ),
+        ]
+      | Type
+      | Unknown => [return(Int)]
+      };
+    /* An argument can be what the application stands for, and then the
+       recursive type itself, so it is not guarded. */
+    let arguments = (n, rs) => {
+      let n = env.wild && one_in(8, rs) ? n + 1 : n;
+      List.init(n, ~f=_ => Some(typ(env, Type, fuel / 2, rs)));
+    };
+    let applied = rs => {
+      let n = 1 + int_bound(1, rs);
+      let callee =
+        typ(env, Arrow(proper(List.init(n, ~f=Fn.id)), k), fuel, rs);
+      Ap(callee, arguments(n, rs));
+    };
+    let deferring = (ks, result, rs) => {
+      let supplied = arguments(int_bound(1, rs), rs);
+      let callee_kind: TypKind.t = Arrow(ks @ proper(supplied), result);
+      let callee = typ(env, callee_kind, fuel, rs);
+      Ap(callee, shuffle_list(List.map(ks, ~f=_ => None) @ supplied, rs));
+    };
+    let recursive = rs => {
+      let x = name(~pool=["R", "S"], ~fresh="R", env, rs);
+      Rec(x, typ(bind_own(x, k, env), k, fuel, rs));
+    };
+    /* And so can an entry. */
+    let entry = rs => {
+      let part = rs => typ(env, Type, fuel / 2, rs);
+      Entry(Record([("x", part(rs)), ("y", part(rs))]), "y");
+    };
+    let forms =
+      switch (k) {
+      | Arrow(ks, result) => [deferring(ks, result)]
+      | Type
+      | Unknown => [
+          (rs => List(part(env, rs))),
+          (rs => Arrow(part(env, rs), part(env, rs))),
+          (rs => Tuple(part(env, rs), part(env, rs))),
+          (rs => Record([("x", part(env, rs)), ("y", part(env, rs))])),
+          (
+            rs => Sum(List.init(1 + int_bound(1, rs), ~f=_ => part(env, rs)))
+          ),
+          (
+            rs => {
+              let xs = params(1 + int_bound(1, rs), rs);
+              Poly(xs, part(under(xs, guarded(env)), rs));
+            }
+          ),
+          entry,
+          (
+            rs =>
+              Extend(
+                Record([("x", part(env, rs))]),
+                Record([("y", part(env, rs))]),
+              )
+          ),
+          (rs => signature(part(env, rs), rs)),
+        ]
+      };
+    let common = [
+      applied,
+      applied,
+      recursive,
+      rs => Parens(typ(env, k, fuel, rs)),
+    ];
+    /* A name half the time, if one has the kind. */
+    if (!List.is_empty(names) && (fuel <= 0 || bool(rs))) {
+      oneof(names, rs);
+    } else {
+      oneof(
+        fuel <= 0 ? leaves @ unbound : leaves @ unbound @ forms @ common,
+        rs,
+      );
+    };
+  };
+
+  /* `rec R -> abs a -> R` or `R(a) = R`: of its kind there is only known what
+     it is written with, and the rest is unknown. */
+  let loop = (name, rs): decl => {
+    let (params, abs) = (
+      params(int_bound(2, rs), rs),
+      params(int_bound(2, rs), rs),
+    );
+    let under = t => List.is_empty(abs) ? t : Abs(abs, t);
+    let arrows = (xs, kind) => TypKind.arrows(proper(xs), kind);
+    {
+      name,
+      params,
+      def: bool(rs) ? under(Var(name)) : Rec("R", under(Var("R"))),
+      kind: arrows(params, arrows(abs, Unknown)),
+    };
+  };
+
+  /* The declaration, and the scope after it. No type is made for a kind that is
+     not known, so nothing uses a loop. */
+  let decl = (~pool, env, rs): (decl, env) =>
+    if (!env.wild && one_in(8, rs)) {
+      let d = loop(name(~pool, ~fresh="N", env, rs), rs);
+      (d, bind(d.name, d.kind, env));
+    } else {
+      let result = kind(rs);
+      let params = params(int_bound(2, rs), rs);
+      let kind = TypKind.arrows(proper(params), result);
+      let name = name(~pool, ~fresh="N", env, rs);
+      let inside =
+        List.fold(params, ~init=bind_own(name, kind, env), ~f=(env, x) =>
+          bind(x, Type, env)
+        );
+      let def = typ(inside, result, 2 + int_bound(6, rs), rs);
+      (
+        {
+          name,
+          params,
+          def,
+          kind,
+        },
+        bind(name, kind, env),
+      );
+    };
+
+  let item = (env, rs): (item, env) =>
+    switch (int_bound(4, rs)) {
+    | 0
+    | 1 =>
+      let (d, env) = decl(~pool=["T", "U", "V"], env, rs);
+      (Alias(d), env);
+    | 2
+    | 3 => (Annotation(typ(env, Type, 2 + int_bound(8, rs), rs)), env)
+    | _ =>
+      incr(env.counter);
+      let m = "M" ++ string_of_int(env.counter^);
+      /* Its names are new: a module does not keep a name apart from those it
+         shadows (#2732). */
+      let (_, ds) =
+        List.fold(
+          List.init(1 + int_bound(1, rs), ~f=Fn.id),
+          ~init=(env, []),
+          ~f=((inside, ds), _) => {
+            incr(env.counter);
+            let pool = ["N" ++ string_of_int(env.counter^)];
+            let (d, inside) = decl(~pool, inside, rs);
+            (inside, [d, ...ds]);
+          },
+        );
+      let entries = List.map(ds, ~f=d => (Entry(Var(m), d.name), d.kind));
+      (
+        Module(m, List.rev(ds)),
+        {
+          ...env,
+          entries: entries @ env.entries,
+        },
+      );
+    };
+
+  let empty = wild => {
+    wild,
+    counter: ref(0),
+    types: [],
+    own: [],
+    entries: [],
+  };
+
+  /* Exercise an earlier binding at its declared kind, including
+     parameterized exports whose kind comes from a projection. */
+  let short_program = (~wild, rs) => {
+    let env = empty(wild);
+    let t = typ(env, Type, 2 + int_bound(4, rs), rs);
+    let ill: ty = Abs(["u"], t);
+    switch (int_bound(8, rs)) {
+    | 0 when wild => [Annotation(List(ill))]
+    | 1 when wild => [Annotation(Arrow(Int, ill))]
+    | 2 when wild => [Annotation(Tuple(ill, Int))]
+    | 3
+    | 8 when wild => [Annotation(Sum([ill]))]
+    | 4 => [Annotation(family(t, rs))]
+    | (5 | 6 | 7) as choice =>
+      let (d, _) = decl(~pool=["T"], env, rs);
+      let (first, fn): (item, ty) =
+        choice == 5
+          ? (Alias(d), Var(d.name))
+          : (Module("M", [d]), Entry(Var("M"), d.name));
+      let rec use = (fn: ty, kind: TypKind.t) =>
+        switch (kind) {
+        | Arrow(ks, result) =>
+          use(Ap(fn, List.map(ks, ~f=_ => Some(Int))), result)
+        | Type => [Annotation(fn)]
+        | Unknown => [] /* The kind of a loop is not known. */
+        };
+      [first, ...use(fn, d.kind)];
+    | _ => [Annotation(t)]
+    };
+  };
+
+  let program = (~wild, rs): list(item) => {
+    let env = empty(wild);
+    let rec go = (n, env) =>
+      if (n == 0) {
+        [];
+      } else {
+        let (item, env) = item(env, rs);
+        [item, ...go(n - 1, env)];
+      };
+    go(2 + int_bound(3, rs), env);
+  };
+};
+
+/* A part that is a proper type becomes `Int`, which keeps every kind, and the
+   last item goes. */
+module Shrink = {
+  open QCheck.Iter;
+
+  let rec typ = (t: ty): QCheck.Iter.t(ty) => {
+    let simpler =
+      switch (t) {
+      | Int
+      | Var(_)
+      /* These can have any kind. */
+      | Abs(_)
+      | Rec(_)
+      | Ap(_)
+      | Entry(_) => empty
+      | Parens(t) => return(t)
+      | List(_)
+      | Arrow(_)
+      | Tuple(_)
+      | Record(_)
+      | Sum(_)
+      | Extend(_)
+      | Signature(_)
+      | Poly(_) => return(Int)
+      };
+    List.fold(parts(t), ~init=simpler, ~f=(simpler, (is_proper, t, put)) =>
+      simpler <+> ((is_proper ? proper(t) : typ(t)) >|= put)
+    );
+  }
+  /* One in a place for a proper type. */
+  and proper = t =>
+    switch (t) {
+    | Int => empty
+    /* Any other can be `Int` there. */
+    | _ => return(Int) <+> typ(t)
+    };
+
+  let decl = d =>
+    typ(d.def)
+    >|= (
+      def => {
+        ...d,
+        def,
+      }
+    );
+  let item =
+    fun
+    | Alias(d) => decl(d) >|= (d => Alias(d))
+    | Module(m, ds) =>
+      QCheck.Shrink.list_elems(decl, ds) >|= (ds => Module(m, ds))
+    | Annotation(t) => proper(t) >|= (t => Annotation(t))
+    | Use(t) => proper(t) >|= (t => Use(t));
+
+  let program = items =>
+    (
+      switch (items) {
+      | [] => empty
+      | [_, ..._] => return(List.drop_last_exn(items))
+      }
+    )
+    <+> QCheck.Shrink.list_elems(item, items);
+};
+
+let arb_program = gen =>
+  QCheck.make(gen, ~print=Print.program, ~shrink=Shrink.program);
+
+let parse = items =>
+  Test_Statics_ParameterizedTypes.parse_menhir_exp(Print.program(items));
+
+let types_in = (m: Statics.Map.t): list(Info.typ) =>
+  Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data, infos) =>
+    switch ((data: Info.t)) {
+    | InfoTyp(info) => [info, ...infos]
+    /* Only a type has a kind. */
+    | _ => infos
+    }
+  );
+
+let has_kind_mark = (info: Info.typ) =>
+  List.exists(info.marks, ~f=(mark: Mark.t) =>
+    switch (mark) {
+    | TypKindMismatch(_)
+    | TypParamApplyArityMismatch(_)
+    | TypParamApplyNonArrowKind(_) => true
+    /* No other mark is about kinds. */
+    | _ => false
+    }
+  );
+
+let says = (info: Info.typ, what) =>
+  QCheck.Test.fail_reportf("%s: %s", Typ.pretty_print(info.user_term), what);
+
+/* The kind recorded for the name of each declaration. The names of `rec` types,
+   which begin with R or S, are left out. */
+let recorded = (m: Statics.Map.t): list((string, TypKind.t)) =>
+  Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data, kinds) =>
+    switch ((data: Info.t)) {
+    | InfoTPat({
+        user_term: { term: Var(_), _ },
+        message: Some(TPatOk(TypeAlias({ name, kind }))),
+        _,
+      })
+        when !List.mem(['R', 'S'], name.[0], ~equal=Char.equal) => [
+        (name, kind),
+        ...kinds,
+      ]
+    /* Only the names of declarations are sought. */
+    | _ => kinds
+    }
+  );
+
+let show_kinds = kinds =>
+  List.map(kinds, ~f=((x, kind)) => x ++ " : " ++ TypKind.to_string(kind))
+  |> List.sort(~compare=String.compare)
+  |> String.concat(~sep="; ");
+
+/* All generated member definitions have a proper result. Include
+   members nested inside an annotation or another declaration. */
+let rec member_kinds = (t: ty) => {
+  let children =
+    List.concat_map(parts(t), ~f=((_, t, _)) => member_kinds(t));
+  switch (t) {
+  | Signature(TypeMember(ps, _), _) => [
+      ("Z", TypKind.of_param_count(List.length(ps))),
+      ...children,
+    ]
+  /* No other type introduces an alias. */
+  | _ => children
+  };
+};
+let declared = d => [(d.name, d.kind), ...member_kinds(d.def)];
+
+let qcheck_well_kinded =
+  QuickAndSlow.law(
+    ~quick=18,
+    ~count=500,
+    "A type made for a kind has it, and no kind error",
+    ~slow_cases=arb_program(Gen.program(~wild=false)),
+    arb_program(Gen.short_program(~wild=false)),
+    items => {
+      let m = statics(parse(items));
+      List.iter(types_in(m), ~f=info =>
+        if (has_kind_mark(info)) {
+          says(info, "has a kind error");
+        } else {
+          /* A member's uses, including in later items, must know its kind. */
+          switch (info.user_term.term, info.typ_kind) {
+          | (Var(x), Unknown) when String.equal(TyVar.written(x), "Z") =>
+            says(info, "lost the kind of the member")
+          | _ => ()
+          };
+        }
+      );
+      let made =
+        List.concat_map(items, ~f=item =>
+          switch (item) {
+          | Alias(d) => declared(d)
+          | Module(_, ds) => List.concat_map(ds, ~f=declared)
+          | Annotation(t)
+          | Use(t) => member_kinds(t)
+          }
+        )
+        |> show_kinds;
+      let found = show_kinds(recorded(m));
+      String.equal(made, found)
+      || QCheck.Test.fail_reportf("made for %s, found %s", made, found);
+    },
+  );
+
+let apply_nonfunction = t => Ap(t, [Some(Int)]);
+let too_many = (fn, slots) => Ap(fn, slots @ [Some(Int)]);
+
+/* [t] with one thing in it that breaks a kind, each way there is: an argument too
+   many or too few, a type applied that is none, and a type function where a
+   type is expected. */
+let rec broken = (~is_proper, t: ty): list(ty) => {
+  let here =
+    switch (t) {
+    | Ap(fn, slots) => [
+        too_many(fn, slots),
+        ...List.length(slots) > 1
+             ? [Ap(fn, List.drop_last_exn(slots))] : [],
+      ]
+    /* No other form takes a number of types. */
+    | _ => []
+    };
+  let of_proper = is_proper ? [apply_nonfunction(t), Abs(["z"], t)] : [];
+  of_proper
+  @ here
+  @ List.concat_map(parts(t), ~f=((is_proper, t, put)) =>
+      List.map(broken(~is_proper, t), ~f=put)
+    );
+};
+let broken_item = (item: item): list(item) => {
+  let decl = d =>
+    List.map(broken(~is_proper=false, d.def), ~f=def =>
+      {
+        ...d,
+        def,
+      }
+    );
+  switch (item) {
+  | Alias(d) => List.map(decl(d), ~f=d => Alias(d))
+  | Module(m, ds) =>
+    List.concat_mapi(ds, ~f=(i, d) =>
+      List.map(decl(d), ~f=d' =>
+        Module(m, List.mapi(ds, ~f=(j, d) => Int.equal(i, j) ? d' : d))
+      )
+    )
+  | Annotation(t) =>
+    List.map(broken(~is_proper=true, t), ~f=t => Annotation(t))
+  | Use(_) => []
+  };
+};
+let broken_program = (items: list(item)): list(list(item)) =>
+  List.concat_mapi(items, ~f=(i, item) =>
+    List.map(broken_item(item), ~f=item' =>
+      List.mapi(items, ~f=(j, item) => Int.equal(i, j) ? item' : item)
+    )
+  );
+
+/* What is annotated is used at the type once more, as it was before that was
+   broken, so a broken type that did not become `?` would not fit. The number
+   says which of the ways to break the program is taken. */
+let qcheck_one_mark = {
+  let with_uses =
+    List.concat_map(~f=item =>
+      switch (item) {
+      | Annotation(t) => [item, Use(t)]
+      | Alias(_)
+      | Module(_)
+      | Use(_) => [item]
+      }
+    );
+  let break_ = ((items, n)) => {
+    let items = with_uses(items);
+    let ways = broken_program(items);
+    (items, List.nth(ways, n % max(1, List.length(ways))));
+  };
+  let kind_marks = [
+    "TypKindMismatch",
+    "TypParamApplyArityMismatch",
+    "TypParamApplyNonArrowKind",
+  ];
+  let cases = gen =>
+    QCheck.make(
+      QCheck.Gen.(pair(gen, int_bound(10_000))),
+      ~print=
+        case => {
+          let (items, broken) = break_(case);
+          Print.program(Option.value(broken, ~default=items));
+        },
+      ~shrink=QCheck.Shrink.(pair(Shrink.program, int)),
+    );
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=500,
+    "One kind error gives one mark, and leaves the others as they are",
+    ~slow_cases=cases(Gen.program(~wild=false)),
+    cases(Gen.short_program(~wild=false)),
+    case => {
+      let (items, broken) = break_(case);
+      QCheck.assume(Option.is_some(broken));
+      /* A type in parentheses gives them its own marks, to show there too. */
+      let errors = items =>
+        List.filter(
+          Test_Statics_AlphaRenaming.errors(parse(items)), ~f=error =>
+          !String.is_prefix(error, ~prefix="Parenthesized type: ")
+        );
+      let (of_kinds, others) =
+        List.partition_tf(errors(Option.value_exn(broken)), ~f=error =>
+          List.exists(kind_marks, ~f=name =>
+            String.is_suffix(error, ~suffix=": " ++ name)
+          )
+        );
+      let before = errors(items);
+      let show = String.concat(~sep="; ");
+      if (List.length(of_kinds) != 1) {
+        QCheck.Test.fail_reportf("kind errors: %s", show(of_kinds));
+      };
+      List.equal(String.equal, others, before)
+      || QCheck.Test.fail_reportf(
+           "other errors: %s, and before: %s",
+           show(others),
+           show(before),
+         );
+    },
+  );
+};
+
+/* Whether there is a `?` in [ty]. None is generated, so what has one had an
+   ill-kinded part. */
+let has_hole =
+  TypWalk.somewhere(ty =>
+    switch (ty.term) {
+    | Unknown(Hole(EmptyHole | MultiHole(_))) => true
+    /* No other form stands for an ill-kinded type. */
+    | _ => false
+    }
+  );
+
+let qcheck_recorded =
+  QuickAndSlow.law(
+    ~quick=26,
+    ~count=500,
+    "The recorded kind of a type is that it has in its scope, and what is marked is erased",
+    ~slow_cases=arb_program(Gen.program(~wild=true)),
+    arb_program(Gen.short_program(~wild=true)),
+    items => {
+      let m = statics(parse(items));
+      let infos = types_in(m);
+      let marked = List.filter(infos, ~f=has_kind_mark);
+      /* An application of what has an unknown kind is never reduced, and keeps
+         its arguments whatever kinds they have. */
+      let must_go =
+        List.filter(marked, ~f=info =>
+          !
+            List.exists(info.ancestors, ~f=id =>
+              switch (Statics.Map.lookup_typ(id, m)) {
+              | Some({ typ_kind: Unknown, _ }) => true
+              | Some(_)
+              | None => false
+              }
+            )
+        );
+      let show = Typ.pretty_print;
+      List.iter(
+        infos,
+        ~f=info => {
+          let ty = info.user_term;
+          let own = Kinding.kind_of_typ(info.ctx, ty);
+          if (!TypKind.equal(own, info.typ_kind)) {
+            says(
+              info,
+              Printf.sprintf(
+                "recorded as %s, and is %s",
+                TypKind.to_string(info.typ_kind),
+                TypKind.to_string(own),
+              ),
+            );
+          };
+          let any_kind = TypExpectation.equal(info.expects, AnyKindExpected);
+          let erase = (~known=?, ()) =>
+            Kinding.erase_kind_errors(~any_kind, ~known?, info.ctx, ty);
+          let erased = erase();
+          if (!
+                Typ.fast_equal(
+                  erased,
+                  erase(~known=Statics.Map.kind_of(m), ()),
+                )) {
+            says(info, "is erased otherwise by what is recorded");
+          };
+          /* A type that is no part of another, including the definition of
+             a signature member. An unused member is absent from the tuple
+             the signature denotes, so check the definition in its own right
+             and look for the tuple's marks on the types it actually uses. */
+          let whole =
+            switch (info.ancestors) {
+            | [parent, ..._] =>
+              Option.value_map(
+                Statics.Map.lookup_typ(parent, m), ~default=true, ~f=parent =>
+                Typ.is_sig(parent.user_term)
+              )
+            | [] => true
+            };
+          let within = marked =>
+            TypWalk.somewhere(
+              part =>
+                List.exists(marked, ~f=(info: Info.typ) =>
+                  Id.equal(Typ.rep_id(part), Typ.rep_id(info.user_term))
+                ),
+              Typ.desugar_sig(info.ctx, ty),
+            );
+          if (whole && has_hole(erased) && !within(marked)) {
+            says(info, "is erased to " ++ show(erased) ++ ", with no mark");
+          };
+          if (whole && !has_hole(erased) && within(must_go)) {
+            says(info, "is marked, and stays " ++ show(erased));
+          };
+        },
+      );
+      true;
+    },
+  );
+
+/* Types that take something from a parameter `p`. Each way to write a type
+   around another leaves it what it is, so `p` is a parameter still, and a `?` is
+   one still. */
+let taking_from_a_parameter = {
+  let around = [
+    ("", ""),
+    ("(", ")"),
+    ("(b=", ").b"),
+    ("(c=Int, b=", ").b"),
+    ("((b=", ") ... (c=Int)).b"),
+    ("((c=Int) ... (b=", ")).b"),
+    ("{ type Q = ", "; let b : Q }.b"),
+    ("Id(", ")"),
+    ("First(", ", Int)"),
+    ("At(", ").b"),
+  ];
+  let takes = [("", ".a"), ("(", " ... (a=Int))"), ("((a=Int) ... ", ")")];
+  let programs = [
+    ty => "type F(p) = " ++ ty ++ " in let x : F((a=Int)) = true in x",
+    ty => "let x : poly p -> [" ++ ty ++ "] = ? in x",
+    ty => "typfun p -> (? : " ++ ty ++ ")",
+    /* Would unfold for ever. */
+    ty =>
+      "module D = { type F(p) = (b="
+      ++ ty
+      ++ ", c=Int) } in let x : D.F(D) = ? in x",
+  ];
+  let wrap = (ty, (before, after)) => before ++ ty ++ after;
+  let gen = depth =>
+    QCheck.Gen.(
+      let ways = list_size(int_range(0, depth), oneof_list(around));
+      let* inside = ways;
+      let* take = oneof_list(takes);
+      let* outside = ways;
+      /* What is taken is a `?`, and to take from that is no other error. */
+      let* again = oneof_list([("", ""), ...takes]);
+      let+ program = oneof_list(programs);
+      let ty =
+        List.fold(inside @ [take] @ outside @ [again], ~init="p", ~f=wrap);
+      /* Only check the helper declarations this program uses. */
+      let define = (name, definition) =>
+        String.is_substring(ty, ~substring=name ++ "(")
+          ? "type " ++ name ++ definition ++ " in " : "";
+      define("Id", "(q) = q")
+      ++ define("First", "(q, r) = q")
+      ++ define("At", "(q) = (b=q)")
+      ++ program(ty)
+    );
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=1000,
+    "What is taken from a parameter is one error, however the parameter is written",
+    ~slow_cases=QCheck.make(gen(3), ~print=Fn.id),
+    QCheck.make(gen(1), ~print=Fn.id),
+    program => {
+      /* Parentheses show the marks of what is in them too. */
+      let before = TypWalk.work^;
+      let errors =
+        List.filter(
+          Test_Statics_AlphaRenaming.errors(
+            Test_Statics_ParameterizedTypes.parse_menhir_exp(program),
+          ),
+          ~f=error =>
+          !String.is_prefix(error, ~prefix="Parenthesized type: ")
+        );
+      let work = TypWalk.work^ - before;
+      if (work > 20_000) {
+        QCheck.Test.fail_reportf("takes %d steps", work);
+      };
+      switch (errors) {
+      | [error] when String.is_suffix(error, ~suffix=": TypWantProduct") =>
+        true
+      | _ =>
+        QCheck.Test.fail_reportf(
+          "errors: %s",
+          String.concat(~sep="; ", errors),
+        )
+      };
+    },
+  );
+};
+
+/* The parser of the law above leaves folds out. */
+let through_a_fold =
+  Alcotest.test_case(
+    "What is taken from a parameter in a fold is an error", `Quick, () =>
+    List.iter(
+      [
+        "type Fst(p) = (b=p).b.a in let x : Fst((a=Int)) = true in x",
+        "type Fst(p) = (b=^^fold(p)).b.a in let x : Fst((a=Int)) = true in x",
+        "type Fst(p) = (^^fold((b=p)).b ... (a=Int)).a in let x : Fst((a=Int)) = true in x",
+      ],
+      ~f=program =>
+      Alcotest.(check(list(string)))(
+        program,
+        ["Tuple projection: TypWantProduct"],
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
+/* It is unknown what it is, too, but it is no type that may have entries. */
+let through_a_type_function =
+  Alcotest.test_case(
+    "What is taken from a type function that is not applied is an error",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "type M(a) = { type T = a } in (1 : M.T)",
+        "type P(a) = (b=a) in (1 : P.b)",
+      ],
+      ~f=program =>
+      Alcotest.(check(list(string)))(
+        program,
+        ["Type variable: TypKindMismatch"],
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
+let check_type_errors = (name, programs) =>
+  Alcotest.test_case(name, `Quick, () =>
+    List.iter(programs, ~f=((program, errors)) =>
+      Alcotest.(check(list(string)))(
+        program,
+        errors,
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
+/* These types are unknown because of errors of their own. */
+let from_an_unknown_type =
+  check_type_errors(
+    "Only a hole may have entries: what is unknown for an error has that error",
+    [
+      (
+        "1 : Int(Int).a",
+        ["Type parameter application: TypParamApplyNonArrowKind"],
+      ),
+      (
+        "type P(a) = (b=a) in type T = P(Int, Int) ... (c=Int) in 1",
+        ["Type parameter application: TypParamApplyArityMismatch"],
+      ),
+      (
+        "type F(p) = p(Int).b in 1",
+        ["Type parameter application: TypParamApplyNonArrowKind"],
+      ),
+      (
+        "type Q = Int in let x : Q(Int).b = 1 in x",
+        ["Type parameter application: TypParamApplyNonArrowKind"],
+      ),
+      (
+        "type P(a, b) = (x=a) in (1 : P(Int, _).x)",
+        ["Type parameter application: TypKindMismatch"],
+      ),
+      ("type A = A.b in 1", ["Type variable: TypWantProduct"]),
+      (
+        "type A(p) = A(Int).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      (
+        "let a : (Int Bool).x = 1 in a",
+        [
+          "Broken type: TypParseFailure",
+          "Parenthesized type: TypParseFailure",
+        ],
+      ),
+      (
+        "(type y = ? in ?) : proof_of ? : y.x end",
+        ["Type variable: TypFreeTypeVariable"],
+      ),
+      ("1 : Nope.b", ["Type variable: TypFreeTypeVariable"]),
+      ("1 : (Nope ... (b=Int)).b", ["Type variable: TypFreeTypeVariable"]),
+      ("1 : Nope(Int).a", ["Type variable: TypFreeTypeVariable"]),
+      /* A use has no error of its own. */
+      (
+        "type A = (A.b ... (c=Int)) in 1 : A.d",
+        ["Type variable: TypWantProduct"],
+      ),
+      ("type T = (a=T).c in 1 : T.d", ["Label: InvalidLabel"]),
+      ("type T = (a=T) ... ? in 1 : T.a", []),
+      ("type T = (a=T).? in 1 : T.d", []),
+      ("1 : ?.a", []),
+      ("1 : ?(Int).a", []),
+    ],
+  );
+
+let recursive_entries =
+  check_type_errors(
+    "An alias may contain a recursive field but cannot depend on it for its shape",
+    [
+      /* Each rec and its parentheses report that t need not be a tuple.
+         Both uses of t demand A's entries, but A is written just once. */
+      (
+        "type Twice(t) = (rec R -> t) ... (rec S -> t) in type A = Twice(A) in 1",
+        [
+          "Parenthesized type: TypWantProduct",
+          "Parenthesized type: TypWantProduct",
+          "Recursive type: TypWantProduct",
+          "Recursive type: TypWantProduct",
+          "Type variable: TypWantProduct",
+        ],
+      ),
+      ("type A = (a=A.b).a in 1", ["Type variable: TypWantProduct"]),
+      (
+        "type A(t) = (a=A(t).b).a in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      (
+        "type A = ((a=Int) ... (a=A.b)).a in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      ("type A = (a=A.b, c=?).a in 1", ["Type variable: TypWantProduct"]),
+      ("type A = (b=A).b.a in 1", ["Type variable: TypWantProduct"]),
+      ("type A = (a=(b=A)).a.b.c in 1", ["Type variable: TypWantProduct"]),
+      ("type A = (a=A).a in 1", []),
+      ("type A = (a=Int, b=[A]) in 1", []),
+      ("type A = (a=(b=Int, c=A)).a.b in 1", []),
+      ("type A = (a=A).c.d in 1", ["Label: InvalidLabel"]),
+      ("type A = (a=?, b=A).a.c in 1", []),
+      ("type A = ((a=A) ... ?).a.b in 1", []),
+    ],
+  );
+
+let recursive_applications =
+  check_type_errors(
+    "Only entries needed by the head of a type function or signature block it",
+    [
+      (
+        "type Id(q) = q in type A = Id(A).b in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      (
+        "type P(q) = (b=q) in type A = P(A.c).b in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      (
+        "type A = (abs q -> (b=q))(A).b.c in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      /* The same type, with its parameter declared and written as `abs`. */
+      (
+        "type A(q) = A(q).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      (
+        "type A = abs q -> A(q).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      (
+        "type A(p) = abs q -> A(p)(q).b in 1",
+        ["Type parameter application: TypWantProduct"],
+      ),
+      ("type A = abs q -> (a=[A(q)]) in 1", []),
+      ("type A = { let b : A.c }.b in 1", ["Type variable: TypWantProduct"]),
+      (
+        "type A = { type B = Int; let a : A.b }.a in 1",
+        ["Type variable: TypWantProduct"],
+      ),
+      ("type A = A.b(Int) in 1", ["Type variable: TypWantProduct"]),
+      (
+        "type A = (a=A.b, a=Int).a in 1",
+        [
+          "Label: DuplicateLabel",
+          "Label: DuplicateLabel",
+          "Label: InvalidLabel",
+        ],
+      ),
+      ("type A = (a=A.b) in 1", ["Label: InvalidLabel"]),
+      ("type Drop(q) = (b=Int) in type A = Drop(A.b) in 1", []),
+    ],
+  );
+
+let extension_is_explained =
+  Alcotest.test_case(
+    "What keeps an extension from being determined is said under a projection too",
+    `Quick,
+    () =>
+    Alcotest.(check(int))(
+      "(? ... (b=Int)).b",
+      1,
+      Id.Map.data(
+        Test_Statics_Prelude.statics(parse_exp("1 : (? ... (b=Int)).b")),
+      )
+      |> List.filter_map(~f=(info: Info.t) =>
+           switch (info) {
+           | InfoTyp({
+               user_term: { term: ProdExtension(_), _ } as ty,
+               message:
+                 Some(
+                   TypOk(
+                     TypeUnderdetermined(ProdExtensionUnderdetermined([_])),
+                   ),
+                 ),
+               _,
+             }) =>
+             Some(Typ.rep_id(ty))
+           /* Only the extension is sought. */
+           | _ => None
+           }
+         )
+      |> List.dedup_and_sort(~compare=Id.compare)
+      |> List.length,
+    )
+  );
+
+let tests = (
+  "Statics.Kinds",
+  qcheck_well_kinded
+  @ qcheck_recorded
+  @ qcheck_one_mark
+  @ taking_from_a_parameter
+  @ [
+    through_a_fold,
+    through_a_type_function,
+    from_an_unknown_type,
+    recursive_entries,
+    recursive_applications,
+    check_type_errors(
+      "An entry needs its operand even through deferral, a missing label or a recursive binder",
+      [
+        (
+          "type A(s,t) = A(s,_)(t).b in 1",
+          ["Type parameter application: TypWantProduct"],
+        ),
+        ("type A = (rec b -> A).? in 1", ["Type variable: TypWantProduct"]),
+        (
+          "type G(q) = rec b -> q in type A = G(A).? in 1",
+          ["Type variable: TypWantProduct"],
+        ),
+        (
+          "type A = (rec b -> A).^o^ in 1",
+          ["Invalid label: BadToken", "Type variable: TypWantProduct"],
+        ),
+        ("type A = (a=Int, b=A).? in 1", []),
+        ("type A = A.? in 1", ["Type variable: TypWantProduct"]),
+        ("type A = rec R -> R.b in 1", ["Type variable: TypWantProduct"]),
+        (
+          "let y : (rec b -> b.x) = true in y + 1",
+          ["Type variable: TypWantProduct"],
+        ),
+        ("type A = rec R -> (b=Int, c=R.b) in 1", []),
+        ("type A = rec X -> A.b in 1", ["Type variable: TypWantProduct"]),
+        (
+          "type A = (rec R -> (b=(c=A.d,e=R.b))).b in 1",
+          ["Label: InvalidLabel"],
+        ),
+        ("type A = (rec R -> (b=(c=?,e=R.b,f=A.d))).b.c in 1", []),
+        ("type A = (rec R -> (b=(c=?,e=R.b))).b.c in 1", []),
+        /* The selected field needs R, not A. */
+        ("type A = (rec R -> (b=(c=R.b,e=A))).b.c in 1", []),
+      ],
+    ),
+    Alcotest.test_case(
+      "The error names the written operand of the projection", `Quick, () =>
+      Alcotest.(check(list(string)))(
+        "deferred operand",
+        [
+          "Expected a tuple type, found type A(s, _)(t)",
+          "Type variable Nope is not bound",
+        ],
+        messages(
+          statics(parse_exp("type A(s,t) = (A(s,_)(t).b ... Nope.c) in 1")),
+        ),
+      )
+    ),
+    /* dev reports a tuple error here. Reducing the recursive entry
+       loses which variable blocked its selected field. */
+    skip_known_bug(
+      ~fixed_errors=1,
+      "A recursive tuple hides an alias error that dev reports",
+      "type A = (rec R -> (b=(c=A.d, e=R.b))).b.c in 1",
+    ),
+    skip_known_bug(
+      ~fixed_errors=1,
+      "A recursive field can take the type of another",
+      "type A = (a=A.b, b=Int) in let x : A.a = true in x",
+    ),
+    skip_known_bug(
+      ~fixed_errors=1,
+      "A field defined by itself gives no type",
+      "type A = (a=A.a) in let x : A.a = true in x + 1",
+    ),
+    skip_known_bug(
+      ~fixed_errors=1,
+      "An extension keeps a circular field circular",
+      "type A = (a=A.a) ... (b=Int) in true : A.a",
+    ),
+    extension_is_explained,
+  ],
+);

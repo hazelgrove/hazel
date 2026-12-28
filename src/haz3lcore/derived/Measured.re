@@ -155,6 +155,14 @@ let rec add_n_empty_piece_rows = (n: int, map) =>
 
 let total_rows = (map: t): int => List.length(map.piece_rows);
 
+let line_numbers = (map: t): list(option(int)) =>
+  List.folding_map(List.rev(map.piece_rows), ~init=1, ~f=(line, pieces) =>
+    switch (pieces) {
+    | [] => (line, None)
+    | [_, ..._] => (line + 1, Some(line))
+    }
+  );
+
 let find_shards = (~msg="", t: Tile.t, map) =>
   try(Id.Map.find_exn(map.tiles, t.id)) {
   | _ => failwith("find_shards: " ++ msg)
@@ -201,6 +209,17 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
   ) {
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
   };
+
+/* By the piece's own kind, as a projector and the syntax inside it can share
+   an id */
+let is_laid_out = (p: Piece.t, map: t): bool =>
+  Piece.get(
+    w => Id.Map.mem(map.secondary, w.id),
+    g => Id.Map.mem(map.grout, g.id),
+    t => Id.Map.mem(map.tiles, t.id),
+    p => Id.Map.mem(map.projectors, p.id),
+    p,
+  );
 
 let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
   switch (Id.Map.find(map.secondary, id)) {

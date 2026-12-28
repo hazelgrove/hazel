@@ -8,7 +8,7 @@ open Poly;
  * expanding delimiters, leftwards for trailing delimiters. This
  * is mostly a wrapper around Form.Expansion; the additional logic
  * here handles special cases of context-dependent expansion. */
-let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
+let expansion = (sort: Sort.t, t: Token.t, z: t): (FormLabel.t, Direction.t) => {
   let before_case_shard = (z: t): bool =>
     List.exists(
       ~f=
@@ -55,8 +55,14 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
    - Mod context (local, or the parent's when Mod can't expand the token)
      falls back to Exp since bare expressions are valid module items */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
-  let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
+  /* A label expands nothing itself: after `N.f` a token expands as it would
+     in the form holding the label */
+  let local_sort =
+    switch (Relatives.sort(~root, z.relatives)) {
+    | Label => parent_sort
+    | sort => sort
+    };
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
   if (String.equal(t, ";")
@@ -282,12 +288,12 @@ let sibling_appendability = (char: string, z: t): appendability =>
   switch (neighbor_tokens(z)) {
   | (Some(t), _)
       when
-        Token.is_potential_token(Token.append(t, char))
+        Form.is_potential_token(Token.append(t, char))
         && !parens_edge_case(char, z) =>
     Some((Left, Token.append(t, char)))
   | (_, Some(t))
       when
-        Token.is_potential_token(Token.append(char, t))
+        Form.is_potential_token(Token.append(char, t))
         && !parens_edge_case(char, z)
         && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
@@ -339,13 +345,27 @@ let move_into_string_or_comment = (char: string, z: t): t =>
       }
     : z;
 
-/* Split creates three tokens; two from splitting the existing one,
- * and a new single-character token (or grout) in the middle. */
+/* Split the existing token at idx around the typed character. If the
+ * character joins the left or right part (for any token class, not only
+ * operators), that makes two tokens; otherwise three, with the character
+ * as a new single-character token (or grout) in the middle. */
 let split =
     (~auto_indent: bool, z: t, char: string, idx: int, t: Token.t, ~root)
     : option(t) => {
   let insert_shard = insert_shard(~root);
   let (l, r) = Token.split_nth(t, idx);
+  /* The typed character joins the left part, else the right part, when
+     that spells a token: `<` typed into `@>` gives `@<` `>`, and `!`
+     typed into `!=` gives `!` `!=`, rather than three tokens. */
+  let joins = t => Token.space != char && Form.is_potential_token(t);
+  let (l, char, r, caret_in_r) =
+    if (joins(Token.append(l, char))) {
+      (Token.append(l, char), "", r, false);
+    } else if (joins(Token.append(char, r))) {
+      (l, "", Token.append(char, r), true);
+    } else {
+      (l, char, r, false);
+    };
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
   let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
   let z =
@@ -368,6 +388,8 @@ let split =
     | Some(g) =>
       Grout.mark_space_owed(g.id);
       Zipper.put_down_seg(Left, [Grout(g)], z);
+    | None when caret_in_r => Caret.set(Inner(0), z)
+    | None when char == "" => z
     | None =>
       z
       |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
@@ -384,7 +406,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
   | (Some(l), Some(r))
       when
-        Token.is_potential_token(Token.append(l, r))
+        Form.is_potential_token(Token.append(l, r))
         && z.caret == Outer
         && !has_multishard_right_sibling(z) =>
     Some((l, r))
@@ -498,7 +520,7 @@ let insert_or_append =
 
 let is_opening_delimiter = Token.is_opening_bracket;
 
-let delimiter_label = (char: string): Label.t =>
+let delimiter_label = (char: string): FormLabel.t =>
   switch (Token.label_of_opening_bracket(char)) {
   | Some(lbl) => lbl
   | None => failwith("not a delimiter: " ++ char)
@@ -510,7 +532,13 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* Sort is read before the remainders move: they are fragments of the
    * tokens already at this position, so the wrapping tile's mold is the
    * one it would get without them. */
-  let sort = Relatives.sort(~root, z.relatives);
+  let sort =
+    switch (Relatives.sort(~root, z.relatives)) {
+    /* What is wrapped is no label any more, but a term of the form that had
+       it, as in effective_sort. */
+    | Label => Ancestors.sort(root, z.relatives.ancestors)
+    | sort => sort
+    };
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z);
@@ -521,13 +549,6 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   );
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
-  let ancestor: Ancestor.t = {
-    id: Id.mk(),
-    form,
-    sort,
-    shards: ([0], [1]),
-    children: ([], []),
-  };
   /* Re-ID incomplete shards in the content whose counterparts remain
    * in the outer siblings. Wrapping places these at different nesting
    * levels, and shared IDs would cause MakeTerm to create duplicate
@@ -550,21 +571,75 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
         | p => p,
       content,
     );
-  /* Place content as right siblings inside the new ancestor,
-   * remold/regrout with empty selection, then re-select */
-  let z = {
-    ...z,
-    caret: Outer,
-    selection: Selection.empty,
-    relatives: {
-      siblings: ([], content),
-      ancestors: [
-        (ancestor, (left_sibs, right_sibs)),
-        ...z.relatives.ancestors,
-      ],
-    },
-  };
-  let z = remold_regrout(Right, z, ~root);
+  let id = Id.mk();
+  let wrapped =
+    Piece.Tile({
+      id,
+      form,
+      sort,
+      shards: [0, 1],
+      children: [content],
+    });
+  /* Mold the new tile and what is around it as the segment they are in: its
+   * sort may come from there, and a label beside it may have lost its `=` or
+   * its dot to it. The delimiters left of a form that the selection cut
+   * are joined first: apart, the `let` of `let x = 1 (in) 2` would make a
+   * pattern of all that follows it. */
+  let z =
+    {
+      ...z,
+      caret: Outer,
+      selection: Selection.empty,
+      relatives:
+        Relatives.reassemble({
+          ...z.relatives,
+          siblings: (left_sibs @ [wrapped], right_sibs),
+        }),
+    }
+    |> remold_regrout(Right, ~root);
+  /* Open the tile: its content, as it was, as right siblings inside a new
+   * ancestor. Remold/regrout with empty selection, then re-select. (The
+   * tile's child has grout already, which does not belong to the selection.) */
+  let (before, after) =
+    List.split_while(
+      fst(z.relatives.siblings),
+      ~f=
+        fun
+        | Piece.Tile(t) => !Id.equal(t.id, id)
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => true,
+    );
+  let relatives: Relatives.t =
+    switch (after) {
+    | [Tile({ form, sort, _ }), ...after] => {
+        siblings: ([], content),
+        ancestors: [
+          (
+            {
+              id,
+              form,
+              sort,
+              shards: ([0], [1]),
+              children: ([], []),
+            },
+            (before, after @ snd(z.relatives.siblings)),
+          ),
+          ...z.relatives.ancestors,
+        ],
+      }
+    /* Molding and grouting keep every tile. */
+    | _ => failwith("wrap_balanced: the new tile is gone")
+    };
+  let z =
+    remold_regrout(
+      Right,
+      {
+        ...z,
+        relatives,
+      },
+      ~root,
+    );
   let z = Reassociate.go(z);
   let right = snd(z.relatives.siblings);
   {
@@ -702,7 +777,7 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
         };
       let new_token = Token.insert_nth(idx, char, t);
       let z = Caret.set(Inner(idx + Token.length(char) - 1), z);
-      Token.is_potential_token(new_token)
+      Form.is_potential_token(new_token)
         ? z
           |> replace_shard_inplace(Right, new_token, ~root)
           |> Option.map(
