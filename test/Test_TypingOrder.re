@@ -1420,9 +1420,9 @@ let other_after_finishing = (~before, text, z): option(fault) => {
     let (_, z) = List.last_exn(steps_from(z, text, edit));
     /* A quote that is deleted takes another along. */
     let there = print(Zipper.unselect_and_zip(~erase_buffer=true, z));
-    let (seen, _, z) = with_fold_as_operand(before, z);
+    let (seen, read, z) = with_fold_as_operand(before, z);
     String.equal(there, before) && !is_unfinished(seen)
-      ? finished_is_its_text(seen, z)
+      ? difference(seen, read, z)
         |> Option.map(~f=what => Read_otherwise("put back, " ++ what))
       : None;
   };
@@ -3683,13 +3683,7 @@ let every_operator_after_a_type =
 
 /* The fast reader must handle annotated atoms. */
 let fast_reader_accepts = text =>
-  Result.is_ok(
-    FastParse.parsed_of_text(
-      ~loading=true,
-      ~root=Exp,
-      text,
-    ),
-  );
+  Result.is_ok(FastParse.parsed_of_text(~loading=true, ~root=Exp, text));
 
 let annotated_child_reads_as_typed = ((term, text)) => {
   /* A call to f with no arguments can require the fallback. */
@@ -5364,11 +5358,7 @@ let tests = [
       ),
   ),
   ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),
-  (
-    "Typing Order: Paste",
-    open_quotes
-    @ cached_copy,
-  ),
+  ("Typing Order: Paste", open_quotes @ cached_copy),
   (
     "Typing Order: Touching Symbols",
     List.map(touching_symbols, ~f=has_value(~typed=true)),
