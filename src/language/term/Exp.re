@@ -706,7 +706,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       | [] => Id.mk()
       };
     {
-      ...IdTagged.IdTag.mk_internal([id]),
+      ...IdTagged.IdTag.mk_internal(MPat.renamed_ids(tag.ids, id)),
       lexeme: tag.lexeme,
       called: tag.called,
     };

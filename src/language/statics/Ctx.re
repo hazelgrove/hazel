@@ -46,6 +46,11 @@ type tvar_entry = {
      gave it, or a renaming. */
   in_term: TyVar.t,
   id: Id.t,
+  /* Where the program writes the name: a written binder itself, and for one that
+     was inserted, the first place in the annotation it was inserted for
+     (IdTagged.place). None for a builtin. It is for showing the variable, and
+     says nothing of what it is. */
+  written_at: option(Id.t),
   kind,
   typ_kind: TypKind.t,
 };
@@ -321,6 +326,7 @@ let extend_alias =
       name,
       in_term: name,
       id,
+      written_at: IdTagged.place_of_id(id),
       kind: Singleton(ty),
       typ_kind,
     },
@@ -351,6 +357,23 @@ let newest_root =
     (~entry: entry => option('a), ctx: t, written: string): option('a) =>
   Maps.StringMap.find(names(ctx).roots, written)
   |> Option.bind(~f=List.find_map(_, ~f=entry));
+
+/* The type that would be read if [written] were displayed as a type
+   name by itself, even if a value of that name is newer. */
+let lookup_tvar_as_written = (ctx: t, written: string): option(TyVar.t) =>
+  newest_root(
+    ~entry=
+      fun
+      | TVarEntry({ name, _ })
+          when String.equal(TyVar.written(name), written) =>
+        Some(name)
+      | TVarEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
+    ctx,
+    written,
+  );
 
 /* What the root of a path may be, a name written as [written]: the newest type and
    the newest value of the name ([is_type] and [is_value] say which those are), the

@@ -110,7 +110,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     Mark.equal_member_not_found(nf1, nf2)
   | (ModuleMemberIsType(n1), ModuleMemberIsType(n2)) => String.equal(n1, n2)
   | (SigDuplicateMember(m1), SigDuplicateMember(m2)) => Sig.same_kind(m1, m2)
-  | (SigLetNotAName, SigLetNotAName) => true
   | (ModuleTypeMemberNotFound(mm1, nf1), ModuleTypeMemberNotFound(mm2, nf2)) =>
     TypExpectation.equal_module_member(mm1, mm2)
     && Mark.equal_member_not_found(nf1, nf2)
@@ -119,7 +118,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypWantModule({ name: n2, typ: t2 }),
     ) =>
     String.equal(n1, n2) && typ_equal(t1, t2)
-  | (TypFreePathRoot(n1), TypFreePathRoot(n2)) => String.equal(n1, n2)
   | (
       ModuleTypeMemberMismatch({ name: n1, expected: e1, actual: a1 }),
       ModuleTypeMemberMismatch({ name: n2, expected: e2, actual: a2 }),
@@ -131,6 +129,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
+  | (ExpectedSignatureName, ExpectedSignatureName) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
@@ -192,7 +191,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
-      SigLetNotAName |
       BadOperator(_) |
       BadLivelitModel(_) |
       BadTheorem(_) |
@@ -217,7 +215,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypWantProduct(_) |
       ModuleTypeMemberNotFound(_) |
       TypWantModule(_) |
-      TypFreePathRoot(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
@@ -228,6 +225,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      ExpectedSignatureName |
       ExpectedStringLiteral |
       IsMulti |
       DuplicateLabel(_) |
@@ -292,7 +290,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       switch (info) {
       | InfoTyp({
           user_term: { term: Var(x), _ },
-          marks: [TypFreeTypeVariable(_) | TypFreePathRoot(_), ..._],
+          marks: [TypFreeTypeVariable(_), ..._],
           _,
         }) => [
           x,

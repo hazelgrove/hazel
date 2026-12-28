@@ -59,7 +59,8 @@ let introduced = (before: string): (option(string), option(bool)) => {
       let* (zip, statics, _) = at_hole;
       let+ introduced =
         Introduce.introduce(Indicated.ci_of(zip, statics), zip);
-      let zip = Settle.go(~was=zip, introduced, ~root=Exp);
+      let zip =
+        Settle.go(~was=zip, ~merge_tokens=false, introduced, ~root=Exp);
       Printer.of_zipper(~holes="?", zip);
     },
     {
@@ -299,8 +300,8 @@ let tests =
               );
             check(
               option(exp),
-              "Duplicate labels should introduce single label",
-              Some(Exp.(tuple_entries([labeled("a", empty_hole())]))),
+              "An entry each, without the label",
+              Some(Exp.(tuple([empty_hole(), empty_hole()]))),
               introduce_expression(duplicate_prod),
             );
           },
@@ -310,6 +311,40 @@ let tests =
     (
       "Introduce.introduce.expression",
       [
+        test_case(
+          "Keep the space represented by a hole",
+          `Quick,
+          () => {
+            let z =
+              Test_Editing.mk_zipper("let f : Int -> Int = if true then¦else")
+              |> Test_Editing.perform(_, [Insert(" "), Introduce]);
+            let code = Haz3lcore.Printer.of_zipper(~holes="?", z);
+            check(
+              bool,
+              "space after then",
+              true,
+              String.is_substring(code, ~substring="then fun"),
+            );
+          },
+        ),
+        test_case(
+          "Function after a keyword",
+          `Quick,
+          () => {
+            let before = "let f : Int -> Int = let y = 1 in";
+            let z =
+              Test_Editing.perform(
+                Haz3lcore.Zipper.init(),
+                Test_Editing.string_to_ltr_actions(before) @ [Introduce],
+              );
+            check(
+              string,
+              "separate words",
+              before ++ " fun ? -> ?",
+              Haz3lcore.Printer.of_zipper(~holes="?", z),
+            );
+          },
+        ),
         test_case("Tuple", `Quick, () => {
           introduction_test(
             "let x : (Int, Int) =in x",

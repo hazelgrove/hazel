@@ -210,9 +210,9 @@ let note_tests = [
     [("n", a), ("m", inner), ("k", None)],
   ),
   notes_test(
-    "A label twice",
+    "A repeated label leaves the entries in position",
     "let (x=m, x=n) = (x=A, x=A.Inner) in",
-    [("m", None), ("n", None)],
+    [("m", a), ("n", inner)],
   ),
 ];
 

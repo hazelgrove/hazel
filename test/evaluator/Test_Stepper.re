@@ -1213,20 +1213,20 @@ m.two@<Int>(4)|},
              is not named there, as it would look like the derivation's. */
           (
             "let $x = $u in fun z -> of_alfa_exp $x + 1 end",
-            "fun z:(?) -> of_alfa_exp $u + 1 end",
+            "fun z:? -> of_alfa_exp $u + 1 end",
           ),
           (
             "let $x = y in fun z -> of_alfa_exp $x + 1 end",
-            "fun z:(?) -> of_alfa_exp Error: Abbreviation not found + 1 end",
+            "fun z:? -> of_alfa_exp Error: Abbreviation not found + 1 end",
           ),
           (
             "let $x = y in (fun z -> of_alfa_exp fun y -> $x end)",
-            "fun z:(?) -> of_alfa_exp fun y -> Error: Abbreviation not found end",
+            "fun z:? -> of_alfa_exp fun y -> Error: Abbreviation not found end",
           ),
           /* The stepper renames the inner `$x`. */
           (
             "let $x = of_alfa_exp 2 end in let $x = y in fun z -> of_alfa_exp $x + 1 end",
-            "fun z:(?) -> of_alfa_exp Error: Abbreviation not found + 1 end",
+            "fun z:? -> of_alfa_exp Error: Abbreviation not found + 1 end",
           ),
           (
             "let $x = y in (fun z -> of_alfa_exp $x + 1 end)(1)",

@@ -1,4 +1,7 @@
 exception Mismatch;
+/* Menhir's lexer and parser, which read text as the editor does or fail */
+let token: Lexing.lexbuf => MenhirParser.Parser.token;
+let parse_program: string => MenhirParser.AST.exp;
 let bail_note: ref(option(string));
 type tok = {
   gap: string,
@@ -23,6 +26,7 @@ type parsed = {
 let parsed_of_text:
   (
     ~materialize: materialize=?,
+    ~loading: bool=?,
     ~collect_refractors: bool=?,
     ~root: Sort.t,
     string

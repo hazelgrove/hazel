@@ -273,7 +273,12 @@ module LetPatternLabels = {
     marks(
       "A label twice in a pattern and its value is only that",
       "let (a=x, a=y) = (a=1, a=2) in x",
-      ["Duplicate label", "Duplicate label"],
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Duplicate label",
+        "Duplicate label",
+      ],
     ),
     /* 2782/F133: this stopped as it ran */
     marks(
@@ -1536,12 +1541,12 @@ let tests = (
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|(a="hello", a=3)|},
-          prod_entries([labeled("a", unknown(Internal))]),
+          prod([string(), int()]),
           FIError.(
             Exp.(
               parens(
                 tuple_entries([
-                  labeled("a", string("hello")),
+                  labeled(~label_ann=label_error, "a", string("hello")),
                   labeled(~label_ann=label_error, "a", int(3)),
                 ]),
               )
@@ -1789,13 +1794,17 @@ let tests = (
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|((a=1,a=2), 3)|},
-          prod([prod_entries([labeled("a", unknown(Internal))]), int()]),
+          prod([prod([int(), int()]), int()]),
           FIError.(
             Exp.(
               tuple([
                 parens(
                   tuple_entries([
-                    labeled("a", int(1)),
+                    labeled(
+                      ~label_ann=duplicate_a_label_exp_ann,
+                      "a",
+                      int(1),
+                    ),
                     labeled(
                       ~label_ann=duplicate_a_label_exp_ann,
                       "a",
@@ -1811,14 +1820,14 @@ let tests = (
       },
     ),
     test_case(
-      "Duplicate labels in patterns collapse duplicates",
+      "Duplicate labels in patterns count as none",
       `Quick,
       () => {
         let duplicate_a_label_pat_ann: option(issue) =
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|fun (a=a, a=b) -> 1|},
-          arrow(prod_entries([labeled("a", unknown(Internal))]), int()),
+          arrow(prod([unknown(Internal), unknown(Internal)]), int()),
           FIError.(
             Exp.(
               fn(
@@ -1826,6 +1835,7 @@ let tests = (
                   parens(
                     tuple_entries([
                       labeled(
+                        ~label_ann=duplicate_a_label_pat_ann,
                         "a",
                         var(
                           ~ann=Some(Warnings([Pat(UnusedVar("a"))])),
@@ -1859,15 +1869,15 @@ let tests = (
         let duplicate_a: option(issue) =
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
-          "(a=?) : (a=Int, a=String)",
+          "(?, ?) : (a=Int, a=String)",
           Typ.prod_entries([labeled("a", int()), labeled("a", string())]),
           FIError.(
             Exp.(
               asc(
-                tuple_entries([labeled("a", empty_hole())]),
+                tuple([empty_hole(), empty_hole()]),
                 Typ.(
                   prod_entries([
-                    labeled("a", int()),
+                    labeled(~label_ann=duplicate_a, "a", int()),
                     labeled(~label_ann=duplicate_a, "a", string()),
                   ])
                 ),
@@ -1896,7 +1906,7 @@ let tests = (
                 empty_hole(),
                 Typ.(
                   prod_entries([
-                    labeled("a", int()),
+                    labeled(~label_ann=duplicate_a, "a", int()),
                     labeled(~label_ann=duplicate_a, "a", string()),
                     Unlabeled(float()),
                   ])

@@ -42,7 +42,12 @@ type tvar_entry = {
      the name written; one in a term that elaboration made has the name statics
      gave it, or a renaming. */
   in_term: TyVar.t,
-  id: Id.t,
+  id: Util.Id.t,
+  /* Where the program writes the name: a written binder itself, and for one that
+     was inserted, the first place in the annotation it was inserted for
+     (IdTagged.place). None for a builtin. It is for showing the variable, and
+     says nothing of what it is. */
+  written_at: option(Util.Id.t),
   kind,
   typ_kind: TypKind.t,
 };
@@ -110,6 +115,7 @@ let retail: (~from: t, ~onto: t, t) => option(t);
 
 let lookup_tvar_entry: (t, TyVar.t) => option(tvar_entry);
 let lookup_tvar: (t, TyVar.t) => option(kind);
+let lookup_tvar_as_written: (t, string) => option(TyVar.t);
 let lookup_tvar_id: (t, TyVar.t) => option(Id.t);
 /* The kind of the type variable or alias NAME (`Type`, or an arrow kind
    for a type function). */

@@ -214,7 +214,7 @@ let render_exp_as_text = (exp: Language.Exp.t): string =>
 
 let arb_exp_roundtrip =
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=5,
     ~count=50,
     ~slow_cases=QCheck_Util.arb_exp_full(),
     "TextRoundtrip: parser-canonical exp text round-trips",
@@ -417,7 +417,8 @@ let check_fast_matches_slow = (text: string, fast: Zipper.t) =>
     )
   };
 
-let edited_grout_fast_case = (~name, ~keyword_sorts=true, typed) =>
+/* With [~fast=false] the fast parser leaves the text to the editor's. */
+let edited_grout_fast_case = (~name, ~keyword_sorts=true, ~fast=true, typed) =>
   test_case(
     name,
     `Quick,
@@ -435,7 +436,10 @@ let edited_grout_fast_case = (~name, ~keyword_sorts=true, typed) =>
           text,
         )
       ) {
-      | Error(why) => fail("persisted text bailed to the slow path: " ++ why)
+      | Error(why) when fast =>
+        fail("persisted text bailed to the slow path: " ++ why)
+      | Ok(_) when !fast => fail("no longer left to the editor")
+      | Error(_)
       | Ok(_) => ()
       };
       switch (
@@ -477,7 +481,12 @@ let edited_grout_cases = [
     ~name="exp: beside a keyword constructor",
     "let y = 1 in y Bool",
   ),
-  edited_grout_fast_case(~name="exp: after an ascription", "1 : Int y"),
+  /* What follows the hole is a type to the editor, a value to Menhir. */
+  edited_grout_fast_case(
+    ~name="exp: after an ascription",
+    ~fast=false,
+    "1 : Int y",
+  ),
   edited_grout_fast_case(~name="pat: let", "let x y = 1 in 2"),
   /* A hole typed right after a pattern's annotation is a TYPE-level
      hole, and the name after it a type variable: the reload must not

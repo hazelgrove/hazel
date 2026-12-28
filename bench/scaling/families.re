@@ -412,7 +412,17 @@ let _ = mk(%d, Leaf) in 0|},
     n,
   );
 
-let all: list(t) = [
+let typed_open = ((name, opening)): t => {
+  name: "typed open " ++ name,
+  text: n =>
+    opening ++ repeat(n, i => Printf.sprintf("let x = %s in\n", lit(i))),
+  edit_after: middle_lit,
+  largest: 256,
+  by_typing: true,
+  probed: false,
+};
+
+let editor_families: list(t) = [
   {
     name: "typed let chain",
     text: n => "let change=-5 in\n" ++ EditorWork.let_chain(n),
@@ -442,7 +452,7 @@ let all: list(t) = [
       ++ repeat(n, i => Printf.sprintf("| %d => %s\n", i, lit(i)))
       ++ "| _ => 0\nend",
     edit_after: middle_lit,
-    largest: 32,
+    largest: 64,
     by_typing: true,
     probed: false,
   },
@@ -661,8 +671,7 @@ let all: list(t) = [
     name: "nested proof types with types",
     text: nested_proof_types_with_types,
     edit_after: middle_lit,
-    /* Its slow parse (see `statics_only`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
     by_typing: false,
     probed: false,
   },
@@ -731,3 +740,23 @@ let all: list(t) = [
     probed: false,
   },
 ];
+
+/* Long chains exercise the checks at each ⧖ reduction in Menhir. */
+let hole_chain = (name, operand, prefix, suffix): t => {
+  name,
+  text: n =>
+    prefix ++ String.concat(" ⧖ ", List.init(n, _ => operand)) ++ suffix,
+  edit_after: _ => operand,
+  largest: 2048,
+  by_typing: false,
+  probed: false,
+};
+
+let menhir_only = [
+  hole_chain("expression holes", "1", "", ""),
+  hole_chain("pattern holes", "x", "let ", " = 1 in x"),
+  hole_chain("binder holes", "a", "typfun ", " -> 1"),
+];
+
+let all =
+  List.map(typed_open, EditorWork.open_forms) @ editor_families @ menhir_only;

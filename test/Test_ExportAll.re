@@ -392,9 +392,99 @@ let share_params_need_text = () => {
   );
 };
 
+let with_query = (query, f) => {
+  open Js_of_ocaml;
+  let href = Js.string("https://hazel.org/?" ++ query);
+  FakePage.with_props(
+    Js.Unsafe.get(FakePage.window, "location"),
+    [("href", Js.Unsafe.inject(href))],
+    f,
+  );
+};
+
+let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
+  let query =
+    ScratchMode.Update.share_params(pad)
+    |> List.filter_map(~f=((k, v)) =>
+         Option.map(v, ~f=value => (k, value))
+       )
+    |> Js_of_ocaml.Url.encode_arguments;
+  with_query(query, () => ScratchMode.integrate_share(~settings, model));
+};
+
+let share_roundtrip =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=200,
+    "a share link keeps all the text and reopens its scratchpad",
+    QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3)),
+    (((text, choices), lines)) => {
+      open Haz3lcore;
+      let text =
+        QCheck_Util.fuzz_whitespace(choices, text)
+        ++ String.make(lines, '\n');
+      let seg =
+        FastParse.of_text(~root=Exp, text)
+        |> Option.value_or_thunk(~default=() => QCheck.assume_fail());
+      let editor =
+        CellEditor.Model.mk(Editor.Model.mk(Zipper.unzip(seg), ~root=Exp));
+      let pad = ScratchMode.Scratchpad.mk_code(~name="Mine", ~editor, ());
+      let empty: ScratchMode.Model.t = {
+        current: 0,
+        scratchpads: [],
+      };
+      let opened = follow_share(pad, empty);
+      let received =
+        switch (List.nth_exn(opened.scratchpads, opened.current).kind) {
+        | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+        | Drv(_) => fail("expected code")
+        };
+      check(
+        string,
+        "shared text",
+        CellEditor.Model.to_string(editor),
+        received,
+      );
+      let own =
+        follow_share(
+          pad,
+          {
+            ...empty,
+            scratchpads: [pad],
+          },
+        );
+      check(
+        list(string),
+        "no copy",
+        ["Mine"],
+        ScratchMode.Model.scratchpad_names(own),
+      );
+      true;
+    },
+  );
+
+let truncated_share = () => {
+  let scratch = Editors.Store.load_scratch(~settings);
+  with_query("name=Bad&share=100%25", () => {
+    let loaded = ScratchMode.integrate_share(~settings, scratch);
+    check(
+      bool,
+      "no change to the scratchpads",
+      true,
+      phys_equal(scratch, loaded),
+    );
+  });
+};
+
 let tests = (
   "ExportAll",
-  [
+  share_roundtrip
+  @ [
+    test_case(
+      "a share link with invalid URL encoding is ignored",
+      `Quick,
+      truncated_share,
+    ),
     test_case(
       "derivation doc slides are exported before Documentation is opened",
       `Quick,

@@ -315,6 +315,9 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     switch (Typ.var_of(name)) {
     | Some(x) =>
       switch (Ctx.lookup_tvar(ctx, x)) {
+      /* An internal placeholder, e.g. a binder the typfun still
+         leaves blank, supplies no definition to write in its place. */
+      | Some(Singleton({ term: Unknown(Internal), _ })) => None
       | Some(Singleton(ty)) => Some(ty)
       | Some(Abstract | Called(_))
       | None => None
@@ -425,7 +428,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
       TypParamAp(go(fn), go(nameable_arg(~can_stay, ctx, ~of_=ty, arg)))
       |> rewrap;
     | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
-    | Prod(tys) => Prod(List.map(~f=TupleEntry.map_type(go), tys)) |> rewrap
+    | Prod(tys) => Prod(TupleEntry.map_types(go, tys)) |> rewrap
     | TypTuple(tys) => TypTuple(List.map(~f=go, tys)) |> rewrap
     | Sig(Closed(items)) =>
       Sig(Closed(closed_items(~fuel, ~definitions, scope, items))) |> rewrap
@@ -499,6 +502,7 @@ and closed_items =
         name,
         in_term: name,
         id,
+        written_at: IdTagged.place_of_id(id),
         kind,
         typ_kind: Type,
       },
@@ -587,8 +591,25 @@ let signatures_in = (ty: Typ.t): list(Typ.t) => {
   found^;
 };
 
+/* Types shown in one scope, e.g. all the rows of the context panel, can
+   share the search for other names. A signature shown in a type excludes
+   its own members from that search, so gets its own answer. */
+let definitions_by_scope:
+  Util.PhysMemo.t(list(Ctx.entry), list((Typ.t, IdTagged.IdTag.called))) =
+  Util.PhysMemo.create();
+
 let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let definitions = lazy(definitions_in(~within=signatures_in(ty), ctx));
+  let definitions =
+    lazy(
+      switch (signatures_in(ty)) {
+      | [] =>
+        Util.PhysMemo.find_or_add(
+          definitions_by_scope, Ctx.type_scope(ctx), ~compute=() =>
+          definitions_in(~within=[], ctx)
+        )
+      | within => definitions_in(~within, ctx)
+      }
+    );
   called(~definitions, new_scope(ctx), ty);
 };
 

@@ -46,7 +46,7 @@ let statics = term =>
 
 let parse_menhir = (s: string) => {
   MenhirParser.Conversion.Exp.of_menhir_ast(
-    MenhirParser.Interface.parse_program(s),
+    Haz3lcore.FastParse.parse_program(s),
   );
 };
 
@@ -757,6 +757,16 @@ let labels_in_example_tests =
         [Unlabeled(bool(false)), labeled("b", wild())],
       ),
       (
+        "a product after a missing Boolean",
+        "case (true, (a=1, b=2)) | (true, (_, _)) => () end",
+        [
+          Unlabeled(bool(false)),
+          Unlabeled(
+            tuple_entries([labeled("a", wild()), labeled("b", wild())]),
+          ),
+        ],
+      ),
+      (
         "an entry of type `?`",
         "fun x : (?, b=Bool) -> case x | (_, b=true) => () end",
         [Unlabeled(wild()), labeled("b", bool(false))],
@@ -1024,6 +1034,61 @@ let sint_in_int_column =
     "use SInt in fun x : (Int, Bool) -> case x | (1, false) => 1 | ((1 : ?), true) => 2 | (1, true) => 3 | _ => 4 end",
     false,
   );
+
+/* An arm that fits no value leaves the marks of the others as they are. */
+let foreign_ctr_redundancy_tests = {
+  let foreign = Coverage.Constraint.BigInt(Util.Bigint.of_int(1));
+  let marks = (name, arms, expected) =>
+    test_case(
+      "Redundant arms beside a constructor of another type: " ++ name,
+      `Quick,
+      () =>
+      check(
+        list(int),
+        name,
+        expected,
+        Coverage.check(
+          arms,
+          IdTagged.FreshGrammar.Typ.(prod([bool(), bool()])),
+        ).
+          redundant_rows
+        |> List.sort(~compare=Int.compare),
+      )
+    );
+  Coverage.Constraint.[
+    marks(
+      "after a wildcard",
+      [
+        Tuple([true_, Truth]),
+        Tuple([false_, Truth]),
+        Tuple([Truth, Truth]),
+        Tuple([foreign, Truth]),
+      ],
+      [2, 3],
+    ),
+    marks(
+      "before a hole",
+      [
+        Tuple([true_, Truth]),
+        Tuple([foreign, true_]),
+        Tuple([false_, Truth]),
+        Tuple([Hole(None), Truth]),
+      ],
+      [3],
+    ),
+    has_errors(
+      "Redundant wildcard after a literal of another type",
+      {|
+case (true, true)
+  | (true, _) => 1
+  | ((1 : ?), true) => 2
+  | (false, _) => 3
+  | {{{(_, _)}}} => 4
+end|},
+      [Marks([Redundant])],
+    ),
+  ];
+};
 
 let void_column_redundant =
   has_redundant_arm(
@@ -2057,7 +2122,24 @@ let tests = (
     nested_constructors_exhaustive,
     seen_ctrs_then_truth_exhaustive,
     multiple_holes_irredundant,
+    has_redundant_arm(
+      "A hole inside Graded leaves the third arm reachable",
+      {|type Exam = + Graded(Bool) + Missed in
+        case (Graded(true), true)
+        | (Graded(?), true) => 1
+        | (Graded(true), false) => 2
+        | (Graded(true), true) => 3 end|},
+      false,
+    ),
+    no_errors(
+      "Distinct tuples ascribed `?` in a Bool match",
+      "case true | ((1, 2) : ?) => 1 | ((1, 3) : ?) => 2 | _ => 3 end",
+    ),
     unknown_scrutinee_exhaustive,
+    no_errors(
+      "One constructor cannot exhaust an unknown type",
+      "fun x : ? -> case x | true => 1 | _ => 2 end",
+    ),
     unknown_scrutinee_redundant_vars,
     unknown_scrutinee_tuples_of_many_lengths,
     partially_unknown_scrutinee_inexhaustive,
@@ -2067,6 +2149,11 @@ let tests = (
     labeled_tuple_redundancy,
     labeled_tuple_additional_error,
     function_scrutinee,
+    inexhaustive_witnesses(
+      "A literal ascribed `?` leaves the function itself uncovered",
+      "case (fun x -> x) | (1 : ?) => () end",
+      [IdTagged.FreshGrammar.Pat.wild()],
+    ),
     type_function_scrutinee,
     fun_labeled_tuple,
     unknown_label_scrutinee_redundant,
@@ -2092,6 +2179,7 @@ let tests = (
   @ ctr_at_type_without_ctrs_tests
   @ foreign_ctr_tests
   @ foreign_ctr_no_row_tests
+  @ foreign_ctr_redundancy_tests
   @ literal_named_ctr_with_arg_tests
   @ [sint_in_int_column, void_column_redundant]
   @ exhaustive_column_tests

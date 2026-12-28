@@ -319,8 +319,12 @@ let bound_types =
           let name = TyVar.written(name);
           switch (expects, typ_kind) {
           | (AnyKindExpected, Unknown | Type | Arrow(_))
-          | (TypeExpected | ProductExpected, Unknown | Type) => suggest(name)
-          | (TypeExpected | ProductExpected, Arrow(_)) =>
+          | (
+              TypeExpected | ProductExpected | ProjectionExpected,
+              Unknown | Type,
+            ) =>
+            suggest(name)
+          | (TypeExpected | ProductExpected | ProjectionExpected, Arrow(_)) =>
             suggest(name ++ "(")
           /* A constructor goes here, and not a type. */
           | (

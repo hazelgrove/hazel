@@ -28,11 +28,11 @@ let fresh: term => t;
 let keep_inserted_cast: (~original: t, t) => t;
 let hole: list(TermBase.Any.t) => TermBase.Pat.term;
 let strip_wrappers: t => t;
-let without_types: t => t;
 let ctr_name: Grammar.pat_t('a) => option(Constructor.t);
 let cls_of_term: Grammar.pat_term('a) => cls;
+/* Strip parentheses, projectors and type annotations at the root. */
+let unannotated: t => t;
 let is_var: t => option(Var.t);
-let get_var: t => option(Var.t);
 let get_num_of_vars: t => option(int);
 /* The ids p's statics info is stored under: a tuple also owns its
    entries' `=` tiles, as it owns its commas */

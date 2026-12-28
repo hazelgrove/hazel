@@ -53,12 +53,24 @@ let at_least = (a: Typ.t, b: Typ.t): bool =>
   || is_meet(~held=false, Ctx.empty, a, b, a);
 let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
+/* A ? can leave the pattern in a different order from the value's type. */
+let in_pattern_order = (ps, tys) =>
+  TupleEntry.arrange(
+    ~place=TupleEntry.term_claim,
+    ~entry=Typ.label_claim,
+    ps,
+    tys,
+  );
+
 /* What the variables of a pattern are bound to, matched with a value of type
    [ty], as Ascriptions and PatternMatch do. */
-let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
+let rec bound =
+        (~written=(_, ty) => Some(ty), p: Pat.t, ty: found)
+        : list((Var.t, found)) => {
+  let bound = bound(~written);
   switch (p.term) {
   | Var(x) => [(x, ty)]
-  | Asc(p, ty) => bound(p, Some(ty))
+  | Asc(p, inner) => bound(p, written(ty, inner))
   | Parens(p)
   | Projector(_, p) => bound(p, ty)
   | Tuple(entries) =>
@@ -66,7 +78,14 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
     let tys =
       switch (Option.map(ty, ~f=head)) {
       | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
-        List.map(tys, ~f=entry => Some(TupleEntry.value(entry)))
+        /* An entry with another label than the value's never gets one. */
+        List.map2_exn(entries, in_pattern_order(entries, tys), ~f=(p, ty) =>
+          TupleEntry.may_line_up(
+            TupleEntry.term_claim(p),
+            Typ.label_claim(ty),
+          )
+            ? Some(TupleEntry.value(ty)) : None
+        )
       | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
       | _ => List.map(ps, ~f=_ => None)
       };
@@ -89,7 +108,8 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Atom(_)
   | Constructor(_)
   | LabelLit(_) => []
-  }
+  };
+}
 and element = (ty: found): found =>
   switch (Option.map(ty, ~f=head)) {
   | Some(List(ty)) => Some(ty)
@@ -133,7 +153,7 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
     let tys =
       switch (head(ty)) {
       | Prod(tys) when List.length(tys) == List.length(ps) =>
-        List.map(tys, ~f=TupleEntry.value)
+        List.map(in_pattern_order(ps, tys), ~f=TupleEntry.value)
       /* Only a tuple of as many entries says what each of these is. */
       | _ => List.map(ps, ~f=_ => unknown)
       };
@@ -359,24 +379,20 @@ let rec type_of =
       let def = go(def);
       type_of(~at, bound(p, def) @ env, body);
     | FixF(p, def, _) =>
-      /* It is bound to itself, so it is of the type written on its binder, or of
-         `?`, and its body is cast to that. */
-      let written = Some(cast_by(p, unknown));
-      let names = bound(p, written);
-      /* A type written on a name is the name's in the type of the whole too,
-         though the definition says more. */
-      List.iter2_exn(
-        names,
-        bound(Pat.without_types(p), written),
-        ~f=((_, own), (_, whole)) =>
-        switch (own, whole) {
-        | (Some(own), Some(whole)) when !agree(own, whole) =>
-          at(e, Types([own, whole]))
-        | (Some(_), _)
-        | (None, _) => ()
-        }
-      );
-      one([written, type_of(~at, names @ env, def)]);
+      /* `fix (p : T) -> def` is bound to itself, so it is of type T, or of `?`
+         where its binder says none. Its names are what the pattern p makes of
+         that, and its body is cast to it. */
+      let (unpack, whole) =
+        switch (p.term) {
+        | Asc(p, ty) => (p, ty)
+        /* Any other pattern has no type for the whole on it. */
+        | _ => (p, unknown)
+        };
+      let written = Some(whole);
+      let names = bound(unpack, written);
+      let def = type_of(~at, names @ env, def);
+      /* Where it gives no name to itself, only its body says what it is. */
+      List.is_empty(names) ? def : one([written, def]);
     /* It says what its parameter is, and has to cast its argument to that if
        it takes something of it. */
     | Fun(p, _, Some(ty), _)
@@ -638,10 +654,31 @@ let text = (e: Exp.t): string =>
   )
   |> EditingPrelude.print_seg;
 
+/* A known fault (lifted_value_under_poly): of a value that is put into a tuple
+   of one under a `poly` that the program does not write, statics records the type
+   of the whole. */
+let is_lifted_under_poly = (ty: Typ.t, recorded: Typ.t): bool =>
+  switch (recorded.term) {
+  | Poly(_, body) =>
+    switch (head(body)) {
+    | Prod([Labeled(_, _, value)]) => agree(ty, value)
+    /* no tuple of one */
+    | _ => false
+    }
+  /* no `poly` */
+  | _ => false
+  };
+
 /* The expressions of a program whose elaboration does not have the type that
    statics recorded, as text; without [exactly], or more. */
 let differing =
-    (~exactly=true, info_map: Statics.Map.t, elab: Exp.t): list(string) => {
+    (
+      ~exactly=true,
+      ~is_known_fault=is_lifted_under_poly,
+      info_map: Statics.Map.t,
+      elab: Exp.t,
+    )
+    : list(string) => {
   let said = Hashtbl.create((module Id));
   let differences = ref([]);
   /* Parts that should be of one type and are not are wrong whatever statics
@@ -683,7 +720,8 @@ let differing =
         | Some((e, ty)) =>
           let recorded = Typ.normalize(ctx, elab_syn_ty);
           if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
-              && Exp.fast_equal(e, elab_term)) {
+              && Exp.fast_equal(e, elab_term)
+              && !is_known_fault(ty, recorded)) {
             differences :=
               [
                 Printf.sprintf(
@@ -801,7 +839,11 @@ let payload_of = (scope, ty: typ, c): option(typ) =>
   | _ => None
   };
 
-let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
+/* The forms of an expression that are recursive functions */
+let recursive_forms = [34, 35, 36, 37];
+
+/* [form]: which one, of those below. */
+let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string => {
   let sub = (~scope=scope, ty) => expression(scope, ~fuel=fuel - 1, ty, rs);
   let sp = Printf.sprintf;
   let bind = (ty, body) => {
@@ -904,13 +946,10 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
     let rest = () => sub(like(ty, rs));
     let any = () =>
       pick([ty, Int, Bool, ...List.map(scope.vars, ~f=v => v.ty)], rs);
-    switch (below(38, rs)) {
+    switch (Option.value_or_thunk(form, ~default=() => below(38, rs))) {
     /* A recursive function, or two that call each other. The first argument
        counts the calls down, so that each comes to an end. */
-    | 34
-    | 35
-    | 36
-    | 37 =>
+    | n when List.mem(recursive_forms, n, ~equal=Int.equal) =>
       let f = fresh(scope);
       let g = f ++ "g";
       let result = pick([ty, Int], rs);
@@ -956,11 +995,54 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
         );
       };
       let typed = (f, ty) => sp("%s : %s", f, print(like(ty, rs)));
+      /* Up to three types on one binder, each around the last, and any of them
+         the one that says the least, or one that conflicts with the others */
+      let typed_often = (binder, ty: unit => typ) =>
+        Fn.apply_n_times(
+          ~n=below(4, rs),
+          binder => sp("(%s : %s)", binder, print(ty())),
+          binder,
+        );
+      let maybe = ty =>
+        switch (below(9, rs)) {
+        | 0
+        | 1
+        | 2 => Hole
+        | 3 => like(of_(any(), any()), rs)
+        | _ => like(ty, rs)
+        };
+      let labels = below(2, rs) == 0;
+      let single = below(2, rs) == 0;
+      /* One label on both functions, an error that no type has. Beside them
+         stands an entry without a label, which their order can be lost to. */
+      let doubled = !single && labels && below(3, rs) == 0;
+      /* It can have a label of its own, which the type lacks too. */
+      let label_beside = pick(["", "x="], rs);
+      let ty_beside = pick([Hole, Int], rs);
+      let pair = (~beside=f ++ "z", a, b) =>
+        doubled
+          ? sp("(y=%s, y=%s, %s%s)", a, b, label_beside, beside)
+          : labels ? sp("(x=%s, y=%s)", a, b) : sp("(%s, %s)", a, b);
+      let pair_ty = (a, b) =>
+        if (doubled) {
+          Tuple([(Unwritten, a), (Unwritten, b), (Unwritten, ty_beside)]);
+        } else if (labels) {
+          Tuple([(Name("x"), a), (Name("y"), b)]);
+        } else {
+          Tuple([(Unwritten, a), (Unwritten, b)]);
+        };
+      /* Behind a ?, the written order survives even when the outer type
+         (on the let or expected of the fix) has the opposite order. */
+      let reversed = !single && labels && !doubled && below(2, rs) == 0;
+      let outer = reversed ? " : " ++ print(pair_ty(Hole, Hole)) : "";
+      let (tf, tg) = (of_(t1, result), of_(t2, ty));
+      let any_pair_ty = () => pair_ty(maybe(tf), maybe(tg));
       let (binder, def, vars) =
-        if (below(2, rs) == 0) {
-          let ty = of_(t1, result);
+        if (single) {
+          let ty = tf;
           (
-            pick([f, typed(f, ty), sp("(%s)", typed(f, ty))], rs),
+            below(4, rs) == 0
+              ? typed(f, ty) : typed_often(f, () => maybe(ty)),
             fn(t1, result, ~calls=(f, t1, result)),
             [
               {
@@ -970,19 +1052,29 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
             ],
           );
         } else {
-          let (tf, tg) = (of_(t1, result), of_(t2, ty));
           (
-            pick(
-              [
-                sp("(%s, %s)", f, g),
-                sp("(%s, %s) : (%s, %s)", f, g, print(tf), print(tg)),
-                sp("(%s, %s)", typed(f, tf), g),
-                sp("((%s), %s)", typed(f, tf), typed(g, tg)),
-              ],
-              rs,
-            ),
-            sp(
-              "(%s, %s)",
+            switch (below(6, rs)) {
+            | _ when reversed =>
+              sp("((y=%s, x=(%s : %s)) : ?)", g, f, print(tf))
+            | 0 => sp("%s : %s", pair(f, g), print(any_pair_ty()))
+            | 1 => pair(typed(f, tf), g)
+            | 2 => sp("%s : ?", pair(f, g))
+            | _ =>
+              typed_often(
+                pair(
+                  typed_often(f, () => maybe(tf)),
+                  typed_often(g, () => maybe(tg)),
+                ),
+                () =>
+                if (below(3, rs) == 0) {
+                  Hole;
+                } else {
+                  any_pair_ty();
+                }
+              )
+            },
+            pair(
+              ~beside="0",
               fn(t1, result, ~calls=(g, t2, ty)),
               fn(t2, ty, ~calls=(f, t1, result)),
             ),
@@ -1023,7 +1115,45 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
                 ty,
               ),
             );
-      sp("(let %s = %s in %s)", binder, def, body);
+      let names = List.length(vars) == 1 ? f : pair(f, g);
+      /* A let whose definition does not fit its binder binds no name in it. */
+      switch (doubled ? 0 : below(3, rs)) {
+      /* The same by a `fix`, of which something may be expected */
+      | 0 =>
+        let expected =
+          switch (vars) {
+          | _ when reversed => outer
+          | _ when below(2, rs) == 0 => ""
+          | [v] => " : " ++ print(maybe(v.ty))
+          | [_, _] => " : " ++ print(any_pair_ty())
+          | _ => assert(false)
+          };
+        sp(
+          "(let %s%s = fix (%s) -> %s in %s)",
+          names,
+          expected,
+          binder,
+          def,
+          body,
+        );
+      | 1 when single =>
+        /* The result type comes only from inside the fold, or only from
+           the alias outside a partial annotation. */
+        let ty = print(of_(t1, result));
+        if (below(2, rs) == 0) {
+          sp("(let ^^fold((%s : %s)) : ? = %s in %s)", f, ty, def, body);
+        } else {
+          sp(
+            "(type F = %s in let ((%s : %s) : ?) : F = %s in %s)",
+            ty,
+            f,
+            print(of_(t1, Hole)),
+            def,
+            body,
+          );
+        };
+      | _ => sp("(let %s%s = %s in %s)", binder, outer, def, body)
+      };
     /* A constructor by a name, or taken for a function of another type, or given
        its arguments one by one. */
     | 20
@@ -1569,9 +1699,24 @@ let program = (~fuel, rs): string => {
   );
 };
 
-let holds = (src: string): bool => {
-  let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+let holds = (~closed=false, src: string): bool => {
+  /* Menhir alone does not materialize projectors. */
+  let exp =
+    String.is_substring(src, ~substring="^^fold")
+      ? AtOnce.exp(src)
+      : Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+  if (closed) {
+    Id.Map.iter(info_map, ~f=info =>
+      List.iter(
+        Info.marks_of(info),
+        ~f=
+          fun
+          | Mark.Free(name) => QCheck.Test.fail_report("unbound: " ++ name)
+          | _ => (),
+      )
+    );
+  };
   switch (differing(info_map, elab)) {
   | [first, ..._] => QCheck.Test.fail_report(first)
   | [] =>
@@ -1595,6 +1740,85 @@ let elaborations = (~speed_level, ~count, name) =>
       ),
       holds,
     ),
+  );
+
+/* Of the random programs, few have a recursive function, and fewer one with
+   types written at several depths of its binder. */
+let recursive_program = rs =>
+  expression(
+    ~form=pick(recursive_forms, rs),
+    {
+      defs: [],
+      vars: [],
+      polys: [],
+    },
+    ~fuel=1,
+    pick([Int, Bool, List(Int)], rs),
+    rs,
+  );
+
+let recursive_functions =
+  QuickAndSlow.law(
+    ~quick=14,
+    ~count=1000,
+    "a recursive function has all the types written on its binder",
+    QCheck.make(recursive_program, ~print=Fn.id),
+    holds(~closed=true),
+  );
+
+/* Shrunk from a random expression. The type of the binder has no label y, so
+   its entries were taken for others than those they were refined by. */
+let label_twice_in_fix =
+  Alcotest.(
+    test_case("a label twice on the binder of a fix", `Quick, () =>
+      List.iter(
+        [
+          "fix (y=false, y=_, 0, ?) -> ()",
+          "fix (y=(a : Int), y=b, c) -> ?",
+          "fix (c, y=(a : Int), y=b, d) -> (0, 1, 2, 3)",
+          "fix (y=a, y=(b : Int), y=(c : Bool), d) -> ?",
+          "(fix (x=a, y=b, y=c) -> (1, 2, 3)) : (Int, ?, Int)",
+          "(fix (x=_, x=(a : Bool), y=b) -> ?) : (?, ?, Bool)",
+        ],
+        ~f=src =>
+        check(bool, src, true, holds(src))
+      )
+    )
+  );
+
+/* No label is on two entries here, nor does any type have x. The two types put
+   it in different places, that of the `?`. The names get their types and their
+   places from the inner one, and the fixpoint is of the outer one. */
+let label_placed_twice =
+  Alcotest.(
+    test_case(
+      "two types on the binder of a fix place a label that they lack differently",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "(fix (((a, b, x=c) : ((Int -> Bool), ?, Int)) : (?, (Int -> Bool), Int)) -> (fun n -> if n < 1 then false else b(n - 1), fun n -> if n < 1 then true else a(n - 1), x=0)) : (?, ?, x=?)",
+          "let ((a, b, x=c) : ((Int -> Bool), ?, (Int -> Bool))) : (?, (Int -> Bool), (Int -> Bool)) = (fun n -> if n < 1 then false else b(n - 1), fun n -> if n < 1 then true else a(n - 1), fun n -> c(n)) in a(3)",
+        ],
+        ~f=src =>
+        check(bool, src, true, holds(src))
+      )
+    )
+  );
+
+let lifted_value_under_poly =
+  Test_Evaluator_Prelude.known_fault(
+    "a value put into a tuple of one under a poly has the type of the whole",
+    () => {
+      let exp =
+        Test_Statics_ParameterizedTypes.parse_menhir_exp(
+          "let v : (poly p -> (x=Int)) = 1 in v",
+        );
+      let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+      List.is_empty(
+        differing(~is_known_fault=(_, _) => false, info_map, elab),
+      );
+    },
   );
 
 /* The programs of the documentation have far more forms than those above. A
@@ -1791,6 +2015,9 @@ let tests = (
   "Statics.ElabTypes",
   [
     parameter_binding_nothing,
+    label_twice_in_fix,
+    label_placed_twice,
+    lifted_value_under_poly,
     missing_cast_in_fixpoint,
     label_from_the_type,
     label_not_known_yet,
@@ -1818,5 +2045,6 @@ let tests = (
       ~count=3000,
       "an elaboration has its type, more",
     ),
+    ...recursive_functions,
   ],
 );

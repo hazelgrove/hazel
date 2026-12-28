@@ -3,6 +3,11 @@
 if (typeof window === "undefined") {
   globalThis.window = globalThis;
 }
+// Url.Current captures the location object when the bundle loads.
+globalThis.location ??= {
+  href: "", protocol: "", hostname: "", port: "",
+  pathname: "", search: "", hash: "",
+};
 // An empty page. js_of_ocaml keeps `document` as it is when the test bundle
 // loads, so it has to exist by then for tests to build views that attach
 // listeners to it; a test that needs elements on the page puts them in.

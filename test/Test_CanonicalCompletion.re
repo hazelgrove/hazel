@@ -1830,6 +1830,31 @@ let tab_materialize_equiv_tests = [
    tile and moves nothing else. */
 let materialize_tests = [
   test_case(
+    "Closing a parenthesis leaves the module declaration open",
+    `Quick,
+    () => {
+      let seg = must_parse("({let x=1 let y=2}");
+      let tiles = Segment.incomplete_tiles_deep(seg);
+      let id = token =>
+        List.find_exn(tiles, ~f=(t: Tile.t) =>
+          String.equal(Tile.token(t, 0), token)
+        ).
+          id;
+      let closed =
+        CanonicalCompletion.materialize_one(~sort=Exp, seg, id("("))
+        |> Option.value_exn;
+      let remaining =
+        Segment.incomplete_tiles_deep(closed)
+        |> List.map(~f=(t: Tile.t) => t.id);
+      check(
+        bool,
+        "only the same let remains",
+        true,
+        List.equal(Id.equal, [id("let")], remaining),
+      );
+    },
+  ),
+  test_case(
     "materialize all commits the joint completion",
     `Quick,
     () => {

@@ -82,6 +82,9 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
+let place_of_name = (tp: t): option(Id.t) =>
+  IdTagged.place(unwrap_parens(tp));
+
 let binds_any_number = (tpat: t): bool =>
   switch (binders_of(tpat)) {
   | [tpat] => Option.is_none(tyvar_of_utpat(tpat))

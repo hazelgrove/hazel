@@ -43,6 +43,7 @@ let suites =
       Test_Form.tests,
       Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
+      Test_AbbreviateCuts.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_CardSyntax.tests,
@@ -81,8 +82,11 @@ let suites =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
+    @ [Test_ModulePrinting.tests]
+    @ [Test_Parentheses.tests]
     @ [Test_TyVar.tests]
     @ Test_ReadBack.tests
+    @ Test_ShownReadsBack.tests
     @ Test_Typ.tests
     @ Test_TypForms.tests
     @ Test_Mod.tests
@@ -122,6 +126,7 @@ let suites =
     @ Test_TextRoundtrip.tests
     @ Test_RoundtripFuzz.tests
     @ Test_TypingOrder.tests
+    @ Test_TypingJudge.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
     @ [Test_ProofHacks.tests]

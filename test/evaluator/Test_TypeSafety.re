@@ -1,47 +1,69 @@
-/* The central law of Hazel's types: a program without static errors and without
-   unknown types never gets stuck. It ends in a value of its type, and on the way
-   there each step keeps the type.
+/* Progress and preservation for complete programs, tested with random ones.
+   Complete is meant as in "Live Functional Programming with Typed Holes"
+   (POPL 2019): no static error, no hole and no `?`, neither as written, nor in
+   the elaboration, nor in the type of a builtin that the program uses. The
+   definitions stand under "The properties" below:
 
-   - The program: any that statics finds no error in, whether Programs drew it
-     so or an edit left it so. One with a hole, or with a type that is `?` as
-     written or as statics leaves it, is left out: a hole may well stop a run,
-     and a cast from `?` may fail while it runs, which is what they are for.
-   - Its type: what statics says of it. `Test_Statics_ElabTypes.type_of` reads the
-     type of an elaborated term, of a step and of a result alike, from what the
-     term itself says: a function names its parameter's type, a list that of its
-     elements, a constructor its own, and a module lists its members in order. The
-     type may be more precise than the program's, not less, and no part may be of
-     another type than its place takes. No cast may stand between two types that
-     cannot agree.
-   - A value: check ValueChecker, and also what it takes for done even when
-     stuck. A cast that stays must be callable. A partial application needs a
-     function and values for the arguments already given. A quotation must
-     have resolved its abbreviations. A function body has not run yet.
-   - Stuck: a result that is no value. So is what the evaluator, or the stepper
-     when it has no step left, stops at. Check the evaluator's samples too,
-     so a definition, argument or test that is later discarded still counts.
-     Probes see source expressions that ran, not administrative steps.
-     Each test must have given a Bool, which can be false.
-   - A step: what it gives is of the program's type and has no static error.
-     Looked at are the first ones and then some of them.
-   - Left out: an operator or a builtin that has no value for some arguments of
-     its type. `1 / 0`, `2 ** (-1)`, `int_of_string("a")` and
-     `string_sub("abc", 5, 9)` have no static error and are stuck. Programs draws
-     no such builtin, and division and powers only by a number that gives a
-     value, so the law is not of programs that have one.
-   - Left out: what the Known fault tests pin (see [has_known_fault]).
-   - A builtin such as `option_bind` has a `?` in its own type. That is not the
-     program's and excuses nothing.
-   - A program that has not ended after [evaluator_limit] steps says nothing. All
-     of Programs do end, but an edit can make a recursive call go on. The stepper
-     takes the first steps only.
-   - A program that names a builtin function is evaluated and not stepped:
-     a step can expose a library function's unelaborated body. */
+   - [is_complete]: which programs the law is about.
+   - [elaboration_keeps_type]: the elaborated program has the program's type.
+   - [preservation]: each step that is looked at (the first ten, then every
+     fifth, up to [max_steps]) keeps the type of the program and brings no
+     static error.
+   - [progress]: the evaluator ends in a value of the type; so does the stepper,
+     if it has no step left within [max_steps].
+   - [nothing_stuck_inside]: a value that is thrown away on the way, as before a
+     `;` or in a `test`, is not stuck either.
+   - After an edit: if the program is still complete, the same has to hold in the
+     evaluator; if it goes wrong, it must have an error. Edited programs are not
+     stepped.
+
+   Left out:
+   - All other programs. A hole may well stop a run, and a cast from `?` may
+     fail while it runs, which is what they are for.
+   - An operator or a builtin that has no value for some arguments of its type.
+     `1 / 0`, `2 ** (-1)`, `int_of_string("a")` and `string_sub("abc", 5, 9)`
+     have no static error and are stuck. Programs draws no such builtin, and
+     division and powers only by a number that gives a value.
+   - A program that has not ended after [evaluator_limit] steps. All of Programs
+     do end, but an edit can make a recursive call go on.
+   - The steps of a program that names a builtin function: a step can expose a
+     library function's unelaborated body. */
 open Language;
 module Types = Test_Statics_ElabTypes;
 
+/* ---- What the properties are made of ---- */
+
+/* Whether something holds of a term, or where and why it does not */
+type verdict =
+  | Holds
+  | Fails(problem)
+and problem = {
+  at: Exp.t,
+  why: string,
+};
+let fails = (at, why) =>
+  Fails({
+    at,
+    why,
+  });
+let (&&&) = (first, second) =>
+  switch (first) {
+  | Holds => second
+  | Fails(_) => first
+  };
+let rec all = (xs, ~f) =>
+  switch (xs) {
+  | [] => Holds
+  | [x, ...xs] =>
+    switch (f(x)) {
+    | Holds => all(xs, ~f)
+    | Fails(_) as failed => failed
+    }
+  };
+
 /* The type that a term has by what is in it, and what is wrong with its parts,
-   with nothing from statics */
+   with nothing from statics: a function names its parameter's type, a list that
+   of its elements, a constructor its own, and a module lists its members in order */
 type said = {
   typ: option(Typ.t),
   /* the first part that its own types do not allow */
@@ -92,15 +114,17 @@ let read = (e: Exp.t): said => {
   };
 };
 
-/* Why `e` is not of type `typ`, if it is not */
-let not_of_type = (e: Exp.t, typ: Typ.t): option(string) =>
+/* `e` is of type `typ` or a more precise one, each part of it is of the type
+   that its place takes, and no cast in it can only fail. */
+let has_type = (e: Exp.t, typ: Typ.t): verdict =>
   switch (read(e)) {
-  | { misfit: Some(why), _ } => Some(why)
-  | { typ: None, _ } => Some("it does not say its type")
+  | { misfit: Some(why), _ } => fails(e, why)
+  | { typ: None, _ } => fails(e, "it does not say its type")
   | { typ: Some(t), _ } =>
     Types.at_least(t, typ)
-      ? None
-      : Some(
+      ? Holds
+      : fails(
+          e,
           "it is of type "
           ++ Typ.pretty_print(t)
           ++ ", not "
@@ -129,24 +153,20 @@ let rec callable = fn =>
     }
   };
 
-type value_problem =
-  | Stuck_cast(Exp.t, Typ.t)
-  | Problem(string);
-
-/* Why `e` is not a value, if it is not */
-let not_a_value = (e: Exp.t): option(value_problem) => {
+/* `whole` is a value, and no cast, partial application or quotation in it is stuck. */
+let is_value = (whole: Exp.t): verdict => {
   /* ValueChecker considers even a stuck cast or partial application done.
      Check their parts too, including casts inside supplied arguments. */
-  let stuck = ref(None);
+  let stuck = ref(Holds);
   let f_exp = (continue, e: Exp.t) =>
     switch (e.term) {
     /* The body has not run. */
     | Fun(_)
     | TypFun(_)
     | FixF(_) => e
-    | Asc(operand, target)
+    | Asc(_)
         when !callable(e) && Option.is_none(Ascriptions.cast_constructor(e)) =>
-      stuck := Some(Stuck_cast(operand, target));
+      stuck := fails(whole, "a cast is stuck: " ++ Types.text(e));
       e;
     | DeferredAp(fn, args)
         when
@@ -160,27 +180,35 @@ let not_a_value = (e: Exp.t): option(value_problem) => {
                },
              ) =>
       stuck :=
-        Some(Problem("a partial application is stuck: " ++ Types.text(e)));
+        fails(whole, "a partial application is stuck: " ++ Types.text(e));
       e;
     | DrvQuote(drv, _) when !Types.check_quotes(drv) =>
-      stuck := Some(Problem("a quotation is stuck"));
+      stuck := fails(whole, "a quotation is stuck");
       e;
     /* Any other form is what its parts are. */
     | _ => continue(e)
     };
-  ignore(Exp.map_term(~f_exp, e));
-  ValueChecker.is_value(e) ? stuck^ : Some(Problem("it is not a value"));
+  ignore(Exp.map_term(~f_exp, whole));
+  ValueChecker.is_value(whole) ? stuck^ : fails(whole, "it is not a value");
 };
 
-/* What makes a program one that the law says nothing of. A hole, and a type that
-   is `?` as written or as statics leaves it: that of a parameter that nothing
-   says, or of an empty list. The `?` in the type of a builtin is not the
-   program's. */
-type unknown = {
+let has_static_error = (info_map: Statics.Map.t): bool =>
+  !List.is_empty(Statics.Map.error_ids(info_map));
+
+let has_no_static_error = (e: Exp.t): verdict => {
+  let (info_map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), e);
+  has_static_error(info_map) ? fails(e, "it has a static error") : Holds;
+};
+
+/* What makes a term incomplete: a hole, and a type that is `?` as written or as
+   statics leaves it, which is that of a parameter that nothing says, or of an
+   empty list. For the type of a builtin see [unknown_builtins]. */
+type gaps = {
   hole: bool,
   typ: bool,
 };
-let unknown = (e: Exp.t): unknown => {
+let gaps = (e: Exp.t): gaps => {
   let hole = ref(false);
   let typ = ref(false);
   let f_exp = (continue, e: Exp.t) => {
@@ -235,208 +263,191 @@ let unknown = (e: Exp.t): unknown => {
     typ: typ^,
   };
 };
+let has_hole = e => gaps(e).hole;
+let has_unknown_type = e => gaps(e).typ;
+
+/* The builtins with a `?` in their type that a program names, given its
+   elaboration. A name that the program defines itself is not free in it. */
+let unknown_builtins = (elab: Exp.t): list(Var.t) =>
+  List.filter(Exp.free_vars(elab), ~f=x =>
+    Option.exists(
+      Ctx.lookup_var(Builtins.ctx_init(None), x), ~f=(entry: Ctx.var_entry) =>
+      Typ.has_unknown(entry.typ)
+    )
+  );
+
+/* The evaluator records each return at a probe, including separate calls at the
+   same site: of source expressions that ran, not of administrative steps. */
+let samples = state =>
+  EvaluatorState.get_probes(state) |> Id.Map.data |> List.concat;
+let sample_is_value = (sample: Sample.t): verdict => {
+  /* As for the final result, close over the environment first. */
+  let value = Substitution.in_exp(Builtins.env_init, sample.value);
+  /* A partial application also samples its vacant argument slots and the tuple
+     containing them. Each supplied argument has its own probe. */
+  Programs.has_vacant_slot(value) ? Holds : is_value(value);
+};
+
+/* Each test steps to (), even when its body did not give a Bool.
+   A failing assertion in the same test can hide Indet in the joint status. */
+let test_runs = state =>
+  EvaluatorState.get_tests(state)
+  |> TestMap.to_list
+  |> List.concat_map(~f=snd);
+let test_gave_bool = (run: TestMap.instance_report): verdict =>
+  Poly.equal(run.status, Indet)
+    ? fails(run.exp, "a test did not give a Bool") : Holds;
+
+/* Puts the property's name before why it fails, and the term before the step. */
+let property = (~after_step_from=?, name, verdict) =>
+  switch (verdict) {
+  | Holds => Holds
+  | Fails(problem) =>
+    let step =
+      switch (after_step_from) {
+      | Some(e) => "after a step from\n" ++ Types.text(e) ++ "\n"
+      | None => ""
+      };
+    Fails({
+      ...problem,
+      why: name ++ ": " ++ step ++ problem.why,
+    });
+  };
+
+/* ---- The properties ---- */
+
+/* A program is complete if it has no static error, no hole and no `?`: neither as
+      written, nor in its elaboration, nor in the type of a builtin that it uses.
+   */
+let is_complete = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =>
+  !has_static_error(info_map)
+  && List.for_all([exp, elab], ~f=e =>
+       !has_hole(e) && !has_unknown_type(e)
+     )
+  && List.is_empty(unknown_builtins(elab));
+
+/* If a complete program has type `typ`, then so does its elaboration `elab`. */
+let elaboration_keeps_type = (elab: Exp.t, typ: Typ.t): verdict =>
+  property("elaboration keeps the type", has_type(elab, typ));
+
+/* If `e` has type `typ` and steps to `next`, then `next` has type `typ` and no
+   static error. */
+let preservation = (e: Exp.t, next: Exp.t, typ: Typ.t): verdict =>
+  property(
+    "preservation",
+    ~after_step_from=e,
+    has_type(next, typ) &&& has_no_static_error(next),
+  );
+
+/* If `e` has type `typ`, then it steps, or it is a value of type `typ`.
+   `next` is its step, passed in so that it is taken only once; the evaluator's
+   result has none. */
+let progress = (e: Exp.t, ~next: option(Exp.t), typ: Typ.t): verdict =>
+  switch (next) {
+  | Some(_) => Holds
+  | None => property("progress", is_value(e) &&& has_type(e, typ))
+  };
+
+/* What is thrown away on the way is not stuck either: whatever an expression of
+   the program gave is a value, and each test gave a Bool, which can be false. */
+let nothing_stuck_inside = (state: EvaluatorState.t): verdict =>
+  property(
+    "nothing stuck inside",
+    all(samples(state), ~f=sample_is_value)
+    &&& all(test_runs(state), ~f=test_gave_bool),
+  );
+
+/* ---- How they are tested ---- */
 
 type judged =
-  /* outside of the law */
+  /* not complete */
   | Marked
   | With_hole
   | With_unknown_type
-  | Known_fault
+  /* left out */
   | Too_long
   /* how many steps were looked at, and whether that is all */
   | Safe(int, bool)
   | Breaks(string);
 
-let errors = (info_map: Statics.Map.t): int =>
-  List.length(Statics.Map.error_ids(info_map));
-
-/* The two Option(?)s of option_bind lose the link between the callback
-   and the argument and result. Require the very cast that stuck to cross
-   the types that disagree at this call. */
-let option_bind_cast = (operand, target, arg, fn, expected) => {
-  let head = e => Option.map(read(e).typ, ~f=Types.head);
-  switch (read(operand).typ, head(arg), head(fn)) {
-  | (Some(actual), Some(Sum(opts)), Some(Arrow(input, output)))
-      when !Typ.is_consistent(Ctx.empty, actual, target) =>
-    switch (ConstructorMap.get_entry("Some", opts), Exp.ctr_name(operand)) {
-    | (Some(Some(payload)), _)
-        when Typ.fast_equal(actual, payload) && Typ.fast_equal(target, input) =>
-      true
-    | (_, Some("None")) =>
-      Typ.fast_equal(actual, output) && Typ.fast_equal(target, expected)
-    | _ => false
-    }
-  | _ => false
-  };
-};
-
-/* Only the known option_bind cast remains outside the law. */
-let has_known_fault = (~cast=?, info_map: Statics.Map.t, elab: Exp.t): bool => {
-  let found = ref(false);
-  let info = e => Statics.Map.lookup_exp(Exp.rep_id(e), info_map);
-  let in_elab = (continue, e: Exp.t) => {
-    switch (e.term) {
-    | Ap(
-        _,
-        { term: Var("option_bind"), _ },
-        { term: Tuple([Unlabeled(arg), Unlabeled(fn)]), _ },
-      ) =>
-      switch (cast, info(e)) {
-      | (Some((op, target)), Some({ ana, ctx, _ })) =>
-        if (option_bind_cast(op, target, arg, fn, Typ.normalize(ctx, ana))) {
-          found := true;
-        }
-      | _ => ()
-      }
-    /* No other form can have this fault. */
-    | _ => ()
-    };
-    continue(e);
-  };
-  ignore(Exp.map_term(~f_exp=in_elab, elab));
-  found^;
-};
-
 let evaluator_limit = 100_000;
-
-/* The evaluator already records each return at a probe, including separate
-   calls at the same site. As for the final result, close over the environment
-   before asking whether a sample is a value. */
-let stuck_sample = state =>
-  EvaluatorState.get_probes(state)
-  |> Id.Map.data
-  |> List.find_map(
-       ~f=
-         List.find_map(~f=(sample: Sample.t) => {
-           let value = Substitution.in_exp(Builtins.env_init, sample.value);
-           /* A partial application also samples its vacant argument slots and
-              the tuple containing them. Each supplied argument has its own probe. */
-           Programs.has_vacant_slot(value)
-             ? None : Option.map(not_a_value(value), ~f=why => (value, why));
-         }),
-     );
-
-/* Each test steps to (), even when its body did not give a Bool.
-   A failing assertion in the same test can hide Indet in the joint status. */
-let indeterminate_test = state =>
-  EvaluatorState.get_tests(state)
-  |> TestMap.to_list
-  |> List.find_map(~f=((_, instances)) =>
-       List.find_map(instances, ~f=(r: TestMap.instance_report) =>
-         Poly.equal(r.status, Indet) ? Some(r.exp) : None
-       )
-     );
 
 /* Which steps are looked at. A step that went wrong mostly shows in the next
    ones too, and to look costs far more than to step. */
 let is_looked_at = n => n < 10 || n mod 5 == 0;
 
-/* What the law says of a program that it is about */
+/* The properties of a complete program: of its elaboration, of the evaluator's
+   run and of the stepper's first steps */
 let run =
     (~max_steps: int, info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t)
     : judged => {
-  let breaks = (~cast=?, what, e, why) =>
-    has_known_fault(~cast?, info_map, elab)
-      ? Known_fault
-      : Breaks(Printf.sprintf("%s: %s\n%s", what, why, Types.text(e)));
   let typ = Test_Evaluator_Prelude.elaborated_type(info_map, exp);
-  let wrong_result = v =>
-    Option.first_some(
-      not_a_value(v),
-      Option.map(not_of_type(v, typ), ~f=why => Problem(why)),
-    );
-  let bad_value = (what, v, problem) =>
-    switch (problem) {
-    | Stuck_cast(op, ty) =>
-      breaks(
-        ~cast=(op, ty),
-        what,
-        v,
-        "a cast is stuck: " ++ Types.text(Exp.temp(Asc(op, ty))),
-      )
-    | Problem(why) => breaks(what, v, why)
-    };
+  let breaks = (where, { at, why }) =>
+    Breaks(Printf.sprintf("%s\n%s\n(%s)", why, Types.text(at), where));
   let rec steps = (n, e) =>
     if (n >= max_steps) {
       Safe(n, false);
     } else {
-      switch (Test_Evaluator_Prelude.single_step(e)) {
-      | None =>
-        switch (wrong_result(e)) {
-        | Some(why) => bad_value("where the stepper ends", e, why)
-        | None => Safe(n, true)
-        }
-      | Some(next) when !is_looked_at(n) => steps(n + 1, next)
-      | Some(next) =>
-        let (info_map, _) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
-        switch (not_of_type(next, typ)) {
-        | Some(why) => breaks("after a step", next, why)
-        | None when errors(info_map) > 0 =>
-          breaks("after a step", next, "it has a static error")
-        | None => steps(n + 1, next)
-        };
+      let next = Test_Evaluator_Prelude.single_step(e);
+      let verdict =
+        progress(e, ~next, typ)
+        &&& (
+          switch (next) {
+          | Some(next) when is_looked_at(n) => preservation(e, next, typ)
+          | Some(_)
+          | None => Holds
+          }
+        );
+      switch (verdict, next) {
+      | (Fails(problem), _) =>
+        breaks(Printf.sprintf("the stepper, after %d steps", n), problem)
+      | (Holds, Some(next)) => steps(n + 1, next)
+      | (Holds, None) => Safe(n, true)
       };
     };
-  switch (not_of_type(elab, typ)) {
-  | Some(why) => breaks("elaborated", elab, why)
-  | None =>
-    let eval_info =
-      Test_Evaluator_Prelude.eval_info_with_probes(
-        {
-          all: true,
-          own: [],
-        },
-        exp,
-        info_map,
-      );
-    switch (
-      Evaluator.evaluate_and_limit(
-        ~eval_info,
-        ~env=Builtins.env_init,
-        ~step_limit=evaluator_limit,
-        elab,
-      )
-    ) {
+  let evaluate = () =>
+    Evaluator.evaluate_and_limit(
+      ~eval_info=
+        Test_Evaluator_Prelude.eval_info_with_probes(
+          {
+            all: true,
+            own: [],
+          },
+          exp,
+          info_map,
+        ),
+      ~env=Builtins.env_init,
+      ~step_limit=evaluator_limit,
+      elab,
+    );
+  switch (elaboration_keeps_type(elab, typ)) {
+  | Fails(problem) => breaks("the elaboration", problem)
+  | Holds =>
+    switch (evaluate()) {
     | StepLimitExceeded => Too_long
-    | LimitedCompleted((v, state)) =>
+    | LimitedCompleted((result, state)) =>
       switch (
-        wrong_result(v),
-        stuck_sample(state),
-        indeterminate_test(state),
+        progress(result, ~next=None, typ) &&& nothing_stuck_inside(state)
       ) {
-      | (Some(why), _, _) => bad_value("the result", v, why)
-      | (None, Some((value, why)), _) => bad_value("at a probe", value, why)
-      | (None, None, Some(body)) =>
-        breaks("in a test", body, "it did not give a Bool")
+      | Fails(problem) => breaks("the evaluator", problem)
       /* The stepper can unfold a builtin into unelaborated code. */
-      | (None, None, None) when !List.is_empty(Exp.free_vars(elab)) =>
-        Safe(0, false)
-      | (None, None, None) => steps(0, elab)
+      | Holds when !List.is_empty(Exp.free_vars(elab)) => Safe(0, false)
+      | Holds => steps(0, elab)
       }
-    };
+    }
   };
 };
 
 let judge = (~max_steps: int, exp: Exp.t): judged => {
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
-  let unknown =
-    lazy({
-      let written = unknown(exp);
-      let left = unknown(elab);
-      {
-        hole: written.hole || left.hole,
-        typ: written.typ || left.typ,
-      };
-    });
-  if (errors(info_map) > 0) {
-    Marked;
-  } else if (Lazy.force(unknown).hole) {
-    With_hole;
-  } else if (Lazy.force(unknown).typ) {
-    With_unknown_type;
-  } else {
+  if (is_complete(info_map, exp, elab)) {
     run(~max_steps, info_map, exp, elab);
+  } else if (has_static_error(info_map)) {
+    Marked;
+  } else if (has_hole(exp) || has_hole(elab)) {
+    With_hole;
+  } else {
+    With_unknown_type;
   };
 };
 
@@ -507,7 +518,7 @@ let gen = (~size=Programs.running.size, ~edits: int, st): case => {
   };
 };
 
-/* What the law says of a program, which is stepped too, and of its edits. */
+/* Judges a program, which is stepped too, and its edits, which are not. */
 let judge_case = (~max_steps, { exp, edits }: case): (judged, list(judged)) => (
   judge(~max_steps, exp),
   List.map(
@@ -525,10 +536,7 @@ let judge_case = (~max_steps, { exp, edits }: case): (judged, list(judged)) => (
             Programs.show(edited),
           ),
         )
-      | (
-          Marked | With_hole | With_unknown_type | Known_fault | Too_long |
-          Safe(_)
-        ) as judged => judged
+      | (Marked | With_hole | With_unknown_type | Too_long | Safe(_)) as judged => judged
       };
     },
   ),
@@ -548,12 +556,10 @@ let law = {
   let tested = aim(~minimum=1, "with a test");
   let with_error = aim("with an error");
   let unknown = aim("with an unknown type or a hole");
-  let known_fault = aim("broken by a known fault");
   let too_long = aim("too long");
   let edited = aim(~minimum=50, "edits without an error compared");
   let marked = aim("edits with an error");
   let edited_unknown = aim("edits with an unknown type or a hole");
-  let edited_known_fault = aim("edits broken by a known fault");
   let edited_too_long = aim("edits too long");
   QuickAndSlow.law(
     ~quick=1,
@@ -568,15 +574,13 @@ let law = {
       tested,
       with_error,
       unknown,
-      known_fault,
       too_long,
       edited,
       marked,
       edited_unknown,
-      edited_known_fault,
       edited_too_long,
     ],
-    "A program without errors and unknown types never gets stuck",
+    "Progress and preservation for complete programs",
     QCheck.make(
       ~print=({ exp, _ }) => Programs.show(exp),
       ~shrink=
@@ -597,7 +601,6 @@ let law = {
       | Marked => reach(with_error)
       | With_hole
       | With_unknown_type => reach(unknown)
-      | Known_fault => reach(known_fault)
       | Too_long => reach(too_long)
       | Safe(_, is_all) =>
         let (_, elab) = StandaloneProgram.statics_and_elab(exp);
@@ -623,11 +626,10 @@ let law = {
         | Safe(_) => reach(edited)
         | With_hole
         | With_unknown_type => reach(edited_unknown)
-        | Known_fault => reach(edited_known_fault)
         | Too_long => reach(edited_too_long)
         }
       );
-      /* Do not spend the only quick draw on a program outside the law.
+      /* Do not spend the only quick draw on a program that is not complete.
          Check its edits first: an edit may have made it well typed. */
       switch (judged) {
       | Safe(_) => true
@@ -647,28 +649,39 @@ let holds_of = src =>
     | Marked
     | With_hole
     | With_unknown_type
-    | Known_fault
-    | Too_long => Alcotest.fail("the law says nothing of it")
+    | Too_long => Alcotest.fail("it is not complete, or left out")
     }
   );
 
+/* No static error and no hole, and yet no complete program: it names a builtin
+   with a `?` in its type. The other types are written, as `Some(1)` in an argument
+   of option_bind is `Some@<?>(1)`. */
+let names_unknown_builtin = src =>
+  Alcotest.test_case(
+    "Not complete: " ++ src,
+    `Quick,
+    () => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let (_, elab) = StandaloneProgram.statics_and_elab(exp);
+      Alcotest.(check(bool))(
+        "no other `?`",
+        false,
+        has_unknown_type(exp) || has_unknown_type(elab),
+      );
+      Alcotest.(check(bool))(
+        "a `?` in the type of a builtin",
+        true,
+        Poly.equal(judge(~max_steps=100, exp), With_unknown_type),
+      );
+    },
+  );
+
+/* A definition of the same name whose type is written in full, and a call */
+let own_option_bind = "let option_bind : (Option(Int), Int -> Option(Int)) -> Option(Int) = fun (o, f) -> case o | None => None | Some(x) => f(x) end";
+let bound_number = "case option_bind(Some(3), fun (x : Int) -> Some(x + 1)) | None => 0 | Some(y) => y end";
 /* The result of option_bind has an unknown payload type. Its caller can
    use the string as a number, a Bool or a function without a static error. */
 let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some("s") : Option(String))) | None => |};
-let option_bind_fault = (~known=false, name, src) =>
-  Test_Evaluator_Prelude.known_fault(name, () =>
-    switch (law_of(src)) {
-    | Marked
-    | Safe(_) => true
-    | Known_fault when known => false
-    | Breaks(_) when !known => false
-    | Breaks(why) => Alcotest.fail(why)
-    | With_hole
-    | With_unknown_type
-    | Known_fault
-    | Too_long => Alcotest.fail("the law says nothing of it")
-    }
-  );
 
 let tests = (
   "TypeSafety",
@@ -688,39 +701,45 @@ let tests = (
     holds_of(
       "(fun f : (Void -> Int) -> fun y : Void -> f(y) + 1)(fun x -> case x end)",
     ),
-    /* A punning let is not the known fault with module members. */
-    option_bind_fault(
-      "what the function given to option_bind returns",
+    /* These went wrong without an error when they counted as complete. */
+    names_unknown_builtin(
+      "case option_bind((Some(3) : Option(Int)), fun (x : Int) -> (Some(1) : Option(Int))) | None => true | Some(y) => y end",
+    ),
+    names_unknown_builtin(
       "let a = (a=1) in " ++ bound_string ++ "0 | Some(y) => y + 1 end",
     ),
-    option_bind_fault(
-      "a non-Boolean test body from option_bind",
-      bound_string ++ "() | Some(y) => test y end end",
-    ),
-    option_bind_fault(
-      "a discarded cast of a string to a function from option_bind",
+    names_unknown_builtin(bound_string ++ "() | Some(y) => test y end end"),
+    names_unknown_builtin(
       "let _ = "
       ++ bound_string
       ++ "(fun x : Int -> x) | Some(f) => (f : Int -> Int) end in 0",
     ),
-    option_bind_fault(
-      "a partial application of a string from option_bind",
+    names_unknown_builtin(
       bound_string
       ++ "(fun (x : Int, y : Int) -> x + y)(_, 1) | Some(f) => f(_, 1) end",
     ),
-    option_bind_fault(
-      "a partial application of a nullary constructor from option_bind",
+    names_unknown_builtin(
       "type T = + A + B(Int) in case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some(A) : Option(T))) | None => (fun (x : Int, y : Int) -> x)(_, 1) | Some(f) => f(_, 1) end",
     ),
-    option_bind_fault(
-      ~known=true,
-      "option_bind passes an Int to Some at Bool",
+    names_unknown_builtin(
       "option_bind((Some(0) : Option(Int)), Some@<Bool>)",
     ),
-    option_bind_fault(
-      ~known=true,
-      "option_bind returns None at Int where Float is expected",
+    names_unknown_builtin(
       "let x : Option(Float) = option_bind((Some(2) : Option(Int)), fun f : Int -> (None : Option(Int))) in x",
+    ),
+    /* These do not go wrong, but name such a builtin too. */
+    names_unknown_builtin(
+      "fun (x : Int) -> option_bind((Some(x) : Option(Int)), Some@<Int>)",
+    ),
+    names_unknown_builtin("(map : ([Int], (Int -> Int)) -> [Int])"),
+    /* A program's own function of the same name, also as a module's member */
+    holds_of(own_option_bind ++ " in " ++ bound_number),
+    holds_of(
+      "module M = { "
+      ++ own_option_bind
+      ++ "; let x = "
+      ++ bound_number
+      ++ " } in M.x",
     ),
     Test_Evaluator_Prelude.regression(
       "a parameter's type is retained outside of the module that has it",
@@ -730,7 +749,7 @@ let tests = (
             "(module M = { type T = Int } in fun x : M.T -> x + 1)(true)",
           )
           |> StandaloneProgram.statics_and_elab;
-        errors(info_map) > 0;
+        has_static_error(info_map);
       },
     ),
     Test_Evaluator_Prelude.regression(
@@ -747,7 +766,6 @@ let tests = (
     holds_of("let f = string_length in (f, 1)"),
     holds_of("let f = range in (f, 1)"),
     holds_of("range(1, _)"),
-    holds_of("(map : ([Int], (Int -> Int)) -> [Int])"),
     Alcotest.test_case(
       "holes in binders, signatures and quotations", `Quick, () =>
       List.iter(
@@ -764,9 +782,6 @@ let tests = (
           Poly.equal(law_of(src), With_hole),
         )
       )
-    ),
-    holds_of(
-      "fun (x : Int) -> option_bind((Some(x) : Option(Int)), Some@<Int>)",
     ),
     holds_of(
       {|let $e = of_alfa_exp 1 end in fun (y : Int) -> (string_length("a"), of_alfa_exp $e + 2 end)|},

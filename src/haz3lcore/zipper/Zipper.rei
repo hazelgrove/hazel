@@ -6,16 +6,33 @@ let zip: t => Segment.t;
 let unzip: (~direction: Util.Direction.t=?, Segment.t) => t;
 let caret_to_start: t => t;
 let refresh_ids: t => t;
+let hole_markers:
+  (~protect: Util.Id.t => bool, ~added: Util.Id.t => bool=?, unit) =>
+  (Piece.t => Piece.t, t => t);
+let has_manual: (t, Util.Id.t) => bool;
 let regrout: (Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
+let settle:
+  (
+    ~was: Segment.t,
+    ~settled: Segment.t=?,
+    ~root: Sort.t,
+    ~d: Util.Direction.t,
+    t
+  ) =>
+  t;
 let rescan: t => t;
+let clear_buffer: t => t;
 let clear_unparsed_buffer: t => t;
 let destroy_selection: t => t;
 let char_selection_offsets: t => (option(int), option(int));
 let has_char_selection: t => bool;
-let split_char_selection: t => (Segment.t, Segment.t, Segment.t);
-let normalize_char_selection: t => t;
+let place: (t, ~root: Sort.t) => Form.Expansion.place;
+let typed_piece: (~id: Util.Id.t, Token.t, t, ~root: Sort.t) => Piece.t;
+let split_char_selection:
+  (t, ~root: Sort.t) => (Segment.t, Segment.t, Segment.t);
+let normalize_char_selection: (t, ~root: Sort.t) => t;
 let normalize_and_destroy_selection: (t, ~root: Sort.t) => t;
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
 let replace_selection: (Util.Direction.t, Segment.t, t) => t;
@@ -40,6 +57,7 @@ let linebreak_on: (Util.Direction.t, neighbors) => bool;
 let do_until_linebreak: (t => option(t), Util.Direction.t, t) => option(t);
 let local_missing_shards: t => list(Tile.t);
 let missing_shards_hd: t => option(Tile.t);
+let next_delimiter: t => option(Token.t);
 let find_missing_shard: (Token.t, t) => option(Tile.t);
 /* These put a segment where the caret is, in place of what is selected. What is
  * around it is as it was until it is settled (Settle). */
@@ -60,9 +78,9 @@ let representative_piece: t => option((Piece.t, Util.Direction.t));
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token: t => option(string);
 /* Caret (and any selection) within one string or quoted label, where an
-   inserted linebreak would split the token. */
+   Enter makes a text box or does nothing. */
 let within_string_or_label: t => bool;
-/* Token-wise Home/End remains cheap on code; within multiline comments
+/* Token-wise Home/End remains cheap on code; within multiline tokens
    the caller steps by grapheme so internal line boundaries are reachable. */
 let do_until_text_linebreak:
   ((Util.Direction.t, t) => option(t), Util.Direction.t, t) => option(t);

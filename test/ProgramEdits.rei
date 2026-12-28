@@ -32,7 +32,7 @@ type edit =
   /* the name of a module's type replaced by what it stands for */
   | Spell_out(int)
   | Break_signature(int, string, bool)
-  /* a number replaced by 10, and whether it is one in a derivation term */
+  /* a number or pattern literal, and whether to edit a derivation term */
   | Number(int, bool)
   | Label(int, Label.term)
   /* a variable, and whether its uses are renamed too */

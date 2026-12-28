@@ -83,6 +83,18 @@ let unwrap: t('a) => ('a, 'b => Annotated.t('b, IdTag.t));
 let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
+
+/* A binder that statics puts in has an implicit id (Id.derive_implicit), and can
+   have a second: of the place where the program writes its name. That is the id
+   of another node, so it is not among the [own_ids], by which a node is found. */
+let own_ids: list(Util.Id.t) => list(Util.Id.t);
+
+/* Where the program writes the node: the place that an inserted one carries, and
+   any other itself. None if nowhere: for an inserted one without a place, and
+   for one with the temporary id. */
+let place: t('a) => option(Util.Id.t);
+/* The same for a node of which only the id is left. */
+let place_of_id: Util.Id.t => option(Util.Id.t);
 let replace_temp: t('a) => t('a);
 
 /* Whether a term has the temporary id, so is nowhere in the program. */

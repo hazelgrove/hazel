@@ -15,8 +15,13 @@ let seg_of_exp = (utility: utility, exp: Exp.t): (Segment.t, int) => {
   (seg, len_seg(utility, seg));
 };
 
-let show = (utility, available, exp) =>
-  Abbreviate.abbreviate_exp(~render=seg_of_exp(utility), ~available, exp);
+let show = (utility: utility, available, exp) =>
+  Abbreviate.abbreviate_exp(
+    ~show_implicit_quantifiers=utility.show_implicit_quantifiers,
+    ~render=seg_of_exp(utility),
+    ~available,
+    exp,
+  );
 
 let abbreviate = (utility, available, exp) => {
   let (e, _, w) = show(utility, available, exp);
@@ -56,7 +61,14 @@ let budget_for_width = (utility: utility, ~width: int, exp: Exp.t): int => {
 
 let wider_budget = (utility: utility, ~budget: int, exp: Exp.t): int => {
   let goal = width_at(utility, exp, budget) + 1;
-  let (_, full) = seg_of_exp(utility, Abbreviate.full_value(exp));
+  let (_, full) =
+    seg_of_exp(
+      utility,
+      Abbreviate.full_value(
+        ~show_implicit_quantifiers=utility.show_implicit_quantifiers,
+        exp,
+      ),
+    );
   /* Cross a boundary to a wider rendering. A cut number can keep one
      width over hundreds of budgets. */
   let short = b => width_at(utility, exp, b) < goal;

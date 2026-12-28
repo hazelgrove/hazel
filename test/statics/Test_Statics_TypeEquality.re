@@ -1588,10 +1588,17 @@ let tests = (
     ),
     compared(
       "an argument whose entry another takes the place of",
-      "type T(a) = + N(((x=a) ... (x=Int)).x) + C((x=a, x=Int, y=Int)) + D((x=a) ... (x=Bool)) + E(T(a)) in",
+      "type T(a) = + N(((x=a) ... (x=Int)).x) + D((x=a) ... (x=Bool)) + E(T(a)) in",
       "T(Int)",
       "T(Bool)",
       true,
+    ),
+    compared(
+      "an argument in one of two entries with the same label",
+      "type T(a) = + C((x=a, x=Int, y=Int)) + E(T(a)) in",
+      "T(Int)",
+      "T(Bool)",
+      false,
     ),
     compared(
       "an argument beside such an entry",

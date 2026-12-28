@@ -68,8 +68,6 @@ type t =
   | ModuleMemberIsType(Var.t)
   /* A signature declares this member again; on the later item. */
   | SigDuplicateMember(Sig.member)
-  /* A signature `let` whose pattern is not a name. */
-  | SigLetNotAName
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
   | BadTheorem(Typ.t)
@@ -80,8 +78,7 @@ type t =
   | ExpectationMismatch({
       ana: Typ.t,
       syn: Typ.t,
-      /* How many entries the marked tuple is written with, if it is one:
-         syn leaves out those that repeat a label. */
+      /* How many entries the marked tuple is written with, if it is one */
       written_size: option(int),
     })
   | ModuleTypeMemberMismatch({
@@ -145,8 +142,6 @@ type t =
       name: Var.t,
       typ: Typ.t,
     })
-  /* `N.T` where nothing named N is bound. */
-  | TypFreePathRoot(Var.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -158,6 +153,7 @@ type t =
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)

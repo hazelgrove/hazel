@@ -1,12 +1,4 @@
-/* A message the cursor inspector also shows, as parts: printed to a string
-   here, rendered to a view there. */
-type part =
-  | Text(string)
-  | Code(string)
-  | Label(string)
-  /* the name of a module's member */
-  | Member(string)
-  | Type(Language.Typ.t);
+type part = Language.Message.part;
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts:
   (string, Language.Mark.member_not_found) => list(part);
@@ -28,26 +20,25 @@ let dot_requires_module_or_tuple_parts: list(part);
 let free_path_root_parts: string => list(part);
 /* For a name no type has: a module's says that it is one. */
 let free_type_parts: (~ctx: Language.Ctx.t, string) => option(list(part));
-let sig_let_not_a_name: string;
-let sig_not_an_item: string;
+let sig_mark_string: Language.Mark.t => string;
 let want_module_parts: (string, Language.Typ.t) => list(part);
-let want_product_parts: Language.Typ.t => list(part);
+let want_product_parts: (~projection: bool, Language.Typ.t) => list(part);
 let module_member_is_type_parts: string => list(part);
 let compare_fun_parts: Language.Mark.compare_fun => list(part);
 module Print: {
   let seg: (~holes: string, Segment.t) => string;
   let settings: ExpToSegment.Settings.t;
   let term: Language.Any.t => string;
+  /* Whether two of these types, shown together in the ctx, are different but
+     would have the same text without the outermost `poly`s that nobody wrote, or
+     without any: they take another number of type arguments, or in another order.
+     All are shown with their `poly`s then. */
+  let reads_alike: (Language.Ctx.t, list(Language.Typ.t)) => bool;
   let typ_among:
-    (
-      Language.Typ.t =>
-      (Language.Typ.t, Language.Id.Map.t(Language.Typ.shown_var)),
-      Language.Typ.t
-    ) =>
-    string;
-  /* The type as it is called where [ctx] is in scope (see Naming). */
-  let typ: (~ctx: Language.Ctx.t, Language.Typ.t) => string;
+    (Language.Ctx.t, list(Language.Typ.t), Language.Typ.t) => string;
+  let typ: Language.Typ.t => string;
 };
+let string_of_parts: (Language.Ctx.t, list(Language.Message.part)) => string;
 let string_of_marks: (Language.Info.t, list(Language.Mark.t)) => string;
 let term_string_of: Language.Info.t => string;
 let all: Language.Statics.Map.t => list(string);

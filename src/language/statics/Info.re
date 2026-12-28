@@ -386,6 +386,17 @@ let ctx_of: t => Ctx.t =
   | InfoLabel({ ctx, _ })
   | Secondary({ ctx, _ }) => ctx;
 
+/* Statics puts the marks of a term on the term, and with them those of the
+   implicit `typfun` around it, which has nothing but a mismatch with [ana]. */
+let ctx_of_mark = ({ ctx, typ_ctx, ana, _ }: exp, m: Mark.t): Ctx.t =>
+  switch (m) {
+  | ExpectationMismatch({ ana: expected, _ })
+      when !phys_equal(ctx, typ_ctx) && Typ.fast_equal(expected, ana) => typ_ctx
+  /* The implicit `typfun` is a node of its own that only its type is checked of:
+     whatever else is marked, now or later, is marked on what is written. */
+  | _ => ctx
+  };
+
 let typ_ctx_of = (info: t): Ctx.t =>
   switch (info) {
   | InfoExp({ typ_ctx, _ }) => typ_ctx
@@ -402,7 +413,7 @@ let typ_ctx_of = (info: t): Ctx.t =>
 
 /* Replace every ctx an info holds, including those of the pre-labeled
    infos kept for label inference. None from F means the info cannot be
-   mapped, and so neither can the whole. InfoDrv holds no ctx. */
+   mapped, and so neither can the whole. */
 let map_label_inference_ctx =
     (go: 'a => option('a), li: option(label_inference('a)))
     : option(option(label_inference('a))) =>
@@ -447,7 +458,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
   let exp = map_exp_ctx(f);
   let pat = map_pat_ctx(f);
   switch (info) {
-  | InfoDrv(_) => Some(info)
+  | InfoDrv(i) =>
+    let+ ctx = f(i.ctx);
+    InfoDrv({
+      ...i,
+      ctx,
+    });
   | InfoExp(i) =>
     let+ i = exp(i);
     InfoExp(i);
@@ -657,7 +673,8 @@ let typ_is_constructor_expected = t =>
   | {
       expects:
         TypExpectation.TypeExpected | TypExpectation.AnyKindExpected |
-        TypExpectation.ProductExpected,
+        TypExpectation.ProductExpected |
+        TypExpectation.ProjectionExpected,
       _,
     } =>
     false
@@ -716,7 +733,7 @@ let get_binding_site = (info: t): option(Id.t) => {
      name, as statics reads it: a module is a value. */
   | InfoTyp({
       user_term: { term: Var(name), _ },
-      expects: ProductExpected,
+      expects: ProjectionExpected,
       ctx,
       _,
     }) =>

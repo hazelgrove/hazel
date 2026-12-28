@@ -105,7 +105,7 @@ let of_exp_tests = {
           let (exp, _) =
             MenhirParser.Conversion.Exp.get_indicated_ids(
               MenhirParser.Conversion.Exp.of_menhir_ast(
-                MenhirParser.Interface.parse_program("{ let x = 1; x + 1 }"),
+                Haz3lcore.FastParse.parse_program("{ let x = 1; x + 1 }"),
               ),
             );
           let item_and_exp_ids =

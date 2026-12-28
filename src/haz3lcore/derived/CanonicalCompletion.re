@@ -484,9 +484,15 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
           let slot_lo = lo + j;
           switch (plan) {
           | Some((m, left, _, _)) when slot_lo == m - 1 => left
-          /* It was molded for the slot that it is taken out of. */
+          /* Read a moved expression in its new slot, as inserting the missing
+             delimiter does. In `let:B {let=}in` the braces now hold module
+             definitions, so even what the inner `let` opens changes. In a
+             type, keep the signature items of `type T { let x; let y } in 1`. */
           | Some((m, _, right, _)) when slot_lo == m =>
-            Segment.remold(right, Mold.child_sort(Tile.mold(t), m))
+            let sort = Mold.child_sort(Tile.mold(t), m);
+            Sort.equal(sort, Exp)
+              ? Segment.settle(~was=[], right, sort)
+              : Segment.remold(right, sort);
           | _ =>
             switch (index_in_shards(slot_lo)) {
             | Some(k) when k < List.length(t.children) =>
@@ -1175,16 +1181,17 @@ let partition_segment =
          leave suggested indentation between the two breaks. */
       | Some(_)
           when
-            (absorb_empty_lines || List.is_empty(spaces))
-            && Option.value_map(
-                 List.hd(after_spaces),
-                 ~default=false,
-                 ~f=Piece.is_linebreak,
-               ) =>
-        let current = List.rev([p, ...acc]);
+            Option.value_map(
+              List.hd(after_spaces),
+              ~default=false,
+              ~f=Piece.is_linebreak,
+            ) =>
+        /* Multiline closers anchor at the end of the blank line's
+           indentation. Keep it with the form that owns the closer. */
+        let current = List.rev_append([p, ...acc], spaces);
         go(
           [(current, List.rev(incomplete_acc)), ...parts],
-          rest,
+          after_spaces,
           [],
           [],
           0,
@@ -1900,10 +1907,10 @@ let verify_holes =
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (seg: Segment.t): Segment.t => {
+let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
   let ((_, changed), items) =
     List.fold_map(
-      seg, ~init=(false, false), ~f=((at_item, changed), p: Piece.t) =>
+      seg, ~init=(after_gap, false), ~f=((at_item, changed), p: Piece.t) =>
       switch (p) {
       | Secondary(_) => ((at_item, changed), p)
       | Grout(g) => ((Poly.equal(g.shape, Concave), changed), p)
@@ -1911,12 +1918,15 @@ let module_items = (seg: Segment.t): Segment.t => {
       | Tile(t)
           when
             at_item
+            && Option.for_all(only_tile, ~f=Id.equal(t.id))
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
-        switch (Form.Expansion.try_get(Mod, Tile.token(t, 0))) {
-        | Some((label, _)) =>
-          let (form, sort) = Form.classify_label(Mod, label);
+        let (label, _) = Form.Expansion.get(sort, Tile.token(t, 0));
+        /* A signature's let or module is one token. Never discard an
+           equals sign that was already typed along with the opener. */
+        if (Tile.r_shard(t) < List.length(label)) {
+          let (form, sort) = Form.classify_label(sort, label);
           (
             (false, true),
             Piece.Tile({
@@ -1925,13 +1935,35 @@ let module_items = (seg: Segment.t): Segment.t => {
               sort,
             }),
           );
-        | None => ((false, changed), p)
-        }
+        } else {
+          ((false, changed), p);
+        };
       | Tile(_)
       | Projector(_) => ((false, changed), p)
       }
     );
-  changed ? Segment.remold(items, Mod) : seg;
+  after_gap || changed ? Segment.remold(items, sort) : seg;
+};
+
+/* After a missing semicolon, a type or pattern can have taken the
+   following item as its own (even the word module as a type name).
+   Remold each run at its own sort before completion regrouts it. */
+let item_lines = (~only_tile, sort, seg: Segment.t) => {
+  let first = module_items(~only_tile, ~sort, ~after_gap=false);
+  if (!List.exists(seg, ~f=Piece.is_grout)) {
+    first(seg);
+  } else {
+    let pieces = Array.of_list(seg);
+    let split = (i, p) =>
+      Segment.is_item_gap(pieces, i) ? Either.Second(p) : Either.First(p);
+    let (lines, gaps) = Util.Aba.split(Fn.id, List.mapi(seg, ~f=split));
+    let (head, tail) = Util.ListUtil.split_first(lines);
+    let rest =
+      List.map2_exn(gaps, tail, ~f=(gap, line) =>
+        [gap, ...module_items(~only_tile, ~sort, ~after_gap=true, line)]
+      );
+    first(head) @ List.concat(rest);
+  };
 };
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
@@ -2165,7 +2197,7 @@ let rec complete_segment =
              @ middle_insertions(chosen)
              @ wrap_ins;
            /* aggregate-append viz anchor: the partition's last piece (the
-              trailing linebreak for blank-line partitions) */
+              linebreak or its indentation for blank-line partitions) */
            let aggregate_anchor = List.last(subseg);
            let wrap_inserts =
              wraps
@@ -2252,7 +2284,9 @@ let rec complete_segment =
       |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), _);
 
     /* Reassemble to combine same-ID shards; settle to get correct
-       molds. Must recurse: an opener splice can capture
+       molds. The tokens stay as they are: read again where a sort is new,
+       the delimiters that the code lacks would become words of it, as the
+       `->` of `1 : (a > (rec`. Must recurse: an opener splice can capture
        still-unmerged shard pairs inside a fresh tile's child, which a
        top-level pass never revisits. */
     let rec deep_reassemble = (seg: Segment.t): Segment.t =>
@@ -2269,7 +2303,12 @@ let rec complete_segment =
            }
          );
     let reassembled =
-      Segment.settle(~was=seg, deep_reassemble(regrouted), sort);
+      Segment.settle(
+        ~was=seg,
+        ~keep_tokens=true,
+        deep_reassemble(regrouted),
+        sort,
+      );
 
     /* Regrout again: remold may have changed shapes */
     let completed_seg =
@@ -2431,7 +2470,9 @@ and complete_segment_deep =
     )
     : completion_result => {
   let seg = Segment.take_back(seg);
-  let seg = Sort.equal(sort, Mod) ? module_items(seg) : seg;
+  let seg =
+    Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
+      ? item_lines(~only_tile, sort, seg) : seg;
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>

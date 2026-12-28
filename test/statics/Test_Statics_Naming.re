@@ -251,7 +251,7 @@ let one_line = (s: string): string =>
 
 /* [ty] as a message shows it where [ctx] is in scope. */
 let shown = (ctx: Ctx.t, ty: Typ.t): string =>
-  Haz3lcore.ErrorPrint.Print.typ(~ctx, ty) |> one_line;
+  Haz3lcore.ErrorPrint.Print.typ_among(ctx, [ty], ty) |> one_line;
 
 /* The type of `it` in [source], as it is, and written out. */
 let shows = (name, source, expected) =>
@@ -292,7 +292,7 @@ let shown_tests = [
   shows(
     "A name under an implicit `poly`",
     "type Age = Int in let it : a -> Age = fun x -> 1 in it",
-    "poly a -> a -> Age",
+    "a -> Age",
   ),
   shows_hidden(
     "A name under an implicit `poly` that is hidden",
@@ -642,7 +642,7 @@ let result_tests = [
   results(
     "A builtin type",
     "type T = Int in fun (x : Option(T)) -> x",
-    "fun (x:(Option(Int))):(Option(Int)) -> x",
+    "fun (x:Option(Int)):Option(Int) -> x",
   ),
   results(
     "A builtin type inside a type function that binds its name",
@@ -1257,7 +1257,7 @@ let laws =
           );
         let as_written =
           TyVar_Util.typ_as_written(ty)
-          |> Haz3lcore.ErrorPrint.Print.typ(~ctx=Ctx.empty)
+          |> Haz3lcore.ErrorPrint.Print.typ
           |> one_line;
         same("as it is", shown(ctx, ty), as_written)
         && same(
@@ -1536,6 +1536,7 @@ let with_unnameable = (ctx: Ctx.t, ty: Typ.t): Ctx.t =>
                   x,
                 ),
               in_term: written,
+              written_at: None,
               id: Id.mk(),
               kind: Singleton(Typ.temp(Var(x))),
               typ_kind: Unknown,

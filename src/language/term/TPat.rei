@@ -20,6 +20,8 @@ let temp: term => t;
 /* The pattern with every type variable restored to its written name. */
 let to_written: t => t;
 
+let place_of_name: t => option(Id.t);
+
 /* Whether a binder list does not say how many it binds. A hole alone, as in
    `poly ? -> …`, is a list not yet written: it stands for any binders, one or
    more, and names none. In `poly ?, ? -> …` each stands for one. Whatever

@@ -27,6 +27,9 @@ type t =
      piling spurious kind-Type marks on every `TypAbs` node of a
      curried alias body or every partial `TypParamAp`. */
   | AnyKindExpected
+  /* Either operand of a tuple extension must itself be a tuple type. */
   | ProductExpected
+  /* The left of a dot may instead name a module or signature. */
+  | ProjectionExpected
   | ConstructorExpected(status_variant, Typ.t)
   | VariantExpected(status_variant, Typ.t);

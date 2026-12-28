@@ -120,30 +120,37 @@ let edit_law =
         ProgramEdits.probes_of(exp, probing),
         exp,
       );
-      if (List.exists(edited, ~f=e =>
-            !Exp.fast_equal_with_annotations(e, exp)
-          )) {
-        QuickAndSlow.reach(changed);
-      };
       let states = ref([]);
+      let on_compared = (before, exp, elab, state) => {
+        let edited = !Exp.fast_equal_with_annotations(before, exp);
+        states := [(edited, exp, elab, state), ...states^];
+      };
       check_runs(
         ~check_entries,
-        ~on_compared=state => states := [state, ...states^],
+        ~on_compared,
         ~require_comparison,
         ~may_diverge=true,
         [run(before, exp), ...List.map(edited, ~f=run(after))],
       );
-      let reach_if = (aim, is_reached: EvaluatorState.t => bool) =>
+      let reach_if = (aim, is_reached) =>
         if (List.exists(states^, ~f=is_reached)) {
           QuickAndSlow.reach(aim);
         };
-      let has_test = (is_one: list(TestMap.instance_report) => bool, state) =>
+      let has_test =
+          (is_one: list(TestMap.instance_report) => bool, (_, _, _, state)) =>
         List.exists(
           TestMap.to_list(EvaluatorState.get_tests(state)),
           ~f=((_, reports)) =>
           is_one(reports)
         );
-      reach_if(reused, state => !Id.Map.is_empty(state.incr_eval.reused));
+      reach_if(changed, ((edited, _, _, _)) => edited);
+      reach_if(reused, ((edited, _, _, state)) =>
+        edited && !Id.Map.is_empty(state.incr_eval.reused)
+      );
+      reach_if(no_rules, ((_, exp, _, _)) => Programs.has_empty_case(exp));
+      reach_if(left_out, ((_, _, elab, _)) =>
+        Test_ImplicitQuantificationLaws.inserts(elab)
+      );
       reach_if(tested, has_test(_ => true));
       reach_if(
         hinted,
@@ -154,14 +161,6 @@ let edit_law =
         ),
       );
       reach_if(repeated, has_test(reports => List.length(reports) > 1));
-      if (Programs.has_empty_case(exp)) {
-        QuickAndSlow.reach(no_rules);
-      };
-      if (Test_ImplicitQuantificationLaws.inserts(
-            snd(StandaloneProgram.statics_and_elab(exp)),
-          )) {
-        QuickAndSlow.reach(left_out);
-      };
       true;
     },
   );
@@ -208,9 +207,25 @@ let test_other_term_at_id = () =>
     },
   );
 
-/* What evaluation makes has no id of its own, and is not to be taken for the
-   `case`, which had the same one. */
+/* Check both defences independently. An empty case has no rule ids,
+   and a temporary term must never have a cache entry. */
 let test_case_without_arms = () => {
+  let check = Alcotest.check(Alcotest.bool);
+  let empty = AtOnce.exp("case v end");
+  let invalid = List.mem(IdTagged.ids(empty), Id.invalid, ~equal=Id.equal);
+  check(
+    "empty case has no temporary id",
+    true,
+    Programs.has_empty_case(empty) && !invalid,
+  );
+  let (map, _) = StandaloneProgram.statics_and_elab(Exp.temp(EmptyHole));
+  let info = StandaloneProgram.eval_info(map);
+  check("temporary node in statics", true, Id.Map.mem(map, Id.invalid));
+  check(
+    "temporary node excluded from cache",
+    false,
+    Id.Map.mem(info.statics, Id.invalid),
+  );
   let exp =
     AtOnce.exp(
       "let c = s in let (a, b) = t in let z = fun v -> case v end in 7",
@@ -480,6 +495,23 @@ let tests = (
       "any expressions",
     )
   @ [
+    Alcotest.test_case(
+      "Editing the pattern can change which arm matches",
+      `Quick,
+      () => {
+        let exp = AtOnce.exp("case 3 | 3 => 1 | _ => 2 end");
+        let want = AtOnce.exp("case 3 | 10 => 1 | _ => 2 end");
+        let edited =
+          List.init(4, ~f=i => ProgramEdits.apply(Number(i, false), exp))
+          |> List.find_exn(~f=Alcotest.equal(testable_as_shown, want));
+        let none = Test_Evaluator_Prelude.no_probes;
+        check_runs(
+          ~require_comparison=true,
+          ~may_diverge=false,
+          [(none, exp), (none, edited)],
+        );
+      },
+    ),
     Alcotest.test_case(
       "Ids at which the program has another term",
       `Quick,

@@ -42,6 +42,7 @@ module Map: {
 };
 let set_marks_exp: (Map.t, Exp.t, list(Mark.t)) => Map.t;
 let append_mark_exp: (Map.t, Exp.t, list(Mark.t)) => Map.t;
+let set_marks_pat: (Map.t, Pat.t, list(Mark.t)) => Map.t;
 let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for whichever sort `any` is; sorts without marks on their
    info are left alone */
@@ -61,7 +62,7 @@ let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 let same_type_function: (Ctx.t, Typ.t, Typ.t) => bool;
 let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 let binder_typ: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
-let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
+let refined_by_binder: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
@@ -115,6 +116,16 @@ let ascribe_element: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;
+let fixpoint:
+  (
+    Ctx.t,
+    ~whole: Typ.t,
+    Pat.t,
+    Exp.t,
+    Typ.t,
+    option(Environment.t(Exp.t))
+  ) =>
+  Exp.term;
 let settled_elem_typ: (Ctx.t, Typ.t) => option(Typ.t);
 let carried_elem_typ: (Ctx.t, Typ.t, list(Typ.t)) => option(Typ.t);
 let without_inserted_casts: Pat.t => Pat.t;

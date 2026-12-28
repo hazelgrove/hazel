@@ -4,13 +4,18 @@ open Language;
 
 /** Pass the same inline renderer used to show the result. Returns the
     abbreviated value, its segment and the columns it takes. `~available` defaults to
-    12 columns. */
+    12 columns. Match the renderer’s implicit quantifier setting (default true). */
 let abbreviate_exp:
-  (~render: Exp.t => (Segment.t, int), ~available: int=?, Exp.t) =>
+  (
+    ~show_implicit_quantifiers: bool=?,
+    ~render: Exp.t => (Segment.t, int),
+    ~available: int=?,
+    Exp.t
+  ) =>
   (Exp.t, Segment.t, int);
 
 /** The same probe value without a width limit, including runtime names. */
-let full_value: Exp.t => Exp.t;
+let full_value: (~show_implicit_quantifiers: bool=?, Exp.t) => Exp.t;
 
 /* Whether the first characters of a decimal show its size */
 let shows_size: string => bool;

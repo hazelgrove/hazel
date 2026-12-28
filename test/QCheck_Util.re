@@ -9,14 +9,16 @@ open MenhirParser;
  * ascriptions and folds function bodies, so expressions `Equality.semantic`
  * counts as different can print identically.
  */
-let show_core_exp = exp =>
+let editable_segment = exp =>
   exp
   |> ExpToSegment.exp_to_segment(
        ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
-     )
-  |> Printer.of_segment(~holes="?", _);
+     );
+
+let show_core_exp = exp =>
+  editable_segment(exp) |> Printer.of_segment(~holes="?", _);
 
 /* A dynamic error hole is stripped before printing, but the parenthesizer,
    which strips it, does not go into modules, and the printer raises on one it
@@ -123,9 +125,14 @@ let with_loose_rules = (exp: Exp.t): Exp.t => {
 
 /* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
  * size and fuel. With `loose_rules`, over every sort of term: for properties
- * that neither print nor parse. */
-let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ()) => {
-  let exps = core_exps(AST.arb_exp_full(~size?, ~fuel?, ()));
+ * that neither print nor parse. With `items`, start at a module or signature
+ * item in a program of its own. */
+let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ~items=false, ()) => {
+  let arb = AST.arb_exp_full(~size?, ~fuel?, ());
+  let exps =
+    core_exps(
+      items ? set_gen(AST.gen_item_exp_full(~size?, ~fuel?, ()), arb) : arb,
+    );
   loose_rules
     ? map(with_loose_rules, exps) |> set_print(show_core_exp) : exps;
 };

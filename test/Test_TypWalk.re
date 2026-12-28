@@ -1130,9 +1130,127 @@ let cut_off =
     ),
   ];
 
+/* [n] types shown together, each with a variable of ctx whose name means another
+   one there, so that it has primes: [a'] in each. Each type is gone through as
+   often as it is shown and once more for the names in all, and not once for each
+   of the others. */
+let shown_together = {
+  let a = TyVar.of_written("a");
+  let outer = TyVar.fresh(~taken=TyVar.equal(a), a);
+  let ctx =
+    List.fold([outer, a], ~init=Ctx.empty, ~f=(ctx, name) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          name,
+          in_term: a,
+          id: Id.invalid,
+          written_at: None,
+          kind: Abstract,
+          typ_kind: TypKind.Type,
+        },
+      )
+    );
+  let type_ = (): Typ.t => t(Arrow(t(Var(outer)), int_ty()));
+  let types = n => List.init(n, ~f=_ => type_());
+  let info =
+    lazy(
+      {
+        open Test_Statics_Prelude;
+        let e = AtOnce.exp("1");
+        Id.Map.find_exn(statics(e), Exp.rep_id(e))
+        |> Info.map_ctx(_ => Some(ctx))
+        |> Option.value_exn;
+      }
+    );
+  let has_primes = (n, text) =>
+    check(
+      int,
+      "variables with primes",
+      n,
+      List.length(
+        String.substr_index_all(text, ~may_overlap=false, ~pattern="'"),
+      ),
+    );
+  let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+  [
+    at_once(
+      ~count=looks, ~n=20, ~growth=3, "a message on inconsistent types", n =>
+      Haz3lcore.ErrorPrint.string_of_marks(
+        Lazy.force(info),
+        [
+          NoMeet(
+            List,
+            Typ.add_source(List.init(n, ~f=_ => Id.mk()), types(n)),
+          ),
+        ],
+      )
+      |> has_primes(n)
+    ),
+    /* Whether two of them read the same is asked of each once, and not of each
+       two: they are all alike but the last. */
+    at_once(
+      ~count=TypWalk.work,
+      ~n=40,
+      ~growth=3,
+      "a message on types that a poly is left out of",
+      n => {
+        let x = TyVar.of_written("x");
+        let binder = {
+          ...(Var(x): TPat.term) |> TPat.fresh,
+          annotation: {
+            ...TPat.fresh(EmptyHole).annotation,
+            ids: [Id.mk_implicit()],
+          },
+        };
+        let types =
+          List.init(n, ~f=_ =>
+            t(Poly(binder, t(Arrow(t(Var(x)), int_ty()))))
+          )
+          @ [int_ty()];
+        let message =
+          Haz3lcore.ErrorPrint.string_of_marks(
+            Lazy.force(info),
+            [
+              NoMeet(
+                List,
+                Typ.add_source(List.init(n + 1, ~f=_ => Id.mk()), types),
+              ),
+            ],
+          );
+        check(
+          bool,
+          "no poly",
+          false,
+          String.is_substring(message, ~substring="poly"),
+        );
+      },
+    ),
+    at_once(~count=looks, ~n=20, ~growth=3, "the rows of the context panel", n =>
+      List.foldi(types(n), ~init=ctx, ~f=(i, ctx, typ) =>
+        Ctx.extend(
+          ctx,
+          VarEntry({
+            name: TyVar.of_written("x" ++ Int.to_string(i)),
+            stands_for: None,
+            id: Id.mk(),
+            typ,
+            custom_statics: None,
+          }),
+        )
+      )
+      |> Web.ContextInspector.ctx_view(~globals)
+      |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+      |> Virtual_dom_test_helpers.Node_helpers.inner_text
+      |> has_primes(n)
+    ),
+  ];
+};
+
 let tests = (
   "TypWalk",
   programs
+  @ shown_together
   @ resolved
   @ shared
   @ cut_off

@@ -69,34 +69,6 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
-/* The value pattern that a module's name is elaborated to, as that name. None
-   for any other pattern: a `let` binds no capitalized name. */
-let rec of_pat = (p: TermBase.Pat.t): option(t) => {
-  let at = (term: term): t => {
-    term,
-    annotation: p.annotation,
-  };
-  switch (p.term) {
-  | Var(name) when Token.is_ctr(name) => Some(at(Var(name)))
-  | Asc(inner, typ) =>
-    of_pat(inner) |> Option.map(~f=inner => at(Asc(inner, typ)))
-  | Var(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Parens(_)
-  | Projector(_)
-  | Ap(_) => None
-  };
-};
-
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */
 let module_name_id = Id.derive_implicit(~salt="module-name");
@@ -117,9 +89,41 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
   };
 };
 
-let names_module = (p: TermBase.Pat.t): bool =>
-  switch (IdTagged.ids(p)) {
+let is_marked = (ids: list(Id.t)): bool =>
+  switch (ids) {
   | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
   | [_]
   | [] => false
   };
+let names_module = (p: TermBase.Pat.t): bool => is_marked(IdTagged.ids(p));
+let renamed_ids = (ids: list(Id.t), id: Id.t): list(Id.t) =>
+  is_marked(ids) ? [id, module_name_id(id)] : [id];
+
+/* The value pattern that a module's name is elaborated to, as that name. A
+   capitalized name is also unambiguous as a `let` cannot bind one. */
+let rec of_pat = (p: TermBase.Pat.t): option(t) => {
+  let at = (term: term): t => {
+    term,
+    annotation: p.annotation,
+  };
+  switch (p.term) {
+  | Var(name) when names_module(p) || Token.is_ctr(name) =>
+    Some(at(Var(name)))
+  | Asc(inner, typ) =>
+    of_pat(inner) |> Option.map(~f=inner => at(Asc(inner, typ)))
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_) => None
+  };
+};

@@ -81,14 +81,7 @@ let read = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 let outcome_of = (~unread=false, ~around_a_hole: bool, exp: Exp.t): outcome => {
   let errors =
     Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(exp))
-    |> List.map(~f=split_error)
-    /* The hole itself is said to be no item. */
-    |> List.filter(~f=((_, said)) =>
-         !(
-           around_a_hole
-           && String.equal(said, Haz3lcore.ErrorPrint.sig_not_an_item)
-         )
-       );
+    |> List.map(~f=split_error);
   switch (errors) {
   | [] when around_a_hole => Runs_around_a_hole(value_of(exp))
   | [] => Runs(value_of(exp))
@@ -216,7 +209,7 @@ let programs = [
 let counter_value = "{ type T = Int; let start = 0; let next = fun n:Int:Int -> (n + 1):Int; let read = fun n:Int:Int -> n:Int }";
 /* The same where the signature is a hole at `type T`: the module's own definition
    of T stays, and its other members are cast to the signature's types. */
-let counter_value_around_a_hole = "{ type T = Int; let start = 0; let next = fun n:(?) -> n + 1; let read = fun n:(?) -> n }";
+let counter_value_around_a_hole = "{ type T = Int; let start = 0; let next = fun n:? -> n + 1; let read = fun n:? -> n:Int }";
 let list_of_two = value => "[" ++ value ++ ", " ++ value ++ "]";
 
 /* `type T` leaves a hole where T's definition goes. Only the editor's parser
@@ -280,7 +273,7 @@ let variable_or_module = (binder, t) =>
   ++ t
   ++ ")) in same in f@<Bool>(true)";
 let variable_is_used = [
-  "same: Expecting type a -> a but got inconsistent type poly b -> b -> b; apply it to type arguments, e.g. same@<Int>",
+  "same: same has type b -> b; it needs a type argument, e.g. same@<Int>",
   "u: Expected a module or tuple type, found type a",
 ];
 
@@ -582,7 +575,7 @@ let names_for_showing =
     (
       "a result, whose types have no name outside",
       "module M = { type T = Int; type O = Option(T); let f = fun (x : O) -> (x : O) } in\nM.f",
-      Runs("fun (x:(Option(Int))):(Option(Int)) -> (x:Option(Int))"),
+      Runs("fun (x:Option(Int)):Option(Int) -> (x:Option(Int))"),
     ),
   ]
   |> List.map(~f=((name, program, expected)) =>
@@ -2188,12 +2181,12 @@ let nameless_module =
        line(
          "two names for a declared module",
          "type S = { module A B : {} } in 1",
-         Unread([Haz3lcore.ErrorPrint.sig_not_an_item]),
+         Unread(["Broken expression"]),
        ),
        line(
          "a type beside a declared module",
          "type B = Int in type S = { module A : Int B } in 1",
-         Unread([Haz3lcore.ErrorPrint.sig_not_an_item]),
+         Unread(["Parse failure"]),
        ),
        line(
          "a hole for a declared module's name",

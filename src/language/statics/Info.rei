@@ -178,6 +178,8 @@ let ctx_of: t => Ctx.t;
    from [ctx_of] in a definition with an implicit `typfun`: its type is that of
    the `typfun`, which does not bind the names yet. */
 let typ_ctx_of: t => Ctx.t;
+/* The context that the types of one of the term's marks are read in. */
+let ctx_of_mark: (exp, Mark.t) => Ctx.t;
 let map_exp_ctx: (Ctx.t => option(Ctx.t), exp) => option(exp);
 let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
 /* The terms this one is in, innermost first. With [all_ancestors_of], also

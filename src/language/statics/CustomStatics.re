@@ -486,28 +486,24 @@ let project_labels_statics =
 };
 
 /* A repeated label gives select_labels a tuple with that label twice, which is
-   marked and typed as a written one is: each time it is repeated
-   (LabeledTupleStaticsHelpers.is_repeated), and unknown
-   (Typ.remove_duplicate_labels) */
+   marked as a written one is, each time it is there, and counts as none, as in a
+   written one (LabelOperations) */
 let mark_duplicate_labels =
     (labs: list(Exp.t), labels: list(option(string)), m: Map.t): Map.t => {
-  let (_, m) =
-    List.fold2_exn(
-      labs, labels, ~init=(String.Set.empty, m), ~f=((seen, m), lab, label) =>
-      switch (label) {
-      | Some(name) when Set.mem(seen, name) => (
-          seen,
-          append_mark_exp(
-            m,
-            lab,
-            [DuplicateLabel(name, Label(name) |> Typ.temp)],
-          ),
-        )
-      | Some(name) => (Set.add(seen, name), m)
-      | None => (seen, m)
-      }
-    );
-  m;
+  let is_repeated =
+    TupleEntry.is_repeated_name(() => List.filter_opt(labels));
+  List.fold2_exn(labs, labels, ~init=m, ~f=(m, lab, label) =>
+    switch (label) {
+    | Some(name) when is_repeated(name) =>
+      append_mark_exp(
+        m,
+        lab,
+        [DuplicateLabel(name, Label(name) |> Typ.temp)],
+      )
+    | Some(_)
+    | None => m
+    }
+  );
 };
 
 let select_labels_statics =
@@ -785,6 +781,7 @@ let custom_statics_deferred_ap =
       kind: Ctx.custom_statics,
       module S: ExpressionStatics,
       m: Map.t,
+      ~as_written: list(TupleEntry.t(Exp.t)),
       entries: list(TupleEntry.t(Exp.t)),
     ) => {
   let args = positional_arguments(entries);
@@ -902,7 +899,7 @@ let custom_statics_deferred_ap =
         ]),
       m,
     );
-  (info, elab, mark_argument_labels_of(kind, entries, m));
+  (info, elab, mark_argument_labels_of(kind, as_written, m));
 };
 
 let custom_statics_ap =

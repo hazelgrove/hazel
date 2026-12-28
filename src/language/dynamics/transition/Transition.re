@@ -679,6 +679,18 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => d |> Substitution.in_exp(env)
       };
 
+    /* Expressions inside a malformed label are not evaluated. Close just
+       those expressions where the label occurs. Closing the whole projection
+       could capture names in its receiver, and a closure around a tuple would
+       hide its known fields from Unboxing. */
+    let close_label = (l: Label.t) =>
+      switch (mode, l.term) {
+      | (`Environment, MultiHole(_)) =>
+        Label.map_term(~f_exp=(_, e) => subst_env(env, e), l)
+      /* Stepping already substitutes, and no other label carries code. */
+      | _ => l
+      };
+
     // Transition rules
     switch (term) {
     | Var(x) =>
@@ -810,24 +822,25 @@ module Transition = (EV: EV_MODE) => {
       });
     | FixF(dp, d1, fix_env) =>
       let. _ = otherwise(env, d);
+      /* `fix (p : T) -> d1` is of type T, so its names are what a `let` of p
+         gives them: each is `let p = d in` that name. */
+      let unpack =
+        switch (dp.term) {
+        | Asc(p, _) => p
+        /* Any other binder has no type for the whole on it. */
+        | _ => dp
+        };
       let bind_self =
         Environment.add_bindings(
           _,
-          switch (Pat.is_var(dp)) {
-          | Some(v) => [(v, d)]
-          | None =>
-            /* A pattern of several variables: each is unpacked from the
-               fixpoint. Its body already has the types on the binder
-               (elaboration casts it), so the unpacking pattern leaves them
-               out: with them, each projection would cast every function again
-               at every call. */
-            let unpack = Pat.without_types(dp);
-            List.map(
-              ~f=
-                (Binding.{ name: v, id: _ }) =>
-                  (v, let_(unpack, d, var(v))),
-              Pat.bindings(dp),
-            );
+          switch (Pat.strip_wrappers(unpack).term) {
+          | Var(v) => [(v, d)]
+          /* Only a variable is the whole itself. Whatever else a pattern is, a
+             `let` of it says what its names are, if it has any. */
+          | _ =>
+            List.map(Pat.bindings(unpack), ~f=(Binding.{ name: v, id: _ }) =>
+              (v, let_(unpack, d, var(v)))
+            )
           },
         );
       /* The body runs where the fixpoint was closed, not where it was looked
@@ -1376,7 +1389,7 @@ module Transition = (EV: EV_MODE) => {
         });
       };
     | Dot(d1, l) =>
-      let. _ = otherwise(env, d1 => Dot(d1, l) |> rewrap)
+      let. _ = otherwise(env, d1 => Dot(d1, close_label(l)) |> rewrap)
       and. d1' = req_final(req(env), d1 => Dot(d1, l) |> wrap_ctx, d1);
       switch (l.term, DHExp.term_of(d1')) {
       /* `m.x`: the module's member x. A module stuck on an item keeps its
@@ -1480,7 +1493,23 @@ module Transition = (EV: EV_MODE) => {
         && List.length(ds) >= 2
         && List.exists(~f=TupleEntry.is_explicit_nonlabel, ds);
       let. _ =
-        otherwise(env, vs => Tuple(TupleEntry.with_values(ds, vs)) |> rewrap)
+        otherwise(
+          env,
+          vs => {
+            let entries =
+              unknown_label
+                ? List.map(
+                    ds,
+                    ~f=
+                      fun
+                      | Labeled(eq, l, v) =>
+                        Grammar.Labeled(eq, close_label(l), v)
+                      | Unlabeled(_) as entry => entry,
+                  )
+                : ds;
+            Tuple(TupleEntry.with_values(entries, vs)) |> rewrap;
+          },
+        )
       and. vs =
         req_all_final_entries(
           req(env),

@@ -74,34 +74,6 @@ let rec strip_wrappers = (p: t): t =>
   | Asc(_) => p
   };
 
-/* [p] without the types written on it or on the entries of its tuples, and the
-   parentheses they stand in. */
-let rec without_types = (p: t): t => {
-  let (term, rewrap) = IdTagged.unwrap(p);
-  switch (term) {
-  | Asc(p, _)
-  | Parens(p) => without_types(p)
-  | Projector(data, p) =>
-    (Projector(data, without_types(p)): term) |> rewrap
-  | Tuple(ps) =>
-    let values = List.map(ps, ~f=TupleEntry.value);
-    let values' = List.map(values, ~f=without_types);
-    List.for_all2_exn(values, values', ~f=phys_equal)
-      ? p : (Tuple(TupleEntry.with_values(ps, values')): term) |> rewrap;
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Var(_)
-  | LabelLit(_)
-  | Ap(_) => p
-  };
-};
-
 let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   switch (p.term) {
   | Constructor(name, _) => Some(name)
@@ -187,11 +159,31 @@ let rec has_hole_binder = (pat: t): bool =>
   | Constructor(_) => false
   };
 
-let rec is_var = (pat: t): option(Var.t) => {
-  switch (pat.term) {
-  | Parens(pat)
-  | Projector(_, pat)
-  | Asc(pat, _) => is_var(pat)
+/* The pattern itself, including a hole or a non-name where a name
+   was required. Keep its id so statics can mark that site. */
+let rec unannotated = (pat: t): t => {
+  let p = strip_wrappers(pat);
+  switch (p.term) {
+  | Asc(inner, _) => unannotated(inner)
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Cons(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | Ap(_)
+  | Parens(_)
+  | Projector(_) => p
+  };
+};
+
+let is_var = pat =>
+  switch (unannotated(pat).term) {
   | Var(v) => Some(v)
   | Invalid(_)
   | EmptyHole
@@ -199,13 +191,15 @@ let rec is_var = (pat: t): option(Var.t) => {
   | Wild
   | Atom(_)
   | ListLit(_)
-  | Cons(_, _)
+  | Cons(_)
   | Tuple(_)
   | LabelLit(_)
   | Constructor(_)
-  | Ap(_) => None
+  | Ap(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_) => None
   };
-};
 
 let rec is_tuple_of_vars = (pat: t) =>
   Option.is_some(is_var(pat))
@@ -232,26 +226,6 @@ let rec is_tuple_of_vars = (pat: t) =>
     | Ap(_) => false
     }
   );
-
-let rec get_var = (pat: t) => {
-  switch (pat.term) {
-  | Parens(pat)
-  | Projector(_, pat) => get_var(pat)
-  | Var(x) => Some(x)
-  | Asc(x, _) => get_var(x)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Cons(_, _)
-  | LabelLit(_)
-  | Tuple(_)
-  | Constructor(_)
-  | Ap(_) => None
-  };
-};
 
 let rec get_num_of_vars = (pat: t) =>
   switch (is_var(pat)) {
