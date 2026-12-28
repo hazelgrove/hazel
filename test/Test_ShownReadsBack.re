@@ -424,6 +424,16 @@ let module_elaboration = (~show_ascriptions=true, name, src) =>
   );
 
 let examples = [
+  test_case(
+    "A module part way through evaluation and its result",
+    `Quick,
+    () => {
+      let src = "{ let x = 1; module Y = { module z = x; type T = Int }; let y = Y.z }";
+      let display = shown_with(~casts=true, ());
+      ignore(reads_back(display, after_steps(1, elaborated(src))));
+      ignore(reads_back(display, result_of(src)));
+    },
+  ),
   module_elaboration(
     "An alias for a hidden quantifier in a type argument",
     "let f : b -> b = type X = b in let z : Option(X) = None in fun x -> x in f",

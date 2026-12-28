@@ -317,11 +317,24 @@ let same_term_over_lines = (term: Exp.t): bool => {
    evaluation makes one of them. Each is taken as the reader takes it:
    - a minus before a float is read as that of the integers,
    - a capital name is read as a constructor,
+   - an evaluated module member reads as a binding of that name
+     (a capital name via module_bindings),
    - the literal -1, which evaluation makes, is the negation of 1. */
 let as_read =
   /* Only statics closes a signature. Its sibling references print as
      paths and the reader leaves the declarations open. */
   Exp.map_term(
+    ~f_mod=
+      (continue, item) =>
+        switch (item.term) {
+        | ModVal(x, def) =>
+          continue({
+            ...item,
+            term: ModLet(Pat.fresh(Var(x)), def),
+          })
+        /* Items yet to run still have their binders. */
+        | _ => continue(item)
+        },
     ~f_typ=
       (continue, t) =>
         switch (t.term) {
