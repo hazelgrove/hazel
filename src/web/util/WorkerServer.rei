@@ -79,6 +79,7 @@ let evaluate_sync:
   (~prev: Language.EvaluatorState.incr_eval, Request.value) => Response.value;
 module Held: {
   let max_keys: int;
+  let touch_batch: Request.batch => unit;
   let clear: unit => unit;
   let find: (~doc: string, key) => Language.EvaluatorState.incr_eval;
   let keep: (~doc: string, key, Response.value) => Response.value;

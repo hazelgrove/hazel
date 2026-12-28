@@ -382,11 +382,27 @@ let test_held_bound_spares_document_in_use = () =>
       for (i in 1 to max - 2) {
         keep(~doc="other", string_of_int(i));
       };
-      /* a request for the document in use: the worker finds each key's
-         cache at evaluation start, and keeps each run's */
-      let find = key => ignore(WorkerServer.Held.find(~doc="in use", key));
-      List.iter(["a", "b", "c"], ~f=find);
-      List.iter(["a", "b", "c"], ~f=keep(~doc="in use"));
+      let doc = "in use";
+      let batch =
+        List.map(["c", "a", "b"], ~f=key =>
+          request(~doc, ~key, parse(program(10)))
+        );
+      WorkerServer.Held.touch_batch(batch);
+      keep(~doc, "c");
+      check(
+        bool,
+        "a survives c before a starts",
+        false,
+        nothing_held(~doc, "a"),
+      );
+      keep(~doc, "a");
+      check(
+        bool,
+        "b survives c and a before b starts",
+        false,
+        nothing_held(~doc, "b"),
+      );
+      keep(~doc, "b");
       check(
         bool,
         "its held keys survive its new key",

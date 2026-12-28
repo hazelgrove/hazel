@@ -244,9 +244,8 @@ let evaluate_sync =
    At most max_keys caches are held. A new key past that bound takes the
    place of the one cache used least recently, where finding a cache for a
    request and keeping one from a run both count as use. A request finds
-   its document's caches before it keeps any, so the caches that go are
-   another document's, as long as the document in use has no more than
-   max_keys keys of its own. A cache that has gone costs its key one full
+   the batch's caches before it keeps any, so a new key first displaces
+   a key outside the batch when the batch fits in max_keys. A cache that has gone costs its key one full
    run, never a wrong answer. */
 module Held = {
   let max_keys = 32;
@@ -275,6 +274,13 @@ module Held = {
       entry.cache;
     | None => Language.IncrEval.empty
     };
+
+  /* A new first item can otherwise evict the next item's cache before
+     that item starts. Refresh recency without retaining any cache copies. */
+  let touch_batch = (batch: Request.batch) =>
+    List.iter(batch, ~f=((key, Request.{ doc, _ })) =>
+      ignore(find(~doc, key))
+    );
 
   let drop_least_recently_used = () => {
     let oldest =
@@ -527,7 +533,8 @@ and begin_latest_batch = model =>
       runtime: Idle,
     }
   | Some({ request_id, batch }) =>
-    evaluate_next_batch_item(model, request_id, [], batch)
+    Held.touch_batch(batch);
+    evaluate_next_batch_item(model, request_id, [], batch);
   }
 and finish_current_item = (model, running, response) =>
   evaluate_next_batch_item(
