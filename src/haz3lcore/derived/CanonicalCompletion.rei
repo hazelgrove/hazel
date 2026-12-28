@@ -79,7 +79,12 @@ let items_by_member: ref(int);
 /* The item re-molded at [sort] and regrouted against what [follows] it.
    None for a slice with no tile to re-mold. */
 let remolded:
-  (~sort: Sort.t, ~follows: option(MemberLines.follows), Segment.t) =>
+  (
+    ~shape: Nib.Shape.t=?,
+    ~sort: Sort.t,
+    ~follows: option(MemberLines.follows),
+    Segment.t
+  ) =>
   option(Segment.t);
 let complete_item_uncached:
   (

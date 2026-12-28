@@ -560,6 +560,34 @@ let rec skel_leftmost = (sk: Skel.t): int =>
   | Bin(k, _, _) => skel_leftmost(k)
   };
 
+/* Build a skeleton whose indices refer to [seg], filling any adjacent
+   shape mismatch with virtual grout so Skel.mk never pairs a postfix
+   operator with an operand to its right on an unregrouted slice. */
+let skel_of = (seg: Segment.t): Skel.t => {
+  let concave = Piece.Grout(Grout.mk(~id=Id.invalid, Concave));
+  let convex = Piece.Grout(Grout.mk(~id=Id.invalid, Convex));
+  let rec fill = (prev_r: option(Nib.Shape.t), rev, ips) =>
+    switch (ips) {
+    | [] => List.rev(rev)
+    | [(i, p), ...rest] =>
+      let (l, r) =
+        Piece.shapes(p) |> Option.value(~default=Nib.Shape.(Convex, Convex));
+      let rev =
+        switch (prev_r, l) {
+        | (Some(Convex), Convex) => [(-1, concave), ...rev]
+        | (Some(Concave(_)), Concave(_)) => [(i, convex), ...rev]
+        | (None | Some(Convex), Concave(_))
+        | (None | Some(Concave(_)), Convex) => rev
+        };
+      fill(Some(r), [(i, p), ...rev], rest);
+    };
+  seg
+  |> List.mapi(~f=(i, p) => (i, p))
+  |> List.filter(~f=((_, p)) => !Piece.is_secondary(p))
+  |> fill(None, [])
+  |> Skel.mk;
+};
+
 let rec opener_insertion_index = (sk: Skel.t, idx: int): option(int) => {
   let in_root = (r: Skel.root) =>
     List.mem(Aba.get_as(r), idx, ~equal=Int.equal);
@@ -659,7 +687,7 @@ let opener_schedule =
       go(0, subseg);
     };
     let at_of = (idx: int) =>
-      switch (Segment.skel(subseg)) {
+      switch (skel_of(subseg)) {
       | exception Skel.Nonconvex_segment =>
         /* A cut after a semicolon can leave its operand outside this
            segment. Start at the first piece the opener can enclose,
@@ -2341,10 +2369,11 @@ let rec complete_segment =
         let completed_parts =
           partitioned
           |> List.mapi(~f=(pi, (raw_subseg, incomplete, wraps)) => {
+               let spilled = blocked^;
                let run_here =
                  Option.is_some(only_tile)
                  || pi == active_idx
-                 || ! blocked^
+                 || !spilled
                  || has_leading_or_wrap(incomplete, wraps);
                if (has_open_right(incomplete)) {
                  blocked := true;
@@ -2352,6 +2381,13 @@ let rec complete_segment =
                if (!run_here) {
                  (raw_subseg, [], [], [], [], []);
                } else {
+                 let (raw_subseg, incomplete) =
+                   spilled && Option.is_none(only_tile)
+                     ? {
+                       let remolded = Segment.remold(raw_subseg, sort);
+                       (remolded, Segment.incomplete_tiles(remolded));
+                     }
+                     : (raw_subseg, incomplete);
                  let subseg = sanitize(raw_subseg);
                  let content_follows =
                    Option.is_some(follows)
@@ -3210,7 +3246,12 @@ let deriving_grout = (phase, item, f) =>
   };
 
 let remolded =
-    (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
+    (
+      ~shape: Nib.Shape.t=Nib.Shape.concave(),
+      ~sort: Sort.t,
+      ~follows: option(follows),
+      item: Segment.t,
+    )
     : option(Segment.t) =>
   /* Closing a preceding member with a semicolon can leave a redundant
      junction in front of a projector too. */
@@ -3219,7 +3260,7 @@ let remolded =
       deriving_grout("remold", item, () =>
         Segment.regrout(
           bounds(~follows),
-          Segment.without_owed_spaces(Segment.remold(item, sort)),
+          Segment.without_owed_spaces(Segment.remold(~shape, item, sort)),
         )
       ),
     );
@@ -3234,27 +3275,38 @@ let same_pieces = Segment.same_pieces;
    same IDs returns the caller's pieces. Where remolding did change it,
    reuse what we can from the previous result for MakeTerm's member memo. */
 let remold_cache:
-  Swept.t((Sort.t, Id.t), (Segment.t, option(follows), option(Segment.t))) =
+  Swept.t(
+    (Sort.t, Id.t),
+    (Segment.t, Nib.Shape.t, option(follows), option(Segment.t)),
+  ) =
   Swept.mk();
 let remolded_item =
-    (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
+    (
+      ~shape: Nib.Shape.t,
+      ~sort: Sort.t,
+      ~follows: option(follows),
+      item: Segment.t,
+    )
     : option(Segment.t) =>
   switch (item) {
   | [] => None
   | [p, ..._] =>
     let key = (sort, Piece.id(p));
     switch (Swept.find_opt(remold_cache, key)) {
-    | Some((ps, f, r))
-        when same_pieces(ps, item) && same_follows(f, follows) => r
+    | Some((ps, sh, f, r))
+        when
+          same_pieces(ps, item)
+          && Nib.Shape.equal(sh, shape)
+          && same_follows(f, follows) => r
     | last =>
       let r =
-        switch (last, remolded(~sort, ~follows, item)) {
+        switch (last, remolded(~shape, ~sort, ~follows, item)) {
         | (_, Some(neu)) when same_pieces(item, neu) => None
-        | (Some((_, _, Some(old))), Some(neu)) =>
+        | (Some((_, _, _, Some(old))), Some(neu)) =>
           Some(fst(Segment.restore_identity_dirty(old, neu)))
         | (_, r) => r
         };
-      Swept.replace(remold_cache, key, (item, follows, r));
+      Swept.replace(remold_cache, key, (item, shape, follows, r));
       r;
     };
   };
@@ -3516,24 +3568,38 @@ let units_of =
          );
     };
     /* can [seg], here after an open form, go on with what is before it once
-       that is closed, as `(x)` does as an argument, and a hole, which is then
-       none? */
+       that is closed, as `(x)` does as an argument, a tuple label `x =`
+       whose Label/Exp sort depends on the preceding shape, or a hole? */
     let goes_on = (seg: Segment.t) =>
       switch (Segment.next_content(~skip=Segment.skip_secondary, seg, 0)) {
-      | Some((_, Tile(t))) =>
-        Form.remold_candidates(Tile.label(t), sort)
-        |> List.exists(~f=((form, sort)) =>
-             switch (
-               Tile.shapes({
-                 ...t,
-                 form,
-                 sort,
-               })
-             ) {
-             | (Concave(_), _) => true
-             | (Convex, _) => false
-             }
-           )
+      | Some((k, Tile(t))) =>
+        Sort.equal(t.sort, Label)
+        || (
+          switch (
+            Segment.next_content(
+              ~skip=Segment.skip_secondary_and_grout,
+              seg,
+              k + 1,
+            )
+          ) {
+          | Some((_, Tile(next))) => Tile.has_label_of(next, TupleLabeled)
+          | Some((_, Grout(_) | Secondary(_) | Projector(_)))
+          | None => false
+          }
+        )
+        || Form.remold_candidates(Tile.label(t), sort)
+           |> List.exists(~f=((form, sort)) =>
+                switch (
+                  Tile.shapes({
+                    ...t,
+                    form,
+                    sort,
+                  })
+                ) {
+                | (Concave(_), _) => true
+                | (Convex, _) => false
+                }
+              )
       | Some((_, Grout({ shape: Convex, _ }))) => true
       | Some((_, Grout({ shape: Concave, _ }) | Secondary(_) | Projector(_)))
       | None => false
@@ -3737,8 +3803,8 @@ and complete_members =
    ends the members whose slots are left open: an operator before a member may
    first be read as one there */
 and complete_opened =
-    (~line, ~sort, ~follows, item: Segment.t): completion_result => {
-  let remolded = remolded_item(~sort, ~follows, item);
+    (~shape, ~line, ~sort, ~follows, item: Segment.t): completion_result => {
+  let remolded = remolded_item(~shape, ~sort, ~follows, item);
   let r =
     Option.value(remolded, ~default=item)
     |> complete_item(~line, ~sort, ~follows);
@@ -3762,8 +3828,23 @@ and complete_opened =
    when it starts mid-line */
 and complete_slices =
     (~line=None, ~sort, items: list(Segment.t)): list(completion_result) => {
+  let shape_after = (shape: Nib.Shape.t, seg: Segment.t): Nib.Shape.t =>
+    List.fold_left(seg, ~init=shape, ~f=(s, p: Piece.t) =>
+      switch (p) {
+      | Tile(t) => snd(Tile.shapes(t))
+      | Projector(pr) => snd(ProjectorCore.shapes(pr))
+      | Secondary(_)
+      | Grout(_) => s
+      }
+    );
   let rec go =
-          (~opened: bool, ~line: option(int), acc, units: list(Segment.t))
+          (
+            ~opened: bool,
+            ~shape: Nib.Shape.t,
+            ~line: option(int),
+            acc,
+            units: list(Segment.t),
+          )
           : list(completion_result) =>
     switch (units) {
     | [] => List.rev(acc)
@@ -3771,7 +3852,7 @@ and complete_slices =
       let follows = List.find_map(rest, ~f=MemberLines.lead);
       let r =
         opened
-          ? complete_opened(~line, ~sort, ~follows, seg)
+          ? complete_opened(~shape, ~line, ~sort, ~follows, seg)
           : complete_item(~line, ~sort, ~follows, seg);
       let completed_seg =
         strip_edge_grout(
@@ -3782,6 +3863,7 @@ and complete_slices =
         );
       go(
         ~opened=opened || !List.is_empty(Segment.incomplete_tiles(seg)),
+        ~shape=shape_after(shape, completed_seg),
         ~line=MemberLines.line_after(~line, seg),
         [
           {
@@ -3793,7 +3875,13 @@ and complete_slices =
         rest,
       );
     };
-  go(~opened=false, ~line, [], units_of(~line, ~sort, items));
+  go(
+    ~opened=false,
+    ~shape=Nib.Shape.concave(),
+    ~line,
+    [],
+    units_of(~line, ~sort, items),
+  );
 };
 
 let complete_items = (~sort, seg: Segment.t): completion_result => {
