@@ -5658,7 +5658,9 @@ and normalize_term =
     /* An application in it is left as it is. */
     | ProdExtension(_) => TypWalk.map_parts(normalize(ctx), reduct)
     /* Reduced to another form, so normalizing it does not re-enter here. */
-    | _ => normalize(ctx, reduct) |> named(~by=by_itself())
+    | _ =>
+      let normal = normalize(ctx, reduct);
+      Option.is_some(member) ? named(~by=by_itself(), normal) : normal;
     };
   | Sum(ts) =>
     Sum(ConstructorMap.map_preserving(normalize(ctx), ts)) |> rewrap
@@ -9260,8 +9262,24 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
   IdTagged.with_names(names, ty);
 };
 
-let shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t =>
-  shared_names_with(~args=TypWalk.visits(), ctx, ~met, a, b);
+let shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t => {
+  /* As in meet, comparing the normal forms may have introduced
+     projections by position. They are not names a program can use. */
+  let named = shared_names_with(~args=TypWalk.visits(), ctx, ~met, a, b);
+  if (phys_equal(named, met)) {
+    met;
+  } else if (List.exists(parts(met), ~f=has_projection)
+             && !List.exists(parts(named), ~f=has_names)) {
+    /* There are no names to reconcile inside. Keep the entries as the
+       meet read them, e.g. A.x in an unlabeled field, not their expansion. */
+    IdTagged.with_names(
+      IdTagged.names(named),
+      met,
+    );
+  } else {
+    without_positions(ctx, named);
+  };
+};
 
 let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
   List.fold_left(
