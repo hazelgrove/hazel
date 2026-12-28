@@ -646,6 +646,25 @@ let partial_after_fold = () => {
   Alcotest.(check(list(string)))("keep the fold", [], faults(marked));
 };
 
+/* With the caret inside the first and last word, Shift+Home stays put
+   and Shift+End takes the whole word. #3693 owns changing both anchors. */
+let line_endpoints = () =>
+  List.iter(
+    [
+      ("a¦b", "§ab¦"),
+      ("x+\na¦b\n+x", "x+\n§ab¦\n+x"),
+      ("x\n#te¦xt#", "x\n§#text#¦"),
+    ],
+    ~f=((start, right)) => {
+      let z = Test_Editing.parse_with_caret(start);
+      let extend = d =>
+        Test_Editing.perform(z, [Select(Resize(Line(d)))])
+        |> Test_Editing.printer;
+      Alcotest.(check(string))("Shift+Home " ++ start, start, extend(Left));
+      Alcotest.(check(string))("Shift+End " ++ start, right, extend(Right));
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -678,6 +697,13 @@ let tests = (
   ]
   @ law
   @ select_all_law
+  @ [
+    Alcotest.test_case(
+      "Shift+Home and Shift+End inside a word (#3693)",
+      `Quick,
+      line_endpoints,
+    ),
+  ]
   @ [
     Alcotest.test_case(
       "partial selection after a fold",
