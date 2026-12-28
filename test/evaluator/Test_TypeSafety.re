@@ -1210,6 +1210,19 @@ let tests = (
       "let (a=x,b=y) : (a=(a=Int),b=Bool) = (fun () -> { let a=(a=1); let b=false })() in x.a",
     ),
     holds_of(~require_complete=true, "let a=(a=1) in a+1"),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "{ let (a=a) = (a=(a=1)) }",
+    ),
+    holds_of(
+      ~require_complete=true,
+      "module M = { let (a=x) = (a=(x=1)) } in M.x+1",
+    ),
+    holds_of(
+      ~require_complete=true,
+      "module M = { type T = Int; let (x=x,z) = (x=(x=(2:T)),true) } in M.x+1",
+    ),
     holds_of("module M : { let x : Int } = { let x : ? = true } in M.x"),
     holds_of(
       "module M : { let f : ? } = { let f = fun x:Int -> x } in M.f(true)",

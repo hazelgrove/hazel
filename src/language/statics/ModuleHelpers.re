@@ -631,41 +631,6 @@ let reclassify_expanded_module_items =
     items,
   );
 
-/* Construct module export product type from lowered value exports. `ctx`
-   is the module's enclosing context: the aliases a member's context adds
-   to it are the module's own. */
-let module_actual_type =
-    (~ctx: Ctx.t, value_exports: list(value_export), m: StaticsBase.Map.t)
-    : Typ.t => {
-  let fields =
-    value_exports
-    |> List.map(~f=({ name, pat, _ }) => {
-         let ty =
-           switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
-           | Some({ ty, ctx: pat_ctx, _ }) =>
-             /* Scope escape: only module-LOCAL aliases must be inlined
-                (they are unbound outside the braces); globals/builtins
-                stay compact per the type-normalization invariant. */
-             let local_names =
-               List.filter_map(
-                 ~f=
-                   fun
-                   | Ctx.TVarEntry({ name, _ }) => Some(name)
-                   | _ => None,
-                 Ctx.added_bindings(pat_ctx, ctx).entries,
-               );
-             Typ.normalize(
-               ~expand=n => List.mem(local_names, n, ~equal=TyVar.equal),
-               pat_ctx,
-               ty,
-             );
-           | None => Typ.temp(Unknown(Internal))
-           };
-         Typ.labeled_entry(name, ty);
-       });
-  Prod(fields) |> Typ.temp;
-};
-
 /* The elaboration of a module, made from that of its expansion. Keep the casts
    on member patterns, just as for an ordinary let. The tuple that closes
    the module gets the module's id, which elaborating the tuple has lost.

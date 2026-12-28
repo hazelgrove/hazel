@@ -3739,10 +3739,11 @@ and uexp_to_info_map_core =
       let m =
         ModuleHelpers.reclassify_expanded_module_items(items, m)
         |> ModuleHelpers.mark_members(lowered.too_many);
-      /* Build actual Prod type from module's exported bindings, rather than
-         using the expanded body's type, which ana would settle. */
-      let actual_ty =
-        ModuleHelpers.module_actual_type(~ctx, lowered.value_exports, m);
+      /* The expansion synthesizes the tuple of exported names. Each
+         name has its binding's type there. The pattern that bound it
+         may have taken it out of a larger value, as in
+         { let (a=a) = (a=(a=1)) }. */
+      let actual_ty = expanded_info.elab_syn_ty;
       let (module_elab, path) =
         ModuleHelpers.module_elab(
           ~module_exp_id=Exp.rep_id(uexp),
