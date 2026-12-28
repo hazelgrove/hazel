@@ -4451,6 +4451,7 @@ and work_out_entry =
              ~default=Head(Unknown(Internal) |> temp),
              ~f=settle,
            )
+      /* Only a product exposes fields directly; project from any other head. */
       | _ => settle(take_path(head, [last]))
       }
     | Ok({ ty, _ }) => settle(take_path(ty, [last]))
