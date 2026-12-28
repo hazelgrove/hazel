@@ -666,18 +666,18 @@ let insertion_tests = [
     ~goal={|if?+¦if?|},
   ),
   test_case(
-    "Putting down a missing bracket makes the same empty pair as typing",
+    "Putting down a missing bracket at the caret keeps selected code",
     `Quick,
     () =>
     List.iter(
       [
         ("1 + ¦)", "1 + ()"),
         ("f ¦)", "f ()"),
-        ("(§1¦", "()"),
-        ("§1¦)", "()"),
-        ("f(§1¦", "f()"),
-        ("[§1¦", "[]"),
-        ("{§1¦", "{}"),
+        ("(§1¦", "(1)"),
+        ("§1¦)", "1()"),
+        ("f(§1¦", "f(1)"),
+        ("[§1¦", "[1]"),
+        ("{§1¦", "{1}"),
       ],
       ~f=((input, expected)) => {
         let z = perform(mk_zipper(input), [Put_down]);
