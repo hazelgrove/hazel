@@ -370,12 +370,20 @@ type cut = {
   opener,
   offset: int,
   piece: Segment.t,
-  /* Whether an `in` after the piece would be that of a definition in a module,
-     which it makes an expression with all that is after its `=`. */
+  /* Whether an `in` could turn a module definition into an expression
+     in this cut or any older one. Popping a cut restores the old answer. */
   in_member: bool,
 };
 
-let inside = (~root, ancestors, l) => {
+let in_member = cuts =>
+  switch (cuts) {
+  | [] => false
+  | [cut, ..._] =>
+    TypingWork.check_cut();
+    cut.in_member;
+  };
+
+let inside = (~root, ancestors, cuts, l) => {
   let (opener, root, prefix, child) =
     switch (Segment.last_unclosed(l)) {
     | Some((before_rev, t, child)) =>
@@ -396,9 +404,10 @@ let inside = (~root, ancestors, l) => {
   let cut = (prefix, (piece, rest)) => {
     let offset = List.length(prefix);
     let in_member =
-      Option.is_some(
-        Segment.take_in(List.rev_append(piece, List.rev(prefix))),
-      );
+      in_member(cuts)
+      || Option.is_some(
+           Segment.take_in(List.rev_append(piece, List.rev(prefix))),
+         );
     (
       {
         opener,
@@ -496,18 +505,21 @@ let put_back = (z, cuts) =>
 
 /* A piece settled at the top takes with it the cuts made in it. */
 let split = (~root, settled, cuts, z) => {
-  let in_piece = (piece, cut) =>
+  let in_piece = (piece, cut) => {
+    TypingWork.check_cut();
     switch (cut.opener) {
     | Parent(None) => cut.offset <= List.length(piece)
     | Parent(Some(_))
     | Sibling(_) => false
     };
+  };
   switch (split_settled(~root, z)) {
   | Some((piece, rest)) when List.for_all(cuts, ~f=in_piece(piece)) =>
     Some(([put_back_left(piece, cuts), ...settled], [], rest))
   | Some(_)
   | None =>
-    let+ (cut, z) = split_left(z, inside(~root, z.relatives.ancestors));
+    let+ (cut, z) =
+      split_left(z, inside(~root, z.relatives.ancestors, cuts));
     (settled, [cut, ...cuts], z);
   };
 };
@@ -515,7 +527,8 @@ let split = (~root, settled, cuts, z) => {
 /* Keys inside a child remold from after its opener. A delimiter can
    keep the same id while gaining a shard, even a missing middle shard
    of a parent (the '=' of a 'let ... in'). */
-let still_open = (z: Zipper.t, cut) =>
+let still_open = (z: Zipper.t, cut) => {
+  TypingWork.check_cut();
   switch (cut.opener) {
   | Parent(a) =>
     Option.equal(
@@ -532,6 +545,7 @@ let still_open = (z: Zipper.t, cut) =>
     | None => false
     }
   };
+};
 
 /* Whether the `)` just typed completed a `^^probe(...)` or a `^^fold(...)`. Its
    invocation is gone then, and the whole program is read again (Settle.trigger):
@@ -582,7 +596,7 @@ let read =
           !loading
           && String.equal(List.last_exn(keys), ")")
           && expanded(~before=z, next)
-          || List.exists(cuts, ~f=cut => cut.in_member)
+          || in_member(cuts)
           && Option.exists(
                Zipper.neighbor_token(Left, next),
                ~f=String.equal("in"),
