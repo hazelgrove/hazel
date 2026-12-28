@@ -192,6 +192,29 @@ let tests = (
       },
     ),
     test_case(
+      "one unrolling says less about a payload",
+      `Quick,
+      () => {
+        let compare = src => {
+          let (ctx, a, b) = Test_Statics_TypeEquality.pair_of(src);
+          check(bool, "meet", true, Typ.is_consistent(ctx, a, b));
+          check(bool, "swapped", true, Typ.is_consistent(ctx, b, a));
+          check(bool, "more", true, Typ.is_more_precise(ctx, a, b));
+          check(bool, "less", false, Typ.is_more_precise(ctx, b, a));
+        };
+        compare(
+          "type F(a) = + Z + C(a) + D(F([a])) in type G(a) = + Z + C(a) + D(+ Z + C(?) + D(G([[a]]))) in let x : (F(Int), G(Int)) = ? in 0",
+        );
+        compare(
+          "type F(a) = (x=(a, F([a]).x), b=a) in type G(a) = (y=(a, (?, G([[a]]).y)), u=Bool) in let x : (F(Int).x, G(Int).y) = ? in 0",
+        );
+      },
+    ),
+    rejected(
+      "a hole in one step does not hide a different argument two steps later",
+      two_lists("N([a])", "+ Nil + Cons(?, O([a]))", "Int"),
+    ),
+    test_case(
       "a binder inside a repeated argument can change its name",
       `Quick,
       () => {

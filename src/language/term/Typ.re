@@ -5828,8 +5828,8 @@ type assumed = {
   mutable came_up: bool,
 };
 
-/* An instance stands for a single pair of types. A family assumes the
-   two functions agree at every argument group of the given arities. */
+/* An instance stands for a single pair of types. A family compares
+   two functions at every argument group of the given arities. */
 type hypothesis =
   | Instance(assumed)
   | Family(t, t, list(int));
@@ -6671,7 +6671,10 @@ and meet_terms =
      under their parameters. A call on one side can still unfold further.
      Where both are called, even at larger arguments, [part_of_args]
      compares those arguments. Since both unfoldings start with a
-     constructor, this proves equality at every finite depth.
+     constructor, this proves equality at every finite depth. The same
+     argument works in just one direction when one unfolding says less.
+     Then only that direction can be used at the arguments, as for
+     [by_definitions] above.
 
      As for any assumed pair, [settle_resting] withdraws the answers
      that depended on the assumption if the comparison fails. */
@@ -6722,8 +6725,19 @@ and meet_terms =
                 );
               let answer =
                 switch (met) {
-                | Some(met) when is_both(met) =>
-                  Some(both(met.on >= place ? on_nothing : met.on))
+                | Some({ blocked: false, _ } as met) =>
+                  let on = met.on >= place ? on_nothing : met.on;
+                  if (is_both(met)) {
+                    Some(both(on));
+                  } else if (met.left || met.right) {
+                    Some({
+                      ...met,
+                      ty: met.left ? fn1 : fn2,
+                      on,
+                    });
+                  } else {
+                    None;
+                  };
                 | Some(_)
                 | None => None
                 };
@@ -6734,7 +6748,7 @@ and meet_terms =
         };
       {
         ...fn,
-        ty: call1.head,
+        ty: fn.left ? call1.head : call2.head,
       };
     };
   };
@@ -6771,7 +6785,8 @@ and meet_terms =
     | Some(fn) =>
       switch (part_of_args(call1, call2)) {
       | Some(args) when holds_at(fn, call1.args, call2.args) =>
-        Some(whole(take_path(at_args(fn.ty, args), call1.path)))
+        let path = fn.right && !fn.left ? call2.path : call1.path;
+        Some(whole(take_path(at_args(fn.ty, args), path)));
       | None when is_both(fn) =>
         /* Different arguments rule out a meet only if these are indeed
            two uses of the same function. */
