@@ -1301,6 +1301,32 @@ let respace_tests = [
       },
     )
   ),
+  test_case(
+    "SpaceNormalize repair separates fusing tight junctions",
+    `Quick,
+    () => {
+      let tok = s => Piece.mk_tile(Form.classify_label(Exp, [s]), []);
+      List.iter(
+        [
+          ([tok("1"), tok("."), tok("x")], "1 .x"),
+          ([tok("+"), tok("."), tok("1")], "+ .1"),
+          ([tok("."), tok(".")], ". ."),
+          ([tok("-"), tok(">")], "- >"),
+          ([tok("x"), tok("."), tok("y")], "x.y"),
+        ],
+        ~f=((seg, expected)) =>
+        check(
+          string,
+          expected,
+          expected,
+          Printer.of_segment(
+            ~holes="",
+            SpaceNormalize.go(~canonicalize=false, seg),
+          ),
+        )
+      );
+    },
+  ),
   test_respace(
     ~name="run collapses to one space",
     ~input="1  +   2",

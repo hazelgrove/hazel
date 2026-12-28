@@ -120,9 +120,8 @@ let needs_space =
       next: Token.t,
     )
     : bool =>
-  if (List.mem(tight_after, prev, ~equal=String.equal)
-      || List.mem(tight_before, next, ~equal=String.equal)) {
-    false;
+  if (tight_junction(prev, next)) {
+    !List.mem(self_delim, prev, ~equal=String.equal) && joins(prev, next);
   } else if (spaced(~sort=sort_prev, prev) || spaced(~sort=sort_next, next)) {
     true;
   } else if (Token.is_wordish(prev) && Token.is_wordish(next)) {
@@ -200,7 +199,7 @@ and rev_go = (~canonicalize, done_: Segment.t, seg: Segment.t) =>
       };
     rev_go(~canonicalize, List.rev_append(sep, [p1, ...done_]), rest);
   }
-and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
+and normalize_piece = (~canonicalize, p: Piece.t): Piece.t =>
   switch (p) {
   | Tile(t) =>
     let shards = Tile.effective_label(t);

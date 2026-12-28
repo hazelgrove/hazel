@@ -10,52 +10,38 @@ type state = {
 let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
   Result.of_option(~error, z);
 
-/* Put_down splices complete shard pieces without lexing, so it can
-   create bare glom junctions the lexer could never produce (dropping
-   `in` after `end` gives end|in). Insert the space the lexer would
-   have forced, on both sides of the drop. */
-let space_put_down_boundary = (z: Zipper.t): Zipper.t => {
-  let needs = (l: Piece.t, r: Piece.t) =>
-    switch (SpaceNormalize.last_token(l), SpaceNormalize.first_token(r)) {
-    | (Some(a), Some(b)) => SpaceNormalize.needs_space(a, b)
-    | _ => false
+/* Put down the missing delimiter as text. Find what touches it before
+   typing can make a neighbor part of the same word or form. */
+let put_down = (z: Zipper.t, ~root) => {
+  open OptUtil.Syntax;
+  let* target = z.caret == Outer ? Zipper.missing_shards_hd(z) : None;
+  let z =
+    Selection.is_empty(z.selection)
+      ? z : Zipper.normalize_and_destroy_selection(z, ~root);
+  let token = t => Tile.token(t, Tile.l_shard(t));
+  /* A gap has no text. Relatives.pop also sees a surrounding delimiter. */
+  let rec pad = (d, rs) =>
+    switch (Relatives.pop(d, rs)) {
+    | Some((p, rest)) when Piece.is_gap(p) => pad(d, rest)
+    | Some((Tile(t), _)) =>
+      let (l, r) = d == Left ? (t, target) : (target, t);
+      /* Empty brackets are meant to join, including braces. */
+      !Token.is_opening_bracket(token(l))
+      && SpaceNormalize.needs_space(
+           ~sort_prev=l.sort,
+           ~sort_next=r.sort,
+           token(l),
+           token(r),
+         );
+    | Some((Grout(_) | Secondary(_) | Projector(_), _))
+    | None => false
     };
-  let (pre, suf) = z.relatives.siblings;
-  /* The drop may have REASSEMBLED into its tile, making the junction
-     interior (def-child `end` vs the tile's own `in` shard) —
-     normalize_piece fixes child<->shard junctions; grout/holes have
-     no token so hole-adjacent layouts are untouched. */
-  let pre =
-    switch (List.rev(pre)) {
-    | [last, ...rest] =>
-      let last = SpaceNormalize.normalize_piece(last);
-      switch (rest) {
-      | [prev, ...rest'] when needs(prev, last) =>
-        List.rev([last, SpaceNormalize.space(), prev, ...rest'])
-      | _ => List.rev([last, ...rest])
-      };
-    | [] => pre
-    };
-  /* right junction: the dropped shard abutting following material
-     (dropping `then` before `false` gave then|false, which re-lexes
-     as one token). The space lands at the head of the suffix, so the
-     caret stays against the dropped shard. */
-  let suf =
-    switch (List.rev(pre), suf) {
-    | ([last, ..._], [first, ..._])
-        when needs(SpaceNormalize.normalize_piece(last), first) => [
-        SpaceNormalize.space(),
-        ...suf,
-      ]
-    | _ => suf
-    };
-  {
-    ...z,
-    relatives: {
-      ...z.relatives,
-      siblings: (pre, suf),
-    },
-  };
+  let space = d => pad(d, z.relatives) ? " " : "";
+  let after = space(Right);
+  let keys = Token.to_list(space(Left) ++ token(target) ++ after);
+  let* z = Settle.type_text(keys, z, ~root);
+  /* A blank inserted before the next word goes after the caret. */
+  after == "" ? Some(z) : Zipper.move(Left, z);
 };
 
 let text_in_string = (~elaborated, z: Zipper.t, text: string) =>
@@ -777,7 +763,7 @@ let act =
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id)
     |> Result.of_option(~error=Action.Failure.Cant_put_down)
-  | Put_down => Zipper.put_down(z) |> return(Cant_put_down)
+  | Put_down => put_down(z, ~root) |> return(Cant_put_down)
   | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
   | Format(Indent) => Ok(reindent_zipper(z))
   | ToggleLineComment => Comment.go(z, ~root) |> return(Cant_destruct)
@@ -884,11 +870,6 @@ let settle =
       when was.selection.mode == Buffer(Parsed) =>
     Settle.go(~was, z, ~root)
   | _ when !Action.is_edit(a) => z
-  | Put_down =>
-    /* Give `then` its space before `1` while the caret is still after
-       the word. Read the result as typed, including any empty pair. */
-    Settle.go(~was, ~boundary=Space(space_put_down_boundary), z, ~root)
-    |> trigger
   | Paste(_) =>
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
@@ -903,6 +884,7 @@ let settle =
   | Unselect
   | Destruct(_)
   | Insert(_)
+  | Put_down
   | ApplyCompletion(_)
   | Introduce
   | Probe(_) =>
@@ -948,12 +930,13 @@ let settle =
           | Structural(_) => false
           },
         /* The hole that is introduced, as in `B(?)`, is to be filled. */
-        ~boundary=a == Introduce ? Keep : Merge,
+        ~merge_tokens=a != Introduce,
         z,
         ~root,
       );
     switch (a) {
     | Insert(_)
+    | Put_down
     | Destruct(_)
     | Cut
     | ApplyCompletion(_) => trigger(z)
@@ -965,7 +948,6 @@ let settle =
     | Move(_)
     | Select(_)
     | Unselect
-    | Put_down
     | Introduce
     | Probe(_)
     | Format(_)
