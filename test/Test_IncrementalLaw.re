@@ -81,7 +81,7 @@ let load = Fuzz.load;
    the same state, including the caret and all old IDs. During this
    second read regrout can allocate new grouts and give back the spaces
    a grout owed, each with its own fresh ID. Compare their positions
-   and shapes. This narrower exception is
+   and shapes, and require a distinct id for every new piece. This is
    unnecessary in the editor comparison above, which uses one edit. */
 let check_normalization = (~root, direction, z: Zipper.t) => {
   let z =
@@ -93,24 +93,36 @@ let check_normalization = (~root, direction, z: Zipper.t) => {
       ~init=Id.Set.empty,
       ~f=Id.Set.add,
     );
-  let without_fresh_ids =
+  let marker = Id.mk();
+  let without_fresh_ids = z => {
+    let used = ref(Id.Set.empty);
+    let rename = id => {
+      require(
+        "distinct fresh grout and space ids",
+        !Id.equal(id, Id.invalid) && !Id.Set.mem(used^, id),
+      );
+      used := Id.Set.add(used^, id);
+      marker;
+    };
     Zipper.MapPiece.go(
       fun
       | Grout(g) when !Id.Set.mem(original, g.id) => [
           Grout({
             ...g,
-            id: Id.invalid,
+            id: rename(g.id),
           }),
         ]
       | Secondary(w)
           when Secondary.is_space(w) && !Id.Set.mem(original, w.id) => [
           Secondary({
             ...w,
-            id: Id.invalid,
+            id: rename(w.id),
           }),
         ]
       | p => [p],
+      z,
     );
+  };
   let local = Zipper.remold_regrout(direction, z, ~root);
 
   let global = Zipper.remold(z, ~root) |> Zipper.regrout(direction);
