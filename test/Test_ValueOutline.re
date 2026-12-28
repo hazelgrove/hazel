@@ -2595,6 +2595,30 @@ let whole_line_is_printed =
     },
   );
 
+/* The sign is part of the displayed number even if the tree has two nodes. */
+let signed_numbers = () =>
+  List.iter(
+    E.[
+      (un_op(Int(Minus), int(8)), "-8"),
+      (int(-8), "-8"),
+      (un_op(Float(Minus), float(8.25)), "-8.25"),
+      (un_op(Int(Minus), int(-8)), "- (-8)"),
+      (
+        ap(Forward, var("string_sub"), un_op(Int(Minus), int(7))),
+        "string_sub(-7)",
+      ),
+    ],
+    ~f=((v, expected)) => {
+      check(
+        string,
+        "sign beside the digits",
+        expected,
+        pretty_text(~width=100, v),
+      );
+      check_lines(expected, [expected], show(v));
+    },
+  );
+
 let one_line_is_prettify =
   any_value(
     "on_one_line is prettify where nothing has to break",
@@ -3081,5 +3105,6 @@ let tests = (
     same_has_one_fingerprint,
   ]
   @ opened_list_counts
-  @ [test_case("a short chain of lets", `Quick, check_chain(4))],
+  @ [test_case("a short chain of lets", `Quick, check_chain(4))]
+  @ [test_case("signed numbers in the drawer", `Quick, signed_numbers)],
 );
