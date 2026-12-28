@@ -89,6 +89,27 @@ module LetPatternLabels = {
   let no_marks = (name, src) => marks(name, src, []);
 
   let tests = [
+    no_marks(
+      "A module literal can be the value of one field",
+      "let p : (a = { let x : Int }) = { let x = 2 } in p",
+    ),
+    no_marks(
+      "A branch can supply a module to a field",
+      "let f = fun (p : (a = { let x : Int })) -> p.a in f(if true then { let x = 2 } else { let x = 3 })",
+    ),
+    marks(
+      "A module is not a labeled tuple in the value of a field",
+      "let v = (n={ let a = 1 }) in let x : (m={ let a : Int }) = v in x",
+      ["Missing label m; expecting label m"],
+    ),
+    marks(
+      "A field checked against a signature checks its value",
+      {|let x : { let a : Int } = (n={ let a = "wrong" }) in x|},
+      [
+        "Expecting type Int but got inconsistent type String",
+        "Unexpected label n; no labels were expected",
+      ],
+    ),
     /* Each level analyzes the value twice, to see whether it has the label
        and as the entry's value, so the work may double with the depth but not
        more. It is counted in nodes built. */

@@ -174,6 +174,7 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
   | Deferral
   | Label(_)
   | Poly(_)
+  | Sig(_)
   | ProofOf(_) => true
   /* An application that is still one is of a type variable, or of a recursive
      type with no unrolling. */
@@ -185,8 +186,7 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
   | Rec(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | TypeMember(_)
-  | Sig(_) => false
+  | TypeMember(_) => false
   };
 };
 
@@ -518,62 +518,10 @@ let type_of_unlabeled = (e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) => {
   Typ.closed_if(!is_hole, Unlabeled(ty));
 };
 
-/* A module that is written out has labels of its own too, or no member at all:
-   its members are what the signature is compared with. */
-let is_module_literal = (e: Exp.t): bool =>
-  switch (Exp.strip_wrappers(e).term) {
-  | Module(_) => true
-  | Tuple(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | ModuleExp(_)
-  | Parens(_)
-  | Projector(_) => false
-  };
-
 /* A literal in a branch is as much written where the type is expected as one
    that is the whole expression. */
 let rec gives_labeled_literal = (e: Exp.t): bool =>
   Option.is_some(labeled_literal(e))
-  || is_module_literal(e)
   || List.exists(value_positions(e), ~f=gives_labeled_literal);
 
 /* The labels that are missing around a literal with these entries for it to be

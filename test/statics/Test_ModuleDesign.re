@@ -2130,19 +2130,20 @@ let module_for_a_value =
         "{ let x = 1; let y = true }: Expecting type Int but got inconsistent type { let x:Int; let y:Bool }",
       ],
     ),
-    /* Of another member's name, as `(n=1)` is refused at each. */
+    /* As with any value, the field label is inferred. The module
+       must have the field's type, including all its required members. */
     (
       "for a labeled tuple",
       "let t : (m=Int) = { let n = 1 } in t",
       [
-        "{ let n = 1 }: Expecting type (m=Int) but got inconsistent type { let n:Int }",
+        "{ let n = 1 }: Expecting type Int but got inconsistent type { let n:Int }",
       ],
     ),
     (
       "for a labeled tuple of a module",
       "let t : (m={ let a : Int }) = { let b = 1 } in t",
       [
-        "{ let b = 1 }: Expecting type (m={ let a:Int }) but got inconsistent type { let b:Int }",
+        "{ let b = 1 }: Module is missing members required by its signature: a",
       ],
     ),
     (
