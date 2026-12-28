@@ -14,6 +14,9 @@ open Test_Evaluator_Prelude;
    to run, too much to fail a build on. What a count cannot see is a step
    that got slower; timings are left to reports.
 
+   One budget is the editor's: the tiles it remolds for a key typed
+   (Segment.tiles_remolded).
+
    Each budget is a ratchet. Over it is a regression: find it, or raise the
    budget with the reason in the commit. Well under it (by more than a
    quarter) means the budget is stale: lower it in the same change, which
@@ -46,7 +49,10 @@ let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
 type work_kind =
   | Steps
   | Nodes
-  | Bytes;
+  | Bytes
+  | Tiles
+  | Searched
+  | Runs;
 
 let within_budget =
     (name: string, ~what=Steps, ~budget: int, count: int): unit => {
@@ -55,6 +61,9 @@ let within_budget =
     | Steps => "steps"
     | Nodes => "nodes"
     | Bytes => "bytes"
+    | Tiles => "tiles remolded"
+    | Searched => "pieces searched"
+    | Runs => "touching runs"
     };
   /* in the test's log, so a run shows where each count stands */
   Printf.printf("PERF %s: %d %s (budget %d)\n", name, count, what, budget);
@@ -305,12 +314,11 @@ let mutual_test = () => {
      binder's type on the projecting pattern too, twice the nodes */
   within_budget("mutual recursion", ~budget=29_000, steps);
   within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=4_650, nodes);
-  /* 2892/F17: wherever the types are written, no call casts to them. With a
-     cast at each call it was 9,043 nodes. */
+  /* 2892/F17: with the types at one depth, the projecting pattern need
+     not cast the functions again. With that cast it was 9,043 nodes. */
   List.iter(
     [
       "(e, o) : (Int -> Bool, Int -> Bool)",
-      "(e : Int -> Bool, o : Int -> Bool)",
       "((e : Int -> Bool), o)",
       "^^fold((e : Int -> Bool, o : Int -> Bool))",
     ],
@@ -324,6 +332,62 @@ let mutual_test = () => {
       );
     },
   );
+  /* With one function left at ?, even the flat binder incurs casts. */
+  let (_, flat) = work(~binder="(e : Int -> Bool, o : ?)", ());
+  let (_, nested) = work(~binder="((e : Int -> Bool), o) : (?, ?)", ());
+  /* The name is unpacked from the type of the whole by its own at each call, as
+     by a let: 7,846 vs 7,042, where 7,246 was with both types in the body. */
+  within_budget(
+    "nodes: mutual recursion, a type inside another",
+    ~what=Nodes,
+    ~budget=flat * 12 / 10,
+    nested,
+  );
+  /* The functions are checked against the outer ?s, and each call casts the
+     one that it takes from the fixpoint to its inner type. Count the extra nodes
+     over the same functions checked against those types directly (9,653 vs
+     4,243; 8,452 where each unrolling cast both). */
+  let (_, flat) = work(~binder="(e : Int -> Bool, o : Int -> Bool)", ());
+  let (_, nested) =
+    work(~binder="((e : Int -> Bool), (o : Int -> Bool)) : (?, ?)", ());
+  within_budget(
+    "nodes: mutual recursion, both functions annotated",
+    ~what=Nodes,
+    ~budget=nodes * 11 / 10,
+    flat,
+  );
+  within_budget(
+    "extra nodes: both functions inside (?, ?)",
+    ~what=Nodes,
+    ~budget=5_900,
+    nested - flat,
+  );
+};
+
+/* The same cost without a tuple to unpack: each call casts the fixpoint to the
+   inner type by a `let` (6,232 nodes vs 2,630, and 25,727 steps vs 18,532). When
+   the body was cast to it instead, it was 4,629 nodes and 21,127 steps. */
+let single_recursion_test = () => {
+  let work = binder => {
+    let program =
+      Printf.sprintf(
+        "let %s = fun n -> if n == 0 then 0 else f(n - 1) in f(200)",
+        binder,
+      );
+    let (result, _, steps, nodes) = work_and_nodes(parse_exp(program));
+    check(dhexp_typ, binder, parse_exp("0"), result);
+    (steps, nodes);
+  };
+  let (_, flat) = work("f : Int -> Int");
+  let (steps, nested) = work("(f : Int -> Int) : ?");
+  within_budget("nodes: single recursion", ~what=Nodes, ~budget=2_900, flat);
+  within_budget(
+    "extra nodes: one function inside ?",
+    ~what=Nodes,
+    ~budget=3_950,
+    nested - flat,
+  );
+  within_budget("single recursion, inside ?", ~budget=27_000, steps);
 };
 
 /* A list of a sum type that grows by a constructor at each call, through a typed
@@ -712,47 +776,349 @@ let key_nodes_test = () => {
   );
 };
 
-/* After priming `let x = [0, 1, ..., n-1] in x`, moving the caret at the end
-   (`in x|` -> `in |x`) leaves the entire list tile physically shared. MakeTerm
-   must hit its caches without walking or deep-comparing the unchanged list,
-   so call count does not grow between n = 50 (<1000 pieces) and n = 500
-   (>1000 pieces). */
-let caret_move_maketerm_test = () => {
-  let calls_for = (n: int): int => {
-    let text = "let x = " ++ EditorWork.items("[", "]", n) ++ " in x";
-    let z = EditorWork.zipper_of(text);
-    ignore(
-      Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp),
-    );
-    ignore(Haz3lcore.MakeTerm.go(Haz3lcore.Zipper.unselect_and_zip(z)));
-    let moved =
-      Option.value_exn(Haz3lcore.Zipper.move(Util.Direction.Left, z));
-    let seg = Haz3lcore.Zipper.unselect_and_zip(moved);
-    let calls =
-      EditorWork.function_calls(() => {
-        ignore(
-          Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(
-            moved,
-            ~root=Exp,
-          ),
-        );
-        ignore(Haz3lcore.MakeTerm.go(seg));
-      });
-    Printf.printf("PERF caret move MakeTerm (n=%d): %d calls\n", n, calls);
-    calls;
-  };
-  let small = calls_for(50);
-  let large = calls_for(500);
-  check(
-    bool,
-    Printf.sprintf(
-      "n=500 (%d calls) stays near n=50 (%d calls)",
-      large,
-      small,
-    ),
-    true,
-    large <= small * 2,
+let perform = {
+  let syntax = lazy(Haz3lcore.CachedSyntax.init(Haz3lcore.Zipper.init()));
+  (z: Haz3lcore.Zipper.t, a: Haz3lcore.Action.t) =>
+    switch (
+      Test_Editing.perform_one(
+        ~settings=CoreSettings.on,
+        ~statics=Haz3lcore.CachedStatics.empty,
+        ~syntax=Lazy.force(syntax),
+        a,
+        z,
+      )
+    ) {
+    | Ok(z) => z
+    | Error(_) => failwith("perform: an action failed")
+    };
+};
+
+/* What `actions` add to the counter in `z`. */
+let counted_in = (counter: ref(int), z: Haz3lcore.Zipper.t, actions): int => {
+  let count = counter^;
+  let _: Haz3lcore.Zipper.t = List.fold(actions, ~init=z, ~f=perform);
+  counter^ - count;
+};
+
+/* What `actions` add to the counter, in `before ++ after` with the caret between
+   the two. */
+let counted = (counter: ref(int), ~before, ~after, actions): int => {
+  let z =
+    List.init(String.length(after), ~f=_ =>
+      Haz3lcore.Action.Move(Local(Left, ByChar))
+    )
+    |> List.fold(
+         ~init=perform(Haz3lcore.Zipper.init(), Paste(before ++ after)),
+         ~f=perform,
+       );
+  counted_in(counter, z, actions);
+};
+let tiles_remolded = counted(Haz3lcore.Segment.tiles_remolded);
+
+let typed = (text): list(Haz3lcore.Action.t) =>
+  List.map(String.to_list(text), ~f=c =>
+    Haz3lcore.Action.Insert(String.make(1, c))
   );
+
+/* `n` parts, numbered. */
+let parts = (~sep, n, part) =>
+  String.concat(~sep, List.init(n, ~f=i => part(string_of_int(i))));
+
+/* An edit remolds what it may have changed, not a branch it did not touch
+   (2888/F22): the tiles remolded while typing in an unfinished form must be as
+   few whatever the size of the form around it. */
+let typing_test = () => {
+  let remolded = n =>
+    tiles_remolded(
+      ~before="if (let y = 1",
+      ~after=") then " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " else 0",
+      typed(String.make(40, '1')),
+    );
+  let small = remolded(20);
+  /* 40 on 2026-12-23: one for each character. */
+  within_budget("typing, small branch", ~what=Tiles, ~budget=44, small);
+  check(int, "typing, large branch: the same", small, remolded(320));
+};
+
+/* A caret that moves changes nothing, and remolds nothing (2888/F33), also
+   where it takes the form it leaves or enters apart. */
+let moving_test = () => {
+  let items = parts(~sep="; ", 20, i => "x" ++ i);
+  let moves = (~n=1, d) =>
+    List.init(n, ~f=_ => Haz3lcore.Action.Move(Local(d, ByChar)));
+  let none = (name, ~before, ~after, actions) =>
+    check(int, name, 0, tiles_remolded(~before, ~after, actions));
+  none("over the end", ~before="{" ++ items, ~after="}", moves(Right));
+  none(
+    "back over the end",
+    ~before="{" ++ items ++ "}",
+    ~after="",
+    moves(Left),
+  );
+  none(
+    "over the start",
+    ~before="",
+    ~after="{" ++ items ++ "}",
+    moves(Right),
+  );
+  none("back over it", ~before="{", ~after=items ++ "}", moves(Left));
+  none(
+    "over a delimiter",
+    ~before="if " ++ items,
+    ~after=" then 1 else 2",
+    moves(~n=6, Right),
+  );
+  none(
+    "selecting",
+    ~before="{" ++ items,
+    ~after="}",
+    [Select(Resize(Local(Right, ByChar)))],
+  );
+};
+
+/* A form that is put together settles what is newly enclosed in it, and what
+   gets another sort, not what it had already or what is before it
+   (2888/F34). */
+let closing_test = () => {
+  let remolded = (~before, ~after="", keys, n) =>
+    tiles_remolded(~before=before(n), ~after, typed(keys));
+  let in_budget = (name, ~budget, count) => {
+    let small = count(20);
+    within_budget(name ++ ", small", ~what=Tiles, ~budget, small);
+    check(int, name ++ ", large: the same", small, count(320));
+  };
+  /* 8 on 2026-12-23: two for a letter, and `1` in its new place */
+  in_budget(
+    "completing an if",
+    ~budget=8,
+    remolded(
+      ~before=n => "if " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " then 1 ",
+      "else",
+    ),
+  );
+  let lets = n => parts(~sep=" ", n, i => "let x" ++ i ++ " = 0 in") ++ " ";
+  /* 3 on 2026-12-23: the parens and what is in them */
+  in_budget(
+    "parens after definitions, opened last",
+    ~budget=3,
+    remolded(~before=lets, ~after="1)", "("),
+  );
+  in_budget(
+    "parens after definitions, closed",
+    ~budget=3,
+    remolded(~before=n => lets(n) ++ "(1", ")"),
+  );
+  /* 3 on 2026-12-23. A derivation's expressions are one run (2888/F40). */
+  in_budget(
+    "parens in a derivation, opened last",
+    ~budget=3,
+    remolded(
+      ~before=
+        n => "of_alfa_exp " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " + ",
+      ~after="1) end",
+      "(",
+    ),
+  );
+  /* What stands before a selection is known where it was (2888/F45). */
+  let wrapped = (~before, n) =>
+    tiles_remolded(
+      ~before=before(n) ++ "1",
+      ~after="",
+      [Select(Resize(Local(Left, ByChar))), Insert("(")],
+    );
+  in_budget("wrapping after definitions", ~budget=3, wrapped(~before=lets));
+  in_budget(
+    "wrapping the last operand",
+    ~budget=3,
+    wrapped(~before=n => parts(~sep=" + ", n, i => "x" ++ i) ++ " + "),
+  );
+};
+
+/* A key looks for what each unfinished form waits for, but not through all that
+   follows it, nor through all forms that wait: that is the square of
+   their number, for each key. */
+let searching_test = () =>
+  List.iter([20, 80, 320], ~f=n =>
+    within_budget(
+      Printf.sprintf("typing after %d unfinished definitions", n),
+      ~what=Searched,
+      ~budget=n,
+      counted(
+        Haz3lcore.Segment.pieces_searched,
+        ~before=parts(~sep=" ", n, i => "let x" ++ i ++ " = 0"),
+        ~after="",
+        typed("1"),
+      ),
+    )
+  );
+
+/* The caret on the `d` side of the first token `word` of the program */
+let beside = (d, word: string, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t => {
+  open Haz3lcore;
+  let rec find = (seg: Segment.t) =>
+    List.find_map(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile({ form: Tok(token), id, _ })
+            when String.equal(token, word) =>
+          Some(id)
+        | Tile(t) => List.find_map(t.children, ~f=find)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => None,
+    );
+  let id = Option.value_exn(find(Zipper.unselect_and_zip(z)));
+  Option.value_exn(Move.jump_to_side_of_id(d, z, id));
+};
+
+/* A letter or digit in an isolated word of the same kind can skip the
+   reading. Even a space, or a digit touching another token, can change
+   what comes next. Read every token once and check the settled sorts
+   when the reading succeeds. If it fails, the editor can still check
+   whether the original was a program. */
+let middle_key_test = () => {
+  let lines = n =>
+    parts(~sep="\n", n, i => "let x" ++ i ++ " = f(1, (2 + 3)) in") ++ "\n";
+  let finished =
+    perform(
+      Haz3lcore.Zipper.init(),
+      Paste(
+        lines(450) ++ "let abc = f(6, ( 7 + 8)) in\n" ++ lines(449) ++ "zz",
+      ),
+    );
+  let unfinished =
+    List.fold(typed("("), ~init=beside(Left, "zz", finished), ~f=perform);
+  let delete: Haz3lcore.Action.t = Destruct(Local(Right, ByChar));
+  /* Three runs per line: f(1, and (2 and 3)). An edit that completes
+     a form visits each of them once, including unchanged ones. */
+  within_budget(
+    "closing a delimiter in 900 definitions",
+    ~what=Runs,
+    ~budget=2970,
+    counted_in(
+      Haz3lcore.Reassociate.runs_cut,
+      perform(beside(Right, "8", finished), delete),
+      typed(")"),
+    ),
+  );
+  List.iter(
+    [
+      ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
+      ("a digit", 0, Right, "7", [], typed("5")),
+      ("a digit beside a comma", 23800, Right, "6", [], typed("5")),
+      ("a space", 23800, Right, "6", [], typed(" ")),
+      ("an operator", 23800, Right, "6", [], typed("+")),
+      ("a delimiter deleted", 11900, Right, "8", [], [delete]),
+      (
+        "a delimiter typed, that finishes the item",
+        23800,
+        Right,
+        "8",
+        [delete],
+        typed(")"),
+      ),
+      ("a delimiter typed, that does not", 11900, Left, "6", [], typed("(")),
+    ],
+    ~f=((name, budget, d, word, before, keys)) => {
+      let count = z =>
+        counted_in(
+          Haz3lcore.Segment.pieces_searched,
+          List.fold(before, ~init=beside(d, word, z), ~f=perform),
+          keys,
+        );
+      within_budget(name, ~what=Searched, ~budget, count(finished));
+      within_budget(
+        name ++ ", with an unfinished form far away",
+        ~what=Searched,
+        ~budget,
+        count(unfinished),
+      );
+    },
+  );
+};
+
+/* The weave checks token boundaries on the way through. Settling the whole
+   file just to check them would remold the children of every definition. */
+let loading_test = () => {
+  open Haz3lcore;
+  let text = EditorWork.let_chain(500);
+  let before = Segment.tiles_remolded^;
+  let z =
+    PersistentZipper.parse_text(~source="budget", ~root=Exp, text)
+    |> Option.value_exn;
+  let count = Segment.tiles_remolded^ - before;
+  check(string, "loaded text", text, PersistentZipper.to_string(z));
+  within_budget("loading 500 definitions", ~what=Tiles, ~budget=550, count);
+};
+
+/* What a paste remolds is linear in its size, also where it is typed key by key
+   (2888/F57). `budget` is the tiles for so many lines; 320 lines only where Menhir
+   reads them, as typing takes seconds. */
+let pasted = (name, ~sizes=[20, 80], ~budget, text) =>
+  test_case(name, `Quick, () =>
+    List.iter(sizes, ~f=n =>
+      within_budget(
+        Printf.sprintf("%s, %d lines", name, n),
+        ~what=Tiles,
+        ~budget=budget(n),
+        tiles_remolded(~before="", ~after="", [Paste(text(n))]),
+      )
+    )
+  );
+let pasted_tests = {
+  let modl = (first, n) =>
+    "{ "
+    ++ first
+    ++ "; "
+    ++ parts(~sep="; ", n, i => "let x" ++ i ++ " = 0")
+    ++ " }";
+  let lets = n => parts(~sep=" ", n, i => "let x" ++ i ++ " = 0 in");
+  [
+    pasted(
+      "a sum in a module",
+      ~sizes=[20, 80, 320],
+      ~budget=n => 6 * n,
+      modl("let a = (1 : A + B)"),
+    ),
+    /* The quote ends the string, and the next opens another, which has all the
+       rest in it and is read at once. */
+    pasted(
+      "an escaped quote in a module",
+      ~budget=_ => 34,
+      modl({|let s = "a\"b"|}),
+    ),
+    pasted(
+      "a derivation in a module",
+      ~budget=n => 30 * n,
+      modl("let d = of_alfa_exp 1 + 2 end"),
+    ),
+    pasted(
+      "a derivation of definitions",
+      ~budget=n => 21 * n,
+      n => "of_alfa_exp " ++ lets(n) ++ " 1 end",
+    ),
+    pasted(
+      "an abstract type in a signature",
+      ~budget=n => 47 * n,
+      n =>
+        "type S = { type t; "
+        ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")
+        ++ " } in 0",
+    ),
+    /* The editor writes the linebreak as the two characters. */
+    pasted(
+      "a parenthesis in a string of two lines",
+      ~budget=n => 5 * n,
+      n => "let s = \"hello (\\nworld\" in " ++ lets(n) ++ " s",
+    ),
+    /* So it does with a real one, and the string stays one (2cf2fc1f97). */
+    pasted(
+      "a string over two lines",
+      ~budget=n => 5 * n,
+      n => "let s = \"hello (\nworld\" in " ++ lets(n) ++ " s",
+    ),
+  ];
 };
 
 /* What the page walks to find which code still waits, while an evaluation of a
@@ -835,6 +1201,27 @@ let tests = (
   [
     test_case("Module cache size", `Quick, module_cache_test),
     test_case("Edit of a shadowed member", `Quick, shadowed_member_test),
+    test_case(
+      "Typing in an unfinished form: tiles remolded within budget",
+      `Quick,
+      typing_test,
+    ),
+    test_case("Moving the caret: no tiles remolded", `Quick, moving_test),
+    test_case(
+      "Closing a form: tiles remolded within budget",
+      `Quick,
+      closing_test,
+    ),
+    test_case(
+      "Typing after unfinished forms: pieces searched within budget",
+      `Quick,
+      searching_test,
+    ),
+    test_case(
+      "A key in the middle of 900 lines: pieces searched within budget",
+      `Quick,
+      middle_key_test,
+    ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
@@ -852,6 +1239,11 @@ let tests = (
       "Mutual recursion: steps and nodes within budget",
       `Quick,
       mutual_test,
+    ),
+    test_case(
+      "Single recursion: nodes within budget",
+      `Quick,
+      single_recursion_test,
     ),
     test_case(
       "An argument that grows from call to call: steps and nodes within budget",
@@ -889,11 +1281,6 @@ let tests = (
       key_nodes_test,
     ),
     test_case(
-      "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
-      `Quick,
-      caret_move_maketerm_test,
-    ),
-    test_case(
       "Waiting code: a batch walks only what it finished",
       `Quick,
       waiting_code_test,
@@ -908,5 +1295,7 @@ let tests = (
       `Quick,
       fresh_grammar_test,
     ),
-  ],
+  ]
+  @ [test_case("Load a file once", `Quick, loading_test)]
+  @ pasted_tests,
 );

@@ -157,6 +157,7 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
           name: name(x),
           in_term: name(x),
           id: Id.mk(),
+          written_at: None,
           kind: Abstract,
           typ_kind,
         },
@@ -520,6 +521,37 @@ let law_tests = [
       );
     })
   ),
+  test_case(
+    "unfolding distinguishes a hole from a blocked projection",
+    `Quick,
+    () => {
+      let (ctx, alias) = through_alias(unknown());
+      let wrap = ty => t(Rec(tvar("r"), ty));
+      let dot = ty => t(ProdProjection(ty, label_of(Label("x"))));
+      /* The family returns its argument, discarding the recursive call. */
+      let call = t(TypParamAp(var("r"), var("z")));
+      let body = t(TypParamAp(t(TypAbs(tvar("u"), var("z"))), call));
+      let family = wrap(t(TypAbs(tvar("z"), body)));
+      let apply = arg => t(TypParamAp(family, arg));
+      let check = (expected, ty) =>
+        check_equal_up_to_aliases(
+          Typ.pretty_print(ty),
+          expected,
+          ctx,
+          ty,
+          unknown(),
+        );
+      let blocked = dot(var("a"));
+      List.iter(
+        [wrap(alias), apply(dot(record("x", alias)))],
+        ~f=check(true),
+      );
+      List.iter(
+        [apply(int_()), wrap(blocked), apply(blocked), wrap(var("r"))],
+        ~f=check(false),
+      );
+    },
+  ),
 ];
 
 /* A type alias context: two parameterized families, and an alias of an alias
@@ -579,11 +611,13 @@ let constructor_tests = [
     () => {
       let ctx = ctx_in(aliases);
       let args = (ctr, ana) =>
-        ConstructorStaticsHelpers.instantiation_args_for(
+        ConstructorStaticsHelpers.resolve(
           ctx,
           ctr,
           Typ.resolve_vars(ctx, ana),
-        );
+          None,
+        ).
+          type_args;
       let check_args = (what, ctr, ana, expected) => {
         let got = args(ctr, ana);
         check(
@@ -640,12 +674,14 @@ let constructor_tests = [
           n ++ " in a pattern",
           1,
           List.length(
-            ConstructorStaticsHelpers.instantiation_args_for(
+            ConstructorStaticsHelpers.resolve(
               ~allow_poly=false,
               ctx,
               "Some",
               ana,
-            ),
+              None,
+            ).
+              type_args,
           ),
         );
         ignore(args("Some", arrow(int_(), ana)): list(Typ.t));
@@ -668,17 +704,7 @@ let constructor_tests = [
                                                                     Typ.t,
                                                                     ),
         );
-        ignore(
-          ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, "Some", ana),
-        );
-        ignore(
-          ConstructorStaticsHelpers.syn_marks_ctr(ctx, "Some", ana, None): (
-                                                                    Typ.t,
-                                                                    list(
-                                                                    Mark.t,
-                                                                    ),
-                                                                    ),
-        );
+        ignore(ConstructorStaticsHelpers.exp_typ(ctx, "Some", ana, None));
         ignore(MatchedTyp.ana_ctr_decl(ctx, "Some", ana));
       });
     },

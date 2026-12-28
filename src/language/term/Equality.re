@@ -47,18 +47,6 @@ let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
     d2,
   );
 
-type equality = {
-  exp: (Exp.t, Exp.t) => bool,
-  pat: (Pat.t, Pat.t) => bool,
-  typ: (Typ.t, Typ.t) => bool,
-  tpat: (TPat.t, TPat.t) => bool,
-  rul: (Rul.t, Rul.t) => bool,
-  mod_: (TermBase.Mod.t, TermBase.Mod.t) => bool,
-  sig_: (TermBase.Sig.t, TermBase.Sig.t) => bool,
-  mpat: (TermBase.MPat.t, TermBase.MPat.t) => bool,
-  any: (Any.t, Any.t) => bool,
-};
-
 module Alphas = {
   type t('a) = list(('a, 'a));
 
@@ -84,6 +72,38 @@ module Alphas = {
      conflict. Call sites walking patterns left-to-right pass the later
      binders on the left, so later binders shadow earlier ones. */
   let combine: (t('a), t('a)) => t('a) = (@);
+};
+
+/* The names that they quote are variables of the expression around. */
+let drv_equal_under = (alphas, d1: Drv.Any.t, d2: Drv.Any.t): bool =>
+  switch (alphas) {
+  | [] => drv_equal(d1, d2)
+  | [_, ..._] =>
+    let same_name = (x, y) =>
+      switch (Alphas.are_alpha_equiv(~equal=String.equal, x, y, alphas)) {
+      | Equiv => true
+      | NotEquiv => false
+      | Free => String.equal(x, y)
+      };
+    let without_names = Drv.Any.map_quoted(_ => DrvTermBase.Name("$"));
+    List.equal(
+      same_name,
+      Drv.Any.quoted_names(d1),
+      Drv.Any.quoted_names(d2),
+    )
+    && drv_equal(without_names(d1), without_names(d2));
+  };
+
+type equality = {
+  exp: (Exp.t, Exp.t) => bool,
+  pat: (Pat.t, Pat.t) => bool,
+  typ: (Typ.t, Typ.t) => bool,
+  tpat: (TPat.t, TPat.t) => bool,
+  rul: (Rul.t, Rul.t) => bool,
+  mod_: (TermBase.Mod.t, TermBase.Mod.t) => bool,
+  sig_: (TermBase.Sig.t, TermBase.Sig.t) => bool,
+  mpat: (TermBase.MPat.t, TermBase.MPat.t) => bool,
+  any: (Any.t, Any.t) => bool,
 };
 
 type settings = {
@@ -572,7 +592,8 @@ let equality_with =
       | None => false
       }
     | (ModuleExp(_, _, _), _) => false
-    | (DrvQuote(d1, s1), DrvQuote(d2, s2)) => s1 == s2 && drv_equal(d1, d2)
+    | (DrvQuote(d1, s1), DrvQuote(d2, s2)) =>
+      s1 == s2 && drv_equal_under(alphas_exp, d1, d2)
     | (DrvQuote(_, _), _) => false
     };
   }

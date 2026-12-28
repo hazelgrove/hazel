@@ -14,8 +14,18 @@ open Language;
 
 /* The settings the projector prints with. Testing any other configuration
    would test something the projector never runs. */
-let settings =
-  ProjectorInfo.seg_settings(~inline=true, ~show_implicit_quantifiers=true);
+let settings = Web.CodeViewable.code_view_settings;
+
+let shown_diff = (~settings, ~ctx=Ctx.empty, ~against, typ) => {
+  let (segment, _, ids) =
+    TypToSegment.shown_with_diff_ids(
+      ~settings,
+      ~show=Typ.show_vars_in(~ctx, [typ]),
+      ~against=Some((ctx, against)),
+      typ,
+    );
+  (segment, ids);
+};
 
 let typ = (src: string): Typ.t =>
   switch (
@@ -243,12 +253,7 @@ let classify_regions =
     (~ctx: option(Ctx.t)=?, static_typ: Typ.t, dynamic_typ: Typ.t)
     : list((string, list(string))) => {
   let (segment, dynamic_ids) =
-    TypToSegment.typ_to_segment_with_diff_ids(
-      ~settings,
-      ~ctx?,
-      ~against=static_typ,
-      dynamic_typ,
-    );
+    shown_diff(~settings, ~ctx?, ~against=static_typ, dynamic_typ);
   let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
   segment_fragments(classes, segment) |> group_regions;
 };
@@ -383,6 +388,7 @@ let alias_exact_match_test =
             name: TyVar.of_written("MyList"),
             in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
+            written_at: None,
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
           },
@@ -404,6 +410,7 @@ let alias_partial_diff_test =
             name: TyVar.of_written("Pair"),
             in_term: TyVar.of_written("Pair"),
             id: Id.mk(),
+            written_at: None,
             typ_kind: TypKind.Type,
             kind: Singleton(typ("(Int, ?)")),
           },
@@ -454,6 +461,7 @@ let alias_on_dynamic_side_test =
             name: TyVar.of_written("MyList"),
             in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
+            written_at: None,
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
           },
@@ -536,11 +544,7 @@ type printed = {
 let dynamic_ids_and_printed =
     (~static_typ: Typ.t, ~dynamic_typ: Typ.t): printed => {
   let (seg, dynamic_ids) =
-    TypToSegment.typ_to_segment_with_diff_ids(
-      ~settings,
-      ~against=static_typ,
-      dynamic_typ,
-    );
+    shown_diff(~settings, ~against=static_typ, dynamic_typ);
   {
     dynamic_ids,
     emitted: Segment.ids(seg) |> Id.Set.of_list,
@@ -810,6 +814,7 @@ let shown_var_tests = [
               name,
               in_term: x,
               id: Id.v(id),
+              written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
             },
@@ -851,6 +856,7 @@ let shown_var_tests = [
               name,
               in_term: name,
               id: Id.v(id),
+              written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
             },
@@ -934,6 +940,7 @@ let shown_var_tests = [
                 name: x,
                 in_term: x,
                 id: outer,
+                written_at: IdTagged.place_of_id(outer),
                 kind: Abstract,
                 typ_kind: TypKind.Type,
               },
@@ -994,6 +1001,7 @@ let shown_var_tests = [
               name,
               in_term: name,
               id: Id.v(id),
+              written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
             },
