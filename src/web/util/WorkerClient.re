@@ -54,12 +54,13 @@ let new_request_id = (): int => {
 };
 let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
 let latest_request: ref(option(latest)) = ref(None);
-/* A slide receives two independent answers. Result retires evaluation,
-   but must not discard a Checked still in transit. Retain only its
-   receiver, never a previous editor or a second request number. */
-let pending_check:
-  ref(option((int, (key, option(Haz3lcore.PageReply.t)) => unit))) =
-  ref(None);
+/* A slide has two terminal messages. Keep the request until both
+   arrive so either can be recovered without replaying the other. */
+type outstanding =
+  | Both
+  | CheckOnly
+  | ResultOnly;
+let outstanding = ref(ResultOnly);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
 let eval_remaining = ref(eval_timeout_ms);
@@ -173,19 +174,22 @@ let post_evaluate = (worker, request: Request.t) => {
 let fail_latest = latest => {
   clear_timeouts();
   latest_request := None;
-  Option.iter(pending_check^, ~f=((_, send)) =>
-    List.iter(latest.request.batch, ~f=((key, _)) => send(key, None))
-  );
-  pending_check := None;
-  EvalMetrics.record_timeout(~id=latest.request.request_id);
-  latest.callbacks.on_timeout(latest.request.batch);
+  let left = outstanding^;
+  if (!Poly.equal(left, ResultOnly)) {
+    List.iter(latest.request.batch, ~f=((key, _)) =>
+      latest.callbacks.on_checked(key, None)
+    );
+  };
+  if (!Poly.equal(left, CheckOnly)) {
+    EvalMetrics.record_timeout(~id=latest.request.request_id);
+    latest.callbacks.on_timeout(latest.request.batch);
+  };
 };
 
 let cancel = (~keep=false, ()): unit => {
   let running = Option.is_some(latest_request^);
   clear_timeouts();
   latest_request := None;
-  pending_check := None;
   last_abandoned := last_request_id^;
   /* A restored result may need no request at all. Stop any displaced
      run now. Release both copies only when we leave the cells. */
@@ -258,13 +262,17 @@ let rec setup_worker_message_handler = worker => {
           }
         );
       | ServerMessage.Checked({ key, request_id, reply }) =>
-        switch (pending_check^) {
-        | Some((id, receive)) when id == request_id =>
-          pending_check := None;
-          Option.iter(reply, ~f=Haz3lcore.PageReply.install_forms);
-          receive(key, reply);
-        | _ => ()
-        };
+        with_latest(request_id, latest =>
+          if (!Poly.equal(outstanding^, ResultOnly)) {
+            if (Poly.equal(outstanding^, CheckOnly)) {
+              clear_timeouts();
+              latest_request := None;
+            };
+            outstanding := ResultOnly;
+            Option.iter(reply, ~f=Haz3lcore.PageReply.install_forms);
+            latest.callbacks.on_checked(key, reply);
+          }
+        );
         clear_timer(check_timeout_id);
         Option.iter(
           latest_request^,
@@ -279,14 +287,26 @@ let rec setup_worker_message_handler = worker => {
         );
       | ServerMessage.Stream({ request_id, key, update }) =>
         with_latest(request_id, latest =>
-          latest.callbacks.on_stream(key, update)
+          if (!Poly.equal(outstanding^, CheckOnly)) {
+            latest.callbacks.on_stream(key, update);
+          }
         )
       | ServerMessage.Result(result) as msg =>
         with_latest(
           result.request_id,
-          latest => {
+          latest => if (!Poly.equal(outstanding^, CheckOnly)) {
             clear_timeouts();
-            latest_request := None;
+            clear_timer(check_timeout_id);
+            if (Poly.equal(outstanding^, Both)) {
+              /* The worker has finished checking. Give a reordered
+                 answer one grace period before asking for it again. */
+              outstanding := CheckOnly;
+              set_deadline(eval_timeout_id, ~delay_ms=grace_ms, () =>
+                with_latest(result.request_id, retry)
+              );
+            } else {
+              latest_request := None;
+            };
             /* Hand the result off first; benchmarking the other encodings
              * can take tens of ms and must not delay evaluation latency. */
             let response =
@@ -375,8 +395,22 @@ and retry = latest =>
     fail_latest(latest);
   } else {
     restart_worker();
+    let request = latest.request;
+    let request =
+      if (Poly.equal(outstanding^, CheckOnly)) {
+        clear_timer(eval_timeout_id);
+        let batch = List.map(request.batch, ~f=((key, v)) => {
+          let question = Option.map(v.input.question, ~f=q =>
+            {...q, check_only: true});
+          (key, {...v, input: {...v.input, question}});
+        });
+        {...request, batch};
+      } else {
+        request;
+      };
     let latest = {
       ...latest,
+      request,
       ack_retries: latest.ack_retries + 1,
     };
     latest_request := Some(latest);
@@ -479,8 +513,9 @@ let request =
     : unit => {
   /* Only a change of the evaluation input gets a fresh budget. Account
      for the live slice before replacing the callback and deadline. */
+  let running = Poly.equal(outstanding^, CheckOnly) ? None : latest_request^;
   let continuing =
-    switch (latest_request^, batch) {
+    switch (running, batch) {
     | (Some({ request: { batch: [(k, old)], _ }, _ }), [(key, now)]) =>
       Option.is_some(now.input.question)
       && Option.is_some(old.input.question)
@@ -501,7 +536,7 @@ let request =
   clear_timeouts();
   let (batch, callbacks) =
     supersede(
-      latest_request^,
+      running,
       batch,
       {
         on_checked,
@@ -521,14 +556,11 @@ let request =
     ack_retries: 0,
     repaired: false,
   };
-  pending_check :=
-    (
-      switch (batch) {
-      | [(_, { input: { question: Some(_), _ }, _ })] =>
-        Some((request_id, callbacks.on_checked))
-      | _ => None
-      }
-    );
+  outstanding := (
+    switch (batch) {
+    | [(_, { input: { question: Some(_), _ }, _ })] => Both
+    | _ => ResultOnly
+    });
   latest_request := Some(latest);
   post_evaluate(get_worker(), latest.request);
   if (Option.is_none(check_timeout_id^)) {
