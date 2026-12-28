@@ -182,7 +182,7 @@ let custom_statics_of_head =
 
 /* Whether a branch of the ifs and cases that give `e`'s value is of unknown
    type, given the infos `e` was synthesized with. */
-let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
+let has_branch_of_unknown_type = (m: Map.t, e: Exp.t): bool => {
   let is_unknown = (branch: Exp.t) =>
     switch (Map.lookup_exp(Exp.rep_id(branch), m)) {
     | Some({ elab_syn_ty, ctx, _ }) =>
@@ -193,9 +193,7 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
       }
     | None => false
     };
-  List.exists(LabeledTupleStaticsHelpers.value_positions(e), ~f=branch =>
-    is_unknown(branch) || has_branch_of_unknown_type(ctx, m, branch)
-  );
+  LabeledTupleStaticsHelpers.exists_in_value_positions(~f=is_unknown, e);
 };
 
 /* `cast` applied to `d`, of type `t`: the argument of a function, or an element
@@ -3980,8 +3978,7 @@ and uexp_to_info_map_core =
     /* A branch whose type is not known may be the tuple, though another is
        known to be the entry's value: each is lifted by itself. */
     | Entries(_)
-    | NoTuple when has_branch_of_unknown_type(ctx, m_types, uexp) =>
-      default_case()
+    | NoTuple when has_branch_of_unknown_type(m_types, uexp) => default_case()
     | Entries(_)
     | NoTuple => Trampoline.return(lift_into_singleton(l1, ana_ty, m))
     };
