@@ -5842,6 +5842,11 @@ let tests = (
     test_annotated_member_checked_against_signature,
     test_annotated_member_checked_alongside_type_member,
     test_unannotated_component_keeps_definition_type,
+    has_mark_test(
+      "A sibling's conflicting annotation leaves an undeclared member at its inferred type",
+      {|module M : { let x : Int } = { let (x : String, y) = ("a", 42); let z : Bool = y } in M|},
+      is_atom_vs(Bool, Int),
+    ),
     test_evaluated_member_binds_no_value,
     test_error_meet_compares_members_in_their_own_scope,
     test_meet_ignores_member_order,

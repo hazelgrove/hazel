@@ -1446,8 +1446,9 @@ and uexp_to_info_map_core =
     let ty_p =
       switch (ana_pat) {
       | None => def_ty
-      | Some(expected) =>
-        Typ.meet(ctx, expected, def_ty) |> Option.value(~default=expected)
+      /* A disagreement on one name must still let the definition fill
+         the parts the signature leaves open for the others. */
+      | Some(expected) => refined_where_consistent(ctx, def_ty, expected)
       };
     let ctx_scope_at = ty => {
       let (p_scope, m_scope) = binder_infos(~ctx, ~ancestors, ~ana=ty, p);
