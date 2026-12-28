@@ -1398,6 +1398,8 @@ let cast_mark = (~expected, ~actual, src) => {
     | _ => e
     };
   let id = Exp.rep_id(operand(result));
+  let visible =
+    Exp.rep_id(operand(ImplicitQuantification.strip_exp(result)));
   let editor = result_editor(result);
   let drawn =
     Haz3lcore.ErrorSites.drawn(
@@ -1408,7 +1410,7 @@ let cast_mark = (~expected, ~actual, src) => {
   Alcotest.(check(bool))(
     "the value itself is marked",
     true,
-    List.mem(drawn, id, ~equal=Id.equal),
+    List.mem(drawn, visible, ~equal=Id.equal),
   );
   switch (Statics.Map.lookup_exp(id, displayed_errors(editor))) {
   | Some({ marks: [ExpectationMismatch({ ana, syn, _ })], _ }) =>
@@ -1459,6 +1461,16 @@ let tests = (
           ~expected="poly a -> a -> a",
           ~actual="? -> ?",
           "let x : ? = fun y -> y in (x : poly a -> a -> a)",
+        );
+        cast_mark(
+          ~expected="[Int]",
+          ~actual="poly t -> t -> t",
+          "let f = fun (x:t) -> x in (f : [Int])",
+        );
+        cast_mark(
+          ~expected="poly a, b -> a -> Bool",
+          ~actual="poly t -> t -> Bool",
+          "let f = fun (x:t) -> true in (f : poly a,b -> a -> Bool)",
         );
         cast_mark(
           ~expected="[Int]",
