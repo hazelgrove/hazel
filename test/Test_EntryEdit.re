@@ -945,6 +945,23 @@ let gap_move = () => {
   );
 };
 
+/* The semicolon of a place can be missing. An end-of-line comment
+   follows the separator again when its member returns. */
+let comment_position = () => {
+  let seg =
+    Test_CompletionLaw.typed(
+      ~root=Mod,
+      "let a = 1\nlet b = 2; # c #\nlet c = 3",
+    );
+  let rows = Outline.build(~root=Mod, Outline.create(), seg);
+  check(string, "three members", "let a, let b, let c", show(rows));
+  let a = List.hd_exn(rows).id;
+  let b = List.nth_exn(rows, 1).id;
+  let out = edit(~root=Mod, seg, [a], Move(After(b))).program;
+  let returned = edit(~root=Mod, out, [a], Move(Before(b))).program;
+  check(string, "trailing comment position", text(seg), text(returned));
+};
+
 let tests = (
   "EntryEdit",
   [
@@ -970,6 +987,11 @@ let tests = (
       "missing separator keeps the following indentation",
       `Quick,
       gap_move,
+    ),
+    test_case(
+      "return a comment to its side of the separator",
+      `Quick,
+      comment_position,
     ),
   ],
 );

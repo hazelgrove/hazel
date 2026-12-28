@@ -139,6 +139,7 @@ let block = (lv: S.level, finish) => {
     go(i);
   };
   let prefix = ref([]);
+  let indent = ref([]);
   let items =
     Array.mapi(
       lv.spans,
@@ -159,25 +160,28 @@ let block = (lv: S.level, finish) => {
         let end_ = Option.is_some(sp.sep) ? b : trim(b);
         let stop = Option.value_map(sp.sep, ~default=end_, ~f=i => i + 1);
         let (next, last) = sp.attached;
-        /* A missing separator may follow the newline and indent of
-           the next member. Keep the whole gap together. */
-        let (stop, last) =
-          if (k
-              + 1 < Array.length(lv.spans)
-              && Option.exists(sp.sep, ~f=j => Piece.is_grout(arr[j]))) {
-            (end_, end_);
-          } else {
-            (stop, last);
+        /* The missing operator can follow the next line's indent.
+           The separator belongs to this slot, the indent to the next. */
+        let gap = indent^ @ slice(lv, start^, next);
+        let sep =
+          switch (sp.sep) {
+          | Some(j)
+              when Piece.is_grout(arr[j]) && k + 1 < Array.length(lv.spans) =>
+            indent := slice(lv, end_, j);
+            [arr[j]];
+          | _ =>
+            indent := [];
+            slice(lv, end_, stop);
           };
         let item = {
           id: S.item_id(lv, sp),
           sort: lv.sort,
           kind: sp.kind,
           col: sp.base_col,
-          gap: Some(slice(lv, start^, next)),
+          gap: Some(gap),
           above: slice(lv, next, h),
           body: slice(lv, h, end_),
-          sep: slice(lv, end_, stop),
+          sep,
           trail: slice(lv, stop, last),
         };
         start := last;
@@ -213,7 +217,7 @@ let comments = (ps: Segment.t): Segment.t =>
 let render = (~permutation=false, b, items) => {
   /* For a permutation keep every boundary in place, including a
      missing member separator. No detour through an empty block. */
-  let slots = Array.of_list(permutation ? b.items : items);
+  let slots = Array.of_list(b.items);
 
   let count = List.length(items);
   let first = List.hd(b.items);
@@ -232,6 +236,7 @@ let render = (~permutation=false, b, items) => {
     | Some(_)
     | None => [space()]
     };
+  let pending = ref([]);
   let pieces =
     List.concat_mapi(
       items,
@@ -257,11 +262,6 @@ let render = (~permutation=false, b, items) => {
                   | None => fresh_gap(i.col)
                   }
                 );
-        /* A gap's implicit separator is unnecessary at the beginning
-           of the block or after a written semicolon. */
-        let gap =
-          k == 0 || !List.is_empty(slots[k - 1].sep)
-            ? List.filter(gap, ~f=p => !Piece.is_grout(p)) : gap;
         /* The first newline is a boundary. If the item starts with
            another newline, its indentation comes after that one. */
         let (gap, above) =
@@ -287,19 +287,22 @@ let render = (~permutation=false, b, items) => {
           Sort.equal(b.sort, Mod)
             ? k + 1 < count || b.terminated : Poly.equal(i.kind, Stmt);
         let sep =
-          if (permutation && Sort.equal(b.sort, Mod)) {
-            slots[k].sep;
-          } else if (!term) {
+          permutation && Sort.equal(b.sort, Mod)
+            ? slots[k].sep
+            : term ? List.is_empty(i.sep) ? [semi(b.sort)] : i.sep : [];
+        /* At a missing semicolon the operator hole sits before the
+           trailing comment, or just before the next member. Otherwise
+           a trailing comment is read back as part of the definition. */
+        let before = pending^;
+        pending := [];
+        let sep =
+          switch (sep) {
+          | [Grout(_)] when List.is_empty(i.trail) && k + 1 < count =>
+            pending := sep;
             [];
-          } else if (!List.is_empty(i.sep)
-                     || k
-                     + 1 < count
-                     && List.exists(written(slots[k + 1]), ~f=Piece.is_grout)) {
-            i.sep;
-          } else {
-            [semi(b.sort)];
+          | _ => sep
           };
-        gap @ above @ i.body @ sep @ i.trail;
+        gap @ above @ before @ i.body @ sep @ i.trail;
       },
     );
   let ps = b.prefix @ pieces @ b.suffix;
