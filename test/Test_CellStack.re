@@ -1787,9 +1787,25 @@ let visible = (~borders=true, m) => {
   Id.Set.of_list(pieces);
 };
 
+/* The horizontal space before a row belongs to its position. After
+   a move that position can belong to a closed editor. No other
+   former part of an editor may disappear on those grounds. */
+let gap_of_closed_row = (changed, id) => {
+  let (root, z) = scope(changed);
+  Program.divide(~root, Program.whole(z))
+  |> Program.cells
+  |> List.exists(~f=(c: Program.cell) =>
+       !List.mem(ids(changed), c.id, ~equal=Id.equal)
+       && List.exists(
+            fst(Segment.split_space_run(Zipper.zip(c.zipper))), ~f=p =>
+            Id.equal(Piece.id(p), id)
+          )
+     );
+};
+
 /* Undo can move an item out of the module. Keeping the zoom means
    keeping every visible piece that still belongs to that scope. */
-let hidden = (~undo, m, changed) => {
+let hidden = (~undo, ~row=false, m, changed) => {
   let source =
     undo
       ? Zipper.unselect_and_zip(snd(scope(changed)))
@@ -1800,6 +1816,56 @@ let hidden = (~undo, m, changed) => {
   List.find(Segment.ids(source), ~f=id =>
     (Id.Set.mem(was, id) || !undo && !Id.Set.mem(old, id))
     && !Id.Set.mem(now, id)
+    && !(row && gap_of_closed_row(changed, id))
+  );
+};
+
+/* When a row command closes a missing in, its former continuation
+   may suddenly be a separate cell. It was already visible. */
+let visible_after_row = duplicate => {
+  let src = duplicate ? "let q = 7 in\n0" : "let b = 4 in\nlet q = 7 in\n0";
+  with_slide(
+    src,
+    (step, m, rows) => {
+      let q = List.nth_exn(rows, duplicate ? 0 : 1).id;
+      let m = step(m, act(Open(q)));
+      let m = step(m, act(Here(Perform(Move(End)))));
+      let m = step(m, act(Here(Perform(Insert("7")))));
+      let seen = editor(m).editor.syntax.segment;
+      let token =
+        List.find_exn(Segment.IDs.all(seen), ~f=id =>
+          switch (Segment.find_ctx(seen, id)) {
+          | Some((_, _, Tile(t))) => Tile.has_label(t, ["in7"])
+          | _ => false
+          }
+        );
+      check(bool, "in7 was visible", true, Id.Set.mem(visible(m), token));
+      let op: EntryEdit.op =
+        duplicate ? Duplicate : Move(Before(List.hd_exn(rows).id));
+      let keeps = changed => {
+        check(
+          bool,
+          "row command changed the text",
+          false,
+          String.equal(U.text_of(m), U.text_of(changed)),
+        );
+        check(
+          bool,
+          "in7 stays visible in " ++ U.text_of(changed),
+          true,
+          Id.Set.mem(visible(changed), token),
+        );
+      };
+      let changed = step(m, edit_rows([q], op));
+      keeps(changed);
+      /* Loading the same edit through the assistant can place the
+         caret in a different cell. */
+      let load =
+        AgentUpdate.Action.LoadSegmentIntoEditor(
+          editor(changed).editor.syntax.segment,
+        );
+      keeps(step(m, Editors(Scratch(AgentAction(load)))));
+    },
   );
 };
 
@@ -2152,7 +2218,8 @@ let mixed = {
                 QuickAndSlow.reach(preserved);
                 let survivors =
                   tag == 0 || tag >= 9 || Poly.equal(draw, `Redo);
-                Option.iter(hidden(~undo=survivors, m, changed), ~f=id =>
+                Option.iter(
+                  hidden(~undo=survivors, ~row=tag >= 11, m, changed), ~f=id =>
                   fail(
                     "hid a visible or inserted piece "
                     ++ Id.str8(id)
@@ -2425,5 +2492,13 @@ let tests = (
       activate,
     ),
   ]
-  @ closer,
+  @ closer
+  @ [
+    test_case("duplicate reveals the continuation", `Quick, () =>
+      visible_after_row(true)
+    ),
+    test_case("move reveals the continuation", `Quick, () =>
+      visible_after_row(false)
+    ),
+  ],
 );
