@@ -361,7 +361,7 @@ let editor_families: list(t) = [
       ++ repeat(n, i => Printf.sprintf("| %d => %s\n", i, lit(i)))
       ++ "| _ => 0\nend",
     edit_after: middle_lit,
-    largest: 32,
+    largest: 64,
     by_typing: true,
     probed: false,
   },

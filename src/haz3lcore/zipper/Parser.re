@@ -370,6 +370,9 @@ type cut = {
   opener,
   offset: int,
   piece: Segment.t,
+  /* Whether an `in` after the piece would be that of a definition in a module,
+     which it makes an expression with all that is after its `=`. */
+  in_member: bool,
 };
 
 let inside = (~root, ancestors, l) => {
@@ -392,11 +395,16 @@ let inside = (~root, ancestors, l) => {
     };
   let cut = (prefix, (piece, rest)) => {
     let offset = List.length(prefix);
+    let in_member =
+      Option.is_some(
+        Segment.take_in(List.rev_append(piece, List.rev(prefix))),
+      );
     (
       {
         opener,
         offset,
         piece,
+        in_member,
       },
       prefix @ rest,
     );
@@ -574,6 +582,11 @@ let read =
           !loading
           && String.equal(List.last_exn(keys), ")")
           && expanded(~before=z, next)
+          || List.exists(cuts, ~f=cut => cut.in_member)
+          && Option.exists(
+               Zipper.neighbor_token(Left, next),
+               ~f=String.equal("in"),
+             )
             ? (cuts, [])
             : List.split_while(cuts, ~f=c => !still_open(next, c));
         switch (closed) {
