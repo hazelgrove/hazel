@@ -895,8 +895,75 @@ let readers = (model: Code.Model.t) => {
   (counts, cells, field(None), Option.map(row, ~f=id => field(Some(id))));
 };
 
+/* The page sometimes asks for extra candidates to place probes. A
+   normal question must cover every other reader without that help. */
+type purpose =
+  | Ordinary
+  | Probing;
+
+let ask = (purpose, previous, editor) => {
+  let q = PageReply.question(editor);
+  switch (purpose) {
+  | Ordinary => {
+      ...q,
+      previous,
+    }
+  | Probing => {
+      ...q,
+      previous,
+      check_only: true,
+      probe_sites: Some([]),
+    }
+  };
+};
+
+/* Check both terminal messages. Arbitrary edits can make a loop, so
+   stop evaluation after a slice. The check is compared even then. */
+let check_replies = (~purpose, ~request_id, messages) => {
+  let checks = ref([]);
+  let results = ref(0);
+  List.iter(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+    switch (m) {
+    | Checked({ request_id: id, key: "", reply: Some(reply) })
+        when id == request_id =>
+      checks := [reply, ...checks^]
+    | Result(r) when r.request_id == request_id =>
+      incr(results);
+      require(
+        "the result belongs to the question",
+        switch (purpose, r.response, r.value_answer) {
+        | (Probing, [], None)
+        | (Ordinary, [("", Ok(_))], Some(_))
+        | (Ordinary, [("", Error(_))], None) => true
+        | _ => false
+        },
+      );
+    | Checked(_)
+    | Result(_)
+    | NeedFull(_) => QCheck.Test.fail_report("wrong revision or key")
+    | Ack(_)
+    | Stream(_)
+    | Checking(_)
+    | Coverage(_) => ()
+    }
+  );
+  require("one result", results^ == 1);
+  switch (checks^) {
+  | [reply] => reply
+  | _ => QCheck.Test.fail_report("expected one type answer")
+  };
+};
+
 let delivered =
-    (~send: WorkerProgram.t => unit, ~take_posted, ~root, ~base, ~previous, z) => {
+    (
+      ~purpose,
+      ~send: WorkerProgram.t => unit,
+      ~take_posted,
+      ~root,
+      ~base,
+      ~previous,
+      z,
+    ) => {
   let model = Code.Model.mk(Editor.Model.mk(~root, z));
   let now = calculate(~is_edited=true, ~statics_mode=Force, model);
   let request_id = Web.WorkerClient.new_request_id();
@@ -948,12 +1015,7 @@ let delivered =
   );
   let input =
     WorkerProgram.input(~settings, ~ana=None, ~pinned=None, now.statics);
-  let question = {
-    ...PageReply.question(waiting.editor),
-    check_only: true,
-    previous: Option.map(base^, ~f=fst),
-    probe_sites: Some([]),
-  };
+  let question = ask(purpose, Option.map(base^, ~f=fst), waiting.editor);
   send({
     request_id,
     batch: [
@@ -971,213 +1033,235 @@ let delivered =
     ],
   });
   ignore(Test_WorkerServer.Loop.drain());
-  let messages = take_posted();
-  require(
-    "check only",
-    List.exists(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
-      switch (m) {
-      | Result({ response: [], value_answer: None, _ }) => true
-      | _ => false
-      }
-    ),
-  );
-  switch (
-    List.find_exn(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
-      switch (m) {
-      | Checked(_) => true
-      | _ => false
-      }
-    )
-  ) {
-  | Checked({ request_id, reply: Some(reply), _ }) =>
-    if (Option.is_some(base^)) {
-      require(
-        "missing base",
-        Option.is_none(PageReply.expand(None, reply)),
+  let reply = check_replies(~purpose, ~request_id, take_posted());
+  if (Option.is_some(base^)) {
+    require("missing base", Option.is_none(PageReply.expand(None, reply)));
+    require(
+      "wrong base",
+      Option.is_none(PageReply.expand(Some((request_id, reply)), reply)),
+    );
+  };
+  let reply = Option.value_exn(PageReply.expand(base^, reply));
+  base := Some((request_id, reply));
+  let receive = PageReply.receive(~request_id, reply);
+  let late = {
+    ...waiting.statics,
+    requested: request_id + 1,
+  };
+  require("displaced", phys_equal(receive(late), late));
+  let statics = receive(waiting.statics);
+  require("duplicate", phys_equal(receive(statics), statics));
+  previous := Some((source, now.statics, statics));
+  let probes = st => {
+    let info_map = Q.of_cache(st);
+    let current = AutoProbePerform.current_toplevel_def(info_map, z);
+    let rows =
+      Option.map(current, ~f=id =>
+        (
+          ProbePerform.function_sugar_param_anchors(info_map, id),
+          ProbeTargets.ids_from_term(
+            ~syntax=now.editor.syntax,
+            ~info_map,
+            id,
+          ),
+        )
       );
-      require(
-        "wrong base",
-        Option.is_none(PageReply.expand(Some((request_id, reply)), reply)),
+    let indicated =
+      Option.map(Indicated.index(z), ~f=id =>
+        ProbeTargets.target_subterm_ids(id, info_map)
       );
-    };
-    let reply = Option.value_exn(PageReply.expand(base^, reply));
-    base := Some((request_id, reply));
-    let receive = PageReply.receive(~request_id, reply);
-    let late = {
-      ...waiting.statics,
-      requested: request_id + 1,
-    };
-    require("displaced", phys_equal(receive(late), late));
-    let statics = receive(waiting.statics);
-    require("duplicate", phys_equal(receive(statics), statics));
-    previous := Some((source, now.statics, statics));
-    let probes = st => {
-      let info_map = Q.of_cache(st);
-      let current = AutoProbePerform.current_toplevel_def(info_map, z);
-      let rows =
-        Option.map(current, ~f=id =>
-          (
-            ProbePerform.function_sugar_param_anchors(info_map, id),
-            ProbeTargets.ids_from_term(
-              ~syntax=now.editor.syntax,
-              ~info_map,
-              id,
-            ),
-          )
-        );
-      let indicated =
-        Option.map(Indicated.index(z), ~f=id =>
-          ProbeTargets.target_subterm_ids(id, info_map)
-        );
-      (current, rows, indicated);
-    };
+    (current, rows, indicated);
+  };
+  switch (purpose) {
+  | Probing =>
     require(
       "probe and parameter anchors and lines",
       Poly.equal(probes(statics), probes(now.statics)),
-    );
-    let arrived =
-      calculate(
-        ~is_edited=false,
-        ~statics_mode=Remote,
-        {
-          ...waiting,
-          statics,
-        },
-      );
-    require("worker display", Poly.equal(shown(now), shown(arrived)));
-    let (counts, cells, caret, row) = readers(now);
-    let (counts2, cells2, caret2, row2) = readers(arrived);
-    require("outline error counts", Poly.equal(counts, counts2));
-    require("cell marks", Poly.equal(cells, cells2));
-    require("F2 at caret", Poly.equal(caret, caret2));
-    require("F2 on row", Poly.equal(row, row2));
-    let local = Q.of_cache(now.statics);
-    let remote = Q.of_cache(arrived.statics);
-    /* A changed leaf can have an unchanged path. Check the whole path
-       after both the initial answer and each expanded difference. */
-    let cursor = Code.Model.get_cursor_info(now);
-    /* Separate checks may freshen type annotations. Compare the sites
-       that determine the scope, as well as the class, sort and mode. */
-    let same_secondary = (a, b) => {
-      let view = info => {
-        let ctx = Info.ctx_of(info);
-        (
-          Info.id_of(info),
-          Info.cls_of(info),
-          Info.sort_of(info),
-          ctx.use_mode,
-          List.map(ctx.entries, ~f=Ctx.get_id),
-        );
-      };
-      Poly.equal(view(a), view(b));
-    };
-    Id.Map.iteri(statics.info_map, ~f=(~key, ~data) =>
-      switch (data) {
-      | Info.Secondary(_) =>
-        require(
-          "borrowed context is not a term",
-          switch (Q.lookup(key, remote)) {
-          | Not_asked => true
-          | _ => false
-          },
-        );
-        require(
-          "virtual cursor scope",
-          Option.equal(same_secondary, cursor.info, Some(data)),
-        );
-      | _ =>
-        require(
-          "ancestors of a selected detail",
-          Option.exists(
-            Statics.Map.lookup(key, now.statics.info_map), ~f=info =>
-            List.equal(
-              Id.equal,
-              Info.all_ancestors_of(info),
-              Info.all_ancestors_of(data),
-            )
-          ),
-        )
-      }
-    );
-    let refined = info_map =>
-      List.map(Segment.IDs.all(source), ~f=id =>
-        Q.refine_sort(~info_map, ~id, Drv(Exp))
-      );
-    require(
-      "derivation token colours",
-      Poly.equal(refined(local), refined(remote)),
-    );
-    List.iter(
-      List.filter_opt([cursor.info, cursor.inspected, cursor.entry_value]),
-      ~f=info => {
-        let id = Info.id_of(info);
-        switch (info) {
-        | Secondary(_) =>
-          /* A space displays the borrowed context. Its neighbor's type
-             is not the type of the space. */
-          require(
-            "secondary inspector",
-            Option.equal(
-              same_secondary,
-              Some(info),
-              Indicated.ci_of(z, remote),
-            ),
-          )
-        | _ =>
-          require(
-            "type shown at the cursor",
-            Option.equal(
-              Typ.equal,
-              Q.optional(Q.ty_of(id, local)),
-              current(request_id, Q.ty_of(id, remote)),
-            ),
-          )
-        };
+    )
+  | Ordinary => ()
+  };
+  require(
+    "exact leaves waiting for evaluation",
+    Id.Map.equal(
+      Unit.equal,
+      Q.pending_eval_ids(Q.of_cache(statics)),
+      switch (purpose) {
+      | Ordinary => EvalWorklist.pending_ids(now.statics.info_map)
+      | Probing => Id.Map.empty
+      },
+    ),
+  );
+  let arrived =
+    calculate(
+      ~is_edited=false,
+      ~statics_mode=Remote,
+      {
+        ...waiting,
+        statics,
       },
     );
-    List.iter(
-      Option.value_map(Indicated.site(z), ~default=[], ~f=id =>
-        Q.display_sites(local, id)
-      ),
-      ~f=id =>
-      require(
-        "highlight sort",
-        Option.equal(
-          Sort.equal,
-          Q.optional(Q.sort(local, id)),
-          current(request_id, Q.sort(remote, id)),
-        ),
-      )
-    );
-    /* A worker answer enables exactly the same menu commands as a local check. */
-    let menu = info_map =>
-      Web.ContextMenu.get_all_items(
-        ~takes=Web.CellEditor.Update.takes(Editable),
-        ~info_map,
-        z,
-      );
-    require("context menu", Poly.equal(menu(local), menu(remote)));
-    /* Both the selection menu and existing projectors read projections. */
-    let same_projection = id =>
-      require(
-        "projected expression for selection or projector",
-        Option.equal(
-          Exp.fast_equal_with_annotations,
-          current(now.statics.revision, Q.projection(local, id)),
-          current(request_id, Q.projection(remote, id)),
-        ),
-      );
-    if (!Selection.is_empty(z.selection) && !Selection.is_buffer(z.selection)) {
-      Option.iter(
-        Segment.root_id_opt(z.selection.content),
-        ~f=same_projection,
+  require("worker display", Poly.equal(shown(now), shown(arrived)));
+  let (counts, cells, caret, row) = readers(now);
+  let (counts2, cells2, caret2, row2) = readers(arrived);
+  require("outline error counts", Poly.equal(counts, counts2));
+  require("cell marks", Poly.equal(cells, cells2));
+  require("F2 at caret", Poly.equal(caret, caret2));
+  require("F2 on row", Poly.equal(row, row2));
+  let local = Q.of_cache(now.statics);
+  let remote = Q.of_cache(arrived.statics);
+  /* A changed leaf can have an unchanged path. Check the whole path
+     after both the initial answer and each expanded difference. */
+  let cursor = Code.Model.get_cursor_info(now);
+  /* Separate checks may freshen type annotations. Compare the sites
+     that determine the scope, as well as the class, sort and mode. */
+  let same_secondary = (a, b) => {
+    let view = info => {
+      let ctx = Info.ctx_of(info);
+      (
+        Info.id_of(info),
+        Info.cls_of(info),
+        Info.sort_of(info),
+        ctx.use_mode,
+        List.map(ctx.entries, ~f=Ctx.get_id),
       );
     };
-    Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
-      Option.iter(ProjectorInfo.projection_id(p), ~f=same_projection)
-    );
-  | _ => QCheck.Test.fail_report("lost reply")
+    Poly.equal(view(a), view(b));
   };
+  Id.Map.iteri(statics.info_map, ~f=(~key, ~data) =>
+    switch (data) {
+    | Info.Secondary(_) =>
+      require(
+        "borrowed context is not a term",
+        switch (Q.lookup(key, remote)) {
+        | Not_asked => true
+        | _ => false
+        },
+      );
+      require(
+        "virtual cursor scope",
+        Option.equal(same_secondary, cursor.info, Some(data)),
+      );
+    | _ =>
+      require(
+        "ancestors of a selected detail",
+        Option.exists(Statics.Map.lookup(key, now.statics.info_map), ~f=info =>
+          List.equal(
+            Id.equal,
+            Info.all_ancestors_of(info),
+            Info.all_ancestors_of(data),
+          )
+        ),
+      )
+    }
+  );
+  let refined = info_map =>
+    List.map(Segment.IDs.all(source), ~f=id =>
+      Q.refine_sort(~info_map, ~id, Drv(Exp))
+    );
+  require(
+    "derivation token colours",
+    Poly.equal(refined(local), refined(remote)),
+  );
+  List.iter(
+    List.filter_opt([cursor.info, cursor.inspected, cursor.entry_value]),
+    ~f=info => {
+      let id = Info.id_of(info);
+      switch (info) {
+      | Secondary(_) =>
+        /* A space displays the borrowed context. Its neighbor's type
+           is not the type of the space. */
+        require(
+          "secondary inspector",
+          Option.equal(
+            same_secondary,
+            Some(info),
+            Indicated.ci_of(z, remote),
+          ),
+        )
+      | _ =>
+        require(
+          "type shown at the cursor",
+          Option.equal(
+            Typ.equal,
+            Q.optional(Q.ty_of(id, local)),
+            current(request_id, Q.ty_of(id, remote)),
+          ),
+        )
+      };
+    },
+  );
+  List.iter(
+    Option.value_map(Indicated.site(z), ~default=[], ~f=id =>
+      Q.display_sites(local, id)
+    ),
+    ~f=id =>
+    require(
+      "highlight sort",
+      Option.equal(
+        Sort.equal,
+        Q.optional(Q.sort(local, id)),
+        current(request_id, Q.sort(remote, id)),
+      ),
+    )
+  );
+  /* A worker answer enables exactly the same menu commands as a local check. */
+  let menu = info_map =>
+    Web.ContextMenu.get_all_items(
+      ~takes=Web.CellEditor.Update.takes(Editable),
+      ~info_map,
+      z,
+    );
+  require("context menu", Poly.equal(menu(local), menu(remote)));
+  /* Both the selection menu and existing projectors read projections. */
+  let same_projection = id =>
+    require(
+      "projected expression for selection or projector",
+      Option.equal(
+        Exp.fast_equal_with_annotations,
+        current(now.statics.revision, Q.projection(local, id)),
+        current(request_id, Q.projection(remote, id)),
+      ),
+    );
+  if (!Selection.is_empty(z.selection) && !Selection.is_buffer(z.selection)) {
+    Option.iter(
+      Segment.root_id_opt(z.selection.content),
+      ~f=same_projection,
+    );
+  };
+  Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
+    Option.iter(ProjectorInfo.projection_id(p), ~f=same_projection)
+  );
+};
+
+/* Send real source changes after the first question. Both sender and
+   receiver must move on to the edit before answering its readers. */
+let answer_edits = (purpose, inputs) => {
+  Test_WorkerServer.Loop.with_wire(
+    ~step_limit=5000,
+    (~send, ~take_posted) => {
+      let copies = ref(WorkerProgram.empty);
+      let post = request => {
+        let (next, w) = WorkerProgram.post(copies^, request);
+        copies := next;
+        send(w);
+      };
+      ignore(
+        through_edits(
+          (~root) =>
+            delivered(
+              ~purpose,
+              ~send=post,
+              ~take_posted,
+              ~root,
+              ~base=ref(None),
+              ~previous=ref(None),
+            ),
+          inputs,
+        ),
+      );
+    },
+  );
+  true;
 };
 
 /* What the page reads of the worker's answer to its own question */
@@ -1347,24 +1431,7 @@ let tests = (
     "late and duplicate replies agree with a local check",
     /* One change exercises a full answer and a patch at both roots. */
     cases,
-    inputs => {
-      Test_WorkerServer.Loop.with_worker((~send, ~take_posted) =>
-        ignore(
-          through_edits(
-            (~root) =>
-              delivered(
-                ~send,
-                ~take_posted,
-                ~root,
-                ~base=ref(None),
-                ~previous=ref(None),
-              ),
-            inputs,
-          ),
-        )
-      );
-      true;
-    },
+    answer_edits(Probing),
   )
   @ QuickAndSlow.law(
       ~quick=2,
@@ -1440,5 +1507,12 @@ let tests = (
       `Quick,
       theorem_context,
     ),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "ordinary questions and their edits supply every page reader",
+      cases,
+      answer_edits(Ordinary),
+    ),
 );
