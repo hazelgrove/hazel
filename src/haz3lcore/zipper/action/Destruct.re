@@ -195,13 +195,16 @@ let delete_to_line_start = (z: t, ~root) => {
     };
   let removed = delete_selection(z, ~root);
   let z = Option.value_map(removed, ~default=z, ~f=fst);
-  switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
-  | (Outer, left) when is_multiline_comment(left) =>
-    let* z = Move.by_char(Left, z);
-    let* z = Select.to_linebreak(Left, z);
-    delete_selection(z, ~root);
-  | (Outer | Inner(_), _) => removed
-  };
+  let removed_in_comment =
+    switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
+    | (Outer, left) when is_multiline_comment(left) =>
+      let* z = Move.by_char(Left, z);
+      let* z = Select.to_linebreak(Left, z);
+      delete_selection(z, ~root);
+    | (Outer | Inner(_), _) => None
+    };
+  /* A row starting with the closing # has no comment text to delete. */
+  Option.first_some(removed_in_comment, removed);
 };
 
 let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {

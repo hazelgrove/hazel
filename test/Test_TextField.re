@@ -120,6 +120,10 @@ module Field = {
     range(s, word(s, Left, r), word(s, Right, l));
   };
 
+  /* In this alphabet hashes occur only as comment delimiters. */
+  let in_comment = (s, i) =>
+    String.count(String.prefix(s, i), ~f=c => c == '#') mod 2 == 1;
+
   let delete = (f, a: Action.destruct) => {
     let s = f.text;
     let i = f.focus;
@@ -146,7 +150,18 @@ module Field = {
             };
           }
         );
-    replace(span, "");
+    /* On a continuation line, delete the row prefix except for the
+       closing hash. The caret goes where the first removed character was. */
+    let (lo, _) = bounds(span);
+    if (a == Line(Left)
+        && f.anchor == i
+        && String.contains(selected(span), '#')
+        && in_comment(s, lo)) {
+      let kept = replace(span, "#");
+      at(kept.text, s.[lo] == '#' ? lo + 1 : lo);
+    } else {
+      replace(span, "");
+    };
   };
 
   let start = (~offer, ()) => {
@@ -201,6 +216,10 @@ module Field = {
         };
       | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
         edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
+      | Edit(Insert("#")) =>
+        /* The first hash supplies the pair. The second steps past it. */
+        let s = in_comment(f.text, f.focus) ? f.text : replace(f, "##").text;
+        edit(at(s, f.focus + 1));
       | Edit(Insert(s) | Paste(s)) => edit(replace(f, s))
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
@@ -487,6 +506,18 @@ let lines = {
     Redo,
   ];
 };
+
+let comment_lines = {
+  open QCheck.Gen;
+  let* first = oneof_list([" first", "note", " xyz"]);
+  let* last = oneof_list(["", "second ", "  "]);
+  let* tail = oneof_list([" + 2", " x", " + abc"]);
+  let s = "#" ++ first ++ "\n" ++ last ++ "#" ++ tail;
+  let* enter = oneof_list([[Edit(Paste(s))], type_keys(s)]);
+  let+ move = oneof_list([[], [left]]);
+  enter @ move @ [Edit(Destruct(Line(Left))), Undo, Redo];
+};
+
 let complete_condition = {
   open QCheck.Gen;
   let* name = oneof_list(["a", "true", "value", "1 + 2"]);
@@ -512,6 +543,7 @@ let cases =
     (4, gestures),
     (2, clicks),
     (1, lines),
+    (2, comment_lines),
     (2, complete_condition),
   ]);
 
