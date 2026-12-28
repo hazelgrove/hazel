@@ -961,18 +961,7 @@ let tests = (
         let dyn_tokens =
           H.select(view, ~selector=".dynamic > .token")
           |> List.map(~f=H.inner_text);
-        check(
-          bool,
-          "arrow stays static",
-          false,
-          List.mem(dyn_tokens, "->", ~equal=String.equal),
-        );
-        check(
-          bool,
-          "Int stays static",
-          false,
-          List.mem(dyn_tokens, "Int", ~equal=String.equal),
-        );
+        check(list(string), "dynamic tokens", ["a"], dyn_tokens);
       },
     ),
     test_case(
