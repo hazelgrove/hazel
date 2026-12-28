@@ -46,7 +46,13 @@ let insert_shard =
       z: t,
       ~root,
     )
-    : t =>
+    : t => {
+  let (l, r) = z.relatives.siblings;
+  let z =
+    switch (t == "in" ? Segment.take_in(List.rev(l)) : None) {
+    | Some((_, before)) => update_siblings(_ => (List.rev(before), r), z)
+    | None => z
+    };
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
@@ -66,6 +72,7 @@ let insert_shard =
       ~root,
     );
   };
+};
 
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);
@@ -205,31 +212,24 @@ let has_multishard_right_sibling = (z: t): bool =>
   | None => false
   };
 
-/* A symbol typed beside a hole that stands only for a missing operand joins
- * the symbol across the hole: `::` typed into `1end` is one token, though the
- * first `:` has a hole after it, and so is `->` when its `-` comes last. */
-let step_over_hole = (char: string, z: t): t => {
-  let joins = (d, z, join) =>
-    Option.exists(neighbor_token(d, z), ~f=t =>
-      Token.is_potential_token(join(t))
-    );
-  let step = d => move(d, z) |> Option.value(~default=z);
-  z.caret == Outer && Token.is_potential_operator(char)
-    ? switch (Siblings.neighbors(z.relatives.siblings)) {
-      | (Some(Grout({ shape: Convex, _ }) as p), _) when Piece.is_gap(p) =>
-        let left = step(Left);
-        joins(Left, left, Token.append(_, char)) ? left : z;
-      | (_, Some(Grout({ shape: Convex, _ }) as p)) when Piece.is_gap(p) =>
-        /* Keep sibling_appendability's left bias, including when that
-           neighbor is a delimiter of the enclosing form. */
-        let right = step(Right);
-        !joins(Left, z, Token.append(_, char))
-        && joins(Right, right, Token.append(char))
-          ? right : z;
-      | _ => z
-      }
-    : z;
-};
+/* A closing bracket typed after the hole of its empty pair closes it: `[(` typed
+ * before a `]` leaves the caret after the hole in the `(`, and the `)` makes
+ * `()`. Symbols join across a hole in Settle. */
+let step_over_hole = (char: string, z: t): t =>
+  switch (z.caret, Siblings.neighbor(Left, z.relatives.siblings)) {
+  /* A probe on the hole is on what the brackets hold. */
+  | (Outer, Some(Grout({ shape: Convex, _ }) as p))
+      when
+        Token.is_closing_bracket(char)
+        && Piece.is_gap(p)
+        && !Zipper.has_manual(z, Piece.id(p)) =>
+    let left = move(Left, z) |> Option.value(~default=z);
+    Option.exists(neighbor_token(Left, left), ~f=t =>
+      Form.is_potential_token(Token.append(t, char))
+    )
+      ? left : z;
+  | (Outer | Inner(_), _) => z
+  };
 
 /* Decide which if any sibling we can append `char` to.
  * We bias towards the left sibling */
@@ -237,14 +237,12 @@ let sibling_appendability = (char: string, z: t): appendability =>
   switch (neighbor_tokens(z)) {
   | (Some(t), _)
       when
-        Token.is_potential_token(Token.append(t, char))
+        Form.is_potential_token(Token.append(t, char))
         && !parens_edge_case(char, z) =>
     Some((Left, Token.append(t, char)))
-  /* Let merge_or_noop see both the dot and the following digits. */
-  | (_, Some(".")) when Token.is_int(char) => None
   | (_, Some(t))
       when
-        Token.is_potential_token(Token.append(char, t))
+        Form.is_potential_token(Token.append(char, t))
         && !parens_edge_case(char, z)
         && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
@@ -290,6 +288,29 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
   };
 };
 
+/* A missing operator comes just before the second operand, even when
+   a newline or comment splits one word into two. Restore any typed space
+   before the separator and leave a new comment next to the caret. */
+let insert_at_caret = (~auto_indent, ~id, char, z: t, ~root) => {
+  let put = insert_shard(~auto_indent, ~id, ~d=Left, char, _, ~root);
+  let gap =
+    char == Token.linebreak || Token.is_comment_delim(char)
+      ? Siblings.neighbor(Left, z.relatives.siblings) : None;
+  switch (gap) {
+  | Some(Grout({ shape: Concave, _ })) =>
+    let (id, z) = take_grout(~accept=_ => true, z) |> Option.value_exn;
+    let side: Direction.t = char == Token.linebreak ? Left : Right;
+    Zipper.put_down_seg(
+      side,
+      [Piece.Grout(Grout.mk(~id, Concave))],
+      put(z),
+    );
+  | None
+  | Some(Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_)) =>
+    put(z)
+  };
+};
+
 /* This is special-case logic for advancing the caret to between
  * the quotes in newly-created stringlits. This should be done
  * before regrouting to avoid annoying edge cases. */
@@ -301,8 +322,80 @@ let move_into_string_or_comment = (char: string, z: t): t =>
       }
     : z;
 
-/* Split creates three tokens; two from splitting the existing one,
- * and a new single-character token (or grout) in the middle. */
+/* An edit can give the token right of the caret another beginning: a word that
+ * is split or cut leaves a number, a symbol leaves the rest of it, or a digit is
+ * typed before a dot. From there on the tokens that touch come apart as when
+ * read from left to right: with a space after the `a`, `a1.2` ends in one
+ * number, not in the field `2` of `1`, and `>=<` without its `>` is `=<`. The
+ * rest of a token need not be one: `1.b.2` is, as a number that is not finished,
+ * and `b.2` is the field `2` of `b`. */
+let read_on = (z: t, ~root): t => {
+  let token_alone = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ shards: [shard], _ } as t) => Some((t, Tile.token(t, shard)))
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
+    };
+  /* It can open a form, as `@<` does. */
+  let typed = (id, token) => Zipper.typed_piece(~id, token, z, ~root);
+  /* A hole that only stands for a missing operand keeps no symbols apart. */
+  let is_gap = p => Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p));
+  let goes_on = (token, next) =>
+    Token.is_potential_operator(token)
+      ? Token.is_potential_operator(next)
+      : String.equal(next, ".") || String.is_suffix(token, ~suffix=".");
+  let rec go = (seg: Segment.t): Segment.t =>
+    switch (seg) {
+    | [] => []
+    | [first, ...tl] =>
+      let (gaps, rest) = List.split_while(tl, ~f=is_gap);
+      switch (
+        token_alone(first),
+        Option.bind(List.hd(rest), ~f=token_alone),
+      ) {
+      | (Some((t, token)), Some((t', next)))
+          when !Zipper.has_manual(z, t'.id) && goes_on(token, next) =>
+        switch (Form.tokens_of_run(Token.append(token, next))) {
+        | [joined] => go([typed(t.id, joined), ...List.tl_exn(rest)])
+        | [token', next'] when !String.equal(token, token') => [
+            typed(t.id, token'),
+            ...go([typed(t'.id, next'), ...List.tl_exn(rest)]),
+          ]
+        | [_, _]
+        | [_, _, _, ..._]
+        | [] => [first, ...gaps] @ rest
+        }
+      | (Some(_) | None, _) => seg
+      };
+    };
+  let is_word = t => String.equal(t, ".") || Token.is_potential_operand(t);
+  let apart = (seg: Segment.t): Segment.t =>
+    switch (seg) {
+    | [] => []
+    | [first, ...rest] =>
+      switch (token_alone(first)) {
+      | Some((t, token)) when !Form.is_potential_token(token) =>
+        let tokens = Form.tokens_of_run(token);
+        List.for_all(tokens, ~f=is_word)
+          ? List.mapi(tokens, ~f=(i, token) =>
+              typed(i == 0 ? t.id : Id.mk(), token)
+            )
+            @ rest
+          : seg;
+      | Some(_)
+      | None => seg
+      }
+    };
+  Zipper.update_siblings(((l, r)) => (l, go(apart(r))), z);
+};
+
+/* Split the existing token at idx around the typed character. If the
+ * character joins the left part (for any token class, not only operators),
+ * that makes two tokens; otherwise three, with the character as a new
+ * single-character token (or grout) in the middle, which Settle joins to the
+ * right part if it can. */
 let split =
     (~auto_indent: bool, z: t, char: string, idx: int, t: Token.t, ~root)
     : option(t) => {
@@ -312,7 +405,7 @@ let split =
      >= followed by =. Inserting a in _|. makes _a followed by a dot. */
   let prefix = Token.append(l, char);
   let joined =
-    Token.is_potential_token(prefix)
+    Form.is_potential_token(prefix)
     && (
       Token.is_potential_operator(prefix)
       || Token.is_potential_operand(prefix)
@@ -376,7 +469,7 @@ let split =
    * again before it is there: a bracket closed by what follows would stand
    * around the caret then, and the forms outside it are out of reach (the last
    * `in` of `let x = 1 in )= 1 in`, with a `(` typed into the first). */
-  let halves = Zipper.rescan(z);
+  let halves = z |> read_on(~root) |> Zipper.rescan;
   let z = Zipper.remold_regrout(Right, halves, ~root);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | _ when joined => z
@@ -391,22 +484,26 @@ let split =
   | None
   | Some(Grout(_) | Tile(_) | Secondary(_) | Projector(_)) =>
     z
-    |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
+    |> insert_at_caret(~auto_indent, ~id=Id.mk(), char, ~root)
     |> move_into_string_or_comment(char)
   };
 };
 
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
- * Guarded against merging with a multi-shard right
- * sibling to prevent disassembly and shard theft. */
+ * A form to the right is not taken apart for a word that is only typed before
+ * its first delimiter, as `ty` before `fun`: a space may follow. But `typfun`
+ * opens a form itself, and takes over what the `fun` had. */
 let will_merge = (z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
   | (Some(l), Some(r))
       when
-        Token.is_potential_token(Token.append(l, r))
+        Form.is_potential_token(Token.append(l, r))
         && z.caret == Outer
-        && !has_multishard_right_sibling(z) =>
+        && (
+          !has_multishard_right_sibling(z)
+          || Form.Expansion.is_leading(Token.append(l, r))
+        ) =>
     Some((l, r))
   | _ => None
   };
@@ -438,21 +535,9 @@ let merge_or_noop = (z: t, ~root): t =>
       };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
-    /* At the start of .2, inserting 1 joins the dot to both digits.
-       Keep the caret after the original left part. */
-    let (token, z) =
-      switch (r, snd(z.relatives.siblings)) {
-      | (".", [Tile(dot), Tile({ form: Tok(n), id, _ }), ..._])
-          when
-            Token.is_float(l ++ "." ++ n)
-            && !Zipper.has_manual(z, dot.id)
-            && !Zipper.has_manual(z, id) => (
-          l ++ "." ++ n,
-          Zipper.delete(Right, z) |> Option.value_exn,
-        )
-      | _ => (Token.append(l, r), z)
-      };
-    let z = replace_shard(~id?, Right, token, z, ~root) |> Option.value_exn;
+    let z =
+      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
+      |> Option.value_exn;
     Caret.set(Inner(Token.length(l) - 1), z);
   | None => z
   };
@@ -460,9 +545,9 @@ let merge_or_noop = (z: t, ~root): t =>
 /* Append char to a neighboring token if possible (biasing left, see
  * sibling_appendability), else insert it as a new token. */
 let insert_or_append =
-    (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
-  let z = step_over_hole(char, z);
-  switch (sibling_appendability(char, z)) {
+    (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
+  let z = apart ? z : step_over_hole(char, z);
+  switch (apart ? None : sibling_appendability(char, z)) {
   | Some((Right, t))
       when
         Option.is_some(Zipper.adjacent_monotile_id(Right, z))
@@ -484,8 +569,8 @@ let insert_or_append =
     let+ z =
       switch (appendability) {
       | None =>
-        let (id, z') = preserve_grout_id(char, z);
-        let z' = insert_shard(~auto_indent, ~id, ~d=Left, char, z', ~root);
+        let (id, z') = apart ? (Id.mk(), z) : preserve_grout_id(char, z);
+        let z' = insert_at_caret(~auto_indent, ~id, char, z', ~root);
         /* What the bracket is to hold keeps it apart from the one there */
         let hole = [Piece.mk_grout(Convex)];
         Some(
@@ -524,20 +609,39 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z, ~root);
+  let content =
+    snd(
+      read_on(
+        {
+          ...z,
+          relatives: {
+            siblings: ([], content),
+            ancestors: [],
+          },
+        },
+        ~root,
+      ).
+        relatives.
+        siblings,
+    );
   /* Taking the selection out takes forms and tokens apart, and lets others
    * come together around it: the `let` and `in` that had the `=` between. And
    * what is left of a word can be a delimiter that a form there waits for: the
    * `in` of `let x = 1 inx`. So before the new form is put there: it stands
    * between them then, where they do not find one another. */
   let outside =
-    Zipper.rescan({
-      ...z,
-      selection: Selection.empty,
-      relatives:
-        z.relatives
-        |> Relatives.prepend(Left, left_rem)
-        |> Relatives.prepend(Right, right_rem),
-    }).
+    (
+      {
+        ...z,
+        selection: Selection.empty,
+        relatives:
+          z.relatives
+          |> Relatives.prepend(Left, left_rem)
+          |> Relatives.prepend(Right, right_rem),
+      }
+      |> read_on(~root)
+      |> Zipper.rescan
+    ).
       relatives;
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
@@ -675,7 +779,7 @@ let try_wrap_selection =
     None;
   };
 
-let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
+let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
     !List.is_empty(z.selection.content)
@@ -694,6 +798,9 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
      * current parsing approach including Paste */
     | (_, (_, Some(t))) when Token.closing_stringlit_or_comment(char, t) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
+    | (Outer, (Some(t), _))
+        when !apart && Token.closing_stringlit_or_comment(char, t) =>
+      Some(z)
     | (Inner(idx), (_, Some(t))) =>
       let idx = idx + 1;
       let char =
@@ -725,19 +832,28 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
       let prefix = before ++ char;
       let new_token = prefix ++ after;
       let z = Caret.set(Inner(max(0, Token.length(prefix) - 1)), z);
-      Token.is_potential_token(new_token)
+      Form.is_potential_token(new_token)
         ? z |> replace_shard_inplace(Right, new_token, ~root)
         : split(~auto_indent, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
-    | (Outer, _) => insert_or_append(~auto_indent, char, z, ~root)
+    | (Outer, _) => insert_or_append(~auto_indent, ~apart, char, z, ~root)
     };
   };
 };
 
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */
-let go = (~auto_indent: bool=true, char: string, z: t, ~root): option(t) => {
-  /* Grapheme segmentation keeps a CRLF pair together during paste. */
-  let char = char == "\r\n" ? "\n" : char;
-  go(~auto_indent, char, z, ~root);
+let go =
+    (~auto_indent: bool=true, ~apart=false, char: string, z: t, ~root)
+    : option(t) => {
+  let char =
+    switch (char, z.caret, Zipper.caret_token(z)) {
+    /* Grapheme segmentation keeps a CRLF pair together during paste. */
+    | ("\r\n", _, _) => Token.linebreak
+    | ("\t", Inner(_), Some(t)) when Token.is_string_or_comment(t) => char
+    /* A tab in the code is a space, as FastParse has it. */
+    | ("\t", _, _) => Token.space
+    | _ => char
+    };
+  go(~auto_indent, ~apart, char, z, ~root);
 };

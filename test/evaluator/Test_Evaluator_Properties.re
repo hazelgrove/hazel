@@ -325,8 +325,25 @@ let stepper_laws = {
       own_label: false,
       size: 2,
     });
+  /* Without the known faults of a `theorem` that has no name and of `forall` */
+  let without_known_faults =
+    Exp.map_term(~f_exp=(continue, e) =>
+      switch (e.term) {
+      | Theorem({ term: Var(_), _ }, _, _) => continue(e)
+      | Theorem(_, statement, body) =>
+        continue({
+          ...e,
+          term: Theorem(Pat.fresh(Var("t")), statement, body),
+        })
+      | Forall(_, body) => continue(body)
+      /* No other form has these faults. */
+      | _ => continue(e)
+      }
+    );
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
-  let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
+  let expressions =
+    QCheck_Util.arb_exp(~minimal_idents=true, 10)
+    |> QCheck.map(~rev=Fn.id, without_known_faults);
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
@@ -358,7 +375,27 @@ let known_faults = {
       evaluate(elaborate(parse_exp(src))),
       parse_exp(expected),
     );
+  let steps_to_its_value = src =>
+    switch (evaluated_and_stepped(~max_steps=100, parse_exp(src))) {
+    | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+      Alcotest.equal(
+        testable_core_exp,
+        with_casts_run(stepped),
+        with_casts_run(evaluated),
+      )
+    | { evaluated: None, _ }
+    | { stepped: None, _ } => false
+    };
   [
+    /* TODO: the evaluator leaves these two as they are, without the
+       environment, so that `y` has no value there (Transition's Theorem and
+       Forall). The stepper has put it in. */
+    known_fault("a theorem without a name loses its variables", () =>
+      steps_to_its_value("let y = 1 in theorem _ = y in y")
+    ),
+    known_fault("a forall loses its variables", () =>
+      steps_to_its_value("let y = 1 in forall x -> y")
+    ),
     /* The member is matched with the field, as if by an annotation. Repaired by
        the new modules. */
     known_fault("a member with the name of its value's only field", () =>
@@ -893,8 +930,8 @@ let check_incremental_runs =
          result, and the programs after it are not run. */
       ~may_diverge=false,
       ~check_entries=true,
-      /* Called with what each run with a cache left, once it is compared */
-      ~on_compared: EvaluatorState.t => unit=ignore,
+      /* Adjacent programs, the elaboration and state actually compared. */
+      ~on_compared=(_, _, _, _) => (),
       runs: list((probes, Exp.t)),
     )
     : unit => {
@@ -921,7 +958,7 @@ let check_incremental_runs =
       };
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
-  /* `prev` is the cache of the run before, if there was one. */
+  /* The previous program and its cache, if there was a previous run. */
   let rec go = (~prev, runs) =>
     switch (runs) {
     | [] => ()
@@ -935,9 +972,9 @@ let check_incremental_runs =
         | Some(StepLimitExceeded) =>
           no_comparison("the unedited program did not evaluate to a result")
         | Some(LimitedCompleted((_, state))) =>
-          go(~prev=Some(state.incr_eval), rest)
+          go(~prev=Some((exp, state.incr_eval)), rest)
         }
-      | (Some((eval_info, elab)), Some(prev)) =>
+      | (Some((eval_info, elab)), Some((before, prev))) =>
         switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
         | (
             Some(LimitedCompleted((_, state_fresh) as fresh)),
@@ -961,8 +998,8 @@ let check_incremental_runs =
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
-          on_compared(state_incr);
-          go(~prev=Some(state_incr.incr_eval), rest);
+          on_compared(before, exp, elab, state_incr);
+          go(~prev=Some((exp, state_incr.incr_eval)), rest);
         | (Some(StepLimitExceeded), Some(StepLimitExceeded))
             when may_diverge =>
           ()

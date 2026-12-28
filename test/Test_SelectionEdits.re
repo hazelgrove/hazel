@@ -71,6 +71,23 @@ let unselecting: list(Action.t) = [
 let deletes_the_selection = (expected, z) =>
   String.equal(text(z), expected);
 
+let complete_cases = z =>
+  EditingPrelude.find_tiles(
+    t => Tile.is_case(t) && Tile.is_complete(t),
+    Zipper.zip(z),
+  )
+  |> List.length;
+
+/* The one exception: a deletion that completes a `case` (the last `d` of
+   `endd`) indents the lines in it, as typing its `end` does. */
+let indents_the_completed_case = (before, expected, after) => {
+  let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+  complete_cases(after) > complete_cases(before)
+  && String.equal(flush(text(after)), flush(expected));
+};
+let completed_case =
+  QuickAndSlow.aim("deletions that completed and indented a case");
+
 /* A deletion away from a projector must keep its id in the term. */
 let projector_is_kept = (id, z) =>
   Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id);
@@ -108,7 +125,11 @@ let faults = (z: Zipper.t) => {
       fault("projector_is_kept");
     } else {
       switch (expected) {
-      | Some(t) when !deletes_the_selection(t, after) =>
+      | Some(t) when deletes_the_selection(t, after) => None
+      | Some(t) when indents_the_completed_case(z, t, after) =>
+        QuickAndSlow.reach(completed_case);
+        None;
+      | Some(t) =>
         fault(
           Printf.sprintf(
             "deletes_the_selection: expected %S, got %S",
@@ -116,7 +137,7 @@ let faults = (z: Zipper.t) => {
             text(after),
           ),
         )
-      | _ => None
+      | None => None
       };
     };
   };
@@ -151,6 +172,7 @@ let law =
   QuickAndSlow.law(
     ~quick=20,
     ~count=1000,
+    ~aims=[completed_case],
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
@@ -181,6 +203,38 @@ let tests = (
             expected,
             Printer.copied(~shown=false, z).text,
           );
+        },
+      )
+    ),
+    /* From seed 18, where Delete raised then */
+    Alcotest.test_case(
+      "spacing leaves the caret in its token",
+      `Quick,
+      () => {
+        let z =
+          Test_Editing.parse_zipper("case x | 1=¦> 1 end")
+          |> Test_Editing.perform(_, [Format(Spacing)]);
+        Alcotest.(check(list(string)))("faults", [], faults(z));
+      },
+    ),
+    /* From seeds 67 and 81 */
+    Alcotest.test_case(
+      "a deletion that completes a case indents it", `Quick, () =>
+      List.iter(
+        ["d", "1"],
+        ~f=last => {
+          let z =
+            Test_Editing.parse_zipper(
+              "case\nx\n| 1 => 1 end§" ++ last ++ "¦",
+            );
+          Alcotest.(check(string))(
+            "text",
+            "case\n  x\n| 1 => 1 end",
+            text(
+              Test_RoundtripFuzz.apply(z, Destruct(Local(Left, ByChar))),
+            ),
+          );
+          Alcotest.(check(list(string)))("faults", [], faults(z));
         },
       )
     ),

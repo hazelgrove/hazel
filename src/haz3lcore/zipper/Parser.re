@@ -51,11 +51,11 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       );
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
-        Token.is_potential_token(Token.append(t, first_char))
+        Form.is_potential_token(Token.append(t, first_char))
       );
     let right =
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-        Token.is_potential_token(Token.append(last_char, t))
+        Form.is_potential_token(Token.append(last_char, t))
       );
     left || right;
   };
@@ -114,6 +114,10 @@ let try_segment_paste =
   };
 };
 
+/* The keys that type a text. */
+let keys_of = (text: string): list(string) =>
+  Token.to_list(Util.StringUtil.unix_linebreaks(text));
+
 /* The next characters to type at once, and those after them: one, but inside a
    string, a comment or a quoted label all that only make it longer. The rest of
    a program after an odd quote is such a token, and typed key by key, each key
@@ -132,12 +136,7 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
         } else {
           '`';
         };
-      (
-        c =>
-          !String.contains(c, delim)
-          && !String.is_prefix(c, ~prefix="\r")
-          && (Token.is_comment(t) || !String.equal(c, Token.linebreak))
-      );
+      (c => !String.contains(c, delim));
     | _ => (_ => false)
     };
   switch (List.split_while(cs, ~f=is_text), cs) {
@@ -147,22 +146,46 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
   };
 };
 
-/* Type the first of `cs`, without auto_indent, so that the input is reproduced
-   faithfully, with no spaces added. Also what was typed and what is left. */
+/* Whether the key typed last ended an operand that the next one would go on
+   with, or be taken for the end of. A `)` did if it is gone from the left of the
+   caret, with the `^^probe` that it completed: the `in` of `^^probe(1)in` is no
+   part of the `1`. A quote did if the caret is not between quotes: another one
+   opens the `"b"` of `"a""b"`. */
+let ended = (~last: string, z: Zipper.t): bool =>
+  z.caret == Outer
+  && (
+    Token.is_string_or_comment_delim(last)
+    || String.equal(last, ")")
+    && !
+         Option.exists(
+           Zipper.neighbor_token(Left, z),
+           ~f=String.is_suffix(~suffix=")"),
+         )
+  );
+
+/* Type the first of `cs`, after `last`, without auto_indent, so that the input
+   is reproduced faithfully, with no spaces added. Also what was typed and what is
+   left. */
 let type_keys =
-    (~loading=false, ~name: string, ~root, z: Zipper.t, cs: list(string)) => {
+    (
+      ~loading=false,
+      ~name: string,
+      ~root,
+      ~last: string,
+      z: Zipper.t,
+      cs: list(string),
+    ) => {
   let (keys, rest) = next_keys(z, cs);
   let z =
     try(
-      keys == ["\r"]
-        ? Some(z)
-        : Settle.type_text(
-            ~loading,
-            ~auto_indent=false,
-            [String.concat(keys)],
-            z,
-            ~root,
-          )
+      Settle.type_text(
+        ~loading,
+        ~auto_indent=false,
+        ~apart=ended(~last, z),
+        [String.concat(keys)],
+        z,
+        ~root,
+      )
     ) {
     | exn =>
       print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
@@ -183,21 +206,22 @@ let to_zipper =
       str: string,
     )
     : option(Zipper.t) => {
-  let rec go = (z, cs) =>
+  let rec go = (~last, z, cs) =>
     switch (cs) {
     | [] => Some(z)
     | [_, ..._] =>
       /* No bind: it would leave a frame on the stack for each key. */
-      switch (type_keys(~loading, ~name="to_zipper", ~root, z, cs)) {
+      switch (type_keys(~loading, ~name="to_zipper", ~root, ~last, z, cs)) {
       | None => None
-      | Some((z, _, cs)) => go(z, cs)
+      | Some((z, keys, cs)) => go(~last=List.last_exn(keys), z, cs)
       }
     };
   go(
+    ~last="",
     Option.value_map(was, ~default=zipper_init, ~f=was =>
-      Settle.go(~was, zipper_init, ~root)
+      Settle.step(~was, zipper_init, ~root)
     ),
-    Token.to_list(str),
+    keys_of(str),
   );
 };
 
@@ -384,30 +408,29 @@ let split_settled =
 let read_in_pieces =
     (~min_segment_size=100, ~loading=false, str: string, ~root)
     : option((list(Segment.t), Refractors.t)) => {
-  /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
-    List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
-  let rec go = (settled, chars_since_split, z: Zipper.t, cs) =>
+    List.mem([Token.space, Token.linebreak], c, ~equal=String.equal);
+  let rec go = (~last, settled, chars_since_split, z: Zipper.t, cs) =>
     switch (cs) {
     | [] =>
       let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       Some((List.rev([final_seg, ...settled]), z.refractors));
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name="to_segment", ~root, z, cs)) {
+      switch (type_keys(~loading, ~name="to_segment", ~root, ~last, z, cs)) {
       | None => None
       | Some((z, keys, cs)) =>
         let chars = chars_since_split + List.length(keys);
+        let last = List.last_exn(keys);
         switch (
-          chars >= min_segment_size
-          && Option.exists(List.last(keys), ~f=is_blank)
+          chars >= min_segment_size && is_blank(last)
             ? split_settled(~root, z) : None
         ) {
-        | None => go(settled, chars, z, cs)
-        | Some((piece, z)) => go([piece, ...settled], 0, z, cs)
+        | None => go(~last, settled, chars, z, cs)
+        | Some((piece, z)) => go(~last, [piece, ...settled], 0, z, cs)
         };
       }
     };
-  go([], 0, Zipper.init(), Token.to_list(str));
+  go(~last="", [], 0, Zipper.init(), keys_of(str));
 };
 
 let to_pieces = (~min_segment_size=?, str, ~root) =>
@@ -428,8 +451,7 @@ let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
   read_segment(~min_segment_size?, str, ~root) |> Option.map(~f=fst);
 
 /* An open quote or bracket needs typing at the caret: splicing a
-   segment parsed in isolation leaves the caret after its closing quote.
-   Only comments can carry quoted text across a line break. */
+   segment parsed in isolation leaves the caret after its closing quote. */
 let has_balanced_delimiters = (s: string): bool => {
   let chars = Token.to_list(s);
   let stack = ref([]);
@@ -441,10 +463,6 @@ let has_balanced_delimiters = (s: string): bool => {
       c =>
         switch (c) {
         | _ when quote^ == Some(c) => quote := None
-        | "\n"
-        | "\r"
-        | "\r\n" when Option.is_some(quote^) && quote^ != Some("#") =>
-          ok := false
         | _ when Option.is_some(quote^) => ()
         | _ when Token.is_string_or_comment_delim(c) => quote := Some(c)
         | "(" => stack := [")", ...stack^]
@@ -513,13 +531,7 @@ let fast_paste =
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
     | Ok({ segment, refractors }) =>
-      switch (
-        FastParse.as_typed(
-          ~separate=true,
-          ~place=Insert.place(z, ~root),
-          segment,
-        )
-      ) {
+      switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
       | None => Error("typed, it has other tokens")
       | Some(segment) =>
         Ok(splice(z, segment) |> Triggers.apply_refractors(refractors))

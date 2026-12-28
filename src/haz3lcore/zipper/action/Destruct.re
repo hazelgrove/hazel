@@ -67,38 +67,6 @@ let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
   Settle.type_text(~was, Token.to_list(content), z, ~root);
 };
 
-/* Replace the `d`-neighbor token with `t`, a shortened form of it. Operator
- * characters may no longer make one token (e.g. `>>` from `=>>`), and shard
- * replacement would keep them as one malformed token, so instead delete the
- * neighbor and retype `t`, letting it re-lex (`>` `>`). Other remainders
- * stay whole, so that what is typed next can complete them (`.5` from
- * `1.5`). `caret_at` is the number of characters of `t` that should end up
- * left of the caret. */
-let replace_token =
-    (d: Direction.t, ~caret_at: int, t: Token.t, z: t, ~root): option(t) =>
-  if (Token.is_potential_operator(t) && !Token.is_potential_token(t)) {
-    let left_len = (z: t) => List.length(fst(z.relatives.siblings));
-    let chars = Token.to_list(t);
-    let was = z;
-    let* z = delete(d, z);
-    /* Typing the characters left of the caret shows where the caret
-     * belongs; typing the rest (which may add grout) overshoots it. */
-    let* z_caret =
-      Settle.type_text(
-        ~was,
-        fst(ListUtil.split_n(caret_at, chars)),
-        z,
-        ~root,
-      );
-    let* z = Settle.type_text(~was, chars, z, ~root);
-    let rec back_to = (z: t) =>
-      left_len(z) <= left_len(z_caret)
-        ? Some(z) : Option.bind(Zipper.move(Left, z), ~f=back_to);
-    back_to(z);
-  } else {
-    Insert.replace_shard(d, t, z, ~root);
-  };
-
 let outer = (d: Direction.t, z: t, ~root): option(t) =>
   switch (Zipper.neighbor_token(d, z)) {
   | None => delete(d, z)
@@ -106,20 +74,13 @@ let outer = (d: Direction.t, z: t, ~root): option(t) =>
     unwrap_quote(d, t, z, ~root)
   | Some(t) when Token.length(t) > 1 =>
     let t' = Token.rm_edge(d, t);
-    replace_token(
-      d,
-      ~caret_at=d == Left ? Token.length(t') : 0,
-      t',
-      z,
-      ~root,
-    );
+    Insert.replace_shard(d, t', z, ~root);
   | Some(_) => delete(d, z)
   };
 
-/* Remove the nth character of the right-neighbor token, caret at the
- * token's start. The caret ends up after the first `idx` characters. */
+/* Remove the nth character of the right-neighbor token. */
 let rm_nth_right = (idx, t, z, ~root) =>
-  replace_token(Right, ~caret_at=idx, Token.rm_nth(t, idx), z, ~root);
+  Insert.replace_shard(Right, Token.rm_nth(t, idx), z, ~root);
 
 let inner_left = (idx: int, z: t, ~root): option(t) =>
   switch (Zipper.neighbor_token(Right, z)) {

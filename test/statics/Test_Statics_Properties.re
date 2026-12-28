@@ -92,22 +92,24 @@ let check_elaboration_preserves_type =
 };
 
 let elaboration_law = (~quick, ~count, name, programs) => {
-  let compared = QuickAndSlow.aim(~minimum=10, "compared");
   let left_out = QuickAndSlow.aim("compared with a quantifier left out");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[compared, left_out],
+    ~aims=[left_out],
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
-      if (check_elaboration_preserves_type(exp)) {
-        QuickAndSlow.reach(compared);
-        let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
-        if (Test_ImplicitQuantificationLaws.inserts(elab)) {
-          QuickAndSlow.reach(left_out);
-        };
-      };
+      check_elaboration_preserves_type(exp)
+        ? {
+          let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+          if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+            QuickAndSlow.reach(left_out);
+          };
+        }
+        : Alcotest.fail(
+            "missing root information for the program or its elaboration",
+          );
       true;
     },
   );
@@ -357,7 +359,8 @@ let qcheck_types_resolved = (~name, ~count) =>
   );
 
 /* Property: a constructor that nothing declares is marked where it stands,
-   whatever is expected there. Declared are the constructors of the sums written
+   whatever is expected there. Its one mark is another in `{ let A }`, a
+   signature that needs a name there. Declared are the constructors of the sums written
    anywhere in the program, and what the context has at the place itself: the
    builtins' constructors, and variables such as modules. Returns the names of
    the constructors that are neither declared nor marked. */
@@ -393,8 +396,12 @@ let unmarked_undeclared =
         || Option.is_some(Ctx.lookup_ctr(ctx, name))
         || may_be_variable
         && Option.is_some(Ctx.lookup_var(ctx, name));
-      if (!is_declared
-          && !List.mem(marks, Mark.FreeConstructor(name), ~equal=equal_mark)) {
+      let is_marked =
+        List.exists(
+          [Mark.FreeConstructor(name), ExpectedSignatureName], ~f=mark =>
+          List.mem(marks, mark, ~equal=equal_mark)
+        );
+      if (!is_declared && !is_marked) {
         unmarked := [name, ...unmarked^];
       };
     };
@@ -542,10 +549,40 @@ f|},
         );
       },
     ),
+    /* Fails once the exception is not needed. */
+    Alcotest.test_case(
+      "Elaboration preserves type: a label written twice", `Quick, () =>
+      Alcotest.(check(bool))(
+        "holds",
+        true,
+        check_elaboration_preserves_type(
+          parse_exp("fix (y=false, y=_, 0, ?) -> ()"),
+        ),
+      )
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
     ...elaboration_laws,
+  ]
+  @ [
+    /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
+       not bound, it looks like the inner alias. */
+    Alcotest.test_case(
+      "The product check keeps the unbound name in a proof type",
+      `Quick,
+      () => {
+        let exp = parse_exp("(type y = ? in ?) : proof_of ? : y.x end");
+        Alcotest.(
+          check(
+            list(string),
+            "unresolved",
+            [],
+            unresolved_types(statics_unchecked(exp)),
+          )
+        );
+      },
+    ),
   ],
 );

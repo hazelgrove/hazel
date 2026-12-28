@@ -19,12 +19,27 @@ let parse_exp = (s: string) => {
 let exp_check = (expected, actual) =>
   check(exp_typ, actual, expected, parse_exp(actual));
 
-/* Whether each id of [term] that `terms` knows is there for a term of a sort
-   that [term] has under it: the parse can turn a piece it has registered into a
-   term of another sort, as it does with a stray `?` between module items. Terms
-   can share an id, as a module's item does that is an expression. */
+/* The ids of the tiles of [seg], those in tiles and projectors included. */
+let rec tile_ids = (seg: Haz3lcore.Segment.t): list(Util.Id.t) =>
+  List.concat_map(
+    ~f=
+      (p: Haz3lcore.Piece.t) =>
+        switch (p) {
+        | Tile(t) => [t.id, ...List.concat_map(~f=tile_ids, t.children)]
+        | Projector(pr) => tile_ids([pr.syntax])
+        | Grout(_)
+        | Secondary(_) => []
+        },
+    seg,
+  );
+
+/* `terms` has, for each tile's id under which [term] has a term, a term of one
+   of the sorts [term] has there: the parse can turn a piece it has registered
+   into a term of another sort, as it does with a stray `?` between module
+   items. Terms can share an id, as a module's item does that is an
+   expression. */
 let terms_have_right_sorts =
-    (terms: Haz3lcore.TermMap.t, term: Language.Exp.t): bool => {
+    (~tiles, terms: Haz3lcore.TermMap.t, term: Language.Exp.t): bool => {
   open Language;
   let sort: Any.t => string =
     fun
@@ -62,11 +77,12 @@ let terms_have_right_sorts =
     switch (Util.Id.Map.find(terms, id)) {
     /* The walk does not enter judgments. An edit can leave one half of a tile
        in a judgment and the other outside it, both with the tile's id. */
-    | Some(Drv(_)) => true
+    | Some(Drv(_)) =>
+      List.length(List.filter(tiles, ~f=Util.Id.equal(id))) > 1
     | Some(registered) =>
       List.mem(sorts, sort(registered), ~equal=String.equal)
     /* a term the parse built itself, which has no tile */
-    | None => true
+    | None => !List.mem(tiles, id, ~equal=Util.Id.equal)
     }
   );
 };
@@ -99,7 +115,10 @@ let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
   [
     ("term", Poly.equal(a.term, b.term)),
     ("terms", Poly.equal(a.terms, b.terms)),
-    ("terms at their sorts", terms_have_right_sorts(a.terms, a.term)),
+    (
+      "terms at their sorts",
+      terms_have_right_sorts(~tiles=tile_ids(seg), a.terms, a.term),
+    ),
     ("term_data", Poly.equal(a.term_data, b.term_data)),
     ("projectors", Poly.equal(a.projectors, b.projectors)),
     ("projector_list", Poly.equal(a.projector_list, b.projector_list)),
@@ -496,12 +515,12 @@ let tests =
         `Quick,
         () => {
           exp_check(
-            parse_exp("{ ? !!! type e = ?; 1 }"),
-            "{ !!! type e = ?; 1 }",
+            parse_exp("{ ? === type e = ?; 1 }"),
+            "{ === type e = ?; 1 }",
           );
           exp_check(
-            parse_exp("1 : { let x; ? !!! let y }"),
-            "1 : { let x; !!! let y }",
+            parse_exp("1 : { let x; ? === let y }"),
+            "1 : { let x; === let y }",
           );
         },
       ),
@@ -603,8 +622,8 @@ let tests =
       ),
       test_case("An unknown operator stays in one expression item", `Quick, () =>
         exp_check(
-          module_([Mod.mod_exp(parse_exp("x !!! y"))]),
-          "{ x !!! y }",
+          module_([Mod.mod_exp(parse_exp("x === y"))]),
+          "{ x === y }",
         )
       ),
       test_case("Parenthesized sequence as a module item", `Quick, () =>
@@ -1458,6 +1477,29 @@ x",
           | Module([_, _, _, _, { term: Invalid("1abc"), _ }]) => ()
           | _ => Alcotest.fail("expected the invalid item to keep its text")
           };
+          let misplaced = bracket_at(ModBody, Typ);
+          switch (
+            parse_seg([tile_at(Exp, ["{", "}"], [[misplaced]])]).term
+          ) {
+          | Module([
+              {
+                term:
+                  ModExp({
+                    term:
+                      Module([
+                        {
+                          term: ModExp({ term: MultiHole([Sig(_)]), _ }),
+                          _,
+                        },
+                      ]),
+                    _,
+                  }),
+                _,
+              },
+            ]) =>
+            ()
+          | _ => Alcotest.fail("expected the signature's item as a hole")
+          };
           check_mod("{ ^^check(true) }", [ModExp]);
           check_mod("{ let x = 1 ^^check(true) }", [ModLet, ModExp]);
           /* An ascription now keeps its type. Give flatten_mod the two
@@ -1510,9 +1552,11 @@ x",
             "let s : { let x : Int 1abc } = ? in s",
             [SigLet, MultiHole],
           );
+          /* Where a type can go on, a `let` is a type's name: also typed
+             between the braces. */
           check_sig(
             "let s : { let x : Int let y : Int } = ? in s",
-            [SigLet, MultiHole],
+            [SigLet, MultiHole, MultiHole],
           );
           /* An operator keeps both operands in one broken item. */
           switch (sig_items("let s : { let x : Int; x + 1 } = ? in s")) {
@@ -2116,7 +2160,7 @@ x",
                 "expected one expression item: " ++ Language.Exp.show(e),
               )
             };
-          let e = parse_exp("{ x !!! y }");
+          let e = parse_exp("{ x === y }");
           one_item(e);
           let printed =
             Haz3lcore.(
@@ -2126,7 +2170,7 @@ x",
               )
               |> Printer.of_segment(~holes="?", _)
             );
-          check(Alcotest.string, "printed", "{ x !!! y }", printed);
+          check(Alcotest.string, "printed", "{ x === y }", printed);
           one_item(parse_exp(printed));
         },
       ),
@@ -2219,7 +2263,8 @@ module InvalidText = {
       ),
       /* An unknown operator after a declaration's name joins the name to
          what follows it, so the declaration is of a hole and `a` is not
-         declared, where a space leaves `let a` an item of its own. */
+         declared, where a space leaves `let a` an item of its own. The
+         second `let` is a name here, and its `b` an item of its own. */
       test_case(
         "An unknown operator after a declaration's name",
         `Quick,
@@ -2234,8 +2279,8 @@ module InvalidText = {
             bool,
             "joined by an operator",
             true,
-            switch (items("1 : { let a !!! let b }")) {
-            | [SigLet({ term: MultiHole(_), _ })] => true
+            switch (items("1 : { let a === let b }")) {
+            | [SigLet({ term: MultiHole(_), _ }), MultiHole(_)] => true
             | _ => false
             },
           );
@@ -2244,7 +2289,7 @@ module InvalidText = {
             "joined by a space",
             true,
             switch (items("1 : { let a let b }")) {
-            | [SigLet({ term: Var("a"), _ }), MultiHole(_)] => true
+            | [SigLet({ term: Var("a"), _ }), ..._] => true
             | _ => false
             },
           );
@@ -2256,9 +2301,9 @@ module InvalidText = {
       test_case("A one-hole signature shares no id with its hole", `Quick, () =>
         List.iter(
           [
-            "1 : { x !!! y }",
+            "1 : { x === y }",
             "1 : { if a then b else c }",
-            "1 : { let a !!! let b }",
+            "1 : { let a === let b }",
           ],
           ~f=text => {
             let term = Option.value_exn(Typed.read(text));

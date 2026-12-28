@@ -60,28 +60,34 @@ let equal_terms =
       exp
   );
 
-/* A typed invocation can retain its pair. Compare the resulting tree
-   first, then require exact parentheses from the same typing parser
-   in file mode, where only the invocation's own pair is omitted. */
+/* Compare with the invocation pair on both sides. Menhir erases it,
+   so use its typed weave to restore just that pair on compound probe
+   arguments. An explicit pair in ^^statics((?, 1)) still has to match. */
 let typed_as_file = (text, typed, file) =>
   equal_terms(typed, file)
-  || String.is_substring(text, ~substring="^^")
-  && Test_MenhirFuzz.equal_terms(typed, file)
-  && Option.exists(
-       Parser.read_segment(~root=Exp, ~loading=true, text), ~f=((seg, _)) =>
-       equal_terms(MakeTerm.go(seg).term, file)
-     );
+  || (
+    switch (
+      FastParse.parsed_of_text(
+        ~materialize=Triggers.invoked_projector,
+        ~collect_refractors=true,
+        ~root=Exp,
+        text,
+      )
+    ) {
+    | Ok({ segment, refractors: [_, ..._] }) =>
+      equal_terms(typed, MakeTerm.go(segment).term)
+    | Ok({ refractors: [], _ })
+    | Error(_) => false
+    }
+  );
 
 let check_file = (path: string): unit => {
   /* Normalize as the load path does, rather than String.trim: that is the
      form the editor ever sees, and it lets ParsedCorpus share the parse with
      DocSlides.ReparseBackuptext, which checks the same programs. */
   let txt = In_channel.read_all(path) |> ParsedCorpus.normalize;
-  let mk =
-    ParsedCorpus.to_segment(~root=Exp, txt)
-    |> Option.map(~f=seg => MakeTerm.go(seg).term);
   let mh =
-    switch (MenhirParser.Interface.parse_program(txt)) {
+    switch (FastParse.parse_program(txt)) {
     | ast =>
       Ok(
         Grammar.map_exp_annotation(
@@ -93,15 +99,10 @@ let check_file = (path: string): unit => {
     };
   let gap =
     List.Assoc.find(known_gaps, path |> Filename.basename, ~equal=Poly.equal);
-  switch (mk, mh, gap) {
-  | (_, _, Some(_reason)) => () /* known gap: tolerated, tracked above */
-  | (Some(mk), Ok(mh), None) =>
-    check(
-      bool,
-      "menhir == maketerm: " ++ path,
-      true,
-      typed_as_file(txt, mk, mh),
-    );
+  let typed = () => ParsedCorpus.to_segment(~root=Exp, txt);
+  switch (mh, gap) {
+  | (_, Some(_reason)) => ()
+  | (Ok(mh), None) =>
     let loaded =
       PersistentZipper.parse_text(~source=path, ~root=Exp, txt)
       |> Option.value_exn;
@@ -111,9 +112,20 @@ let check_file = (path: string): unit => {
       true,
       equal_terms(MakeTerm.from_zip_for_sem(loaded, ~root=Exp).term, mh),
     );
-  | (Some(_), Error(err), None) =>
-    fail("menhir rejects " ++ path ++ ": " ++ err)
-  | (None, _, None) => () /* editor parser rejects it too; out of scope */
+    switch (typed()) {
+    | None => fail("typing rejects " ++ path)
+    | Some(seg) =>
+      check(
+        bool,
+        "menhir == maketerm: " ++ path,
+        true,
+        typed_as_file(txt, MakeTerm.go(seg).term, mh),
+      )
+    };
+  | (Error(err), None) =>
+    if (Option.is_some(typed())) {
+      fail("menhir rejects " ++ path ++ ": " ++ err);
+    }
   };
 };
 

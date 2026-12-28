@@ -37,6 +37,8 @@ The specialized generators keep inputs or relationships that these laws need.
   `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
 - `Test_Statics_ElabTypes` reads the type from the elaborated term for an
   exact comparison. The general elaboration law checks consistency.
+- `Test_Statics_Binders` draws one binder with several types, and compares the
+  plain `let`, the recursive one and the `fix` that it makes.
 
 ## How to Run Tests
 
@@ -90,8 +92,9 @@ when you need to filter tests by group or number:
 ### 3. Running in Parallel
 
 The full and quick suites are split between Node.js processes, each running
-every Nth test case. Only a summary and the logs of failing shards are printed;
-each run keeps all its logs in a directory under `_build/haz3ltest-shards/`.
+every Nth test case. Only a summary, the logs of failing shards and the names of
+all failed tests are printed; each run keeps all its logs in a directory under
+`_build/haz3ltest-shards/`.
 Alcotest numbers the cases of each shard separately, so to rerun a failure use
 the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
 `QCHECK_LONG`, `QCHECK_LONG_FACTOR` and `QCHECK_COUNT` in effect. With
@@ -159,6 +162,8 @@ Other useful QCheck env vars:
   `run_node.sh` sets it to 42 if it is unset, so local runs and CI's Full tests
   draw the same cases every time. Each process prints the seed when it starts.
 - `QCHECK_VERBOSE=1` — print each generated case.
+- `HAZEL_LAW_PART=i/n` — check only this part of a slow law's cases
+  (`QuickAndSlow.law`), so that `n` processes share what one would check.
 
 When the suite is split, both are printed to the shards' logs (see above), of
 which only failing ones are shown.
@@ -230,11 +235,30 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
-- `Test_TypingOrder.re` compares edits and out-of-order entry with reading
-  the same text whole. Its `known_exceptions` have examples that fail when
-  the exception stops applying. The edit laws also check holes, tile IDs,
-  selections and probes after each action. Paste tests compare complete
-  source with the file reader and incomplete fragments with typing.
+- `Test_TypingOrder.re` compares edits, changed words and out-of-order entry with
+  reading the same text whole, from left to right. There are two laws:
+  - A finished text is one program, whatever edits led there: its tokens, forms,
+    sorts, holes and term are those of the text. This has no exceptions. A text is
+    finished if every form has its delimiters, every delimiter its form, and any
+    two operands an operator between them, which a word is not: `a t b` is
+    unfinished.
+  - An unfinished program has *hysteresis*: what it is can depend on how it was
+    typed, as complete forms keep their delimiters until the text is finished. So
+    in `cas x | a => b end` the `=>` stays with its `|`, for the `e` to come back.
+    The other tokens are those of the text, and any edit that finishes the text
+    gives the program of the first law. The full run prints how often a form kept
+    its delimiters; `kept_partners` has examples.
+
+  What is folded counts as one operand, whose text joins nothing beside it.
+- `Test_TypingJudge.re` edits random programs in several steps (also cuts, wraps,
+  replaced selections and undo) and compares each finished text with what Menhir
+  reads. It also checks ids, values, and that accepting what completion offers
+  leaves the program that ran. `wrong_offers` and the examples beside it name the
+  faults it still lets by: strike one when its example fails.
+- A walk that loses text in `Test_RoundtripFuzz.re` must be one of its
+  `known_losses`, which have examples too.
+- Full tests use one fixed seed. `extended-tests.yml` runs the suite every night
+  on four new seeds, which it prints. Turn a failure it finds into an example.
 
 Known limits of probe and delimiter editing include these cases.
 

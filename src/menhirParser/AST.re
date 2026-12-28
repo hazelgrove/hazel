@@ -253,7 +253,7 @@ let gen_ppx_error: QCheck.Gen.t(string) =
   );
 
 /* Junk tokens MakeTerm classifies as Invalid: single operand-shaped tiles
- * that aren't a real form. Operator-shaped junk (`!!!`) molds as an infix
+ * that aren't a real form. Operator-shaped junk (`===`) molds as an infix
  * with holes instead. The lexer's invalid_face rule (added in #2884) reads
  * exactly this set as INVALID, so print→parse round-trips. */
 let invalid_token_examples: list(string) = [
@@ -719,6 +719,53 @@ let gen_exp_full = {
   };
 };
 
+/* Draw an item directly. Otherwise a signature member is three draws
+   below an expression, too rare for laws about declarations. */
+let gen_item_exp_full =
+  gen_full(fuel =>
+    QCheck.Gen.(
+      oneof([
+        map(item => Module([item]), gen_mod_item_sized(fuel)),
+        map(
+          item => TyAlias(VarTPat("S"), Sig([item]), TupleExp([])),
+          gen_sig_item_sized(fuel),
+        ),
+      ])
+    )
+  );
+
+/* Forms that the whole grammar has too rarely for a law to meet them: a
+   constructor's name as a label, an ascribed module member, `+ Void`, and a
+   field that is no name with something after it. */
+let rare_forms = (exp, typ) => {
+  open QCheck.Gen;
+  let* e = exp;
+  let* t = typ;
+  let* c = Constructor.gen;
+  oneof_list([
+    TupleExp([TupLabel(Label(c), e)]),
+    Dot(Var("x"), Label(c)),
+    Asc(e, TupleType([TupLabelType(LabelType(c), t)])),
+    Fun(TuplePat([TupLabelPat(LabelPat(c), VarPat("x"))]), e, None),
+    Module([ModItemExp(Asc(e, t))]),
+    Module([ModItemExp(Asc(Var("x"), t)), ModItemExp(e)]),
+    Asc(e, SumTyp([BadEntry(VoidType)])),
+    Use(SumTyp([BadEntry(VoidType)]), e),
+    Seq(Dot(Var("x"), Fun(VarPat("y"), e, None)), Var("z")),
+    ApExp(Dot(Var("x"), e), Var("z")),
+    TyAlias(
+      VarTPat("a"),
+      ProdProjection(TypVar("x"), RecType(VarTPat("b"), t)),
+      e,
+    ),
+  ]);
+};
+let gen_exp_rare_forms =
+  rare_forms(
+    gen_full(gen_exp_sized, ~size=2, ~fuel=2, ()),
+    gen_typ_full(~size=2, ~fuel=2, ()),
+  );
+
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
  * QCheck's size and so run out of memory on the first draw, and
  * gen_<t>_sized and arb_<t>_sized, which draw from the shared size budget
@@ -1156,8 +1203,8 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             TyAlias(tp, t, e);
           },
           {
-            /* Module literal bound by a let. Members are value and type
-               items, and half of the types name one from before. */
+            /* Module literal bound by a let. Members are of every kind, and
+               half of the types name one from before. */
 
             let* name = gen_ident;
             let* sizes = gen_sized_array((n - 1) / 2);
@@ -1250,6 +1297,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
     let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
     let gen_tpat = gen_tpat(~minimal_idents);
     let gen_tpat_binder = gen_tpat_binder(~minimal_idents);
+    let gen_tpat_alias = gen_tpat_alias(~minimal_idents);
     let leaf_nodes =
       oneof([
         return(IntType),
@@ -1370,7 +1418,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               ProdExtension(t1, t2);
             },
             {
-              let* sizes = gen_sized_array(n - 1);
+              let* sizes = gen_non_empty_array(n - 1);
               let+ items =
                 flatten_array(
                   Array.map(
@@ -1382,9 +1430,13 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                             SigItemLet(p);
                           },
                           {
-                            let* tp = gen_tpat;
+                            let* tp = gen_tpat_alias;
                             let+ t = self(size);
                             SigItemType(tp, t);
+                          },
+                          {
+                            let+ m = gen_constructor_ident;
+                            SigItemModule(VarMPat(m));
                           },
                         ]),
                     sizes,
@@ -2370,3 +2422,5 @@ let arb_exp_full = (~size=?, ~fuel=?, ()) =>
     ~shrink=shrink_exp,
     gen_exp_full(~size?, ~fuel?, ()),
   );
+let arb_exp_rare_forms =
+  QCheck.make(~print=show_exp, ~shrink=shrink_exp, gen_exp_rare_forms);

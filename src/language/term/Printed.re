@@ -69,19 +69,6 @@ let form = (any: Any.t): Any.t => {
     );
   };
 
-  let label = (continue, l: Label.t): Label.t =>
-    switch (l.term) {
-    | EmptyHole
-    | MultiHole(_) => continue(l)
-    | Invalid(_)
-    | Label(_)
-    | ExplicitNonlabel =>
-      continue({
-        ...l,
-        annotation: without_token(l.annotation),
-      })
-    };
-
   /* The parentheses of a hole's postfix `(…)` do not group: `A(Int)` is another
      program than `A` and `(Int)` side by side, so they stay. */
   let with_postfixes = (written: list(Any.t), formed: list(Any.t)) => {
@@ -146,6 +133,28 @@ let form = (any: Any.t): Any.t => {
     | (_, []) => formed
     };
   };
+
+  let label = (continue, l: Label.t): Label.t =>
+    switch (l.term) {
+    | EmptyHole => continue(l)
+    | MultiHole(written) =>
+      let formed = continue(l);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(written, pieces)),
+        }
+      /* `continue` only goes to the parts, so it is still a MultiHole. */
+      | _ => formed
+      };
+    | Invalid(_)
+    | Label(_)
+    | ExplicitNonlabel =>
+      continue({
+        ...l,
+        annotation: without_token(l.annotation),
+      })
+    };
 
   let rec exp = (continue, e: Exp.t): Exp.t => {
     let rewrap = (term: Exp.term): Exp.t => {
@@ -412,7 +421,7 @@ let form = (any: Any.t): Any.t => {
    correct print has all the digits it takes to read the same one back. Of the
    annotations, a hole's token counts, as part of what the hole is: `??` and
    `?a`, which are not `?`, and what joins its pieces, an operator
-   (`1 !!! 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), and
+   (`1 === 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), and
    the `(` of a postfix `(…)` in it. A plain `?` has a token or none. */
 let equal: Equality.equality = {
   let hole_token = (ann: IdTagged.IdTag.t) =>

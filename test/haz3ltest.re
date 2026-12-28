@@ -80,6 +80,8 @@ let suites =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
+    @ [Test_ModulePrinting.tests]
+    @ [Test_Parentheses.tests]
     @ [Test_TyVar.tests]
     @ Test_ReadBack.tests
     @ Test_Typ.tests
@@ -118,6 +120,7 @@ let suites =
     @ Test_TextRoundtrip.tests
     @ Test_RoundtripFuzz.tests
     @ Test_TypingOrder.tests
+    @ Test_TypingJudge.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
     @ [Test_ProofHacks.tests]

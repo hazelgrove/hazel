@@ -157,6 +157,7 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
           name: name(x),
           in_term: name(x),
           id: Id.mk(),
+          written_at: None,
           kind: Abstract,
           typ_kind,
         },
@@ -1011,7 +1012,7 @@ let menhir_tests = [
       programs,
       ~f=source => {
         open MenhirParser;
-        let ast = Interface.parse_program(source);
+        let ast = Haz3lcore.FastParse.parse_program(source);
         let again =
           Conversion.Exp.of_core(Conversion.Exp.of_menhir_ast(ast));
         check(string, source, AST.show_exp(ast), AST.show_exp(again));

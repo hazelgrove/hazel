@@ -353,6 +353,19 @@ let joins_dot = p =>
   | None => false
   };
 
+/* The minus of a number: the two print as `-5`. Before another sign the
+   space stays, since two adjacent minuses form a single operator. */
+let is_sign_of = (minus: Piece.t, number: Piece.t): bool =>
+  switch (minus, number) {
+  | (
+      Tile({ form: Form.Compound(UnaryMinus), _ }),
+      Tile({ form: Form.Tok(n), _ }),
+    ) =>
+    !Token.begins_with_potential_operator(n)
+    && (Token.is_int(n) || Token.is_float(n))
+  | _ => false
+  };
+
 /* Label binding = in records/labeled tuples (not ==) */
 let is_label_eq = (p: Piece.t): bool =>
   switch (p) {
@@ -1231,16 +1244,8 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
   | [Tile(t), ...rest] when !List.is_empty(t.children) =>
     seg_finish(acc_rev, build_tile_doc(s, t, rest))
 
-  /* The sign hugs the digits in a number. Keep the usual spacing before
-     another sign, since two adjacent minuses form a single operator. */
-  | [
-      Tile({ form: Form.Compound(UnaryMinus), _ }) as minus,
-      Tile({ form: Form.Tok(n), _ }) as number,
-      ...rest,
-    ]
-      when
-        !Token.begins_with_potential_operator(n)
-        && (Token.is_int(n) || Token.is_float(n)) =>
+  /* The sign hugs the digits in a number. */
+  | [minus, number, ...rest] when is_sign_of(minus, number) =>
     seg_loop(s, [piece_doc(minus), ...acc_rev], [number, ...rest])
 
   /* Single-token prefix (leading +): keep attached via Space */
@@ -1444,13 +1449,31 @@ let tighten_applications = (outputs: list(output)): list(output) => {
 
 /* === Main formatting === */
 
+/* Take out the whitespace between each minus and its number before layout.
+   Widths count the whitespace inside a tile, so left in, it would make the
+   next Format measure less than this one and break lines elsewhere. */
+let hug_signs: Segment.t => Segment.t =
+  Segment.map_deep(seg =>
+    List.fold_right(
+      seg,
+      ~init=[],
+      ~f=(p, after) => {
+        let next = List.drop_while(after, ~f=is_whitespace);
+        switch (next) {
+        | [n, ..._] when is_sign_of(p, n) => [p, ...next]
+        | _ => [p, ...after]
+        };
+      },
+    )
+  );
+
 let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   /* Step 1: Detect blank lines in original segment before stripping */
   let blank_lines = classify_blank_lines(seg);
   absorbable_comments := classify_trailing_comments(seg);
 
   /* Step 2: Strip whitespace, build doc */
-  let content = strip_whitespace(seg);
+  let content = strip_whitespace(hug_signs(seg));
   switch (content) {
   | [] => []
   | _ =>

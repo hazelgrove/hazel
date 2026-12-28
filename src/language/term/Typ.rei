@@ -100,10 +100,10 @@ let strip_wrappers: t => t;
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
-/* TupleEntry.close_type_if and map_type: an entry that takes no label still
+/* TupleEntry.close_type_if and map_types: an entry that takes no label still
    takes none, whatever its type becomes. */
 let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
-let map_entry: (t => t, TupleEntry.t(t)) => TupleEntry.t(t);
+let map_entries: (t => t, list(TupleEntry.t(t))) => list(TupleEntry.t(t));
 let is_closed: TupleEntry.t(t) => bool;
 
 /* Whether two product entries' labels agree, or may once their label holes
@@ -241,17 +241,10 @@ let bind_named:
   (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) => Ctx.t;
 
 /* ctx extended with each of [binders] as an abstract type by bind_named, that is
-   under its id, which links go to, and its written name (bind_apart keeps
-   neither). [skip_base]: but not one with the name of a base type. */
+   under its id and its written name (bind_apart keeps neither). [skip_base]: but
+   not one with the name of a base type. */
 let bind_binders:
   (~skip_base: bool=?, ~typ_kind: TypKind.t=?, Ctx.t, list(TPat.t)) => Ctx.t;
-
-/* The same for the binders of a `poly` that is hidden from who reads its body:
-   the written name of each goes on meaning what it did, so that show_vars_in tags
-   it where that is something else. A parameter of a constructor's type, which the
-   program writes, has its site here. Already named apart from ctx
-   (under_binder). */
-let bind_unseen: (Ctx.t, list(TPat.t)) => Ctx.t;
 
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
    tuple) as an abstract type parameter. With [site] it is a binder of
@@ -317,21 +310,31 @@ let bind_module_value: (Ctx.t, Var.t, Id.t) => Ctx.t;
 
 /* How a type variable in a type shown to the user reads. */
 type shown_var = {
+  var: TyVar.t,
   /* The name the user wrote for it. */
   written: string,
   /* Set when [written], read where the variable occurs, would mean
      another binding: text to show after it, telling the two apart. For a
      variable with a site, `~` and the start of the site's id, as much of
-     it as tells apart the sites of that name in the types shown together;
-     otherwise primes, one more for each such binding of the name in the
-     type, and as many as make a name that nothing there has. */
+     it as tells apart the sites of that name in the types shown together, and
+     `/2` for the second variable that has the same site there (two inserted
+     `typfun`s for one `poly`, one in the other); otherwise primes, one more for
+     each such binding of the name in the type, and as many as make a name that
+     nothing there has. */
   tag: option(string),
-  /* Where it is bound in the program: by a binder in the type, whose id is
-     that of the `typfun`, alias or annotation it came from, or in the
-     context. None for a builtin, for an unbound name, and for a binder
-     whose id was lost (see all_ids_temp). */
+  /* Where the program writes its name, if it is bound around the type: at its
+     binder, or, if that was inserted, where the annotation first has it
+     (Ctx.tvar_entry's written_at). Also for what a `rec`, an `abs` or a `type`
+     in the type binds. None for what a `poly` binds, in the type or left out
+     of it: that name is arbitrary, and stands for no place. None too for a
+     builtin, for an unbound name, and for a binder whose id was lost (see
+     all_ids_temp). */
   site: option(Id.t),
 };
+
+/* The names of the type variables in types that are shown near each other
+   (names_beside). */
+type names;
 
 /* [ty] as it is shown to somebody, in an error message, the inspector, a probe or
    a result: with `…` in place of what lies deep in it, if it is far longer
@@ -354,13 +357,25 @@ let cut_mark: TyVar.t;
    type around it, and is tagged when its written name means another
    binding there: one a later binding in ctx or a binder around it
    shadows. A binder is not tagged. Of the names nothing binds that share a
-   written name, all but the one written as is are tagged. The types are
+   written name in one type, all but the one written as is are tagged; so are
+   those of a written binder that is in another of the types. The types are
    taken as displayed (as_displayed, cut_to_show), and each node then gets ids
    of its own, in place of the temporary id, Id.invalid, as
    replace_temp gives them, and of ids an earlier node holds, as
    uniquify_ids does: the function returns the type with them, which the
-   map names. */
-let show_vars_in: (~ctx: Ctx.t=?, list(t), t) => (t, Id.Map.t(shown_var));
+   map names. No two variables of ctx look alike in [tys], nor one of them and one
+   that nothing binds. A variable that nothing binds is tagged everywhere in a
+   type if it is anywhere in it. [beside]: the names of all that is shown near
+   them, and of [tys], which the variables are told apart from as well. Given [tys], it works that out
+   once for all the types that it then shows. */
+let show_vars_in:
+  (~ctx: Ctx.t=?, ~beside: names=?, list(t), t) => (t, Id.Map.t(shown_var));
+
+/* The names of types that are shown near each other where the ctx is in scope,
+   each by itself, as the rows of the context panel: they are not cut at one
+   level, but a variable is told apart from those of the others, and alike in
+   each. Worked out once, when a type first needs it. */
+let names_beside: (Ctx.t, list(t)) => names;
 
 /* The variable a type is, if it is one. */
 let var_of: t => option(TyVar.t);
@@ -495,21 +510,6 @@ let drop_explicit_nonlabel: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let product_extension:
   (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => option(t);
 
-/**
- * Removes duplicate labels from a given list of types inside a tuple.
- *
- * For each label in the list of duplicate labels, keeps only the first occurrence,
- * replacing its type with Unknown(Internal), and removes all subsequent occurrences.
- *
- * @param duplicate_labels - The list of duplicate labels.
- * @param tys - The list of types to remove duplicates from.
- * @return A new list of types where, for each duplicate label, only the first occurrence
- *         is kept (with type Unknown(Internal)), and all subsequent occurrences are removed.
- */
-let remove_duplicate_labels:
-  (~duplicate_labels: list(LabeledTuple.label), list(TupleEntry.t(t))) =>
-  list(TupleEntry.t(t));
-
 /* The normal forms found on one way through types in one ctx, to be passed on
    where many types there are reduced: reducing one that takes an entry of a
    recursive tuple type normalizes what is in it. Under a binder of these
@@ -523,13 +523,15 @@ let under_names: (list(TyVar.t), normal_forms) => normal_forms;
    With [recursive_names] true, a name for a recursive type is itself a head,
    so `Tree(Int)` is left as it is. [on_variable] is called where a projection
    from a type variable is taken for `?`: another type can come of it once the
-   variable is known. */
+   variable is known. It receives the variable and the reduced
+   and written operands, or None when an entry of a recursive type may depend
+   on variables deeper inside it. */
 let weak_head_normalize:
   (
     ~rec_counter: int=?,
     ~apply: bool=?,
     ~recursive_names: bool=?,
-    ~on_variable: unit => unit=?,
+    ~on_variable: option((TyVar.t, t, t)) => unit=?,
     ~forms: normal_forms=?,
     Ctx.t,
     t
@@ -640,7 +642,7 @@ let unfold_recursive: (Ctx.t, t) => option(t);
 
 /* Whether [ty] is certain, by its form alone, to be its own weak head normal
    form and not recursive, so that there is nothing to unfold. False for a
-   tuple, which can have duplicate labels to remove. */
+   tuple, which can have repeated labels to take away. */
 let is_own_head: t => bool;
 
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);

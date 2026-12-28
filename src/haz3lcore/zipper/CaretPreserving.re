@@ -16,7 +16,7 @@ let restore_selection = (~before: t, seg, z: t) => {
     && (
       switch (a, b) {
       | (Tile(a), Tile(b)) => List.equal(Int.equal, a.shards, b.shards)
-      | _ => true
+      | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => true
       }
     );
   let rec seek = (first, last, rs, acc) => {
@@ -154,6 +154,14 @@ let rec move_to_id = (d: Direction.t, z: t, id: Id.t): option(t) =>
     Option.bind(Move.local(ByToken, Right, z), ~f=z => move_to_id(d, z, id))
   };
 
+let rec skip_whitespace = (z: t): t =>
+  switch (Siblings.neighbor(Right, z.relatives.siblings)) {
+  | Some(p) when Piece.is_whitespace(p) =>
+    Zipper.move(Right, z) |> Option.value_map(~default=z, ~f=skip_whitespace)
+  | Some(_)
+  | None => z
+  };
+
 /* Reposition cursor after a transform, using layered fallback strategy:
    1. Try to find the exact piece the cursor was on (by ID)
    2. If deleted, find the rightmost "same-segment predecessor" that survives
@@ -169,10 +177,18 @@ let reposition_cursor =
     )
     : Zipper.t =>
   switch (move_to_id(d_init, z, id_init)) {
-  | Some(z) => {
+  | Some(z) =>
+    let z =
+      switch (caret_init) {
+      | Outer => z
+      /* An inner caret is in the token after it. Where that ends a form, the
+         piece before it was looked for, and there can be space between now. */
+      | Inner(_) => skip_whitespace(z)
+      };
+    {
       ...z,
       caret: caret_init,
-    }
+    };
   | None =>
     let z = {
       ...z,

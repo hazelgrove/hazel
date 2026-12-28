@@ -1,12 +1,9 @@
 type t = ZipperBase.t;
-type request = {
-  left: list(Token.t),
-  right: list(Token.t),
-};
-type repair_stats = {
-  complete_multitiles: int,
-  incomplete_multitiles: int,
-  preserved_anchors: int,
-};
-let go: (~root: Sort.t, t) => t;
-let go_thorough: (~root: Sort.t, t) => t;
+
+/* The code that typing its tokens from left to right makes, still to be settled,
+   or None if that leaves something unfinished */
+let read: (~root: Sort.t, Segment.t) => option(Segment.t);
+/* What an edit of the program `was` left, with its delimiters put together. If its
+   text is finished, that is what typing the text makes. `join` is whether tokens
+   that touch become one. */
+let go: (~was: Segment.t, ~join: bool, ~root: Sort.t, t) => t;

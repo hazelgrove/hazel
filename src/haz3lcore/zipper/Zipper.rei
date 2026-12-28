@@ -57,6 +57,7 @@ let linebreak_on: (Util.Direction.t, neighbors) => bool;
 let do_until_linebreak: (t => option(t), Util.Direction.t, t) => option(t);
 let local_missing_shards: t => list(Tile.t);
 let missing_shards_hd: t => option(Tile.t);
+let next_delimiter: t => option(Token.t);
 let find_missing_shard: (Token.t, t) => option(Tile.t);
 /* These put a segment where the caret is, in place of what is selected. What is
  * around it is as it was until it is settled (Settle). */
@@ -77,9 +78,9 @@ let representative_piece: t => option((Piece.t, Util.Direction.t));
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token: t => option(string);
 /* Caret (and any selection) within one string or quoted label, where an
-   inserted linebreak would split the token. */
+   Enter makes a text box or does nothing. */
 let within_string_or_label: t => bool;
-/* Token-wise Home/End remains cheap on code; within multiline comments
+/* Token-wise Home/End remains cheap on code; within multiline tokens
    the caller steps by grapheme so internal line boundaries are reachable. */
 let do_until_text_linebreak:
   ((Util.Direction.t, t) => option(t), Util.Direction.t, t) => option(t);

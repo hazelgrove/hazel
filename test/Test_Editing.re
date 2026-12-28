@@ -492,11 +492,11 @@ let basic_tests = [
     ~acts=mk("!¦! X") @ [Insert(" ")],
     ~goal={|! ¦! X|},
   ),
-  //wrong caret placement (and its in weird escapee mode...)
+  /* `!!` is no operator, so the two prefix ops stay apart */
   test(
-    ~name="Merge 2 prefix ops ! into infix op !!",
+    ~name="Deleting the space between prefix ops ! keeps them apart",
     ~acts=mk("! ! X¦") @ mv_l(3) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|?!¦! X|},
+    ~goal={|!¦! X|},
   ),
   // wrong caret placement (and its in weird escapee mode...)
   test(
@@ -695,7 +695,7 @@ let insertion_tests = [
     ~acts=
       mk({|¦if 1 then 2 else 3|})
       @ [Insert("i"), Insert("f"), Insert(" "), Put_down, Put_down],
-    ~goal={|if? then?else¦ if 1 then 2 else 3|},
+    ~goal={|if? then ?else¦ if 1 then 2 else 3|},
   ),
   test(
     ~name="Inserting let before existing let doesn't steal delimiters",
@@ -3600,9 +3600,10 @@ let edit_unfinished_form = {
         )
       ),
     );
-  QCheck.Test.make(
-    ~name="Every short edit of an unfinished form has a term",
-    ~count=40,
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "Every short edit of an unfinished form has a term",
     arb,
     ((form, n, edits)) => {
       let edit = (z, action) =>
@@ -3653,7 +3654,7 @@ let unfinished_form_tests =
   ]
   @ List.map(unfinished_forms, ~f=type_before_and_finish)
   @ List.map(unfinished_forms, ~f=break_and_restore_first_delimiter)
-  @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, edit_unfinished_form)];
+  @ edit_unfinished_form;
 
 /* Segment paste cache tests.
  * These test the internal optimization where copy/paste reuses the
@@ -3982,6 +3983,29 @@ let label_sort_tests = {
         ~expected=[Exp],
         mk("let t : (¦a=Int) = ? in t")
         @ [Insert("{"), Move(Local(Right, ByToken)), Insert("}")],
+      )
+    ),
+    /* The `let`, cut from its `in`, still has an expression after its `=` */
+    test_case("A label typed where a `let`'s `in` was wrapped", `Quick, () =>
+      check_sorts(
+        ~token="b",
+        ~expected=[Label],
+        mk("let t = 1 ¦in t")
+        @ [
+          Select(Resize(Local(Right, ByToken))),
+          Insert("("),
+          Insert("."),
+          Insert("b"),
+        ],
+      )
+    ),
+    test_case(
+      "Wrapping a `let`'s `=` leaves its body an expression", `Quick, () =>
+      check_sorts(
+        ~token="y",
+        ~expected=[Exp],
+        mk("let x ¦= 1 in y")
+        @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
       )
     ),
     /* No edit is known to bring a label into a type or module pattern that has
@@ -7237,6 +7261,463 @@ let delim_prefix_class_tests = [
   ),
 ];
 
+/* A run of operator characters is one token only while it spells a prefix
+ * of a grammar operator. Checked on token lists, since the printed text
+ * can't show where `:,` breaks. */
+let tokens_of = (z: Zipper.t): list(string) =>
+  Reading.of_segment(
+    ~print=Printer.of_segment(~holes="?"),
+    Zipper.unselect_and_zip(z),
+  ).
+    tokens
+  |> List.map(~f=(t: Reading.token) => t.word);
+
+let test_tokens = (~name, ~acts, ~goal: list(string)): test_case(_) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(string),
+      name,
+      goal,
+      acts |> perform(Zipper.init()) |> tokens_of,
+    )
+  );
+
+/* Text parsing must split exactly as typing does, and print back
+ * (`printed` marks the holes of incomplete text). */
+let test_parse_tokens =
+    (~printed=?, text: string, goal: list(string)): test_case(_) =>
+  test_case("parse " ++ text, `Quick, () =>
+    switch (Parser.to_zipper(~root=Exp, text)) {
+    | None => Alcotest.fail("parse failed: " ++ text)
+    | Some(z) =>
+      check(list(string), "tokens", goal, tokens_of(z));
+      check(
+        string,
+        "round-trip",
+        Option.value(printed, ~default=text),
+        Printer.of_zipper(~holes=convex_char, z),
+      );
+    }
+  );
+
+/* [perform] without statics, and building a term only of the last state, in a
+ * full run: [perform] would take these laws several times as long */
+let edit = (start: Zipper.t, acts: list(Action.t)): Zipper.t => {
+  let z =
+    List.fold(acts, ~init=start, ~f=(z, a) =>
+      switch (
+        Perform.go(
+          ~settings=Language.CoreSettings.off,
+          ~statics=CachedStatics.empty,
+          ~syntax=CachedSyntax.init(z),
+          a,
+          {
+            zipper: z,
+            col_target: None,
+          },
+          ~root=Exp,
+        )
+      ) {
+      | Ok(z) => z
+      | Error(err) => Alcotest.fail(Action.Failure.show(err))
+      }
+    );
+  if (!QuickAndSlow.is_quick_run) {
+    ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+  };
+  z;
+};
+
+/* The grammar's one-token symbol operators whose mold passes [is], with those
+ * molds */
+let symbol_operators = (is: Mold.t => bool): list((Token.t, Mold.t)) =>
+  List.filter_map(Form.forms, ~f=((_, { label, mold, _ }: Form.def)) =>
+    switch (label) {
+    | [t] when is(mold) && Token.is_potential_operator(t) =>
+      Some((t, mold))
+    | _ => None
+    }
+  );
+
+/* The signs that can begin an operand of this sort */
+let signs = (sort: Sort.t): list(Token.t) =>
+  symbol_operators(Mold.is_prefix_op)
+  |> List.filter_map(~f=((t, { out, _ }: Mold.t)) =>
+       Sort.equal(out, sort) ? Some(t) : None
+     );
+
+/* A place where a sign can follow a symbol: the text before the symbol, the
+ * symbol, the sort of the operand after it, and the text from that operand on */
+type sign_place = (string, Token.t, Sort.t, string);
+
+/* Expressions, patterns and types: an operand, and the text before and after
+ * a term of the sort that makes a whole program of it */
+let program_sorts: list((Sort.t, string, string, string)) = [
+  (Exp, "1", "", ""),
+  (Pat, "1", "fun ", " -> 1"),
+  (Typ, "A", "type T = ", " in 1"),
+];
+
+/* `1 op p 1`, for every binary operator of the grammar */
+let after_binary_operator: list(sign_place) =
+  List.concat_map(
+    symbol_operators(Mold.is_infix_op),
+    ~f=((op, { nibs: (_, r), out, _ }: Mold.t)) =>
+    List.concat_map(program_sorts, ~f=((sort, left, before, after)) =>
+      List.filter_map(program_sorts, ~f=((r_sort, right, _, _)) =>
+        Sort.equal(sort, out) && Sort.equal(r_sort, r.sort)
+          ? Some((before ++ left ++ " ", op, r.sort, right ++ after)) : None
+      )
+    )
+  );
+
+/* The other symbols after which an operand begins */
+let after_other_symbol: list(sign_place) = [
+  ("let x ", "=", Exp, "1 in x"),
+  ("type T ", "=", Typ, "A in 1"),
+  ("", "(", Exp, "1)"),
+  ("fun ", "(", Pat, "1) -> 1"),
+  ("type T = ", "(", Typ, "A) in 1"),
+  ("", "[", Exp, "1]"),
+  ("fun ", "[", Pat, "1] -> 1"),
+  ("type T = ", "[", Typ, "A] in 1"),
+  ("(1", ",", Exp, "1)"),
+  ("fun (x", ",", Pat, "1) -> 1"),
+  ("type T = (A", ",", Typ, "A) in 1"),
+  ("1", ";", Exp, "1"),
+  ("fun x ", ":", Typ, "A -> 1"),
+  ("case 1 ", "|", Pat, "1 => 1 end"),
+  ("type T = A ", "->", Typ, "A in 1"),
+  ("fun x ", "->", Exp, "1"),
+  ("case 1 | x ", "=>", Exp, "1 end"),
+];
+
+/* Whether the two spell a delimiter of the grammar or the start of one, as
+ * `|` and `-` spell `|-` */
+let spell_a_delimiter = (symbol: Token.t, sign: Token.t): bool =>
+  List.exists(Form.delims, ~f=String.is_prefix(~prefix=symbol ++ sign));
+
+/* The pieces but for space and comments, at every depth */
+let rec without_secondary = (seg: Segment.t): Segment.t =>
+  List.filter_map(seg, ~f=(piece: Piece.t) =>
+    switch (piece) {
+    | Secondary(_) => None
+    | Tile(t) =>
+      Some(
+        Piece.Tile({
+          ...t,
+          children: List.map(t.children, ~f=without_secondary),
+        }),
+      )
+    | Grout(_)
+    | Projector(_) => Some(piece)
+    }
+  );
+
+/* A sign typed right after a symbol gives the same program as with a space
+ * between the two. */
+let glued_sign_is_spaced_sign = (~glued: Zipper.t, ~spaced: Zipper.t): bool => {
+  let pieces = z => without_secondary(Zipper.unselect_and_zip(z));
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  EditingPrelude.equal_segment(pieces(glued), pieces(spaced))
+  && Language.Equality.syntactic.exp(term(glued), term(spaced));
+};
+
+/* A comparison of two broken programs would show nothing */
+let is_whole = (z: Zipper.t): bool =>
+  !
+    String.is_substring(
+      Printer.of_zipper(~holes="⟨⟩", ~concave_holes="⟨⟩", z),
+      ~substring="⟨⟩",
+    );
+
+/* Each place with each sign that its operand can begin with */
+let with_signs = (places: list(sign_place)) =>
+  List.concat_map(places, ~f=((before, symbol, sort, after)) =>
+    List.map(signs(sort), ~f=sign => (before, symbol, sign, after))
+  );
+
+let glued_sign_test = {
+  /* these surroundings are to be whole; `1 op p 1` is taken as it comes */
+  let in_places = with_signs(after_other_symbol);
+  let (excepted, cases) =
+    with_signs(after_binary_operator)
+    @ in_places
+    |> List.dedup_and_sort(~compare=Poly.compare)
+    |> List.partition_tf(~f=((_, symbol, sign, _)) =>
+         spell_a_delimiter(symbol, sign)
+       );
+  /* reading both results whole takes time: a quick run takes one surrounding
+     for each symbol and sign */
+  let one_per_pair =
+    List.dedup_and_sort(cases, ~compare=((_, s, p, _), (_, s', p', _)) =>
+      Poly.compare((s, p), (s', p'))
+    );
+  let run = QuickAndSlow.is_quick_run ? one_per_pair : cases;
+  let exceptions =
+    excepted
+    |> List.map(~f=((_, symbol, sign, _)) => symbol ++ sign)
+    |> Token.sort_uniq;
+  test_case(
+    Printf.sprintf(
+      "glued sign is spaced sign: %d of %d cases, and %d excepted as they spell a delimiter (%s)",
+      List.length(run),
+      List.length(cases),
+      List.length(excepted),
+      String.concat(~sep=" ", exceptions),
+    ),
+    `Quick,
+    () => {
+      /* many cases begin alike: type each beginning once */
+      let beginnings = Hashtbl.create((module String));
+      let typed = (beginning, rest) =>
+        Hashtbl.find_or_add(beginnings, beginning, ~default=() =>
+          edit(Zipper.init(), string_to_ltr_actions(beginning))
+        )
+        |> edit(_, string_to_ltr_actions(rest));
+      check(
+        list(string),
+        "glued sign is spaced sign fails on",
+        [],
+        List.filter_map(
+          run,
+          ~f=((before, symbol, sign, after) as case) => {
+            let glued = typed(before ++ symbol, sign ++ after);
+            let spaced = typed(before ++ symbol, " " ++ sign ++ after);
+            glued_sign_is_spaced_sign(~glued, ~spaced)
+            && (
+              !List.mem(in_places, case, ~equal=Poly.equal)
+              || is_whole(spaced)
+            )
+              ? None : Some(before ++ symbol ++ sign ++ after);
+          },
+        ),
+      );
+    },
+  );
+};
+
+let token_splitting_tests = [
+  glued_sign_test,
+  /* annotating `f` in `map(f, xs)` */
+  test_tokens(
+    ~name=": typed before , stays two tokens",
+    ~acts=mk("map(f¦, xs)") @ [Insert(":")],
+    ~goal=["map", "(", "f", ":", ",", "xs", ")"],
+  ),
+  test_tokens(
+    ~name=", typed after : stays two tokens",
+    ~acts=string_to_ltr_actions("(f:,xs)"),
+    ~goal=["(", "f", ":", ",", "xs", ")"],
+  ),
+  test_tokens(
+    ~name="binary then unary minus",
+    ~acts=string_to_ltr_actions("1--2"),
+    ~goal=["1", "-", "-", "2"],
+  ),
+  test_tokens(
+    ~name="plus then unary minus",
+    ~acts=string_to_ltr_actions("x+-1"),
+    ~goal=["x", "+", "-", "1"],
+  ),
+  test_tokens(
+    ~name="let = then unary minus",
+    ~acts=string_to_ltr_actions("let x =-1 in x"),
+    ~goal=["let", "x", "=", "-", "1", "in", "x"],
+  ),
+  test_tokens(
+    ~name="comma then unary minus",
+    ~acts=string_to_ltr_actions("[1,-2]"),
+    ~goal=["[", "1", ",", "-", "2", "]"],
+  ),
+  test_tokens(
+    ~name="double not",
+    ~acts=string_to_ltr_actions("!!true"),
+    ~goal=["!", "!", "true"],
+  ),
+  test_tokens(
+    ~name="an unknown operator stays one token",
+    ~acts=string_to_ltr_actions("x:=y"),
+    ~goal=["x", ":=", "y"],
+  ),
+  test_tokens(
+    ~name="unknown runs stay one token",
+    ~acts=string_to_ltr_actions("a===b<>c@@@d"),
+    ~goal=["a", "===", "b", "<>", "c", "@@@", "d"],
+  ),
+  test_tokens(
+    ~name="inserting into a run gives what typing it would",
+    ~acts=mk("x ¦== y") @ [Insert("=")],
+    ~goal=["x", "===", "y"],
+  ),
+  test_tokens(
+    ~name="a character typed inside an operator joins the right part",
+    ~acts=mk("x !¦= y") @ [Insert("!")],
+    ~goal=["x", "!", "!=", "y"],
+  ),
+  test_tokens(
+    ~name="cons still merges",
+    ~acts=string_to_ltr_actions("x::xs"),
+    ~goal=["x", "::", "xs"],
+  ),
+  test_tokens(
+    ~name="arrow grows through its - prefix",
+    ~acts=string_to_ltr_actions("fun x->x"),
+    ~goal=["fun", "x", "->", "x"],
+  ),
+  test_tokens(
+    ~name="pipeline grows through its | prefix",
+    ~acts=string_to_ltr_actions("x|>f"),
+    ~goal=["x", "|>", "f"],
+  ),
+  test_tokens(
+    ~name="three-character float operator",
+    ~acts=string_to_ltr_actions("x>=.y"),
+    ~goal=["x", ">=.", "y"],
+  ),
+  test_tokens(
+    ~name="= then the sum prefix +",
+    ~acts=string_to_ltr_actions("type T =+A+B in T"),
+    ~goal=["type", "T", "=", "+", "A", "+", "B", "in", "T"],
+  ),
+  test_tokens(
+    ~name=": then the sum prefix +",
+    ~acts=string_to_ltr_actions("x:+A"),
+    ~goal=["x", ":", "+", "A"],
+  ),
+  test_tokens(
+    ~name="-> then the sum prefix +",
+    ~acts=string_to_ltr_actions("Int->+A"),
+    ~goal=["Int", "->", "+", "A"],
+  ),
+  test_tokens(
+    ~name="a comma, then the sum prefix +",
+    ~acts=string_to_ltr_actions("(Int,+A)"),
+    ~goal=["(", "Int", ",", "+", "A", ")"],
+  ),
+  test_tokens(
+    ~name="++ and +. stay the operators they are",
+    ~acts=string_to_ltr_actions("a++b+.c"),
+    ~goal=["a", "++", "b", "+.", "c"],
+  ),
+  /* formerly a `>`-only special case */
+  test_tokens(
+    ~name="type application's > stays apart from a following @<",
+    ~acts=string_to_ltr_actions("f@<A>@<B>"),
+    ~goal=["f", "@<", "A", ">", "@<", "B", ">"],
+  ),
+  test_tokens(
+    ~name="@< typed before > doesn't swallow it",
+    ~acts=mk("id¦>5") @ [Insert("@"), Insert("<")],
+    ~goal=["id", "@<", ">", "5"],
+  ),
+  test_tokens(
+    ~name="operator stops at its longest spelling",
+    ~acts=string_to_ltr_actions("x==-1"),
+    ~goal=["x", "==", "-", "1"],
+  ),
+  test_tokens(
+    ~name="- typed inside -> splits off, keeping ->",
+    ~acts=mk("x -¦> y") @ [Insert("-")],
+    ~goal=["x", "-", "->", "y"],
+  ),
+  test_tokens(
+    ~name="= typed inside => makes ==>",
+    ~acts=mk("x =¦> y") @ [Insert("=")],
+    ~goal=["x", "==>", "y"],
+  ),
+  test_tokens(
+    ~name="deleting the space between + and - keeps them apart",
+    ~acts=mk("x + ¦-1") @ [Destruct(Local(Left, ByChar))],
+    ~goal=["x", "+", "-", "1"],
+  ),
+  test_tokens(
+    ~name="pasted : before , stays two tokens",
+    ~acts=mk("map(f¦, xs)") @ [Paste(":")],
+    ~goal=["map", "(", "f", ":", ",", "xs", ")"],
+  ),
+  test_tokens(
+    ~name="pasted text splits as typed",
+    ~acts=mk("¦") @ [Paste("x+-1")],
+    ~goal=["x", "+", "-", "1"],
+  ),
+  test_parse_tokens(
+    ~printed="(f:?,xs)",
+    "(f:,xs)",
+    ["(", "f", ":", ",", "xs", ")"],
+  ),
+  test_parse_tokens("1--2", ["1", "-", "-", "2"]),
+  test_parse_tokens("x::xs|>f", ["x", "::", "xs", "|>", "f"]),
+  test_parse_tokens("[1,-2]", ["[", "1", ",", "-", "2", "]"]),
+  test_case(
+    "every operator prefix is a token; other runs aren't",
+    `Quick,
+    () => {
+      Form.delims
+      |> List.filter(~f=Token.is_potential_operator)
+      |> List.concat_map(~f=Token.prefixes)
+      |> List.iter(~f=t => check(bool, t, true, Form.is_potential_token(t)));
+      /* any single operator character is a token by itself */
+      List.iter(["%", "~", "&", "\\", "≠"], ~f=t =>
+        check(bool, t, true, Form.is_potential_token(t))
+      );
+      /* separators, a following `-`/`!`/`+`, and type application's
+         brackets split a run */
+      List.iter(
+        [
+          ":,",
+          "+-",
+          "=-",
+          "=+",
+          ":+",
+          "+++",
+          "--",
+          "!!",
+          ">==",
+          ",,",
+          ";;",
+          ">@<",
+          "@<>",
+        ],
+        ~f=t =>
+        check(bool, t, false, Form.is_potential_token(t))
+      );
+      /* other unrecognized runs stay one (unknown) token */
+      List.iter([":=", "===", "<>", "@@@", "->>", "%%"], ~f=t =>
+        check(bool, t, true, Form.is_potential_token(t))
+      );
+    },
+  ),
+  /* The caret ends up just after the typed character (`?` and `~` mark
+     the holes the split leaves) */
+  test(
+    ~name="caret after - typed inside -> (joins the right)",
+    ~acts=mk("x -¦> y") @ [Insert("-")],
+    ~goal={|x -?-¦> y|},
+  ),
+  test(
+    ~name="caret after ! typed inside != (joins the right)",
+    ~acts=mk("x !¦= y") @ [Insert("!")],
+    ~goal={|x ~!?!¦= y|},
+  ),
+  test(
+    ~name="< typed into @> joins the left; typing goes into the type",
+    ~acts=mk("id@¦>5") @ [Insert("<"), Insert("A")],
+    ~goal={|id@<A¦>~5|},
+  ),
+  /* Known leftovers, pinned so a change to them is deliberate */
+  test_tokens(
+    ~name="leftover: > after type application joins a following ==",
+    ~acts=string_to_ltr_actions("map@<a>==1"),
+    ~goal=["map", "@<", "a", ">=", "=", "1"],
+  ),
+  test_tokens(
+    ~name="leftover: |- before an operand reads as the turnstile",
+    ~acts=string_to_ltr_actions("case x |-1"),
+    ~goal=["case", "x", "|-", "1"],
+  ),
+];
+
 /* Probe the term ending at the caret, edit it, and check what the probe is
  * on afterwards: ProbeText brackets that code as ⟦code⟧. */
 let probe_survives = (name, ~start, ~edit, ~expected) =>
@@ -7851,6 +8332,7 @@ let hole_parens_tests = {
 };
 
 let tests = [
+  ("Editing.TokenSplitting", token_splitting_tests),
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),

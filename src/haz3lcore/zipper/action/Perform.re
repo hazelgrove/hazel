@@ -383,7 +383,24 @@ let resolve =
          )
         ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     (Paste(clipboard), z);
-  | _ => (a, z)
+  | Reparse
+  | Buffer(_)
+  | Copy
+  | Cut
+  | Project(_)
+  | Move(_)
+  | Select(_)
+  | Unselect
+  | Destruct(_)
+  | Insert(_)
+  | Put_down
+  | ApplyCompletion(_)
+  | Introduce
+  | Probe(_)
+  | Format(_)
+  | AdjustIndent(_)
+  | ToggleLineComment
+  | Structural(_) => (a, z)
   };
 
 /* What `a` does to the code. An edit is not settled yet (Settle). */
@@ -865,36 +882,32 @@ let settle =
      before another action can read the code or dismiss the rest. */
   | Select(Resize(Local(Right, _)))
       when was.selection.mode == Buffer(Parsed) =>
-    Settle.go(~was, ~reassociate=Reassociate.go(~root), z, ~root)
+    Settle.go(~was, z, ~root)
   | _ when !Action.is_edit(a) => z
   | Put_down =>
     /* Keep the delimiter whole. If end joins 2, spacing can put a space
        between the inner caret and end2. Settle before spacing, since a
        hole between the tokens already keeps them apart. */
-    Settle.go(
-      ~was,
-      ~merge_tokens=false,
-      ~reassociate=Reassociate.go(~root),
-      z,
-      ~root,
-    )
+    Settle.go(~was, ~merge_tokens=false, z, ~root)
     |> trigger
     |> space_put_down_boundary
   | Paste(_) =>
-    /* Paste is a rare bulk edit that can leave incomplete delimiter forms
-       anywhere in the pasted region, so it gets the thorough (full-relatives)
-       reassociation guard rather than the cheap caret-local one.
-       What is pasted stands before the caret now, and is settled in itself,
+    /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
-    Settle.go(
-      ~was,
-      ~settled=fst(z.relatives.siblings),
-      ~reassociate=Reassociate.go_thorough(~root),
-      z,
-      ~root,
-    )
-    |> trigger
-  | _ =>
+    Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root) |> trigger
+  | Reparse
+  | Buffer(_)
+  | Copy
+  | Cut
+  | Project(_)
+  | Move(_)
+  | Select(_)
+  | Unselect
+  | Destruct(_)
+  | Insert(_)
+  | ApplyCompletion(_)
+  | Introduce
+  | Probe(_) =>
     /* New holes go where text will come next. That is after the caret, but
        not where the edit works from left to right through what is there:
        deletes forward, or splits or encloses it. */
@@ -918,9 +931,26 @@ let settle =
           switch (a) {
           | Destruct(_)
           | Cut => true
-          | _ => false
+          | Reparse
+          | Buffer(_)
+          | Paste(_)
+          | Copy
+          | Project(_)
+          | Move(_)
+          | Select(_)
+          | Unselect
+          | Insert(_)
+          | Put_down
+          | ApplyCompletion(_)
+          | Introduce
+          | Probe(_)
+          | Format(_)
+          | AdjustIndent(_)
+          | ToggleLineComment
+          | Structural(_) => false
           },
-        ~reassociate=Reassociate.go(~root),
+        /* The hole that is introduced, as in `B(?)`, is to be filled. */
+        ~merge_tokens=a != Introduce,
         z,
         ~root,
       );
@@ -929,7 +959,21 @@ let settle =
     | Destruct(_)
     | Cut
     | ApplyCompletion(_) => trigger(z)
-    | _ => z
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Project(_)
+    | Move(_)
+    | Select(_)
+    | Unselect
+    | Put_down
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => z
     };
   };
 };

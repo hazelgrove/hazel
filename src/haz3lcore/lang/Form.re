@@ -381,6 +381,89 @@ let forms: list((family, def)) =
     all_of_family,
   );
 
+/* Prefixes of the grammar's operator delimiters, the operators included */
+let is_operator_prefix: Token.t => bool = {
+  let tbl =
+    delims
+    |> List.filter(~f=Token.is_potential_operator)
+    |> List.concat_map(~f=Token.prefixes)
+    |> Hash_set.of_list((module String));
+  t => Hash_set.mem(tbl, t);
+};
+
+/* The symbols that can begin an operand: `-` of a negative number, `!`, `+` of
+ * a sum type, and the turnstile `|-` of a derivation, which adds nothing to
+ * the lexing rule below, as it has a `-` in it. */
+let prefix_operators: list(Token.t) =
+  forms
+  |> List.filter_map(~f=((_, { label, mold, _ }: def)) =>
+       switch (label) {
+       | [t] when Mold.is_prefix_op(mold) && Token.is_potential_operator(t) =>
+         Some(t)
+       | _ => None
+       }
+     )
+  |> Token.sort_uniq;
+
+/* Could this string be one token? Character classes decide, except for a
+ * run of two or more operator characters, which is one token iff:
+ * - it contains no separator (`,` `;` join nothing), and
+ * - it spells an operator or the start of one (so `-` grows into `->`),
+ *   or else none of the prefix_operators is in it after its first character:
+ *   those can start the next operand, so `+-1`, `!!b` and `=+A` split, while
+ *   an unknown run like `===` or `@@@` stays one token rather than splitting
+ *   into operators with holes between them (except around type application
+ *   brackets).
+ * The accepted set is closed under prefixes but not under suffixes, so what
+ * a run is cut into goes from left to right: see tokens_of_run. */
+let is_potential_token = (t: Token.t): bool =>
+  if (Token.is_potential_operator(t)) {
+    let operand_may_start_after_first = () => {
+      let (_, rest) = Token.split_nth(t, 1);
+      List.exists(prefix_operators, ~f=op =>
+        String.is_substring(rest, ~substring=op)
+      );
+    };
+    /* Type application's `@<` and `>` act as brackets (`>` closes one),
+       so a run around them never clumps: `f@<A>@<B>` keeps `>` `@<`. */
+    let bracket_like = () =>
+      Char.equal(t.[0], '>') || String.is_substring(t, ~substring="@<");
+    Token.length(t) == 1
+    || !String.contains(t, ',')
+    && !String.contains(t, ';')
+    && (
+      is_operator_prefix(t)
+      || !bracket_like()
+      && !operand_may_start_after_first()
+    );
+  } else {
+    Token.is_empty_tuple(t)
+    || Token.is_empty_list(t)
+    || Token.is_empty_module(t)
+    || Token.is_implicit_hole_marker(t)
+    || Token.is_concave_hole_marker(t)
+    || Token.is_potential_operand(t)
+    || Token.is_string(t)
+    || Token.is_comment(t)
+    || Token.is_quoted_label(t);
+  };
+
+/* What symbols and words that touch come apart into, typed from left to right:
+ * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
+ * another order, Settle cuts them like this too. */
+let tokens_of_run = (run: string): list(Token.t) =>
+  Token.to_list(run)
+  |> List.fold(~init=[], ~f=(tokens, char) =>
+       switch (tokens) {
+       | [last, ...before] when is_potential_token(Token.append(last, char)) => [
+           Token.append(last, char),
+           ...before,
+         ]
+       | _ => [char, ...tokens]
+       }
+     )
+  |> List.rev;
+
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard
  * to derive automatically; typically these are annoying bacause
@@ -648,8 +731,9 @@ module Expansion = {
      Exception: Rul context is permissive - falls back to any expansion.
      This is because Rul (case rules) contains Exp/Pat operands but has no
      direct forms for things like parens. Other sorts remain strict. */
-  let get = (sort: Sort.t, t: Token.t): (FormLabel.t, Direction.t) => {
-    let expansions = expansions_of(t);
+  let choose =
+      (expansions: sorted_expansions, sort: Sort.t, t: Token.t)
+      : (FormLabel.t, Direction.t) =>
     switch (in_sort(sort, expansions)) {
     | Some(expansion) => expansion
     | None =>
@@ -664,7 +748,7 @@ module Expansion = {
       | _ => ([t], Right)
       }
     };
-  };
+  let get = (sort, t) => choose(expansions_of(t), sort, t);
 
   /* Where a token is typed. */
   type place = {
@@ -683,11 +767,12 @@ module Expansion = {
      of a type too, closed already or not.
      Special case: a semicolon with a Mod or Sig parent prefers that (for ModSeq
      or SigSeq over CellJoin). */
-  let effective_sort = ({ local, parent, _ }: place, t: Token.t): Sort.t =>
+  let effective_sort =
+      (~expansions, { local, parent, _ }: place, t: Token.t): Sort.t =>
     if (String.equal(t, ";") && (parent == Sort.Mod || parent == Sort.Sig)) {
       parent;
     } else {
-      switch (expansions_of(t)) {
+      switch (expansions) {
       | [] => parent
       /* A derivation type variable already has a reading here. Closing
          the surrounding quotation must not promote it to a derivation
@@ -710,7 +795,8 @@ module Expansion = {
      leftwards for trailing ones. Typing asks it (Insert), and so does paste of
      what was parsed otherwise (FastParse.as_typed). */
   let typed = (place: place, t: Token.t): (Sort.t, FormLabel.t, Direction.t) => {
-    let sort = effective_sort(place, t);
+    let expansions = expansions_of(t);
+    let sort = effective_sort(~expansions, place, t);
     let (label, d) =
       switch (t) {
       | _ when Token.is_string_delim(t) || Token.is_quoted_label_delim(t) =>
@@ -733,7 +819,7 @@ module Expansion = {
       | "|" =>
         /* Outside case: | has no meaning, don't expand */
         ([t], Left)
-      | _ => get(sort, t)
+      | _ => choose(expansions, sort, t)
       };
     (sort, label, d);
   };
@@ -753,6 +839,9 @@ module Expansion = {
       |> Hash_set.of_list((module String));
     t => Hash_set.mem(tbl, t);
   };
+
+  let is_taken = (~is_next: bool, t: Token.t): bool =>
+    is_next || !is_ambiguous_polymorph(t) && !is_leading(t);
 };
 
 /* FormId lookup/classification layer (property-tested in

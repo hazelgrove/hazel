@@ -1,4 +1,7 @@
 exception Mismatch;
+/* Menhir's lexer and parser, which read text as the editor does or fail */
+let token: Lexing.lexbuf => MenhirParser.Parser.token;
+let parse_program: string => MenhirParser.AST.exp;
 let bail_note: ref(option(string));
 type tok = {
   gap: string,
@@ -32,8 +35,5 @@ let of_text:
   ) =>
   option(Segment.t);
 /* A parsed segment as typing its text at `place` would give it, or None if that
-   has other tokens. For file syntax separate adjacent symbols
-   that would join, preserving the rest of the supplied spacing. */
-let as_typed:
-  (~separate: bool=?, ~place: Form.Expansion.place, Segment.t) =>
-  option(Segment.t);
+   has other tokens. */
+let as_typed: (~place: Form.Expansion.place, Segment.t) => option(Segment.t);

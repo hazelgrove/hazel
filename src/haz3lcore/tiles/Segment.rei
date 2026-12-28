@@ -47,32 +47,46 @@ module Trim: {
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };
+/* The first segment if the second has the same pieces, in memory. */
+let shared: (t, t) => t;
 let regrout: ((Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
 let regrout_affix:
   (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: t => t;
-let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
+let is_open_case: Piece.t => bool;
+let place_inside:
+  (~in_case: Lazy.t(bool), Tile.t, int) => Form.Expansion.place;
+let opens_as_typed: (Form.Expansion.place, Tile.t) => bool;
+let can_take_in: Tile.t => bool;
+let member_as_expression: Tile.t => Tile.t;
+let member_in: Tile.t => Tile.t;
+let take_in: t => option((Tile.t, t));
+let count_tokens: t => int;
+let split_tokens: (int, t) => (t, t);
+let settle: (~was: t, ~settled: t=?, ~keep_tokens: bool=?, t, Sort.t) => t;
+/* Also whether tokens open other forms than before, so that the pieces inside of
+   some form are others. */
+let settle_reading:
+  (~was: t, ~settled: t=?, ~keep_tokens: bool=?, t, Sort.t) => (t, bool);
 let presplit_orphans: t => t;
+let ends_a_type: (~in_exp: bool, Tile.t) => bool;
+let next_sort: (Sort.t, Tile.t) => Sort.t;
+let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 let rescan: t => t;
-let set_free:
-  (
-    ~next_sort: (Sort.t, Tile.t) => Sort.t,
-    ~opened: list(Util.Id.t),
-    t,
-    Sort.t
-  ) =>
-  t;
+let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
+let keeps_holes: (~before: Base.segment, Base.segment) => bool;
 let ids: t => list(Util.Id.t);
 let first_string: list(Piece.piece) => Token.t;
 let last_string: list(Piece.piece) => Language.Token.t;
 let sort_of: (Skel.t, t) => Sort.t;
 let root_id: (Skel.t, t) => Util.Id.t;
+let tiles: t => list(Tile.t);
 let deep_tile_complete: Piece.segment => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let probe_argument: (~loading: bool, t) => (Util.Id.t, t);

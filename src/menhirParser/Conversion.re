@@ -452,11 +452,13 @@ module rec Exp: {
           Language.Grammar.Labeled(eq, l, in_ap(e))
         | Unlabeled(e) => Unlabeled(in_ap(e))
       );
-      switch (unmarked(arg).term) {
-      | Language.Grammar.Deferral(_) => deferred_ap(f, [in_ap(arg)])
+      let bare = unmarked(arg);
+      switch (bare.term) {
+      | Language.Grammar.Deferral(_) => deferred_ap(f, [in_ap(bare)])
+      /* The tuple disappears, so the application carries its indication. */
       | Tuple(entries) when List.exists(entries, ~f=entry_is_deferral) => {
           term: DeferredAp(f, List.map(entries, ~f=entry_in_ap)),
-          annotation: false,
+          annotation: bare.annotation,
         }
       | Tuple(_)
       | EmptyHole

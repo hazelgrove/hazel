@@ -157,13 +157,17 @@ let shape_affix = (d: Direction.t, affix: t, r: Nib.Shape.t): Nib.Shape.t =>
     }
   );
 
-/* Whether no sort has a form for the tile (`!!!`, `^w^`). Such a tile has
+/* Whether no sort has a form for the tile (`===`, `^w^`). Such a tile has
    no say in which sort's run it sits in: the run goes on past it, so what
-   follows `!!!` in a type is still read as a type, as what follows a `?`
+   follows `===` in a type is still read as a type, as what follows a `?`
    there is. A tile with a form at another sort ends the run instead: it
    is where that sort's run begins. */
 let is_unmolded = (t: Tile.t): bool =>
-  List.is_empty(Form.base_candidates(Tile.label(t)));
+  switch (t.form) {
+  | Compound(_) => false
+  | Tok(_)
+  | TokInfix(_) => List.is_empty(Form.base_candidates(Tile.label(t)))
+  };
 
 /* Whether a tile molded as the start of a longer delimiter (the `-` of an
    `->` still being typed) is an infix operator of its own in an
@@ -191,6 +195,14 @@ let is_op_backup_of = (parent: Sort.t, t: Tile.t): bool =>
   | Tok(_)
   | Compound(_) => false
   };
+
+/* Whether the infix operator `t`, molded as in a type, ends the type that stands
+   before it in code of another sort: the `,` in `(1 : A, 2)` does, and in an
+   expression the `+` in `1 : A + 2`, and `-`. */
+let ends_a_type = (~in_exp: bool, t: Tile.t): bool =>
+  Tile.has_label_of(t, Comma)
+  || in_exp
+  && (Tile.has_label_of(t, Plus) || is_op_backup_of(Exp, t));
 
 /* The shape a label takes after this tile, when a label belongs on its right,
    as after `.` or a tuple's `=`. */
@@ -576,9 +588,10 @@ and remold_typ_uni =
          the hole a missing one gets. */
       | Some(t)
           when
-            Tile.has_label_of(t, Comma)
-            || (Tile.has_label_of(t, Plus) || is_op_backup_of(Exp, t))
-            && List.exists(~f=y => Sort.equal(Sort.Exp, y), parent_sorts) => (
+            ends_a_type(
+              ~in_exp=List.mem(parent_sorts, Sort.Exp, ~equal=Sort.equal),
+              t,
+            ) => (
           acc,
           Nib.Shape.Convex,
           seg,
@@ -963,7 +976,29 @@ and remold_mpat_uni =
       )
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
-      | None => (acc, shape, seg)
+      | None =>
+        /* A `?` has no form as a name. Where the name is expected it is the
+           name all the same, and what follows is still the binder's, as the
+           `:Int` of `module ?:Int`. */
+        let is_hole =
+          switch (Tile.label(t)) {
+          | [token] =>
+            Token.is_explicit_hole(token) || Token.is_llm_hole(token)
+          /* Any other number of delimiters is a form, not a hole. */
+          | _ => false
+          };
+        switch (shape) {
+        | Concave(_) when is_hole =>
+          let stray = remold_stray(shape, t);
+          remold_mpat_uni(
+            [Tile(stray), ...acc],
+            snd(Tile.shapes(stray)),
+            tl,
+            parent_sorts,
+          );
+        | Concave(_)
+        | Convex => (acc, shape, seg)
+        };
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       | Some(t) =>
         switch (Tile.nibs(t)) {
@@ -1187,10 +1222,29 @@ module Trim = {
     |> List.concat;
 };
 
+/* `seg` itself if `made` has the same pieces: what no edit changed stays the same
+   in memory, so that who looks for a change (`differences`, the caches) need not
+   look into it. */
+let shared = (seg: t, made: t): t =>
+  List.equal(
+    (p: Piece.t, q: Piece.t) =>
+      phys_equal(p, q)
+      || (
+        switch (p, q) {
+        | (Secondary(a), Secondary(b)) => phys_equal(a, b)
+        | (Grout(a), Grout(b)) => phys_equal(a, b)
+        | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
+        }
+      ),
+    seg,
+    made,
+  )
+    ? seg : made;
+
 let rec regrout = ((l, r), seg) => {
   let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
-  Trim.to_seg(trim) @ tl;
+  shared(seg, Trim.to_seg(trim) @ tl);
 }
 and regrout_affix =
     (d: Direction.t, affix: t, r: Nib.Shape.t): (Trim.t, Nib.Shape.t, t) => {
@@ -1206,15 +1260,9 @@ and regrout_affix =
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let children =
-            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
-            );
-          let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+          let made =
+            Tile.map_children(regrout(Nib.Shape.(concave(), concave())), t);
+          let p = phys_equal(t, made) ? p : Piece.Tile(made);
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -1274,6 +1322,492 @@ let rec reassemble = (seg: t): t => {
   Id.Map.is_empty(last_shard) ? seg : go([], 0, seg);
 };
 
+/* The sort of what comes after the tile, accounting for
+ * infix operators with heterogeneous child sorts (e.g. type
+ * annotation ':' in patterns): its right nib determines what
+ * should come next - the same logic used by remold.
+ * As there, a tile that no sort has a form for has no say:
+ * the `rec` of `1 : ^w^ rec t -> t` is a type's. But an item
+ * of a module or a signature that starts with one is an
+ * expression, as it is with the missing operand written: the
+ * `type` of `{ === type t = Int }` and of `{ ? === type t = Int }`.
+ * None: the sort where the tile stands holds after it too, but for
+ * `after_unmolded`. */
+let after_tile = (~skip_labels, t: Tile.t): option(Sort.t) =>
+  if (is_unmolded(t)) {
+    None;
+  } else {
+    /* A dot takes just one label. For the token after it, keep the
+       surrounding sort across both the dot and its label. */
+    let right = snd(Tile.nibs(t)).sort;
+    skip_labels && Sort.equal(right, Label) ? None : Some(right);
+  };
+let after_unmolded = (sort: Sort.t): Sort.t =>
+  switch (sort) {
+  | Mod
+  | Sig => Exp
+  | Drv(_)
+  | Any
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Exp
+  | MPat
+  | Label => sort
+  };
+
+let next_sort = (sort, t) =>
+  switch (after_tile(~skip_labels=true, t)) {
+  | Some(sort) => sort
+  | None => is_unmolded(t) ? after_unmolded(sort) : sort
+  };
+
+/* Label-based rescan: walk a segment left-to-right, and for each
+ * standalone monotile whose token matches a missing shard of an
+ * earlier incomplete tile, convert it into a committed shard of
+ * that incomplete tile (giving it the incomplete tile's ID and label).
+ *
+ * This handles cases where delimiter association diverges from what
+ * a full text reparse would produce — e.g., a standalone `->` that
+ * should be associated with an earlier `fun` but wasn't during
+ * initial left-to-right insertion.
+ *
+ * Call reassemble after to combine the newly-matched shards. */
+
+/* Split multi-shard orphan tiles into individual singleton shards,
+ * extracting children as flat segments between them. This allows
+ * the main rescan to handle each shard independently for matching.
+ * E.g. T([let,=,in],[1,2]) with child [1] becomes:
+ *   T([let,=,in],[1]) ++ [1] ++ T([let,=,in],[2]) */
+let presplit_orphans = (seg: t): t =>
+  seg
+  |> List.concat_map(
+       ~f=
+         fun
+         | Piece.Tile(t)
+             when !Tile.is_complete(t) && List.length(t.shards) > 1 => {
+             let rec interleave = (shards, children) =>
+               switch (shards) {
+               | [] => []
+               | [s] => [
+                   Piece.Tile({
+                     ...t,
+                     shards: [s],
+                     children: [],
+                   }),
+                 ]
+               | [s, ...rest_s] =>
+                 let singleton =
+                   Piece.Tile({
+                     ...t,
+                     shards: [s],
+                     children: [],
+                   });
+                 switch (children) {
+                 | [c, ...rest_c] =>
+                   [singleton, ...c] @ interleave(rest_s, rest_c)
+                 | [] => [singleton, ...interleave(rest_s, [])]
+                 };
+               };
+             interleave(t.shards, t.children);
+           }
+         | p => [p],
+     );
+
+/* The forms that wait for a delimiter, the innermost first, with the shards
+ * that they are missing: once `t` is passed, where `waiting` did before. A later
+ * shard of a form ends the wait of what is inside: with the `else` the `if`'s,
+ * the `end` in `if 1 of_alfa_exp a else a end` is not the derivation's, or the
+ * two would cross. */
+let waiting_after =
+    (t: Tile.t, waiting: list((Id.t, list(Tile.t))))
+    : list((Id.t, list(Tile.t))) => {
+  let is_other = ((id, _)) => {
+    incr(pieces_searched);
+    !Id.equal(id, t.id);
+  };
+  let waiting =
+    if (Tile.has_end(Left, t)) {
+      waiting;
+    } else {
+      switch (List.drop_while(waiting, ~f=is_other)) {
+      | [] => waiting
+      | [_, ...around] => around
+      };
+    };
+  Tile.has_end(Right, t)
+    ? waiting : [(t.id, Tile.right_missing_shards(t)), ...waiting];
+};
+
+let rescan = (seg: t): t => {
+  let has_incomplete =
+    List.exists(
+      ~f=
+        p =>
+          switch (p) {
+          | Piece.Tile(t) => !Tile.is_complete(t)
+          | _ => false
+          },
+      seg,
+    );
+  if (!has_incomplete) {
+    seg;
+  } else {
+    /* Walk left to right with the forms that wait for a delimiter after them,
+     * the innermost first: each as the last tile passed of it, with the shards
+     * that it is still missing. A token can only be one of the first form's.
+     *
+     * The shards of a form stay in label order: it waits only for those after
+     * the last one passed, and none is taken before those of its own still to
+     * come. So no `then` (idx 1) is taken after the `else` (idx 2) in
+     * `if 1 else 2 then`, also when the `else` was passed inside another form,
+     * as in `if a let x else = 1 in then`. And a form that waits for nothing
+     * must not hide the one around it: `end` is the `test`'s in
+     * `test let x in y end`. */
+    let precedes_own = (shard: Tile.t, tl: t) =>
+      List.for_all(
+        tl,
+        ~f=p => {
+          incr(pieces_searched);
+          switch (p) {
+          | Piece.Tile(t) =>
+            !Id.equal(t.id, shard.id)
+            || Tile.l_shard(shard) < Tile.l_shard(t)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => true
+          };
+        },
+      );
+    /* The shard of the first form that the token can be, if any. This handles
+     * both fresh standalone tokens (label length 1) and orphaned shards from
+     * deleted forms (label length > 1), as when `fix` reuses the `->` of a
+     * `fun`. */
+    let match_ = (waiting, t: Tile.t, tl): option(Tile.t) =>
+      switch (waiting, t.shards) {
+      | ([(_, missing), ..._], [_]) =>
+        List.find(missing, ~f=shard =>
+          Poly.equal(Tile.effective_label(shard), Tile.effective_label(t))
+        )
+        |> Option.filter(~f=(shard: Tile.t) =>
+             Id.equal(shard.id, t.id) || precedes_own(shard, tl)
+           )
+      | ([], _)
+      | (_, [] | [_, _, ..._]) => None
+      };
+    let rec go = (waiting, acc: t, seg: t): t =>
+      switch (seg) {
+      | [] => List.rev(acc)
+      | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
+        go(waiting, [p, ...acc], tl)
+      | [Tile(t), ...tl] =>
+        let t = match_(waiting, t, tl) |> Option.value(~default=t);
+        go(waiting_after(t, waiting), [Tile(t), ...acc], tl);
+      };
+    go([], [], seg);
+  };
+};
+
+/* Where the code after the delimiter `i` of `t` is typed. `in_case` is whether
+   `t` itself stands in a `case`. */
+let place_inside = (~in_case, t: Tile.t, i: int): Form.Expansion.place => {
+  let sort = Mold.child_sort(Tile.mold(t), i);
+  {
+    local: sort,
+    parent: sort,
+    in_case: Tile.is_case(t) ? lazy(true) : in_case,
+  };
+};
+
+let is_open_case = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(t) => Tile.is_case(t) && !Tile.has_end(Right, t)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
+/* Whether a token typed at `place` opens the form that `t` is of, whose first
+   delimiter it is. A complete expression is also a module member: with its `in`,
+   a let does not open a ModLet. */
+let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
+  let (_, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
+  List.equal(String.equal, label, Tile.label(t))
+  || Sort.equal(place.local, Mod)
+  && Sort.equal(t.sort, Exp)
+  && Tile.is_complete(t)
+  && Form.is_compound(Tile.label(t), place.local);
+};
+
+/* A module definition can still acquire an `in` after its right hand side. */
+let can_take_in = (t: Tile.t) =>
+  Sort.equal(t.sort, Mod) && Tile.is_multidelimiter(t);
+
+let member_as_expression = (t: Tile.t): Tile.t => {
+  let (form, sort) = Form.classify_label(Exp, Tile.label(t) @ ["in"]);
+  {
+    ...t,
+    form,
+    sort,
+  };
+};
+
+let member_in = t => Tile.shard_of(member_as_expression(t), 2);
+
+/* In a module an `in` that no form waits for makes the definition before it an
+   expression: `let a = 1 in 2`. Of the pieces before it, the last one first, with
+   their forms put together or not: that `in`, and the pieces with the expression.
+   None if a `;` ended the definition, or a form in it is open. */
+let take_in = (before: t): option((Tile.t, t)) => {
+  let rec convert = (id, passed, before) =>
+    switch (before) {
+    | [Piece.Tile(t), ...before] when Id.equal(t.id, id) =>
+      let passed = [Piece.Tile(member_as_expression(t)), ...passed];
+      Tile.has_end(Left, t)
+        ? List.rev_append(passed, before) : convert(id, passed, before);
+    | [p, ...before] => convert(id, [p, ...passed], before)
+    | [] => List.rev(passed)
+    };
+  /* `inside` is the form that is passed, from its last delimiter to its first. */
+  let rec go = (~inside=None, passed, before) =>
+    switch (before, inside) {
+    | ([Piece.Tile(t) as p, ...before], Some(id)) =>
+      let is_first = Id.equal(t.id, id) && Tile.has_end(Left, t);
+      go(~inside=is_first ? None : inside, [p, ...passed], before);
+    | ([Tile(t), ..._], None)
+        when !Tile.has_end(Right, t) || Tile.label(t) == [";"] =>
+      None
+    | ([Tile(t), ..._], None) when can_take_in(t) =>
+      Some((
+        member_in(t),
+        List.rev_append(passed, convert(t.id, [], before)),
+      ))
+    | ([Tile(t) as p, ...before], None) =>
+      let inside = Tile.has_end(Left, t) ? None : Some(t.id);
+      go(~inside, [p, ...passed], before);
+    | ([(Grout(_) | Secondary(_) | Projector(_)) as p, ...before], _) =>
+      go(~inside, [p, ...passed], before)
+    | ([], _) => None
+    };
+  go([], before);
+};
+
+/* How many tokens there are, with those inside of others, and gaps. */
+let rec count_tokens = (seg: t): int =>
+  List.sum((module Int), seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      List.length(t.shards)
+      + List.sum((module Int), t.children, ~f=count_tokens)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => 1
+    }
+  );
+
+/* `seg` after its first `n` tokens and gaps, with the form that these are inside
+   of, if any, taken apart. */
+let split_tokens = (n: int, seg: t): (t, t) => {
+  let rec go = (n, before: t, seg: t) =>
+    switch (seg) {
+    | [p, ...tl] when n > 0 =>
+      let size = count_tokens([p]);
+      switch (p) {
+      | Tile(t) when size > n => go(n, before, Tile.disassemble(t) @ tl)
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => go(n - size, [p, ...before], tl)
+      };
+    | [_, ..._]
+    | [] => (List.rev(before), seg)
+    };
+  go(n, [], seg);
+};
+
+/* Where a definition or a member of a module ends. What is after it is read as it
+   was, whatever is typed before it, but for forms that are open around both. */
+let ends_item = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(t) =>
+    Tile.is_complete(t)
+    && (
+      Tile.is_definition_form(t)
+      || List.equal(String.equal, Tile.label(t), [";"])
+    )
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
+/* The sort of the place after `before`, reversed, in something of sort `sort`,
+   read only as far back as needed: every key asks. */
+let sort_after = (~skip_labels, sort: Sort.t, before: t): Sort.t => {
+  /* `crossed`: over a tile that no sort has a form for. No frame for each, as
+     there can be thousands. */
+  let rec go = (~crossed, before: t): Sort.t => {
+    let found = sort => crossed ? after_unmolded(sort) : sort;
+    switch (before) {
+    | [] => found(sort)
+    | [Tile(t), ...before] =>
+      switch (after_tile(~skip_labels, t)) {
+      | Some(sort) => found(sort)
+      | None => go(~crossed=crossed || is_unmolded(t), before)
+      }
+    | [Grout(_) | Secondary(_) | Projector(_), ...before] =>
+      go(~crossed, before)
+    };
+  };
+  go(~crossed=false, before);
+};
+
+/* Those that come later in one form and open another: `test` */
+let can_continue_or_open: Token.t => bool = {
+  let later =
+    List.concat_map(Form.forms, ~f=((_, { label, _ }: Form.def)) =>
+      List.drop(label, 1)
+    )
+    |> String.Set.of_list;
+  token => Set.mem(later, token) && Form.Expansion.is_leading(token);
+};
+
+/* The molded `seg` as typing its tokens at `place`, from left to right, would
+   read them: a form that its first token does not open there is taken apart, that
+   token opens the one it does open, and the forms find their delimiters again
+   (the caller sees to it). With them go the sorts of the places after it. So what
+   follows the first such token may have to be read again, once it is molded:
+   given is the number of tokens up to it, which are not looked at anymore
+   (`from`). None if there is no such form.
+   Nor does a token open a form that one before it waits for, as `hint` does for
+   the `test` of `test a end`; without the `hint`, it opens that one.
+   With `keep_forms`, one whose first token opens nothing there stays: only what
+   stands before it is new, and may be new again before the program is finished,
+   as in `cas a | b => c`.
+   `waiting` are the forms unfinished before `seg` (waiting_after). Where `stops`
+   holds and no form of `seg` is open, the rest is read as it was. */
+let reopen_forms =
+    (
+      ~keep_forms: bool,
+      ~from: Lazy.t(int),
+      ~place: Form.Expansion.place,
+      ~waiting: Lazy.t(list((Id.t, list(Tile.t)))),
+      ~stops: Piece.t => bool,
+      seg: t,
+    )
+    : option((int, t)) => {
+  let first = ref(None);
+  let is_waited_for = (waiting, t: Tile.t) =>
+    can_continue_or_open(Tile.token(t, 0))
+    && (
+      switch (Lazy.force(waiting)) {
+      | [(_, [shard, ..._]), ..._] =>
+        Poly.equal(Tile.effective_label(shard), [Tile.token(t, 0)])
+      | [(_, []), ..._]
+      | [] => false
+      }
+    );
+  let opens_one = (place, t: Tile.t) => {
+    let (_, label, d) =
+      Form.Expansion.typed(place, Tile.token(t, Tile.l_shard(t)));
+    List.length(label) > 1 && Direction.equal(d, Left);
+  };
+  let has_opener = (waiting, t: Tile.t) =>
+    List.exists(Lazy.force(waiting), ~f=((id, _)) => Id.equal(id, t.id));
+  /* `seen` is what `acc` is made of. */
+  let rec go =
+          (
+            ~is_open,
+            seen: t,
+            waiting,
+            place: Form.Expansion.place,
+            acc: t,
+            seg: t,
+          )
+          : t =>
+    switch (seg) {
+    | [] => List.rev(acc)
+    | [p, ..._] when !is_open && stops(p) => List.rev_append(acc, seg)
+    | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
+      go(~is_open, [p, ...seen], waiting, place, [p, ...acc], tl)
+    | [Tile(t) as p, ...tl] =>
+      incr(pieces_searched);
+      let is_open = is_open || !Tile.has_end(Right, t);
+      let place_after = {
+        ...place,
+        local: next_sort(place.local, t),
+        in_case: is_open_case(p) ? lazy(true) : place.in_case,
+      };
+      let stays =
+        (
+          Tile.has_end(Left, t)
+            ? !is_waited_for(waiting, t)
+              && (
+                opens_as_typed(place, t)
+                || keep_forms
+                && Tile.is_multidelimiter(t)
+                && !opens_one(place, t)
+              )
+            : !opens_one(place, t) || has_opener(waiting, t)
+        )
+        || count_tokens(seen) < Lazy.force(from);
+      if (stays) {
+        let waiting =
+          Tile.is_complete(t)
+            ? waiting : (lazy(waiting_after(t, Lazy.force(waiting))));
+        go(~is_open, [p, ...seen], waiting, place_after, [p, ...acc], tl);
+      } else {
+        if (Option.is_none(first^)) {
+          first := Some(count_tokens(seen) + 1);
+        };
+        let (sort, label, d) =
+          Form.Expansion.typed(place, Tile.token(t, Tile.l_shard(t)));
+        let (form, sort) = Form.classify_label(sort, label);
+        let opener = {
+          ...t,
+          form,
+          sort,
+          shards: [
+            switch (d) {
+            | Left => 0
+            | Right => List.length(label) - 1
+            },
+          ],
+          children: [],
+        };
+        let rest =
+          List.map2_exn(
+            List.tl_exn(t.shards),
+            t.children,
+            ~f=(shard, child) => {
+              let (form, sort) =
+                Form.classify_label(place.parent, [Tile.token(t, shard)]);
+              child
+              @ [
+                Piece.Tile({
+                  id: Id.mk(),
+                  form,
+                  sort,
+                  shards: [0],
+                  children: [],
+                }),
+              ];
+            },
+          );
+        go(
+          ~is_open=true,
+          [p, ...seen],
+          waiting,
+          place_after,
+          List.rev_append([Piece.Tile(opener), ...List.concat(rest)], acc),
+          tl,
+        );
+      };
+    };
+  let seg = go(~is_open=false, [], waiting, place, [], seg);
+  Option.map(first^, ~f=n => (n, seg));
+};
+
 /* `seg` with the molds of its place, where `was` is the code before it was
    edited, which had them. Tiles are molded from left to right, each by the form
    and sort of those before it. So at each level the first that is not as it was
@@ -1282,14 +1816,18 @@ let rec reassemble = (seg: t): t => {
    depends on what comes after it, up to the next tile: a tuple's label is one by
    its `=` (remold_operand). So what can be a label just before that place is
    remolded too. `settled` are pieces in `seg` that are new, but whose children
-   have the molds of their place already, as those of pasted code. */
-let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
+   have the molds of their place already, as those of pasted code. With
+   `keep_tokens` no token is read again: only the molds change. */
+let settle_reading =
+    (~was: t, ~settled: t=[], ~keep_tokens=false, seg: t, s: Sort.t)
+    : (t, bool) => {
+  let read_again = ref(false);
   let children = (t: Tile.t): list(((Id.t, int), (t, Sort.t))) =>
     List.map2_exn(
       List.drop_last_exn(t.shards), t.children, ~f=(shard, child) =>
       ((t.id, shard), (child, Mold.child_sort(Tile.mold(t), shard)))
     );
-  /* The children there were, by what delimiter they followed */
+  /* The children that are settled, by what delimiter they follow */
   let known =
     lazy({
       let table = Hashtbl.Poly.create();
@@ -1344,6 +1882,36 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
     | (Projector(_), Projector(_)) => true
     | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
     };
+  /* Whether all that was put in, taken out or changed at the start of `seg` is
+     an operand: a letter in a name, a digit. No token opens or ends another form
+     for that. */
+  let only_an_operand = (~was: t, seg: t): bool => {
+    let is_operand = (p: Piece.t) =>
+      switch (p) {
+      | Tile({ form: Tok(token), _ }) =>
+        Token.is_potential_operand(token)
+        && !Form.Expansion.is_leading(token)
+      | Tile(_)
+      | Projector(_)
+      | Grout(_)
+      | Secondary(_) => false
+      };
+    let next = List.drop_while(~f=is_gap);
+    let alike = (seg, was) =>
+      switch (next(seg), next(was)) {
+      | ([], []) => true
+      | ([p, ..._], [q, ..._]) => molds_alike(p, q)
+      | ([], [_, ..._])
+      | ([_, ..._], []) => false
+      };
+    switch (next(seg), next(was)) {
+    | ([p, ...seg'], [q, ...was']) when is_operand(p) && is_operand(q) =>
+      alike(seg', was') || alike(seg', was) || alike(seg, was')
+    | ([p, ...seg'], _) when is_operand(p) && alike(seg', was) => true
+    | (_, [q, ...was']) when is_operand(q) => alike(seg, was')
+    | _ => false
+    };
+  };
   /* `pre`, reversed, without the token at its end that can be a label, and
      that token with what follows it, if there is one. */
   let split_label = (pre: t): option((t, t)) =>
@@ -1353,17 +1921,54 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
       None
     };
-  let rec go = (~was: option((t, Sort.t)), seg: t, s: Sort.t): t =>
+  let rec go =
+          (
+            ~was: option((t, Sort.t)),
+            ~in_case: Lazy.t(bool),
+            seg: t,
+            s: Sort.t,
+          )
+          : t =>
     switch (was) {
     | Some((before, sort))
         when phys_equal(before, seg) && Sort.equal(sort, s) => seg
     | Some((before, sort)) when Sort.equal(sort, s) =>
-      settle_from([], List.filter(before, ~f=p => !is_gap(p)), seg, s)
+      settle_from(
+        ~keep_forms=true,
+        ~in_case,
+        [],
+        List.filter(before, ~f=p => !is_gap(p)),
+        seg,
+        s,
+      )
     | Some(_)
-    | None => settle_from([], [], seg, s)
+    | None => settle_from(~in_case, [], [], seg, s)
     }
-  /* `pre` is what stands before, reversed, molded as it was */
-  and settle_from = (pre: t, before: t, seg: t, s: Sort.t): t =>
+  /* `pre` is what stands before, reversed, molded as it was. What a token opens
+     depends on the sort where it stands, so on what is around it and on what is
+     before it: `proof_of` after `type t =`, `|` after `case x`. So from the
+     first change on the tokens are read again, but for the first `from`. */
+  and settle_from =
+      (
+        ~from=0,
+        ~keep_forms=false,
+        ~in_case,
+        pre: t,
+        before: t,
+        seg: t,
+        s: Sort.t,
+      )
+      : t => {
+    /* `level` is what stands beside `t`, up to `t` at least. */
+    let in_case_inside = (~level: Lazy.t(t), t: Tile.t) =>
+      lazy(
+        Tile.is_case(t)
+        || Lazy.force(in_case)
+        || List.take_while(Lazy.force(level), ~f=p =>
+             !Id.equal(Piece.id(p), t.id)
+           )
+        |> List.exists(~f=is_open_case)
+      );
     switch (seg, before) {
     | ([], []) => List.rev(pre)
     | ([], [_, ..._]) =>
@@ -1375,99 +1980,150 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
         pre @ remold_after(pre, label, s);
       }
     | ([p, ...tl], _) when is_gap(p) =>
-      settle_from([p, ...pre], before, tl, s)
+      settle_from(~keep_forms, ~in_case, [p, ...pre], before, tl, s)
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
       let p =
         switch (p, q) {
         | (Tile(t), Tile(u)) when !phys_equal(t, u) =>
-          let children =
-            List.map2_exn(
-              children(t), children(u), ~f=((_, (child, s)), (_, was)) =>
-              go(~was=Some(was), child, s)
-            );
+          let was = List.map(children(u), ~f=snd);
+          let level = lazy(List.rev(pre));
           Piece.Tile({
             ...t,
-            children,
+            children:
+              List.map2_exn(children(t), was, ~f=((_, (child, s)), was) =>
+                go(
+                  ~was=Some(was),
+                  ~in_case=in_case_inside(~level, t),
+                  child,
+                  s,
+                )
+              ),
           });
         | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => p
         };
-      settle_from([p, ...pre], before, tl, s);
+      settle_from(~keep_forms, ~in_case, [p, ...pre], before, tl, s);
     | ([_, ..._], _) =>
+      let level = lazy(List.rev_append(pre, seg));
       let inside = (p: Piece.t) =>
         switch (p) {
         | Tile({ children: [_, ..._], _ } as t) =>
-          let children =
-            List.map(children(t), ~f=((key, (child, s))) =>
-              go(~was=Hashtbl.find(Lazy.force(known), key), child, s)
-            );
+          let known = Lazy.force(known);
           Piece.Tile({
             ...t,
-            children,
+            children:
+              List.map(
+                children(t),
+                ~f=((key, (child, s))) => {
+                  let child =
+                    go(
+                      ~was=Hashtbl.find(known, key),
+                      ~in_case=in_case_inside(~level, t),
+                      child,
+                      s,
+                    );
+                  Hashtbl.set(known, ~key, ~data=(child, s));
+                  child;
+                },
+              ),
           });
         | Tile(_)
         | Projector(_)
         | Grout(_)
         | Secondary(_) => p
         };
-      let (pre, label) =
+      let (pre_rev, label) =
         split_label(pre) |> Option.value(~default=(pre, []));
-      let pre = List.rev(pre);
-      pre @ remold_after(pre, label @ List.map(seg, ~f=inside), s);
+      let pre = List.rev(pre_rev);
+      let old = seg;
+      /* What the code ends with as it did has nothing new inside. */
+      let rec same_end = (n, seg: t, was: t) =>
+        switch (seg, was) {
+        | ([p, ...seg], _) when is_gap(p) => same_end(n + 1, seg, was)
+        | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
+          same_end(n + 1, seg, was)
+        /* Stopping early for any other piece only sends more of the
+           segment through the ordinary traversal, which handles every kind. */
+        | _ => n
+        };
+      let n_same = same_end(0, List.rev(seg), List.rev(before));
+      let (changed, same) = List.split_n(seg, List.length(seg) - n_same);
+      let seg = label @ List.map(changed, ~f=inside) @ same;
+      let seg =
+        List.map2_exn(seg, remold_after(pre, seg, s), ~f=(p, q) =>
+          switch (p, q) {
+          | (Tile(t), Tile(u))
+              when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
+          /* Its children can have other sorts now. */
+          | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) =>
+            inside(q)
+          }
+        );
+      if (keep_tokens || only_an_operand(~was=before, old)) {
+        pre @ seg;
+      } else {
+        /* From where the item with the change begins, to where it ends */
+        let (item_rev, before_rev) =
+          List.split_while(pre_rev, ~f=p => !ends_item(p));
+        let place: Form.Expansion.place = {
+          local: sort_after(~skip_labels=true, s, before_rev),
+          parent: s,
+          in_case:
+            lazy(
+              Lazy.force(in_case) || List.exists(before_rev, ~f=is_open_case)
+            ),
+        };
+        let waiting =
+          lazy(
+            List.fold_right(
+              tiles(before_rev), ~init=[], ~f=(t: Tile.t, waiting) =>
+              Tile.is_complete(t) ? waiting : waiting_after(t, waiting)
+            )
+          );
+        let stops = p =>
+          ends_item(p) && List.exists(before, ~f=molds_alike(p));
+        let n_before = lazy(count_tokens(before_rev));
+        let from =
+          lazy(
+            max(from - Lazy.force(n_before), 0)
+            |> max(List.is_empty(before) ? 0 : count_tokens(item_rev))
+          );
+        switch (
+          reopen_forms(
+            ~keep_forms,
+            ~from,
+            ~place,
+            ~waiting,
+            ~stops,
+            List.rev_append(item_rev, seg),
+          )
+        ) {
+        | None => pre @ seg
+        | Some((n, item)) =>
+          read_again := true;
+          let seg =
+            List.rev_append(before_rev, item)
+            |> presplit_orphans
+            |> rescan
+            |> reassemble;
+          let from = Lazy.force(n_before) + n;
+          settle_from(~from, ~keep_forms, ~in_case, [], [], seg, s);
+        };
+      };
     };
-  go(~was=Some((was, s)), seg, s);
+  };
+  let seg =
+    settle_from(
+      ~keep_forms=true,
+      ~in_case=lazy(false),
+      [],
+      List.filter(was, ~f=p => !is_gap(p)),
+      seg,
+      s,
+    );
+  (seg, read_again^);
 };
-
-/* Label-based rescan: walk a segment left-to-right, and for each
- * standalone monotile whose token matches a missing shard of an
- * earlier incomplete tile, convert it into a committed shard of
- * that incomplete tile (giving it the incomplete tile's ID and label).
- *
- * This handles cases where delimiter association diverges from what
- * a full text reparse would produce — e.g., a standalone `->` that
- * should be associated with an earlier `fun` but wasn't during
- * initial left-to-right insertion.
- *
- * Call reassemble after to combine the newly-matched shards. */
-
-/* Split multi-shard orphan tiles into individual singleton shards,
- * extracting children as flat segments between them. This allows
- * the main rescan to handle each shard independently for matching.
- * E.g. T([let,=,in],[1,2]) with child [1] becomes:
- *   T([let,=,in],[1]) ++ [1] ++ T([let,=,in],[2]) */
-let presplit_orphans = (seg: t): t =>
-  seg
-  |> List.concat_map(
-       ~f=
-         fun
-         | Piece.Tile(t)
-             when !Tile.is_complete(t) && List.length(t.shards) > 1 => {
-             let rec interleave = (shards, children) =>
-               switch (shards) {
-               | [] => []
-               | [s] => [
-                   Piece.Tile({
-                     ...t,
-                     shards: [s],
-                     children: [],
-                   }),
-                 ]
-               | [s, ...rest_s] =>
-                 let singleton =
-                   Piece.Tile({
-                     ...t,
-                     shards: [s],
-                     children: [],
-                   });
-                 switch (children) {
-                 | [c, ...rest_c] =>
-                   [singleton, ...c] @ interleave(rest_s, rest_c)
-                 | [] => [singleton, ...interleave(rest_s, [])]
-                 };
-               };
-             interleave(t.shards, t.children);
-           }
-         | p => [p],
-     );
+let settle = (~was, ~settled=?, ~keep_tokens=?, seg, s) =>
+  fst(settle_reading(~was, ~settled?, ~keep_tokens?, seg, s));
 
 /* Completion can recognize the former owner of a freed delimiter
    without adding a field to every tile. Its index distinguishes two
@@ -1481,7 +2137,7 @@ let freed_id = (t: Tile.t) =>
  * label's once the word is `letter`. Should the word be a `let` again, `rescan`
  * finds the `=` by its text. `opened` has the forms around that have their
  * first token, and `sort` is that of the place. The molds are to be right. */
-let set_free = (~next_sort, ~opened: list(Id.t), seg: t, sort: Sort.t): t => {
+let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
   let is_lost = (opened, t: Tile.t) =>
     !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
   let freed = ref(false);
@@ -1592,95 +2248,6 @@ let take_back = (seg: t): t => {
   taken ? reassemble(seg') : seg;
 };
 
-let rescan = (seg: t): t => {
-  let has_incomplete =
-    List.exists(
-      ~f=
-        p =>
-          switch (p) {
-          | Piece.Tile(t) => !Tile.is_complete(t)
-          | _ => false
-          },
-      seg,
-    );
-  if (!has_incomplete) {
-    seg;
-  } else {
-    /* Walk left to right with the forms that wait for a delimiter after them,
-     * the innermost first: each as the last tile passed of it, with the shards
-     * that it is still missing. A token can only be one of the first form's.
-     *
-     * The shards of a form stay in label order: it waits only for those after
-     * the last one passed, and none is taken before those of its own still to
-     * come. So no `then` (idx 1) is taken after the `else` (idx 2) in
-     * `if 1 else 2 then`, also when the `else` was passed inside another form,
-     * as in `if a let x else = 1 in then`. And a form that waits for nothing
-     * must not hide the one around it: `end` is the `test`'s in
-     * `test let x in y end`. */
-    let precedes_own = (shard: Tile.t, tl: t) =>
-      List.for_all(
-        tl,
-        ~f=p => {
-          incr(pieces_searched);
-          switch (p) {
-          | Piece.Tile(t) =>
-            !Id.equal(t.id, shard.id)
-            || Tile.l_shard(shard) < Tile.l_shard(t)
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => true
-          };
-        },
-      );
-    /* The shard of the first form that the token can be, if any. This handles
-     * both fresh standalone tokens (label length 1) and orphaned shards from
-     * deleted forms (label length > 1), as when `fix` reuses the `->` of a
-     * `fun`. */
-    let match_ = (waiting, t: Tile.t, tl): option(Tile.t) =>
-      switch (waiting, t.shards) {
-      | ([(_, missing), ..._], [_]) =>
-        List.find(missing, ~f=shard =>
-          Poly.equal(Tile.effective_label(shard), Tile.effective_label(t))
-        )
-        |> Option.filter(~f=(shard: Tile.t) =>
-             Id.equal(shard.id, t.id) || precedes_own(shard, tl)
-           )
-      | ([], _)
-      | (_, [] | [_, _, ..._]) => None
-      };
-    /* A later shard of a form ends the wait of what is inside: with the `else`
-     * the `if`'s, the `end` in `if 1 of_alfa_exp a else a end` is not the
-     * derivation's, or the two would cross. */
-    let pass = (t: Tile.t, waiting) => {
-      let is_other = ((id, _)) => {
-        incr(pieces_searched);
-        !Id.equal(id, t.id);
-      };
-      let waiting =
-        if (Tile.has_end(Left, t)) {
-          waiting;
-        } else {
-          switch (List.drop_while(waiting, ~f=is_other)) {
-          | [] => waiting
-          | [_, ...around] => around
-          };
-        };
-      Tile.has_end(Right, t)
-        ? waiting : [(t.id, Tile.right_missing_shards(t)), ...waiting];
-    };
-    let rec go = (waiting, acc: t, seg: t): t =>
-      switch (seg) {
-      | [] => List.rev(acc)
-      | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
-        go(waiting, [p, ...acc], tl)
-      | [Tile(t), ...tl] =>
-        let t = match_(waiting, t, tl) |> Option.value(~default=t);
-        go(pass(t, waiting), [Tile(t), ...acc], tl);
-      };
-    go([], [], seg);
-  };
-};
-
 let trim_f: (list(Base.piece) => list(Base.piece), Direction.t, t) => t =
     (trim_l, d, ps) => {
   switch (d) {
@@ -1722,6 +2289,15 @@ let rec holes = (segment: t): list(Grout.t) =>
       | Grout(g) => [g],
     segment,
   );
+
+/* Remolding looks past a hole, and regrouting takes one away that it sees no
+   need for: `¿(x)` becomes `(x)`, and `x ⧖ ¿` just `x`. Whether that spared each
+   hole of `before`, as one that was written has to stay. */
+let keeps_holes = (~before: t, after: t): bool => {
+  let kept =
+    holes(after) |> List.map(~f=(g: Grout.t) => g.id) |> Id.Set.of_list;
+  List.for_all(holes(before), ~f=g => Id.Set.mem(kept, g.id));
+};
 
 let rec ids = (s: t): list(Id.t) => List.concat_map(~f=ids_of_piece, s)
 and ids_of_piece = (p: Piece.t): list(Id.t) =>
@@ -1789,7 +2365,9 @@ let probe_argument = (~loading, seg: t) => {
     switch (root) {
     | Tile({ form: Compound(Ap | ApEmpty), _ }) => true
     | Tile(t) => Tile.is_tuple_label_eq(t)
-    | _ => false
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
     };
   /* On disk, the invocation is only a decoration. Any pair in the
      program has already been printed inside it. */

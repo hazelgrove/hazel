@@ -561,7 +561,7 @@ let tests = (
     run("lexer tracks line and column after multiline comments", () => {
       let lexbuf = Lexing.from_string("# first\r\nsecond\nlast # 1");
       MenhirParser.Lexer.reset();
-      let _ = MenhirParser.Lexer.token(lexbuf);
+      let _ = FastParse.token(lexbuf);
       let p = Lexing.lexeme_start_p(lexbuf);
       check(
         pair(int, int),

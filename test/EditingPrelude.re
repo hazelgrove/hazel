@@ -9,7 +9,7 @@ let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
    whether it stands in for one of them: a space typed between two operators
    makes the hole there, and one typed before the second does not. */
 let rec holes_first = (seg: Segment.t): Segment.t => {
-  let is_token = (p: Piece.t) => !Segment.skip_secondary_and_grout(p);
+  let boundary = p => !(Piece.is_space(p) || Piece.is_grout(p));
   seg
   |> List.concat_map(~f=(p: Piece.t) =>
        switch (p) {
@@ -25,7 +25,7 @@ let rec holes_first = (seg: Segment.t): Segment.t => {
        | Projector(_) => [p]
        }
      )
-  |> List.group(~break=(p, q) => is_token(p) || is_token(q))
+  |> List.group(~break=(p, q) => boundary(p) || boundary(q))
   |> List.concat_map(~f=run => {
        let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
        holes @ List.map(rest, ~f=normalize_piece);
@@ -54,7 +54,8 @@ let rec equal_segment = (a: segment, b: segment) => {
 and equal_piece = (a: piece, b: piece) => {
   switch (a, b) {
   | (Tile(t1), Tile(t2)) =>
-    Tile.label(t1) == Tile.label(t2)
+    t1.form == t2.form
+    && Tile.label(t1) == Tile.label(t2)
     && List.equal(equal_segment, t1.children, t2.children)
     && Tile.mold(t1) == Tile.mold(t2)
     && t1.shards == t2.shards

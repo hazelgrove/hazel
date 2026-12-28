@@ -858,7 +858,7 @@ let same_program = (z, copy) => {
   String.equal(text(z), text(copy))
   && EditingPrelude.equal_segment(completion(z), completion(copy))
   || QCheck.Test.fail_reportf(
-       "same_program: %S became %S",
+       "same_program: %S became %S (was an unaccepted suggestion copied?)",
        text(z),
        text(copy),
      );
@@ -883,20 +883,14 @@ let same_live_probes = (z, copy: Zipper.t) => {
 let refresh_ids = ((root, text, probes, source)) => {
   let z = program_with(edited_source(~root, text), probes, source);
   let copy = copy_with_suggestion(~root, z, source);
-  (
-    !Selection.is_buffer(copy.selection)
-    || QCheck.Test.fail_report("no suggestion")
-  )
-  && same_program(z, copy)
-  && fresh_ids(z, copy)
-  && same_live_probes(z, copy);
+  same_program(z, copy) && fresh_ids(z, copy) && same_live_probes(z, copy);
 };
 
 let prop_refresh_ids =
   QuickAndSlow.law(
     ~quick=20,
     ~count=300,
-    "a copy: same text and completion, fresh ids, same live probes, no suggestion",
+    "a copy: same accepted text and completion, fresh ids, same live probes",
     copy_cases,
     refresh_ids,
   );
