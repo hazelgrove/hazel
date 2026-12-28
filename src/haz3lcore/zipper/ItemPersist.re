@@ -95,12 +95,22 @@ type saved = {
 };
 
 /* MarkerParse prints the same holes and projectors as PersistentZipper.
+   A top-level `;` ends its slice, making `e;` concave on the right so
+   Segment.skel rejects it and refractors on `e` are skipped. Print the
+   expression before `;` on its own so its probes stay in the backup.
    Adjacent fragments of unfinished syntax need not form a skeleton on
    which to put probe markers. The zipper always retains the probes. */
 let encode = (manuals, slice) => {
+  let text = seg =>
+    try(MarkerParse.seg_to_text(~refractors=manuals, seg)) {
+    | Invalid_argument(_) => MarkerParse.seg_to_text(seg)
+    };
   let backup =
-    try(MarkerParse.seg_to_text(~refractors=manuals, slice)) {
-    | Invalid_argument(_) => MarkerParse.seg_to_text(slice)
+    switch (ListUtil.split_last_opt(slice)) {
+    | Some((prefix, semi)) when Piece.is_semi(semi) =>
+      text(prefix) ++ MarkerParse.seg_to_text([semi])
+    | Some(_)
+    | None => text(slice)
     };
   Sexplib.Sexp.to_string(Segment.sexp_of_t(slice)) ++ "\n" ++ backup;
 };

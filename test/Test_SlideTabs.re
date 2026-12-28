@@ -1292,6 +1292,63 @@ let initial_placeholders = () =>
     );
   });
 
+let simultaneous_derivations = () =>
+  DB.run(() => {
+    let settings = DeckHistory.settings;
+    let first = Work.make(2, 0);
+    let save = (current, slides) =>
+      SlideStore.save_current(
+        ~autosave=true,
+        Scratch,
+        {
+          current,
+          slides,
+        },
+      );
+    save(0, [first]);
+    DB.drain();
+    let other = another_tab(() => HazelDB.tab^);
+    let d1 = Slide.blank_drv(~settings, "Derivation 1");
+    let d2 = Slide.blank_drv(~settings, "Derivation 1");
+    save(1, [first, d1]);
+    DB.drain();
+    Ref.set_temporarily(
+      HazelDB.tab,
+      other,
+      ~f=() => {
+        save(1, [first, d2]);
+        DB.drain();
+        let synced =
+          SlideStore.sync_names(
+            Scratch,
+            {
+              current: 1,
+              slides: [first, d2],
+            },
+          );
+        Alcotest.(
+          check(
+            string,
+            "second tab adopts Derivation 2",
+            "Derivation 2",
+            SlideDeck.current(synced).name,
+          )
+        );
+      },
+    );
+    another_tab(() => {
+      let meta = Option.value_exn(SlideStore.load_meta(Scratch));
+      Alcotest.(
+        check(
+          list(string),
+          "both derivations kept with Derivation prefix",
+          [first.name, "Derivation 1", "Derivation 2"],
+          meta.names,
+        )
+      );
+    });
+  });
+
 let tests = (
   "SlideTabs",
   [
@@ -1383,6 +1440,11 @@ let tests = (
       "the first journal keeps unopened documentation",
       `Quick,
       initial_placeholders,
+    ),
+    Alcotest.test_case(
+      "simultaneous derivation additions keep the Derivation prefix",
+      `Quick,
+      simultaneous_derivations,
     ),
   ]
   @ history

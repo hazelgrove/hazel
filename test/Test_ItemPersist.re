@@ -253,6 +253,59 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "backup text keeps manual probes on statements before semicolons",
+      `Quick,
+      () => {
+        let (store, _) = mem_store();
+        let text = "let f = fun x -> x in\n^^probe(f(1));\n^^probe(test f(2) == 2 end);\n^^probe(f(3))\n";
+        let z = parse(text);
+        check(int, "three manuals", 3, List.length(z.refractors.manuals));
+        let (head, _) = ItemPersist.save(~store, ~prev=None, z);
+        let key = List.nth_exn(ItemPersist.keys(head), 1);
+        let (_, backup_slice) =
+          Option.value_exn(
+            String.lsplit2(Option.value_exn(store.get(key)), ~on='\n'),
+          );
+        store.set(key, "(older format)\n" ++ backup_slice);
+        let (backup, prev) = ItemPersist.load(~store, ~root=Exp, head);
+        check(bool, "fell back to backup text", true, Option.is_none(prev));
+        check(
+          string,
+          "backup text matches full zipper backup",
+          PersistentZipper.to_string(z),
+          PersistentZipper.to_string(backup),
+        );
+      },
+    ),
+    test_case(
+      "top_items splits only at complete in-tiles and semicolons",
+      `Quick,
+      () => {
+        let count_items = z =>
+          List.length(Segment.top_items(Zipper.zip(z)));
+        check(
+          int,
+          "unfinished let without in stays one item",
+          1,
+          count_items(
+            Test_RoundtripFuzz.type_string("unfinished_let", "let x = 1"),
+          ),
+        );
+        check(
+          int,
+          "lone in operand does not split",
+          1,
+          count_items(Test_RoundtripFuzz.type_string("lone_in", "in + 1")),
+        );
+        check(
+          int,
+          "complete let and semicolon split",
+          3,
+          count_items(parse("let x = 1 in\nx + 1;\nx + 2")),
+        );
+      },
+    ),
   ]
   @ movement,
 );
