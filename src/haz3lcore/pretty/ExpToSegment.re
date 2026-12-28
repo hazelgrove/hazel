@@ -2338,7 +2338,7 @@ and parenthesize_any =
 /* A label's own parts are only a malformed one's kids. They are an operand of
    the `.` or `=` beside the label, whose precedence [beside] is, and a name
    there would read as the label: if a step removes the parens from `t.(x)`,
-   printing `t.x` would turn the variable into one. A literal is none. */
+   printing `t.x` would turn the variable into one. */
 and parenthesize_label =
     (
       ~beside: Precedence.t,
@@ -2373,23 +2373,13 @@ and parenthesize_label =
           | (Defensive, [kid]) =>
             let open_at = sides(kid).open_at;
             switch (open_at(Left), open_at(Right), kid) {
-            /* The float `infinity` is spelled as a name. */
             | (
                 None,
                 None,
-                Exp({ term: Atom(a), _ }) | Pat({ term: Atom(a), _ }),
-              )
-                when Token.is_label_name(Atom.to_literal(a)) => [
-                enclose(kid),
-              ]
-            | (
-                None,
-                None,
-                Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
-                Pat({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
-                Typ({ term: Parens(_) | Prod([]), _ }),
+                Exp({ term: Parens(_), _ }) | Pat({ term: Parens(_), _ }) |
+                Typ({ term: Parens(_), _ }),
               ) => kids
-            /* a name: bare, it would be the label */
+            /* bare, a name would be the label, and a literal a broken one */
             | (None, None, _) => [enclose(kid)]
             /* Only the side facing the dot or equals sign competes with it.
                In x.a !!! -1 the minus on the far side cannot take the dot. */
@@ -3459,25 +3449,16 @@ let hole_pieces =
   };
 };
 
-/* Elaboration marks module names, including lowercase ones for which a
-   `let` could implicitly quantify the definition. A capitalized variable
-   also needs `module` because `let M` reads as a constructor. */
-let rec module_binder = (p: Pat.t): option(MPat.t) =>
+/* The `let` that elaboration makes of a module binding binds a marked name
+   (MPat.to_pat), and no signature (ModuleHelpers.moduleexp_elab). */
+let module_binder = (p: Pat.t): option(MPat.t) =>
   switch (p.term) {
-  | Var(name) when Token.is_ctr(name) || MPat.names_module(p) =>
+  | Var(name) when MPat.names_module(p) =>
     Some({
       annotation: p.annotation,
       term: Var(name),
     })
-  | Asc(inner, t) =>
-    module_binder(inner)
-    |> Option.map(~f=(inner: MPat.t): MPat.t =>
-         {
-           annotation: p.annotation,
-           term: Asc(inner, t),
-         }
-       )
-  /* a module binder is a name, ascribed or not */
+  /* what `module` binds is that name alone */
   | _ => None
   };
 

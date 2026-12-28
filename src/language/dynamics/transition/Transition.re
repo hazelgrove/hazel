@@ -1363,9 +1363,13 @@ module Transition = (EV: EV_MODE) => {
         | DoesNotMatch => Indet
         }
 
+      /* what stands in place of the label is not evaluated, and keeps the
+         environment that its names are from */
+      | MultiHole(_) =>
+        let.wrap_closure _ = (env, Dot(d1', l) |> rewrap);
+        Indet;
       | Invalid(_)
       | EmptyHole
-      | MultiHole(_)
       | ExplicitNonlabel => Indet
       };
     | Tuple(ds) =>

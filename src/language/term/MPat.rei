@@ -29,3 +29,6 @@ let temp: term => t;
    a second id, which is nowhere in the program: [names_module]. */
 let to_pat: t => TermBase.Pat.t;
 let names_module: TermBase.Pat.t => bool;
+/* The ids of a copy, under [id], of a node that had [ids]: a marked name stays
+   marked. */
+let renamed_ids: (list(Id.t), Id.t) => list(Id.t);
