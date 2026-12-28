@@ -853,18 +853,15 @@ and uexp_to_info_map_core =
     let (entry, entry_elab, m) = go(~ana=entry_ty, ~ancestors, uexp, m);
     /* As for casts, each inserted tuple needs a stable id and a
        program entry so that an edit can reuse the whole result. */
-    let wrap = (l, (value, inserted)) => {
-      let tuple =
+    let labels = [l, ...inner_labels];
+    let tuple =
+      List.fold_right(labels, ~init=entry_elab, ~f=(l, value) =>
         IdTagged.derived(
           ~salt="singleton-label",
           Exp.rep_id(value),
           Tuple([TupleEntry.labeled(l, value)]): Exp.term,
-        );
-      (tuple, [tuple, ...inserted]);
-    };
-    let labels = [l, ...inner_labels];
-    let (tuple, inserted) =
-      List.fold_right(labels, ~init=(entry_elab, []), ~f=wrap);
+        )
+      );
     let singleton_type = value_ty =>
       List.fold_right(labels, ~init=value_ty, ~f=(l, ty) =>
         Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp
@@ -896,16 +893,11 @@ and uexp_to_info_map_core =
         written =>
           {
             ...written,
-            program: {
-              ...written.program,
-              inserted:
-                info.program.inserted @ inserted @ written.program.inserted,
-            },
             label_inference: info.label_inference,
           },
         m,
       );
-    (info, elab, m);
+    (info, elab, record_program(Exp.value_path(elab), m));
   };
 
   /* A tuple literal with labels of its own where one other label, `l`, is

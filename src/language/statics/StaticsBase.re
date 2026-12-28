@@ -277,8 +277,16 @@ let put_exp = (id: Id.t, info: Info.exp, m: Map.t): Map.t => {
 
 /* Records the expressions in `path`, outermost first, as what the elaborated
    program has at their ids. For in_program, and for a rule that cannot use it. */
-let record_program =
-    (~co_ctx=?, ~probe_targets=?, path: list(Exp.t), m: Map.t): Map.t => {
+let rec record_paths =
+        (
+          ~cast_parts,
+          ~around,
+          ~co_ctx=?,
+          ~probe_targets=?,
+          path: list(Exp.t),
+          m: Map.t,
+        )
+        : Map.t => {
   let with_more = (program: Info.program): Info.program => {
     ...program,
     co_ctx:
@@ -291,9 +299,18 @@ let record_program =
       ),
   };
   let adds_nothing = Option.is_none(co_ctx) && Option.is_none(probe_targets);
+  let field = (around, m, entry) =>
+    record_paths(
+      ~cast_parts,
+      ~around,
+      ~co_ctx?,
+      ~probe_targets?,
+      Exp.value_path(TupleEntry.value(entry)),
+      m,
+    );
   List.fold(
     path,
-    ~init=([], m),
+    ~init=(around, m),
     ~f=((around, m), e) => {
       let id = Exp.rep_id(e);
       switch (e.term, Map.lookup_exp(id, m)) {
@@ -317,8 +334,20 @@ let record_program =
             },
             m,
           );
-        ([], is_recorded ? m : recorded());
+        let m = is_recorded ? m : recorded();
+        switch (e.term) {
+        /* A cast can change several fields of a written tuple. Each
+           field starts a new path of its own. */
+        | Tuple(es) when cast_parts && !is_recorded => (
+            [],
+            List.fold(es, ~init=m, ~f=field([])),
+          )
+        | _ => ([], m)
+        };
       | (Asc(_) | FixF(_), None) => ([e, ...around], m)
+      /* An inserted tuple belongs to its sole field. A cast inside it,
+         or a fixpoint around it, changes the entry at that same site. */
+      | (Tuple([entry]), None) => ([], field([e, ...around], m, entry))
       /* Statics made this one, and evaluation finds no entry for it. */
       | (_, None) => ([], m)
       };
@@ -326,6 +355,8 @@ let record_program =
   )
   |> snd;
 };
+
+let record_program = record_paths(~cast_parts=false, ~around=[]);
 
 /* Changes `d`, the elaboration of an expression that has its Info, and records
    the result in one step.
@@ -1302,20 +1333,18 @@ let ascribe_argument = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
 let cast_in_program =
     (cast: (Exp.t, Typ.t) => Exp.t, d: Exp.t, t: Typ.t, m: Map.t)
     : (Exp.t, Map.t) => {
-  let rec changed = (d: Exp.t): list(Exp.t) =>
-    switch (d.term) {
-    | Parens(inner)
-    | Projector(_, inner) => [d, ...changed(inner)]
-    | Tuple(es) => [
-        d,
-        ...List.concat_map(es, ~f=e => changed(TupleEntry.value(e))),
-      ]
-    /* ascribe_parts goes into these only: any other term is as it was, or has
-       the cast around it. */
-    | _ => []
-    };
   let casted = cast(d, t);
-  (casted, phys_equal(casted, d) ? m : record_program(changed(casted), m));
+  let m =
+    switch (casted.term) {
+    /* ascribe_parts can change these from within. A cast around the
+       whole leaves the program at every existing id alone. */
+    | Parens(_)
+    | Projector(_)
+    | Tuple(_) when !phys_equal(casted, d) =>
+      record_paths(~cast_parts=true, ~around=[], Exp.value_path(casted), m)
+    | _ => m
+    };
+  (casted, m);
 };
 
 /* A deferred application passes the supplied arguments on just as

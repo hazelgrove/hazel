@@ -409,6 +409,31 @@ let test_ascribed_fixpoint = () => {
   );
 };
 
+/* The written value stays put. Its type changes the cast inside the
+   inserted tuple or the fixpoint around it. Check results and samples
+   after the edit and again after undoing it. */
+let test_edit_lift = () => {
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  let edit = (program, before, after) => {
+    let parse = ty =>
+      Test_Evaluator_Prelude.parse_exp(Printf.sprintf(program, ty));
+    let exp = parse(before);
+    let edited = with_types_of(parse(after), exp);
+    check_runs(
+      ~require_comparison=true,
+      ~may_diverge=false,
+      [(probes, exp), (probes, edited), (probes, exp)],
+    );
+  };
+  edit("type T = + C((a=%s)) in C(fun n -> n)", "?", "? -> Int");
+  edit("let f : (a=%s) -> Int = ? in f(fun n -> n)", "? -> ?", "? -> Int");
+  edit("let f : %s = fun n -> f in f", "(b=?)", "(a=(b=?))");
+  edit("let f : %s = typfun t -> f in f", "(b=?)", "(a=(b=?))");
+};
+
 /* Even the test itself can be the value of a field. The report
    still belongs to the written test, also through several lifts. */
 let test_lifted_sites = () =>
@@ -551,6 +576,11 @@ let tests = (
       "The samples of a fixpoint when the type around it is edited",
       `Quick,
       test_ascribed_fixpoint,
+    ),
+    Alcotest.test_case(
+      "Editing the type that gives a value a label",
+      `Quick,
+      test_edit_lift,
     ),
     Alcotest.test_case(
       "The reports of a test that a type gives a label",

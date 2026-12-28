@@ -72,6 +72,11 @@ let forms = () =>
       "let p : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in p",
       "let p : (a=(y=Int)) = { let y = 1 } in p",
       "let p : (a=(b=Int), c=Int) = (1, 2) in p",
+      /* A cast inside an inserted tuple, and a fixpoint around one */
+      "type T = + C((a=?)) in C(1)",
+      "type T = + C((a=(b=?)), Int) in C(1, 2)",
+      "let f : (a=?) = fun n -> f in f",
+      "let f : (a=(b=?)) = typfun t -> f in f",
       /* Arguments that are cast inside a tuple or parentheses */
       "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f(v, 2)",
       "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f((v), _)(2)",
