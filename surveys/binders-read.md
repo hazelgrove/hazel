@@ -24,7 +24,7 @@ from reordering or regrouping tuples. I would keep the existing refinement
 of the body. The separate experiment in cede22b816 loses diagnostics.
 
 [Groups](#causes-and-decisions) · [120 reductions](#each-reduction) ·
-[Unmarked programs](#every-unmarked-change)
+[Unmarked programs](#every-unmarked-change) · [T2 trial](#question-4-checking-the-body-against-the-whole-type-alone)
 
 ## What I compared
 
@@ -74,7 +74,7 @@ Before 1, after wait, P wait. The call is never made.
 
 In all 16 L elaborations the old `names_typ` moved the pattern entries a
 second time to suit an outer type, here from (x=f,g) to (g,x=f).
-With only the inner placement the partly named tuple cannot be permuted by
+With only the inner placement the partial match cannot be resolved by
 name at run time, so both the initial L match and a D recursive lookup
 should wait, just like P.
 
@@ -721,3 +721,143 @@ casting policy or add a failing law to the suite.
 | 783D! | `waits` | `(1, true)` | `(1, true)` |
 | 849D! | `waits` | `(true, true)` | `(true, true)` |
 | 884D! | `waits` | `(1, 1)` | `(1, 1)` |
+
+## Question 4. Checking the body against the whole type alone
+
+I would **keep refinement**. The standalone trial is [cede22b816](https://github.com/hazelgrove/hazel/commit/cede22b81682f39e381a2d8b8dc31b340d507ea1). I used
+the outermost written annotation, including a written `?`, as T2. If
+there is none I used the expectation at the fix. I applied the choice to
+the body check, the type used for unrolling and the recorded type together,
+as in the previous rule. Recursive let uses its own path and is unchanged.
+
+The first pattern pass already computes the context and `Info.pat.syn_ty`.
+I used `binder_info` at Statics.re:797 and `Pat.strip_wrappers` at Pat.re:46.
+Parens and projectors pass on the inner syn type. The second pass still has
+the body's co-context and records marks, references and probes. The old
+walk through the elaboration and its map is gone. I left
+`refined_where_consistent` available to the independent tests of that
+operation in Test_Statics_Settling.re:251. It has no production caller left
+in this trial. I did not change error expectations to make the trial pass.
+
+### Small examples
+
+| Program | Original check | T2 only |
+|---|---|---|
+| `let x : Int = fix (f : ?) -> true in x` | Expected Int at true | No mark, still true:Int |
+| `let f : Int -> Int = fix (f : Int -> ?) -> fun x -> true in f(1)` | Expected Int at true | No mark, still true:Int |
+| `fix (x:Int,y) -> (true,1)` | Expected Int at true | No mark, still (true:Int,1) |
+| `fix ((x:Int,y):?) -> (true,1)` | No mark | No mark |
+| `fix () -> []` | Expected () at [], gives []:() | No mark, gives [] |
+| `let x : (Int,Bool) = fix (p : (String,?)) -> ("s",1) in x` | String conflicts with Int and 1 conflicts with Bool | Only the String annotation is marked |
+| `let x : (Int,Bool) = fix (p : String,q) -> ("s",1) in x` | Same two conflicts | Also marks "s" as inconsistent with Int |
+| `let x : Int = fix (f : Bool) -> true in x` | Only Bool is marked | Same |
+
+A written hole stops information from the caller reaching a body.
+Without a whole annotation, taking only the caller's expectation loses
+pattern shape and entry checks in open positions. In closed positions
+it can report the same conflict again on a use or definition. This is
+why merely counting errors on random whole annotations misses the cost.
+
+### The same 1,000 draws
+
+No root type or result changed. L, F and P kept all their messages.
+Only four D messages changed. In all four an informative branch mismatch
+became `(static error)` in ErrorPrint. The old check propagated the expected arrow into the function.
+The written hole changes how ErrorPrint presents a NoMeet mark (ErrorPrint.re:206–219). The other marks stayed.
+For each row call `(fix B -> fun n -> if n < 1 then v else f(n - 1))(1)`.
+
+| D | B | v | Branch types formerly shown |
+|---|---|---|---|
+| 56 | `(((f:Int -> Bool):?):?)` | 1 | Int, Bool |
+| 854 | `(((f:Int -> Bool):Int -> Int):?)` | 1 | Int, Bool |
+| 888 | `(((((f:Int -> Bool):Int -> Int):? -> Int):Int -> Bool):?)` | 1 | Int, Bool |
+| 898 | `(((f:Int -> Int):Int -> ?):?)` | true | Bool, Int |
+
+I also tried taking only the surrounding expectation, even in the presence
+of a whole annotation. This is a separate control, absent from the commit.
+It changes 514 D root types, 305 D error sets (36 become empty) and 137 D
+results (91 to wait, 45 different failed casts, one swap). Nothing changes
+in L, F or P. Even `fix (x : Bool) -> 1` loses its error, while
+`let x : Int = fix (f : Bool) -> true in x` adds a second one at true.
+This control passes the four binder laws at 42 but fails 29 of the 322
+Fixpoint and Settling tests.
+
+### Existing examples
+
+The committed trial fails 21 of those 322 tests. One is `fix () -> []`
+above. Here are the other 20 in Statics.Settling, with every changed
+message. Each difference is on the body. The marks on the binder stay.
+
+| Test | Program | Change |
+|---|---|---|
+| 140 | `let f : (Int, Bool) = fix (x : String, y) -> (x, "not_bool") in f` | Adds expected Int, got String |
+| 141 | `let f : (a=Int, b=Bool) = fix (x : (b=?, a=String)) -> (b="no", a="s") in f` | Loses expected Bool, got String |
+| 142 | `let f : [(Int, Bool)] = fix [(x : String, y)] -> [(x, "not_bool")] in f` | Adds expected Int, got String |
+| 143 | `let f : poly a -> (Int, a -> Bool) = fix (x : poly b -> (String, ?)) -> typfun c -> ("s", fun y -> "no") in f` | Loses expected Bool, got String |
+| 144 | `let x : rec t -> (Int, Bool) = fix (x : rec u -> (String, ?)) -> ("s", "no") in x` | Loses expected Bool, got String |
+| 145 | `let x : (+ A(Int, Bool) + B) = fix (x : (+ A(String, ?) + B)) -> A("s", "no") in x` | Loses expected Bool, got String |
+| 146 | `let x : (+ A(Int, Bool) + B) = fix (x : (+ C + A(Int, ?))) -> A(1, "no") in x` | Loses expected Bool, got String |
+| 147 | `let x : (+ A(Int) + B(Bool)) = fix (x : (+ A(String) + ?)) -> B("no") in x` | Expected Bool, got String becomes constructor is not defined |
+| 148 | `type T = A(Int, Bool) + B(T) in let x : T = fix (x : (+ A(String, ?) + B(?))) -> A("s", "no") in x` | Loses expected Bool, got String |
+| 149 | `let x : (Int, Bool) = fix (x : (a=Int, b=?)) -> (a=1, b="no") in x` | Loses expected Bool, got String |
+| 150 | `type P = (a=(Int, Bool), b=Int) in let x : P.a = fix (x : (String, ?)) -> ("s", "no") in x` | Loses expected Bool, got String |
+| 151 | `let x : (a=(Int, Bool), b=Int) = fix (x : (?=(String, ?), b=Int)) -> (a=("s", "no"), b=1) in x` | Loses expected Bool, got String |
+| 158 | `let p : (Int, Bool) = fix (a=x : String, y) -> ("s", "no") in p` | Adds expected Int, got String |
+| 159 | `let p : (a=Int, b=Bool) = fix (a=x : String, b=y, c=z) -> (a="s", b="no") in p` | Adds expected Int, got String |
+| 162 | `let p : (?, Int) = fix (a=(x, y), b=z) -> (1, 2) in p` | Loses expected (?, ?), got Int |
+| 163 | `let p : (?, Int) = fix ((a=x : String, a=y), z) -> ((1, 2), 3) in p` | Loses expected String, got Int |
+| 164 | `let p : (?, Int) = fix (x : String, y, a=z, b=w) -> (1, 2) in p` | Loses expected String, got Int |
+| 165 | `let p : ? = fix [(a=x, a=y), (z : Int, w)] -> [("s", 2)] in p` | Loses expected Int, got String |
+| 166 | `let p : (rec A -> (Int, Bool, [A])) = fix (x : String, y, z) -> ("s", 3, []) in p` | Adds expected Int, got String |
+| 167 | `let p : (rec A -> [(Int, A)]) = fix [(x : String, y)] -> [("s", [])] in p` | Adds expected Int, got String |
+
+### What the laws see
+
+All four Statics.Binders laws hold on the trial, 1,000 cases per law
+per seed at 1, 7, 42, 73 and 99. The laws check elaborated types, a fix
+under a let with unused names, idle recursion and unrolling. None says
+that a diagnostic must survive a change of checker. The generated
+explicit fix always has an outer annotation and the two recursive let
+laws never execute the changed source rule. A more discriminating
+property would be that replacing an expected component with a written
+hole on the binder still checks the corresponding body component against
+that expectation. The first example above refutes it. The existing
+Settling examples already check this in the presence of a conflict in
+another component. I kept the generator fixed for comparability and
+added no tests to the quick suite (0 seconds).
+
+### Broader checks on cede22b816
+
+`Statics.ElabTypes` passed all 15 tests at seed 42, including the
+documentation, 3,000 random expressions and 1,000 recursive functions.
+`make fmt`, `dune build @check` and `make ci-check` passed. With the
+four-core, 6 GB allocation I built the runner separately and ran the
+quick suite once in two shards. There were 28 failures, the 21 above
+and these seven.
+
+* Statics.Tuples loses “Unexpected label a” on
+  `let t : ((?), Int) = fix ((x, y) : (?, Bool)) -> (a=1, true) in 0`.
+  The Int/Bool error stays.
+* Five Evaluator.Fixpoints answers change as shown below.
+* LabelSoundness reports a **repaired example**. In
+  `let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b`
+  filling the label hole with a now preserves the answer. This is a
+  test that fails when its known fault disappears. I did not establish
+  that the whole class of faults is gone.
+
+| Evaluator program | Expected | T2 only |
+|---|---|---|
+| `fix (a=x, b=y, b=z) -> (1, 2, 3)` | `(a=1, 2, 3)` | `(1, 2, 3)` |
+| `let p : [(?, ?)] = fix [(a=x, y)] -> [(1, 2)] in p` | `[(a=1, 2)]` | `[(1, 2)]` |
+| `let p : (Int, (?, ?)) = fix (x, ?=(a=y, z)) -> (1, (2, 3)) in p` | `(1, (a=2, 3))` | `(1, (2, 3))` |
+| `fix () -> []` | `[] : ()` | `[]` |
+| `fix 0 -> ()` | `() : Int` | `()` |
+
+`make ci-test-perf` passed. The count comparison of cede22b816 with
+1914ec3d7c (merge base with origin/dev) shows 3,530,903 evaluator steps
+on each side across 74 programs. No program changed incremental steps
+or reused nodes. Seven V8 block counts rose. Both cold and edit statics
+went up by 300 on let100 and by 1,500 on let500. Cold statics on rich
+rose by 116. Eval-bench went up by 2,425 incremental and 2,428 plain.
+The comparison includes the work between dev and the ascribed-binder
+branch, so it does not isolate the cost of the T2 experiment.
