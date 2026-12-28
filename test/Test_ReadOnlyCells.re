@@ -1990,6 +1990,89 @@ let theorem_rename = () => {
     );
   refused(result.historic, result.model.cells.lemmas);
 };
+/* Both views of a student's tests should agree with a fresh check of
+   their own program, whichever view applied the rename. */
+let renamed_tests = pos => {
+  let start = code_exercise();
+  let editors = {
+    ...start.editors,
+    prelude: editor_at_end("0"),
+    your_impl: editor_at_end("0"),
+    your_tests: {
+      ...start.editors.your_tests,
+      tests: editor_at_end("let a = 1 in a"),
+    },
+  };
+  let cells =
+    CodeExercise.stitch_term(editors)
+    |> CodeExercise.map_stitched((_, item: CodeExercise.TermItem.t) =>
+         checked_cell(item.editor, item.term)
+       );
+  let result =
+    CodeExerciseMode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      Editor(pos, submit_rename(CodeExercise.get_stitched(pos, cells))),
+      {
+        ...start,
+        editors,
+        cells,
+      },
+    );
+  check(bool, "rename succeeded", true, result.historic);
+  let now = CodeExercise.stitch_term(result.model.editors);
+  List.iter(
+    [CodeExercise.YourTestsTesting, YourTestsValidation],
+    ~f=view => {
+      let item = CodeExercise.get_stitched(view, now);
+      let fresh =
+        CachedStatics.init(
+          ~settings=settings.core,
+          ~is_dynamic_term=false,
+          ~root=item.editor.root,
+          ~stitch=_ => item.term,
+          item.editor.state.zipper,
+        );
+      let cell = CodeExercise.get_stitched(view, result.model.cells);
+      let actual = cell.editor.statics;
+      let text = (s: CachedStatics.t) =>
+        Option.value_exn(s.completion).source
+        |> Printer.of_segment(~holes="?", ~refractors=[]);
+      check(
+        string,
+        "renamed in both programs",
+        "let b = 1 in b",
+        text(fresh),
+      );
+      check(
+        string,
+        "same completion as a fresh check",
+        text(fresh),
+        text(actual),
+      );
+      check(
+        bool,
+        "same source as the checked program",
+        true,
+        Poly.equal(cell.editor.editor.state.zipper, item.editor.state.zipper),
+      );
+      let target = stats =>
+        Rename.target(PageStatics.of_cache(stats), item.editor.state.zipper)
+        |> Result.ok_or_failwith;
+      let want = target(fresh);
+      let got = target(actual);
+      check(string, "same name", want.name, got.name);
+      check(
+        bool,
+        "same definition and uses",
+        true,
+        Util.Id.equal(want.site, got.site)
+        && Util.Id.Set.equal(want.ids, got.ids),
+      );
+    },
+  );
+};
+
 let derivation_rename = () => {
   let start =
     DerivationExerciseMode.Model.of_spec(
@@ -2108,6 +2191,12 @@ let tests = (
   [
     test_case("renaming preserves a tutorial test", `Quick, tutorial_rename),
     test_case("renaming preserves a theorem", `Quick, theorem_rename),
+    test_case("rename from student tests reaches validation", `Quick, () =>
+      renamed_tests(YourTestsTesting)
+    ),
+    test_case("rename from validation reaches student tests", `Quick, () =>
+      renamed_tests(YourTestsValidation)
+    ),
     test_case(
       "renaming preserves a derivation setup",
       `Quick,

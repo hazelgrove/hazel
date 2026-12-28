@@ -362,7 +362,28 @@ module Update = {
                   m.editors,
                   c.editor.editor,
                 ),
-              cells: CodeExercise.put_stitched(pos, m.cells, c),
+              /* Validation and testing share one editor. Put both the
+                 proposed source and the committed editor in both views,
+                 each with its own check, probes and result. */
+              cells: {
+                let cells = CodeExercise.put_stitched(pos, m.cells, c);
+                let sync = CellEditor.Model.with_editor(c.editor.editor);
+                switch (pos) {
+                | YourTestsTesting => {
+                    ...cells,
+                    test_validation: sync(cells.test_validation),
+                  }
+                | YourTestsValidation => {
+                    ...cells,
+                    user_tests: sync(cells.user_tests),
+                  }
+                | Prelude
+                | CorrectImpl
+                | YourImpl
+                | HiddenBugs(_)
+                | HiddenTests => cells
+                };
+              },
             },
         ~map_programs=
           (m: Model.t, check) =>
