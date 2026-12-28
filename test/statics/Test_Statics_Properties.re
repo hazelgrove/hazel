@@ -134,15 +134,49 @@ let elaboration_laws =
       QCheck_Util.arb_exp(~minimal_idents=true, 50),
     );
 
-/* Property: for each user sub-expression, the parent-recorded `elab_syn_ty`
-   agrees with the `elab_syn_ty` a fresh statics run produces for that sub's
-   `elab_term`. Comparing against the elaborated sub rather than re-analyzing
-   the user sub means the ana-driven rewrites already baked into `elab_term` --
-   number-literal replacement, constructor ADT resolution, label inference --
-   agree on both sides.
+/* Strip the outer `poly` layers an implicit `typfun` added around a term
+   (`Statics.uexp_to_info_map`): their binders are the type variables `ctx`
+   introduces over `typ_ctx`. */
+let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  if (phys_equal(ctx, typ_ctx)) {
+    ty;
+  } else {
+    let added = Ctx.added_bindings(ctx, typ_ctx);
+    let rec strip = (ty: Typ.t) =>
+      switch (ty.term) {
+      | Poly(tp, body)
+          when
+            !List.is_empty(TPat.tyvars_of(tp))
+            && List.for_all(TPat.tyvars_of(tp), ~f=tv =>
+                 Option.is_some(Ctx.lookup_tvar(added, tv))
+               ) =>
+        strip(body)
+      /* Only `poly` binders introduced between `typ_ctx` and `ctx` are
+         implicit; any other type form is kept as is. */
+      | _ => ty
+      };
+    strip(ty);
+  };
 
-   Bare labels are skipped: a bare label has no type outside its enclosing
-   product type. */
+/* Property: checking any sub-expression's elaboration on its own in its
+   context produces the type recorded for it in the whole program.
+
+   What is compared:
+   - `elab_term` is re-checked in `ctx` with `use_mode = None`, because
+     literals and operators in an elaborated term already have their kinds.
+   - Types are normalized in their contexts and compared up to aliases and
+     equi-recursive unfolding (`Typ.equal_up_to_aliases`).
+
+   What is left out and why:
+   - Outer `poly` layers added by an implicit `typfun` around a term that
+     does not write one (`() : (poly x -> x)`): statics records the `poly`
+     wrapper's type on the term while keeping the body as `elab_term`, with
+     the wrapper's binders added to `ctx` over `typ_ctx`.
+   - `proof_of` propositions (`QCheck_Util.erase_proof_props`): `proof_of`
+     quotes the user proposition expression, which elaboration rewrites
+     (`theorem x = _ in x` records `proof_of _ end`, fresh gives
+     `proof_of ? end`). TODO(#2753): drop once proofs are separate from
+     expressions. */
 type syn_disagreement = {
   sub: Language.Exp.t,
   parent_ty: Typ.t,
@@ -157,48 +191,70 @@ let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
     QCheck_Util.show_core_typ(fresh_ty),
   );
 
-let syn_and_elab_of =
-    (info_map: Statics.Map.t, exp: Language.Exp.t)
-    : option((Typ.t, Ctx.t, Language.Exp.t)) =>
-  switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-  | Some({ elab_syn_ty, ctx, elab_term, _ }) =>
-    Some((elab_syn_ty, ctx, elab_term))
-  | None => None
-  };
+let has_proof_of =
+  TypWalk.somewhere((ty: Typ.t) =>
+    switch (ty.term) {
+    | ProofOf(_) => true
+    /* Only `proof_of` propositions are erased. */
+    | _ => false
+    }
+  );
 
-let is_bare_label = (e: Language.Exp.t): bool =>
-  switch (Exp.term_of(e)) {
-  | LabelLit(_) => true
-  | _ => false
-  };
-
+/* Every sub-expression of `exp` whose recorded `elab_syn_ty` differs from a
+   fresh synthesis of its `elab_term`. */
 let differing_subs =
-    (info_map: Statics.Map.t, exp: Language.Exp.t): list(syn_disagreement) => {
+    (
+      ~on_compare=() => (),
+      ~on_implicit_poly=() => (),
+      ~on_erased_proof=() => (),
+      info_map: Statics.Map.t,
+      exp: Language.Exp.t,
+    )
+    : list(syn_disagreement) => {
   let results = ref([]);
   let _ =
     Exp.map_term(
       ~f_exp=
         (cont, sub) => {
-          if (!is_bare_label(sub)) {
-            switch (syn_and_elab_of(info_map, sub)) {
-            | None => ()
-            | Some((recorded_ty, ctx, elab_term)) =>
+          switch (Statics.Map.lookup_exp(Exp.rep_id(sub), info_map)) {
+          | None => ()
+          | Some({ elab_syn_ty, ctx, typ_ctx, elab_term, _ }) =>
+            let recorded_ty =
+              without_implicit_polys(ctx, typ_ctx, elab_syn_ty);
+            if (!phys_equal(recorded_ty, elab_syn_ty)) {
+              on_implicit_poly();
+            };
+            let parent_norm = Typ.normalize(ctx, recorded_ty);
+            let (m_elab, _) =
+              Statics.mk(
+                CoreSettings.on,
+                Ctx.set_use_mode(ctx, None),
+                elab_term,
+              );
+            switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)) {
+            | None =>
+              Alcotest.fail(
+                "missing root info when re-checking sub-expression elaboration",
+              )
+            | Some({ elab_syn_ty: fresh_syn, ctx: elab_ctx, _ }) =>
+              on_compare();
+              let fresh_norm = Typ.normalize(elab_ctx, fresh_syn);
+              if (has_proof_of(parent_norm) || has_proof_of(fresh_norm)) {
+                on_erased_proof();
+              };
               let parent_ty =
-                recorded_ty |> Typ.normalize(ctx) |> Typ.all_ids_temp;
-              let (m_elab, _) = Statics.mk(CoreSettings.on, ctx, elab_term);
-              switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)) {
-              | None => ()
-              | Some({ elab_syn_ty, ctx: elab_ctx, _ }) =>
-                let fresh_ty =
-                  elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
-                if (!Typ.fast_equal(parent_ty, fresh_ty)) {
-                  let disagreement = {
-                    sub,
-                    parent_ty,
-                    fresh_ty,
-                  };
-                  results := [disagreement, ...results^];
+                parent_norm
+                |> QCheck_Util.erase_proof_props
+                |> Typ.all_ids_temp;
+              let fresh_ty =
+                fresh_norm |> QCheck_Util.erase_proof_props |> Typ.all_ids_temp;
+              if (!Typ.equal_up_to_aliases(ctx, parent_ty, fresh_ty)) {
+                let disagreement = {
+                  sub,
+                  parent_ty,
+                  fresh_ty,
                 };
+                results := [disagreement, ...results^];
               };
             };
           };
@@ -209,36 +265,67 @@ let differing_subs =
   results^;
 };
 
-let qcheck_subexp_synthesis_agrees =
-  QCheck.Test.make(
-    ~name="Sub-expression synthesis agrees with a fresh run",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+let check_subexp_synthesis_agrees =
+    (
+      ~on_compare=?,
+      ~on_implicit_poly=?,
+      ~on_erased_proof=?,
+      exp: Language.Exp.t,
+    )
+    : unit => {
+  let (info_map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  Alcotest.(
+    check(
+      list(string),
+      "Sub-expression synthesis agrees with a fresh run",
+      [],
+      differing_subs(
+        ~on_compare?,
+        ~on_implicit_poly?,
+        ~on_erased_proof?,
+        info_map,
+        exp,
+      )
+      |> List.map(~f=show_syn_disagreement),
+    )
+  );
+};
+
+let subexp_synthesis_laws = {
+  let compared = QuickAndSlow.aim(~minimum=3000, "compared");
+  let implicit_poly = QuickAndSlow.aim("with an implicit poly");
+  let erased_proof = QuickAndSlow.aim("with a proof_of erased");
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=3000,
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    ~aims=[compared, implicit_poly, erased_proof],
+    "Sub-expression synthesis agrees with a fresh run",
+    QCheck_Util.arb_exp_full(~fuel=2, ()),
     exp => {
-      check_no_violations(
-        ~violations=differing_subs,
-        ~show=show_syn_disagreement,
-        ~msg=
-          "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis",
+      let did_compare = ref(false);
+      let did_poly = ref(false);
+      let did_proof = ref(false);
+      check_subexp_synthesis_agrees(
+        ~on_compare=() => did_compare := true,
+        ~on_implicit_poly=() => did_poly := true,
+        ~on_erased_proof=() => did_proof := true,
         exp,
       );
+      if (did_compare^) {
+        QuickAndSlow.reach(compared);
+      };
+      if (did_poly^) {
+        QuickAndSlow.reach(implicit_poly);
+      };
+      if (did_proof^) {
+        QuickAndSlow.reach(erased_proof);
+      };
       true;
     },
   );
-
-/* Disabled: under a type function that it does not write, `() : (poly x -> x)`,
-   the `()` is recorded with the poly and gives its body `x` when checked again.
-   Around a parenthesized type definition the two can differ in parentheses
-   alone, `((?), (?))` and `(?, (?))` (seed 1). */
-let qcheck_subexp_synthesis_agrees_disabled =
-  Alcotest.test_case(
-    "Sub-expression synthesis agrees with a fresh run (disabled)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(QCheck_alcotest.to_alcotest(qcheck_subexp_synthesis_agrees));
-    }
-  });
+};
 
 /* Property (weak form): every `InfoExp`'s stored `elab_term` is rooted at the
    id of some sub-expression of the user term. The strict form -- elab id ==
@@ -557,10 +644,10 @@ f|},
     ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
-    qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
-    ...elaboration_laws,
   ]
+  @ subexp_synthesis_laws
+  @ elaboration_laws
   @ [
     /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
        not bound, it looks like the inner alias. */
