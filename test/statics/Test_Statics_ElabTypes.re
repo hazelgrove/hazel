@@ -79,8 +79,13 @@ let rec bound =
     let tys =
       switch (Option.map(ty, ~f=head)) {
       | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
-        List.map(in_pattern_order(entries, tys), ~f=entry =>
-          Some(TupleEntry.value(entry))
+        /* An entry with another label than the value's never gets one. */
+        List.map2_exn(entries, in_pattern_order(entries, tys), ~f=(p, ty) =>
+          TupleEntry.may_line_up(
+            TupleEntry.term_claim(p),
+            Typ.label_claim(ty),
+          )
+            ? Some(TupleEntry.value(ty)) : None
         )
       | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
       | _ => List.map(ps, ~f=_ => None)

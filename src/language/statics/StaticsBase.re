@@ -1480,20 +1480,51 @@ let rec casts_of = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): list(Typ.t) =>
   | _ => []
   };
 
+/* Whether two types of a tuple have the same labels in the same places, as far
+   as both say how many entries there are. */
+let rec have_same_labels = (ctx: Ctx.t, ty1: Typ.t, ty2: Typ.t): bool =>
+  switch (MatchedTyp.head(ctx, ty1).term, MatchedTyp.head(ctx, ty2).term) {
+  | (Prod(tys1), Prod(tys2)) =>
+    List.equal(
+      (ty1, ty2) =>
+        Option.equal(
+          String.equal,
+          TupleEntry.known_label_name(ty1),
+          TupleEntry.known_label_name(ty2),
+        )
+        && have_same_labels(
+             ctx,
+             TupleEntry.value(ty1),
+             TupleEntry.value(ty2),
+           ),
+      tys1,
+      tys2,
+    )
+  /* Nothing else has labels. */
+  | _ => true
+  };
+
 /* The casts around a `fix`, for what is outside of it: as the names in it, its
    value has all the types that its binder `p`, from `fixpoint`, writes. So it
-   goes through them, and back to that of the whole. */
+   goes through them, and back to that of the whole. A tuple would not come back
+   from a type with other labels, so then it only has that of the whole. */
 let casts_around_fix = (ctx: Ctx.t, p: Pat.t, fix: Exp.t): list(Exp.t) =>
   switch (p.term) {
   | Asc(p, whole) =>
-    switch (casts_of(ctx, whole, p)) {
-    | [] => []
-    | [_, ..._] as tys =>
+    let tys = casts_of(ctx, whole, p);
+    let all = [whole, ...tys];
+    let come_back =
+      List.for_all(all, ~f=ty1 =>
+        List.for_all(all, ~f=have_same_labels(ctx, ty1))
+      );
+    if (List.is_empty(tys) || !come_back) {
+      [];
+    } else {
       List.fold(tys @ [whole], ~init=([], whole), ~f=((casts, from), ty) =>
         (add_cast(cast_unless_equal(ctx, ty, _, from), fix, casts), ty)
       )
-      |> fst
-    }
+      |> fst;
+    };
   /* It has no types. */
   | _ => []
   };

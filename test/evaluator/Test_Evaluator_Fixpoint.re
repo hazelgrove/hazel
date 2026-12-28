@@ -329,13 +329,13 @@ let waits_where_the_label_is_hidden =
     test_case(
       "A partly labeled tuple in the opposite order behind a ? waits: " ++ name,
       `Quick,
-      () =>
-      switch (evaluate(elaborate(parse_exp(code))).term) {
-      | Let(_) => ()
-      /* Any other result is of a call that ran. */
-      | _ => fail(code)
-      }
-    )
+      ()
+      /* What is left has the pattern that waits in it. */
+      =>
+        if (!String.equal(Test_Statics_Binders.see(code).result, "waits")) {
+          fail(code);
+        }
+      )
   );
 
 let tests = (
