@@ -3699,31 +3699,16 @@ let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
   };
 };
 
-let parameter_of = (of_: opened, x) =>
-  List.exists(of_.params, ~f=tp =>
-    List.mem(TPat.tyvars_of(tp), x, ~equal=TyVar.equal)
-  );
-
-/* Whether [ty], reduced with its entries [Kept], shows what type it is at
-   every argument. In A(t) = (a=A(A(t).a).b, b=t), the head of b depends on
-   the argument. Follow it while the demand for a is still active. */
-let shows_head = (of_: opened, ty: t): bool =>
+/* Substitution cannot change a constructor. A variable or an open
+   reference, even one captured by a nested binder, can get its head
+   from the arguments. Follow those with the demand still active. */
+let has_head = (of_: opened, ty: t): bool =>
   switch (operand_of(of_.forms.within, of_.scope, ty)) {
   | Tuple(_)
   | Recursive
   | NoEntries => true
-  | Own({ own: x, _ })
-  | Variable(x) =>
-    let (operand, path) = operand_and_path(ty);
-    !parameter_of(of_, x)
-    && List.is_empty(path)
-    && (
-      switch (term_of(operand)) {
-      | ProdExtension(_) => false
-      /* A name, by itself or at arguments. */
-      | _ => true
-      }
-    );
+  | Own(_)
+  | Variable(_) => false
   };
 
 /* An entry of a recursive type: the entry [key] of [of_], which is not another
@@ -4078,7 +4063,7 @@ let rec weak_head_normalize =
               | Reduced => go_in(defined(found))
               }
             /* What its head is, it is at any arguments. */
-            | Some(entry) when shows_head(found.of_, found.head) => entry
+            | Some(entry) when has_head(found.of_, found.head) => entry
             /* An argument has its head, which a variable can block. */
             | Some(entry) =>
               let blocked = ref(false);
@@ -4385,29 +4370,22 @@ and work_out_entry =
         when phys_equal(opened, of_) && (!is_type || List.is_empty(path)) =>
       switch (find(ty)) {
       | Error(sites) => Circle(sites)
-      | Ok({ of_: target, head, ty, _ }) when shows_head(target, head) =>
+      | Ok({ of_: target, head, ty, _ }) when has_head(target, head) =>
         SameAs(ty)
       /* What an argument is taken from can be known here. */
       | Ok(found) => settle(defined(found))
       }
-    /* Follow a nested recursive binder while this demand is still
-       active. In `rec R -> rec S -> R`, closing R before entering S
-       would keep reopening the two forever to look for a tuple. */
-    | (None, Recursive)
-        when
-          !is_type
-          || List.exists(free_vars(ty), ~f=x =>
-               parameter_of(of_, x)
-               || List.exists(forms.within, ~f=opened =>
-                    TyVar.equal(x, opened.own)
-                  )
-             ) =>
+    /* A closed recursive type by itself cannot depend on this demand.
+       Follow a projection or an open type before closing the binder.
+       In `rec R -> rec S -> R`, closing R before entering S would keep
+       reopening the two forever to look for a tuple. */
+    | (None, Recursive) when !is_type || !List.is_empty(free_vars(ty)) =>
       switch (find(ty)) {
       /* A loop within this type needs no entry. It remains the type
          of the field, just as `rec S -> S` does when written alone. */
       | Error([]) when is_type => Head(ty)
       | Error(sites) => Circle(sites)
-      | Ok({ of_, head, ty, _ }) when !is_type && shows_head(of_, head) =>
+      | Ok({ of_, head, ty, _ }) when !is_type && has_head(of_, head) =>
         Head(ty)
       | Ok(found) =>
         switch (settle(defined(found))) {
@@ -4416,7 +4394,7 @@ and work_out_entry =
            still present when the field is closed. Its references must
            include them here too, even if one unfolding discards them. */
         | Head(head)
-            when is_type && !List.is_empty(path) && shows_head(of_, head) =>
+            when is_type && !List.is_empty(path) && has_head(of_, head) =>
           Head(ty)
         | (Head(_) | SameAs(_) | Circle(_)) as entry => entry
         }
