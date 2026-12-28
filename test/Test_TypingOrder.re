@@ -241,7 +241,8 @@ let check_atoms = () => {
   );
 };
 
-let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
+/* Of the given forms, by default of all */
+let gen_tree = (~forms=forms, kind: kind, size: int): QCheck.Gen.t(tree) => {
   open QCheck.Gen;
   let rec go = (kind, size): t(tree) => {
     let leaf = oneof_list(leaves(kind)) >|= (s => Node(kind, [Text(s)]));
@@ -265,7 +266,7 @@ let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
     | _ => leaf
     };
   };
-  go;
+  go(kind, size);
 };
 
 /* --- Typing --- */
@@ -490,10 +491,8 @@ let rec unfolded = (seg: Segment.t): Segment.t =>
 
 /* What is there against the same text read from left to right: the text, then
    the pieces and the term, then, if the pieces differ, each token and hole
-   outside of the disputes that an exception covers. What the edit folded is
-   compared as its code. */
-let against_whole =
-    (~exceptions=[], ~folds=false, text, read: Segment.t, z): Reading.verdict => {
+   (Reading.reads_alike). What the edit folded is compared as its code. */
+let against_whole = (~folds=false, text, read: Segment.t, z): Reading.verdict => {
   let there = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let seg = folds ? unfolded(there) : there;
   let term = seg =>
@@ -511,18 +510,18 @@ let against_whole =
     Exp.fast_equal(term(read), term(seg))
       ? Alike : Otherwise("it has another term");
   } else {
-    switch (Reading.reads_alike(~exceptions, reading(read), reading(seg))) {
+    switch (Reading.reads_alike(reading(read), reading(seg))) {
     | Alike => Otherwise("it has other pieces")
-    | (Excused(_) | Otherwise(_)) as verdict => verdict
+    | (Hysteresis | Otherwise(_)) as verdict => verdict
     };
   };
 };
 
-/* The difference, with no exception */
+/* The difference, also where it is hysteresis */
 let difference = (text, read, z): option(string) =>
   switch (against_whole(text, read, z)) {
   | Alike => None
-  | Excused(names) => Some(String.concat(~sep=", ", names))
+  | Hysteresis => Some("a form kept its partners")
   | Otherwise(what) => Some(what)
   };
 
@@ -1006,9 +1005,13 @@ let check_selection = (before: Zipper.t, a: Action.t, after) => {
         && deselects_a_blank(before, after) =>
     QuickAndSlow.reach(blank_is_deselected)
   | Insert(c) when Token.is_opening_bracket(c) =>
-    /* A boundary inside a literal rounds out to keep it closed. */
+    /* A boundary inside a literal or an empty pair can round out to keep it
+       closed. */
     let literal = p =>
-      Option.exists(Piece.token_of(p), ~f=Token.is_string_or_comment);
+      Option.exists(Piece.token_of(p), ~f=token =>
+        Token.is_string_or_comment(token)
+        || Reading.is_member(Reading.empty_pairs, token)
+      );
     let content = before.selection.content;
     if (!(
           Zipper.has_char_selection(before)
@@ -1017,7 +1020,24 @@ let check_selection = (before: Zipper.t, a: Action.t, after) => {
             || Option.exists(List.last(content), ~f=literal)
           )
         )) {
-      check(Fn.id, selected(before));
+      /* A bracket at the edge that is an empty pair with the new one brings that
+         along. */
+      let expected = selected(before);
+      let close = closing(c);
+      let left = String.is_prefix(expected, ~prefix=close) ? c : "";
+      let right = String.is_suffix(expected, ~suffix=c) ? close : "";
+      if (!
+            List.mem(
+              [
+                left ++ expected,
+                expected ++ right,
+                left ++ expected ++ right,
+              ],
+              selected(after),
+              ~equal=String.equal,
+            )) {
+        check(Fn.id, expected);
+      };
     };
   | AdjustIndent(_)
   | Format(_) => check(words, selected(before))
@@ -1208,45 +1228,82 @@ let fault_of = (text, z): option(fault) => {
     ? settlement_fault(~root=Exp, z, seg) : Some(Other_text(print(seg)));
 };
 
-/* How many cases a law compared to the end, and how often it needed each exception */
+/* What a law compared: finished programs, and unfinished ones that were as typed
+   from left to right, or not */
 type tally = {
+  finished: QuickAndSlow.aim,
   alike: QuickAndSlow.aim,
-  excused: list((string, QuickAndSlow.aim)),
+  hysteresis: QuickAndSlow.aim,
 };
 let tally = () => {
-  alike: QuickAndSlow.aim("read alike"),
-  excused:
-    List.map(Misreadings.all, ~f=({ name, _ }) =>
-      (name, QuickAndSlow.aim("with " ++ name))
-    ),
+  finished: QuickAndSlow.aim("finished, each the program of its text"),
+  alike: QuickAndSlow.aim("unfinished and as typed from left to right"),
+  hysteresis: QuickAndSlow.aim("unfinished, where a form kept its partners"),
 };
-let aims = ({ alike, excused }) => [alike, ...List.map(excused, ~f=snd)];
-let count = ({ alike, excused }, verdict: Reading.verdict) =>
+let aims = ({ finished, alike, hysteresis }) => [
+  finished,
+  alike,
+  hysteresis,
+];
+let count = ({ finished, alike, hysteresis }, text, verdict: Reading.verdict) =>
   switch (verdict) {
-  | Alike => QuickAndSlow.reach(alike)
-  | Excused(names) =>
-    List.iter(names, ~f=name =>
-      QuickAndSlow.reach(
-        List.Assoc.find_exn(excused, name, ~equal=String.equal),
-      )
+  | Alike =>
+    QuickAndSlow.reach(
+      Reading.is_finished(reading(read_whole(text))) ? finished : alike,
     )
+  | Hysteresis => QuickAndSlow.reach(hysteresis)
   | Otherwise(_) => ()
   };
 
-/* What is there reads like the same text read whole, but for the disputes that
-   Misreadings names; every sort and hole is up to date even then. */
-let reads_whole = (~tally, ~property, text, z) => {
+/* The first law: if the text reads as a finished program, the editor holds exactly
+   that program, whatever edits led there: tokens, forms, sorts, holes and term. */
+let finished_is_its_text = (text, z): option(string) => {
+  let read = read_whole(text);
+  Reading.is_finished(reading(read)) ? difference(text, read, z) : None;
+};
+
+/* The second law: an unfinished program has hysteresis. What it is can depend on
+   how it was typed, as complete forms keep their partners until the text is
+   finished: all of their delimiters, also where one touches a word that it would be
+   one with, as `let` in `xlet y = 1`. The other tokens are those of the text, and
+   the holes and sorts fit the forms that are there. */
+let unfinished_has_its_tokens = (text, z): option(string) => {
+  let there = reading(Zipper.unselect_and_zip(~erase_buffer=true, z)).tokens;
+  let read = reading(read_whole(text)).tokens;
+  let is_there = (t: Reading.token) =>
+    List.exists(there, ~f=(t': Reading.token) =>
+      t.at == t'.at && String.equal(t.word, t'.word)
+    );
+  /* What touches such a word on its right is cut after it: `in1.2` is `in` and
+     `1.2` while its `in` is a form's, not `in1`, `.` and `2`. */
+  let rec is_cut_after_a_kept_word = (t: Reading.token) =>
+    Reading.has_a_kept_word(there, t)
+    || List.exists(read, ~f=before =>
+         Reading.stop(before) == t.at && is_cut_after_a_kept_word(before)
+       );
+  List.find(read, ~f=t => !is_there(t) && !is_cut_after_a_kept_word(t))
+  |> Option.map(~f=(t: Reading.token) =>
+       Printf.sprintf("the token `%s`(%d) is not there", t.word, t.at)
+     );
+};
+
+/* Both laws for what is there: it is the program of its text, or it differs from it
+   by hysteresis alone; and it is settled. */
+let obeys_its_text = (~tally, ~property, text, z) => {
   let fail = QCheck.Test.fail_reportf("%s: %s in %S", property);
-  let verdict =
-    against_whole(~exceptions=Misreadings.all, text, read_whole(text), z);
-  count(tally, verdict);
+  let verdict = against_whole(text, read_whole(text), z);
+  count(tally, text, verdict);
   switch (verdict) {
   | Alike => true
-  | Excused(_) =>
+  | Hysteresis =>
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-    switch (settlement_fault(~root=Exp, z, seg)) {
-    | None => true
-    | Some(fault) => fail(show_fault(fault), text)
+    switch (
+      settlement_fault(~root=Exp, z, seg),
+      unfinished_has_its_tokens(text, z),
+    ) {
+    | (None, None) => true
+    | (Some(fault), _) => fail(show_fault(fault), text)
+    | (_, Some(what)) => fail(what, text)
     };
   | Otherwise(what) => fail(what, text)
   };
@@ -1274,8 +1331,8 @@ let typed_in_any_order = (~tally, case) => {
       && List.length(tokens_in(Zipper.unselect_and_zip(z))) > 3) {
     QuickAndSlow.reach(out_of_order);
   };
-  reads_whole(~tally, ~property, text, z)
-  && reads_whole(
+  obeys_its_text(~tally, ~property, text, z)
+  && obeys_its_text(
        ~tally,
        ~property=property ++ ", retyped",
        text,
@@ -1297,11 +1354,40 @@ let any_order = {
   );
 };
 
-/* After one edit each token and hole is as in the same text read whole. If the
-   edit leaves every delimiter its form, there is no exception. */
-let edit_reads_whole = (~before, edit, text, z): Reading.verdict => {
-  let read = read_whole(text);
+/* What is folded is one operand, whatever its text, so what touches it stays apart:
+   the `b` and the fold of `undefined` in `bundefined`. */
+let fold_divides_a_word = (read: Reading.t, z): bool => {
+  let rec folds = (at, seg: Segment.t) =>
+    switch (seg) {
+    | [] => []
+    | [p, ...seg] =>
+      let until = at + String.length(print([p]));
+      let within =
+        switch (p) {
+        | Projector(_) => [at, until]
+        | Tile(t) =>
+          Tile.disassemble(t)
+          |> (
+            fun
+            | [_, _, ..._] as parts => folds(at, parts)
+            | []
+            | [_] => []
+          )
+        | Grout(_)
+        | Secondary(_) => []
+        };
+      within @ folds(until, seg);
+    };
+  let edges = folds(0, Zipper.unselect_and_zip(~erase_buffer=true, z));
+  List.exists(read.tokens, ~f=t =>
+    List.exists(edges, ~f=at => t.at < at && at < Reading.stop(t))
+  );
+};
 
+/* After one edit too, and if the edit leaves every delimiter its form, there is no
+   hysteresis either. */
+let edit_obeys_its_text = (~before, edit, text, z): Reading.verdict => {
+  let read = read_whole(text);
   let folds =
     switch (edit) {
     | Folded(_) => true
@@ -1316,21 +1402,144 @@ let edit_reads_whole = (~before, edit, text, z): Reading.verdict => {
     | Suggested(_) => false
     };
   switch (against_whole(~folds, text, read, z)) {
-  | (Alike | Excused(_)) as verdict => verdict
-  | Otherwise(_) as verdict =>
+  | Alike => Alike
+  | Otherwise(_) when fold_divides_a_word(reading(read), z) => Alike
+  | Otherwise(_) as verdict => verdict
+  | Hysteresis =>
     let got = reading(Zipper.unselect_and_zip(~erase_buffer=true, z));
-    Reading.leaves_owners(~before, ~fresh=reading(read), ~got)
-      ? verdict
-      : against_whole(~exceptions=Misreadings.all, ~folds, text, read, z);
+    let what =
+      Reading.leaves_owners(~before, ~fresh=reading(read), ~got)
+        ? Some("no delimiter was edited, but a form kept its partners")
+        : unfinished_has_its_tokens(text, z);
+    Option.value_map(what, ~default=Reading.Hysteresis, ~f=what =>
+      Otherwise(what)
+    );
   };
+};
+
+/* Whatever edit finishes an unfinished text gives its program: here the one that
+   puts back what `edit` changed, by hand. */
+let other_after_finishing = (~before, edit, text, z): option(fault) => {
+  let is_unfinished = text =>
+    !Reading.is_finished(reading(read_whole(text)));
+  let folds =
+    switch (edit) {
+    | Folded(_) => true
+    | _ => false
+    };
+  if (folds || !is_unfinished(text) || is_unfinished(before)) {
+    None;
+  } else {
+    let left = String.length(String.common_prefix2(before, text));
+    let right =
+      Int.min(
+        Int.min(String.length(before), String.length(text)) - left,
+        String.length(String.common_suffix2(before, text)),
+      );
+    let until = String.length(text) - right;
+    let put_back =
+      String.sub(
+        before,
+        ~pos=left,
+        ~len=String.length(before) - right - left,
+      );
+    let is_typed = !String.exists(put_back, ~f=c => String.mem("\"`#\n", c));
+    let edit =
+      String.is_empty(put_back)
+        ? Cut(left, until)
+        : Over(is_typed ? Typed : Pasted, left, until, put_back);
+    let (_, z) = List.last_exn(steps_from(z, text, edit));
+    /* A quote that is deleted takes another along. */
+    let there = print(Zipper.unselect_and_zip(~erase_buffer=true, z));
+    String.equal(there, before)
+      ? finished_is_its_text(before, z)
+        |> Option.map(~f=what => Read_otherwise("put back, " ++ what))
+      : None;
+  };
+};
+
+/* A form of which the edit changes no delimiter, and which is there again after it,
+   is the same: it keeps its id, and with that its probes, its fold and the caret. */
+let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
+  /* Where what was at `i` is now, if the edit left it */
+  let moved = i =>
+    switch (edit) {
+    | Type(at, s) => Some(i < at ? i : i + String.length(s))
+    | Cut(from, until) =>
+      i < from ? Some(i) : i >= until ? Some(i - (until - from)) : None
+    | Over(_, from, until, s) =>
+      i < from
+        ? Some(i)
+        : i >= until ? Some(i - (until - from) + String.length(s)) : None
+    | Wrap(from, until, _) => Some(i < from ? i : i < until ? i + 1 : i + 2)
+    | Key(at, Left) => i < at - 1 ? Some(i) : i >= at ? Some(i - 1) : None
+    | Key(at, Right) => i < at ? Some(i) : i > at ? Some(i - 1) : None
+    | Copied(_)
+    | Folded(_)
+    | Complete(_)
+    | Complete_all(_)
+    | Suggested(_) => None
+    };
+  let forms = (reading: Reading.t) =>
+    List.filter(reading.tokens, ~f=t =>
+      List.length(Form.label_of(t.form)) > 1
+    )
+    |> List.sort_and_group(~compare=(a: Reading.token, b) =>
+         Id.compare(a.tile, b.tile)
+       );
+  let places = (~moved, form: list(Reading.token)) =>
+    List.map(form, ~f=t =>
+      Option.map(moved(t.at), ~f=at => (at, t.word, t.shard))
+    )
+    |> Option.all;
+  /* A known fault (Test_TypingJudge.id_lost_by_splitting): the form is made anew if
+     a bracket is typed around one half of it. */
+  let is_split = (form: list(Reading.token)) =>
+    switch (edit) {
+    | Wrap(from, until, _) =>
+      let is_wrapped = (t: Reading.token) => from <= t.at && t.at < until;
+      List.exists(form, ~f=is_wrapped) && !List.for_all(form, ~f=is_wrapped);
+    | _ => false
+    };
+  let before = Zipper.unselect_and_zip(start);
+  let now = reading(Zipper.unselect_and_zip(~erase_buffer=true, z));
+  let now_at =
+    List.filter_map(forms(now), ~f=form =>
+      Option.map(places(~moved=i => Some(i), form), ~f=at =>
+        (at, List.hd_exn(form).tile)
+      )
+    );
+  String.equal(now.text, text_after(text, edit))
+  && Reading.is_finished(reading(read_whole(after)))
+    ? List.find_map(forms(reading(before)), ~f=form =>
+        switch (
+          places(~moved, form)
+          |> Option.bind(~f=List.Assoc.find(now_at, _, ~equal=Poly.equal))
+        ) {
+        | Some(id)
+            when !Id.equal(id, List.hd_exn(form).tile) && !is_split(form) =>
+          Some(
+            Read_otherwise(
+              Printf.sprintf(
+                "the form of `%s` has another id",
+                List.hd_exn(form).word,
+              ),
+            ),
+          )
+        | Some(_)
+        | None => None
+        }
+      )
+    : None;
 };
 
 /* After each key, and as the caret leaves the place, which takes what was
    edited apart and puts it together again. `observe` gets the last key's. */
-let fault_after = (~observe=_ => (), text, edit): option(fault) =>
+let fault_after = (~observe=(_, _) => (), text, edit): option(fault) =>
   switch (
     {
-      let steps = steps(text, edit);
+      let start = enter(Typed, Zipper.init(), text);
+      let steps = steps_from(start, text, edit);
       let (last_text, last) = List.last_exn(steps);
       let left =
         List.folding_map(
@@ -1343,23 +1552,32 @@ let fault_after = (~observe=_ => (), text, edit): option(fault) =>
         );
       let observe_at = List.length(steps) - 1;
       let before = reading(read_whole(text));
-      List.find_map(
-        List.mapi(steps @ left, ~f=(i, step) => (i, step)),
-        ~f=((i, (now, z))) =>
-        switch (fault_of(now, z)) {
-        | Some(fault) => Some(fault)
-        | None =>
-          let verdict = edit_reads_whole(~before, edit, now, z);
-          if (i == observe_at) {
-            observe(verdict);
-          };
-          switch (verdict) {
-          | Alike
-          | Excused(_) => None
-          | Otherwise(what) => Some(Read_otherwise(what))
-          };
-        }
-      );
+      let keys =
+        List.find_map(
+          List.mapi(steps @ left, ~f=(i, step) => (i, step)),
+          ~f=((i, (now, z))) =>
+          switch (fault_of(now, z)) {
+          | Some(fault) => Some(fault)
+          | None =>
+            let verdict = edit_obeys_its_text(~before, edit, now, z);
+            if (i == observe_at) {
+              observe(now, verdict);
+            };
+            switch (verdict) {
+            | Alike
+            | Hysteresis => None
+            | Otherwise(what) => Some(Read_otherwise(what))
+            };
+          }
+        );
+      switch (keys) {
+      | Some(_) => keys
+      | None =>
+        Option.first_some(
+          other_after_finishing(~before=text, edit, last_text, last),
+          forms_lost_their_ids(~start, text, edit, last_text, last),
+        )
+      };
     }
   ) {
   | exception e => Some(Raises(Exn.to_string(e)))
@@ -1963,9 +2181,8 @@ let action_sequences = {
 };
 
 /* The rules of a `case` that is broken stay rules, where the same text read whole
-   has a loose `|` and `=>`, and a hole after the `end`. The exception
-   Misreadings.rule_of_a_case covers it. Once one fails, the fault is repaired:
-   strike it, and put the edit among `edits_of_delimiters`. */
+   has a loose `|` and `=>`, and a hole after the `end`. That is the hysteresis of
+   an unfinished program. */
 let rules_outlive_their_case = {
   let shown = seg => {
     let rules =
@@ -1998,7 +2215,7 @@ let rules_outlive_their_case = {
     ],
     ~f=((edit, left, whole)) =>
     Alcotest.test_case(
-      "known fault: rules outlive their case: " ++ show_edit(edit),
+      "rules outlive their case: " ++ show_edit(edit),
       `Quick,
       () => {
         let (text, z) = List.last_exn(steps(fst(edit), snd(edit)));
@@ -2064,6 +2281,92 @@ let edit_case = (speed, (text, edit)) =>
         holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
       );
     },
+  );
+
+/* Reassociate.read makes of the tokens what typing them from left to right
+   makes, whatever forms they are in, or nothing if that is unfinished. */
+let tokens_read_as_typed = (text): bool => {
+  let typed = read_whole(text);
+  /* A quote that is typed alone brings another. */
+  let text = print(typed);
+  let is_finished = Reading.is_finished(reading(typed));
+  switch (Reassociate.read(~root=Exp, typed)) {
+  | None =>
+    !is_finished || QCheck.Test.fail_reportf("nothing is read in %S", text)
+  | Some(read) =>
+    let read = Segment.settle(~was=[], read, Exp);
+    let what =
+      is_finished
+        ? difference(text, typed, Zipper.unzip(read))
+        : Reading.is_finished(reading(read))
+            ? Some("it is finished only if read from its tokens") : None;
+    switch (what) {
+    | None => true
+    | Some(what) => QCheck.Test.fail_reportf("%s in %S", what, text)
+    };
+  };
+};
+
+/* Programs, half of them with a token left out or twice there */
+let texts_to_read = (~size) => {
+  open QCheck.Gen;
+  let gen = {
+    let* tree = gen_tree(E, size);
+    let tokens = tokens_of(text_of(tree));
+    let+ at = int_bound(2 * List.length(tokens))
+    and+ twice = bool;
+    List.concat_mapi(tokens, ~f=(i, token) =>
+      i == at ? twice ? [token, token] : [] : [token]
+    )
+    |> String.concat;
+  };
+  QCheck.make(gen, ~print=Printf.sprintf("%S"));
+};
+
+let tokens_as_typed =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=5000,
+    "a text read from its tokens is the text typed",
+    texts_to_read(~size=5),
+    tokens_read_as_typed,
+  );
+
+/* A finished program with other line breaks and indentation is the same program. */
+let layout_is_no_matter = ((text, text')): bool => {
+  let read = read_whole(text);
+  let term = seg =>
+    MakeTerm.from_zip_for_sem(Zipper.unzip(canonical_ids(seg)), ~root=Exp).
+      term;
+  !Reading.is_finished(reading(read))
+  || Exp.fast_equal(term(read), term(read_whole(text')))
+  || QCheck.Test.fail_report("another program with other line breaks");
+};
+
+/* A program, and the same with some of its blanks replaced */
+let laid_out_twice = (~size) => {
+  open QCheck.Gen;
+  let gen = {
+    let* tree = gen_tree(E, size);
+    let text = text_of(tree);
+    let+ tokens =
+      List.map(tokens_of(text), ~f=token =>
+        String.for_all(token, ~f=Char.is_whitespace)
+          ? oneof_list([token, "\n", "\n    ", "  \n \n"]) : return(token)
+      )
+      |> flatten_list;
+    (text, String.concat(tokens));
+  };
+  QCheck.make(gen, ~print=((a, b)) => Printf.sprintf("%S\n%S", a, b));
+};
+
+let other_layouts =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=2000,
+    "a finished program with other line breaks is the same program",
+    laid_out_twice(~size=5),
+    layout_is_no_matter,
   );
 
 /* --- Words that are changed --- */
@@ -2147,7 +2450,7 @@ let lost_keyword_frees_its_delimiters = z =>
     QCheck.Test.fail_reportf("lost_keyword_frees_its_delimiters: `%s`", token)
   };
 
-/* Changing back restores the original code and term without exceptions. */
+/* Changing back restores the original code and term. */
 let changed_back_reads_whole = (text, z) =>
   switch (difference(text, read_whole(text), z)) {
   | None => true
@@ -2161,9 +2464,9 @@ let change_and_restore =
   let z =
     retype_word(enter(Typed, Zipper.init(), text), ~side, ~at, ~word, ~into);
   let back = retype_word(z, ~side, ~at, ~word=into, ~into=word);
-  reads_whole(
+  obeys_its_text(
     ~tally,
-    ~property="changed_reads_whole",
+    ~property="changed_obeys_its_text",
     changed_text(change),
     z,
   )
@@ -2325,7 +2628,7 @@ let changed_word = {
   );
 };
 
-/* --- Examples of the exceptions --- */
+/* --- Examples of hysteresis --- */
 
 type example =
   | Pieces(case)
@@ -2358,83 +2661,111 @@ let left_by = (example): (string, Zipper.t) =>
 let reversed = (left, right) =>
   Pieces(example(leaf(E, left ++ right), [left, right], [2, 1]));
 
-/* What each exception is there for: an example, and the word and its offset
-   where the reading differs from that of the same text read whole. */
-let misreadings:
-  list((Reading.exception_, list((example, (string, int))))) = [
-  (
-    Misreadings.empty_pair,
-    [(Edited("f(f())", Wrap(5, 6, "(")), ("()", 5))],
-  ),
-  (
-    Misreadings.words_that_meet,
-    [(Edited("a ; true && let x = A in b", Cut(6, 12)), ("trlet", 4))],
-  ),
-  (
-    Misreadings.item_of_a_module,
-    [
-      (
-        Edited("case x | 1 => end M : a = {let y = 1}", Wrap(5, 21, "{")),
-        ("case", 0),
-      ),
-    ],
-  ),
-  (
-    Misreadings.loose_delimiter,
-    [
-      /* On its way to `funny` the name is a `fun`, which takes the `->`. From
-         seeds 4, 6 and 10. */
-      (
-        Changed({
-          text: "A(rec t -> 1)",
-          at: 6,
-          word: "t",
-          into: "funny",
-          side: Left,
-        }),
-        ("->", 12),
-      ),
-    ],
-  ),
+/* Unfinished programs that are not as typed from left to right, with a word of the
+   form that kept its partners, and its offset */
+let kept_partners: list((example, (string, int))) = [
+  /* The `=>` stays the rule's for the `|` to come back. */
+  (Edited("case x | a => b | c => d end", Key(17, Left)), ("=>", 19)),
+  /* The `->` waits for the `n`. */
+  (Edited("fun q -> q", Key(3, Left)), ("->", 5)),
 ];
 
-let misreading_case = (exception_: Reading.exception_) =>
+let kept_partners_case = ((example, (word, at))) => {
+  let shown = show_example(example);
   Alcotest.test_case(
-    exception_.name,
+    shown,
     `Quick,
     () => {
-      let examples =
-        List.find_exn(misreadings, ~f=((e, _)) =>
-          String.equal(e.name, exception_.name)
-        )
-        |> snd;
-      List.iter(
-        examples,
-        ~f=((example, (word, at))) => {
-          let shown = show_example(example);
-          let (text, z) = left_by(example);
-          let read = read_whole(text);
-          let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-          let first =
-            Reading.disputes(reading(read), reading(seg))
-            |> List.hd
-            |> Option.bind(~f=(d: Reading.dispute) => List.hd(d.fresh))
-            |> Option.map(~f=(t: Reading.token) => (t.word, t.at));
-          Alcotest.(check(option(pair(string, int))))(
-            "is read otherwise here, or strike it from the examples: " ++ shown,
-            Some((word, at)),
-            first,
-          );
-          switch (against_whole(~exceptions=Misreadings.all, text, read, z)) {
-          | Excused(names)
-              when List.mem(names, exception_.name, ~equal=String.equal) =>
-            ()
-          | Excused(_) => Alcotest.failf("excused as another: %s", shown)
-          | Alike => Alcotest.failf("nothing to excuse: %s", shown)
-          | Otherwise(what) =>
-            Alcotest.failf("not covered: %s: %s", shown, what)
-          };
-        },
+      let (text, z) = left_by(example);
+      let read = read_whole(text);
+      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      let disputed =
+        List.concat_map(
+          Reading.disputes(reading(read), reading(seg)),
+          ~f=(d: Reading.dispute) =>
+          List.map(d.got, ~f=(t: Reading.token) => (t.word, t.at))
+        );
+      Alcotest.(check(bool))(
+        "the form kept its partner, or strike it from the examples",
+        true,
+        List.mem(disputed, (word, at), ~equal=Poly.equal),
+      );
+      Alcotest.(check(bool))(
+        "and nothing else differs",
+        true,
+        Poly.equal(against_whole(text, read, z), Reading.Hysteresis),
+      );
+    },
+  );
+};
+
+/* --- Texts that several edits finish --- */
+
+/* Edits of a finished program, one after another, of which the last leaves a
+   finished program too: it is the program of its text. */
+let finished_by = [
+  ("module M={let x=1}in 1", [Cut(0, 10), Type(0, "module M={")]),
+  (
+    "module M={let x=1}in 1",
+    [Cut(0, 10), Over(Pasted, 0, 0, "module M={")],
+  ),
+  ("module M={let x=1}in 1", [Cut(17, 18), Type(17, "}")]),
+  ("let x=1}in 1", [Type(0, "module M={")]),
+  ("use{let x : Int}in 1", [Cut(0, 4), Type(0, "use{")]),
+  ("of_alfa_exp val", [Cut(0, 12)]),
+  ("of_jdmt matched_sum", [Cut(0, 8)]),
+  ("let c = 1 in 2 )", [Type(0, "(")]),
+  ("let x = 1 in y in z", [Type(8, "let y = ")]),
+  ("()", [Wrap(1, 2, "(")]),
+  ("f(f())", [Wrap(5, 6, "(")]),
+  ("let x = 1 i)n x", [Key(12, Left)]),
+  ("use 1 in 2", [Type(0, "pa")]),
+  ("use 1 in 2", [Over(Pasted, 0, 0, "pa")]),
+  ("fun t -> 1", [Type(0, "typ")]),
+  ("fun t -> 1", [Over(Pasted, 0, 0, "typ")]),
+  ("{x let y=1}", [Key(2, Left)]),
+  ("{x let y=1}", [Key(1, Right)]),
+  ("{typetype T((t))=Int}", [Cut(1, 5)]),
+  (
+    "{typetype T((t))=Int}",
+    [Key(1, Right), Key(1, Right), Key(1, Right), Key(1, Right)],
+  ),
+  ("{x let y=1;let z=2}", [Key(2, Left)]),
+  ("let (x = y) = 1 in with", [Cut(10, 11), Cut(4, 5)]),
+  ("\"let x = 1 in x\"", [Key(16, Left)]),
+  (
+    "let (x = y) = 1 in (b)",
+    [Type(20, "["), Cut(10, 11), Cut(4, 5), Cut(18, 19)],
+  ),
+  ("let (x=y)=1 in ()", [Wrap(16, 17, "("), Cut(8, 9), Cut(4, 5)]),
+  ("module M={let a=1}in 1", [Cut(0, 6), Type(0, "module")]),
+];
+
+let finished_by_case = (~is_finished=true, (text, edits)) =>
+  Alcotest.test_case(
+    String.concat(
+      ~sep="; then ",
+      List.map(edits, ~f=e => show_edit((text, e))),
+    )
+    |> String.escaped,
+    `Quick,
+    () => {
+      let start = (text, Zipper.unzip(read_whole(text)));
+      let (_, z) =
+        List.fold(edits, ~init=start, ~f=((text, z), edit) =>
+          List.last_exn(steps_from(z, text, edit))
+        );
+      let after = print(Zipper.unselect_and_zip(~erase_buffer=true, z));
+      let read = read_whole(after);
+      Alcotest.(check(bool))(
+        "finished: " ++ after,
+        is_finished,
+        Reading.is_finished(reading(read)),
+      );
+      Alcotest.(check(option(string)))(
+        after,
+        None,
+        difference(after, read, z),
       );
     },
   );
@@ -3784,7 +4115,6 @@ let agent_previews = {
       String.equal(text, shown)
       && Poly.equal(
            Reading.reads_alike(
-             ~exceptions=[],
              reading(Segment.remold_deep(preview, root)),
              reading(preview),
            ),
@@ -5386,6 +5716,15 @@ let tests = [
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]
+    @ List.map(finished_by, ~f=finished_by_case)
+    @ [
+      /* What is offered for these lines ends the first with a `)`, but the one that
+         is typed goes to the `(` across them. */
+      finished_by_case(
+        ~is_finished=false,
+        ("let a = (1 + 2\nlet b = 3 in\na + b", [Type(33, ")")]),
+      ),
+    ]
     @ List.map(
         edits_around
         @ edits_beside_decimals
@@ -5418,6 +5757,8 @@ let tests = [
     @ kept
     @ space_after_case
     @ single_edits
+    @ tokens_as_typed
+    @ other_layouts
     @ action_sequences
     @ rules_outlive_their_case
     @ [wrapped_blank]
@@ -5575,6 +5916,6 @@ let tests = [
   ),
   (
     "Typing Order: Known Exceptions",
-    List.map(Misreadings.all, ~f=misreading_case),
+    List.map(kept_partners, ~f=kept_partners_case),
   ),
 ];

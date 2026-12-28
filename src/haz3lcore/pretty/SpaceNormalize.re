@@ -227,7 +227,18 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
     };
     let children =
       List.mapi(t.children, ~f=(i, child) =>
-        go(~canonicalize, child)
+        (
+          /* Its own delimiters touch, as `|` and `=>` with a hole between. */
+          List.for_all(child, ~f=Piece.is_gap)
+          && !
+               List.mem(
+                 self_delim,
+                 List.nth_exn(shards, i),
+                 ~equal=String.equal,
+               )
+          && joins(List.nth_exn(shards, i), List.nth_exn(shards, i + 1))
+            ? [space(), ...child] : go(~canonicalize, child)
+        )
         |> pad(~left=true, i)
         |> List.rev
         |> pad(~left=false, i + 1)

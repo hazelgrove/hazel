@@ -337,10 +337,14 @@ let without_blanks_after_closers = text => {
   String.of_char_list(go(String.to_list(text)));
 };
 
+type comes_back =
+  | Whole
+  | But_for_a_blank
+  | Otherwise(string);
 /* The text and pieces of a walk come back from its term, but for the blanks
    named above: each token is there, in its order, as the same delimiter, and
    with the same blanks around it. */
-let walk_comes_back = (seg: Segment.t): Reading.verdict => {
+let walk_comes_back = (seg: Segment.t): comes_back => {
   let (masks, completed) = complete(seg);
   let back =
     MakeTerm.go_impl(~masks, completed).term
@@ -368,10 +372,10 @@ let walk_comes_back = (seg: Segment.t): Reading.verdict => {
   } else if (!List.equal(same_delimiter, reading(seg), reading(back))) {
     Otherwise(what("another delimiter"));
   } else if (!String.equal(there, came)) {
-    Excused([blank_after_closer]);
+    But_for_a_blank;
   } else {
     Segment.equiv_mod_grout(~mold_sorts=false, seg, back)
-      ? Alike : Otherwise(what("other pieces"));
+      ? Whole : Otherwise(what("other pieces"));
   };
 };
 
@@ -398,10 +402,10 @@ let fuzz_roundtrip = {
       switch (
         walk_comes_back(Zipper.unselect_and_zip(~erase_buffer=true, z))
       ) {
-      | Alike =>
+      | Whole =>
         QuickAndSlow.reach(alike);
         true;
-      | Excused(_) =>
+      | But_for_a_blank =>
         QuickAndSlow.reach(but_for_a_blank);
         true;
       | Otherwise(what) => QCheck.Test.fail_reportf("%s", what)
@@ -432,7 +436,7 @@ let known_blank =
       Alcotest.(check(bool))(
         "excused",
         true,
-        Poly.equal(walk_comes_back(seg), Excused([blank_after_closer])),
+        Poly.equal(walk_comes_back(seg), But_for_a_blank),
       );
     },
   );
