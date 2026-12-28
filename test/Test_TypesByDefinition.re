@@ -445,10 +445,10 @@ let other_modes = () => {
   );
 };
 
-let example = (text, needle, repl, assertion, ()) => {
+let example = (~at=`First, text, needle, repl, assertion, ()) => {
   let seg = CorpusUtil.seg_of(text);
   let (edited, changed) =
-    CorpusUtil.edit_token(~at=`First, ~keep_id=true, ~needle, ~repl, seg);
+    CorpusUtil.edit_token(~at, ~keep_id=true, ~needle, ~repl, seg);
   check(bool, "edited", true, changed);
   let before = step(~root=Exp, CachedStatics.empty, Zipper.unzip(seg));
   let after = step(~root=Exp, before, Zipper.unzip(edited));
@@ -553,18 +553,22 @@ let long = members => {
   check(pair(int, int), "kept, rechecked", (3999, 1), (kept, rechecked));
 };
 
+let example_text = "let x = 1 in let f = fun n -> n + x in let y = 3 in f(y)";
+let definition_ids = (st: CachedStatics.t) =>
+  switch (st.term.term) {
+  | Let(_, x, { term: Let(_, f, { term: Let(p, y, _), _ }), _ }) => (
+      Exp.rep_id(x),
+      Exp.rep_id(f),
+      Exp.rep_id(y),
+      Pat.rep_id(p),
+    )
+  | _ => fail("expected x, f and y")
+  };
+
 /* The changed x is checked. Only a type change invalidates f. Neither
    edit invalidates y, whose new context still has to mention both. */
 let dependency = (same_type, before: CachedStatics.t, after: CachedStatics.t) => {
-  let (x, f, y) =
-    switch (after.term.term) {
-    | Let(_, x, { term: Let(_, f, { term: Let(_, y, _), _ }), _ }) => (
-        Exp.rep_id(x),
-        Exp.rep_id(f),
-        Exp.rep_id(y),
-      )
-    | _ => fail("expected x, f and y")
-    };
+  let (x, f, y, _) = definition_ids(after);
   let kept = reused(before, after);
   let (fresh, _) = whole_check(~probe_ids=Id.Map.empty, after.term);
   check(
@@ -586,11 +590,34 @@ let dependency = (same_type, before: CachedStatics.t, after: CachedStatics.t) =>
 
 let changing_x = same_type =>
   example(
-    "let x = 1 in let f = fun n -> n + x in let y = 3 in f(y)",
+    example_text,
     "1",
     same_type ? "2" : "true",
     dependency(same_type),
   );
+
+/* A lost use changes the warning on y without changing any definition. */
+let last_use = (before: CachedStatics.t, after) => {
+  let (x, f, y, binder) = definition_ids(after);
+  check(
+    bool,
+    "no unused name before",
+    true,
+    List.is_empty(before.warning_ids),
+  );
+  check(
+    bool,
+    "only y becomes unused",
+    true,
+    List.equal(Id.equal, after.warning_ids, [binder]),
+  );
+  check(
+    bool,
+    "keep all three analyses",
+    true,
+    List.for_all([x, f, y], ~f=reused(before, after)),
+  );
+};
 
 /* Editing a use below an unchanged type declaration keeps its analysis. */
 let kept_declaration = (before: CachedStatics.t, after: CachedStatics.t) => {
@@ -1610,6 +1637,11 @@ let tests = (
       ),
     ),
     test_case("same type keeps f and y", `Quick, changing_x(true)),
+    test_case(
+      "only the use of y is removed",
+      `Quick,
+      example(~at=`Last, example_text, "y", "3", last_use),
+    ),
     test_case(
       "new type invalidates f but keeps y",
       `Quick,
