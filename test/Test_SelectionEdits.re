@@ -18,6 +18,9 @@ let programs = [|
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
+  "let a =",
+  "f(α, # β # é)",
+  "^^fold(t)",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
   "module M = {let x = 1; let y = 2} in M.y",
@@ -169,28 +172,29 @@ let delete_suffix =
     },
   );
 
+/* Printing a hole as nothing restores exactly the spaces the user typed. */
+let source_text = seg =>
+  Printer.of_segment(~holes="", ~concave_holes="", seg);
+
 /* Select All must reach the same end with the same pieces as a selection
    extended from the start, also from a selection across delimiters.
-   Reassembly can mint fresh grout. */
+   Selection must preserve the holes, their spaces and projector contents. */
 let all_is_walked = (z: Zipper.t): bool => {
   let all = Select.all(z);
   let walked = z |> Zipper.unselect |> Move.to_start |> Select.to_end;
-  let without_content = (z: Zipper.t) => {
-    ...z,
-    selection: {
-      ...z.selection,
-      content: [],
-    },
-  };
-  Segment.equiv_mod_grout(all.selection.content, walked.selection.content)
-  && Zipper.equal(without_content(all), without_content(walked));
+  List.equal(Piece.identical, all.selection.content, walked.selection.content)
+  && Zipper.equal(all, walked)
+  && String.equal(
+       source_text(all.selection.content),
+       source_text(Zipper.zip(z)),
+     );
 };
 
 let select_all_law =
   QuickAndSlow.law(
     ~quick=4,
     ~count=1000,
-    "Select All gives what extending from the start does",
+    "Select All covers the source and keeps every piece of a walked selection",
     Test_RoundtripFuzz.edits_of(programs),
     ((start, _, _) as case) => {
       let (actions, z) =
