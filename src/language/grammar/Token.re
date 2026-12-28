@@ -402,6 +402,8 @@ let is_potential_token = t =>
     || is_quoted_label(t);
   };
 
+let lex_as_one = (l: t, r: t): bool => is_potential_token(append(l, r));
+
 let int_regexp = regexp("^-?\\d+[0-9_]*$");
 let is_float = match(regexp("^-?[0-9]*\\.?[0-9]*((e|E)-?[0-9]*)?$"));
 let is_arbitary_float = x =>

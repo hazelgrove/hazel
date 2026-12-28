@@ -127,10 +127,9 @@ let needs_space =
         /* could lex as a longer operator */
   } else {
     /* Mixed junctions can still lex as one operand, e.g. '?' followed
-       by 'end'. Check the same token rule as Insert.sibling_appendability.
-       Leave self-delimiting pairs such as () tight. */
+       by 'end'. Leave self-delimiting pairs such as () tight. */
     (Token.is_wordish(prev) || Token.is_wordish(next))
-    && Token.is_potential_token(Token.append(prev, next));
+    && Token.lex_as_one(prev, next);
   };
 
 let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));

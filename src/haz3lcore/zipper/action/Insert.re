@@ -287,13 +287,11 @@ let has_multishard_right_sibling = (z: t): bool =>
 let sibling_appendability = (char: string, z: t): appendability =>
   switch (neighbor_tokens(z)) {
   | (Some(t), _)
-      when
-        Token.is_potential_token(Token.append(t, char))
-        && !parens_edge_case(char, z) =>
+      when Token.lex_as_one(t, char) && !parens_edge_case(char, z) =>
     Some((Left, Token.append(t, char)))
   | (_, Some(t))
       when
-        Token.is_potential_token(Token.append(char, t))
+        Token.lex_as_one(char, t)
         && !parens_edge_case(char, z)
         && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
@@ -390,7 +388,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
   | (Some(l), Some(r))
       when
-        Token.is_potential_token(Token.append(l, r))
+        Token.lex_as_one(l, r)
         && z.caret == Outer
         && !has_multishard_right_sibling(z) =>
     Some((l, r))

@@ -77,6 +77,8 @@ let is_potential_operand: string => bool;
 let is_potential_operator: string => bool;
 let begins_with_potential_operator: string => bool;
 let is_potential_token: string => bool;
+/* Whether two tokens with nothing between them read as a single one. */
+let lex_as_one: (t, t) => bool;
 let is_int: string => bool;
 let is_float: string => bool;
 let is_livelit: string => bool;
