@@ -495,21 +495,41 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
         let* local = CodeEditable.Update.update(~settings, a, local);
         (with_pane(~s, local), put(~whole, id, local));
       };
-      /* The hidden braces are outside the editable range. Check on
-         the module, since a member edge can be well inside it. */
+      /* A suggestion is cleared before deletion and therefore does
+         not protect a hidden brace. Check the actual module, since a
+         member edge may be well inside it. */
       let at_brace = d =>
-        Option.exists(
+        Option.bind(
           s.zoom,
           ~f=body => {
             let w = was_active ? whole : put(id, local);
-            Option.exists(
-              Program.within(body, w.editor.editor.state.zipper),
-              ~f=((z, _)) =>
-              Selection.is_empty(z.selection)
-              && Option.is_none(Move.by_char(d, z))
-            );
+            let state = w.editor.editor.state;
+            let zipper = Buffer.buffer_clear(state.zipper);
+            let blocked =
+              Option.exists(Program.within(body, zipper), ~f=((z, _)) =>
+                Selection.is_empty(z.selection)
+                && Option.is_none(Move.by_char(d, z))
+              );
+            blocked
+              ? Some(
+                  moved(
+                    w,
+                    {
+                      ...state,
+                      zipper,
+                    },
+                  ),
+                )
+              : None;
           },
         );
+      let protected =
+        switch (a) {
+        | Perform(Destruct(Local(d, _))) => at_brace(d)
+        /* Cut with an empty selection is also Backspace. */
+        | Perform(Cut) => at_brace(Left)
+        | _ => None
+        };
       /* Here has resolved the active pane, including any previous keys
          since the last draw. */
       let handoff =
@@ -524,16 +544,13 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
            The exhaustive match below handles every other action directly. */
         | _ => None
         };
-      switch (handoff) {
-      | Some(`Escape(d)) => leave(id, d, None, stay)
-      | Some(`Action(action)) =>
+      switch (protected, handoff) {
+      | (Some(w), _) => return_quiet((s, w))
+      | (None, Some(`Escape(d))) => leave(id, d, None, stay)
+      | (None, Some(`Action(action))) =>
         dispatch(~settings, In(id, action), s, whole)
-      | None =>
+      | (None, None) =>
         switch (a) {
-        | Perform(Destruct(Local(d, _))) when at_brace(d) => stay()
-        /* Cut with an empty selection is also Backspace. */
-        | Perform(Cut) when at_brace(Left) => stay()
-
         | Perform(Move(Vertical(v, ByChar)))
             when Selection.is_empty(local.editor.state.zipper.selection) =>
           let measured = local.editor.syntax.measured;

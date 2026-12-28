@@ -1149,56 +1149,6 @@ let leave_and_reload = () =>
     FocusEffect.scheduled := None;
   });
 
-/* Inserting a closer between members can move the following members
-   out of the module. Continue typing wherever the caret ends up. */
-let closer =
-  QuickAndSlow.law(
-    ~quick=1,
-    ~count=60,
-    "a closer typed in a zoom has the same effect as in the program",
-    QCheck.(pair(bool, triple(int_bound(6), int_bound(6), int_bound(8)))),
-    ((mod_root, (before, after, digit))) => {
-      let root = mod_root ? Sort.Mod : Exp;
-      let (src, move, edits) =
-        Test_RoundtripFuzz.stray_closer(
-          ~zoom=true,
-          ~root,
-          ~closer="}",
-          (before, after + 1, digit, false),
-        );
-      with_slide(
-        ~root,
-        src,
-        (step, m, rows) => {
-          let body = Option.value_exn(List.hd_exn(rows).body);
-          let z = step(m, act(Zoom(body)));
-          let global = (m, a) =>
-            step(m, Page.Update.Globals(ActiveEditor(a)));
-          let local = (m, a) =>
-            switch (List.hd(stack(m).ids)) {
-            | None => global(m, a)
-            | Some(id) => step(m, act(In(id, Perform(a))))
-            };
-          let at = local(z, move);
-          let site = m =>
-            U.scratchpad_of(m).editor.editor.editor.state.zipper;
-          let whole = global(m, move);
-          if (!Poly.equal(site(at), site(whole))) {
-            QCheck.Test.fail_report("caret moved in " ++ src);
-          };
-          let expected = U.text_of(List.fold(edits, ~init=whole, ~f=global));
-          let actual = U.text_of(List.fold(edits, ~init=at, ~f=local));
-          if (String.equal(expected, U.text_of(m))
-              || !String.equal(expected, actual)) {
-            QCheck.Test.fail_report(
-              src ++ "\nwhole\n" ++ expected ++ "\nzoomed\n" ++ actual,
-            );
-          };
-        },
-      );
-      true;
-    },
-  );
 let inside = (body, m) => Option.exists(stack(m).zoom, ~f=Id.equal(body));
 let selected = (step, m, a) =>
   step(m, act(In(List.hd_exn(stack(m).ids), Perform(a))));
@@ -1223,6 +1173,45 @@ let edges = () =>
     };
     test(zoom);
     test(step(zoom, act(Open(List.hd_exn(entry.children).id))));
+  });
+
+/* Dismissing an assistant offer does not select a hidden brace. */
+let edge_offer = action =>
+  with_slide("module M = {1} in 0", (step, m, rows) => {
+    let md = List.hd_exn(rows);
+    let body = Option.value_exn(md.body);
+    let zoomed = step(m, act(Zoom(body)));
+    let protect = at => {
+      let at =
+        switch (action) {
+        | Action.Destruct(Local(Right, _)) => selected(step, at, Move(End))
+        | _ => selected(step, at, Move(Start))
+        };
+      let offered = selected(step, at, Buffer(Set(LLM("7"))));
+      check(
+        bool,
+        "assistant offer",
+        true,
+        Selection.non_empty_parsed_buffer(zipper(offered).selection),
+      );
+      let result = selected(step, offered, action);
+      check(
+        string,
+        "hidden brace preserved",
+        U.text_of(m),
+        U.text_of(result),
+      );
+      check(
+        bool,
+        "offer dismissed at the same site",
+        true,
+        Poly.equal(site(at), site(result))
+        && !Selection.is_buffer(zipper(result).selection),
+      );
+      check(bool, "kept zoom", true, inside(body, result));
+    };
+    protect(zoomed);
+    protect(step(zoomed, act(Open(List.hd_exn(md.children).id))));
   });
 
 let unfinished = () =>
@@ -1328,10 +1317,280 @@ let check_scope = (body, m) => {
   | None => QCheck.Test.fail_report("cut disagrees with the measured brace")
   };
 };
-let zoom_law =
+/* A selection and an offer can have the same displayed text.
+   Both its kind and the position of the other end matter on the next key. */
+let edit_site = m => (
+  site(m),
+  zipper(m).selection.mode,
+  Zipper.selection_anchor_point(
+    editor(m).editor.syntax.measured,
+    zipper(m),
+  ),
+);
+
+/* Inserting a closer between members can move the following members
+   out of the module. Continue typing wherever the caret ends up. */
+let closer =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=60,
+    "a closer typed in a zoom has the same effect as in the program",
+    QCheck.(pair(bool, triple(int_bound(6), int_bound(6), int_bound(8)))),
+    ((mod_root, (before, after, digit))) => {
+      let root = mod_root ? Sort.Mod : Exp;
+      let (src, move, edits) =
+        Test_RoundtripFuzz.stray_closer(
+          ~zoom=true,
+          ~root,
+          ~closer="}",
+          (before, after + 1, digit, false),
+        );
+      with_slide(
+        ~root,
+        src,
+        (step, m, rows) => {
+          let body = Option.value_exn(List.hd_exn(rows).body);
+          let z = step(m, act(Zoom(body)));
+          let global = (m, a) =>
+            step(m, Page.Update.Globals(ActiveEditor(a)));
+          let local = (m, a) =>
+            switch (List.hd(stack(m).ids)) {
+            | None => global(m, a)
+            | Some(id) => step(m, act(In(id, Perform(a))))
+            };
+          let at = local(z, move);
+          let whole = global(m, move);
+          if (!Poly.equal(zipper(at), zipper(whole))) {
+            QCheck.Test.fail_report("caret moved in " ++ src);
+          };
+          let (_, result) =
+            List.fold(
+              edits,
+              ~init=(at, whole),
+              ~f=((here, there), a) => {
+                let actual = local(here, a);
+                let expected = global(there, a);
+                if (!Poly.equal(edit_site(actual), edit_site(expected))) {
+                  QCheck.Test.fail_reportf(
+                    "after %s in %s, expected %s and got %s",
+                    Action.show(a),
+                    U.text_of(here),
+                    U.text_of(expected),
+                    U.text_of(actual),
+                  );
+                };
+                if (inside(body, here)) {
+                  check_scope(body, actual);
+                };
+                (actual, expected);
+              },
+            );
+          if (String.equal(U.text_of(result), U.text_of(m))) {
+            QCheck.Test.fail_report("no closer inserted in " ++ src);
+          };
+        },
+      );
+      true;
+    },
+  );
+
+/* A zoom starts on the implementation brace, even with a signature.
+   Only an incomplete brace at that position may lack the button. */
+let zoom_body = (m, opening, entry: Outline.entry) => {
+  let syntax = editor(m).editor.syntax;
+  let starts = id =>
+    Option.exists(Measured.find_opt_by_id(id, syntax.measured), ~f=span =>
+      Poly.equal(span.origin, opening)
+    );
+  let missing = List.exists(syntax.missing_shards, ~f=t => starts(t.id));
+  switch (entry.body) {
+  | Some(id) when !missing && starts(id) => Some(id)
+  | None when missing => None
+  | _ =>
+    QCheck.Test.fail_report(
+      "wrong or missing module brace in " ++ U.text_of(m),
+    )
+  };
+};
+
+/* Selection in the module reaches both hidden delimiters and excludes them. */
+let selected_body = (body, before, after) => {
+  let measured = editor(before).editor.syntax.measured;
+  let span = Option.value_exn(Measured.find_opt_by_id(body, measured));
+  let start = {
+    ...span.origin,
+    col: span.origin.col + 1,
+  };
+  let stop = {
+    ...span.last,
+    col: span.last.col - 1,
+  };
+  let (_, focus, _) = site(after);
+  let anchor =
+    Zipper.selection_anchor_point(
+      editor(after).editor.syntax.measured,
+      zipper(after),
+    )
+    |> Option.value(~default=focus);
+  if (!String.equal(U.text_of(before), U.text_of(after))
+      || !(
+           Poly.equal((anchor, focus), (start, stop))
+           || Poly.equal((anchor, focus), (stop, start))
+         )) {
+    QCheck.Test.fail_reportf(
+      "Select All in %s chose %d,%d to %d,%d, expected %d,%d to %d,%d",
+      U.text_of(before),
+      anchor.row,
+      anchor.col,
+      focus.row,
+      focus.col,
+      start.row,
+      start.col,
+      stop.row,
+      stop.col,
+    );
+  };
+};
+
+/* A bare deletion stops if its first character would cross a brace. */
+let hidden_edge = (body, m, a: Action.t) => {
+  let z = zipper(m);
+  let edge = d =>
+    Selection.is_empty(z.selection)
+    && !Option.exists(Move.by_char(d, z), ~f=encloses(body, m));
+  switch (a) {
+  | Destruct(Local(d, _)) => edge(d)
+  | Cut => edge(Left)
+  | _ => false
+  };
+};
+
+/* Sample text operations. A movement alone has no text operation,
+   so type at the chosen site instead. */
+let zoom_edits = (n, ns) =>
+  switch (n mod 6) {
+  | 1 => [Action.Destruct(Local(Left, ByChar))]
+  | 2 => [Action.Destruct(Local(Right, ByChar))]
+  | 3 => [Action.Select(All), Destruct(Local(Left, ByChar)), Insert("1")]
+  | _ =>
+    List.concat_map(
+      ns,
+      ~f=i => {
+        let edits =
+          List.filter(
+            F.wide_edit(i),
+            ~f=
+              fun
+              | Action.Insert(_)
+              | Paste(_)
+              | Destruct(_)
+              | Cut => true
+              | _ => false,
+          );
+        List.is_empty(edits) ? [Action.Insert("7")] : edits;
+      },
+    )
+  };
+
+let zoom_law = {
+  let entered = QuickAndSlow.aim(~minimum=1, "checked implementations");
+  let incomplete = QuickAndSlow.aim("incomplete braces");
+  let protected = QuickAndSlow.aim("protected edges");
+  let compared = QuickAndSlow.aim(~minimum=1, "whole edits");
+  let selected_all = QuickAndSlow.aim("body selections");
+  let outside = QuickAndSlow.aim("edits after leaving");
+  let refused = QuickAndSlow.aim("paired refusals");
+
+  let apply = (initial, a: Action.t, f) =>
+    try((f(), None)) {
+    | Action.Failure.Exception(e) =>
+      switch (a, e) {
+      | (Destruct(_) | Cut, Cant_destruct) => (initial, Some(e))
+      | (Paste(t), CantPaste)
+      | (Insert(t), Cant_insert)
+          when
+            String.contains(t, '\n')
+            && Zipper.within_string_or_label(zipper(initial))
+            && !ProjectorPerform.can_newline_in_string(zipper(initial)) => (
+          initial,
+          Some(e),
+        )
+      | _ =>
+        QCheck.Test.fail_report(
+          Action.show(a) ++ " refused " ++ Action.Failure.show(e),
+        )
+      }
+    };
+  let whole = (step, m, a) =>
+    step(m, Page.Update.Globals(ActiveEditor(a)));
+
+  /* A text operation must give the same selection, goal and refusal. */
+  let compare = (step, m, control, a, actual, left) => {
+    let zoomed = Option.is_some(stack(m).zoom);
+    let (expected, right) = apply(control, a, () => whole(step, control, a));
+    if (!Option.equal(Action.Failure.equal, left, right)
+        || !Poly.equal(edit_site(actual), edit_site(expected))) {
+      QCheck.Test.fail_reportf(
+        "%s in %s gives %s instead of %s",
+        Action.show(a),
+        U.text_of(m),
+        U.text_of(actual),
+        U.text_of(expected),
+      );
+    };
+    if (Option.is_some(left)) {
+      QuickAndSlow.reach(refused);
+    };
+    if (!zoomed) {
+      QuickAndSlow.reach(outside);
+    };
+    QuickAndSlow.reach(compared);
+    expected;
+  };
+
+  /* The first escaping edit and every later edit still reach the program. */
+  let edit = (step, body, (m, control), a: Action.t) => {
+    let zoomed = inside(body, m);
+    let (actual, left) =
+      apply(m, a, () => zoomed ? selected(step, m, a) : whole(step, m, a));
+    let expected =
+      switch (a) {
+      | Select(All) when zoomed =>
+        selected_body(body, m, actual);
+        QuickAndSlow.reach(selected_all);
+        /* The whole editor's Select All would include both braces.
+           Resume the control at the independently checked range. */
+        step(actual, act(ZoomOut));
+      | _ when zoomed && hidden_edge(body, m, a) =>
+        if (Option.is_some(left) || !Poly.equal(zipper(m), zipper(actual))) {
+          QCheck.Test.fail_report(
+            "crossed hidden brace in " ++ U.text_of(m),
+          );
+        };
+        QuickAndSlow.reach(protected);
+        control;
+      | _ => compare(step, m, control, a, actual, left)
+      };
+    if (zoomed) {
+      check_scope(body, actual);
+    };
+    (actual, expected);
+  };
+
+  /* Enter the measured implementation, select exactly the body, and
+     compare each edit with the program unless it reaches a hidden brace. */
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
+    ~aims=[
+      entered,
+      incomplete,
+      protected,
+      selected_all,
+      compared,
+      outside,
+      refused,
+    ],
     "a zoom follows the caret inside the measured braces and edits the whole program",
     QCheck.(pair(bool, F.edits_of(F.item_programs(~root=Mod)))),
     ((mod_root, (i, n, ns))) => {
@@ -1349,27 +1608,22 @@ let zoom_law =
       /* The signature has its own pair of braces. Zoom must enter the
          implementation, also when this module is itself a member. */
       let signature = i mod 2 == 0 ? " : { let x : Int }" : "";
-      let module_ = "module M" ++ signature ++ " = {" ++ text ++ "}";
-      let head = nested ? "module Outer = {" ++ module_ ++ "}" : module_;
+      let prefix =
+        (nested ? "module Outer = {" : "") ++ "module M" ++ signature ++ " = ";
+      let opening = Util.Point.mk(~row=0, ~col=String.length(prefix));
+      let head = prefix ++ "{" ++ text ++ (nested ? "}}" : "}");
       let src = head ++ (mod_root ? "; 2" : " in 2");
       with_slide(
         ~root,
         ~typed=true,
         src,
         (step, m, rows) => {
-          let step = (m, a) =>
-            try(step(m, a)) {
-            | Action.Failure.Exception(_) => m
-            };
           let outer = List.hd_exn(rows);
           let entry = nested ? List.hd_exn(outer.children) : outer;
-          switch (entry.body) {
-          | None =>
-            /* An unfinished member can take the closing brace itself. */
-            if (n mod 6 < 3) {
-              QCheck.Test.fail_report("no module in " ++ src);
-            }
+          switch (zoom_body(m, opening, entry)) {
+          | None => QuickAndSlow.reach(incomplete)
           | Some(body) =>
+            QuickAndSlow.reach(entered);
             let zoom = step(m, act(Zoom(body)));
             if (!inside(body, zoom)) {
               QCheck.Test.fail_report("could not enter " ++ src);
@@ -1394,73 +1648,11 @@ let zoom_law =
                 )
               };
             check_scope(body, at);
-            let actions =
-              switch (n mod 6) {
-              | 1 => [Action.Destruct(Local(Left, ByChar))]
-              | 2 => [Action.Destruct(Local(Right, ByChar))]
-              | 3 => [
-                  Action.Select(All),
-                  Destruct(Local(Left, ByChar)),
-                  Insert("1"),
-                ]
-              /* Only edits, since a move or selection in the module has its own edges. */
-              | _ =>
-                List.concat_map(ns, ~f=F.wide_edit)
-                |> List.filter(
-                     ~f=
-                       fun
-                       | Action.Insert(_)
-                       | Paste(_)
-                       | Destruct(_)
-                       | Cut => true
-                       /* Non-text actions depend on the local selection and focus. */
-                       | _ => false,
-                   )
-              };
-            List.fold(actions, ~init=at, ~f=(m, a) =>
-              if (!inside(body, m)) {
-                m;
-              } else {
-                let z = zipper(m);
-                let edge = d =>
-                  Selection.is_empty(z.selection)
-                  && !
-                       Option.exists(
-                         Move.by_char(d, z),
-                         ~f=encloses(body, m),
-                       );
-                let blocked =
-                  switch (a) {
-                  | Destruct(Local(d, _)) => edge(d)
-                  | Cut => edge(Left)
-                  /* Other actions, including select all, are handled normally. */
-                  | _ => false
-                  };
-                let actual = selected(step, m, a);
-                switch (a) {
-                | Select(_) => ()
-                /* The same range in the whole editor sees both neighbours. */
-                | _ =>
-                  let expected =
-                    blocked
-                      ? m
-                      : step(
-                          step(m, act(ZoomOut)),
-                          Globals(ActiveEditor(a)),
-                        );
-                  if (!Poly.equal(site(actual), site(expected))) {
-                    QCheck.Test.fail_reportf(
-                      "%s in %s: %s instead of %s",
-                      Action.show(a),
-                      src,
-                      U.text_of(actual),
-                      U.text_of(expected),
-                    );
-                  };
-                };
-                check_scope(body, actual);
-                actual;
-              }
+            List.fold(
+              zoom_edits(n, ns),
+              ~init=(at, step(at, act(ZoomOut))),
+              ~f=(pair, a) =>
+              edit(step, body, pair, a)
             )
             |> ignore;
           };
@@ -1469,17 +1661,57 @@ let zoom_law =
       true;
     },
   );
+};
 
-/* Choose a caret by walking the whole zipper backwards. A closing
-   brace, an incomplete head and an empty body are all possible. */
-let within_law =
+/* The two known module bodies have distinct, literal boundaries.
+   A cut at either boundary or inside must give exactly the written
+   contents, and never include the other body. */
+let check_bodies = (~root, n) => {
+  let src = F.two_modules(~root);
+  let z = CorpusUtil.typed_zipper(~root, src);
+  let measured = CachedSyntax.init(~root, z).measured;
+  let rows = Outline.build(~root, Outline.create(), Zipper.zip(z));
+  let body = i => Option.value_exn(List.nth_exn(rows, i).body);
+  let a = body(1);
+  let b = body(2);
+  let try_at = (here, there, start, stop) => {
+    let col = start + 1 + n mod (stop - start);
+    let goal = Util.Point.mk(~row=0, ~col);
+    let at = Option.value_exn(Move.to_point(~measured, ~goal, z));
+    let text = String.sub(src, ~pos=start + 1, ~len=stop - start - 1);
+    switch (Program.within(here, at), Program.within(there, at)) {
+    | (Some((inner, put)), None)
+        when
+          Poly.equal(Zipper.Caret.point(measured, at), goal)
+          && Poly.equal(put(inner), at)
+          && String.equal(Printer.of_segment(Zipper.zip(inner)), text) =>
+      ()
+    | _ =>
+      QCheck.Test.fail_reportf(
+        "expected only [%s] at column %d of %s",
+        text,
+        col,
+        src,
+      )
+    };
+  };
+  try_at(a, b, String.index_exn(src, '{'), String.index_exn(src, '}'));
+  try_at(b, a, String.rindex_exn(src, '{'), String.rindex_exn(src, '}'));
+};
+
+/* Check membership and put-back on each draw, then visit every
+   enclosing module at a second caret in the varied corpus. */
+let within_law = {
+  let corpus_cuts = QuickAndSlow.aim("further enclosing modules");
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
     ~count=150,
-    "within and put preserve the zipper of each enclosing module",
+    ~aims=[corpus_cuts],
+    "within recovers each body alone and put restores the whole zipper",
     QCheck.(triple(bool, int_bound(80), int_bound(24))),
     ((mod_root, i, n)) => {
       let root = mod_root ? Sort.Mod : Exp;
+      check_bodies(~root, n);
       let corpus = F.item_programs(~root);
       let src = corpus[i mod Array.length(corpus)];
       let z = CorpusUtil.typed_zipper(~root, src);
@@ -1488,6 +1720,7 @@ let within_law =
         if (Option.is_some(
               ItemSpans.module_body(Tile(Ancestor.zip([], a))),
             )) {
+          QuickAndSlow.reach(corpus_cuts);
           switch (Program.within(a.id, caret)) {
           | Some((inner, put)) when Poly.equal(put(inner), caret) => ()
           | Some(_)
@@ -1498,6 +1731,7 @@ let within_law =
       true;
     },
   );
+};
 
 /* The page as last drawn. Its listeners stay as they are while [m] goes
    on, as between two frames: [press] a key on one of them. */
@@ -2694,6 +2928,15 @@ let tests = (
     ),
     test_case("zoom leaves an unfinished suffix alone", `Quick, () =>
       leave_offer(true)
+    ),
+    test_case("Backspace at the brace with an offer", `Quick, () =>
+      edge_offer(Destruct(Local(Left, ByChar)))
+    ),
+    test_case("Delete at the brace with an offer", `Quick, () =>
+      edge_offer(Destruct(Local(Right, ByChar)))
+    ),
+    test_case("Cut at the brace with an offer", `Quick, () =>
+      edge_offer(Cut)
     ),
     test_case("a cell starts halfway along the line", `Quick, shared_line),
     test_case("duplicate reveals the continuation", `Quick, () =>
