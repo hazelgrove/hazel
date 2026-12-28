@@ -507,7 +507,7 @@ and sumtype = list(sumterm)
 
 and pat =
   | ParenPat(pat)
-  | AscPat(pat, typ)
+  | [@weight 8] AscPat(pat, typ)
   | EmptyHolePat
   /* Not generated, like `BinHoleTPat`. */
   | [@weight 0] BinHolePat([@gen not_generated] pat, [@gen not_generated] pat) /* concave grout (the `⧖` marker) */
@@ -573,7 +573,9 @@ and exp =
       ]
       list(exp),
     )
-  | BinExp(exp, bin_op, exp)
+  /* A binary expression draws a family and then one of up to eleven
+     operators. Give those choices room in shallow samples too. */
+  | [@weight 9] BinExp(exp, bin_op, exp)
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
@@ -647,14 +649,15 @@ and mod_item =
   | ModItemLet(pat, exp)
   | ModItemType(tpat, typ)
   | ModItemExp(exp)
-  | ModItemModule(mpat, exp)
+  /* The annotation on a nested module needs both this and AscMPat. */
+  | [@weight 4] ModItemModule(mpat, exp)
 
 /* A module binder, MakeTerm's MPat sort. */
 and mpat =
   | InvalidMPat([@gen gen_invalid_token] string)
   | EmptyHoleMPat
   | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
-  | AscMPat(mpat, typ)
+  | [@weight 8] AscMPat(mpat, typ)
 
 and sig_item =
   | SigItemLet(pat)
@@ -676,6 +679,15 @@ let gen_full =
     with_ppx_size(size, st => tree(fuel, st));
 };
 let gen_typ_full = gen_full(gen_typ_sized);
+let gen_pat_full = gen_full(gen_pat_sized);
+/* Exercise both sorts of item without spending the first level of
+   fuel reaching the enclosing module or signature. */
+let gen_module_member =
+  gen_full(n =>
+    QCheck.Gen.map(item => Module([item]), gen_mod_item_sized(n))
+  );
+let gen_signature_member =
+  gen_full(n => QCheck.Gen.map(item => Sig([item]), gen_sig_item_sized(n)));
 /* A closing angle immediately before a dot or equals can become a
    comparison. Draw the pair together, including in shallow programs. */
 let after_angle = (~allow_sum=true, name, label) => {
@@ -700,10 +712,20 @@ let after_angle = (~allow_sum=true, name, label) => {
 };
 let gen_exp_mixed = after_angle => {
   let all = gen_full(gen_exp_sized);
+  /* Through an arbitrary expression the signature spends its fuel
+     before a binder can draw its annotation. Start at the item. */
+  let signature = {
+    open QCheck.Gen;
+    let* x = Var.gen;
+    let+ t = gen_signature_member(~size=2, ~fuel=2, ());
+    Asc(Var(x), t);
+  };
   (~size=?, ~fuel=?, ()) =>
     QCheck.Gen.oneof_weighted([
-      (12, all(~size?, ~fuel?, ())),
+      (10, all(~size?, ~fuel?, ())),
       (1, after_angle(Var.gen, Label.gen)),
+      (2, signature),
+      (2, gen_module_member(~size=2, ~fuel=2, ())),
     ]);
 };
 

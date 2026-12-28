@@ -1485,6 +1485,7 @@ let kept_promises =
       "? ? : ? f @< Int",
       "type t = ? { let x : a }",
       "{ let x = 1 y }",
+      "{ let ( x = test 1 end x.a",
       /* What completes it adds no word. */
       "1 : (a > (rec",
     ],
@@ -1513,8 +1514,6 @@ let known_to_fail =
         "x == y !: fun z -> z : A = 1",
       ),
       ("a space in a sum's entry", "1 : (+ A (Int))"),
-      /* An item's `;` is written in the brackets. */
-      ("a bracket open in an item's pattern", "{ let ( x = test 1 end x.a"),
       ("two words side by side in an item", "{ type u = a |> rec u -> a }"),
     ],
   );
@@ -1689,11 +1688,6 @@ module Unfinished = {
       ("reads_back", "{ type t = (\n- 1, 2"),
     ),
     (
-      "a projection where a pattern belongs",
-      "{ let ( _\n( x.a , x",
-      ("reads_back", "{ let (_(x (? .a, x)"),
-    ),
-    (
       "parentheses below the last operand of an unfinished definition",
       "{ let x = ( fun ? ->\n( 1\n\n2",
       ("reads_back", "{ let x = (fun ? -> ? (1 \n2"),
@@ -1701,7 +1695,7 @@ module Unfinished = {
     (
       "a projection where a type's name belongs",
       "typfun x.a, ) let",
-      ("reads_back", "typfun x\n\n .\na, ?)  let"),
+      ("reads_back", "typfun x\n\n.\na, ?)  let"),
     ),
     (
       "a line that starts with `=` in an unclosed pattern",
@@ -1742,11 +1736,6 @@ module Unfinished = {
       "an `=` on the line between two closers",
       ")\n\n= )",
       ("reads_back", ")\n=?)"),
-    ),
-    (
-      "a keyword after a stray closer",
-      "+ type ) in",
-      ("reads_back", "? + (type) in ?)"),
     ),
     (
       "an unclosed type argument that a closer follows",

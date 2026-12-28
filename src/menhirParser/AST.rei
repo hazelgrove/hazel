@@ -248,10 +248,16 @@ let ppx_size_budget: ref(int);
    needs an element, such as a sum type or a `case`, still gets it. `fuel`
    halves at each level: with 2 there are two, and the first draw does not take
    a second. */
+let gen_pat_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(pat);
 let gen_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
 let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
 let gen_item_exp_full:
   (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+/* A module and a signature with one member each. */
+let gen_module_member:
+  (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+let gen_signature_member:
+  (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
 let arb_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(typ);
 let arb_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(exp);
 /* Small programs of forms that arb_exp_full has too rarely for a law to meet

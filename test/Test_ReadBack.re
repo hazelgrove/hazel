@@ -262,6 +262,17 @@ let side_by_side_as_apart = (pieces: list(string)): bool => {
   Printed.equal.exp(term(joined), term(apart)) && String.equal(shown, text);
 };
 
+/* The program is the same however the print breaks its lines. */
+let keeps_its_grouping = (typed: string): unit => {
+  let term = Option.value_exn(Typed.read(typed));
+  check(
+    bool,
+    typed,
+    true,
+    check_prints(~typed, prints(term)) && same_term_over_lines(term),
+  );
+};
+
 let invalid_input_tests = (
   "ReadBack: invalid input",
   [
@@ -1193,6 +1204,57 @@ let invalid_input_tests = (
             same_term_over_lines(term),
           );
         },
+      )
+    ),
+    test_case("Unfinished programs keep their grouping", `Quick, () =>
+      List.iter(
+        [
+          /* The next line stays apart from an unfinished item. */
+          "x : w {type\n(?) Void",
+          "() w : {module\nx : ()",
+          "1 * let x = 2 ) in 3",
+          "1 * let ) = 2",
+          "1 * if x ) then 1 else 2",
+          "1 * fun ) -> 1",
+          "1 * let x = 2 )\nz",
+          "1 * module M = 2 )\nz",
+          "1 * type T = Int )\nz",
+          "!let x = true )\nz",
+          "{ let q = let f = | x => 1 ) }",
+          "(module ? = x y, x",
+          "module x y,",
+          "(type t = x y, x",
+          "(use Int x, y",
+          "(debug x y, x",
+          "if f\n1, 2\nelse 3",
+          "hint f\n1, 2\nend",
+          "type T\nInt, Bool\nin 1",
+          "let f\n1, 2\nin 3",
+          "(theorem x = x y, x",
+          "{module ? \"a\" \"b\"",
+          "{module x \"a\" \"b\"",
+          "(x zz@<Int>\n==. x",
+          "(() zz@<()>\n==. ()",
+          "type y = (rec a () () in 1",
+          /* The items of a signature keep their pieces. */
+          {|x:{module x:"s"(x)}|},
+          "x:{type t; let x : Int}",
+          "x:{module M y x : Int}",
+          "x:{module === x : ?}",
+          "x:{proof_of 1 end; let y : Int}",
+          "x:{rec a -> {let a = 1}}",
+          "x:{let x poly; let y : Int}",
+          "x:{module _ : Int ()}",
+          "x:{module $_$ : Int () ()}",
+          "x:{module M : Int () ()}",
+          "x:{module x $_$ : (x=Int)}",
+          "x:{module M rec a -> b}",
+          "x:{module x !}",
+          "x:{let x !}",
+          "x:{type t=x !}",
+          {|let x : { let a : Int  1 * "a" } = {} in x|},
+        ],
+        ~f=keeps_its_grouping,
       )
     ),
     ...typed_invalid_forms,

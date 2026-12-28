@@ -886,18 +886,44 @@ let is_hole_label = (t: string) =>
   || Token.is_concave_hole_marker(t)
   || Token.is_llm_hole(t);
 
-/* Whether a form of several delimiters is one of `guest` and not of `host`.
+/* Whether a form is one of `guest` and not of `host`. It has several delimiters.
    Forms with a mold at both (parens, lists) are read where they stand. */
 let is_head_of = (~guest: Sort.t, ~host: Sort.t, h: head): bool =>
   switch (h) {
   | F(f) =>
     let label = Form.label_of(f);
+    let candidates = Form.base_candidates(label);
     let has_mold = sort =>
-      List.exists(
-        Form.base_candidates(label), ~f=((_, m): (Form.t, Mold.t)) =>
+      List.exists(candidates, ~f=((_, m): (Form.t, Mold.t)) =>
         m.out == sort
       );
-    List.length(label) >= 2 && has_mold(guest) && !has_mold(host);
+    /* An operator of expressions only, such as `!`, is one among the items of
+       a signature too: they are split, and it would lose its operand. One that
+       other syntax shares (a comma, the plus of a sum) stays in the hole. */
+    let is_operator =
+      Sort.equal(guest, Exp)
+      && Sort.equal(host, Sig)
+      && (
+        switch (f) {
+        | Compound(_) =>
+          List.exists(candidates, ~f=((form, m): (Form.t, Mold.t)) =>
+            form == f
+            && m.out == guest
+            && (Mold.is_prefix_op(m) || Mold.is_infix_op(m))
+          )
+          && List.for_all(candidates, ~f=((form, m): (Form.t, Mold.t)) =>
+               form != f
+               || Mold.is_prefix_op(m)
+               || m.out == Exp
+               || Sort.is_drv(m.out)
+             )
+        | Tok(_)
+        | TokInfix(_) => false
+        }
+      );
+    (List.length(label) >= 2 || is_operator)
+    && has_mold(guest)
+    && !has_mold(host);
   | ProjWrap
   | Sec => false
   };
@@ -2346,6 +2372,14 @@ and sig_term: unsorted => TermBase.Sig.term = {
       Sig.hole(kids_of_unsorted(tm));
     };
   fun
+  /* A unit or an empty call after a declaration is an expression, before and
+     after the print writes a `;` between the two. */
+  | (
+      Op(([(_, (F(f), []))], [])) |
+      Post(Exp(_), ([(_, (F(f), []))], []))
+    ) as tm
+      when is_empty_tuple_form(f) =>
+    ret(MultiHole([Exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>

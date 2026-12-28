@@ -447,14 +447,23 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
   found^;
 };
 
-/* Every program has the print_properties. The quick run draws most from the
-   rare forms. */
+let rare_or = (rare, others) =>
+  QCheck.oneof_weighted([
+    (rare, AST.arb_exp_rare_forms),
+    (10 - rare, others),
+  ]);
+/* Test_Grammar replays the quick sample: with those of Test_Printed it has
+   every form at the seed of CI. The stream is split off for that: which one has
+   the rarest operators is chance. */
+let quick_count = 90;
+let quick_cases = {
+  let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
+  let split = Fn.apply_n_times(~n=7, Stdlib.Random.State.split);
+  QCheck.set_gen(state => cases.gen(split(state)), cases);
+};
+
+/* Every program has the print_properties. */
 let printed_programs_read_back = {
-  let rare_or = (rare, others) =>
-    QCheck.oneof_weighted([
-      (rare, QCheck_Util.core_exps(AST.arb_exp_rare_forms)),
-      (10 - rare, others),
-    ]);
   let given_up = QuickAndSlow.aim("left to the editor");
   let aims =
     QuickAndSlow.[
@@ -464,12 +473,12 @@ let printed_programs_read_back = {
       (FieldNoName, aim(~minimum=30, "with a field that is no name")),
     ];
   QuickAndSlow.law(
-    ~quick=25,
-    ~slow_cases=rare_or(1, QCheck_Util.arb_exp_full()),
+    ~quick=quick_count,
+    ~slow_cases=QCheck_Util.core_exps(rare_or(1, AST.arb_exp_full())),
     ~count=1000,
     ~aims=[given_up, ...List.map(aims, ~f=snd)],
     "Printed programs read back, alike in both parsers",
-    rare_or(8, QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ())),
+    QCheck_Util.core_exps(quick_cases),
     program => {
       let program = unmark_fields(program);
       let printed = print_and_read(program);
@@ -2807,6 +2816,23 @@ let singleton_tests =
     singleton_entry,
   );
 
+/* The conversion of a Menhir signature keeps the type of each kind of member:
+   a type converts inside a signature as it converts alone. (The print laws
+   convert before they print, so a lost type is lost on both their sides.) */
+let signature_keeps_member_types = (t: AST.typ): bool => {
+  let members = t =>
+    AST.(
+      Sig([
+        SigItemLet(AscPat(VarPat("x"), t)),
+        SigItemType(VarTPat("T"), t),
+        SigItemModule(AscMPat(VarMPat("M"), t)),
+      ])
+    );
+  /* Alone or not, conversion may change a type's form, as of a lone `_`. */
+  let convert = t => Conversion.Typ.(of_core(of_menhir_ast(t)));
+  AST.equal_typ(convert(members(t)), members(convert(t)));
+};
+
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
   let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
@@ -3476,7 +3502,15 @@ let shrink_and_convert_group = {
           )
         )
       ),
-    ],
+    ]
+    @ QuickAndSlow.law(
+        ~quick=20,
+        ~count=200,
+        ~slow_cases=AST.arb_typ_full(),
+        "A signature keeps its members' types through conversion",
+        AST.arb_typ_full(~fuel=2, ~size=5, ()),
+        signature_keeps_member_types,
+      ),
   );
 };
 

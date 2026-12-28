@@ -5651,27 +5651,71 @@ let rec strip_synthesized_shards =
     };
   /* Whether a piece, once the delimiters that its term lacks are out, lacks its
      first or last one, or leaves such a piece outside of those that it has.
-     [is_item]: it stands where an item of a module can (see is_unclosed). */
+     [is_item]: it stands where an item of a module can (see is_unclosed).
+     A closing bracket without its opening one, right inside of a form, closes
+     what is around the form: `1 * fun ) -> 1`. */
+  let lacks_start = (p: Piece.t): bool =>
+    switch (p) {
+    | Tile(t) =>
+      switch (Id.Map.find(masks, t.id)) {
+      | Some({ present: [first, ..._], _ }) => first > 0
+      | Some({ present: [], _ })
+      | None => false
+      }
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
   let rec lacks_end = (~is_item: bool, p: Piece.t): bool =>
     switch (p) {
     | Tile(t) =>
       let any_lacks_end =
         List.exists(~f=List.exists(~f=lacks_end(~is_item)));
-      switch (Id.Map.find(masks, t.id)) {
-      | None => is_added(t) && any_lacks_end(t.children)
-      | Some({ present: [], _ }) => any_lacks_end(t.children)
-      | Some({ present: [first, ..._] as shards, _ }) =>
-        let t = {
-          ...t,
-          shards,
-        };
-        first > 0
-        || (is_item ? is_unclosed(t) : !Tile.has_end(Right, t))
-        || any_lacks_end(List.drop(t.children, List.last_exn(shards)));
-      };
+      List.exists(t.children, ~f=List.exists(~f=lacks_start))
+      || (
+        switch (Id.Map.find(masks, t.id)) {
+        | None => is_added(t) && any_lacks_end(t.children)
+        | Some({ present: [], _ }) => any_lacks_end(t.children)
+        | Some({ present: [first, ..._] as shards, _ }) =>
+          let t = {
+            ...t,
+            shards,
+          };
+          first > 0
+          || (is_item ? is_unclosed(t) : !Tile.has_end(Right, t))
+          || any_lacks_end(List.drop(t.children, List.last_exn(shards)));
+        }
+      );
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
+    };
+  /* Parentheses after another piece, or after the operand that a missing
+     delimiter ends, make a call of the two. */
+  let follows_a_piece = (acc: Segment.t): bool =>
+    switch (List.find(acc, ~f=p => !Piece.is_secondary(p))) {
+    | Some(Grout({ shape: Concave, _ })) => true
+    | Some(
+        Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_),
+      )
+    | None => false
+    };
+  let without_call = (rest: Segment.t): Segment.t =>
+    switch (List.split_while(rest, ~f=Piece.is_secondary)) {
+    | (space, [Tile({ children: [child], _ } as t), ...rest])
+        when
+          is_added(t)
+          && List.exists(child, ~f=(p: Piece.t) =>
+               switch (p) {
+               | Tile(t) => Tile.is_comma(t)
+               | Grout({ shape: Concave, _ }) => true
+               | Grout({ shape: Convex, _ })
+               | Secondary(_)
+               | Projector(_) => false
+               }
+             ) =>
+      space @ (is_exact ? List.append(child, rest) : spaced(child, rest))
+    | _ => rest
     };
   let rec go = (acc: Segment.t, seg: Segment.t): Segment.t =>
     switch (seg) {
@@ -5680,7 +5724,10 @@ let rec strip_synthesized_shards =
     | [Tile({ children: [child], _ } as t), ...rest]
         when
           is_added(t)
-          && List.exists(child, ~f=lacks_end(~is_item=can_be_item(acc))) =>
+          && (
+            follows_a_piece(acc)
+            || List.exists(child, ~f=lacks_end(~is_item=can_be_item(acc)))
+          ) =>
       let inside = is_exact ? List.append(child, rest) : spaced(child, rest);
       switch (acc) {
       | [last, ...before] => go(before, spaced([last], inside))
@@ -5767,6 +5814,7 @@ let rec strip_synthesized_shards =
         let last = List.last_exn(orig);
         let present = j => List.mem(orig, j, ~equal=Int.equal);
         let last_shard = List.length(t.shards) - 1;
+        let rest = present(last_shard) ? rest : without_call(rest);
         let children =
           children(
             ~flattened_definition=

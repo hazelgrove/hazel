@@ -558,6 +558,11 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  ("A wildcard module binder", ["x : {module _ : Int}"]),
+  (
+    "An invalid module name agrees when accepted",
+    ["x : { module $_$ : Int }"],
+  ),
   (
     "what stands right after a probe or a quote joins neither",
     [
@@ -839,6 +844,10 @@ let agree = [
     ["let x=-1 in x", "[1,-2]", "1+-1", "a&&!b", "!!x", "a::-b"],
   ),
   (
+    "A missing module binder",
+    ["x : {module ? : Int}", "x : {module ¿ : Int}"],
+  ),
+  (
     "a string with a backslash, which is a character like any other",
     [{|"a\nb"|}, {|"a\"|}, {|"\\"|}, {|let s = "a\nb" in s ++ "\"|}],
   ),
@@ -952,6 +961,26 @@ let agree = [
   ),
 ];
 
+/* The fast parser can give up. Check what the editor kept either way. */
+let module_with_int_type = text => {
+  let item =
+    switch (
+      MakeTerm.from_zip_for_sem(
+        Option.value_exn(editor_zipper(text)),
+        ~root=Exp,
+      ).
+        term.
+        term
+    ) {
+    | Asc(_, { term: Sig([item, ..._]), _ }) => item
+    | _ => Alcotest.fail(text)
+    };
+  switch (item.term) {
+  | SigModule({ term: Asc(name, { term: Atom(Int), _ }), _ }) => name.term
+  | _ => Alcotest.fail(text)
+  };
+};
+
 /* Each text of a table has all five properties, and loads fast if it must. */
 let table = (~must_load, rows) =>
   List.map(rows, ~f=((name, texts)) =>
@@ -979,5 +1008,24 @@ let tests = (
   "MenhirParser: reads as the editor or gives up",
   table(found, ~must_load=false)
   @ table(agree, ~must_load=true)
+  @ [
+    Alcotest.test_case(
+      "A module keeps its type before a stray unit", `Quick, () =>
+      List.iter(["x:{module M : Int ()}", "x:{module _ : Int ()}"], ~f=text =>
+        ignore(module_with_int_type(text))
+      )
+    ),
+    Alcotest.test_case(
+      "An invalid module name keeps its annotation",
+      `Quick,
+      () => {
+        let text = "x : { module $_$ : Int }";
+        switch (module_with_int_type(text)) {
+        | Invalid("$_$") => ()
+        | _ => Alcotest.fail(text)
+        };
+      },
+    ),
+  ]
   @ random_texts,
 );
