@@ -20,7 +20,7 @@ let measure = elements => {
       switch (PhysMemo.find(inputs, el)) {
       | Some({ content, height, report }: Input.t)
           when JsUtil.connected(el) && Float.(height > 0.) =>
-        let h = Js.to_float(el##getBoundingClientRect##.height);
+        let h = Js.to_float(AfterLayout.bounds(el)##.height);
         let rows = max(1, Float.iround_up_exn(h /. height -. 0.05));
         Some(
           () =>

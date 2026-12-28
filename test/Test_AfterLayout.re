@@ -903,7 +903,7 @@ let display_law =
 let drawer = () => {
   let el =
     Js.Unsafe.eval_string(
-      {|({isConnected:true,height:50,getBoundingClientRect(){return {height:this.height}}})|},
+      {|({isConnected:true,height:50,reads:0,getBoundingClientRect(){++this.reads;return {height:this.height}}})|},
     );
   let writes = ref([]);
   Web.Drawer.watch(
@@ -922,6 +922,9 @@ let drawer = () => {
       Place,
       () => {
         let prior = writes^;
+        /* Reserving room for this drawer uses the same rectangle. */
+        let box = AfterLayout.bounds(el);
+        check(int, "box height", n, Js.Unsafe.get(box, "height"));
         () =>
           check(
             int,
@@ -940,6 +943,7 @@ let drawer = () => {
   Web.Drawer.unwatch(el);
   layout(~resized=[Js.Unsafe.inject(el)], ());
   check(list(int), "grow, shrink and detach", [1, 4, 2], writes^);
+  check(int, "one read per live drawer size", 3, Js.Unsafe.get(el, "reads"));
 };
 
 /* Switching samples in one box must measure the new owner even at the same size. */
