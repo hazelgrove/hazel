@@ -722,10 +722,9 @@ let path_definition: (Ctx.t, t) => t;
    huge as a tree: what goes through a normalized type should take each object
    once (TypWalk), or look no further than it has to. */
 let normalize: (~expand: TyVar.t => bool=?, ~apply: bool=?, Ctx.t, t) => t;
-/* The labeled tuple type the left of a projection denotes, if any, with
-   its root read as [projection] reads it: `P.x` projects a tuple alias `P`
-   only while no value named `P` was bound after it. */
-let path_prod: (Ctx.t, t) => option(list(TupleEntry.t(t)));
+/* The head of the left operand of a projection. A value can stand for
+   its signature here, including a submodule within a longer path. */
+let projection_head: (Ctx.t, t) => t;
 
 /* The same with every name expanded, where `forms` has the normal forms found
    before in ctx, or in another whose type names are the same objects

@@ -5729,7 +5729,7 @@ let weak_head =
     ty,
   );
 
-let path_head = weak_head_normalize(~within_path=true);
+let in_path = weak_head_normalize(~within_path=true);
 let weak_head_normalize = weak_head(~positions=false);
 let head_for_traversal = weak_head(~positions=true);
 
@@ -6087,8 +6087,8 @@ let head_type = (ctx: Ctx.t, ty: t): t =>
 
 /* A path can continue through a module, even when a type member
    of the same name would end the path. */
-let path_type = (ctx: Ctx.t, path: t): option(t) =>
-  Some(path_head(ctx, strip_wrappers(path)));
+let projection_head = (ctx: Ctx.t, path: t): t =>
+  head_type(ctx, in_path(ctx, strip_wrappers(path)));
 
 let is_module = (ctx, ty) => is_sig(head_type(ctx, ty));
 
@@ -6108,16 +6108,7 @@ let head_sig =
   };
 
 let path_sig = (ctx: Ctx.t, path: t): option(ClosedSig.t(Sig.t)) =>
-  Option.bind(path_type(ctx, path), ~f=as_sig(ctx));
-
-let path_prod = (ctx: Ctx.t, path: t): option(list(TupleEntry.t(t))) =>
-  Option.bind(path_type(ctx, path), ~f=ty =>
-    switch (term_of(head_type(ctx, ty))) {
-    | Prod(tys) => Some(tys)
-    /* No other type has entries. */
-    | _ => None
-    }
-  );
+  as_sig(ctx, in_path(ctx, strip_wrappers(path)));
 
 /* The definition of the type member the path [ty] names, as its signature
    gives it; None if it is no path to one. */

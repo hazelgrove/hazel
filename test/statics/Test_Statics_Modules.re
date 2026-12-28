@@ -3964,6 +3964,63 @@ let x : M.P.T = 1 in x|};
     },
   );
 
+let test_projection_carriers = [
+  no_marks_test(
+    "A path can start with a type function returning a signature",
+    {|type S(a) = { type T = a } in let x : S(Int).T = 1 in x|},
+  ),
+  no_marks_test(
+    "A parameterized signature can continue through a tuple field",
+    {|type S(a) = { type T = (b = a) } in let x : (S(Bool)).T.b = true in x|},
+  ),
+  has_mark_test(
+    "A renamed type parameter is also renamed at a path root",
+    {|let f : poly A -> A = typfun B -> (let x : A.b = ? in x) in f|},
+    fun
+    | TypVariableCalled({ name: "A", called: "B" }) => true
+    | _ => false,
+  ),
+  Alcotest.test_case(
+    "A tuple field selected through a signature uses the tuple's labels",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        {|module M = { type T = (a=Int) } in let x : M.T.b = 1 in x|},
+        {|type S = { type T = (a=Int) } in let x : S.T.b = 1 in x|},
+        {|module M = { module I = { type T = (a=Int) } } in let x : (M.I.T).b = 1 in x|},
+      ],
+      ~f=src => {
+        Alcotest.(check(list(string)))(
+          src,
+          ["Tuple projection"],
+          cls_at(src, is_path_to("b")),
+        );
+        Alcotest.(check(bool))(
+          src,
+          true,
+          switch (marks_at(src, is_label("b"))) {
+          | [Language.Mark.InvalidLabel("b", ["a"])] => true
+          | _ => false
+          },
+        );
+      },
+    )
+  ),
+  Alcotest.test_case(
+    "A submodule of unknown type is present on the path",
+    `Quick,
+    () => {
+      let src = {|module M = { module P = ? } in let x : M.P.T = 1 in x|};
+      switch (message_at(src, is_path_to("P"))) {
+      | Some(TypOk(ModulePath({ signature: { term: Unknown(_), _ }, _ }))) =>
+        ()
+      | _ => Alcotest.fail(src)
+      };
+    },
+  ),
+];
+
 let test_module_path_root_messages =
   Alcotest.test_case(
     "A path's root is described as a module, or as the alias it is",
@@ -5502,6 +5559,7 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
 let tests = (
   "Statics.Modules",
   closed_output_tests
+  @ test_projection_carriers
   @ [
     /* Well-typed tests */
     test_empty_module,

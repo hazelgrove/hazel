@@ -77,9 +77,10 @@ type product = {
   labels: list(string),
   to_apply: Lazy.t(list(string)),
 };
-let product: (typ_infos, Ctx.t, Typ.t) => product = {
-  let read = (ctx, ty) => {
-    let head = MatchedTyp.head(ctx, ty);
+let product: (~path: bool=?, typ_infos, Ctx.t, Typ.t) => product = {
+  let read = (~path, ctx, ty) => {
+    let head =
+      path ? Typ.projection_head(ctx, ty) : MatchedTyp.head(ctx, ty);
     let fields =
       switch (Typ.tuple_type(head)) {
       | Entries(ts) => List.filter_map(ts, ~f=Typ.match_tup_label)
@@ -105,17 +106,17 @@ let product: (typ_infos, Ctx.t, Typ.t) => product = {
      A(t) has ids of its own. They have no part in the labels or the
      shape shown in the inspector. The actual projection keeps them. */
   let scopes = ObjectTable.create();
-  (seen, ctx, ty) =>
+  (~path=false, seen, ctx, ty) =>
     switch (TypHash.hash(ty)) {
-    | None => read(ctx, ty)
+    | None => read(~path, ctx, ty)
     | Some(key) =>
       let table =
         ObjectTable.find_or_add(
           scopes, TypWalk.table_for([ty], seen.infos), () =>
           Hashtbl.Poly.create()
         );
-      Hashtbl.find_or_add(table, key, ~default=() =>
-        read(ctx, Typ.all_ids_temp(ty))
+      Hashtbl.find_or_add(table, (path, key), ~default=() =>
+        read(~path, ctx, Typ.all_ids_temp(ty))
       );
     };
 };
@@ -6059,8 +6060,15 @@ and resolved_utyp_to_info_map_once =
   let judged = (m, ty) =>
     Kinding.erase_kind_errors(~known=known(m), ~forms=seen.forms, ctx, ty);
   let shape = (m, ty) => product(seen, ctx, judged(m, ty)).head;
+  /* At each dot ask what the immediate left denotes. A type member
+     of a module may itself be a tuple type, with ordinary fields. */
+  let carrier = (m, ty) => product(~path=true, seen, ctx, judged(m, ty));
+  let path_sig = (m, ty) =>
+    switch (carrier(m, ty).head.term) {
+    | Sig(s) => Some(ClosedSig.of_items(Typ.resolved_items(s)))
+    | _ => None
+    };
   /* The kind of this type, from those recorded in [m] of its parts. */
-  let path_sig = (m, ty) => Typ.path_sig(ctx, judged(m, ty));
   let kind = (m, ty) =>
     Kinding.kind_of_typ(~known=known(m), ~forms=seen.forms, ctx, ty);
   let ids = Typ.info_ids(utyp);
@@ -6103,7 +6111,11 @@ and resolved_utyp_to_info_map_once =
       }
     };
   let module_path = (m, t: Typ.t) =>
-    Option.is_some(path_sig(m, t)) || root_names_no_type(t);
+    switch (carrier(m, t).head.term) {
+    | Sig(_) => true
+    | Prod(_) => false
+    | _ => root_names_no_type(t)
+    };
   /* In the middle of a path (`M.P.T`) a label names a sub-module; at the end
      it names a type member. */
   let path_is_module = TypExpectation.equal(expects, ProjectionExpected);
@@ -6191,26 +6203,37 @@ and resolved_utyp_to_info_map_once =
           }),
         )
       | (None, Some(items), Label(l)) =>
-        /* `M.T`: a type member of a module path or signature alias; in
-           the middle of a path (`M.P.T`), a sub-module, which `M.P` is
-           not when it names a type member. */
         let items = ClosedSig.items(items);
-        projected(
-          Sig.find_type_def(Sig.members(items), l),
-          Message.ModuleMemberMissing(
-            path_member,
-            {
-              name: l,
-              members: path_members(items),
-            },
-          ),
-        );
+        let members = Sig.members(items);
+        /* A value of unknown type can be a module. As for an unknown
+           root, its signature is unknown, not missing. */
+        switch (Sig.find_type_def(members, l), Sig.find_value(members, l)) {
+        | (None, Some(signature))
+            when path_is_module && Typ.is_unknown(signature) =>
+          ok(
+            Message.ModulePath({
+              path: ty,
+              signature,
+            }),
+          )
+        | (definition, _) =>
+          projected(
+            definition,
+            Message.ModuleMemberMissing(
+              path_member,
+              {
+                name: l,
+                members: path_members(items),
+              },
+            ),
+          )
+        };
       | (None, Some(_), _) =>
         ok(Message.TypeUnderdetermined(Message.ProdProjectionBadLabel(l)))
       | (None, None, _) =>
-        switch (Typ.path_prod(ctx, judged(m, pty)), l.term) {
-        | (Some(tys), Label(l)) =>
-          let product = product(seen, ctx, judged(m, pty));
+        let product = carrier(m, pty);
+        switch (Typ.tuple_type(product.head), l.term) {
+        | (Entries(tys), Label(l)) =>
           let (_, whnormalized, sites) =
             Kinding.projection(
               ~at=ty.annotation,
@@ -6244,9 +6267,9 @@ and resolved_utyp_to_info_map_once =
               ? err(TypEntryDependsOnItself(utyp))
               : ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)));
           };
-        | (Some(_), _) =>
+        | (Entries(_), _) =>
           ok(Message.TypeUnderdetermined(Message.ProdProjectionBadLabel(l)))
-        | (None, _) =>
+        | (MayBeTuple | NoTuple, _) =>
           /* The left names neither a module nor a tuple type: its own node
              says why, or its type is unknown. */
           ok(
@@ -6254,7 +6277,7 @@ and resolved_utyp_to_info_map_once =
               Message.ProdProjectionUnknownLeft(pty),
             ),
           )
-        }
+        };
       };
     | (
         TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected,
@@ -6430,6 +6453,13 @@ and resolved_utyp_to_info_map_once =
             }),
           )
         }
+      | (None, Some((name, Some(`TVar({ kind: Called(called), _ }))))) =>
+        err(
+          TypVariableCalled({
+            name: TyVar.written(name),
+            called,
+          }),
+        )
       | (None, Some((name, None))) =>
         err(TypFreeTypeVariable(TyVar.written(name)))
       | (None, Some((_, Some(`TVar(_)))) | None) =>
@@ -6507,7 +6537,8 @@ and resolved_utyp_to_info_map_once =
       | Entries(_)
       | MayBeTuple =>
         switch (ty.term) {
-        /* Says which entry it is, or why it is unknown. */
+        /* Keep the alias name or say which entry it is. */
+        | Var(_) when path_is_module => ([], message)
         | ProdProjection(_)
         | ProdExtension(_) => ([], message)
         /* Whatever else it is, what it is shown as is the type with entries. */
@@ -6856,15 +6887,14 @@ and resolved_utyp_to_info_map_once =
           | MultiHole(_) => []
           };
         (members, true, marks);
-      /* A module statics does not know: any member may be named, and the root
-         says what is wrong with it, if anything. */
-      | None when root_names_no_type(t.ty) => ([], true, [])
       | None =>
-        switch (Typ.path_prod(ctx, judged(m, t.ty))) {
-        | None => ([], false, [])
-        | Some(ts) =>
-          let labels =
-            List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
+        let product = carrier(m, t.ty);
+        switch (Typ.tuple_type(product.head)) {
+        /* The root of an unknown module says what is wrong, if anything. */
+        | MayBeTuple
+        | NoTuple => ([], root_names_no_type(t.ty), [])
+        | Entries(ts) =>
+          let labels = product.labels;
           switch (label.term) {
           | Label(name) when Option.is_none(Typ.project_type(ts, name)) => (
               labels,
@@ -6877,7 +6907,7 @@ and resolved_utyp_to_info_map_once =
           | EmptyHole
           | MultiHole(_) => (labels, false, [])
           };
-        }
+        };
       };
     let labels_to_apply =
       switch (expects) {
@@ -6885,7 +6915,7 @@ and resolved_utyp_to_info_map_once =
       | ProductExpected
       | ProjectionExpected =>
         !is_member
-          ? Lazy.force(product(seen, ctx, judged(m, t.ty)).to_apply)
+          ? Lazy.force(carrier(m, t.ty).to_apply)
           : List.filter(dot_labels, ~f=name =>
               switch (
                 Kinding.kind_of_typ(
