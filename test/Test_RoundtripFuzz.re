@@ -154,7 +154,10 @@ let wide_action_of = (n: int): Action.t => {
       Cut,
       ...deletions(Left) @ deletions(Right),
     ];
-    List.nth_exn(edits, k mod List.length(edits));
+    /* Every fourth k went to bulk edits above. Counting those slots
+       would make Left ByToken and Right BySmart unreachable. */
+    let index = k - k / 4;
+    List.nth_exn(edits, index mod List.length(edits));
   /* Punctuation that makes and breaks members and comments. */
   | 3 when k mod 4 == 0 =>
     switch (k / 4 mod 4) {
