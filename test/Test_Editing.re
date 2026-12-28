@@ -7080,8 +7080,8 @@ let inner_destruct_tests = [
   /* Whole-piece selections are untouched by the split. */
   test(
     ~name="Wrap whole-token selection in parens beside an operand",
+    /* Move past the extra caret stop between ab and cd. */
     ~acts=
-      /* Move past the extra caret stop between ab and cd. */
       mk({|ab cd¦|})
       @ [Move(Start), Select(Resize(Local(Right, ByToken)))]
       @ [Insert("(")],
