@@ -4352,7 +4352,7 @@ module Waiting = {
   };
   let name = Printf.sprintf("d%d");
 
-  let program: QCheck.Gen.t(list(def)) = {
+  let program = (max_defs): QCheck.Gen.t(list(def)) => {
     open QCheck.Gen;
     /* A number, or an earlier definition's. No literal is the edited one. */
     let part = (defs: list(def)) => {
@@ -4395,7 +4395,7 @@ module Waiting = {
       source: "2",
       reads: [],
     };
-    let* n = int_range(1, 6);
+    let* n = int_range(1, max_defs);
     List.fold(List.init(n, ~f=Fn.id), ~init=return([edited]), ~f=(defs, _) =>
       defs >>= (defs => def(defs) >|= (d => defs @ [d]))
     );
@@ -4409,6 +4409,10 @@ module Waiting = {
     )
     ++ name(0);
 
+  /* Each draw evaluates twice. Keep every form and seven draws in the
+     quick run, then use the full dependency chains for all 500. */
+  let cases = n => QCheck.make(~print=source_of, program(n));
+
   /* The places of the definitions that have to run again. */
   let run_again = (defs: list(def)): list(int) =>
     List.foldi(defs, ~init=[], ~f=(i, again, { reads, _ }) =>
@@ -4421,8 +4425,9 @@ module Waiting = {
     QuickAndSlow.law(
       ~quick=7,
       ~count=500,
+      ~slow_cases=cases(6),
       "what runs again after an edit is what reads it, a module like a number",
-      QCheck.make(~print=source_of, program),
+      cases(3),
       defs => {
         let before = parse_exp(source_of(defs));
         let (_, _, prev) = eval_incr(before);
@@ -4494,39 +4499,74 @@ module Waiting = {
     );
   };
 
-  /* A batch clears the same pending marks as its entries arriving
-     separately, including when a reused entry subsumes a module. */
+  /* Read the whole tree of every entry, even where entries overlap. */
+  let below = (incr: EvaluatorState.incr_eval, include_entry) => {
+    let ids = ref(Id.Set.empty);
+    Id.Map.iteri(incr.entries, ~f=(~key, ~data) =>
+      if (include_entry(key)) {
+        Test_Exp.by_map_term(~patterns=false, data.prev_program_term, group =>
+          ids := Id.Set.add(ids^, List.hd_exn(group))
+        );
+      }
+    );
+    ids^;
+  };
+
+  let separately = (incr: EvaluatorState.incr_eval) =>
+    Id.Map.fold(
+      incr.entries,
+      ~init=Id.Set.empty,
+      ~f=(~key as id, ~data as entry, ids) => {
+        let one = IncrEval.add_entry(id, entry, IncrEval.empty);
+        Id.Set.union(
+          ids,
+          Id.Set.of_list(
+            IncrEval.visible_ids(~finished=IncrEval.empty, one),
+          ),
+        );
+      },
+    );
+
+  let same_marks = (what, expected, actual) =>
+    if (!Id.Set.equal(expected, actual)) {
+      check(
+        list(testable(Id.pp, Id.equal)),
+        what,
+        Id.Set.to_list(expected),
+        Id.Set.to_list(actual),
+      );
+    };
+
+  /* Finished and reused marks cover exactly the expressions and members
+     below the corresponding roots, whether the entries arrive together or apart. */
   let batching_law =
     QuickAndSlow.law(
       ~quick=7,
       ~count=500,
-      "the ids found for many entries are those found for each",
-      QCheck.make(~print=source_of, program),
+      ~slow_cases=cases(6),
+      "finished and frozen ids cover their whole terms, together and apart",
+      cases(3),
       defs => {
         let before = parse_exp(source_of(defs));
         let (_, _, prev) = eval_incr(before);
         let (_, _, incr) =
           eval_incr(~prev, replace_int_lit(~from=2, ~to_=7, before));
-        let covered =
-          Id.Map.fold(
-            incr.entries,
-            ~init=Id.Set.empty,
-            ~f=(~key as id, ~data as entry, ids) => {
-              let one = IncrEval.add_entry(id, entry, IncrEval.empty);
-              Id.Set.union(
-                ids,
-                Id.Set.of_list(
-                  IncrEval.visible_ids(~finished=IncrEval.empty, one),
-                ),
-              );
-            },
-          );
-        Id.Set.equal(
-          covered,
+        let expected = below(incr, _ => true);
+        check(bool, "a batch finished", false, Id.Set.is_empty(expected));
+        same_marks("one entry at a time", expected, separately(incr));
+        same_marks(
+          "all at once",
+          expected,
           Id.Set.of_list(
             IncrEval.visible_ids(~finished=IncrEval.empty, incr),
           ),
         );
+        same_marks(
+          "frozen",
+          below(incr, Id.Map.mem(incr.reused)),
+          Id.Set.of_list(IncrEval.frozen_ids(incr)),
+        );
+        true;
       },
     );
 };
