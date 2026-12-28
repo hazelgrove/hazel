@@ -15,6 +15,13 @@ let current = (revision, answer) =>
   | _ => QCheck.Test.fail_report("missing or wrong revision")
   };
 
+/* F2 keeps exactly one name more than highlighting, the one indicated. */
+let same_names = (ids, peers) =>
+  !List.contains_dup(peers, ~compare=Id.compare)
+  && List.for_all(peers, ~f=Id.Set.mem(ids))
+  && List.length(Id.Set.to_list(ids)) == List.length(peers)
+  + 1;
+
 /* Compare answers with the checker and check the group of names from
    every member. Include ids that are neither binders nor uses. */
 let agreement = (~root, z) => {
@@ -73,18 +80,28 @@ let agreement = (~root, z) => {
     let others = id => current(s.revision, Q.sites(source, id));
     let group = id => [id, ...others(id)] |> List.sort(~compare=Id.compare);
     let peers = others(id);
-    Option.iter(found, ~f=info =>
-      Option.iter(
-        current(s.revision, Q.symbol(source, info)),
-        ~f=site => {
-          let ids = current(s.revision, Q.occurrences(source, site));
-          require(
-            "rename includes the binder and every highlight",
-            Id.Set.mem(ids, site) && List.for_all(peers, ~f=Id.Set.mem(ids)),
-          );
-        },
-      )
+    let direct_site = Option.bind(direct, ~f=Statics.Map.symbol_id(map));
+    let answer_site =
+      Option.bind(found, ~f=info =>
+        current(s.revision, Q.symbol(source, info))
+      );
+    require(
+      "rename target",
+      Option.equal(Id.equal, direct_site, answer_site),
     );
+    switch (direct_site) {
+    | None => require("no highlights without a name", List.is_empty(peers))
+    | Some(site) =>
+      let ids = current(s.revision, Q.occurrences(source, site));
+      require(
+        "rename includes every linked occurrence",
+        Id.Set.equal(ids, Statics.Map.ids_referencing_binding(map, site)),
+      );
+      require(
+        "rename includes the binder and exactly one more name than highlighting",
+        Id.Set.mem(ids, site) && same_names(ids, peers),
+      );
+    };
     require(
       "never highlight the indicated id",
       !List.mem(peers, id, ~equal=Id.equal),
@@ -198,6 +215,36 @@ let shown = (model: Code.Model.t) => {
   );
 };
 
+/* A deferred check keeps exactly the old rows still in this editor
+   outside the changed pieces. A late reply has no such permission. */
+let retained_rows = (~syntax, ~previous, st: CachedStatics.t) =>
+  switch (st.touched) {
+  | None => []
+  | Some(ids) =>
+    panel(~syntax, previous)
+    |> List.filter(~f=id => !CachedStatics.Touched.mem(ids, id))
+  };
+
+/* Compare an explicit negative lookup too when the caret has no term. */
+let same_after_refresh = (~id, arrived, now) => {
+  let answer = (query, st: CachedStatics.t) =>
+    current(st.requested, query(Q.of_cache(st)));
+  let projection = source => Q.projection(source, id);
+  let ty = source => Q.ty_of(id, source);
+  require(
+    "projection after refresh",
+    Option.equal(
+      Exp.fast_equal_with_annotations,
+      answer(projection, arrived),
+      answer(projection, now),
+    ),
+  );
+  require(
+    "type after refresh",
+    Option.equal(Typ.equal, answer(ty, arrived), answer(ty, now)),
+  );
+};
+
 /* A real deferred edit has the old evidence and the new zipper. Changes
    of probe ids can force an immediate check, so also deliver the old
    response explicitly against the new request. */
@@ -233,10 +280,11 @@ let delayed = (~root, previous, z) => {
       && Option.is_some(cursor.checking)
       && List.is_empty(Q.marks(source).errors)
       && List.is_empty(Q.marks(source).warnings)
-      && (
-        Option.is_some(st.touched)
-        || List.is_empty(panel(~syntax=waiting.editor.syntax, st))
-      )
+      && List.equal(
+           Id.equal,
+           retained_rows(~syntax=waiting.editor.syntax, ~previous, st),
+           panel(~syntax=waiting.editor.syntax, st),
+         )
       && Option.is_none(ImpliedHole.at_caret(~root, ~statics=st, z)),
     );
     require(
@@ -267,24 +315,10 @@ let delayed = (~root, previous, z) => {
       Printer.of_segment(now.editor.syntax.segment),
     );
   };
-  Option.iter(
-    Indicated.site(z),
-    ~f=id => {
-      let at = (model: Code.Model.t) => Q.of_cache(model.statics);
-      let projected = m => Q.optional(Q.projection(at(m), id));
-      require(
-        "projection after refresh",
-        Option.equal(Exp.fast_equal, projected(arrived), projected(now)),
-      );
-      require(
-        "type after refresh",
-        Option.equal(
-          Typ.equal,
-          Q.optional(Q.ty_of(id, at(arrived))),
-          Q.optional(Q.ty_of(id, at(now))),
-        ),
-      );
-    },
+  same_after_refresh(
+    ~id=Option.value_or_thunk(Indicated.site(z), ~default=Id.mk),
+    arrived.statics,
+    now.statics,
   );
   now.statics;
 };
@@ -292,8 +326,16 @@ let delayed = (~root, previous, z) => {
 let cases =
   Fuzz.edits(
     ~steps=QuickAndSlow.is_quick_run ? 1 : 5,
-    QCheck.int_bound(Array.length(Fuzz.item_programs(~root=Exp)) - 1),
+    QCheck.int_bound(
+      QuickAndSlow.is_quick_run
+        ? 6 : Array.length(Fuzz.item_programs(~root=Exp)) - 1,
+    ),
   );
+/* A wide edit can type a whole definition. Exercise one key per draw
+   in the quick run and preserve whole sequences in the full laws. */
+let page_edit = n =>
+  QuickAndSlow.is_quick_run ? [Fuzz.wide_action_of(n)] : Fuzz.wide_edit(n);
+
 let through_edits = (check, (start, left, actions)) => {
   List.iter(
     [Sort.Exp, Mod],
@@ -306,7 +348,7 @@ let through_edits = (check, (start, left, actions)) => {
           ~load=Test_IncrementalLaw.load,
           ~observe=(_, z) => observe(z),
           programs,
-          ~edit=Fuzz.wide_edit,
+          ~edit=page_edit,
           (start mod Array.length(programs), left, actions),
         ),
       );
@@ -1107,17 +1149,32 @@ let delivered =
         ),
       )
     );
+    /* A worker answer enables exactly the same menu commands as a local check. */
+    let menu = info_map =>
+      Web.ContextMenu.get_all_items(
+        ~takes=Web.CellEditor.Update.takes(Editable),
+        ~info_map,
+        z,
+      );
+    require("context menu", Poly.equal(menu(local), menu(remote)));
+    /* Both the selection menu and existing projectors read projections. */
+    let same_projection = id =>
+      require(
+        "projected expression for selection or projector",
+        Option.equal(
+          Exp.fast_equal_with_annotations,
+          current(now.statics.revision, Q.projection(local, id)),
+          current(request_id, Q.projection(remote, id)),
+        ),
+      );
+    if (!Selection.is_empty(z.selection) && !Selection.is_buffer(z.selection)) {
+      Option.iter(
+        Segment.root_id_opt(z.selection.content),
+        ~f=same_projection,
+      );
+    };
     Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
-      Option.iter(ProjectorInfo.projection_id(p), ~f=id =>
-        require(
-          "projected expression",
-          Option.equal(
-            Exp.fast_equal,
-            Q.optional(Q.projection(local, id)),
-            current(request_id, Q.projection(remote, id)),
-          ),
-        )
-      )
+      Option.iter(ProjectorInfo.projection_id(p), ~f=same_projection)
     );
   | _ => QCheck.Test.fail_report("lost reply")
   };
@@ -1289,9 +1346,7 @@ let tests = (
     ~count=100,
     "late and duplicate replies agree with a local check",
     /* One change exercises a full answer and a patch at both roots. */
-    QuickAndSlow.is_quick_run
-      ? Fuzz.edits(~steps=1, QCheck.oneof_list([3, 4, 6, 8, 9, 12, 14]))
-      : cases,
+    cases,
     inputs => {
       Test_WorkerServer.Loop.with_worker((~send, ~take_posted) =>
         ignore(
