@@ -2956,7 +2956,8 @@ and uexp_to_info_map_core =
         switch (Exp.definition_head(e).term) {
         | Tuple(es) =>
           List.exists(es, ~f=e => has_function(TupleEntry.value(e)))
-        /* A single definition. */
+        /* A single definition: is_fun says of every form whether it is a
+           function. */
         | _ => Exp.is_fun(e)
         };
       /* An eager use would force the same tuple again before it finishes.
@@ -2974,6 +2975,8 @@ and uexp_to_info_map_core =
         | (Some(n), Tuple(es)) =>
           n == List.length(es) && has_function(def) && guarded(def)
         | (Some(1), _) => Exp.is_fun(def) && guarded(def)
+        /* Only a literal tuple shows which of several names is a function,
+           whatever other forms there are. */
         | _ => false
         };
       /* Check the arrow requirement only at the functions, following the
@@ -2993,6 +2996,8 @@ and uexp_to_info_map_core =
         /* A single function can acquire a label from its expected type. */
         | (_, Prod([t])) when Exp.is_fun(e) =>
           Typ.is_arrow_like(MatchedTyp.head(ctx, TupleEntry.value(t)))
+        /* Only a function needs an arrow, whatever other forms and types
+           there are. */
         | (_, _) => !Exp.is_fun(e) || Typ.is_arrow_like(ty)
         };
       };
