@@ -895,13 +895,14 @@ and uexp_to_info_map_core =
       };
     /* Its other members are not why a module that is written out does not
        fit. */
-    let found =
+    let reported = ty =>
       switch (met, leaves_out) {
       | (None, If_written_out(holes)) =>
-        ModuleHelpers.narrowed(~holes, ctx, ~ana, elab_syn_ty)
+        ModuleHelpers.narrowed(~holes, ctx, ~ana, ty)
       | (None, At_signature | Nothing)
-      | (Some(_), _) => elab_syn_ty
+      | (Some(_), _) => ty
       };
+    let found = reported(elab_syn_ty);
     let mismatch =
       expectation_mismatch_mark(~written_size?, ~met, ana, found);
     let marks =
@@ -917,6 +918,8 @@ and uexp_to_info_map_core =
         Typ.is_syn_switch(ana)
           ? Message.Exp(Default)
           : {
+            let syn_ty =
+              phys_equal(syn_ty, elab_syn_ty) ? found : reported(syn_ty);
             let met =
               phys_equal(syn_ty, elab_syn_ty)
                 ? met : Typ.meet(ctx, ana, syn_ty);
@@ -1184,22 +1187,81 @@ and uexp_to_info_map_core =
           pattern.ctx,
         );
       };
+    /* The type the Asc rule gives a definition, before checking its body. */
+    let ascription = (~ctx, def) =>
+      switch (Exp.strip_wrappers(def).term) {
+      | Asc(_, ty) =>
+        let (_, ty, _) =
+          utyp_to_ty_and_info_map(
+            ~only_type=true,
+            ~ctx,
+            ~ancestors,
+            ty,
+            Map.empty,
+          );
+        Some(ty);
+      | _ => None
+      };
     /* A module in one that is written out may itself be ascribed a signature with
        more members than the one around expects of it. It has them in the body
        around it, which leaves them out. */
-    let ana_pat =
-      Option.filter(ana_pat, ~f=expected =>
-        !is_ascribed
-        || Typ.is_consistent(ctx, expected, p_syn_ty)
-        || Option.is_none(
+    let rec for_binding = (p: Pat.t, def, own: Typ.t, expected: Typ.t) => {
+      let at_ascription = own =>
+        !Typ.is_consistent(ctx, expected, own)
+        && Option.is_some(
              ModuleHelpers.at_written_signature(
                ~is_inside=true,
                ctx,
                ~ana=expected,
-               p_syn_ty,
+               own,
              ),
            )
-      );
+          ? None : Some(expected);
+      switch (Pat.strip_wrappers(p).term, own.term, expected.term) {
+      /* The tuple groups several members. Only an ascription on the
+         member itself can give it a wider signature here. */
+      | (Tuple(ps), Prod(tys), Prod(es))
+          when
+            List.length(ps) == List.length(tys)
+            && List.length(ps) == List.length(es) =>
+        let defs =
+          switch (Option.map(def, ~f=Exp.strip_wrappers)) {
+          | Some({ term: Tuple(ds), _ })
+              when List.length(ds) == List.length(ps) =>
+            TupleEntry.arrange(
+              ~place=Typ.label_claim,
+              ~entry=TupleEntry.term_claim,
+              es,
+              ds,
+            )
+            |> List.map(~f=d => Some(TupleEntry.value(d)))
+          | _ => List.map(ps, ~f=_ => None)
+          };
+        let entries =
+          List.map3_exn(
+            List.zip_exn(ps, defs), tys, es, ~f=((p, def), ty, e) =>
+            TupleEntry.map(
+              expected =>
+                for_binding(
+                  TupleEntry.value(p),
+                  def,
+                  TupleEntry.value(ty),
+                  expected,
+                )
+                |> Option.value(~default=syn),
+              e,
+            )
+          );
+        Some(Prod(entries) |> Typ.temp);
+      | (Asc(_), _, _) => at_ascription(own)
+      | (Var(_), _, _) =>
+        Option.bind(def, ~f=ascription(~ctx))
+        |> Option.value_map(~default=Some(expected), ~f=at_ascription)
+      | _ => Some(expected)
+      };
+    };
+    let ana_pat =
+      Option.bind(ana_pat, ~f=for_binding(p, Some(def), p_syn_ty));
     let def_ana =
       switch (ana_pat) {
       | None => p_syn_ty
@@ -1318,20 +1380,10 @@ and uexp_to_info_map_core =
       && {
         let rec_check_ty =
           if (Typ.is_syn_switch(Typ.weak_head_normalize(ctx, def_ana))) {
-            switch (Exp.strip_wrappers(def).term) {
-            /* The type the probe would find, as the Asc rule gives it. */
-            | Asc(_, ty) =>
-              let (_, ty, _) =
-                utyp_to_ty_and_info_map(
-                  ~only_type=true,
-                  ~ctx=probe_ctx,
-                  ~ancestors,
-                  ty,
-                  Map.empty,
-                );
-              ty;
+            switch (ascription(~ctx=probe_ctx, def)) {
+            | Some(ty) => ty
             /* The probe is right for every form, and only costs time. */
-            | _ =>
+            | None =>
               let (def_probe, _, _) = Lazy.force(probe);
               def_probe.elab_syn_ty;
             };
@@ -4474,14 +4526,34 @@ and uexp_to_info_map_core =
                 | (None, _)
                 | (_, None) => m
                 };
-              let (mismatched, redefined) =
-                Option.is_some(differs)
-                  ? ([label], [(label, decl.typ), ...redefined])
-                  : ([], redefined);
+              let (mismatched, redefined, ctx_rest) =
+                switch (differs) {
+                | None => ([], redefined, d.ctx_scope)
+                | Some(expected) =>
+                  /* Where a use could mean either definition, leave it
+                     unknown. At different kinds the two cannot stand in
+                     the same place, so a use still means the local one. */
+                  let ctx_rest =
+                    if (TypKind.consistent(
+                          decl.kind,
+                          Kinding.kind_of_typ(ctx, expected),
+                        )) {
+                      let alias =
+                        TypeDecl.bind(
+                          ~kind=Singleton(Unknown(Internal) |> Typ.temp),
+                          ctx,
+                          decl,
+                        );
+                      TypeDecl.bind_constructors(alias, decl);
+                    } else {
+                      d.ctx_scope;
+                    };
+                  ([label], [(label, decl.typ), ...redefined], ctx_rest);
+                };
               let (c, m) =
                 go_rest(
                   ~redefined,
-                  ~ctx=d.ctx_scope,
+                  ~ctx=ctx_rest,
                   ~siblings=
                     exported
                       ? Ctx.TyVarMap.set(
