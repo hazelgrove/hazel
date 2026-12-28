@@ -184,7 +184,7 @@ let weave =
   let toks = Array.of_list(tokens);
   let idx = ref(0);
   /* Refractor triggers (^^probe/^^statics, optionally ^^kind_opt) consumed
-     from the source: (target term id, verbatim trigger token, grouping). Accumulated
+     from the source: (target term id, verbatim trigger token). Accumulated
      alongside idx because both are written deep in weave_seg's recursion,
      and returned so callers never read parser state after the fact — the
      token is parsed back into a kind by Triggers.refractor_of_invoke_token,
@@ -216,20 +216,6 @@ let weave =
     | (None, None)
     | (Some(_), Some(_)) => String.equal(src, printed)
     };
-  let in_projector = ref(false);
-  /* Check the source boundary before the weave hides it inside a projector
-     or removes a probe. A trigger itself separates its argument from its
-     neighbours, even in `in^^probe(x)`. A fused spelling like [] goes through
-     expect just once, so there is no boundary inside it. */
-  let check_boundary = (t: tok) =>
-    if ((loading || in_projector^)
-        && idx^ > 0
-        && String.is_empty(t.gap)
-        && SpaceNormalize.joins(toks[idx^ - 1].text, t.text)
-        && Option.is_none(Token.of_projector_invoke(t.text))) {
-      note("typed, it has other tokens");
-      raise(Mismatch);
-    };
   /* Returns (gap before the token, the SOURCE spelling that matched).
      The source spelling is what must land in the zipped piece: it equals
      the segment's token except through the float-equivalence accept. */
@@ -241,7 +227,6 @@ let weave =
       raise(Mismatch);
     };
     let t = toks[idx^];
-    check_boundary(t);
     if (String.equal(t.text, text)
         || float_equal_toks(t.text, text)
         || label_equal_toks(t.text, text)) {
@@ -278,7 +263,6 @@ let weave =
       raise(Mismatch);
     };
     let t = toks[idx^];
-    check_boundary(t);
     if (String.equal(t.text, "?")
         || String.equal(t.text, implicit_hole)
         || String.equal(t.text, concave_hole)) {
@@ -328,30 +312,19 @@ let weave =
     );
   /* At file load the outer segment is remolded already. Inside a child,
      a type sum or tuple extension can straddle an ascription, as in
-     (1 : A + B) and (a:A ... b). Paste settles children later, but neither
-     pass goes inside a projector once it has been materialized. */
+     (1 : A + B) and (a:A ... b). Paste settles children later. */
   let annotation = ref(`Absent);
   let operator = () =>
     if (annotation^ == `Seen) {
       annotation := `Ambiguous;
     };
-  let weave_child = (~projector=false, sort, read) => {
+  let weave_child = (sort, read) => {
     let outer = annotation^;
-    let nested = in_projector^;
     annotation := `Absent;
-    in_projector := nested || projector;
     let (child, rest) = read();
     let child =
-      if (annotation^ == `Ambiguous) {
-        let child = Segment.remold(child, sort(child));
-        /* A leading sum sign that becomes addition needs a left operand. */
-        in_projector^
-          ? Segment.regrout(Nib.Shape.(concave(), concave()), child) : child;
-      } else {
-        child;
-      };
+      annotation^ == `Ambiguous ? Segment.remold(child, sort()) : child;
     annotation := outer;
-    in_projector := nested;
     (child, rest);
   };
   let rec weave_seg = (seg: Segment.t): Segment.t => {
@@ -417,14 +390,17 @@ let weave =
     | [_, ..._] when !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
-      /* Use the same grouping and target as typed invocations. */
+      /* refractor decoration: consume the trigger, splice the wrapped
+         pieces bare, and record the target for the caller to re-pin */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
-      let (id, inner) = Segment.probe_argument(~loading, inner);
-      refractors := [(id, trigger), ...refractors^];
+      refractors :=
+        [
+          (Segment.root_id(Segment.skel(inner), inner), trigger),
+          ...refractors^,
+        ];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
-      let (trigger, trig_gap, inner, rest) =
-        consume_trigger(~projector=true, seg);
+      let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
       switch (materialize(trigger, inner)) {
       | Some(proj) => Some((gap_pieces(trig_gap) @ [proj], rest))
       | None =>
@@ -455,7 +431,7 @@ let weave =
       if (!Tile.is_complete(t)) {
         raise(Mismatch);
       };
-      if (loading || in_projector^) {
+      if (loading) {
         switch (t.form, t.sort) {
         | (Compound(TypeAsc), _) when annotation^ == `Absent =>
           annotation := `Seen
@@ -477,7 +453,7 @@ let weave =
                  before the closing token belongs inside the child */
               let (child, (gap, tok)) =
                 weave_child(
-                  _ =>
+                  () =>
                     Mold.child_sort(
                       Tile.mold(t),
                       List.length(children_acc),
@@ -522,8 +498,7 @@ let weave =
      segment). The first unmatched `)` closes the trigger: inner parens
      are consumed symmetrically by the wrapped pieces. */
   and consume_trigger =
-      (~projector=false, seg: Segment.t)
-      : (string, string, Segment.t, Segment.t) => {
+      (seg: Segment.t): (string, string, Segment.t, Segment.t) => {
     let trigger = toks[idx^].text;
     let (trig_gap, _) = expect(trigger);
     let (paren_gap, _) = expect("(");
@@ -545,16 +520,7 @@ let weave =
           }
         };
       };
-    /* A probe decorates the surrounding segment. Only a projector
-       encloses a separate child, with its own root sort. */
-    let (wrapped, rest) =
-      projector
-        ? weave_child(
-            ~projector=true,
-            inner => Segment.sort_of(Segment.skel(inner), inner),
-            () => grab(seg, []),
-          )
-        : grab(seg, []);
+    let (wrapped, rest) = grab(seg, []);
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
