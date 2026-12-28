@@ -232,12 +232,35 @@ let resolve =
   };
 };
 
-let typ_if_unsaid = (ctx, name, ana) =>
+let declaration_if_unsaid = (ctx, name, ana) =>
   switch (resolve(ctx, name, ana, None)) {
   | { annotation, type_args: [_, ..._] as args, _ }
       when List.for_all(args, ~f=Typ.is_unknown) =>
     Some(annotation)
   | { type_args: _, _ } => None
+  };
+
+/* A module name can also be written like a constructor. Use the class
+   resolved by statics before looking up a declaration for display. */
+let typ_if_unsaid = (info: Info.t) =>
+  switch (info) {
+  | InfoExp({
+      cls: Exp(Constructor),
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      ana,
+      _,
+    })
+  | InfoPat({
+      cls: Pat(Constructor),
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      ana,
+      _,
+    }) =>
+    declaration_if_unsaid(ctx, name, ana)
+  /* Only a constructor expression or pattern can be used at unsaid type arguments. */
+  | _ => None
   };
 
 let exp_typ = (ctx, name, ana, ty) => {
