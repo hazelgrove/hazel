@@ -729,6 +729,8 @@ let inspect = (src, arms) => {
     switch (info.marks) {
     | [] => None
     | [InexhaustiveMatch(_, [], Pat(p))] => Some(p)
+    /* Redundancy belongs on the arms and all branches return Int.
+       Only a single missing-case mark can remain on the case. */
     | marks => failwith(show_issue(Marks(marks)))
     };
   let redundant =
