@@ -22,7 +22,7 @@ let arity = (t: t): int =>
   switch (t.form) {
   | Tok(_)
   | TokInfix(_) => 1
-  | Compound(_) => List.length(label(t))
+  | Compound(fam) => Form.arity_of_family(fam)
   };
 let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
 /* The token of a single-token tile */
@@ -71,7 +71,7 @@ let is_empty_tuple_shaped = (t: t): bool =>
 let is_explicit_hole = (t: t): bool =>
   t.form == Form.Tok(Token.explicit_hole);
 
-let is_multidelimiter = (t: t): bool => List.length(label(t)) > 1;
+let is_multidelimiter = (t: t): bool => arity(t) > 1;
 
 /* Label-shape predicates. These are deliberately label-derived rather
  * than family lists: they cover every form (current or future) whose

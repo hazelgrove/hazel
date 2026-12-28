@@ -58,6 +58,7 @@ let is_member_label: FormLabel.t => bool;
 /* How many tokens' candidates are kept, which has a bound. */
 let remembered_tokens: unit => int;
 let base_molds: FormLabel.t => list(Mold.t);
+let arity_of_family: family => int;
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
 let is_compound: (FormLabel.t, Sort.t) => bool;

@@ -942,25 +942,152 @@ let base_candidates: FormLabel.t => list((t, Mold.t)) = {
 let base_molds = (label: FormLabel.t): list(Mold.t) =>
   base_candidates(label) |> List.map(~f=snd);
 
+let family_index: family => int =
+  fun
+  | TypeArrow => 0
+  | CellJoin => 1
+  | Plus => 2
+  | Minus => 3
+  | Times => 4
+  | Power => 5
+  | FPower => 6
+  | Divide => 7
+  | Equals => 8
+  | StringConcat => 9
+  | Lt => 10
+  | Gt => 11
+  | NotEquals => 12
+  | Gte => 13
+  | Lte => 14
+  | FPlus => 15
+  | FMinus => 16
+  | FTimes => 17
+  | FDivide => 18
+  | FEquals => 19
+  | FLt => 20
+  | FGt => 21
+  | FNotEquals => 22
+  | FGte => 23
+  | FLte => 24
+  | LogicalAnd => 25
+  | LogicalOrLegacy => 26
+  | LogicalOr => 27
+  | ListConcat => 28
+  | Cons => 29
+  | TypeAsc => 30
+  | TupleLabeled => 31
+  | Dot => 32
+  | TupleExtension => 33
+  | Not => 34
+  | SumSingle => 35
+  | UnaryMinus => 36
+  | Comma => 37
+  | ListLit => 38
+  | Parens => 39
+  | ApEmpty => 40
+  | Ap => 41
+  | ApExpTyp => 42
+  | Case => 43
+  | Test => 44
+  | ProofOf => 45
+  | ProofObject => 46
+  | HintedTest => 47
+  | Fun => 48
+  | Fix => 49
+  | TypFun => 50
+  | TypAbs => 51
+  | Poly => 52
+  | Forall => 53
+  | Rec => 54
+  | Rule => 55
+  | Pipeline => 56
+  | FilterHide => 57
+  | FilterEval => 58
+  | FilterPause => 59
+  | FilterDebug => 60
+  | Use => 61
+  | OfProp => 62
+  | OfCtx => 63
+  | OfJdmt => 64
+  | OfAlfaExp => 65
+  | OfAlfaTyp => 66
+  | OfAlfaPat => 67
+  | OfAlfaTPat => 68
+  | Subst => 69
+  | Glb => 70
+  | Val => 71
+  | Eval => 72
+  | Entail => 73
+  | UnaryEntail => 74
+  | Consistent => 75
+  | MatchedArrow => 76
+  | MatchedProd => 77
+  | MatchedSum => 78
+  | Valid => 79
+  | Syn => 80
+  | And => 81
+  | Impl => 82
+  | If => 83
+  | Let => 84
+  | Theorem => 85
+  | TypeAlias => 86
+  | ModBody => 87
+  | ModLet => 88
+  | ModType => 89
+  | ModuleExp => 90
+  | ModuleMod => 91
+  | SigLet => 92
+  | SigModule => 93;
+
+let family_count = List.length(all_of_family);
+
+let sort_index: Sort.t => int =
+  fun
+  | Any => 0
+  | Pat => 1
+  | Typ => 2
+  | TPat => 3
+  | Rul => 4
+  | Exp => 5
+  | Mod => 6
+  | Sig => 7
+  | MPat => 8
+  | Label => 9
+  | Drv(Jdmt) => 10
+  | Drv(Ctx) => 11
+  | Drv(Prop) => 12
+  | Drv(Exp) => 13
+  | Drv(Pat) => 14
+  | Drv(Typ) => 15
+  | Drv(TPat) => 16;
+
+let sort_count = List.length(Sort.all);
+
 /* Rows, labels, and (family, out-sort) molds are built once at
- * startup; accessors below are single table lookups. defs_tbl groups
- * the flat table by family (rows in defs_of_rows order). */
-let defs_tbl: Hashtbl.t(family, list(def)) = {
-  let tbl = Hashtbl.Poly.create(~size=128, ());
+ * startup; accessors below are direct array lookups indexed by
+ * family_index / sort_index. */
+let family_arity_tbl: array(int) = {
+  let arr = Array.create(~len=family_count, -1);
   List.iter(
-    ~f=
-      f =>
-        Hashtbl.set(
-          tbl,
-          ~key=f,
-          ~data=
-            forms |> List.filter(~f=((g, _)) => g == f) |> List.map(~f=snd),
-        ),
     all_of_family,
+    ~f=f => {
+      let i = family_index(f);
+      assert(arr[i] == (-1));
+      arr[i] = List.length(label_of_family(f));
+    },
   );
-  tbl;
+  arr;
 };
-let defs_of = (fam: family): list(def) => Hashtbl.find_exn(defs_tbl, fam);
+let arity_of_family = (fam: family): int => family_arity_tbl[family_index(
+                                                                fam,
+                                                              )];
+
+let defs_tbl: array(list(def)) = {
+  let arr = Array.create(~len=family_count, []);
+  List.iter(all_of_family, ~f=f => arr[family_index(f)] = defs_of_rows(f));
+  arr;
+};
+let defs_of = (fam: family): list(def) => defs_tbl[family_index(fam)];
 
 let unmolded_mold = (label: FormLabel.t, sort: Sort.t): Mold.t =>
   switch (label) {
@@ -1011,41 +1138,134 @@ let fallback_mold_of_family = (fam: family, ~want_drv: bool): Mold.t => {
   };
 };
 
-let family_mold_tbl: Hashtbl.t((family, Sort.t), Mold.t) = {
-  let tbl = Hashtbl.Poly.create(~size=512, ());
+let op_molds: array(Mold.t) = {
+  let seen = Array.create(~len=sort_count, false);
+  let arr = Array.create(~len=sort_count, Mold.mk_op(Sort.Any, []));
   List.iter(
-    ~f=
-      f => {
-        List.iter(
-          ~f=
-            (def: def) =>
-              if (!Hashtbl.mem(tbl, (f, def.mold.out))) {
-                Hashtbl.set(tbl, ~key=(f, def.mold.out), ~data=def.mold);
-              },
-          defs_of(f),
-        );
-        /* Cache the Sort.Any fallback (the stored sort for misplaced
-         * compounds) at startup so Tile.mold is a single table lookup
-         * and row-less multi-token families fail at startup. */
-        if (!Hashtbl.mem(tbl, (f, Sort.Any))) {
-          let any_mold =
-            f == Parens
-              ? Mold.mk_op(Sort.Any, [Sort.Any])
-              : fallback_mold_of_family(f, ~want_drv=false);
-          Hashtbl.set(tbl, ~key=(f, Sort.Any), ~data=any_mold);
-        };
-      },
-    all_of_family,
+    Sort.all,
+    ~f=s => {
+      let i = sort_index(s);
+      assert(!seen[i]);
+      seen[i] = true;
+      arr[i] = Mold.mk_op(s, []);
+    },
   );
-  tbl;
+  arr;
+};
+
+let tok_infix_molds: array(Mold.t) = {
+  let arr =
+    Array.create(
+      ~len=sort_count,
+      Mold.mk_bin(Precedence.concave_grout, Sort.Any, []),
+    );
+  List.iter(Sort.all, ~f=s =>
+    arr[sort_index(s)] = Mold.mk_bin(Precedence.concave_grout, s, [])
+  );
+  arr;
+};
+
+/* Every atomic_form except ConcaveHoleMarker and InfixDelimiterPrefix
+ * only carries op(out) molds. Checked at startup so the Tok fast path
+ * in mold_of cannot drift if a new atomic_form is added. */
+let () =
+  List.iter(atomic_defs, ~f=((a, (_, molds))) =>
+    switch (a) {
+    | ConcaveHoleMarker
+    | InfixDelimiterPrefix => ()
+    | Var
+    | DrvVar
+    | ExplicitHole
+    | ImplicitHoleMarker
+    | LLMHole
+    | Wild
+    | String
+    | QuotedLabel
+    | IntLit
+    | FloatLit
+    | BoolLit
+    | LivelitName
+    | ProjectorInvoke
+    | UndefinedLit
+    | EmptyList
+    | EmptyTuple
+    | EmptyModule
+    | Deferral
+    | TyVar
+    | TyVarP
+    | Ctr
+    | MPatName
+    | LabelName
+    | Type =>
+      List.iter(molds, ~f=(m: Mold.t) =>
+        if (!Mold.equal(m, op(m.out))) {
+          failwith(
+            "Form: atomic_form " ++ show_atomic_form(a) ++ " has non-op mold",
+          );
+        }
+      )
+    }
+  );
+
+/* First bytes that can start a Tok with a non-op mold: ASCII operator
+ * chars, any non-ASCII UTF-8 lead byte (Unicode operators and the
+ * concave hole marker `⧖`), or any InfixDelimiterPrefix start byte. */
+let tok_op_first_byte: array(bool) =
+  Array.init(256, ~f=b =>
+    b >= 128
+    || Token.is_potential_operator(String.make(1, Char.of_int_exn(b)))
+  );
+
+let tok_special_first_byte: array(bool) = {
+  let arr = Array.copy(tok_op_first_byte);
+  List.iter(infix_delimiter_ops_prefixes @ symbolic_delim_prefixes, ~f=p =>
+    if (String.length(p) > 0) {
+      arr[Char.to_int(p.[0])] = true;
+    }
+  );
+  arr;
+};
+
+let family_mold_tbl: array(Mold.t) = {
+  let arr =
+    Array.create(~len=family_count * sort_count, Mold.mk_op(Sort.Any, []));
+  List.iter(
+    all_of_family,
+    ~f=f => {
+      let base = family_index(f) * sort_count;
+      let defs = defs_of(f);
+      let fallback_non_drv =
+        f == Parens
+          ? Mold.mk_op(Sort.Any, [Sort.Any])
+          : fallback_mold_of_family(f, ~want_drv=false);
+      let fallback_drv =
+        f == Parens
+          ? Mold.mk_op(Sort.Any, [Sort.Any])
+          : fallback_mold_of_family(f, ~want_drv=true);
+      List.iter(
+        Sort.all,
+        ~f=s => {
+          let mold =
+            switch (
+              List.find(defs, ~f=(d: def) => Sort.equal(d.mold.out, s))
+            ) {
+            | Some(d) => d.mold
+            | None when f == Parens => Mold.mk_op(s, [s])
+            | None => Sort.is_drv(s) ? fallback_drv : fallback_non_drv
+            };
+          arr[base + sort_index(s)] = mold;
+        },
+      );
+    },
+  );
+  arr;
 };
 
 /* The mold of a form at the tile's stored sort. By case:
  * - Compound with a family row whose out sort matches the requested
- *   sort: that row (preferred via family_mold_tbl lookup).
+ *   sort: that row.
  * - Compound, no row matching the requested sort (in particular
- *   sort=Any always: no form has out=Any; cached in family_mold_tbl
- *   under (fam, Any) at startup):
+ *   sort=Any always: no form has out=Any):
  *   - Parens: wraps one child at the requested sort.
  *   - multi-token family: falls back to the first declared row in the
  *     requested language layer (non-Drv for non-Drv / Sort.Any requests
@@ -1056,46 +1276,42 @@ let family_mold_tbl: Hashtbl.t((family, Sort.t), Mold.t) = {
  *     from the tile's stored sort (callers testing `mold.out` see the
  *     row's sort, not Any).
  *   - single-token family: the Any-fallback.
+ *   All (family, sort) answers are precomputed in family_mold_tbl.
  * - Tok: the first atomic-candidate mold with that out sort
  *   (atomic_form declaration order), else the fallback at the stored
  *   sort (editor-classified fallbacks store Any; printer-built leaves
- *   store a concrete sort).
+ *   store a concrete sort). Fast-paths tokens that cannot match
+ *   ConcaveHoleMarker, InfixDelimiterPrefix, or potential operators.
  * - TokInfix: the InfixDelimiterPrefix bin, uniformly at any sort. */
 let mold_of = (f: t, sort: Sort.t): Mold.t =>
   switch (f) {
-  | Compound(fam) =>
-    /* Prefer the row whose out sort matches the requested sort; when no
-     * row matches, fall back to the first row in the requested layer
-     * (cached under Sort.Any for non-Drv sorts). */
-    switch (Hashtbl.find(family_mold_tbl, (fam, sort))) {
-    | Some(mold) => mold
-    /* parens wrap one child at every sort, but the family table only
-     * registers rows at the grammar's declared sorts (plus Any); the
-     * childless fallback would crash parenthesize at unregistered
-     * sorts (Test_MakeTerm parenthesize-at-Any regression) */
-    | None when fam == Parens => Mold.mk_op(sort, [sort])
-    | None =>
-      if (Sort.is_drv(sort)) {
-        fallback_mold_of_family(fam, ~want_drv=true);
-      } else {
-        /* Non-Drv fallback matches the cached Sort.Any entry */
-        Hashtbl.find_exn(
-          family_mold_tbl,
-          (fam, Sort.Any),
-        );
-      }
-    }
+  | Compound(fam) => family_mold_tbl[family_index(fam)
+                                     * sort_count
+                                     + sort_index(sort)]
   | Tok(t) =>
-    switch (
-      List.find(
-        ~f=((_, m): (t, Mold.t)) => m.out == sort,
-        atomic_candidates(t),
-      )
-    ) {
-    | Some((_, m)) => m
-    | None => unmolded_mold([t], sort)
-    }
-  | TokInfix(_) => Mold.mk_bin(Precedence.concave_grout, sort, [])
+    let is_plain_op =
+      if (String.length(t) == 0) {
+        false;
+      } else {
+        let b = Char.to_int(t.[0]);
+        !tok_special_first_byte[b]
+        || !tok_op_first_byte[b]
+        && !is_infix_delimiter_op_prefix(t);
+      };
+    if (is_plain_op) {
+      op_molds[sort_index(sort)];
+    } else {
+      switch (
+        List.find(
+          ~f=((_, m): (t, Mold.t)) => m.out == sort,
+          atomic_candidates(t),
+        )
+      ) {
+      | Some((_, m)) => m
+      | None => unmolded_mold([t], sort)
+      };
+    };
+  | TokInfix(_) => tok_infix_molds[sort_index(sort)]
   };
 
 /* Classify a label at a sort: the (form, sort) pair to store on the
