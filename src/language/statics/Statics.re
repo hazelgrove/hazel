@@ -116,6 +116,50 @@ let cast_in_program =
   (casted, phys_equal(casted, d) ? m : record_program(changed(casted), m));
 };
 
+/* Does the pattern name a field the type leaves open? A written label
+   hole (?=1, b=2) must stay on the value. */
+let names_open_field = (ctx, ps, ty) => {
+  let named = p => Option.is_some(TupleEntry.known_label_name(p));
+  switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+  | Entries(ts) when List.length(ts) == List.length(ps) =>
+    List.exists2_exn(ps, ts, ~f=(p, t) =>
+      Poly.equal(Typ.label_claim(t), Open) && named(p)
+    )
+  | MayBeTuple => List.exists(ps, ~f=named)
+  | Entries(_)
+  | NoTuple => false
+  };
+};
+
+/* A named pattern can demand more than the definition's type or the
+   pattern's annotation. In let (a=x,y):? = (1,2) in x, pass through the
+   written ? first. The inner pattern already has the type with the labels. */
+let cast_for_let_labels = (ctx, p, pat_ty, d, def_ty, m) => {
+  let bare = Pat.unannotated(p);
+  switch (LabeledTupleStaticsHelpers.labeled_pattern(bare)) {
+  | None => (d, m)
+  | Some(ps) =>
+    let source =
+      switch (Pat.strip_wrappers(p).term) {
+      | Asc(_, ty) => ty
+      | _ => def_ty
+      };
+    if (names_open_field(ctx, ps, source)) {
+      let target =
+        switch (Map.lookup_pat(Pat.rep_id(bare), m)) {
+        | Some(info) => info.ty
+        | None => pat_ty
+        };
+      let d =
+        phys_equal(source, def_ty)
+          ? d : cast_unless_equal(ctx, source, d, def_ty);
+      cast_in_program(ascribe_argument(ctx, target), d, source, m);
+    } else {
+      (d, m);
+    };
+  };
+};
+
 /* Whether every variable `p` binds is under an ascription, which alone then
    says the variable's type: what the pattern is matched with does not refine
    it, also where the ascription has a `?` in it. Nor does that reorder a
@@ -3213,34 +3257,15 @@ and uexp_to_info_map_core =
                   && Typ.fast_equal(ty, embedded_typ(ctx, def.elab_syn_ty)) => inner
             | _ => p_elab
             };
-          /* A named pattern demands a cast at an open field of (?, ?).
-             A written label hole (?=1, b=2) must stay on the value. */
-          let needs_label =
-            switch (LabeledTupleStaticsHelpers.labeled_pattern(p_elab)) {
-            | None => false
-            | Some(ps) =>
-              switch (Typ.tuple_type(MatchedTyp.head(ctx, def.elab_syn_ty))) {
-              | Entries(ts) when List.length(ts) == List.length(ps) =>
-                List.exists2_exn(ps, ts, ~f=(p, t) =>
-                  Poly.equal(Typ.label_claim(t), Open)
-                  && Option.is_some(TupleEntry.known_label_name(p))
-                )
-              | Entries(_)
-              | MayBeTuple
-              | NoTuple => false
-              }
-            };
           let (def_elab, m) =
-            if (needs_label) {
-              cast_in_program(
-                ascribe_argument(ctx, p_ana.ty),
-                def_elab,
-                def.elab_syn_ty,
-                m,
-              );
-            } else {
-              (def_elab, m);
-            };
+            cast_for_let_labels(
+              ctx,
+              p_elab,
+              p_ana.ty,
+              def_elab,
+              def.elab_syn_ty,
+              m,
+            );
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let (p_elab, fixf) = {

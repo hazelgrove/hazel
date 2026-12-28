@@ -1,14 +1,13 @@
 /* Progress and preservation for all programs (POPL 2019).
    Elaboration succeeds and has the program's type. Each step keeps
-   that type. With no step left a term is final, and a complete program
-   gives a value of its type. See The properties below.
+   that type. With no step left a term is final. For a complete program
+   that means a value of its type or an undefined operation.
 
    Draw programs with and without holes, unknown types and marks. After
    each edit check the evaluator with the original program's cache.
    Check up to 40 steps while the term fits in 3,000 nodes. An edit can
    make recursion diverge, so count edits exceeding 100,000 evaluator
-   steps separately. Only an undefined operation excuses a complete
-   program from returning a value. */
+   steps separately. */
 open Language;
 module Types = Test_Statics_ElabTypes;
 
@@ -573,7 +572,7 @@ let coverage = (~original) => {
   let compared = aim(~minimum=20, "compared");
   let complete = aim(~minimum=original ? 20 : 0, "complete programs");
   let complete_edits = aim(~minimum=original ? 50 : 0, "complete edits");
-  let stepped = aim("of them stepped to the end");
+  let stepped = aim("programs stepped to the end");
   let left_out = aim(~minimum=2, "with a quantifier left out");
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
@@ -665,13 +664,22 @@ let law = (~original) => {
     QCheck.make(
       ~print=({ exp, _ }) => Programs.show(exp),
       ~shrink=
-        ({ exp, edits }, yield) =>
+        ({ exp, edits }, yield) => {
+          /* Each edit starts from exp. Isolate the failing edit before
+             trying smaller programs with the same change. */
+          QCheck.Shrink.list(edits, edits =>
+            yield({
+              exp,
+              edits,
+            })
+          );
           Programs.shrink(exp, exp =>
             yield({
               exp,
               edits,
             })
-          ),
+          );
+        },
       gen(~size, ~edits, ~original),
     ),
     ({ exp, edits }) => {
@@ -691,21 +699,24 @@ let law = (~original) => {
   );
 };
 
-let law_of = src => {
-  let exp = Test_Evaluator_Prelude.parse_exp(src);
-  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
-  fst(run(~prev=IncrEval.empty, ~max_steps=100, info, exp, elab));
-};
+let check_example = (info, exp, elab) =>
+  switch (fst(run(~prev=IncrEval.empty, ~max_steps=100, info, exp, elab))) {
+  | Safe({ complete, _ }) => complete
+  | Breaks(why) => Alcotest.fail(why)
+  | Too_long => Alcotest.fail("the example exceeded the evaluation limit")
+  };
 let holds_of = (~speed=`Slow, ~require_complete=false, src) =>
-  Alcotest.test_case(src, speed, () =>
-    switch (law_of(src)) {
-    | Safe({ complete, _ }) =>
+  Alcotest.test_case(
+    src,
+    speed,
+    () => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      let complete = check_example(info, exp, elab);
       if (require_complete && !complete) {
         Alcotest.fail("expected a complete program");
-      }
-    | Breaks(why) => Alcotest.fail(why)
-    | Too_long => Alcotest.fail("the law says nothing of it")
-    }
+      };
+    },
   );
 
 /* No static error and no hole, and yet no complete program: it names a builtin
@@ -728,13 +739,11 @@ let names_unknown_builtin = src =>
         true,
         !has_static_error(info) && !List.is_empty(unknown_builtins(elab)),
       );
-      switch (
-        fst(run(~prev=IncrEval.empty, ~max_steps=100, info, exp, elab))
-      ) {
-      | Safe({ complete: false, _ }) => ()
-      | Breaks(why) => Alcotest.fail(why)
-      | _ => Alcotest.fail("expected an incomplete program that terminates")
-      };
+      Alcotest.(check(bool))(
+        "incomplete",
+        false,
+        check_example(info, exp, elab),
+      );
     },
   );
 
@@ -877,14 +886,11 @@ let tests = (
           let exp = Test_Evaluator_Prelude.parse_exp(src);
           let (info, elab) = StandaloneProgram.statics_and_elab(exp);
           Alcotest.(check(bool))(src, true, has_hole(exp));
-          switch (
-            fst(run(~prev=IncrEval.empty, ~max_steps=100, info, exp, elab))
-          ) {
-          | Safe({ complete: false, _ }) => ()
-          | Breaks(why) => Alcotest.fail(why)
-          | _ =>
-            Alcotest.fail("expected an incomplete program that terminates")
-          };
+          Alcotest.(check(bool))(
+            "incomplete",
+            false,
+            check_example(info, exp, elab),
+          );
         },
       )
     ),
@@ -932,6 +938,9 @@ let tests = (
     holds_of("let (a=_,_=x):(a=Int,b=Int)=(a=1,b=2) in x"),
     holds_of("if true then 1 else 2"),
     holds_of("let f:Int -> Int = fun x -> x in f(1)"),
+    holds_of("let (a=x,y):? = (1,2) in 0"),
+    holds_of("let ((a=x,y):?) = (a=1,2) in x"),
+    holds_of("let (a=x,y):(?,?) = (_=1,2) in 0"),
     ...List.append(law(~original=true), law(~original=false)),
   ],
 );
