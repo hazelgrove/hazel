@@ -1174,6 +1174,24 @@ let test_value_member_highlight = {
       Statics.Map.binding_site_of(info_map, use)
       |> Option.map(~f=Id.to_string),
     );
+    /* At the label the caret indicates the whole projection. */
+    let indicated =
+      Info.parent_id_of(use) |> Option.value_exn |> Id.Map.find_exn(info_map);
+    check(
+      bool,
+      "the projection goes to the binder in " ++ src,
+      true,
+      Option.exists(
+        Statics.Map.binding_site_of(info_map, indicated),
+        ~f=Id.equal(site),
+      ),
+    );
+    check(
+      bool,
+      "the projection highlights the binder in " ++ src,
+      true,
+      has_id(highlight_ids(info_map, indicated), site),
+    );
     check(
       bool,
       "the binder highlights the use: " ++ src,
