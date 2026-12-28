@@ -24,8 +24,8 @@ let mid_final =
   ) in
   # Currently requires explicit type application. Error message is localized to error and shows what possible labels are. #
   let incorrect =
-    scatter_plot@<GradebookEntry>(gradebook, fun r -> r.mid, fun r -> r.final) in
+    scatter_plot@<GradebookEntry>(gradebook, fun r => r.mid, fun r => r.final) in
   let correct =
-    scatter_plot@<GradebookEntry>(gradebook, fun r -> r.midterm, fun r -> r.final) in
+    scatter_plot@<GradebookEntry>(gradebook, fun r => r.midterm, fun r => r.final) in
   ? in
 ?

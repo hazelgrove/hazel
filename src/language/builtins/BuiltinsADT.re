@@ -106,7 +106,7 @@ module Option = {
 
   let builtins: list(hazel_fn) = [
     {
-      str: {|fix option_map -> fun (opt, f) -> case opt
+      str: {|fix option_map => fun (opt, f) => case opt
                | None => None
                | Some(x) => Some(f(x))
              end|},
@@ -143,7 +143,7 @@ module Option = {
       },
     },
     {
-      str: {|fix option_bind -> fun (opt, f) -> case opt
+      str: {|fix option_bind => fun (opt, f) => case opt
                | None => None
                | Some x => f(x)
              end|},
@@ -183,7 +183,7 @@ module Option = {
       name: "option_to_list",
       arg: applied.term,
       ret: List(unknown_internal),
-      str: {|fix option_to_list -> fun opt -> case opt
+      str: {|fix option_to_list => fun opt => case opt
                | None => []
                | Some x => [x]
              end|},

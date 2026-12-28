@@ -108,22 +108,22 @@ let indentation_tests = [
   test_indent_after_format(
     ~name="fun-body let chain indents uniformly",
     ~init=
-      "let render =\nfun w ->\nlet margin = 4 in\nlet pad = w / margin in\nlet inner = w - pad * 2 in\ninner + pad\nin\nrender(3)",
+      "let render =\nfun w =>\nlet margin = 4 in\nlet pad = w / margin in\nlet inner = w - pad * 2 in\ninner + pad\nin\nrender(3)",
     ~goal=
-      "let render =\n  fun w ->\n    let margin = 4 in\n    let pad = w / margin in\n    let inner = w - pad * 2 in\n    inner + pad\nin\nrender(3)",
+      "let render =\n  fun w =>\n    let margin = 4 in\n    let pad = w / margin in\n    let inner = w - pad * 2 in\n    inner + pad\nin\nrender(3)",
   ),
   /* Consecutive linebreaks after an indenting form share one level —
      each Enter must not staircase (regression: level+2 compounded per
      blank line) */
   test_indent(
     ~name="blank lines after fun arrow don't staircase",
-    ~init="fun z ->\n\n\nz",
-    ~goal="fun z ->\n\n\n  z",
+    ~init="fun z =>\n\n\nz",
+    ~goal="fun z =>\n\n\n  z",
   ),
   test_indent_after_format(
     ~name="blank lines after fun arrow don't staircase (format)",
-    ~init="fun z ->\n\n\nz",
-    ~goal="fun z ->\n\n\n  z",
+    ~init="fun z =>\n\n\nz",
+    ~goal="fun z =>\n\n\n  z",
   ),
   /* INDENTATION OF COMPLETE SYNTAX */
   test_indent(
@@ -278,7 +278,7 @@ Var("bro")))
     ~name="Case rules with and without linebreaks after `=>`",
     ~init=
       {|let length : [Int] -> Int =
-fun xs ->
+fun xs =>
 case xs
 | [] => 0
 | hd::tl =>
@@ -287,7 +287,7 @@ end
 in 1|},
     ~goal=
       {|let length : [Int] -> Int =
-  fun xs ->
+  fun xs =>
     case xs
     | [] => 0
     | hd::tl =>
@@ -302,7 +302,7 @@ in 1|},
     ~name="Nested cases",
     ~init=
       {|let go: Exp -> Result =
-fun e ->
+fun e =>
 case e
 | Var(n) =>
 Error("Free Variable")
@@ -318,7 +318,7 @@ go(subst(arg, x, body)) end
 | _ => Error("Not a Function") end end in go|},
     ~goal=
       {|let go: Exp -> Result =
-  fun e ->
+  fun e =>
     case e
     | Var(n) =>
       Error("Free Variable")
@@ -340,24 +340,24 @@ go(subst(arg, x, body)) end
     ~name="Even: commas, function literals, if expression",
     ~init=
       {|let (even : Int -> Bool, odd : Int -> Bool) = (
-fun n ->
+fun n =>
 if n == 0
 then
 true
 else
 odd(n - 1),
-fun n ->
+fun n =>
 if n == 0 then false else even(n - 1)
 ) in 1|},
     ~goal=
       {|let (even : Int -> Bool, odd : Int -> Bool) = (
-  fun n ->
+  fun n =>
     if n == 0
     then
       true
     else
       odd(n - 1),
-  fun n ->
+  fun n =>
     if n == 0 then false else even(n - 1)
 ) in 1|},
   ),
@@ -375,23 +375,23 @@ if n == 0 then false else even(n - 1)
   test_indent(
     ~name="Indentation of Complete Tuples 2",
     ~init={|let a = (
-fun x -> x,
+fun x => x,
 1
 ) in 1|},
     ~goal={|let a = (
-  fun x -> x,
+  fun x => x,
   1
 ) in 1|},
   ),
   test_indent(
     ~name="Indentation of Complete Tuples 3 (Commas reset)",
     ~init={|let a = (
-fun x ->
+fun x =>
 x,
 1
 ) in 1|},
     ~goal={|let a = (
-  fun x ->
+  fun x =>
     x,
   1
 ) in 1|},
@@ -413,14 +413,14 @@ x,
     ~name="Indentation of Complete Tuples 3 (Commas on own line)",
     ~init={|let a =
 (
-fun x ->
+fun x =>
 x
 ,
 2
 ) in 1|},
     ~goal={|let a =
   (
-    fun x ->
+    fun x =>
       x
   ,
     2
@@ -920,7 +920,7 @@ let selective_reindent_tests = [
       let z = parse_with_caret({|¦
 if true then 1|});
       let result =
-        string_to_ltr_actions("fun x ->") |> perform(z) |> printer;
+        string_to_ltr_actions("fun x =>") |> perform(z) |> printer;
       /* Desired behavior: SHOULD re-indent */
       let desired = {|fun x =>¦
   if true then 1|};
@@ -975,14 +975,14 @@ let module_indentation_tests = [
   test_indent(
     ~name="Members after a multi-line member stay at member level",
     ~init={|let m = {
-let f = fun x ->
+let f = fun x =>
 x + 1;
 let g = 2;
 let h = 3
 } in m|},
     ~goal=
       {|let m = {
-  let f = fun x ->
+  let f = fun x =>
     x + 1;
   let g = 2;
   let h = 3
@@ -1098,35 +1098,35 @@ let indent_ux_tests = [
   ),
   ux_case(
     ~name="backspace at line start inverts enter (indent + linebreak)",
-    ~acts=string_to_ltr_actions("fun q ->\n") @ [bsp],
-    ~expected="fun q ->?",
+    ~acts=string_to_ltr_actions("fun q =>\n") @ [bsp],
+    ~expected="fun q =>?",
   ),
   ux_case(
     ~name="backspace deletes a blank line in one keystroke",
-    ~acts=string_to_ltr_actions("fun q ->\n\n") @ [bsp],
-    ~expected="fun q ->\n  ?",
+    ~acts=string_to_ltr_actions("fun q =>\n\n") @ [bsp],
+    ~expected="fun q =>\n  ?",
   ),
   ux_case(
     ~name="shift+backspace dedents at first-content",
     ~acts=
-      string_to_ltr_actions("fun q ->\nx")
+      string_to_ltr_actions("fun q =>\nx")
       @ mv_l(1)
       @ [Action.AdjustIndent(Left, AtBoundary)],
-    ~expected="fun q ->\nx",
+    ~expected="fun q =>\nx",
   ),
   ux_case(
     ~name="shift+backspace mid-content falls through to backspace",
     ~acts=
-      string_to_ltr_actions("fun q ->\nx")
+      string_to_ltr_actions("fun q =>\nx")
       @ [Action.AdjustIndent(Left, AtBoundary)],
-    ~expected="fun q ->\n  ?",
+    ~expected="fun q =>\n  ?",
   ),
   ux_case(
     ~name="indent line from any caret position",
     ~acts=
-      string_to_ltr_actions("fun q ->\nx")
+      string_to_ltr_actions("fun q =>\nx")
       @ [Action.AdjustIndent(Right, Always)],
-    ~expected="fun q ->\n    x",
+    ~expected="fun q =>\n    x",
   ),
   ux_case(
     ~name="dedent clamps and works on the first line",
@@ -1137,32 +1137,32 @@ let indent_ux_tests = [
   ux_case(
     ~name="left from first-content lands at previous line end",
     ~acts=
-      string_to_ltr_actions("fun q ->\nx") @ mv_l(2) @ [Action.Insert("2")],
-    ~expected="fun q ->2 \n  x",
+      string_to_ltr_actions("fun q =>\nx") @ mv_l(2) @ [Action.Insert("2")],
+    ~expected="fun q =>2 \n  x",
   ),
   ux_case(
     ~name="right from line end skips indentation to first content",
     ~acts=
-      string_to_ltr_actions("fun q ->\nx")
+      string_to_ltr_actions("fun q =>\nx")
       @ mv_l(2)
       @ mv_r(1)
       @ [Action.Insert("+")],
-    ~expected="fun q ->\n  ?+x",
+    ~expected="fun q =>\n  ?+x",
   ),
   ux_case(
     ~name="blank lines keep one reachable position (their end)",
     ~acts=
-      string_to_ltr_actions("fun q ->\n\nx")
+      string_to_ltr_actions("fun q =>\n\nx")
       @ mv_l(2)
       @ [Action.Insert("1")],
-    ~expected="fun q ->\n  1 \n  x",
+    ~expected="fun q =>\n  1 \n  x",
   ),
   ux_case(
     ~name="home is smart: lands at first content",
     ~acts=
-      string_to_ltr_actions("fun q ->\nx")
+      string_to_ltr_actions("fun q =>\nx")
       @ [Action.Move(Line(Left)), Action.Insert("+")],
-    ~expected="fun q ->\n  ?+x",
+    ~expected="fun q =>\n  ?+x",
   ),
 ];
 
@@ -1245,7 +1245,7 @@ let deleted_opener_tests = [
     `Quick,
     () => {
       let z0 =
-        [Action.Paste("let go =\nfun x ->\nx\nin\ngo(1)")]
+        [Action.Paste("let go =\nfun x =>\nx\nin\ngo(1)")]
         |> perform(Zipper.init());
       let z =
         [

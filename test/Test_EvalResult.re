@@ -203,7 +203,7 @@ let test_after_empty_case = () => {
   open Language;
   let before =
     Test_Evaluator_Prelude.parse_exp(
-      "let absurd : Void -> Int = fun v -> case v end in test 1 + 1 == 2 end",
+      "let absurd : Void -> Int = fun v => case v end in test 1 + 1 == 2 end",
     );
   let after =
     Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=3, before);

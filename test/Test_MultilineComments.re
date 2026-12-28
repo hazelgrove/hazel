@@ -119,12 +119,12 @@ let tests = (
       check_point(3, 1, z);
     }),
     run("clipboard preprocessing keeps comment rows under their #", () => {
-      let text = "let f = fun x ->\n  # first\n    中🙂\n  \n  last #\n  x\nin f(2)";
+      let text = "let f = fun x =>\n  # first\n    中🙂\n  \n  last #\n  x\nin f(2)";
       let prepared = Parser.prepare_clipboard(parse(""), text);
       check(
         string,
         "code indentation only",
-        "let f = fun x ->\n# first\n  中🙂\n\nlast #\nx\nin f(2)",
+        "let f = fun x =>\n# first\n  中🙂\n\nlast #\nx\nin f(2)",
         prepared,
       );
       let z = perform(parse(""), [Paste(prepared)]);
@@ -172,7 +172,7 @@ let tests = (
       );
     }),
     run("clicking after a nested comment selection restores its token", () => {
-      let text = "let f = fun x ->\n  # first comment\n    a long continuation\n\n    日本語 🙂 café\n  #\n  let y =\n    # short\n    #\n    x + 1\n  in y\nin f(4)";
+      let text = "let f = fun x =>\n  # first comment\n    a long continuation\n\n    日本語 🙂 café\n  #\n  let y =\n    # short\n    #\n    x + 1\n  in y\nin f(4)";
       let z = at(text, 2, 10);
       let z =
         Select.to_point(
@@ -428,32 +428,32 @@ let tests = (
       "toggle just before a multiline comment unwraps the entire comment", () => {
       let z = at("#1 +\n2# + 3", 0, 0) |> perform(_, [ToggleLineComment]);
       check(string, "at row start", "1 +\n2 + 3", printed(z));
-      let text = "let f = fun x ->\n  #1 +\n  2# in f";
+      let text = "let f = fun x =>\n  #1 +\n  2# in f";
       let z = at(text, 1, 2) |> perform(_, [ToggleLineComment]);
       check(
         string,
         "after indentation",
-        "let f = fun x ->\n  1 +\n  2 in f",
+        "let f = fun x =>\n  1 +\n  2 in f",
         printed(z),
       );
     }),
     run("uncommenting does not indent continuation rows twice", () => {
-      let text = "let f = fun x ->\n  #1 +\n  2# in f";
+      let text = "let f = fun x =>\n  #1 +\n  2# in f";
       let z = at(text, 1, 4) |> perform(_, [ToggleLineComment]);
       check(
         string,
         "continuation keeps its indent",
-        "let f = fun x ->\n  1 +\n  2 in f",
+        "let f = fun x =>\n  1 +\n  2 in f",
         printed(z),
       );
     }),
     run("toggle before the indent of a multiline comment unwraps it", () => {
-      let text = "let f = fun x ->\n  #1 +\n  2# in f";
+      let text = "let f = fun x =>\n  #1 +\n  2# in f";
       let z = at(text, 1, 0) |> perform(_, [ToggleLineComment]);
       check(
         string,
         "row start of indented comment",
-        "let f = fun x ->\n  1 +\n  2 in f",
+        "let f = fun x =>\n  1 +\n  2 in f",
         printed(z),
       );
       /* Rows after the first take auto-indent, so compare without spaces */
@@ -482,18 +482,18 @@ let tests = (
         |> perform(_, [ToggleLineComment])
         |> printed;
       };
-      let expected = "let f = fun x ->\n  1 +\n  2\n  in f";
+      let expected = "let f = fun x =>\n  1 +\n  2\n  in f";
       check(
         string,
         "multiline comment",
         expected,
-        uncomment("let f = fun x ->\n  #1 +\n  2#\n  in f", 4),
+        uncomment("let f = fun x =>\n  #1 +\n  2#\n  in f", 4),
       );
       check(
         string,
         "one comment per row",
         expected,
-        uncomment("let f = fun x ->\n  #1 +#\n  #2#\n  in f", 5),
+        uncomment("let f = fun x =>\n  #1 +#\n  #2#\n  in f", 5),
       );
     }),
     run("Cmd+Backspace after a multiline comment stays on its last row", () => {
@@ -611,8 +611,8 @@ let tests = (
       check(int, "rendered rows", 4, Measured.total_rows(measured));
     }),
     run("Format moves continuation rows with their first row", () => {
-      let text = "let f = fun x ->\n# note one\nnote two #\nx + 1 in f(1)";
-      let indented = "let f = fun x ->\n  # note one\n  note two #\n  x + 1 in f(1)";
+      let text = "let f = fun x =>\n# note one\nnote two #\nx + 1 in f(1)";
+      let indented = "let f = fun x =>\n  # note one\n  note two #\n  x + 1 in f(1)";
       let format = (f, text) =>
         perform(parse(text), [Format(f)]) |> printed;
       check(string, "Indent", indented, format(Indent, text));
@@ -620,20 +620,20 @@ let tests = (
       check(
         string,
         "Pretty",
-        "let f = fun x ->\n  # note one\n  note two #\n  x + 1 in\nf(1)",
+        "let f = fun x =>\n  # note one\n  note two #\n  x + 1 in\nf(1)",
         format(Pretty, text),
       );
       check(
         string,
         "a comment opening on another's last row moves too",
-        "let f = fun x ->\n  # a\n  b # # c\n  d #\n  x in f",
-        format(Indent, "let f = fun x ->\n# a\nb # # c\nd #\nx in f"),
+        "let f = fun x =>\n  # a\n  b # # c\n  d #\n  x in f",
+        format(Indent, "let f = fun x =>\n# a\nb # # c\nd #\nx in f"),
       );
       check(
         string,
         "rows left of the new column stop at column 0",
-        "let f = fun x ->\n  # a\nb\nc #\n  x in f",
-        format(Indent, "let f = fun x ->\n      # a\n  b\n c #\nx in f"),
+        "let f = fun x =>\n  # a\nb\nc #\n  x in f",
+        format(Indent, "let f = fun x =>\n      # a\n  b\n c #\nx in f"),
       );
       let z = at(text, 2, 5) |> perform(_, [Format(Indent)]);
       check_point(2, 7, z);
@@ -653,13 +653,13 @@ let tests = (
       let z =
         Test_Editing.perform(
           ~settings,
-          at("let f = fun x ->\n  x in f", 1, 2),
+          at("let f = fun x =>\n  x in f", 1, 2),
           [Paste("let y = 1 in\n# a\nb #\ny in ")],
         );
       check(
         string,
         "pasted lines",
-        "let f = fun x ->\n  let y = 1 in\n  # a\n  b #\n  y in x in f",
+        "let f = fun x =>\n  let y = 1 in\n  # a\n  b #\n  y in x in f",
         printed(z),
       );
     }),
@@ -677,9 +677,9 @@ let tests = (
       check(
         string,
         "reindented",
-        "let f = fun x ->\n  # note one\n    note two #\n  x + 1 in\nf(1)",
+        "let f = fun x =>\n  # note one\n    note two #\n  x + 1 in\nf(1)",
         cli_format(
-          "let f = fun x ->\n      # note one\n        note two #\n  x + 1 in f(1)",
+          "let f = fun x =>\n      # note one\n        note two #\n  x + 1 in f(1)",
         ),
       );
     }),
@@ -784,7 +784,7 @@ let tests = (
         at("# first\n\nthird #", 1, 0) |> perform(_, [ToggleLineComment]);
       check(string, "top level", "first\n\nthird", unspaced(z));
       let z =
-        at("let f = fun x ->\n  #1 +\n\n  2# in f", 2, 0)
+        at("let f = fun x =>\n  #1 +\n\n  2# in f", 2, 0)
         |> perform(_, [ToggleLineComment]);
       check(string, "indented", "letf=funx=>\n1+\n\n2inf", unspaced(z));
     }),

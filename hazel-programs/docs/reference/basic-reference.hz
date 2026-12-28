@@ -62,11 +62,11 @@ let (a, b, (c, d)) = tuple in
 
 # Functions (Take a single argument which can be a tuple) #
 let y : (Int, Int, Int) -> Int =
-  fun (m, x, b) -> m * x + b in
+  fun (m, x, b) => m * x + b in
 
 # Recursive Functions (Arrow type annotation required) #
 let double_recursively : Int -> Int =
-  fun n ->
+  fun n =>
     if n == 0
     then 0
     else double_recursively(n - 1) + 2
@@ -74,8 +74,8 @@ in
 
 # Mutual Recursion (bind tuples of functions) #
 let (even : Int -> Bool, odd : Int -> Bool) = (
-  fun n -> if n == 0 then true else odd(n - 1),
-  fun n -> if n == 0 then false else even(n - 1)
+  fun n => if n == 0 then true else odd(n - 1),
+  fun n => if n == 0 then false else even(n - 1)
 )
 in
 
@@ -84,14 +84,14 @@ let empty_list : [Int] = [] in
 let non_empty_list : [Int] = 1::2::3::[] in
 let list_literals : [Int] = [1, 2, 3] in
 let length : [Int] -> Int =
-  fun xs ->
+  fun xs =>
     case xs
     | [] => 0
     | _hd::tl => 1 + length(tl)
     end
 in
 let has_at_least_two_elements : [Int] -> Bool =
-  fun xs ->
+  fun xs =>
     case xs
     | [] => false
     | _::[] => false
@@ -105,7 +105,7 @@ type Exp =
   + Lam(String, Exp)
   + Ap(Exp, Exp) in
 let exp_equal: (Exp, Exp) -> Bool =
-  fun es ->
+  fun es =>
     case es
     | Var(x), Var(y) => x == y
     | Lam(x1, e1), Lam(x2, e2) =>
@@ -119,7 +119,7 @@ in
 # Void is the built-in empty sum -- a type with no inhabitants. #
 # Eliminating a Void value is "absurd": it can stand in for any type. #
 let absurd : Void -> Int =
-  fun v -> case v end
+  fun v => case v end
 in
 
 # Parameterized Types #
@@ -132,10 +132,10 @@ let x : Option(Bool) = Some(true) in
 # Polymorphic Functions #
 # (see the polymorphism docs for more on these) #
 let poly_id: poly a -> a -> a =
-  typfun a -> fun x: a -> x
+  typfun a => fun x: a => x
 in
 let map : poly a, b -> ([a], a -> b) -> [b] =
-  typfun a, b -> fun (xs, f) ->
+  typfun a, b => fun (xs, f) =>
     case xs
     | [] => []
     | hd::tl => f(hd)::map@<a, b>(tl, f)

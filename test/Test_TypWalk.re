@@ -542,7 +542,7 @@ let programs = [
     "type F(a, b) = + C(a, b, F(a, b)) in type R0 = Int in "
     ++ chain(n, applied)
     ++ Printf.sprintf(
-         "type T = (x = F(R%d, T)) in let f : T.x -> T.x = fun x -> x in 1",
+         "type T = (x = F(R%d, T)) in let f : T.x -> T.x = fun x => x in 1",
          n,
        )
   ),
@@ -566,7 +566,7 @@ let programs = [
   program("a program with a type function at a large type", n =>
     pairs(n)
     ++ Printf.sprintf(
-         "let f : poly a -> a -> a = typfun a -> fun (x : a) -> x in let y = f@<R%d>(?) in 1",
+         "let f : poly a -> a -> a = typfun a => fun (x : a) => x in let y = f@<R%d>(?) in 1",
          n,
        )
   ),
@@ -588,7 +588,7 @@ let programs = [
         ++ chain(n, (i, before) =>
              Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
            )
-        ++ Printf.sprintf("let f : R%d -> Int = fun x -> 0 in f(?)", n);
+        ++ Printf.sprintf("let f : R%d -> Int = fun x => 0 in f(?)", n);
       let exp =
         switch (Haz3lcore.Parser.to_term(~root=Exp, src)) {
         | Some(e) => e
@@ -621,7 +621,7 @@ let programs = [
         ++ chain(n, (i, before) =>
              Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
            )
-        ++ Printf.sprintf("let f : R%d -> Int = fun x -> 0 in f(?)", n);
+        ++ Printf.sprintf("let f : R%d -> Int = fun x => 0 in f(?)", n);
       let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
       let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
       ignore(

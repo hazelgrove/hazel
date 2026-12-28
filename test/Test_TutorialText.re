@@ -257,7 +257,7 @@ let indentation_tests = [
     "Markdown code fences preserve nested indentation",
     `Quick,
     () => {
-      let code = {|let f = fun x ->
+      let code = {|let f = fun x =>
   let y = x + 1 in
   y * 2
 in
@@ -282,7 +282,7 @@ f(3)|};
       check(
         string,
         "nested let bindings and the hole stay inside the function",
-        {|let string_mean : [String] -> Float = fun strings ->
+        {|let string_mean : [String] -> Float = fun strings =>
   let floats : [Float] = ¿ in
   let sum : Float = ¿ in
   ¿

@@ -37,7 +37,7 @@ let tests = (
         "names",
         [Some("y"), Some("x")],
         arg_names(
-          "let f = fun (a, b) -> a in let x = 1 in let y = 2 in f(y, x)",
+          "let f = fun (a, b) => a in let x = 1 in let y = 2 in f(y, x)",
         ),
       )
     ),
@@ -48,7 +48,7 @@ let tests = (
         "names",
         [None, None],
         arg_names(
-          "let f = fun (a=p, b=q) -> p in let x = 1 in let y = 2 in f(b=y, a=x)",
+          "let f = fun (a=p, b=q) => p in let x = 1 in let y = 2 in f(b=y, a=x)",
         ),
       )
     ),

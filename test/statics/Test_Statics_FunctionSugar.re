@@ -136,7 +136,7 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
           1,
           map2(
             (x, (e, e')) =>
-              (sp("(fun %s -> %s)", x, e), sp("(fun %s -> %s)", x, e')),
+              (sp("(fun %s => %s)", x, e), sp("(fun %s => %s)", x, e')),
             name,
             smaller,
           ),
@@ -152,7 +152,7 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
             let args = String.concat(List.map(~f=fst, params));
             let funs =
               String.concat(
-                List.map(~f=((_, p)) => sp("fun %s -> ", p), params),
+                List.map(~f=((_, p)) => sp("fun %s => ", p), params),
               );
             (
               sp(
@@ -225,7 +225,7 @@ let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
     () => {
       let code =
         Printf.sprintf(
-          "fun (x : Int, y : Int, p : proof_of (%s) == 1 end) -> (p : proof_of (%s) == 1 end)",
+          "fun (x : Int, y : Int, p : proof_of (%s) == 1 end) => (p : proof_of (%s) == 1 end)",
           theirs,
           ours,
         );

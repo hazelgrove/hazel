@@ -28,46 +28,46 @@ let ensures = [
 # projection, and aggregation as functions, so it needs only projection and #
 # tuple construction at the callsite #
 let group_by =
-  typfun r1 ->
-    typfun r3 ->
-      typfun K ->
-        typfun V ->
+  typfun r1 =>
+    typfun r3 =>
+      typfun K =>
+        typfun V =>
           fun (
             t1 : [r1],
             key : (r1 -> K),
             project : (r1 -> V),
             aggregate : ((K, [V]) -> r3)
-          ) ->
+          ) =>
             let grouped =
               fold_left(
                 t1,
                 (fun (
                   groups : [(K, [r1])],
                   row : r1
-                ) ->
+                ) =>
                   let k = key(row) in
-                  case find_opt(groups, fun (gk, _) -> k == gk)
+                  case find_opt(groups, fun (gk, _) => k == gk)
                   | None => (k, [row]) :: groups
                   | Some((key, rows)) =>
-                    (k, row :: rows) :: filter(groups, fun (gk, _) -> k != gk)
+                    (k, row :: rows) :: filter(groups, fun (gk, _) => k != gk)
                   end),
                 []
               ) in
-            map(grouped, fun (k, g) -> aggregate(k, map(g, project)))
+            map(grouped, fun (k, g) => aggregate(k, map(g, project)))
             : [r3] in
 test
   let average =
-    fun ns -> fold_left(ns, int_plus, 0) / length(ns) in
+    fun ns => fold_left(ns, int_plus, 0) / length(ns) in
   let abstract_age =
-    fun (r : GradebookEntry) ->
+    fun (r : GradebookEntry) =>
       if r.age <= 12
       then "kid"
       else if r.age <= 18 then "teenager" else "adult" in
   group_by@<GradebookEntry>@<?>@<String>@<Int>(
     gradebook,
     abstract_age,
-    fun r -> r.final,
-    fun (k, vs) -> (key= k, average= average(vs))
+    fun r => r.final,
+    fun (k, vs) => (key= k, average= average(vs))
   )
   == [
     (key="teenager", average=81),

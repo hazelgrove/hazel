@@ -73,7 +73,7 @@ let tests = [
         "A term matches a variable only if what it is expected to be fits too",
         `Quick,
         () => {
-          let program = parse_exp("fun f -> (f : Int)");
+          let program = parse_exp("fun f => (f : Int)");
           let info_map = Test_Statics_Prelude.statics(program);
           /* `f` is a ?, expected to be an Int. */
           let f =
@@ -177,8 +177,8 @@ let tests = [
         `Quick,
         match_check(
           ~ctx_in=[("x", (hole_typ, None))],
-          "fun u -> (x, u)",
-          "fun v -> (y, v)",
+          "fun u => (x, u)",
+          "fun v => (y, v)",
           Some([("x", (hole_typ, Some(var("y"))))]),
         ),
       ),
@@ -202,7 +202,7 @@ let tests = [
         `Quick,
         match_check(
           "let g(u : Int) : Int = u in g",
-          "let h = fun v -> v in h",
+          "let h = fun v => v in h",
           Some([]),
         ),
       ),
@@ -241,8 +241,8 @@ let tests = [
         `Quick,
         match_check(
           ~ctx_in=[("x", (hole_typ, None))],
-          "fun (x,y,(z,w)) -> (x,y,z,w)",
-          "fun (a,b,(c,d)) -> (a,b,c,d)",
+          "fun (x,y,(z,w)) => (x,y,z,w)",
+          "fun (a,b,(c,d)) => (a,b,c,d)",
           Some([("x", (hole_typ, None))]),
         ),
       ),
@@ -256,8 +256,8 @@ let tests = [
         `Quick,
         match_check(
           ~ctx_in=[("x", (hole_typ, None))],
-          "fun u -> fun v -> (x, u, v)",
-          "fun a -> fun b -> (y, a, b)",
+          "fun u => fun v => (x, u, v)",
+          "fun a => fun b => (y, a, b)",
           Some([("x", (hole_typ, Some(var("y"))))]),
         ),
       ),
@@ -266,8 +266,8 @@ let tests = [
         `Quick,
         match_check(
           ~ctx_in=[("x", (hole_typ, None))],
-          "fix f -> fun n -> x",
-          "fix g -> fun m -> y",
+          "fix f => fun n => x",
+          "fix g => fun m => y",
           Some([("x", (hole_typ, Some(var("y"))))]),
         ),
       ),

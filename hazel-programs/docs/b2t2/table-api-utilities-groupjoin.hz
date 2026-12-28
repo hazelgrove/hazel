@@ -43,27 +43,27 @@ let group_join
     poly r3 ->
       poly k ->
         ([r1], [r2], r1 -> k, r2 -> k, (r1, [r2]) -> r3) -> [r3] =
-  typfun r1 ->
-    typfun r2 ->
-      typfun r3 ->
-        typfun k ->
+  typfun r1 =>
+    typfun r2 =>
+      typfun r3 =>
+        typfun k =>
           fun (
             t1 : [r1],
             t2 : [r2],
             get_key1 : (r1 -> k),
             get_key2 : (r2 -> k),
             aggregate : ((r1, [r2]) -> r3)
-          ) ->
+          ) =>
             map(
               t1,
-              fun (r : r1) ->
+              fun (r : r1) =>
                 let t2' : [r2] =
-                  filter(t2, fun r' : r2 -> get_key1(r) == get_key2(r')) in
+                  filter(t2, fun r' : r2 => get_key1(r) == get_key2(r')) in
                 aggregate(r, t2')
             )
             : [r3] in
 let average =
-  fun ns -> fold_left(ns, int_plus, 0) / length(ns) in
+  fun ns => fold_left(ns, int_plus, 0) / length(ns) in
 
 test
   group_join@<(Student)>@<(GradebookEntry)>@<(
@@ -76,9 +76,9 @@ test
   )>@<String>(
     students,
     gradebook,
-    fun r -> r.name,
-    fun r -> r.name,
-    fun (r, t) -> r ... (average= average(t.final))
+    fun r => r.name,
+    fun r => r.name,
+    fun (r, t) => r ... (average= average(t.final))
   )
   == [
     ("Bob", 12, "blue", 87),

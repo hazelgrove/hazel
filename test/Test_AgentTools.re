@@ -426,13 +426,13 @@ let insert_at_program_boundary_tests = (
         run_insert_at_program_boundary(
           "?",
           Before,
-          "let f = fun x -> x + 1 in",
+          "let f = fun x => x + 1 in",
         )
       ) {
       | Ok(z) =>
         check_rendered(
           "boundary_before_fun",
-          "let f = fun x -> x + 1 in ?",
+          "let f = fun x => x + 1 in ?",
           render_zipper(z),
         )
       | Error(err) =>
@@ -491,11 +491,11 @@ let update_definition_tests = (
         let result =
           apply_and_render(
             "let f = 1 in f",
-            Update(Definition, "f", "fun x -> x + 1"),
+            Update(Definition, "f", "fun x => x + 1"),
           );
         check_rendered(
           "update_def_function",
-          "let f = fun x -> x + 1 in f",
+          "let f = fun x => x + 1 in f",
           result,
         );
       },
@@ -849,12 +849,12 @@ let update_binding_clause_tests = (
             Update(
               BindingClause,
               "t",
-              "let double : Int -> Int = fun x -> x * 2 in\nlet result = double(5) in",
+              "let double : Int -> Int = fun x => x * 2 in\nlet result = double(5) in",
             ),
           );
         check_rendered(
           "update_bc_t_typed_single",
-          "let double : Int -> Int = fun x -> x * 2 in\nlet result = double(5) in t",
+          "let double : Int -> Int = fun x => x * 2 in\nlet result = double(5) in t",
           result,
         );
       },
@@ -978,11 +978,11 @@ let insert_tests = (
         let result =
           apply_and_render(
             "let a = 1 in a",
-            Insert(After, "a", "let f = fun x -> x + a in"),
+            Insert(After, "a", "let f = fun x => x + a in"),
           );
         check_rendered(
           "insert_after_fun",
-          "let a = 1 in let f = fun x -> x + a in a",
+          "let a = 1 in let f = fun x => x + a in a",
           result,
         );
       },
@@ -2636,11 +2636,11 @@ let sequential_operations_tests = (
       () => {
         let result =
           apply_and_render(
-            "let f = fun x -> x in f(3)",
+            "let f = fun x => x in f(3)",
             Update(
               Body,
               "f",
-              "let g = fun y -> if y == 0 then 0 else 1 + g(y - 1) in g(3)",
+              "let g = fun y => if y == 0 then 0 else 1 + g(y - 1) in g(3)",
             ),
           );
         check(
@@ -2763,7 +2763,7 @@ let blast_amount(i: Item): Int =
       "insert_after a nested module member does not raise (dungeon run: Failure nth)",
       `Quick,
       () => {
-        let code = "module Creatures = {\n  module Items = {\n    let name = fun i -> \"sword\";\n    let has = fun (i, c) -> true\n  };\n  let label = fun c -> \"x\"\n} in\n1";
+        let code = "module Creatures = {\n  module Items = {\n    let name = fun i => \"sword\";\n    let has = fun (i, c) => true\n  };\n  let label = fun c => \"x\"\n} in\n1";
         switch (
           run_agent_action(
             code,
@@ -2994,16 +2994,16 @@ let complex_program_tests = (
       () => {
         let result =
           apply_and_render(
-            "let f = fun x -> x in f(5)",
+            "let f = fun x => x in f(5)",
             Update(
               Definition,
               "f",
-              "fun x -> if x == 0 then 1 else x * f(x - 1)",
+              "fun x => if x == 0 then 1 else x * f(x - 1)",
             ),
           );
         check_rendered(
           "update_def_recursive",
-          "let f = fun x -> if x == 0 then 1 else x * f(x - 1) in f(5)",
+          "let f = fun x => if x == 0 then 1 else x * f(x - 1) in f(5)",
           result,
         );
       },
@@ -3065,11 +3065,11 @@ let complex_program_tests = (
         let result =
           apply_and_render(
             "let a = 1 in a",
-            Insert(After, "a", "let double = fun x -> x * 2 in"),
+            Insert(After, "a", "let double = fun x => x * 2 in"),
           );
         check_rendered(
           "insert_function",
-          "let a = 1 in let double = fun x -> x * 2 in a",
+          "let a = 1 in let double = fun x => x * 2 in a",
           result,
         );
       },
@@ -3084,12 +3084,12 @@ let complex_program_tests = (
             Update(
               BindingClause,
               "f",
-              "let f : Int -> Int = fun x -> x + 1 in",
+              "let f : Int -> Int = fun x => x + 1 in",
             ),
           );
         check_rendered(
           "update_bc_annotated_fun",
-          "let f : Int -> Int = fun x -> x + 1 in f",
+          "let f : Int -> Int = fun x => x + 1 in f",
           result,
         );
       },
@@ -3297,7 +3297,7 @@ let error_print_tests = (
       "nested recursive let inside outer function — inner self-reference is bound (regression: agent bug 1)",
       `Quick,
       () => {
-        let code = "let f = fun x -> let g = fun y -> if y == 0 then 0 else 1 + g(y - 1) in g(x) in f(3)";
+        let code = "let f = fun x => let g = fun y => if y == 0 then 0 else 1 + g(y - 1) in g(x) in f(3)";
         let z = mk_zipper(code);
         let info_map = mk_statics(z);
         let errors = ErrorPrint.all(info_map);
@@ -4301,7 +4301,7 @@ let ascribed_binding_tests = (
              3. statics can be rebuilt on the probed zipper,
              4. node_map can be rebuilt on the probed zipper.
            If all four hold, the crash lives downstream in view/eval render. */
-        let code = {|let fib : Int -> Int = fun n ->
+        let code = {|let fib : Int -> Int = fun n =>
   if n <= 0
     then 0
     else if n == 1
@@ -4581,10 +4581,10 @@ let paste_funnel_tests = (
       "update_definition strips then re-indents canonically", `Quick, () => {
       check_rendered_exact(
         "update_definition_indented",
-        "let a = fun x ->\n  x + 1 in a",
+        "let a = fun x =>\n  x + 1 in a",
         apply_and_render(
           "let a = 1 in a",
-          Update(Definition, "a", "fun x ->\n  x + 1"),
+          Update(Definition, "a", "fun x =>\n  x + 1"),
         ),
       )
     }),
@@ -4651,10 +4651,10 @@ let paste_funnel_tests = (
     test_case("unannotated binding without self-ref succeeds", `Quick, () => {
       check_rendered(
         "insert_unannotated_no_self_ref",
-        "let a = 1 in let f = fun n -> n(0) in a",
+        "let a = 1 in let f = fun n => n(0) in a",
         apply_and_render(
           "let a = 1 in a",
-          Insert(After, "a", "let f = fun n -> n(0) in"),
+          Insert(After, "a", "let f = fun n => n(0) in"),
         ),
       )
     }),
@@ -4663,23 +4663,23 @@ let paste_funnel_tests = (
          without a type annotation, so this is not an unbound-name error */
       check_rendered(
         "insert_unannotated_self_ref",
-        "let a = 1 in let f = fun n -> f(0) in a",
+        "let a = 1 in let f = fun n => f(0) in a",
         apply_and_render(
           "let a = 1 in a",
-          Insert(After, "a", "let f = fun n -> f(0) in"),
+          Insert(After, "a", "let f = fun n => f(0) in"),
         ),
       )
     }),
     test_case("annotated recursion succeeds", `Quick, () => {
       check_rendered(
         "insert_annotated_recursion",
-        "let a = 1 in let f : Int -> Int = fun n -> if n < 1 then 0 else f(n - 1) in a",
+        "let a = 1 in let f : Int -> Int = fun n => if n < 1 then 0 else f(n - 1) in a",
         apply_and_render(
           "let a = 1 in a",
           Insert(
             After,
             "a",
-            "let f : Int -> Int = fun n -> if n < 1 then 0 else f(n - 1) in",
+            "let f : Int -> Int = fun n => if n < 1 then 0 else f(n - 1) in",
           ),
         ),
       )
@@ -4976,18 +4976,18 @@ let fn_sugar_tests = (
       () => {
         check_rendered(
           "implicit_poly_let",
-          "let id : a -> a = fun (x : a) -> x in id@<Int>(1)",
+          "let id : a -> a = fun (x : a) => x in id@<Int>(1)",
           apply_and_render(
-            "let id : a -> a = fun x -> x in id@<Int>(1)",
-            Update(Definition, "id", "fun (x : a) -> x"),
+            "let id : a -> a = fun x => x in id@<Int>(1)",
+            Update(Definition, "id", "fun (x : a) => x"),
           ),
         );
         check_rendered(
           "implicit_typfun_module",
-          "module M : poly a -> a -> Int = fun (x : a) -> 1 in M@<Int>(1)",
+          "module M : poly a -> a -> Int = fun (x : a) => 1 in M@<Int>(1)",
           apply_and_render(
-            "module M : poly a -> a -> Int = fun x -> 1 in M@<Int>(1)",
-            Update(Definition, "M", "fun (x : a) -> 1"),
+            "module M : poly a -> a -> Int = fun x => 1 in M@<Int>(1)",
+            Update(Definition, "M", "fun (x : a) => 1"),
           ),
         );
       },
@@ -4995,8 +4995,8 @@ let fn_sugar_tests = (
     test_case(
       "a definition that names another type variable is rejected", `Quick, () =>
       expect_failure_mentioning(
-        "let id : a -> a = fun x -> x in id@<Int>(1)",
-        Update(Definition, "id", "fun (x : b) -> x"),
+        "let id : a -> a = fun x => x in id@<Int>(1)",
+        Update(Definition, "id", "fun (x : b) => x"),
         ["Type variable b is not bound"],
         "implicit_poly_other_name",
       )

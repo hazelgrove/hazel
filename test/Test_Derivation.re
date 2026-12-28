@@ -302,25 +302,25 @@ let test_printed_quote_sort = () => {
 
 let test_quoted_vars = () => {
   let cases = [
-    ("of_alfa_exp fun x -> (x, 1) end", []),
+    ("of_alfa_exp fun x => (x, 1) end", []),
     /* expression quotes */
-    ("of_alfa_exp fun x -> $e end", ["$e"]),
+    ("of_alfa_exp fun x => $e end", ["$e"]),
     ("of_alfa_exp case x | L(a) => $e | R(b) => b end", ["$e"]),
     ("of_alfa_exp ($e, 1) end", ["$e"]),
     ("of_prop $e : Num end", ["$e"]),
     /* pattern quotes */
-    ("of_alfa_exp fun $p -> 1 end", ["$p"]),
+    ("of_alfa_exp fun $p => 1 end", ["$p"]),
     ("of_alfa_exp case x | L($p) => 1 | R(b) => b end", ["$p"]),
-    ("of_alfa_exp fun ($p, y) -> y end", ["$p"]),
+    ("of_alfa_exp fun ($p, y) => y end", ["$p"]),
     ("of_alfa_pat $p : Num end", ["$p"]),
     /* type quotes */
-    ("of_alfa_exp fun (x : $t) -> x end", ["$t"]),
+    ("of_alfa_exp fun (x : $t) => x end", ["$t"]),
     ("of_alfa_exp case x | L(a : $t) => a | R(b) => b end", ["$t"]),
     ("of_alfa_typ $t * Num end", ["$t"]),
     ("of_prop 1 : $t end", ["$t"]),
     /* type pattern quotes */
     ("of_alfa_tpat $a end", ["$a"]),
-    ("of_alfa_exp fun (x : rec $a -> Num) -> x end", ["$a"]),
+    ("of_alfa_exp fun (x : rec $a -> Num) => x end", ["$a"]),
     (
       "of_alfa_exp case x | L(a : rec $a -> Num) => a | R(b) => b end",
       ["$a"],
@@ -331,7 +331,7 @@ let test_quoted_vars = () => {
     ("of_alfa_exp ($a, $b) end", ["$a", "$b"]),
     ("of_alfa_pat ($p, $q) end", ["$p", "$q"]),
     ("of_alfa_typ $t1 -> $t2 end", ["$t1", "$t2"]),
-    ("of_alfa_exp fun ($p : $t) -> $e end", ["$e", "$p", "$t"]),
+    ("of_alfa_exp fun ($p : $t) => $e end", ["$e", "$p", "$t"]),
   ];
   List.iter(
     cases,

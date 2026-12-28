@@ -124,7 +124,7 @@ let tests = (
     evaluates_to(
       "a recursive function over a rose tree",
       "3",
-      "type Rose(a) = (value = a, children = [Rose(a)]) in let sum : Rose(Int) -> Int = fun t -> t.value + (case t.children | [] => 0 | c :: _ => sum(c) end) in sum((value = 1, children = [(value = 2, children = [])]))",
+      "type Rose(a) = (value = a, children = [Rose(a)]) in let sum : Rose(Int) -> Int = fun t => t.value + (case t.children | [] => 0 | c :: _ => sum(c) end) in sum((value = 1, children = [(value = 2, children = [])]))",
     ),
     evaluates_to(
       "a tuple of one label, written out",
@@ -201,7 +201,7 @@ let tests = (
     with_errors(
       2,
       "a variable bound twice, once lifted",
-      "let f : (Int, (x = Int)) -> Int = fun (x, x) -> x in f",
+      "let f : (Int, (x = Int)) -> Int = fun (x, x) => x in f",
     ),
     /* 2254/F216. A recursive type that unfolds to another. */
     evaluates_to(
@@ -211,7 +211,7 @@ let tests = (
     ),
     one_error(
       "a wrong argument, through a recursive type function",
-      "type S(a) = a -> S(a) in type D = S([D]) in fun (g : D) -> g(true)",
+      "type S(a) = a -> S(a) in type D = S([D]) in fun (g : D) => g(true)",
     ),
     /* 2254/F217. */
     evaluates_to(
@@ -303,7 +303,7 @@ let tests = (
     ),
     one_error(
       "nothing but labels, around a value of the type",
-      "type R(a) = (x = R([a])) in fun (v : R(Int)) -> let w : (a = R(Int)) = v in w",
+      "type R(a) = (x = R([a])) in fun (v : R(Int)) => let w : (a = R(Int)) = v in w",
     ),
     one_error("nothing but labels", "type R = (x = R) in let r : R = 1 in r"),
     one_error(
@@ -312,7 +312,7 @@ let tests = (
     ),
     one_error(
       "nothing but labels, for a pattern",
-      "type R = (x = R) in let f : R -> Int = fun 1 -> 2 in f",
+      "type R = (x = R) in let f : R -> Int = fun 1 => 2 in f",
     ),
     ...list_patterns,
   ],

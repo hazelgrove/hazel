@@ -96,8 +96,8 @@ let flat_tests = [
   test_format(~name="Integer literal", ~input="42", ~expected="42", ()),
   test_format(
     ~name="Literal negation in the result view",
-    ~input="fun x -> (x - -5, -1.5, - (-2), - x)",
-    ~expected="fun x -> (x - -5, -1.5, - (-2), - x)",
+    ~input="fun x => (x - -5, -1.5, - (-2), - x)",
+    ~expected="fun x => (x - -5, -1.5, - (-2), - x)",
     (),
   ),
   test_format_seg(
@@ -142,8 +142,8 @@ x + 1|},
   ),
   test_format(
     ~name="Function flat",
-    ~input="fun x -> x + 1",
-    ~expected="fun x -> x + 1",
+    ~input="fun x => x + 1",
+    ~expected="fun x => x + 1",
     (),
   ),
   test_format(
@@ -190,9 +190,9 @@ else 2|},
   test_format(
     ~name="Fun breaks body",
     ~width=15,
-    ~input="fun x -> fun y -> x + y",
-    ~expected={|fun x ->
-  fun y -> x + y|},
+    ~input="fun x => fun y => x + y",
+    ~expected={|fun x =>
+  fun y => x + y|},
     (),
   ),
   test_format(
@@ -330,9 +330,9 @@ let complex_tests = [
   test_format(
     ~name="Typed function",
     ~width=25,
-    ~input="let f : Int -> Int = fun x -> x + 1 in f(5)",
+    ~input="let f : Int -> Int = fun x => x + 1 in f(5)",
     ~expected={|let f : (Int -> Int) =
-  fun x -> x + 1 in
+  fun x => x + 1 in
 f(5)|},
     (),
   ),
@@ -347,17 +347,17 @@ else x - 1|},
   ),
   test_format(
     ~name="Nested function application",
-    ~input="let f = fun x -> x + 1 in f(5)",
-    ~expected={|let f = fun x -> x + 1 in
+    ~input="let f = fun x => x + 1 in f(5)",
+    ~expected={|let f = fun x => x + 1 in
 f(5)|},
     (),
   ),
   test_format(
     ~name="Let chain with fun body",
-    ~input="let x = 1 in let y = 2 in fun z -> x + y + z",
+    ~input="let x = 1 in let y = 2 in fun z => x + y + z",
     ~expected={|let x = 1 in
 let y = 2 in
-fun z -> x + y + z|},
+fun z => x + y + z|},
     (),
   ),
   test_format(
@@ -382,28 +382,28 @@ x|},
 let comma_compound_tests = [
   test_format(
     ~name="Tuple of functions flat",
-    ~input="(fun x -> x + 1, fun y -> y + 2)",
-    ~expected="(fun x -> x + 1, fun y -> y + 2)",
+    ~input="(fun x => x + 1, fun y => y + 2)",
+    ~expected="(fun x => x + 1, fun y => y + 2)",
     (),
   ),
   test_format(
     ~name="Tuple of functions breaks symmetrically",
     ~width=20,
-    ~input="(fun x -> x + 1, fun y -> y + 2)",
+    ~input="(fun x => x + 1, fun y => y + 2)",
     ~expected={|(
-  fun x -> x + 1,
-  fun y -> y + 2
+  fun x => x + 1,
+  fun y => y + 2
 )|},
     (),
   ),
   test_format(
     ~name="Three functions in tuple",
     ~width=25,
-    ~input="(fun x -> x + 1, fun y -> y + 2, fun z -> z + 3)",
+    ~input="(fun x => x + 1, fun y => y + 2, fun z => z + 3)",
     ~expected={|(
-  fun x -> x + 1,
-  fun y -> y + 2,
-  fun z -> z + 3
+  fun x => x + 1,
+  fun y => y + 2,
+  fun z => z + 3
 )|},
     (),
   ),
@@ -422,10 +422,10 @@ p|},
   test_format(
     ~name="Fun in list breaks symmetrically",
     ~width=20,
-    ~input="[fun x -> x, fun y -> y]",
+    ~input="[fun x => x, fun y => y]",
     ~expected={|[
-  fun x -> x,
-  fun y -> y
+  fun x => x,
+  fun y => y
 ]|},
     (),
   ),
@@ -458,8 +458,8 @@ type C = Bool in
   test_format(
     ~name="Fun multi-param stays flat",
     ~width=40,
-    ~input="let f = fun a, b, c -> a + b + c in f(1, 2, 3)",
-    ~expected={|let f = fun (a, b, c) -> a + b + c in
+    ~input="let f = fun a, b, c => a + b + c in f(1, 2, 3)",
+    ~expected={|let f = fun (a, b, c) => a + b + c in
 f(1, 2, 3)|},
     (),
   ),
@@ -467,9 +467,9 @@ f(1, 2, 3)|},
   test_format(
     ~name="Fun header flat with long body",
     ~width=30,
-    ~input="let f = fun a, b, c -> a + b + c + 1 + 2 + 3 in 1",
+    ~input="let f = fun a, b, c => a + b + c + 1 + 2 + 3 in 1",
     ~expected={|let f =
-  fun (a, b, c) ->
+  fun (a, b, c) =>
     a + b + c + 1 + 2 + 3 in
 1|},
     (),
@@ -479,12 +479,12 @@ f(1, 2, 3)|},
     ~name="Fun paren params flat",
     ~width=50,
     ~input=
-      "let f = fun (canvas, emoji) -> map(canvas, fun row -> map(row, fun x -> emoji)) in 1",
+      "let f = fun (canvas, emoji) => map(canvas, fun row => map(row, fun x => emoji)) in 1",
     ~expected=
-      {|let f = fun (canvas, emoji) ->
+      {|let f = fun (canvas, emoji) =>
   map(
     canvas,
-    fun row -> map(row, fun x -> emoji)
+    fun row => map(row, fun x => emoji)
   ) in
 1|},
     (),
@@ -493,8 +493,8 @@ f(1, 2, 3)|},
   test_format(
     ~name="Typed let with fun body",
     ~width=45,
-    ~input="let f : Int -> Int = fun x -> x + 1 in f(5)",
-    ~expected={|let f : (Int -> Int) = fun x -> x + 1 in
+    ~input="let f : Int -> Int = fun x => x + 1 in f(5)",
+    ~expected={|let f : (Int -> Int) = fun x => x + 1 in
 f(5)|},
     (),
   ),
@@ -503,9 +503,9 @@ f(5)|},
     ~name="Fun with case body",
     ~width=40,
     ~input=
-      {|let f = fun m, action -> case action | 0 => m + 1 | 1 => m - 1 end in 1|},
+      {|let f = fun m, action => case action | 0 => m + 1 | 1 => m - 1 end in 1|},
     ~expected=
-      {|let f = fun (m, action) ->
+      {|let f = fun (m, action) =>
   case action
   | 0 => m + 1
   | 1 => m - 1
@@ -517,8 +517,8 @@ f(5)|},
   test_format(
     ~name="Nested fun args stay flat",
     ~width=50,
-    ~input="map(xs, fun x -> x + 1)",
-    ~expected="map(xs, fun x -> x + 1)",
+    ~input="map(xs, fun x => x + 1)",
+    ~expected="map(xs, fun x => x + 1)",
     (),
   ),
 ];
@@ -608,9 +608,9 @@ let break_fun_params_tests = [
   test_format(
     ~name="Params together: fun with long body",
     ~width=25,
-    ~input="let f = fun a, b, c -> a + b + c + 1 + 2 in 1",
+    ~input="let f = fun a, b, c => a + b + c + 1 + 2 in 1",
     ~expected={|let f =
-  fun (a, b, c) ->
+  fun (a, b, c) =>
     a + b + c + 1 + 2 in
 1|},
     (),
@@ -620,29 +620,29 @@ let break_fun_params_tests = [
     ~name="Params break: fun with long body",
     ~settings=break_params,
     ~width=25,
-    ~input="let f = fun a, b, c -> a + b + c + 1 + 2 in 1",
+    ~input="let f = fun a, b, c => a + b + c + 1 + 2 in 1",
     ~expected=
       {|let f =
   fun (
     a,
     b,
     c
-  ) -> a + b + c + 1 + 2 in
+  ) => a + b + c + 1 + 2 in
 1|},
     (),
   ),
   /* Both settings: flat when it fits */
   test_format(
     ~name="Params together: fits flat",
-    ~input="fun x -> x + 1",
-    ~expected="fun x -> x + 1",
+    ~input="fun x => x + 1",
+    ~expected="fun x => x + 1",
     (),
   ),
   test_format(
     ~name="Params break: fits flat",
     ~settings=break_params,
-    ~input="fun x -> x + 1",
-    ~expected="fun x -> x + 1",
+    ~input="fun x => x + 1",
+    ~expected="fun x => x + 1",
     (),
   ),
 ];
@@ -732,18 +732,18 @@ let form_tests = [
   test_format_seg(
     ~name="Typfun arrow stays on one line",
     ~width=20,
-    ~input="typfun a -> fun x -> x + 1",
-    ~expected={|typfun a ->
-  fun x -> x + 1|},
+    ~input="typfun a => fun x => x + 1",
+    ~expected={|typfun a =>
+  fun x => x + 1|},
     (),
   ),
   /* poly/-> in type context keeps header on one line */
   test_format_seg(
     ~name="Poly arrow in type annotation",
     ~width=30,
-    ~input="let f : poly a -> a -> a = typfun a -> fun x : a -> x in 1",
+    ~input="let f : poly a -> a -> a = typfun a => fun x : a => x in 1",
     ~expected={|let f : poly a -> a -> a =
-  typfun a -> fun x : a -> x in
+  typfun a => fun x : a => x in
 1|},
     (),
   ),
@@ -761,9 +761,9 @@ test 3 + 3 == 6 end;
   test_format_seg(
     ~name="Nested typfun waterfall",
     ~width=30,
-    ~input="let f = typfun a -> typfun b -> fun x -> x in 1",
-    ~expected={|let f = typfun a ->
-  typfun b -> fun x -> x in
+    ~input="let f = typfun a => typfun b => fun x => x in 1",
+    ~expected={|let f = typfun a =>
+  typfun b => fun x => x in
 1|},
     (),
   ),
@@ -772,22 +772,22 @@ test 3 + 3 == 6 end;
     ~name="Poly arrow breaks in type annotation",
     ~width=30,
     ~input=
-      "let f : poly a -> poly b -> (a, b) -> (a, b) = typfun a -> typfun b -> fun x -> x in f",
+      "let f : poly a -> poly b -> (a, b) -> (a, b) = typfun a => typfun b => fun x => x in f",
     ~expected=
       {|let f
   : poly a ->
     poly b -> (a, b) -> (a, b) =
-  typfun a ->
-    typfun b -> fun x -> x in
+  typfun a =>
+    typfun b => fun x => x in
 f|},
     (),
   ),
   test_format_seg(
     ~name="The tuple fits below the function header",
     ~input=
-      "let day = fun crop -> (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in day(1)",
+      "let day = fun crop => (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in day(1)",
     ~expected=
-      {|let day = fun crop ->
+      {|let day = fun crop =>
   (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in
 day(1)|},
     (),
@@ -796,9 +796,9 @@ day(1)|},
     ~name="A record wider than the line breaks below the function header",
     ~width=40,
     ~input=
-      "let closeDay = fun ledger -> (harvests = 1, totalValue = 2, streakBonus = 0, lastQuality = 3) in 1",
+      "let closeDay = fun ledger => (harvests = 1, totalValue = 2, streakBonus = 0, lastQuality = 3) in 1",
     ~expected=
-      {|let closeDay = fun ledger ->
+      {|let closeDay = fun ledger =>
   (
     harvests = 1,
     totalValue = 2,
@@ -862,8 +862,8 @@ x|},
      Body still breaks onto its own line after the trailing `in`. */
   test_format_seg(
     ~name="Type application tight",
-    ~input="let f = typfun a -> fun x : a -> x in f @< Int >(5)",
-    ~expected={|let f = typfun a -> fun x : a -> x in
+    ~input="let f = typfun a => fun x : a => x in f @< Int >(5)",
+    ~expected={|let f = typfun a => fun x : a => x in
 f@<Int>(5)|},
     (),
   ),
@@ -872,9 +872,9 @@ f@<Int>(5)|},
     ~name="Type application breaking",
     ~width=40,
     ~input=
-      "let f = typfun a -> fun x : a -> x in f @< Int >(5) + f @< String >(\"hello\")",
+      "let f = typfun a => fun x : a => x in f @< Int >(5) + f @< String >(\"hello\")",
     ~expected=
-      {|let f = typfun a -> fun x : a -> x in
+      {|let f = typfun a => fun x : a => x in
 f@<Int>(5) + f@<String>("hello")|},
     (),
   ),
@@ -1141,8 +1141,8 @@ let x = 2 in
      (body is indented under the arrow) */
   test_format_seg(
     ~name="Fun explicit trailing hole",
-    ~input="fun x -> ?",
-    ~expected={|fun x ->
+    ~input="fun x => ?",
+    ~expected={|fun x =>
   ?|},
     (),
   ),
@@ -1150,8 +1150,8 @@ let x = 2 in
      (body is indented under the arrow) */
   test_format_seg(
     ~name="Typfun explicit trailing hole",
-    ~input="typfun a -> ?",
-    ~expected={|typfun a ->
+    ~input="typfun a => ?",
+    ~expected={|typfun a =>
   ?|},
     (),
   ),
@@ -1167,9 +1167,9 @@ let x = 2 in
      The hole is indented under `fun`'s arrow. */
   test_format_seg(
     ~name="Let then fun explicit trailing hole",
-    ~input="let x = 1 in fun y -> ?",
+    ~input="let x = 1 in fun y => ?",
     ~expected={|let x = 1 in
-fun y ->
+fun y =>
   ?|},
     (),
   ),
@@ -1308,8 +1308,8 @@ end|},
   /* Fun with let body */
   test_format_seg(
     ~name="Fun with let body",
-    ~input="fun x -> let y = 1 in x + y",
-    ~expected={|fun x ->
+    ~input="fun x => let y = 1 in x + y",
+    ~expected={|fun x =>
   let y = 1 in
   x + y|},
     (),
@@ -1317,8 +1317,8 @@ end|},
   /* Fun with case body */
   test_format_seg(
     ~name="Fun with case body (short)",
-    ~input="fun x -> case x | 0 => 1 end",
-    ~expected={|fun x ->
+    ~input="fun x => case x | 0 => 1 end",
+    ~expected={|fun x =>
   case x
   | 0 => 1
   end|},
@@ -1379,11 +1379,11 @@ x + yy",
   test_respace(
     ~name="indentation untouched",
     ~input="let f =
-  fun q ->
+  fun q =>
     q  +  1 in
 f(2)",
     ~expected="let f =
-  fun q ->
+  fun q =>
     q + 1 in
 f(2)",
     (),
@@ -1438,8 +1438,8 @@ f(2)",
   ),
   test_respace(
     ~name="type-position keyword abs as expression callee hugs parens",
-    ~input="let abs = fun x -> x in abs (1)",
-    ~expected="let abs = fun x -> x in abs(1)",
+    ~input="let abs = fun x => x in abs (1)",
+    ~expected="let abs = fun x => x in abs(1)",
     (),
   ),
   test_respace(

@@ -132,7 +132,7 @@ let tests = (
       "a type-only hole keeps its inner binder through alias expansion",
       `Quick,
       () => {
-        let src = "type F(b) = poly a -> (b, (a, a Int)) in let g = typfun a -> fun (x : F(a)) -> x in g";
+        let src = "type F(b) = poly a -> (b, (a, a Int)) in let g = typfun a => fun (x : F(a)) => x in g";
         /* Ignore the extra grouping the printer can put around a hole. */
         let compact =
           String.filter(~f=c =>
@@ -142,7 +142,7 @@ let tests = (
           string,
           "the a in a Int refers to the inner binder in both ascriptions",
           compact(
-            "typfun a -> fun (x:(poly a1 -> (a, (a1, a1 Int)))):(poly a1 -> (a, (a1, a1 Int))) -> x",
+            "typfun a => fun (x:(poly a1 -> (a, (a1, a1 Int)))):(poly a1 -> (a, (a1, a1 Int))) => x",
           ),
           compact(printed_with_ascriptions(parse_and_evaluate(src))),
         );
@@ -237,14 +237,14 @@ end|},
       parse_and_evaluate_test(
         "[5, 3]",
         {|type T=String in
-let map = typfun a ->typfun b -> fun f :(a ->b), as : [a] -> let bs : [b] =
+let map = typfun a =>typfun b => fun f :(a ->b), as : [a] => let bs : [b] =
   case as
     | [] => []
     | (a :: as) => f(a) :: map@<a>@<b>(f, as)
   end
 in bs in
 
-map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
+map@<T>@<Int>(fun e => string_length(e), ["hello","bar"])|},
       )
     ),
     test_case("Multi-binder typfun with multi-arg @<>", `Quick, ()
@@ -258,7 +258,7 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
         parse_and_evaluate_test(
           "(3, true)",
           {|let pair : poly a, b -> a -> b -> (a, b) =
-  typfun a, b -> fun x : a -> fun y : b -> (x, y) in
+  typfun a, b => fun x : a => fun y : b => (x, y) in
 pair@<Int, Bool>(3)(true)|},
         )
       ),
@@ -276,14 +276,14 @@ pair@<Int, Bool>(3)(true)|},
       () =>
       parse_and_evaluate_test(
         "[2, 3, 4]",
-        {|let emptylist : poly a -> [a] = typfun a -> [] in
+        {|let emptylist : poly a -> [a] = typfun a => [] in
 let map : poly (a, b) -> (a -> b, [a]) -> [b] =
-  typfun (a, b) -> fun (f : (a -> b), l : [a]) ->
+  typfun (a, b) => fun (f : (a -> b), l : [a]) =>
     case l
     | h :: t => f(h)::map@<a, b>(f, t)
     | _ => emptylist@<b>
     end in
-map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
+map@<Int, Int>((fun x => x + 1), [1, 2, 3])|},
       )
     ),
     /* Prelude `Option(a)` and `Either(a, b)` are now parameterized;
@@ -321,7 +321,7 @@ map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
       () => {
         let (ok, evaluated) =
           evaluated_is_self_typed_ctr(
-            {|option_map((Some(1), fun x -> x + 1))|},
+            {|option_map((Some(1), fun x => x + 1))|},
             "Some",
           );
         check(
@@ -365,8 +365,8 @@ let y : PResult(String)(Bool) = E("no") in
       parse_and_evaluate_test(
         {|(true, 1)|},
         {|let pair : poly a, b -> a -> b -> (a, b) =
-  typfun a, b -> fun x -> fun y -> (x, y) in
-let g : poly b -> b -> (b, Int) = typfun b -> fun x -> pair@<b, Int>(x)(1) in
+  typfun a, b => fun x => fun y => (x, y) in
+let g : poly b -> b -> (b, Int) = typfun b => fun x => pair@<b, Int>(x)(1) in
 g@<Bool>(true)|},
       )
     ),
@@ -378,7 +378,7 @@ g@<Bool>(true)|},
         {|2|},
         {|type L(a) = + Nil + Cons(a, L(a)) in
 let len : L(Int) -> Int =
-  fun l -> case l | Nil => 0 | Cons(_, t) => 1 + len(t) end in
+  fun l => case l | Nil => 0 | Cons(_, t) => 1 + len(t) end in
 len(Cons(1, Cons(2, Nil)))|},
       )
     ),
@@ -592,7 +592,7 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
       `Quick,
       () =>
       evaluation_test(
-        "type y = Int in typfun y -> (? : y)",
+        "type y = Int in typfun y => (? : y)",
         Language.IdTagged.FreshGrammar.(
           Exp.typ_fun(
             TPat.var("y"),
@@ -600,7 +600,7 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
             None,
           )
         ),
-        elaborate(parse_exp({|type y = Int in typfun y -> (? : y)|})),
+        elaborate(parse_exp({|type y = Int in typfun y => (? : y)|})),
       )
     ),
     /* The closure records its parameter's type with the alias resolved
@@ -622,11 +622,11 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
           string,
           "printed",
           print(
-            parse_exp({|typfun T -> (fun (x : Int) : T -> x, (? : T))|}),
+            parse_exp({|typfun T => (fun (x : Int) : T => x, (? : T))|}),
           ),
           print(
             parse_and_evaluate(
-              {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
+              {|type T = Int in let f = fun (x : T) => x in typfun T => (f, (? : T))|},
             ),
           ),
         );
@@ -655,7 +655,7 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         check(
           string,
           "printed",
-          "^^fold(typfun T1 -> (?:T, ?:T1))",
+          "^^fold(typfun T1 => (?:T, ?:T1))",
           Exp.typ_fun(
             Language.TPat.rename(renamed, TPat.var("T")),
             Exp.tuple([
@@ -681,9 +681,9 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
             parse_and_evaluate(
               {|type T1 = String in
 type T = Int in
-let f = fun (x : T) -> x in
+let f = fun (x : T) => x in
 type T = Bool in
-let g = fun (y : T) -> y in
+let g = fun (y : T) => y in
 (f, g)|},
             ),
           );
@@ -698,11 +698,11 @@ let g = fun (y : T) -> y in
       List.iter(
         [
           (
-            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = None in let x : Option(Int -> Int) = v in eq@<Option(Int -> Int)>(x, x)",
+            "let eq = typfun a => fun (x : a, y : a) => x == y in let v = None in let x : Option(Int -> Int) = v in eq@<Option(Int -> Int)>(x, x)",
             "None == None",
           ),
           (
-            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = L(1) in let x : Either(Int, Int -> Int) = v in eq@<Either(Int, Int -> Int)>(x, x)",
+            "let eq = typfun a => fun (x : a, y : a) => x == y in let v = L(1) in let x : Either(Int, Int -> Int) = v in eq@<Either(Int, Int -> Int)>(x, x)",
             "L(1) == L(1)",
           ),
           (
@@ -749,8 +749,8 @@ let g = fun (y : T) -> y in
           "type P = + Pair(Int, Int) in case Pair(true : ?, _)(1) | Pair(n, _) => n + 1 end",
           "let v : [?] = [0 : ?, true : ?] in case v | [0, x] => x + 1 | _ => 0 end",
           "let v : [?] = [0 : ?, true : ?] in case v | 0 :: x :: _ => x + 1 | _ => 0 end",
-          "type S1 = + B(Bool) in type S2 = + B(Int) in let f : ? -> Int = fun B(x) -> x + 1 in let v : ? = (B(true) : S1) in f(v)",
-          "type W = + W(Int -> Int) in let v : ? = true in case W(fun x -> x + 1) | W(f) => f(v) end",
+          "type S1 = + B(Bool) in type S2 = + B(Int) in let f : ? -> Int = fun B(x) => x + 1 in let v : ? = (B(true) : S1) in f(v)",
+          "type W = + W(Int -> Int) in let v : ? = true in case W(fun x => x + 1) | W(f) => f(v) end",
         ],
         ~f=src => {
           check(
@@ -802,16 +802,16 @@ let g = fun (y : T) -> y in
             "(true, b=2)",
           ),
           (
-            "let f = typfun a -> fun x : a -> (_=x, _=x) in f@<Int>(3)",
+            "let f = typfun a => fun x : a => (_=x, _=x) in f@<Int>(3)",
             "(3, 3)",
           ),
           (
-            "let f = typfun a -> fun x : a -> Some((_=x, 2)) in f@<Bool>(true)",
+            "let f = typfun a => fun x : a => Some((_=x, 2)) in f@<Bool>(true)",
             "Some(true, 2)",
           ),
           /* The mark makes it a tuple. */
           (
-            "let f : poly a -> a -> (_=a) = typfun a -> fun x -> (_=x) in f@<Int>(3)",
+            "let f : poly a -> a -> (_=a) = typfun a => fun x => (_=x) in f@<Int>(3)",
             "(_=3)",
           ),
         ],
@@ -850,7 +850,7 @@ let g = fun (y : T) -> y in
             "C(1, 2:Bool)",
           ),
           (
-            "type T = + C(Int) + N in let app = fun f -> f(true) in app(C)",
+            "type T = + C(Int) + N in let app = fun f => f(true) in app(C)",
             "C(true:Int)",
           ),
           /* It takes none. */
@@ -859,7 +859,7 @@ let g = fun (y : T) -> y in
             "(N:Bool -> ?)(true)",
           ),
           (
-            "type T = + C([Int]) in let f : [?] -> ? = fun (0 :: xs) -> C(xs) in f([0, true])",
+            "type T = + C([Int]) in let f : [?] -> ? = fun (0 :: xs) => C(xs) in f([0, true])",
             "C([true:Int])",
           ),
           /* At a wrong number of types, marked. */
@@ -915,11 +915,11 @@ let g = fun (y : T) -> y in
             "Cons",
           ),
           /* This one takes no argument, and has no cast of its own. */
-          ("type T = + N in fun x -> (N : T)", "fun x:(?) -> (N : (+ N))"),
+          ("type T = + N in fun x => (N : T)", "fun x:(?) => (N : (+ N))"),
           /* A function that is written is no constructor. */
           (
-            "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
-            "fun (x:Int):Int -> (C(x))",
+            "module M = { module C = fun (x : Int) => (type T = + C(Int) in C(x)) } in M.C",
+            "fun (x:Int):Int => (C(x))",
           ),
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
@@ -1007,11 +1007,11 @@ let g = fun (y : T) -> y in
             "\"1\" : (rec F -> (abs a -> a -> F(a)))(Int)",
           ),
           (
-            "type F = Int -> [F] in let mk = fun (x : Int, y : Int) -> [] in let h : ? = mk(1, _) in let g : F = h in g(2)",
+            "type F = Int -> [F] in let mk = fun (x : Int, y : Int) => [] in let h : ? = mk(1, _) in let g : F = h in g(2)",
             "[]",
           ),
           (
-            "type F(a) = a -> [F(a)] in let mk = fun (x : Int, y : ?) -> [y] in let h : ? = mk(1, _) in let g : F(Int) = h in g(2)",
+            "type F(a) = a -> [F(a)] in let mk = fun (x : Int, y : ?) => [y] in let h : ? = mk(1, _) in let g : F(Int) = h in g(2)",
             "[2 : (rec F -> (abs a -> a -> [F(a)]))(Int)]",
           ),
         ],
@@ -1035,32 +1035,32 @@ let g = fun (y : T) -> y in
       List.iter(
         [
           (
-            "type P(a, b) = + K(a, ?) in let id = fun (x : poly ? -> (?, Int) -> ?) -> x in let g : poly a, b -> (a, Int) -> P(a, b) = id(K) in g@<String, Bool>(\"hi\", 1)",
+            "type P(a, b) = + K(a, ?) in let id = fun (x : poly ? -> (?, Int) -> ?) => x in let g : poly a, b -> (a, Int) -> P(a, b) = id(K) in g@<String, Bool>(\"hi\", 1)",
             "K(\"hi\", 1)",
           ),
           (
-            "let f : poly ? -> ? = typfun a, b -> fun (x : a, y : b) -> x in f@<Int>(1, \"hi\")",
+            "let f : poly ? -> ? = typfun a, b => fun (x : a, y : b) => x in f@<Int>(1, \"hi\")",
             "1",
           ),
           (
-            "let f : poly ? -> ? = typfun a, b -> fun (x : a, y : b) -> x in f@<Int, String>(1, \"hi\")",
+            "let f : poly ? -> ? = typfun a, b => fun (x : a, y : b) => x in f@<Int, String>(1, \"hi\")",
             "1",
           ),
           (
-            "let f : poly ? -> ? = typfun a, b -> fun (x : a) -> x in let g : poly a, b -> a -> a = f in let x : ? = 1 in g@<String, Bool>(x)",
+            "let f : poly ? -> ? = typfun a, b => fun (x : a) => x in let g : poly a, b -> a -> a = f in let x : ? = 1 in g@<String, Bool>(x)",
             "1 : String",
           ),
           (
-            "let f : ? = typfun ? -> fun x -> x in let g : poly a -> ? -> a = f in g@<String>(1)",
+            "let f : ? = typfun ? => fun x => x in let g : poly a -> ? -> a = f in g@<String>(1)",
             "1 : String",
           ),
           (
-            "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g@<Int, String>((1, 2))",
+            "let f : ? = typfun ?, b => fun x => x in let g : poly b, c -> ? -> (b, c) = f in g@<Int, String>((1, 2))",
             "(1, 2 : String)",
           ),
           (
-            "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g",
-            "typfun b, b1 -> (fun x : (?) -> x) : ? -> (b, b1)",
+            "let f : ? = typfun ?, b => fun x => x in let g : poly b, c -> ? -> (b, c) = f in g",
+            "typfun b, b1 => (fun x : (?) => x) : ? -> (b, b1)",
           ),
         ],
         ~f=((src, value)) => {
@@ -1086,7 +1086,7 @@ let g = fun (y : T) -> y in
       "a type function cast to one of another number of types is stuck",
       `Quick,
       () => {
-        let f = "let f : ? = typfun a -> fun (x : a) -> x in let g : poly a, b -> a -> b = f in ";
+        let f = "let f : ? = typfun a => fun (x : a) => x in let g : poly a, b -> a -> b = f in ";
         let evaluated = src =>
           printed_with_ascriptions(parse_and_evaluate(f ++ src));
         /* The cast that failed is still there, so its result is no Int. */
@@ -1108,15 +1108,15 @@ let g = fun (y : T) -> y in
       List.iter(
         [
           (
-            "let f : ? = typfun a -> 1 + 2 in let g : poly b -> b = f in g@<Bool>",
+            "let f : ? = typfun a => 1 + 2 in let g : poly b -> b = f in g@<Bool>",
             "3 : Bool",
           ),
           (
-            "let f : ? = typfun a -> 3 in let g : poly b -> b = f in g@<Bool>",
+            "let f : ? = typfun a => 3 in let g : poly b -> b = f in g@<Bool>",
             "3 : Bool",
           ),
           (
-            "let f : ? = typfun a -> 1 + 2 in let g : poly b -> b = f in g@<Int>",
+            "let f : ? = typfun a => 1 + 2 in let g : poly b -> b = f in g@<Int>",
             "3",
           ),
         ],
@@ -1138,9 +1138,9 @@ let g = fun (y : T) -> y in
     test_case("a result prints an ill-kinded type as `?`", `Quick, () =>
       List.iter(
         [
-          "type R = Option(Int, Int) in let f : Int -> R = fun x -> x in f",
-          "let f : [Option(Int, Int)] -> [?] = fun x -> x in f",
-          "type R = Option in let g : R -> R = fun r -> r in g",
+          "type R = Option(Int, Int) in let f : Int -> R = fun x => x in f",
+          "let f : [Option(Int, Int)] -> [?] = fun x => x in f",
+          "type R = Option in let g : R -> R = fun r => r in g",
         ],
         ~f=src => {
           let printed = printed_with_ascriptions(parse_and_evaluate(src));
@@ -1165,20 +1165,20 @@ let g = fun (y : T) -> y in
       () =>
       parse_and_evaluate_test(
         "1",
-        {|(typfun A -> typfun T -> fun y -> (y : A))@<T>@<Bool>(1)|},
+        {|(typfun A => typfun T => fun y => (y : A))@<T>@<Bool>(1)|},
       )
     ),
     test_case(
       "an unbound name in an ascription is not captured by a type function its function is substituted into",
       `Quick,
       () =>
-      steps_to("1", {|let f = fun y -> (y : T) in (typfun T -> f(1))@<Bool>|})
+      steps_to("1", {|let f = fun y => (y : T) in (typfun T => f(1))@<Bool>|})
     ),
     test_case(
       "an unbound name in a pattern annotation is not captured by a type function its function is substituted into",
       `Quick,
       () =>
-      steps_to("1", {|let f = fun (y : T) -> y in (typfun T -> f(1))@<Bool>|})
+      steps_to("1", {|let f = fun (y : T) => y in (typfun T => f(1))@<Bool>|})
     ),
     /* Regression (2254/F34): implicit polymorphic constructor instantiation
        must normalize type arguments in elaboration so local type aliases

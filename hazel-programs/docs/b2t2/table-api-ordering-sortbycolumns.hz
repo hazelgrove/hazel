@@ -27,8 +27,8 @@ let ensures = [
   (enforced=("static"), "schema(t2) is equal to schema(t1)")
 ] in
 let lexicographical =
-  typfun t ->
-    fun (comparator : (t, t) -> Ord, ts : [t], ts' : [t]) ->
+  typfun t =>
+    fun (comparator : (t, t) -> Ord, ts : [t], ts' : [t]) =>
       case (ts, ts')
       | ([], []) => Eq
       | ([], _) => Lt
@@ -40,23 +40,23 @@ let lexicographical =
         end
       end in
 let int_compare =
-  fun (first, second) ->
+  fun (first, second) =>
     if first < second
     then Lt
     else if first > second then Gt else Eq in
 # Idiomatically I think we would do this with a implicit comparator on tuples and then project them #
 let sort_by_columns =
-  typfun r ->
+  typfun r =>
     let get_values =
-      fun (r, c : [String]) ->
-        (let entries = to_lvs(r) in filter_map(c,fun c -> find_opt(entries,fun (label=l, value=v) -> c == l))).value in
-    fun (t : [?], c : [String]) ->
+      fun (r, c : [String]) =>
+        (let entries = to_lvs(r) in filter_map(c,fun c => find_opt(entries,fun (label=l, value=v) => c == l))).value in
+    fun (t : [?], c : [String]) =>
       sort(
         (
           fun (
             f,
             g
-          ) ->
+          ) =>
             let res =
               lexicographical@<Int>(int_compare, get_values(f,c), get_values(g, c)) in
             res),

@@ -10,10 +10,10 @@ let tests = (
       "Void absurd eliminator",
       {|
 let diverge : () -> Void =
-  fun () -> diverge()
+  fun () => diverge()
 in
 let absurd : Void -> Int =
-  fun v -> case v end
+  fun v => case v end
 in
 absurd(diverge())
       |},
@@ -21,7 +21,7 @@ absurd(diverge())
     ),
     fully_consistent_typecheck(
       "empty case synthesizes unknown",
-      "fun v : Void -> case v end",
+      "fun v : Void => case v end",
       Some(arrow(sum([]), unknown(Internal))),
     ),
     test_case("cannot inhabit Void", `Quick, () =>

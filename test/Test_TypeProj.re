@@ -120,17 +120,17 @@ let tests = (
        reads as another one without it. */
     shows(
       ~utility=ProjectorInfo.utility_hidden,
-      "let q : a -> a = fun x -> x in q",
+      "let q : a -> a = fun x => x in q",
       "⇒a -> a",
     ),
     shows_on_binder(
       ~utility=ProjectorInfo.utility_hidden,
-      "let q : a -> a = fun x -> x in q",
+      "let q : a -> a = fun x => x in q",
       "⇐a -> a",
     ),
     shows(
       ~utility=ProjectorInfo.utility_hidden,
-      "let q : a -> a = fun x -> x in type a = Int in q",
+      "let q : a -> a = fun x => x in type a = Int in q",
       "⇒poly a -> a -> a",
     ),
     shows(
@@ -140,7 +140,7 @@ let tests = (
     ),
     shows(
       ~utility=ProjectorInfo.utility_hidden,
-      "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
+      "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x => x } in let q = M.f in q",
       "⇒poly a -> Int -> Int",
     ),
   ],

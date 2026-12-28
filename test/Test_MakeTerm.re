@@ -127,7 +127,7 @@ let programs =
       "let s : { let x : Int; type T = Int; ?; 1abc } = ? in s",
       "let s : { let x : Int let y : Int } = ? in s",
       "let s : { let x : Int; (a=1) } = ? in s",
-      "let l : [(e=Int)] = [d=3] in fun (1=x) -> if ? then l else x",
+      "let l : [(e=Int)] = [d=3] in fun (1=x) => if ? then l else x",
       "let b = ^^check(true) in (x=^^fold(1 + 2))",
       "{ let x = 1 ^^check(true) }",
       "of_jdmt |- A end",
@@ -189,7 +189,7 @@ let fuzz_parse =
 let programs_parse_right = () =>
   List.iter(
     [
-      "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
+      "let f = fun (a=x, y) => case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
       "?:1(",
       ...Array.to_list(programs),
     ],
@@ -651,19 +651,19 @@ let tests =
       test_case("Module item: function over a pair", `Quick, () =>
         exp_check(
           module_([
-            Mod.mod_exp(parse_exp({|fun (x, y) -> x + y|})),
+            Mod.mod_exp(parse_exp({|fun (x, y) => x + y|})),
             Mod.mod_exp(int(3)),
           ]),
-          {|{ fun (x, y) -> x + y; 3 }|},
+          {|{ fun (x, y) => x + y; 3 }|},
         )
       ),
       test_case("Module item: function with a typed binder", `Quick, () =>
         exp_check(
           module_([
-            Mod.mod_exp(parse_exp({|fun x : Int -> x|})),
+            Mod.mod_exp(parse_exp({|fun x : Int => x|})),
             Mod.mod_exp(int(3)),
           ]),
-          {|{ fun x : Int -> x; 3 }|},
+          {|{ fun x : Int => x; 3 }|},
         )
       ),
       /* A missing type is a hole, and `-` after it subtracts, as `+` adds. */
@@ -675,7 +675,7 @@ let tests =
       test_case("Operator after a missing type or pattern", `Quick, () =>
         List.iter(
           ~f=((bare, written)) => exp_check(parse_exp(written), bare),
-          [("1 : .a", "1 : ?.a"), ("fun (=a) -> 1", "fun (?=a) -> 1")],
+          [("1 : .a", "1 : ?.a"), ("fun (=a) => 1", "fun (?=a) => 1")],
         )
       ),
       /* A form keeps the sorts it has on its own where it was molded as
@@ -778,7 +778,7 @@ x",
           Alcotest.list(Alcotest.string),
           "no free variables",
           [],
-          Language.Exp.free_vars(parse_exp("{let x=fun a -> 1 a}")),
+          Language.Exp.free_vars(parse_exp("{let x=fun a => 1 a}")),
         )
       ),
       /* `case`'s `| =>` molds as an expression's inside `{ }`. */
@@ -798,7 +798,7 @@ x",
             fn(Pat.var("x"), var("x"), None, None), // It seems as though the function naming happens during elaboration and not during parsing
             int(1),
           ),
-          "let f = fun x -> x in 1",
+          "let f = fun x => x in 1",
         )
       ),
       test_case("Incomplete Function Definition", `Quick, () =>
@@ -808,7 +808,7 @@ x",
             fn(Pat.var("x"), empty_hole(), None, None),
             empty_hole(),
           ),
-          "let    = fun x ->   in  ",
+          "let    = fun x =>   in  ",
         )
       ),
       test_case("Constructor", `Quick, () =>
@@ -984,7 +984,7 @@ x",
             None,
             None,
           ),
-          {|fun (`a`=?) -> ?|},
+          {|fun (`a`=?) => ?|},
         )
       ),
       test_case("Quoted label in type", `Quick, () =>
@@ -1223,7 +1223,7 @@ x",
             empty_hole(),
             None,
           ),
-          {|typfun a, b -> ?|},
+          {|typfun a, b => ?|},
         )
       ),
       test_case("typfun with parenthesized multi-binder", `Quick, ()
@@ -1239,13 +1239,13 @@ x",
               empty_hole(),
               None,
             ),
-            {|typfun (a, b) -> ?|},
+            {|typfun (a, b) => ?|},
           )
         ),
       test_case("typfun with parenthesized single-binder", `Quick, () =>
         exp_check(
           typ_fun(TPat.parens(TPat.var("a")), empty_hole(), None),
-          {|typfun (a) -> ?|},
+          {|typfun (a) => ?|},
         )
       ),
       /* Type-level type function `abs a -> body` (TypAbs), the
@@ -1744,7 +1744,7 @@ x",
         "Text parse: case with rules inside a fun pattern",
         `Quick,
         () => {
-          let _ = parse_exp("let f = fun (case 1 | 2 => 3 end) -> 1 in f");
+          let _ = parse_exp("let f = fun (case 1 | 2 => 3 end) => 1 in f");
           ();
         },
       ),
@@ -1964,7 +1964,7 @@ x",
             );
           };
           check_no_errors(
-            "let f : poly ^^fold(a, b) -> (a, b) -> (b, a) = typfun ^^fold(a, b) -> fun (x : a, y : b) -> (y, x) in f",
+            "let f : poly ^^fold(a, b) -> (a, b) -> (b, a) = typfun ^^fold(a, b) => fun (x : a, y : b) => (y, x) in f",
           );
           check_no_errors(
             "type Fn = abs ^^fold(a, b) -> (a, b) in let x : Fn(Int, Bool) = (1, true) in x",

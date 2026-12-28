@@ -5,9 +5,9 @@ let ensures = [
 ] in
 # Only works for non-empty tables since we don't keep a schema #
 let header =
-  fun (t : [?]) ->
+  fun (t : [?]) =>
     case t
-    | (x::xs) => to_lvs(x) |> map(_, fun x -> x.label)
+    | (x::xs) => to_lvs(x) |> map(_, fun x => x.label)
     | _ => []
     end in
 # Examples #

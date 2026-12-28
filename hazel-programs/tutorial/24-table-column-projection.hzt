@@ -44,7 +44,7 @@ Use dot-projection on the list parameter to extract the author column
 @reference
 ### Function Definition
 ```hazel
-fun n -> n + 1 # Increments n by 1 #
+fun n => n + 1 # Increments n by 1 #
 ```
 
 ### Column Projection
@@ -83,7 +83,7 @@ get_authors(^^table([(title="Dune", author="Herbert", year=1965), (title="Neurom
 
 @solution
 type Book = (title=String, author=String, year=Int) in
-let get_authors : [Book] -> [String] = fun books -> books.author in
+let get_authors : [Book] -> [String] = fun books => books.author in
 get_authors(^^table([(title="Dune", author="Herbert", year=1965), (title="Neuromancer", author="Gibson", year=1984)]))
 
 @test

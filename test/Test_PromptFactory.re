@@ -200,7 +200,7 @@ let fn_sugar_clean = () =>
       "let fact(n: Int): Int = if n < 2 then 1 else n * fact(n - 1) in fact(5)",
       "let f() = 3 in f()",
       /* explicit form, unannotated recursion (prompt rule 4) */
-      "let fact = fun n -> if n < 2 then 1 else n * fact(n - 1) in fact(5)",
+      "let fact = fun n => if n < 2 then 1 else n * fact(n - 1) in fact(5)",
       /* Eg_RecFib few-shot program */
       "let fib(n: Int): Int =\n  if n <= 0\n    then 0\n    else if n == 1\n      then 1\n      else fib(n - 1) + fib(n - 2)\nin\ntest fib(0) == 0 end;\ntest fib(1) == 1 end;\ntest fib(5) == 5 end;\ntest fib(10) == 55 end;\nfib(10)",
       "let fib(n: Int): Int = n in\nlet map_fib(ns: [Int]): [Int] =\n  case ns\n  | [] => []\n  | hd :: tl => fib(hd) :: map_fib(tl)\n  end\nin\ntest map_fib([]) == [] end;\nmap_fib([1, 2, 3, 4, 5])",
@@ -271,24 +271,24 @@ let nu : NUList(String) = Cons("a", Cons((1, "b"), Nil)) in
 r|},
       /* HazelSyntaxNotes: polymorphism */
       {|# The poly annotation pushes a into the body, so x needs no annotation #
-let id : poly a -> a -> a = typfun a -> fun x -> x in
+let id : poly a -> a -> a = typfun a => fun x => x in
 
 # Without one, annotate parameters: typfun a => fun x : a => x #
 
 # Multi-binder: all type arguments at once (arity must match) #
-let const : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in
+let const : poly a, b -> (a, b) -> a = typfun a, b => fun (x, _) => x in
 
 # Curried: one at a time, so partial instantiation works #
 let swap : poly a -> poly b -> (a, b) -> (b, a) =
-  typfun a -> typfun b -> fun (x, y) -> (y, x) in
+  typfun a => typfun b => fun (x, y) => (y, x) in
 let swap_int = swap@<Int> in
 
 # Polymorphic values, not only functions #
-let empty : poly a -> [a] = typfun a -> [] in
+let empty : poly a -> [a] = typfun a => [] in
 
 # Recursive calls instantiate explicitly #
 let map : poly a, b -> ([a], a -> b) -> [b] =
-  typfun a, b -> fun (xs, f) ->
+  typfun a, b => fun (xs, f) =>
     case xs
     | [] => []
     | hd :: tl => f(hd) :: map@<a, b>(tl, f)
@@ -296,7 +296,7 @@ let map : poly a, b -> ([a], a -> b) -> [b] =
 
 # Over parameterized types: (...) for type functions, @<...> for poly values #
 let map_option : poly a, b -> (Option(a), a -> b) -> Option(b) =
-  typfun a, b -> fun (o, f) ->
+  typfun a, b => fun (o, f) =>
     case o
     | None => None
     | Some(x) => Some(f(x))
@@ -304,7 +304,7 @@ let map_option : poly a, b -> (Option(a), a -> b) -> Option(b) =
 
 # Higher-rank: a polymorphic parameter used at two types #
 let apply_both : poly a, b -> (poly c -> c -> c, a, b) -> (a, b) =
-  typfun a, b -> fun (f, x, y) -> (f@<a>(x), f@<b>(y)) in
+  typfun a, b => fun (f, x, y) => (f@<a>(x), f@<b>(y)) in
 
 test id@<Int>(1) == 1 end;
 test const@<Int, String>(2, "hi") == 2 end;
@@ -320,7 +320,7 @@ apply_both@<Int, String>(id, 3, "hi")|},
       "let outer = { let inner = { let a = 42 } } in outer.inner.a",
       "module M = { type T = Int } in\nlet x : M.T = 6 in x",
       /* HazelSyntaxNotes: mutual recursion via tuple binding */
-      "let (even : Int -> Bool, odd : Int -> Bool) =\n  (fun n -> if n == 0 then true else odd(n - 1),\n   fun n -> if n == 0 then false else even(n - 1))\nin\neven(4)",
+      "let (even : Int -> Bool, odd : Int -> Bool) =\n  (fun n => if n == 0 then true else odd(n - 1),\n   fun n => if n == 0 then false else even(n - 1))\nin\neven(4)",
       /* implicit recursive type alias */
       "type MyList = Nil + Cons(Int, MyList) in\nlet x : MyList = Cons(1, Cons(2, Cons(3, Nil))) in x",
       /* CompositionPrompt: projector concrete syntax */

@@ -17,14 +17,14 @@ open Test_Evaluator_Prelude;
 
 let fib = n =>
   Printf.sprintf(
-    {|let fib = fun n -> if n < 2 then n else fib(n - 1) + fib(n - 2)
+    {|let fib = fun n => if n < 2 then n else fib(n - 1) + fib(n - 2)
 in fib(%d)|},
     n,
   );
 
 let fib_probed = n =>
   Printf.sprintf(
-    {|let fib = fun n -> if n < 2 then n else ^^probe(fib(n - 1)) + fib(n - 2)
+    {|let fib = fun n => if n < 2 then n else ^^probe(fib(n - 1)) + fib(n - 2)
 in fib(%d)|},
     n,
   );
@@ -46,7 +46,7 @@ let let_chain = (n: int): string => {
   Buffer.add_string(
     buf,
     Printf.sprintf(
-      "let go = fun m -> if m < 2 then x%d else ^^probe(go(m - 1)) + go(m - 2) in\ngo(12)",
+      "let go = fun m => if m < 2 then x%d else ^^probe(go(m - 1)) + go(m - 2) in\ngo(12)",
       n,
     ),
   );
@@ -55,8 +55,8 @@ let let_chain = (n: int): string => {
 
 /* Builtin HOF + tuple patterns + probed closure body: closures, builtin
  * frames, and list churn that fib lacks. */
-let fold_prog = {|let update = fun (m, a) -> ^^probe(m + a) in
-let run = fun (m, xs) -> fold_left(xs, fun (m, a) -> ^^probe(update(m, a)), m) in
+let fold_prog = {|let update = fun (m, a) => ^^probe(m + a) in
+let run = fun (m, xs) => fold_left(xs, fun (m, a) => ^^probe(update(m, a)), m) in
 run(0, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])|};
 
 let all_exp_targets = (info_map: Statics.Map.t): Sample.targets =>

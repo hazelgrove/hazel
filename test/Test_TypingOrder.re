@@ -745,7 +745,7 @@ let known_exceptions: list(exception_) = [
     name: "the start of a keyword before a whole form",
     covers: in_segment(keyword_before_form),
     shows: [Entering],
-    examples: [reversed("typ", "fun t -> 1", "typfun")],
+    examples: [reversed("typ", "fun t => 1", "typfun")],
   },
   {
     name: "a definition with an `in` as a module's item",
@@ -2322,7 +2322,7 @@ let changed_words =
         ("type t = + A(b = Int) in 1", "b"),
         ("let (b = x) = 1 in x", "b"),
         ("let A(b = x) = 1 in x", "b"),
-        ("fun b = x -> x", "b"),
+        ("fun b = x => x", "b"),
         ("case 1 | b = x => x end", "b"),
         ("e.b", "b"),
       ],
@@ -2332,14 +2332,14 @@ let changed_words =
   )
   @ [
     ("a:rec t->a->a", "->", "=>"),
-    ("let map : (a -> b, [a]) -> [b] = fun (f, xs) -> x in", "[b]", "[b}"),
+    ("let map : (a -> b, [a]) -> [b] = fun (f, xs) => x in", "[b]", "[b}"),
     ("let x = 1 in x", "let", "lett"),
     ("let x = 1 in x", "let", "le"),
     ("module M : T.a = 1 in 1", "module", "modules"),
     ("module M = {let x = 1} in M.x", "module", "modules"),
-    ("fun x -> x", "fun", "fund"),
-    ("fix x -> x", "fix", "fixe"),
-    ("typfun t -> 1", "typfun", "typfuns"),
+    ("fun x => x", "fun", "fund"),
+    ("fix x => x", "fix", "fixe"),
+    ("typfun t => 1", "typfun", "typfuns"),
     ("1 : poly t -> t", "poly", "polyp"),
     ("(let x = 1 in x, 2)", "let", "letter"),
     ("if a then b else c", "if", "iffy"),
@@ -2984,7 +2984,7 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["1:", ":1"], [2, 1]),
   /* A bracket of a type, and an expression in one. */
   entered_case(["let x : [Int, a", "]", " = 1 in x"], [1, 3, 2]),
-  entered_case(["a : (", "fun x -> 1", ")"], [1, 3, 2]),
+  entered_case(["a : (", "fun x => 1", ")"], [1, 3, 2]),
   entered_case(~entry=Pasted, ["type t = {let", " x : Int} in a"], [2, 1]),
   /* A letter typed into `()`, with another `)` after it. */
   entered_case(["(i", "n (x", ") a)"], [3, 2, 1]),
@@ -3159,7 +3159,7 @@ let pasted_strings = {
     operator_case(
       "negative function body",
       "(fun x=>-x)(2)",
-      "(fun x-> -x)(2)",
+      "(fun x=> -x)(2)",
     ),
     operator_case(
       "negative case body",
@@ -3503,7 +3503,7 @@ let cached_copy = {
     let* u = typ;
     oneof_list([
       (Sort.Sig, "let x : " ++ t, "", 0, " = 1 in x"),
-      (Sort.Typ, t ++ " -> " ++ u, "fun  -> 1", 4, ""),
+      (Sort.Typ, t ++ " -> " ++ u, "fun  => 1", 4, ""),
       (Sort.Typ, "(rec t -> " ++ t ++ ")", "(a = 1)", 2, ""),
       (Sort.Exp, "test b end", "hint a ", 7, ""),
     ]);
@@ -3548,15 +3548,15 @@ let cached_copy = {
 let retyped = [
   "let m = {let a = 1; case a | b => c end; let d = 2} in m",
   "let m = {let f = if a then b else c; type t = Int} in m",
-  "let m = {let f = fun x -> x; test f end; let d = 2} in m",
-  "let m = {let u = typfun t -> fix f -> a; type u = Int} in m",
+  "let m = {let f = fun x => x; test f end; let d = 2} in m",
+  "let m = {let u = typfun t => fix f => a; type u = Int} in m",
   "let m = {module M = {let x = 1}; let f = (a; let x = 1 in x)} in m",
   "let m : {let (a, c) : t; type t = Int -> t} = c in m",
   "case x | (a, b) => {let y = a; b} | c => d end",
   "type t = + A(Int) + B in let (a, b) : (t, t) = c in [a, b]",
   "of_alfa_exp let x = 1 in x end",
   "of_alfa_exp if a then b else c end",
-  "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end in f",
+  "let f = fun x => case x | (a, b) => {let y = a; b} | c => d end in f",
 ];
 
 let typed_last = [
@@ -3867,7 +3867,7 @@ let probe_files = [
   ("[^^probe(a=1, b=2)]", "[a=1, b=2]"),
   ("1 : ^^probe(A + B)", "1 : A + B"),
   (
-    "let g = fun f : ^^probe(Int -> Int) -> f(1) in g(fun x -> x)",
+    "let g = fun f : ^^probe(Int -> Int) => f(1) in g(fun x => x)",
     "let g = fun f : Int -> Int => f(1) in g(fun x => x)",
   ),
   ("let ^^probe(a=x, b=y) = 1 in 2", "let a=x, b=y = 1 in 2"),
@@ -3897,10 +3897,10 @@ let probe_examples = {
     ),
     ("let ", "^^probe(a=x, b=y)", " = 1 in 2", "(a=x, b=y)"),
     ("", "^^probe(a=1, b=2)", ".a", "(a=1, b=2)"),
-    ("", "^^probe(fun x -> x + 1)", "(3)", "(fun x -> x + 1)"),
+    ("", "^^probe(fun x => x + 1)", "(3)", "(fun x => x + 1)"),
     ("", sum, "(3)", "(a + b)"),
     ("", sum, " (3)", "(a + b)"),
-    ("let g = ", "^^probe(fun x -> x + 1)", "(3) in g", "(fun x -> x + 1)"),
+    ("let g = ", "^^probe(fun x => x + 1)", "(3) in g", "(fun x => x + 1)"),
     ("", sum, " * 3", "(a + b)"),
     ("", sum, ".x", "(a + b)"),
     ("", sum, "**3", "(a + b)"),
@@ -3921,7 +3921,7 @@ let probe_examples = {
     ("", inner, "**d", "(a + (b * c))"),
     ("1 + ", "^^probe(2 * 3)", "", "(2 * 3)"),
     ("", "^^probe(1 + 2)", "(y)", "(1 + 2)"),
-    ("", "^^probe(fun x -> x)", "(y)", "(fun x -> x)"),
+    ("", "^^probe(fun x => x)", "(y)", "(fun x => x)"),
     ("", "^^probe(1 + 2)", ".x", "(1 + 2)"),
     ("", "^^probe(1 + 2)", "()", "(1 + 2)"),
     ("let f : ", "^^probe(A -> B)", "(C) = 1 in f", "(A -> B)"),
@@ -4116,7 +4116,7 @@ let probe_operands = {
             ("let f = fun ", "a : Int", " => a in f(2)"),
             ("case [1] | ", "a::b", " => a | _ => 0 end"),
             ("let ", "x :: y", " = [1] in x"),
-            ("let x : ", "Int -> Int", " = fun a -> a in x(3)"),
+            ("let x : ", "Int -> Int", " = fun a => a in x(3)"),
           ]),
         ),
       ]);
@@ -4586,9 +4586,9 @@ let tests = [
           [
             ("let f = a in f", "^^probe(a)", "let f = a in f", 0),
             (
-              "let f = fun x -> x + 1 in f",
-              "fun x -> ^^probe(x) + 2",
-              "let f = fun x -> x + 2 in f",
+              "let f = fun x => x + 1 in f",
+              "fun x => ^^probe(x) + 2",
+              "let f = fun x => x + 2 in f",
               0,
             ),
             (
@@ -4847,7 +4847,7 @@ let tests = [
             "^^probe()+ 1",
             "let x = ^^probe()in x",
             "if ^^probe()then 1 else 2",
-            "fun ^^probe()-> 1",
+            "fun ^^probe()=> 1",
           ],
           ~f=text => {
             let z = enter(Typed, Zipper.init(), text);

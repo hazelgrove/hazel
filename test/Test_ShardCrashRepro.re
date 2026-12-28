@@ -174,7 +174,7 @@ let tests = (
       "free-var lambda applied twice: printed result reassembles", `Quick, () =>
       eval_print_reassemble(
         "two applications",
-        "let f = fun x -> if x == col then 1 else 2 in (f(1), f(2))",
+        "let f = fun x => if x == col then 1 else 2 in (f(1), f(2))",
       )
     ),
     /* List/map flavor: same shape the study tasks hit (mapi over grove
@@ -185,7 +185,7 @@ let tests = (
       () =>
       eval_print_reassemble(
         "three applications in a list",
-        "let f = fun x -> if x == col then 1 else 2 in [f(1), f(2), f(3)]",
+        "let f = fun x => if x == col then 1 else 2 in [f(1), f(2), f(3)]",
       )
     ),
     /* Control: no free variable — evaluation completes, nothing indet,
@@ -193,7 +193,7 @@ let tests = (
     test_case("control: closed lambda applied twice reassembles", `Quick, () =>
       eval_print_reassemble(
         "closed control",
-        "let f = fun x -> if x == 2 then 1 else 2 in (f(1), f(2))",
+        "let f = fun x => if x == 2 then 1 else 2 in (f(1), f(2))",
       )
     ),
   ],
@@ -283,7 +283,7 @@ let incr_rename_case = (~probe_all: bool, ~passes: int, msg: string) => {
     ...Language.CoreSettings.on,
     probe_all,
   };
-  let prog = "let row = 1 in let f = fun x -> if x == row then 1 else 2 in [f(1), f(2), f(3)]";
+  let prog = "let row = 1 in let f = fun x => if x == row then 1 else 2 in [f(1), f(2), f(3)]";
   let exp = parse_exp(prog);
   /* pass 1: pristine */
   let (_, incr1) = eval_incr_with(~settings, exp);
@@ -428,7 +428,7 @@ let incr_samples_case = (~passes: int, msg: string) => {
     probe_all: true,
   };
   /* Mirrors setCell: nested per-row/per-cell lambdas comparing indices. */
-  let prog = "let row = 1 in let f = fun x -> if x == row then 1 else 2 in [f(1), f(2), f(3)]";
+  let prog = "let row = 1 in let f = fun x => if x == row then 1 else 2 in [f(1), f(2), f(3)]";
   let exp = parse_exp(prog);
   let (_, samples1, incr1) = eval_incr_probes(~settings, exp);
   check_sample_values(msg ++ " (pass 1 pristine)", samples1);
@@ -522,9 +522,9 @@ let init: Model = (
   seedInventory = ["s", "t", "u"]
 ) in
 let setCell(grove: Grove, row: Row, _col: Col, plant: Plant): Grove =
-  mapi(grove, fun (i, r) ->
+  mapi(grove, fun (i, r) =>
     if i == row
-    then mapi(r, fun (j, c) ->
+    then mapi(r, fun (j, c) =>
       if j == row
       then plant
       else c)
@@ -546,12 +546,12 @@ let update(m: Model, action: Action): Model =
         seedInventory = m.seedInventory
       )
   | PlantSeed(row, col) =>
-      updateGrove(m, fun g -> setCell(g, row, col, m.currentSeed))
+      updateGrove(m, fun g => setCell(g, row, col, m.currentSeed))
   | ClearGrove => init
   end
 in
 let run(init: Model, actions: [Action]): Model =
-  fold_left(actions, fun (m, a) -> update(m, a), init)
+  fold_left(actions, fun (m, a) => update(m, a), init)
 in
 run(init, [SelectSeed(1), PlantSeed(1, 2)])|xyz};
 

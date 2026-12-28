@@ -4,7 +4,7 @@ let sample_1 = {|# Hazel Language Quick Reference #
 
 # Recursive Functions (arrow type annotation required) #
 let double_recursively : Int -> Int =
-  fun n ->
+  fun n =>
     if n == 0 then 0
     else double_recursively(n - 1) + 2
 in
@@ -14,14 +14,14 @@ let empty_list : [Int] = [] in
 let non_empty_list : [Int] = 1::2::3::[] in
 let list_literals : [Int] = [1, 2, 3] in
 let length : [Int] -> Int =
-  fun xs ->
+  fun xs =>
     case xs
       | [] => 0
       | hd::tl => 1 + length(tl)
     end
 in
 let has_at_least_two_elements : [Int] -> Bool =
-  fun xs ->
+  fun xs =>
     case xs
       | [] => false
       | hd::[] => false

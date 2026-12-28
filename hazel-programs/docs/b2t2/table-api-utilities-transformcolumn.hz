@@ -23,13 +23,13 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let transform_column =
-  fun (t : [?], c : String, f : (? -> ?)) ->
+  fun (t : [?], c : String, f : (? -> ?)) =>
     map(
       t,
-      fun r ->
+      fun r =>
         map(
           to_lvs(r),
-          fun e ->
+          fun e =>
             if e.label == c
             then (label= e.label, value= f(e.value))
             else e
@@ -44,10 +44,10 @@ let expected = [
   (name= "Eve Smith", age= 13, favorite_color= "red")
 ] in
 test
-  transform_column(students, "name", fun n -> n ++ " Smith")
+  transform_column(students, "name", fun n => n ++ " Smith")
   == expected end;
 
 # (idiomatic) Idiomatic way to do this #
 test
-  map(students, fun r -> r ... (name= r.name ++ " Smith"))
+  map(students, fun r => r ... (name= r.name ++ " Smith"))
   == expected end

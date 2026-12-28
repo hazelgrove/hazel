@@ -50,8 +50,8 @@ let tests = (
         ],
         rows(
           parse(
-            "map([[1, 2], [3, 4]], fun row ->
-  map(row, fun n ->
+            "map([[1, 2], [3, 4]], fun row =>
+  map(row, fun n =>
     n * 10
   )
 )",
@@ -74,7 +74,7 @@ let tests = (
         ],
         rows(
           parse(
-            "map([1], fun n ->\n  let m = n in\n  \n  let k = m in\n\n  k\n)",
+            "map([1], fun n =>\n  let m = n in\n  \n  let k = m in\n\n  k\n)",
           ),
         ),
       )

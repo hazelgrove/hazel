@@ -391,20 +391,20 @@ let tests =
           () => {
             introduction_test(
               "let f : poly a -> a -> a = ? in f",
-              "let f : poly a -> a -> a = typfun a -> ? in f",
+              "let f : poly a -> a -> a = typfun a => ? in f",
             );
             introduction_test(
               "let f : poly a, b -> (a, b) -> a = ? in f",
-              "let f : poly a, b -> (a, b) -> a = typfun a, b -> ? in f",
+              "let f : poly a, b -> (a, b) -> a = typfun a, b => ? in f",
             );
             introduction_test(
               "let f : poly (a, b) -> (a, b) -> a = ? in f",
-              "let f : poly (a, b) -> (a, b) -> a = typfun a, b -> ? in f",
+              "let f : poly (a, b) -> (a, b) -> a = typfun a, b => ? in f",
             );
             /* A binder named like a type variable in scope */
             introduction_test(
               "type a = Int in let f : poly a, b -> a = ? in f",
-              "type a = Int in let f : poly a, b -> a = typfun a, b -> ? in f",
+              "type a = Int in let f : poly a, b -> a = typfun a, b => ? in f",
             );
           },
         ),
@@ -418,7 +418,7 @@ let tests =
             );
             introduction_test(
               "type F = Int -> F in let x : F = ? in x",
-              "type F = Int -> F in let x : F = fun ? -> ? in x",
+              "type F = Int -> F in let x : F = fun ? => ? in x",
             );
             introduction_test(
               "let x : rec t -> (Int, t) = ? in x",
@@ -444,25 +444,25 @@ let tests =
               "let () : () = () in 1",
             );
             introduction_test(
-              "let x : (Int, Int) -> Int = fun ? -> 1 in x",
-              "let x : (Int, Int) -> Int = fun (?, ?) -> 1 in x",
+              "let x : (Int, Int) -> Int = fun ? => 1 in x",
+              "let x : (Int, Int) -> Int = fun (?, ?) => 1 in x",
             );
             introduction_test(
-              "let x : (Int, (Int, Int)) -> Int = fun (a, ?) -> 1 in x",
-              "let x : (Int, (Int, Int)) -> Int = fun (a, (?, ?)) -> 1 in x",
+              "let x : (Int, (Int, Int)) -> Int = fun (a, ?) => 1 in x",
+              "let x : (Int, (Int, Int)) -> Int = fun (a, (?, ?)) => 1 in x",
             );
           },
         ),
         test_case("Labeled tuple pattern", `Quick, () => {
           introduction_test(
-            "let x : (a=Int, Int) -> Int = fun ? -> 1 in x",
-            "let x : (a=Int, Int) -> Int = fun (a=?, ?) -> 1 in x",
+            "let x : (a=Int, Int) -> Int = fun ? => 1 in x",
+            "let x : (a=Int, Int) -> Int = fun (a=?, ?) => 1 in x",
           )
         }),
         test_case("Tuple Pattern already parenthesized", `Quick, () => {
           introduction_test(
-            "let x : (Int, Int) -> Int = fun (?) -> 1 in x",
-            "let x : (Int, Int) -> Int = fun (?, ?) -> 1 in x",
+            "let x : (Int, Int) -> Int = fun (?) => 1 in x",
+            "let x : (Int, Int) -> Int = fun (?, ?) => 1 in x",
           )
         }),
         test_case(
@@ -481,7 +481,7 @@ let tests =
           `Quick,
           () =>
           no_introduction_test(
-            "let p : (a -> a, Int) = (fun x -> x, 1) in case p | ? => 1 end",
+            "let p : (a -> a, Int) = (fun x => x, 1) in case p | ? => 1 end",
           )
         ),
         test_case(
@@ -490,7 +490,7 @@ let tests =
           () => {
             introduction_test(
               "let id : a -> a = ? in id",
-              "let id : a -> a = fun ? -> ? in id",
+              "let id : a -> a = fun ? => ? in id",
             );
             introduction_test(
               "let p : (a, b) = ? in p",
@@ -498,12 +498,12 @@ let tests =
             );
             introduction_test(
               "module M : { let id : a -> a } = { let id = ? } in M",
-              "module M : { let id : a -> a } = { let id = fun ? -> ? } in M",
+              "module M : { let id : a -> a } = { let id = fun ? => ? } in M",
             );
             /* One that is written, if only in an alias, is still offered. */
             introduction_test(
               "type P = poly a -> a -> a in let f : P = ? in f",
-              "type P = poly a -> a -> a in let f : P = typfun a -> ? in f",
+              "type P = poly a -> a -> a in let f : P = typfun a => ? in f",
             );
           },
         ),
@@ -520,12 +520,12 @@ let tests =
           `Quick,
           () => {
             introduction_test(
-              "type S = (Int, S) in let x : S -> Int = fun ? -> 1 in x",
-              "type S = (Int, S) in let x : S -> Int = fun (?, ?) -> 1 in x",
+              "type S = (Int, S) in let x : S -> Int = fun ? => 1 in x",
+              "type S = (Int, S) in let x : S -> Int = fun (?, ?) => 1 in x",
             );
             introduction_test(
-              "type W = +Wrap(W) in let x : W -> Int = fun ? -> 1 in x",
-              "type W = +Wrap(W) in let x : W -> Int = fun Wrap(?) -> 1 in x",
+              "type W = +Wrap(W) in let x : W -> Int = fun ? => 1 in x",
+              "type W = +Wrap(W) in let x : W -> Int = fun Wrap(?) => 1 in x",
             );
           },
         ),

@@ -295,7 +295,7 @@ module PlainTests = {
 
   /* Only for its labels is a partial application cast to its type. */
   let deferral_with_label = () => {
-    let f = "(fun (a=x : Int, b=y : Int) -> x)";
+    let f = "(fun (a=x : Int, b=y : Int) => x)";
     alco_check(
       f ++ "(a=_, 1)",
       Exp.asc(
@@ -540,7 +540,7 @@ module PlainTests = {
           [
             ("(_=1, 2)", 1),
             ("let (_=x, y) = (1, 2) in x", 1),
-            ("let f = fun (x : Int, y : Int) -> x in f(_=1, _)", 1),
+            ("let f = fun (x : Int, y : Int) => x in f(_=1, _)", 1),
           ],
           ~f=((src, expected)) =>
           check(int, src, expected, explicit_nonlabels(src))
@@ -598,7 +598,7 @@ module PlainTests = {
     test_case(
       "A fixpoint's body of its binder's type gets no cast", `Quick, () =>
       alco_check(
-        "fix (f : Int -> Int) -> fun n -> f(n)",
+        "fix (f : Int -> Int) => fun n => f(n)",
         Exp.(
           fix_f(
             Pat.(asc(var("f"), Typ.(arrow(int(), int())))),
@@ -611,7 +611,7 @@ module PlainTests = {
             None,
           )
         ),
-        dhexp_of_uexp(parse_exp("fix (f : Int -> Int) -> fun n -> f(n)")),
+        dhexp_of_uexp(parse_exp("fix (f : Int -> Int) => fun n => f(n)")),
       )
     ),
     test_case("Inconsistent let ascription", `Quick, () =>
@@ -726,7 +726,7 @@ module PlainTests = {
             ("((_)=1)", 0),
             ("(a=1).(_)", 0),
             ("omit_labels((a=_, b=2), _)", 1),
-            ("(fun (a=x, y) -> y)((_)=1, _)", 1),
+            ("(fun (a=x, y) => y)((_)=1, _)", 1),
           ],
           ~f=((source, expected)) =>
           check(
@@ -743,8 +743,8 @@ module PlainTests = {
       "A recursive definition at a type that repeats a label", `Quick, () =>
       List.iter(
         [
-          "let x : (y=?, y=?) = typfun ? -> ^x in x",
-          "let f : (y=Int -> Int, y=Int) = fun n -> f(n) in f",
+          "let x : (y=?, y=?) = typfun ? => ^x in x",
+          "let f : (y=Int -> Int, y=Int) = fun n => f(n) in f",
         ],
         ~f=source =>
         switch (dhexp_of_uexp(parse_exp(source)).term) {
@@ -888,7 +888,7 @@ module PlainTests = {
       `Quick,
       () =>
       alco_check(
-        {|(fun a=(x:Int) -> x)(a=1)|},
+        {|(fun a=(x:Int) => x)(a=1)|},
         Exp.(
           ap(
             Forward,
@@ -903,7 +903,7 @@ module PlainTests = {
             tuple_entries([labeled("a", int(1))]),
           )
         ),
-        dhexp_of_uexp(parse_exp({|(fun a=(x:Int) -> x)(a=1)|})),
+        dhexp_of_uexp(parse_exp({|(fun a=(x:Int) => x)(a=1)|})),
       )
     ),
     test_case(
@@ -911,7 +911,7 @@ module PlainTests = {
       `Quick,
       () =>
       alco_check(
-        {|(fun a=(x:Int) -> x)(1)|},
+        {|(fun a=(x:Int) => x)(1)|},
         Exp.(
           ap(
             Forward,
@@ -926,7 +926,7 @@ module PlainTests = {
             tuple_entries([labeled("a", int(1))]),
           )
         ),
-        dhexp_of_uexp(parse_exp({|(fun a=(x:Int) -> x)(1)|})),
+        dhexp_of_uexp(parse_exp({|(fun a=(x:Int) => x)(1)|})),
       )
     ),
     test_case("nested different singleton labeled arguments", `Quick, () =>
@@ -958,7 +958,7 @@ module PlainTests = {
       `Quick,
       () =>
       alco_check(
-        {|(fun a=x->x)(a=1)|},
+        {|(fun a=x=>x)(a=1)|},
         Exp.(
           ap(
             Forward,
@@ -972,7 +972,7 @@ module PlainTests = {
           )
         ),
         DHExp.strip_ascriptions(
-          dhexp_of_uexp(parse_exp({|(fun a=x->x)(a=1)|})),
+          dhexp_of_uexp(parse_exp({|(fun a=x=>x)(a=1)|})),
         ),
       )
     ),
@@ -998,14 +998,14 @@ module PlainTests = {
         dhexp_of_uexp(
           parse_exp(
             {|let fn : (a=String) -> Int =
-  fun (a=a : String) -> 1
+  fun (a=a : String) => 1
 in 1|},
           ),
         ),
         dhexp_of_uexp(
           parse_exp(
             {|let fn : (a=String) -> Int =
-  fun (a : String) -> 1
+  fun (a : String) => 1
 in 1|},
           ),
         ),
@@ -1140,7 +1140,7 @@ in 1|},
         let elab =
           dhexp_of_uexp(
             parse_exp(
-              {|module B = { type T = Int } in let f = fun (x : B.T) -> x in f(module B : { let a : Int; let b : Int } = { type T = Bool; let a = 1; let b = 2 } in true)|},
+              {|module B = { type T = Int } in let f = fun (x : B.T) => x in f(module B : { let a : Int; let b : Int } = { type T = Bool; let a = 1; let b = 2 } in true)|},
             ),
           );
         let bindings = ref([]);
@@ -1344,7 +1344,7 @@ module MenhirElaborationTests = {
       let_exp_uexp,
     );
 
-  let typ_ap_str = "(typfun x -> 4)@<Int>";
+  let typ_ap_str = "(typfun x => 4)@<Int>";
   let typ_ap_uexp: Exp.t =
     Exp.(typ_ap(typ_fun(TPat.var("x"), int(4), None), Typ.int()));
 
@@ -1464,7 +1464,7 @@ x
   let seq_menhir = () =>
     alco_check_menhir("Sequence test (menhir)", seq_str, seq_uexp);
 
-  let fixf_str = "fix x -> (1 : ?)";
+  let fixf_str = "fix x => (1 : ?)";
   let fixf_uexp: Exp.t = Exp.(fix_f(Pat.var("x"), int(1), None));
   let fixf_menhir = () =>
     alco_check_menhir("FixF test (menhir)", fixf_str, fixf_uexp);
@@ -1533,7 +1533,7 @@ module EmbeddedTypes = {
     let (_, elab) =
       Test_Evaluator_Prelude.parse_exp(
         "type U = + P(Int) + Q in type T = + A(U) + B(Int) in
-         let f : ? -> ? = fun x -> x in
+         let f : ? -> ? = fun x => x in
          let x : [T] = [f(1), f(2), f(3)] in
          let y : [[T]] = [[f(4)], [B(5)], [A(P(6))]] in
          let z : U = f(7) in (x, y, z)",
@@ -1833,30 +1833,30 @@ module RuntimeSafeElaboration = {
     ),
     names_no_alias(
       "an annotated function",
-      "type T = Int in fun (x : T) -> x",
+      "type T = Int in fun (x : T) => x",
     ),
     names_no_alias(
       "a function checked against an alias",
-      "type T = Int in let f : T -> T = fun x -> x in f",
+      "type T = Int in let f : T -> T = fun x => x in f",
     ),
     names_no_alias(
       "a function checked against a parenthesized alias",
-      "type T = Int in type F = ((T) -> T) in let f : (F) = fun x -> x in f",
+      "type T = Int in type F = ((T) -> T) in let f : (F) = fun x => x in f",
     ),
     names_no_alias(
       "a function checked against a signature's alias",
-      "type S = { let x : Int } in let f : S -> Int = fun m -> m.x in f",
+      "type S = { let x : Int } in let f : S -> Int = fun m => m.x in f",
     ),
     names_no_alias(
       "a function with a refutable parameter",
-      "type T = + A(Int) in fun (A(n) : T) -> n",
+      "type T = + A(Int) in fun (A(n) : T) => n",
     ),
     /* The binder's type is not written, so the fixpoint checked on its own
        takes it to be unknown and casts the body to that. */
     names_no_alias(
       ~elaborates_to_itself=false,
       "a recursive function",
-      "type T = Int in let f = fun (x : T) -> (x, f) in f",
+      "type T = Int in let f = fun (x : T) => (x, f) in f",
     ),
     names_no_alias(
       "a cons onto a tail of unknown type",
@@ -1882,7 +1882,7 @@ module RuntimeSafeElaboration = {
     names_no_alias(
       ~elaborates_to_itself=false,
       "a fixpoint",
-      "type T = Int in fix x : T -> (1 : ?)",
+      "type T = Int in fix x : T => (1 : ?)",
     ),
   ];
 
@@ -1957,7 +1957,7 @@ module RuntimeSafeElaboration = {
           "(l, v:Int)",
           argument(
             ~of_=
-              "let f : ([?], Int) -> Int = fun _ -> 1 in let v : ? = 1 in let l = [1] in f(l, v)",
+              "let f : ([?], Int) -> Int = fun _ => 1 in let v : ? = 1 in let l = [1] in f(l, v)",
           ),
         );
         check(

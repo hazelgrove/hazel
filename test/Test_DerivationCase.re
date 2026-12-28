@@ -233,7 +233,7 @@ let test_drv_case_in_let = () => {
   let _z =
     perform_chars_editor(
       ~root=Drv(Exp),
-      "let f = fun x -> case x | A => 1 | B => 2 end in f",
+      "let f = fun x => case x | A => 1 | B => 2 end in f",
       z,
     );
   check(bool, "no crash", true, true);

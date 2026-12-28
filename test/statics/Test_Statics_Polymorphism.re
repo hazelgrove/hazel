@@ -44,7 +44,7 @@ let tests = (
     /* Test_Evaluator_TypAp pins the result this type has to agree with. */
     fully_consistent_typecheck(
       "typfun binder shadows a type alias, so the body's `y` is not Int (#1717)",
-      {|type y = Int in typfun y -> (? : y)|},
+      {|type y = Int in typfun y => (? : y)|},
       FTemp.Typ.(Some(poly(TPat.var("y"), var("y")))),
     ),
     inconsistent_typecheck(
@@ -77,11 +77,11 @@ let tests = (
     ),
     inconsistent_typecheck(
       "Polymorphic Equality type contains arrow 2",
-      {| let f = fun x -> x in f == f |},
+      {| let f = fun x => x in f == f |},
     ),
     inconsistent_typecheck(
       "Polymorphic Equality type contains arrow 3",
-      {| let f = fun x -> x in let a = (1, [f]) in a == a |},
+      {| let f = fun x => x in let a = (1, [f]) in a == a |},
     ),
     inconsistent_typecheck(
       "Polymorphic Equality type contains arrow 4",
@@ -93,7 +93,7 @@ let tests = (
     ),
     inconsistent_typecheck(
       "Polymorphic Equality type contains arrow 6",
-      {| let a = typfun A -> fun x : A -> x in a == a |},
+      {| let a = typfun A => fun x : A => x in a == a |},
     ),
     inconsistent_typecheck(
       "Polymorphic Equality type contains arrow 7",

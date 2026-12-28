@@ -107,7 +107,7 @@ let parameterized_sum_exhaustive =
     "Exhaustive case on a parameterized sum type",
     {|
 type PEither(a) = +A + B(a) in
-let f = fun (xs : PEither(Int)) ->
+let f = fun (xs : PEither(Int)) =>
   case xs
     | A => 0
     | B(x) => x
@@ -120,7 +120,7 @@ let parameterized_sum_inexhaustive =
     "Inexhaustive case on a parameterized sum type",
     {|
 type PEither(a) = +A + B(a) in
-let f = fun (xs : PEither(Int)) ->
+let f = fun (xs : PEither(Int)) =>
   {{{case xs
     | B(x) => x
   end}}}
@@ -172,36 +172,36 @@ let missing_case_of_recursive_types =
       gives(
         tuple([bool(false), wild()]),
         [
-          "type R(a) = (a, [R(a)]) in fun (r : R(Bool)) -> case r | (true, _) => 0 end",
-          "type R = (Bool, [R]) in fun (r : R) -> case r | (true, _) => 0 end",
+          "type R(a) = (a, [R(a)]) in fun (r : R(Bool)) => case r | (true, _) => 0 end",
+          "type R = (Bool, [R]) in fun (r : R) => case r | (true, _) => 0 end",
         ],
       );
       gives(
         ctr("Nil"),
         [
-          "type List(a) = + Nil + Cons(a, List(a)) in fun (xs : List(Int)) -> case xs | Cons(_, _) => 0 end",
-          "type List = + Nil + Cons(Int, List) in fun (xs : List) -> case xs | Cons(_, _) => 0 end",
+          "type List(a) = + Nil + Cons(a, List(a)) in fun (xs : List(Int)) => case xs | Cons(_, _) => 0 end",
+          "type List = + Nil + Cons(Int, List) in fun (xs : List) => case xs | Cons(_, _) => 0 end",
         ],
       );
       gives(
         ctr("Leaf"),
         [
-          "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in fun (t : Tree(Int)) -> case t | Node(_, _, _) => 0 end",
-          "type Tree(a, b) = + Leaf + Node(Tree(b, a), a) in fun (t : Tree(Int, Bool)) -> case t | Node(_, _) => 0 end",
+          "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in fun (t : Tree(Int)) => case t | Node(_, _, _) => 0 end",
+          "type Tree(a, b) = + Leaf + Node(Tree(b, a), a) in fun (t : Tree(Int, Bool)) => case t | Node(_, _) => 0 end",
         ],
       );
       gives(
         ap(ctr("Cons"), wild()),
         [
-          "type List(a) = + Nil + Cons(a, List(a)) in fun (xs : List(Int)) -> case xs | Nil => 0 end",
-          "type List = + Nil + Cons(Int, List) in fun (xs : List) -> case xs | Nil => 0 end",
+          "type List(a) = + Nil + Cons(a, List(a)) in fun (xs : List(Int)) => case xs | Nil => 0 end",
+          "type List = + Nil + Cons(Int, List) in fun (xs : List) => case xs | Nil => 0 end",
         ],
       );
       gives(
         list_lit([]),
         [
-          "type T(a) = [T(a)] in fun (t : T(Int)) -> case t | _::_ => 0 end",
-          "type T = [T] in fun (t : T) -> case t | _::_ => 0 end",
+          "type T(a) = [T(a)] in fun (t : T(Int)) => case t | _::_ => 0 end",
+          "type T = [T] in fun (t : T) => case t | _::_ => 0 end",
         ],
       );
     },
@@ -219,7 +219,7 @@ let parameterized_recursive_list_exhaustive =
     "Exhaustive case on a parameterized recursive list",
     {|
 type PList(a) = +Nil + Cons(a, PList(a)) in
-let f = fun (xs : PList(Int)) ->
+let f = fun (xs : PList(Int)) =>
   case xs
     | Nil => 0
     | Cons(x, _) => x
@@ -234,7 +234,7 @@ let parameterized_recursive_self_ref_exhaustive =
     "Exhaustive case on a parameterized self-referential sum type",
     {|
 type PEither(a) = +Leaf + Branch(PEither(a)) in
-let f = fun (xs : PEither(Int)) ->
+let f = fun (xs : PEither(Int)) =>
   case xs
     | Leaf => 0
     | Branch(x) => 1
@@ -245,13 +245,13 @@ in ?|},
 let bare_let =
   no_errors("Bare let has no error on pattern", "let x = 1 in x");
 
-let bare_fun = no_errors("Bare fun has no error on pattern", "fun x -> x");
+let bare_fun = no_errors("Bare fun has no error on pattern", "fun x => x");
 
 let annotated_let =
   no_errors("Annotated let has no error on pattern", "let x : Int = 1 in x");
 
 let annotated_fun =
-  no_errors("Annotated fun has no error on pattern", "fun (x : Int) -> x");
+  no_errors("Annotated fun has no error on pattern", "fun (x : Int) => x");
 
 let let_tuple =
   no_errors(
@@ -262,7 +262,7 @@ let let_tuple =
 let fun_tuple =
   no_errors(
     "Fun binding a tuple has no error on pattern",
-    "fun (x, y, z) -> x",
+    "fun (x, y, z) => x",
   );
 
 let annotated_let_tuple =
@@ -274,7 +274,7 @@ let annotated_let_tuple =
 let annotated_fun_tuple =
   no_errors(
     "Annotated fun binding a tuple has no error on pattern",
-    "fun ((x, y, z) : (Int, Int, Int)) -> x",
+    "fun ((x, y, z) : (Int, Int, Int)) => x",
   );
 
 let peanut_1a =
@@ -282,7 +282,7 @@ let peanut_1a =
     "Peanut Figure 1a: Exhaustive + Irredundant Tree",
     {|
 type Tree = +Empty + Leaf(Int) + Node([Tree]) in
-let f = fun (x : Tree) ->
+let f = fun (x : Tree) =>
   case x
     | Node([]) => Empty
     | Node([x]) => Node([f(x), Empty])
@@ -299,7 +299,7 @@ let peanut_1b =
     "Peanut Figure 1b: Inexhaustive + Redundant (Second Pattern)",
     {|
 type Tree = +Empty + Leaf(Int) + Node([Tree]) in
-let f = fun (x : Tree) ->
+let f = fun (x : Tree) =>
   {{{case x
     | Node(x::y::tl) => Node(f(x)::[f(Node(y::tl))])
     | {{{Node([x, y])}}} => Node([f(x), f(y)])
@@ -329,7 +329,7 @@ let peanut_2a =
     "Peanut Figure 2a: Indeterminately Exhaustive",
     {|
 let odd_length : [Int] -> Bool =
-  fun xs ->
+  fun xs =>
     case xs
     | [] => false
     | x::? => true
@@ -342,7 +342,7 @@ let peanut_2b =
     "Peanut Figure 2b: Necessarily Exhaustive",
     {|
 let odd_length : [Int] -> Bool =
-  fun xs ->
+  fun xs =>
     {{{case xs
       | [] => false
       | x::?::? => true
@@ -367,7 +367,7 @@ let peanut_2c =
     {|
 let not : Bool -> Bool = ? in
 let odd_length : [Int] -> Bool =
-  fun xs ->
+  fun xs =>
     case xs
       | [] => false
       | x::? => true
@@ -381,7 +381,7 @@ let peanut_3a =
     "Peanut Figure 3a: Necessarily Irredundant (first two patterns) + Indeterminately Redundant (third pattern)",
     {|
 let odd_length : [Int] -> Bool =
-  fun xs ->
+  fun xs =>
     case xs
       | [] => false
       | x::? => true
@@ -394,7 +394,7 @@ let peanut_3b =
     "Peanut Figure 3b: Necessarily Redundant (third pattern)",
     {|
 let odd_length : [Int] -> Bool =
-  fun xs ->
+  fun xs =>
     case xs
       | [] => false
       | x::tl => odd_length(tl)
@@ -747,22 +747,22 @@ let labels_in_example_tests =
     [
       (
         "all known, the arm in another order",
-        "fun x : (a=Bool, b=Bool) -> case x | (b=true, a=_) => () end",
+        "fun x : (a=Bool, b=Bool) => case x | (b=true, a=_) => () end",
         [labeled("a", wild()), labeled("b", bool(false))],
       ),
       (
         "all known, the arm without labels",
-        "fun x : (a=Bool, b=Int) -> case x | (true, _) => () end",
+        "fun x : (a=Bool, b=Int) => case x | (true, _) => () end",
         [labeled("a", bool(false)), labeled("b", wild())],
       ),
       (
         "one entry",
-        "fun x : (a=Bool) -> case x | (a=true) => () end",
+        "fun x : (a=Bool) => case x | (a=true) => () end",
         [labeled("a", bool(false))],
       ),
       (
         "an entry without a label",
-        "fun x : (Bool, b=Bool) -> case x | (true, b=_) => () end",
+        "fun x : (Bool, b=Bool) => case x | (true, b=_) => () end",
         [Grammar.Unlabeled(bool(false)), labeled("b", bool(false))],
       ),
       (
@@ -782,7 +782,7 @@ let labels_in_example_tests =
       ),
       (
         "an entry of type `?`",
-        "fun x : (?, b=Bool) -> case x | (_, b=true) => () end",
+        "fun x : (?, b=Bool) => case x | (_, b=true) => () end",
         [Unlabeled(wild()), labeled("b", bool(false))],
       ),
     ]
@@ -797,7 +797,7 @@ let labels_in_example_tests =
   @ IdTagged.FreshGrammar.Pat.[
       inexhaustive_witnesses(
         "Labels in an example: a tuple in a list in a tuple",
-        "fun x : (a=[(c=Bool, Int)], Bool) -> case x | (a=[], _) => () | (a=(c=true, _)::_, _) => () end",
+        "fun x : (a=[(c=Bool, Int)], Bool) => case x | (a=[], _) => () | (a=(c=true, _)::_, _) => () end",
         [
           tuple_entries([
             labeled(
@@ -832,11 +832,11 @@ let ctr_at_type_without_ctrs_tests =
       ),
       (
         "Function type, literal",
-        "case ((fun x -> x), true) | ((1 : ?), true) => () end",
+        "case ((fun x => x), true) | ((1 : ?), true) => () end",
       ),
       (
         "Function type, tuple",
-        "case ((fun x -> x), true) | (((1, 2) : ?), true) => () end",
+        "case ((fun x => x), true) | (((1, 2) : ?), true) => () end",
       ),
       (
         "Unknown type, tuple",
@@ -966,12 +966,12 @@ let foreign_ctr_no_row_tests =
       ),
       (
         "Nat, a negative literal",
-        "fun n : Nat -> case (n, true) | ((-1 : ?), true) => () end",
+        "fun n : Nat => case (n, true) | ((-1 : ?), true) => () end",
         [tuple([wild(), wild()])],
       ),
       (
         "Nat, a negative SInt literal",
-        "use SInt in fun n : Nat -> case (n, true) | ((-1 : ?), true) => () end",
+        "use SInt in fun n : Nat => case (n, true) | ((-1 : ?), true) => () end",
         [tuple([wild(), wild()])],
       ),
     ]
@@ -1035,7 +1035,7 @@ let exhaustive_column_tests =
     ),
     inexhaustive_witnesses(
       "Exhaustive column of a type with no values",
-      "fun v : Void -> case (true, v) | (true, _) => () end",
+      "fun v : Void => case (true, v) | (true, _) => () end",
       [tuple([bool(false), wild()])],
     ),
   ];
@@ -1045,7 +1045,7 @@ let exhaustive_column_tests =
 let sint_in_int_column =
   has_redundant_arm(
     "Constructor of another type: SInt in an Int column",
-    "use SInt in fun x : (Int, Bool) -> case x | (1, false) => 1 | ((1 : ?), true) => 2 | (1, true) => 3 | _ => 4 end",
+    "use SInt in fun x : (Int, Bool) => case x | (1, false) => 1 | ((1 : ?), true) => 2 | (1, true) => 3 | _ => 4 end",
     false,
   );
 
@@ -1107,7 +1107,7 @@ end|},
 let void_column_redundant =
   has_redundant_arm(
     "Redundant arm before a column of a type with no values",
-    "fun v : Void -> case (true, v) | (false, _) => 1 | (true, _) => 2 | (true, _) => 3 end",
+    "fun v : Void => case (true, v) | (false, _) => 1 | (true, _) => 2 | (true, _) => 3 end",
     true,
   );
 
@@ -1116,22 +1116,22 @@ let recursive_non_sum_tests =
   IdTagged.FreshGrammar.Pat.[
     inexhaustive_witnesses(
       "Recursive type: tuple",
-      "type R = (Bool, [R]) in fun x : R -> case x | (true, _) => () end",
+      "type R = (Bool, [R]) in fun x : R => case x | (true, _) => () end",
       [tuple([bool(false), wild()])],
     ),
     inexhaustive_witnesses(
       "Recursive type: tuple in an earlier column",
-      "type R = (Bool, [R]) in fun x : (R, Bool) -> case x | ((true, _), true) => () end",
+      "type R = (Bool, [R]) in fun x : (R, Bool) => case x | ((true, _), true) => () end",
       [tuple([tuple([bool(true), wild()]), bool(false)])],
     ),
     inexhaustive_witnesses(
       "Recursive type: list, `[]` missing",
-      "type R = [R] in fun x : R -> case x | _::_ => () end",
+      "type R = [R] in fun x : R => case x | _::_ => () end",
       [list_lit([])],
     ),
     inexhaustive_witnesses(
       "Recursive type: list, `::` missing",
-      "type R = [R] in fun x : R -> case x | [] => () end",
+      "type R = [R] in fun x : R => case x | [] => () end",
       [cons(wild(), wild())],
     ),
   ];
@@ -1420,7 +1420,7 @@ type Rank =
   + Queen
   + Jack in
 let rank_compare: (Rank, Rank) -> Int =
-  fun (r1, r2) ->
+  fun (r1, r2) =>
     case (r1, r2)
       | (Ace, Ace) => 0
       | (Ace, _) => -1
@@ -1449,7 +1449,7 @@ type Rank =
   + Queen
   + Jack in
 let rank_compare: (Rank, Rank) -> Int =
-  fun (r1, r2) ->
+  fun (r1, r2) =>
     {{{case (r1, r2)
       | (Ace, Ace) => 0
       | (Ace, _) => -1
@@ -1510,7 +1510,7 @@ type Rank =
   + Queen
   + Jack in
 let x : Rank = ? in
-let f = {{{fun Ace -> ?}}} in
+let f = {{{fun Ace => ?}}} in
 ?|},
     [
       Marks([
@@ -1528,7 +1528,7 @@ let nested_constructors_inexhaustive =
     "Nested Constructors: Inexhaustive",
     {|
 type Tree = +Empty + Leaf(Int) + Node([Tree]) in
-let f = fun (x : Tree) ->
+let f = fun (x : Tree) =>
   {{{case x
     | Node([]) => Empty
     | Node([Node(_)]) => Empty
@@ -1558,7 +1558,7 @@ let nested_constructors_exhaustive =
     "Nested Constructors: Inexhaustive",
     {|
 type Tree = +Empty + Leaf(Int) + Node([Tree]) in
-let f = fun (x : Tree) ->
+let f = fun (x : Tree) =>
   case x
     | Node([]) => Empty
     | Node([Node(_)]) => Empty
@@ -1577,7 +1577,7 @@ let seen_ctrs_then_truth_exhaustive =
     "Seen constructors, ints and strings followed by a wildcard column",
     {|
 type T = +A + B(Int) + C(String) in
-let f = fun (x : (T, Int)) ->
+let f = fun (x : (T, Int)) =>
   case x
     | (A, 1) => 0
     | (B(2), 2) => 0
@@ -1594,7 +1594,7 @@ let multiple_holes_irredundant =
     "Multiple Holes: Irredundant",
     {|
 type Tree = +Empty + Leaf(Int) + Node([Tree]) in
-let f = fun (x : Tree) ->
+let f = fun (x : Tree) =>
   case x
     | Node([]) => Empty
     | ? => Empty
@@ -1608,7 +1608,7 @@ let unknown_scrutinee_exhaustive =
     "Unknown Scrutinee is Exhaustive",
     {|
 type Tree = +Empty + Leaf(Int) + Node([Tree]) in
-let f = fun (x : ?) ->
+let f = fun (x : ?) =>
   case x
     | Node([]) => Empty
   end
@@ -1620,7 +1620,7 @@ let unknown_scrutinee_redundant_vars =
     "Unknown Scrutinee is Exhaustive",
     {|
 type Tree = +Empty + Leaf(Int) + Node([Tree]) in
-let f = fun (x : ?) ->
+let f = fun (x : ?) =>
   case x
     | x => Empty
     | {{{x}}} => Empty
@@ -1649,7 +1649,7 @@ let partially_unknown_scrutinee_inexhaustive =
     "Partially Unknown Scrutinee: Inxhaustive",
     {|
 type Tree = +Empty + Leaf(?) + Node([Tree]) in
-let f = fun (x : Tree) ->
+let f = fun (x : Tree) =>
   {{{case x
     | Empty => 1
     | Leaf(_) => 2
@@ -1675,7 +1675,7 @@ let partially_unknown_scrutinee_redundancy =
     "Partially Unknown Scrutinee: Redundancy",
     {|
 type Tree = +Empty + Leaf(?) + Node([Tree]) in
-let f = fun (x : Tree) ->
+let f = fun (x : Tree) =>
   {{{case x
     | Empty => 1
     | Leaf(_) => 2
@@ -1705,7 +1705,7 @@ let labeled_tuple_exhaustiveness =
 type ATree = +A + B + C + D in
 type BTree = +E + F + G + H in
 type Tuple = (x=ATree, y=BTree, z=ATree) in
-let f = fun (tpl : Tuple) ->
+let f = fun (tpl : Tuple) =>
   case tpl
     | (A, E, A) => 1
     | (x=B, y=E, z=C) => 2
@@ -1725,7 +1725,7 @@ let labeled_tuple_inexhaustiveness =
 type ATree = +A + B + C + D in
 type BTree = +E + F + G + H in
 type Tuple = (x=ATree, y=BTree, z=ATree) in
-let f = fun (tpl : Tuple) ->
+let f = fun (tpl : Tuple) =>
   {{{case tpl
     | (A, E, A) => 1
     | (x=B, y=E, z=C) => 2
@@ -1761,7 +1761,7 @@ let labeled_tuple_redundancy =
 type ATree = +A + B + C + D in
 type BTree = +E + F + G + H in
 type Tuple = (x=ATree, y=BTree, z=ATree) in
-let f = fun (tpl : Tuple) ->
+let f = fun (tpl : Tuple) =>
   {{{case tpl
     | (A, E, A) => 1
     | {{{(x=A, y=E, z=A)}}} => 2
@@ -1858,7 +1858,7 @@ let labeled_tuple_additional_error = {
 let function_scrutinee =
   has_errors(
     "Function Scrutinee",
-    {|let f: Int -> Int = fun x -> x in
+    {|let f: Int -> Int = fun x => x in
 case f
 | g => g
 | {{{h}}} => h
@@ -1869,7 +1869,7 @@ end|},
 let type_function_scrutinee =
   has_errors(
     "Function Scrutinee",
-    {|let f: poly a -> a -> a = typfun a -> fun x -> x in
+    {|let f: poly a -> a -> a = typfun a => fun x => x in
 case f
 | g => g
 | {{{h}}} => h
@@ -1882,7 +1882,7 @@ let fun_labeled_tuple =
   no_errors(
     "Exhaustive fun w/ labeled tuple",
     {|
-      let _ = fun (a=_) -> 0 in ?
+      let _ = fun (a=_) => 0 in ?
     |},
   );
 
@@ -1891,7 +1891,7 @@ let exhaustive_ints_with_wilds =
     "Exhaustive Int Tuples with Wilds",
     {|
       let f : (Int, Int, Int) -> Bool =
-      fun x ->
+      fun x =>
         case x
           | (0, _, 0) => false
           | _ => false
@@ -1948,26 +1948,26 @@ let unknown_label_pattern_irredundant =
 let label_type =
   no_errors_editor_parse(
     "A scrutinee whose type is a label",
-    "fun (x : `a`) -> case x | y => 1 end",
+    "fun (x : `a`) => case x | y => 1 end",
   );
 
 let label_type_in_entry =
   no_errors_editor_parse(
     "A scrutinee with an entry whose type is a label",
-    "fun (x : (a=`b`, Bool)) -> case x | (y, true) => 1 | (_, false) => 2 end",
+    "fun (x : (a=`b`, Bool)) => case x | (y, true) => 1 | (_, false) => 2 end",
   );
 
 /* 2782/F75: a label does not match a value with another one */
 let labeled_pattern_irredundant =
   no_errors_editor_parse(
     "A label against an unknown value: another label is not redundant",
-    "fun (x : ?) -> case x | (a=p) => 1 | (b=q) => 2 end",
+    "fun (x : ?) => case x | (a=p) => 1 | (b=q) => 2 end",
   );
 
 let labeled_entry_irredundant =
   no_errors_editor_parse(
     "Labels against unknown entries: a later wildcard is not redundant",
-    "fun (x : (?, ?)) -> case x | (a=p, b=q) => p | _ => 0 end",
+    "fun (x : (?, ?)) => case x | (a=p, b=q) => p | _ => 0 end",
   );
 
 let exhaustive_strings_with_wilds =
@@ -1975,7 +1975,7 @@ let exhaustive_strings_with_wilds =
     "Exhaustive Strings Tuples with Wilds",
     {|
       let f : (String, String, String) -> Bool =
-      fun x ->
+      fun x =>
         case x
           | ("", _, "") => false
           | _ => false
@@ -1989,7 +1989,7 @@ let exhaustive_bools_with_wilds =
     "Exhaustive Bools Tuples with Wilds",
     {|
       let f : (Bool, Bool, Bool) -> Bool =
-      fun x ->
+      fun x =>
         case x
           | (false, _, false) => false
           | _ => false
@@ -2167,7 +2167,7 @@ let tests = (
     unknown_scrutinee_exhaustive,
     no_errors(
       "One constructor cannot exhaust an unknown type",
-      "fun x : ? -> case x | true => 1 | _ => 2 end",
+      "fun x : ? => case x | true => 1 | _ => 2 end",
     ),
     unknown_scrutinee_redundant_vars,
     unknown_scrutinee_tuples_of_many_lengths,
@@ -2180,7 +2180,7 @@ let tests = (
     function_scrutinee,
     inexhaustive_witnesses(
       "A literal ascribed `?` leaves the function itself uncovered",
-      "case (fun x -> x) | (1 : ?) => () end",
+      "case (fun x => x) | (1 : ?) => () end",
       [IdTagged.FreshGrammar.Pat.wild()],
     ),
     type_function_scrutinee,

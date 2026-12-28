@@ -113,7 +113,7 @@ let tests = (
           bool(true),
           elaborate(
             parse_exp(
-              "let f = typfun X -> let x: A+B(X) = A in x in f@<Int> == f@<Int>",
+              "let f = typfun X => let x: A+B(X) = A in x in f@<Int> == f@<Int>",
             ),
           ),
         );
@@ -215,10 +215,10 @@ let tests = (
           ~ignore_dynamic_errors=true,
           "Hidden containing arrow caught in dynamics",
           dynamic_error_hole(
-            elaborate(parse_exp("(fun x -> x) == (fun x -> x)")),
+            elaborate(parse_exp("(fun x => x) == (fun x => x)")),
             Incomparable,
           ),
-          elaborate(parse_exp("let f = fun x -> x in f == f")),
+          elaborate(parse_exp("let f = fun x => x in f == f")),
         );
         evaluation_test(
           ~ignore_dynamic_errors=true,
@@ -243,10 +243,10 @@ let tests = (
           "Typfun is not comparable",
           ~ignore_constructor_types=true,
           dynamic_error_hole(
-            elaborate(parse_exp("(typfun X -> 1) == (typfun X -> 1)")),
+            elaborate(parse_exp("(typfun X => 1) == (typfun X => 1)")),
             Incomparable,
           ),
-          elaborate(parse_exp("let f = typfun X -> 1 in f == f")),
+          elaborate(parse_exp("let f = typfun X => 1 in f == f")),
         );
         evaluation_test(
           ~ignore_dynamic_errors=true,

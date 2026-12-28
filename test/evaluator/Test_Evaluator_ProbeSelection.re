@@ -67,7 +67,7 @@ let top_level_tests = [
     `Quick,
     () => {
       let samples =
-        get_all_samples({|let f = fun x -> x + 1
+        get_all_samples({|let f = fun x => x + 1
 in ^^probe(f(5))|});
       let cursor = mk_cursor([]);
       let (selected, _) = run_select(~cursor, samples);
@@ -85,7 +85,7 @@ in ^^probe(f(5))|});
     () => {
       let samples =
         get_all_samples(
-          {|let f = fun x -> x
+          {|let f = fun x => x
 in ^^probe(f(1)); ^^probe(f(2)); ^^probe(f(3))|},
         );
       let cursor = mk_cursor([]);
@@ -128,7 +128,7 @@ let step_into_tests = [
        * After step-into, cursor and pin are set to [(ap_id, None)].
        * The evaluator's samples for the inner probe have [(ap_id, Some("f"))].
        * Selection should find the matching sample despite None vs Some name. */
-      let code = {|let f = fun x -> ^^probe(x)
+      let code = {|let f = fun x => ^^probe(x)
 in f(5)|};
       let samples = get_all_samples(code);
       switch (samples) {
@@ -172,7 +172,7 @@ in f(5)|};
     () => {
       /* Two calls to f: f(1) and f(2), probe inside f.
        * After stepping into f(1), pin should show only f(1)'s sample. */
-      let code = {|let f = fun x -> ^^probe(x)
+      let code = {|let f = fun x => ^^probe(x)
 in f(1); f(2)|};
       let samples = get_all_samples(code);
       check(
@@ -206,8 +206,8 @@ in f(1); f(2)|};
       /* f calls g: step into f(5), then see g's samples.
        * Samples inside g should have 2-deep call stacks.
        * Cursor at depth 1 (just f) should see g's samples as Below. */
-      let code = {|let g = fun y -> ^^probe(y)
-in let f = fun x -> g(x + 1)
+      let code = {|let g = fun y => ^^probe(y)
+in let f = fun x => g(x + 1)
 in f(5)|};
       let samples = get_all_samples(code);
       switch (samples) {
@@ -252,7 +252,7 @@ let pin_integration_tests = [
     () => {
       /* Two calls to f, probe inside f.
        * Pin at call A's stack should hide call B's samples. */
-      let code = {|let f = fun x -> ^^probe(x)
+      let code = {|let f = fun x => ^^probe(x)
 in f(1); f(2)|};
       let samples = get_all_samples(code);
       check(int, "should have 2 samples", 2, List.length(samples));
@@ -299,7 +299,7 @@ in f(1); f(2)|};
     "No pin shows all samples from all calls",
     `Quick,
     () => {
-      let code = {|let f = fun x -> ^^probe(x)
+      let code = {|let f = fun x => ^^probe(x)
 in f(1); f(2); f(3)|};
       let samples = get_all_samples(code);
       check(int, "should have 3 samples", 3, List.length(samples));
@@ -317,7 +317,7 @@ let relation_integration_tests = [
     () => {
       /* Probe at top level and inside function.
        * Top-level cursor: inner sample is Below, outer sample is Same. */
-      let code = {|let f = fun x -> ^^probe(x)
+      let code = {|let f = fun x => ^^probe(x)
 in ^^probe(f(5))|};
       let samples = get_all_samples(code);
       let (top_samples, inner_samples) = partition_by_depth(samples);
@@ -366,7 +366,7 @@ in ^^probe(f(5))|};
     "Cursor at inner depth sees outer sample as Above",
     `Quick,
     () => {
-      let code = {|let f = fun x -> ^^probe(x)
+      let code = {|let f = fun x => ^^probe(x)
 in f(5)|};
       let samples = get_all_samples(code);
       switch (samples) {
@@ -408,7 +408,7 @@ let mode_tests = [
     "Single mode: shows exactly 1 from multiple top-level samples",
     `Quick,
     () => {
-      let code = {|let f = fun x -> x * 2
+      let code = {|let f = fun x => x * 2
 in ^^probe(f(1)); ^^probe(f(2)); ^^probe(f(3))|};
       let samples = get_all_samples(code);
       check(
@@ -426,7 +426,7 @@ in ^^probe(f(1)); ^^probe(f(2)); ^^probe(f(3))|};
     "Many mode: shows all from multiple top-level samples",
     `Quick,
     () => {
-      let code = {|let f = fun x -> x * 2
+      let code = {|let f = fun x => x * 2
 in ^^probe(f(1)); ^^probe(f(2)); ^^probe(f(3))|};
       let samples = get_all_samples(code);
       let n = List.length(samples);
@@ -460,7 +460,7 @@ let intent_preservation_tests = [
       /* Program: function called 3 times with probe inside.
        * When user selects inner sample 1, then clicks outer probe
        * (lowering cursor index), inner probe should still show sample 1. */
-      let code = {|let f : (Int -> Int) = fun x -> ^^probe(x)
+      let code = {|let f : (Int -> Int) = fun x => ^^probe(x)
 in [f(1), f(2), f(3)]|};
       let inner_samples = get_all_samples(code);
       check(
@@ -506,7 +506,7 @@ in [f(1), f(2), f(3)]|};
     () => {
       /* Same setup: verify that arrow navigation starts from the
        * preserved position, not from 0. */
-      let code = {|let f : (Int -> Int) = fun x -> ^^probe(x)
+      let code = {|let f : (Int -> Int) = fun x => ^^probe(x)
 in [f(10), f(20), f(30)]|};
       let inner_samples = get_all_samples(code);
       check(int, "should have 3 samples", 3, List.length(inner_samples));
@@ -539,7 +539,7 @@ let call_click_alignment_tests = [
     "Call-click: indicated_call from real app IDs aligns inner probe",
     `Quick,
     () => {
-      let code = {|let f : (Int -> Int) = fun x -> ^^probe(x)
+      let code = {|let f : (Int -> Int) = fun x => ^^probe(x)
 in ^^probe(f(1))
 + ^^probe(f(2))
 + ^^probe(f(3))|};
@@ -597,7 +597,7 @@ in ^^probe(f(1))
     "Call-click: select Single returns correct sample with indicated_call",
     `Quick,
     () => {
-      let code = {|let f : (Int -> Int) = fun x -> ^^probe(x)
+      let code = {|let f : (Int -> Int) = fun x => ^^probe(x)
 in ^^probe(f(10))
 + ^^probe(f(20))
 + ^^probe(f(30))|};
@@ -638,7 +638,7 @@ in ^^probe(f(10))
     () => {
       /* Documents the limitation: without indicated_call, clicking
        * different call probes all show the same inner sample (first one). */
-      let code = {|let f : (Int -> Int) = fun x -> ^^probe(x)
+      let code = {|let f : (Int -> Int) = fun x => ^^probe(x)
 in ^^probe(f(1))
 + ^^probe(f(2))
 + ^^probe(f(3))|};
@@ -677,7 +677,7 @@ let cur_var_ap_tests = [
     "cur_var_ap: returns Some for probe wrapping Ap(Var)",
     `Quick,
     () => {
-      let code = {|let f : (Int -> Int) = fun x -> x + 1
+      let code = {|let f : (Int -> Int) = fun x => x + 1
 in ^^probe(f(2))|};
       let (_term, _elaborated, info_map, targets) = parse_with_probes(code);
       let probe_ids = Id.Map.keys(targets);
@@ -700,7 +700,7 @@ in ^^probe(f(2))|};
     "cur_var_ap: returns None for probe on variable",
     `Quick,
     () => {
-      let code = {|let f : (Int -> Int) = fun x -> ^^probe(x) + 1
+      let code = {|let f : (Int -> Int) = fun x => ^^probe(x) + 1
 in f(2)|};
       let (_term, _elaborated, info_map, targets) = parse_with_probes(code);
       let probe_ids = Id.Map.keys(targets);
@@ -726,7 +726,7 @@ in f(2)|};
       /* The critical end-to-end test: verify that the ap_id from
        * cur_var_ap (which would become indicated_call via capture)
        * matches the call stack frame ID in the inner probe's samples. */
-      let code = {|let f : (Int -> Int) = fun x -> ^^probe(x)
+      let code = {|let f : (Int -> Int) = fun x => ^^probe(x)
 in ^^probe(f(42))|};
       let (term, _elaborated, info_map, targets) = parse_with_probes(code);
       let probe_ids = Id.Map.keys(targets);
@@ -802,8 +802,8 @@ let fold_pin_repro_tests = [
     "Pin on update call inside fold lambda narrows body probe",
     `Quick,
     () => {
-      let code = {|let update = fun (m, a) -> ^^probe(m + a) in
-let run = fun (m, xs) -> fold_left(xs, fun (m, a) -> ^^probe(update(m, a)), m) in
+      let code = {|let update = fun (m, a) => ^^probe(m + a) in
+let run = fun (m, xs) => fold_left(xs, fun (m, a) => ^^probe(update(m, a)), m) in
 run(0, [1, 2, 3])|};
       let probes = get_probes_map(code) |> Id.Map.to_alist;
       check(int, "should have 2 probes", 2, List.length(probes));
@@ -875,8 +875,8 @@ let dead_pin_tests = [
     "drop_dead_pin keeps a pin whose stack passes through builtin frames",
     `Quick,
     () => {
-      let code = {|let update = fun (m, a) -> ^^probe(m + a) in
-let run = fun (m, xs) -> fold_left(xs, fun (m, a) -> ^^probe(update(m, a)), m) in
+      let code = {|let update = fun (m, a) => ^^probe(m + a) in
+let run = fun (m, xs) => fold_left(xs, fun (m, a) => ^^probe(update(m, a)), m) in
 run(0, [1, 2, 3])|};
       let dynamics = get_probes_map(code);
       let samples = dynamics |> Id.Map.to_alist |> List.concat_map(~f=snd);
@@ -964,8 +964,8 @@ let sample_id_tests = [
     "Sample ids are pairwise distinct across deep fold iterations",
     `Quick,
     () => {
-      let code = {|let update = fun (m, a) -> ^^probe(m + a) in
-let run = fun (m, xs) -> fold_left(xs, fun (m, a) -> ^^probe(update(m, a)), m) in
+      let code = {|let update = fun (m, a) => ^^probe(m + a) in
+let run = fun (m, xs) => fold_left(xs, fun (m, a) => ^^probe(update(m, a)), m) in
 run(0, [1, 2, 3, 4, 5, 6, 7, 8])|};
       let samples = get_all_samples(code);
       check(int, "16 samples (8 per probe)", 16, List.length(samples));
@@ -995,8 +995,8 @@ let interval_breadcrumb_tests = [
     "Interval pin keeps ancestor call samples (breadcrumbs), drops non-call ancestors",
     `Quick,
     () => {
-      let code = {|let f = fun x -> ^^probe(x + 1) in
-let g = fun y -> ^^probe(f(y)) * 2 in
+      let code = {|let f = fun x => ^^probe(x + 1) in
+let g = fun y => ^^probe(f(y)) * 2 in
 ^^probe(g(10) + 100)|};
       let probes = get_probes_map(code) |> Id.Map.to_alist;
       /* Identify probes by their sample values: f-body → 11 (depth 2),
@@ -1068,7 +1068,7 @@ let iteration_anchor_tests = [
     () => {
       let samples =
         get_all_samples(
-          {|let go = fun (m, a) -> ^^probe(m + a)
+          {|let go = fun (m, a) => ^^probe(m + a)
 in fold_left([10, 20, 30], go, 0)|},
         );
       check(int, "three iteration samples", 3, List.length(samples));
@@ -1157,7 +1157,7 @@ let fact_pin_alignment_tests = [
     "Pinning a recursive-call sample aligns the body probe (fact)",
     `Quick,
     () => {
-      let code = {|let fact = fun x -> if x < 2 then 1 else ^^probe(x) * ^^probe(fact(x - 1))
+      let code = {|let fact = fun x => if x < 2 then 1 else ^^probe(x) * ^^probe(fact(x - 1))
 in fact(4)|};
       let probes = get_probes_map(code) |> Id.Map.to_alist;
       /* The call probe sits on an Ap, so its samples carry args. */

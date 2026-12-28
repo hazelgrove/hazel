@@ -77,7 +77,7 @@ it helps to keep them apart:
 
 | Form | Level | What it is | Its type or kind |
 |---|---|---|---|
-| `typfun a -> e` | value | a *type abstraction*: a value that takes a type argument | a `poly` type |
+| `typfun a => e` | value | a *type abstraction*: a value that takes a type argument | a `poly` type |
 | `poly a -> t` | type | the type of a `typfun` | kind `Type` |
 | `abs a -> t` | type | a *type function*: maps types to types | kind `Type -> Type` |
 | `type T(a) = t` | declaration | shorthand for `type T = abs a -> t` | `T` has kind `Type -> Type` |
@@ -89,7 +89,7 @@ parameterized by a type, and `e@<T>` applies it to a type:
 
 ```hazel
 let id : poly a -> a -> a =
-  typfun a -> fun x : a -> x
+  typfun a => fun x : a => x
 in
 id@<Int>(3)
 ```
@@ -100,7 +100,7 @@ supplies all of them:
 
 ```hazel
 let map : poly a, b -> (a -> b, [a]) -> [b] =
-  typfun a, b -> fun (f, xs) ->
+  typfun a, b => fun (f, xs) =>
     case xs
     | [] => []
     | h :: t => f(h) :: map@<a, b>(f, t)
@@ -109,18 +109,18 @@ in
 map@<Int, String>(string_of_int, [1, 2, 3])
 ```
 
-- The binder list may be parenthesized: `typfun (a, b) -> …`,
+- The binder list may be parenthesized: `typfun (a, b) => …`,
   `poly (a, b) -> …`.
 - In a type application, commas separate arguments: `f@<Int, Bool>` is
   two arguments, while `f@<(Int, Bool)>` is one argument, a tuple type.
 - `poly a, b -> t` and the curried `poly a -> poly b -> t` are different
   types, just as a function of a pair differs from a curried function.
-  The curried one is the type of `typfun a -> typfun b -> …` and is
+  The curried one is the type of `typfun a => typfun b => …` and is
   applied one argument at a time, `f@<Int>@<Bool>`.
-- Binder names do not matter: `typfun b, a -> …` checks against
+- Binder names do not matter: `typfun b, a => …` checks against
   `poly a, b -> …` with `b` standing for the first type argument, and
   `poly a, b -> a -> b` is the same type as `poly x, y -> x -> y`.
-- A name may be bound only once per binder list: `typfun a, a -> …` and
+- A name may be bound only once per binder list: `typfun a, a => …` and
   `poly a, a -> …` mark both `a`s as duplicates. Nesting is fine:
   `poly a -> poly a -> a` shadows.
 
@@ -212,8 +212,8 @@ application is never a recursive family instance (`Typ.recursive_spine`).
 ```hazel
 type IdP = poly a -> a -> a in   # a type: the polymorphic identity's #
 type IdA = abs a -> a -> a in    # a type function: IdA(Int) = Int -> Int #
-let f : IdP = typfun a -> fun x -> x in
-let g : IdA(Int) = fun x -> x + 1 in
+let f : IdP = typfun a => fun x => x in
+let g : IdA(Int) = fun x => x + 1 in
 (f@<Int>(1), g(1))
 ```
 
@@ -237,9 +237,9 @@ less precise annotation can stop a working program.
 `typfun` and `poly` can usually be left out (#1270):
 
 ```hazel
-let id : a -> a = fun x -> x in              # poly a -> a -> a #
-let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
-let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
+let id : a -> a = fun x => x in              # poly a -> a -> a #
+let swap = fun (p : (a, b)) => case p | (x, y) => (y, x) end in
+let k : poly a -> a -> a = fun x => x in     # typfun inserted #
 (id@<Int>(1), swap@<Int, Bool>((1, true)), k@<String>("s"))
 ```
 
@@ -284,7 +284,7 @@ What meets in several files:
   `module M : poly a -> Stack(a) = …`.
 - **Tests in a definition.** A `typfun` that goes around a whole definition goes
   around its tests, too, and they run only where it is given a type: in
-  `let f : a -> Int = (test (let _ : Option(a) = None in false) end; fun x -> 1)
+  `let f : a -> Int = (test (let _ : Option(a) = None in false) end; fun x => 1)
   in 5` there is no test to run and no error, though without the `a` in it the
   test runs, and fails.
 - **Items and lines.** `ModuleHelpers` gives an item its line as an annotation
@@ -314,7 +314,7 @@ label with one of these names is printed in backticks.
 | Multi-arg bundle inside a `TypParamAp` | `Typ.TypTuple(list(typ_t))` | "Type parameter argument tuple" |
 | Deferred argument slot — `_` in `Result(String, _)` | `Typ.Deferral`, only a slot of a `TypParamAp` argument | "Deferred type argument" |
 | Type-level type function — `abs a -> body` | `Typ.TypAbs(tpat_t, typ_t)` | "Type-level function" |
-| Value-level type abstraction — `typfun a -> e` | `Exp.TypFun(tpat_t, exp_t, option(Var.t))` | "Type Function Literal" |
+| Value-level type abstraction — `typfun a => e` | `Exp.TypFun(tpat_t, exp_t, option(Var.t))` | "Type Function Literal" |
 | Binder list — `a, b` in `poly a, b -> t` | `TPat.Tuple(list(tpat_t))` | "Type binder tuple" |
 | Alias head — `T(a, b)` in `type T(a, b) = t` | `TPat.Param(tpat_t, list(tpat_t))` | "Parameterized type alias" |
 
@@ -322,7 +322,7 @@ label with one of these names is printed in backticks.
 as the type argument of a value-level `TypAp` (`e@<A, B>`). It has no kind
 on its own; its elements must match the callee's tuple-arrow kind.
 
-The tylr forms are `FormId.TypFun` (`typfun … ->`, sort `Exp`),
+The tylr forms are `FormId.TypFun` (`typfun … =>`, sort `Exp`),
 `FormId.TypAbs` (`abs … ->`, sort `Typ`) and `FormId.Poly` (`poly … ->`,
 sort `Typ`). The Menhir tokens are `TYP_FUN` and `TYP_ABS`, and the Menhir
 AST nodes are `TypFun(tpat, exp)` and `TypAbsType(tpat, typ)`.
@@ -333,7 +333,7 @@ simultaneously (renaming apart first when an argument mentions a binder),
 so permuted names never capture. `Typ.shared_binders` does the same when
 two multi-binder `poly`s or `abs`es meet.
 
-A hole alone, as in `poly ? -> …` or `typfun ? -> …`, is a binder list that is
+A hole alone, as in `poly ? -> …` or `typfun ? => …`, is a binder list that is
 not written yet (`TPat.binds_any_number`). It stands for any binders, one or
 more, in statics as in a cast, and takes those of the other side. In
 `poly ?, ? -> …` each hole stands for one.

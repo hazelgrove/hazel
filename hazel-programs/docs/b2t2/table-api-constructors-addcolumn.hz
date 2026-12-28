@@ -23,9 +23,9 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let add_column =
-  fun (t : [?], c : String, vs : [?]) ->
+  fun (t : [?], c : String, vs : [?]) =>
     zip(t, vs)
-    |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
+    |> map(_, fun (r, v) => from_lvs(to_lvs(r) @ [(c, v)])) in
 let notes = [
   ("Polymorphic type limitation stops most ensured constraints"),
   (
@@ -67,10 +67,10 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let add_column =
-  typfun r ->
-    typfun v ->
-      typfun r' ->
-        fun (t : [r], c : ((r, v) -> r'), vs : [v]) ->
+  typfun r =>
+    typfun v =>
+      typfun r' =>
+        fun (t : [r], c : ((r, v) -> r'), vs : [v]) =>
           (zip(t, vs) |> map(_, c)) : [r'] in
 test
   let hair_color = ["brown", "red", "blonde"] in
@@ -83,7 +83,7 @@ test
     )
   )>(
     students,
-    fun (s, v) -> s ... (`hair-color`= v),
+    fun (s, v) => s ... (`hair-color`= v),
     hair_color
   )
   == (

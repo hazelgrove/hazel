@@ -31,8 +31,8 @@ let y = fun x => x in
 let z = y(fun x => x) in
 ```
 We noticed that in the closure of the second function literal
-`fun x -> x`, there is an entry from variable `y` to closed function
-literal `Closure(env_y, fun x -> x)`. These two closure both contains
+`fun x => x`, there is an entry from variable `y` to closed function
+literal `Closure(env_y, fun x => x)`. These two closure both contains
 variable `a, b, c, d` and can be somehow shared.
 
 This problem can be partially (or mostly) solution by close the function
@@ -54,7 +54,7 @@ User can choose one of the following options:
 ```hazel
 (id (fun x => x)) (3)
 ```
-2. Evaluate `id (fun x -> id (x))`, turning the expression into
+2. Evaluate `id (fun x => id (x))`, turning the expression into
 ```hazel
 (fun x => id (x)) (3)
 ```

@@ -834,9 +834,9 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
     | Arrow(t1, t2) =>
       bind(t1, (x, scope) =>
         below(2, rs) == 0
-          ? sp("(fun %s -> %s)", x, sub(~scope, t2))
+          ? sp("(fun %s => %s)", x, sub(~scope, t2))
           : sp(
-              "(fun (%s : %s) -> %s)",
+              "(fun (%s : %s) => %s)",
               x,
               print(like(t1, rs)),
               sub(~scope, t2),
@@ -862,7 +862,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
     | Poly(Any, _) => "?"
     | Poly(Named(n), _) =>
       sp(
-        "(typfun %s -> ?)",
+        "(typfun %s => ?)",
         pick(n == 1 ? ["p", "?"] : ["p, q", "?, q", "?"], rs),
       )
     | Sum(entries)
@@ -917,7 +917,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
         };
         let r = f ++ "r";
         sp(
-          "(fun (n, %s%s) -> if n < 1 then %s else let %s = %s(n - 1, %s) in %s)",
+          "(fun (n, %s%s) => if n < 1 then %s else let %s = %s(n - 1, %s) in %s)",
           x,
           below(2, rs) == 0 ? "" : " : " ++ print(like(t, rs)),
           sub(~scope, like(result, rs)),
@@ -1055,7 +1055,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
           | _ => assert(false)
           };
         sp(
-          "(let %s%s = fix (%s) -> %s in %s)",
+          "(let %s%s = fix (%s) => %s in %s)",
           names,
           expected,
           binder,
@@ -1118,7 +1118,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
             k,
             arg,
           )
-        | 3 => sp("(fun %s -> %s(%s))(%s)", k, k, arg, c)
+        | 3 => sp("(fun %s => %s(%s))(%s)", k, k, arg, c)
         | 4 =>
           sp("(case [%s, ?] | %s :: _ => %s(%s) | _ => ? end)", c, k, k, arg)
         | 5 => sp("(let (%s, _) = (%s : ?, 1) in %s(%s))", k, c, k, arg)
@@ -1187,7 +1187,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
         );
       let ty = pick(["", " : ?", " : ? -> ?", " : ? -> Int"], rs);
       sp(
-        "(let %s%s = fun %s -> H(%s) in %s((%s : ?)))",
+        "(let %s%s = fun %s => H(%s) in %s((%s : ?)))",
         k,
         ty,
         pat,
@@ -1295,9 +1295,9 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
                   ],
                 };
                 below(2, rs) == 0
-                  ? sp("(fun (%s, %s) -> %s)", x, y, sub(~scope, ty))
+                  ? sp("(fun (%s, %s) => %s)", x, y, sub(~scope, ty))
                   : sp(
-                      "(fun (%s : %s, %s) -> %s)",
+                      "(fun (%s : %s, %s) => %s)",
                       x,
                       print(like(t1, rs)),
                       y,
@@ -1522,7 +1522,7 @@ and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
     );
   switch (of_two) {
   | [] => (
-      "(typfun a, b -> fun (x : a, y : b) -> x)",
+      "(typfun a, b => fun (x : a, y : b) => x)",
       Arrow(
         Tuple([(Unwritten, Param(0)), (Unwritten, Param(1))]),
         Param(0),
@@ -1540,9 +1540,9 @@ and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
       | 1 => sp("(%s : %s)", c, written(like(ty, rs)))
       | _ =>
         Option.is_none(payload)
-          ? sp("(typfun a, b -> (%s : %s))", c, print(like(sum, rs)))
+          ? sp("(typfun a, b => (%s : %s))", c, print(like(sum, rs)))
           : sp(
-              "(typfun a, b -> fun x -> (%s(x) : %s))",
+              "(typfun a, b => fun x => (%s(x) : %s))",
               c,
               print(like(sum, rs)),
             )
@@ -1796,12 +1796,12 @@ let parameter_binding_nothing =
     test_case("a parameter with a part that binds nothing", `Quick, () =>
       List.iter(
         [
-          "fun (x, 1) -> x",
-          "(typfun a -> fun (x : a, _ : Int) -> x)@<Bool>(true, 1)",
-          "let f : (Int, Int) -> Int = fun (x, 1) -> x in f(2, 1)",
-          "let f : (Int, Int) -> Int = fun ((x : Int), 1) -> x in f(2, 1)",
-          "let f : (Int, Int) -> Int = fun ((x : Int), _) -> x in f(2, 1)",
-          "type S = + A + B in let f : (Int, S) -> Int = fun (x, A) -> x in f(2, A)",
+          "fun (x, 1) => x",
+          "(typfun a => fun (x : a, _ : Int) => x)@<Bool>(true, 1)",
+          "let f : (Int, Int) -> Int = fun (x, 1) => x in f(2, 1)",
+          "let f : (Int, Int) -> Int = fun ((x : Int), 1) => x in f(2, 1)",
+          "let f : (Int, Int) -> Int = fun ((x : Int), _) => x in f(2, 1)",
+          "type S = + A + B in let f : (Int, S) -> Int = fun (x, A) => x in f(2, A)",
         ],
         ~f=src => {
           let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
@@ -1822,7 +1822,7 @@ let missing_cast_in_fixpoint =
       () => {
         let exp =
           Test_Statics_ParameterizedTypes.parse_menhir_exp(
-            "let f : Int -> Int = fun x -> f(x) in f",
+            "let f : Int -> Int = fun x => f(x) in f",
           );
         let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
         let dropped = ref(0);

@@ -71,8 +71,8 @@ let forms = () =>
       "1 2 3",
       "hint \"a\" ++ \"b\" test true end",
       "let y = 1 in proof_object y == 3 end",
-      "let f = ((fun x -> x) : Int -> Int) in f",
-      "let f : ? = (fun n -> f(n)) in f",
+      "let f = ((fun x => x) : Int -> Int) in f",
+      "let f : ? = (fun n => f(n)) in f",
       "((1 : ?)) : Int",
       /* A cast that the ascription makes needless */
       "(\"s\", ?=1) : (a=String, ?=Int)",
@@ -82,20 +82,20 @@ let forms = () =>
       "let p : (a=(y=Int)) = { let y = 1 } in p",
       "let p : (a=(b=Int), c=Int) = (1, 2) in p",
       /* Arguments that are cast inside a tuple or parentheses */
-      "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f(v, 2)",
-      "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f((v), _)(2)",
+      "let v : ? = 1 in let f = fun (x : Int, y : Int) => x in f(v, 2)",
+      "let v : ? = 1 in let f = fun (x : Int, y : Int) => x in f((v), _)(2)",
       /* A typfun that is put in around a value or a function */
-      "let p : (l=a -> a) = fun x -> x in p.l",
-      "let y = 1 in let f : a -> Int = fun x -> y in f(2)",
-      "let f : a -> a = fun x -> f(x) in f(1)",
-      "let g : (a -> a) -> Int = fun h -> 1 in g(fun x -> x)",
-      "let f : a -> a = ((fun x -> x) : ?) in f(1)",
-      "let f = fun (x : a) -> x in f(1)",
+      "let p : (l=a -> a) = fun x => x in p.l",
+      "let y = 1 in let f : a -> Int = fun x => y in f(2)",
+      "let f : a -> a = fun x => f(x) in f(1)",
+      "let g : (a -> a) -> Int = fun h => 1 in g(fun x => x)",
+      "let f : a -> a = ((fun x => x) : ?) in f(1)",
+      "let f = fun (x : a) => x in f(1)",
       /* A module binding that a cast is put around */
       "module B = { type T = Bool } in let y : B.T = (module B = { type T = Int } in true) in y",
       "type T = Int in module B = { type T = Bool; let x = true } in B.x",
       "module B = { type T = Int; let x : T = 1 } in let y : B.T = (module B = { type T = Bool; let x = true } in B.x) in y",
-      "let y : ? = (module M : { let f : a -> a } = { let f = fun x -> x } in M.f(1)) in y",
+      "let y : ? = (module M : { let f : a -> a } = { let f = fun x => x } in M.f(1)) in y",
     ],
     ~f=src =>
     ProgramEntries.check(~what=src, Test_Evaluator_Prelude.parse_exp(src))

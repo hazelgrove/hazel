@@ -50,7 +50,7 @@ let tests = (
       "A negative zero pattern stays grouped before application",
       `Quick,
       () => {
-        let src = "fun (-0)(x) -> 1";
+        let src = "fun (-0)(x) => 1";
         let e = Test_Menhir.make_term_parse(src);
         let printed = print_seg(exp_to_segment(e));
         check(string, "negative zero callee", src, printed);
@@ -153,12 +153,12 @@ let tests = (
       "A constructor pattern's tuple argument is in its parentheses",
       `Quick,
       () =>
-      switch (Parser.to_term("fun R(w, h) -> w", ~root=Exp)) {
+      switch (Parser.to_term("fun R(w, h) => w", ~root=Exp)) {
       | Some(e) =>
         check(
           string,
           "pattern",
-          "fun R(w, h) -> w",
+          "fun R(w, h) => w",
           print_seg(exp_to_segment(e)),
         )
       | None => Alcotest.fail("Failed to parse")
@@ -205,10 +205,10 @@ let tests = (
             | None => Alcotest.fail("Failed to parse " ++ text)
             },
         [
-          "{ fun (x, y) -> x; 3 }",
-          "{ typfun A -> 1; 2 }",
+          "{ fun (x, y) => x; 3 }",
+          "{ typfun A => 1; 2 }",
           "{ (1; 2); 3 }",
-          "{ (fun x -> 1; 2); 3 }",
+          "{ (fun x => 1; 2); 3 }",
           "{ (let x = 1 in x); 3 }",
         ],
       )
@@ -237,7 +237,7 @@ let tests = (
             );
           },
         [
-          "fun x : Int  y -> 1",
+          "fun x : Int  y => 1",
           "x:[Bool]  [1, 2]",
           "x:a() + 1",
           "x:a() :: 1",
@@ -277,33 +277,33 @@ let tests = (
             );
           },
         [
-          ("1 fun y -> 1", "1  fun y -> 1"),
-          ("x a fun y -> 1", "x  a  fun y -> 1"),
+          ("1 fun y => 1", "1  fun y => 1"),
+          ("x a fun y => 1", "x  a  fun y => 1"),
           ("x a let y = 1 in y", "x  a  let y = 1 in y"),
           ("x a if y then 1 else 2", "x  a  if y then 1 else 2"),
           ("x a 1 + 2", "x  a  1 + 2"),
-          ("(fun y -> 1) a", "(fun y -> 1)  a"),
+          ("(fun y => 1) a", "(fun y => 1)  a"),
           /* No parentheses: an entry of a tuple type that is a hole may still
              have a label, and one in parentheses has none */
           ("1 : (Int poly t -> ?, a)", "1:(Int  poly t -> ?, a)"),
           /* An operator no form has binds tighter than the dot */
           ("b.c !!! 1", "b.c !!! 1"),
-          ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
+          ("1 @@@ fun y => 1", "1 @@@ fun y => 1"),
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
           /* Parentheses around a.b would turn it into a type pattern. */
-          ("typfun a.b.c + d -> 1", "typfun a.b.c + d -> 1"),
+          ("typfun a.b.c + d => 1", "typfun a.b.c + d => 1"),
           ("1 : (Int -> Int) @@@ Bool", "1:(Int -> Int) @@@ Bool"),
           /* Terms that have left an ascribed type, which parentheses would make
              types */
           ("1 : rec t -> t + Int", "1:rec t -> t + Int"),
-          ("1 : fun x -> 1 -> Int", "1:fun x -> 1 -> Int"),
-          ("fun x : Int !: 1 -> 1", "fun x:Int !: 1 -> 1"),
+          ("1 : fun x => 1 -> Int", "1:fun x => 1 -> Int"),
+          ("fun x : Int !: 1 => 1", "fun x:Int !: 1 => 1"),
           ("1 : Int -> a !: rec t -> A - A", "1:Int -> a !: rec t -> A - A"),
           ("1 : poly t -> ? - ? + A", "1:poly t -> ? - ? + A"),
           /* and an operator that would leave it */
           ("1 : (a ; b)", "1:(a; b)"),
-          ("fun x : Int a + b -> 1", "fun x:Int  a + b -> 1"),
+          ("fun x : Int a + b => 1", "fun x:Int  a + b => 1"),
           ("type u : u u = Int in A", "type u:u  u = Int in A"),
         ],
       )
@@ -502,9 +502,9 @@ let tests = (
           List.map(
             ~f=parse,
             [
-              "fun x -> y : A",
-              "typfun t -> y : A",
-              "fix x -> y : A",
+              "fun x => y : A",
+              "typfun t => y : A",
+              "fix x => y : A",
               "forall x -> y : A",
               "let x = 1 in y : A",
               "theorem x = 1 in y : A",
@@ -698,7 +698,7 @@ let tests = (
             Pat.var("f"),
             Exp.fn(Pat.var("x"), sequence, None, None),
           ),
-          "{ let f = (fun x -> 1; 2); 3 }",
+          "{ let f = (fun x => 1; 2); 3 }",
         );
         check_item(Mod.mod_exp(binding), "{ (let x = 1 in x); 3 }");
         check_item(
@@ -816,8 +816,8 @@ let tests = (
             Test_Evaluator_Prelude.parse_exp(text),
           );
         };
-        check_pat(Pat.int(-5), Typ.int(), "fun -5:Int -> 1");
-        check_pat(Pat.float(-0.0), Typ.float(), "fun -0.0:Float -> 1");
+        check_pat(Pat.int(-5), Typ.int(), "fun -5:Int => 1");
+        check_pat(Pat.float(-0.0), Typ.float(), "fun -0.0:Float => 1");
       },
     ),
     test_case(
@@ -853,10 +853,10 @@ let tests = (
           print_seg(
             ExpToSegment.exp_to_segment(
               ~settings=ExpToSegment.Settings.editable(~inline=true),
-              Test_Evaluator_Prelude.parse_exp("fun - - 00 -> 1"),
+              Test_Evaluator_Prelude.parse_exp("fun - - 00 => 1"),
             ),
           );
-        check(string, "keeps -00 spelling", "fun - -00 -> 1", dbl_zero);
+        check(string, "keeps -00 spelling", "fun - -00 => 1", dbl_zero);
       },
     ),
     test_case(
@@ -983,7 +983,7 @@ let tests = (
       equivalent_to_make_term({|type t = (``=Int, ab=String) in 7|})
     }),
     test_case("Labels in  patterns with single quotes", `Quick, () => {
-      equivalent_to_make_term({|fun (``=a, ab=_) -> 3|})
+      equivalent_to_make_term({|fun (``=a, ab=_) => 3|})
     }),
     /* A name after `.` that isn't a label keeps its parens, and the `let`
        elaboration makes of a module binding prints as one. */
@@ -1066,7 +1066,7 @@ let tests = (
       "An elaborated lowercase module reads back as a module",
       `Quick,
       () => {
-        let source = "module m = fun (x:a) -> x in m";
+        let source = "module m = fun (x:a) => x in m";
         let printed =
           Test_Evaluator_Prelude.(elaborate(parse_exp(source)))
           |> exp_to_segment
@@ -1094,7 +1094,7 @@ let tests = (
                 hide_fixpoints,
               },
               Test_Evaluator_Prelude.(
-                elaborate(parse_exp("{ module M = fun x -> M(x) }"))
+                elaborate(parse_exp("{ module M = fun x => M(x) }"))
               ),
             ),
           );
@@ -1192,7 +1192,7 @@ let tests = (
         ];
         List.iter(
           [
-            (settings, "let f = fix f -> 1 in f", "let f = 1 in f"),
+            (settings, "let f = fix f => 1 in f", "let f = 1 in f"),
             (
               without_ascriptions,
               "let (f : Int) = (1 : Int) in f",
@@ -2132,11 +2132,11 @@ let roundtrip_tests = (
     roundtrip_test("Type binder in parentheses", "type (a) = Int in a"),
     roundtrip_test(
       "Type function's binder in parentheses",
-      "typfun (a) -> 1",
+      "typfun (a) => 1",
     ),
     roundtrip_test(
       "Bound type's binders in parentheses",
-      "fun x : (poly (a) -> rec (b) -> a) -> x",
+      "fun x : (poly (a) -> rec (b) -> a) => x",
     ),
     /* Lexeme preservation: non-canonical spellings and hole tokens
        survive via IdTag.lexeme (audit classes B and A4) */
@@ -2147,7 +2147,7 @@ let roundtrip_tests = (
     roundtrip_test({|Explicit hole|}, {|?|}),
     roundtrip_test({|Explicit hole operand|}, {|1 + ?|}),
     roundtrip_test({|LLM hole|}, {|1 + ??|}),
-    roundtrip_test({|Float pattern|}, {|fun 3.14 -> 1|}),
+    roundtrip_test({|Float pattern|}, {|fun 3.14 => 1|}),
     /* A negative literal pattern folds the minus into the literal and
        keeps the space after it and the literal's spelling (#2968). Text
        only: the folded atom reprints as one `-1` token, not `-` `1`. */
@@ -2159,23 +2159,23 @@ let roundtrip_tests = (
       {|Negative float pattern|},
       {|case 0. | -1.5 => 1 | _ => 0 end|},
     ),
-    roundtrip_text_test({|Negative pattern: spaced|}, {|fun  -1  -> 1|}),
-    roundtrip_text_test({|Negative pattern: tuple|}, {|fun (-1, -2.) -> 1|}),
-    roundtrip_text_test({|Negative pattern: list|}, {|fun [-1, -2] -> 1|}),
+    roundtrip_text_test({|Negative pattern: spaced|}, {|fun  -1  => 1|}),
+    roundtrip_text_test({|Negative pattern: tuple|}, {|fun (-1, -2.) => 1|}),
+    roundtrip_text_test({|Negative pattern: list|}, {|fun [-1, -2] => 1|}),
     roundtrip_text_test(
       {|Negative pattern: spellings|},
-      {|fun (-1.50, -1e3, -0x10) -> 1|},
+      {|fun (-1.50, -1e3, -0x10) => 1|},
     ),
     roundtrip_text_test(
       {|Negative pattern: annotated|},
-      {|fun -1 : Int -> 1|},
+      {|fun -1 : Int => 1|},
     ),
     /* A6.4 (2897/F10) prints a negative literal pattern back as its minus
        and literal tiles, preserving the gap between them on roundtrip. */
-    roundtrip_test({|Negative pattern: gap after minus|}, {|fun - 1 -> 1|}),
+    roundtrip_test({|Negative pattern: gap after minus|}, {|fun - 1 => 1|}),
     roundtrip_test(
       {|Negative pattern: gap after minus in list|},
-      {|fun [-1, - 2] -> 1|},
+      {|fun [-1, - 2] => 1|},
     ),
     roundtrip_test(
       {|Negative folded pattern|},
@@ -2183,7 +2183,7 @@ let roundtrip_tests = (
     ),
     roundtrip_test({|Label: unnecessary backticks|}, {|(`a`=1)|}),
     roundtrip_test({|Label: backticked dot|}, {|x.`a`|}),
-    roundtrip_test({|Label: backticked pat|}, {|fun (`a`=x) -> x|}),
+    roundtrip_test({|Label: backticked pat|}, {|fun (`a`=x) => x|}),
     roundtrip_test({|Label: backticked typ|}, {|1 : (`a`=Int)|}),
     roundtrip_test({|Label: an expression|}, {|(x + y = 1)|}),
     /* A `?` and a dropped hole print the same text, so count `?` tiles */
@@ -2273,8 +2273,8 @@ x|}),
     roundtrip_test({|Projection: before operator spaced|}, {|x.a  ==  1|}),
     roundtrip_test({|Projection: before in|}, {|let y = x.a in y|}),
     /* Function with labeled patterns */
-    roundtrip_test({|FunLabeled: simple|}, {|fun name=n -> n|}),
-    roundtrip_test({|FunLabeled: spaced|}, {|fun name=n, age=a -> n|}),
+    roundtrip_test({|FunLabeled: simple|}, {|fun name=n => n|}),
+    roundtrip_test({|FunLabeled: spaced|}, {|fun name=n, age=a => n|}),
     /* List literals */
     roundtrip_test({|List: standard|}, {|[1, 2, 3]|}),
     roundtrip_test({|List: compact|}, {|[1,2,3]|}),
@@ -2300,10 +2300,10 @@ x|}),
     roundtrip_test({|TupleExtension: simple|}, {|(a=1) ... (b=2)|}),
     roundtrip_test({|TupleExtension: compact|}, {|(a=1)...(b=2)|}),
     /* Functions */
-    roundtrip_test({|Function: standard|}, {|fun x -> x|}),
-    roundtrip_test({|Function: compact|}, {|fun x->x|}),
-    roundtrip_test({|Function: with body spaces|}, {|fun x ->  x|}),
-    roundtrip_test({|Function: multiline body|}, {|fun x ->
+    roundtrip_test({|Function: standard|}, {|fun x => x|}),
+    roundtrip_test({|Function: compact|}, {|fun x=>x|}),
+    roundtrip_test({|Function: with body spaces|}, {|fun x =>  x|}),
+    roundtrip_test({|Function: multiline body|}, {|fun x =>
 x|}),
     /* Case expressions */
     roundtrip_test({|Case: single line|}, {|case x | A => 1 end|}),
@@ -2333,11 +2333,11 @@ else 2|}),
     roundtrip_test({|Nested: parens|}, {|((1 + 2))|}),
     roundtrip_test(
       {|Nested: complex standard|},
-      {|let f = fun x -> x + 1 in f(42)|},
+      {|let f = fun x => x + 1 in f(42)|},
     ),
     roundtrip_test(
       {|Nested: complex compact|},
-      {|let f=fun x->x+1 in f(42)|},
+      {|let f=fun x=>x+1 in f(42)|},
     ),
     roundtrip_test({|Nested: deeply nested ops|}, {|((1 + 2) * (3 - 4))|}),
     /* Application */
@@ -2345,7 +2345,7 @@ else 2|}),
     /* Nullary ap is a distinct single-token postfix form, flagged by
        Id.nullary_ap_flag on the Tuple([]) arg — must not print as f(()) */
     roundtrip_test({|Application: nullary|}, {|f()|}),
-    roundtrip_test({|Application: nullary in pattern|}, {|fun C() -> 1|}),
+    roundtrip_test({|Application: nullary in pattern|}, {|fun C() => 1|}),
     roundtrip_test({|Application: literal unit arg|}, {|f(())|}),
     roundtrip_test({|Application: multiple args|}, {|f(x, y, z)|}),
     roundtrip_test({|Deferred Application: standard|}, {|f(_ , y)|}),
@@ -2358,7 +2358,7 @@ else 2|}),
       {|Complex: let with binop body|},
       {|let x = 1 + 2 in x * 3|},
     ),
-    roundtrip_test({|Complex: function returning binop|}, {|fun x -> x + 1|}),
+    roundtrip_test({|Complex: function returning binop|}, {|fun x => x + 1|}),
     roundtrip_test(
       {|Complex: if with binop|},
       {|if x > 0 then x + 1 else x - 1|},
@@ -2372,7 +2372,7 @@ x + y|},
     ),
     roundtrip_test(
       {|Complex: multiline function|},
-      {|let f = fun x ->
+      {|let f = fun x =>
   x + 1
 in f(42)|},
     ),
@@ -2390,7 +2390,7 @@ in f(42)|},
     ),
     roundtrip_ids_test(
       {|Ids stable: let/fun/case|},
-      {|let f = fun x -> case x | A => 1 end in f(2)|},
+      {|let f = fun x => case x | A => 1 end in f(2)|},
     ),
     roundtrip_test(
       {|Sum type: labeled payload|},
@@ -2431,7 +2431,7 @@ in f(42)|},
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),
     roundtrip_text_test(
       {|Drv: a quoted name|},
-      {|of_alfa_exp fun $p : $t -> $x end|},
+      {|of_alfa_exp fun $p : $t => $x end|},
     ),
     roundtrip_text_test(
       {|Drv: of_alfa_exp spaced|},
@@ -2455,7 +2455,7 @@ in f(42)|},
     ),
     roundtrip_test(
       {|QuotedLabel: keyword label in pattern|},
-      {|fun `let`=n -> n|},
+      {|fun `let`=n => n|},
     ),
     roundtrip_test(
       {|QuotedLabel: keyword label in type|},
@@ -2476,17 +2476,17 @@ end|}),
     roundtrip_test({|HintedTest: simple|}, {|hint 1 test true end|}),
     roundtrip_test({|HintedTest: spaced|}, {|hint  1  test  true  end|}),
     /* Fix expressions (fix ... =>) */
-    roundtrip_test({|Fix: simple|}, {|fix f -> f|}),
-    roundtrip_test({|Fix: with body|}, {|fix f -> f(1)|}),
-    roundtrip_test({|Fix: spaced|}, {|fix f  ->  f|}),
-    roundtrip_test({|Fix: compact|}, {|fix f->f|}),
+    roundtrip_test({|Fix: simple|}, {|fix f => f|}),
+    roundtrip_test({|Fix: with body|}, {|fix f => f(1)|}),
+    roundtrip_test({|Fix: spaced|}, {|fix f  =>  f|}),
+    roundtrip_test({|Fix: compact|}, {|fix f=>f|}),
     /* TypFun expressions (typfun ... =>) */
-    roundtrip_test({|TypFun: simple|}, {|typfun a -> 1|}),
+    roundtrip_test({|TypFun: simple|}, {|typfun a => 1|}),
     /* TypFun with typed body has defensive parens issue (type after :) - same as rec/poly */
-    roundtrip_test({|TypFun: spaced|}, {|typfun a  ->  1|}),
-    roundtrip_test({|TypFun: compact|}, {|typfun a->1|}),
-    roundtrip_test({|TypFun: compact binder list|}, {|typfun a,b->1|}),
-    roundtrip_test({|TypFun: spaced binder list|}, {|typfun a , b -> 1|}),
+    roundtrip_test({|TypFun: spaced|}, {|typfun a  =>  1|}),
+    roundtrip_test({|TypFun: compact|}, {|typfun a=>1|}),
+    roundtrip_test({|TypFun: compact binder list|}, {|typfun a,b=>1|}),
+    roundtrip_test({|TypFun: spaced binder list|}, {|typfun a , b => 1|}),
     roundtrip_test(
       {|TyAlias: compact parameter list|},
       {|type T(a,b) = a in 1|},
@@ -2533,7 +2533,7 @@ end|}),
     roundtrip_test({|Module: ascribed bare exp item|}, {|{ 1; x:Int; 2 }|}),
     roundtrip_test(
       {|Module: function item|},
-      {|{ fun (x, y) -> x; fun x : Int -> x }|},
+      {|{ fun (x, y) => x; fun x : Int => x }|},
     ),
     /* The kept parens are the postfix ones the source has. */
     roundtrip_test({|Type hole: applied name|}, {|1 : A(Int)|}),
@@ -2665,12 +2665,12 @@ end|}),
 let roundtrip_defensive_paren_tests = (
   "Round-Trip: Defensive Parenthesization Forms",
   [
-    roundtrip_test("Comment in a function's parens", "( # c # fun x -> x )"),
-    roundtrip_test("Space in a fixpoint's parens", "( fix f -> f )"),
+    roundtrip_test("Comment in a function's parens", "( # c # fun x => x )"),
+    roundtrip_test("Space in a fixpoint's parens", "( fix f => f )"),
     /* What can't be a label is molded with what is around it. */
     roundtrip_test("Braces as a label in a type", "x @<? . {}>"),
-    roundtrip_test("Number as a label in a pattern", "fun (3=x) -> x"),
-    roundtrip_test("String as a label in a pattern", {|fun ("s"=x) -> x|}),
+    roundtrip_test("Number as a label in a pattern", "fun (3=x) => x"),
+    roundtrip_test("String as a label in a pattern", {|fun ("s"=x) => x|}),
     /* Rec types after type annotation - previously got wrapped in parens
        with Defensive mode. With Structural mode, round-trips correctly. */
     roundtrip_test({|Rec type after ascription|}, {|1 : rec t -> t|}),
@@ -2805,11 +2805,11 @@ let roundtrip_larger_programs = (
     /* Factorial with comments and formatting */
     roundtrip_test(
       {|Factorial: single line|},
-      {|let fact = fun n -> if n <= 0 then 1 else n * fact(n - 1) in fact(5)|},
+      {|let fact = fun n => if n <= 0 then 1 else n * fact(n - 1) in fact(5)|},
     ),
     roundtrip_test(
       {|Factorial: multiline|},
-      {|let fact = fun n ->
+      {|let fact = fun n =>
   if n <= 0
   then 1
   else n * fact(n - 1)
@@ -2818,7 +2818,7 @@ in fact(5)|},
     roundtrip_test(
       {|Factorial: with comments|},
       {|#recursive factorial#
-let fact = fun n ->
+let fact = fun n =>
   #base case#
   if n <= 0
   then 1
@@ -2829,11 +2829,11 @@ in fact(5)|},
     /* Fibonacci with double line breaks */
     roundtrip_test(
       {|Fibonacci: single line|},
-      {|let fib = fun n -> if n <= 1 then n else fib(n - 1) + fib(n - 2) in fib(10)|},
+      {|let fib = fun n => if n <= 1 then n else fib(n - 1) + fib(n - 2) in fib(10)|},
     ),
     roundtrip_test(
       {|Fibonacci: multiline with double breaks|},
-      {|let fib = fun n ->
+      {|let fib = fun n =>
   if n <= 1
   then n
   else fib(n - 1) + fib(n - 2)
@@ -2844,7 +2844,7 @@ in fib(10)|},
     roundtrip_test(
       {|Fibonacci: commented|},
       {|#fibonacci sequence#
-let fib = fun n ->
+let fib = fun n =>
   if n <= 1 then n
   else fib(n - 1) + fib(n - 2)
 in
@@ -2854,51 +2854,51 @@ fib(10)|},
     /* List map with case expression */
     roundtrip_test(
       {|Map: single line|},
-      {|let map = fun f -> fun xs -> case xs | [] => [] | hd::tl => f(hd)::map(f)(tl) end in map(fun x -> x + 1)([1, 2, 3])|},
+      {|let map = fun f => fun xs => case xs | [] => [] | hd::tl => f(hd)::map(f)(tl) end in map(fun x => x + 1)([1, 2, 3])|},
     ),
     roundtrip_test(
       {|Map: multiline case|},
-      {|let map = fun f -> fun xs ->
+      {|let map = fun f => fun xs =>
   case xs
   | [] => []
   | hd::tl => f(hd)::map(f)(tl)
   end
-in map(fun x -> x + 1)([1, 2, 3])|},
+in map(fun x => x + 1)([1, 2, 3])|},
     ),
     roundtrip_test(
       {|Map: with comments|},
       {|#map a function over a list#
-let map = fun f -> fun xs ->
+let map = fun f => fun xs =>
   case xs
   | [] => []  #empty list base case#
   | hd::tl => f(hd)::map(f)(tl)  #recursive case#
   end
 in
 #increment each element#
-map(fun x -> x + 1)([1, 2, 3])|},
+map(fun x => x + 1)([1, 2, 3])|},
     ),
     /* Fold with multiple function arguments */
     roundtrip_test(
       {|Fold: single line|},
-      {|let fold = fun f -> fun acc -> fun xs -> case xs | [] => acc | hd::tl => fold(f)(f(acc, hd))(tl) end in fold(fun (a, b) -> a + b)(0)([1, 2, 3, 4, 5])|},
+      {|let fold = fun f => fun acc => fun xs => case xs | [] => acc | hd::tl => fold(f)(f(acc, hd))(tl) end in fold(fun (a, b) => a + b)(0)([1, 2, 3, 4, 5])|},
     ),
     roundtrip_test(
       {|Fold: multiline|},
-      {|let fold = fun f -> fun acc -> fun xs ->
+      {|let fold = fun f => fun acc => fun xs =>
   case xs
   | [] => acc
   | hd::tl => fold(f)(f(acc, hd))(tl)
   end
 
-in fold(fun (a, b) -> a + b)(0)([1, 2, 3, 4, 5])|},
+in fold(fun (a, b) => a + b)(0)([1, 2, 3, 4, 5])|},
     ),
     roundtrip_test(
       {|Fold: heavily commented|},
       {|#left fold over a list#
 
-let fold = fun f ->  #combining function#
-  fun acc ->  #initial accumulator#
-  fun xs ->  #list to fold#
+let fold = fun f =>  #combining function#
+  fun acc =>  #initial accumulator#
+  fun xs =>  #list to fold#
     case xs
     | [] => acc
     | hd::tl => fold(f)(f(acc, hd))(tl)
@@ -2906,16 +2906,16 @@ let fold = fun f ->  #combining function#
 
 in
 #sum a list of numbers#
-fold(fun (a, b) -> a + b)(0)([1, 2, 3, 4, 5])|},
+fold(fun (a, b) => a + b)(0)([1, 2, 3, 4, 5])|},
     ),
     /* Filter with nested if */
     roundtrip_test(
       {|Filter: single line|},
-      {|let filter = fun p -> fun xs -> case xs | [] => [] | hd::tl => if p(hd) then hd::filter(p)(tl) else filter(p)(tl) end in filter(fun x -> x > 2)([1, 2, 3, 4])|},
+      {|let filter = fun p => fun xs => case xs | [] => [] | hd::tl => if p(hd) then hd::filter(p)(tl) else filter(p)(tl) end in filter(fun x => x > 2)([1, 2, 3, 4])|},
     ),
     roundtrip_test(
       {|Filter: multiline|},
-      {|let filter = fun p -> fun xs ->
+      {|let filter = fun p => fun xs =>
   case xs
   | [] => []
   | hd::tl =>
@@ -2923,7 +2923,7 @@ fold(fun (a, b) -> a + b)(0)([1, 2, 3, 4, 5])|},
     then hd::filter(p)(tl)
     else filter(p)(tl)
   end
-in filter(fun x -> x > 2)([1, 2, 3, 4])|},
+in filter(fun x => x > 2)([1, 2, 3, 4])|},
     ),
     /* Multiple let bindings with various spacing */
     roundtrip_test(
@@ -2961,15 +2961,15 @@ a + b + c|},
     /* Nested functions and applications */
     roundtrip_test(
       {|Nested: compose|},
-      {|let compose = fun f -> fun g -> fun x -> f(g(x))
+      {|let compose = fun f => fun g => fun x => f(g(x))
 in
-let double = fun x -> x * 2 in
-let inc = fun x -> x + 1 in
+let double = fun x => x * 2 in
+let inc = fun x => x + 1 in
 compose(double)(inc)(5)|},
     ),
     roundtrip_test(
       {|Nested: curried application|},
-      {|let add = fun a -> fun b -> fun c -> a + b + c
+      {|let add = fun a => fun b => fun c => a + b + c
 in
 let add5 = add(5)
 in
@@ -2980,8 +2980,8 @@ add5and10(15)|},
     /* Type annotations with formatting */
     roundtrip_test(
       {|Typed: multiline function|},
-      {|let id : poly a -> a -> a = typfun a ->
-  fun x -> x
+      {|let id : poly a -> a -> a = typfun a =>
+  fun x => x
 in id @<Int>(42)|},
     ),
     /* Complex nested structure */
@@ -3000,13 +3000,13 @@ in result|},
       {|Complex: mixed constructs|},
       {|#a complex example with multiple constructs#
 
-let process = fun data ->
+let process = fun data =>
   #extract and transform#
-  let filtered = filter(fun x -> x > 0)(data) in
-  let doubled = map(fun x -> x * 2)(filtered) in
+  let filtered = filter(fun x => x > 0)(data) in
+  let doubled = map(fun x => x * 2)(filtered) in
 
   #aggregate#
-  fold(fun (acc, x) -> acc + x)(0)(doubled)
+  fold(fun (acc, x) => acc + x)(0)(doubled)
 
 in process([1, -2, 3, -4, 5])|},
     ),
@@ -3347,14 +3347,14 @@ let roundtrip_projector_tests = (
     /* Test secondary inside various wrappers */
     roundtrip_test({|Parens: simple|}, {|(1 + 2)|}),
     roundtrip_test({|Fold: simple|}, {|^^fold(1 + 2)|}),
-    roundtrip_test({|Fold in function|}, {|fun x -> ^^fold(x * 2)|}),
+    roundtrip_test({|Fold in function|}, {|fun x => ^^fold(x * 2)|}),
     /* Nested projectors */
     roundtrip_test({|Nested: slider in fold|}, {|^^fold(^^slider(50) + 1)|}),
     /* Projector with spacing inside content - leading/trailing spaces in parens */
     roundtrip_test({|Parens: inner spaced|}, {|( 50 )|}),
     roundtrip_test({|Slider: inner spaced|}, {|^^slider( 50 )|}),
     roundtrip_test({|Fold: inner spaced|}, {|^^fold( 1 + 2 )|}),
-    roundtrip_test({|Fold in pattern|}, {|fun ^^fold(x, y) -> x+y|}),
+    roundtrip_test({|Fold in pattern|}, {|fun ^^fold(x, y) => x+y|}),
     roundtrip_test({|Fold in type|}, {|type T = ^^fold((Int, String)) in 1|}),
     test_case("A table is made a table once", `Quick, () =>
       List.iter(
@@ -3637,7 +3637,7 @@ let defensive_paren_tests = (
         check(
           string,
           "printed",
-          {|(fun _:(?) -> "s")|},
+          {|(fun _:(?) => "s")|},
           defensive_print(Exp.fresh(Parens(f))),
         );
       },
@@ -3680,7 +3680,7 @@ let evaluated_binding_tests = (
       "Evaluating a proof in a binder keeps one pair of parentheses",
       `Quick,
       () => {
-        let src = "typfun (proof_object x end) -> x";
+        let src = "typfun (proof_object x end) => x";
         check(
           string,
           "binder",
@@ -3697,7 +3697,7 @@ let evaluated_binding_tests = (
           result_text(
             ~show_ascriptions=true,
             ~show_fixpoints,
-            "1 !!! (let f = fun x -> f(x) in f(1))",
+            "1 !!! (let f = fun x => f(x) in f(1))",
           )
           |> String.is_substring(~substring="fix ");
         check(bool, "shown", true, show(true));
@@ -3712,7 +3712,7 @@ let evaluated_binding_tests = (
           result_text(
             ~show_ascriptions=true,
             ~show_fixpoints=false,
-            "1 !!! (let f = fix f:Int -> 0 in f)",
+            "1 !!! (let f = fix f:Int => 0 in f)",
           );
         check(
           bool,
@@ -3739,7 +3739,7 @@ let hidden_fixpoint_tests = (
         name,
         `Quick,
         () => {
-          let src = "let f = fun x -> f(x) in f";
+          let src = "let f = fun x => f(x) in f";
           let (_, elab) =
             Statics.mk(
               CoreSettings.on,
@@ -3758,7 +3758,7 @@ let hidden_fixpoint_tests = (
           let printed =
             ExpToSegment.exp_to_segment(~settings, elab) |> print_seg;
           let expected =
-            show_ascriptions ? "let f = fun x:(?) -> f(x) in f" : src;
+            show_ascriptions ? "let f = fun x:(?) => f(x) in f" : src;
           check(string, "whole recursive definition", expected, printed);
           let proof = Typ.fresh(ProofOf(elab));
           check(
@@ -3959,13 +3959,13 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T -> (? : T -> poly T -> T)",
+        "typfun T => (? : T -> poly T -> T)",
         parse_renaming(
           [
             ("Ta", TyVar_Util.renamed("T", 1)),
             ("Tb", TyVar_Util.renamed("T", 2)),
           ],
-          "typfun Ta -> (? : Ta -> poly Tb -> Tb)",
+          "typfun Ta => (? : Ta -> poly Tb -> Tb)",
         ),
       )
     ),
@@ -3974,10 +3974,10 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T1 -> ((? : T), (? : T1))",
+        "typfun T1 => ((? : T), (? : T1))",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
-          "typfun Ta -> ((? : T), (? : Ta))",
+          "typfun Ta => ((? : T), (? : Ta))",
         ),
       )
     ),
@@ -3998,13 +3998,13 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> ((? : T), (? : T2))",
+        "typfun T2 => ((? : T), (? : T2))",
         parse_renaming(
           [
             ("Ta", TyVar_Util.renamed("T", 1)),
             ("Tb", TyVar_Util.renamed("T", 2)),
           ],
-          "typfun Tb -> ((? : Ta), (? : Tb))",
+          "typfun Tb => ((? : Ta), (? : Tb))",
         ),
       )
     ),
@@ -4016,10 +4016,10 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T -> typfun T1 -> (? : T)",
+        "typfun T => typfun T1 => (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
-          "typfun Ta -> typfun T -> (? : Ta)",
+          "typfun Ta => typfun T => (? : Ta)",
         ),
       )
     ),
@@ -4028,10 +4028,10 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T1 -> (? : T)",
+        "typfun T1 => (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
-          "typfun T -> (? : Ta)",
+          "typfun T => (? : Ta)",
         ),
       )
     ),
@@ -4042,10 +4042,10 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T -> fun (x : T(Int) + C(T)) -> x",
+        "typfun T => fun (x : T(Int) + C(T)) => x",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
-          "typfun Ta -> fun (x : T(Int) + C(Ta)) -> x",
+          "typfun Ta => fun (x : T(Int) + C(Ta)) => x",
         ),
       )
     ),
@@ -4054,10 +4054,10 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T1 -> fun (x : T -> (T(Int) + C(T1))) -> x",
+        "typfun T1 => fun (x : T -> (T(Int) + C(T1))) => x",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
-          "typfun T -> fun (x : Ta -> (T(Int) + C(T))) -> x",
+          "typfun T => fun (x : Ta -> (T(Int) + C(T))) => x",
         ),
       )
     ),
@@ -4075,14 +4075,14 @@ let renamed_binder_tests = (
           ~f=
             ((middle, inner)) =>
               prints_as(
-                "typfun T -> typfun T1 -> typfun T2 -> ((? : T), (? : T1), (? : T2))",
+                "typfun T => typfun T1 => typfun T2 => ((? : T), (? : T1), (? : T2))",
                 parse_renaming(
                   [
                     ("Ta", TyVar.of_written("T")),
                     ("Tb", TyVar.at("T", Binder(middle))),
                     ("Tc", TyVar.at("T", Binder(inner))),
                   ],
-                  "typfun Ta -> typfun Tb -> typfun Tc -> ((? : Ta), (? : Tb), (? : Tc))",
+                  "typfun Ta => typfun Tb => typfun Tc => ((? : Ta), (? : Tb), (? : Tc))",
                 ),
               ),
           [(first, second), (second, first)],
@@ -4091,10 +4091,10 @@ let renamed_binder_tests = (
     ),
     test_case("a renaming apart takes no name the term writes", `Quick, () =>
       prints_as(
-        "typfun T2 -> ((? : T), (? : T1), (? : T2))",
+        "typfun T2 => ((? : T), (? : T1), (? : T2))",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
-          "typfun Ta -> ((? : T), (? : T1), (? : Ta))",
+          "typfun Ta => ((? : T), (? : T1), (? : Ta))",
         ),
       )
     ),
@@ -4117,10 +4117,10 @@ let renamed_binder_tests = (
           check(list(string), printed, [], ErrorPrint.all(info_map));
         };
         roundtrip_well_typed(
-          "typfun a -> fun (p : proof_of (fun (x : a) -> true)(?) end) -> p",
+          "typfun a => fun (p : proof_of (fun (x : a) => true)(?) end) => p",
         );
         roundtrip_well_typed(
-          "typfun a -> fun (x : a) -> typfun a -> fun (p : proof_of (fun (y : a) -> true)(?) end) -> (x, p)",
+          "typfun a => fun (x : a) => typfun a => fun (p : proof_of (fun (y : a) => true)(?) end) => (x, p)",
         );
       },
     ),
@@ -4129,7 +4129,7 @@ let renamed_binder_tests = (
       `Quick,
       () => {
         let written =
-          switch (Parser.to_term("typfun y -> (? : y)", ~root=Exp)) {
+          switch (Parser.to_term("typfun y => (? : y)", ~root=Exp)) {
           | Some(e) => e
           | None => fail("parse failure")
           };
@@ -4455,26 +4455,26 @@ let hole_operator_tests = (
     reads_back_test("1 !: x", "1 !: x"),
     reads_back_test("(f @< a > = x)", "((f @< a >)=x)"),
     /* An operator of expressions ends the type before it. A literal is none. */
-    reads_back_test("fun A : a == x -> x", "fun A:a == x -> x"),
+    reads_back_test("fun A : a == x => x", "fun A:a == x => x"),
     reads_back_test("1 2 : a 1", "1  2:a  1"),
     reads_back_test(
       "type t = ? ** Int + a in 1",
       "type t = ? ** Int + a in 1",
     ),
-    reads_back_test("fun - - x -> 1", "fun - -x -> 1"),
-    reads_back_test("fun - - 1 -> 1", "fun - -1 -> 1"),
-    roundtrip_test("Two minuses in a pattern", "fun - - 1 -> 1"),
+    reads_back_test("fun - - x => 1", "fun - -x => 1"),
+    reads_back_test("fun - - 1 => 1", "fun - -1 => 1"),
+    roundtrip_test("Two minuses in a pattern", "fun - - 1 => 1"),
     /* Added parentheses do not cross a delimiter that is missing. */
     reads_back_test("1 : (a > b, c", "1:(a > b, c"),
     reads_back_test("(1 : [a > b, c", "(1:[a > b, c"),
     /* An operand that is a hole of an operator stays at its own sort. */
     reads_back_test("1 : (a > b !!! c)", "1:(a > b !!! c)"),
-    reads_back_test("fun x !!! y !!! z -> 1", "fun x !!! y !!! z -> 1"),
-    reads_back_test("fun (x !!! y) !!! z -> 1", "fun (x !!! y) !!! z -> 1"),
+    reads_back_test("fun x !!! y !!! z => 1", "fun x !!! y !!! z => 1"),
+    reads_back_test("fun (x !!! y) !!! z => 1", "fun (x !!! y) !!! z => 1"),
     /* An application before an operator, too. The hole prints as a space. */
     reads_back_test("x:a b(c) !!! 1", "x:a  b(c) !!! 1"),
     reads_back_test("f(x) !!! 1", "f(x) !!! 1"),
-    reads_back_test("fun A(x) !!! y -> 1", "fun A(x) !!! y -> 1"),
+    reads_back_test("fun A(x) !!! y => 1", "fun A(x) !!! y => 1"),
     reads_back_test("type (a !!! b) = Int in 1", "type (a !!! b) = Int in 1"),
     reads_back_test("1 : { x, y, z }", "1:{ x, y, z }"),
     reads_back_test(
@@ -4486,8 +4486,8 @@ let hole_operator_tests = (
       "type t = { let x:Int } in 1",
     ),
     reads_back_test("type a !!! b = Int in 1", "type a !!! b = Int in 1"),
-    reads_back_test("fun a !!! -2 -> 1", "fun a !!! -2 -> 1"),
-    reads_back_test("fun - 007 -> 1", "fun -007 -> 1"),
+    reads_back_test("fun a !!! -2 => 1", "fun a !!! -2 => 1"),
+    reads_back_test("fun - 007 => 1", "fun -007 => 1"),
     roundtrip_incomplete_test(
       "Stray test in a list type",
       "1 : [test a -> b]",
@@ -4503,9 +4503,9 @@ let hole_operator_tests = (
       "Grouped type binder, spaced",
       "type ( a !!! b ) = Int in 1",
     ),
-    roundtrip_test("Negative pattern in a hole", "fun a !!! -2 -> 1"),
-    roundtrip_test("Negative pattern, spaced", "fun  - # sign # 2  -> 1"),
-    roundtrip_test("Negative pattern's spelling", "fun -007 -> 1"),
+    roundtrip_test("Negative pattern in a hole", "fun a !!! -2 => 1"),
+    roundtrip_test("Negative pattern, spaced", "fun  - # sign # 2  => 1"),
+    roundtrip_test("Negative pattern's spelling", "fun -007 => 1"),
     roundtrip_test(
       "Negative float pattern",
       "case 1. | - 2.50 => 1 | -0. => 2 end",
@@ -4962,27 +4962,27 @@ let operator_hole_operand_tests = {
   let elaborated =
     List.map(
       [
-        ("1 : (fun x -> x) -> Bool", "1:(fun x -> x) -> Bool"),
+        ("1 : (fun x => x) -> Bool", "1:(fun x => x) -> Bool"),
         ("1 : (f 1) -> Bool", "1:(f ⧖1) -> Bool"),
         ("1 : Int -> (f 1)", "1:Int -> (f ⧖1)"),
         (
-          "1 : (rec t -> fun x -> x) -> Bool",
-          "1:(rec t -> fun x -> x) -> Bool",
+          "1 : (rec t -> fun x => x) -> Bool",
+          "1:(rec t -> fun x => x) -> Bool",
         ),
         ("1 : (f !!! 1) -> Bool", "1:(f !!! 1) -> Bool"),
         ("1 : f !!! 1", "1:f !!! 1"),
-        ("fun x : (f 1) -> x", "fun x:(f ⧖1):(?) -> x"),
-        ("fun x : (fun y -> y) -> x", "fun (x:fun y -> y):(?) -> x"),
+        ("fun x : (f 1) => x", "fun x:(f ⧖1):(?) => x"),
+        ("fun x : (fun y => y) => x", "fun (x:fun y => y):(?) => x"),
         (
-          "fun x : (rec t -> (f 1)) -> x",
+          "fun x : (rec t -> (f 1)) => x",
           "fun (x:rec t -> f ⧖1):rec t -> f ⧖1 => x",
         ),
         (
-          "fun x : (Int -> (fun y -> y)) -> x",
+          "fun x : (Int -> (fun y => y)) => x",
           "fun (x:Int -> fun y => y):Int -> fun y => y => x",
         ),
         (
-          "fix x : (Int -> (fun y -> y)) -> 1",
+          "fix x : (Int -> (fun y => y)) => 1",
           "fix x:Int -> fun y => y => 1:Int -> fun y => y",
         ),
       ],
@@ -4997,10 +4997,10 @@ let operator_hole_operand_tests = {
   let without_spelling =
     List.map(
       [
-        "fun - - 0 -> 1",
-        "fun - - - 0 -> 1",
+        "fun - - 0 => 1",
+        "fun - - - 0 => 1",
         "case 0 | - - 0 => 1 end",
-        "fun -0 -> 1",
+        "fun -0 => 1",
       ],
       ~f=text =>
       test_case(
@@ -5066,7 +5066,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "right-hand operand",
-        "3 ⧖fun x -> x",
+        "3 ⧖fun x => x",
         hole([Exp(int(3)), Exp(fun_x)]),
       ),
       /* Structural mode emits only the parens in the term */
@@ -5076,7 +5076,7 @@ let operator_hole_operand_tests = {
           parenthesization: Structural,
         },
         "structural",
-        "fun x -> x ⧖3",
+        "fun x => x ⧖3",
         hole([Exp(fun_x), Exp(int(3))]),
       ),
       /* A hole carrying an operator lexeme prints that operator between
@@ -5084,7 +5084,7 @@ let operator_hole_operand_tests = {
          at concave grout's: here `*` binds tighter than `::` */
       prints_with_hole_as(
         "defined infix op lexeme",
-        "fun (x:: xs) * y -> ()",
+        "fun (x:: xs) * y => ()",
         Exp.fresh(
           Fun(
             Pat.fresh(
@@ -5113,7 +5113,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "stranded prefix op lexeme",
-        "fun -(x:: xs) -> ()",
+        "fun -(x:: xs) => ()",
         Exp.fresh(
           Fun(
             Pat.fresh(
@@ -5128,7 +5128,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "nested pattern hole operand",
-        "fun (x ⧖y) ⧖z -> ()",
+        "fun (x ⧖y) ⧖z => ()",
         {
           let pat_hole = (xs: list(Any.t)) => Pat.fresh(MultiHole(xs));
           Exp.fresh(
@@ -5280,7 +5280,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "type binder's pieces",
-        "typfun (a + b) * c -> 1",
+        "typfun (a + b) * c => 1",
         {
           let hole = (op, l: TPat.t, r: TPat.t) =>
             TPat.fresh(MultiHole([TPat(l), TPat(r)]))
@@ -5331,7 +5331,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "holes nested alone",
-        "fun x -> ()",
+        "fun x => ()",
         Exp.fresh(
           Fun(
             Fn.apply_n_times(
@@ -5364,7 +5364,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "operator as a pattern's label",
-        "fun (?!:? =x) -> ()",
+        "fun (?!:? =x) => ()",
         fun_(
           IdTagged.FreshGrammar.(
             Pat.tuple_entries([
@@ -5391,7 +5391,7 @@ let operator_hole_operand_tests = {
          plus and the stray operator would have no operand on one side */
       prints_with_hole_as(
         "prefix operator after grout",
-        "fun a ⧖-x -> ()",
+        "fun a ⧖-x => ()",
         fun_(
           Pat.fresh(
             MultiHole([Pat(var("a")), Pat(prefix("-", var("x")))]),
@@ -5435,9 +5435,9 @@ let operator_hole_operand_tests = {
       /* evaluating takes the whitespace out of the term, not of its spelling */
       prints_with_hole_as(
         "evaluated: a minus before a zero",
-        "fun - -0:(?) -> 1",
+        "fun - -0:(?) => 1",
         Test_Evaluator_Prelude.(
-          evaluate(elaborate(parse_exp("fun - - 0 -> 1")))
+          evaluate(elaborate(parse_exp("fun - - 0 => 1")))
         ),
       ),
     ],
@@ -5675,16 +5675,16 @@ let float_text_tests = (
       () =>
       List.iter(
         [
-          ("fun y -> -1.5", true),
-          ("fun y -> -(y +. 1.0)", true),
-          ("fun y -> -(-(1.5))", true),
-          ("fun y -> 2.0 **. -1.5", true),
-          ("fun y -> -1.5 **. 2.0", true),
-          ("use Int in fun y -> -1.5", true),
+          ("fun y => -1.5", true),
+          ("fun y => -(y +. 1.0)", true),
+          ("fun y => -(-(1.5))", true),
+          ("fun y => 2.0 **. -1.5", true),
+          ("fun y => -1.5 **. 2.0", true),
+          ("use Int in fun y => -1.5", true),
           /* floats by their types, or by what is around them */
-          ("fun x : Float -> -x", false),
-          ("fun y -> -(fun x : Float -> x)(y)", false),
-          ("fun x -> 1.0 +. -x", false),
+          ("fun x : Float => -x", false),
+          ("fun y => -(fun x : Float => x)(y)", false),
+          ("fun x => 1.0 +. -x", false),
         ],
         ~f=((source, kept)) => {
           let term = elaborated(source);

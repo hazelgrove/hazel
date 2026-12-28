@@ -24,14 +24,14 @@ let ensures = [
 ] in
 #Lack of first class labels requires writing this with from_lvs and to_lvs. With a known column the higher-order version should be used#
 let build_column =
-  fun (t : [?], c : String, f : ? -> ?) ->
-    map(t, fun (r) -> from_lvs(to_lvs(r) @ [(c, f(r))])) in
+  fun (t : [?], c : String, f : ? -> ?) =>
+    map(t, fun (r) => from_lvs(to_lvs(r) @ [(c, f(r))])) in
 # Examples #
 test
   build_column(
     students,
     "is-teenager",
-    fun student -> student.age > 12 && student.age < 20
+    fun student => student.age > 12 && student.age < 20
   )
   == (
     [
@@ -63,11 +63,11 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let build_column =
-  typfun r ->
-    typfun v ->
-      typfun r' ->
-        fun (t : [r], c : ((r, v) -> r'), f : (r -> v)) ->
-          map(t, fun r -> c(r, f(r))) : [r'] in
+  typfun r =>
+    typfun v =>
+      typfun r' =>
+        fun (t : [r], c : ((r, v) -> r'), f : (r -> v)) =>
+          map(t, fun r => c(r, f(r))) : [r'] in
 # Examples #
 test
   build_column@<Student>@<Bool>@<(
@@ -79,8 +79,8 @@ test
     )
   )>(
     students,
-    fun (s, b) -> s ... (`is-teenager`= b),
-    fun student -> student.age > 12 && student.age < 20
+    fun (s, b) => s ... (`is-teenager`= b),
+    fun student => student.age > 12 && student.age < 20
   )
   == (
     [

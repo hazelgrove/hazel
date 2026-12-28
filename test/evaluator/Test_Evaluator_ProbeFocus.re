@@ -361,7 +361,7 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
   |> ignore;
 };
 
-let calls = "let f =\nfun n ->\nn\nin\nf(1)\n+ f(2)";
+let calls = "let f =\nfun n =>\nn\nin\nf(1)\n+ f(2)";
 
 /* The programs of the law, each with its number of rows and evaluated once. */
 let law_programs =

@@ -4,7 +4,7 @@ open Example;
 
 let funapp_exp_ex = {
   sub_id: FunAp,
-  term: mk_example("(fun x -> x)(1)"),
+  term: mk_example("(fun x => x)(1)"),
   message: "The identity function is applied to 1. The argument x is bound to 1 in the function body and the body evaluates to 1.",
 };
 // TODO Has a red box around it in the result
@@ -17,9 +17,9 @@ let deferred_funapp_exp_ex = {
   sub_id: DeferredAp,
   term:
     mk_example(
-      "let plus = fun (x, y) -> x + y in\nlet incr = plus(_, 1) in\nincr(5)",
+      "let plus = fun (x, y) => x + y in\nlet incr = plus(_, 1) in\nincr(5)",
     ),
-  message: "The plus function is partially applied. The argument y is bound to 1 in the function body. The deferred argument x is not applied until in the full function application, incr(5), where it's bound to 5. The partial application evaluates to a new function, (fun x -> x + 1).",
+  message: "The plus function is partially applied. The argument y is bound to 1 in the function body. The deferred argument x is not applied until in the full function application, incr(5), where it's bound to 5. The partial application evaluates to a new function, (fun x => x + 1).",
 };
 let exp_fun = exp("e_fun");
 let exp_arg = exp("e_arg");

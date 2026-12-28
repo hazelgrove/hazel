@@ -254,12 +254,12 @@ let rec find_with_handler = (event_name: string, node: H.t): option(H.t) =>
   };
 
 /* The pull request's examples. */
-let design = {|let id : a -> a = fun x -> x in
-let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
+let design = {|let id : a -> a = fun x => x in
+let swap = fun (p : (a, b)) => case p | (x, y) => (y, x) end in
 let k(x : a)(y : b) : a = x in
-let g : poly a -> a -> a = fun x -> x in
+let g : poly a -> a -> a = fun x => x in
 (id@<Int>(1), swap@<Int, Bool>((1, true)), k@<Int, Bool>(1)(true), g@<String>("s"))|};
-let map = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
+let map = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) =>
 case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in
 map@<Int, String>(string_of_int, [1, 2, 3])|};
 
@@ -270,7 +270,7 @@ let tests = (
       "inspector hides outermost implicit poly on a term's own type when setting off",
       `Quick,
       () => {
-        let src = {|let id : a -> a = fun x -> x in id|};
+        let src = {|let id : a -> a = fun x => x in id|};
         let id_info = find_exp_info(src, ~f=is_var("id"));
         let node_off = inspect_exp(~show_implicit_quantifiers=false, id_info);
         check(
@@ -319,7 +319,7 @@ let tests = (
           "the definition calls it otherwise",
           ["aiscalledbinthisdefinition"],
           said(
-            "let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in f",
+            "let f : poly a -> a -> a = typfun b => fun (x : a) => x in f",
           ),
         );
         check(
@@ -327,7 +327,7 @@ let tests = (
           "and an outer type has that name",
           ["aiscalledbinthisdefinition"],
           said(
-            "type b = Int in let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in f",
+            "type b = Int in let f : poly a -> a -> a = typfun b => fun (x : a) => x in f",
           ),
         );
         check(
@@ -335,14 +335,14 @@ let tests = (
           "its typfun is left out",
           ["anotfound;writetypfuna=>...tobindit"],
           said(
-            "let f : Int -> (poly a -> a -> a) = fun n -> fun x -> (x : a) in f",
+            "let f : Int -> (poly a -> a -> a) = fun n => fun x => (x : a) in f",
           ),
         );
         check(
           list(string),
           "nothing is left out",
           ["anotfound"],
-          said("fun (x : a) -> x"),
+          said("fun (x : a) => x"),
         );
       },
     ),
@@ -370,10 +370,10 @@ let tests = (
           |> List.dedup_and_sort(~compare=String.compare);
         List.iter(
           [
-            ("a", "let f : a -> a = fun x -> x in f", "is a type variable"),
+            ("a", "let f : a -> a = fun x => x in f", "is a type variable"),
             (
               "a",
-              "let f : poly a -> a -> a = typfun a -> fun x -> x in f",
+              "let f : poly a -> a -> a = typfun a => fun x => x in f",
               "is a type variable",
             ),
             ("a", "type P(a) = (a, a) in 1", "is a type variable"),
@@ -475,7 +475,7 @@ let tests = (
             (swapped, orders),
             /* One that is written shows as it is. */
             (
-              "let f : poly a, b -> (b, a) -> (a, b) = fun (x, y) -> (y, x) in let h : (b, a) -> (a, b) = f in h",
+              "let f : poly a, b -> (b, a) -> (a, b) = fun (x, y) => (y, x) in let h : (b, a) -> (a, b) = f in h",
               ": poly a , b -> ( b , a ) -> ( a , b ) inconsistent with expected type poly b, a -> ( b , a ) -> ( a , b )",
             ),
             (dropped ++ "[f, fun (x : Int) => x]", "Elements" ++ numbers),
@@ -488,7 +488,7 @@ let tests = (
               ": ( a , b ) -> a inconsistent with expected type a -> a",
             ),
             (
-              "module M : { let f : poly a, b -> a -> a } = { let f = fun (x : a) -> x } in M",
+              "module M : { let f : poly a, b -> a -> a } = { let f = fun (x : a) => x } in M",
               ": poly a -> a -> a inconsistent with expected type poly a , b -> a -> a",
             ),
           ],
@@ -560,7 +560,7 @@ let tests = (
       () => {
         let id =
           find_exp_info(
-            "let id : a -> a = fun x -> x in id",
+            "let id : a -> a = fun x => x in id",
             ~f=is_var("id"),
           );
         check(
@@ -598,7 +598,7 @@ let tests = (
             List.hd_exn(List.filter(exp_infos(src), ~f=is_var("id"))),
           )
           |> titles;
-        let id = "let id : a -> a = fun x -> x in ";
+        let id = "let id : a -> a = fun x => x in ";
         let any = "any type; nothing binds a' here";
         check(
           list(string),
@@ -610,7 +610,7 @@ let tests = (
           list(string),
           "in its own definition",
           [any, any],
-          said("let id : a -> a = fun x -> let g = id in x in 1"),
+          said("let id : a -> a = fun x => let g = id in x in 1"),
         );
         check(list(string), "where the name is free", [], said(id ++ "id"));
         check(
@@ -618,7 +618,7 @@ let tests = (
           "not one that something binds, shadowed",
           [],
           said(
-            "let f : a -> a = fun id -> type a = Int in let g = id in id in 1",
+            "let f : a -> a = fun id => type a = Int in let g = id in id in 1",
           ),
         );
       },
@@ -667,14 +667,14 @@ let tests = (
           list(string),
           "both implicit",
           [],
-          shown({|let id : a -> a = fun x -> x in let k : a -> a = id in k|}),
+          shown({|let id : a -> a = fun x => x in let k : a -> a = id in k|}),
         );
         check(
           list(string),
           "one written",
           [],
           shown(
-            {|let id : a -> a = fun x -> x in let k : poly a -> a -> a = id in k|},
+            {|let id : a -> a = fun x => x in let k : poly a -> a -> a = id in k|},
           ),
         );
       },
@@ -699,28 +699,28 @@ let tests = (
           [
             (
               "f",
-              "let f : a -> b -> a = fun x -> fun y -> x in f@<Int, Bool>(1)",
+              "let f : a -> b -> a = fun x => fun y => x in f@<Int, Bool>(1)",
               ": a -> b -> a",
             ),
             (
               "f",
-              "let f : poly a -> a -> a = typfun a -> fun x -> x in f@<Int>(1)",
+              "let f : poly a -> a -> a = typfun a => fun x => x in f@<Int>(1)",
               ": poly a -> a -> a",
             ),
-            ("f", "let f : Int -> Int = fun x -> x in f(3)", ": Int -> Int"),
+            ("f", "let f : Int -> Int = fun x => x in f(3)", ": Int -> Int"),
             (
               "f",
-              "let f : Int -> Int = fun x -> x in 3 |> f",
+              "let f : Int -> Int = fun x => x in 3 |> f",
               ": Int -> Int",
             ),
             (
               "id",
-              "let id : a -> a = fun x -> x in let g : b -> b = id in g",
+              "let id : a -> a = fun x => x in let g : b -> b = id in g",
               ": a -> a equals expected type",
             ),
             (
               "y",
-              "let f : [?] -> Int = fun x -> 1 in let y = [1] in f(y)",
+              "let f : [?] -> Int = fun x => 1 in let y = [1] in f(y)",
               ": [ Int ] consistent with expected type [ ? ]",
             ),
             /* A name that means another binding there is tagged (a tag is text
@@ -728,7 +728,7 @@ let tests = (
                outside, by the place where it is written. */
             (
               "id",
-              "let id : a -> a = fun x -> x in type a = Int in id",
+              "let id : a -> a = fun x => x in type a = Int in id",
               ": a ' -> a '",
             ),
             (
@@ -738,7 +738,7 @@ let tests = (
             ),
             (
               "p",
-              "let f : (b, b') -> Int = fun p -> let g : poly b -> b -> Int = typfun b -> fun z -> let w = p in 1 in 1 in f",
+              "let f : (b, b') -> Int = fun p => let g : poly b -> b -> Int = typfun b => fun z => let w = p in 1 in 1 in f",
               ": ( b ~ , b' )",
             ),
             /* The holes of `? -> ?` are drawn, and have no text. */
@@ -769,56 +769,56 @@ let tests = (
             (
               "compared with the names in another order",
               "f",
-              {|let f : a -> b -> a = fun x -> fun y -> x in
+              {|let f : a -> b -> a = fun x => fun y => x in
 let g : b -> a -> ? = f in g|},
               ": a -> b -> a consistent with expected type b -> a -> ?",
             ),
             (
               "under a type of that name",
               "id",
-              {|let id : a -> a = fun x -> x in type a = Int in id|},
+              {|let id : a -> a = fun x => x in type a = Int in id|},
               ": a ' -> a '",
             ),
             (
               "under a type of another name",
               "id",
-              {|let id : a -> a = fun x -> x in type b = Int in id|},
+              {|let id : a -> a = fun x => x in type b = Int in id|},
               ": a -> a",
             ),
             (
               "before a written poly",
               "f",
-              {|let f : poly a -> a -> b -> a = fun x -> fun y -> x in f|},
+              {|let f : poly a -> a -> b -> a = fun x => fun y => x in f|},
               ": poly a -> a -> b -> a",
             ),
             (
               "a variable dropped by a module's alias",
               "g",
-              {|module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let g = M.f in g|},
+              {|module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x => x } in let g = M.f in g|},
               ": Int -> Int",
             ),
             (
               "a variable dropped by a signature's alias",
               "g",
-              {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { let f = fun x -> x } in let g = M.f in g|},
+              {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { let f = fun x => x } in let g = M.f in g|},
               ": Int -> Int",
             ),
             (
               "a variable dropped by a local alias",
               "f",
-              {|let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = fun x -> x in g) in f|},
+              {|let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = fun x => x in g) in f|},
               ": Int -> Int",
             ),
             (
               "variables reordered by a module's alias",
               "g",
-              {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
+              {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) => (x, y) } in let g = M.f in g|},
               ": ( b , a ) -> ( a , b )",
             ),
             (
               "with a variable in it that has no name there",
               "g",
-              {|let f : Int -> (poly a -> a -> a) = fun _ -> fun x -> let g(y : b) = x in let h = g in x in 1|},
+              {|let f : Int -> (poly a -> a -> a) = fun _ => fun x => let g(y : b) = x in let h = g in x in 1|},
               ": b -> a",
             ),
             (
@@ -830,7 +830,7 @@ let g : b -> a -> ? = f in g|},
             (
               "in the definition of another function with that name",
               "id",
-              {|let id : a -> a = fun x -> x in let g : a -> a = fun x -> let k = id in x in 1|},
+              {|let id : a -> a = fun x => x in let g : a -> a = fun x => let k = id in x in 1|},
               ": a ' -> a '",
             ),
           ],
@@ -865,14 +865,14 @@ let g : b -> a -> ? = f in g|},
         List.iter(
           [
             (
-              {|let id : a -> a = fun x -> x in type a = Int in id|},
+              {|let id : a -> a = fun x => x in type a = Int in id|},
               "id : a ' -> a ' type a = Int",
             ),
             (
-              {|let id = fun (x : a) -> id@<a>(x) in 1|},
+              {|let id = fun (x : a) => id@<a>(x) in 1|},
               "id : a ' -> a :: Type",
             ),
-            ({|let id : a -> a = fun x -> x in id|}, "id : a -> a"),
+            ({|let id : a -> a = fun x => x in id|}, "id : a -> a"),
           ],
           ~f=((src, expected)) =>
           check(string, "context panel: " ++ src, expected, panel(src))
@@ -894,7 +894,7 @@ let g : b -> a -> ? = f in g|},
           "Elements have inconsistent types: a , a ~ , poly a -> a -> ( a , a ~ )",
           shown(
             ~show_implicit_quantifiers=true,
-            "let mk = typfun u -> (let h : a -> (a, u) = ? in h) in let f : a -> Int = fun x -> let p = mk@<a> in let g : poly a -> a -> Int = fun y -> let _ = [y, x, p] in 1 in 1 in f",
+            "let mk = typfun u => (let h : a -> (a, u) = ? in h) in let f : a -> Int = fun x => let p = mk@<a> in let g : poly a -> a -> Int = fun y => let _ = [y, x, p] in 1 in 1 in f",
             info =>
             Poly.equal(info.cls, Cls.Exp(ListLit))
           ),
@@ -905,7 +905,7 @@ let g : b -> a -> ? = f in g|},
           ": a ' -> Option ( a ' ) consistent with expected type ( a ~ -> Option ( ? ) )",
           shown(
             ~show_implicit_quantifiers=false,
-            "let f : ((a -> Option(?)) -> Int) -> a -> Int = fun k -> fun x -> type a = Bool in k(Some) in f",
+            "let f : ((a -> Option(?)) -> Int) -> a -> Int = fun k => fun x => type a = Bool in k(Some) in f",
             info =>
             Poly.equal(info.cls, Cls.Exp(Constructor))
           ),
@@ -916,7 +916,7 @@ let g : b -> a -> ? = f in g|},
           ": ( a '' , Int ) consistent with expected type ( a' , ? )",
           shown(
             ~show_implicit_quantifiers=false,
-            "let f : (a, Int) = ? in typfun a -> let g : (a', ?) = f in g",
+            "let f : (a, Int) = ? in typfun a => let g : (a', ?) = f in g",
             is_var("f"),
           ),
         );
@@ -961,7 +961,7 @@ let g : b -> a -> ? = f in g|},
                 ~f=blocks(~inside=inside || String.equal(tag_name, "span")),
               )
           };
-        let id = "let id : a -> a = fun x -> x in ";
+        let id = "let id : a -> a = fun x => x in ";
         List.iter(
           [
             (
@@ -970,12 +970,12 @@ let g : b -> a -> ? = f in g|},
               ": a -> a ; needs a type argument, e.g. id@<Int>",
             ),
             (
-              "let swap : (a, b) -> (b, a) = fun (x, y) -> (y, x) in swap((1, 2))",
+              "let swap : (a, b) -> (b, a) = fun (x, y) => (y, x) in swap((1, 2))",
               is_var("swap"),
               ": ( a , b ) -> ( b , a ) ; needs type arguments, e.g. swap@<Int, Int>",
             ),
             (
-              "let id : poly a -> a -> a = fun x -> x in id(1)",
+              "let id : poly a -> a -> a = fun x => x in id(1)",
               is_var("id"),
               ": poly a -> a -> a ; needs a type argument, e.g. id@<Int>",
             ),
@@ -985,7 +985,7 @@ let g : b -> a -> ? = f in g|},
               ": a ' -> a ' ; needs a type argument, e.g. id@<Int>",
             ),
             (
-              "(typfun a -> fun (x : a) -> x)(1)",
+              "(typfun a => fun (x : a) => x)(1)",
               (info: Info.exp) =>
                 switch (info.user_term.term) {
                 | TypFun(_) => true
@@ -1094,7 +1094,7 @@ let g : b -> a -> ? = f in g|},
           inspect_exp(
             ~show_implicit_quantifiers=true,
             find_exp_info(
-              {|let id : a -> a = fun x -> x in let p = (id, id) in p|},
+              {|let id : a -> a = fun x => x in let p = (id, id) in p|},
               ~f=is_var("p"),
             ),
           );
@@ -1114,7 +1114,7 @@ let g : b -> a -> ? = f in g|},
           inspect_exp(
             ~show_implicit_quantifiers,
             find_exp_info(
-              {|let id = fun (x : a) -> x in let p = (id, 1) in p|},
+              {|let id = fun (x : a) => x in let p = (id, 1) in p|},
               ~f=is_var("p"),
             ),
           );
@@ -1155,7 +1155,7 @@ let g : b -> a -> ? = f in g|},
         check(
           string,
           "on",
-          "[typfun a -> []]",
+          "[typfun a => []]",
           shown(ProjectorInfo.utility_shown),
         );
       },
@@ -1165,7 +1165,7 @@ let g : b -> a -> ? = f in g|},
       `Quick,
       () => {
         let implicit_str =
-          probe_text_value({|let id : a -> a = fun x -> x in ^^probe(id)|});
+          probe_text_value({|let id : a -> a = fun x => x in ^^probe(id)|});
         check(
           bool,
           "implicit typfun stripped",
@@ -1176,12 +1176,12 @@ let g : b -> a -> ? = f in g|},
           bool,
           "implicit body preserved",
           true,
-          String.is_substring(implicit_str, ~substring="fun x -> x"),
+          String.is_substring(implicit_str, ~substring="fun x => x"),
         );
 
         let tuple_str =
           probe_text_value(
-            {|let id : a -> a = fun x -> x in ^^probe((id, 1))|},
+            {|let id : a -> a = fun x => x in ^^probe((id, 1))|},
           );
         check(
           bool,
@@ -1192,13 +1192,13 @@ let g : b -> a -> ? = f in g|},
 
         let explicit_str =
           probe_text_value(
-            {|let id = typfun a -> fun (x : a) -> x in ^^probe(id)|},
+            {|let id = typfun a => fun (x : a) => x in ^^probe(id)|},
           );
         check(
           bool,
           "explicit typfun kept",
           true,
-          String.is_substring(explicit_str, ~substring="typfun a ->"),
+          String.is_substring(explicit_str, ~substring="typfun a =>"),
         );
       },
     ),
@@ -1206,7 +1206,7 @@ let g : b -> a -> ? = f in g|},
       "ProjectorInfo.utility_hidden strips implicit typfuns vs utility_shown",
       `Quick,
       () => {
-        let implicit_val = eval_value({|let id : a -> a = fun x -> x in id|});
+        let implicit_val = eval_value({|let id : a -> a = fun x => x in id|});
         let hidden =
           render_with_utility(ProjectorInfo.utility_hidden, implicit_val);
         let shown =
@@ -1221,18 +1221,18 @@ let g : b -> a -> ? = f in g|},
           bool,
           "utility_shown keeps implicit typfun",
           true,
-          String.is_substring(shown, ~substring="typfun a ->"),
+          String.is_substring(shown, ~substring="typfun a =>"),
         );
 
         let explicit_val =
-          eval_value({|let id = typfun a -> fun (x : a) -> x in id|});
+          eval_value({|let id = typfun a => fun (x : a) => x in id|});
         check(
           bool,
           "utility_hidden keeps explicit typfun",
           true,
           String.is_substring(
             render_with_utility(ProjectorInfo.utility_hidden, explicit_val),
-            ~substring="typfun a ->",
+            ~substring="typfun a =>",
           ),
         );
 
@@ -1272,7 +1272,7 @@ let g : b -> a -> ? = f in g|},
           true,
           String.is_substring(
             render_with_utility(mk(true), implicit_val),
-            ~substring="typfun a ->",
+            ~substring="typfun a =>",
           ),
         );
       },
@@ -1284,7 +1284,7 @@ let g : b -> a -> ? = f in g|},
         /* With 6 implicit type parameters, `fun (a1, b1, c1, d1, e1, f1) => (a1, b1)`
            fits in one 80-column drawer row when the implicit `typfun` is hidden,
            but wraps onto multiple rows when `typfun alpha, beta, ... =>` is shown. */
-        let src = {|let f : (alpha, beta, gamma, delta, epsilon, zeta) -> (alpha, beta) = fun (a1, b1, c1, d1, e1, f1) -> (a1, b1) in f|};
+        let src = {|let f : (alpha, beta, gamma, delta, epsilon, zeta) -> (alpha, beta) = fun (a1, b1, c1, d1, e1, f1) => (a1, b1) in f|};
         let z0 =
           switch (Parser.to_zipper(~root=Exp, src)) {
           | Some(z) => z
@@ -1441,10 +1441,10 @@ let g : b -> a -> ? = f in g|},
           H.inner_text(render_eval_result(~show_implicit_quantifiers, code));
         List.iter(
           [
-            {|let f : a -> a = fun x -> x in f|},
+            {|let f : a -> a = fun x => x in f|},
             {|let f(x : a) = x in f|},
-            {|let f : poly a -> a -> a = fun x -> x in f|},
-            {|let f : a -> a = fun x -> f@<a>(x) in f|},
+            {|let f : poly a -> a -> a = fun x => x in f|},
+            {|let f : a -> a = fun x => f@<a>(x) in f|},
           ],
           ~f=code =>
           List.iter([false, true], ~f=show_implicit_quantifiers =>
@@ -1506,7 +1506,7 @@ let g : b -> a -> ? = f in g|},
         );
 
         /* Function body with inserted `Some@<Int>` when `show_fn_bodies = true`. */
-        let fn_src = {|let f : Int -> Option(Int) = fun x -> Some(x) in f|};
+        let fn_src = {|let f : Int -> Option(Int) = fun x => Some(x) in f|};
         let fn_off =
           render_eval_result(
             ~show_fn_bodies=true,
@@ -1533,7 +1533,7 @@ let g : b -> a -> ? = f in g|},
         );
 
         /* Implicit `typfun` in result is hidden when off, dimmed when on. */
-        let id_src = {|let id : a -> a = fun x -> x in id|};
+        let id_src = {|let id : a -> a = fun x => x in id|};
         let id_off =
           render_eval_result(
             ~show_fn_bodies=true,
@@ -1555,7 +1555,7 @@ let g : b -> a -> ? = f in g|},
         check(
           list(string),
           "result dims implicit typfun when on",
-          ["typfun a ->"],
+          ["typfun a =>"],
           implicit_quantifier_texts(id_on),
         );
 
@@ -1616,12 +1616,12 @@ let g : b -> a -> ? = f in g|},
         let define = def => "let id : a -> a = " ++ def ++ " in id";
         List.iter(
           [
-            define("fun x -> x"),
-            define("(fun x -> x)"),
-            "let id = fun (x : a) -> x in id",
-            "let id : poly a -> a -> a = typfun a -> fun x -> x in id",
-            define("fun x -> id@<a>(x)"),
-            "let id : poly a -> a -> a = typfun a -> fun x -> id@<a>(x) in id",
+            define("fun x => x"),
+            define("(fun x => x)"),
+            "let id = fun (x : a) => x in id",
+            "let id : poly a -> a -> a = typfun a => fun x => x in id",
+            define("fun x => id@<a>(x)"),
+            "let id : poly a -> a -> a = typfun a => fun x => id@<a>(x) in id",
           ],
           ~f=src =>
           List.iter([false, true], ~f=show_implicit_quantifiers =>
@@ -1646,7 +1646,7 @@ let g : b -> a -> ? = f in g|},
             H.inner_text(
               render_stepper(
                 ~show_implicit_quantifiers=false,
-                define("fun x -> x"),
+                define("fun x => x"),
               ),
             ),
             ~substring="<id>",
@@ -1676,10 +1676,10 @@ let g : b -> a -> ? = f in g|},
           list(string),
           "stepper, on",
           [
-            "typfun a ->",
-            "typfun a , b ->",
-            "typfun a , b ->",
-            "typfun a ->",
+            "typfun a =>",
+            "typfun a , b =>",
+            "typfun a , b =>",
+            "typfun a =>",
           ],
           implicit_quantifier_texts(
             render_stepper(~show_implicit_quantifiers=true, design),
@@ -1700,7 +1700,7 @@ let g : b -> a -> ? = f in g|},
           ),
         );
         /* A bare `map` and the one in the recursive `map@<a, b>` */
-        let map_itself = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
+        let map_itself = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) =>
 case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         let maps = List.filter(exp_infos(map_itself), ~f=is_var("map"));
         /* H.inner_text puts spaces between tokens */
@@ -1805,7 +1805,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
 
         /* Explicit `@<Int>` stays visible and undimmed in the stepper while
            implicit `typfun` is hidden when off and dimmed when on. */
-        let id_src = {|let id : a -> a = fun x -> x in id@<Int>(1)|};
+        let id_src = {|let id : a -> a = fun x => x in id@<Int>(1)|};
         let id_off = render_stepper(~show_implicit_quantifiers=false, id_src);
         check(
           bool,
@@ -1823,13 +1823,13 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         check(
           list(string),
           "stepper dims implicit typfun (and not explicit @<Int>) when on",
-          ["typfun a ->"],
+          ["typfun a =>"],
           implicit_quantifier_texts(id_on),
         );
 
         /* Taking a LetBind step preserves the implicit id on `typfun a =>`. */
         let id_ret =
-          cached_statics_of({|let id : a -> a = fun x -> x in id|});
+          cached_statics_of({|let id : a -> a = fun x => x in id|});
         let on_fn_settings = {
           ...on_settings,
           evaluation: {
@@ -1876,7 +1876,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         check(
           list(string),
           "stepped implicit typfun stays dimmed",
-          ["typfun a ->"],
+          ["typfun a =>"],
           implicit_quantifier_texts(stepped_node),
         );
       },
@@ -1886,7 +1886,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
       `Quick,
       () => {
         let fn_val =
-          eval_value({|let f : Int -> Option(Int) = fun x -> Some(x) in f|});
+          eval_value({|let f : Int -> Option(Int) = fun x => Some(x) in f|});
         let hidden =
           render_with_utility(ProjectorInfo.utility_hidden, fn_val);
         let shown = render_with_utility(ProjectorInfo.utility_shown, fn_val);
@@ -1904,7 +1904,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         );
         let probe_str =
           probe_text_value(
-            {|let f : Int -> Option(Int) = fun x -> Some(x) in ^^probe(f)|},
+            {|let f : Int -> Option(Int) = fun x => Some(x) in ^^probe(f)|},
           );
         check(
           bool,
@@ -1937,7 +1937,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
       "ProjectorView dims implicit poly in TypeProj when setting is on",
       `Quick,
       () => {
-        let src = {|let id : a -> a = fun x -> x in ^^statics(id)|};
+        let src = {|let id : a -> a = fun x => x in ^^statics(id)|};
         let z =
           Parser.to_zipper(~root=Exp, src)
           |> Option.value_exn(~message="parse ^^statics(id)");

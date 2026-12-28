@@ -526,7 +526,7 @@ let pattern_equivalence_free_variable_test =
     () =>
     check_pattern_equivalence(
       ~require_comparison=true,
-      parse_exp("(fun () -> ()). (eval() in x)"),
+      parse_exp("(fun () => ()). (eval() in x)"),
       IdTagged.FreshGrammar.Typ.(arrow(prod([]), prod([]))),
     )
   );
@@ -600,7 +600,7 @@ let pattern_equivalence_projection_test =
             [projection, Typ.rec_(TPat.var("x"), projection)], ~f=typ =>
             check_pattern_equivalence(
               ~require_comparison=true,
-              parse_exp("fix (x=_) -> []"),
+              parse_exp("fix (x=_) => []"),
               typ,
             )
           );
@@ -618,7 +618,7 @@ let pattern_equivalence_ill_kinded_test =
     List.iter(["(+ A)(())", "Int(Int)", "?"], ~f=typ =>
       check_pattern_equivalence(
         ~require_comparison=true,
-        parse_exp("? :: (fix (x=()) -> ())"),
+        parse_exp("? :: (fix (x=()) => ())"),
         Test_Statics_Prelude.parse_typ(typ),
       )
     )
@@ -632,9 +632,9 @@ let pattern_equivalence_undecided_test =
     "Pattern equivalence with casts under a let that is never run", `Quick, () =>
     List.iter(
       [
-        "let _ = ? in typfun ? -> ?",
-        "?; typfun ? -> ?",
-        "case ? | _ => typfun ? -> ? end",
+        "let _ = ? in typfun ? => ?",
+        "?; typfun ? => ?",
+        "case ? | _ => typfun ? => ? end",
       ],
       ~f=body =>
       check_pattern_equivalence(
@@ -1008,27 +1008,27 @@ let check_incremental_against_fresh =
 let recursive_templates = [
   (
     "a recursive function",
-    "let f = fun n -> if n == 0 then {a} else f(n - 1) + {b} in f({c})",
+    "let f = fun n => if n == 0 then {a} else f(n - 1) + {b} in f({c})",
   ),
   (
     "an outer variable read inside the recursion",
-    "let k = {a} in let go = fun i -> if i == 0 then k else go(i - 1) in go({c}) + {b}",
+    "let k = {a} in let go = fun i => if i == 0 then k else go(i - 1) in go({c}) + {b}",
   ),
   (
     "an outer variable read in the base case",
-    "let outer = {a} in let go = fun i -> if i == 0 then outer + {b} else go(i - 1) in go({c})",
+    "let outer = {a} in let go = fun i => if i == 0 then outer + {b} else go(i - 1) in go({c})",
   ),
   (
     "a recursive name shadowing an outer binding",
-    "let go = {a} in let go = fun i -> if i == 0 then {b} else go(i - 1) in go({c})",
+    "let go = {a} in let go = fun i => if i == 0 then {b} else go(i - 1) in go({c})",
   ),
   (
     "a recursive helper inside a recursive function",
-    "let f = fun n -> let g = fun m -> if m == 0 then {a} else g(m - 1) + 1 in if n == 0 then g({b}) else f(n - 1) in f({c})",
+    "let f = fun n => let g = fun m => if m == 0 then {a} else g(m - 1) + 1 in if n == 0 then g({b}) else f(n - 1) in f({c})",
   ),
   (
     "a module's recursive member",
-    "module M = { let sum = fun n -> if n == 0 then {a} else n + sum(n - 1); let k = {b} } in M.sum({c}) + M.k",
+    "module M = { let sum = fun n => if n == 0 then {a} else n + sum(n - 1); let k = {b} } in M.sum({c}) + M.k",
   ),
 ];
 

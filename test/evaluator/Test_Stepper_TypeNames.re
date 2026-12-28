@@ -177,7 +177,7 @@ let program = (~compact, ~fuel, random): string => {
       | PolyId =>
         let (name, x) = (type_name(), value_name());
         Printf.sprintf(
-          "(typfun %s -> fun (%s : %s) -> %s)",
+          "(typfun %s => fun (%s : %s) => %s)",
           name,
           x,
           name,
@@ -271,7 +271,7 @@ let program = (~compact, ~fuel, random): string => {
     | Some(result) =>
       let f = value_name();
       Printf.sprintf(
-        "(let %s : poly %s -> %s -> %s = typfun %s -> fun %s -> %s in %s@<%s>(%s))",
+        "(let %s : poly %s -> %s -> %s = typfun %s => fun %s => %s in %s@<%s>(%s))",
         f,
         m,
         m,
@@ -285,7 +285,7 @@ let program = (~compact, ~fuel, random): string => {
       );
     | None =>
       Printf.sprintf(
-        "(typfun %s -> fun (%s : %s) -> %s)@<%s>(%s)",
+        "(typfun %s => fun (%s : %s) => %s)@<%s>(%s)",
         v.name,
         x,
         v.name,
@@ -339,7 +339,7 @@ let program = (~compact, ~fuel, random): string => {
       };
     let name = type_name();
     Printf.sprintf(
-      "(fun (%s : poly %s -> %s -> %s) -> %s)(%s)",
+      "(fun (%s : poly %s -> %s -> %s) => %s)(%s)",
       f,
       name,
       name,
@@ -389,7 +389,7 @@ let program = (~compact, ~fuel, random): string => {
         )
       };
     Printf.sprintf(
-      "(let %s : poly %s -> %s -> L(%s) = typfun %s -> fun %s -> case l | Nil => %s | Cons(h, t) => %s end in let %s = %s@<%s>(%s) in %s)",
+      "(let %s : poly %s -> %s -> L(%s) = typfun %s => fun %s => case l | Nil => %s | Cons(h, t) => %s end in let %s = %s@<%s>(%s) in %s)",
       f,
       n,
       takes,

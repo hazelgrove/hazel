@@ -402,7 +402,7 @@ let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
 let coverage = (arms: list(string), arg: string, ty: string): verdict => {
   let src =
     Printf.sprintf(
-      "let f = fun (x : %s) -> case x %s end in f(%s : ?)",
+      "let f = fun (x : %s) => case x %s end in f(%s : ?)",
       ty,
       String.concat(
         ~sep=" ",
@@ -924,27 +924,27 @@ let open_program = (entries): Gen.t(open_program) => {
         branch2,
         body,
       ),
-      Printf.sprintf("let f = fun (x : %s) -> %s in f(_)($)", ty, body),
-      Printf.sprintf("let f = fun (p0, q) -> p0 in f(_, _)($)"),
+      Printf.sprintf("let f = fun (x : %s) => %s in f(_)($)", ty, body),
+      Printf.sprintf("let f = fun (p0, q) => p0 in f(_, _)($)"),
       /* A label hole in the parameter makes the call wait, as it may. */
       Printf.sprintf(
-        "let f = fun %s -> p0 in f(%s)($)",
+        "let f = fun %s => p0 in f(%s)($)",
         String.is_substring(p1, ~substring="?=") ? "(p0, q)" : p1,
         deferrals,
       ),
       Printf.sprintf("let x : %s = $ in %s", ty, body),
       Printf.sprintf("let x = $ in %s", body),
-      Printf.sprintf("let x : %s = fix %s -> $ in %s", ty, p1, body),
+      Printf.sprintf("let x : %s = fix %s => $ in %s", ty, p1, body),
       Printf.sprintf(
-        "let x : %s = fix (%s : %s) -> $ in %s",
+        "let x : %s = fix (%s : %s) => $ in %s",
         ty,
         p1,
         ty2,
         body,
       ),
-      Printf.sprintf("let f = fun (x : %s) -> %s in f($)", ty, body),
+      Printf.sprintf("let f = fun (x : %s) => %s in f($)", ty, body),
       Printf.sprintf(
-        "let f = typfun A -> fun (x : %s) -> %s in f@<%s>($)",
+        "let f = typfun A => fun (x : %s) => %s in f@<%s>($)",
         poly_ty,
         body,
         arg,
@@ -1011,7 +1011,7 @@ let raw_named_by_type: Gen.t((string, string)) = {
       Printf.sprintf("((x : ?) : %s)", use_ty),
       Printf.sprintf("((x : ?) : %s).%s", use_ty, l),
       Printf.sprintf("case (x : ?) | %s => p0 | _ => 0 end", use_pat),
-      Printf.sprintf("let f = fun %s -> p0 in f((x : ?))", use_pat),
+      Printf.sprintf("let f = fun %s => p0 in f((x : ?))", use_pat),
       "x." ++ l,
       "((a=7) ... x).b",
       "omit_all_labels(x)",
@@ -1021,8 +1021,8 @@ let raw_named_by_type: Gen.t((string, string)) = {
     pick([
       Printf.sprintf("let x : %s = $ in %s", ty, use),
       Printf.sprintf("let x = ($ : %s) in %s", ty, use),
-      Printf.sprintf("let g = fun (x : %s) -> %s in g($)", ty, use),
-      Printf.sprintf("let g = fun (x : %s) -> %s in g(($ : ?))", ty, use),
+      Printf.sprintf("let g = fun (x : %s) => %s in g($)", ty, use),
+      Printf.sprintf("let g = fun (x : %s) => %s in g(($ : ?))", ty, use),
     ]);
   let with_tuple = es =>
     String.substr_replace_all(program, ~pattern="$", ~with_=written(es));
@@ -1060,12 +1060,12 @@ let raw_lift: Gen.t(string) = {
   let* program =
     pick([
       Printf.sprintf("let x : %s = v in %s", ty, body),
-      Printf.sprintf("let f = fun (x : %s) -> %s in f(v)", ty, body),
-      Printf.sprintf("let f = fun (x : %s) -> %s in f(_)(v)", ty, body),
-      Printf.sprintf("let f = fun (x : %s, y) -> %s in f(v, 2)", ty, body),
-      Printf.sprintf("let f = fun (x : %s, y) -> %s in f(_, 2)(v)", ty, body),
-      "let f = fun (a=p) -> p in f(v)",
-      "let f = fun (_=p) -> p in f(_=_)(_=v)",
+      Printf.sprintf("let f = fun (x : %s) => %s in f(v)", ty, body),
+      Printf.sprintf("let f = fun (x : %s) => %s in f(_)(v)", ty, body),
+      Printf.sprintf("let f = fun (x : %s, y) => %s in f(v, 2)", ty, body),
+      Printf.sprintf("let f = fun (x : %s, y) => %s in f(_, 2)(v)", ty, body),
+      "let f = fun (a=p) => p in f(v)",
+      "let f = fun (_=p) => p in f(_=_)(_=v)",
       "let (a=p) = v in p",
       Printf.sprintf(
         "type T = + A(%s) in case A(v) | A(x) => %s end",
@@ -1138,7 +1138,7 @@ let under_label: Gen.t((string, string)) = {
         Printf.sprintf("%slet x : %s = %s in %s", outer, ty, value, use),
       (ty, use) =>
         Printf.sprintf(
-          "%slet f = fun (x : %s) -> %s in f(%s)",
+          "%slet f = fun (x : %s) => %s in f(%s)",
           outer,
           ty,
           use,
@@ -1171,7 +1171,7 @@ let raw_function_lift: Gen.t(string) = {
         "(x, 2)",
       ),
     ]);
-  let* f = pick(["fun y -> 1", "(fun (y, z) -> z)(_, 1)"]);
+  let* f = pick(["fun y => 1", "(fun (y, z) => z)(_, 1)"]);
   let* body =
     pick([
       "x.a(" ++ arg ++ ")",
@@ -1182,7 +1182,7 @@ let raw_function_lift: Gen.t(string) = {
     pick([
       Printf.sprintf("let x = (f : %s) in %s", ty, body),
       Printf.sprintf("let x : %s = f in %s", ty, body),
-      Printf.sprintf("(fun (x : %s) -> %s)(f)", ty, body),
+      Printf.sprintf("(fun (x : %s) => %s)(f)", ty, body),
     ]);
   Gen.return(
     Printf.sprintf("%slet f : {%s} = %s in %s", alias, fun_ty, f, program),
@@ -1198,7 +1198,7 @@ let raw_poly: Gen.t(string) = {
   let* body = body(es);
   let* arg =
     weighted([(1, "?"), (2, "Int"), (2, "Bool"), (2, "(a=Int)")]);
-  let f = Printf.sprintf("typfun A -> fun (x : %s) -> %s", ty, body);
+  let f = Printf.sprintf("typfun A => fun (x : %s) => %s", ty, body);
   let to_poly = String.substr_replace_all(~pattern="A", ~with_="B");
   let* program =
     pick([
@@ -1229,14 +1229,14 @@ let raw_partial_application: Gen.t(string) = {
   let* f =
     pick([
       Printf.sprintf(
-        "((fun (%sp : Int, %sq : Int) -> p - q) : {(%sInt, %sInt) -> Int})",
+        "((fun (%sp : Int, %sq : Int) => p - q) : {(%sInt, %sInt) -> Int})",
         l1,
         l2,
         l1,
         l2,
       ),
       Printf.sprintf(
-        "((fun (t : (%sInt, %sInt)) -> case t | (%sp, %sq) => p - q | _ => 0 end) : {(%sInt, %sInt) -> Int})",
+        "((fun (t : (%sInt, %sInt)) => case t | (%sp, %sq) => p - q | _ => 0 end) : {(%sInt, %sInt) -> Int})",
         l1,
         l2,
         l1,
@@ -1346,12 +1346,12 @@ let raw_binding: Gen.t(string) = {
     pick([
       Printf.sprintf("let %s = %s in p0", in_outer, x),
       Printf.sprintf(
-        "let f = fun %s -> p0 in f(%s)",
+        "let f = fun %s => p0 in f(%s)",
         "(" ++ in_outer ++ ")",
         x,
       ),
       Printf.sprintf(
-        "let f = fun (%s) -> p0 in let g : %s -> ? = f in g(x)",
+        "let f = fun (%s) => p0 in let g : %s -> ? = f in g(x)",
         p1,
         ty,
       ),
@@ -1551,7 +1551,7 @@ let label_operation_of = (~grouped: bool): Gen.t(label_operation) => {
       Printf.sprintf("(%s : %s)", call, ty2),
       Printf.sprintf("let %s = %s in p0", pat, call),
       Printf.sprintf("case %s | %s => p0 end", call, pat),
-      Printf.sprintf("(fun (y : %s) -> y)(%s)", ty2, call),
+      Printf.sprintf("(fun (y : %s) => y)(%s)", ty2, call),
     ]);
   Gen.return({
     bind: Printf.sprintf("let x : %s = %s in ", ty, written(row)),
@@ -1674,7 +1674,7 @@ let cast_chain: Gen.t(string) = {
     ]);
   Gen.return(
     Printf.sprintf(
-      "type R = (a=(?, R)) in type S = (a=(Bool, S)) in type W = (a=(Int, W)) in type F(t) = (a=(t, F(t))) in type G(s, t) = (a=(s, G(t, s))) in let w : ? = %s in let f = fun (_ : Int) -> (%s : ?) in %s",
+      "type R = (a=(?, R)) in type S = (a=(Bool, S)) in type W = (a=(Int, W)) in type F(t) = (a=(t, F(t))) in type G(s, t) = (a=(s, G(t, s))) in let w : ? = %s in let f = fun (_ : Int) => (%s : ?) in %s",
       v,
       v,
       use,
@@ -1760,11 +1760,11 @@ let two_ways: Gen.t(two_ways) = {
   let* f =
     pick([
       Printf.sprintf(
-        "fun %s -> (%s, 0)",
+        "fun %s => (%s, 0)",
         entries(" : ", names),
         String.concat(~sep=", ", names),
       ),
-      Printf.sprintf("fun (t : %s) -> t", ty),
+      Printf.sprintf("fun (t : %s) => t", ty),
     ]);
   /* The arguments: mostly those of the parameters, in some order */
   let* order =
@@ -1896,7 +1896,7 @@ let two_ways: Gen.t(two_ways) = {
     pick([
       Printf.sprintf("let g : ? = f%s in g%s"),
       Printf.sprintf("let g : ? = f%s in let v : ? = %s in g(v)"),
-      (f, x) => Printf.sprintf("(fun h -> h%s)(f%s)", x, f),
+      (f, x) => Printf.sprintf("(fun h => h%s)(f%s)", x, f),
     ]);
   Gen.return({
     without_labels:
@@ -2109,7 +2109,7 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
     pick([
       Printf.sprintf("(v : %s)", ty),
       Printf.sprintf("(let x : %s = v in x)", ty),
-      Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
+      Printf.sprintf("(fun (x : %s) => x)(v)", ty),
       Printf.sprintf("([v] : [%s])", ty),
     ]);
   let names = List.map(~f=fst);
@@ -2229,15 +2229,15 @@ let plain_program: Gen.t(string) = {
       "(if true then x else " ++ value ++ ")",
       "case x | (p, q) => (q, p) | _ => x end",
       "(let (p, q) = (x, x) in q)",
-      "(fun y -> (y, x))(x)",
+      "(fun y => (y, x))(x)",
       "(x ... (1, 2))",
-      "(fun (y : ?, z) -> z)(1, _)(x)",
+      "(fun (y : ?, z) => z)(1, _)(x)",
     ]);
   let* program =
     pick([
       Printf.sprintf("let x : %s = %s in %s", ty, value, body),
       Printf.sprintf("let x = (%s : %s) in %s", value, ty, body),
-      Printf.sprintf("(fun (x : %s) -> %s)((%s : ?))", ty, body, value),
+      Printf.sprintf("(fun (x : %s) => %s)((%s : ?))", ty, body, value),
       Printf.sprintf("let f : %s -> ? = ? in f", ty),
       Printf.sprintf(
         "case [%s] : [%s] | [x] => %s | _ => 0 end",
@@ -2248,7 +2248,7 @@ let plain_program: Gen.t(string) = {
     ]);
   let* arg = pick(["?", "Int"]);
   Gen.return(
-    Printf.sprintf("type A = ? in (typfun X -> %s)@<%s>", program, arg),
+    Printf.sprintf("type A = ? in (typfun X => %s)@<%s>", program, arg),
   );
 };
 
@@ -2875,17 +2875,17 @@ let tests = (
     holds(
       "An unlabeled value cast to a type with labels shows that it has none",
       () =>
-      soundness("let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)")
+      soundness("let f = fun (x : (a=Int, b=Int)) => x.a in f((1, 2) : ?)")
     ),
     holds("A field an extension may replace has no known type", () =>
       soundness("let x : (?, Int) = (a=1, 2) in ((a=true) ... x).a")
     ),
     holds("A value with a label does not pass as one written with `_`", () =>
-      soundness("let f = fun (x : (_=?, Int)) -> x in f((a=1, 2) : ?)")
+      soundness("let f = fun (x : (_=?, Int)) => x in f((a=1, 2) : ?)")
     ),
     holds("A cast gives no tuple the same label twice", () =>
       soundness(
-        "let f = fun (x : (a=Int, ?)) -> (a=1) ... x in f((1, a=1) : ?)",
+        "let f = fun (x : (a=Int, ?)) => (a=1) ... x in f((1, a=1) : ?)",
       )
     ),
     holds("An entry of type (?) takes no label", () =>
@@ -2898,13 +2898,13 @@ let tests = (
     ),
     holds("An entry whose type is a variable takes no label at ?", () =>
       soundness(
-        "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
+        "let f = typfun A => fun (x : (A, Int)) => if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
       )
     ),
     /* 2782/F93: these showed `_=` */
     holds("A type variable applied to ? shows no _", () =>
       plainness(
-        "let id = typfun A -> fun (x : (A, Int)) -> x in id@<?>((3, 4))",
+        "let id = typfun A => fun (x : (A, Int)) => x in id@<?>((3, 4))",
       )
     ),
     holds("An alias of ? shows no _", () =>
@@ -3001,13 +3001,13 @@ let tests = (
     holds("A function is put into a tuple of a recursive type", () =>
       gives_the_same(
         "1",
-        "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) -> 1) in (f : R).a(f)",
+        "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) => 1) in (f : R).a(f)",
       )
     ),
     holds("Also for a match", () =>
       gives_the_same(
         "1",
-        "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) -> 1) in let x = (f : R) in case x | (a=g) => g(x) end",
+        "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) => 1) in let x = (f : R) in case x | (a=g) => g(x) end",
       )
     ),
     /* 2782/F116: a second recursive type, or its unrolling, changed that */
@@ -3020,7 +3020,7 @@ let tests = (
     casts_after_recursive_type(
       "But by no other cast that follows, all of them",
       `Slow,
-      ~values=["1", "(fun (r : ?) -> 1)"],
+      ~values=["1", "(fun (r : ?) => 1)"],
       ~types=[
         "R",
         "S",
@@ -3039,7 +3039,7 @@ let tests = (
         ~f=e => {
           let src =
             Printf.sprintf(
-              "type R = (a=(?, R)) in let f = fun (_ : Int) -> ((a=(1, ?)) : R) in let (b, _) = (((%s : R) : (a=(Bool, ?))).a) in b",
+              "type R = (a=(?, R)) in let f = fun (_ : Int) => ((a=(1, ?)) : R) in let (b, _) = (((%s : R) : (a=(Bool, ?))).a) in b",
               e,
             );
           switch (result(src)) {
@@ -3056,39 +3056,39 @@ let tests = (
     holds("Nor does it change what fits", () =>
       gives_the_same(
         "1",
-        "type R = (a=(?, R)) in let f = fun (_ : Int) -> ((a=(1, ?)) : R) in let (b, _) = (((f(0) : R) : (a=(Int, ?))).a) in b",
+        "type R = (a=(?, R)) in let f = fun (_ : Int) => ((a=(1, ?)) : R) in let (b, _) = (((f(0) : R) : (a=(Int, ?))).a) in b",
       )
     ),
     /* 2782/F110: these were stuck, and the last gave 0 */
     /* 2782/F80 */
     holds("Arguments left keep their labels", () =>
       gives_the_same(
-        "let f = fun (a=x : Int, b=y : Int) -> x - y in f(_, _)(b=3, a=10)",
-        "let f = fun (a=x : Int, b=y : Int) -> x - y in f(b=3, a=10)",
+        "let f = fun (a=x : Int, b=y : Int) => x - y in f(_, _)(b=3, a=10)",
+        "let f = fun (a=x : Int, b=y : Int) => x - y in f(b=3, a=10)",
       )
     ),
     holds("Also where the function's type is unknown", () =>
       gives_the_same(
-        "let f : ? = fun (a=x : Int, b=y : Int) -> x - y in f(_, _)(b=3, a=10)",
-        "let f : ? = fun (a=x : Int, b=y : Int) -> x - y in f(b=3, a=10)",
+        "let f : ? = fun (a=x : Int, b=y : Int) => x - y in f(_, _)(b=3, a=10)",
+        "let f : ? = fun (a=x : Int, b=y : Int) => x - y in f(b=3, a=10)",
       )
     ),
     holds("They go where a deferral has their label", () =>
       gives_the_same(
-        "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(c=_, 2, _)(c=1, 3)",
-        "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(c=1, 2, 3)",
+        "let f = fun (a=x : Int, b=y : Int, c=z : Int) => (x, y, z) in f(c=_, 2, _)(c=1, 3)",
+        "let f = fun (a=x : Int, b=y : Int, c=z : Int) => (x, y, z) in f(c=1, 2, 3)",
       )
     ),
     holds("Also beside one written with `_`, which another goes before", () =>
       gives_the_same(
-        "let f = fun (t : (b=?, a=?, ?)) -> t in f(b=_, _=_, _)(1, 2, true)",
-        "let f = fun (t : (b=?, a=?, ?)) -> t in f(b=1, _=2, true)",
+        "let f = fun (t : (b=?, a=?, ?)) => t in f(b=_, _=_, _)(1, 2, true)",
+        "let f = fun (t : (b=?, a=?, ?)) => t in f(b=1, _=2, true)",
       )
     ),
     holds("And keep their `_`", () =>
       gives_the_same(
-        "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_, _)(_=1, 2)",
-        "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_=1, 2)",
+        "let f = fun (t : (?, ?)) => case t | (a=u, b=v) => u | _ => 0 end in f(_, _)(_=1, 2)",
+        "let f = fun (t : (?, ?)) => case t | (a=u, b=v) => u | _ => 0 end in f(_=1, 2)",
       )
     ),
     test_case(
@@ -3127,7 +3127,7 @@ let tests = (
     holds("The label of a value is not taken for the parameter's", () =>
       gives_the_same(
         "7",
-        "let f = fun (a=x : (a=Int), b=y : Int) -> x.a - y in let v = (a=10) in f(_, 3)((a=v))",
+        "let f = fun (a=x : (a=Int), b=y : Int) => x.a - y in let v = (a=10) in f(_, 3)((a=v))",
       )
     ),
     /* 2782/F122: the exception to soundness, by the smallest program first */
@@ -3136,7 +3136,7 @@ let tests = (
       "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
     ),
     holds("A function that another calls shows the labels it asks for", () =>
-      switch (result("map([(1, 2)], fun (a=x : Int, b=y : Int) -> x)")) {
+      switch (result("map([(1, 2)], fun (a=x : Int, b=y : Int) => x)")) {
       | Some(v) when shows_why(v) => Holds
       | Some(v) => Fails(show(v))
       | None => Fails("has errors")
@@ -3147,9 +3147,9 @@ let tests = (
       "A value of unknown type is cast to what an alias stands for", `Quick, () =>
       List.iter(
         [
-          "type S = +A(T) in let mk = fun x -> A(x) in case mk((a=1, b=2)) | A(t) => t.a end",
+          "type S = +A(T) in let mk = fun x => A(x) in case mk((a=1, b=2)) | A(t) => t.a end",
           "type S = +A(T) in let v : ? = (a=1, b=2) in case A(v) | A(t) => t.a end",
-          "type S = +A(T) in case map([(a=1, b=2)], fun x -> A(x)) | [A(t)] => t.a | _ => 0 end",
+          "type S = +A(T) in case map([(a=1, b=2)], fun x => A(x)) | [A(t)] => t.a | _ => 0 end",
           "let v : ? = (a=1, b=2) in module M = {let y : T = v} in M.y.a",
           "let v : ? = (a=1, b=2) in (if true then v else ((3, 4) : T)).a",
         ],
@@ -3167,7 +3167,7 @@ let tests = (
     holds("Also where they are those of an alias", () =>
       switch (
         result(
-          "type P = (a=Int, b=Int) in let f = fun ((a=x, b=y) : P) -> x in let g : ? = f in g((1, 2))",
+          "type P = (a=Int, b=Int) in let f = fun ((a=x, b=y) : P) => x in let g : ? = f in g((1, 2))",
         )
       ) {
       | Some(v) when shows_why(v) => Holds
@@ -3178,7 +3178,7 @@ let tests = (
     holds("A single value is put into the tuple of its label there", () =>
       gives_the_same(
         "(7, 17)",
-        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in let call = fun h -> (h(10), h(20)) in call(g)",
+        "let sub = fun (a=x : Int, b=y : Int) => x - y in let g = sub(_, 3) in let call = fun h => (h(10), h(20)) in call(g)",
       )
     ),
     /* 2782/F128, F132, F135, F138, F139 */
@@ -3187,27 +3187,27 @@ let tests = (
       List.iter(
         [
           (
-            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(_, 2, _)(c=1, 3)",
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) => (x, y, z) in f(_, 2, _)(c=1, 3)",
             "(3, 2, 1)",
           ),
           (
-            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in let g = f(_, 2, _) in g(c=1, 3)",
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) => (x, y, z) in let g = f(_, 2, _) in g(c=1, 3)",
             "(3, 2, 1)",
           ),
           (
-            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(_, b=_, _)(1, b=2, c=3)",
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) => (x, y, z) in f(_, b=_, _)(1, b=2, c=3)",
             "(1, 2, 3)",
           ),
           (
-            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(c=_, _, _)(c=3, b=2, a=1)",
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) => (x, y, z) in f(c=_, _, _)(c=3, b=2, a=1)",
             "(1, 2, 3)",
           ),
           (
-            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in let g : (Int, Int) -> (Int, Int, Int) = f(c=_, 2, _) in g(3, 1)",
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) => (x, y, z) in let g : (Int, Int) -> (Int, Int, Int) = f(c=_, 2, _) in g(3, 1)",
             "(2, 1, 3)",
           ),
           (
-            "let f = fun (a=x : Int, y : Int, z : Int) -> x*100+y*10+z in f(_=_, _, _)(1, 2, 3)",
+            "let f = fun (a=x : Int, y : Int, z : Int) => x*100+y*10+z in f(_=_, _, _)(1, 2, 3)",
             "213",
           ),
           (
@@ -3219,23 +3219,23 @@ let tests = (
             "true",
           ),
           (
-            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : (Int, Int) -> Int = sub(_, _) in g(_=10, _=3)",
+            "let sub = fun (a=x : Int, b=y : Int) => x - y in let g : (Int, Int) -> Int = sub(_, _) in g(_=10, _=3)",
             "7",
           ),
           (
-            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : (Int, Int) -> Int = sub(b=_, a=_) in g(_=10, _=3)",
+            "let sub = fun (a=x : Int, b=y : Int) => x - y in let g : (Int, Int) -> Int = sub(b=_, a=_) in g(_=10, _=3)",
             "-7",
           ),
           (
-            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let call = fun (g : (Int, Int) -> Int) -> g(_=10, _=3) in call(sub(_, _))",
+            "let sub = fun (a=x : Int, b=y : Int) => x - y in let call = fun (g : (Int, Int) -> Int) => g(_=10, _=3) in call(sub(_, _))",
             "7",
           ),
           (
-            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in map([10, 20], g)",
+            "let sub = fun (a=x : Int, b=y : Int) => x - y in let g = sub(_, 3) in map([10, 20], g)",
             "[7, 17]",
           ),
           (
-            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub(_, 3) in let h : ? -> Int = g in h(10)",
+            "let sub = fun (a=x : Int, b=y : Int) => x - y in let g : ? = sub(_, 3) in let h : ? -> Int = g in h(10)",
             "7",
           ),
         ],
@@ -3276,12 +3276,12 @@ let tests = (
       "What asks for no labels, or for some further in, shows it", `Quick, () =>
       List.iter(
         [
-          "let f = fun (x : Int, y : Int) -> x - y in let v : ? = (a=10, b=3) in f(v)",
+          "let f = fun (x : Int, y : Int) => x - y in let v : ? = (a=10, b=3) in f(v)",
           "let v : ? = (a=10, b=3) in let (x : Int, y : Int) = v in x - y",
-          "let f = fun ((a=x : Int, b=y : Int), z : Int) -> x - y + z in let v : ? = ((10, 3), 1) in f(v)",
+          "let f = fun ((a=x : Int, b=y : Int), z : Int) => x - y + z in let v : ? = ((10, 3), 1) in f(v)",
           "let v : ? = ((10, 3), 1) in let ((a=x : Int, b=y : Int), z : Int) = v in x - y + z",
           "let v : ? = [(a=1, b=2)] in let l : [(Int, Int)] = v in l",
-          "let v : ? = fun x -> (a=1, b=2) in let f : Int -> (Int, Int) = v in f(1)",
+          "let v : ? = fun x => (a=1, b=2) in let f : Int -> (Int, Int) = v in f(1)",
         ],
         ~f=src =>
         switch (result(src)) {
@@ -3293,7 +3293,7 @@ let tests = (
     ),
     holds("A function shows the label, whatever its type became", () =>
       soundness(
-        "let f : (a=Int, ?) -> Int = fun (a=_, b=x : Int) -> x in f(a=1, c=2)",
+        "let f : (a=Int, ?) -> Int = fun (a=_, b=x : Int) => x in f(a=1, c=2)",
       )
     ),
     stops(
@@ -3310,40 +3310,40 @@ let tests = (
     ),
     holds("And those that a function asks for", () =>
       soundness(
-        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let twice = fun p -> 2 * sub(p) in twice((10, 3))",
+        "let sub = fun (a=x : Int, b=y : Int) => x - y in let twice = fun p => 2 * sub(p) in twice((10, 3))",
       )
     ),
     holds("Also in an order that the type would have told", () =>
       soundness(
-        "let x : ? = (b=1, a=2, 3) in let f = fun (a=p, b=q, r) -> p in f(x)",
+        "let x : ? = (b=1, a=2, 3) in let f = fun (a=p, b=q, r) => p in f(x)",
       )
     ),
     holds("And a `_` that it asks for", () =>
-      soundness("let x : ? = (_=1, b=2) in let f = fun (p, _=q) -> p in f(x)")
+      soundness("let x : ? = (_=1, b=2) in let f = fun (p, _=q) => p in f(x)")
     ),
     /* The programs of the review that had F115 taken out again: one did not
        end, one gave a value for `: ?` alone, and in the others the value was
        cast to what a rule asked that was not for it. */
     stops(
       "A function cast to another field stops at its own",
-      "let f = fun (a=_) -> 0 in ((f : ?) : (b=?) -> Int)((b=1))",
+      "let f = fun (a=_) => 0 in ((f : ?) : (b=?) -> Int)((b=1))",
     ),
     waits(
       "A field that is used is not found in it either",
-      "let v : ? = (b=2) in let f = fun (a=y : Int) -> y in f(v)",
+      "let v : ? = (b=2) in let f = fun (a=y : Int) => y in f(v)",
     ),
     /* its cast shows why */
     waits(
       "A value of another label is not put into a parameter's field",
-      "let v : ? = (b=2) in let f = fun (a=(_ : Int)) -> 42 in f(v)",
+      "let v : ? = (b=2) in let f = fun (a=(_ : Int)) => 42 in f(v)",
     ),
     waits(
       "Nor if the function is ascribed `?`",
-      "let v : ? = (b=2) in let f = fun (a=(_ : Int)) -> 42 in (f : ?)(v)",
+      "let v : ? = (b=2) in let f = fun (a=(_ : Int)) => 42 in (f : ?)(v)",
     ),
     waits(
       "Nor where the field is used",
-      "let v : ? = (b=2) in let f = fun (a=y : Int) -> y in (f : ?)(v)",
+      "let v : ? = (b=2) in let f = fun (a=y : Int) => y in (f : ?)(v)",
     ),
     stops(
       "A case whose rules ascribe other labels",
@@ -3453,7 +3453,7 @@ let tests = (
        of the hole */
     waits(
       "A cast waits while a hole could be the label it gives",
-      "let f = fun (x : (a=Int, ?)) -> x.a in f((1, ?=2) : ?)",
+      "let f = fun (x : (a=Int, ?)) => x.a in f((1, ?=2) : ?)",
     ),
     waits(
       "Statics gives no label that a hole could be",
@@ -3465,7 +3465,7 @@ let tests = (
     ),
     waits(
       "Two casts do not give a label that one of them waits for",
-      "let f = fun (x : (?=?)) -> (x : (a=?)).a in f((a=1) : ?)",
+      "let f = fun (x : (?=?)) => (x : (a=?)).a in f((a=1) : ?)",
     ),
     /* A constructor says what labels its sum type has, also where it has none of
        them itself. */
@@ -3554,7 +3554,7 @@ let tests = (
     test_case("Two casts that wait for one hole are one cast", `Quick, () =>
       switch (
         result(
-          "type H = (?=Int) in let f = fun (x : H ... (_=Int, Bool)) -> (x : (H ... (Int, Bool))) in f((a=1, 2, true) : ?)",
+          "type H = (?=Int) in let f = fun (x : H ... (_=Int, Bool)) => (x : (H ... (Int, Bool))) in f((a=1, 2, true) : ?)",
         )
       ) {
       | None => fail("the program has marks")
@@ -3573,7 +3573,7 @@ let tests = (
     ),
     filling_fault(
       "a label filled in a fixpoint pattern can stop a cast",
-      "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
+      "let x : (b=?, ?) = fix (p0, ?=p1) => ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
     filling_fault(
       "equality with a constructor whose argument gains a label",
@@ -3650,9 +3650,9 @@ let tests = (
       List.iter(
         [
           "type T = (a=Int, b=[T]) in type U = + Box(T) in let v : ? = (1, []) in Box(v)",
-          "type U = + Box(poly a -> (x=Int, y=Int)) in let v : ? = typfun a -> (1, 2) in case Box(v) | Box(f) => f@<Int> end",
+          "type U = + Box(poly a -> (x=Int, y=Int)) in let v : ? = typfun a => (1, 2) in case Box(v) | Box(f) => f@<Int> end",
           "type U = + Box(+ Some((a=Int, b=Int))) in let v : ? = Some((1, 2)) in Box(v)",
-          "let v : ? = Some((1, 2)) in type S = + Some((a=Int, b=Int)) in let f = fun (Some(a=p : Int, b=q : Int)) -> p in f(v)",
+          "let v : ? = Some((1, 2)) in type S = + Some((a=Int, b=Int)) in let f = fun (Some(a=p : Int, b=q : Int)) => p in f(v)",
         ],
         ~f=src =>
         switch (result(src)) {
@@ -3738,13 +3738,13 @@ let tests = (
     holds("A cast at a call gives the labels asked for further in", () =>
       gives_the_same(
         "1",
-        "let f = fun (a=(b=x : Int)) -> x in case map([(b=1)], f) | [x] => x | _ => 0 end",
+        "let f = fun (a=(b=x : Int)) => x in case map([(b=1)], f) | [x] => x | _ => 0 end",
       )
     ),
     holds("Also in a tuple without labels", () =>
       gives_the_same(
         "3",
-        "let f = fun ((a=x : Int), y : Int) -> x + y in case map([(1, 2)], f) | [x] => x | _ => 0 end",
+        "let f = fun ((a=x : Int), y : Int) => x + y in case map([(1, 2)], f) | [x] => x | _ => 0 end",
       )
     ),
     test_case(
@@ -3776,9 +3776,9 @@ let tests = (
           };
         List.iter(
           [
-            "let f = fun (a=1, b=y : Int) -> y in let g : ? = f in g((a=2, b=3))",
-            "let f = fun (a=1, b=h : (Int -> Int)) -> h(1) in let g : ? = f in g((a=2, b=fun x -> x))",
-            "let f = fun (a=[1]) -> 0 in let g : ? = f in g([2])",
+            "let f = fun (a=1, b=y : Int) => y in let g : ? = f in g((a=2, b=3))",
+            "let f = fun (a=1, b=h : (Int -> Int)) => h(1) in let g : ? = f in g((a=2, b=fun x => x))",
+            "let f = fun (a=[1]) => 0 in let g : ? = f in g([2])",
           ],
           ~f=src => {
             let v = evaluate(snd(statics(parse_exp(src))));
@@ -3794,14 +3794,14 @@ let tests = (
       "A partial application with a label hole waits for the label",
       `Quick,
       () => {
-        let sub = "let sub = fun (a=x : Int, b=y : Int) -> x - y in ";
+        let sub = "let sub = fun (a=x : Int, b=y : Int) => x - y in ";
         List.iter(
           [
-            ("let f = fun (p : (?, ?)) -> p in f(1, ?=_)(2)", ["b"]),
+            ("let f = fun (p : (?, ?)) => p in f(1, ?=_)(2)", ["b"]),
             (sub ++ "sub(a=1, ?=_)(b=2)", ["b"]),
             (sub ++ "sub(a=1, ?=_)(2)", ["b"]),
             (
-              "let f = fun (a=x : Int, ?=y : Int) -> x + y in f(a=1, _)(b=2)",
+              "let f = fun (a=x : Int, ?=y : Int) => x + y in f(a=1, _)(b=2)",
               ["b"],
             ),
             (sub ++ "sub(?=1, _)(a=3)", ["b"]),

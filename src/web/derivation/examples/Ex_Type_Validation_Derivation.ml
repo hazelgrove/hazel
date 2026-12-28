@@ -154,7 +154,7 @@ let exercise : DerivationExercise.spec =
                          Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                          -1)(pinned_stack())(indicated_call())(time())(seq \
                          0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
-                      backup_text = "$delta |- (fun x : A -> x) : A -> A\n";
+                      backup_text = "$delta |- (fun x : A => x) : A -> A\n";
                     };
                   rule = Some T_FunAnn;
                 },

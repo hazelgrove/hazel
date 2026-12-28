@@ -82,17 +82,17 @@ let tests = (
     evaluates_to(
       "the parameter type a function records",
       "2",
-      "type I = Int in type F = I -> I in let f : F = fun x -> x in f(1) + 1",
+      "type I = Int in type F = I -> I in let f : F = fun x => x in f(1) + 1",
     ),
     evaluates_to(
       "the type of a fixpoint",
       "1",
-      "type I = Int in (fix (f : I -> I) -> fun n -> if n < 1 then n else f(n - 1))(3) + 1",
+      "type I = Int in (fix (f : I -> I) => fun n => if n < 1 then n else f(n - 1))(3) + 1",
     ),
     evaluates_to(
       "under a typfun, only its variables are left",
       "4",
-      "type I = Int in let f : poly a -> (a, Option((a, I))) -> I = typfun a -> fun (x, y) -> case (if true then Some((x, 3)) else y) | Some((_, n)) => n + 1 | None => 0 end in f@<Bool>(true, None)",
+      "type I = Int in let f : poly a -> (a, Option((a, I))) -> I = typfun a => fun (x, y) => case (if true then Some((x, 3)) else y) | Some((_, n)) => n + 1 | None => 0 end in f@<Bool>(true, None)",
     ),
     /* The quick run asks this of the reference slides, which
        Test_Statics_ElabTypes elaborates anyway. */

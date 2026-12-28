@@ -320,13 +320,13 @@ let shown_on = (code: string, term: string): string => {
    show here. */
 let unknown_entries = [
   (
-    "let f : (Int, Int) -> Int = ? in fun x -> f(x, ?)",
+    "let f : (Int, Int) -> Int = ? in fun x => f(x, ?)",
     "x, ?",
     "(,)(Int,Int)",
   ),
   /* nested */
   (
-    "let f : ((Int, Int), Int) -> Int = ? in fun x -> f((x, ?), ?)",
+    "let f : ((Int, Int), Int) -> Int = ? in fun x => f((x, ?), ?)",
     "(x, ?), ?",
     "((,),)((Int,Int),Int)",
   ),
@@ -934,7 +934,7 @@ let tests = (
         /* Value-level TypAp arity mismatch reports TypFunApplyArityMismatch */
         let typap_arity_infos =
           infos(
-            "let f : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun _ -> x in f@<Int>",
+            "let f : poly a, b -> a -> b -> a = typfun a, b => fun x => fun _ => x in f@<Int>",
           );
         let typap_arity =
           find(typap_arity_infos, ~f=info =>
@@ -1430,7 +1430,7 @@ let tests = (
           ("(3 : ^^fold(String))", ["Int", "String"]),
           ("(3 : [^^fold(String)])", ["Int", "[", "String", "]"]),
           (
-            "let f : Int -> ^^fold(String) = fun x -> x in f",
+            "let f : Int -> ^^fold(String) = fun x => x in f",
             ["Int", "String"],
           ),
           /* ...and in the position of the type found, which comes first.
@@ -1475,11 +1475,11 @@ let tests = (
           |> Option.map(~f=TPat.rep_id);
         List.iter(
           [
-            "let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in 1",
-            "type b = Int in let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in 1",
-            "let f : poly a -> a -> a = typfun b -> fun x -> (type b = Int in (x : a)) in 1",
-            "let f : poly a -> a -> a = typfun b -> fun x -> (let g = typfun b -> (x : a) in x) in 1",
-            "let f : poly a, b -> a -> b -> a = typfun b, c -> fun (x : a) -> fun y -> x in 1",
+            "let f : poly a -> a -> a = typfun b => fun (x : a) => x in 1",
+            "type b = Int in let f : poly a -> a -> a = typfun b => fun (x : a) => x in 1",
+            "let f : poly a -> a -> a = typfun b => fun x => (type b = Int in (x : a)) in 1",
+            "let f : poly a -> a -> a = typfun b => fun x => (let g = typfun b => (x : a) in x) in 1",
+            "let f : poly a, b -> a -> b -> a = typfun b, c => fun (x : a) => fun y => x in 1",
           ],
           ~f=code => {
             let infos = infos(code);
@@ -1516,7 +1516,7 @@ let tests = (
             "Int",
           ),
           ("let x :¦ Int = 5 in x", "Int"),
-          ("fun v -> case v | (x :¦ Int) => x end", "Int"),
+          ("fun v => case v | (x :¦ Int) => x end", "Int"),
           (
             "let p : (Int, ?) = ? in case p | (q :¦ (Int, Int)) => 1 end",
             "( Int , Int ) consistent with expected type ( Int , ? )",
@@ -1652,57 +1652,57 @@ let tests = (
           [
             (
               "two that a type hides: an annotation's, and a written poly's",
-              "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in h(x¦) in 1 in f",
+              "let f : a -> Int = fun x => let g : poly a -> (a, a -> Int) -> Int = fun (y, h) => type a = Bool in h(x¦) in 1 in f",
               [("a~", Some(0)), ("a~", Some(1))],
             ),
             (
               "one of a definition without an annotation",
-              "let f = fun (x : a) -> type a = Bool in let n : Int = x¦ in n in f",
+              "let f = fun (x : a) => type a = Bool in let n : Int = x¦ in n in f",
               [("a~", Some(0))],
             ),
             (
               "one whose name still means it",
-              "let f : a -> a = fun x -> x¦ in f",
+              "let f : a -> a = fun x => x¦ in f",
               [("a", Some(0))],
             ),
             (
               "beside one that the type binds",
-              "let f : a -> Int = fun x -> let g(y : b) = (x, y) in type a = Bool in type b = Int in let h = g¦ in 1 in f",
+              "let f : a -> Int = fun x => let g(y : b) = (x, y) in type a = Bool in type b = Int in let h = g¦ in 1 in f",
               [("b'", None), ("a~", Some(0)), ("b'", None)],
             ),
             (
               "one that the type binds by a written poly",
-              "let id : poly a -> a -> a = typfun a -> fun x -> x in id¦",
+              "let id : poly a -> a -> a = typfun a => fun x => x in id¦",
               [("a", None), ("a", None), ("a", None)],
             ),
             (
               "one of a written typfun, which is where it is bound",
-              "let id : poly a -> a -> a = typfun a -> fun x -> x¦ in id",
+              "let id : poly a -> a -> a = typfun a => fun x => x¦ in id",
               [("a", Some(3))],
             ),
             (
               "one that a hole of a typfun binds",
-              "let f : poly a -> a -> a = typfun ? -> fun x -> (x¦ : a) in 1",
+              "let f : poly a -> a -> a = typfun ? => fun x => (x¦ : a) in 1",
               [("a", Some(0))],
             ),
             (
               "one that a hole of a typfun binds, hidden",
-              "let f : poly a -> a -> a = typfun ? -> fun x -> let y : a = x in type a = Bool in y¦ in 1",
+              "let f : poly a -> a -> a = typfun ? => fun x => let y : a = x in type a = Bool in y¦ in 1",
               [("a~", Some(0))],
             ),
             (
               "one whose binder has parentheses",
-              "let f : poly (a), (b) -> (a, b) -> Int = fun (x, y) -> y¦ in f",
+              "let f : poly (a), (b) -> (a, b) -> Int = fun (x, y) => y¦ in f",
               [("b", Some(0))],
             ),
             (
               "one whose binder has parentheses, hidden",
-              "let f : poly ((a), b) -> (a, b) -> Int = fun (x, y) -> type a = Bool in x¦ in f",
+              "let f : poly ((a), b) -> (a, b) -> Int = fun (x, y) => type a = Bool in x¦ in f",
               [("a~", Some(0))],
             ),
             (
               "one of a line of a signature",
-              "module M : { let f : a -> Int } = { let f = fun x -> type a = Bool in x¦ } in M",
+              "module M : { let f : a -> Int } = { let f = fun x => type a = Bool in x¦ } in M",
               [("a~", Some(0))],
             ),
             (
@@ -1727,9 +1727,9 @@ let tests = (
       () =>
       List.iter(
         [
-          "((fun x -> x) : (poly a -> a -> a))",
-          "((fun x -> x) : (poly a, b -> a -> a))",
-          "let f : a -> a = fun x -> x in f",
+          "((fun x => x) : (poly a -> a -> a))",
+          "((fun x => x) : (poly a, b -> a -> a))",
+          "let f : a -> a = fun x => x in f",
         ],
         ~f=code =>
         check(
@@ -1745,8 +1745,8 @@ let tests = (
     test_case("a binder is a type parameter whatever it shadows", `Quick, () =>
       List.iter(
         [
-          "type a = Int in typfun a -> ?",
-          "type a = Int in typfun a, b -> ?",
+          "type a = Int in typfun a => ?",
+          "type a = Int in typfun a, b => ?",
           "type a = Int in let f : poly a -> a = ? in f",
           "type a = Int in type T(a) = a in ?",
         ],
@@ -1938,7 +1938,7 @@ let tests = (
           check(list(mark), src, [TPatNotAVar(err)], marks(src));
         shows(NotAParameter, "type T(1) = Int in ?");
         shows(NotAParameter, "let x : poly 1 -> Int = ? in x");
-        shows(NotAParameter, "typfun 1 -> 2");
+        shows(NotAParameter, "typfun 1 => 2");
         shows(NotCapitalized, "type 1 = Int in ?");
       },
     ),
@@ -2135,7 +2135,7 @@ let tests = (
               ["Bool", "Int", "(", "a", "=", "Int", ")", "a"],
             ),
             (
-              "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
+              "let f : (a=Int) -> Int = fun (a : Int) => a in f((a=1))",
               ["Int", "(", "a", "=", "Int", ")", "a"],
             ),
             /* Every label missing around a literal with one of its own */
@@ -2152,15 +2152,15 @@ let tests = (
               words("( c = Int ) ( a = ( b = ( d = ( c = Int ) ) ) ) a b d"),
             ),
             (
-              "(fun (c=1) -> 1) : (a=(c=Int)) -> Int",
+              "(fun (c=1) => 1) : (a=(c=Int)) -> Int",
               words("( c = Int ) ( a = ( c = Int ) ) a"),
             ),
             (
-              "(fun (c=1) -> 1) : (a=(b=(c=Int))) -> Int",
+              "(fun (c=1) => 1) : (a=(b=(c=Int))) -> Int",
               words("( c = Int ) ( a = ( b = ( c = Int ) ) ) a b"),
             ),
             (
-              "(fun (c=1) -> 1) : (a=(b=(d=(c=Int)))) -> Int",
+              "(fun (c=1) => 1) : (a=(b=(d=(c=Int)))) -> Int",
               words("( c = Int ) ( a = ( b = ( d = ( c = Int ) ) ) ) a b d"),
             ),
           ],

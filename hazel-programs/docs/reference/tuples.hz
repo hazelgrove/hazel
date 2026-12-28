@@ -38,7 +38,7 @@ let bob : Person = (age=25, favorite_color="Red", "Bob") in
 let (bobs_name, age=bobs_age, favorite_color=bobs_favorite_color) = bob in
 
 # As Labeled Function Arguments #
-let make_person = fun name=n, age=a -> (n, age=a, favorite_color="red") in
+let make_person = fun name=n, age=a => (n, age=a, favorite_color="red") in
 let consistent_variable_arg = (name="Valid", age=1) in
 let more_people : [Person] = [
   make_person("Bob", 25),                # Labels Elided #
@@ -61,11 +61,11 @@ let eve_of_age : Int -> Person = make_person(name="Eve", age=_) in
 let eves : [Person] = map([30, 31], eve_of_age) in
 
 # Labeled args can also be inferred from the type signature #
-let make_name : (first=String, last=String) -> String = fun f, b -> f ++ " " ++ b in
+let make_name : (first=String, last=String) -> String = fun f, b => f ++ " " ++ b in
 test string_compare(make_name(first="Hay", last="Zul"), "Hay Zul") == Eq end;
 
 # Args can also be used like a tuple and projected #
-let make_name : (first=String, last=String) -> String = fun args -> args.first ++ " " ++ args.last in  
+let make_name : (first=String, last=String) -> String = fun args => args.first ++ " " ++ args.last in  
 
 # Projection over Lists of Labeled Tuples #
 let people : [(name=String, age=Int)] = [

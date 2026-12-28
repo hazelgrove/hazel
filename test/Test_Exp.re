@@ -148,7 +148,7 @@ let tests = (
         let e =
           switch (
             Haz3lcore.Parser.to_term(
-              "(a=(fun x -> x, fun y -> y), b=1).a",
+              "(a=(fun x => x, fun y => y), b=1).a",
               ~root=Exp,
             )
           ) {

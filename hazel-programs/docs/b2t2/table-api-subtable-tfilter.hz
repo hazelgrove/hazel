@@ -24,9 +24,9 @@ let ensures = [
   (enforced=("static"), "schema(t2) is equal to schema(t1)")
 ] in
 let tfilter =
-  typfun r ->
-    fun (t : [r], f : r -> Bool) -> filter(t, f) : [r] in
+  typfun r =>
+    fun (t : [r], f : r -> Bool) => filter(t, f) : [r] in
 test
-  tfilter@<GradebookEntry>(gradebook, fun s -> string_length(s.name) > 3)
+  tfilter@<GradebookEntry>(gradebook, fun s => string_length(s.name) > 3)
   == [("Alice", 17, 6, 8, 88, 8, 7, 85)]
   : [GradebookEntry] end

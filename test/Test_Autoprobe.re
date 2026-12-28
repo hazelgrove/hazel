@@ -341,8 +341,8 @@ let step_into_tests = [
   step_into(
     ~name="fun literal: resolves Fun def body, no sugar param anchor",
     ~fn="f",
-    ~program="let f = fun (x: Int, y: Int) -> x + y in f(1, 2)",
-    ~body="fun (x: Int, y: Int) -> x + y",
+    ~program="let f = fun (x: Int, y: Int) => x + y in f(1, 2)",
+    ~body="fun (x: Int, y: Int) => x + y",
     ~param="<none>",
   ),
 ];
@@ -415,19 +415,19 @@ let called_definition_tests = [
   ),
   called_definition(
     ~name="a function that is quantified implicitly",
-    ~program="let id : a -> a = fun x -> x in id@<Int>(1)",
-    ~definitions=["fun x -> x"],
+    ~program="let id : a -> a = fun x => x in id@<Int>(1)",
+    ~definitions=["fun x => x"],
   ),
   called_definition(
     ~name="a recursive function that is quantified implicitly",
     ~program=
-      "let last : [a] -> Int = fun x -> case x | [] => 0 | h :: t => last@<a>(t) end in last@<Int>([1])",
-    ~definitions=["fun x -> case x | [] => 0 | h :: t => last@<a>(t) end"],
+      "let last : [a] -> Int = fun x => case x | [] => 0 | h :: t => last@<a>(t) end in last@<Int>([1])",
+    ~definitions=["fun x => case x | [] => 0 | h :: t => last@<a>(t) end"],
   ),
   called_definition(
     ~name="a written typfun and what is in it",
-    ~program="let id = typfun a -> fun (x : a) -> x in id@<Int>(1)",
-    ~definitions=["fun (x : a) -> x", "typfun a -> fun (x : a) -> x"],
+    ~program="let id = typfun a => fun (x : a) => x in id@<Int>(1)",
+    ~definitions=["fun (x : a) => x", "typfun a => fun (x : a) => x"],
   ),
 ];
 
@@ -477,17 +477,17 @@ let all_mode_tests = [
   ),
   all(
     ~name="sequence: each component, function body not the fun value",
-    ~input="let f = fun x -> x + 1 in\nf(1);\nf(2)",
+    ~input="let f = fun x => x + 1 in\nf(1);\nf(2)",
     ~probed=["x + 1", "f(1)", "f(2)"],
   ),
   all(
     ~name="a function that is quantified implicitly: its body, too",
-    ~input="let f = fun (x : a) -> x in\nlet g : a -> a = fun x -> x in\n1",
+    ~input="let f = fun (x : a) => x in\nlet g : a -> a = fun x => x in\n1",
     ~probed=["x", "x", "1"],
   ),
   all(
     ~name="a function with a written typfun: its body, too",
-    ~input="let f = typfun a -> fun (x : a) -> x in\n1",
+    ~input="let f = typfun a => fun (x : a) => x in\n1",
     ~probed=["x", "1"],
   ),
   all(

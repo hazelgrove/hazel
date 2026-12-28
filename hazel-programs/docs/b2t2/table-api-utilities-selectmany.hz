@@ -30,19 +30,19 @@ let select_many
   poly r2 ->
     poly r3 ->
       ([r1], (r1, Int) -> [r2], (r1, r2) -> r3) -> [r3] =
-  typfun r1 ->
-    typfun r2 ->
-      typfun r3 ->
+  typfun r1 =>
+    typfun r2 =>
+      typfun r3 =>
         fun (
           t1 : [r1],
           project : ((r1, Int) -> [r2]),
           result : ((r1, r2) -> r3)
-        ) ->
+        ) =>
           enumerate(t1)
           |> flat_map(
             _,
-            fun (i, r) : (Int, r1) ->
-              map(project(r,i), fun r2 : r2 -> result(r, r2))
+            fun (i, r) : (Int, r1) =>
+              map(project(r,i), fun r2 : r2 => result(r, r2))
           ) in
 test
   select_many@<GradebookEntry>@<GradebookEntry>@<(midterm= Int)>(
@@ -50,10 +50,10 @@ test
     fun (
       r,
       i
-    ) ->
+    ) =>
       if i == 0
       then [r]
       else if i == 1 then [r, r] else [r, r, r],
-    fun (r1, r2) -> (midterm= r2.midterm)
+    fun (r1, r2) => (midterm= r2.midterm)
   )
   == [77, 88, 88, 84, 84, 84] : [(midterm= Int)] end

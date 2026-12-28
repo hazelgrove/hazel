@@ -137,7 +137,7 @@ let exercise : Exercise.t =
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
                "let fib: Int -> Int =\n\
-               \  fun x ->\n\
+               \  fun x =>\n\
                \    if x < 2 then 1\n\
                \    else fib(x - 1) + fib(x - 2)\n\
                 in \194\191\n";
@@ -208,7 +208,7 @@ let exercise : Exercise.t =
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
-               "let fib : Int -> Int =\n  fun n ->\194\191\nin \194\191\n";
+               "let fib : Int -> Int =\n  fun n =>\194\191\nin \194\191\n";
            };
          hidden_bugs =
            [
@@ -369,7 +369,7 @@ let exercise : Exercise.t =
                       0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
                      "let fib: Int -> Int =\n\
-                     \  fun x ->\n\
+                     \  fun x =>\n\
                      \    if x < 1 then 0\n\
                      \    else if x < 2 then 1\n\
                      \    else fib(x - 1) + fib(x - 2)\n\
@@ -503,7 +503,7 @@ let exercise : Exercise.t =
                       0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
                      "let fib: Int -> Int =\n\
-                     \  fun x ->\n\
+                     \  fun x =>\n\
                      \    if x < 2 then 1\n\
                      \    else fib(x - 2) + fib(x - 2)\n\
                       in \194\191\n";

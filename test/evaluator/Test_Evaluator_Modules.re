@@ -59,7 +59,7 @@ let test_module_with_function =
   test_case("Module with function binding", `Quick, () => {
     parse_and_evaluate_test(
       "11",
-      {|{ let f = fun x -> x + 1; let result = f(10) }.result|},
+      {|{ let f = fun x => x + 1; let result = f(10) }.result|},
     )
   });
 

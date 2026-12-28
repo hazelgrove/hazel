@@ -410,13 +410,13 @@ let typed_regressions = (
        hole; the spaces around it must be recorded once, not on both (#3354) */
     typed_case("projected string at typ", "1 : ^^text(\"a\")"),
     typed_case("projected number at typ, spaced", "1 : [ ^^fold(2) ]"),
-    typed_case("projected sum at pat", "fun ^^fold(1 + 2) -> 3"),
+    typed_case("projected sum at pat", "fun ^^fold(1 + 2) => 3"),
     typed_case("if at typ", "1 : if a then b else c"),
     typed_case("case at typ", "1 : case x | y => z end"),
-    typed_case("if at pat", "fun if a then b else c -> 1"),
+    typed_case("if at pat", "fun if a then b else c => 1"),
     typed_case(
       "a list of three type parameters that is a hole",
-      "typfun (B w(x, ?, y)) -> z",
+      "typfun (B w(x, ?, y)) => z",
     ),
     typed_case(
       "rules in the pattern of a rule",

@@ -429,29 +429,29 @@ let fun_tests = [
   ind(
     ~name="Fun: before fun keyword",
     ~input={|¦fun x => x|},
-    ~indicated="fun x -> [R,S]",
+    ~indicated="fun x => [R,S]",
   ),
   ind(
     ~name="Fun: before pattern (after space)",
-    ~input={|fun ¦x -> x|},
+    ~input={|fun ¦x => x|},
     ~indicated="x [R,S]",
   ),
   ind(
     ~name="Fun: after pattern",
-    ~input={|fun x¦ -> x|},
+    ~input={|fun x¦ => x|},
     ~indicated="x [L,S]",
   ),
   ind(
     ~name="Fun: after arrow",
-    ~input={|fun x ->¦ x|},
-    ~indicated="fun x -> [L,S]",
+    ~input={|fun x =>¦ x|},
+    ~indicated="fun x => [L,S]",
   ),
   ind(
     ~name="Fun: before body (after space)",
-    ~input={|fun x -> ¦x|},
+    ~input={|fun x => ¦x|},
     ~indicated="x [R,S]",
   ),
-  ind(~name="Fun: after body", ~input={|fun x -> x¦|}, ~indicated="x [L,S]"),
+  ind(~name="Fun: after body", ~input={|fun x => x¦|}, ~indicated="x [L,S]"),
 ];
 
 let if_tests = [
@@ -754,17 +754,17 @@ let complex_tests = [
   /* --- let f = fun x => x + 1 in f(2) --- */
   ind(
     ~name="Complex: before let",
-    ~input={|¦let f = fun x -> x + 1 in f(2)|},
-    ~indicated="let f = fun x -> x + 1 in [R,S]",
+    ~input={|¦let f = fun x => x + 1 in f(2)|},
+    ~indicated="let f = fun x => x + 1 in [R,S]",
   ),
   ind(
     ~name="Complex: function body operand",
-    ~input={|let f = fun x -> x¦ + 1 in f(2)|},
+    ~input={|let f = fun x => x¦ + 1 in f(2)|},
     ~indicated="x [L,S]",
   ),
   ind(
     ~name="Complex: app arg (inward: child over parent)",
-    ~input={|let f = fun x -> x + 1 in f(¦2)|},
+    ~input={|let f = fun x => x + 1 in f(¦2)|},
     ~indicated="2 [R,S]",
   ),
   /* --- Nested lets --- */
@@ -888,7 +888,7 @@ let inward_bias_tests = [
   ),
   ind(
     ~name="Fun before pattern: in child, indicates pattern",
-    ~input={|fun ¦x -> x|},
+    ~input={|fun ¦x => x|},
     ~indicated="x [R,S]",
   ),
   ind(
@@ -1218,12 +1218,12 @@ let walks = [
   ("(a=n)", ["|....|  (a=n)", ".||...  a", "...||.  n", "nowhere: ="]),
   ("n<m", ["||..  n", "..||  m", "nowhere: <"]),
   ("s++t", ["||...  s", "..|..  s++t", "...||  t"]),
-  ("fun x->x", ["||||..|..  fun x->x", "....||.||  x"]),
+  ("fun x=>x", ["||||..|..  fun x=>x", "....||.||  x"]),
   (
-    "(fun x:Int->x)",
+    "(fun x:Int=>x)",
     [
-      "|.............|  (fun x:Int->x)",
-      ".||||......|...  fun x:Int->x",
+      "|.............|  (fun x:Int=>x)",
+      ".||||......|...  fun x:Int=>x",
       ".....||.....||.  x",
       ".......||||....  Int",
       "nowhere: :",

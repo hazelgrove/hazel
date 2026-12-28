@@ -197,13 +197,13 @@ let doc_fingerprint = (src: string): string => {
    exercise a doc form the refactor touches. Hand-written because
    AST.gen_exp_sized cannot produce Asc, SInt/Nat, module forms or pipelines. */
 let corpus = [
-  ("fun-var", "fun x -> x"),
-  ("fun-parens-var", "fun (x) -> x"),
-  ("fun-tuple2", "fun (a, b) -> a"),
-  ("fun-tuple3", "fun (a, b, c) -> a"),
-  ("fun-cons", "fun h::t -> h"),
-  ("fun-intlit", "fun 1 -> 2"),
-  ("fun-wild", "fun _ -> 3"),
+  ("fun-var", "fun x => x"),
+  ("fun-parens-var", "fun (x) => x"),
+  ("fun-tuple2", "fun (a, b) => a"),
+  ("fun-tuple3", "fun (a, b, c) => a"),
+  ("fun-cons", "fun h::t => h"),
+  ("fun-intlit", "fun 1 => 2"),
+  ("fun-wild", "fun _ => 3"),
   ("let-var", "let x = 1 in x"),
   ("let-tuple2", "let (a, b) = (1, 2) in a"),
   ("let-cons", "let h::t = [1] in h"),
@@ -214,17 +214,17 @@ let corpus = [
   ("listlit", "[1, 2]"),
   ("tuple2", "(1, 2)"),
   ("arrow3", "let f : Int -> Bool -> Int = f in f"),
-  ("pipeline", "1 |> fun x -> x"),
+  ("pipeline", "1 |> fun x => x"),
   ("test", "test true end"),
   ("seq", "1; 2"),
   /* Bypass shapes: an annotated pattern diverges between the specific and
      fallback forms the same way a parenthesized one does. */
-  ("fun-annot-pat", "fun x : Int -> x"),
+  ("fun-annot-pat", "fun x : Int => x"),
   ("let-annot-pat", "let x : Int = 1 in x"),
   /* Application patterns — reaches AppPat.funaps/conaps. */
   ("ap-pat", "let f(x) = x * 2 in f(3)"),
   /* Type abstractions — reaches TypFunctionExp. */
-  ("typfun", "typfun a -> fun x : a -> x"),
+  ("typfun", "typfun a => fun x : a => x"),
   /* Parameterized types, type functions, multi-binder poly and type
      application — reach ParamTyAliasExp, ParamTPat, TypAbsTyp,
      TypParamApTyp, TypArgsTyp, PolyTyp, TupleTPat and TypFunApExp. */
@@ -241,10 +241,10 @@ let corpus = [
   ),
   (
     "poly2",
-    "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+    "let f : poly a, b -> (a, b) -> a = typfun a, b => fun (x, _) => x in f@<Int, Bool>",
   ),
   /* Labeled tuple pattern — reaches FunctionExp.functions_tuplabel. */
-  ("fun-tuplabel", "fun (x=y) -> y"),
+  ("fun-tuplabel", "fun (x=y) => y"),
   /* Two-level cons pattern — reaches ListPat.cons2. */
   ("cons2-pat", "let a::b::c = [1, 2] in a"),
   ("tuple3", "(1, 2, 3)"),
@@ -252,7 +252,7 @@ let corpus = [
   ("power", "2 ** 4"),
   /* Partial application — its doc links a synthesized id that is not a real
      term, which shows up as <unmapped>. */
-  ("deferred-ap", "let plus = fun (x, y) -> x + y in plus(1, _)"),
+  ("deferred-ap", "let plus = fun (x, y) => x + y in plus(1, _)"),
   /* These reach forms whose coloring function is named differently from the
      form itself, where a dropped ~colorings argument regresses silently. */
   ("tuplabel-exp", "(x=1)"),
@@ -754,7 +754,7 @@ let type_name_cases =
     [
       ("type T = Int in let x : T = 1 in x", alias_texts),
       ("type T = + A + B(T) in let x : T = A in x", alias_texts),
-      ("typfun a -> fun x : a -> x", variable_texts),
+      ("typfun a => fun x : a => x", variable_texts),
       ("let x : poly a -> a = ? in x", variable_texts),
       ("let x : rec a -> [a] = ? in x", variable_texts),
       (
@@ -765,7 +765,7 @@ let type_name_cases =
         "type T(a) = [a] in let x : T(Int) = [] in x",
         alias_texts @ variable_texts,
       ),
-      ("typfun a, a -> 1", ["`a` binds a type variable."]),
+      ("typfun a, a => 1", ["`a` binds a type variable."]),
     ],
     ~f=((src, texts)) =>
     Alcotest.test_case("type names in " ++ src, `Quick, () =>
@@ -1071,7 +1071,7 @@ let parameterized_types_vdom_case =
       let typfun_text =
         render_info(
           find_info(
-            "let swap : poly a, b -> (a, b) -> (b, a) = typfun a, b -> fun (x, y) -> (y, x) in swap@<Int, Bool>",
+            "let swap : poly a, b -> (a, b) -> (b, a) = typfun a, b => fun (x, y) => (y, x) in swap@<Int, Bool>",
             fun
             | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
             /* Only the `typfun` is sought. */
@@ -1199,7 +1199,7 @@ let parameterized_types_vdom_case =
       let typ_fun_ap_text =
         render_info(
           find_info(
-            "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+            "let f : poly a, b -> (a, b) -> a = typfun a, b => fun (x, _) => x in f@<Int, Bool>",
             fun
             | InfoExp({ user_term: { term: TypAp(_), _ }, _ }) => true
             /* Only the `@<…>` application is sought. */
@@ -1279,7 +1279,7 @@ let parameterized_types_vdom_case =
       let poly_text =
         render_info(
           find_info(
-            "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+            "let f : poly a, b -> (a, b) -> a = typfun a, b => fun (x, _) => x in f@<Int, Bool>",
             fun
             | InfoTyp({ user_term: { term: Poly(_), _ }, _ }) => true
             /* Only the `poly` type is sought. */
@@ -1330,14 +1330,14 @@ let parameterized_types_vdom_case =
         };
       };
       check_examples(
-        "typfun a -> fun x : a -> x",
+        "typfun a => fun x : a => x",
         fun
         | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
         /* Only the `typfun` is sought. */
         | _ => false,
       );
       check_examples(
-        "typfun a, b -> fun (x, y) : (a, b) -> (y, x)",
+        "typfun a, b => fun (x, y) : (a, b) => (y, x)",
         fun
         | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
         /* Only the `typfun` is sought. */
@@ -1506,9 +1506,9 @@ let narrow_color_map_tests = [
 let parenthesized_binders = () =>
   List.iter(
     [
-      "typfun (a, b) -> 0",
-      "typfun ((a, b)) -> 0",
-      "typfun (a) -> 0",
+      "typfun (a, b) => 0",
+      "typfun ((a, b)) => 0",
+      "typfun (a) => 0",
       "type T = abs (a, b) -> a in 0",
     ],
     ~f=src => {
@@ -1559,7 +1559,7 @@ let parenthesized_binders = () =>
 /* An implicitly quantified annotation is explained as it is written: what
    the explanation highlights is in the program (2955/F18). */
 let implicit_poly_annotation = () => {
-  let info_map = info_map_of("let id : a -> a = fun x -> x in id");
+  let info_map = info_map_of("let id : a -> a = fun x => x in id");
   let colorings =
     Id.Map.data(info_map)
     |> List.concat_map(~f=(info: Info.t) =>
@@ -1677,7 +1677,7 @@ let labeled_pat_and_typ_docs = () => {
   Alcotest.(check(pair(string, string)))(
     "a tuple pattern's `=` explains its labeled entry",
     ("LabeledPat", "Tuple2Pat"),
-    eq_docs(~src="fun (a=x, b=y) -> x", ~entries_of=info =>
+    eq_docs(~src="fun (a=x, b=y) => x", ~entries_of=info =>
       switch (info) {
       | InfoPat({ user_term: { term: Tuple(entries), _ }, _ }) =>
         Some((TupleEntry.eq_ids(entries), info))
@@ -1719,7 +1719,7 @@ let labeled_entry_docs = () => {
   );
   let partial_ap =
     labeled_entry_group(
-      ~src="let g = fun (x : Int, y : Int) -> x + y in g(x=1, _)",
+      ~src="let g = fun (x : Int, y : Int) => x + y in g(x=1, _)",
       ~entries_of=
         fun
         | DeferredAp(_, entries) => Some(entries)
@@ -1752,7 +1752,7 @@ let labeled_entry_docs = () => {
      `=` explains a singleton argument */
   let singleton_ap =
     labeled_entry_group(
-      ~src="let g = fun (x : Int) -> x in g(x=_)",
+      ~src="let g = fun (x : Int) => x in g(x=_)",
       ~entries_of=
         fun
         | DeferredAp(_, entries) => Some(entries)
@@ -1775,7 +1775,7 @@ let float_spelling = () =>
   List.iter(
     [
       "case 1.0 | 0.0000172 => 1 | _ => 2 end",
-      "fun 0.0000172 -> 1",
+      "fun 0.0000172 => 1",
       "let 0.0000172 = 1.0 in 1",
     ],
     ~f=src => {

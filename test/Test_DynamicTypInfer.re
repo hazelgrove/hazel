@@ -103,7 +103,7 @@ let basic_tests = [
   dynamic_typ_test("Tuple", {|^^probe((1, "a"))|}, Some("(Int, String)")),
   dynamic_typ_test(
     "Arrow via function",
-    {|let f = fun x -> x + 1 in ^^probe(f)|},
+    {|let f = fun x => x + 1 in ^^probe(f)|},
     Some("? -> Int"),
   ),
 ];
@@ -113,19 +113,19 @@ let basic_tests = [
 let meet_tests = [
   dynamic_typ_test(
     "Multiple int samples meet to Int",
-    {|let f = fun x -> ^^probe(x * 2)
+    {|let f = fun x => ^^probe(x * 2)
 in [f(1), f(2), f(3)]|},
     Some("Int"),
   ),
   dynamic_typ_test(
     "Samples from conditional branches",
-    {|let f = fun b -> ^^probe(if b then 1 else 2)
+    {|let f = fun b => ^^probe(if b then 1 else 2)
 in [f(true), f(false)]|},
     Some("Int"),
   ),
   dynamic_typ_test(
     "Inconsistent sample types return None",
-    {|let f = fun b -> ^^probe(if b then 1 else "hi")
+    {|let f = fun b => ^^probe(if b then 1 else "hi")
 in [f(true), f(false)]|},
     None,
   ),
@@ -163,7 +163,7 @@ let user_type_tests = [
   dynamic_typ_test(
     "User-defined ADT through function",
     {|type T = Leaf(Int) + Node(T, T)
-in let f = fun x -> ^^probe(Leaf(x))
+in let f = fun x => ^^probe(Leaf(x))
 in f(1)|},
     /* Defensive parenthesization brackets the sum body of a rec: it shares
        low precedence with the `->` trailing delimiter (see the settings notes
@@ -180,14 +180,14 @@ in ^^probe(p)|},
   dynamic_typ_test(
     "Multiple samples with user-defined ADT",
     {|type T = A(Int) + B(String)
-in let f = fun n -> ^^probe(A(n))
+in let f = fun n => ^^probe(A(n))
 in [f(1), f(2)]|},
     Some("+ A(Int) + B(String)"),
   ),
   dynamic_typ_test(
     "Meeting multiple ADT branches",
     {|type T = A(Int) + B(Int)
-in let f = fun b -> ^^probe(if b then A(1) else B(2))
+in let f = fun b => ^^probe(if b then A(1) else B(2))
 in [f(true), f(false)]|},
     Some("+ A(Int) + B(Int)"),
   ),
@@ -260,7 +260,7 @@ let dynamic_id_tests = [
   uncoloured_tiles_test("Tuple", {|^^probe((1, 2))|}),
   uncoloured_tiles_test("List", {|^^probe([1, 2, 3])|}),
   uncoloured_tiles_test("Nested tuple", {|^^probe((1, ("a", true)))|}),
-  uncoloured_tiles_test("Arrow", {|let f = fun x -> x + 1 in ^^probe(f)|}),
+  uncoloured_tiles_test("Arrow", {|let f = fun x => x + 1 in ^^probe(f)|}),
   uncoloured_tiles_test(
     "User-defined ADT",
     {|type T = Some(Int) + None in ^^probe(Some(42))|},

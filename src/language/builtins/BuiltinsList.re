@@ -31,7 +31,7 @@ let aliases = [
 let builtins =
   [
     {
-      str: {|fix length -> fun xs -> case xs
+      str: {|fix length => fun xs => case xs
                | [] => 0
                | x :: xs => 1 + length(xs)
              end|},
@@ -68,7 +68,7 @@ let builtins =
       },
     },
     {
-      str: {|fix map -> fun xs f -> case xs
+      str: {|fix map => fun xs f => case xs
                | [] => []
                | x :: xs => f(x) :: map(f, xs)
              end|},
@@ -113,7 +113,7 @@ let builtins =
       },
     },
     {
-      str: {|fix filter -> fun xs f -> case xs
+      str: {|fix filter => fun xs f => case xs
              | [] => []
              | x :: xs => if f(x) then x :: filter(f, xs) else filter(f, xs)
            end|},
@@ -166,7 +166,7 @@ let builtins =
       },
     },
     {
-      str: {|fix fold_left -> fun xs f acc -> case xs
+      str: {|fix fold_left => fun xs f acc => case xs
              | [] => acc
              | x :: xs => fold_left(xs, f, f(acc, x))
            end|},
@@ -263,7 +263,7 @@ let builtins =
       },
     },
     {
-      str: {|fix zip -> fun (xs, ys) -> case (xs, ys)
+      str: {|fix zip => fun (xs, ys) => case (xs, ys)
              | [], _ => []
              | _, [] => []
              | (x :: xs, y :: ys) => (x,y) :: zip(xs,ys)
@@ -319,7 +319,7 @@ let builtins =
       },
     },
     {
-      str: {|fix unzip -> fun xs -> case xs
+      str: {|fix unzip => fun xs => case xs
              |[]=> ([], [])
              | ((a,b) :: xs) => let (as, bs) = unzip(xs) in ((a :: as), (b ::bs))
            end|},
@@ -372,7 +372,7 @@ let builtins =
       },
     },
     {
-      str: {|fix reverse -> fun xs -> case xs
+      str: {|fix reverse => fun xs => case xs
              | [] => []
              | x :: xs => reverse(xs) @ [x]
            end|},
@@ -410,7 +410,7 @@ let builtins =
       },
     },
     {
-      str: {|fix take -> fun (xs, n) ->
+      str: {|fix take => fun (xs, n) =>
              if n <= 0 then []
              else case xs
              | [] => []
@@ -463,7 +463,7 @@ let builtins =
       },
     },
     {
-      str: {|fix drop -> fun (xs, n) ->
+      str: {|fix drop => fun (xs, n) =>
              if n <= 0 then xs else case xs
              | [] => []
              | x :: xs => drop(xs, n - 1)
@@ -511,7 +511,7 @@ let builtins =
       },
     },
     {
-      str: {|fix range -> fun (start, end) -> if start > end then [] else start :: range(start + 1, end)|},
+      str: {|fix range => fun (start, end) => if start > end then [] else start :: range(start + 1, end)|},
       name: "range",
       arg: Prod([Unlabeled(int()), Unlabeled(int())]),
       ret: List(int()),
@@ -547,8 +547,8 @@ let builtins =
       },
     },
     {
-      str: {|fix enumerate ->
-             fun xs -> (fix enumerate_helper -> fun (xs, index) -> case xs
+      str: {|fix enumerate =>
+             fun xs => (fix enumerate_helper => fun (xs, index) => case xs
              | [] => []
              | x :: xs => (index, x) :: enumerate_helper((xs, index + 1))
            end)((xs, 0))
@@ -614,7 +614,7 @@ let builtins =
       },
     },
     {
-      str: {|fix any -> fun (xs, pred) -> case xs
+      str: {|fix any => fun (xs, pred) => case xs
              | [] => false
              | x :: xs => if pred(x) then true else any(xs, pred)
            end|},
@@ -659,7 +659,7 @@ let builtins =
       },
     },
     {
-      str: {|fix all -> fun (xs, pred) -> case xs
+      str: {|fix all => fun (xs, pred) => case xs
              | [] => true
              | x :: xs => if pred(x) then all(xs, pred) else false
            end|},
@@ -704,7 +704,7 @@ let builtins =
       },
     },
     {
-      str: {|fix intersperse -> fun (xs, sep) -> case xs
+      str: {|fix intersperse => fun (xs, sep) => case xs
              | [] => []
              | [x] => [x]
              | x :: xs => x :: sep :: intersperse(xs, sep)
@@ -758,7 +758,7 @@ let builtins =
       },
     },
     {
-      str: {|fix cons -> fun (x, xs) -> x :: xs|},
+      str: {|fix cons => fun (x, xs) => x :: xs|},
       name: "cons",
       arg:
         Prod([
@@ -783,7 +783,7 @@ let builtins =
       },
     },
     {
-      str: {|fix head -> fun xs -> case xs
+      str: {|fix head => fun xs => case xs
              | [] => error("head: empty list")
              | x :: _ => x
            end|},
@@ -813,7 +813,7 @@ let builtins =
       },
     },
     {
-      str: {|fix tail -> fun xs -> case xs
+      str: {|fix tail => fun xs => case xs
              | [] => error("tail: empty list")
              | _ :: xs => xs
            end|},
@@ -843,7 +843,7 @@ let builtins =
       },
     },
     {
-      str: {|fix is_empty -> fun xs -> case xs
+      str: {|fix is_empty => fun xs => case xs
              | [] => true
              | _ => false
            end|},
@@ -873,7 +873,7 @@ let builtins =
       },
     },
     {
-      str: {|fix nth -> fun (xs, n) -> case xs
+      str: {|fix nth => fun (xs, n) => case xs
              | [] => error("nth: index out of bounds")
              | x :: xs => if n == 0 then x else nth(xs, n - 1)
            end|},
@@ -917,7 +917,7 @@ let builtins =
       },
     },
     {
-      str: {|fix fold_right -> fun (xs, f, acc) -> case xs
+      str: {|fix fold_right => fun (xs, f, acc) => case xs
              | [] => acc
              | x :: xs => f(x, fold_right(xs, f, acc))
            end|},
@@ -971,7 +971,7 @@ let builtins =
       },
     },
     {
-      str: {|fix append -> fun (xs, ys) -> xs @ ys|},
+      str: {|fix append => fun (xs, ys) => xs @ ys|},
       name: "append",
       arg:
         Prod([
@@ -996,7 +996,7 @@ let builtins =
       },
     },
     {
-      str: {|fix concat -> fun xss -> case xss
+      str: {|fix concat => fun xss => case xss
              | [] => []
              | xs :: xss => xs @ concat(xss)
            end|},
@@ -1033,8 +1033,8 @@ let builtins =
       },
     },
     {
-      str: {|fix mapi -> fun xs f -> mapi_helper(xs, f, 0)
-           fix mapi_helper -> fun (xs, f, i) -> case xs
+      str: {|fix mapi => fun xs f => mapi_helper(xs, f, 0)
+           fix mapi_helper => fun (xs, f, i) => case xs
              | [] => []
              | x :: xs => f(i, x) :: mapi_helper(xs, f, i + 1)
            end|},
@@ -1109,8 +1109,8 @@ let builtins =
       },
     },
     {
-      str: {|fix filteri -> fun xs f -> filteri_helper(xs, f, 0)
-           fix filteri_helper -> fun (xs, f, i) -> case xs
+      str: {|fix filteri => fun xs f => filteri_helper(xs, f, 0)
+           fix filteri_helper => fun (xs, f, i) => case xs
              | [] => []
              | x :: xs => if f(i, x) then x :: filteri_helper(xs, f, i + 1) else filteri_helper(xs, f, i + 1)
            end|},
@@ -1195,7 +1195,7 @@ let builtins =
       },
     },
     {
-      str: {|fix mem -> fun (xs, x) -> any(xs, fun t -> x == t)|},
+      str: {|fix mem => fun (xs, x) => any(xs, fun t => x == t)|},
       name: "mem",
       arg:
         Prod([
@@ -1232,7 +1232,7 @@ let builtins =
       },
     },
     {
-      str: {|fix partition -> fun (xs, pred) -> case xs
+      str: {|fix partition => fun (xs, pred) => case xs
              | [] => ([], [])
              | x :: xs => let (trues, falses) = partition(xs, pred) in
                if pred(x) then (x :: trues, falses) else (trues, x :: falses)
@@ -1306,7 +1306,7 @@ let builtins =
       },
     },
     {
-      str: {|fix rev_append -> fun (xs, ys) -> case xs
+      str: {|fix rev_append => fun (xs, ys) => case xs
              | [] => ys
              | x :: xs => rev_append(xs, x :: ys)
            end|},
@@ -1350,7 +1350,7 @@ let builtins =
       },
     },
     {
-      str: {|fix fold_left2 -> fun (xs, ys, f, acc) -> case (xs, ys)
+      str: {|fix fold_left2 => fun (xs, ys, f, acc) => case (xs, ys)
              | ([], _) => acc
              | (_, []) => acc
              | (x :: xs, y :: ys) => fold_left2(xs, ys, f, f(acc, x, y))
@@ -1424,7 +1424,7 @@ let builtins =
       },
     },
     {
-      str: {|fix fold_right2 -> fun (xs, ys, f, acc) -> case (xs, ys)
+      str: {|fix fold_right2 => fun (xs, ys, f, acc) => case (xs, ys)
              | ([], _) => acc
              | (_, []) => acc
              | (x :: xs, y :: ys) => f(x, y, fold_right2(xs, ys, f, acc))
@@ -1502,7 +1502,7 @@ let builtins =
       },
     },
     {
-      str: {|fix map2 -> fun (xs, ys, f) -> case (xs, ys)
+      str: {|fix map2 => fun (xs, ys, f) => case (xs, ys)
              | ([], _) => []
              | (_, []) => []
              | (x :: xs, y :: ys) => f(x, y) :: map2(xs, ys, f)
@@ -1568,7 +1568,7 @@ let builtins =
       },
     },
     {
-      str: {|fix all2 -> fun (xs, ys, pred) -> case (xs, ys)
+      str: {|fix all2 => fun (xs, ys, pred) => case (xs, ys)
              | ([], _) => true
              | (_, []) => true
              | (x :: xs, y :: ys) => if pred(x, y) then all2(xs, ys, pred) else false
@@ -1628,7 +1628,7 @@ let builtins =
       },
     },
     {
-      str: {|fix any2 -> fun (xs, ys, pred) -> case (xs, ys)
+      str: {|fix any2 => fun (xs, ys, pred) => case (xs, ys)
              | ([], _) => false
              | (_, []) => false
              | (x :: xs, y :: ys) => if pred(x, y) then true else any2(xs, ys, pred)
@@ -1691,7 +1691,7 @@ let builtins =
       },
     },
     {
-      str: {|fix find -> fun (xs, pred) -> case xs
+      str: {|fix find => fun (xs, pred) => case xs
              | [] => error("find: element not found")
              | x :: xs => if pred(x) then x else find(xs, pred)
            end|},
@@ -1736,7 +1736,7 @@ let builtins =
       },
     },
     {
-      str: {|fix take_while -> fun (xs, pred) -> case xs
+      str: {|fix take_while => fun (xs, pred) => case xs
              | [] => []
              | x :: xs => if pred(x) then x :: take_while(xs, pred) else []
            end|},
@@ -1785,7 +1785,7 @@ let builtins =
       },
     },
     {
-      str: {|fix drop_while -> fun (xs, pred) -> case xs
+      str: {|fix drop_while => fun (xs, pred) => case xs
              | [] => []
              | x :: xs => if pred(x) then drop_while(xs, pred) else xs
            end|},
@@ -1830,7 +1830,7 @@ let builtins =
       },
     },
     {
-      str: {|fix filter_map -> fun (xs, f) -> case xs
+      str: {|fix filter_map => fun (xs, f) => case xs
              | [] => []
              | x :: xs => case f(x)
                | None => filter_map(xs, f)
@@ -1894,7 +1894,7 @@ let builtins =
       },
     },
     {
-      str: {|fix nth_opt -> fun (xs, n) -> case xs
+      str: {|fix nth_opt => fun (xs, n) => case xs
              | [] => None
              | x :: xs => if n == 0 then Some(x) else nth_opt(xs, n - 1)
            end|},
@@ -1938,7 +1938,7 @@ let builtins =
       },
     },
     {
-      str: {|fix find_opt -> fun (xs, pred) -> case xs
+      str: {|fix find_opt => fun (xs, pred) => case xs
              | [] => None
              | x :: xs => if pred(x) then Some(x) else find_opt(xs, pred)
            end|},
@@ -1983,8 +1983,8 @@ let builtins =
       },
     },
     {
-      str: {|fix find_index -> fun (xs, pred) -> find_index_helper(xs, pred, 0)
-           fix find_index_helper -> fun (xs, pred, i) -> case xs
+      str: {|fix find_index => fun (xs, pred) => find_index_helper(xs, pred, 0)
+           fix find_index_helper => fun (xs, pred, i) => case xs
              | [] => None
              | x :: xs => if pred(x) then Some(i) else find_index_helper(xs, pred, i + 1)
            end|},
@@ -2050,7 +2050,7 @@ let builtins =
       },
     },
     {
-      str: {|fix find_map -> fun (xs, f) -> case xs
+      str: {|fix find_map => fun (xs, f) => case xs
              | [] => None
              | x :: xs => case f(x)
                | None => find_map(xs, f)
@@ -2106,8 +2106,8 @@ let builtins =
       },
     },
     {
-      str: {|fix find_mapi -> fun (xs, f) -> find_mapi_helper(xs, f, 0)
-           fix find_mapi_helper -> fun (xs, f, i) -> case xs
+      str: {|fix find_mapi => fun (xs, f) => find_mapi_helper(xs, f, 0)
+           fix find_mapi_helper => fun (xs, f, i) => case xs
              | [] => None
              | x :: xs => case f(i, x)
                | None => find_mapi_helper(xs, f, i + 1)
@@ -2190,8 +2190,8 @@ let builtins =
       },
     },
     {
-      str: {|fix init -> fun (n, f) -> init_helper(n, f, 0)
-           fix init_helper -> fun (n, f, i) -> if i >= n then [] else f(i) :: init_helper(n, f, i + 1)
+      str: {|fix init => fun (n, f) => init_helper(n, f, 0)
+           fix init_helper => fun (n, f, i) => if i >= n then [] else f(i) :: init_helper(n, f, i + 1)
            end|},
       name: "init",
       arg:
@@ -2254,7 +2254,7 @@ let builtins =
       },
     },
     {
-      str: {|fix assoc -> fun (xs, key) -> case xs
+      str: {|fix assoc => fun (xs, key) => case xs
              | [] => error("assoc: key not found")
              | (k, v) :: xs => if k == key then v else assoc(xs, key)
            end|},
@@ -2302,7 +2302,7 @@ let builtins =
       },
     },
     {
-      str: {|fix assoc_opt -> fun (xs, key) -> case xs
+      str: {|fix assoc_opt => fun (xs, key) => case xs
              | [] => None
              | (k, v) :: xs => if k == key then Some(v) else assoc_opt(xs, key)
            end|},
@@ -2350,7 +2350,7 @@ let builtins =
       },
     },
     {
-      str: {|fix mem_assoc -> fun (xs, key) -> case xs
+      str: {|fix mem_assoc => fun (xs, key) => case xs
              | [] => false
              | (k, _) :: xs => if k == key then true else mem_assoc(xs, key)
            end|},
@@ -2398,7 +2398,7 @@ let builtins =
       },
     },
     {
-      str: {|fix remove_assoc -> fun (xs, key) -> case xs
+      str: {|fix remove_assoc => fun (xs, key) => case xs
              | [] => []
              | (k, v) :: xs => if k == key then remove_assoc(xs, key) else (k, v) :: remove_assoc(xs, key)
            end|},
@@ -2454,7 +2454,7 @@ let builtins =
       },
     },
     {
-      str: {|fix partition_map -> fun (xs, f) -> case xs
+      str: {|fix partition_map => fun (xs, f) => case xs
              | [] => ([], [])
              | x :: xs => let (lefts, rights) = partition_map(xs, f) in
                case f(x)
@@ -2849,7 +2849,7 @@ let go: ([?], [?], [?]) -> [?] =
       },
     },
     {
-      str: {|fix slice -> fun (start, end, xs) -> take(drop(xs, start), end - start)|},
+      str: {|fix slice => fun (start, end, xs) => take(drop(xs, start), end - start)|},
       name: "slice",
       arg:
         Prod([
@@ -2890,7 +2890,7 @@ let go: ([?], [?], [?]) -> [?] =
       },
     },
     {
-      str: {|fix hd_opt -> fun xs -> case xs
+      str: {|fix hd_opt => fun xs => case xs
              | [] => None
              | x :: _ => Some(x)
            end|},
@@ -2923,7 +2923,7 @@ let go: ([?], [?], [?]) -> [?] =
       },
     },
     {
-      str: {|fix tl_opt -> fun xs -> case xs
+      str: {|fix tl_opt => fun xs => case xs
              | [] => None
              | _ :: xs => Some(xs)
            end|},
@@ -2956,8 +2956,8 @@ let go: ([?], [?], [?]) -> [?] =
       },
     },
     {
-      str: {|fix unique -> fun xs ->
-              fold_left(xs, fun (seen, x) -> if mem(seen, x) then seen else seen @ [x], [])|},
+      str: {|fix unique => fun xs =>
+              fold_left(xs, fun (seen, x) => if mem(seen, x) then seen else seen @ [x], [])|},
       name: "unique",
       arg: List(unknown(Internal)),
       ret: List(unknown(Internal)),
@@ -3006,15 +3006,15 @@ let go: ([?], [?], [?]) -> [?] =
       },
     },
     {
-      str: {hazel|fix pivot_table -> fun (table, new_col, index, value) ->
+      str: {hazel|fix pivot_table => fun (table, new_col, index, value) =>
              let indices = map(table, index) |> unique in
              let new_cols = map(table, new_col) |> unique in
 
-             map(indices, fun idx ->
+             map(indices, fun idx =>
                 (index=idx) ...
-                (map(new_cols, fun col ->
+                (map(new_cols, fun col =>
                   (label=col,
-                    value=filter(table, fun r -> index(r) == idx && new_col(r) == col)
+                    value=filter(table, fun r => index(r) == idx && new_col(r) == col)
                     |>value)
                 ) |> from_lvs))|hazel},
       name: "pivot_table",
@@ -3134,8 +3134,8 @@ let go: ([?], [?], [?]) -> [?] =
       },
     },
     {
-      str: {|fix group_on_key -> fun (xs, f) -> fold_left(xs, fun (acc, x) ->
-        let update_groups = fix update_groups -> fun (acc, key, x) ->
+      str: {|fix group_on_key => fun (xs, f) => fold_left(xs, fun (acc, x) =>
+        let update_groups = fix update_groups => fun (acc, key, x) =>
           case acc
           | [] => [(key, [x])]
           | (k, g) :: acc => if k == key then (k, x :: g) :: acc else (k, g) :: update_groups(acc, key, x)

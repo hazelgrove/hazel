@@ -282,7 +282,7 @@ let exercise : DerivationExercise.spec =
                          -1)(pinned_stack())(indicated_call())(time())(seq \
                          0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text =
-                        "|- (fun a : Num -> fun b : Num -> if a < b then a \
+                        "|- (fun a : Num => fun b : Num => if a < b then a \
                          else b) : Num -> Num -> Num\n";
                     };
                   rule = Some T_FunAnn;
@@ -375,7 +375,7 @@ let exercise : DerivationExercise.spec =
                                -1)(pinned_stack())(indicated_call())(time())(seq \
                                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text =
-                              "$ctx_a |- (fun b : Num -> if a < b then a else \
+                              "$ctx_a |- (fun b : Num => if a < b then a else \
                                b) : Num -> Num\n";
                           };
                         rule = Some T_FunAnn;

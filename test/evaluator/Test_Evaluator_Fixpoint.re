@@ -154,7 +154,7 @@ let stops_at_the_cast = {
 let whole_has_the_outer_type = {
   let one = "((f : Int -> Int) : ?) : Int -> String";
   let two = "(((f : Int -> Int) : ?), g) : (Int -> String, ?)";
-  let def = "(fun n -> if n == 5 then f(0) else 1)";
+  let def = "(fun n => if n == 5 then f(0) else 1)";
   List.map(
     ~f=
       ((name, code, casts)) =>
@@ -180,7 +180,7 @@ let whole_has_the_outer_type = {
           },
         ),
     [
-      ("a fix", Printf.sprintf("(fix (%s) -> %s)(0)", one, def), ["String"]),
+      ("a fix", Printf.sprintf("(fix (%s) => %s)(0)", one, def), ["String"]),
       (
         "a let",
         Printf.sprintf("let %s = %s in f(0)", one, def),
@@ -189,7 +189,7 @@ let whole_has_the_outer_type = {
       (
         "a fix of two names",
         Printf.sprintf(
-          "let (f, _) = fix (%s) -> (%s, fun x -> x) in f(0)",
+          "let (f, _) = fix (%s) => (%s, fun x => x) in f(0)",
           two,
           def,
         ),
@@ -197,7 +197,7 @@ let whole_has_the_outer_type = {
       ),
       (
         "a let of two names",
-        Printf.sprintf("let %s = (%s, fun x -> x) in f(0)", two, def),
+        Printf.sprintf("let %s = (%s, fun x => x) in f(0)", two, def),
         ["String", "Int"],
       ),
     ],
@@ -298,24 +298,24 @@ let tests = (
       parse_and_evaluate_test(
         {|""|},
         {|let ((b=g, a=(f : Int -> Int)) : ?) : (a=?, b=?) =
-            (a=fun n -> if n == 0 then 0 else f(n - 1),
-             b=fun s -> if s == "" then "" else g(""))
+            (a=fun n => if n == 0 then 0 else f(n - 1),
+             b=fun s => if s == "" then "" else g(""))
           in g("x")|},
       )
     ),
     runs(
       "the opposite order behind a ? from the expected type",
       {|""|},
-      {|let r : (a=?, b=?) = fix ((b=g, a=(f : Int -> Int)) : ?) ->
-          (a=fun n -> if n == 0 then 0 else f(n - 1),
-           b=fun s -> if s == "" then "" else g(""))
+      {|let r : (a=?, b=?) = fix ((b=g, a=(f : Int -> Int)) : ?) =>
+          (a=fun n => if n == 0 then 0 else f(n - 1),
+           b=fun s => if s == "" then "" else g(""))
         in r.b("x")|},
     ),
     runs(
       "a partly labeled tuple in the opposite order behind a ?",
       {|""|},
-      {|let r : (a=?, ?) = fix ((g, a=(f : Int -> Int)) : ?) ->
-          (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
+      {|let r : (a=?, ?) = fix ((g, a=(f : Int -> Int)) : ?) =>
+          (a=fun n => f(n), fun s => if s == "" then "" else g(""))
         in let (_, h) = r in h("x")|},
     ),
     test_case(
@@ -323,7 +323,7 @@ let tests = (
       parse_and_evaluate_test(
         {|""|},
         {|let ((g, a=(f : Int -> Int)) : ?) : (a=?, ?) =
-            (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
+            (a=fun n => f(n), fun s => if s == "" then "" else g(""))
           in g("x")|},
       )
     ),
@@ -344,124 +344,124 @@ let tests = (
     runs(
       "a label where the expected type is open",
       "3",
-      "let p : (?, Int) = fix (a=x, y) -> (1, 2) in let (u, v) = p in u + v",
+      "let p : (?, Int) = fix (a=x, y) => (1, 2) in let (u, v) = p in u + v",
     ),
     runs(
       "an empty label where the expected type is open",
       "3",
-      "let p : (?, Int) = fix (?=x, y) -> (1, 2) in let (u, v) = p in u + v",
+      "let p : (?, Int) = fix (?=x, y) => (1, 2) in let (u, v) = p in u + v",
     ),
     runs(
       "a good label beside repeated ones, where nothing is expected",
       "(a=1, 2, 3)",
-      "fix (a=x, b=y, b=z) -> (1, 2, 3)",
+      "fix (a=x, b=y, b=z) => (1, 2, 3)",
     ),
     runs(
       "a repeated label within a cons, where the expected type is open",
       "[(1, 2)]",
-      "let p : ? = fix (a=x, a=y)::t -> [(1, 2)] in p",
+      "let p : ? = fix (a=x, a=y)::t => [(1, 2)] in p",
     ),
     runs(
       "a label in a list whose elements are open",
       "[(a=1, 2)]",
-      "let p : [(?, ?)] = fix [(a=x, y)] -> [(1, 2)] in p",
+      "let p : [(?, ?)] = fix [(a=x, y)] => [(1, 2)] in p",
     ),
     runs(
       "a tuple in an entry of a tuple of the wrong size",
       "(1, (a=2, b=3))",
-      "let p : (?, (a=Int, b=Int)) = fix (c=x, (a=y, b=z), w) -> (1, (a=2, b=3)) in p",
+      "let p : (?, (a=Int, b=Int)) = fix (c=x, (a=y, b=z), w) => (1, (a=2, b=3)) in p",
     ),
     runs(
       "a tuple in the entry of a repeated label",
       "(a=1, b=2)",
-      "let p : (a=?, b=Int) = fix (a=(x, y), a=z) -> (a=1, b=2) in p",
+      "let p : (a=?, b=Int) = fix (a=(x, y), a=z) => (a=1, b=2) in p",
     ),
     runs(
       "a tuple in the entry of an unexpected label",
       "(b=1, c=2)",
-      "let p : (b=?, c=Int) = fix (a=(x, y), z) -> (1, 2) in p",
+      "let p : (b=?, c=Int) = fix (a=(x, y), z) => (1, 2) in p",
     ),
     runs(
       "a label within an entry with an empty label",
       "(1, (a=2, 3))",
-      "let p : (Int, (?, ?)) = fix (x, ?=(a=y, z)) -> (1, (2, 3)) in p",
+      "let p : (Int, (?, ?)) = fix (x, ?=(a=y, z)) => (1, (2, 3)) in p",
     ),
     runs(
       "a label within a list",
       "3",
-      "let p : [(Int, Int)] = fix [(a=x, y)] -> [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",
+      "let p : [(Int, Int)] = fix [(a=x, y)] => [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",
     ),
     runs(
       "a label within a cons",
       "3",
-      "let p : [(Int, Int)] = fix (a=x, y)::t -> [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",
+      "let p : [(Int, Int)] = fix (a=x, y)::t => [(1, 2)] in case p | [(u, v)] => u + v | _ => 0 end",
     ),
     runs(
       "elements written with different types, in a list",
       "true",
-      {|let p : [?] = fix [x : String, y : Bool] -> ["s", true] in case p | [a, b] => b | _ => false end|},
+      {|let p : [?] = fix [x : String, y : Bool] => ["s", true] in case p | [a, b] => b | _ => false end|},
     ),
     runs(
       "a recursive function, where an alias is expected",
       "5",
-      "type T = (Int, Int -> Int) in let p : T = fix (x, f) -> (1, fun n -> if n < 1 then 5 else f(n - 1)) in let (_, g) = p in g(2)",
+      "type T = (Int, Int -> Int) in let p : T = fix (x, f) => (1, fun n => if n < 1 then 5 else f(n - 1)) in let (_, g) = p in g(2)",
     ),
     runs(
       "a recursive function, where an alias is expected of it",
       "5",
-      "type T = Int -> Int in let p : (Int, T) = fix (x, f) -> (1, fun n -> if n < 1 then 5 else f(n - 1)) in let (_, g) = p in g(2)",
+      "type T = Int -> Int in let p : (Int, T) = fix (x, f) => (1, fun n => if n < 1 then 5 else f(n - 1)) in let (_, g) = p in g(2)",
     ),
     runs(
       "only a variable, where an alias is expected",
       "5",
-      "type T = Int -> Int in let g : T = fix f -> fun n -> if n < 1 then 5 else f(n - 1) in g(2)",
+      "type T = Int -> Int in let g : T = fix f => fun n => if n < 1 then 5 else f(n - 1) in g(2)",
     ),
     runs(
       "labels on mutually recursive functions",
       "true",
       {|let (even, odd) : (even=Int -> Bool, odd=Int -> Bool) =
-          fix (even=e, odd=o) ->
-            (fun n -> if n == 0 then true else o(n - 1),
-             fun n -> if n == 0 then false else e(n - 1)) in
+          fix (even=e, odd=o) =>
+            (fun n => if n == 0 then true else o(n - 1),
+             fun n => if n == 0 then false else e(n - 1)) in
         even(4)|},
     ),
     test_case("Inconsistent type in fixpoint pattern", `Quick, () =>
-      parse_and_evaluate_test("[] : ()", {|fix () -> []|})
+      parse_and_evaluate_test("[] : ()", {|fix () => []|})
     ),
     test_case("Fixpoint with boolean short circuiting", `Quick, () =>
-      parse_and_evaluate_test("true", {|fix f -> true || f|})
+      parse_and_evaluate_test("true", {|fix f => true || f|})
     ),
     test_case("Fixpoint with function", `Quick, () =>
       parse_and_evaluate_test(
         "3",
-        {|(fix f -> fun i -> if i > 2 then i else f(i+1))(1)|},
+        {|(fix f => fun i => if i > 2 then i else f(i+1))(1)|},
       )
     ),
     test_case("Mutual recursion", `Quick, () =>
       parse_and_evaluate_test(
         "false",
-        {|let (even, odd) = (fix (even, odd) -> (fun n -> if n == 0 then true else odd(n - 1),
-fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
+        {|let (even, odd) = (fix (even, odd) => (fun n => if n == 0 then true else odd(n - 1),
+fun n => if n == 0 then false else even(n - 1))) in even(1)|},
       )
     ),
     test_case("Fixpoint with wildcard unit type", `Quick, () =>
-      parse_and_evaluate_test("()", {|fix _ : () -> test B end|})
+      parse_and_evaluate_test("()", {|fix _ : () => test B end|})
     ),
     test_case("Fixpoint pattern ascription", `Quick, () =>
       parse_and_evaluate_test(
         "() : Bool",
-        {|fix (_ : Bool) -> test false end|},
+        {|fix (_ : Bool) => test false end|},
       )
     ),
     test_case("Fixpoint with type ascription", `Quick, () =>
-      parse_and_evaluate_test("() : Int", {|fix 0 -> ()|})
+      parse_and_evaluate_test("() : Int", {|fix 0 => ()|})
     ),
     test_case("Substitution", `Quick, () =>
       parse_and_evaluate_test(
         "1",
         {|let t =  1 in
           let go =
-            fun i ->
+            fun i =>
           if i > 1 then t else go(i+1) in
           go(0)|},
       )
@@ -471,8 +471,8 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         "1",
         {|let t =  1 in
           let (go, go') =
-            (fun i ->
-          if i > 3 then t else go'(i+1),fun i -> if i > 3 then t else go(i+1) ) in
+            (fun i =>
+          if i > 3 then t else go'(i+1),fun i => if i > 3 then t else go(i+1) ) in
           go(0)|},
       )
     ),
@@ -480,7 +480,7 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
      * (a hole), so keep it when reformatting. */
     test_case(
       "Applying a fixpoint with hole pattern and body (#1962)", `Quick, () =>
-      switch (parse_and_evaluate({|(fix  -> )()|})) {
+      switch (parse_and_evaluate({|(fix  => )()|})) {
       | {
           term: Ap(Forward, { term: EmptyHole, _ }, { term: Tuple([]), _ }),
           _,
@@ -496,19 +496,19 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
     test_case(
       "Stepping a fixpoint with hole pattern and body (#1962)", `Quick, () =>
       switch (
-        full_small_step_reduction(elaborate(parse_exp({|(fix  -> )()|})))
+        full_small_step_reduction(elaborate(parse_exp({|(fix  => )()|})))
       ) {
       | LimitedCompleted(_) => ()
       | StepLimitExceeded => fail("stepper exceeded the step limit")
       }
     ),
     test_case("Fixpoint that evaluates to the correct form", `Quick, () =>
-      parse_and_evaluate_test("(1, 2)", {|let x = (1, 2) in fix f -> x|})
+      parse_and_evaluate_test("(1, 2)", {|let x = (1, 2) in fix f => x|})
     ),
     test_case("Fixpoint annotated with an alias in its result", `Quick, () =>
       parse_and_evaluate_test(
         "2",
-        "type T = A + B(Int) in let g = fix (f : Int -> T) -> fun n -> if n == 0 then B(2) else f(n - 1) in case g(1) | B(y) => y | A => 0 end",
+        "type T = A + B(Int) in let g = fix (f : Int -> T) => fun n => if n == 0 then B(2) else f(n - 1) in case g(1) | B(y) => y | A => 0 end",
       )
     ),
     /* 2892/F14, F15 */
@@ -516,10 +516,10 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
       "A recursive function has the type written on its binder",
       `Quick,
       () => {
-        let f = "fun n -> if n == 0 then 0 else f(n - 1) in f";
+        let f = "fun n => if n == 0 then 0 else f(n - 1) in f";
         fixpoint_as_written("let f : Int -> ? = " ++ f, "Int -> ?");
         fixpoint_as_written("let (f : Int -> ?) = " ++ f, "Int -> ?");
-        let both = "(fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in e";
+        let both = "(fun n => if n == 0 then 0 else o(n - 1), fun n => e(n)) in e";
         fixpoint_as_written(
           "let (e : Int -> ?, o : Int -> Int) = " ++ both,
           "(Int -> ?, Int -> Int)",
@@ -539,17 +539,17 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
       `Quick,
       () => {
         keeps_int_while_stepping(
-          "let f = fun n -> if n == 0 then 0 else f(n - 1) in f(3)",
+          "let f = fun n => if n == 0 then 0 else f(n - 1) in f(3)",
         );
         keeps_int_while_stepping(
-          "let f : Int -> Int = fun n -> if n == 0 then 0 else f(n - 1) in f(3)",
+          "let f : Int -> Int = fun n => if n == 0 then 0 else f(n - 1) in f(3)",
         );
       },
     ),
     test_case("Recursive call sees definition-site bindings", `Quick, () =>
       parse_and_evaluate_test(
         {|1|},
-        {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
+        {|let z = 1 in let f = fun n => if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
       )
     ),
     ...stops_at_the_cast @ whole_has_the_outer_type,

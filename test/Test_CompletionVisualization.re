@@ -100,7 +100,7 @@ let nested_tests = [
   test(
     ~name="let with incomplete fun inside",
     ~input="let f = fun x",
-    ~expected={|let f = fun x·    // -> ? in ?|},
+    ~expected={|let f = fun x·    // => ? in ?|},
   ),
   /* Nested lets */
   test(
@@ -246,7 +246,7 @@ let indent_tests = [
     let
     y|},
     /* the = hole is real (no definition); the in meets y, no hole */
-    ~expected={|fun x ->
+    ~expected={|fun x =>
     let·    // ? = ? in
     y|},
   ),
@@ -258,8 +258,8 @@ let indent_tests = [
   fun y
   body
 in f(1)|},
-    ~expected={|let f = fun x ->
-  fun y·    // ->
+    ~expected={|let f = fun x =>
+  fun y·    // =>
   body
 in f(1)|},
   ),

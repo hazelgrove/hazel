@@ -80,7 +80,7 @@ let tests = (
   [
     marks_eq_tiles(
       "append_mark_any marks a tuple pattern's = tiles",
-      "fun (a=x, b=y) -> x + y",
+      "fun (a=x, b=y) => x + y",
     ),
     marks_eq_tiles(
       "append_mark_any marks a product type's = tiles",

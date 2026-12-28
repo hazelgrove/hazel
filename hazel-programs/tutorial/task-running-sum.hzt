@@ -22,7 +22,7 @@ Carry the running total along: as an extra argument to a helper function, or as 
 ### Recursion
 A function with an arrow type annotation can call itself. Take a list apart with `case`:
 ```hazel
-let len : [Int] -> Int = fun xs ->
+let len : [Int] -> Int = fun xs =>
   case xs
   | [] => 0
   | _ :: rest => 1 + len(rest)
@@ -72,7 +72,7 @@ end
 
 @solution
 let running_sum(nums: [Int]): [Int] =
-  let go: (Int, [Int]) -> [Int] = fun (total, xs) ->
+  let go: (Int, [Int]) -> [Int] = fun (total, xs) =>
     case xs
     | [] => []
     | x :: rest => (total + x) :: go(total + x, rest)

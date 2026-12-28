@@ -45,7 +45,7 @@ let rec print_value = (v: value): string => {
   | Constructor(c, Some(Tuple(_) as v)) => c ++ "(" ++ print_value(v) ++ ")"
   | Constructor(c, Some(v)) => c ++ "(" ++ print_value(v) ++ ")"
   | Fun(ty, v) =>
-    Printf.sprintf("(fun (z : %s) -> %s)", print(ty), print_value(v))
+    Printf.sprintf("(fun (z : %s) => %s)", print(ty), print_value(v))
   };
 };
 
@@ -336,28 +336,28 @@ let print_program = ({ defs, start, value, steps }) => {
       ++ Printf.sprintf("let %s = if true then %s else m in ", y, again)
     | Applied(ty) =>
       Printf.sprintf(
-        "let h : ? = typfun a -> fun (w : a) -> w in let f : poly b -> b -> b = h in let h : ? = %s in let %s = f@<%s>(h) in ",
+        "let h : ? = typfun a => fun (w : a) => w in let f : poly b -> b -> b = h in let h : ? = %s in let %s = f@<%s>(h) in ",
         x,
         y,
         print(ty),
       )
     | Applied_to_two(ty) =>
       Printf.sprintf(
-        "let h : poly ? -> ? -> ? = typfun a, c -> fun (w : c) -> w in let f : poly b, a -> a -> a = h in let h : ? = %s in let %s = f@<Int, %s>(h) in ",
+        "let h : poly ? -> ? -> ? = typfun a, c => fun (w : c) => w in let f : poly b, a -> a -> a = h in let h : ? = %s in let %s = f@<Int, %s>(h) in ",
         x,
         y,
         print(ty),
       )
     | Applied_unnamed(ty) =>
       Printf.sprintf(
-        "let h : ? = typfun ? -> fun w -> w in let f : poly a, b -> ? -> b = h in let %s = f@<Int, %s>(%s) in ",
+        "let h : ? = typfun ? => fun w => w in let f : poly a, b -> ? -> b = h in let %s = f@<Int, %s>(%s) in ",
         y,
         print(ty),
         x,
       )
     | Misapplied(ty) =>
       Printf.sprintf(
-        "let h : ? = typfun a -> fun (w : a) -> w in let f : poly b, c -> b -> c = h in let %s = f@<?, %s>(%s) in ",
+        "let h : ? = typfun a => fun (w : a) => w in let f : poly b, c -> b -> c = h in let %s = f@<?, %s>(%s) in ",
         y,
         print(ty),
         x,

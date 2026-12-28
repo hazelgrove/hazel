@@ -51,7 +51,7 @@ let top_level_apps_tests = [
     () => {
       let samples =
         get_all_samples(
-          {|let f = fun x -> x + 1
+          {|let f = fun x => x + 1
 in ^^probe(f(1)); ^^probe(f(2))|},
         );
       switch (samples) {
@@ -74,7 +74,7 @@ in ^^probe(f(1)); ^^probe(f(2))|},
     "Top-level probed application should have empty call_stack",
     `Quick,
     () => {
-      let samples = get_all_samples({|let f = fun x -> x in ^^probe(f(42))|});
+      let samples = get_all_samples({|let f = fun x => x in ^^probe(f(42))|});
       switch (samples) {
       | [s] =>
         check(
@@ -98,7 +98,7 @@ in ^^probe(f(1)); ^^probe(f(2))|},
       /* This is the temperature conversion example from the bug report */
       let samples =
         get_all_samples(
-          {|let celsius = fun farenheit ->
+          {|let celsius = fun farenheit =>
   (farenheit -. 32.) *. 5. /. 9.
 in ^^probe(celsius(72.)); ^^probe(celsius(100.))|},
         );
@@ -133,7 +133,7 @@ let inside_function_tests = [
     `Quick,
     () => {
       let samples =
-        get_all_samples({|let f = fun x -> ^^probe(x + 1)
+        get_all_samples({|let f = fun x => ^^probe(x + 1)
 in f(5)|});
       switch (samples) {
       | [s] =>
@@ -156,7 +156,7 @@ in f(5)|});
     `Quick,
     () => {
       let samples =
-        get_all_samples({|let f = fun x -> ^^probe(x)
+        get_all_samples({|let f = fun x => ^^probe(x)
 in f(1); f(2)|});
       switch (samples) {
       | [s1, s2] =>
@@ -193,7 +193,7 @@ let app_vs_body_tests = [
        * The probe inside the function should have the app_id in call_stack.
        * The inner probe's call_stack should be the app's call_stack + app_id. */
       let samples =
-        get_all_samples({|let f = fun x -> ^^probe(x)
+        get_all_samples({|let f = fun x => ^^probe(x)
 in ^^probe(f(5))|});
       switch (samples) {
       | [s1, s2] =>
@@ -235,7 +235,7 @@ let module_function_tests = [
     () => {
       let samples =
         get_all_samples(
-          {|let m = { let f = fun x -> ^^probe(x + 1) }
+          {|let m = { let f = fun x => ^^probe(x + 1) }
 in m.f(5)|},
         );
       switch (samples) {
@@ -260,7 +260,7 @@ in m.f(5)|},
     () => {
       let samples =
         get_all_samples(
-          {|module m = { let f = fun x -> ^^probe(x * 2) }
+          {|module m = { let f = fun x => ^^probe(x * 2) }
 in m.f(3)|},
         );
       switch (samples) {
@@ -285,7 +285,7 @@ in m.f(3)|},
     () => {
       let samples =
         get_all_samples(
-          {|let m = { let f = fun x -> ^^probe(x) }
+          {|let m = { let f = fun x => ^^probe(x) }
 in m.f(1); m.f(2)|},
         );
       switch (samples) {
@@ -392,8 +392,8 @@ let step_into_frame_tests = [
       /* annotated let-bound fn (like crop-plotter's setCell) via deferred */
       check_resolves(
         "annotated-deferred",
-        {|let setCell: (Int, Int) -> Int = fun (g, x) -> g + x in
-let updateGrove = fun (m, f) -> ^^probe(f(m)) in
+        {|let setCell: (Int, Int) -> Int = fun (g, x) => g + x in
+let updateGrove = fun (m, f) => ^^probe(f(m)) in
 updateGrove(10, setCell(_, 5))|},
       );
       /* cast from a RETURN-type annotation (a function factory) rather than a
@@ -401,9 +401,9 @@ updateGrove(10, setCell(_, 5))|},
          applied through a HOF. Exercises the same cast path from another site. */
       check_resolves(
         "returned-cast-deferred",
-        {|let add = fun (a, b) -> a + b in
-let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
-let apply = fun (f, x) -> ^^probe(f(x)) in
+        {|let add = fun (a, b) => a + b in
+let mk: Int -> (Int -> Int) = fun a => add(a, _) in
+let apply = fun (f, x) => ^^probe(f(x)) in
 apply(mk(1), 5)|},
       );
       /* the user's shape: a deferred branch in a case, alongside a lambda
@@ -411,14 +411,14 @@ apply(mk(1), 5)|},
       check_resolves(
         "case-mixed-deferred",
         {|type Action = +Lit + Def in
-let setCell: (Int, Int) -> Int = fun (g, x) -> g + x in
-let setAll: Int -> Int = fun g -> g * 2 in
+let setCell: (Int, Int) -> Int = fun (g, x) => g + x in
+let setAll: Int -> Int = fun g => g * 2 in
 let updateGrove: (Int, Int -> Int) -> Int =
-  fun (m, f) -> ^^probe(f(m)) in
+  fun (m, f) => ^^probe(f(m)) in
 let update: (Int, Action) -> Int =
-  fun (m, action) ->
+  fun (m, action) =>
     case action
-    | Lit => updateGrove(m, fun g -> setAll(g))
+    | Lit => updateGrove(m, fun g => setAll(g))
     | Def => updateGrove(m, setCell(_, 5))
     end in
 (update(10, Lit), update(10, Def))|},
@@ -432,8 +432,8 @@ let update: (Int, Action) -> Int =
       let s =
         single_sample(
           "hof-literal",
-          {|let apply = fun (f, x) -> ^^probe(f(x))
-in apply(fun n -> n + 1, 5)|},
+          {|let apply = fun (f, x) => ^^probe(f(x))
+in apply(fun n => n + 1, 5)|},
         );
       check(
         bool,
@@ -450,8 +450,8 @@ in apply(fun n -> n + 1, 5)|},
       let s =
         single_sample(
           "hof-named",
-          {|let inc = fun n -> n + 1 in
-let apply = fun (f, x) -> ^^probe(f(x))
+          {|let inc = fun n => n + 1 in
+let apply = fun (f, x) => ^^probe(f(x))
 in apply(inc, 5)|},
         );
       check(
@@ -469,8 +469,8 @@ in apply(inc, 5)|},
       let s =
         single_sample(
           "partial-app",
-          {|let add = fun (a, b) -> a + b in
-let apply = fun (f, x) -> ^^probe(f(x))
+          {|let add = fun (a, b) => a + b in
+let apply = fun (f, x) => ^^probe(f(x))
 in apply(add(_, 10), 5)|},
         );
       check(
@@ -490,7 +490,7 @@ in apply(add(_, 10), 5)|},
          step-into predicate can't rely on fn_def_id alone and must suppress
          builtin call sites separately. */
       let samples =
-        get_all_samples({|^^probe(map([1, 2, 3], fun n -> n + 1))|});
+        get_all_samples({|^^probe(map([1, 2, 3], fun n => n + 1))|});
       switch (samples) {
       | [s, ..._] =>
         check(
@@ -517,9 +517,9 @@ let span_suppression_tests = [
       let s =
         single_sample(
           "returned-cast-deferred",
-          {|let add = fun (a, b) -> a + b in
-let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
-let apply = fun (f, x) -> ^^probe(f(x)) in
+          {|let add = fun (a, b) => a + b in
+let mk: Int -> (Int -> Int) = fun a => add(a, _) in
+let apply = fun (f, x) => ^^probe(f(x)) in
 apply(mk(1), 5)|},
         );
       check(bool, "sample has args", true, Option.is_some(s.args));
@@ -537,7 +537,7 @@ apply(mk(1), 5)|},
     () => {
       let samples =
         get_all_samples(
-          {|let go = fun n -> if n < 1 then 0 else ^^probe(go(n - 1)) in
+          {|let go = fun n => if n < 1 then 0 else ^^probe(go(n - 1)) in
 go(3)|},
         );
       check(int, "three recursive probe hits", 3, List.length(samples));
@@ -669,10 +669,10 @@ let library_frames_test = (name: string, code: string) =>
   );
 
 let library_frame_tests = [
-  library_frames_test("map", {|map([1, 2, 3], fun x -> ^^probe(x + 1))|}),
+  library_frames_test("map", {|map([1, 2, 3], fun x => ^^probe(x + 1))|}),
   library_frames_test(
     "fold_left",
-    {|fold_left([10, 20, 30], fun (acc, x) -> ^^probe(acc + x), 0)|},
+    {|fold_left([10, 20, 30], fun (acc, x) => ^^probe(acc + x), 0)|},
   ),
   test_case(
     "Library ids do not depend on the process that built the library",
@@ -724,7 +724,7 @@ let library_frame_tests = [
       let program = {
         let (_term, elaborated, _info_map, targets) =
           parse_with_probes(
-            {|map([[1, 2], [3]], fun row -> map(row, fun n -> ^^probe(n)))|},
+            {|map([[1, 2], [3]], fun row => map(row, fun n => ^^probe(n)))|},
           );
         (elaborated, targets);
       };

@@ -94,7 +94,7 @@ module NumberKinds = {
     runs(
       "A literal in a fixpoint in a branch of a negated Float is a float",
       float(-5.),
-      "- (if false then 1.5 else (fix x -> 5))",
+      "- (if false then 1.5 else (fix x => 5))",
     ),
     test_case("Negating a float literal is float negation", `Quick, () =>
       check(dhexp_typ, "-1.5", Exp.float(-1.5), parse_and_evaluate("-1.5"))

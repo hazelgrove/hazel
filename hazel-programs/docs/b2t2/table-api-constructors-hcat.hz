@@ -39,8 +39,8 @@ let ensures = [
   (enforced=("no"), "nrows(t3) is equal to nrows(t1)")
 ] in
 let hcat =
-  fun (t1 : [?], t2 : [?]) ->
-    zip(t1, t2) |> map(_, fun (r1, r2) -> r1 ... r2) in
+  fun (t1 : [?], t2 : [?]) =>
+    zip(t1, t2) |> map(_, fun (r1, r2) => r1 ... r2) in
 # Examples #
 test
   hcat(students, gradebook)
@@ -77,10 +77,10 @@ let ensures = [
   (enforced=("no"), "nrows(t3) is equal to nrows(t1)")
 ] in
 let hcat =
-  typfun r1 ->
-    typfun r2 ->
-      typfun r3 ->
-        fun (t1 : [r1], t2 : [r2], combine : (r1, r2) -> r3) ->
+  typfun r1 =>
+    typfun r2 =>
+      typfun r3 =>
+        fun (t1 : [r1], t2 : [r2], combine : (r1, r2) -> r3) =>
           (zip(t1, t2) |> map(_, combine)) : [r3] in
 # Examples #
 test
@@ -96,7 +96,7 @@ test
       quiz4= Int,
       final= Int
     )
-  )>(students, gradebook, fun (s, g) -> s ... g)
+  )>(students, gradebook, fun (s, g) => s ... g)
   == (
     [
       ("Bob", 12, "blue", 8, 9, 77, 7, 9, 87),

@@ -1133,11 +1133,11 @@ let recursive_call_tests = (
   [
     recursive_call_test(
       ~name="let-bound function",
-      ~code="let foo = fun (x : Int) -> x + fo¦ in foo(1)",
+      ~code="let foo = fun (x : Int) => x + fo¦ in foo(1)",
     ),
     recursive_call_test(
       ~name="let-bound function in a module",
-      ~code="module M = { let foo = fun (x : Int) -> x + fo¦ } in M.foo(1)",
+      ~code="module M = { let foo = fun (x : Int) => x + fo¦ } in M.foo(1)",
     ),
   ],
 );
@@ -1149,7 +1149,7 @@ let renamed_type_name_tests = (
   [
     tydi_test(
       ~name="An alias shadowing a type variable completes as written",
-      ~code="typfun Tee -> type Tee = Int in let x : Te¦ = 1 in x",
+      ~code="typfun Tee => type Tee = Int in let x : Te¦ = 1 in x",
       ~expect=Some("e"),
     ),
   ],

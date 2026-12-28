@@ -314,7 +314,7 @@ let info_classes = () => {
   let term =
     switch (
       Haz3lcore.Parser.to_term(
-        "type T = Int in let f : T -> T = fun x -> y in f",
+        "type T = Int in let f : T -> T = fun x => y in f",
         ~root=Exp,
       )
     ) {

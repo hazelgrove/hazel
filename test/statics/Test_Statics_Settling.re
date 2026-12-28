@@ -407,7 +407,7 @@ let parens_enclose = (name, program, ~tuple) =>
   );
 
 let programs = [
-  "let f : Int -> Bool = fun x -> x + 1 in f(1)",
+  "let f : Int -> Bool = fun x => x + 1 in f(1)",
   {|let r : Int = if true then 1 else "s" in r|},
   "(a=1, b=1) : Int",
   "((a=1, b=1)) : Int",
@@ -433,30 +433,30 @@ let programs = [
   "let x : Option(Int) = None in x",
   "let x : Option(Int) = Some(1) in x",
   "let x : Either(Int, Bool) = L(1) in x",
-  "let f = fun x -> Some(x) in f(1)",
+  "let f = fun x => Some(x) in f(1)",
   "type MyInt = Int in (None : Option(MyInt))",
   "type Flip(a, b) = Either(b, a) in let x : Flip(Int, Bool) = L(true) in x",
   "type Id(a) = a in let x : Id(Option(Int)) = Some(1) in x",
   "type Foo(a) = + A(a) in let x : Foo(Bool) = None in x",
-  "let f = fun o -> case o | Some(n) => n | None => 0 end in f(Some(5))",
+  "let f = fun o => case o | Some(n) => n | None => 0 end in f(Some(5))",
   /* The function is cast to the order the arguments are written in. */
-  "let f = fun (a=x : Int, b=y : Int) -> x - y in f(b=_, a=_)(10, 3)",
+  "let f = fun (a=x : Int, b=y : Int) => x - y in f(b=_, a=_)(10, 3)",
 ];
 
 /* Fixes whose binder fits what is expected, leaves it open, or conflicts
    with it, in whole or in part. */
 let fixes = [
-  "let x : Int = fix (f : Int) -> 1 in x",
-  "let x : Int = fix f -> 1 in x",
-  "let x : Int = fix (f : Bool) -> true in x",
-  {|let f : (Int, Bool) = fix (x : String, y) -> (x, true) in f|},
-  {|let f : (a=Int, b=Bool) = fix (x : (b=?, a=String)) -> (b=true, a="s") in f|},
-  "let p : (Int, Int) = fix (a=x, y) -> (1, 2) in p",
-  "let p : (Int, Int) = fix (1=x, y) -> (1, 2) in p",
-  "let p : (Int, Int) = fix (?=x, y) -> (1, 2) in p",
-  "let p : (a=Int, b=Int) = fix (a=x, a=y) -> (a=1, b=2) in p",
-  {|let p : (Int, Bool) = fix (a=x : String, y) -> ("s", true) in p|},
-  "let p : (?, Int) = fix ((a=x, a=y), z) -> ((1, 2), 3) in p",
+  "let x : Int = fix (f : Int) => 1 in x",
+  "let x : Int = fix f => 1 in x",
+  "let x : Int = fix (f : Bool) => true in x",
+  {|let f : (Int, Bool) = fix (x : String, y) => (x, true) in f|},
+  {|let f : (a=Int, b=Bool) = fix (x : (b=?, a=String)) => (b=true, a="s") in f|},
+  "let p : (Int, Int) = fix (a=x, y) => (1, 2) in p",
+  "let p : (Int, Int) = fix (1=x, y) => (1, 2) in p",
+  "let p : (Int, Int) = fix (?=x, y) => (1, 2) in p",
+  "let p : (a=Int, b=Int) = fix (a=x, a=y) => (a=1, b=2) in p",
+  {|let p : (Int, Bool) = fix (a=x : String, y) => ("s", true) in p|},
+  "let p : (?, Int) = fix ((a=x, a=y), z) => ((1, 2), 3) in p",
 ];
 
 let tests = (
@@ -484,13 +484,13 @@ let tests = (
           bool,
           "expected to be a function",
           true,
-          is_function("fun f -> (f : Int -> Int)"),
+          is_function("fun f => (f : Int -> Int)"),
         );
         check(
           bool,
           "expected to be an Int",
           false,
-          is_function("fun f -> (f : Int)"),
+          is_function("fun f => (f : Int)"),
         );
       },
     ),
@@ -503,7 +503,7 @@ let tests = (
     ),
     marked_with(
       "Cases that do not meet leave a variable bound to them unknown, not to be inferred",
-      {|let f = case 1 | 0 => (fun x -> x + 1) | _ => "a" end in f([1, "s"])|},
+      {|let f = case 1 | 0 => (fun x => x + 1) | _ => "a" end in f([1, "s"])|},
       [
         "Expecting branches to have consistent types but got types: ? -> Int, String",
       ],
@@ -527,7 +527,7 @@ let tests = (
     ),
     marked_once(
       "A function body that fails the return type is marked, not the function",
-      "let f : Int -> Bool = fun x -> x + 1 in f(1)",
+      "let f : Int -> Bool = fun x => x + 1 in f(1)",
       "Expecting type Bool but got inconsistent type Int",
     ),
     marked_once(
@@ -567,7 +567,7 @@ let tests = (
     ),
     unmarked(
       "Against an unknown type, elements need not meet",
-      {|let f : ? -> ? = fun x -> x in f([1, "s"])|},
+      {|let f : ? -> ? = fun x => x in f([1, "s"])|},
     ),
     marked_with(
       "A tuple with an unexpected entry is marked for its size, the entry for its label",
@@ -606,7 +606,7 @@ let tests = (
       "A mismatch is kept beside a node's other marks",
       `Quick,
       () => {
-        let map = statics(parse_exp("[fun 1 -> 2] : [Int]"));
+        let map = statics(parse_exp("[fun 1 => 2] : [Int]"));
         switch (marked(map)) {
         | [InfoExp({ user_term: { term: Fun(_), _ }, marks, _ })] =>
           check(
@@ -667,17 +667,17 @@ let tests = (
     ),
     marked_once(
       "Parentheses around a pattern do not repeat its mark",
-      "let f : Int -> Int = fun (x : String) -> 1 in f(1)",
+      "let f : Int -> Int = fun (x : String) => 1 in f(1)",
       "Expecting type Int but got inconsistent type String",
     ),
     marked_once(
       "Nested parentheses around a pattern do not repeat its mark",
-      "let f : Int -> Int = fun ((x : String)) -> 1 in f(1)",
+      "let f : Int -> Int = fun ((x : String)) => 1 in f(1)",
       "Expecting type Int but got inconsistent type String",
     ),
     marked_once(
       "A tuple pattern does not repeat the mark of an entry",
-      "let f : (Int, Int) -> Int = fun (a, (b : String)) -> 1 in f((1, 2))",
+      "let f : (Int, Int) -> Int = fun (a, (b : String)) => 1 in f((1, 2))",
       "Expecting type Int but got inconsistent type String",
     ),
     marked_once(
@@ -1160,7 +1160,7 @@ let tests = (
     ),
     one_mark_on_typ(
       "A written-side type variable that does not fit is marked whole",
-      "let f : poly a -> a -> Int = typfun a -> fun x -> (x : a) in f",
+      "let f : poly a -> a -> Int = typfun a => fun x => (x : a) in f",
       ~on="a",
       "Expecting type Int but got inconsistent type a",
     ),
@@ -1172,7 +1172,7 @@ let tests = (
     ),
     marked_with(
       "A tuple pattern with an unexpected entry is marked for its size, the entry for its label",
-      "let f : (a=Int, b=Int) -> Int = fun (a=x, b=y, c=z) -> x in f",
+      "let f : (a=Int, b=Int) -> Int = fun (a=x, b=y, c=z) => x in f",
       [
         "Expecting a tuple of 2 elements but got 3 elements",
         "Unexpected label c; expecting labels a, b",
@@ -1185,7 +1185,7 @@ let tests = (
     ),
     marked_with(
       "A tuple pattern's other entries are still checked against their labels' types",
-      {|let f : (a=Int, b=Int) -> Int = fun (a=x, b="s", c=z) -> x in f|},
+      {|let f : (a=Int, b=Int) -> Int = fun (a=x, b="s", c=z) => x in f|},
       [
         "Expecting a tuple of 2 elements but got 3 elements",
         "Expecting type Int but got inconsistent type String",
@@ -1194,7 +1194,7 @@ let tests = (
     ),
     marked_with(
       "A tuple pattern also missing a label is marked for its shape",
-      "let f : (a=Int, b=Int) -> Int = fun (a=x, c=z) -> x in f",
+      "let f : (a=Int, b=Int) -> Int = fun (a=x, c=z) => x in f",
       [
         "Missing label b; expecting labels a, b",
         "Unexpected label c; expecting labels a, b",
@@ -1246,7 +1246,7 @@ let tests = (
     ),
     marked_once(
       "A module member's function body that fails its signature is marked, not the module",
-      "module M : { let f : Int -> Bool } = { let f = fun x -> x + 1 } in M.f(1)",
+      "module M : { let f : Int -> Bool } = { let f = fun x => x + 1 } in M.f(1)",
       "Expecting type Bool but got inconsistent type Int",
     ),
     marked_once(
@@ -1260,7 +1260,7 @@ let tests = (
     ),
     marked_once(
       "A label where none is expected in a tuple pattern is marked once",
-      "let f : (Int, Int) -> Int = fun (a=x, y) -> x in f",
+      "let f : (Int, Int) -> Int = fun (a=x, y) => x in f",
       "Unexpected label a; no labels were expected",
     ),
     marked_once(
@@ -1451,12 +1451,12 @@ let tests = (
     ),
     marked_once(
       "A fix whose binder does not fit is marked once",
-      "let x : Int = fix (f : Bool) -> true in x",
+      "let x : Int = fix (f : Bool) => true in x",
       "Expecting type Int but got inconsistent type Bool",
     ),
     marked_with(
       "A fix binder that does not fit in one part keeps ana for the others",
-      {|let f : (Int, Bool) = fix (x : String, y) -> (x, "not_bool") in f|},
+      {|let f : (Int, Bool) = fix (x : String, y) => (x, "not_bool") in f|},
       [
         "Expecting type Bool but got inconsistent type String",
         "Expecting type Int but got inconsistent type String",
@@ -1464,7 +1464,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder with labels in another order keeps ana for the entries that fit",
-      {|let f : (a=Int, b=Bool) = fix (x : (b=?, a=String)) -> (b="no", a="s") in f|},
+      {|let f : (a=Int, b=Bool) = fix (x : (b=?, a=String)) => (b="no", a="s") in f|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type (a=Int, b=Bool) but got inconsistent type (b=?, a=String)",
@@ -1472,7 +1472,7 @@ let tests = (
     ),
     marked_with(
       "A fix binder that does not fit within a list keeps ana for the rest",
-      {|let f : [(Int, Bool)] = fix [(x : String, y)] -> [(x, "not_bool")] in f|},
+      {|let f : [(Int, Bool)] = fix [(x : String, y)] => [(x, "not_bool")] in f|},
       [
         "Expecting type Bool but got inconsistent type String",
         "Expecting type Int but got inconsistent type String",
@@ -1480,7 +1480,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder that does not fit within a polymorphic type keeps ana for the rest",
-      {|let f : poly a -> (Int, a -> Bool) = fix (x : poly b -> (String, ?)) -> typfun c -> ("s", fun y -> "no") in f|},
+      {|let f : poly a -> (Int, a -> Bool) = fix (x : poly b -> (String, ?)) => typfun c => ("s", fun y => "no") in f|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type Int but got inconsistent type String",
@@ -1488,7 +1488,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder that does not fit within a recursive type keeps ana for the rest",
-      {|let x : rec t -> (Int, Bool) = fix (x : rec u -> (String, ?)) -> ("s", "no") in x|},
+      {|let x : rec t -> (Int, Bool) = fix (x : rec u -> (String, ?)) => ("s", "no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type Int but got inconsistent type String",
@@ -1496,7 +1496,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder that does not fit within a constructor's argument keeps ana for the rest",
-      {|let x : (+ A(Int, Bool) + B) = fix (x : (+ A(String, ?) + B)) -> A("s", "no") in x|},
+      {|let x : (+ A(Int, Bool) + B) = fix (x : (+ A(String, ?) + B)) => A("s", "no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type Int but got inconsistent type String",
@@ -1504,7 +1504,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder with another constructor keeps ana for the constructors that fit",
-      {|let x : (+ A(Int, Bool) + B) = fix (x : (+ C + A(Int, ?))) -> A(1, "no") in x|},
+      {|let x : (+ A(Int, Bool) + B) = fix (x : (+ C + A(Int, ?))) => A(1, "no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type + A(Int, Bool) + B but got inconsistent type + C + A(Int, ?)",
@@ -1512,7 +1512,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder with an unknown constructor keeps ana for the constructors it leaves out",
-      {|let x : (+ A(Int) + B(Bool)) = fix (x : (+ A(String) + ?)) -> B("no") in x|},
+      {|let x : (+ A(Int) + B(Bool)) = fix (x : (+ A(String) + ?)) => B("no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type + A(Int) + B(Bool) but got inconsistent type + A(String) + ?",
@@ -1520,7 +1520,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder that does not fit within a recursive sum it writes out keeps ana for the rest",
-      {|type T = A(Int, Bool) + B(T) in let x : T = fix (x : (+ A(String, ?) + B(?))) -> A("s", "no") in x|},
+      {|type T = A(Int, Bool) + B(T) in let x : T = fix (x : (+ A(String, ?) + B(?))) => A("s", "no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type T but got inconsistent type + A(String, ?) + B(?)",
@@ -1528,7 +1528,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder with labels where none are expected keeps ana for its entries",
-      {|let x : (Int, Bool) = fix (x : (a=Int, b=?)) -> (a=1, b="no") in x|},
+      {|let x : (Int, Bool) = fix (x : (a=Int, b=?)) => (a=1, b="no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Label: Unexpected label a; no labels were expected",
@@ -1537,7 +1537,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder where a projected tuple type is expected keeps ana for the rest",
-      {|type P = (a=(Int, Bool), b=Int) in let x : P.a = fix (x : (String, ?)) -> ("s", "no") in x|},
+      {|type P = (a=(Int, Bool), b=Int) in let x : P.a = fix (x : (String, ?)) => ("s", "no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type Int but got inconsistent type String",
@@ -1545,7 +1545,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder with a hole for a label keeps ana for the rest",
-      {|let x : (a=(Int, Bool), b=Int) = fix (x : (?=(String, ?), b=Int)) -> (a=("s", "no"), b=1) in x|},
+      {|let x : (a=(Int, Bool), b=Int) = fix (x : (?=(String, ?), b=Int)) => (a=("s", "no"), b=1) in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type Int but got inconsistent type String",
@@ -1553,15 +1553,15 @@ let tests = (
     ),
     marked_once(
       "A fix binder's unexpected label is all that is marked",
-      "let p : (Int, Int) = fix (a=x, y) -> (1, 2) in p",
+      "let p : (Int, Int) = fix (a=x, y) => (1, 2) in p",
       "Unexpected label a; no labels were expected",
     ),
     marked_with(
       "A fix binder's unexpected labels are all that is marked, on recursive functions",
       {|let (even, odd) : (Int -> Bool, Int -> Bool) =
-          fix (even=e, odd=o) ->
-            (fun n -> if n == 0 then true else o(n - 1),
-             fun n -> if n == 0 then false else e(n - 1)) in
+          fix (even=e, odd=o) =>
+            (fun n => if n == 0 then true else o(n - 1),
+             fun n => if n == 0 then false else e(n - 1)) in
         even(4)|},
       [
         "Unexpected label even; no labels were expected",
@@ -1570,7 +1570,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix's body may write the expected labels where its binder does not",
-      "let p : (a=Int, b=Int) = fix (a=x, c=y) -> (a=1, b=2) in p",
+      "let p : (a=Int, b=Int) = fix (a=x, c=y) => (a=1, b=2) in p",
       [
         "Label: Unexpected label c; expecting labels a, b",
         "Pat: Missing label b; expecting labels a, b",
@@ -1578,22 +1578,22 @@ let tests = (
     ),
     marks_by_sort(
       "A fix's body may write the expected labels where its binder repeats one",
-      "let p : (a=Int, b=Int) = fix (a=x, a=y) -> (a=1, b=2) in p",
+      "let p : (a=Int, b=Int) = fix (a=x, a=y) => (a=1, b=2) in p",
       ["Label: Duplicate label"],
     ),
     marks_by_sort(
       "A fix's body may write the expected labels where its binder has a malformed one",
-      "let p : (a=Int, b=Int) = fix (1=x, b=y) -> (a=1, b=2) in p",
+      "let p : (a=Int, b=Int) = fix (1=x, b=y) => (a=1, b=2) in p",
       ["Label: \"1\" isn't a valid token"],
     ),
     marks_by_sort(
       "A fix's body may write the expected labels where its binder has an empty one",
-      "let p : (a=Int, b=Int) = fix (?=x, b=y) -> (a=1, b=2) in p",
+      "let p : (a=Int, b=Int) = fix (?=x, b=y) => (a=1, b=2) in p",
       [],
     ),
     marks_by_sort(
       "A type on a fix binder's entry is kept beside its unexpected label",
-      {|let p : (Int, Bool) = fix (a=x : String, y) -> ("s", "no") in p|},
+      {|let p : (Int, Bool) = fix (a=x : String, y) => ("s", "no") in p|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Label: Unexpected label a; no labels were expected",
@@ -1602,7 +1602,7 @@ let tests = (
     ),
     marks_by_sort(
       "A type on a fix binder's entry is kept beside an extra entry",
-      {|let p : (a=Int, b=Bool) = fix (a=x : String, b=y, c=z) -> (a="s", b="no") in p|},
+      {|let p : (a=Int, b=Bool) = fix (a=x : String, b=y, c=z) => (a="s", b="no") in p|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Label: Unexpected label c; expecting labels a, b",
@@ -1612,15 +1612,15 @@ let tests = (
     ),
     unmarked(
       "A fix binder's elements written with different types leave the body's open",
-      {|let p : [?] = fix [x : String, y : Bool] -> ["s", true] in p|},
+      {|let p : [?] = fix [x : String, y : Bool] => ["s", true] in p|},
     ),
     unmarked(
       "A fix binder's empty label leaves an open entry of the body open",
-      {|let p : (?, Int) = fix (?=x, y) -> ("s", 1) in p|},
+      {|let p : (?, Int) = fix (?=x, y) => ("s", 1) in p|},
     ),
     marks_by_sort(
       "A tuple under a fix binder's unexpected label is expected of the body where the label is all that is wrong",
-      "let p : (?, Int) = fix (a=(x, y), b=z) -> (1, 2) in p",
+      "let p : (?, Int) = fix (a=(x, y), b=z) => (1, 2) in p",
       [
         "Exp: Expecting type (?, ?) but got inconsistent type Int",
         "Label: Unexpected label a; no labels were expected",
@@ -1629,7 +1629,7 @@ let tests = (
     ),
     marks_by_sort(
       "A type on a fix binder's entry is kept beside repeated labels where the expected type is open",
-      "let p : (?, Int) = fix ((a=x : String, a=y), z) -> ((1, 2), 3) in p",
+      "let p : (?, Int) = fix ((a=x : String, a=y), z) => ((1, 2), 3) in p",
       [
         "Exp: Expecting type String but got inconsistent type Int",
         "Label: Duplicate label",
@@ -1637,7 +1637,7 @@ let tests = (
     ),
     marks_by_sort(
       "A type on a fix binder's entry is kept beside an extra entry where the expected type is open",
-      "let p : (?, Int) = fix (x : String, y, a=z, b=w) -> (1, 2) in p",
+      "let p : (?, Int) = fix (x : String, y, a=z, b=w) => (1, 2) in p",
       [
         "Exp: Expecting type String but got inconsistent type Int",
         "Label: Unexpected label a; no labels were expected",
@@ -1647,7 +1647,7 @@ let tests = (
     ),
     marks_by_sort(
       "A type on a fix binder's element is kept beside one with repeated labels",
-      {|let p : ? = fix [(a=x, a=y), (z : Int, w)] -> [("s", 2)] in p|},
+      {|let p : ? = fix [(a=x, a=y), (z : Int, w)] => [("s", 2)] in p|},
       [
         "Exp: Expecting type Int but got inconsistent type String",
         "Label: Duplicate label",
@@ -1655,7 +1655,7 @@ let tests = (
     ),
     marks_by_sort(
       "A type on a fix binder's entry is kept where a recursive type is expected",
-      {|let p : (rec A -> (Int, Bool, [A])) = fix (x : String, y, z) -> ("s", 3, []) in p|},
+      {|let p : (rec A -> (Int, Bool, [A])) = fix (x : String, y, z) => ("s", 3, []) in p|},
       [
         "Exp: Expecting type Bool but got inconsistent type Int",
         "Typ: Expecting type Int but got inconsistent type String",
@@ -1663,12 +1663,12 @@ let tests = (
     ),
     marks_by_sort(
       "A type on a fix binder's element is kept where a recursive type is expected",
-      {|let p : (rec A -> [(Int, A)]) = fix [(x : String, y)] -> [("s", [])] in p|},
+      {|let p : (rec A -> [(Int, A)]) = fix [(x : String, y)] => [("s", [])] in p|},
       ["Typ: Expecting type Int but got inconsistent type String"],
     ),
     types_of(
       "A function's syn type keeps its body's error",
-      "let f : Int -> Bool = fun x -> x + 1 in f",
+      "let f : Int -> Bool = fun x => x + 1 in f",
       fun
       | Fun(_) => true
       | _ => false,

@@ -392,9 +392,9 @@ let unfolded_hard_cap_tests =
           check_hard_cap(~render=render_exp_unfolded, name, src)
         ),
     [
-      ("type function, two binders", "typfun a, b -> 0"),
-      ("type function, long binders", "typfun first, (second) -> 12345"),
-      ("type function, nested", "typfun a -> typfun b, c -> (1, 2)"),
+      ("type function, two binders", "typfun a, b => 0"),
+      ("type function, long binders", "typfun first, (second) => 12345"),
+      ("type function, nested", "typfun a => typfun b, c => (1, 2)"),
     ],
   );
 
@@ -1512,7 +1512,7 @@ let probe_text_tests = [
             fun_of(
               Exp.bin_op(Float(Plus), Exp.var("x"), Exp.float(1e100)),
             ),
-            "^^fold(fun x -> x +. 1e100)",
+            "^^fold(fun x => x +. 1e100)",
           ),
           (fun_of(large), "^^fold(fun x => x + 1.23456789012…e29..."),
           (fun_of(nested), "^^fold(fun x => ^^fold(x + 1.2345…e29..."),
@@ -1987,7 +1987,7 @@ let value_hard_cap_tests = {
              "f((1, 2))",
              "string_sub(_, 1, 2)",
              "f(_, 1)",
-             "of_alfa_exp fun x -> x end",
+             "of_alfa_exp fun x => x end",
            ],
            ~f=s =>
            (s, parse(s))
@@ -2706,7 +2706,7 @@ let laws =
 let closure_tests = [
   test_case("a closure takes no room", `Quick, () =>
     List.iter(
-      ["fun x -> x", "typfun a -> [1, 2]", "case y | 1 => 2 end"],
+      ["fun x => x", "typfun a => [1, 2]", "case y | 1 => 2 end"],
       ~f=src => {
         let value = Test_Evaluator_Prelude.parse_exp(src);
         let closed =

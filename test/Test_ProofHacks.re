@@ -63,7 +63,7 @@ let tests = (
           "(x) + ((x))",
           "^^fold(x) + x",
           "f(x : Int)(x)",
-          "fun x -> (fun x -> x)(x)",
+          "fun x => (fun x => x)(x)",
         ],
       )
     ),
@@ -118,7 +118,7 @@ let tests = (
       "replace_exp reaches where function sugar does not rebind a variable",
       `Quick,
       () => {
-        let program = parse_exp("fun n -> let g(n) = n in (n, g)");
+        let program = parse_exp("fun n => let g(n) = n in (n, g)");
         let body = {
           let (m, _) =
             Language.Statics.mk(

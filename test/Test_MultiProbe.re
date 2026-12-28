@@ -429,7 +429,7 @@ let function_type_tests = [
     ~code=
       {|
 let adder =              # no probe #
-  fun x -> x + 1 in      # x + 1 #
+  fun x => x + 1 in      # x + 1 #
 adder                    # no probe #|},
   ),
 ];

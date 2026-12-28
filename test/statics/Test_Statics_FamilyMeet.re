@@ -85,7 +85,7 @@ let tests = (
     ),
     accepted(
       "a deferred slot, against the normalized type of a module",
-      "module M = { type T(d, V) = + E + F(T(V, _)((d, V))); let f : T(Int, Bool) -> Int = fun s -> 1 } in let x : M.T(Int, Bool) = E in M.f(x)",
+      "module M = { type T(d, V) = + E + F(T(V, _)((d, V))); let f : T(Int, Bool) -> Int = fun s => 1 } in let x : M.T(Int, Bool) = E in M.f(x)",
     ),
     accepted(
       "a deferred slot, in the type of a list",
@@ -96,7 +96,7 @@ let tests = (
     /* No argument matters, so there is nothing to tell the two apart. */
     accepted(
       "arguments that double, with nothing else to tell the two apart",
-      "type P(a) = + L + N(P((a, a))) in type Q(a) = + L + N(Q((a, Int))) in let f = fun (x : Q(Int)) -> 1 in let x : P(Int) = L in f(x)",
+      "type P(a) = + L + N(P((a, a))) in type Q(a) = + L + N(Q((a, Int))) in let f = fun (x : Q(Int)) => 1 in let x : P(Int) = L in f(x)",
     ),
     rejected(
       "arguments that double",
@@ -140,7 +140,7 @@ let tests = (
     ),
     rejected(
       "a perfect tree and one with a constructor more",
-      "type P(a) = + Leaf(a) + Node(P((a, a))) in type Q(a) = + Leaf(a) + Node(Q((a, a))) + Extra in let x : P(Int) = Leaf(1) in let f : Q(Int) -> Int = fun _ -> 1 in f(x)",
+      "type P(a) = + Leaf(a) + Node(P((a, a))) in type Q(a) = + Leaf(a) + Node(Q((a, a))) + Extra in let x : P(Int) = Leaf(1) in let f : Q(Int) -> Int = fun _ => 1 in f(x)",
     ),
     /* 2254/F214. The nodes built, not the time: each pair of families in the
        chains is told apart once, by the normal forms of their heads, however

@@ -71,9 +71,9 @@ let init: Model = (
 
 # Replace the cell at (row, col) with the given plant #
 let setCell(grove: Grove, row: Row, _col: Col, plant: Plant): Grove =
-  mapi(grove, fun (i, r) ->
+  mapi(grove, fun (i, r) =>
     if i == row
-    then mapi(r, fun (j, c) ->
+    then mapi(r, fun (j, c) =>
       if j == row
       then plant
       else c)
@@ -82,14 +82,14 @@ in
 
 # Fill a whole row with the given plant #
 let setRow(grove: Grove, targetRow: Row, plant: Plant): Grove =
-  mapi(grove, fun (i, row) ->
+  mapi(grove, fun (i, row) =>
     if i == targetRow
-    then map(row, fun _ -> plant)
+    then map(row, fun _ => plant)
     else row)
 in
 
 let setAll(grove: Grove, plant: Plant): Grove =
-  map(grove, fun row -> map(row, fun _ -> plant))
+  map(grove, fun row => map(row, fun _ => plant))
 in
 
 let updateGrove(m: Model, f: Grove -> Grove): Model =
@@ -109,18 +109,18 @@ let update(m: Model, action: Action): Model =
         seedInventory = m.seedInventory
       )
   | PlantSeed(row, col) =>
-      updateGrove(m, fun g -> setCell(g, row, col, m.currentSeed))
+      updateGrove(m, fun g => setCell(g, row, col, m.currentSeed))
   | Uproot(row, col) =>
-      updateGrove(m, fun g -> setCell(g, row, col, ""))
+      updateGrove(m, fun g => setCell(g, row, col, ""))
   | ClearGrove =>
-      updateGrove(m, fun g -> setAll(g, ""))
+      updateGrove(m, fun g => setAll(g, ""))
   | PlantRow(row) =>
-      updateGrove(m, fun g -> setRow(g, row, m.currentSeed))
+      updateGrove(m, fun g => setRow(g, row, m.currentSeed))
   end
 in
 
 let run(init: Model, actions: [Action]): Model =
-  fold_left(actions, fun (m, a) -> update(m, a), init)
+  fold_left(actions, fun (m, a) => update(m, a), init)
 in
 
 # ===== TESTS ===== #
@@ -266,9 +266,9 @@ let init: Model = (
 
 # Replace the cell at (row, col) with the given plant #
 let setCell(grove: Grove, row: Row, col: Col, plant: Plant): Grove =
-  mapi(grove, fun (i, r) ->
+  mapi(grove, fun (i, r) =>
     if i == row
-    then mapi(r, fun (j, c) ->
+    then mapi(r, fun (j, c) =>
       if j == col
       then plant
       else c)
@@ -277,14 +277,14 @@ in
 
 # Fill a whole row with the given plant #
 let setRow(grove: Grove, targetRow: Row, plant: Plant): Grove =
-  mapi(grove, fun (i, row) ->
+  mapi(grove, fun (i, row) =>
     if i == targetRow
-    then map(row, fun _ -> plant)
+    then map(row, fun _ => plant)
     else row)
 in
 
 let setAll(grove: Grove, plant: Plant): Grove =
-  map(grove, fun row -> map(row, fun _ -> plant))
+  map(grove, fun row => map(row, fun _ => plant))
 in
 
 let updateGrove(m: Model, f: Grove -> Grove): Model =
@@ -304,18 +304,18 @@ let update(m: Model, action: Action): Model =
         seedInventory = m.seedInventory
       )
   | PlantSeed(row, col) =>
-      updateGrove(m, fun g -> setCell(g, row, col, m.currentSeed))
+      updateGrove(m, fun g => setCell(g, row, col, m.currentSeed))
   | Uproot(row, col) =>
-      updateGrove(m, fun g -> setCell(g, row, col, ""))
+      updateGrove(m, fun g => setCell(g, row, col, ""))
   | ClearGrove =>
-      updateGrove(m, fun g -> setAll(g, ""))
+      updateGrove(m, fun g => setAll(g, ""))
   | PlantRow(row) =>
-      updateGrove(m, fun g -> setRow(g, row, m.currentSeed))
+      updateGrove(m, fun g => setRow(g, row, m.currentSeed))
   end
 in
 
 let run(init: Model, actions: [Action]): Model =
-  fold_left(actions, fun (m, a) -> update(m, a), init)
+  fold_left(actions, fun (m, a) => update(m, a), init)
 in
 
 # ===== TESTS ===== #

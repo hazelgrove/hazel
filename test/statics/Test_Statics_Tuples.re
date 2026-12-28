@@ -143,43 +143,43 @@ module LetPatternLabels = {
     ),
     marks(
       "A repeated variable is marked in entries lifted into labeled tuples",
-      "fun (((a, a)) : ((a=Int), (a=Int))) -> a",
+      "fun (((a, a)) : ((a=Int), (a=Int))) => a",
       ["Duplicate variable", "Duplicate variable"],
     ),
     marks(
       "A repeated variable is marked inside a lifted entry",
-      "fun (((x, (x, z))) : (Int, (a=(Int, Int)))) -> x + z",
+      "fun (((x, (x, z))) : (Int, (a=(Int, Int)))) => x + z",
       ["Duplicate variable", "Duplicate variable"],
     ),
     /* Issue 3412: only one that stood in a tuple itself was marked. */
     marks(
       "A repeated variable is marked under ascriptions",
-      "fun (x : Int, x : Int) -> x",
+      "fun (x : Int, x : Int) => x",
       ["Duplicate variable", "Duplicate variable"],
     ),
     marks(
       "A repeated variable is marked in a cons",
-      "fun (x::x) -> x",
+      "fun (x::x) => x",
       ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
     ),
     marks(
       "A repeated variable is marked in a list",
-      "fun [x, x] -> x",
+      "fun [x, x] => x",
       ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
     ),
     marks(
       "A repeated variable is marked under constructors",
-      "type T = +A(Int) in fun (A(x), A(x)) -> x",
+      "type T = +A(Int) in fun (A(x), A(x)) => x",
       ["Duplicate variable", "Duplicate variable"],
     ),
     marks(
       "A repeated variable is marked in a constructor's argument",
-      "type T = +A(Int, Int) in fun (A(x, x) : T) -> x",
+      "type T = +A(Int, Int) in fun (A(x, x) : T) => x",
       ["Duplicate variable", "Duplicate variable"],
     ),
     marks(
       "A repeated variable is marked at two depths",
-      "fun (x, [(y, x : Int)]) -> y",
+      "fun (x, [(y, x : Int)]) => y",
       ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
     ),
     marks(
@@ -195,7 +195,7 @@ module LetPatternLabels = {
     ),
     no_marks(
       "A variable of an outer pattern is not repeated by an inner one",
-      "fun (x : Int) -> fun (x : Int, y : Int) -> x + y",
+      "fun (x : Int) => fun (x : Int, y : Int) => x + y",
     ),
     /* Doubling at each dot, this would not finish. */
     no_marks(
@@ -205,31 +205,31 @@ module LetPatternLabels = {
     /* 2782/F80: what a partial application leaves keeps its labels. */
     no_marks(
       "A label on an argument left by a partial application",
-      "let f = fun (x, y) -> x in f(_, _)(a=1, 2)",
+      "let f = fun (x, y) => x in f(_, _)(a=1, 2)",
     ),
     no_marks(
       "Also where the parameter has it",
-      "let f = fun (a=x, b=y) -> x - y in f(a=_, b=_)(a=10, b=3)",
+      "let f = fun (a=x, b=y) => x - y in f(a=_, b=_)(a=10, b=3)",
     ),
     no_marks(
       "Also where only one parameter is of unknown type",
-      "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
+      "let f = fun (x : Int, y : ?) => x in f(_, _)(1, b=2)",
     ),
     no_marks(
       "A label left goes to its place, and moves no argument given before",
-      "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(c=1, 3)",
+      "let f = fun (a=x, b=y, c=z) => x in f(_, 2, _)(c=1, 3)",
     ),
     no_marks(
       "Also written before",
-      "let f = fun (a=x, b=y, c=z) -> x in f(c=_, 2, _)(c=1, 3)",
+      "let f = fun (a=x, b=y, c=z) => x in f(c=_, 2, _)(c=1, 3)",
     ),
     no_marks(
       "A single argument left without a label has its parameter's",
-      "let f = fun (a=x, b=y, c=z) -> x in f(c=_, 2, _)(1, b=3)",
+      "let f = fun (a=x, b=y, c=z) => x in f(c=_, 2, _)(1, b=3)",
     ),
     marks(
       "Another label is unexpected",
-      "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(d=1, 3)",
+      "let f = fun (a=x, b=y, c=z) => x in f(_, 2, _)(d=1, 3)",
       [
         "Missing label a; expecting labels a, c",
         "Unexpected label d; expecting labels a, c",
@@ -237,24 +237,24 @@ module LetPatternLabels = {
     ),
     no_marks(
       "Also on the only argument left",
-      "let f = fun (a=x, b=y) -> x in f(_, 2)(a=1)",
+      "let f = fun (a=x, b=y) => x in f(_, 2)(a=1)",
     ),
     marks(
       "It is lost only where the application is written",
-      "let f = fun (a=x : Int, b=y : Int) -> x in let g = f(_, 2) in let h : Int -> Int = g in h",
+      "let f = fun (a=x : Int, b=y : Int) => x in let g = f(_, 2) in let h : Int -> Int = g in h",
       ["Expecting type Int -> Int but got inconsistent type (a=Int) -> Int"],
     ),
     no_marks(
       "Also if one without a label comes after the one that had it",
-      "let f = fun (a=x : Int, y : Int, c=z : Int) -> x in let g : (Int, Int) -> Int = f(c=_, 1, _) in g",
+      "let f = fun (a=x : Int, y : Int, c=z : Int) => x in let g : (Int, Int) -> Int = f(c=_, 1, _) in g",
     ),
     no_marks(
       "The arguments left may come in an order that no label says",
-      "let f = fun (a=x : Int, b=y : Int, z : Int, c=w : Int) -> x in f(_=_, _, _, 5)",
+      "let f = fun (a=x : Int, b=y : Int, z : Int, c=w : Int) => x in f(_=_, _, _, 5)",
     ),
     marks(
       "A `_` for an argument left that has a label, as in a call",
-      "let f = fun (a=x : Int, b=y : Int) -> x in f(_, _)(_=10, _=3)",
+      "let f = fun (a=x : Int, b=y : Int) => x in f(_, _)(_=10, _=3)",
       [
         "Expecting type (a=Int, b=Int) but got inconsistent type (_=Int, _=Int)",
       ],
@@ -278,12 +278,12 @@ module LetPatternLabels = {
     /* 2782/F133: this stopped as it ran */
     marks(
       "An entry written without a label has none, though its type is unknown",
-      "let v : ? = 2 in let p = (a=1, v) in let f = fun (a=x : Int, b=y : Int) -> x + y in f(p)",
+      "let v : ? = 2 in let p = (a=1, v) in let f = fun (a=x : Int, b=y : Int) => x + y in f(p)",
       ["Missing label b; expecting labels a, b"],
     ),
     no_marks(
       "But it takes one where it is written",
-      "let v : ? = 2 in let f = fun (a=x : Int, b=y : Int) -> x + y in f(a=1, v)",
+      "let v : ? = 2 in let f = fun (a=x : Int, b=y : Int) => x + y in f(a=1, v)",
     ),
     /* 2782/F134 */
     marks(
@@ -296,17 +296,17 @@ module LetPatternLabels = {
     /* With a tuple for a binder, the body's label had no error. */
     marks(
       "A fix of a type without a label takes none",
-      "let t : ((?), Int) = fix (p) -> (a=1, 2) in t",
+      "let t : ((?), Int) = fix (p) => (a=1, 2) in t",
       ["Unexpected label a; no labels were expected"],
     ),
     marks(
       "Also with a tuple for its binder",
-      "let t : ((?), Int) = fix ((x, y)) -> (a=1, 2) in t",
+      "let t : ((?), Int) = fix ((x, y)) => (a=1, 2) in t",
       ["Unexpected label a; no labels were expected"],
     ),
     marks(
       "And where the binder's own type fits only in part",
-      "let t : ((?), Int) = fix ((x, y) : (?, Bool)) -> (a=1, true) in 0",
+      "let t : ((?), Int) = fix ((x, y) : (?, Bool)) => (a=1, true) in 0",
       [
         "Expecting type Int but got inconsistent type Bool",
         "Unexpected label a; no labels were expected",
@@ -364,7 +364,7 @@ module LetPatternLabels = {
     ),
     marks(
       "Nor in a call",
-      "let f = fun (a=x : Int, y : Bool) -> x in f(c=1, true)",
+      "let f = fun (a=x : Int, y : Bool) => x in f(c=1, true)",
       [
         "Missing label a; expecting label a",
         "Unexpected label c; expecting label a",
@@ -442,36 +442,36 @@ module LetPatternLabels = {
     ),
     no_marks(
       "And without labels there is none",
-      "let f = fun (a=x, b=y) -> x - y in f(b=_, a=_)(10, 3)",
+      "let f = fun (a=x, b=y) => x - y in f(b=_, a=_)(10, 3)",
     ),
     /* A partial application's single argument misfits as a full one's does. */
     marks(
       "A _ alone is no tuple",
-      "let f = fun (_=x : Int) -> x in f(_)(1)",
+      "let f = fun (_=x : Int) => x in f(_)(1)",
       ["Expecting type (_=Int) but got inconsistent type Int"],
     ),
     marks(
       "A _ with a _ for its label is a tuple",
-      "let f = fun (x : Int) -> x in f(_=_)(_=1)",
+      "let f = fun (x : Int) => x in f(_=_)(_=1)",
       ["Expecting type Int but got inconsistent type (_=Int)"],
     ),
     marks(
       "A _ with a hole for its label is a tuple",
-      "let f = fun (x : Int) -> x in f(?=_)",
+      "let f = fun (x : Int) => x in f(?=_)",
       ["Expecting type Int but got inconsistent type (?=Int)"],
     ),
     /* What a dot marks, by what is known about its left side */
     no_marks("A dot without a label on a tuple", "(a=1).?"),
-    no_marks("Dots without labels on an unknown", "fun r -> r.?.?"),
-    no_marks("A dot on an alias of ?", "type T = ? in fun (r : T) -> r.a"),
+    no_marks("Dots without labels on an unknown", "fun r => r.?.?"),
+    no_marks("A dot on an alias of ?", "type T = ? in fun (r : T) => r.a"),
     no_marks(
       "A dot without a label on an alias of ?",
-      "type T = ? in fun (r : T) -> r.?",
+      "type T = ? in fun (r : T) => r.?",
     ),
-    no_marks("A dot on rows of unknown type", "fun (r : [?]) -> r.a"),
+    no_marks("A dot on rows of unknown type", "fun (r : [?]) => r.a"),
     marks(
       "A bad label after a dot is the only error on an unknown",
-      "fun r -> (r.1).a",
+      "fun r => (r.1).a",
       [{|"1" isn't a valid token|}],
     ),
     marks(
@@ -481,22 +481,22 @@ module LetPatternLabels = {
     ),
     marks(
       "A dot without a label on what is no tuple",
-      "fun (r : Int) -> r.?",
+      "fun (r : Int) => r.?",
       ["Expected a tuple"],
     ),
     marks("A dot on rows that are no tuples", "[2].a", ["Expected a tuple"]),
     /* A recursive type is unrolled wherever a tuple type is taken apart. */
     no_marks(
       "A dot on a recursive record",
-      "type T = (a=Int, b=[T]) in fun (r : T) -> r.a",
+      "type T = (a=Int, b=[T]) in fun (r : T) => r.a",
     ),
     no_marks(
       "A dot on rows of a recursive record",
-      "type T = (a=Int, b=[T]) in fun (r : T) -> r.b.a",
+      "type T = (a=Int, b=[T]) in fun (r : T) => r.b.a",
     ),
     no_marks(
       "Extending a recursive record",
-      "type T = (a=Int, b=[T]) in fun (r : T) -> ((r ... (c=2)).a, ((c=2) ... r).a)",
+      "type T = (a=Int, b=[T]) in fun (r : T) => ((r ... (c=2)).a, ((c=2) ... r).a)",
     ),
     no_marks(
       "A pattern annotated with a recursive record is that record",
@@ -574,7 +574,7 @@ module ExplicitNonlabelSlots = {
     ),
     LetPatternLabels.marks(
       "A function keeps its explicitly unlabeled parameter",
-      "let f = fun (_=a, _=b) -> a in f(a=1, b=2)",
+      "let f = fun (_=a, _=b) => a in f(a=1, b=2)",
       [
         "Unexpected label a; no labels were expected",
         "Unexpected label b; no labels were expected",
@@ -582,7 +582,7 @@ module ExplicitNonlabelSlots = {
     ),
     LetPatternLabels.no_marks(
       "A function with an explicitly unlabeled parameter takes a tuple",
-      "let f = fun (_=a, _=b) -> a in f(1, 2)",
+      "let f = fun (_=a, _=b) => a in f(1, 2)",
     ),
     LetPatternLabels.marks(
       "An explicitly unlabeled pattern passes on its entries' types",
@@ -595,7 +595,7 @@ module ExplicitNonlabelSlots = {
     ),
     LetPatternLabels.marks(
       "A singleton explicitly unlabeled parameter rejects a label",
-      "let f = fun (_=x) -> x in f(a=1)",
+      "let f = fun (_=x) => x in f(a=1)",
       ["Unexpected label a; no labels were expected"],
     ),
     LetPatternLabels.marks(
@@ -698,7 +698,7 @@ module LetDefinitionLabels = {
 /* A partial application checks its arguments' labels as a call does
    (2782/F5) */
 module DeferredApLabels = {
-  let f = "let f = fun (a=x:Int, b=y:Int) -> x in ";
+  let f = "let f = fun (a=x:Int, b=y:Int) => x in ";
   let tests = [
     LetPatternLabels.marks(
       "An explicit _ argument misfits a labeled parameter",
@@ -720,15 +720,15 @@ module DeferredApLabels = {
     ),
     LetPatternLabels.no_marks(
       "An unknown parameter entry takes the label its type lacks",
-      "let f = fun (x : (?, b=Int)) -> 1 in f(a=1, _)",
+      "let f = fun (x : (?, b=Int)) => 1 in f(a=1, _)",
     ),
     LetPatternLabels.no_marks(
       "A parameter of unknown entries takes labels",
-      "let f = fun (x, y) -> x in f(a=1, _)",
+      "let f = fun (x, y) => x in f(a=1, _)",
     ),
     LetPatternLabels.no_marks(
       "An unknown parameter takes a labeled argument",
-      "let f = fun x -> x in f(a=_)",
+      "let f = fun x => x in f(a=_)",
     ),
     LetPatternLabels.no_marks(
       "A hole function takes labeled arguments",
@@ -835,7 +835,7 @@ module OpenEntries = {
     ),
     LetPatternLabels.no_marks(
       "Pattern entries go where their labels let them",
-      "fun ((b=x, y) : (Int, ?)) -> (x, y)",
+      "fun ((b=x, y) : (Int, ?)) => (x, y)",
     ),
     LetPatternLabels.marks(
       "An entry that takes two labels keeps its error",
@@ -844,12 +844,12 @@ module OpenEntries = {
     ),
     LetPatternLabels.no_marks(
       "Arguments go where their labels let them",
-      "let f = fun (x : (a=Int, Int)) -> x in (f(_=1, 2), f(_=1, _))",
+      "let f = fun (x : (a=Int, Int)) => x in (f(_=1, 2), f(_=1, _))",
     ),
     /* 2782/F76: ? without a label may have one, and `_` may not */
     LetPatternLabels.marks(
       "An unknown value written with _ takes no label",
-      "let g = fun (y : ?) -> let t = (_=y, 2) in (t : (a=Int, Int)) in g(1)",
+      "let g = fun (y : ?) => let t = (_=y, 2) in (t : (a=Int, Int)) in g(1)",
       ["Expecting type (a=Int, Int) but got inconsistent type (_=?, Int)"],
     ),
     /* 2782/F78: exponential before, over 100 s for 16 */
@@ -1231,7 +1231,7 @@ let tests = (
           Option.value_exn(
             Parser.to_zipper(
               ~root=Exp,
-              "let f = fun (a=x, b=y) -> x in f(a=_, b=2)",
+              "let f = fun (a=x, b=y) => x in f(a=_, b=2)",
             ),
           );
         let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
@@ -1457,12 +1457,12 @@ let tests = (
     ),
     fully_consistent_typecheck(
       "Singleton labeled argument function application with unknown type",
-      {|(fun a=x->x)(a=1)|},
+      {|(fun a=x=>x)(a=1)|},
       Some(unknown(Internal)),
     ),
     fully_consistent_typecheck(
       "Singleton labeled argument function application with no labeled param",
-      {|(fun a=x->x)(1)|},
+      {|(fun a=x=>x)(1)|},
       Some(unknown(Internal)),
     ),
     fully_consistent_typecheck(
@@ -1472,12 +1472,12 @@ let tests = (
     ),
     fully_consistent_typecheck(
       "Wide tuple pattern at a singleton labeled argument",
-      "let x : (a=(Int, Int)) -> Int = fun (b, c) -> b in x((1, 2))",
+      "let x : (a=(Int, Int)) -> Int = fun (b, c) => b in x((1, 2))",
       Some(int()),
     ),
     fully_consistent_typecheck(
       "Singleton labeled argument annotated in pattern",
-      "let x : (a=Int) -> Int = fun (a : Int) -> a in x(2)",
+      "let x : (a=Int) -> Int = fun (a : Int) => a in x(2)",
       Some(int()),
     ),
     fully_consistent_typecheck(
@@ -1487,17 +1487,17 @@ let tests = (
     ),
     fully_consistent_typecheck(
       "Singleton labeled argument not labeled in pattern",
-      {|let x : (a=Int) -> Int = fun a -> a in x(2)|},
+      {|let x : (a=Int) -> Int = fun a => a in x(2)|},
       Some(int()),
     ),
     fully_consistent_typecheck(
       "Singleton labeled argument annotated in pattern",
-      {|let x : (a=Int) -> Int = fun (a : Int) -> a in x(2)|},
+      {|let x : (a=Int) -> Int = fun (a : Int) => a in x(2)|},
       Some(int()),
     ),
     fully_consistent_typecheck(
       "Wide tuple pattern at a singleton labeled argument",
-      {|let x : (a=(Int, Int)) -> Int = fun (b, c) -> b in x((1, 2))|},
+      {|let x : (a=(Int, Int)) -> Int = fun (b, c) => b in x((1, 2))|},
       Some(int()),
     ),
     test_case("Unknown label in last position", `Quick, () => {
@@ -1826,7 +1826,7 @@ let tests = (
         let duplicate_a_label_pat_ann: option(issue) =
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
-          {|fun (a=a, a=b) -> 1|},
+          {|fun (a=a, a=b) => 1|},
           arrow(prod_entries([labeled("a", unknown(Internal))]), int()),
           FIError.(
             Exp.(

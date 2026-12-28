@@ -37,18 +37,18 @@ let brown_get_acne =
     ]
   ) in
   let brown_and_get_acne =
-    fun r : JellyNamed -> r.brown && r.get_acne in
+    fun r : JellyNamed => r.brown && r.get_acne in
   let count = (
-    typfun row ->
-      typfun v ->
-        fun (t1 : [row], proj : row -> v) ->
+    typfun row =>
+      typfun v =>
+        fun (t1 : [row], proj : row -> v) =>
           let go =
-            fun (groups : [(value= v, count= Int)], row : row) ->
-              case find_opt(groups, fun g -> g.value == proj(row))
+            fun (groups : [(value= v, count= Int)], row : row) =>
+              case find_opt(groups, fun g => g.value == proj(row))
               | None => (value= proj(row), count= 1) :: groups
               | Some(value=v,count=c) =>
                 (value= proj(row), count= c + 1)
-                :: filter(groups, fun g -> g.value != proj(row))
+                :: filter(groups, fun g => g.value != proj(row))
               end in
           fold_left(t1, go, []) : [(value= v, count= Int)]
   ) in
@@ -56,11 +56,11 @@ let brown_get_acne =
   : poly r1 ->
     poly r2 ->
       poly r3 -> ([r1], r1 -> r2, (r1, r2) -> r3) -> [r3] = (
-    typfun r1 ->
-      typfun r2 ->
-        typfun r3 ->
-          fun (table, project, build_result) ->
-            map(table, fun r : r1 -> build_result(r, project(r)))
+    typfun r1 =>
+      typfun r2 =>
+        typfun r3 =>
+          fun (table, project, build_result) =>
+            map(table, fun r : r1 => build_result(r, project(r)))
   ) in
   let incorrect =
     let brown_and_get_acne_table =
@@ -80,7 +80,7 @@ let brown_get_acne =
       )>(
         jellyNamed,
         brown_and_get_acne,
-        fun (t, v) -> t ... (part2= v)
+        fun (t, v) => t ... (part2= v)
       ) in
     count@<(
       name= String,
@@ -97,7 +97,7 @@ let brown_get_acne =
       part2= Bool
     )>@<Bool>(
       brown_and_get_acne_table,
-      fun r -> r.`brown and get acne`
+      fun r => r.`brown and get acne`
     ) in
   let correct =
     let brown_and_get_acne_table =
@@ -117,7 +117,7 @@ let brown_get_acne =
       )>(
         jellyNamed,
         brown_and_get_acne,
-        fun (t, v) -> t ... (`brown and get acne`= v)
+        fun (t, v) => t ... (`brown and get acne`= v)
       ) in
     count@<(
       name= String,
@@ -134,7 +134,7 @@ let brown_get_acne =
       `brown and get acne`= Bool
     )>@<Bool>(
       brown_and_get_acne_table,
-      fun r -> r.`brown and get acne`
+      fun r => r.`brown and get acne`
     ) in
   test
     correct

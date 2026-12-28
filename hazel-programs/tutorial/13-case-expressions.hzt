@@ -18,7 +18,7 @@ end
 
 Example:
 ```hazel
-let describe_pair = fun pair : (Int, Int) ->
+let describe_pair = fun pair : (Int, Int) =>
   case pair
   | (0, 0) => "Both zero"
   | (0, y) => "First zero, second " ++ string_of_int(y)
@@ -103,14 +103,14 @@ process_string_pair("post", "hazel") should be "el"
 process_string_pair("other", "hazel") should be "hazel"
 
 @code
-let process_string_pair : (String, String) -> String = fun p ->
+let process_string_pair : (String, String) -> String = fun p =>
   case p
   end
 in
 process_string_pair("pre", "hazel")
 
 @solution
-let process_string_pair : (String, String) -> String = fun p ->
+let process_string_pair : (String, String) -> String = fun p =>
   case p
   | ("pre", b) => string_sub(b, 0, 3)
   | ("post", b) => string_sub(b, 3, string_length(b) - 3)

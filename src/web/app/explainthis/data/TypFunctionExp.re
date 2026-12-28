@@ -6,7 +6,7 @@ let poly_id_ex = {
   sub_id: TypFun(Basic),
   term:
     mk_example(
-      "let id : \n poly a -> (a -> a) = \n typfun a -> \n fun x : a -> x \n in id",
+      "let id : \n poly a -> (a -> a) = \n typfun a => \n fun x : a => x \n in id",
     ),
   message: "The polymorphic identity function. It may be instantiated at any type a, after which the function acts as type (a -> a).",
 };
@@ -15,7 +15,7 @@ let poly_pair_ex = {
   sub_id: TypFun(Multi),
   term:
     mk_example(
-      "let swap : \n poly a, b -> (a, b) -> (b, a) = \n typfun a, b -> \n fun (x, y) -> (y, x) \n in swap@<Int, Bool>",
+      "let swap : \n poly a, b -> (a, b) -> (b, a) = \n typfun a, b => \n fun (x, y) => (y, x) \n in swap@<Int, Bool>",
     ),
   message: "A type abstraction over two type variables. One type application supplies both type arguments.",
 };

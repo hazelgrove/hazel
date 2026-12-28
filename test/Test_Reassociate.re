@@ -282,7 +282,7 @@ let deep_reassociate_tests = [
     `Quick,
     () => {
       let z0 =
-        Test_Editing.mk("fun x -> ¦")
+        Test_Editing.mk("fun x => ¦")
         |> Test_Editing.perform(
              ~settings=deep_reassociate_settings,
              Zipper.init(),
@@ -460,7 +460,7 @@ let deep_reassociate_tests = [
         Test_Editing.perform(
           ~settings=deep_reassociate_settings,
           z,
-          [Paste("then mapi(fun _ -> if false then 1 else 2) else []")],
+          [Paste("then mapi(fun _ => if false then 1 else 2) else []")],
         );
       if (Test_Editing.zip_has_incomplete(z)) {
         Alcotest.fail(
@@ -726,7 +726,7 @@ let deep_reassociate_tests = [
       let sel_l = (n: int): list(Action.t) =>
         List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByToken))));
       let z =
-        Test_Editing.mk("fun x -> if true then let y = 1 in y¦ else 0")
+        Test_Editing.mk("fun x => if true then let y = 1 in y¦ else 0")
         |> Test_Editing.perform(
              ~settings=deep_reassociate_settings,
              Zipper.init(),

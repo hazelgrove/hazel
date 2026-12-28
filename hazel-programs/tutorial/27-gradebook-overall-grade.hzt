@@ -75,7 +75,7 @@ map : ([T], T -> U) -> [U]
 ```
 Apply a function to each element:
 ```hazel
-map([1, 2, 3], fun x -> x + 1)
+map([1, 2, 3], fun x => x + 1)
 ```
 
 
@@ -96,7 +96,7 @@ Float literals need a decimal point: `0.`, `1.0`, `3.14`
 Use `_` to defer arguments:
 ```hazel
 let double =
-  map(_, fun x -> x * 2)
+  map(_, fun x => x * 2)
 in
 double([1, 2, 3])
 ```
@@ -121,7 +121,7 @@ let gradebook : [GradebookEntry]  =
     (student_id="5", term="2024FA", quiz1="4", quiz2="3", midterm="60", final="65")])
 in
 
-let clean_and_add_overall_grade = fun (gradebook: [GradebookEntry]) ->
+let clean_and_add_overall_grade = fun (gradebook: [GradebookEntry]) =>
   gradebook
 in
 
@@ -138,14 +138,14 @@ let gradebook : [GradebookEntry]  =
     (student_id="5", term="2024FA", quiz1="4", quiz2="3", midterm="60", final="65")])
 in
 
-let clean_and_add_overall_grade = fun (gradebook: [GradebookEntry]) ->
+let clean_and_add_overall_grade = fun (gradebook: [GradebookEntry]) =>
   gradebook
-  |> map(_, fun r -> r ... (student_id=int_of_string(r.student_id),
+  |> map(_, fun r => r ... (student_id=int_of_string(r.student_id),
     quiz1=float_of_string(r.quiz1),
     quiz2=float_of_string(r.quiz2),
     midterm=float_of_string(r.midterm),
     final=float_of_string(r.final)))
-  |> map(_, fun r ->
+  |> map(_, fun r =>
     let quiz_pct = (r.quiz1 +. r.quiz2) /. 20. *. 100. in
     r ... (overall_grade=(quiz_pct +. r.midterm +. r.final) /. 3.))
 in
@@ -156,12 +156,12 @@ clean_and_add_overall_grade(gradebook)
 let cleaned = clean_and_add_overall_grade(gradebook) in
 let our_cleaned =
   gradebook
-  |> map(_, fun (r) -> r ... (student_id=int_of_string(r.student_id),
+  |> map(_, fun (r) => r ... (student_id=int_of_string(r.student_id),
     quiz1=float_of_string(r.quiz1),
     quiz2=float_of_string(r.quiz2),
     midterm=float_of_string(r.midterm),
     final=float_of_string(r.final)))
-  |> map(_, fun r -> r... (overall_grade=(r.midterm +. r.final +. (r.quiz1 +. r.quiz2) *. 5) /. 3))
+  |> map(_, fun r => r... (overall_grade=(r.midterm +. r.final +. (r.quiz1 +. r.quiz2) *. 5) /. 3))
 in
 test cleaned.student_id == our_cleaned.student_id end;
 test cleaned.quiz1 == our_cleaned.quiz1 end;

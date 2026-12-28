@@ -338,7 +338,7 @@ let invalid_input_tests = (
     forms_after_a_type(
       "Binders after an ascription in a hole",
       `Quick,
-      ["forall y -> 1", "fun y -> 1"],
+      ["forall y -> 1", "fun y => 1"],
     ),
     forms_after_a_type(
       "Other forms after an ascription in a hole",
@@ -348,8 +348,8 @@ let invalid_input_tests = (
         "hint \"a\" test 1 end",
         "case 1 | _ => 2 end",
         "if 1 then 2 else 3",
-        "typfun a -> 1",
-        "fix y -> 1",
+        "typfun a => 1",
+        "fix y => 1",
         "let y = 1 in 2",
         "type t = Int in 2",
         "use Int in 2",
@@ -374,7 +374,7 @@ let invalid_input_tests = (
     ),
     defensive_print_stable_test(
       "Parenthesized multihole pattern in a fun",
-      "fun (x y) -> 1",
+      "fun (x y) => 1",
     ),
     defensive_print_stable_test(
       "Parenthesized multihole pattern in a case rule",
@@ -521,7 +521,7 @@ let invalid_input_tests = (
               ),
             );
           },
-        ["f x + 1", "let x y :: z = 1 in 2", "f fun x -> x", "f x y"],
+        ["f x + 1", "let x y :: z = 1 in 2", "f fun x => x", "f x y"],
       )
     ),
     /* A hole as a module binder prints its pieces, not a bare `?`. */
@@ -547,7 +547,7 @@ let invalid_input_tests = (
         /* A piece whose last operand is the ascription ends in the type
            too. */
         List.iter(
-          ["():: x:[Bool]", "fun y -> x:[Bool]", "- x:[Bool]"],
+          ["():: x:[Bool]", "fun y => x:[Bool]", "- x:[Bool]"],
           ~f=first => {
             let hole =
               Exp.fresh(
@@ -571,7 +571,7 @@ let invalid_input_tests = (
     ),
     defensive_print_stable_test(
       "An expression form in parens where a pattern goes",
-      "fun (if a then b else c) -> 1",
+      "fun (if a then b else c) => 1",
     ),
     /* An operator whose operand is still to be typed, or a token no sort
        has a form for, doesn't change the sort of what follows it: the text
@@ -582,12 +582,12 @@ let invalid_input_tests = (
       () => {
       List.iter(
         [
-          "fun (a !!! = _) -> 1",
-          "fun (a + = _) -> 1",
-          "fun (x :: = y) -> 1",
+          "fun (a !!! = _) => 1",
+          "fun (a + = _) => 1",
+          "fun (x :: = y) => 1",
           "theorem (_ !!! = _, _) = x in x",
           "1 : !!! (poly\ny -> Int)",
-          "fun x : Int !!! Bool -> x",
+          "fun x : Int !!! Bool => x",
           "case x | A !!! B => 1 end",
           "forall _ : !!! () -> x",
           "let x : !!! () = 1 in 1",
@@ -604,8 +604,8 @@ let invalid_input_tests = (
     test_case("An implicit operand reads like a written hole", `Slow, () =>
       List.iter(
         [
-          ("fun (a !!! = _) -> 1", "fun (a !!! ? = _) -> 1"),
-          ("fun (a + = _) -> 1", "fun (a + ? = _) -> 1"),
+          ("fun (a !!! = _) => 1", "fun (a !!! ? = _) => 1"),
+          ("fun (a + = _) => 1", "fun (a + ? = _) => 1"),
           ("1 : !!! (poly y -> Int)", "1 : ? !!! (poly y -> Int)"),
         ],
         ~f=((implicit, written)) =>
@@ -911,7 +911,7 @@ let invalid_input_tests = (
           "1 : ([Int] -> Bool) !!! (+ A + B)",
           "let (x :: y) !!! z = 1 in 2",
           "let z !!! (x :: y) = 1 in 2",
-          "fun (C(x) !!! (y : Int)) -> 1",
+          "fun (C(x) !!! (y : Int)) => 1",
         ],
         ~f=text => {
           let term =
@@ -976,7 +976,7 @@ let invalid_input_tests = (
         [
           "type A !!! (a, b) = Int in 1",
           "type A !!! (a, b, c) = Int in 1",
-          "typfun (B w(a, ?, b, c)) -> y",
+          "typfun (B w(a, ?, b, c)) => y",
         ],
         ~f=text => {
           let commas = String.count(~f=Char.equal(','));
@@ -1142,8 +1142,8 @@ let invalid_input_tests = (
       "A proof in the place of a binder keeps its keywords", `Quick, () =>
       List.iter(
         [
-          ("typfun (proof_object x end) -> x", "proof_object"),
-          ("typfun (theorem x = 1 in x) -> x", "theorem"),
+          ("typfun (proof_object x end) => x", "proof_object"),
+          ("typfun (theorem x = 1 in x) => x", "theorem"),
           ("module proof_object x end = 1 in 1", "proof_object"),
         ],
         ~f=check_kept,
@@ -1386,7 +1386,7 @@ let tests = [
           let (_, elab) =
             StandaloneProgram.statics_and_elab(
               AtOnce.exp(
-                "let f : poly t0 -> poly t1 -> t0 -> t1 -> t1 = typfun t1 -> fun x -> fun y -> y in f",
+                "let f : poly t0 -> poly t1 -> t0 -> t1 -> t1 = typfun t1 => fun x => fun y => y in f",
               ),
             );
           ignore(
@@ -1425,7 +1425,7 @@ let tests = [
             ~show_ascriptions=false,
             ~show_fixpoints=false,
             ~show_implicit_quantifiers=false,
-            AtOnce.exp("(typfun t -> 1)@<{ let a : Int }>"),
+            AtOnce.exp("(typfun t => 1)@<{ let a : Int }>"),
           ),
         )
       ),

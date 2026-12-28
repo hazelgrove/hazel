@@ -41,7 +41,7 @@ let accepted = (name, programs) =>
 let unexpected = (label, expected) =>
   Printf.sprintf("Unexpected label %s; expecting label %s", label, expected);
 
-let f = "let f = fun (c=p : (a=Int, b=Int)) -> p in ";
+let f = "let f = fun (c=p : (a=Int, b=Int)) => p in ";
 let y = "let y : (c=(a=Int, b=Int)) = ";
 let a_b = "(a=1, b=2)";
 let a_and_b = [unexpected("a", "c"), unexpected("b", "c")];
@@ -109,7 +109,7 @@ let literal: Gen.t(literal) = {
     oneof_list([
       "let y : @ = $ in y",
       "let y : @ = ($) in y",
-      "let f = fun (y : @) -> y in f($)",
+      "let f = fun (y : @) => y in f($)",
       "$ : @",
       "let y : @ = if true then $ else ? in y",
       "let y : @ = case 1 | 1 => $ | _ => ? end in y",
@@ -198,7 +198,7 @@ let refused_if_labels_do_not_fit = literal =>
 let pattern_program = ({ entries, label, field, _ } as literal) => {
   let vars = List.mapi(entries, ~f=(i, _) => "p" ++ Int.to_string(i));
   Printf.sprintf(
-    "let f : (%s=%s) -> ? = fun %s -> [%s] in f%s",
+    "let f : (%s=%s) -> ? = fun %s => [%s] in f%s",
     label,
     fst(field),
     written(List.map2_exn(entries, vars, ~f=((l, _), var) => (l, var))),
@@ -311,12 +311,12 @@ let tests = (
       [
         ("let (t : (c=(a=Int, b=Int))) = (a=1, b=2) in t.c", a_and_b, a_b),
         (
-          "let f = fun (t : (c=(a=Int, b=Int))) -> t.c in f(a=1, b=2)",
+          "let f = fun (t : (c=(a=Int, b=Int))) => t.c in f(a=1, b=2)",
           a_and_b,
           a_b,
         ),
         (
-          "let f = fun ((c=p), z : Int) : ((c=(a=Int, b=Int)), Int) -> p in f((a=1, b=2), 3)",
+          "let f = fun ((c=p), z : Int) : ((c=(a=Int, b=Int)), Int) => p in f((a=1, b=2), 3)",
           a_and_b,
           a_b,
         ),
@@ -411,18 +411,18 @@ let tests = (
       "A pattern is refused, and matches as if the label were around it",
       [
         (
-          "let f : (a=(b=Int)) -> Int = fun (b=x) -> x in f(a=(b=1))",
+          "let f : (a=(b=Int)) -> Int = fun (b=x) => x in f(a=(b=1))",
           [unexpected("b", "a")],
           "1",
         ),
         (
-          "let f : (c=(a=Int, b=Int)) -> Int = fun (a=x, b=y) -> x - y in f(c=(5, 3))",
+          "let f : (c=(a=Int, b=Int)) -> Int = fun (a=x, b=y) => x - y in f(c=(5, 3))",
           a_and_b,
           "2",
         ),
         ("case (a=(b=1)) | (b=x) => x end", [unexpected("b", "a")], "1"),
         (
-          "let f : (a=(a=Int, Int)) -> Int = fun (a=x, y) -> x - y in f(a=(5, 3))",
+          "let f : (a=(a=Int, Int)) -> Int = fun (a=x, y) => x - y in f(a=(5, 3))",
           ["Expecting a tuple of 1 element but got 2 elements"],
           "2",
         ),
@@ -431,13 +431,13 @@ let tests = (
     accepted(
       "Any other pattern is put into the tuple",
       [
-        ("let f : (a=(b=Int)) -> Int = fun x -> x.a.b in f(a=(b=1))", "1"),
+        ("let f : (a=(b=Int)) -> Int = fun x => x.a.b in f(a=(b=1))", "1"),
         (
-          "let f : (a=(Int, Int)) -> Int = fun (x, y) -> x - y in f(a=(5, 3))",
+          "let f : (a=(Int, Int)) -> Int = fun (x, y) => x - y in f(a=(5, 3))",
           "2",
         ),
-        ("let f : (a=(_=Int)) -> Int = fun (_=x) -> x in f(a=(_=1))", "1"),
-        ("let f : (a=Int) -> Int = fun (a=x) -> x in f(1)", "1"),
+        ("let f : (a=(_=Int)) -> Int = fun (_=x) => x in f(a=(_=1))", "1"),
+        ("let f : (a=Int) -> Int = fun (a=x) => x in f(1)", "1"),
       ],
     ),
   ]

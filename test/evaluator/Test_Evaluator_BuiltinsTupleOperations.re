@@ -203,7 +203,7 @@ let tests = (
       "Projection of labeled values",
       `Quick,
       () => {
-        let program = {|let filter = typfun a -> fun (pred :a -> Bool, xs : [a]) -> case xs
+        let program = {|let filter = typfun a => fun (pred :a -> Bool, xs : [a]) => case xs
   | [] => []
   | (x :: xs) => (if pred(x) then [x] else []) @ filter@<a>(pred, xs)
 end in
@@ -213,7 +213,7 @@ let jellyAnon : (get_acne=Bool, red=Bool, green=Bool) =
 
 let lvs : [(label=String, value=Bool)] = to_lvs(jellyAnon) in
 
-filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
+filter@<(label=String, value=Bool)>(fun a,b =>b, lvs).label|};
         check(
           dhexp_typ,
           program,
@@ -425,7 +425,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
       `Quick,
       () => {
         /* `g(2)` stands for `g(x=2)`, which only the elaboration says. */
-        let program = {|let g = fun (x=v) -> v + 1 in
+        let program = {|let g = fun (x=v) => v + 1 in
 let f = select_labels((a=g(2), b=1), _) in f(`a`)|};
         check(
           dhexp_typ,

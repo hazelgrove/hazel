@@ -97,32 +97,32 @@ let within_budget =
 let program = (~rounds: int, ~fib: int) =>
   Printf.sprintf(
     {|let fib : Int -> Int =
-  fun n -> if n < 2 then n else fib(n - 1) + fib(n - 2)
+  fun n => if n < 2 then n else fib(n - 1) + fib(n - 2)
 in
 let range : Int -> [Int] =
-  fun n -> if n == 0 then [] else n::range(n - 1)
+  fun n => if n == 0 then [] else n::range(n - 1)
 in
 let map : ((Int -> Int), [Int]) -> [Int] =
-  fun (f, xs) ->
+  fun (f, xs) =>
     case xs
     | [] => []
     | hd::tl => f(hd)::map(f, tl)
     end
 in
 let sum : [Int] -> Int =
-  fun xs ->
+  fun xs =>
     case xs
     | [] => 0
     | hd::tl => hd + sum(tl)
     end
 in
 let step : Int -> Int =
-  fun acc ->
+  fun acc =>
     let ns = range(40) in
-    acc + sum(map(fun x -> x * 2, ns)) + fib(%d)
+    acc + sum(map(fun x => x * 2, ns)) + fib(%d)
 in
 let go : (Int, Int) -> Int =
-  fun (i, acc) -> if i == 0 then acc else go(i - 1, step(acc))
+  fun (i, acc) => if i == 0 then acc else go(i - 1, step(acc))
 in
 let total = go(%d, 0) in
 let k = 1000 in
@@ -258,14 +258,14 @@ let typed_rows = (~n: int, ~passes: int) =>
   Printf.sprintf(
     {|let rows : [(a=Int, b=Int)] = [%s] in
 let count : [(a=Int, b=Int)] -> Int =
-  fun xs ->
+  fun xs =>
     case xs
     | [] => 0
     | _::tl => 1 + count(tl)
     end
 in
 let go : Int -> Int =
-  fun i -> if i == 0 then 0 else count(rows) + go(i - 1)
+  fun i => if i == 0 then 0 else count(rows) + go(i - 1)
 in
 go(%d)|},
     String.concat(
@@ -299,8 +299,8 @@ let typed_test = () => {
 let mutual_recursion = (~binder="(e, o)", calls: int) =>
   Printf.sprintf(
     {|let %s = (
-  fun n -> if n == 0 then true else o(n - 1),
-  fun n -> if n == 0 then false else e(n - 1)) in
+  fun n => if n == 0 then true else o(n - 1),
+  fun n => if n == 0 then false else e(n - 1)) in
 e(%d)|},
     binder,
     calls,
@@ -370,7 +370,7 @@ let single_recursion_test = () => {
   let nodes = binder => {
     let program =
       Printf.sprintf(
-        "let %s = fun n -> if n == 0 then 0 else f(n - 1) in f(200)",
+        "let %s = fun n => if n == 0 then 0 else f(n - 1) in f(200)",
         binder,
       );
     let (result, _, _, nodes) = work_and_nodes(parse_exp(program));
@@ -398,10 +398,10 @@ let growing_argument_test = () => {
       AtOnce.exp(
         {|type L = + Nil + Cons(Int, L) in
 let mk : (Int, L) -> L =
-  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(n, acc))
+  fun (n, acc) => if n == 0 then acc else mk(n - 1, Cons(n, acc))
 in
 let len : (L, Int) -> Int =
-  fun (l, n) -> case l | Nil => n | Cons(_, l) => len(l, n + 1) end
+  fun (l, n) => case l | Nil => n | Cons(_, l) => len(l, n + 1) end
 in
 len(mk(800, Nil), 0)|},
       ),
@@ -430,12 +430,12 @@ let there_and_back_test = () => {
             {|%stype L = + Nil + Cons(%s, L) in
 type S = + Nil + Cons(?, S) in
 let mk : (Int, L) -> L =
-  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(%s, acc))
+  fun (n, acc) => if n == 0 then acc else mk(n - 1, Cons(%s, acc))
 in
-let there : S -> S = fun l -> l in
-let back : L -> L = fun l -> l in
+let there : S -> S = fun l => l in
+let back : L -> L = fun l => l in
 let go : (Int, L) -> L =
-  fun (n, l) -> if n == 0 then l else go(n - 1, back(there(l)))
+  fun (n, l) => if n == 0 then l else go(n - 1, back(there(l)))
 in
 case go(%d, mk(%d, Nil)) | Nil => 0 | Cons(_, _) => 1 end|},
             decls,
@@ -515,8 +515,8 @@ let hidden : ? = xs in
       ("(Int, Int)", "(Int, ?)", "(1, 2)"),
       ("(a=Int, b=Int)", "(a=Int, b=?)", "(a=1, b=2)"),
       ("([Int], Int)", "([Int], ?)", "([1], 2)"),
-      ("Int -> Int", "Int -> ?", "fun x -> x"),
-      ("Int -> Int", "? -> Int", "fun x -> 1"),
+      ("Int -> Int", "Int -> ?", "fun x => x"),
+      ("Int -> Int", "? -> Int", "fun x => 1"),
       ("(+ A(Int) + N)", "(+ A(?) + N)", "A(1)"),
       ("(T, Int)", "(T, ?)", "(Node(Leaf, Leaf), 1)"),
     ],
@@ -546,7 +546,7 @@ let needless_casts_test = () => {
       work(
         parse_exp(
           Printf.sprintf(
-            "let xs : %s = [%s] in map(xs, fun n : Int -> n + 1)",
+            "let xs : %s = [%s] in map(xs, fun n : Int => n + 1)",
             ty,
             String.concat(~sep=", ", List.init(n, ~f=Int.to_string)),
           ),
@@ -582,7 +582,7 @@ let element_casts_test = () => {
       work(
         AtOnce.exp(
           Printf.sprintf(
-            {|let f = fun n : Int -> n in let u : ? = 1 in
+            {|let f = fun n : Int => n in let u : ? = 1 in
 let xs : [(%s, Int)] = %s in 0|},
             first,
             elem,

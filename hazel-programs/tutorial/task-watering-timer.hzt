@@ -48,7 +48,7 @@ in
 
 # Format a whole watering schedule #
 let schedule(times: [Int]): [String] =
-  map(times, fun t -> format(t))
+  map(times, fun t => format(t))
 in
 
 # ===== TESTS ===== #
@@ -109,7 +109,7 @@ in
 
 # Format a whole watering schedule #
 let schedule(times: [Int]): [String] =
-  map(times, fun t -> format(t))
+  map(times, fun t => format(t))
 in
 
 # ===== TESTS ===== #

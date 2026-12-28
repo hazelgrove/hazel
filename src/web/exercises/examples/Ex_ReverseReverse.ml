@@ -204,13 +204,13 @@ let exercise : Exercise.t =
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
-               "let snoc = fun (t, h) ->\n\
+               "let snoc = fun (t, h) =>\n\
                \  case t\n\
                \  | [] => h :: []\n\
                \  | h' :: t => h' :: snoc(t, h)\n\
                \  end\n\
                 in\n\n\
-                let rev = fun l ->\n\
+                let rev = fun l =>\n\
                \  case l\n\
                \  | [] => []\n\
                \  | h :: t => snoc(rev(t), h)\n\

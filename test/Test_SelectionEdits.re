@@ -9,7 +9,7 @@ let programs = [|
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
   "let y = ^^fold(ab) in\n(y, 12)",
-  "fun xy -> [xy, 10]",
+  "fun xy => [xy, 10]",
 |];
 
 let inner_caret = (z: Zipper.t): option(int) =>

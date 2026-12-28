@@ -401,7 +401,7 @@ let tests = (
         let expected_pattern = parse_exp("5 + 1");
         check(
           dhexp_typ,
-          "(fun x -> x + 1)(5) reduces",
+          "(fun x => x + 1)(5) reduces",
           expected_pattern,
           result,
         );

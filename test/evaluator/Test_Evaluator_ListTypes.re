@@ -98,7 +98,7 @@ let rec exp = (~size: int, ty: ty, rs): string => {
       )
     | 2 => f("(%s : %s)", sub(ty), print_ty(less(ty, rs)))
     | 3 => f("(let x : ? = %s in x)", sub(ty))
-    | 4 => f("(fun (x : %s) -> x)(%s)", print_ty(less(ty, rs)), sub(ty))
+    | 4 => f("(fun (x : %s) => x)(%s)", print_ty(less(ty, rs)), sub(ty))
     | _ => f("(if true then %s else %s)", sub(ty), sub(less(ty, rs)))
     };
   switch (ty) {
@@ -135,7 +135,7 @@ let rec exp = (~size: int, ty: ty, rs): string => {
     | 11 =>
       let elem' = print_ty(less(elem, rs));
       f(
-        "(type F = + F((%s, [%s]) -> [%s]) in case F(fun (x%s, xs%s) -> x :: xs) | F(g) => g(%s, %s) end)",
+        "(type F = + F((%s, [%s]) -> [%s]) in case F(fun (x%s, xs%s) => x :: xs) | F(g) => g(%s, %s) end)",
         elem',
         elem',
         elem',
@@ -181,7 +181,7 @@ let constructed = (rs): (string, string) => {
       let j = below(3, rs);
       f("((%s : S%d) : ?)", value(~size=size - 1, j), j);
     | _ when recursive =>
-      let e = below(2, rs) == 0 ? "?" : "(fun (r : R) -> 42)";
+      let e = below(2, rs) == 0 ? "?" : "(fun (r : R) => 42)";
       f("B((%s : ?), %s)", e, part());
     | _ => f("B(%s, %s)", exp(~size=1, List.nth_exn(tys, i), rs), part())
     };
@@ -193,7 +193,7 @@ let constructed = (rs): (string, string) => {
       casts, ~init=f("(%s : S%d)", value(~size=4, start), start), ~f=(e, i) =>
       below(2, rs) == 0
         ? f("((%s : ?) : S%d)", e, i)
-        : f("(fun (x : S%d) -> x)(%s : ?)", i, e)
+        : f("(fun (x : S%d) => x)(%s : ?)", i, e)
     );
   (
     (recursive ? "type R = (a = R -> Int) in\n" : "")
@@ -425,7 +425,7 @@ let cast_often = (rs): string => {
       let ty = print_ty(List.nth_exn(tys, i % List.length(tys)));
       below(2, rs) == 0
         ? Printf.sprintf("((%s : %s) : ?)", e, ty)
-        : Printf.sprintf("(fun (x : %s) -> (x : ?))(%s : ?)", ty, e);
+        : Printf.sprintf("(fun (x : %s) => (x : ?))(%s : ?)", ty, e);
     },
   );
 };
@@ -612,7 +612,7 @@ let growing = (rs): string => {
   let start =
     switch (under) {
     | "? -> %"
-    | "% -> ?" => "(fun x -> ?)"
+    | "% -> ?" => "(fun x => ?)"
     | "[%]" => f("[%s]", operand)
     | "(Int, %)" => f("(1, %s)", operand)
     | _ => operand
@@ -648,13 +648,13 @@ let lifted_in_constructor = (rs): (string, string) => {
       (
         "% -> Int",
         [
-          "(fun (r : R) -> r.a(r))",
-          "(fun (r : (a = R -> Int)) -> r.a(r))",
-          "(fun r -> 1)",
+          "(fun (r : R) => r.a(r))",
+          "(fun (r : (a = R -> Int)) => r.a(r))",
+          "(fun r => 1)",
         ],
         "(x : ?)(g)",
       ),
-      ("Int -> %", ["(fun n -> ?)", "(fun n -> g)"], "(x : ?)(1)"),
+      ("Int -> %", ["(fun n => ?)", "(fun n => g)"], "(x : ?)(1)"),
     ]);
   let value = one(values);
   let tys = List.init(2 + below(3, rs), ~f=_ => at(hold, field()));
@@ -664,7 +664,7 @@ let lifted_in_constructor = (rs): (string, string) => {
     );
   let sums =
     List.mapi(tys, ~f=(i, ty) => f("type S%d = + C(%s) + N in\n", i, ty));
-  let before = "type R = (a = R -> Int) in\nlet g : ? = fun (r : R) -> 42 in\n";
+  let before = "type R = (a = R -> Int) in\nlet g : ? = fun (r : R) => 42 in\n";
   (
     before
     ++ String.concat(sums)
@@ -742,7 +742,7 @@ let instantiated = (rs): (string, string) => {
     String.substr_replace_all(ty, ~pattern="%", ~with_=name);
   (
     f(
-      "let f : ? = ((typfun b -> (%s : ?)) : poly b -> %s) in\nlet f : poly a -> %s = f in f@<%s>",
+      "let f : ? = ((typfun b => (%s : ?)) : poly b -> %s) in\nlet f : poly a -> %s = f in f@<%s>",
       body,
       with_("b", first),
       with_("a", last),
@@ -810,7 +810,7 @@ let in_a_row = (rs): (string, string) => {
         "(%s)(%s)",
         casts(
           List.map(row, ~f=ty => f("(%s -> %s)", ty, ty)),
-          ~init="(fun x -> x)",
+          ~init="(fun x => x)",
         ),
         value,
       ),
@@ -897,11 +897,11 @@ let tests = (
     one({|(["a"] : [?]) @ ([] : [Int])|}),
     one({|reverse(["a"]) @ ([] : [Int])|}),
     one({|([1] : [Int]) @ (["a"] : [?])|}),
-    one({|let f = fun (n : Int) -> ([] : [Int]) in "a" :: (f(1) : [?])|}),
+    one({|let f = fun (n : Int) => ([] : [Int]) in "a" :: (f(1) : [?])|}),
     one({|"a" :: (case ([1] : ?) | _ :: xs => xs | [] => [] end)|}),
     one("case ([0] : [?]) | 0 :: xs => xs | _ => [] end"),
     one("case ([[0], ([] : [?])] : [?]) | [[0], xs] => xs | _ => [] end"),
-    one("case group_on_key([1], fun x -> x) | _ :: xs => xs | [] => [] end"),
+    one("case group_on_key([1], fun x => x) | _ :: xs => xs | [] => [] end"),
     one("case to_lvs((a=1)) | _ :: xs => xs | [] => [] end"),
     one("(case to_lvs((a=1)) | _ :: xs => xs | [] => [] end).value"),
     one("zip([1], [])"),
@@ -913,15 +913,15 @@ let tests = (
     one("remove_assoc([], 1)"),
     one("case remove_assoc([(1, 2)], 3) | _ :: xs => xs | [] => [] end"),
     one(
-      "case group_on_key([1, 2], fun x -> x) | _ :: xs => xs | [] => [] end",
+      "case group_on_key([1, 2], fun x => x) | _ :: xs => xs | [] => [] end",
     ),
     /* The rest of the argument, which may say more than the builtin does */
     one({|"a" :: drop([1], 0)|}),
     one({|["a"] @ drop([1], 0)|}),
     one({|"a" :: tail([1, 2])|}),
-    one({|"a" :: drop_while([1], fun _ -> false)|}),
+    one({|"a" :: drop_while([1], fun _ => false)|}),
     one({|[drop([1], 0), ["a"]]|}),
-    one({|fold_left(["a"], fun (acc, x) -> x :: acc, [1])|}),
+    one({|fold_left(["a"], fun (acc, x) => x :: acc, [1])|}),
     one({|case string_split("", "a") | _ :: xs => xs | [] => [] end|}),
     one({|cons("a", [1])|}),
     one({|cons("a", [] : [Int])|}),
@@ -944,7 +944,7 @@ type S2 = + Box(Int) in case x | Box(y) => [y] | _ => [] end|},
     ),
     one(
       {|type F = + F((?, [?]) -> [?]) in
-case F(fun (x, xs) -> x :: xs) | F(g) => g("a", [1]) end|},
+case F(fun (x, xs) => x :: xs) | F(g) => g("a", [1]) end|},
     ),
     one(
       {|type S = + Box(Int) in
@@ -952,7 +952,7 @@ let xs = (let Box(y) = Box("a" : ?) in [y]) in xs : [Int]|},
     ),
     one(
       {|type S = + Box(Int) in
-let xs = (let Box(y) = Box("a" : ?) in [y]) in (fun (zs : [Int]) -> zs)(xs)|},
+let xs = (let Box(y) = Box("a" : ?) in [y]) in (fun (zs : [Int]) => zs)(xs)|},
     ),
     one({|type S = + Box([Int]) in case Box([] : [?]) | Box(ys) => ys end|}),
     one(
@@ -972,12 +972,12 @@ case map([[]] : [?], Box) | Box(ys) :: _ => ys | _ => [] end|},
     ),
     one(
       {|type F = + Box([Int] -> ?) in
-case Box(fun (x : [?]) -> x) | Box(f) => [(f : ? -> ?)(["a"])] end|},
+case Box(fun (x : [?]) => x) | Box(f) => [(f : ? -> ?)(["a"])] end|},
     ),
     one(
       {|type S = + Tag(Int) in type F = + Box(S -> ?) in
 let bad : ? = (type S2 = + Tag(String) in Tag("bad")) in
-case Box(fun (Tag(x : ?)) -> x) | Box(f) => [(f : ? -> ?)(bad)] end|},
+case Box(fun (Tag(x : ?)) => x) | Box(f) => [(f : ? -> ?)(bad)] end|},
     ),
     one(
       {|type S = + Box([?]) in
@@ -989,9 +989,9 @@ let ys = ("a" : ?) :: xs in ys : [Int] end|},
 case b([1] : [Int]) | Box(xs) =>
 let ys = ("a" : ?) :: xs in ys : [Int] end|},
     ),
-    one("group_on_key([1], fun x -> x)"),
+    one("group_on_key([1], fun x => x)"),
     one(
-      {|case group_on_key([1, "a"] : [?], fun _ -> 1)
+      {|case group_on_key([1, "a"] : [?], fun _ => 1)
 | (_, xs) :: _ => xs | _ => [] end|},
     ),
     one("([] : [?]).a"),
@@ -1021,7 +1021,7 @@ case f(0) | Box(x, _) => [x] end|},
     ),
     lawful(
       {|type S = + Box([?]) in
-let apply = typfun a -> fun (f : [?] -> a) -> f([1]) in
+let apply = typfun a => fun (f : [?] -> a) => f([1]) in
 case apply@<S>(Box) | Box(xs) =>
 let ys : [Int] = ("a" : ?) :: xs in ys end|},
     ),

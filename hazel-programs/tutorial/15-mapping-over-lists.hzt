@@ -9,7 +9,7 @@ The built-in function `map` applies a function to every element of a list and re
 
 For example:
 ```hazel
-map([1, 2, 3], fun x -> x + 1)
+map([1, 2, 3], fun x => x + 1)
 ```
 
 ## Task
@@ -29,7 +29,7 @@ map : ([T], T -> U) -> [U]
 
 Apply a function to each element:
 ```hazel
-map([1, 2, 3], fun x -> x + 1)
+map([1, 2, 3], fun x => x + 1)
 ```
 
 
@@ -49,7 +49,7 @@ let double_all : [Int] -> [Int] = ¿ in
 double_all([1, 2, 3])
 
 @solution
-let double_all : [Int] -> [Int] = fun xs -> map(xs, fun x -> x * 2) in
+let double_all : [Int] -> [Int] = fun xs => map(xs, fun x => x * 2) in
 double_all([1, 2, 3])
 
 @test

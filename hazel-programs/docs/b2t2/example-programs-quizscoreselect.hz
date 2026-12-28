@@ -15,15 +15,15 @@ let gradebook : [GradebookEntry] = [
 ] in
 let quiz_col_names =
   range(1, 5)
-  |> map(_, fun i -> "quiz" ++ string_of_int(i)) in
+  |> map(_, fun i => "quiz" ++ string_of_int(i)) in
 let sum = fold_left(_, int_plus, 0) in
 map(
   gradebook,
-  fun gb ->
+  fun gb =>
     let scores =
       to_lvs(gb)
-      |> filter(_, fun e -> mem(quiz_col_names, e.label))
-      |> map(_, fun e -> e.value) in
+      |> filter(_, fun e => mem(quiz_col_names, e.label))
+      |> map(_, fun e => e.value) in
     gb
     ... (
       average_score=

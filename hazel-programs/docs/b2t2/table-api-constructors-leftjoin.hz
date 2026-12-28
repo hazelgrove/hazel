@@ -47,33 +47,33 @@ let ensures = [
 # All the columns of the right table are wrapped in an option type since they may be absent#
 let left_join =
   let project_labels_str =
-    fun (v, cs) ->
+    fun (v, cs) =>
       to_lvs(v)
-      |> filter(_, fun e -> mem(cs, e.label))
+      |> filter(_, fun e => mem(cs, e.label))
       |> from_lvs in
   let omit_labels_str =
-    fun (v, cs) ->
+    fun (v, cs) =>
       to_lvs(v)
-      |> filter(_, fun e -> ! mem(cs, e.label))
+      |> filter(_, fun e => ! mem(cs, e.label))
       |> from_lvs in
   let make_optional =
-    fun (v) ->
+    fun (v) =>
       to_lvs(v)
-      |> map(_, fun e -> e ... (value= Some(e.value)))
+      |> map(_, fun e => e ... (value= Some(e.value)))
       |> from_lvs in
-  fun (t1 : [?], t2 : [?], cs : [String]) ->
+  fun (t1 : [?], t2 : [?], cs : [String]) =>
     let right_columns =
       case hd_opt(t2)
       |None => []
-      |Some(v) => to_lvs(v) |> map(_, fun e -> e.label)
+      |Some(v) => to_lvs(v) |> map(_, fun e => e.label)
       end in
     flat_map(
       t1,
-      fun r1 ->
+      fun r1 =>
         let matched =
           filter(
             t2,
-            fun r2 ->
+            fun r2 =>
               project_labels_str(r2, cs) == project_labels_str(r1, cs)
           ) in
         case matched
@@ -83,8 +83,8 @@ let left_join =
             ... (
               from_lvs(
                 map(
-                  filter(right_columns, fun e -> !mem(cs, e)),
-                  fun lc -> (label= lc, value= None)
+                  filter(right_columns, fun e => !mem(cs, e)),
+                  fun lc => (label= lc, value= None)
                 )
               )
             )
@@ -92,7 +92,7 @@ let left_join =
         | _ =>
           map(
             matched,
-            fun r2 -> r1 ... (make_optional(omit_labels_str(r2, cs)))
+            fun r2 => r1 ... (make_optional(omit_labels_str(r2, cs)))
           )
         end
     ) in
@@ -140,25 +140,25 @@ let ensures = [
 # We just require the caller to combine the resulting rows. The closest to leftJoin would be to just wrap the right row in a new column. #
 # The caller could also decide to flatten the option type into individual optional columns #
 let left_join =
-  typfun r1 ->
-    typfun r2 ->
-      typfun r3 ->
-        typfun k ->
+  typfun r1 =>
+    typfun r2 =>
+      typfun r3 =>
+        typfun k =>
           fun (
             t1 : [r1],
             t2 : [r2],
             proj1 : r1 -> k,
             proj2 : r2 -> k,
             combine : (r1, (+ None + Some(r2))) -> r3
-          ) ->
+          ) =>
             flat_map(
               t1,
-              fun (r1 : r1) ->
+              fun (r1 : r1) =>
                 let t2' =
-                  filter(t2, fun (r2 : r2) -> proj1(r1) == proj2(r2)) in
+                  filter(t2, fun (r2 : r2) => proj1(r1) == proj2(r2)) in
                 case t2'
                 | [] => [combine(r1, None)]
-                | _ => map(t2', fun (r2 : r2) -> combine(r1, Some(r2)))
+                | _ => map(t2', fun (r2 : r2) => combine(r1, Some(r2)))
                 end
             )
             : [r3] in
@@ -172,9 +172,9 @@ test
   )>@<String>(
     students,
     gradebook,
-    fun (s : Student) -> s.name,
-    fun (g : GradebookEntry) -> g.name,
-    fun (s, g) -> s ... (gradebook= g)
+    fun (s : Student) => s.name,
+    fun (g : GradebookEntry) => g.name,
+    fun (s, g) => s ... (gradebook= g)
   )
   == (
     [

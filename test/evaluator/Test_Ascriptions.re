@@ -66,7 +66,7 @@ y|},
     "a passing cast passes after a failing one, names that collided",
     ~expect="(D(5):(NPdr亿佴Ɩ(Int) + D(Int)), D(1))",
     {|type S = NPdr亿佴Ɩ(Int) + D(Int) in
-let f = fun (x : S) -> x in
+let f = fun (x : S) => x in
 let v : ? = (type S = NPdr8jॽ4Pp(Int) + D(Int) in D(5)) in
 let bad : S = v in
 let w : ? = D(1) in
@@ -85,7 +85,7 @@ y|},
     "a nullary constructor: a passing cast passes after a failing one",
     ~expect="(L:(L + M), L)",
     {|type S = L + M in
-let f = fun (x : S) -> x in
+let f = fun (x : S) => x in
 let v : ? = (type S = L + K in L) in
 let bad : S = v in
 let w : ? = L in
@@ -112,12 +112,12 @@ let label_tests = [
   cast_case(
     "a cast to a tuple type with a different label fails",
     ~expect="(a=2):(b=Int)",
-    "let f = fun (x : (b=Int)) -> x in f((a=2) : ?)",
+    "let f = fun (x : (b=Int)) => x in f((a=2) : ?)",
   ),
   cast_case(
     "a cast to a tuple type with the same labels passes",
     ~expect="(a=2)",
-    "let f = fun (x : (a=Int)) -> x in f((a=2) : ?)",
+    "let f = fun (x : (a=Int)) => x in f((a=2) : ?)",
   ),
   /* A cast that goes through must still go through once the program's
      holes are filled in, so a label not known yet against a label stays
@@ -125,7 +125,7 @@ let label_tests = [
   cast_case(
     "a value's unknown label against a label stays stuck",
     ~expect="(?=1):(b=Int)",
-    "let f = fun (x : (b=Int)) -> x in f((?=1) : ?)",
+    "let f = fun (x : (b=Int)) => x in f((?=1) : ?)",
   ),
   cast_case(
     "a type's unknown label against a label stays stuck",
@@ -145,22 +145,22 @@ let label_tests = [
   cast_case(
     "an unknown label against a typed position without one stays stuck",
     ~expect="(?=1, 2):(Int, Int)",
-    "let f = fun (x : (Int, Int)) -> x in f((?=1, 2) : ?)",
+    "let f = fun (x : (Int, Int)) => x in f((?=1, 2) : ?)",
   ),
   cast_case(
     "a labeled value to an unlabeled tuple type stays stuck",
     ~expect="(a=1, b=2):(Int, Int)",
-    "let f = fun (x : (Int, Int)) -> x in f((a=1, b=2) : ?)",
+    "let f = fun (x : (Int, Int)) => x in f((a=1, b=2) : ?)",
   ),
   cast_case(
     "a labeled value to a tuple type of unknowns passes",
     ~expect="(a=1, b=2)",
-    "let f = fun (x : (?, ?)) -> x in f((a=1, b=2) : ?)",
+    "let f = fun (x : (?, ?)) => x in f((a=1, b=2) : ?)",
   ),
   cast_case(
     "an unknown label against an unknown position passes",
     ~expect="(?=1, 2)",
-    "let f = fun (x : (?, Int)) -> x in f((?=1, 2) : ?)",
+    "let f = fun (x : (?, Int)) => x in f((?=1, 2) : ?)",
   ),
   cast_case(
     "an unlabeled value against an unknown label stays stuck",
@@ -170,29 +170,29 @@ let label_tests = [
   cast_case(
     "an unlabeled value to a labeled tuple type stays stuck",
     ~expect="(1, 2):(a=Int, b=Int)",
-    "let f = fun (x : (a=Int, b=Int)) -> x in f((1, 2) : ?)",
+    "let f = fun (x : (a=Int, b=Int)) => x in f((1, 2) : ?)",
   ),
   cast_case(
     "a value with only some of a type's labels stays stuck",
     ~expect="(1, b=2):(a=Int, b=Int)",
-    "let f = fun (x : (a=Int, b=Int)) -> x in f((1, b=2) : ?)",
+    "let f = fun (x : (a=Int, b=Int)) => x in f((1, b=2) : ?)",
   ),
   cast_case(
     "a value's label in another place than the type's stays stuck",
     ~expect="(1, a=2):(a=Int, Int)",
-    "let f = fun (x : (a=Int, Int)) -> x in f((1, a=2) : ?)",
+    "let f = fun (x : (a=Int, Int)) => x in f((1, a=2) : ?)",
   ),
   /* An explicit _ is no missing label (2782/F76); the finished value drops _=
      and stays unlabeled, so the cast still sticks. */
   cast_case(
     "a value's explicit _ against a label stays stuck",
     ~expect="(1, b=2):(a=Int, b=Int)",
-    "let f = fun (x : (a=Int, b=Int)) -> x in f((_=1, b=2) : ?)",
+    "let f = fun (x : (a=Int, b=Int)) => x in f((_=1, b=2) : ?)",
   ),
   cast_case(
     "a value's label against an explicit _ stays stuck",
     ~expect="(a=1, 2):(_=Int, Int)",
-    "let f = fun (x : (_=Int, Int)) -> x in f((a=1, 2) : ?)",
+    "let f = fun (x : (_=Int, Int)) => x in f((a=1, 2) : ?)",
   ),
 ];
 
@@ -234,12 +234,12 @@ let row_tests = [
   cast_case(
     "a stuck cast through a function on ?",
     ~expect="?:Int",
-    "let f : ? -> ? = fun x -> x in f(? : Int)",
+    "let f : ? -> ? = fun x => x in f(? : Int)",
   ),
   cast_case(
     "a failed cast through a function on ?",
     ~expect={|"a":Int|},
-    {|let f : ? -> ? = fun x -> x in f("a" : Int)|},
+    {|let f : ? -> ? = fun x => x in f("a" : Int)|},
   ),
   cast_case(
     "types that say different parts",
@@ -264,7 +264,7 @@ let row_tests = [
   cast_case(
     "and no more of them, however often it is cast",
     ~expect="?:Int:String:Int",
-    {|let f = fun (x : ?) -> ((x : String) : ?) : Int in f(f(f(? : Int)))|},
+    {|let f = fun (x : ?) => ((x : String) : ?) : Int in f(f(f(? : Int)))|},
   ),
   cast_case(
     "that hole, filled",
@@ -274,9 +274,9 @@ let row_tests = [
   cast_case(
     "a loop of casts",
     ~expect="?:(Int, String)",
-    {|let f : (?, String) -> (Int, ?) = fun x -> x in
-let g : (Int, ?) -> (?, String) = fun x -> x in
-let loop = fix loop -> fun n -> fun x ->
+    {|let f : (?, String) -> (Int, ?) = fun x => x in
+let g : (Int, ?) -> (?, String) = fun x => x in
+let loop = fix loop => fun n => fun x =>
   if n == 0 then x else loop(n - 1)(f(g(x))) in
 loop(20)(? : (Int, ?))|},
   ),
@@ -315,19 +315,19 @@ let x : ? = (? |> C) in ((x : S) : S2)|},
   cast_case(
     "a recursive sum and its unrolling, on a function",
     ~expect="1",
-    {|type A = + C(+ C(A)) in let f : A -> Int = fun x -> 1 in
+    {|type A = + C(+ C(A)) in let f : A -> Int = fun x => 1 in
 let g : (+ C(A)) -> Int = f in g(? : A)|},
   ),
   cast_case(
     "a recursive tuple and its unrolling, on a function",
     ~expect="1",
-    {|type A = (Int, (Int, A)) in let f : A -> Int = fun x -> 1 in
+    {|type A = (Int, (Int, A)) in let f : A -> Int = fun x => 1 in
 let g : (Int, A) -> Int = f in g(? : A)|},
   ),
   cast_case(
     "alternating singleton-lifting casts on a function are not dropped",
     ~expect="(a=(b=(a=(b=(a=1)))))",
-    {|let c0 : ? -> ? = fun x -> x in
+    {|let c0 : ? -> ? = fun x => x in
 let c1 : ? = c0 : (? -> (a=?)) in
 let c2 : ? = c1 : (? -> (b=?)) in
 let c3 : ? = c2 : (? -> (a=?)) in
@@ -338,7 +338,7 @@ c5(1)|},
   cast_case(
     "a non-lifting cast across lifting casts on a function is not dropped",
     ~expect="(a=1):Int",
-    {|let f0 : ? -> ? = fun x -> x in
+    {|let f0 : ? -> ? = fun x => x in
 let f1 : ? = f0 : (? -> Int) in
 let f2 : ? = f1 : (? -> (a=?)) in
 let f3 : ? = f2 : (? -> Int) in
@@ -349,9 +349,9 @@ f5(1)|},
   cast_case(
     "two recursive types with the same binder name keep an overriding outer cast",
     ~expect=
-      "^^fold(fun _:Int:Int -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
+      "^^fold(fun _:Int:Int => (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
     {|type A = (Int, [A]) in
-let f = (fun _ -> (1, [] : [A])) : (Int -> A) in
+let f = (fun _ => (1, [] : [A])) : (Int -> A) in
 type A = (?, [A]) in
 let g = f : (Int -> A) in
 g|},
@@ -408,24 +408,24 @@ ys|},
   cast_case(
     "nested recursive one-field tuple casts on a function lift once",
     ~expect=
-      "((a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int)), 1)",
+      "((a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) => 1:Int)), 1)",
     {|type R = (a = R -> Int) in
-let f0 : ? -> ? = fun x -> x in
+let f0 : ? -> ? = fun x => x in
 let f1 : ? -> (R, Int) = f0 in
 let f2 : ? -> ((a = R -> Int), Int) = f1 in
-f2((fun (r : R) -> 1, 1))|},
+f2((fun (r : R) => 1, 1))|},
   ),
   cast_case(
     "contravariant recursive one-field tuple casts on a higher-order function lift once",
     ~expect=
-      "(a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int))",
+      "(a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) => 1:Int))",
     {|type R = (a = R -> Int) in
 type S = (a = S -> ?) in
-let h0 : ? -> ? = fun _ -> (fun (x : ?) -> x) in
+let h0 : ? -> ? = fun _ => (fun (x : ?) => x) in
 let h1 : ? -> ((a = R -> Int) -> ?) = h0 in
 let h2 : ? -> (S -> ?) = h1 in
 let f : ? = h2(0) in
-f(fun (r : R) -> 1)|},
+f(fun (r : R) => 1)|},
   ),
   cast_case(
     "a constructor's argument is cast to a type that says as much, unrolled",
@@ -439,7 +439,7 @@ let r : R = ? in C(r)|},
     {|type R = (a = R -> Int) in type S = + C(R) in
 let c1 : R -> S = C in
 let c2 : (a = R -> Int) -> S = (c1 : ?) in
-let v : S = (c2 : ?)(fun (r : R) -> 42) in
+let v : S = (c2 : ?)(fun (r : R) => 42) in
 case v | C(x) => x.a(x) end|},
   ),
   cast_case(
@@ -455,9 +455,9 @@ let f : ? -> S = C in f|},
     {|type R = (a = R -> Int) in
 type S1 = + C(R -> Int) in
 type S2 = + C((a = R -> Int) -> Int) in
-let c : S1 = C(fun (r : R) -> r.a(r)) in
+let c : S1 = C(fun (r : R) => r.a(r)) in
 let y : S2 = (c : ?) in
-case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
+case y | C(f) => (f : ?)(fun (r : R) => 42) end|},
   ),
   cast_case(
     "a constructor cast from a recursive type to an unrolling that says less",
@@ -465,9 +465,9 @@ case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
     {|type R = (a = R -> Int) in
 type S1 = + C(R -> Int) in
 type S2 = + C((a = ? -> Int) -> Int) in
-let c : S1 = C(fun (r : R) -> r.a(r)) in
+let c : S1 = C(fun (r : R) => r.a(r)) in
 let y : S2 = (c : ?) in
-case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
+case y | C(f) => (f : ?)(fun (r : R) => 42) end|},
   ),
   cast_case(
     "a constructor cast from an unrolling to the recursive type",
@@ -475,9 +475,9 @@ case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
     {|type R = (a = R -> Int) in
 type S1 = + C((a = R -> Int) -> Int) in
 type S2 = + C(R -> Int) in
-let c : S1 = C(fun (x : (a = R -> Int)) -> x.a(x)) in
+let c : S1 = C(fun (x : (a = R -> Int)) => x.a(x)) in
 let y : S2 = (c : ?) in
-case y | C(f) => (f : ?)(fun (r : R) -> 42) end|},
+case y | C(f) => (f : ?)(fun (r : R) => 42) end|},
   ),
   cast_case(
     "a constructor cast whose argument is then in another",
@@ -519,12 +519,12 @@ z|},
   ),
   cast_case(
     "a cast that lifts does not pile up on a function",
-    ~expect="^^fold(fun x:[(a=Int)]:[(a=Int)] -> x:[(a=Int)])",
-    {|let f : ([(a = Int)] -> [(a = Int)]) -> ([?] -> [?]) = fun x -> x in
-let g : ([?] -> [?]) -> ([(a = Int)] -> [(a = Int)]) = fun x -> x in
+    ~expect="^^fold(fun x:[(a=Int)]:[(a=Int)] => x:[(a=Int)])",
+    {|let f : ([(a = Int)] -> [(a = Int)]) -> ([?] -> [?]) = fun x => x in
+let g : ([?] -> [?]) -> ([(a = Int)] -> [(a = Int)]) = fun x => x in
 let loop : (Int, [(a = Int)] -> [(a = Int)]) -> ([(a = Int)] -> [(a = Int)]) =
-  fun (n, h) -> if n == 0 then h else loop(n - 1, g(f(h))) in
-loop(5, fun x -> x)|},
+  fun (n, h) => if n == 0 then h else loop(n - 1, g(f(h))) in
+loop(5, fun x => x)|},
   ),
   cast_case(
     "a nullary constructor keeps its own variants across an open sum cast",
@@ -573,12 +573,12 @@ let v : S = [[]] in let u : ? = v in (u : T(Bool))|},
   cast_case(
     "a cast to a type variable, at another type",
     ~expect="1:String",
-    {|let f : poly a -> a = ((typfun b -> 1) : poly b -> Int) in f@<String>|},
+    {|let f : poly a -> a = ((typfun b => 1) : poly b -> Int) in f@<String>|},
   ),
   cast_case(
     "a cast to a type variable, at the type",
     ~expect="1",
-    {|let f : poly a -> a = ((typfun b -> 1) : poly b -> Int) in f@<Int>|},
+    {|let f : poly a -> a = ((typfun b => 1) : poly b -> Int) in f@<Int>|},
   ),
   /* A function's body is not evaluated, so its casts cannot be taken; they
      do not pile up either, whether they agree or not. */
@@ -595,13 +595,13 @@ let v : S = [[]] in let u : ? = v in (u : T(Bool))|},
         let value =
           parse_and_evaluate(
             Printf.sprintf(
-              {|let f : ([Int] -> [Int]) -> ([?] -> [?]) = fun x -> x in
-let g : ? -> ([Int] -> [Int]) = fun x -> x in
-let t : (poly a -> [Int]) -> (poly a -> [?]) = fun x -> x in
-let u : ? -> (poly a -> [Int]) = fun x -> x in
-let loop = fix loop -> fun n -> fun (x, y) ->
+              {|let f : ([Int] -> [Int]) -> ([?] -> [?]) = fun x => x in
+let g : ? -> ([Int] -> [Int]) = fun x => x in
+let t : (poly a -> [Int]) -> (poly a -> [?]) = fun x => x in
+let u : ? -> (poly a -> [Int]) = fun x => x in
+let loop = fix loop => fun n => fun (x, y) =>
   if n == 0 then (x, y) else loop(n - 1)((g(f(x)), u(t(y)))) in
-loop(%d)((fun x -> x, typfun a -> []))|},
+loop(%d)((fun x => x, typfun a => []))|},
               n,
             ),
           );
@@ -628,13 +628,13 @@ loop(%d)((fun x -> x, typfun a -> []))|},
             Printf.sprintf(
               {|type R = (a = R -> Int) in
 type S = + C(R) in
-let f : (R -> S) -> (? -> S) = fun x -> x in
-let g : (? -> S) -> (R -> S) = fun x -> x in
-let p : ((R, Int) -> (R, Int)) -> ((R, ?) -> (R, ?)) = fun x -> x in
-let q : ((R, ?) -> (R, ?)) -> ((R, Int) -> (R, Int)) = fun x -> x in
-let loop = fix loop -> fun n -> fun (c, h) ->
+let f : (R -> S) -> (? -> S) = fun x => x in
+let g : (? -> S) -> (R -> S) = fun x => x in
+let p : ((R, Int) -> (R, Int)) -> ((R, ?) -> (R, ?)) = fun x => x in
+let q : ((R, ?) -> (R, ?)) -> ((R, Int) -> (R, Int)) = fun x => x in
+let loop = fix loop => fun n => fun (c, h) =>
   if n == 0 then (c, h) else loop(n - 1)((g(f(c)), q(p(h)))) in
-loop(%d)((C, fun x -> x))|},
+loop(%d)((C, fun x => x))|},
               n,
             ),
           );
@@ -735,7 +735,7 @@ let tests = (
       `Quick,
       () => {
         let closure =
-          Closure(Environment.empty, parse_exp("fun x -> x + 1"))
+          Closure(Environment.empty, parse_exp("fun x => x + 1"))
           |> DHExp.fresh;
         let t = typ("Int -> Int");
         let once = push(closure, t);
@@ -752,7 +752,7 @@ let tests = (
       "a value with a function in it is still wrapped",
       `Quick,
       () => {
-        let v = parse_and_evaluate("[fun x -> x + 1]");
+        let v = parse_and_evaluate("[fun x => x + 1]");
         let t = typ("[Int -> Int]");
         check(bool, "a new value", false, phys_equal(push(v, t), v));
       },

@@ -8,7 +8,7 @@ let deep_count_test = n =>
   parse_and_evaluate_test(
     string_of_int(n),
     Printf.sprintf(
-      {|let count = fun n -> if n == 0 then 0 else 1 + count(n - 1) in
+      {|let count = fun n => if n == 0 then 0 else 1 + count(n - 1) in
         count(%d)|},
       n,
     ),
@@ -18,8 +18,8 @@ let deep_list_test = n =>
   parse_and_evaluate_test(
     string_of_int(n),
     Printf.sprintf(
-      {|let build = fun n -> if n == 0 then [] else n :: build(n - 1) in
-        let len = fun xs -> case xs | [] => 0 | _ :: t => 1 + len(t) end in
+      {|let build = fun n => if n == 0 then [] else n :: build(n - 1) in
+        let len = fun xs => case xs | [] => 0 | _ :: t => 1 + len(t) end in
         len(build(%d))|},
       n,
     ),
@@ -31,11 +31,11 @@ let tests = (
     test_case("lists don't accumulate from patterns", `Slow, () => {
       parse_and_evaluate_test(
         "100",
-        {|let list_of_ones = fun n ->
+        {|let list_of_ones = fun n =>
             if n == 0 then [] else 1 :: list_of_ones(n-1)
           in
 
-          let sum = fun l:[Int] ->
+          let sum = fun l:[Int] =>
             case l
               | [] => 0
               | x::xs => x + sum(xs)
@@ -96,12 +96,12 @@ let tests = (
           "partial application through ?",
           n =>
             Printf.sprintf(
-              "let f = fun (a : Int, b : Int) -> a + b in let apply_all = fun (xs, g) -> map(xs, g) in apply_all(%s, f(0, _))",
+              "let f = fun (a : Int, b : Int) => a + b in let apply_all = fun (xs, g) => map(xs, g) in apply_all(%s, f(0, _))",
               list_of(n),
             ),
           n =>
             Printf.sprintf(
-              "let f = fun (a : Int, b : Int) -> a + b in map(%s, f(0, _))",
+              "let f = fun (a : Int, b : Int) => a + b in map(%s, f(0, _))",
               list_of(n),
             ),
         );
@@ -109,7 +109,7 @@ let tests = (
           "builtin function through ?",
           n =>
             Printf.sprintf(
-              "let apply_all = fun (xs, g) -> map(xs, g) in apply_all(%s, string_of_int)",
+              "let apply_all = fun (xs, g) => map(xs, g) in apply_all(%s, string_of_int)",
               list_of(n),
             ),
           n => Printf.sprintf("map(%s, string_of_int)", list_of(n)),
@@ -118,21 +118,21 @@ let tests = (
           "lambda through ?",
           n =>
             Printf.sprintf(
-              "let apply_all = fun (xs, g) -> map(xs, g) in apply_all(%s, fun x -> x + 1)",
+              "let apply_all = fun (xs, g) => map(xs, g) in apply_all(%s, fun x => x + 1)",
               list_of(n),
             ),
-          n => Printf.sprintf("map(%s, fun x -> x + 1)", list_of(n)),
+          n => Printf.sprintf("map(%s, fun x => x + 1)", list_of(n)),
         );
         check_constant_overhead(
           "parenthesized tuple argument to map",
           n =>
             Printf.sprintf(
-              "let xs : ? = %s in map((xs, fun n : Int -> n + 1))",
+              "let xs : ? = %s in map((xs, fun n : Int => n + 1))",
               list_of(n),
             ),
           n =>
             Printf.sprintf(
-              "let xs : [Int] = %s in map((xs, fun n : Int -> n + 1))",
+              "let xs : [Int] = %s in map((xs, fun n : Int => n + 1))",
               list_of(n),
             ),
         );

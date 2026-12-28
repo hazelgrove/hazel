@@ -410,18 +410,18 @@ in if x then ^^probe(1) else ^^probe(2)|},
   ),
   probe_line_test(
     "Probe on function application",
-    {|let f = fun x -> x + 1 in ^^probe(f(5))|},
+    {|let f = fun x => x + 1 in ^^probe(f(5))|},
     [(0, ["6"])],
   ),
   probe_line_test(
     "Probe in map function",
-    {|let double = fun x -> ^^probe(x * 2)
+    {|let double = fun x => ^^probe(x * 2)
 in [double(1), double(2), double(3)]|},
     [(0, ["2", "4", "6"])],
   ),
   probe_line_test(
     "Probe on closure result",
-    {|let make_adder = fun n -> fun x -> x + n
+    {|let make_adder = fun n => fun x => x + n
 in let add5 = make_adder(5)
 in ^^probe(add5(10))|},
     [(2, ["15"])],
@@ -429,20 +429,20 @@ in ^^probe(add5(10))|},
   /* Tests for case/if inside function body - issue with no samples */
   probe_line_test(
     "Probe on case inside called function",
-    {|let f = fun x -> ^^probe(case x | 1 => 10 | _ => 20 end)
+    {|let f = fun x => ^^probe(case x | 1 => 10 | _ => 20 end)
 in f(1)|},
     [(0, ["10"])],
   ),
   probe_line_test(
     "Probe on if inside called function",
-    {|let f = fun x -> ^^probe(if x == 1 then 10 else 20)
+    {|let f = fun x => ^^probe(if x == 1 then 10 else 20)
 in f(1)|},
     [(0, ["10"])],
   ),
   probe_line_test(
     "Probe on case with constructor pattern inside function",
     {|type T = + A(Int) in
-let f = fun t -> ^^probe(case t | A(x) => x end)
+let f = fun t => ^^probe(case t | A(x) => x end)
 in f(A(42))|},
     [(1, ["42"])],
   ),
@@ -451,7 +451,7 @@ in f(A(42))|},
     "Probe on case containing if inside multiarg function with type annotation",
     {|type Exp = + Var(String) in
 let subst: (Exp, String, Exp) -> Exp =
-fun (v, name, e) ->
+fun (v, name, e) =>
 ^^probe(case e
 | Var(x) =>
 if x == name then v else e
@@ -464,7 +464,7 @@ in subst(Var("foo"), "foo", Var("bar"))|},
     "Probe on if inside case inside function with type annotation",
     {|type Exp = + Var(String) in
 let subst: (Exp, String, Exp) -> Exp =
-fun (v, name, e) ->
+fun (v, name, e) =>
 case e
 | Var(x) =>
 ^^probe(if x == name then v else e)
@@ -476,14 +476,14 @@ in subst(Var("foo"), "foo", Var("bar"))|},
   /* Case inside function (without type annotation for contrast) */
   probe_line_test(
     "Probe inside case inside simple function (no annotation)",
-    {|let f = fun x -> case x | 1 => ^^probe(10) | _ => 0 end
+    {|let f = fun x => case x | 1 => ^^probe(10) | _ => 0 end
 in f(1)|},
     [(0, ["10"])],
   ),
   probe_line_test(
     "Probe inside case with constructor pattern (no annotation)",
     {|type T = + A(Int) in
-let f = fun t -> case t | A(x) => ^^probe(x + 1) end
+let f = fun t => case t | A(x) => ^^probe(x + 1) end
 in f(A(5))|},
     [(1, ["6"])],
   ),
@@ -502,7 +502,7 @@ let pattern_probe_tests = [
   ),
   probe_line_test(
     "Pattern probe in function parameter",
-    {|let f = fun ^^probe(x) -> x * 2
+    {|let f = fun ^^probe(x) => x * 2
 in f(5)|},
     [(0, ["5"])],
   ),
@@ -587,7 +587,7 @@ in ^^probe(b + 1)|},
 let recursion_tests = [
   probe_line_test(
     "Factorial recursive probe",
-    {|let fact = fun n ->
+    {|let fact = fun n =>
   if n <= 1 then 1
   else ^^probe(n) * fact(n - 1)
 in fact(5)|},
@@ -595,7 +595,7 @@ in fact(5)|},
   ),
   probe_line_test(
     "Recursive sum with multiple probes",
-    {|let sum = fun n ->
+    {|let sum = fun n =>
   if n <= 0 then ^^probe(0)
   else ^^probe(n) + sum(n - 1)
 in sum(3)|},
@@ -604,7 +604,7 @@ in sum(3)|},
   probe_line_test(
     "User-defined list ADT with length",
     {|type List = Nil + Cons(Int, List)
-in let len = fun lst ->
+in let len = fun lst =>
   case lst
   | Nil => 0
   | Cons(_, tail) => 1 + ^^probe(len(tail))
@@ -615,7 +615,7 @@ in len(Cons(1, Cons(2, Cons(3, Nil))))|},
   probe_line_test(
     "Tree ADT with sum",
     {|type Tree = Leaf(Int) + Node(Tree, Tree)
-in let sum = fun t ->
+in let sum = fun t =>
   case t
   | Leaf(n) => ^^probe(n)
   | Node(l, r) => sum(l) + sum(r)
@@ -626,7 +626,7 @@ in sum(Node(Leaf(1), Node(Leaf(2), Leaf(3))))|},
   probe_line_test(
     "Tree ADT with multiple probes",
     {|type Tree = Leaf(Int) + Node(Tree, Tree)
-in let depth = fun t ->
+in let depth = fun t =>
   case t
   | Leaf(^^probe(n)) => 1
   | Node(l, r) =>
@@ -639,7 +639,7 @@ in depth(Node(Node(Leaf(1), Leaf(2)), Leaf(3)))|},
   ),
   probe_line_test(
     "List reverse returning list",
-    {|let rev = fun lst ->
+    {|let rev = fun lst =>
   case lst
   | [] => []
   | x :: xs => ^^probe(rev(xs)) @ [x]
@@ -649,17 +649,17 @@ in rev([1, 2, 3])|},
   ),
   probe_line_test(
     "List map with probe on each element",
-    {|let map = fun f -> fun lst ->
+    {|let map = fun f => fun lst =>
   case lst
   | [] => []
   | x :: xs => ^^probe(f(x)) :: map(f)(xs)
   end
-in map(fun x -> x * 2)([1, 2, 3])|},
+in map(fun x => x * 2)([1, 2, 3])|},
     [(3, ["2", "4", "6"])],
   ),
   probe_line_test(
     "Nested recursion with probes (fib)",
-    {|let fib = fun n ->
+    {|let fib = fun n =>
   if n <= 1 then n
   else ^^probe(fib(n - 1)) + fib(n - 2)
 in fib(5)|},
@@ -674,7 +674,7 @@ in fib(5)|},
   probe_line_test(
     "Recursive ADT construction",
     {|type List = Nil + Cons(Int, List)
-in let build = fun n ->
+in let build = fun n =>
   if n <= 0 then ^^probe(Nil)
   else ^^probe(Cons(n, build(n - 1)))
 in build(3)|},
@@ -698,14 +698,14 @@ in build(3)|},
    * so a regression there surfaces as duplicated or missing samples. */
   probe_line_test(
     "Probed ascription in a recursive body samples once per call",
-    {|let f : Int -> Int = fun n ->
+    {|let f : Int -> Int = fun n =>
   if n == 0 then 0 else n + ^^probe(f(n - 1) : ?)
 in f(10)|},
     [(1, ["0", "1", "3", "6", "10", "15", "21", "28", "36", "45"])],
   ),
   probe_line_test(
     "Two probed ascriptions in one recursive body keep separate samples",
-    {|let f : Int -> Int = fun n ->
+    {|let f : Int -> Int = fun n =>
   if n == 0 then 0
   else
     ^^probe(n : ?)
@@ -717,9 +717,9 @@ in f(5)|},
    * rather than collapsing into one. */
   probe_line_test(
     "Probed ascription in a helper called from two recursions",
-    {|let h : Int -> Int = fun x -> ^^probe(x : ?) in
-let a : Int -> Int = fun n -> if n == 0 then 0 else h(n) + a(n - 1) in
-let b : Int -> Int = fun n -> if n == 0 then 0 else h(n) + b(n - 1) in
+    {|let h : Int -> Int = fun x => ^^probe(x : ?) in
+let a : Int -> Int = fun n => if n == 0 then 0 else h(n) + a(n - 1) in
+let b : Int -> Int = fun n => if n == 0 then 0 else h(n) + b(n - 1) in
 a(3) + b(2)|},
     [(0, ["3", "2", "1", "2", "1"])],
   ),
@@ -728,8 +728,8 @@ a(3) + b(2)|},
   probe_line_test(
     "Probed ascriptions in mutually recursive functions",
     {|let (f, g) : (Int -> Int, Int -> Int) = (
-  fun n -> if n == 0 then 0 else n + ^^probe(g(n - 1) : ?),
-  fun n -> if n == 0 then 0 else n * 2 + ^^probe(f(n - 1) : ?)
+  fun n => if n == 0 then 0 else n + ^^probe(g(n - 1) : ?),
+  fun n => if n == 0 then 0 else n * 2 + ^^probe(f(n - 1) : ?)
 ) in
 f(5)|},
     [(1, ["0", "5", "16"]), (2, ["1", "8"])],
@@ -767,51 +767,51 @@ let ascription_tests = [
   ),
   probe_line_test(
     "Probe on function result with unknown type",
-    {|let f: Int -> ? = fun x -> x + 1 in ^^probe(f(5))|},
+    {|let f: Int -> ? = fun x => x + 1 in ^^probe(f(5))|},
     [(0, ["6"])],
   ),
   /* Function type annotations - critical for ID preservation */
   probe_line_test(
     "Probe in function body with type annotation",
-    {|let f: Int -> Int = fun x -> ^^probe(x + 1)
+    {|let f: Int -> Int = fun x => ^^probe(x + 1)
 in f(5)|},
     [(0, ["6"])],
   ),
   probe_line_test(
     "Probe inside case with function type annotation",
-    {|let f: Int -> Int = fun x -> case x | 1 => ^^probe(10) | _ => 0 end
+    {|let f: Int -> Int = fun x => case x | 1 => ^^probe(10) | _ => 0 end
 in f(1)|},
     [(0, ["10"])],
   ),
   probe_line_test(
     "Probe inside if with function type annotation",
-    {|let f: Int -> Int = fun x -> if x == 1 then ^^probe(100) else 0
+    {|let f: Int -> Int = fun x => if x == 1 then ^^probe(100) else 0
 in f(1)|},
     [(0, ["100"])],
   ),
   probe_line_test(
     "Probe with tuple param and type annotation",
-    {|let f: (Int, Int) -> Int = fun (a, b) -> ^^probe(a + b)
+    {|let f: (Int, Int) -> Int = fun (a, b) => ^^probe(a + b)
 in f(3, 4)|},
     [(0, ["7"])],
   ),
   probe_line_test(
     "Probe inside case with custom type annotation",
     {|type T = + A(Int) in
-let f: T -> Int = fun t -> case t | A(x) => ^^probe(x * 2) end
+let f: T -> Int = fun t => case t | A(x) => ^^probe(x * 2) end
 in f(A(5))|},
     [(1, ["10"])],
   ),
   /* Function with unknown return type */
   probe_line_test(
     "Probe in function with unknown return type",
-    {|let f: Int -> ? = fun x -> ^^probe(x + 1)
+    {|let f: Int -> ? = fun x => ^^probe(x + 1)
 in f(5)|},
     [(0, ["6"])],
   ),
   probe_line_test(
     "Probe inside case with unknown return type",
-    {|let f: Int -> ? = fun x -> case x | 1 => ^^probe(10) | _ => 0 end
+    {|let f: Int -> ? = fun x => case x | 1 => ^^probe(10) | _ => 0 end
 in f(1)|},
     [(0, ["10"])],
   ),
@@ -863,13 +863,13 @@ in f(1)|},
    * losing the probe target and producing zero samples. */
   probe_line_test(
     "Probe on let in typed function body",
-    {|let f: ? -> Bool = fun _ -> ^^probe(let _ = 1 in true)
+    {|let f: ? -> Bool = fun _ => ^^probe(let _ = 1 in true)
 in f(4)|},
     [(0, ["true"])],
   ),
   probe_line_test(
     "Probe on seq in typed function body",
-    {|let f: ? -> Int = fun _ -> ^^probe(1; 2)
+    {|let f: ? -> Int = fun _ => ^^probe(1; 2)
 in f(4)|},
     [(0, ["2"])],
   ),
@@ -879,14 +879,14 @@ in f(4)|},
   probe_line_test(
     "Probe on constructor Ap in typed function body",
     {|type R = Ok(Int) + Err(String) in
-let f: Int -> R = fun x -> ^^probe(Ok(x))
+let f: Int -> R = fun x => ^^probe(Ok(x))
 in f(42)|},
     [(1, ["Ok(42)"])],
   ),
   probe_line_test(
     "Probe on constructor Ap with string payload in typed function",
     {|type R = Ok(Int) + Err(String) in
-let f: Int -> R = fun _ -> ^^probe(Err("bad"))
+let f: Int -> R = fun _ => ^^probe(Err("bad"))
 in f(0)|},
     [(1, ["Err(\"bad\")"])],
   ),
@@ -894,7 +894,7 @@ in f(0)|},
    * Without fast_copy, the ListConcat case creates a fresh ID. */
   probe_line_test(
     "Probe on list concat in typed function body",
-    {|let f: [Int] -> [Int] = fun xs -> ^^probe(xs @ [0])
+    {|let f: [Int] -> [Int] = fun xs => ^^probe(xs @ [0])
 in f([1, 2])|},
     [(0, ["[1, 2, 0]"])],
   ),
@@ -956,7 +956,7 @@ b = ^^probe(2)) in x.a|},
     {|let x = (a = ^^probe(1),
 b = ^^probe(2)) in
 let f: (a = Int, b = Int) -> (a = Int, b = Int) =
-  fun t -> t
+  fun t => t
 in
 f(x)|},
     [(0, ["1"]), (1, ["2"])],
@@ -964,21 +964,21 @@ f(x)|},
   /* User-suggested: unlabeled tuple through typed identity with ? types */
   probe_line_test(
     "Probed unlabeled tuple through typed identity with holes",
-    {|let f: ? -> (?, ?) = fun t -> t in
+    {|let f: ? -> (?, ?) = fun t => t in
 f((?, ^^probe(1)))|},
     [(1, ["1"])],
   ),
   /* User-suggested: labeled tuple through typed identity with ? types */
   probe_line_test(
     "Probed labeled tuple through typed identity with holes",
-    {|let f: ? -> (a = ?, b = ?) = fun t -> t in
+    {|let f: ? -> (a = ?, b = ?) = fun t => t in
 f((a = ?, b = ^^probe(1)))|},
     [(1, ["1"])],
   ),
   /* User-suggested: list through typed identity with ? types */
   probe_line_test(
     "Probed list through typed identity with holes",
-    {|let f: ? -> [?] = fun t -> t in
+    {|let f: ? -> [?] = fun t => t in
 f([?, ^^probe(1)])|},
     [(1, ["1"])],
   ),
@@ -987,15 +987,15 @@ f([?, ^^probe(1)])|},
     "Probed tuple through two chained typed functions",
     {|let x = (^^probe(1),
 ^^probe(2)) in
-let f: (Int, Int) -> (Int, Int) = fun t -> t in
-let g: (Int, Int) -> (Int, Int) = fun t -> t in
+let f: (Int, Int) -> (Int, Int) = fun t => t in
+let g: (Int, Int) -> (Int, Int) = fun t => t in
 g(f(x))|},
     [(0, ["1"]), (1, ["2"])],
   ),
   /* Multi-call: legitimate multiple samples must still work */
   probe_line_test(
     "Multi-call function probe still produces multiple samples",
-    {|let f: Int -> Int = fun x -> ^^probe(x) in
+    {|let f: Int -> Int = fun x => ^^probe(x) in
 [f(1), f(2), f(3)]|},
     [(0, ["1", "2", "3"])],
   ),
@@ -1009,8 +1009,8 @@ g(f(x))|},
    * Closure, causing re-evaluation of inner expression with same target ID */
   probe_line_test(
     "Probe on function value produces single sample",
-    {|^^probe(fun x -> x)|},
-    [(0, ["^^fold(fun x -> x)"])],
+    {|^^probe(fun x => x)|},
+    [(0, ["^^fold(fun x => x)"])],
   ),
   /* Indet case with no rules: wrap_closure_when_done wraps the indet
    * Match in Closure, causing re-evaluation with same target ID */
@@ -1034,7 +1034,7 @@ g(f(x))|},
   probe_count_test(
     "Recursive indet: no spurious samples from wrap_closure (depth 2)",
     {|let f : ([Int], Int) -> ([Int], [Int]) =
-  fun (xs, x) ->
+  fun (xs, x) =>
     case xs
     | [] => ([], [])
     | hd::tl =>
@@ -1052,7 +1052,7 @@ in f([5, 10], 7)|},
   probe_count_test(
     "Recursive indet: no spurious samples from wrap_closure (depth 4)",
     {|let f : ([Int], Int) -> ([Int], [Int]) =
-  fun (xs, x) ->
+  fun (xs, x) =>
     case xs
     | [] => ([], [])
     | hd::tl =>
@@ -1069,7 +1069,7 @@ in f([3, 9, 5, 10], 7)|},
   probe_count_test(
     "Quicksort recursive indet: correct sample count",
     {|let partition_at : ([Int], Int) -> ([Int], [Int]) =
-  fun (xs, x) ->
+  fun (xs, x) =>
     case xs
     | [] => ([], [])
     | hd::tl =>
@@ -1080,7 +1080,7 @@ in f([3, 9, 5, 10], 7)|},
     end
 in
 let quicksort : [Int] -> [Int] =
-  fun xs ->
+  fun xs =>
     case xs
     | [] => []
     | hd::tl =>
@@ -1120,7 +1120,7 @@ let module_tests = [
   ),
   probe_line_test(
     "Probe on function defined in module",
-    {|let m = { let f = fun x -> ^^probe(x + 1) }
+    {|let m = { let f = fun x => ^^probe(x + 1) }
 in m.f(5)|},
     [(0, ["6"])],
   ),
@@ -1143,14 +1143,14 @@ let spread_tests = [
   /* Spread operator inside function - single call */
   probe_line_test(
     "Probe inside spread operator",
-    {|let f = fun m -> m...(a= ^^probe(0))
+    {|let f = fun m => m...(a= ^^probe(0))
 in f((a= 1, b= 2))|},
     [(0, ["0"])],
   ),
   /* Spread operator - multiple calls, check sample count */
   probe_count_test(
     "Spread probe count matches call count (3 calls)",
-    {|let f = fun m -> m...(a= ^^probe(0))
+    {|let f = fun m => m...(a= ^^probe(0))
 in let r1 = f((a= 1, b= 2))
 in let r2 = f(r1)
 in f(r2)|},
@@ -1159,7 +1159,7 @@ in f(r2)|},
   /* Spread operator with multiple probed fields */
   probe_count_test(
     "Multiple spread probes each get correct count",
-    {|let f = fun m ->
+    {|let f = fun m =>
 m...(a= ^^probe(m.a + 1),
 b= ^^probe(0))
 in let r1 = f((a= 1, b= 2))
@@ -1173,7 +1173,7 @@ in f(r2)|},
     {|type M = (a= Int, b= Int) in
 type Action = + Go + Stop in
 let update : (M, Action) -> M =
-fun (m, action) ->
+fun (m, action) =>
 case action
 | Go =>
 m...(a= ^^probe(m.a + 1),
@@ -1191,7 +1191,7 @@ in update(r4, Go)|},
   /* Spread with non-tuple e2 (type error) - should still count correctly */
   probe_count_test(
     "Spread probe with non-tuple extension (type error case)",
-    {|let f = fun m -> m...^^probe(1)
+    {|let f = fun m => m...^^probe(1)
 in let r1 = f((a= 1, b= 2))
 in let r2 = f(r1)
 in f(r2)|},
@@ -1203,7 +1203,7 @@ in f(r2)|},
     {|type M = (a= Int, b= Int) in
 type Action = + Go in
 let update : (M, Action) -> M =
-fun (m, action) ->
+fun (m, action) =>
 case action
 | Go =>
 let x = m.a + 1 in
@@ -1223,9 +1223,9 @@ in update(r2, Go)|},
   probe_count_test(
     "Nested return type annotations: labeled tuple",
     {|let f : ? -> (a=Int) =
-  fun _ -> (a= ^^probe(1))
+  fun _ => (a= ^^probe(1))
 in
-let g : ? -> (a=Int) = fun _ -> f(0)
+let g : ? -> (a=Int) = fun _ => f(0)
 in
 g(0)|},
     [(1, 1)],
@@ -1233,9 +1233,9 @@ g(0)|},
   probe_count_test(
     "Nested return type annotations: list",
     {|let f : ? -> [Int] =
-  fun _ -> [^^probe(1)]
+  fun _ => [^^probe(1)]
 in
-let g : ? -> [Int] = fun _ -> f(0)
+let g : ? -> [Int] = fun _ => f(0)
 in
 g(0)|},
     [(1, 1)],
@@ -1244,9 +1244,9 @@ g(0)|},
     "Nested return type annotations: constructor payload",
     {|type T = + A(Int) in
 let f : ? -> T =
-  fun _ -> A(^^probe(1))
+  fun _ => A(^^probe(1))
 in
-let g : ? -> T = fun _ -> f(0)
+let g : ? -> T = fun _ => f(0)
 in
 g(0)|},
     [(2, 1)],
@@ -1254,11 +1254,11 @@ g(0)|},
   probe_count_test(
     "Nested return type annotations: triple nesting",
     {|let f : ? -> (a=Int) =
-  fun _ -> (a= ^^probe(1))
+  fun _ => (a= ^^probe(1))
 in
-let g : ? -> (a=Int) = fun _ -> f(0)
+let g : ? -> (a=Int) = fun _ => f(0)
 in
-let h : ? -> (a=Int) = fun _ -> g(0)
+let h : ? -> (a=Int) = fun _ => g(0)
 in
 h(0)|},
     [(1, 1)],
@@ -1266,9 +1266,9 @@ h(0)|},
   probe_count_test(
     "Nested return type annotations: multiple calls",
     {|let f : ? -> (a=Int) =
-  fun _ -> (a= ^^probe(1))
+  fun _ => (a= ^^probe(1))
 in
-let g : ? -> (a=Int) = fun _ -> f(0)
+let g : ? -> (a=Int) = fun _ => f(0)
 in
 let _ = g(0) in
 let _ = g(0) in
@@ -1280,7 +1280,7 @@ g(0)|},
   probe_count_test(
     "Recursive function with return type annotation",
     {|let count : Int -> [Int] =
-  fun n ->
+  fun n =>
     if n <= 0 then []
     else ^^probe(n) :: count(n - 1)
 in
@@ -1335,7 +1335,7 @@ in ^^probe(group_by_label(rows, k))|},
   /* Multi-call: each invocation should record its own sample. */
   probe_count_test(
     "Probe on to_lvs in function called multiple times",
-    {|let f = fun t -> ^^probe(to_lvs(t))
+    {|let f = fun t => ^^probe(to_lvs(t))
 in let _ = f((a=1, b=2))
 in let _ = f((a=3, b=4))
 in f((a=5, b=6))|},

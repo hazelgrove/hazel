@@ -106,7 +106,7 @@ let test_nested_module =
 let test_module_complex_expression =
   fully_consistent_typecheck(
     "Module with complex expression",
-    {|{ let f = fun x : Int -> x + 1; let result = f(10) }|},
+    {|{ let f = fun x : Int => x + 1; let result = f(10) }|},
     Some(
       prod_entries([
         labeled("f", arrow(int(), int())),
@@ -218,7 +218,7 @@ let test_matching_sig_multi =
 let test_sig_type_argument =
   fully_consistent_typecheck(
     "Signature as a type argument matches it as an annotation",
-    {|let f = typfun A -> fun x : A -> x in
+    {|let f = typfun A => fun x : A => x in
 let m : { let y : Int } = { let y = 1 } in
 f@<{ let y : Int }>(m)|},
     Some(prod_entries([labeled("y", int())])),
@@ -501,7 +501,7 @@ let test_qualified_type_multiple =
 let test_qualified_type_internal_ref =
   fully_consistent_typecheck(
     "Qualified type access: internal reference",
-    {|module M = { type A = Int -> Bool; type B = A } in let f : M.B = fun x -> x > 0 in f(1)|},
+    {|module M = { type A = Int -> Bool; type B = A } in let f : M.B = fun x => x > 0 in f(1)|},
     Some(bool()),
   );
 
@@ -857,7 +857,7 @@ let test_module_shadowing_tvar_terminates =
     ignore(
       statics(
         parse_exp(
-          {|typfun m -> let m = { type t = m; let v = 1 } in (1 : m.t)|},
+          {|typfun m => let m = { type t = m; let v = 1 } in (1 : m.t)|},
         ),
       ),
     )
@@ -898,7 +898,7 @@ let test_sig_item_names_its_own_type_member =
     "A signature's item names its own type member, not an outer alias",
     {|type T = Int in
 type T = String in
-let f = fun (m : {type T = Bool; let x : T}) -> m.x in
+let f = fun (m : {type T = Bool; let x : T}) => m.x in
 let y : Bool = f({type T = Bool; let x = true}) in
 y|},
   );
@@ -1041,7 +1041,7 @@ let test_sig_shadowing_does_not_capture_outer_poly =
   reports_errors(
     1,
     "A signature's type member does not capture a type parameter around it that an earlier member names",
-    {|let f : poly a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x : G(String) } = typfun a -> { let x = (true, "hi") } in (f@<Int>).x|},
+    {|let f : poly a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x : G(String) } = typfun a => { let x = (true, "hi") } in (f@<Int>).x|},
   );
 
 let test_sig_shadowing_does_not_capture_outer_sig_member =
@@ -1055,7 +1055,7 @@ let test_sig_unbound_not_captured_by_later_member =
   reports_errors(
     1,
     "A name that a signature's type member leaves unbound is not one declared below it",
-    {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|},
+    {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) => (m.x : Bool)|},
   );
 
 let test_sig_recursive_sig_member =
@@ -1084,7 +1084,7 @@ let test_module_shadowing_tvar_keeps_variable_types =
   skip_known_bug(
     ~fixed_errors=3,
     "A module shadowing an abstract type variable leaves the types of earlier variables",
-    {|typfun N -> fun (x : N) -> module N = { type U = Int } in (x : (U = Int))|},
+    {|typfun N => fun (x : N) => module N = { type U = Int } in (x : (U = Int))|},
   );
 
 /* The expected [B.T] names the outer [B], Int, but is read against the
@@ -1277,11 +1277,11 @@ let test_sig_type_member_in_scope =
         ),
         (
           "Int",
-          {|(fun (m : { type T = Int; let x : T }) -> m.x)({ type T = Int; let x = 3 })|},
+          {|(fun (m : { type T = Int; let x : T }) => m.x)({ type T = Int; let x = 3 })|},
         ),
         (
           "Int",
-          {|let f = fun (m : { type t = Int; let x : t }) -> m.x in f({ let x = 3 })|},
+          {|let f = fun (m : { type t = Int; let x : t }) => m.x in f({ let x = 3 })|},
         ),
         (
           "Int",

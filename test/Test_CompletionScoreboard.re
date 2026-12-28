@@ -24,7 +24,7 @@ let settings = Test_Editing.default_settings; /* ux off: deterministic */
 
 let corpus: list((string, string)) = [
   ("let-chain", "let a = 1 in\nlet b = a + 2 in\na + b"),
-  ("fun-ap", "let f = fun x -> x * 2 in\nf(3) + f(4)"),
+  ("fun-ap", "let f = fun x => x * 2 in\nf(3) + f(4)"),
   ("if-else-inline", "let a = 1 in\nif a < 2 then a else a + 1"),
   ("if-else-multiline", "let a = 1 in\nif a < 2 then a\nelse a + 1"),
   ("case-multiline", "let t = 1 in\ncase t\n| 1 => 2\n| _ => 3\nend"),

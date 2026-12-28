@@ -70,7 +70,7 @@ let singleton_lift_tests = [
         "(b=(a=1), c=1)",
         "let r = (a=1) in let x : (b=(a=Int), c=Int) = (r, 1) in x",
       ),
-      ("(a=1)", "let f = fun _ -> (a=1) in f(()) : (a=Int)"),
+      ("(a=1)", "let f = fun _ => (a=1) in f(()) : (a=Int)"),
       ("2", "let x : (a=Int) = if true then 2 else (a=1) in x.a"),
     ],
   ),
@@ -79,8 +79,8 @@ let singleton_lift_tests = [
     [
       ("(a=1)", "let r : ? = (a=1) in r : (a=Int)"),
       ("(a=1)", "let r : ? = (a=1) in let x : (a=Int) = r in x"),
-      ("(a=1)", "let f : ? -> ? = fun x -> (a=x) in f(1) : (a=Int)"),
-      ("1", "let f = fun (y : ?) -> let (a=x) = y in x in f((a=1))"),
+      ("(a=1)", "let f : ? -> ? = fun x => (a=x) in f(1) : (a=Int)"),
+      ("1", "let f = fun (y : ?) => let (a=x) = y in x in f((a=1))"),
     ],
   ),
   evaluates(
@@ -88,10 +88,10 @@ let singleton_lift_tests = [
     [
       ("(a=1)", "(1 : ?) : (a=Int)"),
       ("1", "let v : ? = 1 in let r : (a=Int) = v in r.a"),
-      ("1", "let f = fun (y : ?) -> let (a=x) = y in x in f(1)"),
+      ("1", "let f = fun (y : ?) => let (a=x) = y in x in f(1)"),
       ("(a=(1, 2))", "let v : ? = (1, 2) in v : (a=(Int, Int))"),
       ("(a=(b=1))", "let v : ? = (b=1) in v : (a=(b=Int))"),
-      ("(b=1)", "let f = fun (y : ?) -> let (a=x) = y in x in f((b=1))"),
+      ("(b=1)", "let f = fun (y : ?) => let (a=x) = y in x in f((b=1))"),
       ("(a=[1])", "let v : ? = [1] in v : (a=[Int])"),
       ("(x=())", "() : (x=?)"),
     ],
@@ -101,19 +101,19 @@ let singleton_lift_tests = [
     [
       (
         "2",
-        "let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in r.a(1)",
+        "let v : ? = fun z => z + 1 in let r : (a=Int -> Int) = v in r.a(1)",
       ),
       (
         "2",
-        "let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in case r | (a=g) => g(1) end",
+        "let v : ? = fun z => z + 1 in let r : (a=Int -> Int) = v in case r | (a=g) => g(1) end",
       ),
       (
         "3",
-        "let add = fun (x, y) -> x + y in let v : ? = add(_, 1) in let r : (a=Int -> Int) = v in r.a(2)",
+        "let add = fun (x, y) => x + y in let v : ? = add(_, 1) in let r : (a=Int -> Int) = v in r.a(2)",
       ),
       (
         "3",
-        "let add = fun (x, y) -> x + y in let r : (a=Int -> Int) = add(_, 1) in r.a(2)",
+        "let add = fun (x, y) => x + y in let r : (a=Int -> Int) = add(_, 1) in r.a(2)",
       ),
     ],
   ),
@@ -134,7 +134,7 @@ let singleton_lift_tests = [
     "A tuple of several entries is lifted into a labeled entry",
     [
       ("(a=(1, 2))", "(1, 2) : (a=(Int, Int))"),
-      ("1", "let f : (a=(Int, Int)) -> Int = fun (x, y) -> x in f((1, 2))"),
+      ("1", "let f : (a=(Int, Int)) -> Int = fun (x, y) => x in f((1, 2))"),
     ],
   ),
   evaluates(
@@ -142,11 +142,11 @@ let singleton_lift_tests = [
     [
       (
         {|"x!"|},
-        {|let f : (name=String) -> String = fun name -> name ++ "!" in f("x")|},
+        {|let f : (name=String) -> String = fun name => name ++ "!" in f("x")|},
       ),
-      ("2", "let f : (a=Int) -> Int = fun (a : Int) -> a + 1 in f(1)"),
-      ("2", "let f : (a=Int) -> Int = fun (b : Int) -> b + 1 in f(1)"),
-      ("2", "let f : (a=(b=Int)) -> Int = fun (b : Int) -> b + 1 in f(1)"),
+      ("2", "let f : (a=Int) -> Int = fun (a : Int) => a + 1 in f(1)"),
+      ("2", "let f : (a=Int) -> Int = fun (b : Int) => b + 1 in f(1)"),
+      ("2", "let f : (a=(b=Int)) -> Int = fun (b : Int) => b + 1 in f(1)"),
       ("1", "case (b=(a=1)) | (a=x) => x end"),
       ("1", "case (b=(c=(a=1))) | (a=x) => x end"),
     ],
@@ -204,9 +204,9 @@ let singleton_lift_tests = [
     List.concat_map(["1", "(a=1)"], ~f=v =>
       List.map(
         [
-          "let f = fun (a=y : Int) -> y in f(v)",
-          "let f = fun ((a=y), z) -> y in f(v, 2)",
-          "let f = fun (x : (a=Int), y) -> x.a in f(_, 2)(v)",
+          "let f = fun (a=y : Int) => y in f(v)",
+          "let f = fun ((a=y), z) => y in f(v, 2)",
+          "let f = fun (x : (a=Int), y) => x.a in f(_, 2)(v)",
           "type T = +A((a=Int)) in case A(v) | A(z) => z.a end",
           "let (x, y) : ((a=Int), Int) = (v, 2) in x.a",
           "case [v] : [(a=Int)] | [x] => x.a | _ => 0 end",
@@ -220,10 +220,10 @@ let singleton_lift_tests = [
   evaluates(
     "A single deferral makes the argument a full application would have",
     [
-      ("1", "let f = fun (_=x : Int) -> x in f(_=_)(_=1)"),
-      ("1", "let f = fun (a=x : Int) -> x in f(_)(1)"),
-      ("1", "let f = fun (a=x : Int) -> x in f(a=_)(1)"),
-      ("2", "let f = fun (x : Int) -> x + 1 in f(_)(1)"),
+      ("1", "let f = fun (_=x : Int) => x in f(_=_)(_=1)"),
+      ("1", "let f = fun (a=x : Int) => x in f(_)(1)"),
+      ("1", "let f = fun (a=x : Int) => x in f(a=_)(1)"),
+      ("2", "let f = fun (x : Int) => x + 1 in f(_)(1)"),
     ],
   ),
   evaluates(
@@ -281,7 +281,7 @@ let singleton_lift_tests = [
     [
       (
         "1",
-        "let f = fun (x : (a=(b=Int))) -> case x | (a=(b=1)) => 1 | _ => 0 end in let v = (b=1) in f(v)",
+        "let f = fun (x : (a=(b=Int))) => case x | (a=(b=1)) => 1 | _ => 0 end in let v = (b=1) in f(v)",
       ),
       ("1", "let t : ? = (b=1) in case t | (b=y) => y | (a=x) => 0 end"),
     ],
@@ -291,7 +291,7 @@ let singleton_lift_tests = [
     [
       ("2", "let (_=x) = (_=1) in x + 1"),
       ("3", "let (x, y) = (_=1, 2) in x + y"),
-      ("3", "(fun (x, y) -> x + y)(_=1, 2)"),
+      ("3", "(fun (x, y) => x + y)(_=1, 2)"),
       ("3", "let (a=x, y) = (a=1, _=2) in x + y"),
     ],
   ),
@@ -301,7 +301,7 @@ let singleton_lift_tests = [
       ("10", "let t : ? = (b=3, a=10) in let x : (a=Int, b=Int) = t in x.a"),
       ("(a=10, b=3)", "((b=3, a=10) : ?) : (a=Int, b=Int)"),
       ("2", "case ((b=1, a=2) : ?) | (a=x, b=y) => x | _ => 0 end"),
-      ("7", "let f = fun (a=x, b=y) -> x - y in f((b=3, a=10) : ?)"),
+      ("7", "let f = fun (a=x, b=y) => x - y in f((b=3, a=10) : ?)"),
       (
         "10",
         "let t : (b=Int, a=Int) = (b=3, a=10) in ((t : ?) : (a=Int, b=Int)).a",
@@ -313,8 +313,8 @@ let singleton_lift_tests = [
     "A pair of unknown type gets no labels",
     [
       (
-        "(fun (a=x : Int, b=y : Int) -> x - y)((10, 3) : (a=Int, b=Int))",
-        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = fun p -> sub(p) in g((10, 3))",
+        "(fun (a=x : Int, b=y : Int) => x - y)((10, 3) : (a=Int, b=Int))",
+        "let sub = fun (a=x : Int, b=y : Int) => x - y in let g = fun p => sub(p) in g((10, 3))",
       ),
       (
         "(1, 2) : (a=Int, b=Int)",
@@ -326,7 +326,7 @@ let singleton_lift_tests = [
       ),
       (
         "let (a=x, b=y) = ((1, 2) : (a=?, b=?)) in x + y",
-        "let f = fun p -> let (a=x, b=y) = p in x + y in f((1, 2))",
+        "let f = fun p => let (a=x, b=y) = p in x + y in f((1, 2))",
       ),
       ("0", "case ((1, 2) : ?) | (a=x, b=y) => x | _ => 0 end"),
       /* one entry has the label asked for, and the other has none */
@@ -363,8 +363,8 @@ let tests = (
       `Quick,
       () =>
       parse_and_evaluate_test(
-        "(fun (a=x : Int, b=y : Int) -> x)((?=1, b=2) : (a=Int, b=Int))",
-        "let f = fun (a=x : Int, b=y : Int) -> x in f(?=1, b=2)",
+        "(fun (a=x : Int, b=y : Int) => x)((?=1, b=2) : (a=Int, b=Int))",
+        "let f = fun (a=x : Int, b=y : Int) => x in f(?=1, b=2)",
       )
     ),
     test_case(
@@ -438,27 +438,27 @@ let tests = (
     test_case("Reordered labeled partial application evaluates", `Quick, () =>
       parse_and_evaluate_test(
         "1",
-        "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=1)(\"hi\")",
+        "let f = fun (a=x : Int, b=y : String) => x in f(b=_, a=1)(\"hi\")",
       )
     ),
     test_case(
       "Multiple reordered deferrals are given in the order written", `Quick, () =>
       parse_and_evaluate_test(
         "1",
-        "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)(\"hi\", 1)",
+        "let f = fun (a=x : Int, b=y : String) => x in f(b=_, a=_)(\"hi\", 1)",
       )
     ),
     test_case("Labeled arguments fill the deferrals of their name", `Quick, () =>
       parse_and_evaluate_test(
         "7",
-        "let f = fun (a=x : Int, b=y : Int) -> x - y in f(a=_, b=_)(b=3, a=10)",
+        "let f = fun (a=x : Int, b=y : Int) => x - y in f(a=_, b=_)(b=3, a=10)",
       )
     ),
     test_case(
       "Automatic label insertion in pattern for labeled tuple", `Quick, () =>
       parse_and_evaluate_test(
         "2",
-        {|let x : (a=Int) -> Int = fun a -> a in x(2)|},
+        {|let x : (a=Int) -> Int = fun a => a in x(2)|},
       )
     ),
     test_case("Ascription removal for labels in let pattern", `Quick, () => {
@@ -480,7 +480,7 @@ let tests = (
           ("2", {|let (_=x) = (_=1) in x + 1|}),
           ("3", {|let (x, y) = (_=1, 2) in x + y|}),
           ("2", {|case (_=1) | (_=x) => x + 1 end|}),
-          ("3", {|(fun (x, y) -> x + y)(_=1, 2)|}),
+          ("3", {|(fun (x, y) => x + y)(_=1, 2)|}),
           ("3", {|let (a=x, y) = (a=1, _=2) in x + y|}),
         ],
         ~f=((expected, program)) =>
@@ -523,11 +523,11 @@ let tests = (
         [
           (
             "3",
-            {|let add = fun (x, y) -> x + y in let v : ? = add(_, 1) in let r : (a=Int -> Int) = v in r.a(2)|},
+            {|let add = fun (x, y) => x + y in let v : ? = add(_, 1) in let r : (a=Int -> Int) = v in r.a(2)|},
           ),
           (
             "3",
-            {|let add = fun (x, y) -> x + y in let r : (a=Int -> Int) = add(_, 1) in r.a(2)|},
+            {|let add = fun (x, y) => x + y in let r : (a=Int -> Int) = add(_, 1) in r.a(2)|},
           ),
         ],
         ~f=((expected, program)) =>
@@ -558,7 +558,7 @@ let tests = (
     test_case("Wide tuple pattern lifted into a singleton label", `Quick, () =>
       parse_and_evaluate_test(
         "1",
-        {|let f : (a=(Int, Int)) -> Int = fun (x, y) -> x in f((1, 2))|},
+        {|let f : (a=(Int, Int)) -> Int = fun (x, y) => x in f((1, 2))|},
       )
     ),
     /* The function's type has the label, not only its parameter's pattern:
@@ -568,17 +568,17 @@ let tests = (
         [
           (
             {|"x!"|},
-            {|let f : (name=String) -> String = fun name -> name ++ "!" in f("x")|},
+            {|let f : (name=String) -> String = fun name => name ++ "!" in f("x")|},
           ),
-          ("2", {|let f : (a=Int) -> Int = fun (a : Int) -> a + 1 in f(1)|}),
-          ("2", {|let f : (a=Int) -> Int = fun (b : Int) -> b + 1 in f(1)|}),
+          ("2", {|let f : (a=Int) -> Int = fun (a : Int) => a + 1 in f(1)|}),
+          ("2", {|let f : (a=Int) -> Int = fun (b : Int) => b + 1 in f(1)|}),
           (
             "3",
-            {|let f : (a=(Int, Int)) -> Int = fun (x, y) -> x + y in f((1, 2))|},
+            {|let f : (a=(Int, Int)) -> Int = fun (x, y) => x + y in f((1, 2))|},
           ),
           (
             "2",
-            {|let f : (a=(b=Int)) -> Int = fun (b : Int) -> b + 1 in f(1)|},
+            {|let f : (a=(b=Int)) -> Int = fun (b : Int) => b + 1 in f(1)|},
           ),
         ],
         ~f=((expected, program)) =>
@@ -602,7 +602,7 @@ let tests = (
       "Ascribing a call that already returns the record type", `Quick, () =>
       parse_and_evaluate_test(
         "(a=1)",
-        {|let f = fun _ -> (a=1) in f(()) : (a=Int)|},
+        {|let f = fun _ => (a=1) in f(()) : (a=Int)|},
       )
     ),
     /* Of unknown type, it may still be the record at runtime: the cast
@@ -622,7 +622,7 @@ let tests = (
       "Ascribing a call of unknown type that returns the record", `Quick, () =>
       parse_and_evaluate_test(
         "(a=1)",
-        {|let f : ? -> ? = fun x -> (a=x) in f(1) : (a=Int)|},
+        {|let f : ? -> ? = fun x => (a=x) in f(1) : (a=Int)|},
       )
     ),
     /* One that isn't the record is lifted when the cast or the pattern
@@ -638,7 +638,7 @@ let tests = (
       "Matching a variable of unknown type that isn't the record", `Quick, () =>
       parse_and_evaluate_test(
         "1",
-        {|let f = fun (y : ?) -> let (a=x) = y in x in f(1)|},
+        {|let f = fun (y : ?) => let (a=x) = y in x in f(1)|},
       )
     ),
     /* Each branch is lifted, or not, by its own type: the whole's is `Int`
@@ -668,7 +668,7 @@ let tests = (
           ),
           (
             "2",
-            {|let g : Int -> (a=Int) = fun n -> (let v : ? = (a=2) in if n > 0 then v else 1) in g(1).a|},
+            {|let g : Int -> (a=Int) = fun n => (let v : ? = (a=2) in if n > 0 then v else 1) in g(1).a|},
           ),
         ],
         ~f=((expected, program)) =>
@@ -701,7 +701,7 @@ let tests = (
           /* no pattern here casts the argument: the branch does */
           (
             "2",
-            {|let f : (a=Int) -> Int = fun r -> r.a in let v : ? = 2 in f(if true then v else 1)|},
+            {|let f : (a=Int) -> Int = fun r => r.a in let v : ? = 2 in f(if true then v else 1)|},
           ),
           ("2", {|let x : (a=Int) = if true then 2 else (a=1) in x.a|}),
         ],
@@ -723,7 +723,7 @@ let tests = (
           ("(b=1)", {|let (a=x) = (b=1) in x|}),
           (
             "(b=1)",
-            {|let f = fun (y : ?) -> let (a=x) = y in x in f((b=1))|},
+            {|let f = fun (y : ?) => let (a=x) = y in x in f((b=1))|},
           ),
           (
             {|"b"|},
@@ -731,7 +731,7 @@ let tests = (
           ),
           (
             "0",
-            {|let f = fun (y : ?) -> case y | (a=x) => x | _ => 0 end in f((b=1))|},
+            {|let f = fun (y : ?) => case y | (a=x) => x | _ => 0 end in f((b=1))|},
           ),
           (
             "2",
@@ -763,7 +763,7 @@ let tests = (
           ),
           (
             "1",
-            {|let f = fun (y : (b=Int)) -> case y | (a=x) => 0 | (b=y) => y end in f(1)|},
+            {|let f = fun (y : (b=Int)) => case y | (a=x) => 0 | (b=y) => y end in f(1)|},
           ),
         ],
         ~f=((expected, program)) =>
@@ -794,13 +794,13 @@ let tests = (
     test_case("Lifting a function of unknown type", `Quick, () =>
       parse_and_evaluate_test(
         "2",
-        {|let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in r.a(1)|},
+        {|let v : ? = fun z => z + 1 in let r : (a=Int -> Int) = v in r.a(1)|},
       )
     ),
     test_case("Matching a lifted function of unknown type", `Quick, () =>
       parse_and_evaluate_test(
         "2",
-        {|let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in case r | (a=g) => g(1) end|},
+        {|let v : ? = fun z => z + 1 in let r : (a=Int -> Int) = v in case r | (a=g) => g(1) end|},
       )
     ),
     test_case("Ascribing a tuple of unknown type", `Quick, () =>
@@ -826,7 +826,7 @@ let tests = (
       () =>
       parse_and_evaluate_test(
         "1",
-        {|let f = fun (t : (a=(b=Int, c=Int))) -> t.a.b in f((1, 2))|},
+        {|let f = fun (t : (a=(b=Int, c=Int))) => t.a.b in f((1, 2))|},
       )
     ),
     test_case(
@@ -840,7 +840,7 @@ let tests = (
       parse_and_evaluate_test(
         "5",
         {|let fn : (a=String) -> Int =
-  fun (a=a : String) -> string_length(a)
+  fun (a=a : String) => string_length(a)
 in fn("hello")|},
       )
     }),
@@ -848,7 +848,7 @@ in fn("hello")|},
       parse_and_evaluate_test(
         "5",
         {|let fn : (a=String) -> Int =
-            fun (a : String) -> string_length(a)
+            fun (a : String) => string_length(a)
           in fn("hello")|},
       )
     }),

@@ -61,10 +61,10 @@ let tests = (
       )
     ),
     test_case("Ascribed lambda applied", `Quick, () =>
-      parse_and_evaluate_test("2", {|((fun a -> a):  ? -> ? )(2:  ?): Int|})
+      parse_and_evaluate_test("2", {|((fun a => a):  ? -> ? )(2:  ?): Int|})
     ),
     test_case("eg", `Quick, () =>
-      parse_and_evaluate_test("2", {|(fun (a=a): ((a=Int)) -> a: ?)(a=2)|})
+      parse_and_evaluate_test("2", {|(fun (a=a): ((a=Int)) => a: ?)(a=2)|})
     ),
     test_case("Deferral applied to hole", `Quick, () =>
       evaluation_test(
@@ -92,21 +92,21 @@ let tests = (
       () => {
         parse_and_evaluate_test(
           {|[]|},
-          {|let f : ? -> ? = map(_, fun _ -> 1) in f([])|},
+          {|let f : ? -> ? = map(_, fun _ => 1) in f([])|},
         );
         parse_and_evaluate_test(
           {|[1.0 : Int, 2.0 : Int]|},
-          {|let f : [Int] -> ? = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},
+          {|let f : [Int] -> ? = map(_, fun i => i) in f([1.0, 2.0] : ?)|},
         );
         parse_and_evaluate_test(
           {|[1.0 : Int, 2.0 : Int]|},
-          {|let f : ? ->  [Int]  = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},
+          {|let f : ? ->  [Int]  = map(_, fun i => i) in f([1.0, 2.0] : ?)|},
         );
       },
     ),
     test_case("Variable capture", `Quick, () =>
       evaluation_test(
-        {|let u = 5 in let f = fun () -> u in let u = 3 in f()|},
+        {|let u = 5 in let f = fun () => u in let u = 3 in f()|},
         int(5),
         let_(
           Pat.(var("u")),
@@ -125,7 +125,7 @@ let tests = (
     ),
     test_case("Unbound lookup", `Quick, () =>
       evaluation_test(
-        "(fun x -> x)(x)",
+        "(fun x => x)(x)",
         var("x"),
         ap(Forward, fn(Pat.(var("x")), var("x"), None, None), var("x")),
       )
@@ -135,7 +135,7 @@ let tests = (
       `Quick,
       () => {
         evaluation_test(
-          "(typfun T -> fun x : T-> x)@<Int>(2)",
+          "(typfun T => fun x : T=> x)@<Int>(2)",
           int(2),
           ap(
             Forward,
@@ -157,7 +157,7 @@ let tests = (
         );
         parse_and_evaluate_test(
           {|(1,1)|},
-          {|let dub = typfun T -> fun x : T -> (x, x) : (T, T) in
+          {|let dub = typfun T => fun x : T => (x, x) : (T, T) in
           let ascribed = dub : poly a -> a -> (a, a) in
           ascribed@<Int>(1)|},
         );
@@ -166,7 +166,7 @@ let tests = (
     test_case("Shadowed type function variable applied", `Quick, () =>
       parse_and_evaluate_test(
         "true",
-        {|(typfun T -> fun (t : T) -> (typfun T -> t)@<Int>)@<Bool>(true)|},
+        {|(typfun T => fun (t : T) => (typfun T => t)@<Int>)@<Bool>(true)|},
       )
     ),
     test_case("ADT Buffer", `Quick, () =>
@@ -178,7 +178,7 @@ let tests = (
 + Ap(Exp, Exp) in
 
 let exp_equal: (Exp, Exp) -> Bool =
-  fun es ->
+  fun es =>
     case es
       | Var(x), Var(y) => x== y
       | Lam(x1, e1), Lam(x2, e2) =>
@@ -193,7 +193,7 @@ type Result =
 in
 
 let result_equal: (Result, Result) -> Bool =
-  fun rs ->
+  fun rs =>
     case rs
       | Ok(e1), Ok(e2) => exp_equal(e1, e2)
       | Error(e1), Error(e2) => e1== e2
@@ -207,7 +207,7 @@ Ok(Lam("yo", Var("yo"))))|},
     test_case(
       "Single deferral produces single value not singleton tuple", `Quick, () =>
       evaluation_test(
-        "let f = fun x -> x in f(_)(42)",
+        "let f = fun x => x in f(_)(42)",
         int(42),
         ap(
           Forward,
@@ -221,22 +221,22 @@ Ok(Lam("yo", Var("yo"))))|},
     ),
     names_function_test(
       "Parenthesized let-bound function keeps its name",
-      {|let f = (fun x -> x) in f|},
+      {|let f = (fun x => x) in f|},
       "f",
     ),
     names_function_test(
       "Folded let-bound function keeps its name",
-      {|let f = ^^fold(fun x -> x) in f|},
+      {|let f = ^^fold(fun x => x) in f|},
       "f",
     ),
     names_function_test(
       "Ascribed let-bound function keeps its name",
-      {|let f = (fun x -> x : Int -> Int) in f|},
+      {|let f = (fun x => x : Int -> Int) in f|},
       "f",
     ),
     names_function_test(
       "Fixpoint let-bound function keeps its name",
-      {|let g = fix f -> fun x -> x in g|},
+      {|let g = fix f => fun x => x in g|},
       "g",
     ),
     test_case("assign_name_if_none names through Parens", `Quick, () =>

@@ -29,38 +29,38 @@ let pivot_table =
     t1 : [?],
     cs : [String],
     aggs : [(String, String, ? -> ?)]
-  ) ->
+  ) =>
     let groups =
       fold_left(
         t1,
         (fun (
           groups,
           row
-        ) ->
+        ) =>
           let k =
-            filter(to_lvs(row), fun e -> mem(cs, e.label))
+            filter(to_lvs(row), fun e => mem(cs, e.label))
             |> from_lvs in
-          case find_opt(groups, fun (gk, _) -> k == gk)
+          case find_opt(groups, fun (gk, _) => k == gk)
           | None => (k, [row]) :: groups
           | Some((key, rows)) =>
-            (k, row :: rows) :: filter(groups, fun (gk, _) -> k != gk)
+            (k, row :: rows) :: filter(groups, fun (gk, _) => k != gk)
           end),
         []
       ) in
     map(
       groups,
-      fun (k, g) ->
+      fun (k, g) =>
         k
         ... (
           map(
             aggs,
-            fun (dest_col, source_col, reduction) ->
+            fun (dest_col, source_col, reduction) =>
               let vals =
                 filter_map(
                   g,
-                  fun r ->
-                    find_opt(to_lvs(r), fun e -> e.label == source_col)
-                    |> option_map(_, fun e -> e.value)
+                  fun r =>
+                    find_opt(to_lvs(r), fun e => e.label == source_col)
+                    |> option_map(_, fun e => e.value)
                 ) in
               let reduced = reduction(vals) in
               (label= dest_col, value= reduced)
@@ -69,7 +69,7 @@ let pivot_table =
         )
     ) in
 let average =
-  fun ns -> fold_left(ns, int_plus, 0) / length(ns) in
+  fun ns => fold_left(ns, int_plus, 0) / length(ns) in
 test
   pivot_table(
     students,

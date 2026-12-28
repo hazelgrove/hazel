@@ -355,12 +355,12 @@ let tests = (
     ),
     case_(
       "pattern card supports wildcard suit and rank",
-      "fun card -> case card | ^^card((Hearts, _)) => true | _ => false end",
+      "fun card => case card | ^^card((Hearts, _)) => true | _ => false end",
       [ReplaceCard((UnknownS, Ace)), ReplaceCard((Clubs, UnknownR))],
     ),
     case_(
       "pattern hand preserves the other cards",
-      "fun hand -> case hand | ^^card([(Hearts, _), (Clubs, _)]) => true | _ => false end",
+      "fun hand => case hand | ^^card([(Hearts, _), (Clubs, _)]) => true | _ => false end",
       [ReplaceCardInHand(1, (UnknownS, Ace))],
     ),
     case_(

@@ -31,7 +31,7 @@ let tests = (
         "no static errors",
         0,
         error_count(
-          "type T = + Text + Other in\nmodule Text = {\n  let f = fun n -> \"x\"\n} in\nText.f(0) == \"x\"",
+          "type T = + Text + Other in\nmodule Text = {\n  let f = fun n => \"x\"\n} in\nText.f(0) == \"x\"",
         ),
       )
     ),
@@ -51,7 +51,7 @@ let tests = (
         "no static errors",
         0,
         error_count(
-          "module Foo = {\n  let f = fun n -> \"x\"\n} in\nFoo.f(0) == \"x\"",
+          "module Foo = {\n  let f = fun n => \"x\"\n} in\nFoo.f(0) == \"x\"",
         ),
       )
     ),

@@ -7,7 +7,7 @@ let tests = (
       "An inner binder type casts the result without marking the body",
       `Quick,
       () => {
-        let fix = {|fix ((f : Int -> Int) : ?) -> fun n -> "x"|};
+        let fix = {|fix ((f : Int -> Int) : ?) => fun n => "x"|};
         check(
           int,
           "errors",
@@ -22,7 +22,7 @@ let tests = (
     ),
     test_case("Fixpoint with no arguments", `Quick, () => {
       annotated_tree_test(
-        "fix () -> []",
+        "fix () => []",
         FTemp.Typ.(prod([])),
         FIError.(
           Exp.(

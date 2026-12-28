@@ -30,7 +30,7 @@ t.score
 Use `_` to defer arguments:
 ```hazel
 let double =
-  map(_, fun x -> x * 2)
+  map(_, fun x => x * 2)
 in
 double([1, 2, 3])
 ```
@@ -39,7 +39,7 @@ double([1, 2, 3])
 ```hazel
 fold_left(
   [1, 2, 3],
-  fun (acc, x) -> acc + x,
+  fun (acc, x) => acc + x,
   0
 )
 ```
@@ -61,13 +61,13 @@ float_of_int(1)
 
 ### Function Definition
 ```hazel
-fun n -> n + 1 # Increments n by 1 #
+fun n => n + 1 # Increments n by 1 #
 ```
 
 ### Binding and Calling a Function
 ```hazel
 let inc : Int -> Int =
-  fun n -> n + 1
+  fun n => n + 1
 in
 inc(1)
 ```
@@ -98,7 +98,7 @@ type GradebookEntry =
   )
 in
 
-let midterm_mean : [GradebookEntry] -> Float = fun (gradebook) ->
+let midterm_mean : [GradebookEntry] -> Float = fun (gradebook) =>
   ¿
 in
 
@@ -125,8 +125,8 @@ type GradebookEntry =
   )
 in
 
-let midterm_mean : [GradebookEntry] -> Float = fun (gradebook) ->
-  fold_left(gradebook.midterm, fun (acc, x) -> acc +. x, 0.) /. float_of_int(length(gradebook))
+let midterm_mean : [GradebookEntry] -> Float = fun (gradebook) =>
+  fold_left(gradebook.midterm, fun (acc, x) => acc +. x, 0.) /. float_of_int(length(gradebook))
 in
 
 let gradebook : [GradebookEntry] =

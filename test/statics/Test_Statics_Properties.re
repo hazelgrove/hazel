@@ -467,7 +467,7 @@ let tests = (
        `let` elaborates to must carry the function's type there. */
     Alcotest.test_case(
       "A recursive let's fixpoint re-checks at the function's type", `Quick, () =>
-      check_elaboration_has_type(parse_exp("let f = fun x -> f(x) in f"))
+      check_elaboration_has_type(parse_exp("let f = fun x => f(x) in f"))
     ),
     /* A type written on the binder can say less than the definition's, which is
        the one recorded: in `let f : Int -> ? = …` it is `Int -> Int`, and
@@ -478,13 +478,13 @@ let tests = (
       () =>
       List.iter(
         [
-          "let f : ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
-          "let f : Int -> ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let f : ? = fun n => if n == 0 then 0 else f(n - 1) in f",
+          "let f : Int -> ? = fun n => if n == 0 then 0 else f(n - 1) in f",
           /* 2892/F14, F15 */
-          "let (f : Int -> ?) = fun n -> if n == 0 then 0 else f(n - 1) in f",
-          "let (e : Int -> ?, o) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
-          "let (e : Int -> ?, o : Int -> Int) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
-          "let f = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let (f : Int -> ?) = fun n => if n == 0 then 0 else f(n - 1) in f",
+          "let (e : Int -> ?, o) = (fun n => if n == 0 then 0 else o(n - 1), fun n => e(n)) in (e, o)",
+          "let (e : Int -> ?, o : Int -> Int) = (fun n => if n == 0 then 0 else o(n - 1), fun n => e(n)) in (e, o)",
+          "let f = fun n => if n == 0 then 0 else f(n - 1) in f",
         ],
         ~f=program => {
           let exp = parse_exp(program);
@@ -507,8 +507,8 @@ let tests = (
       check_elaboration_has_type(
         parse_exp(
           {|let (even, odd) = (
-  fun n -> if n == 0 then true else odd(n - 1),
-  fun n -> if n == 0 then false else even(n - 1)) in
+  fun n => if n == 0 then true else odd(n - 1),
+  fun n => if n == 0 then false else even(n - 1)) in
 (even, odd)|},
         ),
       )
@@ -518,11 +518,11 @@ let tests = (
       `Quick,
       () => {
         check_elaboration_has_type(
-          parse_exp("let f : Int -> ? = fun n -> f(n) + 1 in f"),
+          parse_exp("let f : Int -> ? = fun n => f(n) + 1 in f"),
         );
         check_elaboration_has_type(
           parse_exp(
-            {|let (f : Int -> Int, g) = (fun n -> g(n), fun n -> f(n)) in
+            {|let (f : Int -> Int, g) = (fun n => g(n), fun n => f(n)) in
 (f, g)|},
           ),
         );
@@ -533,12 +533,12 @@ let tests = (
       `Quick,
       () => {
         check_elaboration_has_type(
-          parse_exp("let f = typfun A -> fun x : A -> f@<A>(x) in f"),
+          parse_exp("let f = typfun A => fun x : A => f@<A>(x) in f"),
         );
         check_elaboration_has_type(
           parse_exp(
             {|let f : poly A -> A -> Int =
-  typfun A -> fun x -> f@<[A]>([x]) in
+  typfun A => fun x => f@<[A]>([x]) in
 f|},
           ),
         );

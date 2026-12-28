@@ -196,7 +196,7 @@ in
 # Run multiple actions in sequence #
 # Folds actions left-to-right, threading the ledger through #
 let run(ledger: Model, actions: [Action]): Model =
-  fold_left(actions, fun (l, a) -> update(l, a), ledger)
+  fold_left(actions, fun (l, a) => update(l, a), ledger)
 in
 
 # ===== TESTS ===== #
@@ -503,7 +503,7 @@ in
 # Run multiple actions in sequence #
 # Folds actions left-to-right, threading the ledger through #
 let run(ledger: Model, actions: [Action]): Model =
-  fold_left(actions, fun (l, a) -> update(l, a), ledger)
+  fold_left(actions, fun (l, a) => update(l, a), ledger)
 in
 
 # ===== TESTS ===== #

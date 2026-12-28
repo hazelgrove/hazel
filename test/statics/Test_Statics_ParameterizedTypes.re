@@ -160,7 +160,7 @@ let tests = (
         false,
         List.is_empty(
           static_errors(
-            {|let x : poly a -> Option(a) = typfun a -> None in case x | None => 1 | _ => 0 end|},
+            {|let x : poly a -> Option(a) = typfun a => None in case x | None => 1 | _ => 0 end|},
           ),
         ),
       )
@@ -188,8 +188,8 @@ let tests = (
           static_errors(
             {|
 type Opt(a) = + No + Yes(a) in
-let f = fun o -> case o | Some(n) => n | None => 0 end in
-let g = fun o -> case o | Yes(n) => n | No => 0 end in
+let f = fun o => case o | Some(n) => n | None => 0 end in
+let g = fun o => case o | Yes(n) => n | No => 0 end in
 (f(Some(5)), g(Yes(5)))
 |},
           );
@@ -596,10 +596,10 @@ let x : Either(Int) = A(3) in x
         once("let x : M.Res(Int) = Done(3) in x");
         once("let x : M.Res = Done(3) in x");
         once("let x : (M.Res(Int), Int) = (Done(3), 4) in x");
-        once("let f : Int -> M.Res(Int) = fun n -> Done(n) in f");
+        once("let f : Int -> M.Res(Int) = fun n => Done(n) in f");
         once("type T = M.Res(Int) in let x : T = Done(3) in x");
         once(
-          "let f : poly t -> t -> M.Res(t) = typfun t -> fun z -> Done(z) in f",
+          "let f : poly t -> t -> M.Res(t) = typfun t => fun z => Done(z) in f",
         );
         once("(Done(3) : M.Res(Int))");
         /* In a signature, the module's item is checked against it. */
@@ -607,13 +607,13 @@ let x : Either(Int) = A(3) in x
           "module N : { let x : M.Res(Int) } = { let x = Done(3) } in N.x",
         );
         once(
-          "let n : { let x : M.Res(Int); let i : a -> a } = { let x = Done(3); let i = fun y -> y } in n",
+          "let n : { let x : M.Res(Int); let i : a -> a } = { let x = Done(3); let i = fun y => y } in n",
         );
         once(
           "let n : { type F(b) = + N + C(b); let x : F(Int, Int) } = { let x = C(3) } in n",
         );
         once(
-          "fun r : M.Res(Int) -> case r | Done(x) => x | Fail(_) => 0 end",
+          "fun r : M.Res(Int) => case r | Done(x) => x | Fail(_) => 0 end",
         );
         /* It is still consistent with any type. */
         once("let x : M.Res(Int) = 3 in x");
@@ -850,7 +850,7 @@ let x : Either(Int, Bool) = A(3) in x
            structurally distinct as a chain. */
         let src = {|
 let pair : poly a, b -> a -> b -> (a, b) =
-  typfun a, b -> fun x : a -> fun y : b -> (x, y) in pair
+  typfun a, b => fun x : a => fun y : b => (x, y) in pair
 |};
         let exp =
           Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
@@ -983,11 +983,11 @@ let f : poly A(a) -> Int = ? in f
       `Quick,
       () => {
         let marks = static_errors({|
-let f = typfun A(a) -> ? in f
+let f = typfun A(a) => ? in f
 |});
         check(
           bool,
-          "typfun A(a) -> reports TPatParamNotAtAliasHead on the binder",
+          "typfun A(a) => reports TPatParamNotAtAliasHead on the binder",
           true,
           List.exists(
             ~f=
@@ -1045,10 +1045,10 @@ let f : poly (a, b) -> a -> b -> Int = ? in f
         );
         Alcotest.check(
           list(testable_issue),
-          "no static errors on typfun (a, b) -> ...",
+          "no static errors on typfun (a, b) => ...",
           [],
           static_errors({|
-let g = typfun (a, b) -> ? in g
+let g = typfun (a, b) => ? in g
 |})
           |> List.map(~f=ms => Marks([ms])),
         );
@@ -1060,7 +1060,7 @@ let g = typfun (a, b) -> ? in g
           "no static errors on parenthesized single-binder",
           [],
           static_errors({|
-let h = typfun (a) -> ? in h
+let h = typfun (a) => ? in h
 |})
           |> List.map(~f=ms => Marks([ms])),
         );
@@ -1108,12 +1108,12 @@ type T(a, b) = (a, b) in ?
         static_errors(
           {|
 let map : poly a, b -> ([a], a -> b) -> [b] =
-  typfun a, b -> fun (xs, f) ->
+  typfun a, b => fun (xs, f) =>
     case xs
     | [] => []
     | hd::tl => f(hd)::map@<a, b>(tl, f)
     end in
-map@<Int, Int>([1, 2, 3], fun x -> x * 2)
+map@<Int, Int>([1, 2, 3], fun x => x * 2)
 |},
         )
         |> List.map(~f=ms => Marks([ms])),
@@ -1798,7 +1798,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         );
         check_stable(
           "Synthetic fallback unknown args",
-          {|let f = fun x -> Some(x) in f(1)|},
+          {|let f = fun x => Some(x) in f(1)|},
         );
         check_stable(
           "User-defined parameterized constructor",
@@ -1806,11 +1806,11 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         );
         check_stable(
           "Unannotated constructor pattern (2254/F37)",
-          {|let f = fun o -> case o | Some(n) => n | None => 0 end in f(Some(5))|},
+          {|let f = fun o => case o | Some(n) => n | None => 0 end in f(Some(5))|},
         );
         check_stable(
           "User-defined unannotated constructor pattern (2254/F37)",
-          {|type Box(a) = + Mk(a) in let f = fun x -> case x | Mk(n) => n end in f(Mk(1))|},
+          {|type Box(a) = + Mk(a) in let f = fun x => case x | Mk(n) => n end in f(Mk(1))|},
         );
       },
     ),
@@ -1982,11 +1982,11 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         };
         check_pat_elab(
           "unannotated Option match",
-          {|let f = fun o -> case o | Some(n) => n | None => 0 end in f(Some(5))|},
+          {|let f = fun o => case o | Some(n) => n | None => 0 end in f(Some(5))|},
         );
         check_pat_elab(
           "unannotated user multi-param constructor match",
-          {|type Pair(a, b) = + Mk(a, b) in let f = fun p -> case p | Mk(x, y) => x end in f(Mk(1, true))|},
+          {|type Pair(a, b) = + Mk(a, b) in let f = fun p => case p | Mk(x, y) => x end in f(Mk(1, true))|},
         );
       },
     ),

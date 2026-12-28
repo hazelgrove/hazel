@@ -334,7 +334,7 @@ let ty_subst_tests = [
     "ty_subst goes under a type function binding another variable", `Quick, () =>
     check(
       exp,
-      "typfun b -> (1 : a)",
+      "typfun b => (1 : a)",
       Exp.typ_fun(tp_b(), Exp.asc(Exp.int(1), Typ.int()), None),
       DHExp.ty_subst(
         Typ.int(),
@@ -410,19 +410,19 @@ let ty_subst_tests = [
       let result = DHExp.ty_subst(b(), tp_a(), typfun(tp_b(), ty_a()));
       check(
         exp_type_alpha,
-        "(typfun b -> (1 : a))[b/a] = typfun c -> (1 : b)",
+        "(typfun b => (1 : a))[b/a] = typfun c => (1 : b)",
         typfun(TPat.var("c"), b()),
         result,
       );
       check(
         neg(exp_type_alpha),
-        "not captured: differs from typfun b -> (1 : b)",
+        "not captured: differs from typfun b => (1 : b)",
         typfun(tp_b(), b()),
         result,
       );
       check(
         exp_type_alpha,
-        "(typfun b -> (1 : b -> a))[b/a] = typfun c -> (1 : c -> b)",
+        "(typfun b => (1 : b -> a))[b/a] = typfun c => (1 : c -> b)",
         typfun(TPat.var("c"), Typ.arrow(Typ.var("c"), b())),
         DHExp.ty_subst(b(), tp_a(), typfun(tp_b(), Typ.arrow(b(), ty_a()))),
       );
@@ -430,7 +430,7 @@ let ty_subst_tests = [
       let b1 = () => Language.Typ.temp(Var(TyVar_Util.renamed("b", 1)));
       check(
         exp_type_alpha,
-        "(typfun b -> (1 : b/1 -> a))[b/a] = typfun c -> (1 : b/1 -> b)",
+        "(typfun b => (1 : b/1 -> a))[b/a] = typfun c => (1 : b/1 -> b)",
         typfun(TPat.var("c"), Typ.arrow(b1(), b())),
         DHExp.ty_subst(
           b(),
@@ -453,7 +453,7 @@ let ty_subst_tests = [
         );
       check(
         exp_type_alpha,
-        "(typfun (b, c) -> (1 : b -> a))[b/a] renames only the binder b",
+        "(typfun (b, c) => (1 : b -> a))[b/a] renames only the binder b",
         typfun("d", "c", Typ.arrow(Typ.var("d"), b())),
         DHExp.ty_subst(
           b(),
@@ -537,7 +537,7 @@ let ty_subst_tests = [
         );
       check(
         exp_type_alpha,
-        "(typfun b -> A : (b/1 -> a) -> +A(b/1 -> a))[b/a]",
+        "(typfun b => A : (b/1 -> a) -> +A(b/1 -> a))[b/a]",
         Exp.typ_fun(
           TPat.var("c"),
           ctr(Typ.arrow(b1(), Typ.var("b"))),
@@ -1244,8 +1244,8 @@ let explicit_nonlabel_value_tests = [
       check(
         string,
         "partial application with hole drops _=",
-        "(1, ^^fold((fun (x, y):(?, ?) -> x + y))(?, _))",
-        eval_shown("let f = fun (x, y) -> x + y in (1, _=f(?, _))"),
+        "(1, ^^fold((fun (x, y):(?, ?) => x + y))(?, _))",
+        eval_shown("let f = fun (x, y) => x + y in (1, _=f(?, _))"),
       );
       check(
         string,
@@ -1264,7 +1264,7 @@ let explicit_nonlabel_value_tests = [
       let loop_work = (~entry: string, n: int): (int, int) => {
         let src =
           Printf.sprintf(
-            "let mk : (Int, [Int]) -> [Int] = fun (n, acc) -> if n == 0 then acc else mk(n - 1, n :: acc) in let xs = mk(%d, []) in let loop : Int -> Int = fun k -> if k == 0 then 0 else let _ = (k, %s) in loop(k - 1) in loop(%d)",
+            "let mk : (Int, [Int]) -> [Int] = fun (n, acc) => if n == 0 then acc else mk(n - 1, n :: acc) in let xs = mk(%d, []) in let loop : Int -> Int = fun k => if k == 0 then 0 else let _ = (k, %s) in loop(k - 1) in loop(%d)",
             n,
             entry,
             n,

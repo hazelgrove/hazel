@@ -953,7 +953,7 @@ let tests = (
           printing_keeps(a ++ " vs " ++ b, eq => eq.exp(read(a), read(b)));
         differ("((a=1), 2)", "(a=1, 2)");
         differ("f((a=1), _)", "f(a=1, _)");
-        differ("fun ((a=x), y) -> 1", "fun (a=x, y) -> 1");
+        differ("fun ((a=x), y) => 1", "fun (a=x, y) => 1");
         differ("1 : ((a=Int), Bool)", "1 : (a=Int, Bool)");
         /* A list's elements are no tuple's, nor is an entry of an entry. */
         let same = (a, b) =>
@@ -982,7 +982,7 @@ let tests = (
           printing_keeps(a ++ " vs " ++ b, eq => eq.exp(read(a), read(b)));
         same("(`a`=1, 2)", "(a=1, 2)");
         same("x.`a`", "x.a");
-        same("fun (`a`=x, y) -> 1", "fun (a=x, y) -> 1");
+        same("fun (`a`=x, y) => 1", "fun (a=x, y) => 1");
         same("1 : (`a`=Int, Bool)", "1 : (a=Int, Bool)");
         let labels = ["a", "b", "_", "?", "??", "1x"];
         List.iter(
@@ -1217,7 +1217,7 @@ let tests = (
       () => {
         let typed = () =>
           Exp.fn(Pat.var("x"), Exp.var("x"), Some(Typ.int()), Some("f"));
-        printing_loses("a typed function ≈ fun x : Int -> x", eq =>
+        printing_loses("a typed function ≈ fun x : Int => x", eq =>
           eq.exp(
             typed(),
             Exp.fn(
@@ -1246,7 +1246,7 @@ let tests = (
         printing_loses("a typed function in parentheses, its own print", eq =>
           eq.exp(applied, read(QCheck_Util.show_core_exp(applied)))
         );
-        printing_keeps("a typed function vs fun x -> x", eq =>
+        printing_keeps("a typed function vs fun x => x", eq =>
           eq.exp(typed(), Exp.fn(Pat.var("x"), Exp.var("x"), None, None))
         );
       },
@@ -1509,10 +1509,10 @@ let tests = (
       () => {
         /* Both print as `fun x => x`. */
         let fun_x = body => Exp.fn(Pat.var("x"), body, None, None);
-        printing_loses("fun x -> <builtin x> ≈ fun x -> x", eq =>
+        printing_loses("fun x => <builtin x> ≈ fun x => x", eq =>
           eq.exp(fun_x(Exp.builtin_fun("x")), fun_x(Exp.var("x")))
         );
-        printing_loses("fun x -> x ≈ fun x -> <builtin x>", eq =>
+        printing_loses("fun x => x ≈ fun x => <builtin x>", eq =>
           eq.exp(fun_x(Exp.var("x")), fun_x(Exp.builtin_fun("x")))
         );
       },

@@ -16,11 +16,11 @@ let gradebook : [GradebookEntry] = [
 let sum = fold_left(_, int_plus, 0) in
 map(
   gradebook,
-  fun gb ->
+  fun gb =>
     let scores =
       to_lvs(gb)
-      |> filter(_, fun e -> string_match("quiz.*", e.label))
-      |> map(_, fun e -> e.value) in
+      |> filter(_, fun e => string_match("quiz.*", e.label))
+      |> map(_, fun e => e.value) in
     gb
     ... (
       average_score=

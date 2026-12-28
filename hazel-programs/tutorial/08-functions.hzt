@@ -7,7 +7,7 @@ show_report version=7 id=a0000006-0006-0006-0006-000000000006
 @prompt
 Functions are expressions that take inputs and produce outputs. In Hazel, you write an anonymous function as:
 ```hazelnostatics
-fun x -> body
+fun x => body
 ```
 where `x` is the parameter and `body` is an expression that can use `x`.
 
@@ -22,13 +22,13 @@ Complete the function body and apply it
 @reference
 ### Function Definition
 ```hazel
-fun n -> n + 1 # Increments n by 1 #
+fun n => n + 1 # Increments n by 1 #
 ```
 
 ### Binding and Calling a Function
 ```hazel
 let inc : Int -> Int =
-  fun n -> n + 1
+  fun n => n + 1
 in
 inc(1)
 ```
@@ -39,11 +39,11 @@ triple(0) should be 0
 triple(1) should be 3
 
 @code
-let triple : Int -> Int = fun n -> ¿ in
+let triple : Int -> Int = fun n => ¿ in
 triple(10)
 
 @solution
-let triple : Int -> Int = fun n -> 3 * n in
+let triple : Int -> Int = fun n => 3 * n in
 triple(10)
 
 @test

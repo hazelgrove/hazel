@@ -11,7 +11,7 @@ let ensures = [
   (enforced=("live"), "for all c in removeDuplicates(getColumn(t1, c1)), schema(t2)[c] is equal to schema(t1)[c2]")
 ] in
 let distinct =
-  fun xs ->
+  fun xs =>
     case xs
     | [] => []
     | (x :: xs) =>
@@ -19,15 +19,15 @@ let distinct =
       if mem(xs, x) then xs else x :: xs
     end in
 let pivot_wider =
-  fun (t1, c1, c2) ->
+  fun (t1, c1, c2) =>
     let kept_columns =
       map(
         t1,
-        fun row ->
+        fun row =>
           let entries = to_lvs(row) in
           filter(
             entries,
-            fun (label= l, value= v) -> ! mem([c1, c2], l)
+            fun (label= l, value= v) => ! mem([c1, c2], l)
           )
           |> from_lvs
       )
@@ -35,11 +35,11 @@ let pivot_wider =
     let new_columns =
       flat_map(
         t1,
-        fun row ->
+        fun row =>
           let entries = to_lvs(row) in
           find_map(
             entries,
-            fun (label= l, value= v) ->
+            fun (label= l, value= v) =>
               if l == c1 then Some(v) else None
           )
           |> option_to_list
@@ -47,35 +47,35 @@ let pivot_wider =
       |> distinct in
     map(
       kept_columns,
-      fun kept ->
+      fun kept =>
         kept
         ... (
           map(
             new_columns,
-            fun c -> (
+            fun c => (
               label= c,
               value=
               find_map(
                 t1,
-                fun r ->
+                fun r =>
                   let entries = to_lvs(r) in
                   if (
                     filter(
                       entries,
-                      fun (label= l, value= v) -> ! mem([c1,c2], l)
+                      fun (label= l, value= v) => ! mem([c1,c2], l)
                     )
                     |> from_lvs
                   )
                   == kept
                   && find_map(
                     entries,
-                    fun (label= l, value= v) ->
+                    fun (label= l, value= v) =>
                       if l == c1 then Some(v) else None
                   )
                   == Some(c)
                   then find_map(
                     entries,
-                    fun (label= l, value= v) ->
+                    fun (label= l, value= v) =>
                       if l == c2 then Some(v) else None
                   )
                   else None

@@ -318,8 +318,8 @@ let tests = (
     test_case("a type alias quantifies nothing", `Quick, () =>
       List.iter(
         [
-          "type F(x) = x -> a in let f : F(Int) = fun y -> 2 in f(1)",
-          "type F(x) = (l = x -> a) in let f : F(Int) = fun y -> 2 in f.l(1)",
+          "type F(x) = x -> a in let f : F(Int) = fun y => 2 in f(1)",
+          "type F(x) = (l = x -> a) in let f : F(Int) = fun y => 2 in f.l(1)",
         ],
         ~f=free_a,
       )
@@ -568,15 +568,15 @@ let tests = (
             ++ {|; module K = M } in (true : N.K.T) + 1|},
             {|module M : poly a -> { type T = a; let x : [T] } = { type T = a; let x = [] } in (true : M.T) + 1|},
             {|module N : poly a -> { let y : [a]; let z : Int } = { module M = { type T = a; let w = 1 }; let y = []; let z = M.w } in (true : N.M.T) + 1|},
-            {|module Outer : (Inner = poly a -> { let g : a -> Int }) = { module Inner = { type T = a; let g = fun (x : a) -> 1 } } in (true : Outer.Inner.T) + 1|},
-            {|module Outer : { let inner : poly a -> { let g : a -> Int } } = { module inner = { type T = Int; let g = fun x -> 1 } } in let y : Outer.inner.T = 1 in y|},
-            {|let f : a -> Int = fun x -> module M : poly b -> { let l : [b] } = { type T = b; let l = [] } in (true : M.T) + 1 in f@<Int>(1)|},
+            {|module Outer : (Inner = poly a -> { let g : a -> Int }) = { module Inner = { type T = a; let g = fun (x : a) => 1 } } in (true : Outer.Inner.T) + 1|},
+            {|module Outer : { let inner : poly a -> { let g : a -> Int } } = { module inner = { type T = Int; let g = fun x => 1 } } in let y : Outer.inner.T = 1 in y|},
+            {|let f : a -> Int = fun x => module M : poly b -> { let l : [b] } = { type T = b; let l = [] } in (true : M.T) + 1 in f@<Int>(1)|},
           ],
           ~f=has_error,
         );
         /* A module inside a quantified definition may use its variable. */
         no_errors(
-          {|let f : a -> a = fun x -> module M = { type T = a; let y = x } in (M.y : M.T) in f@<Int>(1) + 1|},
+          {|let f : a -> a = fun x => module M = { type T = a; let y = x } in (M.y : M.T) in f@<Int>(1) + 1|},
         );
       },
     ),
@@ -653,7 +653,7 @@ let tests = (
       "each line of a signature quantifies its own variables (2955/F27)",
       `Quick,
       () => {
-        let def = "{ type t = Int; let f = fun x -> fun y -> y; let z = 1 }";
+        let def = "{ type t = Int; let f = fun x => fun y => y; let z = 1 }";
         let sig_ = "{ type t = Int; let f : t -> a -> a; let z : Int }";
         List.iter(
           [
@@ -675,10 +675,10 @@ let tests = (
         List.iter(
           [
             /* the module itself is no type function */
-            {|module M : { let id : a -> a } = { let id = fun x -> x } in M@<Int>|},
+            {|module M : { let id : a -> a } = { let id = fun x => x } in M@<Int>|},
             /* the variables of two lines are not the same */
-            {|module M : { let x : [a]; let f : [a] -> Int } = { let x = []; let f = fun l -> 1 } in M.f(M.x)|},
-            {|module M : { let id : a -> a } = { let id = fun x -> 1 } in M|},
+            {|module M : { let x : [a]; let f : [a] -> Int } = { let x = []; let f = fun l => 1 } in M.f(M.x)|},
+            {|module M : { let id : a -> a } = { let id = fun x => 1 } in M|},
             {|module M : { let x : a } = { let x = 1 } in M|},
           ],
           ~f=has_error,
@@ -686,10 +686,10 @@ let tests = (
         List.iter(
           [
             /* a variable that is bound around the signature is its own */
-            {|let f : a -> a = fun x -> module M : { let y : a; let l : [b] } = { let y = x; let l = [] } in M.y in f@<Int>(1)|},
-            {|let get = fun (m : { let id : a -> a; let k : b }) -> m.id@<Int>(1) in get|},
-            {|let get = fun (m : { let id : a -> a; let k : Int }) -> m.id@<Int>(m.k) in get({ let id = fun x -> x; let k = 1 })|},
-            {|module M : { let n : { let id : a -> a; let k : Int }; let l : [a] } = { let n = { let id = fun x -> x; let k = 1 }; let l = [] } in (M.n.id@<Int>(1), M.l@<Bool>)|},
+            {|let f : a -> a = fun x => module M : { let y : a; let l : [b] } = { let y = x; let l = [] } in M.y in f@<Int>(1)|},
+            {|let get = fun (m : { let id : a -> a; let k : b }) => m.id@<Int>(1) in get|},
+            {|let get = fun (m : { let id : a -> a; let k : Int }) => m.id@<Int>(m.k) in get({ let id = fun x => x; let k = 1 })|},
+            {|module M : { let n : { let id : a -> a; let k : Int }; let l : [a] } = { let n = { let id = fun x => x; let k = 1 }; let l = [] } in (M.n.id@<Int>(1), M.l@<Bool>)|},
           ],
           ~f=no_errors,
         );
@@ -702,16 +702,16 @@ let tests = (
       List.iter(
         [
           (
-            {|module M : { type t = a; let id : t -> t } = { type t = Int; let id = fun x -> x } in 1|},
+            {|module M : { type t = a; let id : t -> t } = { type t = Int; let id = fun x => x } in 1|},
             1,
           ),
           (
-            {|let f = fun (m : { type t = a -> a; let k : Int }) -> m.k in 1|},
+            {|let f = fun (m : { type t = a -> a; let k : Int }) => m.k in 1|},
             2,
           ),
           /* also where a line beside it quantifies that name */
           (
-            {|let f = fun (m : { type F(b) = (a, b); let id : a -> a }) -> m.id@<Int>(1) in 1|},
+            {|let f = fun (m : { type F(b) = (a, b); let id : a -> a }) => m.id@<Int>(1) in 1|},
             1,
           ),
         ],
@@ -740,15 +740,15 @@ let tests = (
         List.iter(
           ~f=no_errors,
           [
-            {|let f : poly a -> a -> a = fun (x : a) -> x in f@<Int>(1)|},
-            {|let f : a -> a = fun (x : a) -> x in f@<Int>(1)|},
+            {|let f : poly a -> a -> a = fun (x : a) => x in f@<Int>(1)|},
+            {|let f : a -> a = fun (x : a) => x in f@<Int>(1)|},
             /* from the definition it is in, at any depth */
-            {|let f : a -> a = fun x -> if true then (x : a) else (fun (y : a) -> y)(x) in f@<Int>(1)|},
-            {|let f : a -> [a] = fun x -> let g : b -> [a] = fun y -> [(x : a)] in g@<a>(x) in f|},
+            {|let f : a -> a = fun x => if true then (x : a) else (fun (y : a) => y)(x) in f@<Int>(1)|},
+            {|let f : a -> [a] = fun x => let g : b -> [a] = fun y => [(x : a)] in g@<a>(x) in f|},
             p ++ {|let f : P = fun x => x in f@<Int>(1)|},
             p
             ++ {|let f : a -> P = fun (x : a) => fun y => y in f@<Int>(1)@<Bool>(true)|},
-            {|let ap(f : poly a -> a -> a) = f@<Int>(1) in ap(fun x -> x)|},
+            {|let ap(f : poly a -> a -> a) = f@<Int>(1) in ap(fun x => x)|},
             "module M : "
             ++ sig_
             ++ {|{ let id = fun x => x; let k = 1 } in M.id@<Int>(1)|},
@@ -769,12 +769,12 @@ let tests = (
           [
             p ++ {|let f : P = fun (x : a) => x in f@<Int>(1)|},
             p ++ {|let f : P = fun x => (x : a) in f@<Int>(1)|},
-            {|let ap(f : poly a -> a -> a) = f@<Int>(1) in ap(fun (x : a) -> x)|},
+            {|let ap(f : poly a -> a -> a) = f@<Int>(1) in ap(fun (x : a) => x)|},
             "module M : "
             ++ sig_
             ++ {|{ let id = fun x => if true then x else (x : a); let k = 1 } in M.id@<Int>(1)|},
-            {|let m : { let id : poly a -> a -> a; let k : Int } = { let id = fun x -> if true then x else (x : a); let k = 1 } in m|},
-            {|module M : { let id : poly a -> a -> a; let k : Int } = { let id = fun x -> if true then x else (x : a); let k = 1 } in M|},
+            {|let m : { let id : poly a -> a -> a; let k : Int } = { let id = fun x => if true then x else (x : a); let k = 1 } in m|},
+            {|module M : { let id : poly a -> a -> a; let k : Int } = { let id = fun x => if true then x else (x : a); let k = 1 } in M|},
           ],
         );
         /* The `a` that is in scope is the one the user can see. */
@@ -818,7 +818,7 @@ let tests = (
         let offers = (src, expected) =>
           check(list(string), src, expected, offered(src));
         let p = "type P = poly a -> a -> a in ";
-        offers({|let f : a -> a = fun x -> x in 1|}, ["a"]);
+        offers({|let f : a -> a = fun x => x in 1|}, ["a"]);
         offers(p ++ {|let f : P = fun x => x in 1|}, []);
         /* nor does it hide one that has a name */
         offers(
@@ -862,22 +862,22 @@ let tests = (
           });
         types([
           (
-            {|let o = fun z -> let id(x : a) = x in id in o(1)|},
+            {|let o = fun z => let id(x : a) = x in id in o(1)|},
             "poly a -> a -> a",
           ),
           (
-            {|let f : a -> a = if true then fun x -> x else fun x -> x in f|},
+            {|let f : a -> a = if true then fun x => x else fun x => x in f|},
             "poly a -> a -> a",
           ),
-          ({|let (id : a -> a) = fun x -> x in id|}, "poly a -> a -> a"),
+          ({|let (id : a -> a) = fun x => x in id|}, "poly a -> a -> a"),
           ({|let k(x : a)(y : b) : a = x in k|}, "poly a, b -> a -> b -> a"),
           ({|let f(x : b)(y : a) = x in f|}, "poly b, a -> b -> a -> b"),
           (
-            {|let len : [a] -> Int = fun xs -> case xs | [] => 0 | _ :: t => 1 + len@<a>(t) end in len|},
+            {|let len : [a] -> Int = fun xs => case xs | [] => 0 | _ :: t => 1 + len@<a>(t) end in len|},
             "poly a -> [a] -> Int",
           ),
           (
-            {|let r : a -> Int = fun x -> if true then 1 else r@<[a]>([x]) in r|},
+            {|let r : a -> Int = fun x => if true then 1 else r@<[a]>([x]) in r|},
             "poly a -> a -> Int",
           ),
         ]);
@@ -885,16 +885,16 @@ let tests = (
           [
             ({|let f(x) = let l = ([] : [a]) in x in 1|}, ["a"]),
             (
-              {|let f(x : a) = ((fun y -> (y : b)) : a -> a)(x) in 1|},
+              {|let f(x : a) = ((fun y => (y : b)) : a -> a)(x) in 1|},
               ["b"],
             ),
             (
-              {|let f = fun c -> case c | true => fun (x : a) -> x | false => fun (y : a) -> y end in 1|},
+              {|let f = fun c => case c | true => fun (x : a) => x | false => fun (y : a) => y end in 1|},
               ["a", "a"],
             ),
-            ({|let f = (fun (x : a) -> x, 1) in 1|}, ["a"]),
-            ({|let f = let y = 1 in fun (x : a) -> x in 1|}, ["a"]),
-            ({|let f : a -> a = fun (x : b) -> x in 1|}, ["b"]),
+            ({|let f = (fun (x : a) => x, 1) in 1|}, ["a"]),
+            ({|let f = let y = 1 in fun (x : a) => x in 1|}, ["a"]),
+            ({|let f : a -> a = fun (x : b) => x in 1|}, ["b"]),
           ],
           ~f=((src, names)) =>
           check(
@@ -906,7 +906,7 @@ let tests = (
         );
         /* A use in its own definition has the `poly` type, too. */
         has_error(
-          {|let len : [a] -> Int = fun xs -> case xs | [] => 0 | _ :: t => 1 + len(t) end in 1|},
+          {|let len : [a] -> Int = fun xs => case xs | [] => 0 | _ :: t => 1 + len(t) end in 1|},
         );
       },
     ),
@@ -916,12 +916,12 @@ let tests = (
       () =>
       List.iter(
         [
-          ({|fun (x : a) -> x|}, "poly a -> a -> a"),
-          ({|fun [(x : a), (y : a)] -> x|}, "poly a -> [a] -> a"),
-          ({|fun (x : a)::(y : [b]) -> x|}, "poly a, b -> [a] -> a"),
-          ({|fun Some(x : a) -> x|}, "poly a -> (Option(?)) -> a"),
+          ({|fun (x : a) => x|}, "poly a -> a -> a"),
+          ({|fun [(x : a), (y : a)] => x|}, "poly a -> [a] -> a"),
+          ({|fun (x : a)::(y : [b]) => x|}, "poly a, b -> [a] -> a"),
+          ({|fun Some(x : a) => x|}, "poly a -> (Option(?)) -> a"),
           (
-            {|fun (x : a) -> ^^fold(fun (y : b) -> x)|},
+            {|fun (x : a) => ^^fold(fun (y : b) => x)|},
             "poly a, b -> a -> b -> a",
           ),
         ],
@@ -935,10 +935,10 @@ let tests = (
       () =>
       List.iter(
         [
-          {|let ^^fold(f) : a -> a = fun x -> x in f|},
-          {|let ^^fold(f : a -> a) = fun x -> x in f|},
-          {|let ^^fold(f) = fun (x : a) -> x in f|},
-          {|let f = fun ^^fold((x : a)) -> x in f|},
+          {|let ^^fold(f) : a -> a = fun x => x in f|},
+          {|let ^^fold(f : a -> a) = fun x => x in f|},
+          {|let ^^fold(f) = fun (x : a) => x in f|},
+          {|let f = fun ^^fold((x : a)) => x in f|},
         ],
         ~f=src => {
           no_errors(src);
@@ -951,7 +951,7 @@ let tests = (
       "an implicit poly is hidden under a projector too (2955/F13)",
       `Quick,
       () => {
-        let id = parse_exp({|let id : a -> a = fun x -> x in id|});
+        let id = parse_exp({|let id : a -> a = fun x => x in id|});
         let poly = Option.value_exn(type_of(~static_map=statics(id), id));
         switch (parse_exp({|? : ^^fold(Int)|}).term) {
         | Asc(_, { term: Projector(data, _), _ } as folded) =>
@@ -975,7 +975,7 @@ let tests = (
       "a let annotation is quantified",
       `Quick,
       () => {
-        let src = {|let id : a -> a = fun x -> x in id|};
+        let src = {|let id : a -> a = fun x => x in id|};
         no_errors(src);
         check(string, "type", "poly a -> a -> a", typ_of(src));
         check(bool, "implicit", true, implicit_poly(src));
@@ -994,7 +994,7 @@ let tests = (
       "a function literal's annotations are quantified",
       `Quick,
       () => {
-        let src = {|let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in swap|};
+        let src = {|let swap = fun (p : (a, b)) => case p | (x, y) => (y, x) end in swap|};
         no_errors(src);
         /* (pretty_print keeps the annotation's parentheses) */
         check(
@@ -1029,7 +1029,7 @@ let tests = (
       "variables are ordered by first occurrence",
       `Quick,
       () => {
-        let src = {|let p : (b, a) -> a = fun (x, y) -> y in p|};
+        let src = {|let p : (b, a) -> a = fun (x, y) => y in p|};
         no_errors(src);
         check(string, "type", "poly b, a -> ((b, a)) -> a", typ_of(src));
         check(bool, "implicit", true, implicit_poly(src));
@@ -1041,7 +1041,7 @@ let tests = (
       () => {
         /* If the inner `a` were quantified again, `g` would be polymorphic
            and `g(x)` an error. */
-        let src = {|let f : a -> a = fun x -> let g : a -> a = fun y -> x in g(x) in f|};
+        let src = {|let f : a -> a = fun x => let g : a -> a = fun y => x in g(x) in f|};
         no_errors(src);
         check(
           binders,
@@ -1055,7 +1055,7 @@ let tests = (
       "an explicit typfun scopes over annotations",
       `Quick,
       () => {
-        let src = {|typfun a -> let f : a -> a = fun x -> x in f|};
+        let src = {|typfun a => let f : a -> a = fun x => x in f|};
         no_errors(src);
         check(
           string,
@@ -1076,7 +1076,7 @@ let tests = (
       `Quick,
       () => {
         /* The inner `a` is the explicit poly's; only the outer is free. */
-        let src = {|let s : a -> (poly a -> a -> a) -> a = fun x -> fun f -> f@<a>(x) in s|};
+        let src = {|let s : a -> (poly a -> a -> a) -> a = fun x => fun f => f@<a>(x) in s|};
         no_errors(src);
         check(
           string,
@@ -1096,7 +1096,7 @@ let tests = (
           [Marks([free_tvar("T")]), Marks([free_tvar("T")])],
           List.map(
             ~f=m => Marks([m]),
-            marks({|let f : T -> T = fun x -> x in f|}),
+            marks({|let f : T -> T = fun x => x in f|}),
           ),
         );
         check(
@@ -1111,7 +1111,7 @@ let tests = (
       "a rigid variable is not its instance",
       `Quick,
       () => {
-        has_error({|let bad : a -> a = fun x -> x + 1 in bad|});
+        has_error({|let bad : a -> a = fun x => x + 1 in bad|});
         has_error({|let x : a = 3 in x|});
       },
     ),
@@ -1119,7 +1119,7 @@ let tests = (
       "typfun can be left out against a poly",
       `Quick,
       () => {
-        let src = {|let id : poly a -> a -> a = fun x -> x in id|};
+        let src = {|let id : poly a -> a -> a = fun x => x in id|};
         no_errors(src);
         check(
           binders,
@@ -1141,13 +1141,13 @@ let tests = (
       `Quick,
       () => {
         no_errors(
-          {|let k : poly a -> poly b -> a -> b -> a = fun x -> fun y -> x in k|},
+          {|let k : poly a -> poly b -> a -> b -> a = fun x => fun y => x in k|},
         );
         no_errors(
-          {|let k : poly a, b -> (a, b) -> a = fun (x, y) -> x in k|},
+          {|let k : poly a, b -> (a, b) -> a = fun (x, y) => x in k|},
         );
         no_errors(
-          {|let twice = fun (f : poly c -> c -> c) -> (f@<Int>(1), f@<Bool>(true)) in twice(fun x -> x)|},
+          {|let twice = fun (f : poly c -> c -> c) => (f@<Int>(1), f@<Bool>(true)) in twice(fun x => x)|},
         );
         no_errors({|let e : poly a -> [a] = [] in e|});
       },
@@ -1156,7 +1156,7 @@ let tests = (
       "a variable of poly type is not wrapped",
       `Quick,
       () => {
-        let src = {|let id : a -> a = fun x -> x in let id2 : poly b -> b -> b = id in id2|};
+        let src = {|let id : a -> a = fun x => x in let id2 : poly b -> b -> b = id in id2|};
         no_errors(src);
         check(
           binders,
@@ -1170,18 +1170,18 @@ let tests = (
       "an unknown expected type inserts nothing",
       `Quick,
       () => {
-        let src = {|let u : ? = fun x -> x in u|};
+        let src = {|let u : ? = fun x => x in u|};
         no_errors(src);
         check(binders, "no typfun", [], fst(elab_binders(src)));
         check(
           binders,
           "no typfun (arrow)",
           [],
-          fst(elab_binders({|let u : ? -> ? = fun x -> x in u|})),
+          fst(elab_binders({|let u : ? -> ? = fun x => x in u|})),
         );
         /* `(fun x => x)@<Int>`: the callee's expected type is a `poly` with a
            hole binder, which inserts nothing. */
-        has_error({|(fun x -> x)@<Int>|});
+        has_error({|(fun x => x)@<Int>|});
       },
     ),
     test_case(
@@ -1192,7 +1192,7 @@ let tests = (
         [Marks([free_tvar("a")])],
         List.map(
           ~f=m => Marks([m]),
-          marks({|let f : Int -> Int = fun (x : a) -> x in f|}),
+          marks({|let f : Int -> Int = fun (x : a) => x in f|}),
         ),
       )
     }),
@@ -1201,7 +1201,7 @@ let tests = (
       `Quick,
       () => {
         let src = {|type List(a) = + Nil + Cons(a, List(a)) in
-let len : List(a) -> Int = fun xs -> case xs | Nil => 0 | Cons(_, t) => 1 + len@<a>(t) end in
+let len : List(a) -> Int = fun xs => case xs | Nil => 0 | Cons(_, t) => 1 + len@<a>(t) end in
 len|};
         no_errors(src);
         check(bool, "implicit", true, implicit_poly(src));
@@ -1221,21 +1221,21 @@ len|};
       () => {
         /* As the argument of an unannotated parameter, or of one annotated
            `?`: a `poly` there could never be instantiated. */
-        let src = {|let apply = fun f -> f(1) in apply(fun (x : a) -> x)|};
+        let src = {|let apply = fun f => f(1) in apply(fun (x : a) => x)|};
         free_a(src);
         check(binders, "no typfun", [], fst(elab_binders(src)));
-        free_a({|let g = fun (h : ?) -> h(1) in g(fun (x : a) -> x)|});
-        free_a({|let u : ? = fun (x : a) -> x in u|});
-        free_a({|(fun (x : a) -> x, 1)|});
+        free_a({|let g = fun (h : ?) => h(1) in g(fun (x : a) => x)|});
+        free_a({|let u : ? = fun (x : a) => x in u|});
+        free_a({|(fun (x : a) => x, 1)|});
         /* An unannotated let's definition still is, parenthesized too. */
-        no_errors({|let f = (fun (x : a) -> x) in f@<Int>(1)|});
+        no_errors({|let f = (fun (x : a) => x) in f@<Int>(1)|});
       },
     ),
     test_case(
       "nested implicit typfuns get distinct, stable ids",
       `Quick,
       () => {
-        let src = {|let f : poly a -> poly b -> a -> b -> a = fun x -> fun y -> x in f|};
+        let src = {|let f : poly a -> poly b -> a -> b -> a = fun x => fun y => x in f|};
         check(
           binders,
           "two typfuns",
@@ -1255,7 +1255,7 @@ len|};
           distinct(
             implicit_typfun_ids(
               parse_exp(
-                {|let f : poly a -> poly a -> a -> a = fun x -> x in f|},
+                {|let f : poly a -> poly a -> a -> a = fun x => x in f|},
               ),
             ),
           ),
@@ -1266,11 +1266,11 @@ len|};
       "a parenthesized let annotation is quantified",
       `Quick,
       () => {
-        let src = {|let (id : a -> a) = fun x -> x in id|};
+        let src = {|let (id : a -> a) = fun x => x in id|};
         no_errors(src);
         check(string, "type", "poly a -> a -> a", typ_of(src));
         check(bool, "implicit", true, implicit_poly(src));
-        no_errors({|let ((id : a -> a)) = fun x -> x in id@<Int>(1)|});
+        no_errors({|let ((id : a -> a)) = fun x => x in id@<Int>(1)|});
       },
     ),
     test_case(
@@ -1298,7 +1298,7 @@ len|};
           string,
           "outermost",
           "a -> a",
-          shown_typ_of({|let id : a -> a = fun x -> x in id|}),
+          shown_typ_of({|let id : a -> a = fun x => x in id|}),
         );
         /* Nested, it is shown: `(a -> a, Int)` would read as
            `poly a -> (a -> a, Int)`. */
@@ -1306,7 +1306,7 @@ len|};
           string,
           "nested",
           "(poly a -> a -> a, Int)",
-          shown_typ_of({|let id : a -> a = fun x -> x in (id, 1)|}),
+          shown_typ_of({|let id : a -> a = fun x => x in (id, 1)|}),
         );
       },
     ),
@@ -1357,16 +1357,16 @@ y@<Int>|},
       `Quick,
       () => {
         let stack = "type Stack(a) = { let empty : [a]; let push : a -> [a] -> [a] } in ";
-        let def = " = { let empty = []; let push = fun x -> fun s -> x::s } in ";
+        let def = " = { let empty = []; let push = fun x => fun s => x::s } in ";
         /* Nothing binds the `a`, neither of an annotation nor of a definition,
            at a module and at one in a module. */
         List.iter(
           ~f=has_error,
           [
             stack ++ "module M : Stack(a)" ++ def ++ "M",
-            "module M = fun (x : a) -> x in M",
+            "module M = fun (x : a) => x in M",
             "module N = { module M : [a] = [] } in N",
-            "module N = { module M = fun (x : a) -> x } in N",
+            "module N = { module M = fun (x : a) => x } in N",
           ],
         );
         /* Nor of a signature's line for a module. */
@@ -1391,10 +1391,10 @@ y@<Int>|},
             ++ def
             ++ "(M@<Int>).push(1)((M@<Int>).empty)",
             stack ++ "module M : Stack(Int)" ++ def ++ "M.push(1)(M.empty)",
-            "module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)",
-            "module N = { module M : { let id : a -> a } = { let id = fun x -> x } } in N.M.id@<Int>(1)",
-            "module N : { module M : { let id : a -> a } } = { module M = { let id = fun x -> x } } in N.M.id@<Int>(1)",
-            "module M = { let id : a -> a = fun x -> x } in M.id@<Int>(1)",
+            "module M : { let id : a -> a } = { let id = fun x => x } in M.id@<Int>(1)",
+            "module N = { module M : { let id : a -> a } = { let id = fun x => x } } in N.M.id@<Int>(1)",
+            "module N : { module M : { let id : a -> a } } = { module M = { let id = fun x => x } } in N.M.id@<Int>(1)",
+            "module M = { let id : a -> a = fun x => x } in M.id@<Int>(1)",
             stack ++ "let m : Stack(a)" ++ def ++ "(m@<Int>).empty",
           ],
         );
@@ -1420,7 +1420,7 @@ y@<Int>|},
         );
         /* Agrees with the explicit typfun. */
         no_errors(
-          {|module M : poly a -> { let x : [a] } = typfun a -> { let x = [] } in (M@<Int>).x|},
+          {|module M : poly a -> { let x : [a] } = typfun a => { let x = [] } in (M@<Int>).x|},
         );
         /* A signature with no free variables inserts nothing. */
         check(
@@ -1452,7 +1452,7 @@ y@<Int>|},
           {|module M : poly a -> { let x : [a] } = { type T = a; let x = [] } in (true : M.T) + 1|},
         );
         has_error(
-          {|module M : poly a -> { let x : [a] } = typfun a -> { type T = a; let x = [] } in (true : M.T) + 1|},
+          {|module M : poly a -> { let x : [a] } = typfun a => { type T = a; let x = [] } in (true : M.T) + 1|},
         );
         has_error(
           {|module M : poly a -> { let x : [a] } = { type T = Int; let x = [] } in (1 : M.T) + 1|},
@@ -1462,7 +1462,7 @@ y@<Int>|},
           {|module N = { module M : poly a -> { let x : [a] } = { type T = a; let x = [] } } in (true : N.M.T) + 1|},
         );
         has_error(
-          {|module N = { module M : poly a -> { let x : [a] } = typfun a -> { type T = a; let x = [] } } in (true : N.M.T) + 1|},
+          {|module N = { module M : poly a -> { let x : [a] } = typfun a => { type T = a; let x = [] } } in (true : N.M.T) + 1|},
         );
         has_error(
           {|module N = { module M : poly a -> { let x : [a] } = { type T = a; let x = [] }; let y = (true : M.T) + 1 } in N.y|},
@@ -1512,7 +1512,7 @@ y@<Int>|},
             ({|let y : m.t = 2 in y + 1|}, 1),
             /* marked on the parentheses and on the name inside them */
             ({|let y : (m).t = 2 in y + 1|}, 2),
-            ({|let f = fun (y : m.t) -> y in f(1) + 1|}, 1),
+            ({|let f = fun (y : m.t) => y in f(1) + 1|}, 1),
           ],
           ~f=((body, errors)) => {
             let src = m ++ body;
@@ -1522,7 +1522,7 @@ y@<Int>|},
           },
         );
         no_errors(
-          {|module m = { type t = Int; let x = 1 } in let f : m.t -> a -> a = fun _ -> fun x -> x in f@<Int>(1)(2)|},
+          {|module m = { type t = Int; let x = 1 } in let f : m.t -> a -> a = fun _ => fun x => x in f@<Int>(1)(2)|},
         );
       },
     ),
@@ -1544,7 +1544,7 @@ y@<Int>|},
           int,
           "an operation",
           List.length(
-            marks({|let n : poly a -> a = typfun a -> 1 + 1 in n|}),
+            marks({|let n : poly a -> a = typfun a => 1 + 1 in n|}),
           ),
           List.length(marks({|let n : a = 1 + 1 in n|})),
         );
@@ -1580,7 +1580,7 @@ y@<Int>|},
         );
         /* A function's result can be a `poly`, whatever it is applied to. */
         no_errors(
-          {|let k = typfun b -> fun (x : b) -> typfun c -> fun (y : c) -> y in let f : a -> a = k@<Int>(1) in f@<Bool>(true)|},
+          {|let k = typfun b => fun (x : b) => typfun c => fun (y : c) => y in let f : a -> a = k@<Int>(1) in f@<Bool>(true)|},
         );
       },
     ),
@@ -1619,22 +1619,22 @@ y@<Int>|},
           true,
           [
             "let g(y : a) = y in g",
-            "let g = fun (y : a) -> y in g",
-            "let g : a -> a = fun y -> y in g",
-            "module M : { let g : a -> a } = { let g = fun y -> y } in M.g",
-            "module M = { let g = fun (y : a) -> y } in M.g",
+            "let g = fun (y : a) => y in g",
+            "let g : a -> a = fun y => y in g",
+            "module M : { let g : a -> a } = { let g = fun y => y } in M.g",
+            "module M = { let g = fun (y : a) => y } in M.g",
             "module M = { type T = a; let x = 1 } in g",
             /* The item before the declaration means the variable. */
             "module M = { let l : [a] = []; type a = Int } in g",
-            "type T = a in fun (x : T) -> x",
-            "type T(b) = (a, b) in fun x -> x",
-            "if (fun (y : a) -> true)(?) then g else h",
+            "type T = a in fun (x : T) => x",
+            "type T(b) = (a, b) in fun x => x",
+            "if (fun (y : a) => true)(?) then g else h",
             "case ([] : [a]) | _ => g end",
             "case ? | (_ : a) => g end",
             "(let z : [a] = [] in 1); g",
             "g : (a -> a)",
             "g@<a>",
-            "g(fun (y : a) -> y)",
+            "g(fun (y : a) => y)",
             "(let z : { let h : a } = ? in z).h",
           ],
         );
@@ -1642,17 +1642,17 @@ y@<Int>|},
           false,
           [
             "g",
-            "if b then g else fun (x : a) -> x",
-            "case b | true => g | false => fun (x : a) -> x end",
-            "(let y = 1 in fun (x : a) -> x)",
-            "type T = Int in let y : T = 1 in fun (x : a) -> x",
-            "1; fun (x : a) -> x",
+            "if b then g else fun (x : a) => x",
+            "case b | true => g | false => fun (x : a) => x end",
+            "(let y = 1 in fun (x : a) => x)",
+            "type T = Int in let y : T = 1 in fun (x : a) => x",
+            "1; fun (x : a) => x",
             "g : (poly a -> a -> a)",
             /* The name is another's. */
-            "type a = Int in fun x -> x",
-            "let h : poly a -> a -> a = fun (y : a) -> y in g",
+            "type a = Int in fun x => x",
+            "let h : poly a -> a -> a = fun (y : a) => y in g",
             "let m = { type a = Int; let x : a = 1 } in g",
-            "let h = typfun a -> fun (y : a) -> y in g",
+            "let h = typfun a => fun (y : a) => y in g",
             "let h : poly a -> a -> a = g in g",
             "let h = (type a = Int in (1 : a)) in g",
             "type T(a) = [a] in g",
@@ -1667,7 +1667,7 @@ y@<Int>|},
           true,
           around(
             ~t="poly a -> poly b -> a -> b -> b",
-            "let g(y : b) = y in fun x -> g",
+            "let g(y : b) = y in fun x => g",
           ),
         );
       },
@@ -1676,14 +1676,14 @@ y@<Int>|},
       "the names of an annotation can be used in the whole definition (2955/F37)",
       `Quick,
       () => {
-        let id = "let id : b -> b = fun x -> x in ";
+        let id = "let id : b -> b = fun x => x in ";
         List.iter(
           ~f=no_errors,
           [
-            {|let f : a -> a = type T = a in fun (x : T) -> x in f@<Int>(1)|},
-            {|let f : a -> a = let g(y : a) = y in fun x -> g(x) in f@<Int>(1)|},
-            {|let f : a -> a = (fun x -> x) : (a -> a) in f@<Int>(1)|},
-            {|let f : poly a -> poly b -> a -> b -> b = let g(y : b) = y in fun x -> fun y -> g(y) in f@<Int>@<Bool>(1)(true)|},
+            {|let f : a -> a = type T = a in fun (x : T) => x in f@<Int>(1)|},
+            {|let f : a -> a = let g(y : a) = y in fun x => g(x) in f@<Int>(1)|},
+            {|let f : a -> a = (fun x => x) : (a -> a) in f@<Int>(1)|},
+            {|let f : poly a -> poly b -> a -> b -> b = let g(y : b) = y in fun x => fun y => g(y) in f@<Int>@<Bool>(1)(true)|},
             id ++ {|let f : a -> a = id@<a> in f@<Int>(1)|},
             id
             ++ {|let f : a -> a = module M = { type a = Int; let x : a = 1 } in id in f@<Int>(1)|},
@@ -1692,12 +1692,12 @@ y@<Int>|},
             id
             ++ {|let f : a -> a = let h = typfun a => fun (y : a) => y in id in f@<Int>(1)|},
             /* An item of a module has no names of its line in scope. */
-            {|module M : { let f : a -> a } = { let f = let g(y : a) = y in fun x -> (g@<Int>(1); x) } in M.f@<Bool>(true)|},
+            {|module M : { let f : a -> a } = { let f = let g(y : a) = y in fun x => (g@<Int>(1); x) } in M.f@<Bool>(true)|},
           ],
         );
         /* The `a` of the line is what the definition says it is. */
         has_error(
-          {|let f : a -> a = type a = Int in fun (x : a) -> x in f@<Int>(1)|},
+          {|let f : a -> a = type a = Int in fun (x : a) => x in f@<Int>(1)|},
         );
       },
     ),
@@ -1720,7 +1720,7 @@ y@<Int>|},
         check(
           int,
           "the types looked at, as for a function",
-          work(parse_exp("fun x -> x")),
+          work(parse_exp("fun x => x")),
           work(parse_exp("None")),
         );
       },
@@ -1786,14 +1786,14 @@ let f : (a, T) -> S(a) = fun (x, t) => case t | Non => Non | Som(_) => Som(x) en
 (f@<Bool>(true, Som(3)), Som("s"))|},
             /* A nested module's types name the outer module's. */
             {|module O = { type Box(b) = + B(b); module I = { type U(c) = Box((c, Int)) } } in
-let f : a -> O.I.U(a) = fun x -> B((x, 1)) in f@<Bool>(true)|},
-            {|let m : { type F(b) = + N + C(b); let x : F(Int); let f : a -> F(a) } = { let x = C(3); let f = fun y -> C(y) } in (m.x, m.f@<Bool>(true))|},
-            {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } = { let two = fun x -> Cons(x, Cons(x, Nil)) } in m.two@<Int>(4)|},
+let f : a -> O.I.U(a) = fun x => B((x, 1)) in f@<Bool>(true)|},
+            {|let m : { type F(b) = + N + C(b); let x : F(Int); let f : a -> F(a) } = { let x = C(3); let f = fun y => C(y) } in (m.x, m.f@<Bool>(true))|},
+            {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } = { let two = fun x => Cons(x, Cons(x, Nil)) } in m.two@<Int>(4)|},
           ],
         );
         /* A nested module under an implicit `typfun` exports no types. */
         has_error(
-          {|module O = { type Box(b) = + B(b); module I : poly a -> { let g : a -> Int } = { type T = Box(Int); let g = fun x -> 1 } } in
+          {|module O = { type Box(b) = + B(b); module I : poly a -> { let g : a -> Int } = { type T = Box(Int); let g = fun x => 1 } } in
 let y : O.I.T = ? in y|},
         );
       },
@@ -1813,7 +1813,7 @@ let y : O.I.T = ? in y|},
             12,
             (i, inner) =>
               Printf.sprintf(
-                "let f%d : t%d -> Int -> Int = fun y -> fun x -> (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
+                "let f%d : t%d -> Int -> Int = fun y => fun x => (%s) + f%d@<t%d>(y)(x - 1) in f%d@<Bool>(true)(1)",
                 i,
                 i,
                 inner,
@@ -1843,7 +1843,7 @@ let y : O.I.T = ? in y|},
             12,
             (i, inner) =>
               Printf.sprintf(
-                "let f%d : t%d -> Int = ((fun y -> (%s) + f%d@<t%d>(y)) : t%d -> Int) in f%d@<Bool>(true)",
+                "let f%d : t%d -> Int = ((fun y => (%s) + f%d@<t%d>(y)) : t%d -> Int) in f%d@<Bool>(true)",
                 i,
                 i,
                 inner,
@@ -1925,16 +1925,16 @@ let y : O.I.T = ? in y|},
           def => {
             let outer =
               Printf.sprintf(
-                "let g : b -> Int = fun z -> (%s) + g@<b>(z) in g@<Int>(1)",
+                "let g : b -> Int = fun z => (%s) + g@<b>(z) in g@<Int>(1)",
                 def,
               );
             check(int, def, 1, List.length(marks(def)));
             check(int, outer, 1, List.length(marks(outer)));
           },
         [
-          {|let f : a -> Int = fun x -> f@<a>(1) in f@<Int>(1)|},
+          {|let f : a -> Int = fun x => f@<a>(1) in f@<Int>(1)|},
           {|let f(x : a) : Int = f@<a>(1) in f@<Int>(1)|},
-          {|let f : a -> Int = ((fun x -> f@<a>(1)) : a -> Int) in f@<Int>(1)|},
+          {|let f : a -> Int = ((fun x => f@<a>(1)) : a -> Int) in f@<Int>(1)|},
           {|let f(x : a) : Int = f@<a, a>(x) in f@<Int>(1)|},
         ],
       )
@@ -1946,17 +1946,17 @@ let y : O.I.T = ? in y|},
         /* `typfun b` binds the first parameter; the inner implicit `typfun`
            for `poly b` must not shadow it. */
         no_errors(
-          {|let f : poly a -> poly b -> a -> b -> a = typfun b -> fun (x : b) -> fun y -> x in f@<Int>@<Bool>(1)(true)|},
+          {|let f : poly a -> poly b -> a -> b -> a = typfun b => fun (x : b) => fun y => x in f@<Int>@<Bool>(1)(true)|},
         );
         has_error(
-          {|let f : poly a -> poly b -> a -> b -> b = typfun b -> fun x -> fun (y : b) -> y in f@<Int>@<Bool>(1)(true)|},
+          {|let f : poly a -> poly b -> a -> b -> b = typfun b => fun x => fun (y : b) => y in f@<Int>@<Bool>(1)(true)|},
         );
         no_errors(
-          {|let f : poly a -> poly b -> (a, b) -> (a, b) = typfun b -> fun (x : b, y) -> (x, y) in f@<Int>@<Bool>(1, true)|},
+          {|let f : poly a -> poly b -> (a, b) -> (a, b) = typfun b => fun (x : b, y) => (x, y) in f@<Int>@<Bool>(1, true)|},
         );
         /* A nested annotation inside `typfun b` still brings its own `b` in scope. */
         no_errors(
-          {|let f : poly a -> poly b -> a -> b -> a = typfun b -> let g : poly b -> b -> b = fun (z : b) -> z in fun (x : b) -> fun y -> g@<b>(x) in f@<Int>@<Bool>(1)(true)|},
+          {|let f : poly a -> poly b -> a -> b -> a = typfun b => let g : poly b -> b -> b = fun (z : b) => z in fun (x : b) => fun y => g@<b>(x) in f@<Int>@<Bool>(1)(true)|},
         );
       },
     ),
@@ -1964,13 +1964,13 @@ let y : O.I.T = ? in y|},
       "shadowed poly binders and local module types do not trigger outer typfun placement",
       `Quick,
       () => {
-        let id = "let id : b -> b = fun x -> x in ";
+        let id = "let id : b -> b = fun x => x in ";
         List.iter(
           ~f=no_errors,
           [
-            {|let f : a -> a = let g : poly a -> a -> a = fun (x : a) -> x in g in f@<Int>(1)|},
-            {|let f : a -> a = (fun (x : a) -> x) : (poly a -> a -> a) in f@<Int>(1)|},
-            {|let f : a -> a = module M : poly a -> a -> a = fun (x : a) -> x in M in f@<Int>(1)|},
+            {|let f : a -> a = let g : poly a -> a -> a = fun (x : a) => x in g in f@<Int>(1)|},
+            {|let f : a -> a = (fun (x : a) => x) : (poly a -> a -> a) in f@<Int>(1)|},
+            {|let f : a -> a = module M : poly a -> a -> a = fun (x : a) => x in M in f@<Int>(1)|},
             id
             ++ {|let f : a -> a = let m = { type a = Int; let x : a = 1 } in id in f@<Bool>(true)|},
           ],
@@ -1984,10 +1984,10 @@ let y : O.I.T = ? in y|},
       List.iter(
         ~f=no_errors,
         [
-          {|let (f, g) : (poly a -> [a] -> Int, poly a -> [a] -> Int) = (fun xs -> case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, fun xs -> case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
-          {|let (f : poly a -> [a] -> Int, g : poly a -> [a] -> Int) = (fun xs -> case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, fun xs -> case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
-          {|let (f = f, g = g) : (f = poly a -> [a] -> Int, g = poly a -> [a] -> Int) = (f = fun xs -> case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, g = fun xs -> case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
-          {|let (f : poly a -> a -> a, g : poly b -> b -> b) = (fun (x : a) -> x, fun (y : b) -> y) in (f@<Int>(1), g@<Bool>(true))|},
+          {|let (f, g) : (poly a -> [a] -> Int, poly a -> [a] -> Int) = (fun xs => case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, fun xs => case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
+          {|let (f : poly a -> [a] -> Int, g : poly a -> [a] -> Int) = (fun xs => case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, fun xs => case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
+          {|let (f = f, g = g) : (f = poly a -> [a] -> Int, g = poly a -> [a] -> Int) = (f = fun xs => case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, g = fun xs => case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
+          {|let (f : poly a -> a -> a, g : poly b -> b -> b) = (fun (x : a) => x, fun (y : b) => y) in (f@<Int>(1), g@<Bool>(true))|},
         ],
       )
     }),
@@ -1998,8 +1998,8 @@ let y : O.I.T = ? in y|},
       List.iter(
         ~f=no_errors,
         [
-          {|module Outer : { let inner : { let id : a -> a } } = { module inner = { let id = fun x -> x } } in Outer.inner.id@<Int>(1)|},
-          {|module Outer : (Inner = { let id : a -> a }) = { module Inner = { let id = fun x -> x } } in Outer.Inner.id@<Int>(1)|},
+          {|module Outer : { let inner : { let id : a -> a } } = { module inner = { let id = fun x => x } } in Outer.inner.id@<Int>(1)|},
+          {|module Outer : (Inner = { let id : a -> a }) = { module Inner = { let id = fun x => x } } in Outer.Inner.id@<Int>(1)|},
         ],
       )
     }),
@@ -2043,34 +2043,34 @@ let y : O.I.T = ? in y|},
       "a written name means the innermost binder around it, whatever binds it",
       `Quick,
       () => {
-        let id = "let id : b -> b = fun x -> x in ";
+        let id = "let id : b -> b = fun x => x in ";
         List.iter(
           ~f=no_errors,
           [
             /* a `type` hides the name of the inner `poly` */
-            {|let f : poly a -> poly b -> a -> b -> b = typfun a -> type b = Int in fun x -> fun y -> (let n : b = 1 in y) in f@<Int>@<Bool>(1)(true)|},
+            {|let f : poly a -> poly b -> a -> b -> b = typfun a => type b = Int in fun x => fun y => (let n : b = 1 in y) in f@<Int>@<Bool>(1)(true)|},
             /* and is no use of the outer one's */
             id ++ {|let f : a -> a = type a = Int in id in f@<Bool>(true)|},
             id
             ++ {|let f : a -> a = module M = { type a = Int; let x : a = 1 } in id in f@<Bool>(true)|},
             /* Each of the functions defined together has an `a` of its own, and
                something beside its own `fun` can use it. */
-            {|let (f, g) : (poly a -> a -> a, poly a -> a -> [a]) = ((let h(y : a) = y in fun x -> h(x)), fun x -> [x]) in (f@<Int>(1), g@<Bool>(true))|},
+            {|let (f, g) : (poly a -> a -> a, poly a -> a -> [a]) = ((let h(y : a) = y in fun x => h(x)), fun x => [x]) in (f@<Int>(1), g@<Bool>(true))|},
             /* whichever order the entries are in */
-            {|let (l = f, m = g) : (l = poly a -> a -> a, m = poly b -> b -> b) = (m = fun (x : b) -> x, l = fun (x : a) -> x) in (f@<Int>(1), g@<Bool>(true))|},
+            {|let (l = f, m = g) : (l = poly a -> a -> a, m = poly b -> b -> b) = (m = fun (x : b) => x, l = fun (x : a) => x) in (f@<Int>(1), g@<Bool>(true))|},
             id
             ++ {|let f : a -> a = let (g, n) : (poly a -> a -> a, Int) = (fun (x : a) => x, 1) in id in f@<Bool>(true)|},
             /* the inner annotation's, where both have the name */
-            {|let f : poly a -> a -> a = fun x -> let g : poly a -> a -> a = fun (y : a) -> y in g@<Bool>(true); x in f@<Int>(1)|},
+            {|let f : poly a -> a -> a = fun x => let g : poly a -> a -> a = fun (y : a) => y in g@<Bool>(true); x in f@<Int>(1)|},
           ],
         );
         List.iter(
           ~f=has_error,
           [
-            {|let f : poly a -> poly b -> a -> b -> b = typfun a -> type b = Int in fun x -> fun (y : b) -> y in f@<Int>@<Bool>(1)(true)|},
-            {|let (f, g) : (poly a -> a -> a, poly b -> b -> b) = (fun (x : b) -> x, fun (y : a) -> y) in 1|},
+            {|let f : poly a -> poly b -> a -> b -> b = typfun a => type b = Int in fun x => fun (y : b) => y in f@<Int>@<Bool>(1)(true)|},
+            {|let (f, g) : (poly a -> a -> a, poly b -> b -> b) = (fun (x : b) => x, fun (y : a) => y) in 1|},
             /* A function that this one takes is no part of its definition. */
-            {|let f : (poly a -> a -> a) -> Int = fun h -> f(fun (x : a) -> x) in 1|},
+            {|let f : (poly a -> a -> a) -> Int = fun h => f(fun (x : a) => x) in 1|},
           ],
         );
       },
@@ -2079,7 +2079,7 @@ let y : O.I.T = ? in y|},
       "only the outermost poly of an annotation names variables, in the definition it annotates",
       `Quick,
       () => {
-        let id = "let id : b -> b = fun x -> x in ";
+        let id = "let id : b -> b = fun x => x in ";
         /* [e], which uses an outer variable `a`, in f's definition */
         let used = definition =>
           "let f : a -> a = "
@@ -2135,20 +2135,20 @@ let y : O.I.T = ? in y|},
             id
             ++ {|let f : a -> a = let m : { type a = Int; let x : a } = { type a = Int; let x = 1 } in id in f@<Bool>(true)|},
             /* A `poly` further inside gets its `typfun`, if it is not named. */
-            {|let f : Int -> (poly a -> a -> a) = fun n -> fun x -> x in f(1)@<Int>(1)|},
-            {|let f : poly a -> a -> (poly a -> a -> a) = fun (x : a) -> fun y -> y in f@<Bool>(true)@<Int>(1)|},
-            {|let l : [poly a -> a -> a] = [fun x -> x] in l|},
+            {|let f : Int -> (poly a -> a -> a) = fun n => fun x => x in f(1)@<Int>(1)|},
+            {|let f : poly a -> a -> (poly a -> a -> a) = fun (x : a) => fun y => y in f@<Bool>(true)@<Int>(1)|},
+            {|let l : [poly a -> a -> a] = [fun x => x] in l|},
           ],
         );
         List.iter(
           ~f=has_error,
           [
-            {|let f : Int -> (poly a -> a -> a) = fun n -> fun (x : a) -> x in f(1)@<Int>(1)|},
-            {|let f : poly a -> a -> (poly a -> a -> a) = fun (x : a) -> fun (y : a) -> y in f@<Bool>(true)@<Int>(1)|},
-            {|let l : [poly a -> a -> a] = [fun (x : a) -> x] in l|},
-            {|type Box(t) = + B(t) in let b : Box(poly a -> a -> a) = B(fun (x : a) -> x) in b|},
+            {|let f : Int -> (poly a -> a -> a) = fun n => fun (x : a) => x in f(1)@<Int>(1)|},
+            {|let f : poly a -> a -> (poly a -> a -> a) = fun (x : a) => fun (y : a) => y in f@<Bool>(true)@<Int>(1)|},
+            {|let l : [poly a -> a -> a] = [fun (x : a) => x] in l|},
+            {|type Box(t) = + B(t) in let b : Box(poly a -> a -> a) = B(fun (x : a) => x) in b|},
             /* a definition that is not written as a tuple */
-            {|let (f, g) : (poly a -> a -> a, Int) = (let n = 1 in (fun (x : a) -> x, n)) in f@<Int>(1)|},
+            {|let (f, g) : (poly a -> a -> a, Int) = (let n = 1 in (fun (x : a) => x, n)) in f@<Int>(1)|},
           ],
         );
       },
@@ -2172,22 +2172,22 @@ let y : O.I.T = ? in y|},
                 List.map(~f=m => Marks([m]), marks(src)),
               ),
           [
-            {|let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in f@<Int>(1)|},
-            {|let f : poly a, c -> a -> c -> a = typfun b, c -> fun (x : a) -> fun (y : c) -> x in f@<Int, Bool>(1)(true)|},
+            {|let f : poly a -> a -> a = typfun b => fun (x : a) => x in f@<Int>(1)|},
+            {|let f : poly a, c -> a -> c -> a = typfun b, c => fun (x : a) => fun (y : c) => x in f@<Int, Bool>(1)(true)|},
             /* wherever it is written, and whatever is outside */
-            {|let f : poly a -> a -> a = (if true then typfun b -> fun (x : a) -> x else typfun a -> fun (x : a) -> x) in f@<Int>(1)|},
-            {|let f : poly a -> a -> a = typfun a -> let g : poly a -> a -> a = typfun b -> fun (x : b) -> let l : [a] = [] in x in g@<a> in f@<Int>(1)|},
-            {|type a = Int in let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in f@<Int>(1)|},
-            {|(typfun b -> fun (x : a) -> x) : (poly a -> a -> a)|},
+            {|let f : poly a -> a -> a = (if true then typfun b => fun (x : a) => x else typfun a => fun (x : a) => x) in f@<Int>(1)|},
+            {|let f : poly a -> a -> a = typfun a => let g : poly a -> a -> a = typfun b => fun (x : b) => let l : [a] = [] in x in g@<a> in f@<Int>(1)|},
+            {|type a = Int in let f : poly a -> a -> a = typfun b => fun (x : a) => x in f@<Int>(1)|},
+            {|(typfun b => fun (x : a) => x) : (poly a -> a -> a)|},
           ],
         );
         List.iter(
           ~f=no_errors,
           [
-            {|let f : poly a, b -> a -> b -> a = typfun b, a -> fun (x : b) -> fun (y : a) -> x in f@<Int, Bool>(1)(true)|},
+            {|let f : poly a, b -> a -> b -> a = typfun b, a => fun (x : b) => fun (y : a) => x in f@<Int, Bool>(1)(true)|},
             /* another binder of the name in between */
-            {|let f : poly a -> a -> a = typfun b -> fun (x : b) -> type a = Int in let n : a = 1 in x in f@<Bool>(true)|},
-            {|let f : poly a -> a -> a = type a = Int in typfun b -> fun (x : b) -> let n : a = 1 in x in f@<Bool>(true)|},
+            {|let f : poly a -> a -> a = typfun b => fun (x : b) => type a = Int in let n : a = 1 in x in f@<Bool>(true)|},
+            {|let f : poly a -> a -> a = type a = Int in typfun b => fun (x : b) => let n : a = 1 in x in f@<Bool>(true)|},
           ],
         );
       },
@@ -2203,40 +2203,40 @@ let y : O.I.T = ? in y|},
           );
         List.iter(
           [
-            ("let id : a -> a = fun x -> x in id(1)", ["e.g. id@<Int>"]),
+            ("let id : a -> a = fun x => x in id(1)", ["e.g. id@<Int>"]),
             ("let f(x : a, y : b) = x in f(1, true)", ["e.g. f@<Int, Int>"]),
             (
-              "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in k(1)",
+              "let k : poly a -> poly b -> a -> b -> a = typfun a => typfun b => fun x => fun y => x in k(1)",
               ["e.g. k@<Int>@<Int>"],
             ),
             (
-              "let id : a -> a = fun x -> x in let g : Int -> Int = id in g",
+              "let id : a -> a = fun x => x in let g : Int -> Int = id in g",
               ["e.g. id@<Int>"],
             ),
             (
-              "module M = { let id : a -> a = fun x -> x } in M.id(1)",
+              "module M = { let id : a -> a = fun x => x } in M.id(1)",
               ["e.g. M.id@<Int>"],
             ),
             /* for what is in the parentheses, and not again for them */
-            ("let id : a -> a = fun x -> x in (id)(1)", ["e.g. id@<Int>"]),
-            ("(typfun a -> fun (x : a) -> x)(1)", ["e.g. e@<Int>"]),
+            ("let id : a -> a = fun x => x in (id)(1)", ["e.g. id@<Int>"]),
+            ("(typfun a => fun (x : a) => x)(1)", ["e.g. e@<Int>"]),
             /* a recursive call, and a use elsewhere */
             (
-              "let f : [a] -> Int = fun xs -> f(xs) in f([1])",
+              "let f : [a] -> Int = fun xs => f(xs) in f([1])",
               ["e.g. f@<Int>", "e.g. f@<a>"],
             ),
             /* a recursive call where the typfun renames the variable */
             (
-              "let f : poly a -> a -> a = typfun b -> fun x -> f(x) in 1",
+              "let f : poly a -> a -> a = typfun b => fun x => f(x) in 1",
               ["e.g. f@<b>"],
             ),
             /* a type function or module of the same name is no type variable */
             (
-              "type a(x) = [x] in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
+              "type a(x) = [x] in let id : poly a -> a -> a = typfun a => fun x => x in id(1)",
               ["e.g. id@<Int>"],
             ),
             (
-              "module a = { type T = Int } in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
+              "module a = { type T = Int } in let id : poly a -> a -> a = typfun a => fun x => x in id(1)",
               ["e.g. id@<Int>"],
             ),
             /* a `poly` that is not finished: a binder without a name takes a
@@ -2247,10 +2247,10 @@ let y : O.I.T = ? in y|},
             ),
             ("let k : poly ? -> Int = ? in k + 1", []),
             /* no type argument helps */
-            ("let id : a -> a = fun x -> x in let y : Int = id in y", []),
-            ("let f : Int -> Int = fun x -> x in let y : Int = f in y", []),
+            ("let id : a -> a = fun x => x in let y : Int = id in y", []),
+            ("let f : Int -> Int = fun x => x in let y : Int = f in y", []),
             (
-              "let f : a -> Int = fun x -> 1 in let g : poly a -> a -> a = f in g",
+              "let f : a -> Int = fun x => 1 in let g : poly a -> a -> a = f in g",
               [],
             ),
           ],
@@ -2268,7 +2268,7 @@ let y : O.I.T = ? in y|},
       "the errors of the programs with which the rule for names was agreed on",
       `Quick,
       () => {
-        let twice = "let twice : (poly a -> a -> a) -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in ";
+        let twice = "let twice : (poly a -> a -> a) -> (Int, Bool) = fun g => (g@<Int>(1), g@<Bool>(true)) in ";
         let f = def =>
           "let f : Int -> (poly a -> a -> a) = " ++ def ++ " in f(1)@<Int>(2)";
         has_error(twice ++ "twice(fun x => x + 1)");
@@ -2276,20 +2276,20 @@ let y : O.I.T = ? in y|},
           string,
           "a variable of the parameter's type belongs to the annotation",
           "poly a -> (a -> a) -> Int",
-          typ_of("let g : (a -> a) -> Int = fun h -> 1 in g"),
+          typ_of("let g : (a -> a) -> Int = fun h => 1 in g"),
         );
         /* The name of a `poly` further inside: the message says what to write. */
         List.iter(
           [
             twice ++ "twice(fun x => (x : a))",
-            f("fun n -> fun x -> (x : a)"),
+            f("fun n => fun x => (x : a)"),
           ],
           ~f=src =>
           check(
             list(string),
             src,
             [
-              "Type variable a is not bound; write typfun a -> ... to bind it",
+              "Type variable a is not bound; write typfun a => ... to bind it",
             ],
             messages(src),
           )
@@ -2298,14 +2298,14 @@ let y : O.I.T = ? in y|},
           list(string),
           "nothing left out",
           ["Type variable a is not bound"],
-          messages("fun (x : a) -> x"),
+          messages("fun (x : a) => x"),
         );
         check(
           list(string),
           "called otherwise",
           ["Type variable a is called b in this definition"],
           messages(
-            "let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in f",
+            "let f : poly a -> a -> a = typfun b => fun (x : a) => x in f",
           ),
         );
       },
@@ -2315,7 +2315,7 @@ let y : O.I.T = ? in y|},
       `Quick,
       () => {
         /* Without it, `a` is that of `go` (Evaluator.ImplicitQuantification). */
-        let src = {|let twice : (poly a -> a -> a) -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in let go : a -> (Int, Bool) = fun x -> twice(typfun a -> fun y -> let _ = (x : a) in y) in go@<String>("s")|};
+        let src = {|let twice : (poly a -> a -> a) -> (Int, Bool) = fun g => (g@<Int>(1), g@<Bool>(true)) in let go : a -> (Int, Bool) = fun x => twice(typfun a => fun y => let _ = (x : a) in y) in go@<String>("s")|};
         check(int, "errors", 1, List.length(messages(src)));
       },
     ),
@@ -2341,7 +2341,7 @@ let y : O.I.T = ? in y|},
           |> String.concat(~sep=" -> ");
         let src =
           Printf.sprintf(
-            "let f : %s -> Int -> Int = (%s + (let _ : [a%d] = [] in 1)); fun x -> x in f",
+            "let f : %s -> Int -> Int = (%s + (let _ : [a%d] = [] in 1)); fun x => x in f",
             polys,
             tree(10),
             k,
@@ -2365,45 +2365,45 @@ let y : O.I.T = ? in y|},
       () => {
         let programs = [
           (
-            "type a = (t = Int) in let f : poly a -> a -> a = let x : a.t = 1 in fun (y : a) -> let _ = x + 1 in y in f",
+            "type a = (t = Int) in let f : poly a -> a -> a = let x : a.t = 1 in fun (y : a) => let _ = x + 1 in y in f",
             ["Expected a tuple type, found type a"],
           ),
           (
-            "let a = { type T = Int } in let f : poly a -> a -> a = let x : a.T = 1 in fun (y : a) -> y in f",
+            "let a = { type T = Int } in let f : poly a -> a -> a = let x : a.T = 1 in fun (y : a) => y in f",
             ["Expected a tuple type, found type a"],
           ),
           (
-            "type a = Int in let f : poly a -> a -> a = typfun ? -> fun (x : a) -> (x : String) in f",
+            "type a = Int in let f : poly a -> a -> a = typfun ? => fun (x : a) => (x : String) in f",
             [
               "Expecting type poly a -> a -> a but got inconsistent type poly ? -> ? -> String",
             ],
           ),
           (
-            "type a = Int in let f : poly a, b -> a -> b -> a = typfun c -> fun (x : a) -> fun y -> x + 1 in f",
+            "type a = Int in let f : poly a, b -> a -> b -> a = typfun c => fun (x : a) => fun y => x + 1 in f",
             [
               "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly c -> ? -> ? -> Int",
               "Type variable a is called c in this definition",
             ],
           ),
           (
-            "type b = Int in let f : poly a, b -> a -> b -> a = typfun a -> fun x -> fun (y : b) -> (y : String) in f",
+            "type b = Int in let f : poly a, b -> a -> b -> a = typfun a => fun x => fun (y : b) => (y : String) in f",
             [
               "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly a -> ? -> ? -> String",
             ],
           ),
           (
-            "let f : poly a -> a -> a = typfun Int -> fun (x : a) -> x in f",
+            "let f : poly a -> a -> a = typfun Int => fun (x : a) => x in f",
             ["Can't shadow type Int"],
           ),
           (
-            "let p : (l = poly a -> a -> a, m = Int) = (l = fun (x : a) -> x, k = 1, m = 2) in p",
+            "let p : (l = poly a -> a -> a, m = Int) = (l = fun (x : a) => x, k = 1, m = 2) in p",
             [
               "Expecting a tuple of 2 elements but got 3 elements",
               "Unexpected label k; expecting labels l, m",
             ],
           ),
           (
-            "let p : (l = poly a -> a -> a, m = Int) = (l = fun (x : a) -> x, l = 1, m = 2) in p",
+            "let p : (l = poly a -> a -> a, m = Int) = (l = fun (x : a) => x, l = 1, m = 2) in p",
             ["Duplicate label"],
           ),
         ];
@@ -2422,9 +2422,9 @@ let y : O.I.T = ? in y|},
       List.iter(
         [
           /* the pattern of a filter */
-          {|let f : poly a -> a -> a = hide (? : a) in fun x -> x in f@<Int>(1)|},
+          {|let f : poly a -> a -> a = hide (? : a) in fun x => x in f@<Int>(1)|},
           /* a type whose name is not written yet */
-          {|let f : poly a -> a -> a = type ? = a in fun x -> x in f@<Int>(1)|},
+          {|let f : poly a -> a -> a = type ? = a in fun x => x in f@<Int>(1)|},
         ],
         ~f=src => {
           no_errors(src);
@@ -2440,16 +2440,16 @@ let y : O.I.T = ? in y|},
           "let f : poly a -> a -> a = typfun b => " ++ inner ++ " in f";
         List.iter(
           [
-            "type a = Int in fun (x : b) -> let y : a = 1 in x",
-            "fun (x : b) -> let id : poly a -> a -> a = fun (y : a) -> y in id@<b>(x)",
-            "module a = { type t = Int } in fun (x : b) -> let y : a.t = 1 in x",
+            "type a = Int in fun (x : b) => let y : a = 1 in x",
+            "fun (x : b) => let id : poly a -> a -> a = fun (y : a) => y in id@<b>(x)",
+            "module a = { type t = Int } in fun (x : b) => let y : a.t = 1 in x",
           ],
           ~f=inner =>
           no_errors(def(inner))
         );
         /* and is called otherwise again after that */
         let src =
-          def("fun (x : b) -> let y = (type a = Int in (1 : a)) in (x : a)");
+          def("fun (x : b) => let y = (type a = Int in (1 : a)) in (x : a)");
         check(
           list(string),
           src,

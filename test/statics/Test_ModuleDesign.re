@@ -159,7 +159,7 @@ let programs = [
   (
     "list",
     two ++ "[A, Other]",
-    "[(start=0, next=fun n:Int:Int -> n + 1, read=fun n:Int:Int -> n), (start=0, next=fun n:Int:Int -> n + 1, read=fun n:Int:Int -> n)]",
+    "[(start=0, next=fun n:Int:Int => n + 1, read=fun n:Int:Int => n), (start=0, next=fun n:Int:Int => n + 1, read=fun n:Int:Int => n)]",
   ),
   ("let of let", a ++ "let b = (let c = A in c) in\nA.read(b.start)", "0"),
   (
@@ -248,12 +248,12 @@ let wide =
   [
     (
       "wide var",
-      "let greet = fun (m : { let x : Int }) -> m.x in\nlet w = { let x = 1; let y = 2 } in\ngreet(w)",
+      "let greet = fun (m : { let x : Int }) => m.x in\nlet w = { let x = 1; let y = 2 } in\ngreet(w)",
       ["w: Expecting type Int but got inconsistent type (x=Int, y=Int)"],
     ),
     (
       "wide literal",
-      "let greet = fun (m : { let x : Int }) -> m.x in\ngreet({ let x = 1; let y = 2 })",
+      "let greet = fun (m : { let x : Int }) => m.x in\ngreet({ let x = 1; let y = 2 })",
       ["y: Unexpected label y; expecting label x"],
     ),
     (
@@ -373,11 +373,11 @@ let at_signatures = [
     shown: "(f=Int -> Int)",
     takes: ".f(1)",
     modules: [
-      (None, "right", "{ let f = fun m -> m + 1 }", Runs("2")),
+      (None, "right", "{ let f = fun m => m + 1 }", Runs("2")),
       (
         None,
         "a function with a body of the wrong type",
-        "{ let f = fun m -> \"x\" }",
+        "{ let f = fun m => \"x\" }",
         Errors([
           "\"x\": Expecting type Int but got inconsistent type String",
         ]),
@@ -869,7 +869,7 @@ let one_value =
   [
     ("module", "module M : S = { let x = 1 } in M.x"),
     ("let", "let m : S = { let x = 1 } in m.x"),
-    ("argument", "(fun (m : S) -> m.x)({ let x = 1 })"),
+    ("argument", "(fun (m : S) => m.x)({ let x = 1 })"),
   ]
   |> List.concat_map(~f=((name, program)) =>
        [
@@ -908,7 +908,7 @@ let module_for_a_value =
     ),
     (
       "argument",
-      "(fun (n : Int) -> n)({ let x = 1; let y = true })",
+      "(fun (n : Int) => n)({ let x = 1; let y = true })",
       [
         "{ let x = 1; let y = true }: Expecting type Int but got inconsistent type (x=Int, y=Bool)",
       ],
@@ -1114,7 +1114,7 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
     | List(ty) => "[" ++ value(types, ty) ++ "]"
     | Named(name) =>
       value(types, List.Assoc.find_exn(types, name, ~equal=String.equal))
-    | Implicit => "fun y -> y"
+    | Implicit => "fun y => y"
     };
   let item = ({ keyword, name, _ }, def) =>
     Some(keyword ++ " " ++ name ++ " = " ++ def);

@@ -164,7 +164,7 @@ let exercise : DerivationExercise.spec =
             \  let y = y - 3 in f(y)\n\
              end in\n\
              let $e1 = of_alfa_exp\n\
-            \  let f = fun z -> y * z in $e2\n\
+            \  let f = fun z => y * z in $e2\n\
              end in\n\
              let $e_example = of_alfa_exp\n\
             \  let y = 4 in $e1\n\
@@ -341,7 +341,7 @@ let exercise : DerivationExercise.spec =
                          Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                          -1)(pinned_stack())(indicated_call())(time())(seq \
                          0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
-                      backup_text = "fun z -> 4 * z \\=/ fun z -> 4 * z\n";
+                      backup_text = "fun z => 4 * z \\=/ fun z => 4 * z\n";
                     };
                   rule = Some E_Val;
                 },
@@ -386,7 +386,7 @@ let exercise : DerivationExercise.spec =
                                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                                -1)(pinned_stack())(indicated_call())(time())(seq \
                                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
-                            backup_text = "val fun z -> 4 * z end\n";
+                            backup_text = "val fun z => 4 * z end\n";
                           };
                         rule = Some V_Fun;
                       },
@@ -466,7 +466,7 @@ let exercise : DerivationExercise.spec =
                          -1)(pinned_stack())(indicated_call())(time())(seq \
                          0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text =
-                        "let y = 4 - 3 in (fun z -> 4 * z)(y) \\=/ 4\n";
+                        "let y = 4 - 3 in (fun z => 4 * z)(y) \\=/ 4\n";
                     };
                   rule = Some E_Let;
                 },
@@ -614,7 +614,7 @@ let exercise : DerivationExercise.spec =
                                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                                -1)(pinned_stack())(indicated_call())(time())(seq \
                                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
-                            backup_text = "(fun z -> 4 * z)(1) \\=/ 4\n";
+                            backup_text = "(fun z => 4 * z)(1) \\=/ 4\n";
                           };
                         rule = Some E_Ap;
                       },
@@ -748,7 +748,7 @@ let exercise : DerivationExercise.spec =
                          -1)(pinned_stack())(indicated_call())(time())(seq \
                          0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text =
-                        "let f = fun z -> 4 * z in let y = 4 - 3 in f(y) \\=/ 4\n";
+                        "let f = fun z => 4 * z in let y = 4 - 3 in f(y) \\=/ 4\n";
                     };
                   rule = Some E_Let;
                 },

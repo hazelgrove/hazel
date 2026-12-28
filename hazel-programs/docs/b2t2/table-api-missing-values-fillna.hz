@@ -23,18 +23,18 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 let fillna =
-  fun (t1 : [?], c : String, v) ->
+  fun (t1 : [?], c : String, v) =>
     let rows = map(t1, to_lvs) in
     let mapped =
       map(
         rows,
-        fun entries ->
+        fun entries =>
           from_lvs(
-            filter(entries, fun e -> e.label != c)
+            filter(entries, fun e => e.label != c)
             @ [
               case option_bind(
-                find_opt(entries, fun e -> e.label == c),
-                fun x -> x.value
+                find_opt(entries, fun e => e.label == c),
+                fun x => x.value
               )
               | None => (label= c, value= v)
               | Some(v) => (label= c, value= v)
@@ -57,7 +57,7 @@ test
 test
   map(
     studentsMissing,
-    fun (r : StudentMissing) ->
+    fun (r : StudentMissing) =>
       r
       ... (
         favorite_color=

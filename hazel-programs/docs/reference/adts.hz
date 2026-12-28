@@ -103,13 +103,13 @@ in
 # Since Void has no inhabitants, an eliminator on a Void value can #
 # return any type -- here, any Result -- without ever producing one. #
 let absurd: Void -> Result =
-  fun v -> case v end
+  fun v => case v end
 in
 
 # Since Void has no inhabitants, any complete expression of type Void #
 # must fail to terminate -- there is no Void value to produce. #
 let diverge: () -> Void =
-  fun () -> diverge()
+  fun () => diverge()
 in
 
 # Evaluation by substitution #
@@ -148,7 +148,7 @@ test res4 == Ok(Lam("bro", Var("bro"))) end;
 type Pair(a) = (a, a) in
 type Fn(a, b) = a -> b in
 let p : Pair(Int) = (1, 2) in
-let pos : Fn(Int, Bool) = fun n -> n > 0 in
+let pos : Fn(Int, Bool) = fun n => n > 0 in
 
 # 2. A parameterized ADT's constructors work at any type arguments; #
 # the expected type picks them, and payloads are checked against them #
@@ -257,7 +257,7 @@ let d : IntRes(String) = Done(3) in
 # poly a -> T is the type of polymorphic values (typfun), instantiated #
 # in expressions: e@<Int> (see Polymorphism): #
 let swap : poly a -> Pair(a) -> Pair(a) =
-  typfun a -> fun (x, y) -> (y, x) in
+  typfun a => fun (x, y) => (y, x) in
 test swap@<Int>(p) == (2, 1) end;
 
 # 17. Constructors are polymorphic values: Some : poly a -> a -> Option(a). #

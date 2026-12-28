@@ -82,7 +82,7 @@ map : ([T], T -> U) -> [U]
 ```
 Apply a function to each element:
 ```hazel
-map([1, 2, 3], fun x -> x + 1)
+map([1, 2, 3], fun x => x + 1)
 ```
 
 
@@ -121,7 +121,7 @@ let gradebook : [GradebookEntry]  =
     (student_id=5, term="2024FA", quiz1=4., quiz2=3., midterm=60., final=65.)])
 in
 
-let tidy_term = fun (gradebook: [GradebookEntry]) ->
+let tidy_term = fun (gradebook: [GradebookEntry]) =>
   gradebook
 in
 
@@ -138,9 +138,9 @@ let gradebook : [GradebookEntry]  =
     (student_id=5, term="2024FA", quiz1=4., quiz2=3., midterm=60., final=65.)])
 in
 
-let tidy_term = fun (gradebook: [GradebookEntry]) ->
+let tidy_term = fun (gradebook: [GradebookEntry]) =>
   gradebook
-  |> map(_, fun r ->
+  |> map(_, fun r =>
     let semester =
       case string_sub(r.term, 4, 2)
       | "FA" => Fall

@@ -36,22 +36,22 @@ let tests = (
     evaluates_to(
       "a poly over a labeled tuple",
       "true",
-      "let f : poly t -> (a=t, b=Int) -> t = typfun t -> fun (a=x, b=y) -> x in f@<Bool>((b=1, a=true))",
+      "let f : poly t -> (a=t, b=Int) -> t = typfun t => fun (a=x, b=y) => x in f@<Bool>((b=1, a=true))",
     ),
     evaluates_to(
       "a poly cast to another, through ?, at a labeled tuple",
       "3",
-      "let f : poly t -> (a=t, b=Int) -> t = typfun t -> fun r -> r.a in let g : ? = f in let h : poly u -> (a=u, b=Int) -> u = g in h@<(x=Int)>((a=(x=3), b=1)).x",
+      "let f : poly t -> (a=t, b=Int) -> t = typfun t => fun r => r.a in let g : ? = f in let h : poly u -> (a=u, b=Int) -> u = g in h@<(x=Int)>((a=(x=3), b=1)).x",
     ),
     evaluates_to(
       "a value is lifted into the one label a poly asks for",
       "5",
-      "let f : poly t -> (a=t) -> t = typfun t -> fun r -> r.a in f@<Int>(5)",
+      "let f : poly t -> (a=t) -> t = typfun t => fun r => r.a in f@<Int>(5)",
     ),
     evaluates_to(
       "a value and a pattern are lifted into a family of one label",
       "3",
-      "type F(t) = (x=t) in let f : F(Int) -> Int = fun n -> n.x in let g : F(Int) -> Int = fun (x=n) -> f(n) in g(3)",
+      "type F(t) = (x=t) in let f : F(Int) -> Int = fun n => n.x in let g : F(Int) -> Int = fun (x=n) => f(n) in g(3)",
     ),
     evaluates_to(
       "a recursive family of one label, from argument to argument through ?",
@@ -82,12 +82,12 @@ let tests = (
     evaluates_to(
       "the rest of a partial application keeps the labels of an argument",
       "1",
-      "type P(s, t) = (a=s, b=t) in let f : P(Int, Bool) -> Int = fun (a=x, b=y) -> x in f(b=_, a=_)(a=1, b=true)",
+      "type P(s, t) = (a=s, b=t) in let f : P(Int, Bool) -> Int = fun (a=x, b=y) => x in f(b=_, a=_)(a=1, b=true)",
     ),
     evaluates_to(
       "and those of a poly",
       "(x=1)",
-      "let f = typfun t -> fun (a=x : t, b=y : Int) -> x in f@<(x=Int)>(_, 2)(a=(x=1))",
+      "let f = typfun t => fun (a=x : t, b=y : Int) => x in f@<(x=Int)>(_, 2)(a=(x=1))",
     ),
     evaluates_to(
       "a constructor is lifted into a tuple of one label, through ?",

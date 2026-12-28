@@ -104,7 +104,7 @@ let tests = (
     case("fold over holes", "^^fold(? + ?)", hidden(["?", "?"])),
     case(
       "pattern under a fold",
-      "^^fold(fun (a, b) -> a)",
+      "^^fold(fun (a, b) => a)",
       hidden(["a", "a", "b"]),
     ),
     case(

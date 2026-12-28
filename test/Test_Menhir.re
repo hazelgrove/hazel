@@ -603,8 +603,8 @@ let label_tests =
       {|A(a=1)|},
       {|let (_, _=x) = (1, 2) in x|},
       {|let (?=x) = 1 in x|},
-      {|fun _=x -> x|},
-      {|fun ?=x, y -> x|},
+      {|fun _=x => x|},
+      {|fun ?=x, y => x|},
       {|case x | A(a=p) => p | A(_=p) => p | A(?=p) => p end|},
       {|case x | a=p => p | _=p => p end|},
       {|case x | a=p, b=q => p end|},
@@ -615,9 +615,9 @@ let label_tests =
       {|type P(T) = (a=T) in let x : P(?=Int) = (?=1) in x|},
       {|module M = { type P(T) = (a=T) } in let x : M.P(b=Int) = 1 in x|},
       {|let x : (abs T -> (a=T))(b=Int) = 1 in x|},
-      {|type P(T) = (a=T) in fun x : P(b=Int) -> x|},
-      {|type P(T) = (a=T) in fun x : P(_=Int) -> x|},
-      {|fun x : (b=Int) -> x|},
+      {|type P(T) = (a=T) in fun x : P(b=Int) => x|},
+      {|type P(T) = (a=T) in fun x : P(_=Int) => x|},
+      {|fun x : (b=Int) => x|},
     ],
     ~f=source =>
     menhir_maketerm_equivalent_test("Labels: " ++ source, source)
@@ -636,7 +636,7 @@ let label_tests =
     gives_up_on_each_test(
       ~parse_error=true,
       "A comma after the only type argument of an ascription",
-      ["fun x : Id(Int,) -> x"],
+      ["fun x : Id(Int,) => x"],
     ),
     gives_up_on_each_test(
       ~parse_error=true,
@@ -646,12 +646,12 @@ let label_tests =
     gives_up_on_each_test(
       ~parse_error=true,
       "A comma after the only element of a pattern",
-      ["fun (x,) -> x"],
+      ["fun (x,) => x"],
     ),
     gives_up_on_each_test(
       ~parse_error=true,
       "A comma after the only element of a type",
-      ["fun x : (Int,) -> x"],
+      ["fun x : (Int,) => x"],
     ),
     gives_up_on_each_test(
       ~parse_error=true,
@@ -711,7 +711,7 @@ let label_tests =
     ),
     menhir_maketerm_equivalent_test(
       "Type-position keywords as labeled pattern and function param",
-      {|let (abs = x, poly = y) = (abs = 1, poly = 2) in let f = fun (rec = z) -> x + y + z in f(rec = 3)|},
+      {|let (abs = x, poly = y) = (abs = 1, poly = 2) in let f = fun (rec = z) => x + y + z in f(rec = 3)|},
     ),
     menhir_maketerm_equivalent_test(
       "Calling unbound abs parses on Menhir fast path",
@@ -910,7 +910,7 @@ let label_tests =
           );
         let temp = Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp());
         alco_check(
-          "fun (a ⧖ b = x, y) -> ? : (A ⧖ B = Int, Int)",
+          "fun (a ⧖ b = x, y) => ? : (A ⧖ B = Int, Int)",
           temp(exp),
           temp(Conversion.Exp.(of_menhir_ast(of_core(exp)))),
         );
@@ -1005,7 +1005,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
         full_parser_test(
           "Fun",
           fn(Pat.var("x"), var("x"), None, None),
-          "fun x -> x",
+          "fun x => x",
         ),
         full_parser_test(
           "String Literal",
@@ -1036,7 +1036,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
         full_parser_test(
           "typfun (value-level type abstraction)",
           typ_fun(TPat.var("a"), var("x"), None),
-          "typfun a -> x",
+          "typfun a => x",
         ),
         /* Type-level type function: `abs a -> body` builds a
            `TypAbs(a, body)` and is the prefix-binder spelling of
@@ -1417,7 +1417,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             None,
             None,
           ),
-          "fun (b : ? -> ?) -> ?",
+          "fun (b : ? -> ?) => ?",
         ),
         full_parser_test(
           "multiargument function",
@@ -1456,7 +1456,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
            Equivalence against MakeTerm is the contract that matters. */
         menhir_maketerm_equivalent_test(
           "multi-param fun",
-          "fun a, b -> a + b",
+          "fun a, b => a + b",
         ),
         /* An application pattern's one labeled argument, written as the
            printer writes it: in the application's parentheses. */
@@ -1470,12 +1470,12 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         menhir_maketerm_equivalent_test(
           "fun parameter applied to a labeled argument",
-          "fun f(y=z) -> z",
+          "fun f(y=z) => z",
         ),
         menhir_maketerm_equivalent_test("projection from `_`", "_.a"),
         menhir_maketerm_equivalent_test(
           "any atomic type after a fun parameter",
-          "fun x : Void, y : ^o^, z : `a`, w : _ -> 1",
+          "fun x : Void, y : ^o^, z : `a`, w : _ => 1",
         ),
         gives_up_on_each_test(
           "a list type ending in a comma",
@@ -1533,7 +1533,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "x : A -> B@<C>",
             "x : A : B(1)",
             "1 + x : A(1)",
-            "fun y -> x : A(1)",
+            "fun y => x : A(1)",
           ],
         ),
         gives_up_on_each_test(
@@ -1551,7 +1551,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "x : poly t -> t |> y",
             "let x : rec t -> t :: y = 1 in 2",
             "let x : + A :: y = 1 in 2",
-            "fun x : poly t -> t :: y -> 2",
+            "fun x : poly t -> t :: y => 2",
             "module M : poly t -> t : A = 1 in 2",
           ],
         ),
@@ -1582,7 +1582,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
           [
             "x : A ⧖ y ⧖ (x)",
             "let x : ^o^ ⧖ 1 ⧖ y = 1 in x",
-            "fun x : ^o^ ⧖ 1 ⧖ y -> x",
+            "fun x : ^o^ ⧖ 1 ⧖ y => x",
           ],
         ),
         gives_up_on_each_test(
@@ -1594,7 +1594,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "let x : A + ^o^ ⧖ C = 1 in 2",
             "let x : rec t -> ^o^ ⧖ C = 1 in 2",
             "case 1 | x : ^o^ ⧖ C => 2 end",
-            "fun x : ^o^ ⧖ C -> 1",
+            "fun x : ^o^ ⧖ C => 1",
             "module M : ^o^ ⧖ C = 1 in 2",
             "{ type t = ^o^ ⧖ C }",
             "x : rec t -> ^o^ ⧖ C",
@@ -1616,7 +1616,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "let x : A -> (^o^) -> C = 1 in 2",
             "let x : A + ^o^ = 1 in 2",
             "let x : ^o^ :: y = 1 in 2",
-            "fun x : ^o^ -> 1",
+            "fun x : ^o^ => 1",
             "module M : (^o^) -> C = 1 in 2",
             "{ type t = (^o^) + C }",
           ],
@@ -1704,20 +1704,20 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "x : M.T(y).z",
             "let x : Int(y) = 1 in 2",
             "case 1 | x : Int(y) => 2 end",
-            "fun (x : Int(y, z)) -> 2",
-            "fun x : T(y) -> 1",
-            "fun x : M.T(y)(z) -> 1",
+            "fun (x : Int(y, z)) => 2",
+            "fun x : T(y) => 1",
+            "fun x : M.T(y)(z) => 1",
             "type t = + A(Int) -> B in 1",
             "type t = A(Int, _) + b(Int) + (A)(Int) in 1",
           ],
         ),
         gives_up_on_each_test(
           "`()` after a fun parameter's bare ascription",
-          ["fun x : T() -> 1"],
+          ["fun x : T() => 1"],
         ),
         menhir_maketerm_equivalent_test(
           "fun parameter applied to several arguments",
-          "fun P(x, y) :: t, Q(a=b, _=c)(d) : T -> x",
+          "fun P(x, y) :: t, Q(a=b, _=c)(d) : T => x",
         ),
         menhir_maketerm_equivalent_test(
           "a labeled bare tuple at a let",
@@ -1731,41 +1731,41 @@ let (parse_cases, agreement_cases, read_back_cases) =
            funPat level, which had no ascription production). */
         menhir_maketerm_equivalent_test(
           "ascribed unit fun param",
-          "fun () : () -> 1",
+          "fun () : () => 1",
         ),
         menhir_maketerm_equivalent_test(
           "ascribed unit fun param, parenthesized type",
-          "fun () : (()) -> 2",
+          "fun () : (()) => 2",
         ),
         agrees_on_each_test(
           "a lone labeled fun parameter",
           [
-            "fun a=x -> x",
-            "fun a=x : Int -> x",
-            "fun a=P(b=x) :: y -> x",
-            "fix a=x -> x",
+            "fun a=x => x",
+            "fun a=x : Int => x",
+            "fun a=P(b=x) :: y => x",
+            "fix a=x => x",
             "forall a=x -> x",
           ],
         ),
         menhir_maketerm_equivalent_test(
           "multi-param fun three",
-          "fun nodes, x, y -> nodes + x + y",
+          "fun nodes, x, y => nodes + x + y",
         ),
         menhir_maketerm_equivalent_test(
           "fun with tuple ascription",
-          "fun (m, a) : (Int, Bool) -> m",
+          "fun (m, a) : (Int, Bool) => m",
         ),
         menhir_maketerm_equivalent_test(
           "fun with bare ascription",
-          "fun a : Int -> a",
+          "fun a : Int => a",
         ),
         menhir_maketerm_equivalent_test(
           "fun with parenthesized arrow ascription",
-          "fun f : (Int -> Int) -> f(1)",
+          "fun f : (Int -> Int) => f(1)",
         ),
         menhir_maketerm_equivalent_test(
           "multi-param fun with ascription",
-          "fun a, b : (Int, Int) -> a",
+          "fun a, b : (Int, Int) => a",
         ),
         test_case(
           "Type extension next to an arrow or another extension",
@@ -1855,11 +1855,11 @@ let (parse_cases, agreement_cases, read_back_cases) =
            cons-chain one; the comma-element one fell out of the general fix) */
         menhir_maketerm_equivalent_test(
           "Unit as fun comma-element (first)",
-          "fun (), x -> x",
+          "fun (), x => x",
         ),
         menhir_maketerm_equivalent_test(
           "Unit as fun comma-element (last)",
-          "fun x, () -> x",
+          "fun x, () => x",
         ),
         menhir_maketerm_equivalent_test(
           "Unit constructor argument pattern",
@@ -1867,28 +1867,28 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         menhir_maketerm_equivalent_test(
           "Unit as fun cons-pattern tail",
-          "fun x :: () -> 1",
+          "fun x :: () => 1",
         ),
         menhir_maketerm_equivalent_test(
           "Unit as fun cons-pattern head",
-          "fun () :: y -> 1",
+          "fun () :: y => 1",
         ),
         menhir_maketerm_equivalent_test(
           "Unit cons unit fun parameter",
-          "fun () :: () -> 1",
+          "fun () :: () => 1",
         ),
         menhir_maketerm_equivalent_test(
           "Hole cons unit fun parameter (fuzz counterexample)",
-          "fun ?:: () -> case 6.904152 end",
+          "fun ?:: () => case 6.904152 end",
         ),
         menhir_maketerm_equivalent_test(
           "Unit mid cons chain",
-          "fun x :: () :: y -> 1",
+          "fun x :: () :: y => 1",
         ),
         /* Ascription binds to the cons element in both parsers. */
         menhir_maketerm_equivalent_test(
           "Ascribed cons-chain parameter (element vs chain binding)",
-          "fun x :: y : [T] -> 1",
+          "fun x :: y : [T] => 1",
         ),
         menhir_maketerm_equivalent_test(
           "all base types parse (incl. SInt/Nat)",
@@ -1909,7 +1909,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         menhir_maketerm_equivalent_test(
           "Pattern with type ascription",
-          "fun (b : Bool) -> b",
+          "fun (b : Bool) => b",
         ),
         menhir_maketerm_equivalent_test(
           "partial sum type",
@@ -1917,7 +1917,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         menhir_maketerm_equivalent_test(
           "Function with type variable",
-          "fun (x : a) -> x",
+          "fun (x : a) => x",
         ),
         menhir_maketerm_equivalent_test(
           "Sequence addition precedence",
@@ -1931,15 +1931,15 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "Negation precedence with multiplication",
           "-num*1",
         ),
-        negative_pattern_test("fun -5 -> 1"),
-        negative_pattern_test("fun -5:Int -> 1"),
-        negative_pattern_test("fun (-5):Int -> 1"),
-        negative_pattern_test("fun (-5):(Int) -> 1"),
-        negative_pattern_test("fun -0.:Float -> 1"),
-        negative_pattern_test("fun (-0.):(Float) -> 1"),
-        negative_pattern_test("fun (-5)(x) -> 1"),
-        negative_pattern_test("fun (-0)(x) -> 1"),
-        negative_pattern_test("fun 0(x) -> 1"),
+        negative_pattern_test("fun -5 => 1"),
+        negative_pattern_test("fun -5:Int => 1"),
+        negative_pattern_test("fun (-5):Int => 1"),
+        negative_pattern_test("fun (-5):(Int) => 1"),
+        negative_pattern_test("fun -0.:Float => 1"),
+        negative_pattern_test("fun (-0.):(Float) => 1"),
+        negative_pattern_test("fun (-5)(x) => 1"),
+        negative_pattern_test("fun (-0)(x) => 1"),
+        negative_pattern_test("fun 0(x) => 1"),
         negative_pattern_test("let (-5, - 1) = 1 in 2"),
         negative_pattern_test("case [1] | -1 :: x => 1 | [-2, -0] => 2 end"),
         negative_pattern_test("case 1. | -0. => 1 | C(-2.5) => 2 end"),
@@ -1947,11 +1947,11 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "A minus before an applied pattern is no literal", `Quick, () =>
           List.iter(
             [
-              "fun -5(x) -> 1",
-              "fun -0(x) -> 1",
-              "fun -0() -> 1",
-              "fun -0(x,y) -> 1",
-              "fun -0.() -> 1",
+              "fun -5(x) => 1",
+              "fun -0(x) => 1",
+              "fun -0() => 1",
+              "fun -0(x,y) => 1",
+              "fun -0.() => 1",
               "case 1 | x :: -5(y, z) => 1 end",
             ],
             ~f=text =>
@@ -2031,32 +2031,32 @@ let tuple : (Int, Bool, (Bool, Int)) =
 let (a, b, (c, d)) = tuple in
 
 let y : (Int, Int, Int) -> Int =
-fun (m, x, b) -> m * x + b in
+fun (m, x, b) => m * x + b in
 
 let double_recursively : Int -> Int =
-  fun n ->
+  fun n =>
     if n == 0
     then 0
     else double_recursively(n - 1) + 2
 in
 
 let (even : Int -> Bool, odd : Int -> Bool) =
-  (fun n -> if n == 0 then true else odd(n - 1),
-  fun n -> if n == 0 then false else even(n - 1))
+  (fun n => if n == 0 then true else odd(n - 1),
+  fun n => if n == 0 then false else even(n - 1))
 in
 
 let empty_list : [Int] = [] in
 let non_empty_list : [Int] = 1::2::3::[] in
 let list_literals : [Int] = [1, 2, 3] in
 let length : [Int] -> Int =
-  fun xs ->
+  fun xs =>
     case xs
       | [] => 0
       | hd::tl => 1 + length(tl)
     end
 in
 let has_at_least_two_elements : [Int] -> Bool =
-  fun xs ->
+  fun xs =>
     case xs
       | [] => false
       | hd::[] => false
@@ -2069,7 +2069,7 @@ type Exp =
   + Lam(String, Exp)
 + Ap(Exp, Exp) in
 let exp_equal: (Exp, Exp) -> Bool =
-  fun es ->
+  fun es =>
     case es
       | (Var(x), Var(y)) => x== y
       | (Lam((x1, e1)), Lam((x2, e2))) => x1== x2 && exp_equal(e1, e2)
@@ -2079,16 +2079,16 @@ let exp_equal: (Exp, Exp) -> Bool =
 in
 
 let poly_id: (poly a -> (a -> a)) =
-  (typfun a -> (fun (x : a) -> x))
+  (typfun a => (fun (x : a) => x))
 in
 let apply_both:
 poly a -> poly b -> (poly c -> c -> c) -> ((a, b) -> (a, b)) =
-  typfun a -> typfun b ->
-    fun (f : poly c -> (c -> c)) ->
-      fun ((x, y) : (a, b)) -> (f@<a>(x), f@<b>(y))
+  typfun a => typfun b =>
+    fun (f : poly c -> (c -> c)) =>
+      fun ((x, y) : (a, b)) => (f@<a>(x), f@<b>(y))
 in
 let list_length: poly a -> ([a] -> Int) =
-  typfun a -> fun (l : [a]) ->
+  typfun a => fun (l : [a]) =>
     case l
       | [] => 0
       | hd::tl => 1 + list_length@<a>(tl)
@@ -2144,16 +2144,16 @@ let [_] = (if true then 1 else 1.) in
 (?)(if true then 1 else 1.);
 1(if true then 1 else 1.);
 (1)(if true then 1 else 1.);
-(fun ? -> ?)(if true then 1 else 1.);
-(fun _ -> ?)(if true then 1 else 1.);
-(fun (_: ?) -> ?)(if true then 1 else 1.);
-(fun (_: Int) -> ?)(if true then 1 else 1.);
+(fun ? => ?)(if true then 1 else 1.);
+(fun _ => ?)(if true then 1 else 1.);
+(fun (_: ?) => ?)(if true then 1 else 1.);
+(fun (_: Int) => ?)(if true then 1 else 1.);
 
-let _ = fun x -> if true then 1 else 1. in
-let _: ? = fun x -> if true then 1 else 1. in
-let _: ? -> ?  = fun x -> if true then 1 else 1. in
-let _: ? -> Int = fun x -> if true then 1 else 1. in
-let _: ? -> [?] = fun x -> if true then 1 else 1. in
+let _ = fun x => if true then 1 else 1. in
+let _: ? = fun x => if true then 1 else 1. in
+let _: ? -> ?  = fun x => if true then 1 else 1. in
+let _: ? -> Int = fun x => if true then 1 else 1. in
+let _: ? -> [?] = fun x => if true then 1 else 1. in
 
 (?)::[(if true then 1 else 1.)];
 1::[(if true then 1 else 1.)];
@@ -2181,7 +2181,7 @@ type Exp =
   + Ap(Exp, Exp) in
 
 let exp_equal: (Exp, Exp) -> Bool =
-  fun es ->
+  fun es =>
     case es
       | (Var(x), Var(y)) => x== y
       | (Lam((x1, e1)), Lam((x2, e2))) => x1== x2 && exp_equal(e1, e2)
@@ -2189,7 +2189,7 @@ let exp_equal: (Exp, Exp) -> Bool =
       | _ => false end in
 
 let subst: (Exp, String, Exp) -> Exp=
-  fun (v, name, f) ->
+  fun (v, name, f) =>
     case f
       | Var(n) =>
         (if n== name then v else f)
@@ -2204,14 +2204,14 @@ type Result =
 in
 
 let result_equal: (Result, Result) -> Bool =
-  fun rs ->
+  fun rs =>
     case rs
       | (Ok(e1), Ok(e2)) => exp_equal(e1, e2)
       | (Error(e1), Error(e2)) => e1== e2
 | _ => false end in
 
 let go: Exp -> Result =
-  fun f ->
+  fun f =>
     case f
       | Var(n) => Error("Free Variable")
       | Lam((x, body)) => Ok(Lam(x, body))
@@ -2244,17 +2244,17 @@ Ok(Lam("bro", Var("bro")))) end
           // Variable names are renamed due to lexing overtaking e, t, p, and tp
           ~speed_level=`Slow,
           "Altered Documentation Buffer: Polymorphism",
-          {|let id = typfun A -> (fun (x : A) -> x) in
+          {|let id = typfun A => (fun (x : A) => x) in
 let ex1 = id@<Int>(1) in
 let const : poly A -> (poly B -> (A -> B -> A)) =
-typfun A -> (typfun B -> (fun x -> fun y -> x)) in
+typfun A => (typfun B => (fun x => fun y => x)) in
 let ex2 = const@<Int>@<String>(2)("Hello World") in
 let apply_both : poly A -> poly B -> (poly D -> D -> D) -> (A , B) -> (A , B) =
-typfun A -> typfun B -> fun f -> fun (x, y) -> (f@<A>(x), f@<B>(y)) in
+typfun A => typfun B => fun f => fun (x, y) => (f@<A>(x), f@<B>(y)) in
 let ex3 = apply_both@<Int>@<String>(id)(3, "Hello World") in
-let emptylist : poly A -> [A] = typfun A -> [] in
+let emptylist : poly A -> [A] = typfun A => [] in
 let map : poly A -> poly B -> (A -> B) -> ([A] -> [B]) =
-  typfun A -> typfun B -> fun (f : (A -> B)) -> fun (l : [A]) ->
+  typfun A => typfun B => fun (f : (A -> B)) => fun (l : [A]) =>
     case l
       | (h :: a) => f(h) :: map@<A>@<B>(f)(a)
       | _ => emptylist@<B>
@@ -2264,7 +2264,7 @@ type MyList = rec A -> (+Nil + Cons(Int, A)) in
 let x : MyList = Cons(1, Cons(2, Cons(3, Nil))) in
 type MyList2 = +Nil + Cons(Int, MyList2) in
 type Broken = Int -> (+HasInt(Int) + HasMore(Int, Broken)) in
-let list_of_mylist : (MyList -> [Int]) = fun (myl : MyList) ->
+let list_of_mylist : (MyList -> [Int]) = fun (myl : MyList) =>
   case myl
     | Nil => []
     | Cons((h, a)) => h :: list_of_mylist(a)
@@ -2287,7 +2287,7 @@ let ex5 = list_of_mylist(x) in
         ),
         menhir_maketerm_equivalent_test(
           "Sum in product in typeap",
-          {|((fun _ -> b)) @< [(+ Kfgii, Float)] >|},
+          {|((fun _ => b)) @< [(+ Kfgii, Float)] >|},
         ),
         menhir_maketerm_equivalent_test(
           "Non-unique constructors currently throws in equality",
@@ -2412,7 +2412,7 @@ let ex5 = list_of_mylist(x) in
         ),
         menhir_maketerm_equivalent_test(
           "Module binder ascribed an arrow",
-          {|{ module F : Int -> Int = fun x -> x }|},
+          {|{ module F : Int -> Int = fun x => x }|},
         ),
         /* A second `:` in mpat binds tighter than leading `+`, `poly`, `rec`,
            bare `+` sums, and `⧖` in the editor; Menhir rejects those before
@@ -2566,15 +2566,15 @@ let ex5 = list_of_mylist(x) in
         ),
         menhir_maketerm_equivalent_test(
           "Void in a fun parameter's annotation",
-          "fun x : Void -> x",
+          "fun x : Void => x",
         ),
         menhir_maketerm_equivalent_test(
           "Unknown in a fun parameter's annotation",
-          "fun x : Unknown -> x",
+          "fun x : Unknown => x",
         ),
         menhir_maketerm_equivalent_test(
           "Internal in a fun parameter's annotation",
-          "fun x : Internal -> x",
+          "fun x : Internal => x",
         ),
         full_parser_test(
           "Module item binder with ascription",
@@ -2637,7 +2637,7 @@ let ex5 = list_of_mylist(x) in
         /* Literal patterns bound by a module or signature let. */
         menhir_maketerm_equivalent_test(
           "A constructor's name as a label",
-          "((A=1): (B=Int), fun (A=x) -> x)",
+          "((A=1): (B=Int), fun (A=x) => x)",
         ),
         menhir_maketerm_equivalent_test(
           "Module ModLet with string atom pattern",
@@ -3240,7 +3240,7 @@ let shrink_and_convert_group = {
         List.iter(
           [
             "type ALFAExp(a) = a in 1",
-            "typfun ALFAExp -> 1",
+            "typfun ALFAExp => 1",
             "? : ALFAExp(Int)",
             "type t = + A(ALFAExp) in 1",
             "case ALFAExp(1) | ALFAExp(x) => x end",
@@ -3795,7 +3795,7 @@ let found_agreement = [
   ),
   menhir_maketerm_equivalent_test(
     "Quoted label as fix binder",
-    {|fix `a` -> (())|},
+    {|fix `a` => (())|},
   ),
   menhir_maketerm_equivalent_test(
     "Quoted label as forall binder",
@@ -3808,7 +3808,7 @@ let found_agreement = [
   /* Both parsers keep an invalid token on its own as a module item. */
   menhir_maketerm_equivalent_test(
     "Face invalid mod item o^o under Dot",
-    {|typfun z -> ({ o^o }).B|},
+    {|typfun z => ({ o^o }).B|},
   ),
   /* `case … end` has no Mod mold, so inside `{ }` its `| =>` carries the
      Any fallback mold until remolding revisits it. */
@@ -3864,7 +3864,7 @@ let found_agreement = [
   /* Nested singleton tuple patterns `(_=(_=p))` agree in both parsers. */
   menhir_maketerm_equivalent_test(
     "Nested singleton tuple pattern in fun",
-    {|fun (_=(_=?)) -> 1|},
+    {|fun (_=(_=?)) => 1|},
   ),
   menhir_maketerm_equivalent_test(
     "Nested singleton tuple pattern in case rule",
@@ -3886,7 +3886,7 @@ let found_agreement = [
   ),
   menhir_maketerm_equivalent_test(
     "case nested in a module item is fine",
-    {|{ fun x -> case x | _ => 1 end }|},
+    {|{ fun x => case x | _ => 1 end }|},
   ),
   menhir_maketerm_equivalent_test("Parenthesized deferral in ap", {|f((_))|}),
   menhir_maketerm_equivalent_test(
@@ -3937,7 +3937,7 @@ let found_agreement = [
   ),
   menhir_maketerm_equivalent_test(
     "List type of a tuple as a fun parameter's ascription",
-    {|fun x : [Int, b=String] -> x|},
+    {|fun x : [Int, b=String] => x|},
   ),
   /* A number starts with a digit in both parsers, so `_.a` is a projection
      from `_` rather than one token. */
@@ -3990,11 +3990,11 @@ let found_agreement = [
   ),
   menhir_maketerm_equivalent_test(
     "Fun binder ascribed to an underscore-labeled singleton type",
-    {|fun x:(_=Int) -> x|},
+    {|fun x:(_=Int) => x|},
   ),
   menhir_maketerm_equivalent_test(
     "Fix binder ascribed to a labeled singleton type",
-    {|fix f:(a=Int) -> f|},
+    {|fix f:(a=Int) => f|},
   ),
   /* A binder type's body takes in `...`, which binds tighter than the
      binder. The printer parenthesizes it, so only hand-written text has it

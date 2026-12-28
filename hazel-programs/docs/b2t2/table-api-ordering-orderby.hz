@@ -26,13 +26,13 @@ let ensures = [
 # order_by is benchmark-style higher-order: B2T2 itself passes each sort key as #
 # a getKey function paired with a comparator. It uses only `.` projection. #
 let order_by =
-  typfun row ->
+  typfun row =>
     fun (
       t1 : [row],
       comparators : [(get_key= row -> ?, comparator= ? -> Ord)]
-    ) ->
+    ) =>
       let compare =
-        fun (a, b, comparators) ->
+        fun (a, b, comparators) =>
           case comparators
           | [] => Eq
           | (hd::tl) =>
@@ -44,22 +44,22 @@ let order_by =
       sort(compare(_,_,comparators), t1) : [row] in
 test
   let average =
-    fun ns -> fold_left(ns, int_plus, 0) / length(ns) in
+    fun ns => fold_left(ns, int_plus, 0) / length(ns) in
   let midtermAndFinal =
-    fun (r : GradebookEntry) -> [r.midterm, r.final] in
-  let comp_int = fun a, b -> if a > b then Gt else Lt in
+    fun (r : GradebookEntry) => [r.midterm, r.final] in
+  let comp_int = fun a, b => if a > b then Gt else Lt in
   let desc =
-    fun f ->
-      fun (a, b) ->
+    fun f =>
+      fun (a, b) =>
         case f(a, b)
         | Eq => Eq
         | Gt => Lt
         | Lt => Gt
         end in
   let compare_grade =
-    fun (g1, g2) -> comp_int(average(g1), average(g2)) in
+    fun (g1, g2) => comp_int(average(g1), average(g2)) in
   let name_length =
-    fun (r : GradebookEntry) -> string_length(r.name) in
+    fun (r : GradebookEntry) => string_length(r.name) in
   order_by@<GradebookEntry>(
     gradebook,
     [

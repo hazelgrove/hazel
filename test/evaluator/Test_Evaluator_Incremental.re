@@ -375,7 +375,7 @@ let test_reuses_root_without_descending = () => {
 let test_reuses_after_a_miss = () => {
   let exp =
     parse_exp(
-      "let z = 100 in let (a, b) = (fun x -> (x, 2))(1) in let c = a + b in let d = c * 2 in (z, d)",
+      "let z = 100 in let (a, b) = (fun x => (x, 2))(1) in let c = a + b in let d = c * 2 in (z, d)",
     );
   let (_, _, prev) = eval_incr(exp);
   let edited = replace_int_lit(~from=100, ~to_=200, exp);
@@ -534,7 +534,7 @@ let test_reused_probe_samples_survive_final_incremental_result = () =>
   check_probe_samples_survive_edit(
     ~src=
       {|let u = 6 in
-let fib = fun x ->
+let fib = fun x =>
   if x < 2 then 1 else fib(x-1) + fib(x-2) in
 let x = ^^probe(fib(u)) in
 print(x);
@@ -563,9 +563,9 @@ let test_test_literal_edit_preserves_downstream_reused_probes = () =>
   check_probe_samples_survive_edit(
     ~src=
       {|let u = 7 in
-let fib' = fun x ->
+let fib' = fun x =>
   if x < 2 then 1 else fib'(x-1) + fib'(x-2) in
-let fib = fun ^^probe(x) -> fib'(x) in
+let fib = fun ^^probe(x) => fib'(x) in
 let x = ^^probe(fib(u)) in
 print(x);
 let y = ^^probe(fib(u+1)) in
@@ -746,7 +746,7 @@ let test_rhs_edit_after_body_edit_invalidates_body = () => {
 let test_function_body_edit_invalidates_apps = () => {
   /* Use a distinctive literal (9) inside the body so replace_int_lit only
    * targets the body and not the call sites. */
-  let src = "let double = fun x -> x * 9 in double(5) + double(10)";
+  let src = "let double = fun x => x * 9 in double(5) + double(10)";
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=9, ~to_=3, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
@@ -772,7 +772,7 @@ let test_function_body_edit_invalidates_apps = () => {
  * elab (same args) is also unchanged, so its cached value is valid. */
 let test_function_arg_edit_reuses_other_calls = () => {
   /* Pick unique literals so replace_int_lit only hits the targeted arg. */
-  let src = "let double = fun x -> x * 2 in double(7) + double(11)";
+  let src = "let double = fun x => x * 2 in double(7) + double(11)";
   let exp1 = parse_exp(src);
   let exp2 = replace_int_lit(~from=7, ~to_=100, exp1);
   let (r1, _, incr1) = eval_incr(exp1);
@@ -798,7 +798,7 @@ let test_function_arg_edit_reuses_other_calls = () => {
  * Edit 6 -> 4. The application `f(20)` has the same elab and depends only
  * on `f`, whose binding is unchanged, so the Ap should be reused. */
 let test_seq_edit_before_function_call_reuses_call = () => {
-  let src = {|let f = fun x ->
+  let src = {|let f = fun x =>
   5;
 in
 6; f(20)|};
@@ -914,7 +914,7 @@ let test_match_untaken_arm_edit_reuses = () => {
 
 let test_value_after_empty_case = () => {
   let before =
-    parse_exp("let absurd : Void -> Int = fun v -> case v end in 1");
+    parse_exp("let absurd : Void -> Int = fun v => case v end in 1");
   let (info, _) = statics_and_elab(before);
   check(bool, "no rule tile", false, Id.Map.mem(info, Id.invalid));
   let (_, _, prev) = eval_incr(before);
@@ -1027,7 +1027,7 @@ let test_shadowing_inner_let_edit = () => {
  * checking that the incremental map is populated (so the outer caching is
  * working) while the final value is correct. */
 let test_function_body_is_deferred = () => {
-  let src = "let f = fun x -> x + 1 in f(5) + f(5)";
+  let src = "let f = fun x => x + 1 in f(5) + f(5)";
   let exp = parse_exp(src);
   let (r, _, incr) = eval_incr(exp);
   check(dhexp_typ, "f(5) + f(5) = 12", parse_exp("12"), r);
@@ -1044,7 +1044,7 @@ let test_function_body_is_deferred = () => {
 let test_edit_type_application = () => {
   let let_id = Id.mk();
   let pat = Pat.fresh(Var("id"));
-  let def = parse_exp("fun (x : a) -> x");
+  let def = parse_exp("fun (x : a) => x");
   let program = body =>
     IdTagged.mk_internal(
       [let_id],
@@ -1168,7 +1168,7 @@ let test_pbt_regression_unit_pat_dup_label_dh_let = () => {
  *   That set is what the UI should paint as frozen. This test pins down
  *   the desired contents of that set. */
 let test_module_c_inner_ids_in_frozen_set_after_edit_in_module_a = () => {
-  let src = {|let fib = fun n ->
+  let src = {|let fib = fun n =>
   if n < 2 then 1 else fib(n - 1) + fib(n - 2) in
 let a = {
   let aa = 13;
@@ -1250,7 +1250,7 @@ let c = {
 let test_module_with_recursive_member_reuses_after_unrelated_edit = () => {
   let src = {|let lib = {
   let count : [Int] -> Int =
-    fun xs -> case xs | [] => 0 | _ :: tl => 1 + count(tl) end;
+    fun xs => case xs | [] => 0 | _ :: tl => 1 + count(tl) end;
   let five = count([1, 2, 3, 4, 5])
 } in
 let r = lib.five in
@@ -1288,7 +1288,7 @@ r + knob|};
  * leaves the elaborated term as it was. */
 let test_alias_above_reuses_type_function = () => {
   let exp1 =
-    parse_exp("let id = typfun a -> fun (x : a) -> x in id@<Int>(3)");
+    parse_exp("let id = typfun a => fun (x : a) => x in id@<Int>(3)");
   let exp2 =
     Exp.fresh(
       TyAlias(
@@ -1309,8 +1309,8 @@ let test_alias_above_reuses_type_function = () => {
 };
 
 let test_function_with_inner_recursive_let_reuses_after_unrelated_edit = () => {
-  let src = {|let total = fun n ->
-  let go : Int -> Int = fun i -> if i == 0 then 0 else i + go(i - 1) in
+  let src = {|let total = fun n =>
+  let go : Int -> Int = fun i => if i == 0 then 0 else i + go(i - 1) in
   go(n) in
 let s = total(10) in
 let knob = 7 in
@@ -1339,8 +1339,8 @@ s + knob|};
  * OUTER binding, so editing that binding redid the enclosing let although
  * it never reads it. */
 let test_inner_recursive_let_does_not_depend_on_shadowed_outer = () => {
-  let src = {|let go = fun i -> 100 in
-let h = (let go : Int -> Int = fun i -> if i == 0 then 0 else i + go(i - 1) in go(3)) in
+  let src = {|let go = fun i => 100 in
+let h = (let go : Int -> Int = fun i => if i == 0 then 0 else i + go(i - 1) in go(3)) in
 let r = h + 1 in
 r + go(0)|};
   let exp1 = parse_exp(src);
@@ -1640,7 +1640,7 @@ let test_add_inner_let_shadows_outer_binding = () => {
  * the Fun, etc.), making `newly_dirty_vars` see a different value at f's
  * rhs id and falsely flag `f` dirty — which invalidates f(8). */
 let test_paren_recursive_fun_app_reuses_after_unrelated_edit = () => {
-  let src = {|let f = (fun (n:Int) ->
+  let src = {|let f = (fun (n:Int) =>
   if n < 2 then 1 else f(n - 1)) in
 let _ = 55 in
 f(8)|};
@@ -2046,7 +2046,7 @@ let test_reuse_provenance_distinguishes_pattern_shapes = () => {
 let test_toplevel_cast_reuse = () => {
   let exp =
     parse_exp(
-      "let add = fun (a, b) -> a + b in let g: Int -> Int = add(_, 1) in g(5)",
+      "let add = fun (a, b) => a + b in let g: Int -> Int = add(_, 1) in g(5)",
     );
   let (r1, _, incr1) = eval_incr(exp);
   let (r2, _, incr2) = eval_incr(~prev=incr1, exp);
@@ -2057,7 +2057,7 @@ let test_toplevel_cast_reuse = () => {
 let test_toplevel_cast_edit = () => {
   let exp1 =
     parse_exp(
-      "let add = fun (a, b) -> a + b in let g: Int -> Int = add(_, 1) in g(5)",
+      "let add = fun (a, b) => a + b in let g: Int -> Int = add(_, 1) in g(5)",
     );
   let (_, _, incr1) = eval_incr(exp1);
   let exp2 = replace_int_lit(~from=1, ~to_=2, exp1);
@@ -2079,7 +2079,7 @@ let test_toplevel_cast_edit = () => {
 let test_cast_partial_application_reuse = () => {
   let exp =
     parse_exp(
-      "let f = fun (a=x : Int, b=y : Int) -> x - y in let g = f(a=_, 3) in let r = g(10) in let _ = 55 in r",
+      "let f = fun (a=x : Int, b=y : Int) => x - y in let g = f(a=_, 3) in let r = g(10) in let _ = 55 in r",
     );
   let ap = nth_top_level_rhs(2, exp);
   let (r1, _, incr1) = eval_incr(exp);
@@ -2106,17 +2106,17 @@ let test_cast_has_the_entry_of_its_term = () =>
     [
       (
         "defined",
-        "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
+        "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) => x - y in let g = (type T = M.T in f(a=_, 3)) in g",
         ["f"],
       ),
       (
         "not defined",
-        "let f = fun (a=x : Int, b=y : Int) -> x - y in f(a=_, 3)",
+        "let f = fun (a=x : Int, b=y : Int) => x - y in f(a=_, 3)",
         ["f"],
       ),
       (
         "of unknown type, as an argument",
-        "let v : ? = 1 in let f = fun x : (a=Int) -> x in f(v)",
+        "let v : ? = 1 in let f = fun x : (a=Int) => x in f(v)",
         ["v"],
       ),
       ("of another type than expected", "let v = 1 in v + true", []),
@@ -2164,7 +2164,7 @@ let test_cast_has_the_entry_of_its_term = () =>
 let test_annotated_partial_application_no_reeval = () => {
   let exp =
     parse_exp(
-      {|let max = fun (a : Int, b : Int) -> if a > b then a else b in
+      {|let max = fun (a : Int, b : Int) => if a > b then a else b in
 let non_negative : Int -> Int = max(0, _) in
 non_negative(5)|},
     );
@@ -2198,7 +2198,7 @@ non_negative(5)|},
     let xs = String.concat(~sep=", ", List.init(n, ~f=Int.to_string));
     let src =
       Printf.sprintf(
-        "let f = fun (xs : [Int], y : Int) -> y in let g%s = f([%s], _) in g(1) + g(2)",
+        "let f = fun (xs : [Int], y : Int) => y in let g%s = f([%s], _) in g(1) + g(2)",
         annot,
         xs,
       );
@@ -2221,7 +2221,7 @@ non_negative(5)|},
 let test_recursion_through_cast_partial_application = () => {
   let exp =
     parse_exp(
-      "let f : (Int, Int) -> Int = fun (a, n) -> if n < 1 then a else (let g : Int -> Int = f(a + n, _) in g(n - 1) * 2 + g(0)) in f(10, 3) + f(20, 2)",
+      "let f : (Int, Int) -> Int = fun (a, n) => if n < 1 then a else (let g : Int -> Int = f(a + n, _) in g(n - 1) * 2 + g(0)) in f(10, 3) + f(20, 2)",
     );
   let (_, _, prev) = eval_incr(exp);
   List.iter(
@@ -2401,7 +2401,7 @@ let check_shown_edit = (exp: Exp.t, edited: Exp.t) => {
 
 /* `typfun a b` is a malformed type pattern, whose pieces the result shows. */
 let test_malformed_type_pattern_edit = () => {
-  let exp = parse_exp("let f = typfun a b -> 1 in f");
+  let exp = parse_exp("let f = typfun a b => 1 in f");
   let edited =
     Exp.map_term(
       ~f_tpat=
@@ -2687,12 +2687,12 @@ let check_reuse_keeps_env = (src: string) => {
 };
 
 let test_reuse_keeps_function_env = () =>
-  check_reuse_keeps_env("let a = 1 in let b = 2 in fun x -> a + x");
+  check_reuse_keeps_env("let a = 1 in let b = 2 in fun x => a + x");
 
 /* The same for a type function, which is likewise left unwrapped under a
  * `Closure`. */
 let test_reuse_keeps_type_function_env = () =>
-  check_reuse_keeps_env("let a = 1 in let b = 2 in typfun T -> a");
+  check_reuse_keeps_env("let a = 1 in let b = 2 in typfun T => a");
 
 /* What follows the top-level definitions of `exp`, replaced by `line`: the
  * edit of a program's last line, which leaves its definitions, and their
@@ -2723,7 +2723,7 @@ let check_edit = (~expected: string, exp: Exp.t, edited: Exp.t) => {
 let test_type_argument_edit = () => {
   let exp =
     parse_exp(
-      "let f : poly a -> a -> a = typfun a -> fun x -> x in f@<Int>(1) + 1",
+      "let f : poly a -> a -> a = typfun a => fun x => x in f@<Int>(1) + 1",
     );
   let line = {|f@<String>("s") ++ "t"|};
   check_edit(~expected={|"st"|}, exp, replace_last_line(~line, exp));
@@ -2735,7 +2735,7 @@ let test_type_argument_edit = () => {
 let test_two_type_arguments = () => {
   let exp =
     parse_exp(
-      {|let f : poly a -> a -> a = (let k = 1 in typfun a -> fun x -> x) in
+      {|let f : poly a -> a -> a = (let k = 1 in typfun a => fun x => x) in
 (f@<Int>(2), f@<String>("s"))|},
     );
   check_edit(
@@ -2750,7 +2750,7 @@ let test_two_type_arguments = () => {
 let test_type_function_env_edit = () => {
   let exp =
     parse_exp(
-      "let n = 1 in let f = typfun a -> n + 10 in let n = 2 in f@<Int> + n",
+      "let n = 1 in let f = typfun a => n + 10 in let n = 2 in f@<Int> + n",
     );
   check_edit(~expected="17", exp, replace_int_lit(~from=1, ~to_=5, exp));
 };
@@ -2782,7 +2782,7 @@ let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
 let test_type_functions_after_edit = () => {
   let shadowed =
     parse_exp(
-      "let x = 1 in let f = typfun a -> x + 2 in let x = 100 in f@<Int>",
+      "let x = 1 in let f = typfun a => x + 2 in let x = 100 in f@<Int>",
     );
   check_edit(
     ~expected="7",
@@ -2791,9 +2791,9 @@ let test_type_functions_after_edit = () => {
   );
   List.iter(
     [
-      ("let id = typfun a -> fun x : a -> x in id@<Int>(3)", "true"),
+      ("let id = typfun a => fun x : a => x in id@<Int>(3)", "true"),
       (
-        "let id = typfun a -> fun x : a -> x in if id@<Int>(3) then 7 else 8",
+        "let id = typfun a => fun x : a => x in if id@<Int>(3) then 7 else 8",
         "7",
       ),
     ],
@@ -2825,7 +2825,7 @@ let test_ascribed_function_value_edit = () => {
   let exp =
     parse_exp(
       {|let n = 1 in
-let h : Int -> ? = fun n -> (fun (x, y) -> x + y + n)(_, 10) in
+let h : Int -> ? = fun n => (fun (x, y) => x + y + n)(_, 10) in
 let g : Int -> Int = h(3) in g(100) + n|},
     );
   check_edit(~expected="115", exp, replace_int_lit(~from=3, ~to_=4, exp));
@@ -2835,7 +2835,7 @@ let g : Int -> Int = h(3) in g(100) + n|},
 let test_projected_function_value_edit = () => {
   let exp =
     parse_exp(
-      {|let g = fun n -> [(a=fun x -> x + n)] in
+      {|let g = fun n => [(a=fun x => x + n)] in
 let n = 7 in case g(3).a | [f] => f(100) + n | _ => 0 end|},
     );
   check_edit(~expected="111", exp, replace_int_lit(~from=3, ~to_=4, exp));
@@ -2849,7 +2849,7 @@ let n = 7 in case g(3).a | [f] => f(100) + n | _ => 0 end|},
 let test_parameter_type_edit = () => {
   let exp =
     parse_exp(
-      "let v : ? = 1 in let f = fun (x : String, y : Bool) -> x in f(v, true)",
+      "let v : ? = 1 in let f = fun (x : String, y : Bool) => x in f(v, true)",
     );
   check_edit(
     ~expected="1",
@@ -2968,7 +2968,7 @@ let test_recursive_pattern_annotation_edit = () => {
   let exp =
     parse_exp(
       {|let y : ? = "s" in
-let (g : Int -> Int, h) = (fun n -> y, fun n -> g(n)) in h(1)|},
+let (g : Int -> Int, h) = (fun n => y, fun n => g(n)) in h(1)|},
     );
   check_edit(
     ~expected={|"s"|},
@@ -3000,7 +3000,7 @@ let test_annotated_reuses_after_unrelated_edit = () => {
 let test_type_application_reuses_after_unrelated_edit = () => {
   let exp =
     parse_exp(
-      "let f : poly a -> a -> a = typfun a -> fun x -> x in let r = f@<Int>(1) in let knob = 7 in r + knob",
+      "let f : poly a -> a -> a = typfun a => fun x => x in let r = f@<Int>(1) in let knob = 7 in r + knob",
     );
   let edited = replace_int_lit(~from=7, ~to_=8, exp);
   let (_, _, prev) = eval_incr(exp);
@@ -3226,7 +3226,7 @@ let label_edits = [
   ),
   (
     "an argument loses its label",
-    "let d : ? = 1 in let f : (a=Int) -> ? = fun x -> x in f(if true then d else 1)",
+    "let d : ? = 1 in let f : (a=Int) -> ? = fun x => x in f(if true then d else 1)",
     ("(a=Int)", "Int"),
     "1",
   ),
@@ -3287,19 +3287,19 @@ let test_same_samples_of_functions = () => {
     check(bool, msg, false, same_after_edit(~from=1, src));
   differs(
     "a value that the function reads",
-    "let x = 1 in let g = fun n -> x in let h = ^^probe(g) in 5",
+    "let x = 1 in let g = fun n => x in let h = ^^probe(g) in 5",
   );
   differs(
     "a value that a function inside it reads",
-    "let x = 1 in let g = fun m -> fun n -> x in let h = ^^probe(g) in 5",
+    "let x = 1 in let g = fun m => fun n => x in let h = ^^probe(g) in 5",
   );
   differs(
     "a value that a function it calls reads",
-    "let x = 1 in let f = fun n -> x in let g = fun n -> f(n) in let h = ^^probe(g) in 5",
+    "let x = 1 in let f = fun n => x in let g = fun n => f(n) in let h = ^^probe(g) in 5",
   );
   differs(
     "a value that a recursive function reads",
-    "let x = 1 in let g = fun n -> if n == 0 then x else g(n - 1) in let h = ^^probe(g) in 5",
+    "let x = 1 in let g = fun n => if n == 0 then x else g(n - 1) in let h = ^^probe(g) in 5",
   );
   check(
     bool,
@@ -3307,7 +3307,7 @@ let test_same_samples_of_functions = () => {
     true,
     same_after_edit(
       ~from=2,
-      "let x = 1 in let y = 2 in let g = fun n -> x in let h = ^^probe(g) in 5",
+      "let x = 1 in let y = 2 in let g = fun n => x in let h = ^^probe(g) in 5",
     ),
   );
 };
@@ -3420,7 +3420,7 @@ let test_label_edit_keeps_probe_sample = () =>
   check_probe_samples_survive_edit(
     ~src=
       {|let r : (p=[Int], q=Int) = (p=^^probe([8]), q=3) in
-let h = fun z -> [(p=z)] in
+let h = fun z => [(p=z)] in
 (r.p, h(r.p).p, r.q)|},
     ~parse_fail="could not parse the labeled probe program",
     ~edit=replace_annotation(~from="(p=[Int], q=Int)", ~to_="(?, q=Int)"),
@@ -3434,7 +3434,7 @@ let test_label_edit_keeps_sample_with_all_probes = () => {
   let (exp, _, _, _) =
     parse_with_probes(
       {|let r : (p=[Int], q=Int) = (p=^^probe([8]), q=3) in
-let h = fun z -> [(p=z)] in
+let h = fun z => [(p=z)] in
 (r.p, h(r.p).p, r.q)|},
     );
   let all = {
@@ -3540,14 +3540,14 @@ let test_reuses_with_all_probes = () => {
   List.iter(
     [
       "{ let a = 1; let b = a + 2 }",
-      "{ type t = Int; let f : t -> t = fun x -> x + 1; module N = { let c = f(2) } }",
+      "{ type t = Int; let f : t -> t = fun x => x + 1; module N = { let c = f(2) } }",
       "((1, 2) : (a=Int, b=Int))",
       "(let r : (a=Int) = 1 in r)",
-      "(let f = fun n -> if n < 1 then 0 else f(n - 1) in f(2))",
-      "(let (g : Int -> Int, h) = (fun n -> n, fun n -> g(n)) in h(1))",
-      "(fun (x, y) -> x + y)(1, _)",
-      "(let f : (a=Int, b=Int) -> Int = fun (a, b) -> a + b in f(1, 2))",
-      "(typfun t -> fun x : t -> x)@<Int>(1)",
+      "(let f = fun n => if n < 1 then 0 else f(n - 1) in f(2))",
+      "(let (g : Int -> Int, h) = (fun n => n, fun n => g(n)) in h(1))",
+      "(fun (x, y) => x + y)(1, _)",
+      "(let f : (a=Int, b=Int) -> Int = fun (a, b) => a + b in f(1, 2))",
+      "(typfun t => fun x : t => x)@<Int>(1)",
       "(1, ...(a=2))",
       "of_alfa_exp 1 + 2 end",
       "case [1, 2] | [] => 0 | x::_ => x end",
@@ -3700,7 +3700,7 @@ let test_explicit_probe_captured_bindings_stay_fresh = () => {
     | _ => false,
   );
   check_probed_edit(
-    "module M = { let a = 1; type T = Int } in let f = fun (x : Int) -> (x : M.T) in f(2)",
+    "module M = { let a = 1; type T = Int } in let f = fun (x : Int) => (x : M.T) in f(2)",
     fun
     | Asc(_) => true
     /* Only the ascription is the probe target, whatever other forms exist. */
@@ -3742,7 +3742,7 @@ module N = { let a = (let x : M.T = "t" in ["s"]) } in (N.a, 1)|},
      unrelated edit (its `co_ctx` still names `f`, which is not in `reuse_map`). */
   let rec_exp =
     parse_exp(
-      "let f : Int -> Int = fun n -> if n < 1 then 0 else f(n - 1) in let k = 77 in (f(2), k)",
+      "let f : Int -> Int = fun n => if n < 1 then 0 else f(n - 1) in let k = 77 in (f(2), k)",
     );
   let fun_id =
     first_id(
@@ -3828,11 +3828,11 @@ let check_renamed = (src: string) => {
 let test_rename_invalidates_reuse = () =>
   List.iter(
     [
-      "let f = fun x -> x in f",
-      "let f = typfun a -> fun x -> x in f",
-      "let f = (fun x -> x) in f",
-      "let f : ? = (fun x -> x) in f",
-      "let f = (fun x -> x : Int -> Int) in f",
+      "let f = fun x => x in f",
+      "let f = typfun a => fun x => x in f",
+      "let f = (fun x => x) in f",
+      "let f : ? = (fun x => x) in f",
+      "let f = (fun x => x : Int -> Int) in f",
     ],
     ~f=check_renamed,
   );

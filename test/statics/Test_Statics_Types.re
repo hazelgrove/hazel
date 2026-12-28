@@ -107,7 +107,7 @@ module NegationChains = {
     /* In Nat there is no `- 5`, so 1.5 decides, and the other branch is
        told. */
     ("use Nat in - (if false then 1.5 else - 5)", [float, float], 0),
-    ("- (if false then 1.5 else (fix x -> 5))", [float], 0),
+    ("- (if false then 1.5 else (fix x => 5))", [float], 0),
   ];
 
   /* Deep enough to take hours if any level doubled the work. */
@@ -205,7 +205,7 @@ module NegationChains = {
       List.iter(
         [
           "use Nat in - (if false then 1.5 else - 5)",
-          "- (if false then 1.5 else (fix x -> 5))",
+          "- (if false then 1.5 else (fix x => 5))",
         ],
         ~f=src => {
           let map = statics(AtOnce.exp(src));
@@ -643,7 +643,7 @@ let y : T = true in
     ),
     fully_consistent_typecheck(
       "Type alias works for typfun variable",
-      {|typfun a -> fun y ->
+      {|typfun a => fun y =>
   let x :a =  ? in
   type F = a in
   x : F|},
@@ -699,7 +699,7 @@ y + 1|},
     ),
     fully_consistent_typecheck(
       "alias shadowing a type parameter terminates",
-      {|typfun T -> fun (t : T) ->
+      {|typfun T => fun (t : T) =>
   type B = T in
   type T = B in
   let u : T = t in
@@ -730,12 +730,12 @@ let x : A = 1 in
     reports_errors(
       1,
       "an unbound name in an annotation is not captured by the first later alias",
-      {|let f = fun (x : T) -> x in type T = Int in type T = Bool in f(true)|},
+      {|let f = fun (x : T) => x in type T = Int in type T = Bool in f(true)|},
     ),
     reports_errors(
       1,
       "an unbound name in an annotation is not captured by the alias in scope at its use",
-      {|let f = fun (x : T) -> x in type T = Int in type T = Bool in f(1)|},
+      {|let f = fun (x : T) => x in type T = Int in type T = Bool in f(1)|},
     ),
     reports_errors(
       1,
@@ -745,7 +745,7 @@ let x : A = 1 in
     reports_errors(
       2,
       "an unbound name in an annotation is not captured by a later type function variable",
-      {|let f : T -> T = fun x -> x in typfun T -> typfun T -> (f : T -> T)|},
+      {|let f : T -> T = fun x => x in typfun T => typfun T => (f : T -> T)|},
     ),
     reports_errors(
       1,
@@ -759,7 +759,7 @@ let x : A = 1 in
     ),
     fully_consistent_typecheck(
       "type function variable shadowing an alias keeps an earlier annotation",
-      {|type X = Int in let a : X = 1 in (typfun X -> a + 1)@<Bool>|},
+      {|type X = Int in let a : X = 1 in (typfun X => a + 1)@<Bool>|},
       Some(FTemp.Typ.int()),
     ),
     /* Two type binders of one name are two (Typ.bind_tvar), so the values of
@@ -767,29 +767,29 @@ let x : A = 1 in
     reports_errors(
       1,
       "a shadowed type function variable still types its earlier variables",
-      {|typfun T -> fun (t : T) -> typfun T -> t + 1|},
+      {|typfun T => fun (t : T) => typfun T => t + 1|},
     ),
     reports_errors(
       1,
       "branches of a shadowed and a shadowing type variable differ",
-      {|typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> if true then t else u|},
+      {|typfun T => fun (t : T) => typfun T => fun (u : T) => if true then t else u|},
     ),
     reports_errors(
       1,
       "an annotation names the shadowing type variable, not the shadowed one",
-      {|typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)|},
+      {|typfun T => fun (t : T) => typfun T => fun (u : T) => (t : T)|},
     ),
     reports_errors(
       1,
       "an alias under a poly binder shadowing its name in an annotation keeps its meaning",
-      {|typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)|},
+      {|typfun T => type X = T in fun (g : poly T -> T) => (g : poly T -> X)|},
     ),
     /* Dev reports nothing and runs to the stuck `true + 1`. */
     reports_errors(
       1,
       "an alias under a poly binder shadowing a plain alias's name in an annotation keeps its meaning",
       {|type T = Int in type X = T in
-let id : poly T -> T -> T = typfun T -> fun x -> x in
+let id : poly T -> T -> T = typfun T => fun x => x in
 let g : poly T -> T -> X = id in
 g@<Bool>(true) + 1|},
     ),
@@ -800,7 +800,7 @@ g@<Bool>(true) + 1|},
     reports_errors(
       1,
       "an alias bound after a poly binder of its name keeps its meaning under that binder",
-      {|let id : poly T -> T -> T = typfun T -> fun x -> x in
+      {|let id : poly T -> T -> T = typfun T => fun x => x in
 type T = Int in type X = T in
 (id : poly T -> T -> X)@<Bool>(true) + 1|},
     ),
@@ -808,44 +808,44 @@ type T = Int in type X = T in
       1,
       "a type function variable bound after a poly binder of its name keeps its meaning under that binder",
       {|type T = Int in
-let id : poly T -> T -> T = typfun T -> fun x -> x in
-typfun T -> type X = T in (id : poly T -> T -> X)|},
+let id : poly T -> T -> T = typfun T => fun x => x in
+typfun T => type X = T in (id : poly T -> T -> X)|},
     ),
     reports_errors(
       1,
       "an alias bound after a rec binder of its name keeps its meaning under that binder",
-      {|fun (f : (rec T -> (T, T)) -> Int) ->
+      {|fun (f : (rec T -> (T, T)) -> Int) =>
 type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     reports_errors(
       0,
       "an alias bound after a rec binder of its name is still its definition under that binder",
-      {|fun (f : (rec T -> (Int, T)) -> Int) ->
+      {|fun (f : (rec T -> (Int, T)) -> Int) =>
 type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     reports_errors(
       1,
       "an alias bound after a poly binder of its name keeps its meaning under that binder in a list",
-      {|fun (f : [poly T -> T]) -> typfun T -> type X = T in (f : [poly T -> X])|},
+      {|fun (f : [poly T -> T]) => typfun T => type X = T in (f : [poly T -> X])|},
     ),
     reports_errors(
       1,
       "a type function returning the shadowed variable returns it whatever it is applied to",
-      {|typfun T -> fun (t : T) -> (typfun T -> t)@<Int> + 1|},
+      {|typfun T => fun (t : T) => (typfun T => t)@<Int> + 1|},
     ),
     reports_errors(
       1,
       "a type function returning the shadowed variable is not polymorphic in its own",
-      {|typfun T -> fun (t : T) -> let g = typfun T -> t in (g : poly U -> U)|},
+      {|typfun T => fun (t : T) => let g = typfun T => t in (g : poly U -> U)|},
     ),
     reports_errors(
       1,
       "an alias shadowing a type function variable keeps its earlier variables' type",
-      {|typfun T -> fun (t : T) -> type T = Int in t + 1|},
+      {|typfun T => fun (t : T) => type T = Int in t + 1|},
     ),
     fully_consistent_typecheck(
       "the expected type of a type function body keeps the enclosing type variable",
-      {|typfun T -> fun (t : T) -> ((typfun T -> t) : poly U -> T)|},
+      {|typfun T => fun (t : T) => ((typfun T => t) : poly U -> T)|},
       Some(
         FTemp.Typ.(
           poly(
@@ -857,7 +857,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     synthesizes(
       "a type function variable reusing a name in scope is numbered",
-      {|typfun T -> fun (t : T) -> typfun T -> t|},
+      {|typfun T => fun (t : T) => typfun T => t|},
       Some(
         FTemp.Typ.(
           poly(
@@ -878,7 +878,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     fully_consistent_typecheck(
       "a type function shadowing its enclosing variable is a renaming of one that does not",
-      {|(typfun T -> fun (t : T) -> typfun T -> t) : poly A -> A -> poly B -> A|},
+      {|(typfun T => fun (t : T) => typfun T => t) : poly A -> A -> poly B -> A|},
       Some(
         FTemp.Typ.(
           poly(
@@ -895,14 +895,14 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     fully_consistent_typecheck(
       "an alias body is analyzed against the enclosing type variable of the same name",
-      {|typfun T -> fun (t : T) -> ((type T = Int in t) : T)|},
+      {|typfun T => fun (t : T) => ((type T = Int in t) : T)|},
       Some(
         FTemp.Typ.(poly(FTemp.TPat.var("T"), arrow(var("T"), var("T")))),
       ),
     ),
     fully_consistent_typecheck(
       "a recursive alias reusing a name in scope is numbered throughout",
-      {|typfun T -> fun (t : T) -> type T = Int -> T in fun (g : T) -> (g, t)|},
+      {|typfun T => fun (t : T) => type T = Int -> T in fun (g : T) => (g, t)|},
       Some(
         FTemp.Typ.(
           let t1 = TyVar_Util.renamed("T", 1);
@@ -947,7 +947,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
         let loop = FTemp.Typ.(rec_(FTemp.TPat.var("T"), var("T")));
         annotated_tree_test(
           ~source=
-            "type T = T in let a : T = 1 in let b : T = [1] in let c : T = fun (x : Int) -> x in (a, b, c)",
+            "type T = T in let a : T = 1 in let b : T = [1] in let c : T = fun (x : Int) => x in (a, b, c)",
           "Marks and warnings",
           FTemp.Typ.(prod([loop, loop, loop])),
           FIError.Exp.(
@@ -993,7 +993,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       () => {
         let loop = FTemp.Typ.(rec_(FTemp.TPat.var("T"), var("T")));
         annotated_tree_test(
-          ~source="type T = T in fun (x : T) -> ((x : T), (? : T))",
+          ~source="type T = T in fun (x : T) => ((x : T), (? : T))",
           "Marks and warnings",
           FTemp.Typ.(arrow(loop, prod([loop, loop]))),
           FIError.Exp.(
@@ -1048,7 +1048,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               }),
             ]);
           annotated_tree_test(
-            "fun (() : rec x -> rec y -> x) -> []",
+            "fun (() : rec x -> rec y -> x) => []",
             FTemp.Typ.(arrow(rec_type, list(unknown(Internal)))),
             FIError.Exp.(
               fn(
@@ -1094,7 +1094,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               }),
             ]);
           annotated_tree_test(
-            "fun (() : rec x -> rec ? -> x) -> 132032.832758",
+            "fun (() : rec x -> rec ? -> x) => 132032.832758",
             FTemp.Typ.(arrow(rec_type, float())),
             FIError.Exp.(
               fn(
@@ -1120,14 +1120,14 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       ),
     synthesizes(
       "a type applied to a sum in a pattern's ascription (#1626)",
-      {|fun (?: (Float((+ A(Bool))))) -> ""|},
+      {|fun (?: (Float((+ A(Bool))))) => ""|},
       Some(FTemp.Typ.(arrow(unknown(Internal), string()))),
     ),
     // These overflowed Typ.normalize and raised Not_found respectively, so
     // reaching a type at all is the regression being pinned.
     synthesizes(
       "self-referential type alias in a pattern annotation (#1623)",
-      {|type y = y -> ? in fun (A: (y)) -> a|},
+      {|type y = y -> ? in fun (A: (y)) => a|},
       Some(
         FTemp.Typ.(
           arrow(
@@ -1157,23 +1157,23 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     inconsistent_typecheck(
       "A recursive occurrence under a differently named binder is not a hole",
-      "fun (f : rec a -> (a, Int)) -> (f : rec b -> (Bool, Int))",
+      "fun (f : rec a -> (a, Int)) => (f : rec b -> (Bool, Int))",
     ),
     inconsistent_typecheck(
       "A name free beside a hole binder is not the other type's bound variable",
-      "type x = Int in fun (f : rec x -> (x, Int)) -> (f : rec ? -> (x, Int))",
+      "type x = Int in fun (f : rec x -> (x, Int)) => (f : rec ? -> (x, Int))",
     ),
     inconsistent_typecheck(
       "Renaming one recursive type's binder to the other's captures no free name",
-      "type b = Int in fun (f : rec b -> (b, b)) -> (f : rec a -> (a, b))",
+      "type b = Int in fun (f : rec b -> (b, b)) => (f : rec a -> (a, b))",
     ),
     inconsistent_typecheck(
       "Renaming one polymorphic type's binder to the other's captures no free name",
-      "type b = Int in fun (f : poly b -> b) -> (f : poly a -> b)",
+      "type b = Int in fun (f : poly b -> b) => (f : poly a -> b)",
     ),
     fully_consistent_typecheck(
       "A type application checks against an arrow type",
-      "let f : poly a -> a -> a = typfun a -> fun x -> x in let g : Int -> Int = f@<Int> in g(1)",
+      "let f : poly a -> a -> a = typfun a => fun x => x in let g : Int -> Int = f@<Int> in g(1)",
       Some(FTemp.Typ.int()),
     ),
     fully_consistent_typecheck(
@@ -1183,7 +1183,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     fully_consistent_typecheck(
       "A function checks against a recursive arrow alias, recursively, and applies through it",
-      "type T = Int -> T in let f : T = fun x -> f(x) in f(1)",
+      "type T = Int -> T in let f : T = fun x => f(x) in f(1)",
       Some(FTemp.(Typ.(rec_(TPat.var("T"), arrow(int(), var("T")))))),
     ),
     fully_consistent_typecheck(
@@ -1193,7 +1193,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     fully_consistent_typecheck(
       "A recursive alias checks against its other phase",
-      "type A = Int -> Int -> A in let f : A = fun x -> fun y -> f in let g : Int -> A = f in 0",
+      "type A = Int -> Int -> A in let f : A = fun x => fun y => f in let g : Int -> A = f in 0",
       Some(FTemp.Typ.int()),
     ),
     test_case(
@@ -1202,7 +1202,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       () => {
         let loop = FTemp.Typ.(rec_(FTemp.TPat.var("x"), var("x")));
         annotated_tree_test(
-          ~source="fun (y : rec x -> x) -> (y : Int)",
+          ~source="fun (y : rec x -> x) => (y : Int)",
           "Marks and warnings",
           FTemp.Typ.(arrow(loop, int())),
           FIError.Exp.(
@@ -1240,7 +1240,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       () => {
         let loop = FTemp.Typ.(rec_(FTemp.TPat.var("x"), parens(var("x"))));
         annotated_tree_test(
-          ~source="fun (y : rec x -> (x)) -> (y : Int)",
+          ~source="fun (y : rec x -> (x)) => (y : Int)",
           "Marks and warnings",
           FTemp.Typ.(arrow(loop, int())),
           FIError.Exp.(
@@ -1281,7 +1281,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
             rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("y"), var("x")))
           );
         annotated_tree_test(
-          ~source="fun (f : rec x -> rec y -> x) -> f",
+          ~source="fun (f : rec x -> rec y -> x) => f",
           "Marks and warnings",
           FTemp.Typ.arrow(ty, ty),
           FIError.Exp.(
@@ -1317,7 +1317,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
             rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("y"), var("y")))
           );
         annotated_tree_test(
-          ~source="fun (f : rec x -> rec y -> y) -> f",
+          ~source="fun (f : rec x -> rec y -> y) => f",
           "Marks and warnings",
           FTemp.Typ.arrow(ty, ty),
           FIError.Exp.(
@@ -1356,7 +1356,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
             rec_(FTemp.TPat.var("x"), rec_(FTemp.TPat.var("x"), var("x")))
           );
         annotated_tree_test(
-          ~source="fun (f : rec x -> rec x -> x) -> f",
+          ~source="fun (f : rec x -> rec x -> x) => f",
           "Marks and warnings",
           FTemp.Typ.arrow(ty, ty),
           FIError.Exp.(
@@ -1388,7 +1388,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     inconsistent_typecheck(
       "An argument is checked against the parameter type of a recursive arrow alias",
-      "type T = Int -> T in fun (f : T) -> f(true)",
+      "type T = Int -> T in fun (f : T) => f(true)",
     ),
     fully_consistent_typecheck(
       "A constructor argument checks against a recursive alias through its unrolling",

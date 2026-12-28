@@ -59,7 +59,7 @@ let tests = (
         ),
         elaborate(
           parse_exp(
-            {|let match  = fun x->
+            {|let match  = fun x=>
           case x
             | (A :(+A)) => true
             | _ => false
@@ -83,7 +83,7 @@ let tests = (
 type Exp =
 + Var(String) in
 let go: Exp -> Int =
-  fun e ->
+  fun e =>
     case e
       | Var(n) => 1
  end in
@@ -101,7 +101,7 @@ go(Var("yo"))|},
 type Exp =
 + Var(String) +B(Exp) in
 let go: Exp -> Int =
-  fun e ->
+  fun e =>
     case e
       | Var(n) => 1
  end in

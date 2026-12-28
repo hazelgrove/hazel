@@ -354,7 +354,7 @@ let tests = (
       () =>
       parse_and_evaluate_test(
         "1",
-        "let f = fun (v : rec x -> rec y -> + A + B(y)) -> case v | A => 0 | B(_) => 1 end in f(B(A))",
+        "let f = fun (v : rec x -> rec y -> + A + B(y)) => case v | A => 0 | B(_) => 1 end in f(B(A))",
       )
     ),
     /* In each, the branches meet at a type known by an alias, and the branch
@@ -382,7 +382,7 @@ let tests = (
       "A color builtin's result cast to ColorValue is matched", `Quick, () =>
       parse_and_evaluate_test(
         "(50., 0.)",
-        {|let alpha = fun (c : ColorValue) -> case c | Fade(_, a) => a | _ => 0. end in
+        {|let alpha = fun (c : ColorValue) => case c | Fade(_, a) => a | _ => 0. end in
           let u : ? = color_with_lightness(Transparent, 50.) in
           (
             alpha(color_fade(Transparent, 50.)),
@@ -404,7 +404,7 @@ let tests = (
     test_case("A branch cast to an alias of a function is applied", `Quick, () =>
       parse_and_evaluate_test(
         "3",
-        "type F = Int -> Int in let f : F = fun x -> x in let u : ? = fun x -> x + 1 in (if true then u else f)(2)",
+        "type F = Int -> Int in let f : F = fun x => x in let u : ? = fun x => x + 1 in (if true then u else f)(2)",
       )
     ),
   ],

@@ -1126,10 +1126,10 @@ let tests = (
               check(bool, b ++ " vs " ++ c, false, same(b, c));
             },
           [
-            ("typfun A B -> 1", "typfun A C -> 1"),
+            ("typfun A B => 1", "typfun A C => 1"),
             (
-              "fun x : (rec A B -> Int) -> 1",
-              "fun x : (rec A C -> Int) -> 1",
+              "fun x : (rec A B -> Int) => 1",
+              "fun x : (rec A C -> Int) => 1",
             ),
           ],
         );
@@ -1197,19 +1197,19 @@ let tests = (
         /* The parameter against an outer type of the other's name. */
         same(
           false,
-          "typfun a -> type T(a) = a in 0",
-          "typfun a -> type T(b) = a in 0",
+          "typfun a => type T(a) = a in 0",
+          "typfun a => type T(b) = a in 0",
         );
         same(
           false,
-          "typfun a -> type T(b) = a in 0",
-          "typfun a -> type T(b) = b in 0",
+          "typfun a => type T(b) = a in 0",
+          "typfun a => type T(b) = b in 0",
         );
         /* A parameter is out of scope after the definition. */
         same(
           true,
-          "typfun a -> type T(a) = Int in (? : a)",
-          "typfun b -> type T(a) = Int in (? : b)",
+          "typfun a => type T(a) = Int in (? : a)",
+          "typfun b => type T(a) = Int in (? : b)",
         );
       },
     ),
@@ -1288,7 +1288,7 @@ let tests = (
       () => {
         let f = (x, y) =>
           parse(
-            Printf.sprintf("fun $%s -> (of_alfa_exp $%s + $z end)", x, y),
+            Printf.sprintf("fun $%s => (of_alfa_exp $%s + $z end)", x, y),
           );
         List.iter(
           [

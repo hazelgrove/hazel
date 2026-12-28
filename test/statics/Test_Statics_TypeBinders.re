@@ -102,11 +102,11 @@ let changed_below = (name: string, exp: Exp.t): list(string) => {
 };
 
 let below_any_alias = [
-  "let id = typfun a -> fun (x : a) -> x in id@<Int>(3)",
-  "typfun a -> fun (x : a) -> typfun b -> fun (y : b) -> (x, y)",
-  "let map : poly a, b -> (a -> b, [a]) -> [b] = typfun a, b -> fun (f, xs) -> case xs | [] => [] | h :: t => f(h) :: map@<a, b>(f, t) end in map",
-  "typfun a -> type T = + N + C(a, T) in fun (x : T) -> C(?, x)",
-  "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in typfun b -> fun (t : Tree(b)) -> Node(t, ?, Leaf)",
+  "let id = typfun a => fun (x : a) => x in id@<Int>(3)",
+  "typfun a => fun (x : a) => typfun b => fun (y : b) => (x, y)",
+  "let map : poly a, b -> (a -> b, [a]) -> [b] = typfun a, b => fun (f, xs) => case xs | [] => [] | h :: t => f(h) :: map@<a, b>(f, t) end in map",
+  "typfun a => type T = + N + C(a, T) in fun (x : T) => C(?, x)",
+  "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in typfun b => fun (t : Tree(b)) => Node(t, ?, Leaf)",
 ];
 
 let mk = exp =>
@@ -322,7 +322,7 @@ let tests = (
       `Quick,
       () => {
         let pairs =
-          rec_binder_ids("E", "type E = Int -> E in fun (g : E) -> g");
+          rec_binder_ids("E", "type E = Int -> E in fun (g : E) => g");
         check(
           bool,
           "the alias is in some context",
@@ -346,7 +346,7 @@ let tests = (
         let pairs =
           rec_binder_ids(
             "L",
-            "type L(a) = + Nil + Cons(a, L(a)) in fun (xs : L(Int)) -> xs",
+            "type L(a) = + Nil + Cons(a, L(a)) in fun (xs : L(Int)) => xs",
           );
         check(
           bool,
@@ -373,7 +373,7 @@ let tests = (
       () => {
         let errors = (first, second) =>
           Printf.sprintf(
-            "let f = typfun a -> fun n : Int -> type T = + N + C(a, T) in type U = T in let l = [%s, %s] in (N : T) in f",
+            "let f = typfun a => fun n : Int => type T = + N + C(a, T) in type U = T in let l = [%s, %s] in (N : T) in f",
             first,
             second,
           )
@@ -424,7 +424,7 @@ let tests = (
           |> List.map(~f=Mark.show);
         let exp =
           parse_exp(
-            "typfun a -> fun (p : proof_of (fun (x : a) -> true)(?) end) -> p",
+            "typfun a => fun (p : proof_of (fun (x : a) => true)(?) end) => p",
           );
         let (_, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
@@ -569,7 +569,7 @@ let tests = (
         "a false error",
         ["ExpectationMismatch"],
         parse_exp(
-          "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem q = id@<T>(1) == 1 in let m : { type T = Int; let p : proof_of id@<T>(1) == 1 end } = { type T = Int; let p = q } in 1",
+          "let id = typfun a => fun (x : a) => x in type T = Int in theorem q = id@<T>(1) == 1 in let m : { type T = Int; let p : proof_of id@<T>(1) == 1 end } = { type T = Int; let p = q } in 1",
         )
         /* [statics] fails on the T that is left. */
         |> statics_unchecked

@@ -174,7 +174,7 @@ let test_other_term_at_id = () =>
       ("module M = { let a = 2 } in M.a", `None),
       ("let y = 2 in module M = { let b = y; let a = 1 } in M.a", `Module),
       (
-        "let f = 2 in let f : Int -> Int = fun n -> if n == 0 then 0 else f(n - 1) in f(1)",
+        "let f = 2 in let f : Int -> Int = fun n => if n == 0 then 0 else f(n - 1) in f(1)",
         `Fun,
       ),
     ],
@@ -228,7 +228,7 @@ let test_case_without_arms = () => {
   );
   let exp =
     AtOnce.exp(
-      "let c = s in let (a, b) = t in let z = fun v -> case v end in 7",
+      "let c = s in let (a, b) = t in let z = fun v => case v end in 7",
     );
   let edited = ProgramEdits.apply(Swap(1), exp);
   Alcotest.(check(bool))(
@@ -327,7 +327,7 @@ let test_sampled_function_has_closure = () => {
     own: [],
   };
   let exp =
-    Test_Evaluator_Prelude.parse_exp("let x = 1 in ((fun n -> x), 2)");
+    Test_Evaluator_Prelude.parse_exp("let x = 1 in ((fun n => x), 2)");
   /* Around the function */
   let edited =
     Exp.map_term(
@@ -372,7 +372,7 @@ let test_argument_ascriptions = () => {
   let program = (argument): Exp.t =>
     Test_Evaluator_Prelude.parse_exp(
       Printf.sprintf(
-        "let f = (fun x -> x) : ((%s -> (Int -> Int)) -> ((Int -> Int) -> (Int -> Int))) in f(f(fun y : (Int -> Int) -> y))(fun v -> 9)",
+        "let f = (fun x => x) : ((%s -> (Int -> Int)) -> ((Int -> Int) -> (Int -> Int))) in f(f(fun y : (Int -> Int) => y))(fun v => 9)",
         argument,
       ),
     );
@@ -398,7 +398,7 @@ let test_ascribed_fixpoint = () => {
   /* Without the parentheses that its text needs */
   let program = t =>
     Test_Evaluator_Prelude.parse_exp(
-      Printf.sprintf("(fix \"\" -> ()) : %s", t),
+      Printf.sprintf("(fix \"\" => ()) : %s", t),
     )
     |> Exp.map_term(~f_exp=(continue, e: Exp.t) =>
          switch (e.term) {
@@ -439,7 +439,7 @@ let labeled_test_has_its_id = () => {
 let test_labeled_test = () => {
   let exp =
     Test_Evaluator_Prelude.parse_exp(
-      "let f = fun x -> (hint \"h\" test x == 1 end : (a=())) in (f(1), f(2))",
+      "let f = fun x => (hint \"h\" test x == 1 end : (a=())) in (f(1), f(2))",
     );
   let edited =
     Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=3, exp);

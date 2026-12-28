@@ -370,7 +370,7 @@ let tests = (
             "(`my¦ label`=1, 2)",
             "let t = (abc=1) in t.`ab¦c`",
             "let (`ab¦c`=y) = (`abc`=1) in y",
-            "fun (x : (`a¦b`=Int)) -> x",
+            "fun (x : (`a¦b`=Int)) => x",
             "case \"x\" | \"ab¦c\" => 1 | _ => 2 end",
             "let \"ab¦c\" = \"abc\" in 1",
           ],

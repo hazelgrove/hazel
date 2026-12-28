@@ -86,7 +86,7 @@ let tests = (
       () => {
         let exp =
           parse_exp(
-            {|fun (t : [?]) -> case t | (x :: xs) => x | _ => ? end|},
+            {|fun (t : [?]) => case t | (x :: xs) => x | _ => ? end|},
           );
         let s = statics(exp);
         let x_info =
@@ -118,7 +118,7 @@ let tests = (
       () => {
         let exp =
           parse_exp(
-            {|fun (t : [((Int, Bool))]) -> case t | [(x : (Int, Bool))] => x | _ => (1, true) end|},
+            {|fun (t : [((Int, Bool))]) => case t | [(x : (Int, Bool))] => x | _ => (1, true) end|},
           );
         let s = statics(exp);
         let asc_info =
@@ -233,7 +233,7 @@ let tests = (
         );
         let hole_exp =
           parse_exp(
-            {|fun (t : [?]) -> case t | (x :: xs) => x | _ => ? end|},
+            {|fun (t : [?]) => case t | (x :: xs) => x | _ => ? end|},
           );
         let hole_s = statics(hole_exp);
         let xs_info =

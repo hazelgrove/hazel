@@ -73,8 +73,8 @@ let tests = (
     named_case(
       "a name quoted in a derivation term is not captured",
       [("$x", "of_alfa_exp $y end")],
-      "fun $y -> of_alfa_exp $x + $y end",
-      "fun $y' -> of_alfa_exp $y + $y' end",
+      "fun $y => of_alfa_exp $x + $y end",
+      "fun $y' => of_alfa_exp $y + $y' end",
     ),
     // Shadowing
     test_case(
@@ -141,8 +141,8 @@ let tests = (
     named_case(
       "an argument's free variable is not captured",
       [("x", "y")],
-      "fun y -> x",
-      "fun y' -> y",
+      "fun y => x",
+      "fun y' => y",
     ),
     named_case(
       "a closed argument renames nothing",
@@ -153,14 +153,14 @@ let tests = (
     named_case(
       "a renamed binder avoids the body's own free variables",
       [("y", "x")],
-      "fun x -> (x, x', y)",
-      "fun x'' -> (x'', x', x)",
+      "fun x => (x, x', y)",
+      "fun x'' => (x'', x', x)",
     ),
     named_case(
       "a binder under a renamed one doesn't take the renamed one's new name",
       [("a", "y"), ("b", "y'")],
-      "fun y -> fun y' -> (a, b, y)",
-      "fun y'' -> fun y''' -> (y, y', y'')",
+      "fun y => fun y' => (a, b, y)",
+      "fun y'' => fun y''' => (y, y', y'')",
     ),
     /* A renamed binder avoids the expression's free names whatever made
        it rename: an inserted name the environment already lists, a
@@ -168,40 +168,40 @@ let tests = (
     named_case(
       "a binder renamed for an already-listed name avoids free names",
       [("a", "x"), ("x", "1")],
-      "fun x -> (x, x', a)",
-      "fun x'' -> (x'', x', x)",
+      "fun x => (x, x', a)",
+      "fun x'' => (x'', x', x)",
     ),
     named_case(
       "a binder shadowing a binding avoids free names",
       [("x", "1")],
-      "fun x -> (x, x')",
-      "fun x'' -> (x'', x')",
+      "fun x => (x, x')",
+      "fun x'' => (x'', x')",
     ),
     named_case(
       "a binder shadowing an enclosing binder avoids free names",
       [],
-      "fun x -> fun x -> x'",
-      "fun x -> fun x'' -> x'",
+      "fun x => fun x => x'",
+      "fun x => fun x'' => x'",
     ),
     named_case(
       "a free name of the expression renames no binder",
       [("y", "x")],
-      "(z, fun z -> (z, y))",
-      "(z, fun z -> (z, x))",
+      "(z, fun z => (z, y))",
+      "(z, fun z => (z, x))",
     ),
     named_case(
       "every capturing binder of a pattern is renamed",
       [("z", "(x, y)")],
-      "fun (x, y, w) -> (z, w)",
-      "fun (x', y', w) -> ((x, y), w)",
+      "fun (x, y, w) => (z, w)",
+      "fun (x', y', w) => ((x, y), w)",
     ),
     /* Through nested tuple and list patterns, a later binder avoids both
        the names earlier binders were renamed to and the body's free names. */
     named_case(
       "a nested pattern's binders avoid earlier renamings and free names",
       [("z", "x")],
-      "fun (x, [x', y]) -> (x, x', y, x'', z)",
-      "fun (x', [x''', y]) -> (x', x''', y, x'', x)",
+      "fun (x, [x', y]) => (x, x', y, x'', z)",
+      "fun (x', [x''', y]) => (x', x''', y, x'', x)",
     ),
     named_case(
       "a let's definition is outside its binder",
@@ -213,7 +213,7 @@ let tests = (
       "function sugar's parameter is bound in the definition, not the body",
       [("x", "1")],
       "let g(x) = (x, g) in (x, g)",
-      "let g = fun x' -> (x', g) in (1, g)",
+      "let g = fun x' => (x', g) in (1, g)",
     ),
     named_case(
       "a forall's binder is renamed like a function's",

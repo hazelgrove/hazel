@@ -13,10 +13,10 @@ let call_of_builtin = (name: string): string =>
   | "flat_map"
   | "concat_map" => name ++ "([1, 2], fun x => [x, x])"
   | "slice" => "slice(1, 3, [10, 20, 30, 40])"
-  | "sort" => "sort(fun (x, y) -> if x < y then Lt else Gt, [3, 1, 2])"
+  | "sort" => "sort(fun (x, y) => if x < y then Lt else Gt, [3, 1, 2])"
   | "unique" => "unique([1, 1, 2])"
-  | "group_on_key" => "group_on_key([1, 2, 3], fun x -> x == 2)"
-  | "pivot_table" => {|pivot_table([("r", "c", 1), ("r", "d", 2)], fun (_, c, _) -> c, fun (r, _, _) -> r, fun rows -> rows)|}
+  | "group_on_key" => "group_on_key([1, 2, 3], fun x => x == 2)"
+  | "pivot_table" => {|pivot_table([("r", "c", 1), ("r", "d", 2)], fun (_, c, _) => c, fun (r, _, _) => r, fun rows => rows)|}
   | _ =>
     fail("no call that shows what " ++ name ++ " does with other builtins")
   };

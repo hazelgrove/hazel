@@ -4,97 +4,97 @@ open Example;
 
 let basic_fun_ex = {
   sub_id: Fun(Basic),
-  term: mk_example("fun x -> x"),
+  term: mk_example("fun x => x"),
   message: "The identity function. When given an argument, the function evaluates to that argument.",
 };
 let wild_fun_ex = {
   sub_id: Fun(Wild),
-  term: mk_example("fun _ -> 3"),
+  term: mk_example("fun _ => 3"),
   message: "When given an argument, the function throws away the supplied argument and always evaluates to 3.",
 };
 let intlit_fun_ex = {
   sub_id: Fun(IntLit),
-  term: mk_example("fun 1 -> 2"),
+  term: mk_example("fun 1 => 2"),
   message: "When given an argument with value 1, the function throws away the supplied argument and always evaluates to 2.",
 };
 let sintlit_fun_ex = {
   sub_id: Fun(SIntLit),
-  term: mk_example("fun 1 -> 2"),
+  term: mk_example("fun 1 => 2"),
   message: "When given an argument with value 1, the function throws away the supplied argument and always evaluates to 2.",
 };
 let floatlit_fun_ex = {
   sub_id: Fun(FloatLit),
-  term: mk_example("fun 1.1 -> 2"),
+  term: mk_example("fun 1.1 => 2"),
   message: "When given an argument with value 1.1, the function throws away the supplied argument and always evaluates to 2.",
 };
 let boollit_fun_ex = {
   sub_id: Fun(BoolLit),
-  term: mk_example("fun true -> 2"),
+  term: mk_example("fun true => 2"),
   message: "When given an argument with value true, the function throws away the supplied argument and always evaluates to 2.",
 };
 let strlit_fun_ex = {
   sub_id: Fun(StrLit),
-  term: mk_example("fun \"abc\" -> 2"),
+  term: mk_example("fun \"abc\" => 2"),
   message: "When given an argument with value \"abc\", the function throws away the supplied argument and always evaluates to 2.",
 };
 let triv_fun_ex = {
   sub_id: Fun(Triv),
-  term: mk_example("fun () -> 2"),
+  term: mk_example("fun () => 2"),
   message: "When given an argument with the () value, the function throws away the supplied argument and always evaluates to 2.",
 };
 let listnil_fun_ex = {
   sub_id: Fun(ListNil),
-  term: mk_example("fun [] -> 2"),
+  term: mk_example("fun [] => 2"),
   message: "When given an argument with the empty list value, the function throws away the supplied argument and always evaluates to 2.",
 };
 let listlit_fun_ex = {
   sub_id: Fun(ListLit),
-  term: mk_example("fun [x, y] -> x"),
+  term: mk_example("fun [x, y] => x"),
   message: "When given an argument that is a list of two elements, the function evaluates to the first element of that list.",
 };
 let cons_hd_fun_ex = {
   sub_id: Fun(ConsHd),
-  term: mk_example("fun hd::tl -> hd"),
+  term: mk_example("fun hd::tl => hd"),
   message: "When given an argument that is a non-empty list, the function evaluates to the head of that list.",
 };
 let cons_snd_fun_ex = {
   sub_id: Fun(ConsSnd),
-  term: mk_example("fun fst::snd::tl -> snd"),
+  term: mk_example("fun fst::snd::tl => snd"),
   message: "When given an argument that is a list with at least two elements, the function evaluates to the second element of that list.",
 };
 let var_incr_fun_ex = {
   sub_id: Fun(VarIncr),
-  term: mk_example("fun x -> x + 1"),
+  term: mk_example("fun x => x + 1"),
   message: "When given an integer argument, the function evaluates to the argument plus 1.",
 };
 let var_and_fun_ex = {
   sub_id: Fun(VarAnd),
-  term: mk_example("fun b -> b && true"),
+  term: mk_example("fun b => b && true"),
   message: "When given a boolean argument, the function evaluates to the logical-and of the argument and true, which evaluates to the truth value of the argument.",
 };
 let tuple2_fun_ex = {
   sub_id: Fun(Tuple2),
-  term: mk_example("fun (x, y) -> x + y"),
+  term: mk_example("fun (x, y) => x + y"),
   message: "When given a 2-tuple of integers, the function evaluates to the sum of the two integers.",
 };
 let tuple3_fun_ex = {
   sub_id: Fun(Tuple3),
-  term: mk_example("fun (a, b, c) ->\na && b && c"),
+  term: mk_example("fun (a, b, c) =>\na && b && c"),
   message: "When given a 3-tuple of booleans, the function evaluates to the logical-and of the three booleans.",
 };
 let tuplabel_fun_ex = {
   sub_id: Fun(TupLabel),
-  term: mk_example("(fun x=y, y=z -> y)\n(1, 2)"),
+  term: mk_example("(fun x=y, y=z => y)\n(1, 2)"),
   message: "When given a 2-tuple of elements, the function evaluates to the first element (not the second).",
 };
 let ctr_fun_ex = {
   sub_id: Fun(Ctr),
-  term: mk_example("fun None -> 1"),
+  term: mk_example("fun None => 1"),
   message: "When given a None constructor argument, the function evaluates 1.",
 };
 let ap_fun_ex = {
   sub_id: Fun(Ap),
-  term: mk_example("fun Some(a) -> a"),
+  term: mk_example("fun Some(a) => a"),
   message: "When given a Some constructor argument, the function evaluates to the constructor's argument.",
 };
 // TODO for shared examples, should the feedback be stored separately for each "instance"?

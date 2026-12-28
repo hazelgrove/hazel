@@ -26,21 +26,21 @@ let departments : [Department] = (
   ]
 ) in
 let tfilter =
-  typfun row ->
-    fun (t : [row], pred : (row -> Bool)) ->
+  typfun row =>
+    fun (t : [row], pred : (row -> Bool)) =>
       filter(t, pred) : [row] in
 let get_row =
-  typfun row -> fun (t : [row], n : Int) -> nth(t, n) : row in
+  typfun row => fun (t : [row], n : Int) => nth(t, n) : row in
 let build_column =
-  typfun row ->
-    typfun row' ->
-      fun (t : [row], fn : (row -> row')) ->
+  typfun row =>
+    typfun row' =>
+      fun (t : [row], fn : (row -> row')) =>
         map(t, fn) : [row'] in
 let incorrect =
   let last_name_to_dept_id =
-    fun (dept_tab : [Department], name : String) ->
+    fun (dept_tab : [Department], name : String) =>
       let match_name =
-        fun (r : Department) -> r.last_name == name in
+        fun (r : Department) => r.last_name == name in
       let matched_tab =
         tfilter@<Department>(dept_tab, match_name) in
       let matched_row = get_row@<Department>(matched_tab, 0) in
@@ -50,14 +50,14 @@ let incorrect =
       name : String,
       empl_tab : [Employee],
       dept_tab : [Department]
-    ) ->
+    ) =>
       build_column@<Employee>@<(
         last_name= String,
         department_id= OptInt,
         department_name= String
       )>(
         empl_tab,
-        fun r ->
+        fun r =>
           r
           ... (
             department_name=
@@ -67,9 +67,9 @@ let incorrect =
   ? in
 let correct =
   let dept_id_to_dept_name =
-    fun (dept_tab : [Department], dept_id : Int) ->
+    fun (dept_tab : [Department], dept_id : Int) =>
       let match_name =
-        fun (r : Department) -> r.department_id == dept_id in
+        fun (r : Department) => r.department_id == dept_id in
       let matched_tab =
         tfilter@<Department>(dept_tab, match_name) in
       let matched_row = get_row@<Department>(matched_tab, 0) in
@@ -79,8 +79,8 @@ let correct =
       name : String,
       empl_tab : [Employee],
       dept_tab : [Department]
-    ) ->
-      let match_name = fun r -> r.last_name == name in
+    ) =>
+      let match_name = fun r => r.last_name == name in
       let matched_tab =
         tfilter@<Employee>(empl_tab, match_name) in
       let matched_row = get_row@<Employee>(matched_tab, 0) in

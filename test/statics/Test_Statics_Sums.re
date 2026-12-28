@@ -172,14 +172,14 @@ end
       // #err: not defined#
       {|
     type Yorp = Int -> (Inside + Ouside) in
-    let _ = fun _ -> Inside in ?
+    let _ = fun _ => Inside in ?
     |},
     ),
     fully_consistent_typecheck(
       "analytic sum types in function",
       {|
     type Yorp = Int -> (Inside + Ouside) in
-    let _: Yorp = fun _ -> Inside in ?
+    let _: Yorp = fun _ => Inside in ?
     |},
       Some(unknown(Internal)),
     ),
@@ -446,7 +446,7 @@ end
       "duplicate variables in patterns in functions",
       // #err: type incons#
       {|
-    fun x,x -> = 1 in ?
+    fun x,x => = 1 in ?
     |},
     ),
     inconsistent_typecheck(

@@ -57,7 +57,7 @@ let lily: Plant = (name = "Lily", icon = "☘️", water = 200) in
 let daisy: Plant = (name = "Daisy", icon = "🌱", water = 160) in
 
 let make_label: (Plant, Int) -> String =
-  fun (plant, days) ->
+  fun (plant, days) =>
     let header = plant.icon ++ " " ++ plant.name in
     let total = plant.water * days in
     let amount =
@@ -95,7 +95,7 @@ let lily: Plant = (name = "Lily", icon = "☘️", water = 200) in
 let daisy: Plant = (name = "Daisy", icon = "🌱", water = 160) in
 
 let make_label: (Plant, Int) -> String =
-  fun (plant, days) ->
+  fun (plant, days) =>
     let header = plant.icon ++ " " ++ plant.name in
     let total = plant.water * days in
     let amount =

@@ -93,34 +93,34 @@ let parity = (label, code) =>
 let tests = (
   "ObsTraceShadow",
   [
-    parity("simple call", {|let f = fun x -> x + 1
+    parity("simple call", {|let f = fun x => x + 1
 in ^^probe(f(5))|}),
     parity(
       "recursion, two probes",
-      {|let fact = fun x -> if x < 2 then 1 else ^^probe(x) * ^^probe(fact(x - 1))
+      {|let fact = fun x => if x < 2 then 1 else ^^probe(x) * ^^probe(fact(x - 1))
 in fact(4)|},
     ),
     parity(
       "cast-distributed call (delegated span)",
-      {|let add = fun (a, b) -> a + b in
-let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
-let apply = fun (f, x) -> ^^probe(f(x)) in
+      {|let add = fun (a, b) => a + b in
+let mk: Int -> (Int -> Int) = fun a => add(a, _) in
+let apply = fun (f, x) => ^^probe(f(x)) in
 apply(mk(1), 5)|},
     ),
     parity(
       "partial application through annotation",
-      {|let setCell: (Int, Int) -> Int = fun (g, x) -> g + x in
-let updateGrove = fun (m, f) -> ^^probe(f(m)) in
+      {|let setCell: (Int, Int) -> Int = fun (g, x) => g + x in
+let updateGrove = fun (m, f) => ^^probe(f(m)) in
 updateGrove(10, setCell(_, 5))|},
     ),
     parity(
       "higher-order, multiple calls",
-      {|let apply = fun (f, x) -> ^^probe(f(x))
-in [apply(fun a -> a + 1, 1), apply(fun a -> a * 2, 2)]|},
+      {|let apply = fun (f, x) => ^^probe(f(x))
+in [apply(fun a => a + 1, 1), apply(fun a => a * 2, 2)]|},
     ),
     parity(
       "nested probes",
-      {|let f = fun x -> ^^probe(x + 1)
+      {|let f = fun x => ^^probe(x + 1)
 in ^^probe(f(^^probe(f(1))))|},
     ),
   ],

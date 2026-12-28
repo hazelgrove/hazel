@@ -25,21 +25,21 @@ let ensures = [
   (enforced=("live"), "for all c in header(t2) :" ++ "if c is in cs then schema(t2)[c] is equal to the element sort of schema(t1)[c]" ++ "otherwise, schema(t2)[c] is equal to schema(t1)[c]")
 ] in
 let flatten =
-  fun (t1 : [?], cs : [String]) ->
+  fun (t1 : [?], cs : [String]) =>
     flat_map(
       t1,
-      fun r ->
-        case filter(to_lvs(r), fun e -> mem(cs, e.label))
+      fun r =>
+        case filter(to_lvs(r), fun e => mem(cs, e.label))
         | [] => [r] : [?]
         | e :: es =>
           fold_left(
             es,
-            fun (acc, e2) ->
+            fun (acc, e2) =>
               zip(acc, e2.value)
-              |> map(_, fun (lvs, v) -> lvs @ [(label= e2.label, value= v)]),
-            map(e.value, fun v -> [(label= e.label, value= v)])
+              |> map(_, fun (lvs, v) => lvs @ [(label= e2.label, value= v)]),
+            map(e.value, fun v => [(label= e.label, value= v)])
           )
-          |> map(_, fun rest -> r ... from_lvs(rest))
+          |> map(_, fun rest => r ... from_lvs(rest))
         end
     )
     : [?] in
@@ -66,6 +66,6 @@ test
 test
   flat_map(
     gradebookSeq,
-    fun r -> map(r.quizzes, fun r' -> r ... (quizzes= r'))
+    fun r => map(r.quizzes, fun r' => r ... (quizzes= r'))
   )
   == expected end

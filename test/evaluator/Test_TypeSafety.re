@@ -817,13 +817,13 @@ let tests = (
     holds_of(
       "module N = { module M : { let x : Int } = { let x = 1 } } in N.M.x + 1",
     ),
-    holds_of("(fun (x : Int, y : Int) -> x + y)(_, 2)(1)"),
+    holds_of("(fun (x : Int, y : Int) => x + y)(_, 2)(1)"),
     /* A function in a result is done, though its parameter has no value. */
-    holds_of("(fun (x : Int) -> x, 1)"),
+    holds_of("(fun (x : Int) => x, 1)"),
     /* A `case` without rules is of type `?`, whatever is expected of it. */
-    holds_of("fun x : Void -> case x end"),
+    holds_of("fun x : Void => case x end"),
     holds_of(
-      "let g : (Void -> String) -> (Void -> String) = fun f -> fun y -> f(y) in g(fun x : Void -> case x end)",
+      "let g : (Void -> String) -> (Void -> String) = fun f => fun y => f(y) in g(fun x : Void => case x end)",
     ),
     holds_of(
       "(fun f : (Void -> Int) => fun y : Void => f(y) + 1)(fun x => case x end)",
@@ -850,7 +850,7 @@ let tests = (
     ),
     option_bind_fault(
       "a partial application of a nullary constructor from option_bind",
-      "type T = + A + B(Int) in case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some(A) : Option(T))) | None => (fun (x : Int, y : Int) -> x)(_, 1) | Some(f) => f(_, 1) end",
+      "type T = + A + B(Int) in case option_bind((Some(1) : Option(Int)), fun (x : Int) => (Some(A) : Option(T))) | None => (fun (x : Int, y : Int) => x)(_, 1) | Some(f) => f(_, 1) end",
     ),
     option_bind_fault(
       ~known=true,
@@ -860,7 +860,7 @@ let tests = (
     option_bind_fault(
       ~known=true,
       "option_bind returns None at Int where Float is expected",
-      "let x : Option(Float) = option_bind((Some(2) : Option(Int)), fun f : Int -> (None : Option(Int))) in x",
+      "let x : Option(Float) = option_bind((Some(2) : Option(Int)), fun f : Int => (None : Option(Int))) in x",
     ),
     /* It takes any argument then. Repaired by the new modules. */
     Test_Evaluator_Prelude.known_fault(
@@ -868,7 +868,7 @@ let tests = (
       () => {
         let (info_map, _) =
           Test_Evaluator_Prelude.parse_exp(
-            "(module M = { type T = Int } in fun x : M.T -> x + 1)(true)",
+            "(module M = { type T = Int } in fun x : M.T => x + 1)(true)",
           )
           |> StandaloneProgram.statics_and_elab;
         has_static_error(info_map);
@@ -895,7 +895,7 @@ let tests = (
       "holes in binders, signatures and quotations", `Quick, () =>
       List.iter(
         [
-          "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
+          "let f : poly ? -> Int = typfun (a, b) => 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",
         ],
@@ -909,10 +909,10 @@ let tests = (
       )
     ),
     holds_of(
-      "fun (x : Int) -> option_bind((Some(x) : Option(Int)), Some@<Int>)",
+      "fun (x : Int) => option_bind((Some(x) : Option(Int)), Some@<Int>)",
     ),
     holds_of(
-      {|let $e = of_alfa_exp 1 end in fun (y : Int) -> (string_length("a"), of_alfa_exp $e + 2 end)|},
+      {|let $e = of_alfa_exp 1 end in fun (y : Int) => (string_length("a"), of_alfa_exp $e + 2 end)|},
     ),
     ...law,
   ],

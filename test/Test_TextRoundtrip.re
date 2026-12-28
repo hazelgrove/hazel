@@ -303,7 +303,7 @@ let concave_marker_cases = [
   /* the marker in every sort the editor molds it for: a document with
      a pattern/type/type-pattern hole must load on the fast path too */
   concave_fast_case(~name="pattern hole", "let x \xe2\xa7\x96 y = 1 in\n2"),
-  concave_fast_case(~name="fun parameter hole", "fun x \xe2\xa7\x96 y -> x"),
+  concave_fast_case(~name="fun parameter hole", "fun x \xe2\xa7\x96 y => x"),
   /* a hole right after a pattern's annotation is a TYPE hole, as the
      editor molds it (`Foo` is a type); EditedGrout checks the sorts */
   concave_fast_case(
@@ -328,7 +328,7 @@ let concave_marker_cases = [
   ),
   concave_fast_case(
     ~name="pattern hole after a parenthesized annotated fun parameter",
-    "fun (x : Int) \xe2\xa7\x96 y -> 1",
+    "fun (x : Int) \xe2\xa7\x96 y => 1",
   ),
 ];
 
@@ -487,19 +487,19 @@ let edited_grout_cases = [
   ),
   edited_grout_fast_case(
     ~name="typ: after a fun-parameter annotation",
-    "fun x : Int y -> y",
+    "fun x : Int y => y",
   ),
   edited_grout_fast_case(
     ~name="typ: after a fun-parameter annotation, two holes",
-    "fun x : Int y z -> y",
+    "fun x : Int y z => y",
   ),
   edited_grout_fast_case(
     ~name="typ: after an annotated unit parameter",
-    "fun () : Int y -> 1",
+    "fun () : Int y => 1",
   ),
   edited_grout_fast_case(
     ~name="typ: after the last of several fun parameters",
-    "fun x, y : Int z -> 1",
+    "fun x, y : Int z => 1",
   ),
   edited_grout_fast_case(
     ~name="typ: after a case-rule annotation",
@@ -524,7 +524,7 @@ let edited_grout_cases = [
   ),
   edited_grout_fast_case(
     ~name="pat: literal after a fun-parameter annotation",
-    "fun x : Int \"s\" -> 1",
+    "fun x : Int \"s\" => 1",
   ),
   edited_grout_fast_case(
     ~name="pat: type variable, then a literal",
@@ -532,18 +532,18 @@ let edited_grout_cases = [
   ),
   edited_grout_fast_case(
     ~name="pat: after a parenthesized annotated fun parameter",
-    "fun (x : Int) y -> 1",
+    "fun (x : Int) y => 1",
   ),
   edited_grout_fast_case(
     ~name="pat: after a parenthesized annotated fun parameter, then more",
-    "fun (x : Int) y, z -> 1",
+    "fun (x : Int) y, z => 1",
   ),
   edited_grout_fast_case(
     ~name="pat: deleted arrow in an annotation",
     ~keyword_sorts=false,
     "let x : Int Bool = 1 in x",
   ),
-  edited_grout_fast_case(~name="pat: fun parameter", "fun x y -> x"),
+  edited_grout_fast_case(~name="pat: fun parameter", "fun x y => x"),
   edited_grout_fast_case(
     ~name="typ: alias",
     ~keyword_sorts=false,
@@ -562,7 +562,7 @@ let edited_grout_cases = [
   edited_grout_fast_case(~name="tpat: alias binder", "type a b = Int in 1"),
   edited_grout_fast_case(
     ~name="all sorts in one program",
-    "let f = fun x y -> x 1 in f(2) 3",
+    "let f = fun x y => x 1 in f(2) 3",
   ),
 ];
 
@@ -607,7 +607,7 @@ let fast_slow_cases =
       "case x | 1 => 2 | 3 => 4 5 end",
       "let x = 1 2 in x",
       "let x = 1 in x 2",
-      "fun x -> x 1",
+      "fun x => x 1",
       "if true then 1 2 else 3",
       "if true then 1 else 2 3",
       "1; 2 3",
@@ -627,12 +627,12 @@ let fast_slow_cases =
       "let [x y] = 1 in 2",
       "let x :: y z = 1 in 2",
       "let (a=x y, b=z) = 1 in 2",
-      "fun x y -> 1",
-      "fun (x y) -> 1",
-      "fun x y, z -> 1",
-      "fun x, y z -> 1",
-      "fun x : Int y -> 1",
-      "fun (x : Int) y -> 1",
+      "fun x y => 1",
+      "fun (x y) => 1",
+      "fun x y, z => 1",
+      "fun x, y z => 1",
+      "fun x : Int y => 1",
+      "fun (x : Int) y => 1",
       "case 1 | x y => 2 end",
       "let x : Int y = 1 in 2",
       "let x : Int y :: z = 1 in x",
@@ -658,14 +658,14 @@ let fast_slow_cases =
       "type t = rec a -> a Int in 1",
       "let x : Int Bool -> Int = 1 in x",
       "let x : (Int Bool) = 1 in x",
-      "fun (x : Int Bool) -> x",
-      "fun x : Int Bool -> x",
+      "fun (x : Int Bool) => x",
+      "fun x : Int Bool => x",
       "let f : poly a b -> Int = 1 in f",
       "type t = (a=Int Bool, b=Int) in 1",
       "type a b = Int in 1",
-      "typfun a b -> 1",
+      "typfun a b => 1",
       "type t = poly a b -> a in 1",
-      "let f = fun x y -> x 1 in f(2) 3",
+      "let f = fun x y => x 1 in f(2) 3",
       "let x = in 1 2",
       "1 +  2 3",
       "1 2 +",

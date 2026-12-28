@@ -16,7 +16,7 @@ The condition must be a `Bool`. If it is `true`, the expression evaluates to `re
 
 Example:
 ```hazel
-let abs_val = fun x ->
+let abs_val = fun x =>
   if x < 0 then 0 - x else x
 in
 abs_val(-3)
@@ -24,7 +24,7 @@ abs_val(-3)
 
 You can **nest** if expressions for multiple conditions:
 ```hazel
-let sign = fun x ->
+let sign = fun x =>
   if x < 0 then -1
   else if x == 0 then 0
   else 1
@@ -80,11 +80,11 @@ clamp(50) should be 50
 clamp(150) should be 100
 
 @code
-let clamp = fun x -> x in
+let clamp = fun x => x in
 clamp(50)
 
 @solution
-let clamp = fun x -> if x < 0 then 0 else if x > 100 then 100 else x in
+let clamp = fun x => if x < 0 then 0 else if x > 100 then 100 else x in
 clamp(50)
 
 @test

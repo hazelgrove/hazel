@@ -241,7 +241,7 @@ let exercise : DerivationExercise.spec =
                          -1)(pinned_stack())(indicated_call())(time())(seq \
                          0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text =
-                        "$gamma_pm |- (fun z -> if z then False else True) <= \
+                        "$gamma_pm |- (fun z => if z then False else True) <= \
                          (Bool -> Bool)\n";
                     };
                   rule = Some A_Fun;

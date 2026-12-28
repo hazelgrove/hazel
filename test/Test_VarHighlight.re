@@ -154,7 +154,7 @@ let test_fun_param =
     "Fun: parameter binding highlights body uses",
     `Quick,
     () => {
-      let exp = parse_exp("let f = fun x -> x + x in f(1)");
+      let exp = parse_exp("let f = fun x => x + x in f(1)");
       let info_map = statics(exp);
       let (_, binding_info) =
         Option.value_exn(find_var_binding(info_map, "x"));
@@ -278,7 +278,7 @@ let test_recursive_self_refs =
     "Recursive let: binding highlights self-references in definition",
     `Quick,
     () => {
-      let exp = parse_exp("let f : Int -> Int = fun x -> f(x) in f(1)");
+      let exp = parse_exp("let f : Int -> Int = fun x => f(x) in f(1)");
       let info_map = statics(exp);
       let (_, binding_info) =
         Option.value_exn(find_var_binding(info_map, "f"));

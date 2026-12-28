@@ -390,7 +390,7 @@ let tests = (
           );
         make_term_marks("bare", "let x : _ = 1 in x");
         make_term_marks("list element", "let x : [_] = [1] in x");
-        make_term_marks("arrow", "let f : _ -> Int = fun x -> 1 in f");
+        make_term_marks("arrow", "let f : _ -> Int = fun x => 1 in f");
         make_term_marks(
           "parenthesized slot",
           result_param ++ "type R = Result(String, (_)) in 1",
@@ -1163,7 +1163,7 @@ let tests = (
         check_marks(
           "a function's body",
           [mismatch(var("T"), none)],
-          "type T = Int -> T in let x : T = fun _ -> None in x",
+          "type T = Int -> T in let x : T = fun _ => None in x",
         );
       },
     ),

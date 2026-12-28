@@ -107,7 +107,7 @@ module ElementTypes = {
       test_case("A proof matches its proposition up to list types", `Quick, () =>
         parse_and_evaluate_test(
           "true",
-          "theorem t = [1] == [1] in (fun (h : proof_of [1] == [1] end) -> true)(t)",
+          "theorem t = [1] == [1] in (fun (h : proof_of [1] == [1] end) => true)(t)",
         )
       ),
       /* Through `?`, the proof meets the `proof_of` cast at runtime: its
@@ -120,7 +120,7 @@ module ElementTypes = {
           true,
           switch (
             parse_and_evaluate(
-              "theorem t = [1] == [1] in let u : ? = t in (fun (p : proof_of [1] == [1] end) -> p)(u)",
+              "theorem t = [1] == [1] in let u : ? = t in (fun (p : proof_of [1] == [1] end) => p)(u)",
             ).
               term
           ) {

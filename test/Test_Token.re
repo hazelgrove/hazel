@@ -37,7 +37,7 @@ let tests = (
         let annotated = written =>
           switch (
             Haz3lcore.Parser.to_term(
-              Printf.sprintf("fun (%s=y) : (%s=y) -> y", written, written),
+              Printf.sprintf("fun (%s=y) : (%s=y) => y", written, written),
               ~root=Exp,
             )
           ) {

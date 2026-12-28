@@ -482,7 +482,7 @@ let fib_17_id = (elab: Exp.t): Id.t => {
 
 /* The bug report's program, which had 19 for the 17: this is just over the
    threshold. */
-let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(17) + 1";
+let fib_src = "let fib = fun x => if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(17) + 1";
 
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(

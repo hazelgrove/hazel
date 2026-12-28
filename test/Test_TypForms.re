@@ -1006,8 +1006,8 @@ let programs = [
   "type F = abs a -> a in let x : F(Int) = 1 in x",
   "type G = abs (a, b) -> (a -> b) in let f : G(Int, Bool) = ? in f",
   "type P(a) = + N + C((a, P(a))) in (C((1, N)) : P(Int))",
-  "(typfun a, b -> fun (x : a, y : b) -> (x, y))@<Int, Bool>",
-  "let f : poly (a) -> a -> a = typfun (a) -> fun x : a -> x in f@<Int>",
+  "(typfun a, b => fun (x : a, y : b) => (x, y))@<Int, Bool>",
+  "let f : poly (a) -> a -> a = typfun (a) => fun x : a => x in f@<Int>",
   "let x : { module M : { type T = Int }; module n } = ? in x",
 ];
 
@@ -1051,7 +1051,7 @@ let kind_errors = [
     "expects 2 type arguments, got 1",
   ),
   ("type T(a) = [a] in let x : T = ? in x", "Expected a type, but found"),
-  ("(typfun a, b -> 1)@<Int>", "takes 2 type arguments, got 1"),
+  ("(typfun a, b => 1)@<Int>", "takes 2 type arguments, got 1"),
   ("type T(a, a) = a in 1", "Duplicate type variable a"),
   (
     "let x : poly F(a) -> Int = ? in x",
@@ -1332,15 +1332,15 @@ let member_patterns = (): list(TPat.t) => [
    module item can hold. */
 /* Quick covers folding, ascription, projection, a tuple and an operator.
    The full sweep puts every shape under both parents at every width. */
-let quick_shapes = ["fun x -> x", "(1 : Int)", "x.a", "(1, 2)", "[1] @ [2]"];
+let quick_shapes = ["fun x => x", "(1 : Int)", "x.a", "(1, 2)", "[1] @ [2]"];
 
 let shapes =
   quick_shapes
   @ [
     "?",
     "undefined",
-    "typfun a -> 1",
-    "fix f -> f",
+    "typfun a => 1",
+    "fix f => f",
     "let x = 1 in x",
     "if true then 1 else 2",
     "1; 2",
@@ -1385,8 +1385,8 @@ let sweep_exp = (~every, e: Exp.t) => {
   let whole =
     List.fold(
       [
-        ("^^fold((fun x -> x)).", "<function> ."),
-        ("^^fold(fun x -> x)", "<function>"),
+        ("^^fold((fun x => x)).", "<function> ."),
+        ("^^fold(fun x => x)", "<function>"),
       ],
       ~init=full,
       ~f=(shown, (folded, abbreviated)) =>

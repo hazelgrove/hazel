@@ -29,33 +29,33 @@ let basic_tests = [
   test_round_trip(~name="Binary operation", ~code="1 + 2"),
   test_round_trip(~name="Multiple spaces", ~code="1  +  2"),
   test_round_trip(~name="Let expression", ~code="let x = 1 in x"),
-  test_round_trip(~name="Lambda", ~code="fun x -> x + 1"),
+  test_round_trip(~name="Lambda", ~code="fun x => x + 1"),
   test_round_trip(~name="If expression", ~code="if true then 1 else 2"),
   /* More realistic programs */
   test_round_trip(
     ~name="Factorial",
     ~code=
-      "let fact = fun n -> if n <= 0 then 1 else n * fact(n - 1) in fact(5)",
+      "let fact = fun n => if n <= 0 then 1 else n * fact(n - 1) in fact(5)",
   ),
   test_round_trip(
     ~name="List map",
     ~code=
-      "let map = fun f -> fun xs -> case xs | [] => [] | hd::tl => f(hd)::map(f)(tl) end in map(fun x -> x + 1)([1, 2, 3])",
+      "let map = fun f => fun xs => case xs | [] => [] | hd::tl => f(hd)::map(f)(tl) end in map(fun x => x + 1)([1, 2, 3])",
   ),
   test_round_trip(
     ~name="Fibonacci",
     ~code=
-      "let fib = fun n -> if n <= 1 then n else fib(n - 1) + fib(n - 2) in fib(10)",
+      "let fib = fun n => if n <= 1 then n else fib(n - 1) + fib(n - 2) in fib(10)",
   ),
   test_round_trip(
     ~name="Fold left",
     ~code=
-      "let fold = fun f -> fun acc -> fun xs -> case xs | [] => acc | hd::tl => fold(f)(f(acc, hd))(tl) end in fold(fun (a, b) -> a + b)(0)([1, 2, 3, 4, 5])",
+      "let fold = fun f => fun acc => fun xs => case xs | [] => acc | hd::tl => fold(f)(f(acc, hd))(tl) end in fold(fun (a, b) => a + b)(0)([1, 2, 3, 4, 5])",
   ),
   test_round_trip(
     ~name="Filter",
     ~code=
-      "let filter = fun p -> fun xs -> case xs | [] => [] | hd::tl => if p(hd) then hd::filter(p)(tl) else filter(p)(tl) end in filter(fun x -> x > 2)([1, 2, 3, 4])",
+      "let filter = fun p => fun xs => case xs | [] => [] | hd::tl => if p(hd) then hd::filter(p)(tl) else filter(p)(tl) end in filter(fun x => x > 2)([1, 2, 3, 4])",
   ),
 ];
 
@@ -70,31 +70,31 @@ let probe_tests = [
   test_round_trip(
     ~name="Probed factorial",
     ~code=
-      "let fact = fun n -> ^^probe(if n <= 0 then 1 else ^^probe(n * ^^probe(fact(n - 1)))) in fact(5)",
+      "let fact = fun n => ^^probe(if n <= 0 then 1 else ^^probe(n * ^^probe(fact(n - 1)))) in fact(5)",
   ),
   /* Probed map - probes on function application and recursive structure */
   test_round_trip(
     ~name="Probed map",
     ~code=
-      "let map = fun f -> fun xs -> case xs | [] => [] | hd::tl => ^^probe(f(hd))::^^probe(map(f)(tl)) end in map(fun x -> ^^probe(x + 1))([1, 2, 3])",
+      "let map = fun f => fun xs => case xs | [] => [] | hd::tl => ^^probe(f(hd))::^^probe(map(f)(tl)) end in map(fun x => ^^probe(x + 1))([1, 2, 3])",
   ),
   /* Probed fibonacci - probes on both recursive branches and sum */
   test_round_trip(
     ~name="Probed fibonacci",
     ~code=
-      "let fib = fun n -> if n <= 1 then n else ^^probe(^^probe(fib(n - 1)) + ^^probe(fib(n - 2))) in ^^probe(fib(10))",
+      "let fib = fun n => if n <= 1 then n else ^^probe(^^probe(fib(n - 1)) + ^^probe(fib(n - 2))) in ^^probe(fib(10))",
   ),
   /* Probed fold - probes on accumulator and fold steps */
   test_round_trip(
     ~name="Probed fold",
     ~code=
-      "let fold = fun f -> fun acc -> fun xs -> case xs | [] => ^^probe(acc) | hd::tl => ^^probe(fold(f)(^^probe(f(acc, hd)))(tl)) end in fold(fun (a, b) -> a + b)(0)([1, 2, 3])",
+      "let fold = fun f => fun acc => fun xs => case xs | [] => ^^probe(acc) | hd::tl => ^^probe(fold(f)(^^probe(f(acc, hd)))(tl)) end in fold(fun (a, b) => a + b)(0)([1, 2, 3])",
   ),
   /* Probed filter with nested conditional probes */
   test_round_trip(
     ~name="Probed filter",
     ~code=
-      "let filter = fun p -> fun xs -> case xs | [] => [] | hd::tl => if ^^probe(p(hd)) then hd::^^probe(filter(p)(tl)) else ^^probe(filter(p)(tl)) end in filter(fun x -> ^^probe(x > 2))([1, 2, 3, 4])",
+      "let filter = fun p => fun xs => case xs | [] => [] | hd::tl => if ^^probe(p(hd)) then hd::^^probe(filter(p)(tl)) else ^^probe(filter(p)(tl)) end in filter(fun x => ^^probe(x > 2))([1, 2, 3, 4])",
   ),
   /* Deeply nested probes in arithmetic */
   test_round_trip(

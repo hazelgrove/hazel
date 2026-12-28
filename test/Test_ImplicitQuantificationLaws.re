@@ -908,7 +908,7 @@ and gen_around =
     /* A use in the entry of a tuple beside the one that has the name, where the
        labels say which is which. */
     | 17 =>
-      let identity = cat([typfun_of([a], rs), same("fun y -> y")]);
+      let identity = cat([typfun_of([a], rs), same("fun y => y")]);
       cat([
         same(
           Printf.sprintf(
@@ -2033,9 +2033,9 @@ let tests = (
         () =>
         List.iter(
           [
-            "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
+            "let f : a -> Int = fun x => let g : poly a -> a -> Int = fun y => type a = Bool in let z = (x, y) in 1 in 1 in f",
             /* One place for both. */
-            "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
+            "type P = poly a -> a -> Int in let f : P = fun x => let g : P = fun y => type a = Bool in let z = (x, y) in 1 in 1 in f",
             /* One that the type binds itself, and that has a place. */
             "let x : rec t -> [t] = ? in x",
           ],

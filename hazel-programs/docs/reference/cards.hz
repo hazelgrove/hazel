@@ -22,7 +22,7 @@ let _deck: [Card] = ^^card([(Hearts, King), (Clubs, Queen), (Clubs, Four), (Club
 
 # You can use the card display in patterns too #
 # A wildcard pattern can be used for the rank or suit #
-let flush = fun hand ->
+let flush = fun hand =>
   case hand
   | ^^card([(Hearts, _), (Hearts, _), (Hearts, _), (Hearts, _), (Hearts, _)]) => true
   | ^^card([(Clubs,_),(Clubs,_),(Clubs,_),(Clubs,_),(Clubs,_)]) => true

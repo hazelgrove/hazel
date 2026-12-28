@@ -20,13 +20,13 @@ let info_map = (code: string): Statics.Map.t =>
 /* Programs where a type binder shadows another, each with an error mentioning
    a type one of the two is in. */
 let shadowing = [
-  "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)",
-  "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> ((t, u) : (T, T))",
-  "(typfun T -> fun (t : T) -> typfun T -> t) && true",
-  "type a' = Bool in (typfun a -> fun (x : a) -> typfun a -> fun (y : a') -> fun (z : a) -> (x, y, z)) && true",
+  "typfun T => fun (t : T) => typfun T => fun (u : T) => (t : T)",
+  "typfun T => fun (t : T) => typfun T => fun (u : T) => ((t, u) : (T, T))",
+  "(typfun T => fun (t : T) => typfun T => t) && true",
+  "type a' = Bool in (typfun a => fun (x : a) => typfun a => fun (y : a') => fun (z : a) => (x, y, z)) && true",
   "type T = Int in let x : T = 1 in type T = Bool in !x",
-  "typfun T -> fun (t : T) -> type T = Int -> T in fun (g : T) -> (g, t) && true",
-  "typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)",
+  "typfun T => fun (t : T) => type T = Int -> T in fun (g : T) => (g, t) && true",
+  "typfun T => type X = T in fun (g : poly T -> T) => (g : poly T -> X)",
 ];
 
 let errors_of = (code: string): list(string) =>
@@ -246,13 +246,13 @@ let hint_tests = (
     ),
     hint_case(
       "an explicit fixpoint",
-      "hint let f = fix f -> f in f test true end",
-      [not_a_literal("let f = fix f -> f in\nf")],
+      "hint let f = fix f => f in f test true end",
+      [not_a_literal("let f = fix f => f in\nf")],
     ),
     hint_case(
       "a function without parentheses",
-      "hint fun x -> x test true end",
-      [not_a_literal("fun x -> x")],
+      "hint fun x => x test true end",
+      [not_a_literal("fun x => x")],
     ),
     hint_case(
       "an expression of type String",
@@ -364,7 +364,7 @@ let repeated_error_tests = (
     [
       "let l = [1, true, 2] in l",
       "let m : (a=Int, b=Int, c=Int) = { let a = 1; let b = 2 } in m",
-      "let f = fun (x : Int, y : Int) -> x in f(1, 2, 3)",
+      "let f = fun (x : Int, y : Int) => x in f(1, 2, 3)",
     ],
   ),
 );
@@ -422,7 +422,7 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)",
+          "typfun T => fun (t : T) => typfun T => fun (u : T) => (t : T)",
           "Expecting type T but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
         )
       ),
@@ -431,7 +431,7 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "typfun T -> type X = T in fun (g : poly T -> T) -> (g : poly T -> X)",
+          "typfun T => type X = T in fun (g : poly T -> T) => (g : poly T -> X)",
           "Expecting type poly T -> X but got inconsistent type poly T -> T$",
         )
       ),
@@ -440,7 +440,7 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "typfun T -> fun (x : T) -> ((typfun T -> x) : Int)",
+          "typfun T => fun (x : T) => ((typfun T => x) : Int)",
           "inconsistent type poly T -> T" ++ tag ++ "$",
         )
       ),
@@ -449,7 +449,7 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "(typfun T -> fun (a : T) -> typfun T -> fun (b : T) -> typfun T -> fun (c : T) -> (a, b, c)) : Int",
+          "(typfun T => fun (a : T) => typfun T => fun (b : T) => typfun T => fun (c : T) => (a, b, c)) : Int",
           "inconsistent type poly T -> T -> (poly T -> T -> (poly T -> T -> (T', T'', T)))$",
         )
       ),
@@ -458,7 +458,7 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "typfun T -> fun (x : (+ [T] + N)) -> typfun T -> fun (y : T) -> (x : Int)",
+          "typfun T => fun (x : (+ [T] + N)) => typfun T => fun (y : T) => (x : Int)",
           "inconsistent type \\+ \\[T" ++ tag ++ "\\] \\+ N$",
         )
       ),
@@ -469,7 +469,7 @@ let tests = [
         "instances of one polymorphic type each tag what their own binder shadows",
         `Quick,
         () => {
-          let f = "let f : poly A -> poly X -> (A, X) = ? in typfun X -> ";
+          let f = "let f : poly A -> poly X -> (A, X) = ? in typfun X => ";
           reports(
             f ++ "((f@<X>, f@<Int>) : Bool)",
             "inconsistent type ((poly X -> (X"
@@ -487,7 +487,7 @@ let tests = [
       test_case(
         "a binding shadowed in several instances has one tag", `Quick, () =>
         reports(
-          "let f : poly A -> poly X -> (A, X) = ? in typfun X -> typfun Y -> ((f@<X>, f@<Y>, f@<(X, Y)>) : Int)",
+          "let f : poly A -> poly X -> (A, X) = ? in typfun X => typfun Y => ((f@<X>, f@<Y>, f@<(X, Y)>) : Int)",
           "inconsistent type ((poly X -> (X\\("
           ++ tag
           ++ "\\), X)), (poly X -> (Y, X)), (poly X -> ((X\\1, Y), X)))$",
@@ -498,7 +498,7 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "let f : poly A -> (A, poly X -> (A, X)) = ? in typfun X -> (f@<X> : Int)",
+          "let f : poly A -> (A, poly X -> (A, X)) = ? in typfun X => (f@<X> : Int)",
           "inconsistent type (X, (poly X -> (X" ++ tag ++ ", X)))$",
         )
       ),
@@ -527,7 +527,7 @@ let tests = [
       test_case(
         "an unbound type name in an annotation is shown as unknown", `Quick, () =>
         reports(
-          "let f : T -> Int = fun x -> 1 in (f : Bool)",
+          "let f : T -> Int = fun x => 1 in (f : Bool)",
           "Expecting type Bool but got inconsistent type \\? -> Int$",
         )
       ),
@@ -545,7 +545,7 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "let f = fun (x : T) -> fun (y : ?) -> y in (f : Int)",
+          "let f = fun (x : T) => fun (y : ?) => y in (f : Int)",
           "Expecting type Int but got inconsistent type \\? -> \\? -> \\?$",
         )
       ),
@@ -554,7 +554,7 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "let f = fun (x : T) -> x in type T = Int in let h : T = f in h",
+          "let f = fun (x : T) => x in type T = Int in let h : T = f in h",
           "Expecting type T but got inconsistent type \\? -> \\?$",
         )
       ),
@@ -563,7 +563,7 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "let f = fun (x : T) -> x in type T = Int in let g = fun (y : T) -> (f(1), y) in (g : Bool)",
+          "let f = fun (x : T) => x in type T = Int in let g = fun (y : T) => (f(1), y) in (g : Bool)",
           "Expecting type Bool but got inconsistent type T -> (\\?, T)$",
         )
       ),
@@ -601,7 +601,7 @@ let tests = [
           /* Any shape, not only a sum's. */
           expects(
             "S(Bool)",
-            "type S(a) = Int -> (a, S(a)) in let s : S(Bool) = fun x -> (true, 2) in s",
+            "type S(a) = Int -> (a, S(a)) in let s : S(Bool) = fun x => (true, 2) in s",
           );
           expects(
             "P((Int, Int))",
@@ -644,7 +644,7 @@ let tests = [
     [
       test_case("unbound type name prints ? (? -> ?), not blank", `Quick, () =>
         check_has(
-          "let f = fun (x : T) -> x in (f : Int)",
+          "let f = fun (x : T) => x in (f : Int)",
           "got inconsistent type ? -> ?",
         )
       ),
@@ -657,7 +657,7 @@ let tests = [
       ),
       test_case("plain unknown type prints ?", `Quick, () =>
         check_has(
-          "let f : Int = fun (x : ?) -> x in f",
+          "let f : Int = fun (x : ?) => x in f",
           "got inconsistent type ? -> ?",
         )
       ),
@@ -683,14 +683,14 @@ let tests = [
             list(string),
             "bound abs has no error",
             [],
-            errors_of("let abs = fun x -> x in abs(3)"),
+            errors_of("let abs = fun x => x in abs(3)"),
           );
         },
       ),
       test_case(
         "shadowed parameterized alias is tagged in mismatch", `Quick, () =>
         reports(
-          "type Box(a) = (a, a) in let mk : poly a -> a -> Box(a) = typfun a -> fun x -> (x, x) in type Box(a) = [a] in let b : Box(Int) = mk@<Int>(3) in b",
+          "type Box(a) = (a, a) in let mk : poly a -> a -> Box(a) = typfun a => fun x => (x, x) in type Box(a) = [a] in let b : Box(Int) = mk@<Int>(3) in b",
           "Expecting type Box(Int) but got inconsistent type Box"
           ++ tag
           ++ "(Int)$",
@@ -700,17 +700,17 @@ let tests = [
         "missing type arguments are said, and no implicit poly is shown",
         `Quick,
         () => {
-          let id = "let id : a -> a = fun x -> x in ";
+          let id = "let id : a -> a = fun x => x in ";
           says(
             id ++ "id(1)",
             "id has type a -> a; it needs a type argument, e.g. id@<Int>",
           );
           says(
-            "let swap : (a, b) -> (b, a) = fun (x, y) -> (y, x) in swap((1, 2))",
+            "let swap : (a, b) -> (b, a) = fun (x, y) => (y, x) in swap((1, 2))",
             "swap has type (a, b) -> (b, a); it needs type arguments, e.g. swap@<Int, Int>",
           );
           says(
-            "let id : poly a -> a -> a = fun x -> x in id(1)",
+            "let id : poly a -> a -> a = fun x => x in id(1)",
             "id has type poly a -> a -> a; it needs a type argument, e.g. id@<Int>",
           );
           says(
@@ -726,7 +726,7 @@ let tests = [
             "id has type a -> a; it needs a type argument, e.g. id@<Int>",
           );
           says(
-            "let map : (a -> b, [a]) -> [b] = fun (f, xs) -> case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in 1",
+            "let map : (a -> b, [a]) -> [b] = fun (f, xs) => case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in 1",
             "map has type (a' -> b', [a']) -> [b']; it needs type arguments, e.g. map@<a, b>",
           );
           says(
@@ -738,15 +738,15 @@ let tests = [
             "Expecting type Int but got inconsistent type a' -> a'",
           );
           says(
-            "let id : poly a -> a -> a = fun x -> x in let n : Int = id in n",
+            "let id : poly a -> a -> a = fun x => x in let n : Int = id in n",
             "Expecting type Int but got inconsistent type poly a -> a -> a",
           );
           says(
-            "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
+            "let f : a -> a = fun x => x in [f, fun (x : ?) => x]",
             "Expecting elements to have consistent types but got types: a -> a, ? -> ?",
           );
           says(
-            "(typfun a -> fun (x : a) -> x)(1)",
+            "(typfun a => fun (x : a) => x)(1)",
             "This has type poly a -> a -> a; it needs a type argument, e.g. e@<Int>",
           );
           /* Of a recursive type, which is unfolded for its type argument, and
@@ -769,7 +769,7 @@ let tests = [
             "Expecting type a -> a but got inconsistent type (a, b) -> a",
           );
           says(
-            "module M : { let f : poly a, b -> a -> a } = { let f = fun (x : a) -> x } in M",
+            "module M : { let f : poly a, b -> a -> a } = { let f = fun (x : a) => x } in M",
             "Expecting type poly a, b -> a -> a but got inconsistent type poly a -> a -> a",
           );
           /* Not of an item: here `a` is the one that the value's `typfun` binds. */
@@ -788,7 +788,7 @@ let tests = [
         "types that would read the same without their implicit polys show them",
         `Quick,
         () => {
-          let f = "let f : poly a, b -> (b, a) -> (a, b) = fun (x, y) -> (y, x) in ";
+          let f = "let f : poly a, b -> (b, a) -> (a, b) = fun (x, y) => (y, x) in ";
           says(
             "let f : (a, b) -> (b, a) -> a = ? in let g : (b, a) -> (a, b) -> a = f in g",
             "Expecting type (b, a) -> (a, b) -> a but got inconsistent type (a, b) -> (b, a) -> a",
@@ -807,7 +807,7 @@ let tests = [
             "Expecting elements to have consistent types but got types: poly a, b -> (b, a) -> (a, b), Int, poly b, a -> (b, a) -> (a, b)",
           );
           says(
-            "let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = ? in g) in let w : poly t -> t -> t = ? in [f, fun (x : Int) -> x, w]",
+            "let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = ? in g) in let w : poly t -> t -> t = ? in [f, fun (x : Int) => x, w]",
             "Expecting elements to have consistent types but got types: poly a -> Int -> Int, Int -> Int, poly t -> t -> t",
           );
           says(
@@ -816,7 +816,7 @@ let tests = [
           );
           /* Nothing quantifies the variables of an annotation in a pattern. */
           check_has(
-            "let id : a -> a = fun x -> x in case id | (k : a -> a) => 1 end",
+            "let id : a -> a = fun x => x in case id | (k : a -> a) => 1 end",
             "Expecting type poly a -> a -> a but got inconsistent type a -> a",
           );
         },
@@ -838,7 +838,7 @@ let tests = [
         `Quick,
         () => {
           reports(
-            "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in h(x) in 1 in f",
+            "let f : a -> Int = fun x => let g : poly a -> (a, a -> Int) -> Int = fun (y, h) => type a = Bool in h(x) in 1 in f",
             "Expecting type a"
             ++ tag
             ++ " but got inconsistent type a"
@@ -847,11 +847,11 @@ let tests = [
           );
           /* One place, and two variables. */
           reports(
-            "type P = poly a -> (a, a -> Int) -> Int in let f : P = fun (x, k) -> let g : P = fun (y, h) -> type a = Bool in h(x) in 1 in f",
+            "type P = poly a -> (a, a -> Int) -> Int in let f : P = fun (x, k) => let g : P = fun (y, h) => type a = Bool in h(x) in 1 in f",
             {|Expecting type a\(~[0-9a-f]+\) but got inconsistent type a\1/2$|},
           );
           reports(
-            "let f = fun (x : a) -> type a = Bool in let n : Int = x in n in f",
+            "let f = fun (x : a) => type a = Bool in let n : Int = x in n in f",
             "Expecting type Int but got inconsistent type a" ++ tag ++ "$",
           );
         },
@@ -861,7 +861,7 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> let h : poly b -> b -> Int = typfun b -> fun u -> type a = Bool in type b = Bool in let z : Int = (x, y, u) in z in 1 in 1 in f",
+          "let f : a -> Int = fun x => let g : poly a -> a -> Int = fun y => let h : poly b -> b -> Int = typfun b => fun u => type a = Bool in type b = Bool in let z : Int = (x, y, u) in z in 1 in 1 in f",
           "(a~[0-9a-f][0-9a-f][0-9a-f], a~[0-9a-f][0-9a-f][0-9a-f], b~[0-9a-f][0-9a-f][0-9a-f])$",
         )
       ),
@@ -937,25 +937,25 @@ let tests = [
         `Quick,
         () => {
           check_has(
-            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in f == f",
+            "type T = Int -> Int in let f : T = fun x => x in type T = Int in f == f",
             "values of type T~",
           );
           check_has(
-            "type T = Int in let f : T -> Int = fun x -> x in type T = Bool in f()",
+            "type T = Int in let f : T -> Int = fun x => x in type T = Bool in f()",
             "Function argument type \"T~",
           );
           check_has(
-            "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
+            "let id = typfun a => fun (x : a) => x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
             "id @< T~",
           );
           /* The two propositions differ in the type of `z` alone. */
           check_has(
-            "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
+            "type n = Int in let p : proof_of (fun (z : n) => true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) => true)(?) end)",
             "z:n~",
           );
           /* A module's name is not the type that has the same name. */
           check_has(
-            "let id = typfun a -> fun (x : a) -> x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
+            "let id = typfun a => fun (x : a) => x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
             "id @< M.T >",
           );
         },

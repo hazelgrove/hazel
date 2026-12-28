@@ -400,8 +400,8 @@ let baseline_tests = [
   test(~name="binary op unchanged", ~input="1 + 2", ~expected="1 + 2"),
   test(
     ~name="complete fun unchanged",
-    ~input="fun x -> x",
-    ~expected="fun x -> x",
+    ~input="fun x => x",
+    ~expected="fun x => x",
   ),
   test(
     ~name="complete parens unchanged",
@@ -437,8 +437,8 @@ let trailing_single_tests = [
   test_sep(
     ~name="fun missing arrow",
     ~input="fun x",
-    ~expected="fun x -> ?",
-    ~expected_no_sep="fun x->?",
+    ~expected="fun x => ?",
+    ~expected_no_sep="fun x=>?",
   ),
   /* Parentheses - no hole needed, convex-convex */
   test(~name="open paren", ~input="(1", ~expected="(1)"),
@@ -496,7 +496,7 @@ let multi_incomplete_tests = [
   test_sep(
     ~name="let with incomplete fun inside",
     ~input="let f = fun x",
-    ~expected="let f = fun x -> ? in ?",
+    ~expected="let f = fun x => ? in ?",
     ~expected_no_sep="let f = fun x=>?in?",
   ),
   /* Nested: incomplete fun and let, column-0 content on next line.
@@ -527,14 +527,14 @@ f(1)|},
   test_sep(
     ~name="incomplete fun inside complete fun",
     ~input="fun x => fun y",
-    ~expected="fun x -> fun y -> ?",
-    ~expected_no_sep="fun x -> fun y->?",
+    ~expected="fun x => fun y => ?",
+    ~expected_no_sep="fun x => fun y=>?",
   ),
   /* Deeply nested */
   test_sep(
     ~name="three levels deep",
     ~input="let x = (let y = fun z",
-    ~expected="let x = (let y = fun z -> ? in ?) in ?",
+    ~expected="let x = (let y = fun z => ? in ?) in ?",
     ~expected_no_sep="let x = (let y = fun z=>?in?)in?",
   ),
   /* Multiple at same level - two open parens */
@@ -578,7 +578,7 @@ y|},
     ~name="fun then linebreak then var at column 0",
     ~input={|fun x
 y|},
-    ~expected={|fun x->
+    ~expected={|fun x=>
 y|},
   ),
   /* === Zero-indent: indented content does NOT partition === */
@@ -700,7 +700,7 @@ a + b|},
     ~input={|fun x =>
     let
     let a = 1 in a|},
-    ~expected={|fun x ->
+    ~expected={|fun x =>
     let?=?in
     let a = 1 in a|},
   ),
@@ -710,7 +710,7 @@ a + b|},
     ~input={|fun x =>
     let
     y|},
-    ~expected={|fun x ->
+    ~expected={|fun x =>
     let?=?in
     y|},
   ),
@@ -735,8 +735,8 @@ a + b|},
   fun y
   body
 in f(1)|},
-    ~expected={|let f = fun x ->
-  fun y->
+    ~expected={|let f = fun x =>
+  fun y=>
   body
 in f(1)|},
   ),
@@ -749,7 +749,7 @@ in f(1)|},
     z
 in x|},
     ~expected={|let x =
-    fun y->
+    fun y=>
     z
 in x|},
   ),
@@ -951,14 +951,14 @@ let frontier_tests = [
   test_sep(
     ~name="fun arrow clips before let (inline)",
     ~input="fun x let y = 1 in y",
-    ~expected="fun x -> let y = 1 in y",
-    ~expected_no_sep="fun x-> let y = 1 in y",
+    ~expected="fun x => let y = 1 in y",
+    ~expected_no_sep="fun x=> let y = 1 in y",
   ),
   test_sep(
     ~name="fun arrow clips before indented let line",
     ~input="fun x\n  let y = 1 in y",
-    ~expected="fun x ->\n  let y = 1 in y",
-    ~expected_no_sep="fun x->\n  let y = 1 in y",
+    ~expected="fun x =>\n  let y = 1 in y",
+    ~expected_no_sep="fun x=>\n  let y = 1 in y",
   ),
   test_sep(
     ~name="type in clips at typ frontier",
@@ -1268,7 +1268,7 @@ let entry_experience_tests = [
     /* mk types the newline with auto-indent. The new binding and the
        expression below it are siblings at that same body indent. */
     ~acts=
-      Test_Editing.mk("let f = fun q ->\n¦q * 2 in\nf(1)")
+      Test_Editing.mk("let f = fun q =>\n¦q * 2 in\nf(1)")
       @ Test_Editing.string_to_ltr_actions("let y = 1\n"),
     ~expected="let f = fun q =>\n  let y = 1in\n  q * 2 in\nf(1)",
   ),
@@ -1286,8 +1286,8 @@ let entry_experience_tests = [
 let symbolic_witness_tests = [
   edit_case(
     ~name="deleted > of =>: equals witnesses function arrow",
-    ~acts=Test_Editing.mk("let f = fun x ->¦ x * 2 in f(3)") @ [destruct_l],
-    ~expected="let f = fun x -> x * 2 in f(3)",
+    ~acts=Test_Editing.mk("let f = fun x =>¦ x * 2 in f(3)") @ [destruct_l],
+    ~expected="let f = fun x => x * 2 in f(3)",
   ),
   edit_case(
     ~name="deleted > of =>: equals witnesses rule arrow",
@@ -1296,8 +1296,8 @@ let symbolic_witness_tests = [
   ),
   edit_case(
     ~name="genuine minus beyond the frontier is not eaten",
-    ~acts=Test_Editing.mk("let f = fun x ->¦ x - 2 in f(1)") @ [destruct_l],
-    ~expected="let f = fun x -> x - 2 in f(1)",
+    ~acts=Test_Editing.mk("let f = fun x =>¦ x - 2 in f(1)") @ [destruct_l],
+    ~expected="let f = fun x => x - 2 in f(1)",
   ),
   /* OUT OF SCOPE: the Typ arrow `->` is a single-token operator
      form, not a shard of a multi-token tile — no remnant exists to
@@ -1375,7 +1375,7 @@ let leading_witness_tests = [
   edit_case(
     ~name="fu witnesses fun",
     ~acts=Test_Editing.mk("fun¦ q => q") @ [destruct_l],
-    ~expected="fun q -> q",
+    ~expected="fun q => q",
   ),
   /* REGRESSION GUARD: a condition variable named i must not be eaten
      as an if-witness when the whole `if` is deleted (length gate) */
@@ -1633,7 +1633,7 @@ let tydi_probe_tests = [
   ),
   tydi_case(
     ~name="equals suggests arrow remainder",
-    ~acts=Test_Editing.mk("fun x ->¦ x * 2") @ [destruct_l],
+    ~acts=Test_Editing.mk("fun x =>¦ x * 2") @ [destruct_l],
     ~expected="tok:= | ci:NONE | buf:>",
   ),
   tydi_case(

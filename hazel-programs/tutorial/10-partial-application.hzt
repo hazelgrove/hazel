@@ -11,12 +11,12 @@ f(1, _, 2, _)
 ```
 is equivalent to:
 ```hazelnostatics
-fun (x, y) -> f(1, x, 2, y)
+fun (x, y) => f(1, x, 2, y)
 ```
 
 This lets you create new functions from existing ones:
 ```hazel
-let keep_small = filter(_, fun x -> x < 4) in
+let keep_small = filter(_, fun x => x < 4) in
 keep_small([1, 2, 3, 4, 5])
 ```
 
@@ -33,7 +33,7 @@ The function should be the max of 0 and its other input
 ### Multi-argument functions
 ```hazel
 let sum =
-  fun (x, y) -> x + y
+  fun (x, y) => x + y
 in
 sum(1, 2)
 ```
@@ -42,7 +42,7 @@ sum(1, 2)
 Use `_` to defer arguments:
 ```hazel
 let double =
-  map(_, fun x -> x * 2)
+  map(_, fun x => x * 2)
 in
 double([1, 2, 3])
 ```
@@ -53,12 +53,12 @@ non_negative(-1) should be 0
 non_negative(5) should be 5
 
 @code
-let max = fun (a : Int, b : Int) -> if a > b then a else b in
+let max = fun (a : Int, b : Int) => if a > b then a else b in
 let non_negative : Int -> Int = ¿ in
 non_negative(5)
 
 @solution
-let max = fun (a : Int, b : Int) -> if a > b then a else b in
+let max = fun (a : Int, b : Int) => if a > b then a else b in
 let non_negative : Int -> Int = max(0, _) in
 non_negative(5)
 

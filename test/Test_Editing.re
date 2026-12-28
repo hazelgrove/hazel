@@ -936,8 +936,8 @@ let insertion_tests = [
   /* Test fun with parens and arrow */
   test(
     ~name="Fun with parenthesized pattern",
-    ~acts=mk({|fun (a, b) -> x¦|}),
-    ~goal={|fun (a, b) -> x¦|},
+    ~acts=mk({|fun (a, b) => x¦|}),
+    ~goal={|fun (a, b) => x¦|},
   ),
   /* Test that typing `fun` before a standalone `=>` reassociates them.
    * Type `=> x`, move to start, type `fun a `. The rescan should convert
@@ -1599,8 +1599,8 @@ end|} /* Should be at case level, not indented */
   /* Scenario: Split function body - body is indented inside fun */
   test(
     ~name="Split fun body: Enter after arrow",
-    ~acts=mk({|fun x ->¦ x + 1|}) @ [Action.Insert("\n")],
-    ~goal={|fun x ->
+    ~acts=mk({|fun x =>¦ x + 1|}) @ [Action.Insert("\n")],
+    ~goal={|fun x =>
   ¦ x + 1|} /* Body indented (2 spaces), space preserved */
   ),
   /* Scenario: Insert newline after = in let binding - RHS is indented */
@@ -2502,14 +2502,14 @@ else f|});
     ~acts=
       mk({|let f = ¦fun (x : a) => x in f|})
       @ [Select(Term(Current)), Select(Term(Current))],
-    ~goal={|§let f = fun (x : a) -> x in¦ f|},
+    ~goal={|§let f = fun (x : a) => x in¦ f|},
   ),
   test(
     ~name="Cmd+D on a function without type variables: escalate to let",
     ~acts=
       mk({|let f = ¦fun (x : Int) => x in f|})
       @ [Select(Term(Current)), Select(Term(Current))],
-    ~goal={|§let f = fun (x : Int) -> x in¦ f|},
+    ~goal={|§let f = fun (x : Int) => x in¦ f|},
   ),
   test(
     ~name=
@@ -2740,14 +2740,14 @@ else f|});
   test(
     ~name="Cmd+D fun compound body: x to x+y",
     ~acts=
-      mk({|fun a -> ¦x + y|})
+      mk({|fun a => ¦x + y|})
       @ [Select(Term(Current)), Select(Term(Current))],
-    ~goal={|fun a -> §x + y¦|},
+    ~goal={|fun a => §x + y¦|},
   ),
   test(
     ~name="Cmd+D fun compound body: x+y to fun",
     ~acts=
-      mk({|fun a -> ¦x + y|})
+      mk({|fun a => ¦x + y|})
       @ [
         Select(Term(Current)),
         Select(Term(Current)),
@@ -2950,9 +2950,9 @@ let rescan_tests = [
   ),
   /* Baseline: left-to-right typing should also have no incomplete tiles */
   test_complete(
-    ~name="Baseline: fun a -> x (left-to-right)",
-    ~acts=mk({|fun a -> x¦|}),
-    ~goal={|fun a -> x¦|},
+    ~name="Baseline: fun a => x (left-to-right)",
+    ~acts=mk({|fun a => x¦|}),
+    ~goal={|fun a => x¦|},
   ),
   test_complete(
     ~name="Baseline: let y = 1 in x (left-to-right)",
@@ -3023,7 +3023,7 @@ let rescan_tests = [
       @ string_to_ltr_actions(")")  /* fun (a, b)¦ => ) */
       @ mv_r(6)  /* fun (a, b) => )¦ */
       @ [Destruct(Local(Left, ByChar))], /* delete old ) */
-    ~goal={|fun (a, b) -> a¦|},
+    ~goal={|fun (a, b) => a¦|},
   ),
   /* #2446: completing `use _ in` remolds the following `-` from infix
    * back to prefix; the convex grout inserted for the infix reading must
@@ -3448,8 +3448,8 @@ let shard_theft_tests = [
   /* Baseline: fresh-typed nested fun should be complete */
   test_complete(
     ~name="Baseline: nested fun (left-to-right)",
-    ~acts=mk({|fun y -> fun x -> e¦|}),
-    ~goal={|fun y -> fun x -> e¦|},
+    ~acts=mk({|fun y => fun x => e¦|}),
+    ~goal={|fun y => fun x => e¦|},
   ),
   /* Prepend type before existing type */
   test_complete(
@@ -3865,7 +3865,7 @@ let label_sort_tests = {
     typed(~token="_", ~expected=[Label], "(_=1)"),
     /* a type's `_` is Wild's type mold */
     typed(~token="_", ~expected=[Typ], "let x : _ = 1 in x"),
-    typed(~token="a", ~expected=[Label], "fun (a=x) -> x"),
+    typed(~token="a", ~expected=[Label], "fun (a=x) => x"),
     typed(
       ~token="a",
       ~expected=[Label, Label],
@@ -3879,7 +3879,7 @@ let label_sort_tests = {
     /* operators tighter than `=` take the operand before it */
     typed(~token="x", ~expected=[Exp], "(y + x = 1)"),
     typed(~token="x", ~expected=[Exp], "(-x = 1)"),
-    typed(~token="a", ~expected=[Exp], "fun x -> a = x"),
+    typed(~token="a", ~expected=[Exp], "fun x => a = x"),
     typed(~token="a", ~expected=[Typ], "let t : (Int -> a = Int) = ? in t"),
     /* the `=` typed on the way to `=>` briefly makes A a label */
     typed(~token="A", ~expected=[Pat], "case x | A => 1 end"),
@@ -5924,7 +5924,7 @@ let cross_boundary_tests = [
     (),
   ),
   test_cut_paste(
-    ~name="Cut-paste across fun-> boundary",
+    ~name="Cut-paste across fun=> boundary",
     ~init={|fu§n x =¦> x|},
     (),
   ),
@@ -5986,7 +5986,7 @@ let cross_boundary_tests = [
   ),
   test_cut_paste(
     ~name="Cut-paste crossing expression into pattern (fun)",
-    ~init={|fun §x -> x¦|},
+    ~init={|fun §x => x¦|},
     (),
   ),
   test_cut_paste(
@@ -7151,8 +7151,8 @@ let pending_delim_tests = [
   ),
   test_complete(
     ~name="Pat: negative literal pattern still molds prefix",
-    ~acts=mk({|fun -5 -> p¦|}),
-    ~goal={|fun -5 -> p¦|},
+    ~acts=mk({|fun -5 => p¦|}),
+    ~goal={|fun -5 => p¦|},
   ),
   test_print(
     ~name="Exp: infix minus unaffected",
@@ -7231,7 +7231,7 @@ let delim_prefix_class_tests = [
   ),
   test_delim_prefix(
     ~name="Pat: labeled tuple = is not a delimiter prefix",
-    ~acts=mk({|fun (a=x) -> x¦|}),
+    ~acts=mk({|fun (a=x) => x¦|}),
     ~tok="=",
     ~expect=false,
   ),
@@ -7322,15 +7322,15 @@ let entry_probe_tests = {
     ),
     entry_probe(
       "Probe a labeled argument, then add another",
-      ~start="(fun x -> x)(p¦=[8])",
+      ~start="(fun x => x)(p¦=[8])",
       ~edit=probe @ mv_r(4) @ [Paste(", q=2")],
-      ~expected="(fun x -> x)(p=⟦[8]⟧, q=2)     ≡ [8]",
+      ~expected="(fun x => x)(p=⟦[8]⟧, q=2)     ≡ [8]",
     ),
     entry_probe(
       "Probe a labeled argument of a partial application",
-      ~start="(fun (p=x, q=y) -> x)(p¦=[8], q=_)(2)",
+      ~start="(fun (p=x, q=y) => x)(p¦=[8], q=_)(2)",
       ~edit=probe,
-      ~expected="(fun (p=x, q=y) -> x)(p=⟦[8]⟧, q=_)(2)     ≡ [8]",
+      ~expected="(fun (p=x, q=y) => x)(p=⟦[8]⟧, q=_)(2)     ≡ [8]",
     ),
     entry_probe(
       "Probe an entry of a tuple pattern",
@@ -7447,9 +7447,9 @@ let shard_merge_tests = [
   ),
   probe_survives(
     "Probe survives emptying a constructor pattern",
-    ~start="fun Some(x)¦ -> 1",
+    ~start="fun Some(x)¦ => 1",
     ~edit=mv_l(1) @ [backspace],
-    ~expected="fun ⟦Some()⟧ -> 1",
+    ~expected="fun ⟦Some()⟧ => 1",
   ),
   /* The merged `ifthen` or `thenelse` must not take the id of the if-tile,
    * whose third delimiter is still there: reassembly would crash. */

@@ -25,15 +25,15 @@ let ensures = [
 ] in
 
 let rename_columns =
-  fun (t1 : [?], ccs : [(String, String)]) ->
+  fun (t1 : [?], ccs : [(String, String)]) =>
     map(
       t1,
-      fun r ->
+      fun r =>
         to_lvs(r)
         |> map(
           _,
-          fun (label= l, value= v) ->
-            case find_opt(ccs, fun (from, _) -> from == l)
+          fun (label= l, value= v) =>
+            case find_opt(ccs, fun (from, _) => from == l)
             | Some((_, to)) => (label= to, value= v)
             | None => (label= l, value= v)
             end
@@ -61,7 +61,7 @@ test
 # (idiomatic) Idiomatic way to do this which gives better type feedback#
 map(
   students,
-  fun r ->
+  fun r =>
     (`first name`= r.name, `preferred color`= r.favorite_color)
     ... omit_labels(r, `favorite_color`, `name`)
 )

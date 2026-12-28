@@ -224,7 +224,7 @@ let tests = [
       /* 2782/F86: an entry of type A has no label, whatever A stands for */
       marked(
         "A label on an entry whose type was a variable",
-        "let f = typfun A -> fun (x : (A, Int)) -> x in f@<?>((⟦a⟧=1, 2))",
+        "let f = typfun A => fun (x : (A, Int)) => x in f@<?>((⟦a⟧=1, 2))",
         none_expected,
       ),
       marked(
@@ -249,27 +249,27 @@ let tests = [
       ),
       marked(
         "a call's label where none is expected",
-        "let f = fun (x : Int, y : Int) -> x + y in f(⟦a⟧=1, 2)",
+        "let f = fun (x : Int, y : Int) => x + y in f(⟦a⟧=1, 2)",
         none_expected,
       ),
       marked(
         "a call's only label where none is expected",
-        "let f = fun (x : Int) -> x in f(⟦a⟧=1)",
+        "let f = fun (x : Int) => x in f(⟦a⟧=1)",
         none_expected,
       ),
       marked(
         "a partial application's label",
-        "let f = fun (a=x : Int, b=y : Int) -> x in f(⟦c⟧=_, b=2)",
+        "let f = fun (a=x : Int, b=y : Int) => x in f(⟦c⟧=_, b=2)",
         "Unexpected label c; expecting labels a, b",
       ),
       marked(
         "a label in the rest of a partial application's arguments",
-        "let f = fun (a=x : Int, b=y : Int, z : Int) -> x in f(_, 2, _)(1, ⟦b⟧=3)",
+        "let f = fun (a=x : Int, b=y : Int, z : Int) => x in f(_, 2, _)(1, ⟦b⟧=3)",
         "Unexpected label b; expecting label a",
       ),
       marked(
         "a partial application's only label",
-        "let f = fun (x : Int) -> x in f(⟦a⟧=_)",
+        "let f = fun (x : Int) => x in f(⟦a⟧=_)",
         none_expected,
       ),
       marked(
@@ -385,7 +385,7 @@ let tests = [
       ),
       marked(
         "a function's label where none is expected",
-        "let f : (Int, Int) -> Int = fun (⟦a⟧=x, y) -> x + y in f",
+        "let f : (Int, Int) -> Int = fun (⟦a⟧=x, y) => x + y in f",
         none_expected,
       ),
       marked(
@@ -395,22 +395,22 @@ let tests = [
       ),
       marked(
         "a fix's label where none is expected",
-        "let p : (Int, Int) = fix (⟦a⟧=x, y) -> (1, 2) in p",
+        "let p : (Int, Int) = fix (⟦a⟧=x, y) => (1, 2) in p",
         none_expected,
       ),
       marked(
         "a repeated label, where it is repeated",
-        "fun (a=x, ⟦a⟧=y) -> 1",
+        "fun (a=x, ⟦a⟧=y) => 1",
         "Duplicate label",
       ),
       marked(
         "a token that is no label",
-        "fun (⟦1⟧=x, y) -> 1",
+        "fun (⟦1⟧=x, y) => 1",
         "\"1\" isn't a valid token",
       ),
       marked(
         "a term that is no label",
-        "fun (x⟦::⟧z=u, y) -> 1",
+        "fun (x⟦::⟧z=u, y) => 1",
         "Invalid label",
       ),
     ],

@@ -82,7 +82,7 @@ let exercise : Exercise.t =
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
                "let not : Bool -> Bool =\n\
-               \  fun x ->\n\
+               \  fun x =>\n\
                \    if x then false else true\n\
                 in \194\191\n";
            };
@@ -217,7 +217,7 @@ let exercise : Exercise.t =
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
                "let odd:Int->Bool =\n\
-               \  fun x ->\n\
+               \  fun x =>\n\
                \    if x < 0\n\
                \    then odd(-x)\n\
                \    else if x == 0 then false\n\
@@ -323,7 +323,7 @@ let exercise : Exercise.t =
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
-               "let odd: Int -> Bool =\n  fun n ->\194\191\nin \194\191\n";
+               "let odd: Int -> Bool =\n  fun n =>\194\191\nin \194\191\n";
            };
          hidden_bugs =
            [
@@ -382,7 +382,7 @@ let exercise : Exercise.t =
                       -1)(pinned_stack())(indicated_call())(time())(seq \
                       0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
-                     "let odd: Int -> Bool =\n  fun x -> false\nin \194\191\n";
+                     "let odd: Int -> Bool =\n  fun x => false\nin \194\191\n";
                  };
                hint = "always returns false";
              };
@@ -441,7 +441,7 @@ let exercise : Exercise.t =
                       -1)(pinned_stack())(indicated_call())(time())(seq \
                       0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
-                     "let odd: Int -> Bool =\n  fun x -> true\nin \194\191\n";
+                     "let odd: Int -> Bool =\n  fun x => true\nin \194\191\n";
                  };
                hint = "always returns true";
              };
@@ -600,7 +600,7 @@ let exercise : Exercise.t =
                       0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                    backup_text =
                      "let odd: Int -> Bool =\n\
-                     \  fun x -> if x < 0 then odd(-x)\n\
+                     \  fun x => if x < 0 then odd(-x)\n\
                      \  else if x == 0 then true\n\
                      \  else if x == 1 then true\n\
                      \  else odd(x - 1) in\n\

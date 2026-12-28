@@ -13,7 +13,7 @@ module Geometry = {
   type Distance = Int;
   let origin : Point = (0, 0);
   let manhattan =
-    fun (x, y) : Point -> x + y
+    fun (x, y) : Point => x + y
 } in
 
 let pt : Geometry.Point = (3, 4) in

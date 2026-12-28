@@ -27,36 +27,36 @@ let ensures = [
   (enforced=("static"), "schema(t2)['count'] is Number")
 ] in
 let bin_int =
-  fun (is : [Int], bin_size : Int) ->
-    let floored = map(is, fun i -> i / bin_size * bin_size) in
+  fun (is : [Int], bin_size : Int) =>
+    let floored = map(is, fun i => i / bin_size * bin_size) in
     let grouped =
       fold_left(
         floored,
         fun (
           acc,
           i
-        ) ->
-          case find_opt(acc, fun (i', count) -> i == i')
+        ) =>
+          case find_opt(acc, fun (i', count) => i == i')
           | None => (i, 1) :: acc
           | Some((i, cnt)) =>
-            (i, cnt + 1) :: filter(acc, fun (i', count) -> i != i')
+            (i, cnt + 1) :: filter(acc, fun (i', count) => i != i')
           end,
         []
       ) in
     map(
       grouped,
-      fun (i, cnt) -> (group= (i, i + bin_size), count= cnt)
+      fun (i, cnt) => (group= (i, i + bin_size), count= cnt)
     ) in
 let bin =
-  fun (t1 : [?], c : String, n : Int) ->
+  fun (t1 : [?], c : String, n : Int) =>
     let entries =
       flat_map(t1, to_lvs)
-      |> filter(_, fun e -> e.label == c) in
+      |> filter(_, fun e => e.label == c) in
     let vals = entries.value in
     let bins = bin_int(vals, n) in
     map(
       bins,
-      fun e ->
+      fun e =>
         e
         ... (
           group=
@@ -89,39 +89,39 @@ let ensures = [
   (enforced=("static"), "schema(t2)['count'] is Number")
 ] in
 let bin_int =
-  fun (is : [Int], bin_size : Int) ->
-    let floored = map(is, fun i -> i / bin_size * bin_size) in
+  fun (is : [Int], bin_size : Int) =>
+    let floored = map(is, fun i => i / bin_size * bin_size) in
     let grouped =
       fold_left(
         floored,
         fun (
           acc,
           i
-        ) ->
-          case find_opt(acc, fun (i', count) -> i == i')
+        ) =>
+          case find_opt(acc, fun (i', count) => i == i')
           | None => (i, 1) :: acc
           | Some((i, cnt)) =>
-            (i, cnt + 1) :: filter(acc, fun (i', count) -> i != i')
+            (i, cnt + 1) :: filter(acc, fun (i', count) => i != i')
           end,
         []
       ) in
     map(
       grouped,
-      fun (i, cnt) -> (group= (i, i + bin_size), count= cnt)
+      fun (i, cnt) => (group= (i, i + bin_size), count= cnt)
     ) in
 let bin =
-  typfun row ->
+  typfun row =>
     fun (
       t1 : [row],
       c : String,
       c_project : (row -> Int),
       n : Int
-    ) ->
+    ) =>
       let vals = map(t1, c_project) in
       let bins = bin_int(vals, n) in
       map(
         bins,
-        fun e ->
+        fun e =>
           e
           ... (
             group=
@@ -135,7 +135,7 @@ let bin =
       )
       : [(group= String, count= Int)] in
 test
-  bin@<GradebookEntry>(gradebook, "final", fun r -> r.final, 2)
+  bin@<GradebookEntry>(gradebook, "final", fun r => r.final, 2)
   == [
     (group="76 <= final < 78", count=1),
     (group="84 <= final < 86", count=1),

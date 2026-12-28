@@ -86,7 +86,7 @@ let exercises_keep_indentation = () => {
   check(
     string,
     "Oddly Recursive prelude",
-    "let not : Bool -> Bool =\n  fun x ->\n    if x then false else true\nin ¿",
+    "let not : Bool -> Bool =\n  fun x =>\n    if x then false else true\nin ¿",
     MarkerParse.to_text(prelude),
   );
 };

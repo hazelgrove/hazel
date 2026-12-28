@@ -56,13 +56,13 @@ Example input
 Don't specialize on the example but use omit_labels
 
 @code
-let drop_secrets = fun t ->
+let drop_secrets = fun t =>
   ¿
 in
 drop_secrets((not_secret="public information", secret="to redact"))
 
 @solution
-let drop_secrets = fun t ->
+let drop_secrets = fun t =>
   omit_labels(t, `secret`)
 in
 drop_secrets((not_secret="public information", secret="to redact"))

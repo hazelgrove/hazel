@@ -8,12 +8,12 @@ show_report version=8 id=a0000007-0007-0007-0007-000000000007
 Hazel does NOT support currying but supports multi-argument functions via tuples:
 
 ```hazelnoeval
-fun (x, y) -> x + y
+fun (x, y) => x + y
 ```
 is a function that takes two arguments and sums them. You apply a multi-argument function by passing a tuple:
 
 ```hazel
-(fun (x, y) -> x + y)(1, 2)
+(fun (x, y) => x + y)(1, 2)
 ```
 
 
@@ -27,13 +27,13 @@ Insert a function with params (width, height)
 @reference
 ### Multi-Argument Function
 ```hazel
-fun (x, y) -> x + y
+fun (x, y) => x + y
 ```
 
 ### Binding and Calling
 ```hazel
 let add : (Int, Int) -> Int =
-  fun (x, y) -> x + y
+  fun (x, y) => x + y
 in
 add(3, 4)
 ```
@@ -48,7 +48,7 @@ let perimeter : (Int, Int) -> Int = ¿ in
 perimeter(3, 4)
 
 @solution
-let perimeter : (Int, Int) -> Int = fun (width, height) -> 2 * (width + height) in
+let perimeter : (Int, Int) -> Int = fun (width, height) => 2 * (width + height) in
 perimeter(3, 4)
 
 @test

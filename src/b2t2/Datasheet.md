@@ -91,7 +91,7 @@ N/A
 > Q. Which operations can be expressed more precisely than in the benchmark? How?
 - Several operations could be expressed in a more typesafe manner if a projection function was passed instead of a
   column name.
-  - e.g. `selectColumn(table, fun e -> e.name)` as opposed to `selectColumn(table, `name`)`
+  - e.g. `selectColumn(table, fun e => e.name)` as opposed to `selectColumn(table, `name`)`
 
 ## Example Programs
 

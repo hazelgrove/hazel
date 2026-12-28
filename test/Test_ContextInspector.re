@@ -297,7 +297,7 @@ let tests = (
       "a type variable whose name means another one here is tagged",
       `Quick,
       () => {
-        let inner = "let g : poly c -> c -> c = typfun b -> fun z -> z in x in 1";
+        let inner = "let g : poly c -> c -> c = typfun b => fun z => z in x in 1";
         check(
           list(string),
           "one that an implicit poly binds",
@@ -337,7 +337,7 @@ let tests = (
         );
         let two =
           types_at(
-            "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in let z = 1 in z in 1 in f",
+            "let f : a -> Int = fun x => let g : poly a -> (a, a -> Int) -> Int = fun (y, h) => type a = Bool in let z = 1 in z in 1 in f",
             ~at="z",
             ["x:", "y:"],
           );
@@ -357,9 +357,9 @@ let tests = (
         );
         List.iter(
           [
-            "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> type a = Bool in let z = 1 in z in 1 in f",
+            "let f : a -> Int = fun x => let g : poly a -> a -> Int = fun y => type a = Bool in let z = 1 in z in 1 in f",
             /* One place for both, so each row by itself has the same tag. */
-            "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = 1 in z in 1 in f",
+            "type P = poly a -> a -> Int in let f : P = fun x => let g : P = fun y => type a = Bool in let z = 1 in z in 1 in f",
           ],
           ~f=code => {
             let rows = types_at(code, ~at="z", ["x:", "y:"]);

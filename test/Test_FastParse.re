@@ -18,15 +18,15 @@ let graph_module = {|module Graph = {
   type Model = ([(Int, Int)], Int);
   type Action = + Down(Int, Int) + Clear;
   let init : Model = ([(40, 40), (150, 40)], -1);
-  let len : [(Int, Int)] -> Int = fun xs -> case xs | [] => 0 | _ :: tl => 1 + len(tl) end;
-  let update = fun (m, a) : (Model, Action) ->
+  let len : [(Int, Int)] -> Int = fun xs => case xs | [] => 0 | _ :: tl => 1 + len(tl) end;
+  let update = fun (m, a) : (Model, Action) =>
     let (nodes, sel) = m in
     case a
     | Clear => ([], -1)
     | Down(x, y) => (nodes @ [(x, y)], len(nodes))
     end;
-  let view = fun m : Model -> Text("graph");
-  let expand = fun m : Model -> m
+  let view = fun m : Model => Text("graph");
+  let expand = fun m : Model => m
 } in ?|};
 
 let verbatim = (name, txt) =>
@@ -182,24 +182,24 @@ let parameterized_type_sources = [
     "recursive function in a rule",
     "case x | y => fix f : A -> B => fun z => f(z) end",
   ),
-  ("applied parameter type", "fun x : Option(Int) -> x"),
-  ("applied parameter type, two arguments", "fun x : Either(Int, Bool) -> x"),
-  ("curried application", "fun x : F(Int)(Bool) -> x"),
-  ("deferred argument", "fun x : F(Int, _)(Bool) -> x"),
-  ("applied parameter types", "fun x : Option(Int), y : [Option(Int)] -> x"),
-  ("several poly binders", "fun f : poly a, b -> (a -> b) -> f"),
-  ("parenthesized poly binders", "fun f : poly (a, b) -> (a -> b) -> f"),
-  ("applied under poly", "fun f : poly a -> Option(a) -> f"),
+  ("applied parameter type", "fun x : Option(Int) => x"),
+  ("applied parameter type, two arguments", "fun x : Either(Int, Bool) => x"),
+  ("curried application", "fun x : F(Int)(Bool) => x"),
+  ("deferred argument", "fun x : F(Int, _)(Bool) => x"),
+  ("applied parameter types", "fun x : Option(Int), y : [Option(Int)] => x"),
+  ("several poly binders", "fun f : poly a, b -> (a -> b) => f"),
+  ("parenthesized poly binders", "fun f : poly (a, b) -> (a -> b) => f"),
+  ("applied under poly", "fun f : poly a -> Option(a) => f"),
   ("parenthesized abs binders", "type F = abs (a, b) -> (a, b) in 0"),
-  ("one parenthesized binder", "typfun (a) -> 0"),
-  ("doubled parentheses", "typfun ((a, b)) -> 0"),
-  ("parentheses in a binder list", "typfun (a), b -> 0"),
+  ("one parenthesized binder", "typfun (a) => 0"),
+  ("doubled parentheses", "typfun ((a, b)) => 0"),
+  ("parentheses in a binder list", "typfun (a), b => 0"),
   ("parenthesized parameter", "type T((a)) = a in 0"),
   ("parenthesized rec binder", "type T = rec (t) -> [t] in 0"),
   ("parenthesized alias", "type (T) = Int in 0"),
-  ("a hole for a binder", "typfun ? -> 0"),
-  ("a hole among binders", "typfun a, ? -> 0"),
-  ("a hole for a poly binder", "fun f : poly ? -> Int -> f"),
+  ("a hole for a binder", "typfun ? => 0"),
+  ("a hole among binders", "typfun a, ? => 0"),
+  ("a hole for a poly binder", "fun f : poly ? -> Int => f"),
   ("a hole for an abs binder", "type F = abs ? -> Int in 0"),
   ("a hole for an alias", "type ? = Int in 0"),
   ("a hole for a parameter", "type T(?) = Int in 0"),
@@ -240,7 +240,7 @@ let tests = (
     ),
     verbatim(
       "module with members",
-      "let m = {\n  let a = 1;\n\n  let b = fun x, y -> x + y\n} in m",
+      "let m = {\n  let a = 1;\n\n  let b = fun x, y => x + y\n} in m",
     ),
     verbatim(
       "module binders",
@@ -284,10 +284,10 @@ let tests = (
       "? as a module binder lands as explicit tile, \xc2\xbf as Grout", hole =>
       "module " ++ hole ++ " = 1 in 2"
     ),
-    verbatim("binding-chain fragment", "let helper = fun x -> x * 2 in"),
+    verbatim("binding-chain fragment", "let helper = fun x => x * 2 in"),
     verbatim(
       "multiline fragment",
-      "let a = 1 in\nlet b = fun x, y ->\n  x + y\nin",
+      "let a = 1 in\nlet b = fun x, y =>\n  x + y\nin",
     ),
     verbatim("string with tricky content", {|let s = "a # b { c" in s|}),
     verbatim("paren tuple in exp position", "let x = (1, 2) in x"),
@@ -438,7 +438,7 @@ let tests = (
       "fragment load regrouts: pins reprint, save is a fixed point (#2450)",
       `Quick,
       () => {
-        let text = "let f = fun x -> x + 1 in\n^^probe(f(1));\n^^probe(f(2));";
+        let text = "let f = fun x => x + 1 in\n^^probe(f(1));\n^^probe(f(2));";
         let z = PersistentZipper.from_backup_text(text, ~root=Exp);
         check(int, "two manual pins", 2, List.length(z.refractors.manuals));
         let out = String.strip(MarkerParse.to_text(z));

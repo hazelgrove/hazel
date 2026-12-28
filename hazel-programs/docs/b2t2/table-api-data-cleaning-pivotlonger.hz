@@ -13,20 +13,20 @@ let ensures = [
   (enforced=("live"), "schema(t2)[c2] is equal to schema(t1)[cs[0]]")
 ] in
 let pivot_longer =
-  fun (t1, cs, c1, c2) ->
+  fun (t1, cs, c1, c2) =>
     flat_map(
       t1,
-      fun row ->
+      fun row =>
         let entries = to_lvs(row) in
         let pivot_entries, other_entries =
           partition(
             entries,
-            fun (label= l, value= v) -> contains(cs, fun c -> l == c)
+            fun (label= l, value= v) => contains(cs, fun c => l == c)
           ) in
         let rest = from_lvs(other_entries) in
         map(
           pivot_entries,
-          fun (label= l, value= v) ->
+          fun (label= l, value= v) =>
             rest
             ... (from_lvs([(label=c1, value=l), (label= c2, value= v)]))
         )
@@ -72,10 +72,10 @@ test
 test
   flat_map(
     gradebook,
-    fun (entry : GradebookEntry) ->
+    fun (entry : GradebookEntry) =>
       map(
         to_lvs(select_labels(entry, `midterm`, `final`)),
-        fun (e : (label= String, value= Int)) ->
+        fun (e : (label= String, value= Int)) =>
           omit_labels(entry, `midterm`, `final`)
           ... (exam= e.label, score= e.value)
       )

@@ -209,7 +209,7 @@ let d = D(true) in
             actual: 2,
           }),
         ],
-        {|let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Int, Bool>|},
+        {|let id : poly a -> a -> a = typfun a => fun x => x in id@<Int, Bool>|},
       )
     ),
     /* Multi-binder forms rename their binders all at once, so a permuted
@@ -219,16 +219,16 @@ let d = D(true) in
       no_errors(
         "no errors",
         {|let f : poly a, b -> a -> b -> a =
-  typfun b, a -> fun x : b -> fun y : a -> x in
+  typfun b, a => fun x : b => fun y : a => x in
 let g : poly a, b, c -> (a, b, c) -> (c, a) =
-  typfun c, a, b -> fun (x : c, y : a, z : b) -> (z, x) in
+  typfun c, a, b => fun (x : c, y : a, z : b) => (z, x) in
 (f@<Int, Bool>(1)(true), g@<Int, Bool, String>((1, true, "s")))|},
       )
     ),
     test_case("polys with permuted binders are equivalent", `Quick, () =>
       no_errors(
         "no errors",
-        {|let f : poly a, b -> a -> b -> a = typfun c, d -> fun x : c -> fun y : d -> x in
+        {|let f : poly a, b -> a -> b -> a = typfun c, d => fun x : c => fun y : d => x in
 let g : poly b, a -> b -> a -> b = f in
 g@<Int, Bool>(1)(true)|},
       )
@@ -239,7 +239,7 @@ g@<Int, Bool>(1)(true)|},
         "one mismatch",
         ["ExpectationMismatch"],
         static_errors(
-          {|let f : poly a, b -> a -> b -> a = typfun c, d -> fun x : c -> fun y : d -> x in
+          {|let f : poly a, b -> a -> b -> a = typfun c, d => fun x : c => fun y : d => x in
 let g : poly b, a -> a -> b -> b = f in g|},
         )
         |> List.map(~f=(m: Mark.t) =>
@@ -264,7 +264,7 @@ let g : poly b, a -> a -> b -> b = f in g|},
           [dup, dup],
           {|type E(a, a) = + L(a) in 1|},
         );
-        check_marks("typfun", [dup, dup], {|let f = typfun a, a -> 1 in 1|});
+        check_marks("typfun", [dup, dup], {|let f = typfun a, a => 1 in 1|});
         check_marks(
           "poly",
           [dup, dup],
@@ -304,8 +304,8 @@ type AI = A(Int) in let x : AI = Mk(1) in x|},
         no_errors(
           "patterns",
           {|type A(a) = + Mk(a) in type B(a) = + Mk(a, a) in
-let f = fun (x : A(Int)) -> case x | Mk(n) => n end in
-let g = fun (x : B(Int)) -> case x | Mk(n, m) => n + m end in
+let f = fun (x : A(Int)) => case x | Mk(n) => n end in
+let g = fun (x : B(Int)) => case x | Mk(n, m) => n + m end in
 f(Mk(1)) + g(Mk(1, 2))|},
         );
       },
@@ -355,7 +355,7 @@ f(Mk(1)) + g(Mk(1, 2))|},
           "unapplied, type argument",
           [kind_mismatch(type_to_type)],
           {|type Opt(a) = + No + Yes(a) in
-let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
+let id : poly a -> a -> a = typfun a => fun x => x in id@<Opt>(Yes(1))|},
         );
         check_marks(
           "not a type function",
@@ -378,7 +378,7 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         );
         no_errors(
           "under a poly",
-          {|let f : poly a -> ?(a) -> a = typfun a -> fun x -> ? in f@<Int>(3)|},
+          {|let f : poly a -> ?(a) -> a = typfun a => fun x => ? in f@<Int>(3)|},
         );
       },
     ),
@@ -402,7 +402,7 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         );
         no_errors(
           "multi-binder typfun shadows outer alias",
-          {|type a = Int in let f : poly a, b -> a -> b -> (a, b) = typfun a, b -> fun (x : a) -> fun (y : b) -> (x, y) in f@<Bool, String>(true)("hi")|},
+          {|type a = Int in let f : poly a, b -> a -> b -> (a, b) = typfun a, b => fun (x : a) => fun (y : b) => (x, y) in f@<Bool, String>(true)("hi")|},
         );
         no_errors(
           "recursive parameterized alias shadows outer alias of same name",
@@ -410,7 +410,7 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         );
         no_errors(
           "shadowed parameterized sums sharing a constructor resolve by ana",
-          {|type Box(a) = + Mk(a) in let f = fun (x : Box(Int)) -> case x | Mk(n) => n end in type Box(a, b) = + Mk(a, b) in let y : Box(Int, Bool) = Mk(1, true) in f(Mk(42))|},
+          {|type Box(a) = + Mk(a) in let f = fun (x : Box(Int)) => case x | Mk(n) => n end in type Box(a, b) = + Mk(a, b) in let y : Box(Int, Bool) = Mk(1, true) in f(Mk(42))|},
         );
         check(
           bool,
@@ -419,7 +419,7 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
           !
             List.is_empty(
               static_errors(
-                {|type Box(a) = (a, a) in let mk : poly a -> a -> Box(a) = typfun a -> fun x -> (x, x) in type Box(a) = [a] in let b : Box(Int) = mk@<Int>(3) in b|},
+                {|type Box(a) = (a, a) in let mk : poly a -> a -> Box(a) = typfun a => fun x => (x, x) in type Box(a) = [a] in let b : Box(Int) = mk@<Int>(3) in b|},
               ),
             ),
         );
@@ -494,7 +494,7 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
               no_errors(
                 "typfun " ++ x ++ ", " ++ y ++ " as " ++ defs ++ ty,
                 Printf.sprintf(
-                  "%slet f : %s = typfun %s, %s -> fun (x, y) -> x in f@<Int, String>((1, \"hi\"))",
+                  "%slet f : %s = typfun %s, %s => fun (x, y) => x in f@<Int, String>((1, \"hi\"))",
                   defs,
                   ty,
                   x,
@@ -507,10 +507,10 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         /* One in another. */
         List.iter(
           [
-            "type F = poly a -> a -> a in type a = Int in let f : F = typfun ? -> fun x -> x in f@<String>(\"hello\")",
-            "type F = poly a -> a -> a in let g : poly a -> F = typfun a -> typfun ? -> fun x -> x in g@<Int>@<String>(\"hello\")",
-            "type F = poly a -> a -> a in let g : poly a -> F = typfun ? -> typfun a -> fun x -> x in g@<Int>@<String>(\"hello\")",
-            "type F = poly a -> a -> a in let g : poly b -> (b, F) = typfun a -> (?, typfun ? -> fun x -> x) in g@<Int>",
+            "type F = poly a -> a -> a in type a = Int in let f : F = typfun ? => fun x => x in f@<String>(\"hello\")",
+            "type F = poly a -> a -> a in let g : poly a -> F = typfun a => typfun ? => fun x => x in g@<Int>@<String>(\"hello\")",
+            "type F = poly a -> a -> a in let g : poly a -> F = typfun ? => typfun a => fun x => x in g@<Int>@<String>(\"hello\")",
+            "type F = poly a -> a -> a in let g : poly b -> (b, F) = typfun a => (?, typfun ? => fun x => x) in g@<Int>",
           ],
           ~f=src =>
           no_errors(src, src)
@@ -528,7 +528,7 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
           !
             List.is_empty(
               static_errors(
-                {|let f : poly ?, ? -> Int = typfun a, b, c -> 1 in f|},
+                {|let f : poly ?, ? -> Int = typfun a, b, c => 1 in f|},
               ),
             ),
         );
@@ -539,17 +539,17 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
           !
             List.is_empty(
               static_errors(
-                {|let f : poly ?, ? -> Int = typfun a -> 1 in f|},
+                {|let f : poly ?, ? -> Int = typfun a => 1 in f|},
               ),
             ),
         );
         no_errors(
           "poly ?, ? -> Int accepts 2-binder typfun",
-          {|let f : poly ?, ? -> Int = typfun a, b -> 1 in f|},
+          {|let f : poly ?, ? -> Int = typfun a, b => 1 in f|},
         );
         no_errors(
           "single-hole poly ? -> Int accepts multi-binder typfun (TypAp wildcard)",
-          {|let f : poly ? -> Int = typfun a, b -> 1 in f|},
+          {|let f : poly ? -> Int = typfun a, b => 1 in f|},
         );
       },
     ),
@@ -966,20 +966,20 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
       () => {
         let no_errors = src => no_errors(src, src);
         no_errors(
-          {|type Id(t) = t in typfun a -> fun (x : a) -> let y : Id(a) = x in y|},
+          {|type Id(t) = t in typfun a => fun (x : a) => let y : Id(a) = x in y|},
         );
         no_errors(
-          {|type Id(t) = t in typfun a -> fun (x : Id(a)) -> let y : a = x in y|},
+          {|type Id(t) = t in typfun a => fun (x : Id(a)) => let y : a = x in y|},
         );
         no_errors(
-          {|type Const(t, u) = t in typfun a -> fun (x : a) -> let y : Const(a, Int) = x in y|},
+          {|type Const(t, u) = t in typfun a => fun (x : a) => let y : Const(a, Int) = x in y|},
         );
         /* The other forms that reduce: a projection and a recursive family. */
         no_errors(
-          {|typfun a -> type P = (l=a, m=Int) in fun (x : a) -> let y : P.l = x in y|},
+          {|typfun a => type P = (l=a, m=Int) in fun (x : a) => let y : P.l = x in y|},
         );
         no_errors(
-          {|type Const(t, u) = t in type G(t) = Const(t, G(t)) in typfun a -> fun (x : a) -> let y : G(a) = x in y|},
+          {|type Const(t, u) = t in type G(t) = Const(t, G(t)) in typfun a => fun (x : a) => let y : G(a) = x in y|},
         );
         /* Another variable is still another type. */
         check(
@@ -988,7 +988,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           1,
           List.length(
             static_errors(
-              {|type Id(t) = t in typfun a, b -> fun (x : a) -> let y : Id(b) = x in y|},
+              {|type Id(t) = t in typfun a, b => fun (x : a) => let y : Id(b) = x in y|},
             ),
           ),
         );
@@ -1106,7 +1106,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         );
         errors(
           1,
-          {|type P = (a=Int, f=Int -> Int) in let g : P.f = fun x -> x in g == g|},
+          {|type P = (a=Int, f=Int -> Int) in let g : P.f = fun x => x in g == g|},
         );
         /* An extension replaces the fields it names. */
         errors(
@@ -1115,7 +1115,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         );
         errors(
           1,
-          {|type P = (a=Int, f=Int) ... (f=Int -> Int) in let p : P = (a=1, f=fun x -> x) in p == p|},
+          {|type P = (a=Int, f=Int) ... (f=Int -> Int) in let p : P = (a=1, f=fun x => x) in p == p|},
         );
       },
     ),
@@ -1127,7 +1127,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         [
           {|type T(a) = a(Int) in let outside : T(Bool) = true in outside|},
           {|module M = { type T(a) = a(Int); let z = 1 } in let outside : M.T(Bool) = true in outside|},
-          {|module M = { type T(a) = + A + B(a(Int), T(a)); let z = 1 } in let outside : M.T(Bool) -> Int = fun x -> 1 in outside|},
+          {|module M = { type T(a) = + A + B(a(Int), T(a)); let z = 1 } in let outside : M.T(Bool) -> Int = fun x => 1 in outside|},
           {|module M = { type O = (Int, Option); let z = 1 } in let outside : M.O = (1, true) in outside|},
         ],
         ~f=src =>
@@ -1147,11 +1147,11 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           );
         errors(
           1,
-          {|case option_bind(Some(1), fun x -> 42) | None => 0 | Some(y) => 1 end|},
+          {|case option_bind(Some(1), fun x => 42) | None => 0 | Some(y) => 1 end|},
         );
         errors(
           0,
-          {|case option_bind(Some(1), fun x -> Some(x)) | None => 0 | Some(y) => 1 end|},
+          {|case option_bind(Some(1), fun x => Some(x)) | None => 0 | Some(y) => 1 end|},
         );
       },
     ),
@@ -1188,8 +1188,8 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         [
           "type F = abs ((a, b)) -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
           "type F = abs (((a, b))) -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
-          "let f : poly ((a, b)) -> a -> b -> a = typfun ((a, b)) -> fun x -> fun y -> x in f@<Int, Bool>(1)(true)",
-          "let f : poly ((a)) -> a -> a = typfun ((a)) -> fun x -> x in f@<Int>(1)",
+          "let f : poly ((a, b)) -> a -> b -> a = typfun ((a, b)) => fun x => fun y => x in f@<Int, Bool>(1)(true)",
+          "let f : poly ((a)) -> a -> a = typfun ((a)) => fun x => x in f@<Int>(1)",
         ],
         ~f=src =>
         check(
@@ -1304,7 +1304,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             {|let x : Either(a=Int, a=Bool) = L(3) in x|},
             /* And one of no label, which is not its entry, as (_=3) is not 3 */
             {|let x : Either(_ = Int, b=Bool) = L((_=3)) in x|},
-            {|let f : poly p, q -> p -> p = typfun p, q -> fun x -> x in f@<a=Int, b=Bool>(3)|},
+            {|let f : poly p, q -> p -> p = typfun p, q => fun x => x in f@<a=Int, b=Bool>(3)|},
           ],
           ~f=accepted,
         );

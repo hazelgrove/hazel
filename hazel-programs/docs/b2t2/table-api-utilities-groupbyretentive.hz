@@ -33,31 +33,31 @@ let ensures = [
   (enforced=("no"), "nrows(t2) == length(removeDuplicates(getColumn(t1, c)))")
 ] in
 let group_by_retentive =
-  fun (t1 : [?], c : String) ->
+  fun (t1 : [?], c : String) =>
     let get_value =
-      fun (r : ?, label : String) ->
-        find_opt(to_lvs(r), fun e -> e.label == label)
-        |> option_map(_, fun e -> e.value) in
+      fun (r : ?, label : String) =>
+        find_opt(to_lvs(r), fun e => e.label == label)
+        |> option_map(_, fun e => e.value) in
     let remove_duplicates =
-      fun (xs : [?]) ->
+      fun (xs : [?]) =>
         fold_left(
           xs,
-          fun (seen, x) -> if mem(seen, x) then seen else seen @ [x],
+          fun (seen, x) => if mem(seen, x) then seen else seen @ [x],
           []
         )
         : [?] in
-    let get_key = fun (r : ?) -> get_value(r, c) in
+    let get_key = fun (r : ?) => get_value(r, c) in
     let keys =
       map(t1, get_key)
-      |> filter_map(_, fun opt -> opt)
+      |> filter_map(_, fun opt => opt)
       |> remove_duplicates in
     map(
       keys,
-      fun k ->
+      fun k =>
         let rows =
           filter(
             t1,
-            fun r ->
+            fun r =>
               case get_key(r)
               | Some(k') => k' == k
               | None => false
@@ -88,20 +88,20 @@ let group_by_retentive
 : poly row ->
   poly key ->
     ([row], (row -> key)) -> [(key= key, groups= [row])] =
-  typfun row ->
-    typfun key ->
-      fun (t1, c) ->
+  typfun row =>
+    typfun key =>
+      fun (t1, c) =>
         case t1
         | [] => []
         | x::xs =>
           let key = c(x) in
           let grouped = group_by_retentive@<row>@<key>(xs, c) in
-          case find_opt(grouped, fun g -> g.key == key)
+          case find_opt(grouped, fun g => g.key == key)
           | Some(g) =>
             ((key= g.key) ... (groups= g.groups @ [x]))
-            :: filter(grouped, fun g -> g.key != key)
+            :: filter(grouped, fun g => g.key != key)
           | None => ((key= key) ... (groups= [x])) :: grouped
           end
         end in
 test
-  group_by_retentive@<Student>@<String>(students, fun r -> r.favorite_color) == expected end
+  group_by_retentive@<Student>@<String>(students, fun r => r.favorite_color) == expected end

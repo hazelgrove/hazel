@@ -27,12 +27,12 @@ let ensures = [
   (enforced=("live"), "schema(t2) is a subsequence of schema(t1)")
 ] in
 let drop_column =
-  fun (t : [?], c : String) ->
+  fun (t : [?], c : String) =>
     map(
       t,
-      fun row ->
+      fun row =>
         to_lvs(row)
-        |> filter(_, fun entry -> entry.label != c)
+        |> filter(_, fun entry => entry.label != c)
         |> from_lvs
     )
     : [?] in

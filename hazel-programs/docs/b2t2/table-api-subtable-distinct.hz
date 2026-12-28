@@ -22,14 +22,14 @@ let ensures = [
   (enforced=("static"), "schema(t2) is equal to schema(t1)")
 ] in
 let distinct =
-  typfun row ->
-    fun (t : [row]) ->
+  typfun row =>
+    fun (t : [row]) =>
       fold_left(
         t,
         fun (
           acc,
           elem
-        ) -> if mem(acc, elem) then acc else acc @ [elem],
+        ) => if mem(acc, elem) then acc else acc @ [elem],
         []
       )
       : [row] in

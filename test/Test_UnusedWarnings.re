@@ -70,7 +70,7 @@ let tests = (
     ),
     check_unused(
       "theorem: ordinary bindings still warn",
-      "let x = 1 in theorem t = true in fun y -> 0",
+      "let x = 1 in theorem t = true in fun y => 0",
       ["x", "y"],
     ),
     check_unused(
@@ -221,7 +221,7 @@ let tests = (
        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
     check_unused(
       "let rec: shadowed outer binding is unused",
-      "let go = 1 in let go = fun i -> if i == 0 then 0 else go(i - 1) in go(3)",
+      "let go = 1 in let go = fun i => if i == 0 then 0 else go(i - 1) in go(3)",
       ["go"],
     ),
     check_unused(
@@ -231,7 +231,7 @@ let tests = (
     ),
     check_unused(
       "let rec: outer binding read by a recursive function is used",
-      "let go = 1 in let f = fun i -> if i == 0 then go else f(i - 1) in f(3)",
+      "let go = 1 in let f = fun i => if i == 0 then go else f(i - 1) in f(3)",
       [],
     ),
     check_unused(
@@ -242,11 +242,11 @@ let tests = (
     /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
        FUNCTIONS
        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
-    check_unused("fun: used parameter", "fun x -> x + 1", []),
-    check_unused("fun: unused parameter", "fun x -> 1", ["x"]),
+    check_unused("fun: used parameter", "fun x => x + 1", []),
+    check_unused("fun: unused parameter", "fun x => 1", ["x"]),
     check_unused(
       "fun: underscore-prefixed parameter suppresses warning",
-      "fun _x -> 1",
+      "fun _x => 1",
       [],
     ),
     /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -379,7 +379,7 @@ let tests = (
     ),
     check_unused(
       "tuple extension: fun param used in spread",
-      "fun e -> e ... (a=1)",
+      "fun e => e ... (a=1)",
       [],
     ),
     check_unused(
@@ -414,7 +414,7 @@ let tests = (
     ),
     check_unused(
       "malformed label: variable used left of = in a deferred argument",
-      "let x = 1 in let f = fun (a=y, b=z) -> y + z in f(x + 1 = 2, _)",
+      "let x = 1 in let f = fun (a=y, b=z) => y + z in f(x + 1 = 2, _)",
       [],
     ),
     check_unused(

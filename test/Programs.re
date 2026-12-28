@@ -676,7 +676,7 @@ and gen_intro = (scope, t, fuel, st): string => {
   | Pair(t1, t2) => Printf.sprintf("(%s, %s)", exp(t1), exp(t2))
   | Arrow(Void, _) when percent(80, st) =>
     let x = name(scope, Void, st);
-    Printf.sprintf("(fun %s : Void -> case %s end)", x, x);
+    Printf.sprintf("(fun %s : Void => case %s end)", x, x);
   | Arrow(t1, Sum(_, constructors) as sum)
       when
         percent(40, st)
@@ -704,7 +704,7 @@ and gen_intro = (scope, t, fuel, st): string => {
         annotated;
       };
     let body = exp(~scope=bind(scope, x, t1), t2);
-    Printf.sprintf("(fun %s -> %s)", binder, body);
+    Printf.sprintf("(fun %s => %s)", binder, body);
   /* A module has that type too. */
   | Labeled(fields)
       when
@@ -746,7 +746,7 @@ and gen_partial_application = (scope, t1, t2, fuel, st): string => {
     let first = percent(50, st);
     let pair = (a, b) => first ? a ++ ", " ++ b : b ++ ", " ++ a;
     Printf.sprintf(
-      "(fun (%s) -> %s)(%s)",
+      "(fun (%s) => %s)(%s)",
       pair(x ++ " : " ++ show(t1), y ++ " : " ++ show(other)),
       body,
       pair("_", exp(other)),
@@ -841,7 +841,7 @@ and gen_operation = (scope, t, fuel, st): string => {
     | [_, ..._] as taking =>
       let (constructor, t1) = pick(taking, st);
       Printf.sprintf(
-        "(fun (k : %s) -> k(%s))(%s)",
+        "(fun (k : %s) => k(%s))(%s)",
         show(Arrow(t1, t)),
         gen_exp(scope, t1, fuel - 1, st),
         constructor,
@@ -1333,7 +1333,7 @@ and gen_recursive_definition = (scope, st) => {
       | _ => gen_exp(inside, t, 2, st)
       };
     Printf.sprintf(
-      "fun %s -> if (%s < 1) || (%s > 2) then %s else %s",
+      "fun %s => if (%s < 1) || (%s > 2) then %s else %s",
       n,
       n,
       n,

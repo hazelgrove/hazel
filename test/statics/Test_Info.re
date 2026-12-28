@@ -375,9 +375,9 @@ let error_tests = [
     () =>
     List.iter(
       [
-        "of_alfa_exp fun x - 1 -> x end",
-        "of_alfa_exp fun 1 - x -> x end",
-        "of_alfa_exp fun x - y - 1 -> x end",
+        "of_alfa_exp fun x - 1 => x end",
+        "of_alfa_exp fun 1 - x => x end",
+        "of_alfa_exp fun x - y - 1 => x end",
         "of_alfa_typ rec a - 1 -> Num end",
       ],
       ~f=code => {
@@ -507,9 +507,9 @@ let error_tests = [
             ["malformed", "no Prop", "no Prop"],
           ),
           /* No expression has the sort of a pattern: there it is one of ALFA. */
-          ("of_alfa_exp fun x - 1 -> x end", ["malformed"]),
+          ("of_alfa_exp fun x - 1 => x end", ["malformed"]),
           (
-            "let $e = of_alfa_exp 1 end in of_alfa_exp fun $e + $e -> x end",
+            "let $e = of_alfa_exp 1 end in of_alfa_exp fun $e + $e => x end",
             ["malformed"],
           ),
           /* What follows a `->` is still in the pattern of the rule, where the
@@ -525,8 +525,8 @@ let error_tests = [
             ["malformed"],
           ),
           ("of_alfa_typ rec a + b -> Num end", ["malformed"]),
-          ("of_alfa_exp fun (x + y) -> x end", ["malformed"]),
-          ("of_alfa_exp fun case 1 end -> 2 end", ["malformed"]),
+          ("of_alfa_exp fun (x + y) => x end", ["malformed"]),
+          ("of_alfa_exp fun case 1 end => 2 end", ["malformed"]),
         ],
         ~f=((code, expected)) =>
         check(list(string), code, expected, errors(code))
