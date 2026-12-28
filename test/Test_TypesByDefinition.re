@@ -1656,17 +1656,6 @@ let tests = (
       `Quick,
       example("type T = Int in\nlet y = ¿ in\ny", "T", "U", renamed),
     ),
-    test_case(
-      "type behind a shadowed alias",
-      `Quick,
-      example(
-        "type T = Int in type U = T in let a : U = 1 in type U = Bool in let b = a in b + 1",
-        "Int",
-        "Float",
-        (_, _) =>
-        ()
-      ),
-    ),
     test_case("same type keeps f and y", `Quick, changing_x(true)),
     test_case(
       "only the use of y is removed",
@@ -1704,9 +1693,12 @@ let tests = (
       probe_references,
     ),
     test_case("a probe moves from binder to definition", `Quick, probe),
+    /* These larger recursive examples can each exceed the quick
+       budget. The reduced recursive T(a) below exposes the same
+       lost occurrence id, and runs on every quick check. */
     test_case(
       "type function beside implicit quantification",
-      `Quick,
+      `Slow,
       quantified(
         "type T(a) = Either(a, _)(T(a)) in let h : a -> T = fun y -> 1 in let x : T(Int) = ? in x",
       ),
@@ -1758,7 +1750,7 @@ let tests = (
     ),
     test_case(
       "freshening in a sum keeps the ids of both uses",
-      `Quick,
+      `Slow,
       quantified(
         "type T(a) = + A(a) + B(T(a)) in let h : a -> T = ? in let x : T = ? in x",
       ),

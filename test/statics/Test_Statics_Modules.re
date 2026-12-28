@@ -650,7 +650,7 @@ let path_root_binding_site = (program: string, root: string): option(string) => 
 
 /* Inserting tuple labels must preserve which N this occurrence names,
    including when the expected field type does not fit. */
-let lifted_name = (~older=false, name, program) =>
+let lifted_name = (~older=false, ~valid=false, name, program) =>
   Alcotest.test_case(
     name,
     `Quick,
@@ -659,6 +659,13 @@ let lifted_name = (~older=false, name, program) =>
       open Haz3lcore;
       let seg = CorpusUtil.seg_of(program);
       let infos = statics_unchecked(MakeTerm.go(seg).term);
+      if (valid) {
+        Alcotest.(check(int))(
+          "no errors",
+          0,
+          List.length(Statics.Map.error_ids(infos)),
+        );
+      };
       let tiles =
         EditingPrelude.find_tiles(t => Tile.has_label(t, ["N"]), seg);
       switch (tiles) {
@@ -677,13 +684,14 @@ let lifted_name = (~older=false, name, program) =>
         same_site(Option.value_exn(Id.Map.find(infos, use.id)));
         Id.Map.iteri(infos, ~f=(~key, ~data as info) =>
           switch ((info: Info.t)) {
+          | InfoPat({ user_term: { term: Constructor("N", _), _ }, _ })
           | InfoExp({ user_term: { term: Constructor("N", _), _ }, _ })
               when !Id.equal(key, use.id) =>
             same_site(info)
           | _ => ()
           }
         );
-      | _ => Alcotest.fail("expected two binders and the use of N")
+      | _ => Alcotest.fail("expected three occurrences of N")
       };
     },
   );
@@ -5729,6 +5737,31 @@ let tests = (
       ~older=true,
       "two inferred labels preserve the constructor picked by the annotation",
       "type T = +N in type S = +N in (N : (a=(b=T)))",
+    ),
+    lifted_name(
+      ~older=true,
+      "an inferred pattern label preserves the constructor chosen by T",
+      "type T = +N in type S = +N in case (? : (a=T)) | N => 1 end",
+    ),
+    lifted_name(
+      ~older=true,
+      "two inferred pattern labels preserve the constructor chosen by T",
+      "type T = +N in type S = +N in case (? : (a=(b=T))) | N => 1 end",
+    ),
+    lifted_name(
+      ~older=true,
+      "pattern control without a label",
+      "type T = +N in type S = +N in case (? : T) | N => 1 end",
+    ),
+    lifted_name(
+      "a pattern picks the constructor after the module",
+      "module N = {} in type T = +N in case (? : (a=T)) | N => 1 end",
+    ),
+    lifted_name(
+      ~older=true,
+      ~valid=true,
+      "an unannotated match finds the constructor through the field",
+      "type T = +N in case (a=N) | N => 1 end",
     ),
   ],
 );
