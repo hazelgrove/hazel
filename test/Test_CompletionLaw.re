@@ -61,7 +61,7 @@ let supplied_semis_marked =
     (source, result: CanonicalCompletion.completion_result) => {
   let written = Segment.ids(source);
   EditingPrelude.find_tiles(Tile.is_semi, result.completed_seg)
-  |> List.for_all(~f=t =>
+  |> List.for_all(~f=(t: Tile.t) =>
        List.mem(written, t.id, ~equal=Id.equal)
        || List.exists(result.shard_records, ~f=r =>
             Id.equal(r.tile_id, t.id) && List.is_empty(r.original_shards)
