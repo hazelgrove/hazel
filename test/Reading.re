@@ -33,7 +33,7 @@ type t = {
 
 /* What is folded is one operand, whatever is in it. A hole stands before the
    spaces that it is among. */
-let of_segment = (~print, seg: Segment.t): t => {
+let of_segment = (~root: Sort.t=Exp, ~print, seg: Segment.t): t => {
   let width = seg => String.length(print(seg));
   let rec go = (place, at, seg: Segment.t): (list(token), list(hole)) => {
     let upto = at + width(seg);
@@ -104,7 +104,7 @@ let of_segment = (~print, seg: Segment.t): t => {
     (List.concat_map(found, ~f=fst), List.concat_map(found, ~f=snd));
   };
   let (tokens, holes) =
-    go(Form.Expansion.at_root(Exp), 0, EditingPrelude.holes_first(seg));
+    go(Form.Expansion.at_root(root), 0, EditingPrelude.holes_first(seg));
   {
     text: print(seg),
     tokens,

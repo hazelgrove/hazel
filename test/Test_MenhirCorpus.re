@@ -56,34 +56,16 @@ let equal_terms =
       exp
   );
 
-/* On disk the invocation marks its argument without grouping it.
-   Typing instead adds a pair around a compound argument. */
 let read_as_file = text =>
   Parser.to_zipper(~loading=true, ~root=Exp, text)
   |> Option.map(~f=z =>
        MakeTerm.go(Zipper.unselect_and_zip(~erase_buffer=true, z)).term
      );
 
-/* Menhir must agree with file-mode typing, including explicit parentheses.
-   Only then can its typed weave account for an extra invocation pair. */
-let typed_as_file = (text, typed, file) => {
-  let agrees_as_typed = () =>
-    switch (
-      FastParse.parsed_of_text(
-        ~materialize=Triggers.invoked_projector,
-        ~collect_refractors=true,
-        ~root=Exp,
-        text,
-      )
-    ) {
-    | Ok({ segment, refractors: [_, ..._] }) =>
-      equal_terms(typed, MakeTerm.go(segment).term)
-    | Ok({ refractors: [], _ })
-    | Error(_) => false
-    };
+/* Menhir must agree with what loading reads and with what typing does. */
+let typed_as_file = (text, typed, file) =>
   Option.exists(read_as_file(text), ~f=equal_terms(file))
-  && (equal_terms(typed, file) || agrees_as_typed());
-};
+  && equal_terms(typed, file);
 
 let check_file = (path: string): unit => {
   let txt = In_channel.read_all(path) |> ParsedCorpus.normalize;
@@ -120,7 +102,7 @@ let check_file = (path: string): unit => {
         bool,
         "menhir == maketerm: " ++ path,
         true,
-        typed_as_file(txt, MakeTerm.go(seg).term, mh),
+        equal_terms(MakeTerm.go(seg).term, mh),
       )
     };
   | (Error(err), None) =>

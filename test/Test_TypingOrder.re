@@ -495,8 +495,8 @@ let typed_zipper =
      );
 };
 
-let read_whole = text =>
-  Option.value_exn(Parser.to_segment(text, ~root=Exp));
+let read_whole = (~root: Sort.t=Exp, text) =>
+  Option.value_exn(Parser.to_segment(text, ~root));
 
 /* The segment with ids that depend only on where each first occurs, so that the
    terms of equal segments have the same ones. */
@@ -550,25 +550,24 @@ let unfinished_has_its_tokens = (text, read, there): option(string) => {
 
 /* Compare the text, then the pieces and the term, then, if the pieces
    differ, each token and hole (Reading.reads_alike). */
-let against_whole = (text, read: Segment.t, z): Reading.verdict => {
+let against_whole =
+    (~root: Sort.t=Exp, ~pieces=holes_first, text, read: Segment.t, z)
+    : Reading.verdict => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let term = seg =>
     MakeTerm.from_zip_for_sem(
-      Zipper.unzip(canonical_ids(holes_first(seg))),
-      ~root=Exp,
+      Zipper.unzip(canonical_ids(pieces(seg))),
+      ~root,
     ).
       term;
   if (!String.equal(print(seg), text)) {
     Otherwise(Printf.sprintf("the text is %S, not %S", print(seg), text));
-  } else if (EditingPrelude.equal_segment(
-               holes_first(read),
-               holes_first(seg),
-             )) {
+  } else if (EditingPrelude.equal_segment(pieces(read), pieces(seg))) {
     Exp.fast_equal(term(read), term(seg))
       ? Alike : Otherwise("it has another term");
   } else {
-    let fresh = reading(read);
-    let got = reading(seg);
+    let fresh = reading(~root, read);
+    let got = reading(~root, seg);
     switch (Reading.reads_alike(fresh, got)) {
     | Alike => Otherwise("it has other pieces")
     | Otherwise(_) as verdict => verdict
@@ -584,8 +583,9 @@ let against_whole = (text, read: Segment.t, z): Reading.verdict => {
 };
 
 /* The difference, also where it is hysteresis */
-let difference = (text, read, z): option(string) =>
-  switch (against_whole(text, read, z)) {
+let difference =
+    (~root: Sort.t=Exp, ~pieces=holes_first, text, read, z): option(string) =>
+  switch (against_whole(~root, ~pieces, text, read, z)) {
   | Alike => None
   | Hysteresis => Some("a form kept its partners")
   | Otherwise(what) => Some(what)
@@ -1191,6 +1191,12 @@ type fault =
   | Stale_holes
   | Read_otherwise(string);
 
+/* A probe on an empty operand makes it explicit, as when saved. */
+let mark_probed_holes = z => {
+  let (mark, _) = Zipper.hole_markers(~protect=Zipper.has_manual(z), ());
+  p => [mark(p)];
+};
+
 /* A second pass on the same pieces must preserve even the sorts, the
    placement of holes among spaces and the spaces owed. Only the IDs of
    newly made holes can differ. */
@@ -1206,17 +1212,7 @@ let unsettled = (~root, ~z: Zipper.t, seg) => {
         ]
       | p => [p],
     );
-  /* A probe on an empty operand makes it explicit, as when saved. */
-  let operands =
-    Zipper.MapPiece.of_segment(
-      fun
-      | Grout({ shape: Convex, _ } as g)
-          when List.Assoc.mem(z.refractors.manuals, g.id, ~equal=Id.equal) => [
-          Piece.mk_tile((Tok(Token.implicit_hole_marker), Exp), []),
-        ]
-      | p => [p],
-      seg,
-    );
+  let operands = Zipper.MapPiece.of_segment(mark_probed_holes(z), seg);
   let outside = Nib.Shape.concave();
   if (!Poly.equal(seg, Segment.remold_deep(seg, root))) {
     Some(Stale_molds);
@@ -1276,11 +1272,12 @@ let count = ({ finished, alike, hysteresis }, text, verdict: Reading.verdict) =>
   | Otherwise(_) => ()
   };
 
-/* The first law: if the text reads as a finished program, the editor holds exactly
-   that program, whatever edits led there: tokens, forms, sorts, holes and term. */
-let finished_is_its_text = (text, z): option(string) => {
-  let read = read_whole(text);
-  Reading.is_finished(reading(read)) ? difference(text, read, z) : None;
+/* A cut through two literals leaves each closed. The resulting text
+   need not be the keys that produce it: typing a quote just after a
+   string leaves the caret there. Only compare readings of the same text. */
+let finished_as_printed = (~root: Sort.t=Exp, text, read) => {
+  let r = reading(~root, read);
+  String.equal(text, r.text) && Reading.is_finished(r);
 };
 
 /* Both laws for what is there: it is the program of its text, or it differs from it
@@ -1351,9 +1348,9 @@ let any_order = {
    delimiters. Mark its place with a string, which cannot join a
    neighboring token. Restore the projector before choosing sorts:
    a string ends a type annotation where a fold need not. */
-let with_fold_as_operand = (text, z) =>
+let with_fold_as_operand = (~root: Sort.t=Exp, text, z) =>
   switch (fold_of(z)) {
-  | None => (text, read_whole(text), z)
+  | None => (text, read_whole(~root, text), z)
   | Some(pr) =>
     let word = {|"fold"|};
     let operand = Piece.mk_tile(Form.classify_label(Exp, [word]), []);
@@ -1369,11 +1366,11 @@ let with_fold_as_operand = (text, z) =>
         fun
         | Tile(t) when Tile.has_label(t, [word]) => [Piece.Projector(pr)]
         | (Tile(_) | Secondary(_) | Grout(_) | Projector(_)) as p => [p],
-        read_whole(text),
+        read_whole(~root, text),
       );
     /* A different sort can also change the holes between the new forms. */
     let read =
-      Segment.settle(~was=[], read, Exp)
+      Segment.settle(~was=[], read, root)
       |> Segment.regrout(Nib.Shape.(concave(), concave()));
     (text, Zipper.MapPiece.of_segment(mask, read), z);
   };
@@ -1884,7 +1881,15 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
   let point = (row, col) =>
     Action.Move(Point(Util.Point.mk(~row, ~col), None));
   let delete = Action.Destruct(Local(Right, ByChar));
+  let select = Action.Select(Resize(Local(Left, ByChar)));
   [
+    /* Tab supplies the missing bracket, also over a selection. A wrap
+       then depends on the empty pair already being a single token. */
+    (Exp, "1 + )", [point(0, 4), Put_down, Select(All), Insert("{")]),
+    (Exp, "f )", [point(0, 2), Put_down]),
+    (Exp, "(1", [select, Put_down]),
+    (Exp, "1)", [point(0, 1), select, Put_down]),
+    (Exp, "f(1", [select, Put_down]),
     /* DeepReassociate keeps the outer let complete as the inner
        one is typed. Both close when the i goes before the n. */
     (
@@ -2042,7 +2047,8 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
   z;
 };
 
-/* Every successful action leaves settled code and respects keys, ranges and probes. */
+/* The starting text is already typed from left to right. Compare each
+   change with that reading before the next action can repair it. */
 let action_sequence = ((root, text, actions)) => {
   let step = (z, a) =>
     perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
@@ -2051,7 +2057,32 @@ let action_sequence = ((root, text, actions)) => {
     String.fold(text, ~init=Zipper.init(), ~f=(z, c) =>
       step(z, Insert(String.of_char(c)))
     );
-  ignore(List.fold(actions, ~init=z, ~f=step));
+  let printed = z => print(Zipper.unselect_and_zip(z));
+  let edit = (before, a) => {
+    let z = step(before, a);
+    /* A suggestion becomes code only when accepted. */
+    let code = Zipper.clear_buffer(z);
+    if (!String.equal(printed(Zipper.clear_buffer(before)), printed(code))) {
+      let code = Zipper.MapPiece.go(mark_probed_holes(code), code);
+      let (text, read, code) =
+        with_fold_as_operand(~root, printed(code), code);
+      if (finished_as_printed(~root, text, read)) {
+        /* A comment or line break may lie on either side of the same hole.
+           The text already fixes the layout, so compare the code it surrounds. */
+        let pieces = Test_Editing.without_secondary;
+        let fail = what =>
+          QCheck.Test.fail_reportf(
+            "%s after %s in %S",
+            what,
+            Action.show(a),
+            text,
+          );
+        Option.iter(difference(~root, ~pieces, text, read, code), ~f=fail);
+      };
+    };
+    z;
+  };
+  ignore(List.fold(actions, ~init=z, ~f=edit));
   true;
 };
 
@@ -2242,7 +2273,7 @@ let action_sequences = {
     ~quick=1,
     ~count=1000,
     ~slow_cases=cases(6),
-    "action sequences preserve settled code, printed keys, ranges and live probes",
+    "action sequences preserve the reading of finished text, settled code, printed keys, ranges and live probes",
     cases(3),
     action_sequence,
   );
@@ -2397,13 +2428,9 @@ let tokens_as_typed =
     tokens_read_as_typed,
   );
 
-/* A cut through two literals leaves each closed. The resulting text
-   need not be the keys that produce it: typing a quote just after a
-   string leaves the caret there. Only compare readings of the same text. */
 let finished_reading = text => {
   let read = read_whole(text);
-  let r = reading(read);
-  String.equal(text, r.text) && Reading.is_finished(r) ? Some(read) : None;
+  finished_as_printed(text, read) ? Some(read) : None;
 };
 
 /* In a module, a definition with an `in` is an expression. However it is entered, and
@@ -5646,6 +5673,7 @@ let tests = [
           ("(a:A ... b)", true),
           ("f(1 : A + B)", true),
           ("let x = (1 : A + B) in x", true),
+          ({|(`a\b` = 1)|}, true),
         ],
         ~f=((text, fast)) =>
         Alcotest.test_case(
@@ -5674,6 +5702,32 @@ let tests = [
           )
         )
       )
+    @ [
+      Alcotest.test_case(
+        "a late token needing recovery keeps a probe in an earlier piece",
+        `Quick,
+        () => {
+          let text =
+            "let first = ^^probe(4) in "
+            ++ EditorWork.let_chain(20)
+            ++ " + 1.2.3";
+          let z =
+            PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+            |> Option.value_exn;
+          Alcotest.(check(int))(
+            "probe count",
+            1,
+            List.length(z.refractors.manuals),
+          );
+          Alcotest.(check(string))("file", text, MarkerParse.to_text(z));
+          Alcotest.(check(bool))(
+            "tokens and term",
+            true,
+            reads_as_typed(text),
+          );
+        },
+      ),
+    ]
     @ [every_operator_after_a_type]
     @ in_any_order
     @ compact_code

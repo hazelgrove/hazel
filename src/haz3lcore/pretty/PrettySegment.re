@@ -240,18 +240,34 @@ let layout =
   go([], col, cmds);
 };
 
-/* Convert layout output to segment (rev_map/rev to stay stack-safe) */
-let output_to_segment = (outputs: list(output)): Segment.t =>
-  List.rev(
-    List.rev_map(
-      ~f=
-        fun
-        | OPiece(p) => p
-        | OSpace => Piece.secondary(Secondary.mk_space(Id.mk()))
-        | ONewline => Piece.secondary(Secondary.mk_newline(Id.mk())),
-      outputs,
-    ),
-  );
+/* Layout may bring two tokens together even across a hole with no
+   text. Keep a space where typing would make them one token, as
+   in a call with a missing argument or a number before a dot. */
+let output_to_segment = (outputs: list(output)): Segment.t => {
+  let rec go = (prev, acc, outputs) =>
+    switch (outputs) {
+    | [] => List.rev(acc)
+    | [OSpace, ...rest] => go(None, [SpaceNormalize.space(), ...acc], rest)
+    | [ONewline, ...rest] =>
+      go(
+        None,
+        [Piece.secondary(Secondary.mk_newline(Id.mk())), ...acc],
+        rest,
+      )
+    | [OPiece(p), ...rest] when Piece.is_gap(p) =>
+      go(prev, [p, ...acc], rest)
+    | [OPiece(p), ...rest] =>
+      let acc =
+        switch (prev, SpaceNormalize.first_token(p)) {
+        | (Some(a), Some(b)) =>
+          SpaceNormalize.joins(a, b) ? [SpaceNormalize.space(), ...acc] : acc
+        | (None, _)
+        | (Some(_), None) => acc
+        };
+      go(SpaceNormalize.last_token(p), [p, ...acc], rest);
+    };
+  go(None, [], outputs);
+};
 
 /* === Segment analysis helpers === */
 

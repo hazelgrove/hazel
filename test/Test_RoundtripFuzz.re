@@ -1324,7 +1324,11 @@ module Excused = {
     );
   let spaced =
     QuickAndSlow.aim("exact prints excused for lacking a sum entry's space");
-  let aims = [called, labeled, spaced];
+  let ungrouped =
+    QuickAndSlow.aim(
+      "printed only with their own parentheses, for what is no type in a type",
+    );
+  let aims = [called, labeled, spaced, ungrouped];
   let unfinished =
     QuickAndSlow.aim(~minimum=200, "with something unfinished");
   let open_binder =
@@ -1336,6 +1340,44 @@ let counted = (aim: QuickAndSlow.aim, is_one: bool): bool => {
     QuickAndSlow.reach(aim);
   };
   is_one;
+};
+
+/* Whether something that is no type stands where a type belongs: the `a && - b`
+   of `{ type t = (a && - b); x }`, or an expression among a signature's items.
+   In parentheses it reads at another sort than without them. The printer does
+   not know which of the two its term was, so it cannot always put back
+   parentheses that were taken out (without_parens). Those that were written it
+   keeps. */
+let has_no_type_in_type = (e: Language.Exp.t): bool => {
+  open Language;
+  let found = ref(false);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          switch (t.term) {
+          | Unknown(Hole(MultiHole(pieces)))
+              when List.exists(pieces, ~f=p => Option.is_none(Any.is_typ(p))) =>
+            found := true
+          | _ => ()
+          };
+          continue(t);
+        },
+      ~f_sig=
+        (continue, item) => {
+          switch (item.term) {
+          | MultiHole(_) => found := true
+          | SigLet(_)
+          | SigType(_)
+          | SigModule(_)
+          | EmptyHole
+          | Invalid(_) => ()
+          };
+          continue(item);
+        },
+      e,
+    );
+  found^;
 };
 
 let first_broken = (printed, promises) =>
@@ -1409,9 +1451,12 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
           ],
         );
   };
+  let programs =
+    excused(Excused.ungrouped, has_no_type_in_type(e))
+      ? [e] : [e, without_parens(seg, e)];
   switch (
     List.find_map(is_finished ? [true, false] : [true], ~f=inline =>
-      List.find_map([e, without_parens(seg, e)], ~f=for_editing(~inline))
+      List.find_map(programs, ~f=for_editing(~inline))
     )
   ) {
   | Some(_) as broken => broken
@@ -1552,13 +1597,17 @@ let needed_parentheses =
           Alcotest.(check(option(string)))(
             "the broken promise",
             None,
-            broken_promise(typed(text)),
+            broken_promise(~excusing=false, typed(text)),
           )
         ),
     [
       /* A `;` would start another item. */
       "{ type t = (poly t -> a ; b) ; x }",
       "{ let x = 1 : (a -> poly t -> b ; c) ; x }",
+      /* An operator that no type has would end it. */
+      "{ type t = (:: a.b) ; x }",
+      "{ type t = (a && (+ A(Int) + b)) ; x }",
+      "{ type t = (a -> b |> rec u -> u) ; x }",
       "1 : { let x : (poly t -> a ; b) ; type u = a }",
       /* The `in` or the `>` would come before the operator. */
       "( type t = ( a : a ) ; x",
@@ -1637,7 +1686,6 @@ let kept_promises =
       "{ let x : (  ) ; type t = (  ) ; x }",
       /* The pieces of an item's hole group as those of any other. */
       "{ type t = 1 = ( Int a.b ) ; x }",
-      "{ type u = a |> rec u -> a }",
       "{ type u = a |> rec u -> a; let x = 1 }",
       "{ let x = 9 : w SInt; let y = x }",
       "1:{let x let y",
@@ -1650,11 +1698,36 @@ let kept_promises =
       "{type T = (a @ {let x:Int})}",
       /* A type after a colon is already at type sort. */
       "{type x ?:Bool",
+      "{type x ?:A.B",
+      "{type x ?:A -> B",
       "1:{let x:(? && rec t -> t)}",
       "1:{module N:(a @ a.b)}",
       "1:{type T=(a @ ( ))}",
       /* What completes it adds no word. */
       "1 : (a > (rec",
+      /* No `;` between two items of one line */
+      "{ type t = == t u ; x }",
+      "{ type t = 1 u = Int ; x }",
+      "{ type u = a |> rec u -> a }",
+      "{ let x = 1 let y = 2 }",
+      ": { type t = 1 b ; let x : Int let y : Int }",
+      /* An expression in a type or a pattern, where parentheses around a part
+         of it would hold a type or a pattern */
+      ": (a = if 1 then 2 else use x in 3)",
+      ": (1 < if 1 then 2 else 3)",
+      "fun (if 1 then 2 else use x in 3) -> 1",
+      /* A list read in a type has one type in it, no tuple. */
+      ": ? [ a = , b = ] **",
+      /* A type that takes in what follows its `;` */
+      "{ let x = ( 1 ; type u = a ; y }",
+      "{ let x = ( 1 ; type u = ( a ; b ) ; y }",
+      "( { let x = ( 1 ; type u = ( () ) ; module M = ( 2 ) ; x }",
+      /* An unclosed bracket ends at the line break after it. */
+      "let (\n(a",
+      "let f(\n(a",
+      "let [\n(a",
+      "1 : (\n(a",
+      "type (\n(a",
     ],
   );
 
@@ -1681,6 +1754,18 @@ let known_to_fail =
         "x == y !: fun z -> z : A = 1",
       ),
       ("a space in a sum's entry", "1 : (+ A (Int))"),
+      /* What has_no_type_in_type leaves out */
+      ("no type in a type, a sign", "{ type t = (a && - b) ; x }"),
+      ("no type in a type, items", "{ type t = a == b = (c ; d) ; x }"),
+      (
+        "no type in a type, a module's item",
+        ": { let x = 1 ; module M = (c ; d) ; x }",
+      ),
+      ("no type in a type, a stray operator", "1 : !: (^lit)"),
+      (
+        "no type in a type, an unfinished program",
+        "use Float | ( + A( a = poly u -> a ) + a ) @ ( a = rec u -> Nat in 2 ( a =",
+      ),
     ],
   );
 

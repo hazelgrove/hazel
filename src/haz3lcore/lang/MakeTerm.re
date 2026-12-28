@@ -128,24 +128,24 @@ let item_of_exp = (e: Exp.t): Mod.t =>
   IdTagged.derived(~salt="mod-exp", Exp.rep_id(e), ModExp(e): Mod.term);
 let cross_sort_item = kid => item_of_exp(cross_sort_hole(Exp.hole, kid));
 
-/* A run of items owns the separators between its immediate children.
-   Visit them in order, including a gap before a recovered item. A run
-   of gaps can itself be a child of a run of semicolons. */
-let flatten_run = (~separator, ids, kids, ~f) => {
+/* The items of each kid of a run, and in order the ids of what is between them:
+   `;`s, or grout before an item that one is missing before. */
+let concat_items = (~separator, ids, kids, ~items_of) => {
   let ids = ref(ids);
   List.concat_mapi(
-    kids,
-    ~f=(i, kid) => {
-      if (i > 0) {
-        switch (ids^) {
-        | [id, ...rest] =>
-          separator(id);
-          ids := rest;
-        | [] => ()
+    ~f=
+      (i, kid) => {
+        if (i > 0) {
+          switch (ids^) {
+          | [id, ...rest] =>
+            separator(id);
+            ids := rest;
+          | [] => ()
+          };
         };
-      };
-      f(kid);
-    },
+        items_of(kid);
+      },
+    kids,
   );
 };
 
@@ -157,34 +157,31 @@ let flatten_run = (~separator, ids, kids, ~f) => {
 let rec flatten_mod = (~separator, m: TermBase.Mod.t): list(TermBase.Mod.t) => {
   switch (m.term) {
   | MultiHole(kids) =>
-    flatten_run(
-      ~separator,
-      m.annotation.ids,
-      ~f=
-        fun
-        | Grammar.Mod(m) => flatten_mod(~separator, m)
-        /* as as_mod_exp has it for an item between semicolons */
-        | Exp({ term: EmptyHole, annotation }) => [
-            {
-              term: EmptyHole,
-              annotation,
-            },
-          ]
-        | Exp({ term: Invalid(s), annotation }) => [
-            {
-              term: Invalid(s),
-              annotation,
-            },
-          ]
-        | Exp(e) => [item_of_exp(e)]
-        | (
-            Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
-            Label(_) |
-            Any(_)
-          ) as other => [
-            cross_sort_item(other),
-          ],
-      kids,
+    concat_items(~separator, m.annotation.ids, kids, ~items_of=kid =>
+      switch (kid) {
+      | Grammar.Mod(m) => flatten_mod(~separator, m)
+      /* as as_mod_exp has it for an item between semicolons */
+      | Exp({ term: EmptyHole, annotation }) => [
+          {
+            term: EmptyHole,
+            annotation,
+          },
+        ]
+      | Exp({ term: Invalid(s), annotation }) => [
+          {
+            term: Invalid(s),
+            annotation,
+          },
+        ]
+      | Exp(e) => [item_of_exp(e)]
+      | (
+          Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
+          Label(_) |
+          Any(_)
+        ) as other => [
+          cross_sort_item(other),
+        ]
+      }
     )
   | ModLet(_, _)
   | ModType(_, _)
@@ -230,14 +227,18 @@ let rec flatten_sig = (~separator, s: TermBase.Sig.t): list(TermBase.Sig.t) =>
       s,
     ]
   | MultiHole(kids) =>
-    flatten_run(
-      ~separator,
-      s.annotation.ids,
-      kids,
-      ~f=
-        fun
-        | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(~separator, s)
-        | other => [cross_sort_hole(Sig.hole, other)],
+    concat_items(~separator, s.annotation.ids, kids, ~items_of=kid =>
+      switch (kid) {
+      | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(~separator, s)
+      | (
+          Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
+          MPat(_) |
+          Label(_) |
+          Any(_)
+        ) as other => [
+          cross_sort_hole(Sig.hole, other),
+        ]
+      }
     )
   | SigLet(_)
   | SigType(_, _)
@@ -319,8 +320,9 @@ let kids_of_tiles = (tiles: tiles) =>
   |> Aba.join(Fn.id, kid => [kid])
   |> List.concat;
 /* Shard provenance from canonical completion: tile id -> shard mask
- * (physically present indices + partially-typed prefixes). A gap
- * adopted as an item separator has no written shards. */
+ * (physically present indices + partially-typed prefixes). Empty
+ * unless parsing a canonically completed segment. Written only by
+ * go_impl; read via get_incomplete. */
 let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
   ref(Id.Map.empty);
 
@@ -333,6 +335,11 @@ let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
       |> List.filter_map(~f=id =>
            Id.Map.find(shard_masks^, id) |> Option.map(~f=mask => (id, mask))
          );
+
+/* The grout between two items of one line, where a `;` is missing. Written only
+ * by item_body; read where a run of items is split (split_items). Between lines
+ * a `;` is printed: there a hole in one item would read the same. */
+let gaps: ref(Id.Set.t) = ref(Id.Set.empty);
 
 /* The parens a hole keeps for a postfix `(…)` carry the paren tile's incomplete
    mask under that tile's id, so a `)` not yet typed isn't printed. */
@@ -545,26 +552,25 @@ let return = (wrap, ~lexeme=None, ids, term) => {
   tm;
 };
 
-/* A gap within an item can be part of a hole, where it is an actual
-   operator. Only mark one as a missing separator if the braces adopt it. */
-let item_gaps = ref(Id.Set.empty);
+/* The items [flatten] splits a body into, and the ids of the `;`s between them.
+ * One that is missing is masked like any delimiter that is, so that it is not
+ * printed (ExpToSegment.strip_synthesized_shards). */
 let split_items = (flatten, body) => {
   let ids = ref([]);
-  let separator = id => {
-    ids := [id, ...ids^];
-    if (Id.Set.mem(item_gaps^, id)) {
+  let items = flatten(~separator=id => ids := [id, ...ids^], body);
+  List.iter(ids^, ~f=id =>
+    if (Id.Set.mem(gaps^, id)) {
       shard_masks :=
         Id.Map.set(
           shard_masks^,
           ~key=id,
           ~data={
-            present: [],
+            IdTagged.IdTag.present: [],
             prefixes: [],
           },
         );
-    };
-  };
-  let items = flatten(~separator, body);
+    }
+  );
   (items, List.rev(ids^));
 };
 
@@ -1122,8 +1128,12 @@ let item_body = (sort: Sort.t, skel: Skel.t, level: level) =>
       when
         (sort == Mod || sort == Sig)
         && List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
-    let between_lines =
-      List.exists(ops, ~f=Segment.is_item_gap(level.pieces));
+    let (line_ends, on_one_line) =
+      List.partition_tf(ops, ~f=Segment.is_item_gap(level.pieces));
+    let between_lines = !List.is_empty(line_ends);
+    List.iter(on_one_line, ~f=i =>
+      gaps := Id.Set.add(gaps^, Piece.id(level.pieces[i]))
+    );
     /* Keep each gap paired with its right operand. On one line a
        same-sort operand can continue the definition, but another
        declaration, a stray hole or an invalid token still ends it. */
@@ -1187,29 +1197,7 @@ let item_body = (sort: Sort.t, skel: Skel.t, level: level) =>
         items([(gap, item), ...acc], rest);
       };
     let (head, rest) = group(first, List.zip_exn(ops, middle @ [last]));
-    let rest = items([], rest);
-    /* A semicolon is safe before trailing stray tokens or at a line boundary,
-       where the next item is read on its own. Within a line a type or
-       a form in the same run can depend on what came before it. Its
-       missing separators are synthetic, like other absent delimiters. */
-    let depends_on_left = ((_, part)) =>
-      switch (part) {
-      | Skel.Op(([i], [])) =>
-        switch (level.pieces[i]) {
-        | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
-        | Tile(t) => Sort.equal(t.sort, Typ) || !List.is_empty(t.children)
-        | _ => false
-        }
-      | _ => true
-      };
-    if (!between_lines) {
-      let needed =
-        List.drop_while(List.rev(rest), ~f=part => !depends_on_left(part));
-      List.iter(needed, ~f=((i, _)) =>
-        item_gaps := Id.Set.add(item_gaps^, Piece.id(level.pieces[i]))
-      );
-    };
-    (join(head, rest), between_lines);
+    (join(head, items([], rest)), between_lines);
   | _ => (skel, false)
   };
 
@@ -1604,8 +1592,15 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
       | (F(Compound(ModBody)), [Mod(body)]) =>
-        switch (body.term) {
-        | MultiHole(_) =>
+        /* ModBody absorption: inner Mod's semicolon IDs become part of Module.
+           With flat Skel (ModSeq is chainable), body.annotation.ids contains
+           ALL semicolon IDs when body is MultiHole. These are absorbed so the
+           Module expression gets IDs = [curly_brace_id] @ [all_semicolon_ids].
+           IMPORTANT: Only absorb for MultiHole (multiple items with semicolons).
+           Single items have ModLet/ModType IDs that would conflict with expansion. */
+        switch (body) {
+        | { term: EmptyHole, _ } => ret(Module([body]))
+        | { term: MultiHole(_), _ } =>
           let (items, ids) = split_items(flatten_mod, body);
           adopted_ids := ids @ adopted_ids^;
           /* An item that was a piece of the hole until now, a stray `?`
@@ -2767,8 +2762,8 @@ let reset = (~masks=Id.Map.empty, ()) => {
   adopted_ids := [];
   levels := Stdlib.Hashtbl.create(1);
   secondary_map := Id.Map.empty;
-  item_gaps := Id.Set.empty;
   shard_masks := masks;
+  gaps := Id.Set.empty;
   pending_lexeme := None;
 };
 

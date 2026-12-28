@@ -2521,7 +2521,9 @@ let roundtrip_tests = (
   "Secondary Round-Trip",
   [
     test_case(
-      "A missing item separator leaves later tile ids in place", `Quick, () =>
+      "A missing item separator stays out and leaves later tile ids in place",
+      `Quick,
+      () =>
       List.iter(
         [
           "1 : { let x y; let z }",
@@ -2542,12 +2544,7 @@ let roundtrip_tests = (
             String.count(text, ~f=Char.equal(';')),
             List.length(semis(seg)),
           );
-          check(
-            list(string),
-            text,
-            semis(seg),
-            List.tl_exn(semis(printed)),
-          );
+          check(list(string), text, semis(seg), semis(printed));
         },
       )
     ),

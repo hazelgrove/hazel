@@ -283,12 +283,20 @@ let hole_infix = (sort, pieces, op) => {
 
 /* Whether a hole's operator is a term's also between types: it ends a type
    before it (`x:a == y`). */
-let operator_ends_type = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
+let operator_ends_type =
+    (~before_term=false, ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
   Option.exists(op_lexeme(ann), ~f=op =>
     switch (hole_infix(Sort.Typ, pieces, op)) {
     /* the start of a keyword, which has a form at every sort */
     | (TokInfix(_), _) => false
-    | (_, sort) => Sort.equal(sort, Exp) || Sort.equal(sort, Pat)
+    | (form, sort) =>
+      (Sort.equal(sort, Exp) || Sort.equal(sort, Pat))
+      /* `:` ends the type on its left, but still reads a type on its
+         right. Parens there could start another type parameter. */
+      && (
+        !before_term
+        || !Sort.equal(snd(Form.mold_of(form, sort).nibs).sort, Typ)
+      )
     }
   );
 
@@ -847,37 +855,11 @@ let rec last_pieces = (typ: Typ.t): option((IdTagged.IdTag.t, list(Any.t))) =>
   | _ => None
   };
 
-/* After a term's operator a module returns to expressions. A right
-   operand that still contains type syntax (`rec t -> t`, or the path
-   `a.b` read at type sort) needs the type's delimiters. */
-let carries_type = (exp: Exp.t): bool => {
-  let found = ref(false);
-  /* Only the pieces of a hole: an ascription on an expression also
-     mentions a type, but there it belongs. */
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_any=
-        (continue, piece) =>
-          switch (piece) {
-          | Typ(_)
-          | Sig(_) =>
-            found := true;
-            piece;
-          | _ => found^ ? piece : continue(piece)
-          },
-      exp,
-    );
-  found^;
-};
-
-/* A member's type ends before a new item or a term's operator. */
-let needs_item_parens = (typ: Typ.t): bool =>
+/* Whether a type ends in what would be items of its own in a module or a
+   signature. */
+let ends_in_items = (typ: Typ.t): bool =>
   Option.exists(last_pieces(typ), ~f=((ann, pieces)) =>
     reads_as_items(ann, pieces)
-    || operator_ends_type(ann, pieces)
-    && List.exists(List.drop(pieces, 1), ~f=piece =>
-         Option.exists(Any.is_exp(piece), ~f=carries_type)
-       )
   );
 
 /* Parens around a piece, whatever binds in it. Sorts without parens stay as
@@ -935,12 +917,46 @@ let rec paren_last_piece = (typ: Typ.t): Typ.t => {
   };
 };
 
+/* Whether a piece is a type, or a hole with one among its pieces: the `a.b` of
+   `(:: a.b)`, which a type's parentheses hold. */
+let rec has_type_piece = (piece: Any.t): bool =>
+  switch (piece) {
+  | Typ(_) => true
+  | Exp({ term: MultiHole(pieces), _ }) =>
+    List.exists(pieces, ~f=has_type_piece)
+  | Exp({ term: Parens(e), _ }) => has_type_piece(Exp(e))
+  /* A type in any other term is where that term has one, in parentheses or
+     not. */
+  | _ => false
+  };
+
+/* Whether an operator that no type has ends a type before some of its pieces
+   that are types. Where no delimiter closes the type, they would be read as
+   terms. */
+let rec is_cut_short = (typ: Typ.t): bool =>
+  switch (typ.term) {
+  | Unknown(Hole(MultiHole(pieces))) =>
+    operator_ends_type(~before_term=true, typ.annotation, pieces)
+    && List.exists(List.drop(pieces, 1), ~f=has_type_piece)
+    || List.exists(pieces, ~f=piece =>
+         Option.exists(Any.is_typ(piece), ~f=is_cut_short)
+       )
+  | Rec(_, t)
+  | Poly(_, t)
+  | TypAbs(_, t)
+  | Arrow(_, t)
+  | ProdExtension(_, t) => is_cut_short(t)
+  /* as last_pieces: no other type ends in one that takes no parentheses */
+  | _ => false
+  };
+
 /* The type of a `type` item. No delimiter ends it, so `{ type t = (a  b) }`
-   keeps its parens. */
+   and `{ type t = (:: a.b) }` keep their parens. */
 let paren_item_typ =
     (~parenthesization: Settings.parenthesization, typ: Typ.t) =>
   switch (parenthesization) {
-  | Defensive when needs_item_parens(typ) => Typ.fresh(Parens(typ))
+  | Defensive when ends_in_items(typ) || is_cut_short(typ) =>
+    Typ.fresh(Parens(typ))
   | Defensive => paren_last_piece(typ)
   | Structural => typ
   };
@@ -1433,9 +1449,13 @@ let rec parenthesize =
     |> rewrap
   | ListLit((es, ty)) =>
     ListLit((
-      es
-      |> List.map(~f=parenthesize)
-      |> List.map(~f=paren_at(Precedence.comma)),
+      List.map(es, ~f=e =>
+        switch (e.term) {
+        /* The whole body, read as one type: see starts_in_type. */
+        | MultiHole([Typ(_)]) => parenthesize(e)
+        | _ => parenthesize(e) |> paren_at(Precedence.comma)
+        }
+      ),
       ty,
     ))
     |> rewrap
@@ -1667,9 +1687,13 @@ let rec parenthesize =
     |> rewrap
   };
 }
+/* [in_hole]: the item is a piece of an expression's hole, as in
+   `{ let x = (1; type t = a; b }`. There a `;` ends no item, so the type can
+   hold the `a; b`, and in parentheses would read otherwise. */
 and parenthesize_mod_item =
     (
       ~parenthesization: Settings.parenthesization,
+      ~in_hole=false,
       ~show_filters: bool,
       ~show_ascriptions: bool,
       item: Mod.t,
@@ -1718,7 +1742,7 @@ and parenthesize_mod_item =
           ~show_ascriptions,
           t,
         )
-        |> paren_item_typ(~parenthesization),
+        |> (in_hole ? Fn.id : paren_item_typ(~parenthesization)),
       )
     | MultiHole(xs) =>
       MultiHole(
@@ -1852,13 +1876,11 @@ and parenthesize_pat =
     |> rewrap
   | MultiHole(xs) =>
     MultiHole(
-      List.map(
-        ~f=
-          parenthesize_any(
-            ~parenthesization,
-            ~show_ascriptions,
-            ~show_filters,
-          ),
+      parenthesize_pieces(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        ~host=Pat,
         xs,
       )
       |> paren_juxtaposed(~parenthesization, ~sort=Sort.Pat, pat.annotation),
@@ -2164,13 +2186,11 @@ and parenthesize_typ =
     Unknown(
       Hole(
         MultiHole(
-          List.map(
-            ~f=
-              parenthesize_any(
-                ~parenthesization,
-                ~show_ascriptions,
-                ~show_filters,
-              ),
+          parenthesize_pieces(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+            ~host=Typ,
             xs,
           )
           |> paren_juxtaposed(
@@ -2454,6 +2474,28 @@ and parenthesize_rul =
   };
 }
 
+/* The pieces of a hole of [host]'s sort. Parentheses around part of an
+   expression there would be read at that sort (`1 : (if a then b else (fun x ->
+   c))`), so the expression prints only those it was read with. */
+and parenthesize_pieces =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      ~host: Sort.t,
+      pieces: list(Any.t),
+    )
+    : list(Any.t) =>
+  List.map(pieces, ~f=piece =>
+    parenthesize_any(
+      ~parenthesization=
+        !Sort.equal(host, Exp) && Option.is_some(Any.is_exp(piece))
+          ? Structural : parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      piece,
+    )
+  )
 and parenthesize_any =
     (
       ~parenthesization: Settings.parenthesization,
@@ -2516,6 +2558,7 @@ and parenthesize_any =
     Mod(
       parenthesize_mod_item(
         ~parenthesization,
+        ~in_hole=true,
         ~show_ascriptions,
         ~show_filters,
         item,
@@ -5342,11 +5385,13 @@ let collect_shard_masks =
     (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) =>
   fst(shard_masks_and_pieces(any));
 
-/* An explicit hole and a line break before an operand can both decide
-   where a missing delimiter belongs, even under AutoFormat. */
+/* An explicit hole and a line break before an operand, or after a bracket that
+   was not closed (`let (`, with `(a` below), can all decide where a missing
+   delimiter belongs, even under AutoFormat. */
 let written_layout = (any: Any.t) => {
   let holes = ref(Id.Set.empty);
   let starts = ref(Id.Set.empty);
+  let ends = ref(Id.Set.empty);
   iter_annotations(
     ann => {
       if (Option.is_some(hole_lexeme(ann))) {
@@ -5355,10 +5400,13 @@ let written_layout = (any: Any.t) => {
       if (List.exists(fst(ann.secondary), ~f=is_linebreak)) {
         List.iter(ann.ids, ~f=id => starts := Id.Set.add(starts^, id));
       };
+      if (List.exists(snd(ann.secondary), ~f=is_linebreak)) {
+        List.iter(ann.ids, ~f=id => ends := Id.Set.add(ends^, id));
+      };
     },
     any,
   );
-  (holes^, starts^);
+  (holes^, starts^, ends^);
 };
 
 let collect_ids = (any: Any.t): Id.Set.t => {
@@ -5570,6 +5618,7 @@ let rec strip_synthesized_shards =
           ~written: option(Id.Set.t),
           ~written_holes: Id.Set.t,
           ~line_starts: Id.Set.t,
+          ~line_ends: Id.Set.t,
           masks: Id.Map.t(IdTagged.IdTag.incomplete_mask),
           seg: Segment.t,
         )
@@ -5834,6 +5883,7 @@ let rec strip_synthesized_shards =
             + 2 == Tile.arity(form)
           )
           && !starts_line(next)
+          && !Id.Set.mem(line_ends, form.id)
           && List.exists(next, ~f=lacks_end(~is_item=false)) => (
         acc,
         without_line_break(rest),
@@ -5921,6 +5971,7 @@ let rec strip_synthesized_shards =
                 ~written,
                 ~written_holes,
                 ~line_starts,
+                ~line_ends,
                 masks,
                 child,
               ),
@@ -5934,6 +5985,9 @@ let rec strip_synthesized_shards =
           x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
         };
       switch (Id.Map.find(masks, t.id)) {
+      /* No `;` between two items: there is a hole again. */
+      | Some({ present: [], _ }) when Tile.is_semi(t) =>
+        go([Grout(Grout.mk(~id=t.id, Concave)), ...acc], rest)
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
@@ -6225,13 +6279,14 @@ let finish =
       seg;
     } else {
       let written = Lazy.force(ids);
-      let (written_holes, line_starts) = written_layout(any);
+      let (written_holes, line_starts, line_ends) = written_layout(any);
       let seg =
         strip_synthesized_shards(
           ~secondary=settings.secondary,
           ~written,
           ~written_holes,
           ~line_starts,
+          ~line_ends,
           masks,
           seg,
         );

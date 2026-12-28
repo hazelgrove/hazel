@@ -666,6 +666,28 @@ let insertion_tests = [
     ~goal={|if?+¦if?|},
   ),
   test_case(
+    "Putting down a missing bracket makes the same empty pair as typing",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("1 + ¦)", "1 + ()"),
+        ("f ¦)", "f ()"),
+        ("(§1¦", "()"),
+        ("§1¦)", "()"),
+        ("f(§1¦", "f()"),
+        ("[§1¦", "[]"),
+        ("{§1¦", "{}"),
+      ],
+      ~f=((input, expected)) => {
+        let z = perform(mk_zipper(input), [Put_down]);
+        check(string, input, expected, Printer.of_zipper(~holes="?", z));
+        let wrapped = perform(z, [Select(All), Insert("{")]);
+        check(string, "still selected", expected, copied_text(wrapped));
+      },
+    )
+  ),
+  test_case(
     "Putting down then before a digit leaves the caret after then",
     `Quick,
     () => {
@@ -3252,7 +3274,7 @@ let module_tests = [
   test(
     ~name="Module: Complete empty module with Put_down",
     ~acts=mk({|¦|}) @ [Insert("{"), Put_down],
-    ~goal={|{?}¦|},
+    ~goal={|{}¦|},
   ),
   test(
     ~name="Module: Type let inside module",

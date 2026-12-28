@@ -128,9 +128,9 @@ let float = ['0'-'9']+ '.' ['0'-'9']*
 (* negative ints are done through unop *)
 let int = ['0'-'9'] ['0'-'9']*
 
-(* As Token.is_string: a backslash is a character like any other. *)
+(* As Token.is_string and Token.is_quoted_label: a backslash is a character like any other. *)
 let string = '"' [^ '"']* '"'
-let quoted_label = '`' ([^ '`' '\\'] | '\\' [''' '\\'])* '`'
+let quoted_label = '`' [^ '`']* '`'
 
 let newline = '\r' | '\n' | "\r\n"
 
