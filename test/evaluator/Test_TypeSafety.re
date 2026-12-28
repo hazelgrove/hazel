@@ -1300,6 +1300,21 @@ let observations = () => {
   check("a different site", false, mark(fits, zero), missed);
   check("a match still steps", false, mark(fits, one), fits);
   expect_stop("a tuple can be matched by name", false, bind(ba, ab));
+  /* Judge the match itself, before source checking removes repeated
+     labels. Each occurrence needs a field of its own. */
+  let raw_match = (src, expected) =>
+    switch (Test_Evaluator_Prelude.parse_exp(src).term) {
+    | Match(v, [(p, _)]) =>
+      let actual = Final.pattern(p, Exp.strip_wrappers(v));
+      Alcotest.(check(bool))(src, true, Poly.equal(expected, actual));
+    | _ => Alcotest.fail(src)
+    };
+  raw_match("case (a=1,b=2) | (a=x,a=y) => x end", FinalPattern.Next);
+  raw_match("case (a=1,a=2) | (a=x,a=y) => x end", Select);
+  raw_match("case (a=1,?=2) | (a=x,a=y) => x end", Next);
+  raw_match("case (a=1,?=2) | (a=x,b=y) => x end", Blocked);
+  raw_match("case (a=1,b=2,a=3) | (a=x,a=y,b=z) => x end", Blocked);
+  raw_match("case (a=1,b=2,a=3) | (a=x,a=y,z) => x end", Next);
   /* Ask the judge about the match after the scrutinee has stepped.
      Running the whole program alone would never test an early stop. */
   let through = (src, v, expected) => {

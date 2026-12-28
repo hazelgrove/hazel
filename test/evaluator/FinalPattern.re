@@ -30,25 +30,28 @@ type order('a) =
   | Undecided
   | Different;
 
-let order = (~open_slot, ps, es) => {
-  let label = TupleEntry.label_status;
-  let name = TupleEntry.known_label_name;
-  let fit = (p, e) =>
-    if (open_slot(p)) {
-      Select;
-    } else {
-      switch (label(p), label(e)) {
-      | (UnknownLabel, _)
-      | (_, UnknownLabel) => Blocked
-      | (a, b) => decide(Poly.equal(a, b))
-      };
+let fit = (~open_slot, ps, es, p, e) =>
+  if (open_slot(p)) {
+    Select;
+  } else {
+    switch (TupleEntry.label_status(p), TupleEntry.label_status(e)) {
+    /* A hole cannot repeat a name on its own side. */
+    | (Named(n), UnknownLabel) => FinalOps.may_hide(es, n) ? Blocked : Next
+    | (UnknownLabel, Named(n)) => FinalOps.may_hide(ps, n) ? Blocked : Next
+    | (UnknownLabel, _)
+    | (_, UnknownLabel) => Blocked
+    | (a, b) => decide(Poly.equal(a, b))
     };
+  };
+
+let order = (~open_slot, ps, es) => {
+  let name = TupleEntry.known_label_name;
   if (List.length(ps) != List.length(es)) {
     Different;
   } else {
     switch (
       List.fold2_exn(ps, es, ~init=Select, ~f=(a, p, e) =>
-        together(a, fit(p, e))
+        together(a, fit(~open_slot, ps, es, p, e))
       )
     ) {
     | Select => Ordered(es)
@@ -79,19 +82,69 @@ let order = (~open_slot, ps, es) => {
 let type_order = (ts, es) =>
   order(~open_slot=t => Poly.equal(Typ.label_claim(t), Open), ts, es);
 
-/* With a partial set of names, another order may be possible but cannot
-   be chosen yet. Count the labels that only a hole could supply. */
-let may_reorder = (ps, es) => {
-  let need = List.filter_map(ps, ~f=TupleEntry.known_label_name);
-  let have = List.filter_map(es, ~f=TupleEntry.known_label_name);
-  let missing =
-    List.count(need, ~f=n => !List.mem(have, n, ~equal=String.equal));
-  let plain =
-    List.count(es, ~f=e => Poly.equal(TupleEntry.label_status(e), NoLabel));
-  let explicit = List.count(ps, ~f=TupleEntry.is_explicit_nonlabel);
-  missing
-  + Int.max(0, explicit - plain)
-  <= List.count(es, ~f=TupleEntry.label_unknown);
+/* A name occurring exactly once on each side fixes a pair. Repetitions
+   cannot choose an order, but must still agree in the order chosen. */
+type slot =
+  | Unique(string)
+  | Plain
+  | Flexible;
+
+let may_reorder = (~open_slot, ps, es) => {
+  let slots = (open_slot, entries) => {
+    let names = List.filter_map(entries, ~f=TupleEntry.known_label_name);
+    List.map(
+      entries,
+      ~f=e => {
+        let slot =
+          switch (TupleEntry.label_status(e)) {
+          | Named(n) when List.count(names, ~f=String.equal(n)) == 1 =>
+            Unique(n)
+          | NoLabel when !open_slot(e) => Plain
+          | _ => Flexible
+          };
+        (slot, e);
+      },
+    );
+  };
+  let left = slots(open_slot, ps);
+  let right = slots(_ => false, es);
+  let named = ((s, _)) =>
+    switch (s) {
+    | Unique(_) => true
+    | Plain
+    | Flexible => false
+    };
+  let remaining = (xs, ys) =>
+    List.filter(xs, ~f=x =>
+      !named(x) || !List.Assoc.mem(ys, fst(x), ~equal=Poly.equal)
+    );
+  /* Each remaining name needs a different flexible slot opposite.
+     Use the first field that leaves enough slots for the other names. */
+  let accepts = (xs, ys) => {
+    let spare =
+      List.count(xs, ~f=((s, _)) => Poly.equal(s, Flexible))
+      > List.count(ys, ~f=named);
+    ((s, _), y) =>
+      switch (s) {
+      | Flexible => spare || named(y)
+      | Plain
+      | Unique(_) => !named(y)
+      };
+  };
+  let rec possible = (xs, ys) =>
+    switch (xs) {
+    | [] => List.is_empty(ys)
+    | [x, ...rest] =>
+      let here = accepts(xs, ys);
+      let there = accepts(ys, xs);
+      switch (List.findi(ys, ~f=(_, y) => here(x, y) && there(y, x))) {
+      | None => false
+      | Some((i, (_, e))) =>
+        !Poly.equal(fit(~open_slot, ps, es, snd(x), e), Next)
+        && possible(rest, List.filteri(ys, ~f=(j, _) => i != j))
+      };
+    };
+  possible(remaining(left, right), remaining(right, left));
 };
 
 /* The same product demand can occur in a cast or in a pattern. A
@@ -293,7 +346,7 @@ let rec observe =
             && Poly.equal(TupleEntry.label_status(e), NoLabel)
           | _ => false
           };
-        singleton || may_reorder(ps, fields) ? Blocked : Next;
+        singleton || may_reorder(~open_slot, ps, fields) ? Blocked : Next;
       };
     /* Even the tuple's arity is a demand. */
     | _ => Blocked
