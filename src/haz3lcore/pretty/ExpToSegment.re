@@ -1783,14 +1783,17 @@ and parenthesize_pat =
 
   // Other forms
   | Wild => pat
-  | Parens(p) => Parens(parenthesize_pat(~already_paren=true, p)) |> rewrap
+  | Parens(p) =>
+    Parens(parenthesize_pat(~already_paren=true, ~in_signature, p)) |> rewrap
   | Projector(data, p) =>
     Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
     |> rewrap
   | Cons(p1, p2) =>
     Cons(
       parenthesize_pat(p1) |> paren_pat_at(Precedence.cons),
-      parenthesize_pat(p2) |> paren_pat_assoc_at(Precedence.cons),
+      /* The tail of a list pattern still ends the signature item. */
+      parenthesize_pat(~in_signature, p2)
+      |> paren_pat_assoc_at(Precedence.cons),
     )
     |> rewrap
   /* A singleton tuple's `=` draws the tuple's id, as in parenthesize */
