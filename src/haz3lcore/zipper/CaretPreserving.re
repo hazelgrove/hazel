@@ -2,10 +2,7 @@ open Util;
 open Zipper;
 open Language;
 
-/* Selection restoration data: both endpoints by piece id (+ shards for
-   tiles), and which EDGE of the selection reposition will park the
-   cursor at — the side whose neighbor id_init tracks. Restoration
-   grows from that edge toward the far endpoint. */
+/* A delimiter is identified by its tile and its shards. */
 type endpoint = {
   id: Id.t,
   shards: option(list(int)) /* Some for Tile, None for others */,
@@ -14,7 +11,6 @@ type selection_anchor_info = {
   focus: Direction.t,
   first: endpoint,
   last: endpoint,
-  cursor_edge: Direction.t,
 };
 
 let endpoint_of = (p: Piece.t): endpoint => {
@@ -29,8 +25,7 @@ let endpoint_of = (p: Piece.t): endpoint => {
 };
 
 /* None for empty or Buffer selections. */
-let get_selection_anchor_info =
-    (~cursor_edge: Direction.t, z: Zipper.t): option(selection_anchor_info) =>
+let get_selection_anchor_info = (z: Zipper.t): option(selection_anchor_info) =>
   switch (z.selection) {
   | { content: [], _ } => None
   | { mode: Buffer(_), _ } => None
@@ -39,7 +34,6 @@ let get_selection_anchor_info =
       focus,
       first: endpoint_of(first_piece),
       last: endpoint_of(List.last_exn(content)),
-      cursor_edge,
     })
   };
 
@@ -55,19 +49,12 @@ let piece_matches = (p: Piece.t, e: endpoint): bool =>
     }
   );
 
-/* Grow from the cursor's edge toward the far endpoint: cursor at the
-   RIGHT edge grows leftward to the first piece; at the LEFT edge (a
-   selection abutting buffer end has no right neighbor to track)
-   grows rightward to the last piece. */
+/* Start at the first selected piece itself. A neighbor outside the
+   selection can disappear, or be another delimiter of the same tile. */
 let restore_selection =
     (~before: Zipper.t, z: Zipper.t, anchor_info: selection_anchor_info)
     : Zipper.t => {
-  let { focus: focus_init, first, last, cursor_edge } = anchor_info;
-  let (grow_direction, target, start) =
-    switch (cursor_edge) {
-    | Right => (Direction.Left, first, last)
-    | Left => (Direction.Right, last, first)
-    };
+  let { focus: focus_init, first: start, last: target } = anchor_info;
   /* While growing a selection the cursor sits between pieces. Its inner
      offset is valid only once the original focus has been recovered. */
   let z =
@@ -76,16 +63,16 @@ let restore_selection =
         ...z,
         caret: Outer,
       },
-      grow_direction,
+      Right,
     );
   let rec grow_to_target = (z: Zipper.t): Zipper.t =>
-    switch (Zipper.select(grow_direction, z)) {
+    switch (Zipper.select(Right, z)) {
     | None => Zipper.unselect(z)
     | Some(z) =>
       switch (Selection.focus_piece(z.selection)) {
       | Some(p) when piece_matches(p, target) =>
-        /* Character offsets belong to the selected pieces. The neighbor
-           we tracked can survive even when formatting removed an endpoint. */
+        /* Character offsets belong to these exact pieces. Growing a
+           selection can bring delimiters back together in one tile. */
         if (Option.exists(Selection.anchor_piece(z.selection), ~f=p =>
               piece_matches(p, start)
             )) {
@@ -206,30 +193,30 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
   go(z, None);
 };
 
-let move_to_id =
-    (d_init: Direction.t, caret_init: Caret.t, z: t, id: Id.t): option(t) => {
-  let rec go = (z: t): option(t) => {
-    let (found, needs_adjust) =
-      switch (z.relatives.siblings) {
-      | (_, [p, ..._]) when Direction.equal(d_init, Right) => (
-          Id.equal(Piece.id(p), id),
-          false,
-        )
-      | ([_, ..._] as l, _) when Direction.equal(d_init, Left) => (
-          Id.equal(Piece.id(List.last_exn(l)), id),
-          false,
-        )
-      | (_, [p, ..._]) when Zipper.equal_caret(caret_init, Outer) => (
-          Id.equal(Piece.id(p), id),
-          Zipper.equal_caret(caret_init, Outer),
-        )
-      | _ => (false, false)
-      };
-    found
-      ? needs_adjust ? Move.local(ByToken, Left, z) : Some(z)
-      : Option.bind(Move.local(ByToken, Right, z), ~f=go);
+/* At an inner caret the right-hand token can be an ancestor's
+   delimiter. Tracking the last sibling instead puts the offset in
+   any space that formatting inserts before that delimiter. */
+let original_position = (~before: t, ~selection_anchor, z: t) => {
+  let at = (e: endpoint) =>
+    switch (e.shards) {
+    | Some([i, ..._]) when i > 0 => Move.jump_to_shard(z, e.id, i)
+    | _ => Move.jump_to_side_of_id(Left, z, e.id)
+    };
+  switch (selection_anchor, before.caret) {
+  | (Some({ first, _ }), _) => at(first)
+  | (None, Inner(_)) =>
+    Option.bind(Zipper.generalized_neighbor(Right, before), ~f=p =>
+      at(endpoint_of(p))
+    )
+  | (None, Outer) =>
+    switch (before.relatives.siblings) {
+    | (_, [p, ..._]) => Move.jump_to_side_of_id(Left, z, Piece.id(p))
+    | (l, []) =>
+      Option.bind(List.last(l), ~f=p =>
+        Move.jump_to_side_of_id(Right, z, Piece.id(p))
+      )
+    }
   };
-  go(z);
 };
 
 /* Reposition cursor after a transform, using layered fallback strategy:
@@ -243,16 +230,15 @@ let reposition_cursor =
       z: t,
       ~predecessor_ids: Id.Map.t(unit),
       ~ancestor_ids: list((Id.t, option(int), int)),
-      ~id_init: Id.t,
-      ~d_init: Direction.t,
-      ~caret_init: Caret.t,
+      ~before: t,
+      ~selection_anchor,
     )
     : (Zipper.t, bool) =>
-  switch (move_to_id(d_init, caret_init, z, id_init)) {
+  switch (original_position(~before, ~selection_anchor, z)) {
   | Some(z) => (
       {
         ...z,
-        caret: caret_init,
+        caret: before.caret,
       },
       true,
     )
@@ -277,26 +263,7 @@ let reposition_cursor =
 let try_transform =
     (z: Zipper.t, f: Segment.t => option(Segment.t)): option(Zipper.t) => {
   open OptUtil.Syntax;
-  /* id_init: the piece the cursor is tracked against; d_init: which
-     side of it the cursor sits; cursor_edge: for a selection, which
-     edge of the selection that puts the cursor at after reposition */
-  let (id_init, d_init: Direction.t, cursor_edge: Direction.t) =
-    switch (z.relatives.siblings, z.selection.content) {
-    | ((_, [p, ..._]), _) => (Piece.id(p), Right, Right)
-    | (([_, ..._] as l, []), _) => (
-        Piece.id(List.last_exn(l)),
-        Left,
-        Left,
-      )
-    | (([], []), [_, ..._] as sel) =>
-      switch (z.selection.focus) {
-      | Right => (Piece.id(List.last_exn(sel)), Left, Right)
-      | Left => (Piece.id(List.hd_exn(sel)), Right, Left)
-      }
-    | (([], []), []) => (Id.invalid, Left, Left)
-    };
   let before = z;
-  let caret_init = z.caret;
   let refractors = z.refractors;
   let predecessor_ids = collect_predecessor_ids(z);
   let ancestor_ids =
@@ -308,7 +275,7 @@ let try_transform =
            List.length(fst(anc.children)),
          )
        );
-  let selection_anchor = get_selection_anchor_info(~cursor_edge, z);
+  let selection_anchor = get_selection_anchor_info(z);
 
   let current_seg = Zipper.unselect_and_zip(z);
   let+ new_seg = f(current_seg);
@@ -324,9 +291,8 @@ let try_transform =
       z,
       ~predecessor_ids,
       ~ancestor_ids,
-      ~id_init,
-      ~d_init,
-      ~caret_init,
+      ~before,
+      ~selection_anchor,
     );
 
   switch (selection_anchor) {
