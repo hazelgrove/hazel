@@ -381,20 +381,28 @@ let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
 
    An entry has a label of its own only if it has a name: `(1, 2)` has none, and
    neither has `(_=1)`, whose `_` says so. A label that is still a hole may yet
-   be filled with `_`. A literal that repeats a label is wrong by itself. */
-let has_own_labels = (entries: list(TupleEntry.t('e))): bool =>
-  List.exists(entries, ~f=entry =>
-    Option.is_some(TupleEntry.known_label_name(entry))
-  )
-  && !List.exists(entries, ~f=TupleEntry.has_repeated_label(entries));
+   be filled with `_`. A repeated label counts as none here too, and the entries
+   are given without it. */
+let with_own_labels =
+    (entries: list(TupleEntry.t('e))): option(list(TupleEntry.t('e))) => {
+  let entries =
+    TupleEntry.take_repeated_labels(entries)
+    |> List.map(~f=TupleEntry.map(snd));
+  Option.some_if(
+    List.exists(entries, ~f=entry =>
+      Option.is_some(TupleEntry.known_label_name(entry))
+    ),
+    entries,
+  );
+};
 let labeled_literal = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
-  literal_entries(Exp.strip_wrappers(e)) |> Option.filter(~f=has_own_labels);
+  literal_entries(Exp.strip_wrappers(e)) |> Option.bind(~f=with_own_labels);
 
 /* The same for patterns: `(b=x)` is not for a type (a=(b=Int)), and `x` and
    `(x, y)` are put into a tuple of one label. */
 let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
   switch (Pat.strip_wrappers(p).term) {
-  | Tuple(entries) => Option.some_if(has_own_labels(entries), entries)
+  | Tuple(entries) => with_own_labels(entries)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)

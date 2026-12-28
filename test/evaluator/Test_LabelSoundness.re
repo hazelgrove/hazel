@@ -1989,10 +1989,57 @@ let same_program = (src: string, src': string): verdict => {
 let with_repeated = String.substr_replace_all(~pattern="@", ~with_="");
 let without_repeated = String.substr_replace_all(~pattern="@y=", ~with_="");
 
-/* The errors that are neither on a label nor of a tuple that does not fit a
-   tuple type, each as its node's sort and its message. A tuple with a repeated
-   label may have no such error, as that on the label says enough. */
-let errors_beside_labels = (map: Statics.Map.t): list(string) => {
+/* Each node's info once: the map has a node by each of its ids. */
+let primary_infos = (map: Statics.Map.t): list(Info.t) =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, infos) =>
+    Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
+  );
+
+/* The ids of the tuples, tuple patterns and arguments of partial applications of
+   a program, in the order they are written, and whether each repeats a label */
+let tuples_written = (e: Exp.t): list((Id.t, bool)) => {
+  let found = ref([]);
+  let find = (id, entries) =>
+    found :=
+      [
+        (
+          id,
+          List.exists(entries, ~f=TupleEntry.has_repeated_label(entries)),
+        ),
+        ...found^,
+      ];
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) => {
+          switch (e.term) {
+          | Tuple(entries)
+          | DeferredAp(_, entries) => find(Exp.rep_id(e), entries)
+          /* only what has entries is looked for */
+          | _ => ()
+          };
+          continue(e);
+        },
+      ~f_pat=
+        (continue, p: Pat.t) => {
+          switch (p.term) {
+          | Tuple(entries) => find(Pat.rep_id(p), entries)
+          /* only what has entries is looked for */
+          | _ => ()
+          };
+          continue(p);
+        },
+      e,
+    ),
+  );
+  List.rev(found^);
+};
+
+/* The errors that are not on a label, each as its node's sort and its message.
+   Left out is that one of the tuples `repeating` a label does not fit a tuple
+   type: there may be no such error, as that on the label says enough. */
+let errors_beside_labels =
+    (~repeating: list(Id.t), map: Statics.Map.t): list(string) => {
   let is_tuple = ty =>
     switch (Typ.strip_wrappers(ty).term) {
     | Prod(_) => true
@@ -2017,20 +2064,24 @@ let errors_beside_labels = (map: Statics.Map.t): list(string) => {
     | ProdExtension(_)
     | Sig(_) => false
     };
-  let is_beside_labels =
+  let is_beside_labels = info =>
     fun
     | Mark.ExpectationMismatch({ ana, syn, _ }) =>
-      !(is_tuple(ana) && is_tuple(syn))
+      !(
+        List.mem(repeating, Info.id_of(info), ~equal=Id.equal)
+        && is_tuple(ana)
+        && is_tuple(syn)
+      )
     /* Every other error is meant, also one of a kind that is still to come: a
        repeated label must bring no error but those left out here. */
     | _ => true;
-  Id.Map.data(map)
+  primary_infos(map)
   |> List.concat_map(~f=(info: Info.t) =>
        switch (Info.sort_of(info)) {
        | Label => []
        | sort =>
          Info.marks_of(info)
-         |> List.filter(~f=is_beside_labels)
+         |> List.filter(~f=is_beside_labels(info))
          |> List.map(~f=mark =>
               Sort.show(sort)
               ++ ": "
@@ -2041,8 +2092,7 @@ let errors_beside_labels = (map: Statics.Map.t): list(string) => {
   |> List.sort(~compare=String.compare);
 };
 
-/* What the cursor inspector says of the labels that tuples are given, each
-   once, as the map has a node by each of its ids */
+/* What the cursor inspector says of the labels that each tuple is given */
 let label_inferences = (map: Statics.Map.t): list(string) => {
   let of_: 'a. option(Info.label_inference('a)) => list(string) =
     fun
@@ -2055,7 +2105,7 @@ let label_inferences = (map: Statics.Map.t): list(string) => {
       ]
     | Some(SingletonLabelInference(_))
     | None => [];
-  Id.Map.data(map)
+  primary_infos(map)
   |> List.concat_map(~f=(info: Info.t) =>
        switch (info) {
        | InfoExp({ label_inference, _ }) => of_(label_inference)
@@ -2070,88 +2120,7 @@ let label_inferences = (map: Statics.Map.t): list(string) => {
        | Secondary(_) => []
        }
      )
-  |> List.dedup_and_sort(~compare=String.compare);
-};
-
-/* A repeated label tells its entries apart no better than no label: with the
-   repeated labels taken away a program has the same type and errors, the same
-   labels are said to be added, and it has the same elaboration, so it gives the
-   same. What it gives has its type, if it has no errors without them. */
-let repeated_say_nothing = (marked: string): verdict => {
-  let (src, src') = (with_repeated(marked), without_repeated(marked));
-  let look = src => {
-    let exp = parse_exp(src);
-    let (map, elab) = statics(exp);
-    (
-      Option.value_map(
-        synthesized_type(~normalize=true, map, exp),
-        ~default="no type",
-        ~f=Typ.pretty_print,
-      ),
-      errors_beside_labels(map),
-      label_inferences(map),
-      elab,
-    );
-  };
-  let (ty, errs, inferred, elab) = look(src);
-  let (ty', errs', inferred', elab') = look(src');
-  let differ = (what, it, it') =>
-    Fails(
-      Printf.sprintf(
-        "%s differ:\n  `%s`: %s\n  `%s`: %s",
-        what,
-        src,
-        it,
-        src',
-        it',
-      ),
-    );
-  if (!String.equal(ty, ty')) {
-    differ("Types", ty, ty');
-  } else if (!List.equal(String.equal, errs, errs')) {
-    differ("Errors", String.concat(errs), String.concat(errs'));
-  } else if (!List.equal(String.equal, inferred, inferred')) {
-    differ(
-      "Inferred labels",
-      String.concat(~sep="; ", inferred),
-      String.concat(~sep="; ", inferred'),
-    );
-  } else if (!String.equal(show(elab), show(elab'))) {
-    differ("Results", show(evaluate(elab)), show(evaluate(elab')));
-  } else {
-    let v = evaluate(elab);
-    switch (same_value(~holes=false, v, v)) {
-    | None => SaysNothing
-    | Some(_) =>
-      switch (soundness(~stops=true, src')) {
-      | Fails(_) as fails => fails
-      | Holds
-      | SaysNothing => Holds
-      }
-    };
-  };
-};
-
-/* The labels of a tuple of n entries, none of them twice */
-let labels_once = (n: int): Gen.t(list(string)) =>
-  Gen.map(
-    List.take(_, n),
-    Gen.shuffle_list(["", "", "", "", "x=", "y=", "z="]),
-  );
-
-/* And with y repeated, written `@y=`. x twice would be a repeated label too, and
-   not written as one. */
-let labels_repeated = (n: int): Gen.t(list(string)) => {
-  let* beside =
-    Gen.list_size(
-      Gen.return(n - 2),
-      weighted([(3, "x="), (2, ""), (1, "@y=")]),
-    );
-  let beside =
-    List.mapi(beside, ~f=(i, l) =>
-      i > 0 && String.equal(l, "x=") ? "z=" : l
-    );
-  Gen.shuffle_list(["@y=", "@y=", ...beside]);
+  |> List.sort(~compare=String.compare);
 };
 
 /* An entry of each tuple of a program that has a label: its name, what it
@@ -2168,8 +2137,7 @@ let bound_name = (p: Pat.t): string =>
      wrote */
   | _ => "(...)"
   };
-let labeled_tuples = (src: string): list(list(labeled_entry)) => {
-  let (map, _) = statics(parse_exp(src));
+let labeled_tuples = (map: Statics.Map.t): list(list(labeled_entry)) => {
   let entries = (~print, es) =>
     List.filter_map(es, ~f=entry =>
       switch (entry) {
@@ -2238,15 +2206,121 @@ let show_tuples = (tuples): string =>
   |> List.sort(~compare=String.compare)
   |> String.concat(~sep="\n  ");
 
+let is_repeated_in = (entries: list(labeled_entry), { name, _ }): bool =>
+  List.count(entries, ~f=e => String.equal(e.name, name)) > 1;
+
+/* The errors on labels that their tuple has once */
+let errors_on_other_labels = (map: Statics.Map.t): list(string) =>
+  labeled_tuples(map)
+  |> List.concat_map(~f=entries =>
+       List.filter(entries, ~f=entry => !is_repeated_in(entries, entry))
+     )
+  |> List.concat_map(~f=({ name, marks, _ }) =>
+       List.map(marks, ~f=mark => name ++ ": " ++ mark)
+     )
+  |> List.sort(~compare=String.compare);
+
+/* A repeated label tells its entries apart no better than no label: with the
+   repeated labels taken away a program has the same type and errors, the same
+   labels are said to be added, and it has the same elaboration, so it gives the
+   same. What it gives has its type, if it has no errors without them. */
+let repeated_say_nothing = (marked: string): verdict => {
+  let (src, src') = (with_repeated(marked), without_repeated(marked));
+  let (exp, exp') = (parse_exp(src), parse_exp(src'));
+  /* The two have the same tuples. */
+  let (repeating, repeating') =
+    List.zip_exn(tuples_written(exp), tuples_written(exp'))
+    |> List.filter_map(~f=(((id, repeats), (id', _))) =>
+         repeats ? Some((id, id')) : None
+       )
+    |> List.unzip;
+  let look = (exp, ~repeating) => {
+    let (map, elab) = statics(exp);
+    (
+      Option.value_map(
+        synthesized_type(~normalize=true, map, exp),
+        ~default="no type",
+        ~f=Typ.pretty_print,
+      ),
+      errors_beside_labels(~repeating, map) @ errors_on_other_labels(map),
+      label_inferences(map),
+      elab,
+    );
+  };
+  let (ty, errs, inferred, elab) = look(exp, ~repeating);
+  let (ty', errs', inferred', elab') = look(exp', ~repeating=repeating');
+  let differ = (what, it, it') =>
+    Fails(
+      Printf.sprintf(
+        "%s differ:\n  `%s`: %s\n  `%s`: %s",
+        what,
+        src,
+        it,
+        src',
+        it',
+      ),
+    );
+  if (!String.equal(ty, ty')) {
+    differ("Types", ty, ty');
+  } else if (!List.equal(String.equal, errs, errs')) {
+    differ(
+      "Errors",
+      String.concat(~sep="; ", errs),
+      String.concat(~sep="; ", errs'),
+    );
+  } else if (!List.equal(String.equal, inferred, inferred')) {
+    differ(
+      "Inferred labels",
+      String.concat(~sep="; ", inferred),
+      String.concat(~sep="; ", inferred'),
+    );
+  } else if (!String.equal(show(elab), show(elab'))) {
+    differ("Results", show(evaluate(elab)), show(evaluate(elab')));
+  } else {
+    let v = evaluate(elab);
+    switch (same_value(~holes=false, v, v)) {
+    | None => SaysNothing
+    | Some(_) =>
+      switch (soundness(~stops=true, src')) {
+      | Fails(_) as fails => fails
+      | Holds
+      | SaysNothing => Holds
+      }
+    };
+  };
+};
+
+/* The labels of a tuple of n entries, none of them twice */
+let labels_once = (n: int): Gen.t(list(string)) =>
+  Gen.map(
+    List.take(_, n),
+    Gen.shuffle_list(["", "", "", "", "x=", "y=", "z="]),
+  );
+
+/* And with y repeated, written `@y=`. x twice would be a repeated label too, and
+   not written as one. */
+let labels_repeated = (n: int): Gen.t(list(string)) => {
+  let* beside =
+    Gen.list_size(
+      Gen.return(n - 2),
+      weighted([(3, "x="), (2, ""), (1, "@y=")]),
+    );
+  let beside =
+    List.mapi(beside, ~f=(i, l) =>
+      i > 0 && String.equal(l, "x=") ? "z=" : l
+    );
+  Gen.shuffle_list(["@y=", "@y=", ...beside]);
+};
+
 /* Each entry with a label that its tuple has more than once has exactly one
    mark. */
 let repeated_have_one_mark = (src: string): verdict => {
   let wrong = entries =>
-    List.exists(entries, ~f=({ name, marks, _ }) =>
-      List.count(entries, ~f=e => String.equal(e.name, name)) > 1
-      && List.length(marks) != 1
+    List.exists(entries, ~f=entry =>
+      is_repeated_in(entries, entry) && List.length(entry.marks) != 1
     );
-  switch (List.filter(labeled_tuples(src), ~f=wrong)) {
+  let (map, _) = statics(parse_exp(src));
+  switch (List.filter(labeled_tuples(map), ~f=wrong)) {
   | [] => Holds
   | tuples => Fails(Printf.sprintf("`%s`:\n  %s", src, show_tuples(tuples)))
   };
@@ -2255,7 +2329,8 @@ let repeated_have_one_mark = (src: string): verdict => {
 /* An entry's label has the same marks wherever the entry stands in its tuple:
    the programs differ only in the order of one tuple's entries. */
 let marks_go_with_entries = ((src, reordered): (string, string)): verdict => {
-  let marks = src => show_tuples(labeled_tuples(src));
+  let marks = src =>
+    show_tuples(labeled_tuples(fst(statics(parse_exp(src)))));
   String.equal(marks(src), marks(reordered))
     ? Holds
     : Fails(
@@ -2389,7 +2464,9 @@ let program_with_repeated: Gen.t(string) = {
         Gen.return(n),
         weighted([(2, known), (2, "?"), (1, "Bool")]),
       );
-    pick(["", " : " ++ tuple(labels, parts)]);
+    let ty = tuple(labels, parts);
+    /* The type may have the whole tuple under a label. */
+    pick(["", "", " : " ++ ty, " : " ++ ty, " : (w=" ++ ty ++ ")"]);
   };
   let* of_ints = typed("Int");
   let* of_functions = typed("(Int -> Int)");
@@ -2982,6 +3059,8 @@ let tests = (
         "let (a, b, c) = (@y=1, 2, @y=3) : (?, ?, Int) in (a, b, c)",
         "let (@y=a, @y=b, c) = (1, 2, 3) in (a, b, c)",
         "case (1, 2, 3) | (@y=a, @y=b, c) => (a, b, c) end",
+        "(@y=1, @y=2, x=3) : (a=(Int, Int, x=Int))",
+        "let (@y=p, @y=q, x=r) : (a=(Int, Int, x=Int)) = (1, 2, x=3) in (p, q, r)",
         "let f : (y=Int, z=Int, w=Int) -> ? = fun (y=a, z=b, w=c) -> (a, b, c) in f(@y=1, @y=2, _)(3)",
         "let f : (Int, Int, Int) -> ? = fun (a, b, c) -> (a, b, c) in f(@y=1, _, @y=3)(2)",
         "let f : (Int, Int, Int) -> ? = fun (a, b, c) -> (a, b, c) in f(@y=_, 2, @y=_)(1, 3)",
@@ -2991,6 +3070,36 @@ let tests = (
         repeated_say_nothing(marked)
       )
     ),
+    [
+      test_case(
+        "Only a misfit of the tuple with the repeated label may be left out",
+        `Quick,
+        () => {
+          let left = src => {
+            let exp = parse_exp(src);
+            let repeating =
+              List.filter_map(tuples_written(exp), ~f=((id, repeats)) =>
+                repeats ? Some(id) : None
+              );
+            List.length(
+              errors_beside_labels(~repeating, fst(statics(exp))),
+            );
+          };
+          check(
+            int,
+            "its own",
+            0,
+            left("(y=1, y=2, 3, 4) : (a=Int, b=Int)"),
+          );
+          check(
+            int,
+            "another's",
+            1,
+            left("let t : (Int, Int) = (1, 2, 3) in (y=1, y=2, 3, 4)"),
+          );
+        },
+      ),
+    ],
     law(
       "Each repeated label has one mark, in any order of the entries",
       ~count=800,
