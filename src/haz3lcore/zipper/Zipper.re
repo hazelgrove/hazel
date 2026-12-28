@@ -107,75 +107,12 @@ let regrout = (d: Direction.t, z: t): t => {
   );
 };
 
-/* Remolding normally reads parentheses after an operand as
-   application. A probe on the group still owns only that group.
-   A probe that was already on a call keeps the call. */
-let keep_probe_groups = (~was=[], before: t, z: t) =>
-  if (List.is_empty(z.refractors.manuals)) {
-    z;
-  } else {
-    let old = lazy(zip(before));
-    MapPiece.go(
-      p =>
-        switch (p) {
-        | Tile({ form: Compound(Ap | ApEmpty), id, _ } as t)
-            when has_manual(z, id) =>
-          /* If the function was just typed (or retyped), let it
-             take the parentheses. A group placed after an existing
-             operand keeps the missing operator between them. */
-          switch (Segment.find_ctx(Lazy.force(old), id)) {
-          | Some((scope, i, Tile(orig)))
-              when Tile.label(t) == Tile.label(orig) =>
-            let call =
-              switch (Segment.find_ctx(was, id)) {
-              | Some((_, _, Tile({ form: Compound(Ap | ApEmpty), _ }))) =>
-                true
-              /* A stray closer is not a group. Retyping its opener
-                 in f() restores an application, even with the same id. */
-              | Some((_, _, Tile(previous)))
-                  when !Tile.has_end(Left, previous) =>
-                true
-              | Some(_) =>
-                Option.exists(
-                  Segment.prev_content(
-                    ~skip=Segment.skip_secondary_and_grout,
-                    scope,
-                    i,
-                  ),
-                  ~f=((_, fn)) =>
-                  Option.is_none(Segment.find_ctx(was, Piece.id(fn)))
-                )
-              | None => false
-              };
-            [
-              call
-                ? p
-                : Piece.Tile({
-                    ...t,
-                    form: orig.form,
-                  }),
-            ];
-          | None
-          | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_))) => [
-              p,
-            ]
-          }
-        | Tile(_)
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => [p]
-        },
-      z,
-    );
-  };
-
 let remold = (z: t, ~root): t => {
   assert(Selection.is_empty(z.selection));
   {
     ...z,
     relatives: Relatives.remold(z.relatives, root),
-  }
-  |> keep_probe_groups(z);
+  };
 };
 
 let remold_regrout = (d: Direction.t, z: t, ~root): t =>
@@ -204,7 +141,6 @@ let settle = (~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
     ...z,
     relatives,
   }
-  |> keep_probe_groups(~was, z)
   |> regrout(Direction.toggle(d))
   |> keep_inside;
 };
