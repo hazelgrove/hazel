@@ -472,9 +472,10 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
                 );
               }
             });
-          let (_, stream) =
+          let (left, stream) =
             count(() =>
               EvalWorklist.remove_streamed_ids(
+                ~finished=IncrEval.empty_outbox,
                 {
                   ...IncrEval.empty_outbox,
                   completed: state.incr_eval,
@@ -482,6 +483,10 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
                 ids,
               )
             );
+          /* One complete delivery must clear a nonempty worklist. */
+          if (Id.Map.is_empty(ids) || !Id.Map.is_empty(left)) {
+            failwith("scaling: the let chain must go from pending to complete");
+          };
           [
             (SelectAll, select_all),
             (Pending, pending),
