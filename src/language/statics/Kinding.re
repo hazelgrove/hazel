@@ -213,8 +213,8 @@ and judge_form = (scope, ctx, ty) => {
           | None =>
             let params = List.map(slots, ~f=_ => TypKind.Type);
             (TypKind.arrows(params, Unknown), false);
-          | Some({ term: Unknown(Hole(_)), _ }) => (k, true)
-          /* A blocked or circular projection is no hole. */
+          | Some({ term: Unknown(_), _ }) => (k, true)
+          /* Any other unfolded form (e.g. an unbound variable) is no unknown. */
           | Some(_) => (k, false)
           };
         } else {
