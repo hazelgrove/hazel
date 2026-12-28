@@ -963,120 +963,6 @@ and parenthesize_mod_item =
     : Mod.t => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
-  /* Lexer.semi_token splits items at every semicolon whose nearest open
-     delimiter is the module's brace. Words like `in` and `end` do not
-     shield a sequence. Look after parenthesizing, so brackets already
-     supplied by precedence or by the form itself stop the search. */
-  let rec exposed = (e: Exp.t): bool =>
-    switch (e.term) {
-    | Seq(_) => true
-    | MultiHole(xs) => List.exists(xs, ~f=exposed_operand)
-    | If(cond, yes, no) => exposed(cond) || exposed(yes) || exposed(no)
-    | Match(scrutinee, rules) =>
-      exposed(scrutinee)
-      || List.exists(rules, ~f=((p, rhs)) =>
-           exposed_pat(p) || exposed(rhs)
-         )
-    | Filter(Filter({ pat, _ }), body) => exposed(pat) || exposed(body)
-    | Let(p, l, r)
-    | Theorem(p, l, r) => exposed_pat(p) || exposed(l) || exposed(r)
-    | ModuleExp(mp, l, r) => exposed_mpat(mp) || exposed(l) || exposed(r)
-    | HintedTest(l, r)
-    | Ap(Reverse, l, r)
-    | Cons(l, r, _)
-    | ListConcat(l, r, _)
-    | BinOp(_, l, r)
-    | TupleExtension(l, r) => exposed(l) || exposed(r)
-    | Asc(body, t) => exposed(body) || exposed_type(t)
-    | Use(t, body)
-    | TyAlias(_, t, body) => exposed_type(t) || exposed(body)
-    | Fun(p, body, _, _)
-    | FixF(p, body, _)
-    | Forall(p, body) => exposed_pat(p) || exposed(body)
-    | TypFun(_, body, _)
-    | Filter(Residue(_), body)
-    | DynamicErrorHole(body, _)
-    | Closure(_, body)
-    | ProofObject(body)
-    | Test(body)
-    | Dot(body, _)
-    | Ap(Forward, body, _)
-    | DeferredAp(body, _)
-    | UnOp(_, body) => exposed(body)
-    | TypAp(f, t) => exposed(f) || exposed_type(t)
-    | Projector(_)
-    | Invalid(_)
-    | EmptyHole
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | LivelitName(_)
-    | Var(_)
-    | Parens(_)
-    | BuiltinFun(_)
-    | Module(_) => false
-    }
-  /* An annotation can contain a sequence inside `proof_of ... end`. */
-  and exposed_pat = (p: Pat.t) =>
-    switch (p.term) {
-    | MultiHole(xs) => List.exists(xs, ~f=exposed_operand)
-    | Asc(p, t) => exposed_pat(p) || exposed_type(t)
-    | Cons(l, r) => exposed_pat(l) || exposed_pat(r)
-    | Ap(f, _) => exposed_pat(f)
-    | _ => false
-    }
-  and exposed_mpat = (mp: MPat.t) =>
-    switch (mp.term) {
-    | Asc(mp, t) => exposed_mpat(mp) || exposed_type(t)
-    | _ => false
-    }
-  and exposed_type = (t: Typ.t) =>
-    switch (t.term) {
-    | Unknown(Hole(MultiHole(xs))) => List.exists(xs, ~f=exposed_operand)
-    | ProofOf(e) => exposed(e)
-    | TypParamAp(f, _) => exposed_type(f)
-    | Sum(entries) =>
-      List.exists(
-        entries,
-        ~f=
-          fun
-          | ConstructorMap.Variant(_) => false
-          | BadEntry(t) => exposed_type(t),
-      )
-    | Parens(_)
-    | Projector(_)
-    | List(_)
-    | Sig(_) => false
-    | _ => List.exists(TermBase.typ_parts(t), ~f=exposed_type)
-    }
-  and exposed_operand = (operand: Any.t) =>
-    switch (operand) {
-    | Exp(e) => exposed(e)
-    | Pat(p) => exposed_pat(p)
-    | Typ(t) => exposed_type(t)
-    | _ => false
-    };
-  /* Parser.mod_exp also rejects definitions and ascriptions as bare items. */
-  let needs_parens = (~at_start, e: Exp.t) =>
-    switch (e.term) {
-    | Let(_)
-    | ModuleExp(_)
-    | TyAlias(_)
-    | Asc(_) when at_start => true
-    | _ => exposed(e)
-    };
-  let payload = (~at_start=false, e: Exp.t): Exp.t => {
-    let e = parenthesize(e);
-    switch (parenthesization) {
-    | Structural => e
-    | Defensive => needs_parens(~at_start, e) ? Exp.fresh(Parens(e)) : e
-    };
-  };
   let term: Mod.term =
     switch (item.term) {
     | ModLet(p, e) =>
@@ -1088,7 +974,7 @@ and parenthesize_mod_item =
           p,
         )
         |> paren_pat_at(~parenthesization, Precedence.min),
-        payload(e),
+        parenthesize(e),
       )
     | ModuleMod(mp, e) =>
       ModuleMod(
@@ -1098,9 +984,9 @@ and parenthesize_mod_item =
           ~show_ascriptions,
           mp,
         ),
-        payload(e),
+        parenthesize(e),
       )
-    | ModExp(e) => ModExp(payload(~at_start=true, e))
+    | ModExp(e) => ModExp(parenthesize(e))
     | ModType(tp, t) =>
       ModType(
         tp,
@@ -2660,7 +2546,26 @@ let item_hole_to_pretty =
   p_just(wrap_with_secondary(~secondary=settings.secondary, item, seg));
 };
 
-/* Assumes parentheses have already been added as necessary. */
+/* Lexer.semi_token splits a module item at any semicolon outside brackets.
+   Keyword tiles such as `test ... end` do not shield their children.
+   Projectors print as applications, so their arguments are already enclosed. */
+let rec has_exposed_semi = (seg: Segment.t): bool =>
+  List.exists(
+    seg,
+    ~f=
+      fun
+      | Piece.Tile(tile) =>
+        Tile.is_semi(tile)
+        || !List.is_empty(tile.children)
+        && !Token.is_opening_bracket(Tile.token(tile, 0))
+        && List.exists(tile.children, ~f=has_exposed_semi)
+      | Piece.Projector(_)
+      | Piece.Grout(_)
+      | Piece.Secondary(_) => false,
+  );
+
+/* Precedence parentheses are in place. Grouping that depends on the
+   printed tiles is decided here, for hints and module items. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
     exp_to_pretty(
@@ -3214,7 +3119,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
            switch (item.term) {
            | ModLet(p, e) =>
              let+ p = pat_to_pretty(~settings, p)
-             and+ e = exp_to_pretty(~settings, e);
+             and+ e = item_exp_to_pretty(~settings, e);
              wrap_item(
                item,
                [mk_form(~sort=Sort.Mod, ModLet, item |> Mod.rep_id, [p])]
@@ -3233,7 +3138,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
                 its rep id (hence its secondary) with the inner exp, whose own
                 wrap already emits it — wrapping both duplicates the runs,
                 growing whitespace on every roundtrip. */
-             exp_to_pretty(~settings, e)
+             item_exp_to_pretty(~settings, ~at_start=true, e)
            | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
            | Invalid(s) =>
              p_just(
@@ -3244,7 +3149,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
              )
            | ModuleMod(mp, e) =>
              let mp_seg = mpat_to_seg(~settings, mp);
-             let+ e = exp_to_pretty(~settings, e);
+             let+ e = item_exp_to_pretty(~settings, e);
              wrap_item(
                item,
                [
@@ -3938,6 +3843,34 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     wrap(tpat, [mk_form(Parens, id, [inner])]);
   };
 }
+and item_exp_to_pretty =
+    (~settings: Settings.t, ~at_start=false, e: Exp.t): pretty => {
+  let+ seg = exp_to_pretty(~settings, e);
+  /* Parser.mod_exp rejects exactly these four forms as bare items. */
+  let needs_item_parens =
+    switch (e.term) {
+    | Let(_)
+    | ModuleExp(_)
+    | TyAlias(_)
+    | Asc(_) => at_start
+    | _ => false
+    };
+  if (settings.parenthesization == Defensive
+      && (needs_item_parens || has_exposed_semi(seg))) {
+    let id = Id.derive(~salt="module-item-parens", Exp.rep_id(e));
+    [
+      mk_form(
+        ~secondary=settings.secondary,
+        ~sort=Sort.Exp,
+        Parens,
+        id,
+        [seg],
+      ),
+    ];
+  } else {
+    seg;
+  };
+}
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Mod, fam, id, children) =>
@@ -3945,7 +3878,7 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   switch (item.term) {
   | ModLet(p, e) =>
     let+ p = pat_to_pretty(~settings, p)
-    and+ e = exp_to_pretty(~settings, e);
+    and+ e = item_exp_to_pretty(~settings, e);
     wrap_item(item, [mk_form(ModLet, item |> Mod.rep_id, [p])] @ e);
   | ModType(tp, t) =>
     let+ tp = tpat_to_pretty(~settings, tp)
@@ -3954,10 +3887,10 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   | ModExp(e) =>
     /* No wrap_item: ModExp shares its rep id (hence secondary) with the
        inner exp; see the Module case in exp_to_pretty. */
-    exp_to_pretty(~settings, e)
+    item_exp_to_pretty(~settings, ~at_start=true, e)
   | ModuleMod(mp, e) =>
     let mp_seg = mpat_to_seg(~settings, mp);
-    let+ e = exp_to_pretty(~settings, e);
+    let+ e = item_exp_to_pretty(~settings, e);
     wrap_item(
       item,
       [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,

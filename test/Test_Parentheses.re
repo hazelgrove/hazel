@@ -606,6 +606,38 @@ let tests = (
     Alcotest.test_case("examples", `Quick, () =>
       List.iter(examples, ~f=prints_as)
     ),
+    Alcotest.test_case(
+      "Only a visible sequence needs a pair around the item",
+      `Quick,
+      () => {
+        let program = Programs.read("{ let y = (case x | x => x; y end) }");
+        let settings = ExpToSegment.Settings.editable(~inline=true);
+        let render = settings =>
+          ExpToSegment.exp_to_segment(~settings, program);
+        let folded =
+          render({
+            ...settings,
+            fold_case_clauses: true,
+          });
+        let structural =
+          render({
+            ...settings,
+            parenthesization: Structural,
+          });
+        let shown = print(program);
+        Alcotest.(
+          check(int, "open clause", 1, List.length(pairs(shown)));
+          check(int, "folded clause", 0, List.length(pairs(folded)));
+          check(int, "structural print", 0, List.length(pairs(structural)));
+          check(
+            list(string),
+            "stable tile ids",
+            Test_ExpToSegment.tile_ids(shown),
+            Test_ExpToSegment.tile_ids(print(program)),
+          );
+        );
+      },
+    ),
     Alcotest.test_case("each exception's example needs it", `Quick, () =>
       List.iter(
         Exceptions.all,
