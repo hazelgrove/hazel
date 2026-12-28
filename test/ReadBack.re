@@ -388,12 +388,23 @@ let elaboration_reads_back =
       );
     };
   };
-  let editor =
-    switch (Test_MenhirFuzz.make_term_parse(text)) {
-    | Some(e) => e
+  let source =
+    switch (Parser.to_zipper(text, ~root=Exp)) {
+    | Some(z) => MakeTerm.semantic_source(z)
     | None => QCheck.Test.fail_reportf("Editor cannot read %s", text)
     };
+  let (completed, masks) = MakeTerm.semantic_segment(~root=Exp, source);
+  let whole = MakeTerm.go_impl(~masks, completed);
+  let editor = whole.term;
   check("editor", editor);
+  /* Remove a final space, keeping all the preceding definitions warm.
+     Compare both parses of exactly the same completed pieces. */
+  let previous =
+    source @ [Piece.Secondary(Haz3lcore.Secondary.mk_space(Id.mk()))];
+  ignore(MakeTerm.program(~root=Exp, previous));
+  let kept = MakeTerm.program(~root=Exp, ~previous, ~masks, completed);
+  check("kept", kept.term);
+  IncrementalCheck.records_agree("printed", whole, kept);
   /* Menhir's bare AST forgets spellings such as the leading + of a
      sum. Check its meaning even when the fast reader gives up. For the
      second print use that reader, which restores them from the text. */

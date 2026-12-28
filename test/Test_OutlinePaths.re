@@ -250,6 +250,10 @@ let edits = (~root) => {
     "module A = { module B = { type T = Int; let a = 0 }; test true end }"
     ++ sep
     ++ "A",
+    "let f = fun x -> let xs = [(v=1), (v=let y = x in y), (v=3)] in xs"
+    ++ sep
+    ++ "f(0)",
+    "case 1 | 1 => test true end | x => let y = x in y end",
     "let b = 3" ++ sep ++ "let b = 4" ++ sep ++ "(let z = b in z)",
     "hint \"a\" test 1 == 2 end; test true end; 0",
   |];

@@ -33,8 +33,8 @@ type token =
   | Shard(Tile.t, int);
 let token_eq: (token, token) => bool;
 type chunk = {
-  /* its item's anchor (ItemSpans), derived for a module's head and foot:
-     the chunk's stable identity */
+  /* the item anchor, a head or foot derived from it, or the newline
+     before a line in a split body */
   c_anchor: Util.Id.t,
   c_start: int, /* absolute starting row */
   c_height: int,

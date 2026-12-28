@@ -352,43 +352,79 @@ let item_programs = (~root): array(string) => {
       ? "module M = {\n" ++ body ++ "\n};\n" ++ tail
       : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
   let sep = Sort.equal(root, Mod) ? ";" : " in";
-  Array.append(
-    [|
-      "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
-      "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
-      "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
-      "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
-      "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
-      "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
-      outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
-      "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
-      outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
-      outer("  let a = 1;\n  let b = ", "M.a"),
-      outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
-      outer("  let a = 1\n  let b = 2", "M.b"),
-      outer(
-        "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
-        "M.N.x",
+  let programs =
+    Array.append(
+      [|
+        "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
+        "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
+        "let a = ^^slider(42)"
+        ++ sep
+        ++ "\n\nlet b = ^^fold(a)"
+        ++ sep
+        ++ "\nb",
+        "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
+        "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
+        "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
+        outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
+        "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
+        outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+        outer("  let a = 1;\n  let b = ", "M.a"),
+        outer(
+          "module N = {\nlet f = fun x ->\nlet a = ^^slider(4) in\nlet b = in\nlet c = 3 in\n(a, b, c)\n}",
+          "M.N.f",
+        ),
+        "let f = fun x ->\nlet y = 1 in\nlet z = 2 in\nx"
+        ++ sep
+        ++ "\nlet g = 2",
+        outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
+        outer("  let a = 1\n  let b = 2", "M.b"),
+        outer(
+          "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
+          "M.N.x",
+        ),
+        outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+        "case x\n| 1 => 2\n| y => ",
+        "module M = {\n  let x = 1;\n  let y = (2",
+        "type T = +A + B(Int)"
+        ++ sep
+        ++ "\nlet x : T = A"
+        ++ sep
+        ++ "\ncase x\n| A => 1\n| B(n) => n\nend",
+        "test 1 == 1 end;\nlet a = 2" ++ sep ++ "\ntest a == 2 end",
+        "module M : {let a : Int; type T} = {\n  let a = 1;\n  type T = Int\n}"
+        ++ sep
+        ++ "\nuse M in\nhide 1 in\na",
+        outer(
+          "  test 1 == 1 end;\n  type T = Int;\n  let f = fun x -> if x then let z = 3 in\nz else 4",
+          "M.f",
+        ),
+        "let x : (a=b=Int) = 1" ++ sep ++ "\nx",
+        "module M : { let x : Int } = { let x = 1 }" ++ sep ++ " M.x",
+        "module M : { module N : { type T; let x : T }",
+      |],
+      programs_with_tests(~root),
+    );
+  if (Sort.equal(root, Exp)) {
+    Array.append(
+      programs,
+      Array.of_list(
+        List.map(EditorWork.definitions, ~f=shape =>
+          EditorWork.definition(shape, 3)
+        )
+        /* What the regular shapes leave out: a projector in a row or for
+           one, patterns that take over ids, an operator before the list,
+           and a chain with an unfinished definition. */
+        @ [
+          "let xs = [\n  (x=1, y=^^slider(5)),\n  ^^fold((1, 2)),\n  (3, (4, 5))\n] in xs",
+          "let f = fun x -> case x\n| -1 => 1\n| (a=y, b=2) => y\n| [1, z] => z\nend in f",
+          "let xs = 1 :: [\n(1, 2),\n(3, 4)\n] in xs",
+          "let f = fun x ->\n  let a = 1 in\n  let b = in\n  let c = (3 in\n  [a,\n b] in f",
+        ],
       ),
-      outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
-      "case x\n| 1 => 2\n| y => ",
-      "module M = {\n  let x = 1;\n  let y = (2",
-      "type T = +A + B(Int)"
-      ++ sep
-      ++ "\nlet x : T = A"
-      ++ sep
-      ++ "\ncase x\n| A => 1\n| B(n) => n\nend",
-      "test 1 == 1 end;\nlet a = 2" ++ sep ++ "\ntest a == 2 end",
-      "module M : {let a : Int; type T} = {\n  let a = 1;\n  type T = Int\n}"
-      ++ sep
-      ++ "\nuse M in\nhide 1 in\na",
-      outer(
-        "  test 1 == 1 end;\n  type T = Int;\n  let f = fun x -> if x then let z = 3 in\nz else 4",
-        "M.f",
-      ),
-    |],
-    programs_with_tests(~root),
-  );
+    );
+  } else {
+    programs;
+  };
 };
 
 /* A closer can take earlier members into its operand. Keep at least
@@ -625,6 +661,7 @@ let edited_items = {
         };
       let after =
         change([
+          (EditorWork.literal(1), string_of_int(10 + n)),
           ("1", string_of_int(10 + n)),
           ("2", string_of_int(10 + n)),
           ("a", "arg"),

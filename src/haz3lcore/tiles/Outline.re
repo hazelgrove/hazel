@@ -182,12 +182,14 @@ type cached = {
 type cache = {
   items: Swept.t(Id.t, cached),
   closed: Swept.t(Id.t, Piece.t),
+  elements: Swept.t(Id.t, (Piece.t, block)),
   mutable count: int,
   mutable last: option((Sort.t, Segment.t, t)),
 };
 let create = () => {
   items: Swept.mk(),
   closed: Swept.mk(),
+  elements: Swept.mk(),
   count: 0,
   last: None,
 };
@@ -262,6 +264,7 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
       when Sort.equal(sort, root) && Segment.ptr_eq(prev, source) => rows
   | _ =>
     Swept.next_pass(cache.items);
+    Swept.next_pass(cache.elements);
     let (terms, program) =
       switch (terms) {
       /* At a member root an open slot and the head that ends it can be
@@ -433,11 +436,11 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
     }
     /* At either root a binding contains an expression. A branch of a
        case or an argument can itself contain a binding. */
-    and nested = (below, pieces) =>
+    and nested = (~collection=false, below, pieces) =>
       switch (
         List.find(pieces, ~f=p => Segment.is_in_tile(p) || Piece.is_semi(p))
       ) {
-      | None => scan(below, pieces)
+      | None => scan(~collection, below, pieces)
       | Some(p) =>
         /* Recovery can put a member sequence inside an unfinished
            module name. Its Mod semicolon also introduces a last
@@ -445,12 +448,26 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
         let root = Segment.root_sort(fst(Piece.sort(p)));
         level(~tail=None, S.top(~ends=Read, ~root, pieces));
       }
-    and scan = (below, pieces) =>
+    and scan = (~collection=false, below, pieces) =>
       collect((add, own) =>
         List.iter(
           pieces,
           ~f=p => {
-            let inside = under(below, p);
+            /* As in MakeTerm.read_children, the enclosing collection
+               still owns the separators. Only a complete, unchanged
+               element can give back the rows inside its delimiters. */
+            let inside =
+              switch (collection ? S.element(p) : None) {
+              | Some((t, _)) =>
+                switch (Swept.find_opt(cache.elements, t.id)) {
+                | Some((prev, block)) when phys_equal(prev, p) => block
+                | _ =>
+                  let block = under(below, p);
+                  Swept.replace(cache.elements, t.id, (p, block));
+                  block;
+                }
+              | None => under(below, p)
+              };
             switch (description(p)) {
             | Some(d) => add(named(Piece.id(p), d, inside))
             | None =>
@@ -477,9 +494,12 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
           outside: [],
         }
       | Tile(t) =>
+        let collection = Option.is_some(S.collection_child(p));
         collect((add, _) =>
-          List.iter(t.children, ~f=kid => add(nested(below, kid)))
-        )
+          List.iter(t.children, ~f=kid =>
+            add(nested(~collection, below, kid))
+          )
+        );
       /* A projector is a single editable piece. Its hidden syntax has
          no caret positions (Segment.ids makes the same distinction). */
       | Projector(_)
