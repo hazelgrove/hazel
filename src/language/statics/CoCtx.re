@@ -55,8 +55,6 @@ let equal = (a: t, b: t) =>
 let empty: t = Names.empty;
 let to_list = (t: t) => Names.to_alist(t);
 let contains = (t: t, name) => Names.mem(t, name);
-let filter = (keep, t: t) =>
-  Names.filteri(t, ~f=(~key, ~data) => keep((key, data)));
 let uses = (t: t, name) => Option.value(Names.find(t, name), ~default=[]);
 
 /* Only the variables just bound leave the co-context. Most scopes

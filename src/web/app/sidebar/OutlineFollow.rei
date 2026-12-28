@@ -28,6 +28,7 @@ let navigate:
 let enter: (~show: Effect.t(unit)) => Effect.t(unit);
 let escape: Attr.t;
 let row_id: Util.Id.t => string;
+let focused_row: unit => option(Util.Id.t);
 let keys:
   (
     ~parent: option(Util.Id.t),

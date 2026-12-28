@@ -346,6 +346,8 @@ let programs_with_tests = (~root) => {
 
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
+let member_boundaries = [|"; ", "\n", " ", "\n    "|];
+
 let item_programs = (~root): array(string) => {
   let outer = (body, tail) =>
     Sort.equal(root, Mod)

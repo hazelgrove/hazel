@@ -9,7 +9,6 @@ let equal: (t, t) => bool;
 let empty: t;
 let to_list: t => list((string, list(entry)));
 let contains: (t, string) => bool;
-let filter: (((string, list(entry))) => bool, t) => t;
 let uses: (t, string) => list(entry);
 let mk: (Ctx.t, Ctx.t, t) => t;
 let union: list(t) => t;

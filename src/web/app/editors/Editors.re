@@ -27,12 +27,15 @@ module Model = {
     let cell = (c: CellEditor.Model.t) => {
       let editor = c.editor;
       let statics = editor.statics;
-      switch (statics.definitions) {
-      | None => c
-      | Some(_) => {
+      /* A rename input owns its own text and selection. Never remount
+         it from a snapshot, even if the definition walk is empty. */
+      switch (statics.definitions, editor.rename) {
+      | (None, None) => c
+      | _ => {
           ...c,
           editor: {
             ...editor,
+            rename: None,
             statics: {
               ...statics,
               definitions: None,

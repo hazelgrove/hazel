@@ -13,6 +13,7 @@ let ids_from_info =
     (~info_map: Language.Statics.Map.t, ci: Language.Info.t): list(Id.t) => {
   let current_id =
     switch (ci) {
+    | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
     | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
       Language.Label.rep_id(label)
     | InfoTyp(_)
@@ -74,13 +75,17 @@ let highlight_of_id =
 /* Main view function: renders variable highlight overlays. */
 let view =
     (
+      ~ids=?,
       ~measured: Measured.t,
       ~font_metrics: FontMetrics.t,
       ~info_map: Language.Statics.Map.t,
       z: Zipper.t,
     )
     : Node.t => {
-  let ids = compute_caret_ids(~info_map, z);
+  let ids =
+    Option.value_or_thunk(ids, ~default=() =>
+      compute_caret_ids(~info_map, z)
+    );
   div_c(
     "var-highlights",
     List.concat_map(

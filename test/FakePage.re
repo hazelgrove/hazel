@@ -46,6 +46,8 @@ let make_menu_page: Js.Unsafe.any =
       menu.getAttribute = n => data[n.replace("data-float-", "")] ?? null;
       menu.offsetWidth = 180; menu.offsetHeight = 200;
       menu.style = {setProperty: () => {}, visibility: "hidden", left: "0px", top: "0px"};
+      const name = el(main, ["outline-name"], [50, 110, 70, 135], "visible");
+      main.querySelector = selector => selector === ".outline-name" ? name : null;
       return {main, menu, data};
     })|},
   );

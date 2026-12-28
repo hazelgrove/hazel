@@ -18,6 +18,7 @@ type t = {
   ancestors,
   sort: DrvSort.t,
   status,
+  quotes: option(Util.Id.t),
 };
 let sort_of: t => DrvSort.t;
 let cls_of: t => Cls.t;

@@ -103,6 +103,15 @@ let enter = (~show) =>
 
 let row_id = id => "outline-" ++ Id.to_string(id);
 
+/* The command registry dispatches the configured shortcut. A row menu
+   can use this same entry point by giving its row focus before dispatch. */
+let focused_row = () =>
+  find(".outline-row:focus")
+  |> Option.bind(~f=el =>
+       String.chop_prefix(Js.to_string(el##.id), ~prefix="outline-")
+     )
+  |> Option.bind(~f=id => Id.of_string(id));
+
 /* The tree only mounts visible rows. Query them when browsing instead
    of maintaining another ordered list on every edit. */
 type row = {

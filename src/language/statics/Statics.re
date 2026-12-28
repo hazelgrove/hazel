@@ -418,29 +418,31 @@ and drv_to_info_map =
           ),
           ...quoted^,
         ];
-      /* Its type can be named by an alias. */
-      let typ =
+      let quoted =
         Ctx.lookup_var(ctx, x)
-        |> Option.map(~f=({ typ, _ }: Ctx.var_entry) =>
-             Typ.weak_head_normalize(ctx, typ)
+        |> Option.map(~f=(v: Ctx.var_entry) =>
+             {
+               ...v,
+               typ: Typ.weak_head_normalize(ctx, v.typ),
+             }
            );
-      switch (typ) {
-      | Some({ term: DrvQuoteTy(s), _ }) when DrvSort.equal(sort, s) =>
-        m |> add(info)
-      | Some({ term: Unknown(_), _ }) => m |> add(info)
-      | Some(typ) =>
-        m
-        |> add({
-             ...info,
-             status: InHole(VarNoJoin(sort, typ)),
-           })
-      | None =>
-        m
-        |> add({
-             ...info,
-             status: InHole(FreeVar),
-           })
-      };
+      let status: DrvInfo.status =
+        switch (quoted) {
+        | Some({ typ: { term: DrvQuoteTy(s), _ }, _ })
+            when DrvSort.equal(sort, s) =>
+          info.status
+        | Some({ typ: { term: Unknown(_), _ }, _ }) => info.status
+        | Some({ typ, _ }) => InHole(VarNoJoin(sort, typ))
+        | None => InHole(FreeVar)
+        };
+      add(
+        {
+          ...info,
+          status,
+          quotes: Option.map(quoted, ~f=({ id, _ }) => id),
+        },
+        m,
+      );
     };
     let add = add(info);
     switch (drv) {
