@@ -4,6 +4,18 @@ let settings = CoreSettings.on;
 
 /* --- Programs --- */
 
+/* Surroundings for a chain of bindings, shared by the scaling check and
+   the reader laws. The form stays open as the chain grows. */
+let open_forms = [
+  ("function", "let f = fun x ->\n"),
+  ("bracket", "let f = fun x -> ("),
+  ("case rule", "case x\n| 1 =>\n"),
+  ("module member", "module M = {\nlet y =\n"),
+  ("signature", "1 : {\n"),
+  ("definition", "let y =\n"),
+  ("if", "let y = if x then\n"),
+];
+
 /* let x0 = 0 in let x1 = x0 + 1 in ... in x{n-1} + 0. The trailing 0 is
    what the edit scenario changes. */
 let let_chain = (n: int): string => {

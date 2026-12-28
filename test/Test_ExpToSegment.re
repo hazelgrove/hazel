@@ -1082,7 +1082,7 @@ let tests = (
           },
         [
           "type a === b = Int in 1",
-          "{ module M === N = 1 }",
+          "{ module M !=== N = 1 }",
           "1 : { a === b; let x }",
         ],
       )
@@ -4841,7 +4841,7 @@ let hole_operator_tests = (
     ),
     /* A definition without its `in` in a module, and no parentheses that its
        missing delimiter would cross */
-    reads_back_test("{ let x - let y = ? }", "{ let x - \nlet y = ? }"),
+    reads_back_test("{ let x - let y = ? }", "{ let x -  let y = ? }"),
     reads_back_test("1 : a > x ) , 2", "1:a > x), 2"),
     /* Menhir reads no bare sum after a binder. */
     reads_back_test("1 : (rec t -> A + Int)", "1:(rec t -> (A + Int))"),
@@ -5081,7 +5081,6 @@ let incomplete_layout_tests = (
       "if 1 then 2\n3",
       "if 1 then let x = 2 in x",
       "let y = if 1 then 2",
-      "{ type u = (a\nx }",
       "fun x",
       "fun x -> if 1 then 2",
       "type T",
@@ -5158,6 +5157,13 @@ let incomplete_layout_tests = (
         "type ( } )",
         "let (w =\n1 in 2",
         "{ let ( () ) = (\n- undefined\ndebug hint undefined test x",
+        "typfun x.a, ) let",
+        "case | A [ x.a end",
+        "type ! ) (",
+        "type = ] [ 1",
+        "@< 1 ) module",
+        "( x )\n\nlet t = 1 in\nx )",
+        "forall\ntrue\n\ntype u = String",
       ],
       ~f=typed =>
       test_case(typed, `Quick, () =>
@@ -5170,6 +5176,28 @@ let incomplete_layout_tests = (
       )
     )
   @ [
+    /* The missing close ends at the line break. The next module item
+       gets its semicolon back, just as after an unfinished let. */
+    test_case(
+      "A module item after an unfinished type gets its semicolon",
+      `Quick,
+      () => {
+        let typed = "{ type u = (a\nx }";
+        let printed = UnfinishedPrints.(print(~inline=true, read(typed)));
+        check(
+          string,
+          "separate items",
+          "{ type u = (a\n\n; x }",
+          UnfinishedPrints.text(~hole="", printed),
+        );
+        check(
+          option(pair(string, string)),
+          "no property broken",
+          None,
+          UnfinishedPrints.broken(typed),
+        );
+      },
+    ),
     /* ProjectorInfo prints unknown types as `?` tiles. */
     test_case(
       "A `?` is printed where it was typed only",

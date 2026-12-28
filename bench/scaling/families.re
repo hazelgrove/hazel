@@ -331,6 +331,16 @@ let _ = mk(%d, Leaf) in 0|},
     n,
   );
 
+let typed_open = ((name, opening)): t => {
+  name: "typed open " ++ name,
+  text: n =>
+    opening ++ repeat(n, i => Printf.sprintf("let x = %s in\n", lit(i))),
+  edit_after: middle_lit,
+  largest: 256,
+  by_typing: true,
+  probed: false,
+};
+
 let editor_families: list(t) = [
   {
     name: "typed let chain",
@@ -627,4 +637,5 @@ let menhir_only = [
   hole_chain("binder holes", "a", "typfun ", " -> 1"),
 ];
 
-let all = editor_families @ menhir_only;
+let all =
+  List.map(typed_open, EditorWork.open_forms) @ editor_families @ menhir_only;

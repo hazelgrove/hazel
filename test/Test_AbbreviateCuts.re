@@ -125,32 +125,12 @@ let pieces_printed = (width: int, value: Exp.t): int => {
   pieces^;
 };
 
-/* `[(a=…, …), …]`: when the first of two items does not fit whole, a part of it
-   is shown, and the second stays a mark even where it would fit. See
-   [still_open_test]. */
-let cuts_the_first_of_two = (shown: Exp.t, whole: Exp.t): bool =>
-  switch (shown.term, whole.term) {
-  | (ListLit(([item, last], _)), ListLit(([first, _], _))) =>
-    Option.is_some(mark(last)) && !Exp.fast_equal(item, first)
-  | _ => false
-  };
-
-let second_not_tried =
-  QuickAndSlow.aim("excused, as the second of two items is not tried");
-
 /* The displays with one mark more replaced: by the whole part that it stands
    for. A mark for several items stands for no single part. */
 let rec one_more_part = (shown: Exp.t, whole: Exp.t): list(Exp.t) => {
   let for_one = s =>
     String.equal(s, ellipsis) || String.equal(s, ellipsis ++ "+1");
-  let tried =
-    if (cuts_the_first_of_two(shown, whole)) {
-      QuickAndSlow.reach(second_not_tried);
-      List.take(parts(shown, whole), 1);
-    } else {
-      parts(shown, whole);
-    };
-  tried
+  parts(shown, whole)
   |> List.concat_map(~f=part =>
        (
          Option.exists(mark(part.shown), ~f=for_one)
@@ -224,6 +204,10 @@ let rec counts_are_right = (shown: Exp.t, whole: Exp.t): bool => {
     switch (shown.term, whole.term) {
     | (ListLit((xs, _)), ListLit((ys, _))) =>
       here(List.length(xs), List.last(xs), List.length(ys))
+    | (Parens(x), Parens({ term: Tuple(ys), _ }))
+    | (Ap(Forward, _, x), Ap(Forward, _, { term: Tuple(ys), _ }))
+        when Option.is_some(mark(x)) =>
+      here(1, Some(x), List.length(ys))
     | (Tuple(xs), Tuple(ys)) =>
       here(
         List.length(xs),
@@ -245,6 +229,42 @@ let leaves_out_only_what_does_not_fit =
     List.exists(one_more_part(shown, whole), ~f=e =>
       display_width(probe_render(e)) <= width
     );
+
+/* Compare the items inside the same delimiters, including call arguments. */
+let rec items = (x: Exp.t) =>
+  switch (x.term) {
+  | ListLit((xs, _)) => xs
+  | Tuple(xs) => List.map(xs, ~f=TupleEntry.value)
+  | Parens(e)
+  | Ap(Forward, _, e) => items(e)
+  | _ => []
+  };
+
+/* Show at least as many whole items as dev, unless the first string
+   shows more. In the reference displays only that string is cut. */
+let keeps_whole_items = (value, width, dev) => {
+  let shown = cut(width, value).shown;
+  let original = items(value);
+  let whole = xs =>
+    List.count(
+      List.zip_exn(List.take(original, List.length(xs)), xs), ~f=((x, y)) =>
+      Exp.fast_equal(x, y)
+    );
+  let first = (xs: list(Exp.t)) =>
+    switch (xs) {
+    | [{ term: Atom(String(text)), _ }, ..._] =>
+      String.length(String.chop_suffix_if_exists(text, ~suffix=ellipsis))
+    | _ => 0
+    };
+  let (now, before) = (items(shown), items(dev));
+  whole(now) >= whole(before)
+  || first(now) > first(before)
+  || QCheck.Test.fail_reportf(
+       "dev %s, now %s",
+       probe_render(dev),
+       probe_render(shown),
+     );
+};
 
 /* If the first [n] items of a list fit, with the count of the others, they are
    shown whole. */
@@ -424,8 +444,48 @@ let repeats_no_shard = (seg: Segment.t): bool => {
 
 /* ===== The values ===== */
 
+/* A long string followed by items no wider than a count. Vary the
+   surrounding punctuation as well as the values. */
+let gen_uneven_sequence = {
+  open QCheck.Gen;
+  let small =
+    oneof([
+      map(E.int, int_range(0, 999)),
+      map(E.string, oneof_list(["", "a"])),
+      map(x => E.constructor(x, None), oneof_list(["A", "Ok", "Red"])),
+      return(E.tuple([])),
+      return(values([])),
+    ]);
+  map3(
+    ((wrap, extra), n, rest) => {
+      let make = s => wrap([E.string(s), ...rest]);
+      /* Reference displays from dev (1914ec3d7c). For each further
+         three-column slot add five columns. Written parens and calls
+         were charged another two columns for the inner tuple. */
+      let kept = n mod 9;
+      let width = 5 + kept + 5 * List.length(rest) + extra;
+      (
+        make(String.make(n, 'x')),
+        width,
+        make(String.make(kept, 'x') ++ ellipsis),
+      );
+    },
+    oneof_list([
+      (values, 0),
+      (xs => E.tuple(xs), 0),
+      (xs => E.parens(E.tuple(xs)), 2),
+      (xs => some(E.tuple(xs)), 6),
+    ]),
+    int_range(10, 35),
+    list_size(int_range(1, 3), small),
+  );
+};
 let gen_any_value =
-  QCheck.Gen.oneof([gen_value, display_values(display_atom)]);
+  QCheck.Gen.oneof([
+    gen_value,
+    display_values(display_atom),
+    QCheck.Gen.map(((v, _, _)) => v, gen_uneven_sequence),
+  ]);
 
 /* Lists whose second item is much longer than the others, too. */
 let gen_uneven_items = {
@@ -540,12 +600,12 @@ let look = ({ cut, bare }: seen, ~shown, whole) =>
     QuickAndSlow.reach(cut);
   };
 
-let value_law = (~quick, ~count, ~aims=[], name, property) => {
+let value_law = (~quick, ~count, name, property) => {
   let seen = seen(~minimum=count / 3);
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[seen.cut, seen.bare, ...aims],
+    ~aims=[seen.cut, seen.bare],
     name,
     QCheck.make(
       ~print=((v, width)) => sprintf("%s at %d", probe_render(v), width),
@@ -660,9 +720,19 @@ let laws =
   @ value_law(
       ~quick=10,
       ~count=1000,
-      ~aims=[second_not_tried],
       "no part is left out that fits whole",
       leaves_out_only_what_does_not_fit,
+    )
+  @ QuickAndSlow.law(
+      ~quick=15,
+      ~count=500,
+      "no fewer whole items than dev unless an earlier item shows more",
+      QCheck.make(
+        ~print=((v, w, _)) => sprintf("%s at %d", probe_render(v), w),
+        gen_uneven_sequence,
+      ),
+      ((v, w, dev)) =>
+      keeps_whole_items(v, w, dev)
     )
   @ items_law(
       ~quick=10,
@@ -825,12 +895,9 @@ let names_test =
     )
   );
 
-/* Known, and not repaired: `A` and `?` would fit in the place of their marks.
-   The second item of a list of two would have to be a part to fill in, like a
-   field of a record. This fails when it is; then [cuts_the_first_of_two] goes. */
-let still_open_test =
+let room_test =
   Alcotest.test_case(
-    "still open: the second of two items is not tried after a cut one",
+    "a cut leaves room for the next item, or a count",
     `Quick,
     () => {
       let record =
@@ -841,12 +908,24 @@ let still_open_test =
       let a = E.constructor("A", None);
       List.iter(
         [
-          (15, values([record, a]), {|[(a="…", …), …]|}),
+          (15, values([record, a]), {|[(a="…", …), A]|}),
           (
             13,
             values([E.string("Alexandria"), E.empty_hole()]),
-            {|["Ale…", …+1]|},
+            {|["Ale…", ?]|},
           ),
+          (
+            12,
+            values([E.string("Alexandria"), E.string("")]),
+            {|["Al…", ""]|},
+          ),
+          (16, parse({|("hello world", 42)|}), {|("hello w…", 42)|}),
+          (7, parse({|(id=1, name="Alexandria the Great")|}), "(…+2)"),
+          (7, record, ellipsis),
+          (16, parse({|("hello world", (1))|}), {|("hello …", (1))|}),
+          (20, parse({|Some("hello world", 42)|}), {|Some("hello w…", 42)|}),
+          (11, parse("Node(111111111, 222222222, 333333333)"), "Node(…+3)"),
+          (20, parse("(a=[1, 2, 3, 4], b=1)"), "(a=[1, 2, …+2], b=1)"),
         ],
         ~f=((width, value, text)) =>
         Alcotest.check(Alcotest.string, text, text, displayed(width, value))
@@ -854,4 +933,4 @@ let still_open_test =
     },
   );
 
-let tests = ("AbbreviateCuts", laws @ [names_test, still_open_test]);
+let tests = ("AbbreviateCuts", laws @ [names_test, room_test]);
