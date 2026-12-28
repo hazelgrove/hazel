@@ -567,17 +567,7 @@ let attempt =
           _ => Language.IdTagged.IdTag.fresh(),
           MenhirParser.Conversion.Exp.of_menhir_ast(ast),
         );
-      let settings =
-        ExpToSegment.Settings.{
-          ...ExpToSegment.Settings.editable(~inline=true),
-          secondary: PreserveExact,
-          parenthesization: Structural,
-          /* a source `?` lands as the explicit hole TILE; `¿` (the
-             MarkerParse marker, lexed like ?) becomes Grout in zip */
-          hole_tiles: true,
-          show_implicit_quantifiers: true,
-        };
-      switch (ExpToSegment.read_exp_to_segment(~settings, term)) {
+      switch (ExpToSegment.read_exp_to_segment(term)) {
       | exception _ => None
       | seg =>
         switch (weave(~materialize, ~loading, ~collect_refractors, toks, seg)) {

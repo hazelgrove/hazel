@@ -6397,8 +6397,7 @@ let rec complete_data = (e: Exp.t) =>
     }
   );
 
-let displayed_by =
-    (~called: Any.t => Any.t, ~settings: Settings.t, any: Any.t): Any.t => {
+let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
@@ -6550,7 +6549,7 @@ let displayed_by =
      Cut types before visiting the term place by place. */
   any
   |> any_without_idle_casts(~settings)
-  |> called
+  |> Naming.any(ctx)
   |> (
     any =>
       settings.show_implicit_quantifiers
@@ -6561,22 +6560,25 @@ let displayed_by =
   |> Any.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig);
 };
 let displayed = (~settings, any) =>
-  displayed_by(~called=Naming.any(in_scope_everywhere), ~settings, any);
+  displayed_by(~ctx=in_scope_everywhere, ~settings, any);
 let segment_of_any =
-    (~called, ~already_paren=false, ~settings: Settings.t, any: Any.t)
-    : Segment.t => {
+    (~ctx, ~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
   let ready =
     switch (any) {
     | Exp(x)
         when
           settings.inline
-          && settings.secondary == AutoFormat
+          && (settings.secondary == AutoFormat || Option.is_none(ctx))
           && !settings.project_tables =>
       complete_data(x)
     /* Only closed data expressions get the shortcut. */
     | _ => false
     };
-  let written = ready ? any : displayed_by(~called, ~settings, any);
+  let written =
+    switch (ctx) {
+    | None => any
+    | Some(ctx) => ready ? any : displayed_by(~ctx, ~settings, any)
+    };
   let any =
     parenthesize_any(
       ~parenthesization=settings.parenthesization,
@@ -6594,10 +6596,24 @@ let segment_of_any =
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, any: Any.t)
     : Segment.t =>
-  segment_of_any(~already_paren, ~settings, ~called=Naming.any(ctx), any);
+  segment_of_any(~already_paren, ~settings, ~ctx=Some(ctx), any);
 
-let read_exp_to_segment = (~settings: Settings.t, exp: Exp.t): Segment.t =>
-  segment_of_any(~settings, ~called=Fn.id, Exp(exp));
+/* Menhir has just read this term. Its types and binders are already
+   written as they should appear, with no inserted casts or quantifiers.
+   Keep the structural parentheses and the repairs for missing pieces. */
+let read_exp_to_segment = (exp: Exp.t): Segment.t => {
+  let settings =
+    Settings.{
+      ...editable(~inline=true),
+      secondary: PreserveExact,
+      parenthesization: Structural,
+      /* a source `?` lands as the explicit hole TILE; `¿` (the
+         MarkerParse marker, lexed like ?) becomes Grout in zip */
+      hole_tiles: true,
+      show_implicit_quantifiers: true,
+    };
+  segment_of_any(~settings, ~ctx=None, Exp(exp));
+};
 
 let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, exp: Exp.t)
