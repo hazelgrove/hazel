@@ -1,6 +1,8 @@
 # Reading the joined steps
 
-I compared each round with its common ancestor with the first join, then checked the result against the round, first join and finished step below. Line numbers refer to the joined step unless a different revision is given. The test results are from the listed revisions. A loss of test coverage alone does not establish a fault in Hazel.
+I compared each round with its common ancestor with the first join, then checked the result against the round, first join and the lower revision actually used. Line numbers refer to the joined step unless a different revision is given. The test results are from the listed revisions. A loss of test coverage alone does not establish a fault in Hazel.
+
+These are three separate series. The row-join tip is #2897 at 8c0407db88. The middle starts from the earlier #2897 at e1de6921ec, and the upper starts from the earlier #2903 at da833bc99d. So a passing upper test does not show that the later lower repairs have landed together. Sections identify the revisions tested.
 
 ## #2884 on #2888 · e143d57579
 
@@ -122,7 +124,7 @@ At 42 all 125 ReadBack and IncompleteLayout tests passed. At 12903 all 53 invali
 
 ## #2902 on #2901 · row-middle 5f1aeb7563
 
-The round itself relaxes the parser laws. For example, in `x. <<1 ? `DivideByZero`>>` the field loses its error mark before comparison (test/Test_Menhir.re:302–325). At 225–300 and 335–368 a Menhir Failure can pass if the print reads after replacing invalid tokens and tests inside hints with holes. That checks the simplified program, without isolating the cause of refusal. The two independent 1,000-case laws at #2901 test/Test_Menhir.re:197,245 become four checks on the same 25 quick or 1,000 full programs at 444–487. Printed core equality replaces the separate normalized AST comparison. The editor must read every print back.
+The round itself relaxes the parser laws. For example, in ``x. <<1 ? `DivideByZero`>>`` the field loses its error mark before comparison (test/Test_Menhir.re:302–325). At 225–300 and 335–368 a Menhir Failure can pass if the print reads after replacing invalid tokens and tests inside hints with holes. That checks the simplified program, without isolating the cause of refusal. The two independent 1,000-case laws at #2901 test/Test_Menhir.re:197,245 become four checks on the same 25 quick or 1,000 full programs at 444–487. Printed core equality replaces the separate normalized AST comparison. The editor must read every print back.
 
 I found no lost repair, example or law from 9a722532e3. The general generator keeps #2901’s depth bounds. A separate rare draw supplies eight tenths of quick cases and one tenth of full cases with full-run coverage targets. #2898 already encloses literal fields. The combined prefix rule keeps #2900’s negatives, including `(x.a !!! -1)(y)` (test/Test_ExpToSegment.re:4591–4623). Menhir already declines the comma after `in`. The conversion checks for `f(_)` and `a ... b` now compare the terms, and indicated tuples retain their indication. No competing rule or reversal found.
 
@@ -153,3 +155,15 @@ All of 4b416d3f5b is present. PrettySegment.re:350–368,1213–1249,1439–1476
 The new laws retain 12/600 and 10/1,000. Test_PrettyPrint.re:190–228 only excuses a second format for whitespace changes with an internal line break and requires 700 comparisons. The two earlier formatting faults are pinned, including `[      1 ] + 2` at width 20.
 
 At 42 all 91 selected tests passed including 600 negative placements. At 42 and 12900 all 1,000 sign cases compared the second format without an exception.
+
+## #2898 on #2897 · row-middle b6082201f2 through 497ffdaf95
+
+**Capture in the first join, fixed in the follow-up.** Try `let t = ((x)=1, 3) in let x = 2 in t.(x)`. The receiver’s free x can acquire the later value 2. The round closes the whole dot (b6082201f2 src/language/dynamics/transition/Transition.re:1366–1372). Conversely `let x = 2 in ((x)=1, 3)` still displays x at b6082201f2 (test/Test_ExpToSegment.re:409–420). At 497ffdaf95 Transition.re:635–646,1318,1390–1408 substitutes only inside computed labels where they occur. The whole-dot closure is gone. Test_ExpToSegment.re:410–439 compares Run with stepping, including an outer x, checks the printed 2 and still gets 3 for `let x = 2 in ((x)=1, b=3).b`.
+
+The other repairs and tests from dc8770f379 survive. ExpToSegment.re:2373–2391 protects a closed field, including unit and literals, without doubling parentheses. Lines 3454–3456 consult the binder mark retained by Exp.re:700 and MPat.re:90–98. Test_ExpToSegment.re:371–407,441–450,1106 retains the special floats, the stuck projection, the known unfinished module failure and the direct lowercase check. The laws at 5391–5407 still take 1/40 and 8/500, with both bare and parenthesized projections. No competing rule, wider exception or lost draw found.
+
+At 42 all 84 selected tests passed on each revision. The two laws passed 40 and 500 full draws at 12898 on b6082201f2 and 13898 on 497ffdaf95. The original tests passed even with the capture because they did not compare the printed receiver across shadowing.
+
+### Checks across the series
+
+I ran the quick suite once on the upper tip 55e3b22075 at 42. Both shards passed, 10,844 tests in total. The read-only format check and ci-check passed. To fit 6 GB I built first and ran the performance checks separately. All 32 budgets and 37 scaling families passed. Incremental evaluation agreed on 131 programs and the deliberately stale run gave the expected differences. I did not build a new merge of the three tips.
