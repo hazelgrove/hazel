@@ -80,6 +80,7 @@ let suites =
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
     @ [Test_TyVar.tests]
+    @ Test_ReadBack.tests
     @ Test_Typ.tests
     @ Test_TypForms.tests
     @ Test_Statics.tests

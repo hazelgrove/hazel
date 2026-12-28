@@ -50,8 +50,8 @@ let unfinished =
     )
   );
 
-let safe = (name, f) =>
-  Alcotest.test_case(name, `Quick, () =>
+let safe = (~speed_level=`Quick, name, f) =>
+  Alcotest.test_case(name, speed_level, () =>
     switch (on_a_browser_s_stack(f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
@@ -124,7 +124,7 @@ let tests = (
         },
       ),
     ),
-    safe("put unfinished forms together", () =>
+    safe(~speed_level=`Slow, "put unfinished forms together", () =>
       ignore(
         Relatives.reassemble({
           siblings: ([], Lazy.force(unfinished)),
@@ -132,7 +132,11 @@ let tests = (
         }),
       )
     ),
-    safe("rescan unfinished forms", on_each([unfinished], Segment.rescan)),
+    safe(
+      ~speed_level=`Slow,
+      "rescan unfinished forms",
+      on_each([unfinished], Segment.rescan),
+    ),
     Alcotest.test_case(
       "a form takes each delimiter once",
       `Quick,

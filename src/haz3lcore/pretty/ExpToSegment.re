@@ -544,8 +544,6 @@ let rec sides = (piece: Any.t): sides => {
     | Invalid(_)
     | EmptyHole
     | MultiHole([]) => closed
-    /* prints in parens: see tpat_to_pretty */
-    | MultiHole([_]) when Option.is_none(op_lexeme(tp.annotation)) => closed
     | MultiHole(pieces) => hole_sides(Sort.TPat, tp.annotation, pieces)
     }
   | Label(l) =>
@@ -911,14 +909,14 @@ let rec starts_in_type = (piece: Any.t): bool =>
   | Any(_) => false
   };
 
-/* Parens around a piece, whatever binds in it. A type binder's are a hole
-   around it (see tpat_to_pretty). Sorts without parens stay as they are. */
+/* Parens around a piece, whatever binds in it. Sorts without parens stay as
+   they are. */
 let enclose = (piece: Any.t): Any.t =>
   switch (piece) {
   | Exp(e) => Exp(Exp.fresh(Parens(e)))
   | Pat(p) => Pat(Pat.fresh(Parens(p)))
   | Typ(t) => Typ(Typ.fresh(Parens(t)))
-  | TPat(t) => TPat(TPat.fresh(MultiHole([TPat(t)])))
+  | TPat(t) => TPat(TPat.fresh(Parens(t)))
   | Rul(_)
   | Drv(_)
   | Mod(_)
@@ -2409,7 +2407,8 @@ and parenthesize_label =
                 None,
                 None,
                 Exp({ term: Parens(_), _ }) | Pat({ term: Parens(_), _ }) |
-                Typ({ term: Parens(_), _ }),
+                Typ({ term: Parens(_), _ }) |
+                TPat({ term: Parens(_), _ }),
               ) => kids
             /* bare, a name would be the label, and a literal a broken one */
             | (None, None, _) => [enclose(kid)]
@@ -3476,12 +3475,6 @@ let hole_pieces =
         ~f=((id, piece), after) =>
         [op_tile(id, sort, op)] @ piece @ after
       )
-  /* A type binder's lone piece with no operator before it was inside a tile
-     the term does not keep, `(a !!! b)`: bare, the hole would read back as
-     the piece. */
-  | (None, [x]) when sort == TPat => [
-      mk_form(~secondary, ~sort, Parens, rep_id, [x]),
-    ]
   | (None, _)
   | (Some(_), []) => join_hole_pieces(~secondary, ann.ids, pieces, segs)
   };
@@ -4144,23 +4137,6 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
   | Invalid(tok) =>
     wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
-  /* A lone expression kid with no operator before it was inside a tile the
-     term does not keep (`(M)`). Bare, `M` would read back as a binder; in
-     parentheses it reads back as the same term. */
-  | MultiHole([Exp(_) as x]) when Option.is_none(op_lexeme(mp.annotation)) =>
-    let+ x = any_to_pretty(~settings, x);
-    wrap(
-      mp,
-      [
-        mk_form(
-          ~secondary=settings.secondary,
-          ~sort=Sort.Exp,
-          Parens,
-          MPat.rep_id(mp),
-          [x],
-        ),
-      ],
-    );
   | MultiHole(pieces) =>
     let+ segs = pieces |> List.map(~f=any_to_pretty(~settings)) |> all;
     wrap(
@@ -5262,10 +5238,18 @@ let rec strip_synthesized_shards =
   };
   /* An operand someone wrote, or what is left of one that is implied: the
      user's own whitespace and comments (the space of ` )`). */
-  let operand = (seg: Segment.t): Segment.t =>
+  let operand = (~after_delimiter, seg: Segment.t): Segment.t =>
     switch (List.filter(seg, ~f=p => !Piece.is_secondary(p))) {
     | [p] when is_implied_hole(p) =>
       is_exact ? List.filter(seg, ~f=Piece.is_secondary) : []
+    /* `let x; y` is `let x = ?; y in ?`: the `;` implies the hole again */
+    | [p, Tile(t), ..._]
+        when
+          after_delimiter
+          && !is_exact
+          && is_implied_hole(p)
+          && !Nib.Shape.equal(fst(Tile.shapes(t)), Convex) =>
+      List.drop_while(seg, ~f=p' => !Id.equal(Piece.id(p'), t.id))
     /* an operand someone wrote, or nothing */
     | _ => trim(seg)
     };
@@ -5335,6 +5319,32 @@ let rec strip_synthesized_shards =
       : List.init(blank ? 2 : 1, ~f=_ =>
           Piece.Secondary(mk_newline(Id.mk()))
         );
+  /* The next piece of a hole goes on a line of its own. The operator hole
+     between the two ends the line: before the piece, it would indent it. */
+  let hole_ends_line = (acc: Segment.t, hole: Piece.t, rest: Segment.t) => (
+    newlines(~blank=false, ()) @ [hole, ...acc],
+    List.drop_while(rest, ~f=Piece.is_secondary),
+  );
+  /* Whether a form lacks its last delimiter. What would be inside of it stands
+     after it. */
+  let is_unfinished = (seg: Segment.t): bool =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) => !Tile.has_end(Right, t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      }
+    );
+  /* What follows a form that is read as ending here only for the line break:
+     the next piece of a hole keeps it. */
+  let after_unclear_end = (acc: Segment.t, rest: Segment.t) =>
+    switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
+    | [Grout({ shape: Concave, _ }) as g, ...next] when !is_exact =>
+      hole_ends_line(acc, g, next)
+    | [Grout(_) | Tile(_) | Secondary(_) | Projector(_), ..._]
+    | [] => (acc, rest)
+    };
   /* What follows a form whose last delimiter is missing: the form's last
      operand, if it takes one there, or else another piece of the hole that
      the form is in. Either starts the next line, or it would be read before
@@ -5362,6 +5372,8 @@ let rec strip_synthesized_shards =
           switch (List.split_while(rest, ~f=Piece.is_secondary)) {
           | (space, []) => (acc, space)
           | (_, rest) when goes_on(rest) => on_next_line(~blank=true, rest)
+          | (_, [Grout({ shape: Concave, _ }) as g, ...rest]) =>
+            hole_ends_line(acc, g, rest)
           | (_, [p, ...rest]) => (
               switch (append_spaced(~secondary, acc, [p])) {
               | [_, ...acc] => acc
@@ -5377,11 +5389,8 @@ let rec strip_synthesized_shards =
     | [] => (acc, rest)
     | [_, ..._] when takes_operand =>
       on_next_line(~blank=goes_on(next), next)
-    | [Grout({ shape: Concave, _ }) as g, ...rest] => (
-        /* the hole ends the line: before the operand, it would indent it */
-        newlines(~blank=false, ()) @ [g, ...acc],
-        List.drop_while(rest, ~f=Piece.is_secondary),
-      )
+    | [Grout({ shape: Concave, _ }) as g, ...rest] =>
+      hole_ends_line(acc, g, rest)
     | [Tile(t), ..._] when on_one_line && could_fill(acc, t) => (
         newlines(~on_one_line=false, ~blank=false, ()) @ acc,
         next,
@@ -5477,7 +5486,7 @@ let rec strip_synthesized_shards =
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
-        go(
+        let acc =
           List.fold_left(
             children(~flattened_definition=false, ~is_outside=_ => false),
             ~init=acc,
@@ -5485,9 +5494,9 @@ let rec strip_synthesized_shards =
             is_exact
               ? List.rev_append(child, acc)
               : append_spaced(~secondary, acc, trim(child))
-          ),
-          rest,
-        )
+          );
+        let (acc, rest) = after_unclear_end(acc, rest);
+        go(acc, rest);
       | Some({ present: orig, prefixes })
           when orig != t.shards && is_subsequence(orig, t.shards) =>
         /* General mask (prefix = trailing completion, suffix = leading,
@@ -5551,7 +5560,8 @@ let rec strip_synthesized_shards =
                !is_implied_hole(p)
              );
         /* Child i, between shards i and i+1: as printed between the two,
-           else as what is left of it. */
+           else as what is left of it. An implied hole has no spelling
+           at a missing boundary, even if its first delimiter is present. */
         let child = i => {
           /* Parentheses that the printer put around an operand would, right
              after the one before it, make a call of the two. */
@@ -5563,16 +5573,34 @@ let rec strip_synthesized_shards =
             | _ => c
             };
           present(i) && present(i + 1)
-            ? c : i == 1 && keep_type ? trim(c) : operand(c);
+            ? c
+            : i == 1 && keep_type
+                ? trim(c) : operand(~after_delimiter=i > first, c);
         };
         let join = List.fold_left(~f=spaced, ~init=[]);
+        /* `let (`, a line break and `y in 1`: without the `=` only the break
+           keeps the `y` out of the pattern's open parenthesis. */
+        let after_child = i =>
+          switch (tok(i + 1)) {
+          | []
+              when
+                !is_exact
+                && is_unfinished(child(i))
+                && !List.is_empty(child(i + 1)) => [
+              Piece.Secondary(mk_newline(Id.mk())),
+            ]
+          | prefix => prefix
+          };
         /* children a..b-1 with prefix tokens at interior dropped-
            shard boundaries; ~end_tok also emits the token for
            shard b (used past the last kept shard) */
         let span = (~end_tok, a: int, b: int): list(Piece.t) =>
           List.range(a, b)
           |> List.concat_map(~f=i =>
-               [child(i), i + 1 < b || end_tok ? tok(i + 1) : []]
+               [
+                 child(i),
+                 end_tok ? tok(i + 1) : i + 1 < b ? after_child(i) : [],
+               ]
              )
           |> join;
         /* spaced from the delimiters on both sides, as mk_form does */
@@ -5644,14 +5672,19 @@ let rec strip_synthesized_shards =
           | Concave(_) => true
           | Convex => false
           };
+        /* A closing bracket around an unfinished form needs its line break
+           (`use a b)`). A final operand belongs on the same line as its form
+           or it would be read apart from it (`if x else 1`, with `x]` below). */
+        let closes_unfinished = first > 0 && is_unfinished(before);
         let (acc, rest) =
           present(last_shard)
-            /* On the next line, the last operand would be read apart from the
-               form: `if x else 1`, and `x]` below it. */
-            ? (
-              acc,
-              !is_exact && takes_operand ? without_line_break(rest) : rest,
-            )
+            ? closes_unfinished
+                ? after_unclear_end(acc, rest)
+                : (
+                  acc,
+                  !is_exact && takes_operand
+                    ? without_line_break(rest) : rest,
+                )
             : after_missing_end(
                 acc,
                 ~form=kept_tile,
