@@ -222,7 +222,8 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
           || needs_space(~sort_prev=prev, ~sort_next=next, a, b)
             ? [space(), ...rest] : rest;
         }
-      | _ => child
+      | (None, _)
+      | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) => child
       };
     };
     let children =
