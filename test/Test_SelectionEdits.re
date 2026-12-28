@@ -3,11 +3,8 @@ open Haz3lcore;
 /* What holds after any edits, with projectors and selections among them:
    - a caret inside a token lies inside one that is there;
    - deleting a selection leaves its two sides at the caret, by every key;
-   - only backspace right after a projector takes it away.
-
-   Known faults that this leaves out:
-   - Backspace by word inside the token after a projector takes the projector:
-     see keeps_projector. */
+   - backspace can open only the projector immediately before the caret.
+     Word Backspace starts at the left edge of the token, even from inside. */
 
 let programs = [|
   "let abx = 1 in 22 + abx",
@@ -106,12 +103,17 @@ let outside_selection = (z: Zipper.t) => {
   (prefix ++ left, right ++ suffix);
 };
 
-/* After deletion the caret separates exactly the two surviving fragments. */
-let deletion_fault = ((left, right), z: Zipper.t) => {
+/* With an inner caret the right sibling includes the token's prefix. */
+let sides_of_caret = (z: Zipper.t) => {
   let (prefix, suffix) = outside(z);
   let n = Option.value_map(inner_caret(z), ~default=0, ~f=succ);
   let (head, rest) = Token.split_nth(suffix, n);
-  let actual = prefix ++ head;
+  (prefix ++ head, rest);
+};
+
+/* After deletion the caret separates exactly the two surviving fragments. */
+let deletion_fault = ((left, right), z: Zipper.t) => {
+  let (actual, rest) = sides_of_caret(z);
   if (!Selection.is_empty(z.selection)) {
     Some("selection remains");
   } else if (String.equal(left, actual) && String.equal(right, rest)) {
@@ -181,29 +183,53 @@ let selection_faults = (z: Zipper.t, results) =>
     );
   };
 
+/* Word Backspace targets the piece before the token. A character key
+   inside that token takes a character of the token itself. */
+let opens_previous = (z: Zipper.t, key: Action.t) =>
+  Selection.is_empty(z.selection)
+  && (
+    switch (key) {
+    | Destruct(Local(Left, ByToken)) => true
+    | Cut
+    | Destruct(Local(Left, BySmart | ByChar)) =>
+      Option.is_none(inner_caret(z))
+    | _ => false
+    }
+  );
+
+/* The preceding projector either stays or gives way to its contents.
+   In the latter case check the entire source, including the current token. */
 let projector_faults = (z: Zipper.t, results) => {
-  let selected = !Selection.is_empty(z.selection);
-  /* What is no backspace right after the projector. Backspace by word inside a
-     token is left out, see above. */
-  let keeps_projector: list(Action.t) =
-    if (selected) {
-      selection_deletions;
-    } else {
-      Option.is_some(inner_caret(z))
-        ? [
-          Destruct(Local(Left, ByChar)),
-          ...Test_RoundtripFuzz.deletions(Right),
-        ]
-        : Test_RoundtripFuzz.deletions(Right);
-    };
-  switch (List.last(fst(z.relatives.siblings))) {
-  | Some(Projector({ id, _ })) =>
-    List.filter(results, ~f=((a, z)) =>
-      List.mem(keeps_projector, a, ~equal=Poly.equal)
-      && !Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id)
-    )
-    |> List.map(~f=((a, _)) => after(a, "takes the projector before"))
-  | Some(Tile(_) | Grout(_) | Secondary(_))
+  let (left, right) = z.relatives.siblings;
+  switch (Util.ListUtil.split_last_opt(left)) {
+  | Some((pre, Projector({ id, syntax, _ }))) =>
+    let opened =
+      sides_of_caret({
+        ...z,
+        relatives: {
+          ...z.relatives,
+          siblings: (pre @ Piece.unparenthesize(syntax), right),
+        },
+      });
+    List.filter_map(
+      results,
+      ~f=((key, next)) => {
+        let remains =
+          Id.Map.mem(
+            MakeTerm.from_zip_for_sem(next, ~root=Exp).projectors,
+            id,
+          );
+        switch (opens_previous(z, key), remains) {
+        | (true, true) => Some(after(key, "left the projector closed"))
+        | (true, false) =>
+          Option.map(deletion_fault(opened, next), ~f=after(key))
+        | (false, true) => None
+        | (false, false) =>
+          Some(after(key, "took the projector before the caret"))
+        };
+      },
+    );
+  | Some((_, Tile(_) | Grout(_) | Secondary(_)))
   | None => []
   };
 };
@@ -214,7 +240,16 @@ let faults = (z: Zipper.t): list(string) => {
   let results =
     List.filter_map(
       selected ? selection_deletions : deletions,
-      ~f=run(~required=selected, z),
+      ~f=key => {
+        let required =
+          selected
+          || (
+            opens_previous(z, key)
+              ? !List.is_empty(fst(z.relatives.siblings))
+              : Option.is_some(inner_caret(z))
+          );
+        run(~required, z, key);
+      },
     );
   caret_faults(z, results)
   @ selection_faults(z, results)
@@ -533,6 +568,43 @@ let delete_marked_digit = () =>
     },
   );
 
+/* Removing a piece leaves the caret at the gap. Opening a fold instead
+   preserves the position inside the following token. */
+let word_backspace = () => {
+  let back = Action.Destruct(Local(Left, ByToken));
+  let check_key = (marked, expected) => {
+    let before = Test_Editing.parse_with_caret(marked);
+    Alcotest.(
+      check(bool, marked, true, Option.is_some(inner_caret(before)))
+    );
+    let after = Test_Editing.perform(before, [back]);
+    Alcotest.(
+      check(option(string), marked, None, deletion_fault(expected, after))
+    );
+  };
+  check_key("x+a¦b", ("x", "ab"));
+  check_key("^^fold(t)&¦&", ("t&", "&"));
+  check_key("q+^^fold(t)&¦&u", ("q+t&", "&u"));
+  let z = Test_Editing.parse_with_caret("^^fold(t)&¦&");
+  List.iter([Action.ByChar, BySmart], ~f=chunk =>
+    List.iter(
+      [Util.Direction.Left, Right],
+      ~f=d => {
+        let key = Action.Destruct(Local(d, chunk));
+        let moved = Test_Editing.perform(z, [key]);
+        Alcotest.(
+          check(
+            string,
+            Action.show(key),
+            "^^fold(t)&",
+            source_text(Zipper.zip(moved)),
+          )
+        );
+      },
+    )
+  );
+};
+
 let tests = (
   "Editing.Selections",
   [
@@ -566,6 +638,11 @@ let tests = (
   @ law
   @ select_all_law
   @ [
+    Alcotest.test_case(
+      "word Backspace targets just the preceding piece",
+      `Quick,
+      word_backspace,
+    ),
     Alcotest.test_case(
       "delete a selected digit in either direction",
       `Quick,
