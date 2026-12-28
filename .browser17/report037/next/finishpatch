@@ -1,0 +1,37 @@
+patch('globalThis.__gap37.push([\'prefix37\',0,aT.length-1,0]);return saved.prev37[2]', '''globalThis.__okPrefix37=true;
+ globalThis.__gap37.push(['prefix37',0,aT.length-1,0]);return saved.prev37[2]''')
+patch('var val;globalThis.__config37=o;', '''var val;globalThis.__config37=o;
+if(globalThis.__lane37===1){
+ globalThis.__okPrefix37=false;
+ globalThis.__endStats37={hit:0,miss:0,saved:0}
+}''')
+patch('verified:globalThis.__hash37?.verified','finishes:globalThis.__endStats37,verified:globalThis.__hash37?.verified')
+patch('finishBody37=function(ct){','''finishBody37=function(ct){
+ var use37=globalThis.__fold37&&globalThis.__lane37===1&&bb;
+ if(use37){
+    const cache=globalThis.__endCache37??=new WeakMap(),saved=cache.get(bb);
+    const body=ct[1],stats=globalThis.__endStats37;
+    if(saved&&globalThis.__okPrefix37&&XD(saved.type,body[6])&&XD(saved.uses,body[8])&&XD(saved.probes,body[9])){
+       let dst=ct[3];
+       for(const op of saved.ops)dst=mp(op[0],op[1],dst);
+       const info=saved.info.slice(),expr=info[2][1];
+       info[1]=u;info[2]=l([16,expr[1],expr[2],ct[2]]);
+       stats.hit++;
+       return [0,info,info[2],mp(ea(u),[1,info],dst)]
+    }
+    stats.miss++;globalThis.__okPrefix37=false;
+    globalThis.__writes37=new Map()
+ }
+''')
+patch('if(eq)fK.__part37(2,kt);return kz;};','''if(use37){
+    const writes=globalThis.__writes37;globalThis.__writes37=null;
+    const ops=[];let dst=ku;
+    while(dst!==kr&&writes.has(dst)){
+       const op=writes.get(dst);ops.push([op[1],op[2]]);dst=op[0]
+    }
+    if(dst===kr&&kz[2][1][0]===16){
+       globalThis.__endCache37.set(bb,{info:kz[1],ops:ops.reverse(),type:cu[6],uses:cu[8],probes:cu[9]});
+       globalThis.__endStats37.saved++
+    }else globalThis.__endCache37.delete(bb)
+ }
+ if(eq)fK.__part37(2,kt);return kz;};''')

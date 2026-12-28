@@ -1,0 +1,22 @@
+worker=Path('site/worker.js')
+w=worker.read_text()
+def replace37(a,b):
+    global w
+    assert w.count(a)==1,a
+    w=w.replace(a,b)
+replace37('var\ng=ou(0,16);cA(b[3],function(a){','var\nrefAudit37=null,g=ou(0,16);cA(b[3],function(a){')
+replace37('var\ne=W$(b,0)}catch(f){return 0}return Ah(g,c,e)', 'var\ne=W$(b,0);if(e[0]===5){refAudit37=e;return 0}}catch(f){return 0}return Ah(g,c,e)')
+replace37('return[0,u,j,e]})}catch(f){var\nd=ag(f);if(d[1]!==fv)', '''if(refAudit37&&b[0]===0&&a2(b[3][1][1],refAudit37[4])){
+ var ans37=e[1],n37=0;
+ if(e[0]!==0||!a2(ans37[1],refAudit37[1])||!a2(ans37[2][2],refAudit37[3]))throw Error("term or targets "+e[0]+" "+a2(ans37[1],refAudit37[1])+" "+a2(ans37[2][2],refAudit37[3])+" "+alc(ans37[2][1]));
+ for(var links37=refAudit37[2];links37;links37=links37[2]){
+   var pair37=links37[1],v37=j5(pair37[1],ans37[2][1]);
+   if(!v37||!a2(pair37[2],v37[1]))throw Error('worker binding differs');
+   n37++
+ }
+ if(n37!==alc(ans37[2][1]))throw Error('worker key count differs');
+ console.info("ASSEMBLED37",n37);refAudit37=null
+}
+return[0,u,j,e]})}catch(f){var
+d=ag(f);if(d[1]!==fv)''')
+worker.chmod(0o644);worker.write_text(w)

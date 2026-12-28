@@ -1,0 +1,33 @@
+# Report 37 review snapshot
+
+This experimental overlay runs against the pinned browser bundle in the [Report 37 kit](https://raw.githubusercontent.com/Adapton/adapton-reports/da55f794ec356870736c22d7f6790f60d63dedf1/reports/037/experiments-037.tar.gz). The default editor remains unchanged. See [discussion #88](https://github.com/Adapton/adapton-reports/issues/88).
+
+## Review the dependency boundary
+
+* In `cross/matched.py`, trace `fast37`, `step37`, `D(0)` and `finishBody37`. The first-binding shortcut can submit just one input. Renames still carry the previous scope and accumulated answers through the suffix. The caller also has a path that finishes every enclosing let.
+* `next/prepare.py` generates variants. `next/editpatch` tracks scoped reads and use counts, including a narrow unused-warning conversion. Audit shadowing and lost uses. `next/finishpatch` caches individual results but still visits enclosing frames. Both are component experiments.
+* `next/pieces.js` partitions flat programs for the evaluator and scans statics. `next/workerpatch` checks reconstruction in the worker. Probe changes and modules remain open.
+* `next/scale.py` builds sparse and 50-reader fixtures. Treat a diagnostic mismatch as a failure even when counts agree. `next/analyze.py` checks the known mismatch on the high-fanout paste and excludes that graph result. Inspect identity and order before changing the oracle.
+* `next/root.ml` is a separate native dependency test. Only two positions can bind the queried name. One indexed write and one cached binary demand return a persistent answer. A separate oracle visits all positions. This omits Hazel typing, dynamic candidate discovery, warnings, and request serialization. The CSV records work counts only.
+
+## Replay
+
+From this directory with the linked archive downloaded, use a fresh destination. Linux, Python 3.12, Playwright 1.55.0 and Chromium 140.0.7339.16 were used. Keep ports 8386 through 8391 free. Record host and power state separately.
+
+```sh
+echo '30e53a911acdb8afd11830e5c457985639898da08f99f1b1c9b0f960c481838c  experiments-037.tar.gz' | sha256sum -c -
+tar xzf experiments-037.tar.gz
+(cd experiments-037 && python3 reproduce.py verify && python3 reproduce.py setup)
+cp -r cross first breadth next experiments-037/
+(cd experiments-037 && REPORT_PORTABLE=1 bash next/replay.sh)
+```
+
+The native check uses OCaml 5.4.1 and Dune 3.25.0. The patch recreates the measured library source from the public release.
+
+```sh
+git clone https://github.com/Adapton/adapton-ml.git native
+git -C native checkout --detach ee1293858837656bde325ab257cb5fb946f8b072
+git -C native apply ../native.patch
+(cd native && dune build src/adapton.cmxa)
+bash next/root.sh native | diff -u next/root.csv -
+```

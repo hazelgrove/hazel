@@ -1,0 +1,38 @@
+# Only generated, flat, nonrecursive binding chains.
+patch('if(y)return r(y[1][2],aV,aT);','''if(y){
+ const saved=y[1];
+ if(globalThis.__end37&&saved.prev37&&XD(saved.prev37[0],aV)&&XD(saved.prev37[1],aT)){
+    globalThis.__gap37.push(['prefix37',0,aT.length-1,0]);return saved.prev37[2]
+ }
+ const answer=r(saved[2],aV,aT);
+ if(globalThis.__end37)saved.prev37=[aV,aT,answer];
+ return answer
+}''')
+patch('bVQ[1]];return o[1]})}if(bb)', '''bVQ[1]];if(globalThis.__end37)bVQ[1][1].prev37=[aV,aT,o[1]];return o[1]})}if(bb)''')
+if os.environ['SHAPES'].startswith('rename'):
+    patch('if(c && memo37[c]){','if(false){')
+    patch('if(old37.binding[6][2][1][1][1]!==keyName37)throw Error("changed spelling");','')
+    patch('var cell=node&&node.get(key);','''var cell=node&&node.get(key);
+  if(cell)frame.refs.add(cell);''')
+    patch('deps:new Map(),other:0','deps:new Map(),refs:new Set(),other:0')
+    patch('handles37=[],site37=f,updates37=new Map()', '''handles37=[],site37=f,updates37=new Map(),uses37=new Map(),readers37=[]''')
+    patch('roots37[c]=insert37(', '''if(readers37[c])for(let target of readers37[c])uses37.set(target,uses37.get(target)-1);
+ readers37[c]=frame37.refs;
+ for(let target of readers37[c])uses37.set(target,(uses37.get(target)||0)+1);
+ roots37[c]=insert37(''')
+    patch('D(0);return o[1]', '''D(0);globalThis.__gap37.push(['uses37',0,uses37.get(handles37[0])||0,uses37.get(handles37[1])||0]);return o[1]''')
+    # DefStatics lists unused top-level binders by id, with no duplicate
+    # unused payload on the pattern item. Transfer only singleton unused.
+    patch('if(globalThis.__audit37 && globalThis.__lane37){','''if(globalThis.__lane37===1&&globalThis.__mode37){
+      var copied37=val.slice(),converted37=0;
+      for(var ids=val[5];ids;ids=ids[2]){
+        var found=bi(ids[1],copied37[3]);
+        if(!found||found[1][0]!==2)continue;
+        var binding=found[1][1],warn=binding[12];
+        if(!warn||warn[2]||warn[1][0]!==0)continue;
+        var item=binding.slice();item[12]=0;
+        copied37[3]=L(eD,ids[1],[2,item],copied37[3]);converted37++
+      }
+      val=copied37;globalThis.__gap37.push(['unused37',0,converted37,0])
+  }
+  if(globalThis.__audit37 && globalThis.__lane37){''')
