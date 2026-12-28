@@ -37,6 +37,8 @@ The specialized generators keep inputs or relationships that these laws need.
   `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
 - `Test_Statics_ElabTypes` reads the type from the elaborated term for an
   exact comparison. The general elaboration law checks consistency.
+- `Test_Statics_Binders` draws one binder with several types, and compares the
+  plain `let`, the recursive one and the `fix` that it makes.
 
 ## How to Run Tests
 
@@ -90,8 +92,9 @@ when you need to filter tests by group or number:
 ### 3. Running in Parallel
 
 The full and quick suites are split between Node.js processes, each running
-every Nth test case. Only a summary and the logs of failing shards are printed;
-each run keeps all its logs in a directory under `_build/haz3ltest-shards/`.
+every Nth test case. Only a summary, the logs of failing shards and the names of
+all failed tests are printed; each run keeps all its logs in a directory under
+`_build/haz3ltest-shards/`.
 Alcotest numbers the cases of each shard separately, so to rerun a failure use
 the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
 `QCHECK_LONG`, `QCHECK_LONG_FACTOR` and `QCHECK_COUNT` in effect. With
