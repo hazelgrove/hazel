@@ -1536,21 +1536,26 @@ let ends_item = (p: Piece.t): bool =>
   | Projector(_) => false
   };
 
-/* The sort of the place after `before`, reversed, in something of sort `sort`:
-   next_sort of each, read only as far back as needed. */
-let rec sort_after = (sort: Sort.t, before: t): Sort.t =>
-  switch (before) {
-  | [] => sort
-  | [Tile(t), ...before] =>
-    switch (after_tile(~skip_labels=true, t)) {
-    | Some(sort) => sort
-    | None =>
-      let sort = sort_after(sort, before);
-      is_unmolded(t) ? after_unmolded(sort) : sort;
-    }
-  | [Grout(_) | Secondary(_) | Projector(_), ...before] =>
-    sort_after(sort, before)
+/* The sort of the place after `before`, reversed, in something of sort `sort`,
+   read only as far back as needed: every key asks. */
+let sort_after = (~skip_labels, sort: Sort.t, before: t): Sort.t => {
+  /* `crossed`: over a tile that no sort has a form for. No frame for each, as
+     there can be thousands. */
+  let rec go = (~crossed, before: t): Sort.t => {
+    let found = sort => crossed ? after_unmolded(sort) : sort;
+    switch (before) {
+    | [] => found(sort)
+    | [Tile(t), ...before] =>
+      switch (after_tile(~skip_labels, t)) {
+      | Some(sort) => found(sort)
+      | None => go(~crossed=crossed || is_unmolded(t), before)
+      }
+    | [Grout(_) | Secondary(_) | Projector(_), ...before] =>
+      go(~crossed, before)
+    };
   };
+  go(~crossed=false, before);
+};
 
 /* Those that come later in one form and open another: `test` */
 let can_continue_or_open: Token.t => bool = {
@@ -1942,7 +1947,7 @@ let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => 
         let (item_rev, before_rev) =
           List.split_while(pre_rev, ~f=p => !ends_item(p));
         let place: Form.Expansion.place = {
-          local: sort_after(s, before_rev),
+          local: sort_after(~skip_labels=true, s, before_rev),
           parent: s,
           in_case:
             lazy(

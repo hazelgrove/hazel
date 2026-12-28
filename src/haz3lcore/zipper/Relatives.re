@@ -62,26 +62,15 @@ let parent =
   |> Ancestors.parent
   |> Option.map(~f=p => Base.Tile(Ancestor.zip(l_sibs @ sel @ r_sibs, p)));
 
-/* The sort at the current insertion point: see Segment.after_tile. */
+/* The sort at the current insertion point */
 let sort =
     (~root, ~skip_labels=false, { siblings: (pre, _), ancestors }: t)
-    : Sort.t => {
-  /* Read only as far back as needed at a keystroke. `crossed`: over a tile
-     that no sort has a form for. */
-  let rec go = (~crossed, before: Segment.t): Sort.t => {
-    let found = sort => crossed ? Segment.after_unmolded(sort) : sort;
-    switch (before) {
-    | [Tile(t), ...rest] =>
-      switch (Segment.after_tile(~skip_labels, t)) {
-      | Some(sort) => found(sort)
-      | None => go(~crossed=crossed || Segment.is_unmolded(t), rest)
-      }
-    | [Grout(_) | Secondary(_) | Projector(_), ...rest] => go(~crossed, rest)
-    | [] => found(Ancestors.sort(root, ancestors))
-    };
-  };
-  go(~crossed=false, List.rev(pre));
-};
+    : Sort.t =>
+  Segment.sort_after(
+    ~skip_labels,
+    Ancestors.sort(root, ancestors),
+    List.rev(pre),
+  );
 
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),
