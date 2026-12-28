@@ -1845,6 +1845,8 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
     (Exp, "(1", [select, Put_down]),
     (Exp, "1)", [point(0, 1), select, Put_down]),
     (Exp, "f(1", [select, Put_down]),
+    (Exp, "if true else 1", [point(0, 7), Put_down]),
+    (Exp, "if (1)else 1", [point(0, 6), Put_down]),
     /* DeepReassociate keeps the outer let complete as the inner
        one is typed. Both close when the i goes before the n. */
     (
@@ -2025,7 +2027,14 @@ let action_sequence = ((root, text, actions)) => {
       let code = Zipper.MapPiece.go(mark_probed_holes(code), code);
       let (text, read, code) =
         with_fold_as_operand(~root, printed(code), code);
-      if (finished_as_printed(~root, text, read)) {
+      let read_r = reading(~root, read);
+      if (String.equal(text, read_r.text)
+          && (
+            Reading.is_finished(read_r)
+            || Reading.is_finished(
+                 reading(~root, Zipper.unselect_and_zip(code)),
+               )
+          )) {
         /* A comment or line break may lie on either side of the same hole.
            The text already fixes the layout, so compare the code it surrounds. */
         let pieces = Test_Editing.without_secondary;
@@ -2036,7 +2045,14 @@ let action_sequence = ((root, text, actions)) => {
             Action.show(a),
             text,
           );
-        Option.iter(difference(~root, ~pieces, text, read, code), ~f=fail);
+        /* The text can still be unfinished when a held form is complete,
+           as in `fun1.2->[]` after deleting the blank. In that case
+           check the second law about what the form can keep. */
+        switch (against_whole(~root, ~pieces, text, read, code)) {
+        | Otherwise(what) => fail(what)
+        | Alike
+        | Hysteresis => ()
+        };
       };
     };
     z;
