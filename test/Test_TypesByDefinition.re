@@ -350,6 +350,53 @@ let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
   );
 };
 
+/* A definition's program record is built by statics. It stays the
+   same object even if the info around it needs a new context. */
+let analysis = (id, m) =>
+  Option.value_exn(Statics.Map.lookup_exp(id, m)).program;
+
+let reused = (before: CachedStatics.t, after: CachedStatics.t, id) =>
+  phys_equal(analysis(id, before.info_map), analysis(id, after.info_map));
+
+/* The changed x is checked. Only a type change invalidates f. Neither
+   edit invalidates y, whose new context still has to mention both. */
+let dependency = (same_type, before: CachedStatics.t, after: CachedStatics.t) => {
+  let (x, f, y) =
+    switch (after.term.term) {
+    | Let(_, x, { term: Let(_, f, { term: Let(_, y, _), _ }), _ }) => (
+        Exp.rep_id(x),
+        Exp.rep_id(f),
+        Exp.rep_id(y),
+      )
+    | _ => fail("expected x, f and y")
+    };
+  let kept = reused(before, after);
+  let (fresh, _) = whole_check(~probe_ids=Id.Map.empty, after.term);
+  check(
+    bool,
+    "an independent check builds its own y",
+    false,
+    phys_equal(analysis(y, before.info_map), analysis(y, fresh)),
+  );
+  check(bool, "recheck x", false, kept(x));
+  check(bool, "keep f exactly when x keeps its type", same_type, kept(f));
+  check(bool, "keep y in either case", true, kept(y));
+  check(
+    bool,
+    "only changing x's type gives an error",
+    same_type,
+    List.is_empty(after.error_ids),
+  );
+};
+
+let changing_x = same_type =>
+  example(
+    "let x = 1 in let f = fun n -> n + x in let y = 3 in f(y)",
+    "1",
+    same_type ? "2" : "true",
+    dependency(same_type),
+  );
+
 /* Editing a use below an unchanged type declaration keeps its analysis. */
 let kept_declaration = (before: CachedStatics.t, after: CachedStatics.t) => {
   let id =
@@ -694,6 +741,93 @@ let law =
     agrees_after_edits,
   );
 
+/* Draw a suffix and a name that can already occur in it. The type
+   scopes generator can share a type at several sites. These are
+   different source occurrences, so give each its own annotation. */
+let suffix = {
+  open QCheck.Gen;
+  module Alpha = Test_Statics_AlphaRenaming;
+  module Mentions = Test_UnusedWarnings.Mentions;
+  module Labels = Test_LabeledLiteral;
+  module Modules = Test_Evaluator_ModuleLaws;
+  oneof([
+    map(e => ("free", Alpha.term(Left, e)), Alpha.program(~closed=false)),
+    map(
+      e =>
+        (
+          TypeScopes.free,
+          Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), e),
+        ),
+      TypeScopes.gen_program(~copies=false),
+    ),
+    map(
+      (p: Mentions.program) => ("A", AtOnce.exp(p.text)),
+      Mentions.program,
+    ),
+    map(l => ("y", AtOnce.exp(Labels.print(l))), Labels.literal),
+    map(m => ("x", AtOnce.exp(Modules.program_of(m))), Modules.gen_drawn),
+  ]);
+};
+
+let scopes = (~short) => {
+  let body =
+    short
+      ? QCheck.Gen.map(
+          b => ("x", IdTagged.FreshGrammar.Exp.bool(b)),
+          QCheck.Gen.bool,
+        )
+      : suffix;
+  QCheck.make(
+    ~print=
+      ((is_type, (name, e))) =>
+        (is_type ? "type " : "let ")
+        ++ name
+        ++ " above "
+        ++ QCheck_Util.show_core_exp(e),
+    QCheck.Gen.pair(QCheck.Gen.bool, body),
+  );
+};
+
+/* Inserting or deleting a binder changes the paths and contexts below.
+   The untouched independent definition must still keep its analysis. */
+let keeps_independent = ((is_type, (name, body))) => {
+  module G = IdTagged.FreshGrammar;
+  let d = G.Exp.int(0);
+  let base = G.Exp.let_(G.Pat.var("spare"), d, body);
+  let inserted =
+    is_type
+      ? G.Exp.ty_alias(G.TPat.var(name), G.Typ.int(), base)
+      : G.Exp.let_(G.Pat.var(name), G.Exp.bool(true), base);
+  let run = (previous, term) => {
+    let st =
+      CachedStatics.init_from_term(
+        ~previous,
+        ~settings,
+        ~is_dynamic_term=false,
+        term,
+      );
+    compare_walk(~previous, ~probe_ids=Id.Map.empty, st);
+    st;
+  };
+  let a = run(CachedStatics.empty, base);
+  let b = run(a, inserted);
+  let c = run(b, base);
+  let id = Exp.rep_id(d);
+  IncrementalCheck.require("insert keeps spare", reused(a, b, id));
+  IncrementalCheck.require("delete keeps spare", reused(b, c, id));
+  true;
+};
+
+let context_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=300,
+    ~slow_cases=scopes(~short=false),
+    "an independent definition survives changing scope with the whole answer intact",
+    scopes(~short=true),
+    keeps_independent,
+  );
+
 /* Which of two declarations a path starts at is a matter of their order,
    and neither changes. */
 let reordered = (program, ()) => {
@@ -968,15 +1102,11 @@ let tests = (
         ()
       ),
     ),
+    test_case("same type keeps f and y", `Quick, changing_x(true)),
     test_case(
-      "a kept function",
+      "new type invalidates f but keeps y",
       `Quick,
-      example(
-        "let x = 1 in let f = fun n -> n + x in f(3)",
-        "1",
-        "2",
-        shared,
-      ),
+      changing_x(false),
     ),
     test_case(
       "a type and a module of one name change places",
@@ -1055,5 +1185,6 @@ let tests = (
         replacement(r),
       )
     )
-  @ law,
+  @ law
+  @ context_law,
 );
