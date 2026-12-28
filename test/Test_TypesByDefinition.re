@@ -7,6 +7,10 @@ open Poly;
 let settings = CoreSettings.on;
 let ctx = Builtins.ctx_init(Some(Int));
 
+/* Even a replay of an old program must get a fresh answer. */
+let whole_check = (~probe_ids, term) =>
+  Statics.mk_uncached(~ana=Statics.syn, ~probe_ids, ctx, term);
+
 /* Enter through the text loader. Building the AST directly would
    miss stack overflows in conversion, completion and item assembly. */
 let long = members => {
@@ -31,7 +35,7 @@ let long = members => {
       ~stitch=Fn.id,
       z,
     );
-  let (whole, _) = Statics.mk(settings, ctx, st.term);
+  let (whole, _) = whole_check(~probe_ids=Id.Map.empty, st.term);
   check(int, "no errors", 0, List.length(st.error_ids));
   check(int, "all infos", Id.Map.length(whole), Id.Map.length(st.info_map));
   check(bool, "all bindings", true, Id.Map.length(st.info_map) >= 12001);
@@ -251,7 +255,12 @@ let compare_contents =
    when an alias is first expanded in a different scope. Only that
    name may change, never the tag on a binder or any of its uses. */
 let compare_walk = (~previous, ~probe_ids, current: CachedStatics.t) => {
-  let (whole, elab) = Statics.mk(~probe_ids, settings, ctx, current.term);
+  let (whole, elab) = whole_check(~probe_ids, current.term);
+  IncrementalCheck.require(
+    "a completed check with an info at the root",
+    !current.check_failed && !CachedStatics.outdated(current)
+    && Id.Map.mem(current.info_map, Exp.rep_id(current.term)),
+  );
   probes_agree(~probe_ids, whole, current);
   IncrementalCheck.require(
     "same error ids",
@@ -289,6 +298,7 @@ let step = (~root, previous, z) => {
       ~stitch=Fn.id,
       z,
     );
+  IncrementalCheck.require("the editor kept a walk", Option.is_some(st.definitions));
   reads_current_source(~root, z, st);
   compare_walk(
     ~previous,
