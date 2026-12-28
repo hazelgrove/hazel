@@ -77,10 +77,27 @@ let probes_agree = (~probe_ids, whole, st: CachedStatics.t) => {
   );
 };
 
+/* Freshening a copied type can substitute a temporary variable for a
+   written one (Typ.under_binder). Two different source ids never agree. */
+let same_bound_use = ((x, ids), (y, other)) => {
+  let replaced =
+      (name: Sexplib.Sexp.t, tags: Sexplib.Sexp.t, original: Sexplib.Sexp.t) =>
+    switch (name, tags, original) {
+    | (
+        List([Atom("Renamed"), a, _]),
+        List([id]),
+        List([Atom("Written"), b]),
+      ) =>
+      a == b && id == Id.sexp_of_t(Id.invalid)
+    | _ => false
+    };
+  ids == other || replaced(x, ids, y) || replaced(y, other, x);
+};
+
 /* Check every field, including contexts, rather than projecting marks to
    their names. Elaboration can mint new ids on each run. Pair these by
    first occurrence, keeping source ids and the temporary id except
-   on bound type variables. Only serialize when plain equality does
+   on freshened bound uses. Only serialize when plain equality does
    not settle the question. */
 let compare_walk = (~probe_ids, current: CachedStatics.t) => {
   let (whole, elab) = Statics.mk(~probe_ids, settings, ctx, current.term);
@@ -94,6 +111,7 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
      belongs to an implicit binder. Never rename a reference to it. */
   let fixed = id => Id.Set.mem(source^, id) || Id.Map.mem(whole, id);
   let normalize = () => {
+    let uses = ref([]);
     let names = ref(Id.Map.empty);
     let rec go = (bound, s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
       switch (s) {
@@ -123,11 +141,13 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
           body,
           ...args,
         ]) =>
-        let vars = TPat.tyvars_of(TPat.t_of_sexp(tp));
+        let pattern = TPat.t_of_sexp(tp);
+        let vars = TPat.tyvars_of(pattern);
         let inside = List.map(vars, ~f=TyVar.sexp_of_t) @ bound;
         List([
           form,
-          go(inside, tp),
+          /* Renaming preserves the binder's own annotation. */
+          go([], TPat.sexp_of_t(TPat.to_written(pattern))),
           go(inside, body),
           ...List.map(args, ~f=go(bound)),
         ]);
@@ -136,29 +156,34 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
             List([Atom("term"), List([Atom("Var"), x])]),
             List([
               Atom("annotation"),
-              List([List([Atom("ids"), _]), ...tags]),
+              List([List([Atom("ids"), ids]), ...tags]),
             ]),
           ] as xs,
         ) =>
         switch (List.findi(bound, ~f=(_, name) => name == x)) {
         | Some((i, _)) =>
+          uses := [(x, go(bound, ids)), ...uses^];
           List([
             Atom("bound"),
             Atom(Int.to_string(i)),
             go(bound, List(tags)),
-          ])
+          ]);
         | None => List(List.map(xs, ~f=go(bound)))
         }
       | List(xs) => List(List.map(xs, ~f=go(bound)))
       };
-    go([]);
+    value => {
+      uses := [];
+      let result = go([], value);
+      (result, uses^);
+    };
   };
   let left = normalize();
   let right = normalize();
   let same = (what, sexp, a, b) =>
     if (Poly.compare(a, b) != 0) {
-      let x = left(sexp(a));
-      let y = right(sexp(b));
+      let (x, xs) = left(sexp(a));
+      let (y, ys) = right(sexp(b));
       let rec why = (x: Sexplib.Sexp.t, y: Sexplib.Sexp.t) =>
         switch (x, y) {
         | (List(xs), List(ys)) when List.length(xs) == List.length(ys) =>
@@ -171,6 +196,9 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
         };
       if (x != y) {
         failwith(what ++ " differs: " ++ why(x, y));
+      };
+      if (!List.equal(same_bound_use, xs, ys)) {
+        failwith(what ++ " differs in bound type variable ids");
       };
     };
   same("elaboration", Exp.sexp_of_t, elab, current.elaborated);
