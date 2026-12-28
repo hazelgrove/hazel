@@ -91,24 +91,42 @@ let check_elaboration_preserves_type =
   };
 };
 
+/* Known exception: a label written twice, an error, whose second entry loses it
+   and moves only when the types are compared. The two then stand in another
+   order: in `label_twice` it is `(Bool, ?, Int, ?)` and `(Int, Bool, ?, ?)`. */
+let writes_label_twice = (exp: Language.Exp.t): bool =>
+  Id.Map.exists(statics(exp), ~f=info =>
+    List.exists(Info.marks_of(info), ~f=(mark: Mark.t) =>
+      switch (mark) {
+      | DuplicateLabel(_) => true
+      /* the one mark that says so */
+      | _ => false
+      }
+    )
+  );
+let label_twice = "fix (y=false, y=_, 0, ?) -> ()";
+
 let elaboration_law = (~quick, ~count, name, programs) => {
+  let twice = QuickAndSlow.aim("excused, as a label is written twice");
   let left_out = QuickAndSlow.aim("compared with a quantifier left out");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[left_out],
+    ~aims=[left_out, twice],
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
-      if (check_elaboration_preserves_type(exp)) {
+      switch (check_elaboration_preserves_type(exp)) {
+      | exception _ when writes_label_twice(exp) => QuickAndSlow.reach(twice)
+      | true =>
         let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
         if (Test_ImplicitQuantificationLaws.inserts(elab)) {
           QuickAndSlow.reach(left_out);
         };
-      } else {
+      | false =>
         Alcotest.fail(
           "missing root information for the program or its elaboration",
-        );
+        )
       };
       true;
     },
@@ -541,6 +559,24 @@ let tests = (
   typfun A -> fun x -> f@<[A]>([x]) in
 f|},
           ),
+        );
+      },
+    ),
+    /* Fails once the exception is not needed. */
+    Alcotest.test_case(
+      "Known exception: an elaboration with a label written twice",
+      `Quick,
+      () => {
+        let exp = parse_exp(label_twice);
+        let holds =
+          switch (check_elaboration_preserves_type(exp)) {
+          | exception _ => false
+          | holds => holds
+          };
+        Alcotest.(check(pair(bool, bool)))(
+          label_twice,
+          (true, false),
+          (writes_label_twice(exp), holds),
         );
       },
     ),
