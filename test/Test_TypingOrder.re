@@ -3548,8 +3548,6 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["type t = {let", " x : Int} in a"], [2, 1]),
   /* A letter typed into `()`, with another `)` after it. */
   entered_case(["(i", "n (x", ") a)"], [3, 2, 1]),
-  /* A number goes on over dots, and a name over `^`, in a file too (2888/F71). */
-  entered_case(~speed=`Quick, ["1.2", ".3"], [1, 2]),
   /* What the fast parser reads otherwise. */
   entered_case(~entry=Pasted, ["of_alfa_exp ", "a end"], [2, 1]),
   /* And a word that is a derivation's keyword. */
@@ -3671,6 +3669,23 @@ let reads_as_typed = text => {
     };
   check("loaded", file)
   && check("pasted", enter(Pasted, Zipper.init(), text));
+};
+
+/* Whether the decoration is on the number, beside it, or around the whole
+   expression, it must not hide a token boundary from the file reader. */
+let decorated_numbers = {
+  open QCheck.Gen;
+  let* number = oneof_list(["1.2.3", "1..2", "1.2.a", "_.1", "1.2"]);
+  let* trigger = oneof_list(["^^probe", "^^statics", "^^fold"]);
+  let* n = int_range(2, 5);
+  let* at = int_bound(n - 1);
+  let* decorated = int_bound(n);
+  let+ (l, r) = oneof_list([("(", ")"), ("[", "]")]);
+  let wrap = (i, text) =>
+    i == decorated ? trigger ++ "(" ++ text ++ ")" : text;
+  let entries =
+    List.init(n, ~f=i => wrap(i, i == at ? number : Int.to_string(i)));
+  wrap(n, l ++ String.concat(~sep=", ", entries) ++ r);
 };
 
 let annotated_child = {
@@ -5985,6 +6000,22 @@ let tests = [
             );
           },
         )
+      )
+    @ List.map(["1.2.3", "(1.2.3, ^^probe(4))", "^^fold(1.2.3)"], ~f=text =>
+        Alcotest.test_case("load and paste " ++ text, `Quick, () =>
+          Alcotest.(check(bool))(
+            "reads as typed",
+            true,
+            reads_as_typed(text),
+          )
+        )
+      )
+    @ QuickAndSlow.law(
+        ~quick=6,
+        ~count=120,
+        "a decoration anywhere preserves the tokens on load and paste",
+        QCheck.make(~print=Fn.id, decorated_numbers),
+        reads_as_typed,
       )
     @ [every_operator_after_a_type]
     @ in_any_order

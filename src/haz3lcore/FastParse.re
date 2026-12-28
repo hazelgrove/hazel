@@ -190,12 +190,13 @@ let weave =
     | (None, None)
     | (Some(_), Some(_)) => String.equal(src, printed)
     };
-  /* Check the source boundary before the weave hides it inside a projection
+  let in_projector = ref(false);
+  /* Check the source boundary before the weave hides it inside a projector
      or removes a probe. A trigger itself separates its argument from its
      neighbours, even in `in^^probe(x)`. A fused spelling like [] goes through
      expect just once, so there is no boundary inside it. */
   let check_boundary = (t: tok) =>
-    if (loading
+    if ((loading || in_projector^)
         && idx^ > 0
         && String.is_empty(t.gap)
         && SpaceNormalize.joins(toks[idx^ - 1].text, t.text)
@@ -304,7 +305,6 @@ let weave =
      (1 : A + B) and (a:A ... b). Paste settles children later, but neither
      pass goes inside a projector once it has been materialized. */
   let annotation = ref(`Absent);
-  let in_projector = ref(false);
   let operator = () =>
     if (annotation^ == `Seen) {
       annotation := `Ambiguous;
