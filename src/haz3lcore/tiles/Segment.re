@@ -477,7 +477,10 @@ and remold_after_tile = (s: Sort.t, acc: t, t: Tile.t, tl: t): t => {
   let r = snd(Tile.nibs(t));
   let acc = [Piece.Tile(t), ...acc];
   if (!Tile.has_end(Right, t)) {
-    remold_onto(acc, r.shape, tl, r.sort);
+    switch (s, r.sort) {
+    | (Mod | Sig, TPat) => remold_tpat(~item=s, acc, r.shape, tl)
+    | _ => remold_onto(acc, r.shape, tl, r.sort)
+    };
   } else {
     let (acc, shape, rest) =
       switch (r.shape) {
@@ -752,15 +755,19 @@ and remold_pat = (acc: t, shape, seg: t): t =>
       }
     }
   }
-and remold_tpat = (acc: t, shape, seg: t): t =>
+and remold_tpat = (~item=Sort.TPat, acc: t, shape, seg: t): t =>
   switch (seg) {
   | [] => acc
   | [hd, ...tl] =>
     switch (hd) {
     | Secondary(_)
-    | Grout(_) => remold_tpat([hd, ...acc], shape, tl)
+    | Grout(_) => remold_tpat(~item, [hd, ...acc], shape, tl)
     | Projector(p) =>
-      remold_tpat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+      remold_tpat(~item, [hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
+    /* A semicolon ends even a type member whose definition is missing.
+       Inside a nested opener, the enclosing item is out of reach. */
+    | Tile(t) when !Sort.equal(item, TPat) && Tile.is_semi(t) =>
+      remold_onto(acc, shape, seg, item)
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
       | None => remold_after_tile(TPat, acc, remold_stray(shape, t), tl)
@@ -771,8 +778,9 @@ and remold_tpat = (acc: t, shape, seg: t): t =>
         | (_, { shape, sort: Typ }) =>
           let (acc, shape, rest) =
             remold_typ_uni([Tile(t), ...acc], shape, tl, [Sort.TPat]);
-          remold_tpat(acc, shape, rest);
-        | _ => remold_tpat([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+          remold_tpat(~item, acc, shape, rest);
+        | _ =>
+          remold_tpat(~item, [Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
       }
     }

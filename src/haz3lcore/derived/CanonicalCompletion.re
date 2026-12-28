@@ -1956,7 +1956,9 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
    following item as its own (even the word module as a type name).
    Remold each run at its own sort before completion regrouts it. */
 let item_lines = (~only_tile, sort, seg: Segment.t) => {
-  let first = module_items(~only_tile, ~sort, ~after_gap=false);
+  let first = seg =>
+    Sort.equal(sort, Mod)
+      ? module_items(~only_tile, ~sort, ~after_gap=false, seg) : seg;
   if (!List.exists(seg, ~f=Piece.is_grout)) {
     first(seg);
   } else {

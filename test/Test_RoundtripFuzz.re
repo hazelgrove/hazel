@@ -1607,6 +1607,12 @@ let kept_promises =
       ": u t(()+)",
       ": u poly -> (+ A + a) Int",
       "? ? : ? f @< Int",
+      /* An abstract member ends at the next item. A nested expression
+         inside the same braces still reads its own semicolons. */
+      "1:{type T;let x:T}",
+      "1:{type T;module N:S}",
+      "1:{x,(y;let z}",
+      "1:{x,(y;module N}",
       "type t = ? { let x : a }",
       "{ let x = 1 y }",
       "{ let ( x = test 1 end x.a",
