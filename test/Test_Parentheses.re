@@ -518,6 +518,15 @@ let examples = [
     "module M:(rec a -> a):B = N in M",
   ),
   ("{ module M : T(Int) = N }", "{ module M:T(Int) = N }"),
+  /* A further ascription ends the preceding one, also in a signature. */
+  (
+    "type t = { module M : A : (abs a -> A) : A } in x",
+    "type t = { module M:A:(abs a -> A):A } in x",
+  ),
+  (
+    "type t = { module M : A : (A + A) : (rec a -> (+ A)) } in x",
+    "type t = { module M:A:(A + A):rec a -> (+ A) } in x",
+  ),
   (
     "type t = { let f : (A -> B); module M : N.T } in 1",
     "type t = { let f:A -> B; module M:N.T } in 1",

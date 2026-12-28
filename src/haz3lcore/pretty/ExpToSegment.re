@@ -2204,11 +2204,6 @@ and parenthesize_sig_item =
       item: Sig.t,
     )
     : Sig.t => {
-  /* The type of a `let` or a `module`: what the item says, not one that
-     elaboration added. It ends where the item does, as that of a `type`. */
-  let item_typ = t =>
-    parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
-    |> paren_item_typ(~parenthesization);
   switch (item.term) {
   /* No delimiter ends the pattern, and grout between signature items
      separates them, so a pattern at grout level or looser takes
@@ -2235,23 +2230,21 @@ and parenthesize_sig_item =
       term: (SigLet(p): Sig.term),
     };
   | SigModule(mp) =>
-    let parenthesize_mpat =
-      parenthesize_mpat(~parenthesization, ~show_filters, ~show_ascriptions);
-    let mp: MPat.t =
-      switch (mp.term) {
-      | Asc(named, t) => {
-          ...mp,
-          term: Asc(parenthesize_mpat(named), item_typ(t)),
-        }
-      /* no other binder ends in a type */
-      | _ => parenthesize_mpat(mp)
-      };
+    let mp =
+      parenthesize_mpat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        mp,
+      );
     {
       ...item,
       term: (SigModule(mp): Sig.term),
     };
   | SigType(tp, t) =>
-    let t = item_typ(t);
+    let t =
+      parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
+      |> paren_item_typ(~parenthesization);
     {
       ...item,
       term: (
