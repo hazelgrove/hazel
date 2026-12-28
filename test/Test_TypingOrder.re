@@ -4606,8 +4606,15 @@ let probe_edit = {
              : n > 1 && String.mem("([{", target.[0])
                  ? [(1, replace(String.prefix(target, 1)))] : [],
       ];
-  let+ (i, actions) = oneof_list(choices);
-  (prefix, target, i, actions);
+  /* A bracket can touch a keyword. Pin the group, then edit inside it
+     so that the saved trigger still touches the keyword. */
+  let* (i, actions) = oneof_list(choices);
+  let* keyword =
+    oneof_list(["let x=1 in", "if(true)then", "if false then 0 else"]);
+  oneof_weighted([
+    (3, pure((prefix, target, i, actions))),
+    (1, pure((keyword, "(" ++ atom ++ ")", 1, keys("a")))),
+  ]);
 };
 
 /* Exactly one live probe remains before the save and load comparison. */
@@ -4741,8 +4748,8 @@ let probe_files = [
     "let g = fun f : Int -> Int -> f(1) in g(fun x -> x)",
   ),
   ("let ^^probe(a=x, b=y) = 1 in 2", "let a=x, b=y = 1 in 2"),
-  ("let x = 1 in^^probe(x + 1)", "let x = 1 in^^probe(x + 1)"),
-  ("if^^probe(a && b)then 1 else 2", "if^^probe(a && b)then 1 else 2"),
+  ("let x = 1 in^^probe(x + 1)", "let x = 1 inx + 1"),
+  ("if^^probe(a && b)then 1 else 2", "ifa && bthen 1 else 2"),
   ("-^^probe(1 + 2)", "-1 + 2"),
   ("let a = 1 in (a) * ^^probe(a + a)", "let a = 1 in (a) * a + a"),
   ("^^fold(^^probe(1 + 2))", "^^fold(1 + 2)"),
@@ -5445,16 +5452,13 @@ let tests = [
           );
         },
       ),
-      /* A space after the keyword lets the trigger stand on its own. */
+      /* A pasted trigger delimits its argument even beside a keyword. */
       Alcotest.test_case("paste a probe beside a keyword", `Quick, () =>
         List.iter(
           [
-            ("let x = 1 in^^probe(x + 1)", "let x = 1 in^^probe(x + 1)"),
+            ("let x = 1 in^^probe(x + 1)", "let x = 1 in(x + 1)"),
             ("let x = 1 in ^^probe(x + 1)", "let x = 1 in (x + 1)"),
-            (
-              "if^^probe(a && b)then 1 else 2",
-              "if^^probe(a && b)then 1 else 2",
-            ),
+            ("if^^probe(a && b)then 1 else 2", "if(a && b)then 1 else 2"),
             ("if ^^probe(a && b)then 1 else 2", "if (a && b)then 1 else 2"),
           ],
           ~f=((text, expected)) => {
