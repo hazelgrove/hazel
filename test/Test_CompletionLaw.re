@@ -8,18 +8,26 @@ open Poly;
 
 let segment = z => Zipper.clear_buffer(z) |> Zipper.unselect_and_zip;
 
-/* Keep comments, strings and the source of folded code. Empty brackets
-   can become a single token when the second bracket arrives. */
+let unindent = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+
+/* A comment's continuation rows move with its opening #. Ignore only
+   their indentation. Strings and quoted labels keep every space.
+   Empty brackets can become one token when the second bracket arrives. */
 let source_words = seg =>
   Test_CompletionScoreboard.tokens_with_ids(
     ~include_comments_and_projectors=true,
     seg,
   )
   |> List.concat_map(~f=((id, t) as source) =>
-       Token.is_empty_tuple(t)
-       || Token.is_empty_list(t)
-       || Token.is_empty_module(t)
-         ? List.map(Token.to_list(t), ~f=c => (id, c)) : [source]
+       if (Token.is_comment(t)) {
+         [(id, unindent(t))];
+       } else if (Token.is_empty_tuple(t)
+                  || Token.is_empty_list(t)
+                  || Token.is_empty_module(t)) {
+         List.map(Token.to_list(t), ~f=c => (id, c));
+       } else {
+         [source];
+       }
      );
 
 let words = seg => List.map(source_words(seg), ~f=snd);
@@ -58,16 +66,16 @@ let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
    Compare the two sides at the same source offset after removing
    indentation. Keep the separate token check for spaces in literals. */
 let insert_at = (key, before: Field.t, offered, after) => {
-  let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
-  let i = String.length(flush(String.prefix(before.text, before.focus)));
-  let old = flush(before.text);
-  let actual = flush(after);
+  let i = String.length(unindent(String.prefix(before.text, before.focus)));
+  let old = unindent(before.text);
+  let actual = unindent(after);
   let n = String.length(actual) - String.length(old);
   let unpad = String.strip(~drop=Char.equal(' '));
   if (n < 0
       || !String.is_prefix(actual, ~prefix=String.prefix(old, i))
       || !String.is_suffix(actual, ~suffix=String.drop_prefix(old, i))
-      || unpad(String.sub(actual, ~pos=i, ~len=n)) != unpad(flush(offered))) {
+      || unpad(String.sub(actual, ~pos=i, ~len=n))
+      != unpad(unindent(offered))) {
     wrong(
       "offer",
       key,
@@ -417,12 +425,41 @@ let probe =
     },
   );
 
+let comment_indent =
+  Alcotest.test_case(
+    "Tab indents a multiline comment with its opening hash",
+    `Quick,
+    () => {
+      let delete = Edit(Destruct(Local(Right, ByChar)));
+      run(
+        ~attempt=_ => (),
+        ~observe=start(),
+        [
+          Edit(Paste("[\n\"#\ncase")),
+          click(Util.Point.mk(~row=2, ~col=3)),
+          delete,
+          delete,
+          shift(Local(Left, ByToken)),
+          Tab,
+        ],
+      );
+      let tokens = text =>
+        words(segment(Test_CompletionScoreboard.build(text)));
+      Alcotest.(check(list(string)))(
+        "keep the first row, internal and trailing spaces, and string indentation",
+        ["# a\nb  c \nd#", "\"x\n  y\""],
+        tokens("# a\n  b  c \n d# \"x\n  y\""),
+      );
+    },
+  );
+
 let tests = (
   "Completion Law",
   [
     projector,
     repeated_prefix,
     probe,
+    comment_indent,
     ...law(
          ~cases,
          ~start,
