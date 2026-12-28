@@ -197,16 +197,12 @@ let programs = [
 /* What is said today of a signature with `type T`. */
 let unread_signature = (~selects: bool) =>
   Unread(
-    ["Broken expression", "Can't shadow type Int"]
+    ["Broken expression"]
     @ (selects ? ["Label not found"] : [])
     @ [
-      "Parse failure",
       "Unexpected label next; no labels were expected",
       "Unexpected label read; no labels were expected",
       "Unexpected label start; no labels were expected",
-      "Variable next is not bound",
-      "Variable read is not bound",
-      "Variable start is not bound",
     ],
   );
 
@@ -280,7 +276,6 @@ let hidden_member =
     Unread([
       "Broken expression",
       "Unexpected label y; no labels were expected",
-      "Variable y is not bound",
     ]),
   );
 
@@ -1091,28 +1086,31 @@ let rec ty_text =
   | Named(name) => name
   | Implicit => "a -> a";
 
+/* With a space inside the braces the editor reads a hole. */
+let braced = items =>
+  switch (List.filter_opt(items)) {
+  | [] => "{}"
+  | items => "{ " ++ String.concat(~sep="; ", items) ++ " }"
+  };
+
 let rec signature_text = (members: list(member)): string => {
   let line = ({ keyword, name, typed }, ty) =>
     Some(keyword ++ " " ++ name ++ (typed ? " : " ++ ty : ""));
-  "{ "
-  ++ String.concat(
-       ~sep="; ",
-       List.filter_map(
-         members,
-         ~f=
-           fun
-           | Value(_, _, Too_many)
-           | Module(_, _, Too_many) => None
-           /* A `module` line quantifies nothing. */
-           | Value({ keyword: "module", _ } as l, Implicit, _) =>
-             line(l, "poly a -> " ++ ty_text(Implicit))
-           | Value(l, ty, _) => line(l, ty_text(ty))
-           | Type(name, ty, _) =>
-             Some("type " ++ name ++ " = " ++ ty_text(ty))
-           | Module(l, members, _) => line(l, signature_text(members)),
-       ),
-     )
-  ++ " }";
+  braced(
+    List.map(
+      members,
+      ~f=
+        fun
+        | Value(_, _, Too_many)
+        | Module(_, _, Too_many) => None
+        /* A `module` line quantifies nothing. */
+        | Value({ keyword: "module", _ } as l, Implicit, _) =>
+          line(l, "poly a -> " ++ ty_text(Implicit))
+        | Value(l, ty, _) => line(l, ty_text(ty))
+        | Type(name, ty, _) => Some("type " ++ name ++ " = " ++ ty_text(ty))
+        | Module(l, members, _) => line(l, signature_text(members)),
+    ),
+  );
 };
 
 /* The items in another order, drawn by the numbers: but the types stay in
@@ -1194,7 +1192,7 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
       }
     );
   let items = reorder(order, List.zip_exn(members, items));
-  "{ " ++ String.concat(~sep="; ", List.filter_opt(items)) ++ " }";
+  braced(items);
 };
 
 let gen_members: QCheck.Gen.t(list(member)) = {

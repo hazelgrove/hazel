@@ -170,6 +170,8 @@ Other useful QCheck env vars:
   `run_node.sh` sets it to 42 if it is unset, so local runs and CI's Full tests
   draw the same cases every time. Each process prints the seed when it starts.
 - `QCHECK_VERBOSE=1` — print each generated case.
+- `HAZEL_LAW_PART=i/n` — check only this part of a slow law's cases
+  (`QuickAndSlow.law`), so that `n` processes share what one would check.
 
 When the suite is split, both are printed to the shards' logs (see above), of
 which only failing ones are shown.
@@ -241,6 +243,30 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
+- `Test_TypingOrder.re` compares edits, changed words and out-of-order entry with
+  reading the same text whole, from left to right. There are two laws:
+  - A finished text is one program, whatever edits led there: its tokens, forms,
+    sorts, holes and term are those of the text. This has no exceptions. A text is
+    finished if every form has its delimiters, every delimiter its form, and any
+    two operands an operator between them, which a word is not: `a t b` is
+    unfinished.
+  - An unfinished program has *hysteresis*: what it is can depend on how it was
+    typed, as complete forms keep their delimiters until the text is finished. So
+    in `cas x | a => b end` the `=>` stays with its `|`, for the `e` to come back.
+    The other tokens are those of the text, and any edit that finishes the text
+    gives the program of the first law. The full run prints how often a form kept
+    its delimiters; `kept_partners` has examples.
+
+  What is folded counts as one operand, whose text joins nothing beside it.
+- `Test_TypingJudge.re` edits random programs in several steps (also cuts, wraps,
+  replaced selections and undo) and compares each finished text with what Menhir
+  reads. It also checks ids, values, and that accepting what completion offers
+  leaves the program that ran. `wrong_offers` and the examples beside it name the
+  faults it still lets by: strike one when its example fails.
+- A walk that loses text in `Test_RoundtripFuzz.re` must be one of its
+  `known_losses`, which have examples too.
+- Full tests use one fixed seed. `extended-tests.yml` runs the suite every night
+  on four new seeds, which it prints. Turn a failure it finds into an example.
 
 ## Performance Budgets
 
@@ -265,6 +291,9 @@ It holds steps and nodes for:
 It also holds the editor to no nodes, and no new statics, for a caret move and
 for a key pressed while statics waits, at 100 and at 400 bindings, with and
 without `probe_all`: work at every key that nothing needs.
+
+The editor budgets also bound tiles remolded per key independently of
+surrounding code size and pieces searched linearly in unfinished forms.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 

@@ -6252,14 +6252,13 @@ and rul_to_info_map =
       m: Map.t,
     )
     : (CoCtx.t, Any.t, Map.t) =>
-  /* NOTE: This function is only used for rules that are not properly positioned in cases.
-     Properly positioned rules would already have been removed in maketerm and became part
-     of case expressions, so we don't need to worry about them here. */
+  /* These are stranded rules. MakeTerm absorbs the others into Match. */
   switch (r.term) {
+  | Rules(scrut, []) =>
+    /* With no rule delimiters, only the scrutinee has syntax and an id.
+       A synthetic multihole here would have no representative. */
+    any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(scrut), m)
   | Rules(scrut, rules) =>
-    /* Treat rules not properly positioned in cases as multiholes.
-     * Properly positioned rules would already have been removed
-     * in maketerm and became part of case expressions */
     let tms =
       List.concat_map(rules, ~f=((p, e)) =>
         [Grammar.Pat(p), Grammar.Exp(e)]

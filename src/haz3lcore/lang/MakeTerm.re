@@ -1385,7 +1385,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
   | Bin(Exp(l), tiles, Typ(r)) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(TypeAsc)), []))], []) => ret(Asc(l, r))
-    | _ => ret(hole(tm))
+    | _ =>
+      /* The `|` of `a : b | c *`, after which a type still stands */
+      keep_unknown_op(tm);
+      ret(hole(tm));
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Exp(r)) =>
     /* A labeled entry is a singleton tuple until a comma absorbs it; the
@@ -1980,8 +1983,9 @@ and mod_term: unsorted => TermBase.Mod.term = {
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
     ret(ModType(tp, ty))
   /* Expression-level structures (binary ops, prefix, postfix) - wrap as ModExp */
-  /* A projection's right side is a label. */
-  | Bin(Exp(_), _, Exp(_) | Label(_)) as tm => ret(ModExp(exp(tm)))
+  /* A projection's right side and a labeled entry's left side are labels. */
+  | (Bin(Exp(_), _, Exp(_) | Label(_)) | Bin(Label(_), _, Exp(_))) as tm =>
+    ret(ModExp(exp(tm)))
   | Pre(_, Exp(_)) as tm => ret(ModExp(exp(tm)))
   | Post(Exp(_), _) as tm => ret(ModExp(exp(tm)))
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
@@ -2249,13 +2253,30 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
+  /* In a derivation, an operator that stands in for the rest of a delimiter
+     (the `-` of `->`) makes no term, only parts. A part without a form at its
+     sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
+     as (Segment.remold_stray): read as a pattern, nothing would be left. */
+  let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
+    switch (Aba.first_a(root), s) {
+    | (Tile(t), Drv(_))
+        when
+          Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
+          && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
+      Drv(Exp)
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => s
+    };
 
   switch (skel) {
   | Op(_) => Op(tiles)
   | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
   | Post(l, _) => Post(go_s(l_sort, l, level), tiles)
   | Bin(l, _, r) =>
-    Bin(go_s(l_sort, l, level), tiles, go_s(r_sort, r, level))
+    Bin(
+      go_s(operand_sort(l_sort, l), l, level),
+      tiles,
+      go_s(operand_sort(r_sort, r), r, level),
+    )
   };
 };
 
@@ -2462,9 +2483,7 @@ type completion_snapshot = {
 };
 
 let semantic_source = (z: Zipper.t): Segment.t =>
-  z
-  |> Zipper.clear_unparsed_buffer
-  |> Zipper.unselect_and_zip(~erase_buffer=true);
+  z |> Zipper.clear_buffer |> Zipper.unselect_and_zip;
 
 /* The semantic term depends on the caret-free source alone, so it is
    memoized on that segment: a caret move or a selection changes the zipper
@@ -2478,8 +2497,7 @@ let of_semantic_source =
   memo_by_size(
     ~is_large=(_, (is_large, _)) => is_large,
     (seg: Segment.t) => {
-      let result =
-        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      let result = CanonicalCompletion.for_make_term(seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
       /* complete_segment_deep rebuilds tiles even when nothing changed. Keeping
          the original seg when structurally equal preserves physical sharing
