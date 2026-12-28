@@ -687,6 +687,8 @@ let is_redundant = (map, p, expected) => {
   let actual =
     switch (arm.marks, Info.pat_constraint(arm)) {
     | ([Redundant], Hole(Some(p))) => p
+    /* Only the redundancy wrapper may be removed. Any other change
+       must remain visible to the comparison with the generated arm. */
     | (_, p) => p
     };
   if (!same(expected, actual)) {
