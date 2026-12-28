@@ -1620,6 +1620,30 @@ let tab_after_arrow =
     },
   );
 
+/* Deleting the suffix lands on the far side of the operand hole.
+   With no spaces in it the words on either side still touch. */
+let tab_after_gap =
+  Alcotest.test_case(
+    "Tab separates the closing word even across an empty hole", `Quick, () =>
+    List.iter(
+      ["test", "case", "of_jdmt", "proof_object"],
+      ~f=word => {
+        let typed = typed_in_order([word, "end "]);
+        let history = {
+          ...typed,
+          edits: typed.edits @ [Remove(Delete, [1])],
+        };
+        let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
+        Alcotest.(check(string))("after Delete", word, text_in(z));
+        Alcotest.(check(string))(
+          "after Tab",
+          word ++ " end",
+          text_in(accept(Tab, z)),
+        );
+      },
+    )
+  );
+
 /* After a wrap what was wrapped stays selected, and Tab types what is offered
    over it: `if a` in brackets becomes `(then )`. To be repaired; then this
    fails, and `accept` need not unselect. */
@@ -1828,6 +1852,7 @@ let tests = [
     @ List.map(~f=still_wrong, wrong_offers)
     @ [tab_after_arrow, typed_or_pasted("1.2...1.2")]
     @ [
+      tab_after_gap,
       tab_over_a_selection,
       id_in_use_twice,
       paste_inside_a_form,
