@@ -590,3 +590,113 @@ failed cast. The other 15 finish successfully.
 | L | F | D |
 |---|---|---|
 | `(true, 1, true)` | `(true, 1, true)` | `(true, 1, true)` |
+
+## What the outside casts do
+
+I replaced only the `~casts` callback at Statics.FixF by an empty list and
+replayed all four programs for every draw. The 120 changes all persist,
+down to the printed result. No L, F, P, root type or error set differs from
+the trial. There are **105** D differences from before, the original 80
+plus 25 others that the outside step had concealed.
+
+| D against before | Trial | Without outside casts |
+|---|---:|---:|
+| Same | 920 | 895 |
+| To wait | 35 | 35 |
+| From wait | 12 | 21 |
+| Success to failed cast | 26 | 26 |
+| Different failed casts | 6 | 21 |
+| Different successful values | 1 | 2 |
+
+I also changed the arguments of the outside calls from 1 to 0 for those
+105 D draws. This keeps the checker and recursive definition but never
+looks up a recursive name.
+
+* A and B all get past the match at 0. C and D already differ at 0.
+  The 35 new waits are in recursive lets inside the calls. The 12 old
+  waits leave a case around a tuple, before the calls.
+* E and H have a contribution from the outside casts in all 26 at 0.
+  The example in E with argument 0 gives 1 before, 1:Bool:Int after and
+  1 without the outside casts. At 1 the name goes through the checks
+  anyway. F succeeds at 0 in all three versions.
+* G and I still differ from before at 0, identically with or without
+  the outside step. The step cannot be relied on to enforce all
+  annotations when the labels differ.
+
+### The 25 additional D differences
+
+**15 changed cast results.** There is a real reason for a check at the
+boundary. In `(fix ((f : Int -> Int) : ?) -> fun n -> "x")(0)` the
+outside step preserves `"x":Int` as required by #3625 and the plain let.
+Without it I get `"x"`. In the sample at 1 these 15 already have at least
+one failed cast either way. The extra pass can add a check or avoid
+showing a second failed cast. At 0 it distinguishes 14 of these 15
+(580 is unchanged).
+
+**9 stuck cases with repeated labels.** For example
+
+    case (fix ((x=f,x=g):(x=?,x=?)):? ->
+      (x=fun n -> if n < 1 then 1 else f(0),x=fun n -> 1))
+    | (p,q) => p(1) end
+
+Before and trial wait, without the step 1, P calling f gives 1. The
+outside cast groups the two slots into one labelled field, and the
+positional observer cannot take it apart. All nine have marks and all
+nine get past the case without the step. I count this as poor error
+recovery preserved by the trial.
+
+**1 unmarked permutation, a fault.** Draw 215 is
+
+    case (fix (((y=f,z=((g:Int -> ?):?)):(z=Int -> Int,y=Int -> ?)):?) ->
+      (y=fun n -> if n < 1 then true else f(n - 1),
+       z=fun n -> if n < 1 then 1 else g(n - 1)))
+    | (f,g) => (f(1),g(1)) end
+
+Before and trial (1,true), without the step and P (true,1). Reduce to
+
+    case (fix ((y=f,x=g):(x=?,y=?)):? -> (y=1,x=true))
+    | (p,q) => p end
+
+Before and trial true, without the step 1, P returning f gives 1.
+Changing the outer `?` to `(?,?)` gives the situation in G. The
+`have_same_labels` guard compares known products, so a wholly unknown
+type passes it. Casting back to `?` cannot undo the permutation.
+The rule for the whole favours 1 in both cases.
+
+I would retain the function check and require a reason to believe a
+tuple cast preserves order and arity before publishing its result.
+The missing property is that changing only an unused binder's inner
+order must preserve a positional observation of the whole when all
+components pass their checks. The existing generator draws 215, but
+`unused_fix_is_its_body` observes the result through the **same** binder
+again, which undoes the swap. The two constants above falsify that
+property with the step and pass without it. I did not implement a new
+casting policy or add a failing law to the suite.
+
+| D draw | Before and trial | Without | P |
+|---|---|---|---|
+| 40D | `(1:Bool:Int, 1, true:Int:Bool)` | `(1:Bool, 1, true:Int)` | `(1:Bool, 1, true:Int)` |
+| 108D | `(1, true:Int, 1)` | `(1, true:Int:Bool, 1)` | `(1, true:Int, 1)` |
+| 112D! | `waits` | `(true, 1)` | `(true, 1)` |
+| 189D! | `(true:Int:Bool, true:Int:Bool)` | `(true:Int:Bool, true)` | `(true:Int, true)` |
+| 192D! | `waits` | `(1, 1, true:Int)` | `(1, 1, true:Int)` |
+| 215D | `(1, true)` | `(true, 1)` | `(true, 1)` |
+| 278D! | `1:Bool` | `1:Bool:Int` | `1:Bool` |
+| 331D! | `(1:Bool, true, true:Int)` | `(1:Bool, true, true:Int:Bool)` | `(1:Bool, true, true:Int)` |
+| 368D | `(true:Int, true)` | `(true:Int:Bool, true)` | `(true:Int, true)` |
+| 370D! | `waits` | `(true, true:Int:Bool)` | `(true, true:Int)` |
+| 425D | `1:Bool` | `1:Bool:Int` | `1:Bool` |
+| 445D | `1:Bool` | `1:Bool:Int` | `1:Bool` |
+| 459D | `(1, true:Int, true)` | `(1, true:Int:Bool, true)` | `(true, 1, true:Int)` |
+| 519D | `(true:Int, true:Int, 1)` | `(true:Int:Bool, true:Int:Bool, 1)` | `(true:Int, true:Int, 1)` |
+| 550D! | `waits` | `(true:Int, 1)` | `(true:Int, 1)` |
+| 562D | `(true:Int, 1)` | `(true:Int:Bool, 1)` | `(true:Int, 1)` |
+| 580D! | `(1, 1:Bool, 1:Bool:Int)` | `(1, 1:Bool, 1:Bool)` | `(1, 1, 1:Bool)` |
+| 594D | `1:Bool` | `1:Bool:Int` | `1:Bool` |
+| 604D | `1:Bool` | `1:Bool:Int` | `1:Bool` |
+| 617D! | `waits` | `(true, true)` | `(true, true)` |
+| 645D! | `(true:Int, true:Int)` | `(true:Int:Bool, true:Int)` | `(true:Int, true:Int)` |
+| 675D! | `waits` | `(true:Int, true)` | `(true:Int, true)` |
+| 783D! | `waits` | `(1, true)` | `(1, true)` |
+| 849D! | `waits` | `(true, true)` | `(true, true)` |
+| 884D! | `waits` | `(1, 1)` | `(1, 1)` |
