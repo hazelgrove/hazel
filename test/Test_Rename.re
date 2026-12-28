@@ -528,6 +528,25 @@ let tests = (
       "module M = { let ¦x = 1 } in let f = fun m -> m.x in f(M)",
       "z",
     ),
+    refuses(
+      ~name="unknown carrier with module signature ascription",
+      ~reason=
+        {|Not renaming "N" to "P": a label on a value of unknown type may refer to this member.|},
+      "module M = { module ¦N = {} } in let m : ? = M in (m : { module N : {} })",
+      "P",
+    ),
+    renames(
+      ~name="unrelated unresolved projection inside ascription",
+      "module M = { let ¦x = 1 } in let p = (a=1) in (p.x : Int)",
+      "z",
+      "module M = { let ¦z = 1 } in let p = (a=1) in (p.x : Int)",
+    ),
+    renames(
+      ~name="private member hidden by closed signature despite unknown read",
+      "module M : { let y : Int } = { let ¦x = 1; let y = x } in let m : ? = M in m.x",
+      "z",
+      "module M : { let y : Int } = { let ¦z = 1; let y = z } in let m : ? = M in m.x",
+    ),
     renames(
       ~name="a different projection outside the known read",
       "module M = { let ¦x = 1 } in let p = (x=1, y=2) in let q : ? = p in (let a = p.x in q).y",
