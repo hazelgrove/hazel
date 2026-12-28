@@ -2187,6 +2187,52 @@ let kind_as_root = (ctx_def: Ctx.t, ~params: list(TPat.t), def: t): Ctx.kind =>
     Abstract;
   };
 
+/* A value binder can be the root of a path, so even an ordinary
+   parameter can change type scope. An expression in a proof or type hole
+   that uses and binds no type names needs no resolution in any scope.
+   Remember this for its inner expressions too, which will in turn be
+   checked in their own scopes. VALID for good, by syntax alone. */
+let needs_resolution = {
+  let table = ObjectTable.create();
+  (exp: TermBase.Exp.t) => {
+    let found = ref(false);
+    let f_exp = (continue, e) => {
+      found :=
+        found^
+        || ObjectTable.find_or_add(
+             table,
+             e,
+             () => {
+               ignore(continue(e));
+               found^;
+             },
+           );
+      e;
+    };
+    let found_name = node => {
+      found := true;
+      node;
+    };
+    let f_typ =
+      TypWalk.once((continue, ty) =>
+        switch (term_of(ty)) {
+        | Var(_) => found_name(ty)
+        /* All other names occur in a part or a type pattern. */
+        | _ => found^ ? ty : continue(ty)
+        }
+      );
+    ignore(
+      TermBase.Exp.map_term(
+        ~f_exp,
+        ~f_typ,
+        ~f_tpat=(_, tp) => found_name(tp),
+        exp,
+      ),
+    );
+    found^;
+  };
+};
+
 /* Expressions in types as resolve_vars left them, each with the type names that
    were in scope. VALID in that scope (Ctx.type_scope), which is all that
    resolving asks of a ctx, and so only the newest is kept. */
@@ -2361,27 +2407,30 @@ and resolve_vars_in_items =
    Statics resolves an annotation each time it looks at it, and an expression
    nested in types once more for each type around it. What is resolved already
    is taken as it is, so that this does not grow with the nesting. */
-and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
-  let scope = Ctx.type_scope(ctx);
-  switch (ObjectTable.find(resolved_exps, exp)) {
-  | Some((known, resolved)) when phys_equal(known, scope) => resolved
-  | Some(_)
-  | None =>
-    let resolved =
-      map_types_in_exp(
-        {
-          f_typ: (ctx, ty) => resolve_vars(ctx, ty),
-          f_binder: (ctx, tp) => keep_written(ctx, tp),
-          f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
-        },
-        ctx,
-        exp,
-      );
-    ObjectTable.set(resolved_exps, exp, (scope, resolved));
-    ObjectTable.set(resolved_exps, resolved, (scope, resolved));
-    resolved;
+and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
+  if (!needs_resolution(exp)) {
+    exp;
+  } else {
+    let scope = Ctx.type_scope(ctx);
+    switch (ObjectTable.find(resolved_exps, exp)) {
+    | Some((known, resolved)) when phys_equal(known, scope) => resolved
+    | Some(_)
+    | None =>
+      let resolved =
+        map_types_in_exp(
+          {
+            f_typ: (ctx, ty) => resolve_vars(ctx, ty),
+            f_binder: (ctx, tp) => keep_written(ctx, tp),
+            f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
+          },
+          ctx,
+          exp,
+        );
+      ObjectTable.set(resolved_exps, exp, (scope, resolved));
+      ObjectTable.set(resolved_exps, resolved, (scope, resolved));
+      resolved;
+    };
   };
-};
 
 type shown_var = {
   var: TyVar.t,
