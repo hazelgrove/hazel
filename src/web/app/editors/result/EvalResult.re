@@ -402,6 +402,8 @@ module Update = {
         IncrEval.frozen_ids(prev_incr)
         |> List.fold_left(~init=pending_eval_ids, ~f=Id.Map.remove)
       | OldValue(ProgramResult.ResultPending(AwaitingWorkerAck)) => awaiting_pending_ids
+      /* Only AwaitingWorkerAck reads this hint. Each new request rebuilds
+         it from the last completed evaluation. */
       | _ => Id.Map.empty
       };
 
