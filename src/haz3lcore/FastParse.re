@@ -380,7 +380,6 @@ let weave =
     | [_, ..._] when !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
-      /* Use the same grouping and target as typed invocations. */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
       let (id, inner) = Segment.probe_argument(~loading, inner);
       refractors := [(id, trigger), ...refractors^];
@@ -582,10 +581,21 @@ let attempt =
         ) {
         | exception _ => None
         | (woven, refractors) =>
-          Some({
-            segment: woven @ gap_pieces(trailing_gap),
-            refractors,
-          })
+          let (opened, refractors) =
+            loading
+              ? ProbeTerms.open_groups(~root=Exp, woven, refractors)
+              : (woven, refractors);
+          /* It settles what is around a group, and in `x ⧖ (^^probe(1 :: 1))`
+             the bracket would take the place of the hole. */
+          if (Segment.keeps_holes(~before=woven, opened)) {
+            Some({
+              segment: opened @ gap_pieces(trailing_gap),
+              refractors,
+            });
+          } else {
+            note("opening a probe's argument would take away a written hole");
+            None;
+          };
         }
       };
     }
