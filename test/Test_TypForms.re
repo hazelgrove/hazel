@@ -521,6 +521,37 @@ let law_tests = [
       );
     })
   ),
+  test_case(
+    "unfolding distinguishes a hole from a blocked projection",
+    `Quick,
+    () => {
+      let (ctx, alias) = through_alias(unknown());
+      let wrap = ty => t(Rec(tvar("r"), ty));
+      let dot = ty => t(ProdProjection(ty, label_of(Label("x"))));
+      /* The family returns its argument, discarding the recursive call. */
+      let call = t(TypParamAp(var("r"), var("z")));
+      let body = t(TypParamAp(t(TypAbs(tvar("u"), var("z"))), call));
+      let family = wrap(t(TypAbs(tvar("z"), body)));
+      let apply = arg => t(TypParamAp(family, arg));
+      let check = (expected, ty) =>
+        check_equal_up_to_aliases(
+          Typ.pretty_print(ty),
+          expected,
+          ctx,
+          ty,
+          unknown(),
+        );
+      let blocked = dot(var("a"));
+      List.iter(
+        [wrap(alias), apply(dot(record("x", alias)))],
+        ~f=check(true),
+      );
+      List.iter(
+        [apply(int_()), wrap(blocked), apply(blocked), wrap(var("r"))],
+        ~f=check(false),
+      );
+    },
+  ),
 ];
 
 /* A type alias context: two parameterized families, and an alias of an alias

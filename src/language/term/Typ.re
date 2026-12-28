@@ -5115,8 +5115,9 @@ type unfolding =
   | Loop(t)
   | NotRecursive(t);
 
-let unfold = (~forms=?, ctx: Ctx.t, ty: t): unfolding => {
-  let named = weak_head_normalize(~forms?, ~recursive_names=true, ctx, ty);
+let unfold = (~forms=?, ~on_variable=?, ctx: Ctx.t, ty: t): unfolding => {
+  let head = weak_head_normalize(~forms?, ~on_variable?);
+  let named = head(~recursive_names=true, ctx, ty);
   switch (named.term) {
   | Var(_)
   | TypParamAp(_)
@@ -5125,9 +5126,7 @@ let unfold = (~forms=?, ctx: Ctx.t, ty: t): unfolding => {
     let (operand, path) = operand_and_path(named);
     let name = callee(operand);
     /* Only a name is left to follow. */
-    let ty =
-      Option.is_some(var_of(name))
-        ? weak_head_normalize(~forms?, ctx, named) : named;
+    let ty = Option.is_some(var_of(name)) ? head(ctx, named) : named;
     switch (recursive_spine(ty)) {
     | None => NotRecursive(ty)
     | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
@@ -5136,14 +5135,41 @@ let unfold = (~forms=?, ctx: Ctx.t, ty: t): unfolding => {
       /* The name can be that of an entry, and not of what it is of. */
       let self =
         List.length(path) == List.length(spine.path) ? name : spine.head;
-      Unfolded(
-        by_definition(~forms?, ~self, ctx, spine)
-        |> weak_head_normalize(~forms?, ctx),
-      );
+      Unfolded(by_definition(~forms?, ~self, ctx, spine) |> head(ctx));
     };
   /* No other reduced head can be a recursive type or name one. */
   | _ => NotRecursive(named)
   };
+};
+
+/* [ty] with its recursive structure exposed: a recursive type unrolled
+   and a higher-kinded recursive family at its arguments unfolded,
+   repeatedly, until the head is neither, at most [max_family_unfoldings]
+   times. One unfolding need not expose the structure:
+   `type T = F(T(Int), _)` with `F` itself recursive unfolds at `Bool` to
+   `F(T(Int), Bool)`, a family once more. The head is weak-head normalized
+   before each step. None for a loop ([non_contractive]), which has no
+   unrolling, or when out of unfoldings. Statics
+   ([get_sum_constructors]) and dynamics (ascriptions) both use it, so a
+   value's type exposes at run time exactly the sum statics checked it
+   against. */
+let unfold_recursive =
+    (~forms=?, ~on_variable=?, ctx: Ctx.t, ty: t): option(t) => {
+  let rec go = (~unfoldings, ty: t) =>
+    switch (var_of(ty)) {
+    /* A type variable of the evaluated program, which no context binds. */
+    | Some(x) when !is_bound(ctx, x) => Some(ty)
+    | Some(_)
+    | None =>
+      switch (unfold(~forms?, ~on_variable?, ctx, ty)) {
+      | NotRecursive(ty) => Some(ty)
+      | Loop(_) => None
+      | Unfolded(ty) =>
+        unfoldings < max_family_unfoldings
+          ? go(~unfoldings=unfoldings + 1, ty) : None
+      }
+    };
+  go(~unfoldings=0, ty);
 };
 
 let unfold_once = (ctx: Ctx.t, ty: t): option(t) =>
@@ -5779,14 +5805,16 @@ let is_first = (ty: t): met => {
 let is_both = ({ is1, is2, blocked, _ }: met) =>
   !blocked && Lazy.force(is1) && Lazy.force(is2);
 
-/* Whether [ty] is `?`, however it is written. */
+/* A hole can be the result of unfolding, even at a family argument.
+   A projection waiting on a variable only stands for a hole until the
+   variable is known. */
 let is_hole = (ctx: Ctx.t, ty: t): bool =>
   is_unknown(ty)
-  || (
-    switch (reduce_head(ctx, ty)) {
-    | (ty, blocked) => !blocked && is_unknown(ty)
-    }
-  );
+  || {
+    let blocked = ref(false);
+    let head = unfold_recursive(~on_variable=_ => blocked := true, ctx, ty);
+    ! blocked^ && Option.exists(head, ~f=is_unknown);
+  };
 
 /* The variables of [bound] that are free in [ty]. */
 let among = (bound: list(TyVar.t), ty: t): list(TyVar.t) =>
@@ -5802,6 +5830,7 @@ let with_unknown =
     switch (term_of(ty)) {
     | Unknown(_) => yes
     | Var(_)
+    | Rec(_)
     | TypParamAp(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -5815,7 +5844,6 @@ let with_unknown =
     | Arrow(_)
     | Sum(_)
     | Prod(_)
-    | Rec(_)
     | Poly(_)
     | TypAbs(_)
     | TypTuple(_)
@@ -7391,17 +7419,6 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   found_meet(ctx, ty1, ty2)
   |> Option.exists(~f=({ is1, _ }: met) => Lazy.force(is1));
 
-/* [ty] with its recursive structure exposed: a recursive type unrolled
-   and a higher-kinded recursive family at its arguments unfolded,
-   repeatedly, until the head is neither, at most [max_family_unfoldings]
-   times. One unfolding need not expose the structure:
-   `type T = F(T(Int), _)` with `F` itself recursive unfolds at `Bool` to
-   `F(T(Int), Bool)`, a family once more. The head is weak-head normalized
-   before each step. None for a loop ([non_contractive]), which has no
-   unrolling, or when out of unfoldings. Statics
-   ([get_sum_constructors]) and dynamics (ascriptions) both use it, so a
-   value's type exposes at run time exactly the sum statics checked it
-   against. */
 let is_own_head = (ty: t): bool =>
   switch (term_of(ty)) {
   | Unknown(_)
@@ -7426,24 +7443,6 @@ let is_own_head = (ty: t): bool =>
   | ProdExtension(_)
   | Sig(_) => false
   };
-
-let unfold_recursive = (~forms=?, ctx: Ctx.t, ty: t): option(t) => {
-  let rec go = (~unfoldings, ty: t) =>
-    switch (var_of(ty)) {
-    /* A type variable of the evaluated program, which no context binds. */
-    | Some(x) when !is_bound(ctx, x) => Some(ty)
-    | Some(_)
-    | None =>
-      switch (unfold(~forms?, ctx, ty)) {
-      | NotRecursive(ty) => Some(ty)
-      | Loop(_) => None
-      | Unfolded(ty) =>
-        unfoldings < max_family_unfoldings
-          ? go(~unfoldings=unfoldings + 1, ty) : None
-      }
-    };
-  go(~unfoldings=0, ty);
-};
 
 /* A constructor's arguments are those of the family that declares it.
    Leave that family abstract, including where it has a different name
