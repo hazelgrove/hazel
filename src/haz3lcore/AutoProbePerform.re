@@ -414,13 +414,24 @@ let tail_id = (syntax: CachedSyntax.t): option(Id.t) => {
 let update_tail =
     (
       ~on: bool,
+      ~autoprobe_mode=AutoProbe.Off,
       ~syntax: CachedSyntax.t,
       ~info_map: PageStatics.t,
       z: Zipper.t,
     )
     : Zipper.t => {
-  let target = on ? tail_id(syntax) : None;
+  /* Moving the drawer also places the other automatic probes.
+     Without types that can move a parameter probe from x to f(x)
+     and take focus when x appears again. Place the lines together
+     after the check. A lone drawer needs only the syntax. */
+  let waiting =
+    PageStatics.pending(info_map)
+    && (
+      !AutoProbe.equal(autoprobe_mode, Off)
+      || !Id.Map.is_empty(z.refractors.multis.ids)
+    );
   let prev = z.refractors.tail_target;
+  let target = !on ? None : waiting ? prev : tail_id(syntax);
   /* its entry keeps the drawer's own state (a menu, a rich view) */
   let placed =
     switch (target) {
@@ -429,7 +440,7 @@ let update_tail =
       || List.Assoc.mem(z.refractors.manuals, ~equal=Id.equal, id)
     | None => true
     };
-  if (Option.equal(Id.equal, target, prev) && placed) {
+  if (Option.equal(Id.equal, target, prev) && (placed || waiting)) {
     z;
   } else {
     let z =
@@ -438,8 +449,12 @@ let update_tail =
           ...r,
           tail_target: target,
         }
-      )
-      |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map);
+      );
+    /* While waiting only turning off the drawer changes its target.
+       Remove it now without also rebuilding the other lines. */
+    let z =
+      waiting
+        ? z : ProbePerform.add_ids_from_multi_term(~syntax, ~info_map, z);
     Zipper.update_ephemerals(
       eph => {
         let eph =
@@ -448,7 +463,9 @@ let update_tail =
               when
                 !Option.equal(Id.equal, Some(old), target)
                 && Id.Map.mem(eph, old) =>
-            Id.Map.set(eph, ~key=old, ~data=Refractors.mk_entry(Probe))
+            waiting
+              ? Id.Map.remove(eph, old)
+              : Id.Map.set(eph, ~key=old, ~data=Refractors.mk_entry(Probe))
           | _ => eph
           };
         switch (target) {

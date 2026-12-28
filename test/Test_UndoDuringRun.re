@@ -876,6 +876,16 @@ let requires_check = (~task, ~first_tab, key: CodeEditable.Update.t) =>
   | _ => false
   };
 
+/* Force the reference check on this very calculate pass. A refresh
+   after a deferred pass has already let the probes move once. */
+let immediate = (page, action) => {
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  act(page, action);
+  if (Haz3lcore.CachedStatics.outdated(cell(page).editor.statics)) {
+    fail("the reference deferred a check");
+  };
+};
+
 /* Compare each logged input with the immediate page, including its
    program and caret before application. Settings can overtake a wait. */
 let record_input = (~task, ~first_tab, trace, h: History.Model.t, action) => {
@@ -1397,54 +1407,130 @@ let with_slide_worker = f => {
   );
 };
 
-/* A check can add an automatic probe. A result that did not know
-   about it must not settle the request for the initial focus. */
-let automatic_focus = (~result_first, source) =>
+/* A pair for the paste must actually be delivered together. */
+let checks_after_results = (~paired, ~result_first, messages) => {
+  let (checks, others) = split_checks(messages);
+  List.iter(checks, ~f=check =>
+    switch (check) {
+    | WorkerServer.ServerMessage.Checked({ request_id, reply: Some(_), _ }) =>
+      if (List.exists(others, ~f=(m: WorkerServer.ServerMessage.t) =>
+            switch (m) {
+            | Result(r) => r.request_id == request_id
+            | _ => false
+            }
+          )) {
+        paired := true;
+      }
+    | _ => ()
+    }
+  );
+  result_first ? others @ checks : messages;
+};
+/* Watch the chosen sample on the page after the paste. */
+let first_sample = (~local=false, ~result_first=false, source) =>
   with_slide_worker(() => {
-    let paired = ref(false);
-    let order = messages => {
-      let (checks, others) = split_checks(messages);
-      List.iter(checks, ~f=check =>
-        switch (check) {
-        | WorkerServer.ServerMessage.Checked({
-            request_id,
-            reply: Some(_),
-            _,
-          }) =>
-          if (List.exists(others, ~f=(m: WorkerServer.ServerMessage.t) =>
-                switch (m) {
-                | Result(r) => r.request_id == request_id
-                | _ => false
-                }
-              )) {
-            paired := true;
-          }
-        | _ => ()
-        }
-      );
-      result_first ? others @ checks : messages;
+    if (local) {
+      WorkerClient.slide_mode := Local;
     };
+    let paired = ref(false);
+    let sample = ref(None);
+    let enter = local ? immediate : act;
     with_page(
-      ~order,
+      ~order=checks_after_results(~paired, ~result_first),
       (page, ~run as _, ~finish) => {
-        act(page, Globals(Set(SetAutoprobe(All))));
+        enter(page, Globals(Set(SetAutoprobe(All))));
         finish_all(finish);
         paired := false;
-        act(page, Globals(ActiveEditor(Paste(source))));
+        enter(page, Globals(ActiveEditor(Paste(source))));
         finish_all(finish);
-        check(bool, "check and value for the paste", true, paired^);
+        if (!local) {
+          check(bool, "check and value for the paste", true, paired^);
+        };
         let editor = cell(page).editor.editor;
         let shown = Haz3lcore.Editor.Model.shown(editor);
-        let chosen = Option.value_exn(shown.chosen);
-        check(
-          string,
-          "automatic focus on the first line",
-          "1",
-          QCheck_Util.show_core_exp(chosen.value),
-        );
+        sample :=
+          Option.map(shown.chosen, ~f=s => QCheck_Util.show_core_exp(s.value));
       },
     );
+    Option.value_exn(sample^);
   });
+
+/* A check can add an automatic probe. Whichever reply arrives first,
+   choose the same sample as an immediate check. Assuming that the
+   first line always wins disagrees with the local page on 1; then 2. */
+let automatic_focus = source => {
+  let expected = first_sample(~local=true, source);
+  check(string, "check first", expected, first_sample(source));
+  check(
+    string,
+    "value first",
+    expected,
+    first_sample(~result_first=true, source),
+  );
+};
+
+/* An edit of the last line must not move the probe on x to
+   f(x), even while the check is pending. */
+let parameter_probe = (~during=?, ()) =>
+  with_slide_worker(() =>
+    with_page((page, ~run as _, ~finish) => {
+      let editor = () => cell(page).editor.editor;
+      let probes = () => editor().state.zipper.refractors.multis.ephemerals;
+      act(page, Globals(Set(SetAutoprobe(All))));
+      act(page, Globals(ActiveEditor(Paste("let f(x) =\n0 in\n1"))));
+      finish_all(finish);
+      let parameter =
+        Util.Id.Map.keys(probes())
+        |> List.find_exn(~f=id =>
+             String.equal(Test_TailProbe.text(editor().syntax, id), "x")
+           );
+      let check_x = () => {
+        check(
+          bool,
+          "probe on x",
+          true,
+          Util.Id.Map.mem(probes(), parameter),
+        );
+        check(
+          string,
+          "same parameter",
+          "x",
+          Test_TailProbe.text(editor().syntax, parameter),
+        );
+      };
+      act(page, insert("+"));
+      check(
+        bool,
+        "waiting",
+        true,
+        Haz3lcore.CachedStatics.outdated(cell(page).editor.statics),
+      );
+      check_x();
+      Option.iter(
+        during,
+        ~f=setting => {
+          act(page, Globals(Set(setting)));
+          check(
+            bool,
+            "drawer off",
+            true,
+            Option.is_none(editor().state.zipper.refractors.tail_target),
+          );
+          check_x();
+          act(page, Globals(Set(setting)));
+          check_x();
+        },
+      );
+      finish_all(finish);
+      check_x();
+      check(
+        bool,
+        "drawer back",
+        true,
+        Option.is_some(editor().state.zipper.refractors.tail_target),
+      );
+    })
+  );
 
 /* Resending an accepted edit must preserve the base of its samples. */
 let duplicate_edit = () =>
@@ -3094,16 +3180,22 @@ let tests = (
     )
   @ [
     test_case("A partial result cannot decide the automatic focus", `Quick, () =>
-      automatic_focus(~result_first=true, "1;\n2")
+      automatic_focus("1;\n2")
     ),
     test_case("The automatic focus is independent of reply order", `Slow, () =>
       List.iter(
         ["1;\n2", "[1,\n2]", "let x = 1 in\nx + "],
-        ~f=source => {
-          automatic_focus(~result_first=false, source);
-          automatic_focus(~result_first=true, source);
-        },
+        ~f=automatic_focus,
       )
+    ),
+    test_case("Keep the parameter probe while the drawer moves", `Quick, () =>
+      parameter_probe()
+    ),
+    test_case("Toggle the drawer while waiting", `Quick, () =>
+      parameter_probe(~during=TailProbe, ())
+    ),
+    test_case("Toggle evaluation while waiting", `Quick, () =>
+      parameter_probe(~during=Dynamics, ())
     ),
   ],
 );
