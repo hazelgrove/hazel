@@ -115,7 +115,7 @@ let hole = (x: Any.t): Any.t =>
   /* As the item that stands for the rest of them: see [sequence]. */
   | Mod(_) => Mod(IdTagged.fresh(Invalid(flat_ellipses): Mod.term))
   | Sig(_) => Sig(IdTagged.fresh(Invalid(flat_ellipses): Sig.term))
-  | MPat(_) => MPat(IdTagged.fresh(EmptyHole: MPat.term))
+  | MPat(_) => MPat(IdTagged.fresh(Var(flat_ellipses): MPat.term))
   | Rul(_) => Rul(IdTagged.fresh(Invalid(flat_ellipses): Rul.term))
   | Drv(_)
   | Any(_) => x

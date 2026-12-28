@@ -1604,7 +1604,8 @@ let tighten_applications = (outputs: list(output)): list(output) => {
   go([], outputs);
 };
 
-/* A new line at a hole among a module's pieces would start an item. */
+/* A new line at a hole among a module's pieces would start an item, with
+   comments between them too (Segment.is_item_gap). */
 let keep_items = (s: doc_context, outputs: list(output)): list(output) => {
   let hole = (out: output) =>
     switch (out) {
@@ -1613,13 +1614,23 @@ let keep_items = (s: doc_context, outputs: list(output)): list(output) => {
     | ONewline => None
     };
   let is_space = out => out == OSpace;
+  let beside_comments = outputs =>
+    List.find(outputs, ~f=out =>
+      switch (out) {
+      | OPiece(p) => !Piece.is_secondary(p)
+      | OSpace
+      | ONewline => false
+      }
+    )
+    |> Option.bind(~f=hole);
   let rec go = (acc, outputs) =>
     switch (outputs) {
     | [ONewline, ...rest] =>
       let (indent, next) = List.split_while(rest, ~f=is_space);
       let starts_no_item =
-        List.find(acc, ~f=out => !is_space(out))
-        |> Option.bind(~f=hole) == Some(false)
+        beside_comments(acc) == Some(false)
+        || beside_comments(next) == Some(false)
+        /* The hole for a `;` stays on the line of the item before it. */
         || Option.is_some(Option.bind(List.hd(next), ~f=hole));
       starts_no_item
         ? go([OSpace, ...List.drop_while(acc, ~f=is_space)], next)
@@ -1703,11 +1714,12 @@ let same_completion = (seg1, seg2) => {
 };
 
 /* Check the actual result of the command, including any movement of
-   comment lines. Finished syntax does not depend on the line breaks. */
+   comment lines. Finished syntax does not depend on the line breaks, but for
+   those at a hole among a module's pieces. */
 let try_layout = (~segment, render, input) => {
   let seg = segment(input);
   let out = render(input);
-  if (Segment.deep_tile_complete(seg)) {
+  if (Segment.deep_tile_complete(seg) && List.is_empty(item_holes(seg))) {
     Some(out);
   } else {
     /* The indent of a contentless line, for example, can change which

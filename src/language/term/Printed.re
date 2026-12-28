@@ -407,6 +407,42 @@ let form = (any: Any.t): Any.t => {
     };
   };
 
+  let mod_ = (continue, m: Mod.t): Mod.t => {
+    let formed: Mod.t = continue(m);
+    switch (m.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* as in a module's name */
+    | _ => formed
+    };
+  };
+
+  let sig_ = (continue, s: Sig.t): Sig.t => {
+    let formed: Sig.t = continue(s);
+    switch (s.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* as in a module's name */
+    | _ => formed
+    };
+  };
+
+  let rul = (continue, r: Rul.t): Rul.t => {
+    let formed: Rul.t = continue(r);
+    switch (r.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* as in a module's name */
+    | _ => formed
+    };
+  };
+
   any
   |> Any.written_apart
   |> Any.map_term(
@@ -415,6 +451,9 @@ let form = (any: Any.t): Any.t => {
        ~f_typ=typ,
        ~f_tpat=tpat,
        ~f_mpat=mpat,
+       ~f_mod=mod_,
+       ~f_sig=sig_,
+       ~f_rul=rul,
        ~f_label=label,
        ~f_eq=without_token,
      );

@@ -910,6 +910,13 @@ let invalid_input_tests = (
         },
       )
     ),
+    /* `Void` is a sum with no `+`, so it gets no parentheses, which would be
+       the arguments of the type before it. */
+    test_case("Void stays a piece of its own", `Quick, () =>
+      List.iter(["x:a  Void", "x:a  Void  b"], ~f=text =>
+        check_kept((text, text))
+      )
+    ),
     /* Parentheses after a type's name are its parameters. */
     test_case("A type without its = gets no parentheses", `Quick, () =>
       List.iter(

@@ -1335,6 +1335,36 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a postfix among a module's or a signature's items stays attached",
+      `Quick,
+      () => {
+        let ann = IdTagged.IdTag.hole_parens(Id.mk());
+        let arg = Grammar.Exp(Exp.parens(~ann, Exp.int(1)));
+        List.iter(
+          [
+            Exp.module_([Mod.multi_hole([Mod(Mod.invalid("x")), arg])]),
+            Exp.asc(
+              Exp.int(1),
+              Language.Typ.fresh(
+                Sig([Sig.multi_hole([Sig(Sig.invalid("x")), arg])]),
+              ),
+            ),
+          ],
+          ~f=applied => {
+            let apart = Law.side_by_side(applied);
+            let msg = Law.show(applied) ++ " vs " ++ Law.show(apart);
+            check(bool, msg, false, Law.same_read_back(applied, apart));
+            printing_keeps(msg, eq => eq.exp(applied, apart));
+          },
+        );
+        let rules = arg => Rul.rul_hole([Rul(Rul.rul_invalid("x")), arg]);
+        let apart = Grammar.Exp(Exp.parens(Exp.int(1)));
+        printing_keeps("the same in a rule", eq =>
+          eq.rul(rules(arg), rules(apart))
+        );
+      },
+    ),
     law_disguises_no_malformed_type,
     test_case(
       "Nat, SInt and Int literals and operators are equal",

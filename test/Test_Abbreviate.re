@@ -1689,6 +1689,19 @@ let colour_tests = [
     List.range(1, 45),
   ),
   test_case(
+    "a cut module name shows that it is cut",
+    `Quick,
+    () => {
+      let src = "{ module VeryLongModuleName = 1 }";
+      check(
+        string,
+        "at 20",
+        "{ module …= 1 }",
+        abbreviate_and_render(~available=20, src),
+      );
+    },
+  ),
+  test_case(
     "a whole label has backticks only if it needs them",
     `Quick,
     () => {

@@ -1180,7 +1180,8 @@ let paren_juxtaposed =
      `x:u t(A + a)` and of `x:u t(A + a) Int`. */
   let rec ends_at_plus = (piece: Any.t) =>
     switch (piece) {
-    | Typ({ term: Sum(_), _ }) => true
+    /* `Void`, the sum of nothing, has no `+`. */
+    | Typ({ term: Sum(variants), _ }) => !List.is_empty(variants)
     | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
       List.exists(pieces, ~f=ends_at_plus)
     | Typ({ term: Rec(_, t) | Poly(_, t) | TypAbs(_, t), _ }) =>
@@ -6384,15 +6385,22 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
+/* Whether a literal has a spelling of its own that does not print: its value is
+   printed instead. */
+let hides_spelling = (~settings: Settings.t, ann: IdTagged.IdTag.t) =>
+  !settings.use_literal_lexemes && Option.is_some(ann.lexeme);
+
 /* A probe may try several short prefixes. Complete data has no binders to
    rename, types to cut, wrappers to hide, missing shards or grout to repair.
    Inspect it once instead of rebuilding the tree in each of those passes.
    Always let the regular printer parenthesize it and assign distinct ids. */
-let rec complete_data = (e: Exp.t) =>
+let rec complete_data = (~settings: Settings.t, e: Exp.t) => {
+  let complete_data = complete_data(~settings);
   List.is_empty(e.annotation.incomplete)
   && (
     switch (e.term) {
-    | Atom(_)
+    /* A spelling that does not print has to be taken off first. */
+    | Atom(_) => !hides_spelling(~settings, e.annotation)
     | Var(_) => true
     | Constructor(c, None) => Token.is_ctr(c)
     | Ap(Forward, f, x) => complete_data(f) && complete_data(x)
@@ -6417,6 +6425,7 @@ let rec complete_data = (e: Exp.t) =>
     | _ => false
     }
   );
+};
 
 let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
   /* Remove transparent wrappers before deciding precedence, so the
@@ -6428,8 +6437,6 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
     ...ann,
     lexeme: None,
   };
-  let hidden_spelling = (ann: IdTagged.IdTag.t) =>
-    !settings.use_literal_lexemes && Option.is_some(ann.lexeme);
   let f_exp = (continue: Exp.t => Exp.t, e: Exp.t) => {
     let e = continue(e);
     switch (e.term) {
@@ -6438,7 +6445,7 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
     | Asc(x, t) when hidden_asc || Ascriptions.says_nothing_new(x, t) => x
-    | Atom(_) when hidden_spelling(e.annotation) => {
+    | Atom(_) when hides_spelling(~settings, e.annotation) => {
         ...e,
         annotation: without_spelling(e.annotation),
       }
@@ -6507,7 +6514,7 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
     let p = continue(p);
     switch (p.term) {
     | Asc(x, _) when hidden_asc => x
-    | Atom(_) when hidden_spelling(p.annotation) => {
+    | Atom(_) when hides_spelling(~settings, p.annotation) => {
         ...p,
         annotation: without_spelling(p.annotation),
       }
@@ -6551,7 +6558,7 @@ let any_to_segment =
           settings.inline
           && settings.secondary == AutoFormat
           && !settings.project_tables =>
-      complete_data(x)
+      complete_data(~settings, x)
     /* Only closed data expressions get the shortcut. */
     | _ => false
     };
