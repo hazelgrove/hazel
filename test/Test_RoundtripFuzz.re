@@ -1567,6 +1567,8 @@ let kept_promises =
       /* The missing operator stays in the pieces. The text of it is a space:
          see known_to_fail. */
       "? ? : ? f @< Int",
+      /* The pieces of an item's hole group as those of any other. */
+      "{ type t = 1 = ( Int a.b ) ; x }",
       /* What completes it adds no word. */
       "1 : (a > (rec",
     ],
