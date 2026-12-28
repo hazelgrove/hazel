@@ -174,6 +174,19 @@ let add_name = (entry: entry, names: names): names => {
   };
 };
 
+/* Start at the nearest known suffix, which can be a whole program
+   away. Both building the index and replacing a context's tail need the
+   intervening entries in order from oldest to newest. */
+let fold_prefix = (~known, ~empty, ~f, entries) => {
+  let rec collect = (pending, entries) =>
+    switch (known(entries), entries) {
+    | (Some(answer), _) => List.fold(pending, ~init=answer, ~f)
+    | (None, []) => List.fold(pending, ~init=empty, ~f)
+    | (None, [e, ...rest]) => collect([(entries, e), ...pending], rest)
+    };
+  collect([], entries);
+};
+
 /* The names of some entries, made when a lookup first asks for them, from those
    of all but the newest. A ctx nobody looks up in costs nothing, and those that
    extend one list share its names, for as long as it is in use.
@@ -182,36 +195,25 @@ let add_name = (entry: entry, names: names): names => {
    remembers its answers, under polymorphic compare: what depends on the lookups
    made so far must not be in it. */
 let names_of_list: ObjectTable.t(list(entry), names) = ObjectTable.create();
-let names_of = entries => {
-  /* The first lookup can be at the very end of a module. Stop at the
-     nearest indexed suffix and remember each extension on the way back. */
-  let rec collect = (entries, pending) =>
-    switch (entries) {
-    | [] => (no_names, pending)
-    | [entry, ...rest] =>
-      switch (ObjectTable.find(names_of_list, entries)) {
-      | Some(names) => (names, pending)
-      | None => collect(rest, [(entries, entry), ...pending])
-      }
-    };
-  let (init, pending) = collect(entries, []);
-  List.fold(
-    pending,
-    ~init,
-    ~f=(names, (entries, entry)) => {
-      let names = add_name(entry, names);
-      let names =
-        is_in_types(entry)
-          ? {
-            ...names,
-            type_scope: entries,
-          }
-          : names;
-      ObjectTable.set(names_of_list, entries, names);
-      names;
-    },
+let names_of = entries =>
+  fold_prefix(
+    ~known=ObjectTable.find(names_of_list),
+    ~empty=no_names,
+    ~f=
+      (names, (entries, entry)) => {
+        let names = add_name(entry, names);
+        let names =
+          is_in_types(entry)
+            ? {
+              ...names,
+              type_scope: entries,
+            }
+            : names;
+        ObjectTable.set(names_of_list, entries, names);
+        names;
+      },
+    entries,
   );
-};
 let names = (ctx: t): names => names_of(ctx.entries);
 
 /* A ctx is written as its entries, without the size. */
@@ -391,22 +393,20 @@ let type_scope = (ctx: t): list(entry) => names(ctx).type_scope;
    costs the number of distinct prefix cells, not the sum of their lengths. */
 let retail = (~from: t, ~onto: t): (t => option(t)) => {
   let memo = PhysEntries.create(64);
-  let rec go = (entries: list(entry)): option(t) =>
-    if (phys_equal(entries, from.entries)) {
-      Some(onto);
-    } else {
-      switch (PhysEntries.find_opt(memo, entries)) {
-      | Some(r) => r
-      | None =>
-        let r =
-          switch (entries) {
-          | [] => None
-          | [e, ...rest] => Option.map(go(rest), ~f=extend(_, e))
-          };
-        PhysEntries.add(memo, entries, r);
-        r;
-      };
-    };
+  let go =
+    fold_prefix(
+      ~known=
+        entries =>
+          phys_equal(entries, from.entries)
+            ? Some(Some(onto)) : PhysEntries.find_opt(memo, entries),
+      ~empty=None,
+      ~f=
+        (tail, (entries, e)) => {
+          let result = Option.map(tail, ~f=extend(_, e));
+          PhysEntries.add(memo, entries, result);
+          result;
+        },
+    );
   ctx => Option.map(go(ctx.entries), ~f=set_use_mode(_, ctx.use_mode));
 };
 
@@ -511,9 +511,15 @@ let add_ctrs_with_params =
 };
 
 let retype = (ctx: t, ~init: 'acc, ~f): t => {
-  let rec go = (acc, entries: list(entry)) =>
+  /* f goes newest first. Remember the oldest change, so the suffix
+     beyond it is still shared, including the entire list if nothing changed. */
+  let rec go = (acc, prefix, changed, entries: list(entry)) =>
     switch (entries) {
-    | [] => entries
+    | [] =>
+      switch (changed) {
+      | None => ctx.entries
+      | Some((prefix, suffix)) => List.rev_append(prefix, suffix)
+      }
     | [e, ...rest] =>
       let (acc, typ) = f(acc, e);
       let e' =
@@ -540,13 +546,13 @@ let retype = (ctx: t, ~init: 'acc, ~f): t => {
           | LivelitEntry(_) => e
           }
         };
-      let kept = phys_equal(e, e');
-      let rest' = go(acc, rest);
-      kept && phys_equal(rest, rest') ? entries : [e', ...rest'];
+      let prefix = [e', ...prefix];
+      let changed = phys_equal(e, e') ? changed : Some((prefix, rest));
+      go(acc, prefix, changed, rest);
     };
   {
     ...ctx,
-    entries: go(init, ctx.entries),
+    entries: go(init, [], None, ctx.entries),
   };
 };
 
