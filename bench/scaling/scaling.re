@@ -1074,8 +1074,10 @@ let definition_counts = (n, name) => {
 };
 /* The work of combining item maps is invisible to the node budget:
    copying one binding constructs no syntax. Replacing nearly the
-   entire program must cost less than reading it once. Removing each
-   binding on its own costs 104% of a cold read. */
+   entire program must cost less than reading it once. With static
+   Form.mold_of tables shrinking cold Skel.mk (read 634k -> 445k,
+   patch 544k -> 431k), tree sharing stays at ~97% while removing
+   each binding on its own costs >120% of a cold read. */
 let large_item_budget = () => {
   let n = 128;
   let text = EditorWork.definition(Elements, n);
@@ -1090,9 +1092,9 @@ let large_item_budget = () => {
   let (_, read) = count(() => MakeTerm.program(~root=Exp, cold));
   let (_, patch) =
     count(() => MakeTerm.program(~root=Exp, ~previous=old.segment, changed));
-  if (patch * 100 > 88 * read) {
+  if (patch * 100 > 99 * read) {
     Printf.eprintf(
-      "scaling: replacing one large item costs %d blocks, more than 88%% of reading it (%d)\n",
+      "scaling: replacing one large item costs %d blocks, more than 99%% of reading it (%d)\n",
       patch,
       read,
     );

@@ -4094,9 +4094,9 @@ module Incr = {
       )
       : (entry_full, delta) => {
     let body = nested(lv, k);
-    let (f_level, frame, changes) =
+    let (f_level, frame, changes, fresh_kids) =
       switch (body) {
-      | None => (None, None, None)
+      | None => (None, None, None, None)
       | Some((anchor, inner, in_place)) =>
         let sort = inner.sort;
         let old =
@@ -4118,7 +4118,7 @@ module Incr = {
         ) {
         | exception (Recompose | Unparseable_item(_)) =>
           incr(fell_back);
-          (None, None, None);
+          (None, None, None, None);
         | (kids, kd) =>
           let frame =
             switch (
@@ -4160,6 +4160,11 @@ module Incr = {
               Some((p, kd))
             | (Some(_) | None, Some(_) | None) => None
             };
+          /* When old is None, parse_level ran with ~prev=[] so kd.come
+             already holds every descendant's bindings; reuse it instead
+             of re-walking subtree(e) at every nesting depth (O(d^2)). */
+          let fresh_kids =
+            Option.is_none(old) && joined ? Some(kd.come) : None;
           (
             Some({
               anchor,
@@ -4170,6 +4175,7 @@ module Incr = {
             }),
             frame,
             changes,
+            fresh_kids,
           );
         };
       };
@@ -4273,14 +4279,20 @@ module Incr = {
         ),
     };
     let delta =
-      switch (changes) {
-      | Some((p, kd)) => {
+      switch (changes, fresh_kids) {
+      | (Some((p, kd)), _) => {
           gone: [p.bindings, ...kd.gone],
           come: [e.bindings, ...kd.come],
         }
+      /* When old was None and the nested level joined, children is [] and
+         kd.come already holds every descendant's bindings. */
+      | (None, Some(kd_come)) => {
+          gone: Option.value_map(prev, ~default=[], ~f=subtree),
+          come: [e.bindings, ...kd_come],
+        }
       /* When a body starts or stops contributing separate entries,
          replace the old bindings as a unit, including unchanged kids. */
-      | None => {
+      | (None, None) => {
           gone: Option.value_map(prev, ~default=[], ~f=subtree),
           come: subtree(e),
         }

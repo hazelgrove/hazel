@@ -211,27 +211,33 @@ let module_body = (p: Piece.t): option(Tile.t) =>
 
 /* the indentation after [seg]'s last linebreak, at any depth, if it has
    one: found from the end, so a multi-line tile costs its last line */
-let rec last_line = (seg: Segment.t): option(int) => {
-  let arr = Array.of_list(seg);
-  let rec back = j =>
-    j < 0
-      ? None
-      : (
-        switch (arr[j]) {
-        | Secondary(w) when Secondary.is_linebreak(w) =>
-          Some(MemberLines.spaces_from(arr, j + 1))
-        | Tile(t) =>
-          switch (last_line_tile(t)) {
-          | Some(_) as r => r
-          | None => back(j - 1)
+let rec last_line = (seg: Segment.t): option(int) =>
+  switch (seg) {
+  | [] => None
+  | [Tile(t)] => last_line_tile(t)
+  | [Secondary(w)] => Secondary.is_linebreak(w) ? Some(0) : None
+  | [Grout(_) | Projector(_)] => None
+  | [_, _, ..._] =>
+    let arr = Array.of_list(seg);
+    let rec back = j =>
+      j < 0
+        ? None
+        : (
+          switch (arr[j]) {
+          | Secondary(w) when Secondary.is_linebreak(w) =>
+            Some(MemberLines.spaces_from(arr, j + 1))
+          | Tile(t) =>
+            switch (last_line_tile(t)) {
+            | Some(_) as r => r
+            | None => back(j - 1)
+            }
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => back(j - 1)
           }
-        | Secondary(_)
-        | Grout(_)
-        | Projector(_) => back(j - 1)
-        }
-      );
-  back(Array.length(arr) - 1);
-}
+        );
+    back(Array.length(arr) - 1);
+  }
 and last_line_tile = (t: Tile.t): option(int) =>
   List.fold_right(
     ~f=
