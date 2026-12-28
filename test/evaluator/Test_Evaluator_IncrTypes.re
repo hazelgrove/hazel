@@ -42,27 +42,18 @@ let testable_as_shown =
   );
 
 /* As the laws compare */
-let check_runs =
-    (
-      ~check_entries=?,
-      ~on_compared=?,
-      ~require_comparison,
-      ~may_diverge,
-      runs,
-    ) =>
+let check_runs = (~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~same=Alcotest.equal(testable_as_shown),
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
-    ~check_entries?,
     ~on_compared?,
     runs,
   );
 
-let edit_law =
-    (~check_entries=true, ~quick, ~count, ~require_comparison, programs, name) => {
+let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   let changed = QuickAndSlow.aim(~minimum=10, "edited");
   let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
   /* Arbitrary expressions need not elaborate, let alone exercise these. */
@@ -126,7 +117,6 @@ let edit_law =
         states := [(edited, exp, elab, state), ...states^];
       };
       check_runs(
-        ~check_entries,
         ~on_compared,
         ~require_comparison,
         ~may_diverge=true,
@@ -283,12 +273,23 @@ let test_module_probe_captures = () => {
   );
 };
 
-/* Exercise plain aliases and qualified names in separate edit laws. */
-let programs: Programs.options = {
-  ...Programs.running,
-  size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
-  module_types: false,
-};
+/* Exercise each edit both with aliases declared here (`Qa`) and with
+   paths to type members (`lib.a`). An edit that writes out the type can
+   change which modules the program depends on. */
+let edit_programs = (~module_types, ~shadows, name) =>
+  edit_law(
+    ~quick=1,
+    ~count=400,
+    ~require_comparison=true,
+    Programs.arb({
+      ...Programs.running,
+      size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+      module_types,
+      shadows,
+      stuck: shadows,
+    }),
+    name,
+  );
 
 /* `exp` with the types that `other` has, a program that is the same otherwise */
 let with_types_of = (other: Exp.t, exp: Exp.t): Exp.t => {
@@ -456,35 +457,21 @@ let test_labeled_test = () => {
 
 let tests = (
   "Evaluator.IncrTypes",
-  edit_law(
-    ~quick=1,
-    ~count=400,
-    ~require_comparison=true,
-    Programs.arb(programs),
-    "programs that run",
-  )
-  @ edit_law(
-      ~quick=1,
-      ~count=400,
-      ~require_comparison=true,
-      Programs.arb({
-        ...programs,
-        shadows: true,
-        stuck: true,
-      }),
+  edit_programs(~module_types=false, ~shadows=false, "programs that run")
+  @ edit_programs(
+      ~module_types=false,
+      ~shadows=true,
       "with shadowing and stuck parts",
     )
-  /* An ascription of a module's type reads the module, and one that is written
-     out no longer does. */
-  @ edit_law(
-      ~quick=1,
-      ~count=400,
-      ~require_comparison=true,
-      Programs.arb({
-        ...programs,
-        module_types: true,
-      }),
+  @ edit_programs(
+      ~module_types=true,
+      ~shadows=false,
       "with types of modules",
+    )
+  @ edit_programs(
+      ~module_types=true,
+      ~shadows=true,
+      "with types of modules, shadowing and stuck parts",
     )
   /* Mostly ill typed, with all forms */
   @ edit_law(
