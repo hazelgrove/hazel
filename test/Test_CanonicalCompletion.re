@@ -1717,6 +1717,12 @@ let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
 
 let tab_dispatch_tests = [
   tab_case(
+    ~name="Tab after a wrap inserts at the selected condition's focus",
+    ~acts=Test_Editing.mk("if a¦") @ [Action.Select(All), Insert("(")],
+    ~expected="(if a then ¦?)",
+    (),
+  ),
+  tab_case(
     /* the left neighbor is a case TILE whose effective last token is
        `end`: the junction predicate must see it (tab pasted "in " and
        produced endin) */

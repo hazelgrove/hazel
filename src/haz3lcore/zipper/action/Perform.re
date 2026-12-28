@@ -760,12 +760,32 @@ let rec go =
     )
     |> return(Cant_insert)
   | ApplyCompletion(Next) =>
-    switch (
-      CompletionQuery.chip_at_caret(z)
-      |> Option.bind(_, ~f=CompletionQuery.tab_text(z))
-    ) {
+    /* Inserting the offered delimiter must not execute a trigger such
+       as ^^probe(...), which would consume existing program tokens. */
+    let insert = (text, z) =>
+      Parser.to_zipper(~root, ~triggers=false, ~zipper_init=z, text);
+    switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
-    | Some(text) =>
+    | Some((z, `Extend(delimiter))) =>
+      /* Typing the remainder can merge the completed token with its
+         right neighbor as well ("i" and "e" become "ine"). */
+      LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
+        Insert.replace_shard(Left, delimiter, z, ~root)
+        |> Option.map(~f=z =>
+             z
+             |> Zipper.remold_regrout(Left, ~root)
+             |> Zipper.rescan_reassemble(~with_parent=true, Left, ~root)
+             |> space_put_down_boundary
+             |> maybe_reassoc_thorough
+           )
+      )
+      |> return(Cant_put_down)
+    | Some((z, `Plain(text))) =>
+      LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
+        insert(text, z) |> Option.map(~f=maybe_reassoc_thorough)
+      )
+      |> return(Cant_put_down)
+    | Some((z, `ProtectHoles(text))) =>
       /* Parse the short completion with its leading hole as a marker TILE:
          ordinary regrouting would move an implicit hole ahead of the user's
          spaces. Restore protected holes and the new marker after all shards
@@ -813,7 +833,7 @@ let rec go =
               siblings: (protect(l), protect_right ? protect(r) : r),
             },
           };
-          Parser.to_zipper(~root, ~zipper_init=z, text)
+          insert(text, z)
           |> Option.map(
                ~f=
                  ZipperBase.MapPiece.go(p =>
@@ -834,7 +854,7 @@ let rec go =
         },
       )
       |> return(Cant_put_down);
-    }
+    };
   | ApplyCompletion(All) => Ok(Materialize.all(z, ~root))
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id)

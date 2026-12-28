@@ -33,6 +33,7 @@ let go:
   (
     ~auto_indent: bool=?,
     ~ci: option(Language.Info.t)=?,
+    ~triggers: bool=?,
     string,
     Zipper.t,
     ~root: Sort.t

@@ -74,13 +74,14 @@ let try_segment_paste =
 /* Insert characters one-by-one into a zipper. Used for paste and
    other operations that start from an existing zipper state. */
 let to_zipper =
-    (~root, ~zipper_init=Zipper.init(), str: string): option(Zipper.t) => {
+    (~root, ~zipper_init=Zipper.init(), ~triggers=true, str: string)
+    : option(Zipper.t) => {
   let insert = (z: option(Zipper.t), c: string): option(Zipper.t) => {
     let* z = z;
     /* Disable auto_indent so Parser faithfully reproduces input without adding spaces */
     try(
       String.equal(c, "\r")
-        ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
+        ? Some(z) : Insert.go(~auto_indent=false, ~triggers, c, z, ~root)
     ) {
     | exn =>
       print_endline("WARN: Parser.to_zipper: " ++ Exn.to_string(exn));

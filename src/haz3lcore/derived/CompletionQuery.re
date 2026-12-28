@@ -22,6 +22,11 @@ let fuses_empty = (left: Segment.t, text: string): bool =>
        )
      );
 
+/* The offer is at the selection's focus. Its content stays in the
+   program, including when wrapping just selected it again. */
+let insertion_caret = z =>
+  z |> Zipper.clear_unparsed_buffer |> Zipper.unselect;
+
 /* Every obligation whose insertion zone contains the caret, in ENGINE
    order — landing-site order in the completed program, which is both
    the order the quiver bubble draws them and the order Tab applies.
@@ -86,10 +91,7 @@ let chips_at_caret =
             )
             @ probe(rest, ~facing, ~adjacent=false)
       };
-    let (l, r) = {
-      let z = z |> Zipper.clear_unparsed_buffer |> Zipper.unselect;
-      z.relatives.siblings;
-    };
+    let (l, r) = insertion_caret(z).relatives.siblings;
     /* PARTITION GATE: the caret's segment, partitioned as the engine
        partitions it. A linebreak that starts a new partition is where
        the completion's reading changes, so a delimiter typed past it
@@ -252,7 +254,7 @@ let accepts_right_hole = (z: Zipper.t): bool =>
    implicit-hole marker is converted to Grout by ApplyCompletion(Next). */
 let padding =
     (z: Zipper.t, d: CanonicalCompletion.delimiter_info): (string, string) => {
-  let (l, r) = z.relatives.siblings;
+  let (l, r) = insertion_caret(z).relatives.siblings;
   let word =
     SpaceNormalize.spaced(d.text)
     || List.mem(["=", "->"], d.text, ~equal=String.equal);
@@ -294,50 +296,54 @@ let padding =
   (before ++ hole, after);
 };
 
-let tab_text =
-    (z: Zipper.t, ins: CanonicalCompletion.insertion): option(string) =>
+let offered_delimiter = (ins: CanonicalCompletion.insertion) =>
   switch (ins.delimiters) {
   | [] => None
-  | [d, ..._] =>
+  | [{ typed_len: Some(n), text, _ }, ..._] when n >= String.length(text) =>
+    None
+  | [d, ..._] => Some(d)
+  };
+
+let padded_text = (z, d: CanonicalCompletion.delimiter_info) => {
+  let (before, after) = padding(z, d);
+  before ++ d.text ++ after;
+};
+
+let tab_text = (z, ins) => {
+  open OptUtil.Syntax;
+  let+ d = offered_delimiter(ins);
+  switch (d.typed_len) {
+  | Some(n) => String.sub(d.text, ~pos=n, ~len=String.length(d.text) - n)
+  | None => padded_text(z, d)
+  };
+};
+
+let next_delimiter = (~seg=?, z) =>
+  chip_at_caret(~seg?, z) |> Option.bind(~f=offered_delimiter);
+
+/* Carry the insertion caret with the offer. A witness already owns a
+   token. An atomic empty form needs its placeholder hole to disappear. */
+let next_input = z => {
+  open OptUtil.Syntax;
+  let z = insertion_caret(z);
+  let+ d = next_delimiter(z);
+  let input =
     switch (d.typed_len) {
-    | Some(n) when n < String.length(d.text) =>
-      Some(String.sub(d.text, ~pos=n, ~len=String.length(d.text) - n))
-    | Some(_) => None
-    | None =>
-      let (before, after) = padding(z, d);
-      Some(before ++ d.text ++ after);
-    }
-  };
+    | Some(_) => `Extend(d.text)
+    | None when fuses_empty(fst(z.relatives.siblings), d.text) =>
+      `Plain(padded_text(z, d))
+    | None => `ProtectHoles(padded_text(z, d))
+    };
+  (z, input);
+};
 
-/* An opener: the tile's LEADING shard, not a witness in progress */
-let is_opener = (ins: CanonicalCompletion.insertion): bool =>
-  switch (ins.delimiters) {
-  | [{ of_shard: Some((_, 0)), typed_len: None, _ }, ..._] => true
-  | _ => false
-  };
-
-/* What Tab does at this caret — THE dispatch, shared by the editor
-   and the tests. Witness remainders use Paste; whole trailing/middle
-   delimiters use Next to preserve hole and whitespace positions while
-   parsing the shared payload at the caret. Atomic empty forms use Paste
-   so their placeholder hole can disappear. An OPENER is
-   materialized by the engine instead: typing `(` pairs it with the
-   most recently stranded `)` (backpack order), not with the closer
-   the bubble shows it paired with — at `¦?) x ⏎ a)` a typed ( closed
-   the outer ), the bubble promised the inner. ApplyCompletion(One)
-   lands the engine's own placement. */
+/* Materialize an opener at the engine's chosen closer. Typing it would
+   pair it with the most recently stranded closer instead. Keep every
+   other insertion a completion until Perform has placed the caret. */
 let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
-  switch (chip_at_caret(~seg?, z)) {
+  switch (next_delimiter(~seg?, z)) {
   | None => None
-  | Some(ins) when is_opener(ins) =>
-    switch (ins.delimiters) {
-    | [{ of_shard: Some((tid, _)), _ }, ..._] =>
-      Some(Action.ApplyCompletion(One(tid)))
-    | _ => None
-    }
-  | Some({ delimiters: [{ text, typed_len: None, _ }, ..._], _ })
-      when !fuses_empty(fst(z.relatives.siblings), text) =>
-    Some(Action.ApplyCompletion(Next))
-  | Some(ins) =>
-    tab_text(z, ins) |> Option.map(~f=text => Action.Paste(text))
+  | Some({ of_shard: Some((tid, 0)), typed_len: None, _ }) =>
+    Some(Action.ApplyCompletion(One(tid)))
+  | Some(_) => Some(Action.ApplyCompletion(Next))
   };

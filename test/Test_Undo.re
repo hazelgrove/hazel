@@ -31,15 +31,16 @@ let mk_model = (): History.Model.t => {
   };
 };
 
-let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
+let update = (model: History.Model.t, action: Page.Update.t) =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
     model,
-  ).
-    model;
+  );
+
+let apply = (model, action) => update(model, action).model;
 
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));
@@ -210,8 +211,17 @@ let try_step = (m, a: Page.Update.t) =>
   | Globals(Undo) when undo_len(m) == 0 => m
   | Globals(Redo) when redo_len(m) == 0 => m
   | _ =>
-    switch (apply(m, a)) {
-    | m => m
+    /* The page refreshes syntax and completion buffers between actions.
+       Otherwise even the next caret measurement can read the old program. */
+    switch (update(m, a)) {
+    | u when u.recalculate =>
+      History.Update.calculate(
+        ~schedule_action=_ => (),
+        ~is_edited=u.is_edit,
+        ~dynamics=false,
+        u.model,
+      )
+    | u => u.model
     | exception (Haz3lcore.Action.Failure.Exception(_)) => m
     }
   };

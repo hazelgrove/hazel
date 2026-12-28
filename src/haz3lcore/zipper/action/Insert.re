@@ -779,6 +779,7 @@ let go =
     (
       ~auto_indent: bool=true,
       ~ci: option(Language.Info.t)=None,
+      ~triggers=true,
       char: string,
       z: t,
       ~root,
@@ -787,7 +788,7 @@ let go =
   /* Grapheme segmentation keeps a CRLF pair together during paste. */
   let char = char == "\r\n" ? "\n" : char;
   let+ z = go(~auto_indent, char, z, ~root);
-  let z = Triggers.insert(~ci, z);
+  let z = triggers ? Triggers.insert(~ci, z) : z;
   let z =
     switch (z.caret) {
     | Inner(_) => z
