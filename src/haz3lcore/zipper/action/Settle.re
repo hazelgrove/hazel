@@ -95,7 +95,8 @@ let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
         },
       );
     switch (Piece.token_of(p)) {
-    | Some(t) when is_symbol(t) => [t, ...rest()]
+    | Some(t) when is_symbol(t) =>
+      Insert.symbolic_edge(d, t, z) ? [] : [t, ...rest()]
     | Some(t) when Token.is_potential_operand(t) => [t]
     | None when Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p)) =>
       rest()
@@ -208,7 +209,9 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
       let* (_, typed) =
         OptUtil.fold_left_opt(
           type_,
-          Token.to_list(String.concat(news)),
+          List.concat_map(news, ~f=t =>
+            String.equal(t, "@<") ? [t] : Token.to_list(t)
+          ),
           (program(z), start),
         );
       let+ z =
@@ -266,24 +269,31 @@ let around_selection =
     }
     |> around_caret(~was, ~settled=[], ~d=Left, ~root)
     |> reassociate;
-  /* A delimiter can change id or even become part of an ancestor.
-     Unlike CaretPreserving.restore_selection, which can rely on stable
-     ids across layout changes, walk the old and new ranges one token at a time. Only the holes
-     can change in number. Relatives.pop also crosses a new boundary. */
-  let rec take = (old, rs, acc) =>
-    switch (Siblings.pop(Right, old), Relatives.pop(Right, rs)) {
-    | (None, _)
-    | (_, None) => (rs, Segment.reassemble(List.rev(acc)))
-    | (Some((before, rest)), Some((after, rs'))) =>
-      switch (Piece.is_grout(before), Piece.is_grout(after)) {
-      | (true, false) => take(rest, rs, acc)
-      | (false, true) when List.is_empty(acc) =>
-        take(old, Relatives.push(Left, after, rs'), acc)
-      | (false, true) => take(old, rs', [after, ...acc])
-      | _ => take(rest, rs', [after, ...acc])
-      }
+  /* Wrapping can change token boundaries, as when the selected `2.`
+     of `x2.` becomes a decimal. Count words and symbols by character.
+     An empty pair formed at the boundary stays one piece. */
+  let width = p =>
+    switch (Piece.token_of(p)) {
+    | Some(t)
+        when Token.is_potential_operator(t) || Token.is_potential_operand(t) =>
+      Token.length(t)
+    | Some(_)
+    | None => Piece.is_grout(p) ? 0 : 1
     };
-  let (relatives, content) = take(([], selection.content), z.relatives, []);
+  let rec length = (n, old) =>
+    switch (Siblings.pop(Right, old)) {
+    | None => n
+    | Some((p, rest)) => length(n + width(p), rest)
+    };
+  let rec take = (n, rs, acc) =>
+    switch (n > 0 ? Relatives.pop(Right, rs) : None) {
+    | None => (rs, Segment.reassemble(List.rev(acc)))
+    | Some((p, rest)) when Piece.is_grout(p) && List.is_empty(acc) =>
+      take(n, Relatives.push(Left, p, rest), acc)
+    | Some((p, rest)) => take(n - width(p), rest, [p, ...acc])
+    };
+  let (relatives, content) =
+    take(length(0, ([], selection.content)), z.relatives, []);
   {
     ...z,
     caret,
@@ -391,18 +401,8 @@ let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~loading, ~ci, z);
-    let after =
-      loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
-    /* If removing the parentheses gives the root to an outer form
-       (fun x ^^probe(-> 2)), leave the invocation visible. */
-    switch (expanded.refractors.manuals) {
-    | [(id, _), ..._]
-        when
-          !phys_equal(expanded.refractors, z.refractors)
-          && !List.mem(Segment.ids(program(after)), id, ~equal=Id.equal) => z
-    | _ => after
-    };
+    let expanded = Triggers.insert(~ci, z);
+    loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
   };
 
 let type_text =
