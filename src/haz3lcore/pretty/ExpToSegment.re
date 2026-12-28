@@ -5177,7 +5177,13 @@ and label_to_pretty =
    Limitations: masks on Drv terms are not collected (drv has its own
    traversal machinery), and projector-internal syntax is left alone. */
 
-let iter_annotations = (record: IdTagged.IdTag.t => unit, any: Any.t): unit => {
+let iter_annotations =
+    (
+      ~f_any=(continue: Any.t => Any.t, a: Any.t) => continue(a),
+      record: IdTagged.IdTag.t => unit,
+      any: Any.t,
+    )
+    : unit => {
   let f = (continue, t: IdTagged.t(_)) => {
     record(t.annotation);
     continue(t);
@@ -5194,35 +5200,37 @@ let iter_annotations = (record: IdTagged.IdTag.t => unit, any: Any.t): unit => {
       ~f_sig=f,
       ~f_mpat=f,
       ~f_label=f,
+      ~f_any,
       any,
     );
   ();
 };
 
-let collect_shard_masks =
-    (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) => {
+/* Collect masks and look for pieces of holes in the same walk. The root
+   accounts for one Any. A nested Any can also be the type inside
+   Typ.ill_kinded, so we conservatively remold those prints too. */
+let shard_masks_and_pieces =
+    (any: Any.t): (Id.Map.t(IdTagged.IdTag.incomplete_mask), bool) => {
   let acc = ref(Id.Map.empty);
+  let count = ref(0);
   iter_annotations(
+    ~f_any=
+      (continue, a) => {
+        incr(count);
+        continue(a);
+      },
     ann =>
       List.iter(ann.incomplete, ~f=((id, mask)) =>
         acc := Id.Map.set(acc^, ~key=id, ~data=mask)
       ),
     any,
   );
-  acc^;
+  (acc^, count^ > 1);
 };
 
-/* Whether a term has a hole made of pieces: they are the only `Any` in it but
-   the whole. */
-let has_pieces = (any: Any.t): bool => {
-  let count = ref(0);
-  let f_any = (continue, a: Any.t) => {
-    incr(count);
-    continue(a);
-  };
-  let _: Any.t = Any.map_term(~f_any, any);
-  count^ > 1;
-};
+let collect_shard_masks =
+    (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) =>
+  fst(shard_masks_and_pieces(any));
 
 /* The holes someone wrote. Any other is implied by the text around it, even
    where the settings print it as a `?` too. */
@@ -5389,10 +5397,13 @@ let heeding_grout =
     | Some(g) => Grout(g)
     | None => p
     };
-  seg
-  |> Segment.map_deep(List.map(~f=stand_in))
-  |> remold
-  |> Segment.map_deep(List.map(~f=restore));
+  /* Most texts have none, and nothing to stand in for. */
+  Segment.exists_deep(~f=Piece.is_grout, seg)
+    ? seg
+      |> Segment.map_deep(List.map(~f=stand_in))
+      |> remold
+      |> Segment.map_deep(List.map(~f=restore))
+    : remold(seg);
 };
 
 /* The mold of a tile depends on the text around it, which a term's node does
@@ -5956,7 +5967,7 @@ let finish =
       seg: Segment.t,
     )
     : Segment.t => {
-  let masks = collect_shard_masks(any);
+  let (masks, has_pieces) = shard_masks_and_pieces(any);
   let seg =
     if (Id.Map.is_empty(masks)) {
       seg;
@@ -5984,7 +5995,7 @@ let finish =
        heeding_grout so printed (concave, convex) grout pairs in a hole
        holding an empty hole or unknown type are not cancelled out. */
     heeding_grout(
-      seg => (has_pieces(any) ? remold_printed(sort, seg) : seg) |> regrout,
+      seg => (has_pieces ? remold_printed(sort, seg) : seg) |> regrout,
       seg,
     );
   } else {

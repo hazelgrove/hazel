@@ -235,8 +235,8 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
   let first = min(focus.row, anchor.row);
   let last = max(focus.row, anchor.row);
   let affected = row => row >= first && row <= last;
-  let rec contains_comment = seg =>
-    List.exists(
+  let has_comment =
+    Segment.exists_deep(
       ~f=
         (p: Piece.t) =>
           switch (p) {
@@ -245,14 +245,13 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
             m.last.row > m.origin.row
             && m.last.row >= first
             && m.origin.row <= last;
-          | Tile(t) => List.exists(t.children, ~f=contains_comment)
+          | Tile(_)
           | Secondary(_)
           | Grout(_)
           | Projector(_) => false
           },
-      seg,
+      syntax.segment,
     );
-  let has_comment = contains_comment(syntax.segment);
   if (!has_comment) {
     adjust_indent(d, z);
   } else {

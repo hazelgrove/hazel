@@ -4090,13 +4090,19 @@ let agent_expression = {
   open QCheck.Gen;
   let* i = int_bound(99);
   let* j = int_bound(99);
-  let* op = oneof_list(["+", "-", "==", "*", ",", "!"]);
+  let* op = oneof_list(["+", "-", "==", "*", ",", "!", "if", "fun"]);
   let+ flag = bool;
   let left = Int.to_string(i);
   let right = "-" ++ Int.to_string(j);
   switch (op) {
   | "," => "[" ++ left ++ "," ++ right ++ "]"
   | "!" => "!!" ++ Bool.to_string(flag)
+  | "fun" => "fun π -> if true then π else " ++ left
+  /* The opener also occurs as binder text inside a single token or gap. */
+  | "if" =>
+    flag
+      ? {|if true then "let if" else ""|}
+      : "# let if # if true then " ++ left ++ " else " ++ right
   | _ => left ++ op ++ right
   };
 };

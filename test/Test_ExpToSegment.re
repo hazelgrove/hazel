@@ -51,6 +51,45 @@ let shown_result = (program: string): string =>
     ),
   );
 
+/* A piece that is all a hole holds is printed with the sorts that typing the
+   print gives it, not those of its own sort. */
+let sole_piece_sorts = (seg: Segment.t): list((string, Sort.t)) =>
+  List.filter_map(
+    seg,
+    ~f=
+      fun
+      | Piece.Tile(t) =>
+        Some((Tile.token(t, List.hd_exn(t.shards)), Tile.mold(t).Mold.out))
+      | _ => None,
+  );
+
+let a_sole_piece_in_a_hole =
+  test_case("A piece alone in a hole is molded as typed", `Quick, () =>
+    List.iter(
+      IdTagged.FreshGrammar.[
+        Grammar.Pat(Pat.wild()),
+        Grammar.Pat(Pat.var("a")),
+        Grammar.TPat(TPat.var("a")),
+        Grammar.Typ(Typ.var("T")),
+      ],
+      ~f=piece => {
+        let printed =
+          ExpToSegment.any_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            Grammar.Exp(Language.Exp.fresh(MultiHole([piece]))),
+          );
+        let text = print_seg(printed);
+        let typed = Option.value_exn(Parser.to_segment(~root=Exp, text));
+        check(
+          list(pair(string, testable(Sort.pp, Sort.equal))),
+          text,
+          sole_piece_sorts(typed),
+          sole_piece_sorts(printed),
+        );
+      },
+    )
+  );
+
 let tests = (
   "ExpToSegment",
   [
@@ -92,6 +131,7 @@ let tests = (
         shows("fun 0(x) -> 1", ~use_literal_lexemes=false);
       },
     ),
+    a_sole_piece_in_a_hole,
     test_case(
       "A negative zero pattern stays grouped before application",
       `Quick,

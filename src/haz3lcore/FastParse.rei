@@ -7,9 +7,15 @@ type tok = {
   gap: string,
   text: string,
 };
+type lexed = {
+  toks: list(tok),
+  trailing_gap: string,
+  /* the same tokens as Menhir reads them */
+  for_menhir: list(MenhirParser.Interface.located_token),
+};
 /* A program's tokens as Menhir's lexer cuts them, each with the space and
    comments before it, and what follows the last. None if it can't lex it. */
-let lex_with_gaps: string => option((list(tok), string));
+let lex_with_gaps: string => option(lexed);
 type materialize = (string, Segment.t) => option(Piece.t);
 /* Whether two float tokens spell the same float */
 let float_equal_toks: (string, string) => bool;

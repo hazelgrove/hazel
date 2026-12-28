@@ -1950,7 +1950,6 @@ let rec complete_segment =
           seg: Segment.t,
         )
         : completion_result => {
-  let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
   let partitioned = partition_segment(~use_indent_heuristic, seg);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
@@ -1967,11 +1966,25 @@ let rec complete_segment =
     switch (sort) {
     | Exp
     | Any =>
-      switch (Segment.skel(subseg)) {
-      | exception _ => []
-      | skel => rule_chain_spans(subseg, skel)
+      /* A chain needs a rule at this level. Leave building the skeleton
+         to MakeTerm when there is none. */
+      if (List.exists(subseg, ~f=Piece.is_case_rule)) {
+        switch (Segment.skel(subseg)) {
+        | exception _ => []
+        | skel => rule_chain_spans(subseg, skel)
+        };
+      } else {
+        [];
       }
-    | _ => []
+    | Pat
+    | Typ
+    | TPat
+    | Rul
+    | Mod
+    | Sig
+    | MPat
+    | Label
+    | Drv(_) => []
     };
   let partitioned =
     partitioned
@@ -2010,9 +2023,14 @@ let rec complete_segment =
     {
       /* No structural changes — but still regrout: edits can leave
          stray grout (glom ( onto an orphan )) and Segment.skel
-         silently drops pieces on shape-invalid segments */
+         silently drops pieces on shape-invalid segments. The children
+         were just completed and regrouted, with the same boundaries. */
       completed_seg:
-        Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), seg),
+        Segment.regrout(
+          ~deep=false,
+          (Nib.Shape.concave(), Nib.Shape.concave()),
+          seg,
+        ),
       shard_records: [],
       insertions: [],
     };
@@ -2273,10 +2291,19 @@ let rec complete_segment =
       verify_holes(~input=seg, ~completed=completed_seg, insertions);
     /* materialization can capture still-broken remnants into the new
        tile's children; recurse until nothing incomplete remains */
-    let remaining = Segment.incomplete_tiles_deep(completed_seg);
-    if (Option.is_none(only_tile)
-        && !List.is_empty(remaining)
-        && List.length(remaining) < n_incomplete_in) {
+    let remaining =
+      Option.is_some(only_tile)
+        ? [] : Segment.incomplete_tiles_deep(completed_seg);
+    let retry =
+      if (List.is_empty(remaining)) {
+        None;
+      } else {
+        /* Keep the original tiles for projecting later-pass anchors. */
+        let before = Segment.incomplete_tiles_deep(seg);
+        List.length(remaining) < List.length(before) ? Some(before) : None;
+      };
+    switch (retry) {
+    | Some(was_incomplete) =>
       let rest =
         complete_segment_deep(~use_indent_heuristic, ~sort, completed_seg);
       /* later-pass anchors reference intermediate material the buffer
@@ -2298,7 +2325,6 @@ let rec complete_segment =
           );
         /* a completed tile measures as its visible remnant: anchor
            from it only on the side where its visible shard sits */
-        let was_incomplete = Segment.incomplete_tiles_deep(seg);
         let all_ids = ids_deep(seg);
         let edge_ok = (~right: bool, id: Id.t) =>
           List.find(~f=(t: Tile.t) => Id.equal(t.id, id), was_incomplete)
@@ -2394,12 +2420,11 @@ let rec complete_segment =
         shard_records: shard_records @ rest.shard_records,
         insertions: coalesce_insertions(insertions @ rest_insertions),
       };
-    } else {
-      {
+    | None => {
         completed_seg,
         shard_records,
         insertions,
-      };
+      }
     };
   };
 }

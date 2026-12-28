@@ -4638,6 +4638,52 @@ let paste_funnel_tests = (
         "insert_let_eval",
       )
     }),
+    /* A reserved word where a binder is due is refused by name, whatever
+       brackets, punctuation or comments come before it. */
+    test_case("keyword where a binder is due is named", `Quick, () =>
+      List.iter(
+        [
+          ("let (eval, x) = (1, 2) in", "eval"),
+          ("let [[test]] = 1 in", "test"),
+          ("let f = fun (eval, y) -> y in", "eval"),
+          ("let {eval = 1 in", "eval"),
+          ("let =debug = 1 in", "debug"),
+          ("let # c # eval = 1 in", "eval"),
+        ],
+        ~f=((code, word)) =>
+        expect_failure_mentioning(
+          "let a = 1 in a",
+          Insert(After, "a", code),
+          ["Note: `" ++ word ++ "` is a reserved keyword"],
+          code,
+        )
+      )
+    ),
+    /* Past the binder, the same words are ordinary openers. */
+    test_case(
+      "a keyword after a complete pattern starts the body",
+      `Quick,
+      () => {
+        let same = code => (code, code);
+        List.iter(
+          [
+            same("let () = test true end in"),
+            same("let (_) = test true end in"),
+            same("let ? = test true end in"),
+            same("let π = test true end in"),
+            same("let f = fun π -> if true then π else 2 in"),
+            same("let … = test true end in"),
+            ("let ( ) = test true end in", "let (? ) = test true end in"),
+          ],
+          ~f=((code, expected)) =>
+          check_rendered(
+            code,
+            "let a = 1 in " ++ expected ++ " a",
+            apply_and_render("let a = 1 in a", Insert(After, "a", code)),
+          )
+        );
+      },
+    ),
     test_case("insert of `let evalStep = ...` succeeds", `Quick, () => {
       check_rendered(
         "insert_let_evalStep",
@@ -4695,9 +4741,6 @@ let paste_funnel_tests = (
     }),
     test_case(
       "reserved word inside a string literal is not rejected", `Quick, () => {
-      /* the binder text scan alone fires on `let eval` INSIDE the
-         string; the structural witness (an incomplete tile the word
-         actually leads) keeps legitimate code insertable */
       check_rendered(
         "insert_reserved_in_string",
         "let a = 1 in let msg = \"let eval\" in a",
