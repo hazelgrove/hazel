@@ -122,6 +122,28 @@ let edit_changes_hash = (z: Haz3lcore.Zipper.t, action) => {
   };
 };
 
+/* Moving the caret between two interior offsets of a multi-character token
+   changes only [caret] while leaving siblings, selection and ancestors equal;
+   the hash must still distinguish the two zippers. */
+let inner_caret_changes_hash = (z: Haz3lcore.Zipper.t) => {
+  open Haz3lcore;
+  let apply = Test_RoundtripFuzz.apply;
+  let token =
+    apply(apply(apply(z, Insert("1")), Insert("2")), Insert("3"));
+  let before = apply(token, Move(Local(Left, ByChar)));
+  let after = apply(before, Move(Local(Left, ByChar)));
+  let distinct = (a, b) =>
+    MakeTerm.zipper_hash(a) != MakeTerm.zipper_hash(b);
+  Poly.equal(before.caret, after.caret)
+  || distinct(before, after)
+  /* Retry an accidental collision, keeping shared ids shared. */
+  || {
+    let renaming = ref(Util.Id.Map.empty);
+    let copy = EditorWork.fresh_copy(~renaming);
+    distinct(copy(before), copy(after));
+  };
+};
+
 let fuzz_zipper_hash = {
   open Haz3lcore;
   open Test_RoundtripFuzz;
@@ -147,11 +169,14 @@ let fuzz_zipper_hash = {
         );
       /* Leave a prefix before the edit even on a one-token program. */
       let at_end = Zipper.unzip(Zipper.unselect_and_zip(z));
+      let after_space = apply(at_end, Insert(" "));
       check_zipper_hash(z)
       && check_zipper_hash(apply(z, Select(All)))
       && check_zipper_hash(empty)
-      && edit_changes_hash(apply(at_end, Insert(" ")), Insert("1"))
+      && inner_caret_changes_hash(after_space)
+      && edit_changes_hash(after_space, Insert("1"))
       && edit_changes_hash(z, Insert("1"))
+      && edit_changes_hash(z, Destruct(Local(Left, ByChar)))
       && edit_changes_hash(z, Destruct(Local(Right, ByChar)));
     },
   );

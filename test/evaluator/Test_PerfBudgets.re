@@ -1201,10 +1201,12 @@ let function_calls = (run: unit => unit): int => {
 };
 
 /* The work of parsing a program after an edit, and again without one, is the
-   same whichever other programs the memo tables hold. Every round is the same
-   program with other ids, edited twice: ids decide which programs share
-   a bucket of a hash table, so a lookup that may compare the program with its
-   old versions, or not, shows as rounds that differ. The ids are made from
+   same whichever other programs the memo tables hold, and repeat hits on the
+   newest version do not slow down as earlier versions collect in the same
+   bucket (3617/F2). Every round is the same program with other ids, edited
+   three times: ids decide which programs share a bucket of a hash table, so a
+   lookup that may compare the program with its old versions, or not, shows as
+   rounds that differ or later repeat hits that grow. The ids are made from
    fixed names, so the counts are the same on every run. */
 let edit_among_others_test = () => {
   open Haz3lcore;
@@ -1217,6 +1219,7 @@ let edit_among_others_test = () => {
   let program = EditorWork.zipper_of(EditorWork.let_chain(100));
   let edited = apply_all(program, edit);
   let twice = apply_all(edited, edit @ [Insert("2")]);
+  let thrice = apply_all(twice, [Insert("3")]);
   let versions = round => {
     let n = ref(0);
     let make = () => {
@@ -1225,7 +1228,7 @@ let edit_among_others_test = () => {
     };
     let renaming = ref(Util.Id.Map.empty);
     List.map(
-      [program, edited, twice],
+      [program, edited, twice, thrice],
       ~f=EditorWork.fresh_copy(~make, ~renaming),
     );
   };
@@ -1246,9 +1249,18 @@ let edit_among_others_test = () => {
   /* Few rounds, but among them are ones that share a bucket of 16, and ones
      that do not. */
   let rounds = List.map([7, 8, 9, 10], ~f=round);
+  let series = List.transpose_exn(rounds);
+  let names = [
+    "1st edit",
+    "1st edit again",
+    "2nd edit",
+    "2nd edit again",
+    "3rd edit",
+    "3rd edit again",
+  ];
   List.iter2_exn(
-    ["1st edit", "1st edit again", "2nd edit", "2nd edit again"],
-    List.transpose_exn(rounds),
+    names,
+    series,
     ~f=(name, calls) => {
       let least = List.reduce_exn(calls, ~f=min);
       let most = List.reduce_exn(calls, ~f=max);
@@ -1262,6 +1274,85 @@ let edit_among_others_test = () => {
       );
     },
   );
+  /* Repeat hits on the 2nd and 3rd edits must cost the same as on the 1st,
+     even though 3–4 versions of the same program share their bucket. */
+  let repeat_hits =
+    List.concat_map([1, 3, 5], ~f=idx => List.nth_exn(series, idx));
+  let hit_min = List.reduce_exn(repeat_hits, ~f=min);
+  let hit_max = List.reduce_exn(repeat_hits, ~f=max);
+  let hit_counts =
+    Printf.sprintf(
+      "repeat hits across edits: %d to %d calls",
+      hit_min,
+      hit_max,
+    );
+  Printf.printf("PERF among others, %s\n", hit_counts);
+  check(
+    bool,
+    hit_counts ++ ", within 1%",
+    true,
+    (hit_max - hit_min) * 100 < hit_min,
+  );
+};
+
+/* The other whole-program memo tables (Measured.of_program_segment,
+   CanonicalCompletion.for_editor, Statics.mk) also share BoundedMemo so
+   repeat lookups on the newest version stay constant as versions and
+   unrelated programs accumulate (3617/F2, 3617/F4). */
+let other_memos_among_others_test = () => {
+  open Haz3lcore;
+  let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
+  let apply_all = (z, actions) => List.fold(actions, ~init=z, ~f=perform);
+  let program = EditorWork.zipper_of(EditorWork.let_chain(20));
+  let edited = apply_all(program, edit);
+  let twice = apply_all(edited, edit @ [Insert("2")]);
+  let thrice = apply_all(twice, [Insert("3")]);
+  let ctx =
+    Language.Builtins.ctx_init(Some(Language.Operators.default_mode));
+  let versions = round => {
+    let n = ref(0);
+    let make = () => {
+      incr(n);
+      Util.Id.mk_str(Printf.sprintf("m%d/%d", round, n^));
+    };
+    let renaming = ref(Util.Id.Map.empty);
+    List.map(
+      [program, edited, twice, thrice],
+      ~f=z => {
+        let z = EditorWork.fresh_copy(~make, ~renaming, z);
+        let seg = Zipper.unselect_and_zip(z);
+        let exp = MakeTerm.go(seg).term;
+        (seg, exp);
+      },
+    );
+  };
+  let measure = ((seg, _)) =>
+    ignore(Measured.of_program_segment(seg, Id.Map.empty, Id.Map.empty));
+  let complete = ((seg, _)) => ignore(CanonicalCompletion.for_editor(seg));
+  let statics = ((_, exp)) =>
+    ignore(Statics.mk(CoreSettings.on, ctx, exp));
+  let check_table = (name, run) => {
+    /* Seed unrelated programs and earlier versions first. */
+    List.iter([1, 2], ~f=i => List.iter(versions(i), ~f=run));
+    let hits =
+      List.concat_map([3, 4], ~f=i =>
+        List.map(
+          versions(i),
+          ~f=v => {
+            run(v);
+            function_calls(() => run(v));
+          },
+        )
+      );
+    let least = List.reduce_exn(hits, ~f=min);
+    let most = List.reduce_exn(hits, ~f=max);
+    let counts = Printf.sprintf("%s hits: %d to %d calls", name, least, most);
+    Printf.printf("PERF among others, %s\n", counts);
+    check(bool, counts ++ ", within 5%", true, (most - least) * 20 <= least);
+  };
+  check_table("Measured.of_program_segment", measure);
+  check_table("CanonicalCompletion.for_editor", complete);
+  check_table("Statics.mk", statics);
 };
 
 let tests = (
@@ -1355,6 +1446,11 @@ let tests = (
       "Edit: MakeTerm's work does not depend on the other programs kept",
       `Quick,
       edit_among_others_test,
+    ),
+    test_case(
+      "Whole-program memos: repeat hits stay constant across versions",
+      `Quick,
+      other_memos_among_others_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",
