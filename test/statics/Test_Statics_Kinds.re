@@ -2154,6 +2154,45 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "A recursive type can expose its entries through a binder, application or projection",
+      [
+        (
+          "module T={type a=Bool} in type T=(abs a -> a)((a=Int,b=T.a)) in (true:T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module T={type a=Bool} in type I(a)=a in type T=I((a=Int,b=T.a)) in (true:T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        ("module T={} in type T=rec X -> (a=Int,b=T.a) in 0", []),
+        (
+          "module T={type a=Bool} in type T=rec X -> (a=Int,b=T.a,r=[X]) in (true:T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module T={type a=Bool} in type T=(v=(a=Int,b=T.a)).v in (true:T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module T={type a=Bool} in type F(q)=(a=Int,b=q) in type T=F(T.a) in (true:T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        ("module T={type a=Bool} in type T=T.a in (true:T)", []),
+        (
+          "module T={type a=Bool} in type T=rec X -> [T.a] in ([1]:T)",
+          ["Number literal: ExpectationMismatch"],
+        ),
+        (
+          "module T={type a=Bool} in type T=(abs u-> [u])(T.a) in ([1]:T)",
+          ["Number literal: ExpectationMismatch"],
+        ),
+        (
+          "module T={type a=Bool} in type I(a)=a in type T=I((a=Int,b=T.a)) in (1:T.b)",
+          [],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
