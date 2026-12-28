@@ -997,45 +997,63 @@ let read_finished = (~root, tokens: Segment.t): option(Segment.t) => {
     List.iter(missing, ~f=t =>
       change(awaited, Tile.token(t, Tile.l_shard(t)))
     );
-  /* `waiting` are the missing delimiters of the forms before, the innermost
-     form first, each with its place. */
+  /* `member` is the definition waiting for a possible `in` at this level.
+     Save it with the surrounding form while reading a child. When it turns
+     into an expression, change its earlier shards on the final reversal:
+     walking back to each `let` would cross nested modules once per level. */
+  let expressions = Hash_set.create((module Id.Key));
+  let finish = acc =>
+    Hash_set.is_empty(expressions)
+      ? List.rev(acc)
+      : List.rev_map(acc, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(t)
+              when Hash_set.mem(expressions, t.id) && Segment.can_take_in(t) =>
+            Piece.Tile(Segment.member_as_expression(t))
+          | Tile(_)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => p
+          }
+        );
+  /* `waiting` holds the missing delimiters of the forms before, innermost first. */
   let rec go =
           (
-            waiting: list((list(Tile.t), Form.Expansion.place)),
+            waiting:
+              list((list(Tile.t), Form.Expansion.place, option(Tile.t))),
             place: Form.Expansion.place,
+            member: option(Tile.t),
             acc: Segment.t,
             seg: Segment.t,
           ) =>
     switch (seg) {
-    | [] => List.is_empty(waiting) ? Some(List.rev(acc)) : None
+    | [] => List.is_empty(waiting) ? Some(finish(acc)) : None
     | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
-      go(waiting, place, [p, ...acc], tl)
+      go(waiting, place, member, [p, ...acc], tl)
     | [Tile(t), ...tl] =>
       incr(Segment.pieces_searched);
       let token = Tile.token(t, Tile.l_shard(t));
       let is_it = shard =>
         String.equal(Tile.token(shard, Tile.l_shard(shard)), token);
-      let in_ =
-        lazy(String.equal(token, "in") ? Segment.take_in(acc) : None);
-      /* The delimiter, the place of its form, what is waiting around that, and what
-         is before it */
       let taken =
-        switch (waiting) {
-        | [([first, ..._] as missing, outside), ...around]
+        switch (waiting, member) {
+        | (
+            [([first, ..._] as missing, outside, outer_member), ...around],
+            _,
+          )
             when is_it(first) =>
           count(Hashtbl.decr(~remove_if_zero=true), missing);
-          Some((first, outside, around, acc));
-        | _ when Option.is_some(Lazy.force(in_)) =>
-          Option.map(Lazy.force(in_), ~f=((t, acc)) =>
-            (t, place, waiting, acc)
-          )
+          Some((first, outside, around, outer_member));
+        | (_, Some(definition)) when String.equal(token, "in") =>
+          Hash_set.add(expressions, definition.id);
+          Some((Segment.member_in(definition), place, waiting, None));
         /* Typed, it goes to that form, and leaves out what is waiting before. */
-        | _
+        | (_, Some(_) | None)
             when
               Hashtbl.mem(awaited, token)
               && Form.Expansion.is_taken(~is_next=false, token) =>
           None
-        | _ =>
+        | (_, Some(_) | None) =>
           let place = past_a_type(place, token);
           let (sort, label) =
             switch (Form.Expansion.typed(place, token)) {
@@ -1066,25 +1084,34 @@ let read_finished = (~root, tokens: Segment.t): option(Segment.t) => {
                 children: [],
               };
             };
-          is_alone(t) ? None : Some((t, place, waiting, acc));
+          is_alone(t) ? None : Some((t, place, waiting, member));
         };
       /* Not a function that calls `go`: that would take a frame for each token. */
       switch (taken) {
       | None => None
-      | Some((shard, place, around, acc)) =>
+      | Some((shard, place, around, member)) =>
         let acc = [Piece.Tile(shard), ...acc];
         if (Tile.has_end(Right, shard)) {
-          go(around, after(place, shard), acc, tl);
+          let member =
+            if (String.equal(token, ";")) {
+              None;
+            } else if (Segment.can_take_in(shard)) {
+              Some(shard);
+            } else {
+              member;
+            };
+          go(around, after(place, shard), member, acc, tl);
         } else {
           let missing = Tile.right_missing_shards(shard);
           count(Hashtbl.incr, missing);
           go(
-            [(missing, place), ...around],
+            [(missing, place, member), ...around],
             Segment.place_inside(
               ~in_case=place.in_case,
               shard,
               Tile.l_shard(shard),
             ),
+            None,
             acc,
             tl,
           );
@@ -1096,7 +1123,7 @@ let read_finished = (~root, tokens: Segment.t): option(Segment.t) => {
     parent: root,
     in_case: lazy(false),
   };
-  go([], place, [], tokens);
+  go([], place, None, [], tokens);
 };
 
 let read = (~root, code: Segment.t): option(Segment.t) =>
