@@ -1029,18 +1029,53 @@ let history = {
   );
 };
 
-/* A resize does not mark the syntax old. Exercise that path as well
-   as the ordinary edits, including edits that remove the theorem. */
+/* Reserving the larger of the minimum and the reported height from
+   scratch must give the same layout. A report after close reserves nothing. */
+let proof_height = (~root, z, id, old: CachedSyntax.t, (minimum, reported)) => {
+  let key = CachedSyntax.Proofs([id]);
+  let live = n => minimum == 0 ? [] : [(key, n)];
+  let drawers =
+    CachedSyntax.live_drawers(live(minimum), old.drawers)
+    |> CachedSyntax.resize(key, reported);
+  let next =
+    CachedSyntax.calculate(
+      ~root,
+      ~show_implicit_quantifiers=false,
+      z,
+      PageStatics.empty,
+      Id.Map.empty,
+      old,
+    )
+    |> CachedSyntax.with_drawers(z, drawers);
+  let cold = CachedSyntax.init(~root, z);
+  let rows = live(max(minimum, reported));
+  let fresh =
+    CachedSyntax.with_drawers(
+      z,
+      CachedSyntax.live_drawers(rows, cold.drawers),
+      cold,
+    );
+  require(
+    "live drawers",
+    Id.Map.equal(Int.equal, next.refractor_rows, fresh.refractor_rows),
+  );
+  layout_agrees("drawer positions", fresh.measured, next.measured);
+  check(~root, z, next);
+  next;
+};
+
 let drawers = {
   let root = Sort.Exp;
   let programs =
     Array.map(Fuzz.item_programs(~root), ~f=s =>
       "theorem two = 2 == 2 in\n" ++ s
     );
+  let extra = QuickAndSlow.aim("drawer histories needed an extra digit");
   QuickAndSlow.law(
     ~quick=1,
     ~count=35,
-    "after edits, opening, resizing and closing a drawer agrees with reopening the program",
+    ~aims=[extra],
+    "reported proof heights agree with a fresh layout across edits and close",
     Fuzz.edits_of(programs),
     ((_, left, _) as case) => {
       let prev = ref(None);
@@ -1052,48 +1087,29 @@ let drawers = {
             (Piece.id(List.hd_exn(s.segment)), s);
           | Some((id, old)) => (id, recalculate(~root, z, old))
           };
-        let change = (old, h) => {
-          let live = h == 0 ? [] : [(CachedSyntax.Proofs([id]), h)];
-          let drawers = CachedSyntax.live_drawers(live, syntax.drawers);
-          let next =
-            CachedSyntax.calculate(
-              ~root,
-              ~show_implicit_quantifiers=false,
-              z,
-              PageStatics.empty,
-              Id.Map.empty,
-              old,
-            )
-            |> CachedSyntax.with_drawers(z, drawers);
-          let fresh =
-            CachedSyntax.init(~root, z)
-            |> CachedSyntax.with_drawers(z, drawers);
+        if (Option.is_none(prev^)) {
           require(
-            "live drawers",
-            Id.Map.equal(
-              Int.equal,
-              next.refractor_rows,
-              fresh.refractor_rows,
-            ),
+            "the initial proof has a site",
+            Id.Map.mem(syntax.term_data, id),
           );
-          layout_agrees("drawer positions", fresh.measured, next.measured);
-          check(~root, z, next);
-          next;
         };
         let heights =
           Option.is_none(prev^)
-            ? [2, 3 + left mod 4, 0, 2] : [1 + left mod 3];
-        prev := Some((id, List.fold(heights, ~init=syntax, ~f=change)));
+            ? [(2, 0), (1, 3 + left mod 4), (0, 7), (2, 1)]
+            : [(1 + left mod 3, 0)];
+        prev :=
+          Some((
+            id,
+            List.fold(heights, ~init=syntax, ~f=proof_height(~root, z, id)),
+          ));
       };
-      ignore(
-        Fuzz.edited(
-          ~root,
-          ~load,
-          ~observe,
-          programs,
-          ~edit=n => [Fuzz.wide_action_of(n)],
-          case,
-        ),
+      exercise_edits(
+        ~root,
+        ~observe,
+        ~edit=n => [Fuzz.wide_action_of(n)],
+        extra,
+        programs,
+        case,
       );
       true;
     },
