@@ -767,7 +767,15 @@ let act =
           siblings: (protect(l), protect_right ? protect(r) : r),
         },
       };
-      Parser.to_zipper(~root, ~was=z, ~zipper_init=protected_z, text)
+      /* A projector takes its syntax when it opens. Let Perform.settle
+         open it only after the markers are holes again. */
+      Settle.type_text(
+        ~auto_indent=false,
+        ~defer_triggers=true,
+        Token.to_list(text),
+        Settle.step(~was=z, protected_z, ~root),
+        ~root,
+      )
       |> Option.map(~f=restore)
       |> return(Cant_put_down);
     }

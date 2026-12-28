@@ -204,15 +204,15 @@ let cases = QCheck.Gen.oneof_weighted([(2, scenarios), (1, histories)]);
 
 let projector =
   Alcotest.test_case(
-    "Accepting the closing paren opens the fold",
+    "A fold opened by Tab has the same code and holes as a typed close",
     `Quick,
     () => {
-      let close = key => {
+      let close = (keys, key) => {
         let result = ref(None);
         run(
           ~attempt=_ => (),
           ~observe=(_, _, _, m) => result := Some(zipper(m)),
-          type_keys("^^fold(1 + 2") @ [key],
+          keys @ [key],
         );
         let z = Option.value_exn(result^);
         Alcotest.(check(bool))(
@@ -220,12 +220,21 @@ let projector =
           true,
           Option.is_some(Test_TypingOrder.fold_of(z)),
         );
-        code(segment(z));
+        segment(z);
       };
-      Alcotest.(check(string))(
-        "same as typing",
-        close(Edit(Insert(")"))),
-        close(Tab),
+      List.iter(
+        [
+          type_keys("^^fold(1 + 2"),
+          type_keys("^^fold(+"),
+          [Edit(Paste("^^fold(1 +"))],
+          type_keys("^^fold(¿+"),
+        ],
+        ~f=keys =>
+        Alcotest.(check(EditingPrelude.segment))(
+          show(keys),
+          close(keys, Edit(Insert(")"))),
+          close(keys, Tab),
+        )
       );
     },
   );
