@@ -1013,6 +1013,19 @@ let trailing_space = () => {
   check(string, "return between siblings", text(seg), text(returned));
 };
 
+/* When a separator disappears at the last slot, keep the original
+   spacing on both sides of it. */
+let separator_space = last => {
+  let src = "module M = {\n  let a = 1 ; # c #\n  let b = 2\n} in\n0";
+  let seg = Test_CompletionLaw.typed(~root=Exp, src);
+  let (m, a, b) = (id(seg, 0), id(seg, 1), id(seg, 2));
+  let moved = last ? b : a;
+  let out = edit(seg, [moved], Move(After(m))).program;
+  let returned =
+    edit(out, [moved], Move(last ? Into(m) : Before(b))).program;
+  check(string, "back via " ++ text(out), text(seg), text(returned));
+};
+
 let tests = (
   "EntryEdit",
   [
@@ -1034,6 +1047,12 @@ let tests = (
       leading_blank,
     ),
     test_case("space after the preceding semicolon", `Quick, trailing_space),
+    test_case("space before a removed separator", `Quick, () =>
+      separator_space(true)
+    ),
+    test_case("space before a converted separator", `Quick, () =>
+      separator_space(false)
+    ),
     test_case("bare rule", `Quick, bare_rule),
     test_case(
       "copy and delete keep a written empty gap",

@@ -69,9 +69,15 @@ let reform = (t: Tile.t, form: Form.t, sort: Sort.t, children): Piece.t =>
     children,
   });
 
-let convert = (~sort, kind: S.kind, body: Segment.t) =>
+/* A plain separator is supplied only if render needs one. */
+let spaced = (sort, gap) => List.is_empty(gap) ? [] : gap @ [semi(sort)];
+
+let convert = (~sort, kind: S.kind, body: Segment.t, sep) =>
   switch (kind, body) {
-  | (Stmt, _) => body
+  | (Stmt, _) => (
+      body,
+      spaced(sort, List.take_while(sep, ~f=Piece.is_whitespace)),
+    )
   | (Def, [Tile(t), ...after]) when Tile.is_complete(t) =>
     let member = Sort.equal(sort, Mod);
     let (exp, mem) =
@@ -83,8 +89,12 @@ let convert = (~sort, kind: S.kind, body: Segment.t) =>
       );
     switch (member, t.children, after) {
     | (true, [pat, def], []) =>
-      let def =
-        List.rev(def) |> List.drop_while(~f=Piece.is_whitespace) |> List.rev;
+      /* The space separating the definition from "in" goes with the
+         keyword. Any earlier spaces go before the member separator. */
+      let (padding, rev) =
+        List.split_while(List.rev(def), ~f=Piece.is_whitespace);
+      let extra = List.rev(List.drop(padding, 1));
+      let def = List.rev(rev);
       /* At member level an exposed expression separator would become
          a member separator when the program is loaded. */
       let def =
@@ -94,10 +104,10 @@ let convert = (~sort, kind: S.kind, body: Segment.t) =>
         } else {
           def;
         };
-      [reform(t, mem, Mod, [pat]), ...def];
-    | (false, [pat], _) => [
-        reform(t, exp, Exp, [pat, after @ [space()]]),
-      ]
+      ([reform(t, mem, Mod, [pat]), ...def], spaced(Mod, extra));
+    | (false, [pat], _) =>
+      let gap = List.take_while(sep, ~f=Piece.is_whitespace);
+      ([reform(t, exp, Exp, [pat, after @ gap @ [space()]])], []);
     | _ => refuse(Incomplete) /* shards don't make a whole head */
     };
   | (Def, _) => refuse(Incomplete)
@@ -428,7 +438,9 @@ let locate = (~root, program, id) => {
 };
 
 let arrive = (sort, col, i: item) => {
-  let same = Sort.equal(sort, i.sort);
+  let (body, sep) =
+    Sort.equal(sort, i.sort)
+      ? (i.body, i.sep) : convert(~sort, i.kind, i.body, i.sep);
   let shift = ps =>
     col == i.col ? ps : Indentation.shift(~keep_blank=true, col - i.col, ps);
   {
@@ -438,8 +450,8 @@ let arrive = (sort, col, i: item) => {
     gap: None,
     above: shift(i.above),
     trail: shift(i.trail),
-    body: shift(same ? i.body : convert(~sort, i.kind, i.body)),
-    sep: same ? i.sep : [],
+    body: shift(body),
+    sep,
   };
 };
 
@@ -460,9 +472,30 @@ let copy = (i: item) => {
 let target = (b, id) =>
   need(Incomplete, List.findi(b.items, ~f=(_, i) => Id.equal(i.id, id)));
 
+/* A list without a final semicolon has one fewer separator than
+   members. Its last member takes the separator before it. Appending
+   a member puts that separator after the previous last member. */
+let transfer = (~from, to_) =>
+  switch (List.last(from), List.last(to_)) {
+  | (Some({ sep: [p, ..._] as sep, _ }), Some({ sep: [], _ } as last))
+      when Piece.is_whitespace(p) =>
+    List.drop_last_exn(to_)
+    @ [
+      {
+        ...last,
+        sep,
+      },
+    ]
+  | _ => to_
+  };
+
 let insert = (b, k, col, taken) => {
   let (left, right) = List.split_n(b.items, k);
-  render(b, left @ List.map(taken, ~f=arrive(b.sort, col)) @ right);
+  let arrived = List.map(taken, ~f=arrive(b.sort, col));
+  let left =
+    Sort.equal(b.sort, Mod) && List.is_empty(right) && !b.terminated
+      ? transfer(~from=arrived, left) : left;
+  render(b, left @ arrived @ right);
 };
 
 let into = (b, k, i: item, taken) => {
@@ -656,6 +689,9 @@ let compute = (~root, program, ids, op) =>
             let (k, there) = target(to_, dest);
             (to_, k, there);
           };
+        let taken =
+          !phys_equal(b, to_) && Sort.equal(b.sort, Mod) && !b.terminated
+            ? transfer(~from=rest, taken) : taken;
         let put = k =>
           if (phys_equal(b, to_)) {
             let (left, right) = List.split_n(rest, k);
