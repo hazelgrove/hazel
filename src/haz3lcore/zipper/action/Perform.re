@@ -725,12 +725,12 @@ let act =
     };
   | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
-    switch (
-      CompletionQuery.chip_at_caret(z)
-      |> Option.bind(_, ~f=CompletionQuery.tab_text(z))
-    ) {
+    switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
-    | Some(text) =>
+    | Some((z, `Plain(text))) =>
+      Settle.type_text(Token.to_list(text), z, ~root)
+      |> return(Cant_put_down)
+    | Some((z, `ProtectHoles(text))) =>
       /* Parse the short completion with its leading hole as a marker TILE:
          ordinary regrouting would move an implicit hole ahead of the user's
          spaces. Restore protected holes and the new marker after all shards

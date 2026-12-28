@@ -47,7 +47,6 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
   switch (go(z, a)) {
   | Ok(z) => z
   | Error(_) => z
-  | exception _ => z
   };
 
 let type_string = (z: Zipper.t, s: string): Zipper.t =>
@@ -68,11 +67,12 @@ let show_delims = (ds: list(CanonicalCompletion.delimiter_info)) =>
   )
   ++ "]";
 
-/* Tab's paste text at this caret, if the caret owns a chip */
+/* The actual keys supplied to the editor for this chip. */
 let tab_head = (z: Zipper.t): option(string) =>
-  CompletionQuery.chip_at_caret(z)
-  |> Option.map(~f=ins => CompletionQuery.tab_text(z, ins))
-  |> Option.join;
+  switch (CompletionQuery.next_input(z)) {
+  | None => None
+  | Some((_, `Plain(text) | `ProtectHoles(text))) => Some(text)
+  };
 
 /* the completed program, whitespace and holes erased */
 let completed_text = (z: Zipper.t): string => {
@@ -93,7 +93,6 @@ let missing_shards = (z: Zipper.t): int =>
 
 let show_action = (a: Action.t) =>
   switch (a) {
-  | Paste(text) => Printf.sprintf("Paste %S", text)
   | ApplyCompletion(One(_)) => "ApplyCompletion(One)"
   | ApplyCompletion(Next) => "ApplyCompletion(Next)"
   | _ => "?"
@@ -101,7 +100,7 @@ let show_action = (a: Action.t) =>
 
 /* TAB FAITHFULNESS, two strengths:
    - LOCAL (default): Tab discharges the promised obligation and
-     nothing else — a Paste completes exactly one missing shard (the
+     nothing else — Next completes exactly one missing shard (the
      text became a delimiter: not glommed into a neighbor, not a new
      stranded tile), a materialization completes at least one.
    - GLOBAL (~strict): the completed program is unchanged, i.e. the
@@ -135,8 +134,7 @@ let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
   | None => None
   | Some(a) =>
     switch (go(z, a)) {
-    | Error(_)
-    | exception _ =>
+    | Error(_) =>
       Some(
         Printf.sprintf(
           "%s FAILED in:\n%s",
@@ -148,7 +146,6 @@ let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
       let (m, m') = (missing_shards(z), missing_shards(z'));
       let discharged =
         switch (a) {
-        | Paste(_)
         | ApplyCompletion(Next) => m' == m - 1
         | _ => m' < m
         };
@@ -263,8 +260,7 @@ let positions = (z: Zipper.t): list(Zipper.t) => {
   let step = (z, d) =>
     switch (go(z, Move(Local(d, ByChar)))) {
     | Ok(z') => Some(z')
-    | Error(_)
-    | exception _ => None
+    | Error(_) => None
     };
   let rec home = z =>
     switch (step(z, Left)) {
@@ -346,7 +342,7 @@ let curated = [
     stack_col0,
   ),
   check_tab("stack, blank line", ~expected="else ", stack_blank),
-  /* typed e: witness chip pastes the remainder */
+  /* After e, type the remainder of the offered word. */
   check_tab("stack, Enter, typed e", ~expected="lse", stack_witness),
   /* the caret owns the ] (anchored on the stranded `)`); the ( rests
      by the `[` and must not lead */
