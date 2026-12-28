@@ -511,6 +511,17 @@ let kept = [
       "of_jdmt [A /\\ B ==> Falsity] |- !A end",
     ],
   ),
+  keep(
+    "a name that ends in `…` stays apart from the word after it",
+    [
+      "test x… end",
+      "if x… then y… else 2",
+      "let y = x… in y",
+      "hint x… test A… end",
+      "type t = a… in 1",
+      "test … end",
+    ],
+  ),
 ];
 
 let tests = (

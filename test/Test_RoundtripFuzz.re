@@ -847,6 +847,8 @@ module Written = {
     /* the generator asks for these four sorts only */
     | _ => [|
         "x",
+        "x…",
+        "_",
         "1",
         "2.5",
         "true",

@@ -2769,9 +2769,6 @@ let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
         && !Token.is_keyword_for_sort(left_sort, s1)
         && String.is_prefix(s2, ~prefix="(") =>
     false
-  | _ when String.is_suffix(s1, ~suffix="…") =>
-    /* Hack case for probe projector abbreviations */
-    false
   | _
       when
         String.equal(s1, ".")
