@@ -208,7 +208,9 @@ and sig_item = (item: TermBase.Sig.t): option(t) => {
   let rec value = (~ty=None, p: TermBase.Pat.t) =>
     switch (p.term) {
     | Var(x) => member(34, x, ty)
-    | Asc(p, ty) => value(~ty=Some(ty), p)
+    /* As in Sig.read_item, the outermost annotation declares the
+       member. Any inner one is checked against that declaration. */
+    | Asc(p, inner) => value(~ty=Option.first_some(ty, Some(inner)), p)
     | Parens(p) => value(~ty, p)
     /* Any other pattern declares no plain member. */
     | _ => None

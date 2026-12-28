@@ -3392,6 +3392,36 @@ let explicit_recursion = [
 let tests = (
   "Statics.ModuleDesign",
   design
+  @ [
+    Alcotest.test_case(
+      "a cast checks the declared type of a twice annotated member",
+      `Quick,
+      () => {
+        let cast = (first, second) =>
+          value_of(
+            read(
+              "type S1 = + B + A({ let x : "
+              ++ first
+              ++ " }) in type S2 = + B + A({ let "
+              ++ second
+              ++ " }) in let v : ? = (B : S1) in (v : S2)",
+            ),
+          );
+        List.iter(
+          ["x : Int : Bool", "(x : Int) : Bool"],
+          ~f=decl => {
+            let failed = cast("Int", decl);
+            Alcotest.(check(bool))(
+              failed,
+              true,
+              String.is_substring(failed, ~substring=":Bool"),
+            );
+            Alcotest.(check(string))(decl, "B", cast("Bool", decl));
+          },
+        );
+      },
+    ),
+  ]
   @ paired_entries
   @ explicit_recursion
   @ paths
