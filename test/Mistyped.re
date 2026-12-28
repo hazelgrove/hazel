@@ -164,3 +164,29 @@ let text = (seed, exp) =>
       : ReadBack.defensive_print(exp)
   )
   |> text_of;
+
+/* Start another definition before the generated item. A stray word before
+   its keyword can make it an expression among signature items. */
+let interrupt_item = (seed, exp) => {
+  let printed = ReadBack.defensive_print(exp);
+  let keyword = List.nth_exn(["let", "module", "type"], seed mod 3);
+  String.substr_replace_first(
+    printed,
+    ~pattern="{ ",
+    ~with_="{ w " ++ keyword ++ "\n",
+  );
+};
+
+let programs = (~size, ~fuel=?, ()) => {
+  let changed = (~items, edit) =>
+    QCheck.pair(
+      QCheck_Util.arb_exp_full(~size, ~fuel?, ~items, ()),
+      QCheck.nat_small,
+    )
+    |> QCheck.map(((exp, seed)) => edit(seed, exp));
+  QCheck.oneof([
+    changed(~items=false, text),
+    changed(~items=true, interrupt_item),
+  ])
+  |> QCheck.set_print(Fn.id);
+};

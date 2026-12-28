@@ -4,10 +4,13 @@ let segment_cache: ref(option((string, Segment.t)));
 let prepare_clipboard: (ZipperBase.t, string) => string;
 let set_segment_cache: (option(Segment.t), string) => unit;
 let boundary_merges: (string, Zipper.t) => bool;
-/* Whether the last key ended an operand that the next key would go on with, so
-   that it is to be typed apart from it: a quote after a closed string opens the
-   next one. */
-let ended: (~last: string, Zipper.t) => bool;
+/* The keys to type at once, and those after them: a pasted name before existing
+   code is typed whole, as is more of a string, a comment or a quoted label. */
+let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
+/* Whether the next of these keys is to be typed apart from what is before it. It
+   is after the end of an operand that it would go on with: a quote after a closed
+   string opens the next one. And in a file, so is a trigger after a name. */
+let is_apart: (~loading: bool, ~last: string, Zipper.t, list(string)) => bool;
 /* What the pastes below leave is not settled: see Settle. */
 let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* Type the text. It is settled, also before if `was` is given: the settled code
