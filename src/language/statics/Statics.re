@@ -1449,8 +1449,9 @@ and uexp_to_info_map_core =
     let ty_p =
       switch (ana_pat) {
       | None => def_ty
-      | Some(expected) =>
-        Typ.meet(ctx, expected, def_ty) |> Option.value(~default=expected)
+      /* A disagreement on one name must still let the definition fill
+         the parts the signature leaves open for the others. */
+      | Some(expected) => refined_where_consistent(ctx, def_ty, expected)
       };
     let ctx_scope_at = ty => {
       let (p_scope, m_scope) = binder_infos(~ctx, ~ancestors, ~ana=ty, p);
@@ -6240,18 +6241,38 @@ and resolved_utyp_to_info_map_once =
         TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected,
         ProdProjection(pty, l),
       ) =>
-      let projection_label = l;
+      let projection = () =>
+        Kinding.projection(
+          ~at=ty.annotation,
+          ~forms=seen.forms,
+          ctx,
+          judged(m, pty),
+          l,
+        );
+      let circular = sites => {
+        let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
+        let seen =
+          List.exists(sites, ~f=id =>
+            Option.is_some(Written.lookup_typ(pending, m, id))
+          );
+        here && !seen
+          ? err(TypEntryDependsOnItself(utyp))
+          : ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)));
+      };
       let whole_path = path_is_module ? path_sig(m, ty) : None;
       /* The projected type, or [missing] when the label names nothing. */
       let projected = (found: option(Typ.t), missing) =>
         switch (found) {
         | Some(ty') =>
-          ok_of_kind(
-            Message.WHNormalizedTo({
-              unnormalized: ty,
-              whnormalized: ty',
-            }),
-          )
+          let (_, _, sites) = projection();
+          List.is_empty(sites)
+            ? ok_of_kind(
+                Message.WHNormalizedTo({
+                  unnormalized: ty,
+                  whnormalized: ty',
+                }),
+              )
+            : circular(sites);
         | None => ok(Message.TypeUnderdetermined(missing))
         };
       switch (whole_path, path_sig(m, pty), l.term) {
@@ -6295,14 +6316,7 @@ and resolved_utyp_to_info_map_once =
         let product = carrier(m, pty);
         switch (Typ.tuple_type(product.head), l.term) {
         | (Entries(tys), Label(l)) =>
-          let (_, whnormalized, sites) =
-            Kinding.projection(
-              ~at=ty.annotation,
-              ~forms=seen.forms,
-              ctx,
-              judged(m, pty),
-              projection_label,
-            );
+          let (_, whnormalized, sites) = projection();
           switch (Typ.project_type(tys, l), sites) {
           | (None, _) =>
             ok(
@@ -6318,15 +6332,7 @@ and resolved_utyp_to_info_map_once =
               });
             path_is_module && !Typ.is_module(ctx, whnormalized)
               ? has_entries(_ => message) : ok_of_kind(message);
-          | (Some(_), [_, ..._]) =>
-            let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
-            let seen =
-              List.exists(sites, ~f=id =>
-                Option.is_some(Written.lookup_typ(pending, m, id))
-              );
-            here && !seen
-              ? err(TypEntryDependsOnItself(utyp))
-              : ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)));
+          | (Some(_), [_, ..._]) => circular(sites)
           };
         | (Entries(_), _) =>
           ok(Message.TypeUnderdetermined(Message.ProdProjectionBadLabel(l)))

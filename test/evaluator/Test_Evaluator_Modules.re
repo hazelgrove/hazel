@@ -169,6 +169,14 @@ let test_type_member_proof_of_substituted =
     List.iter(
       [
         (
+          "{ type P = proof_of (module a = { let x = 1 } in a.x) == 1 end }",
+          "let a = 99 in { type P = proof_of (module a = { let x = 1 } in a.x) == 1 end }",
+        ),
+        (
+          "{ type P = proof_of (module a : { let x : Int } = { let x = 1 } in a.x) == 1 end }",
+          "let a = 1 in { type P = proof_of (module a : { let x : Int } = { let x = a } in a.x) == 1 end }",
+        ),
+        (
           "{ type P = proof_of 1 == 1 end; let x = 1 }",
           {|let mk = fun n -> { type P = proof_of n == 1 end; let x = n } in mk(1)|},
         ),
