@@ -97,3 +97,15 @@ No lost draw established. The shared whitespace generator protects quoted labels
 All changes of 3adb6eda02 are present. No competing rule or restored deletion found. Both closing-angle laws include every binary operator. The allowance for `x ... (m @< Int >)` is unchanged from the round. Both 50-case checks still compare text, tile ids, pieces and annotated terms. Type laws retain 300/300/300/500 full draws and add quick runs.
 
 At 42 the 57 Property and operator-hole tests passed, including both full operator tables. At 12901 MenhirFuzz passed 300 draws.
+
+## #3577 on #2903 · row-upper 815e44b915
+
+**Failed display law.** `let f = fun x -> x in 1:x` displays as `let f = fun x : (?) -> x in` then `1 : x`. The editor reads another program (test/ReadBack.re:402–426). Seed 13577, Shown programs read back 8, failed on draw 131 with a recursive pair and `(theorem d = 2 in _):x`. I passed the smaller input to the same check in memory with the failing switches. Casts, fixpoints, bodies, clauses, filters and tables were on, implicit quantifiers and inline off. This establishes a disagreement, not its first revision.
+
+**A missing reader can count as success.** With `^^fold(())`, ReadBack.re:435–444 removes the editor, then counts success by the remaining readers as “read by all three”. Even a string containing those characters triggers the filter. For elaborations Test_ShownReadsBack.re:167–177,260–283,310–316 drops programs over 1,500 annotations and asks for 75% read by all. The lower test required 85% each from Menhir and FastParse, and always checked the editor (b65c2859f3, Test_ReadBack.re:1241–1267). Quick elaborations fall from 16 to 8 and the 200 full cases now include type errors. Step and result laws add 100 each. Quotation grouping and ill-typed types can compare as text.
+
+The lost-keyword excuse is wider than items. For example `let x = "let"` losing the string contents to `let x = ""` would pass the token fallback on an incomplete term. ReadBack.re:138–142,193–201 removes every substring spelling let or module. The previous incomplete-term test was weaker still.
+
+These limits are in 7893a9dcb4. I found no dropped round change. The existing fixpoint check uses printed pattern equality after removing inserted casts. The stranded type binder survives and the lower dot spacing and example already match.
+
+All 46 quick ReadBack, display and flat-print tests passed at 42. At 13577 only the elaboration law failed. The step, result and hiding laws passed.
