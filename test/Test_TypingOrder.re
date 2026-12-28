@@ -3640,8 +3640,8 @@ let reads_as_in_a_file = (enter, text) => {
        "reads_as_in_a_file: file %s, entered as %s; terms %s / %s",
        Test_Editing.printer(file),
        Test_Editing.printer(entered),
-       Test_MenhirFuzz.print_core(term(file)),
-       Test_MenhirFuzz.print_core(term(entered)),
+       QCheck_Util.show_core_exp(term(file)),
+       QCheck_Util.show_core_exp(term(entered)),
      );
 };
 
@@ -3726,7 +3726,7 @@ let value_of = z => {
       Builtins.ctx_init(Some(Int)),
       MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
     );
-  Test_MenhirFuzz.print_core(Test_Evaluator_Prelude.evaluate(elaborated));
+  QCheck_Util.show_core_exp(Test_Evaluator_Prelude.evaluate(elaborated));
 };
 
 /* Pasted, loaded, and saved and loaded again, and `typed` too if it can be, the

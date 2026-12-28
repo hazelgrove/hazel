@@ -635,10 +635,10 @@ let accepted_is_running = (~accept, z: Zipper.t): acceptance => {
             Printf.sprintf(
               "%S ran %s; accepted, %S, %s %s",
               text_in(z),
-              Test_MenhirFuzz.print_core(ran),
+              QCheck_Util.show_core_exp(ran),
               text,
               what,
-              Test_MenhirFuzz.print_core(term),
+              QCheck_Util.show_core_exp(term),
             ),
           );
     switch (
@@ -1092,7 +1092,7 @@ let finished_text_is_the_program = (~count, history): bool =>
           Printf.sprintf(
             "%S is held as %s",
             now,
-            Test_MenhirFuzz.print_core(running(z)),
+            QCheck_Util.show_core_exp(running(z)),
           ),
         )
       | Held(_)

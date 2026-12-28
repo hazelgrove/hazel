@@ -71,6 +71,21 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
           if (List.length(ty.annotation.ids) < PadIds.necessary_ids(ty)) {
             ok := false;
           };
+          /* map_term visits the name as a Var. The application tile
+             needs its own id on the variant, beside the name's. */
+          switch (ty.term) {
+          | Sum(variants) =>
+            List.iter(
+              ~f=
+                fun
+                | ConstructorMap.Variant(_, { ids: [], _ }, _)
+                | Variant(_, { ids: [_], _ }, Some(_)) => ok := false
+                | Variant(_, _, _)
+                | BadEntry(_) => (),
+              variants,
+            )
+          | _ => ()
+          };
           cont(ty);
         },
       typ,

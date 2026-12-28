@@ -4,7 +4,7 @@ open Haz3lcore;
 open Language;
 open EditingPrelude;
 
-let exp_to_segment = Test_ExpToSegment.exp_to_segment;
+let exp_to_segment = ReadBack.exp_to_segment;
 
 /* The program without the parentheses in its expressions, so that the printer
    has to put back the ones it needs. */
