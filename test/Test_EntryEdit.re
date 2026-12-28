@@ -237,12 +237,19 @@ let open_middle = () => {
 let refusals = () => {
   let seg = read("module M = {let x = 1} in theorem t = true in 0");
   let at = id(seg);
-  let no = (ns, op, reason) =>
-    switch (E.apply(~root=Exp, seg, List.map(ns, ~f=at), op)) {
+  let rejected = (ids, op, reason) =>
+    switch (E.apply(~root=Exp, seg, ids, op)) {
     | Ok(_) => fail("unexpected edit")
     | Error(r) =>
       check(string, "refusal", E.describe(reason), E.describe(r))
     };
+  let no = (ns, op, reason) => rejected(List.map(ns, ~f=at), op, reason);
+  let gone = Id.mk();
+  List.iter([[at(0), gone], [gone, at(0)]], ~f=ids =>
+    List.iter([E.Delete, Duplicate, Move(Before(at(2)))], ~f=op =>
+      rejected(ids, op, Missing)
+    )
+  );
   no([0], Move(Before(at(2))), AlreadyThere);
   no([0], Move(After(at(1))), InsideSelection);
   no([0, 1], Delete, NotSiblings);

@@ -659,6 +659,15 @@ let compute = (~root, program, ids, op) =>
        unfinished expression. Its containing block has no item at that
        id. This can happen even with a selection of one. */
     if (List.length(taken) != List.length(ids)) {
+      /* The first id was located above. A later selection can have
+         disappeared just as easily. Check the written ids once. */
+      if (!
+            Id.Set.is_subset(
+              selected,
+              ~of_=Id.Set.of_list(Segment.ids(source)),
+            )) {
+        refuse(Missing);
+      };
       refuse(
         List.exists(taken, ~f=i => Id.equal(i.id, id))
           ? NotSiblings : Incomplete,
