@@ -2092,6 +2092,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
+    /* An unfinished module can be the body of a stray type binder.
+       Preserve the form with its braces, just as for other expressions
+       hosted by a type hole. The outer hole owns its whitespace. */
+    | ([(_, (F(Compound(ModBody)), [Mod(_)]))], []) =>
+      ret(Typ.hole([Exp(hosted(~keep_whitespace=false, exp(tm)))]))
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
       switch (body.term) {
       | MultiHole(_) =>

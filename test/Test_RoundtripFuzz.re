@@ -1625,6 +1625,12 @@ let kept_promises =
       "1:{type T;module N:S}",
       "1:{x,(y;let z}",
       "1:{x,(y;module N}",
+      /* A brace belonging to a term inside a type keeps its items. */
+      "1 : ({ let x = 1; x } && x)",
+      "f @< A && rec t -> { let x",
+      "f @< A && rec t -> {x,y;let z",
+      "f @< A && poly t -> { x,y",
+      "type u = (a = poly u -> a.b, b = ( + A(?) + a ) && rec t -> { let x",
       "type t = ? { let x : a }",
       "{ let x = 1 y }",
       "{ let ( x = test 1 end x.a",
