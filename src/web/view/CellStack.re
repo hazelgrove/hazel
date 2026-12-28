@@ -69,6 +69,7 @@ let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
     | None =>
       Move.jump_to_side_of_id(Left, z, body)
       |> Option.bind(~f=Move.by_char(Right))
+      |> Option.filter(~f=z => Option.is_some(Program.within(body, z)))
     }
   )
   |> Option.map(~f=zipper =>
@@ -671,7 +672,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
           };
         /* The end hole is not drawn, and is taken off again after the move:
            stepping over it would leave the caret where it is. */
-        | Perform(Move(Local(Right, ByChar)))
+        | Perform(Move(Local(Right, ByChar | ByToken)))
             when
               Selection.is_empty(local.editor.state.zipper.selection)
               && Program.before_padding(id, local.editor.state.zipper) =>

@@ -246,6 +246,16 @@ let refusals = () => {
   no([0], Move(Before(at(2))), AlreadyThere);
   no([0], Move(After(at(1))), InsideSelection);
   no([0, 1], Delete, NotSiblings);
+  switch (E.apply(~root=Exp, seg, [at(0), Id.mk()], Delete)) {
+  | Ok(_) => fail("unexpected edit with missing id")
+  | Error(r) =>
+    check(
+      string,
+      "missing id in multi-selection",
+      E.describe(Missing),
+      E.describe(r),
+    )
+  };
   no([3], Duplicate, Result);
   no([2], Move(Into(at(0))), NoMemberForm);
   /* A declaration can be a destination without being a separate

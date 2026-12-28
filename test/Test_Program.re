@@ -609,6 +609,39 @@ let test_as_operand = () => {
   );
 };
 
+let offer_no_split = () => {
+  /* An unaccepted suggestion containing a definition must not split the
+     program into an extra ghost cell. */
+  let src = "let x = 1 in 0";
+  let initial = CorpusUtil.seg_of(~root=Exp, src) |> Zipper.unzip;
+  let at_end =
+    Move.jump_to_side_of_id(
+      Right,
+      initial,
+      List.hd_exn(
+        Program.cells(Program.divide(~root=Exp, Program.whole(initial))),
+      ).
+        id,
+    )
+    |> Option.value_exn;
+  let before_ids =
+    Program.cells(Program.divide(~root=Exp, Program.whole(at_end)))
+    |> List.map(~f=(c: Program.cell) => Id.to_string(c.id));
+  let shown =
+    perform(~root=Exp, at_end, Buffer(Set(LLM("let y = 2 in "))));
+  let p = Program.divide(~root=Exp, Program.whole(shown));
+  Alcotest.(check(list(string)))(
+    "cell ids ignore buffer",
+    before_ids,
+    Program.cells(p) |> List.map(~f=(c: Program.cell) => Id.to_string(c.id)),
+  );
+  Alcotest.(check(bool))(
+    "join preserves buffer",
+    true,
+    Poly.equal(shown, Program.join(p)),
+  );
+};
+
 let tests = (
   "Program cells",
   partition
@@ -621,6 +654,11 @@ let tests = (
       "a suggestion stays out of the other cell",
       `Quick,
       leave_offer,
+    ),
+    Alcotest.test_case(
+      "a suggestion with a definition does not split cells",
+      `Quick,
+      offer_no_split,
     ),
     Alcotest.test_case(
       "statement starting with a test shares its outline id",

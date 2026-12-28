@@ -1389,6 +1389,81 @@ let command_palette_zoom = () =>
     );
   });
 
+let padding_token_right_and_bad_zoom = () => {
+  /* Option+Right at hidden cell padding leaves to the next open cell. */
+  with_slide("let a = 1 in\nlet b = 2 in\na + b", (step, m, rows) => {
+    let a = List.nth_exn(rows, 0).id;
+    let b = List.nth_exn(rows, 1).id;
+    let m = step(m, act(Open(b)));
+    let m = step(m, act(Open(a)));
+    let at_end = selected(step, m, Move(End));
+    let after = selected(step, at_end, Move(Local(Right, ByToken)));
+    check(
+      option(string),
+      "Option+Right at padding enters next cell",
+      Some(Id.to_string(b)),
+      Option.map(List.hd(stack(after).ids), ~f=Id.to_string),
+    );
+  });
+  /* Zooming into a non-module tile (or unclosed brace) does not move the caret. */
+  with_slide("let a = 1 in a", (step, m, rows) => {
+    let a = List.nth_exn(rows, 0).id;
+    let at_end = step(m, Page.Update.Globals(ActiveEditor(Move(End))));
+    let after = step(at_end, act(Zoom(a)));
+    check(
+      bool,
+      "Zoom into non-module leaves caret alone",
+      true,
+      Poly.equal(zipper(at_end), zipper(after)),
+    );
+  });
+  /* An unaccepted suggestion does not flash a ghost row into OutlineControl. */
+  with_slide("let x = 1 in 0", (step, m, _rows) => {
+    let offered =
+      step(
+        m,
+        Page.Update.Globals(
+          ActiveEditor(Buffer(Set(LLM("let ghost_y = 2 in ")))),
+        ),
+      );
+    let cell = U.scratchpad_of(offered).editor;
+    let control = lazy(Web.OutlineControl.create(~folded=[], ()));
+    let globals = {
+      ...offered.current.globals,
+      settings: {
+        ...offered.current.globals.settings,
+        outline_visible: Some(true),
+      },
+    };
+    let node =
+      Web.OutlineControl.view(
+        ~globals,
+        ~problems=
+          Haz3lcore.ProblemCollection.{
+            checking: None,
+            groups: [],
+            counts: [],
+          },
+        ~zoom=_ => Ui_effect.Ignore,
+        ~open_cell=_ => Ui_effect.Ignore,
+        ~edit=_ => Ui_effect.Ignore,
+        ~toggle=_ => Ui_effect.Ignore,
+        cell,
+        control,
+      );
+    let html =
+      Virtual_dom_test_helpers.Node_helpers.(
+        to_string_html(unsafe_convert_exn(node))
+      );
+    check(
+      bool,
+      "outline ignores unaccepted buffer",
+      false,
+      String.is_substring(html, ~substring="ghost_y"),
+    );
+  });
+};
+
 /* Dismissing an assistant offer does not select a hidden brace. */
 let edge_offer = action =>
   with_slide("module M = {1} in 0", (step, m, rows) => {
@@ -3152,6 +3227,11 @@ let tests = (
       "command palette and global actions route through CellStack",
       `Quick,
       command_palette_zoom,
+    ),
+    test_case(
+      "Option+Right at padding, bad zoom, and OutlineControl buffer",
+      `Quick,
+      padding_token_right_and_bad_zoom,
     ),
     test_case(
       "clear and refill, including a one-member cell",

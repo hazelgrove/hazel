@@ -45,19 +45,17 @@ let body =
     ) => {
   let editor = cell.editor.editor;
   let syntax = editor.syntax;
+  let segment = CompletionQuery.engine_seg(~syntax, editor.state.zipper);
   let terms =
-    List.is_empty(syntax.missing_shards) ? Some(syntax.terms) : None;
+    List.is_empty(syntax.missing_shards)
+    && phys_equal(segment, syntax.segment)
+      ? Some(syntax.terms) : None;
   let entries =
-    Outline.build(
-      ~root=syntax.root,
-      ~terms?,
-      control.outline,
-      syntax.segment,
-    );
+    Outline.build(~root=syntax.root, ~terms?, control.outline, segment);
   control.paths = EntryPath.update(control.paths, entries);
   control.marks =
     OutlineTree.request(
-      ~program=CompletionQuery.engine_seg(~syntax, editor.state.zipper),
+      ~program=segment,
       ~paths=control.paths,
       ~problems,
       ~statics=cell.editor.statics,
@@ -77,7 +75,7 @@ let body =
     ~rename=id => edit(CodeEditable.Update.RenameField(Open(Some(id)))),
     ~context={
       root: syntax.root,
-      program: syntax.segment,
+      program: segment,
       paths: control.paths,
       entries,
     },

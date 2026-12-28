@@ -665,8 +665,12 @@ let compute = (~root, program, ids, op) =>
        id. This can happen even with a selection of one. */
     if (List.length(taken) != List.length(ids)) {
       refuse(
-        List.exists(taken, ~f=i => Id.equal(i.id, id))
-          ? NotSiblings : Incomplete,
+        List.exists(ids, ~f=x =>
+          Option.is_none(Segment.find_ctx(program, x))
+        )
+          ? Missing
+          : List.exists(taken, ~f=i => Id.equal(i.id, id))
+              ? NotSiblings : Incomplete,
       );
     };
     List.iter(taken, ~f=i =>

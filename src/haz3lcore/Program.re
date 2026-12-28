@@ -76,7 +76,7 @@ let divide = (~root, ~prefer=?, program) => {
      read as unfinished definitions. Say where the definitions end with the
      selection put down. The pieces beside it that this leaves alone tell
      how far the current cell must reach. */
-  let source = Zipper.unselect_and_zip(z);
+  let source = Zipper.unselect_and_zip(Buffer.buffer_clear(z));
   let ((left, right), put) = outer(z);
   let start = shared(left, source);
   let after = shared(List.rev(right), List.rev(source));
