@@ -94,18 +94,44 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   );
 };
 
-/* Does the pattern name a field the type leaves open? A written label
-   hole (?=1, b=2) must stay on the value. */
-let names_open_field = (ctx, ps, ty) => {
-  let named = p => Option.is_some(TupleEntry.known_label_name(p));
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
-  | Entries(ts) when List.length(ts) == List.length(ps) =>
-    List.exists2_exn(ps, ts, ~f=(p, t) =>
-      Poly.equal(Typ.label_claim(t), Open) && named(p)
-    )
-  | MayBeTuple => List.exists(ps, ~f=named)
-  | Entries(_)
-  | NoTuple => false
+/* Does the pattern name a field the type leaves open, including inside
+   nested tuples? A written label hole (?=1, b=2) must stay on the value. */
+let rec names_open_field = (ctx, p: Pat.t, ty: Typ.t): bool => {
+  let named = entry => Option.is_some(TupleEntry.known_label_name(entry));
+  let bare = Pat.unannotated(p);
+  let source =
+    switch (Pat.strip_wrappers(p).term) {
+    | Asc(_, ty) => ty
+    /* Only an explicit pattern ascription supplies its own type. */
+    | _ => ty
+    };
+  switch (bare.term) {
+  | Tuple(ps) =>
+    let has_labeled =
+      Option.is_some(LabeledTupleStaticsHelpers.labeled_pattern(bare));
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, source))) {
+    | Entries(ts) when List.length(ts) == List.length(ps) =>
+      List.exists2_exn(ps, ts, ~f=(p_entry, t_entry) =>
+        has_labeled
+        && Poly.equal(Typ.label_claim(t_entry), Open)
+        && named(p_entry)
+        || names_open_field(
+             ctx,
+             TupleEntry.value(p_entry),
+             TupleEntry.value(t_entry),
+           )
+      )
+    | MayBeTuple =>
+      has_labeled
+      && List.exists(ps, ~f=named)
+      || List.exists(ps, ~f=p_entry =>
+           names_open_field(ctx, TupleEntry.value(p_entry), source)
+         )
+    | Entries(_)
+    | NoTuple => false
+    };
+  /* Only tuple patterns carry field labels. */
+  | _ => false
   };
 };
 
@@ -114,27 +140,24 @@ let names_open_field = (ctx, ps, ty) => {
    written ? first. The inner pattern already has the type with the labels. */
 let cast_for_let_labels = (ctx, p, pat_ty, d, def_ty, m) => {
   let bare = Pat.unannotated(p);
-  switch (LabeledTupleStaticsHelpers.labeled_pattern(bare)) {
-  | None => (d, m)
-  | Some(ps) =>
-    let source =
-      switch (Pat.strip_wrappers(p).term) {
-      | Asc(_, ty) => ty
-      | _ => def_ty
-      };
-    if (names_open_field(ctx, ps, source)) {
-      let target =
-        switch (Map.lookup_pat(Pat.rep_id(bare), m)) {
-        | Some(info) => info.ty
-        | None => pat_ty
-        };
-      let d =
-        phys_equal(source, def_ty)
-          ? d : cast_unless_equal(ctx, source, d, def_ty);
-      cast_in_program(ascribe_argument(ctx, target), d, source, m);
-    } else {
-      (d, m);
+  let source =
+    switch (Pat.strip_wrappers(p).term) {
+    | Asc(_, ty) => ty
+    /* Only an explicit pattern ascription supplies its own type. */
+    | _ => def_ty
     };
+  if (names_open_field(ctx, p, source)) {
+    let target =
+      switch (Map.lookup_pat(Pat.rep_id(bare), m)) {
+      | Some(info) => info.ty
+      | None => pat_ty
+      };
+    let d =
+      phys_equal(source, def_ty)
+        ? d : cast_unless_equal(ctx, source, d, def_ty);
+    cast_in_program(ascribe_argument(ctx, target), d, source, m);
+  } else {
+    (d, m);
   };
 };
 
