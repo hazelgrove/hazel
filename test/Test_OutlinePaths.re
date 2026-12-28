@@ -467,6 +467,64 @@ let recovered_members =
     },
   );
 
+/* An expression or unfinished binding inside a type parameter list
+   keeps its own term-map entry instead of losing its id to `Param`. */
+let nested_type_param = () => {
+  let cache = create();
+  let before = CorpusUtil.seg_of("{ type\n(let x = 1 in 2) }");
+  ignore(build(cache, before));
+  let after =
+    Test_Editing.perform(
+      Zipper.unzip(before),
+      [
+        Move(Point(Util.Point.mk(~row=0, ~col=6), None)),
+        Insert(" "),
+        Insert("T"),
+      ],
+    )
+    |> MakeTerm.semantic_source;
+  let kept = build(cache, after);
+  let cold = build(create(), after);
+  check(bool, "all entries match a cold read", true, Poly.equal(cold, kept));
+  check(
+    string,
+    "hosted let remains visible",
+    "result [type T [let x]]",
+    show(cold),
+  );
+  check(bool, "hosted let jump", true, check_locations(after));
+  let stranded = CorpusUtil.seg_of("y type T (let x = 1)");
+  check(
+    string,
+    "nested unfinished type T (let x = 1)",
+    "result [type T [let x]]",
+    show(build(create(), stranded)),
+  );
+  check(
+    bool,
+    "nested unfinished type T (let x = 1) jump",
+    true,
+    check_locations(stranded),
+  );
+};
+
+/* A flattened list no longer has a child to own its comma. */
+let param_comma = () => {
+  let source = CorpusUtil.seg_of("type T(a, b) = Int in 0");
+  let terms = MakeTerm.go(source).terms;
+  let comma =
+    List.find_exn(Segment.ids(source), ~f=id =>
+      switch (Segment.find_ctx(source, id)) {
+      | Some((_, _, p)) => Piece.is_comma(p)
+      | None => false
+      }
+    );
+  switch (Language.Id.Map.find(terms, comma)) {
+  | Some(TPat({ term: Param(_, [_, _]), _ })) => ()
+  | _ => fail("comma must belong to the alias head")
+  };
+};
+
 let tests = (
   "Outline",
   [
@@ -488,6 +546,14 @@ let tests = (
   @ [test_case("the last member and a change of root", `Quick, at_members)]
   @ [test_case("unfinished member", `Quick, unfinished)]
   @ [test_case("reach a result without case or end", `Quick, bare_rule)]
+  @ [
+    test_case(
+      "hosted expression inside a type parameter list",
+      `Quick,
+      nested_type_param,
+    ),
+  ]
+  @ [test_case("comma in a type parameter list", `Quick, param_comma)]
   @ broken_locations
   @ recovered_members,
 );

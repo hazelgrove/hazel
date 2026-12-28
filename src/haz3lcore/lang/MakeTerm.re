@@ -2259,21 +2259,19 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
 and tpat = unsorted => {
   let term = tpat_term(unsorted);
   let lexeme = take_lexeme();
-  /* In `T(a, b)` the commas live on the params MultiHole that
-     `tpat_term` flattens into `Param`'s list; keep their ids on the
-     `Param` so the cursor on a `,` finds the alias head. */
+  /* Only a comma list gives Param two or more children. Its commas
+     have lost their node, so keep them on the head. A single parameter,
+     even a MultiHole like (let x = 1 in 2), still owns its ids. */
   let extra_ids =
-    switch (unsorted) {
-    | Post(
-        TPat(_),
-        ([(_, (F(Compound(Ap | Parens)), [TPat(params)]))], []),
+    switch (term, unsorted) {
+    | (
+        Param(_, [_, _, ..._]),
+        Post(
+          TPat(_),
+          ([(_, (F(Compound(Ap | Parens)), [TPat(params)]))], []),
+        ),
       ) =>
-      switch (params.term) {
-      | MultiHole(_) => IdTagged.ids(params)
-      /* Only a comma list has `,` ids to carry over to the `Param`. */
-      | _ => []
-      }
-    /* Without a parameter list there are no `,` ids to carry over. */
+      IdTagged.ids(params)
     | _ => []
     };
   let ids = ids(unsorted) @ extra_ids;
