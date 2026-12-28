@@ -51,6 +51,8 @@ globalThis.takeWork = () => {
   // The outer range counts entries into the binding rule (including
   // those of members). Count here so production statics needs no counter.
   globalThis.bindingCalls = 0;
+  globalThis.typeDeclarations = 0;
+  globalThis.finishes = 0;
   globalThis.loadCalls = 0;
   globalThis.loadFallbacks = 0;
   for (const f of script.functions) {
@@ -59,6 +61,12 @@ globalThis.takeWork = () => {
     }
     if (f.functionName === "slow_parse_note") {
       globalThis.loadFallbacks += f.ranges[0].count;
+    }
+    if (f.functionName === "type_decl_to_info_map") {
+      globalThis.typeDeclarations += f.ranges[0].count;
+    }
+    if (f.functionName === "let_finish") {
+      globalThis.finishes += f.ranges[0].count;
     }
     if (f.functionName === "let_binding") {
       globalThis.bindingCalls += f.ranges[0].count;

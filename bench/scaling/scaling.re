@@ -318,6 +318,51 @@ let with_caret_at =
   };
 };
 
+let type_declarations = (): int =>
+  Js_of_ocaml.Js.Unsafe.js_expr("globalThis.typeDeclarations");
+
+/* Every alias has to be read once, then kept when just a digit changes.
+   Counting the cold calls guards against a renamed or dead hook. */
+let check_declarations = (~cold, name, n) =>
+  switch (name) {
+  | "type chain"
+  | "module type chain" =>
+    let calls = type_declarations();
+    let expected = cold ? n : 0;
+    if (calls != expected) {
+      failwith(
+        Printf.sprintf(
+          "expected %d type declarations, saw %d",
+          expected,
+          calls,
+        ),
+      );
+    };
+  | _ => ()
+  };
+
+/* When the uses stay the same, neither half of a value binding needs
+   repeating. A module still assembles its members on every walk. */
+let check_bindings = (limit, ~containers=false, ()) => {
+  let analyses: int =
+    Js_of_ocaml.Js.Unsafe.js_expr("globalThis.bindingCalls");
+  let finishes: int = Js_of_ocaml.Js.Unsafe.js_expr("globalThis.finishes");
+  let fits = calls =>
+    containers ? calls >= 1 && calls <= limit : calls == limit;
+  if (!fits(analyses) || !fits(finishes)) {
+    failwith(
+      Printf.sprintf(
+        "expected %s%d binding checks per edit, saw %d analyses and %d finishes",
+        containers ? "at most " : "",
+        limit,
+        analyses,
+        finishes,
+      ),
+    );
+  };
+  analyses;
+};
+
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
 let measure =
@@ -392,6 +437,7 @@ let measure =
       let cached = statics_of(zipper);
       (cached, eval_info(cached));
     });
+  check_declarations(~cold=true, family.name, n);
   if (List.mem(family.name, statics_only)) {
     [(Statics, statics)];
   } else {
@@ -426,34 +472,24 @@ let measure =
           ignore(calculate(~settings, ~is_edited=true, statics, model));
           statics;
         });
-      /* The changed binding, and for a module its enclosing binding.
-         Ignore the size-two warmup, which types completion templates.
-         A zero means the coverage hook no longer sees the rule. */
-      let expected =
-        switch (family.name) {
-        | "let chain"
-        | "probed let chain" => Some(1)
-        | "typed module"
-        | "loaded module"
-        | "module members" => Some(2)
-        | _ => None
-        };
+      /* Only the throwaway warmup also types completion templates. */
       let bindings =
-        switch (expected) {
-        | Some(expected) =>
-          let calls: int =
-            Js_of_ocaml.Js.Unsafe.js_expr("globalThis.bindingCalls");
-          if (!warmup && calls != expected) {
-            failwith(
-              Printf.sprintf(
-                "expected %d let_binding calls per key, saw %d",
-                expected,
-                calls,
-              ),
-            );
+        if (warmup) {
+          [];
+        } else {
+          check_declarations(~cold=false, family.name, n);
+          switch (family.name) {
+          | "let chain"
+          | "type chain"
+          | "probed let chain" => [(Bindings, check_bindings(1, ()))]
+          | "typed module"
+          | "loaded module"
+          | "module members" => [(Bindings, check_bindings(2, ()))]
+          | "module type chain" =>
+            ignore(check_bindings(n + 1, ~containers=true, ()));
+            [];
+          | _ => []
           };
-          [(Bindings, calls)];
-        | None => []
         };
       let edited_info = eval_info(edited);
       skip_uncounted();
