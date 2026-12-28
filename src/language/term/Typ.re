@@ -6186,7 +6186,17 @@ and meet_terms =
       | None =>
         let given_up = known.given_up;
         let met = answer();
-        if (Option.is_some(met) || known.given_up == given_up) {
+        /* A failed proof at arbitrary arguments only sends us on to
+           the actual arguments. Remember that the proof was tried, even
+           if a step depended on an unproved assumption. Otherwise every
+           permutation of the arguments retries the very same proof. */
+        let settled =
+          switch (question) {
+          | Meet(_) => Option.is_some(met) || known.given_up == given_up
+          | By_definitions(_)
+          | At_parameters(_) => true
+          };
+        if (settled) {
           Hashtbl.set(Lazy.force(known.settled), ~key=question, ~data=met);
         };
         if (Option.exists(met, ~f=met => met.on < on_nothing)) {
