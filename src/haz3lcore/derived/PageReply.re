@@ -621,6 +621,25 @@ let answer =
     @ List.filter_map(problems, ~f=id =>
         ErrorSites.enclosing_parens(~info_map=source, id)
       );
+  /* A space after the last element moves the inspector off the
+     element but stays inside the same list. Keep asking for that
+     list while inside it, or undo has to send every element again.
+     The previous answer chooses the address, never its contents. */
+  let ids =
+    switch (base, q.ancestor) {
+    | (Some(old), Some(id))
+        when
+          !List.mem(ids, id, ~equal=Id.equal)
+          && List.exists(old.details, ~f=((key, _, _)) => Id.equal(id, key)) =>
+      switch (Q.optional(Q.lookup(id, source))) {
+      | Some(InfoExp({ user_term: { term: ListLit(_), _ }, _ })) => [
+          id,
+          ...ids,
+        ]
+      | _ => ids
+      }
+    | _ => ids
+    };
   let infos =
     select(CachedStatics.Detail, ids, id =>
       Q.optional(Q.lookup(id, source))
