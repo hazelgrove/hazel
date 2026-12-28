@@ -730,15 +730,6 @@ module Law = {
             };
             continue(t);
           },
-        ~f_tpat=
-          (continue, tp) => {
-            switch (tp.term) {
-            | MultiHole(pieces) => hole(tp.annotation, pieces)
-            /* As in an expression. */
-            | _ => ()
-            };
-            continue(tp);
-          },
         e,
       );
     found^;
@@ -757,7 +748,8 @@ module Law = {
     );
 
   /* What ends in an ascription, or a hole, with another piece after it, as in
-     `1 : ? 1x ?a`: it prints in parentheses, `(1:?) 1x ?a`, or its type would take in the next piece, and those are a type's. */
+     `1 : ? 1x ?a`: it prints in parentheses, `(1:?) 1x ?a`, or its type would
+     take in the next piece, and those are a type's. */
   let rec ends_in_ascription = (e: Language.Exp.t): bool =>
     switch (e.term) {
     | Asc(_)
@@ -777,6 +769,13 @@ module Law = {
           switch (piece) {
           | Exp(e) => ends_in_ascription(e)
           | Pat({ term: Asc(_) | MultiHole(_), _ }) => true
+          /* A hole that ends in such a piece, as in `) - : () th` */
+          | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
+            switch (List.last(pieces)) {
+            | Some(Exp(e)) => ends_in_ascription(e)
+            /* Any other last piece keeps its sort in parentheses. */
+            | _ => false
+            }
           /* Any other piece keeps its sort in parentheses. */
           | _ => false
           }
@@ -963,7 +962,19 @@ module Law = {
         if (!Printed.equal.exp(a, b)) {
           QuickAndSlow.reach(changed);
         };
-        must("equal_as_their_prints", equal_as_their_prints(a, b), [a, b]);
+        let printed = read_back(a);
+        must("equal_as_their_prints", equal_as_their_prints(a, b), [a, b])
+        /* And with its own print, but where that is known to be another
+           program, which prints as the same text. */
+        && (
+          !reads_back(a)
+          && known_open(a)
+          || must(
+               "equal_as_their_prints",
+               equal_as_their_prints(a, printed),
+               [a, printed],
+             )
+        );
       },
     );
   };
@@ -1078,6 +1089,9 @@ let first_print_tests =
       ("(1 : poly a -> 1()) + 2", "(1:poly a -> 1()) + 2"),
       ("fun x : 1().a -> 1", "fun x:1().a -> 1"),
       ("1 : 2().a(1)", "1:2().a(1)"),
+      /* A `+` would end the type. */
+      ("1 : u t(A + a)", "1:u t(A + a)"),
+      ("1 : u t(() + )", "1:u t(() + ?)"),
       /* A literal is no type, so it needs no parentheses before it. */
       ("1 : poly a -> 1 : A 2", "1:poly a -> 1:A ⧖2"),
       /* A type with no piece of another sort has the parentheses as before. */

@@ -54,15 +54,17 @@ let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: t => t;
 let is_open_case: Piece.t => bool;
+let ends_item: Piece.t => bool;
 let place_inside:
   (~in_case: Lazy.t(bool), Tile.t, int) => Form.Expansion.place;
 let opens_as_typed: (Form.Expansion.place, Tile.t) => bool;
 let count_tokens: t => int;
 let split_tokens: (int, t) => (t, t);
-let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
+let settle: (~was: t, ~settled: t=?, ~keep_tokens: bool=?, t, Sort.t) => t;
 /* Also whether tokens open other forms than before, so that the pieces inside of
    some form are others. */
-let settle_reading: (~was: t, ~settled: t=?, t, Sort.t) => (t, bool);
+let settle_reading:
+  (~was: t, ~settled: t=?, ~keep_tokens: bool=?, t, Sort.t) => (t, bool);
 let presplit_orphans: t => t;
 let after_tile: (~skip_labels: bool, Tile.t) => option(Sort.t);
 let after_unmolded: Sort.t => Sort.t;
@@ -79,6 +81,7 @@ let first_string: list(Piece.piece) => Token.t;
 let last_string: list(Piece.piece) => Language.Token.t;
 let sort_of: (Skel.t, t) => Sort.t;
 let root_id: (Skel.t, t) => Util.Id.t;
+let tiles: t => list(Tile.t);
 let deep_tile_complete: Piece.segment => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let probe_argument: (~loading: bool, t) => (Util.Id.t, t);

@@ -766,35 +766,42 @@ let key_nodes_test = () => {
   );
 };
 
-/* What `actions` add to the counter, in `before ++ after` with the caret between
-   the two. */
-let counted = (counter: ref(int), ~before, ~after, actions): int => {
-  open Haz3lcore;
-  let syntax = CachedSyntax.init(Zipper.init());
-  let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
+let perform = {
+  let syntax = lazy(Haz3lcore.CachedSyntax.init(Haz3lcore.Zipper.init()));
+  (z: Haz3lcore.Zipper.t, a: Haz3lcore.Action.t) =>
     switch (
       Test_Editing.perform_one(
         ~settings=CoreSettings.on,
-        ~statics=CachedStatics.empty,
-        ~syntax,
+        ~statics=Haz3lcore.CachedStatics.empty,
+        ~syntax=Lazy.force(syntax),
         a,
         z,
       )
     ) {
     | Ok(z) => z
-    | Error(_) => failwith("counted: an action failed")
+    | Error(_) => failwith("perform: an action failed")
     };
+};
+
+/* What `actions` add to the counter in `z`. */
+let counted_in = (counter: ref(int), z: Haz3lcore.Zipper.t, actions): int => {
+  let count = counter^;
+  let _: Haz3lcore.Zipper.t = List.fold(actions, ~init=z, ~f=perform);
+  counter^ - count;
+};
+
+/* What `actions` add to the counter, in `before ++ after` with the caret between
+   the two. */
+let counted = (counter: ref(int), ~before, ~after, actions): int => {
   let z =
     List.init(String.length(after), ~f=_ =>
-      Action.Move(Local(Left, ByChar))
+      Haz3lcore.Action.Move(Local(Left, ByChar))
     )
     |> List.fold(
-         ~init=perform(Zipper.init(), Paste(before ++ after)),
+         ~init=perform(Haz3lcore.Zipper.init(), Paste(before ++ after)),
          ~f=perform,
        );
-  let count = counter^;
-  let _: Zipper.t = List.fold(actions, ~init=z, ~f=perform);
-  counter^ - count;
+  counted_in(counter, z, actions);
 };
 let tiles_remolded = counted(Haz3lcore.Segment.tiles_remolded);
 
@@ -935,6 +942,81 @@ let searching_test = () =>
     )
   );
 
+/* The caret on the `d` side of the first token `word` of the program */
+let beside = (d, word: string, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t => {
+  open Haz3lcore;
+  let rec find = (seg: Segment.t) =>
+    List.find_map(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile({ form: Tok(token), id, _ })
+            when String.equal(token, word) =>
+          Some(id)
+        | Tile(t) => List.find_map(t.children, ~f=find)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => None,
+    );
+  let id = Option.value_exn(find(Zipper.unselect_and_zip(z)));
+  Option.value_exn(Move.jump_to_side_of_id(d, z, id));
+};
+
+/* A key in the middle of 900 definitions, a line each. A letter or a digit is no
+   delimiter that a form could own, so nothing is looked for; a delimiter is
+   looked for in the definition around it, and beside it, once over the 900
+   definitions but not into them, only while that is unfinished. It costs the same with an unfinished form far away, as there usually
+   is while one works. */
+let middle_key_test = () => {
+  let lines = n =>
+    parts(~sep="\n", n, i => "let x" ++ i ++ " = f(1, (2 + 3)) in") ++ "\n";
+  let finished =
+    perform(
+      Haz3lcore.Zipper.init(),
+      Paste(
+        lines(450) ++ "let abc = f(6, (7 + 8)) in\n" ++ lines(449) ++ "zz",
+      ),
+    );
+  let unfinished =
+    List.fold(typed("("), ~init=beside(Left, "zz", finished), ~f=perform);
+  let delete: Haz3lcore.Action.t = Destruct(Local(Right, ByChar));
+  List.iter(
+    [
+      ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
+      ("a digit", 0, Right, "6", [], typed("5")),
+      ("an operator", 4, Right, "6", [], typed("+")),
+      ("a delimiter deleted", 929, Right, "8", [], [delete]),
+      (
+        "a delimiter typed, that finishes the item",
+        16,
+        Right,
+        "8",
+        [delete],
+        typed(")"),
+      ),
+      ("a delimiter typed, that does not", 926, Left, "6", [], typed("(")),
+    ],
+    ~f=((name, budget, d, word, before, keys)) => {
+      let count = z =>
+        counted_in(
+          Haz3lcore.Segment.pieces_searched,
+          List.fold(before, ~init=beside(d, word, z), ~f=perform),
+          keys,
+        );
+      let there = count(finished);
+      let far = count(unfinished);
+      within_budget(name, ~what=Searched, ~budget, there);
+      /* It is itself one of the pieces around the item. */
+      check(
+        bool,
+        name ++ ", with an unfinished form far away: as much",
+        true,
+        far <= there + 2,
+      );
+    },
+  );
+};
+
 /* What a paste remolds is linear in its size, also where it is typed key by key
    (2888/F57). `budget` is the tiles for so many lines; 320 lines only where Menhir
    reads them, as typing takes seconds. */
@@ -1062,6 +1144,11 @@ let tests = (
       "Typing after unfinished forms: pieces searched within budget",
       `Quick,
       searching_test,
+    ),
+    test_case(
+      "A key in the middle of 900 lines: pieces searched within budget",
+      `Quick,
+      middle_key_test,
     ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),

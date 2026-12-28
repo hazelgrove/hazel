@@ -165,8 +165,11 @@ and rev_go = (~canonicalize, done_: Segment.t, seg: Segment.t) =>
     let p1 = normalize_piece(~canonicalize, p1);
     let (run, rest) =
       canonicalize ? Segment.split_space_run(rest) : ([], rest);
+    /* A hole has no text: the tokens on either side of it touch. */
+    let (holes, after) = List.split_while(rest, ~f=Piece.is_gap);
     let sep =
-      switch (last_token(p1), rest) {
+      switch (last_token(p1), after) {
+      | _ when !List.is_empty(holes) && !List.is_empty(run) => run
       | (Some(a), [p2, ..._]) =>
         switch (first_token(p2)) {
         | Some(b) =>
@@ -175,7 +178,9 @@ and rev_go = (~canonicalize, done_: Segment.t, seg: Segment.t) =>
              existing run collapses to one space and a bare junction is
              preserved as authored (gaining a space only for glom
              repair). Repair mode (run always []) only ever inserts. */
-          let policy = canonicalize ? canonical_sep(p1, a, p2, b) : None;
+          let policy =
+            canonicalize && List.is_empty(holes)
+              ? canonical_sep(p1, a, p2, b) : None;
           switch (policy, run) {
           | (Some(false), _) => []
           | (_, [first, ..._]) => [first]

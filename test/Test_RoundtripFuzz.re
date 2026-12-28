@@ -685,6 +685,22 @@ let replay_regressions = (
         878011,
       ],
     ),
+    /* From fuzz seed 116: `:\n2():i` */
+    replay_case(
+      "a call in a type, on a line of its own",
+      [
+        920151,
+        293981,
+        38549,
+        53136,
+        369602,
+        682984,
+        287457,
+        954320,
+        142622,
+        592452,
+      ],
+    ),
     deleted_in_an_unfinished_form,
     hole_between_delimiters,
     hole_turned,
@@ -1019,7 +1035,8 @@ module Written = {
    hole (IdTag.hole_parens), nor those of a label, which is a name without them,
    nor those around code of another sort, which are what is read at that sort,
    nor those around a tuple with a `_`, which without them makes a call a partial
-   one (`f((_, 1))`). Patterns keep theirs: without them some have no spelling
+   one (`f((_, 1))`), nor those around nothing, `(  )`, whose text without them
+   is a space. Patterns keep theirs: without them some have no spelling
    (`-(1)`). */
 let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   open Language;
@@ -1047,7 +1064,7 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
     ~f_exp=
       (continue, e) =>
         switch (continue(e)) {
-        | { term: Parens({ term: MultiHole([_]), _ }), _ } as e => e
+        | { term: Parens({ term: MultiHole([_]) | EmptyHole, _ }), _ } as e => e
         | { term: Parens({ term: Tuple(es), _ }), _ } as e
             when
               List.exists(es, ~f=entry =>
@@ -1059,6 +1076,7 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
     ~f_typ=
       (continue, t) =>
         switch (continue(t)) {
+        | { term: Parens({ term: Unknown(Hole(EmptyHole)), _ }), _ } as t => t
         | { term: Parens(inner), _ } as t when groups(Typ.rep_id(t)) => inner
         | t => t
         },
@@ -1273,8 +1291,7 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
       ),
     ]
     @ (labeled || called ? [] : text)
-    /* What completes an unfinished program reads a call there, too. */
-    @ (labeled || called && !is_finished ? [] : pieces)
+    @ (labeled ? [] : pieces)
     |> first_broken(printed);
   };
   let exactly = () => {
@@ -1322,7 +1339,8 @@ let printed_programs =
 /* What the law of unfinished programs leaves out. Each has a named example
    below that is known to fail. */
 
-/* A bracket is open in a pattern or in a type's binder: `let ( x = ( x.a , b`. */
+/* A bracket is open in a pattern or in a type's binder:
+   `let ( x = ( x.a , b`. */
 let rec is_open_in_binder = (seg: Segment.t): bool =>
   List.exists(seg, ~f=(p: Piece.t) =>
     switch (p) {
@@ -1462,6 +1480,33 @@ let needed_parentheses =
     ],
   );
 
+/* Programs whose prints broke a promise once. */
+let kept_promises =
+  List.map(
+    ~f=
+      text =>
+        Alcotest.test_case("prints as itself, " ++ text, `Quick, () =>
+          Alcotest.(check(option(string)))(
+            "the broken promise",
+            None,
+            broken_promise(typed(text)),
+          )
+        ),
+    [
+      "x x.a -> x.a",
+      "f @< rec (t -> poly t -> a >",
+      /* A `+` would end the type. */
+      ": u t(A+a)",
+      ": u t(()+)",
+      ": u poly -> (+ A + a) Int",
+      /* The missing operator stays in the pieces. The text of it is a space:
+         see known_to_fail. */
+      "? ? : ? f @< Int",
+      /* What completes it adds no word. */
+      "1 : (a > (rec",
+    ],
+  );
+
 /* Faults that are left, each with its text. Dev has them too, but for the space
    in a sum's entry, which only an exact print is asked for. Such a test passes while a print
    of the program breaks a promise: once none does, take it out, and with it what
@@ -1493,6 +1538,10 @@ let known_to_fail =
         "a bracket open in a binder",
         "test typfun ( t -> module M = ? in 2.5 end",
       ),
+      /* A `(` that the text lacks reads as a call. */
+      ("a bracket open in a pattern", "let ( x = ( x.a , b"),
+      /* An item's `;` is written in the brackets. */
+      ("a bracket open in an item's pattern", "{ let ( x = test 1 end x.a"),
       ("a signature taken out of its type", "type t = ? { let x : a }"),
       /* The print writes a `;` between them, which another test asks for. */
       ("two items side by side", "{ let x = 1 y }"),
@@ -1548,7 +1597,7 @@ let tests = [
   replay_regressions,
   (
     "Round-Trip: Printed Programs",
-    [stray_operators, ...needed_parentheses]
+    [stray_operators, ...needed_parentheses @ kept_promises]
     @ known_to_fail
     @ printed_programs
     @ unfinished_programs,
