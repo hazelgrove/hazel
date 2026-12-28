@@ -297,8 +297,9 @@ and remold_label_after = (acc: t, t: Tile.t, tl: t): (t, Nib.Shape.t, t) =>
   | None => (acc, snd(Tile.shapes(t)), tl)
   }
 /* A label or the operand of a stray prefix belongs to its own sort.
-   After any further prefixes, take just one operand. A hole before it
-   can be left over from the edit, as in typing a label after a dot. */
+   After any further prefixes, take just one operand; remold_tighter takes
+   what else belongs to it. A hole before it can be left over from the edit,
+   as in typing a label after a dot. */
 and remold_one = (sort: Sort.t, acc: t, shape, seg: t): (t, Nib.Shape.t, t) =>
   switch (seg) {
   | [(Secondary(_) | Grout(_)) as hd, ...tl] =>
@@ -320,6 +321,51 @@ and remold_one = (sort: Sort.t, acc: t, shape, seg: t): (t, Nib.Shape.t, t) =>
   | [Projector(_), ..._]
   | [] => (acc, shape, seg)
   }
+/* What binds tighter than a stray prefix of precedence `left` belongs to its
+   operand, and so to the operand's sort: the `.a` of `!x.a` in a type, as in
+   `!(x.a)`. `shape` is the operand's. A `:` stays with the sort around it,
+   which can have one too, and knows where the type after it ends. */
+and remold_tighter =
+    (~left: Precedence.t, sort: Sort.t, acc: t, shape, seg: t)
+    : (t, Nib.Shape.t, t) => {
+  let is_between = (p: Piece.t) =>
+    switch (p) {
+    | Secondary(_)
+    | Grout(_) => true
+    | Tile(_)
+    | Projector(_) => false
+    };
+  let takes_operand = (t: Tile.t) =>
+    switch (fst(Tile.shapes(t))) {
+    | Concave(right) => Precedence.right_takes_operand(~left, ~right)
+    | Convex => false
+    };
+  switch (List.split_while(seg, ~f=is_between)) {
+  | (between, [Tile(t), ...tl]) =>
+    switch (remold_tile(sort, shape, t)) {
+    | Some(t) when takes_operand(t) =>
+      let taken = List.rev_append(between, acc);
+      let r = snd(Tile.nibs(t));
+      switch (r.shape) {
+      | _ when !Tile.has_end(Right, t) => remold_unclosed(taken, t, tl)
+      | Convex =>
+        remold_tighter(~left, sort, [Tile(t), ...taken], Convex, tl)
+      | Concave(_) when Sort.equal(r.sort, sort) || Sort.equal(r.sort, Label) =>
+        let (acc, shape, rest) =
+          remold_one(r.sort, [Tile(t), ...taken], r.shape, tl);
+        remold_tighter(~left, sort, acc, shape, rest);
+      | Concave(_) => (acc, shape, seg)
+      };
+    | Some(_)
+    | None => (acc, shape, seg)
+    }
+  | (_, [Secondary(_) | Grout(_) | Projector(_), ..._] | []) => (
+      acc,
+      shape,
+      seg,
+    )
+  };
+}
 /* After a tile with its right end missing, all the rest is its child. */
 and remold_unclosed = (acc: t, t: Tile.t, tl: t): (t, Nib.Shape.t, t) => {
   let (_, r) = Tile.nibs(t);
@@ -434,8 +480,13 @@ and remold_after_tile = (s: Sort.t, acc: t, t: Tile.t, tl: t): t => {
     remold_onto(acc, r.shape, tl, r.sort);
   } else {
     let (acc, shape, rest) =
-      Mold.is_prefix_op(Tile.mold(t))
-        ? remold_one(r.sort, acc, r.shape, tl) : (acc, r.shape, tl);
+      switch (r.shape) {
+      | Concave(left) when Mold.is_prefix_op(Tile.mold(t)) =>
+        let (acc, shape, rest) = remold_one(r.sort, acc, r.shape, tl);
+        remold_tighter(~left, r.sort, acc, shape, rest);
+      | Concave(_)
+      | Convex => (acc, r.shape, tl)
+      };
     remold_onto(acc, shape, rest, s);
   };
 }
@@ -1874,10 +1925,17 @@ let reopen_forms =
    depends on what comes after it, up to the next tile: a tuple's label is one by
    its `=` (remold_operand). So what can be a label just before that place is
    remolded too. `settled` are pieces in `seg` that are new, but whose children
-   have the molds of their place already, as those of pasted code. With
-   `keep_tokens` no token is read again: only the molds change. */
+   have the molds of their place already, as those of pasted code. Where
+   `keep_tokens` holds for `seg`, no token in it is read again: only the molds
+   change. A child whose sort changes is asked anew. */
 let settle_reading =
-    (~was: t, ~settled: t=[], ~keep_tokens=false, seg: t, s: Sort.t)
+    (
+      ~was: t,
+      ~settled: t=[],
+      ~keep_tokens: t => bool=_ => false,
+      seg: t,
+      s: Sort.t,
+    )
     : (t, bool) => {
   let read_again = ref(false);
   let children = (t: Tile.t): list(((Id.t, int), (t, Sort.t))) =>
@@ -1982,6 +2040,7 @@ let settle_reading =
   let rec go =
           (
             ~was: option((t, Sort.t)),
+            ~keep: bool,
             ~in_case: Lazy.t(bool),
             seg: t,
             s: Sort.t,
@@ -1992,6 +2051,7 @@ let settle_reading =
         when phys_equal(before, seg) && Sort.equal(sort, s) => seg
     | Some((before, sort)) when Sort.equal(sort, s) =>
       settle_from(
+        ~keep,
         ~keep_forms=_ => true,
         ~in_case,
         [],
@@ -2003,9 +2063,29 @@ let settle_reading =
        the same words open. A new parent can be temporary: pasting
        `rec a->` before `rec->->` first puts the old rec in the new
        one's binder. Keep its partners until the whole edit is read. */
-    | Some(_) => settle_from(~in_case, [], [], seg, s)
+    | Some(_) =>
+      settle_from(
+        ~keep=keep && keep_tokens(seg),
+        /* Completion reads no half of an edit: a finished form that opens
+           nothing here is one all the same, as the `rec` of
+           `1 : (a > (rec u -> a)`. */
+        ~keep_forms=t => keep && Tile.is_complete(t),
+        ~in_case,
+        [],
+        [],
+        seg,
+        s,
+      )
     | None =>
-      settle_from(~keep_forms=Tile.is_complete, ~in_case, [], [], seg, s)
+      settle_from(
+        ~keep,
+        ~keep_forms=Tile.is_complete,
+        ~in_case,
+        [],
+        [],
+        seg,
+        s,
+      )
     }
   /* `pre` is what stands before, reversed, molded as it was. What a token opens
      depends on the sort where it stands, so on what is around it and on what is
@@ -2014,6 +2094,7 @@ let settle_reading =
   and settle_from =
       (
         ~from=0,
+        ~keep,
         ~keep_forms=_ => false,
         ~in_case,
         pre: t,
@@ -2043,7 +2124,7 @@ let settle_reading =
         pre @ remold_after(pre, label, s);
       }
     | ([p, ...tl], _) when is_gap(p) =>
-      settle_from(~keep_forms, ~in_case, [p, ...pre], before, tl, s)
+      settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s)
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
       let p =
         switch (p, q) {
@@ -2056,6 +2137,7 @@ let settle_reading =
               List.map2_exn(children(t), was, ~f=((_, (child, s)), was) =>
                 go(
                   ~was=Some(was),
+                  ~keep,
                   ~in_case=in_case_inside(~level, t),
                   child,
                   s,
@@ -2064,7 +2146,7 @@ let settle_reading =
           });
         | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => p
         };
-      settle_from(~keep_forms, ~in_case, [p, ...pre], before, tl, s);
+      settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s);
     | ([_, ..._], _) =>
       let level = lazy(List.rev_append(pre, seg));
       let inside = (p: Piece.t) =>
@@ -2080,6 +2162,7 @@ let settle_reading =
                   let child =
                     go(
                       ~was=Hashtbl.find(known, key),
+                      ~keep,
                       ~in_case=in_case_inside(~level, t),
                       child,
                       s,
@@ -2121,7 +2204,7 @@ let settle_reading =
             inside(q)
           }
         );
-      if (keep_tokens || only_an_operand(~was=before, old)) {
+      if (keep || only_an_operand(~was=before, old)) {
         pre @ seg;
       } else {
         /* From where the item with the change begins, to where it ends */
@@ -2183,13 +2266,14 @@ let settle_reading =
             |> rescan
             |> reassemble;
           let from = Lazy.force(n_before) + n;
-          settle_from(~from, ~keep_forms, ~in_case, [], [], seg, s);
+          settle_from(~from, ~keep, ~keep_forms, ~in_case, [], [], seg, s);
         };
       };
     };
   };
   let seg =
     settle_from(
+      ~keep=keep_tokens(seg),
       ~keep_forms=_ => true,
       ~in_case=lazy(false),
       [],

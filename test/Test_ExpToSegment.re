@@ -5397,6 +5397,8 @@ let incomplete_layout_tests = (
       "1:(a > b, c",
       "let x = 1 i 2",
       "let y = 1\n\n+ 2",
+      /* A module's item where a type belongs */
+      "f @< a\n{ let (x) = 1",
       "if 1 then 2\n\n+ 3",
       "let y = 1\n\n(2)",
       "let y = 1\n\n-2",

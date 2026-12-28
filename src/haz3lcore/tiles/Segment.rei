@@ -70,11 +70,12 @@ let member_in: Tile.t => Tile.t;
 let take_in: t => option((Tile.t, t));
 let count_tokens: t => int;
 let split_tokens: (int, t) => (t, t);
-let settle: (~was: t, ~settled: t=?, ~keep_tokens: bool=?, t, Sort.t) => t;
+let settle:
+  (~was: t, ~settled: t=?, ~keep_tokens: t => bool=?, t, Sort.t) => t;
 /* Also whether tokens open other forms than before, so that the pieces inside of
    some form are others. */
 let settle_reading:
-  (~was: t, ~settled: t=?, ~keep_tokens: bool=?, t, Sort.t) => (t, bool);
+  (~was: t, ~settled: t=?, ~keep_tokens: t => bool=?, t, Sort.t) => (t, bool);
 let presplit_orphans: t => t;
 let ends_a_type: (~in_exp: bool, Tile.t) => bool;
 let in_item: Sort.t => Sort.t;

@@ -5186,6 +5186,11 @@ let tests = [
               "1 : (!! 1)",
               "let f !!! 1 = 2 in x",
               "let !!x = y in x",
+              /* What binds tighter than the `!` belongs to its operand. */
+              "1 : (f !!x.a) -> Bool",
+              "1 : (f !!x.a(1) .b) -> Bool",
+              "1 : (f !!x ** 2) -> Bool",
+              "let !!x.a = y in x",
             ],
             ~f=text => {
               let before = term(text);
@@ -5202,7 +5207,7 @@ let tests = [
       Alcotest.test_case(
         "a stray prefix takes just its operand in a type", `Quick, () =>
         List.iter(
-          ["!!x, Int", "!(!x), Int", "!, Int"],
+          ["!!x, Int", "!(!x), Int", "!, Int", "!x.a, Int", "!x -> Int"],
           ~f=text => {
             let last =
               Parser.to_zipper(text, ~root=Typ)

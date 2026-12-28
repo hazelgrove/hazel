@@ -320,6 +320,38 @@ let fuzz_labels =
     },
   );
 
+/* A definition that waits for its `in` becomes an item where completion finds
+   that it stands in a module, as the `type` of `{ let x : a ; type t = b }`
+   does. So does the `let` of a signature that completion takes out of its type,
+   as in `type t = ? { let x : a }`. So each is taken for an item here, on both
+   sides. */
+let rec as_items = (seg: Segment.t): Segment.t =>
+  List.map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      let t = {
+        ...t,
+        children: List.map(t.children, ~f=as_items),
+      };
+      let waits = Tile.has_end(Left, t) && !Tile.has_end(Right, t);
+      switch (Form.Expansion.try_get(Mod, Tile.token(t, 0))) {
+      | Some((label, _))
+          when waits && Tile.is_definition_form(t) || Sort.equal(t.sort, Sig) =>
+        let (form, sort) = Form.classify_label(Mod, label);
+        Piece.Tile({
+          ...t,
+          form,
+          sort,
+        });
+      | Some(_)
+      | None => Tile(t)
+      };
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => p
+    }
+  );
+
 /* What of a walk does not come back from its term, if anything: each token is
    there, in its order, as the same delimiter, and with the same blanks. Items
    of a module on lines of their own come back with the `;` that they lacked, and
@@ -358,10 +390,19 @@ let lost_in_walk = (seg: Segment.t): option(string) => {
     Some(what("other blanks"));
   } else if (gained_semis) {
     None;
-  } else if (!List.equal(same_delimiter, reading(seg), reading(back))) {
+  } else if (!
+               List.equal(
+                 same_delimiter,
+                 reading(as_items(seg)),
+                 reading(as_items(back)),
+               )) {
     Some(what("another delimiter"));
   } else {
-    Segment.equiv_mod_grout(~mold_sorts=false, seg, back)
+    Segment.equiv_mod_grout(
+      ~mold_sorts=false,
+      as_items(seg),
+      as_items(back),
+    )
       ? None : Some(what("other pieces"));
   };
 };
@@ -1251,35 +1292,6 @@ module Promise = {
       (~print: Language.Exp.t => Segment.t, printed: Segment.t): bool =>
     String.equal(print_g(printed), print_g(print(program_of(printed))));
 
-  /* A definition that waits for its `in` becomes an item where completion finds
-     that it stands in a module, as the `type` of `{ let x : a ; type t = b }`
-     does. So each is taken for an item here, on both sides. */
-  let rec as_items = (seg: Segment.t): Segment.t =>
-    List.map(seg, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Tile(t) =>
-        let t = {
-          ...t,
-          children: List.map(t.children, ~f=as_items),
-        };
-        let waits = Tile.has_end(Left, t) && !Tile.has_end(Right, t);
-        switch (Form.Expansion.try_get(Mod, Tile.token(t, 0))) {
-        | Some((label, _)) when waits && Tile.is_definition_form(t) =>
-          let (form, sort) = Form.classify_label(Mod, label);
-          Piece.Tile({
-            ...t,
-            form,
-            sort,
-          });
-        | Some(_)
-        | None => Tile(t)
-        };
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => p
-      }
-    );
-
   /* An exact print is the text itself, and has the pieces that it had. */
   let exact_print_is_the_text = (seg: Segment.t, exact: Segment.t): bool =>
     String.equal(print_g(seg), print_g(exact))
@@ -1308,8 +1320,6 @@ module Excused = {
     QuickAndSlow.aim(~minimum=200, "with something unfinished");
   let open_binder =
     QuickAndSlow.aim("left out: a bracket open in a pattern or a binder");
-  let uprooted_signature =
-    QuickAndSlow.aim("left out: a signature that completion takes out");
 };
 /* Counts a case that is one, and says so. */
 let counted = (aim: QuickAndSlow.aim, is_one: bool): bool => {
@@ -1471,24 +1481,6 @@ let rec is_open_in_binder = (seg: Segment.t): bool =>
     }
   );
 
-/* What completes the program takes a signature out of its type, and its `let`
-   is no signature's there: `type t = ? { let x : a }`. */
-let has_uprooted_signature = (seg: Segment.t): bool => {
-  let rec go = (seg: Segment.t) =>
-    List.exists(seg, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Tile(t) =>
-        List.equal(String.equal, Tile.label(t), ["let"])
-        && !Sort.equal(t.sort, Sig)
-        || List.exists(t.children, ~f=go)
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => false
-      }
-    );
-  go(snd(complete(seg)));
-};
-
 /* A program of [Written] as it is while it is typed: up to one of its words, or
    without one of its closing brackets. */
 let unfinished_text: QCheck.arbitrary(string) = {
@@ -1528,19 +1520,14 @@ let unfinished_programs =
   QuickAndSlow.law(
     ~quick=5,
     ~count=400,
-    ~aims=
-      [Excused.unfinished, ...Excused.aims]
-      @ Excused.[open_binder, uprooted_signature],
+    ~aims=[Excused.unfinished, ...Excused.aims] @ [Excused.open_binder],
     "an unfinished program keeps its words and its meaning when printed",
     unfinished_text,
     text => {
       let seg = typed(text);
       let _: bool =
         counted(Excused.unfinished, !Segment.deep_tile_complete(seg));
-      QCheck.assume(
-        !counted(Excused.open_binder, is_open_in_binder(seg))
-        && !counted(Excused.uprooted_signature, has_uprooted_signature(seg)),
-      );
+      QCheck.assume(!counted(Excused.open_binder, is_open_in_binder(seg)));
       keeps_promises(seg);
     },
   );
@@ -1852,11 +1839,6 @@ module Unfinished = {
      print. Once one is repaired its test fails: then it belongs in
      IncompleteLayout. */
   let known_changes = [
-    (
-      "a module's item where a type belongs, below another type",
-      "f @< a\n{ let (x) = 1",
-      ("reads_back", "f @< a \n{ (let (x)=1)"),
-    ),
     (
       "a line that starts with `-` in an unclosed bracket of a type's definition",
       "{ type t = (\n- 1, 2",

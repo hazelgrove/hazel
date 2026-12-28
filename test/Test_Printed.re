@@ -1056,7 +1056,7 @@ let law_tells_sums_apart =
 
 /* Programs that their first print does not keep, with that print and what it
    prints as when it is read again. Whoever repairs one takes it out here, and
-   its shape, if the law excuses it, out of `Law.known_open`. */
+   its shape out of `Law.known_open`. */
 let known_open_tests =
   List.map(
     [
@@ -1066,7 +1066,7 @@ let known_open_tests =
         "1 : Int === - 2",
         "1:Int === ? - 2",
         "1:Int === ? - 2",
-        Some(Law.lacks_an_operand),
+        Law.lacks_an_operand,
       ),
       /* The reader would have to take an expression out of a type's
          parentheses, and no label may come from that. */
@@ -1074,36 +1074,27 @@ let known_open_tests =
         "1 : (Int, let y = 1 in 1)",
         "1:(Int, (let y = 1 in 1))",
         "1:(Int, (let y = 1 in 1))",
-        Some(Law.has_a_body_in_a_type),
+        Law.has_a_body_in_a_type,
       ),
       (
         "1 : 1x(1 A == fun a -> 1)",
         "1:1x(1 ⧖A == (fun a -> 1))",
         "1:1x(1 ⧖A == (fun a -> 1))",
-        Some(Law.has_a_body_in_a_type),
+        Law.has_a_body_in_a_type,
       ),
       /* The same. */
       (
         "1 : ? 1x ?a",
         "(1:?) ⧖1x ⧖?a",
         "(1:?) ⧖1x ⧖?a",
-        Some(Law.groups_before_a_piece),
+        Law.groups_before_a_piece,
       ),
       /* A type would need a form for an empty call (Form.ApEmpty). */
       (
         "1 : ? el 1 : 2 () x",
         "1:? el(1:2⧖()) ⧖x",
         "1:? el(1:2 ⧖()) ⧖x",
-        Some(Law.groups_a_call),
-      ),
-      /* The second `!` takes an expression, whose own `!` prints in
-         parentheses, and those are a pattern's. An expression's `!` would have
-         to print without them. The law draws no `!` in a pattern. */
-      (
-        "let ! ! ! x = 1 in 1",
-        "let ! ! (! x) = 1 in 1",
-        "let ! ! (!x) = 1 in 1",
-        None,
+        Law.groups_a_call,
       ),
     ],
     ~f=((text, first, second, shape)) =>
@@ -1115,9 +1106,7 @@ let known_open_tests =
         check(string, "first print", first, Law.show(e));
         check(string, "second print", second, Law.show(Law.read_back(e)));
         check(bool, "reads back", false, Law.reads_back(e));
-        Option.iter(shape, ~f=shape =>
-          check(bool, "is of the shape excused", true, shape(e))
-        );
+        check(bool, "is of the shape excused", true, shape(e));
       },
     )
   );
@@ -1129,7 +1118,9 @@ let first_print_tests =
     [
       /* Two prefix operators are no one operator. */
       ("let - - x = 1 in 1", "let - -x = 1 in 1"),
-      ("let ! - x = 1 in 1", "let ! -x = 1 in 1"),
+      ("let ! - x = 1 in 1", "let ! - x = 1 in 1"),
+      /* The operand of a pattern's `!` is an expression, in parentheses too. */
+      ("let ! ! ! x = 1 in 1", "let ! ! (! x) = 1 in 1"),
       ("case 1 | - - x => 1 end", "case 1 | - -x => 1 end"),
       /* In parentheses a type has no empty call. */
       ("fun x : 1() -> 1", "fun x:1() -> 1"),
