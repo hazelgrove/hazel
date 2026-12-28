@@ -269,6 +269,22 @@ let hole_identity =
     },
   );
 
+/* The deleted `[` left its id for the next hole, and undo brought the `[` back. */
+let undone_deletion =
+  test_case(
+    "typing beside a delimiter that undo brought back",
+    `Quick,
+    () => {
+      let left = edit(Move(Local(Left, ByChar)));
+      let backspace = edit(Destruct(Local(Left, ByChar)));
+      let m =
+        [insert("["), insert("a"), left, backspace, undo]
+        @ [left, insert("f"), insert("(")]
+        |> List.fold_left(~init=mk_model(), ~f=distinct_after);
+      check(string, "program", "f([a", text_of(m));
+    },
+  );
+
 /* Wrapping a part of a delimiter takes it from its form, whose other
    delimiters stay behind. */
 let wrap_part_of_delimiter = {
@@ -304,7 +320,7 @@ let wrap_part_of_delimiter = {
 
 let tests = (
   "Undo",
-  [hole_identity, ...history_law]
+  [hole_identity, undone_deletion, ...history_law]
   @ wrap_part_of_delimiter
   @ [
     test_case(
