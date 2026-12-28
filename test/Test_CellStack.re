@@ -1845,12 +1845,26 @@ let hidden_edge = (body, m, a: Action.t) => {
   };
 };
 
+/* Line deletion on the opening brace's row deletes only inside the body. */
+let line_delete_on_opening_row = (body, m, a: Action.t) =>
+  switch (a) {
+  | Destruct(Line(Left)) when Selection.is_empty(zipper(m).selection) =>
+    let measured = editor(m).editor.syntax.measured;
+    Option.exists(Measured.find_by_id(body, measured), ~f=span =>
+      Zipper.Caret.point(measured, zipper(m)).row == span.origin.row
+    );
+  | _ => false
+  };
+
 /* Sample text operations. A movement alone has no text operation,
    so type at the chosen site instead. */
 let zoom_edits = (n, ns) =>
   switch (n mod 6) {
-  | 1 => [Action.Destruct(Local(Left, ByChar))]
-  | 2 => [Action.Destruct(Local(Right, ByChar))]
+  | 1 => [
+      Action.Destruct(Local(Left, ByChar)),
+      AdjustIndent(Left, AtBoundary),
+    ]
+  | 2 => [Action.Destruct(Local(Right, ByChar)), ToggleLineComment]
   | 3 => [Action.Select(All), Destruct(Local(Left, ByChar)), Insert("1")]
   | _ =>
     List.concat_map(
@@ -1864,6 +1878,8 @@ let zoom_edits = (n, ns) =>
               | Action.Insert(_)
               | Paste(_)
               | Destruct(_)
+              | AdjustIndent(_, AtBoundary)
+              | ToggleLineComment
               | Cut => true
               | _ => false,
           );
@@ -1949,6 +1965,15 @@ let zoom_law = {
         };
         QuickAndSlow.reach(protected);
         control;
+      | _ when zoomed && line_delete_on_opening_row(body, m, a) =>
+        if (Option.is_some(left) || !inside(body, actual)) {
+          QCheck.Test.fail_report(
+            "line_delete_on_opening_row crossed hidden brace in "
+            ++ U.text_of(m),
+          );
+        };
+        QuickAndSlow.reach(protected);
+        step(actual, act(ZoomOut));
       | _ => compare(step, m, control, a, actual, left)
       };
     if (zoomed) {
@@ -2241,95 +2266,115 @@ let one_frame = {
       )
     ),
     ((cell, col, keys)) => {
-      with_slide("let x = 1 in\nlet y = 22 in\n0", (step, m, rows) => {
-        let all = List.map(rows, ~f=(e: Outline.entry) => e.id);
-        let m =
-          List.fold(all, ~init=m, ~f=(m, id) => step(m, act(Open(id))));
-        let m = step(m, act(In(List.nth_exn(all, cell), point(0, col))));
-        /* Replacing a whole cell gives it another id. */
-        let m = col mod 4 == 3 ? m : selected(step, m, Select(All));
-        /* Reach or leave an edge before another arrow, even on short runs. */
-        let keys =
-          switch (col mod 5) {
-          | 0 => [9, 5, ...keys]
-          | 1 => [10, 6, ...keys]
-          | 2 => [8, 7, ...keys]
-          | _ => keys
-          };
-        let tap = (press, m, k) =>
-          switch (k) {
-          | 0 => press(true, m, "a")
-          | 1 => press(false, m, "Backspace")
-          | 11 => press(false, m, "Delete")
-          | 2 => press(false, m, " ")
-          | 5 => press(false, m, "ArrowLeft")
-          | 6 => press(false, m, "ArrowRight")
-          | 7 => press(false, m, "ArrowUp")
-          | 8 => press(false, m, "ArrowDown")
-          | 9 => press(false, m, "Home")
-          | 10 => press(false, m, "End")
-          | k => press(false, m, Int.to_string(k))
-          };
-        let try_key = (press, m, k) =>
-          try((tap(press, m, k), false)) {
-          | Action.Failure.Exception(Cant_destruct) when k == 1 || k == 11 => (
+      let src =
+        switch (col mod 3) {
+        | 0 => "let x = 1 in\nlet y = 22 in\n0"
+        | 1 => "let x = \nlet y = x in\ny"
+        | _ => "module M = {\n  let x = 1;\n  let y = x\n} in\nM.y"
+        };
+      with_slide(
+        ~typed=col mod 3 == 1,
+        src,
+        (step, m, rows) => {
+          let all = List.map(rows, ~f=(e: Outline.entry) => e.id);
+          let m =
+            List.fold(all, ~init=m, ~f=(m, id) => step(m, act(Open(id))));
+          let m =
+            step(
               m,
-              true,
-            )
+              act(
+                In(
+                  List.nth_exn(all, cell mod List.length(all)),
+                  point(0, col),
+                ),
+              ),
+            );
+          /* Replacing a whole cell gives it another id. */
+          let m = col mod 4 == 3 ? m : selected(step, m, Select(All));
+          /* Reach or leave an edge before another arrow, even on short runs. */
+          let keys =
+            switch (col mod 5) {
+            | 0 => [9, 5, ...keys]
+            | 1 => [10, 6, ...keys]
+            | 2 => [8, 7, ...keys]
+            | _ => keys
+            };
+          let tap = (press, m, k) =>
+            switch (k) {
+            | 0 => press(true, m, "a")
+            | 1 => press(false, m, "Backspace")
+            | 11 => press(false, m, "Delete")
+            | 2 => press(false, m, " ")
+            | 5 => press(false, m, "ArrowLeft")
+            | 6 => press(false, m, "ArrowRight")
+            | 7 => press(false, m, "ArrowUp")
+            | 8 => press(false, m, "ArrowDown")
+            | 9 => press(false, m, "Home")
+            | 10 => press(false, m, "End")
+            | k => press(false, m, Int.to_string(k))
+            };
+          let try_key = (press, m, k) =>
+            try((tap(press, m, k), false)) {
+            | Action.Failure.Exception(Cant_destruct) when k == 1 || k == 11 => (
+                m,
+                true,
+              )
+            };
+          let frame = m => {
+            let press = frame(step, m);
+            (ctrl, m, key) => press(~ctrl, m, key);
           };
-        let frame = m => {
-          let press = frame(step, m);
-          (ctrl, m, key) => press(~ctrl, m, key);
-        };
-        let drawn = frame(m);
-        let describe = m => {
-          let ((text, p, col), anchor, cell) = frame_position(m);
-          Printf.sprintf(
-            "%S cell %d at (%d,%d), goal %d, anchor %s",
-            text,
-            Option.value(cell, ~default=-1),
-            p.row,
-            p.col,
-            Option.value(col, ~default=-1),
-            Option.value_map(anchor, ~default="none", ~f=pt =>
-              Printf.sprintf("(%d,%d)", pt.row, pt.col)
-            ),
-          );
-        };
-        List.foldi(
-          keys,
-          ~init=(m, m),
-          ~f=(i, (together, separate), key) => {
-            let before = together;
-            let (together, left) = try_key(drawn, together, key);
-            let (separate, right) = try_key(frame(separate), separate, key);
-            QuickAndSlow.reach(compared);
-            if (left && right) {
-              QuickAndSlow.reach(refused);
-            };
-            if (!String.equal(U.text_of(before), U.text_of(together))) {
-              QuickAndSlow.reach(changed);
-            };
-            if (!Bool.equal(left, right)) {
-              QCheck.Test.fail_report("only one frame refused a deletion");
-            };
-            if (!
-                  Poly.equal(
-                    frame_position(together),
-                    frame_position(separate),
-                  )) {
-              QCheck.Test.fail_reportf(
-                "after key %d: %s in one frame, %s one by one",
-                i + 1,
-                describe(together),
-                describe(separate),
-              );
-            };
-            (together, separate);
-          },
-        )
-        |> ignore;
-      });
+          let drawn = frame(m);
+          let describe = m => {
+            let ((text, p, col), anchor, cell) = frame_position(m);
+            Printf.sprintf(
+              "%S cell %d at (%d,%d), goal %d, anchor %s",
+              text,
+              Option.value(cell, ~default=-1),
+              p.row,
+              p.col,
+              Option.value(col, ~default=-1),
+              Option.value_map(anchor, ~default="none", ~f=pt =>
+                Printf.sprintf("(%d,%d)", pt.row, pt.col)
+              ),
+            );
+          };
+          List.foldi(
+            keys,
+            ~init=(m, m),
+            ~f=(i, (together, separate), key) => {
+              let before = together;
+              let (together, left) = try_key(drawn, together, key);
+              let (separate, right) =
+                try_key(frame(separate), separate, key);
+              QuickAndSlow.reach(compared);
+              if (left && right) {
+                QuickAndSlow.reach(refused);
+              };
+              if (!String.equal(U.text_of(before), U.text_of(together))) {
+                QuickAndSlow.reach(changed);
+              };
+              if (!Bool.equal(left, right)) {
+                QCheck.Test.fail_report("only one frame refused a deletion");
+              };
+              if (!
+                    Poly.equal(
+                      frame_position(together),
+                      frame_position(separate),
+                    )) {
+                QCheck.Test.fail_reportf(
+                  "after key %d: %s in one frame, %s one by one",
+                  i + 1,
+                  describe(together),
+                  describe(separate),
+                );
+              };
+              (together, separate);
+            },
+          )
+          |> ignore;
+        },
+      );
       true;
     },
   );
@@ -2789,6 +2834,41 @@ let last_member = () =>
 /* The control has no cells. Address rows by source order because a
    duplicate mints different ids on each slide. Send character edits at
    the same absolute point, regardless of which view chose the point. */
+/* Every visible pane's errors and warnings match the whole slide's
+   statics restricted to that pane's terms, and the whole slide agrees
+   with the unsplit control. */
+let pane_statics_match_whole = (fail, changed, control) => {
+  let slide_statics = editor(changed).statics;
+  let control_statics = editor(control).statics;
+  if (List.length(slide_statics.error_ids)
+      != List.length(control_statics.error_ids)
+      || List.length(slide_statics.warning_ids)
+      != List.length(control_statics.warning_ids)) {
+    fail("pane_statics_match_whole: slide vs control diverged");
+  };
+  List.iter(
+    stack(changed).panes,
+    ~f=((_, p)) => {
+      let here =
+        List.filter(~f=id => Id.Map.mem(p.editor.syntax.term_data, id));
+      if (!
+            List.equal(
+              Id.equal,
+              p.statics.error_ids,
+              here(slide_statics.error_ids),
+            )
+          || !
+               List.equal(
+                 Id.equal,
+                 p.statics.warning_ids,
+                 here(slide_statics.warning_ids),
+               )) {
+        fail("pane_statics_match_whole: pane diagnostics diverged");
+      };
+    },
+  );
+};
+
 let mixed = {
   let programs = F.item_programs(~root=Exp);
   let draw = F.edits_of(programs);
@@ -2943,13 +3023,23 @@ let mixed = {
               let type_at = (a: Action.t) => {
                 let (_, p, _) = site(m);
                 let control = step(w, main(point(p.row, p.col)));
-                let a = CodeEditable.Update.Perform(a);
+                let act_a = CodeEditable.Update.Perform(a);
                 let here =
                   switch (List.hd(stack(m).ids)) {
-                  | None => main(a)
-                  | Some(id) => act(In(id, a))
+                  | None => act(Here(act_a))
+                  | Some(id) => act(In(id, act_a))
                   };
-                paired_step(m, here, control, main(a));
+                if (Option.exists(stack(m).zoom, ~f=body =>
+                      hidden_edge(body, m, a)
+                    )) {
+                  let m' = step(m, here);
+                  if (!String.equal(U.text_of(m'), U.text_of(m))) {
+                    fail("zoomed edit crossed hidden brace");
+                  };
+                  (m', w);
+                } else {
+                  paired_step(m, here, control, main(act_a));
+                };
               };
               let (changed, control) =
                 try(
@@ -2964,6 +3054,11 @@ let mixed = {
                       )
                     | `Draw(_) => assert(false)
                     }
+                  | (0, _)
+                      when choice mod 3 == 0 && !List.is_empty(m.redo_stack) => (
+                      step(m, Globals(Redo)),
+                      step(w, Globals(Redo)),
+                    )
                   | (0, _) when !List.is_empty(m.undo_stack) => (
                       step(m, Globals(Undo)),
                       step(w, Globals(Undo)),
@@ -2972,7 +3067,18 @@ let mixed = {
                   | (1, _) => view(ZoomOut)
                   | (2, _) when !List.is_empty(ids(m)) =>
                     view(Close(pick(ids(m), choice)))
-                  | (2 | 3 | 4 | 5, _)
+                  | (3, _) =>
+                    type_at(
+                      Destruct(
+                        Local(choice mod 2 == 0 ? Left : Right, ByChar),
+                      ),
+                    )
+                  | (4, _) =>
+                    type_at(
+                      choice mod 2 == 0
+                        ? Paste("let p = 1 in\n") : Insert("let u = "),
+                    )
+                  | (2 | 5, _)
                   | (_, []) =>
                     type_at(Insert(choice mod 2 == 0 ? "7" : "x"))
                   | (6, _) =>
@@ -3059,6 +3165,7 @@ let mixed = {
                   U.text_of(control),
                 );
               };
+              pane_statics_match_whole(fail, changed, control);
               QuickAndSlow.reach(steps);
               if (!String.equal(U.text_of(m), U.text_of(changed))) {
                 QuickAndSlow.reach(edits);

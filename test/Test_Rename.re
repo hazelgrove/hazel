@@ -101,6 +101,35 @@ let scoped_text = (~inner, ~at_use, ~outer_read, ~unfinished, contexts, x, y) =>
 
 /* F2 changes just the chosen occurrences. Giving both bindings the
    same name is safe exactly when the later body never reads the first. */
+/* An accepted rename is reversible by one Undo and restored by one Redo. */
+let rename_undo_redo_roundtrip = (z, by, expected_z) => {
+  let editor = Web.CellEditor.Model.mk(Editor.Model.mk(~root=Exp, z));
+  let slide = Web.ScratchMode.Scratchpad.mk_code(~name="rename", ~editor, ());
+  let m0 =
+    Test_Undo.with_editors(
+      Test_Undo.mk_model(),
+      Scratch({
+        current: 0,
+        scratchpads: [slide],
+      }),
+    );
+  let m1 = Test_Undo.apply(m0, Globals(ActiveEditor(Rename(None, by))));
+  let m_undo = Test_Undo.apply(m1, Test_Undo.undo);
+  let m_redo = Test_Undo.apply(m_undo, Test_Undo.redo);
+  check(
+    string,
+    "rename_undo_redo_roundtrip: undo restores source",
+    Test_Undo.text_of(m0),
+    Test_Undo.text_of(m_undo),
+  );
+  check(
+    string,
+    "rename_undo_redo_roundtrip: redo restores rename",
+    Printer.of_segment(~holes="?", ~refractors=[], Zipper.zip(expected_z)),
+    Test_Undo.text_of(m_redo),
+  );
+};
+
 let scoped_rename = {
   let allowed = QuickAndSlow.aim(~minimum=1, "required renames");
   let missing = QuickAndSlow.aim(~minimum=1, "missing closers");
@@ -148,13 +177,19 @@ let scoped_rename = {
         );
         QuickAndSlow.reach(missing);
       };
+      let actual = Test_Editing.perform_one(Rename(None, by), z);
       check(
         result,
         src,
         expected,
-        Test_Editing.perform_one(Rename(None, by), z)
-        |> Result.map(~f=Test_Editing.printer),
+        actual |> Result.map(~f=Test_Editing.printer),
       );
+      switch (actual) {
+      | Ok(z') when List.is_empty(contexts) =>
+        rename_undo_redo_roundtrip(z, by, z')
+      | Ok(_)
+      | Error(_) => ()
+      };
       true;
     },
   );

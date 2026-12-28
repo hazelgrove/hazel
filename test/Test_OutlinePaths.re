@@ -255,6 +255,14 @@ let edits = (~root) => {
     ++ "f(0)",
     "case 1 | 1 => test true end | x => let y = x in y end",
     "let b = 3" ++ sep ++ "let b = 4" ++ sep ++ "(let z = b in z)",
+    "let a = 1"
+    ++ sep
+    ++ "let b = a + 1"
+    ++ sep
+    ++ "let c = b + a"
+    ++ sep
+    ++ "c",
+    "test true end + 1; 2",
     "hint \"a\" test 1 == 2 end; test true end; 0",
   |];
 };
@@ -269,6 +277,36 @@ let rec check_spans = (lv: ItemSpans.level) => {
   Array.iteri(lv.spans, ~f=(i, _) =>
     Option.iter(ItemSpans.children(lv, i), ~f=check_spans)
   );
+};
+
+/* Incremental outline, paths and item spans must match a cold build on
+   the same segment after every edit, rename, undo or redo. */
+let kept_matches_cold = (~root, ~program, ~label, ~prev, ~cache, ~paths, seg) => {
+  check_spans(ItemSpans.top(~ends=Read, ~root, seg));
+  let terms =
+    List.is_empty(Segment.global_missing_shards(seg))
+      ? Some(MakeTerm.program(~root, seg).terms) : None;
+  let kept = build(~root, ~terms?, cache, seg);
+  let cold = build(~root, create(), seg);
+  let paths = EntryPath.update(paths, kept);
+  let fresh = EntryPath.update(EntryPath.empty, cold);
+  let same = id =>
+    Poly.equal(
+      EntryPath.of_piece(paths, id),
+      EntryPath.of_piece(fresh, id),
+    );
+  if (!Poly.equal(kept, cold)
+      || !List.for_all(Segment.ids(prev) @ Segment.ids(seg), ~f=same)) {
+    QCheck.Test.fail_reportf(
+      "kept_matches_cold failed from %s after %s at %s\nkept %s\nfresh %s",
+      CorpusUtil.text_of(program),
+      label,
+      CorpusUtil.text_of(seg),
+      show(kept),
+      show(cold),
+    );
+  };
+  paths;
 };
 
 let kept = (~root) => {
@@ -293,45 +331,68 @@ let kept = (~root) => {
       let initial = Test_RoundtripFuzz.position(Zipper.unzip(program), left);
       let seg = MakeTerm.semantic_source(initial);
       let rows = build(~root, cache, seg);
-      let rec check_steps = (zip, paths, prev, steps) =>
+      let rec check_steps = (k, past, zip, paths, prev, steps) =>
         switch (steps) {
         /* Also exercise jumps in the final, possibly unfinished source. */
         | [] => check_locations(~root, prev)
         | [action, ...rest] =>
-          let zip = Test_RoundtripFuzz.apply_at(~root, zip, action);
-          let seg = MakeTerm.semantic_source(zip);
-          check_spans(ItemSpans.top(~ends=Read, ~root, seg));
-          let terms =
-            List.is_empty(Segment.global_missing_shards(seg))
-              ? Some(MakeTerm.program(~root, seg).terms) : None;
-          let kept = build(~root, ~terms?, cache, seg);
-          let cold = build(~root, create(), seg);
-          let paths = EntryPath.update(paths, kept);
-          let fresh = EntryPath.update(EntryPath.empty, cold);
-          let same = id =>
-            Poly.equal(
-              EntryPath.of_piece(paths, id),
-              EntryPath.of_piece(fresh, id),
+          let next_zip =
+            if (k mod 5 == 3) {
+              /* Try a rename at the caret alongside ordinary edits. */
+              Test_RoundtripFuzz.apply_at(
+                ~root,
+                zip,
+                Action.Rename(None, "r" ++ Int.to_string(k)),
+              );
+            } else {
+              Test_RoundtripFuzz.apply_at(~root, zip, action);
+            };
+          let seg = MakeTerm.semantic_source(next_zip);
+          let paths =
+            kept_matches_cold(
+              ~root,
+              ~program,
+              ~label=k mod 5 == 3 ? "Rename" : Action.show(action),
+              ~prev,
+              ~cache,
+              ~paths,
+              seg,
             );
-          if (!Poly.equal(kept, cold)
-              || !
-                   List.for_all(
-                     Segment.ids(prev) @ Segment.ids(seg),
-                     ~f=same,
-                   )) {
-            QCheck.Test.fail_reportf(
-              "from %s after %s at %s\nkept %s\nfresh %s",
-              CorpusUtil.text_of(program),
-              Action.show(action),
-              CorpusUtil.text_of(seg),
-              show(kept),
-              show(cold),
-            );
-          } else {
-            check_steps(zip, paths, seg, rest);
-          };
+          /* Every few steps, step back (undo) and forward (redo) to
+             ensure cached rows and paths survive history jumps. */
+          let (paths, prev) =
+            switch (past) {
+            | [old, ..._] when k mod 4 == 2 && !phys_equal(next_zip, zip) =>
+              let undo_seg = MakeTerm.semantic_source(old);
+              let paths =
+                kept_matches_cold(
+                  ~root,
+                  ~program,
+                  ~label="Undo",
+                  ~prev=seg,
+                  ~cache,
+                  ~paths,
+                  undo_seg,
+                );
+              let paths =
+                kept_matches_cold(
+                  ~root,
+                  ~program,
+                  ~label="Redo",
+                  ~prev=undo_seg,
+                  ~cache,
+                  ~paths,
+                  seg,
+                );
+              (paths, seg);
+            | _ => (paths, seg)
+            };
+          let past = phys_equal(next_zip, zip) ? past : [zip, ...past];
+          check_steps(k + 1, past, next_zip, paths, prev, rest);
         };
       check_steps(
+        0,
+        [],
         initial,
         EntryPath.update(EntryPath.empty, rows),
         seg,

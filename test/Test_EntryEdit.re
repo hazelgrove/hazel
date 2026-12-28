@@ -846,10 +846,17 @@ let laws = (root: Sort.t) => {
             | Duplicate
             | Delete => ()
             };
+            let undone = H.apply(after, H.undo);
             require(
               "undo",
               seg,
-              Segment.equiv_mod_grout(seg, source(H.apply(after, H.undo))),
+              Segment.equiv_mod_grout(seg, source(undone)),
+            );
+            let redone = H.apply(undone, H.redo);
+            require(
+              "redo",
+              seg,
+              Segment.equiv_mod_grout(source(after), source(redone)),
             );
           },
         );

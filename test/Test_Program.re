@@ -147,7 +147,10 @@ let editing = {
       | (Project(_), Cant_project)
       | (Select(_), Cant_select)
       | (Move(_), Cant_move)
-      | (Destruct(_) | Cut | ToggleLineComment, Cant_destruct)
+      | (
+          Destruct(_) | Cut | ToggleLineComment | AdjustIndent(_, AtBoundary),
+          Cant_destruct,
+        )
       | (Put_down | ApplyCompletion(_), Cant_put_down)
       | (Format(Pretty), CantFormat)
       | (Reparse, CantReparse)

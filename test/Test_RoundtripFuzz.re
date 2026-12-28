@@ -191,6 +191,22 @@ let wide_edit = n =>
   | 17 => start_member("type T =")
   /* Open a comment against the next item's edge, then type inside it. */
   | 19 => [Insert(";"), Insert("#"), Insert("l")]
+  /* Paste across a definition border (token- and line-spanning). */
+  | 20 => [
+      Select(Resize(Local(Left, ByToken))),
+      Select(Resize(Local(Left, ByToken))),
+      Select(Resize(Local(Right, ByToken))),
+      Paste("let p = 1 in\n"),
+    ]
+  | 21 => [
+      Select(Resize(Line(Left))),
+      Select(Resize(Line(Right))),
+      Paste("let q = 2 in q"),
+    ]
+  /* Line/token deletions and Shift+Backspace. */
+  | 22 => [AdjustIndent(Left, AtBoundary)]
+  | 23 => [Destruct(Line(Left))]
+  | 24 => [Destruct(Local(Left, ByToken))]
   /* Clicking back across a definition reassembles its pieces before
      the next key, unlike moving within the current token. */
   | 18 => [
