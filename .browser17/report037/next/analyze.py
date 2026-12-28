@@ -23,8 +23,8 @@ def series(n,tag,shapes,modes,trials=(1,2,0),profile=False):
     seq=[]
     for i,x in enumerate([r['initial']]+r['rows']):
         sig=x['sha'] if i else r['original']
-        if n==400 and sh in known and tag!='negative':assert sig==known[sh][i]
-        if tag in ('fan','scaled','fancheck','longsize','sizeprobe'):
+        if tag!="wrapper" and n==400 and sh in known and tag!='negative':assert sig==known[sh][i]
+        if tag in ('wrapper','fan','scaled','fancheck','longsize','sizeprobe'):
             assert sig==scale_hash(n,sh,tag=='sizeprobe')[i],(n,sh,i)
         assert [(v['method'],v['pass']) for v in x['nested']]==[('Fresh',1),('Fresh',2)]
         diag=[e for e in x['events'] if e['name']=='refresh'][-1]['args'][:4]
@@ -49,6 +49,12 @@ def series(n,tag,shapes,modes,trials=(1,2,0),profile=False):
             if profile:
                 if m=='Ordinary':action['visits']=c['dsWork']['visited']
                 else:action.update({k:v for k,v in c['traffic'].items() if k in ('names','steps','inputs','frames')})
+            if tag=='wrapper':
+                traffic=c['traffic']
+                for field in ['errors','warnings','optional','projection']:
+                    action[field]=traffic.get(field,0)
+                    assert action[field]==(4*n+1 if field in ('errors','warnings') else 0)
+                if i:assert (action['steps'],action['inputs'],action['frames'])==(3,1,0)
             if not t:action['verified']=c['verified']
             for k,start,d,z in gap:
                 if k in ('whole','pieces'):
@@ -70,7 +76,7 @@ def series(n,tag,shapes,modes,trials=(1,2,0),profile=False):
         if tag=='fold-pair' and i and m.endswith('Fold'):assert action['finish']['hit']==400 and action['prefix']==400
         if tag=='negative' and i:assert action['finish']['hit']==0 and action['finish']['miss']==400
         seq.append({k:round(v,4) if type(v)==float else v for k,v in action.items()})
-    count=3 if tag=='negative' else 2 if tag in ('scaled','fancheck','longsize','fan') else 6 if sh.startswith('rename') else 5 if sh=='end' else 7
+    count=3 if tag=='negative' else 2 if tag in ('wrapper','scaled','fancheck','longsize','fan') else 6 if sh.startswith('rename') else 5 if sh=='end' else 7
     assert len(seq)==count+1
     a[t]=dict(actions=seq,heap=[round(r[k]['MiB'],1) for k in ('before','after')])
  if tag=='wire3':assert log.count('CONSOLE ASSEMBLED37 1201')==5
@@ -92,6 +98,7 @@ def metrics(r,key='check',idx=None):
 ordinary='Ordinary';standing='StandingWasm';prefix='PrefixWasm'
 jobs=[(400,'split-pair',['two'],[ordinary,standing,standing+'Split']),(400,'wire3',['two'],[standing+'Split'],[0]),(1600,'sizeprobe',['two'],[ordinary,standing,prefix],[0],True),(400,'scoped-pair',['rename99','rename199'],[ordinary,prefix,standing]),(400,'fold-pair',['end'],[ordinary,standing,standing+'Fold']),(400,'negative',['end'],[standing+'Fold'],[0])]
 jobs += [(n,"fancheck",["fan"],[ordinary,standing],[0],True) for n in (400,1600)] + [(400,"fan",["fan"],["Cold",ordinary,standing]),(1600,"scaled",["two","fan"],["Cold",ordinary,standing])]
+jobs += [(n,'wrapper',['two'],[standing],[0],True) for n in (400,1600)]
 def summarize(jobs):
  data={}
  for args in jobs:
