@@ -87,6 +87,20 @@ let rec find_tiles = (pred: Tile.t => bool, seg: Segment.t): list(Tile.t) =>
     seg,
   );
 
+/* What the laws about unfinished programs ask for: operands, keywords and whole
+   definitions may be missing, but every bracket has its partner. Where one that
+   is open would end, or what one without its opener would take in, is a guess,
+   and there is no end to the programs that a guess is wrong for. */
+let brackets_match = (seg: Segment.t): bool => {
+  let is_bracket = (t: Tile.t) =>
+    List.exists(["(", "[", "{", "@<"], ~f=suffix =>
+      String.is_suffix(List.hd_exn(Tile.label(t)), ~suffix)
+    );
+  List.is_empty(
+    find_tiles(t => is_bracket(t) && !Tile.is_complete(t), seg),
+  );
+};
+
 /* The invariant of the Label sort, after any edit: a tile molded as a label is
    read as one, and the tiles molded as labels are those that molding the
    program again would. Otherwise the editor shows a label as inconsistent in

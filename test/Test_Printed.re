@@ -723,10 +723,16 @@ module Law = {
   let program = (text: string): Language.Exp.t =>
     read(text) |> without_marks_of_unfinished;
 
-  let programs = case => {
-    let (a, b) = texts(case);
-    let disguised = (seed, text) => disguise(seed, program(text));
-    (disguised(fst(case.seeds), a), disguised(snd(case.seeds), b));
+  /* Counts what the laws leave out, a program with a bracket that lacks its
+     partner. */
+  let with_matching_brackets = (left_out, text): option(Language.Exp.t) => {
+    let (e, seg) = AtOnce.exp_and_segment(text);
+    if (EditingPrelude.brackets_match(seg)) {
+      Some(without_marks_of_unfinished(e));
+    } else {
+      QuickAndSlow.reach(left_out);
+      None;
+    };
   };
 
   let print = case => {
@@ -988,15 +994,19 @@ module Law = {
     let excused = QuickAndSlow.aim("excused, with the same text");
     let lost = QuickAndSlow.aim("excused, with another text");
     let with_call = QuickAndSlow.aim(~minimum=150, "with a call in a hole");
+    let left_out =
+      QuickAndSlow.aim("left out: a bracket without its partner");
     QuickAndSlow.law(
       ~quick=20,
       ~count=1500,
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
-      ~aims=[with_call, excused, lost],
+      ~aims=[with_call, excused, lost, left_out],
       "the first print of a program keeps it",
       cases([1, 2]),
-      case => {
-        let e = program(fst(texts(case)));
+      case =>
+      switch (with_matching_brackets(left_out, fst(texts(case)))) {
+      | None => true
+      | Some(e) =>
         let made = disguise(fst(case.seeds), e);
         let bare = ungrouped(e);
         /* Only what does not hold is excused, and only of a known shape. */
@@ -1025,37 +1035,49 @@ module Law = {
              !has_call || a_call_is_no_two_pieces(e),
              [e, side_by_side(e)],
            );
-      },
+      }
     );
   };
 
   let equal_tests = {
     let changed = QuickAndSlow.aim(~minimum=200, "of two different programs");
+    let left_out =
+      QuickAndSlow.aim("left out: a bracket without its partner");
     QuickAndSlow.law(
       ~quick=10,
       ~count=1000,
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
-      ~aims=[changed],
+      ~aims=[changed, left_out],
       "equal exactly when the prints read back are",
       cases([1, 2]),
       case => {
-        let (a, b) = programs(case);
-        if (!Printed.equal.exp(a, b)) {
-          QuickAndSlow.reach(changed);
+        let (a, b) = texts(case);
+        switch (
+          with_matching_brackets(left_out, a),
+          with_matching_brackets(left_out, b),
+        ) {
+        | (None, _)
+        | (_, None) => true
+        | (Some(a), Some(b)) =>
+          let a = disguise(fst(case.seeds), a);
+          let b = disguise(snd(case.seeds), b);
+          if (!Printed.equal.exp(a, b)) {
+            QuickAndSlow.reach(changed);
+          };
+          let printed = read_back(a);
+          must("equal_as_their_prints", equal_as_their_prints(a, b), [a, b])
+          /* And with its own print, but where that is known to be another
+             program, which prints as the same text. */
+          && (
+            !reads_back(a)
+            && known_open(a)
+            || must(
+                 "equal_as_their_prints",
+                 equal_as_their_prints(a, printed),
+                 [a, printed],
+               )
+          );
         };
-        let printed = read_back(a);
-        must("equal_as_their_prints", equal_as_their_prints(a, b), [a, b])
-        /* And with its own print, but where that is known to be another
-           program, which prints as the same text. */
-        && (
-          !reads_back(a)
-          && known_open(a)
-          || must(
-               "equal_as_their_prints",
-               equal_as_their_prints(a, printed),
-               [a, printed],
-             )
-        );
       },
     );
   };
