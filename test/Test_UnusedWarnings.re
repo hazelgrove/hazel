@@ -317,6 +317,31 @@ let tests = (
   "Unused Variable Warnings",
   [
     check_unused(
+      "a tuple sibling names a module in a type",
+      "let (m : { type T = Int }, x : m.T) = ({ type T = Int }, 1) in x",
+      [],
+    ),
+    check_unused(
+      "a list sibling names a module in a type",
+      "case ? | [m : { type T = ? }, x : m.T] => x | _ => ? end",
+      [],
+    ),
+    check_unused(
+      "a cons tail names the module at the head",
+      "case ? | (m : { type T = ? }) :: (xs : [m.T]) => xs | _ => ? end",
+      [],
+    ),
+    check_unused(
+      "a sibling type uses the inner of two modules",
+      "let m = { type T = Int } in let (m : { type T = Bool }, x : m.T) = ({ type T = Bool }, true) in x",
+      ["m"],
+    ),
+    check_unused(
+      "an earlier sibling uses the outer of two modules",
+      "let m = { type T = Int } in let (x : m.T, m : { type T = Bool }) = (1, { type T = Bool }) in x",
+      ["m"],
+    ),
+    check_unused(
       "a module hole may use an outer variable",
       "let x = 1 in { ? }",
       [],

@@ -5035,6 +5035,46 @@ and upat_to_info_map =
   };
   let unknown = Unknown(is_synswitch ? SynSwitch : Internal) |> Typ.temp;
 
+  /* At each part of a pattern the names of the parts to its left are
+     in scope. A use in a type belongs to that earlier binder, and is
+     free in the whole pattern only if none of those parts binds it. */
+  let in_pattern = (before, here, uses: CoCtx.t, m: Map.t) =>
+    if (List.is_empty(uses) || phys_equal(before, here)) {
+      (uses, m);
+    } else {
+      let bound = Ctx.added_bindings(here, before);
+      List.fold_right(
+        uses, ~init=([], m), ~f=((name, _) as use, (free, m)) =>
+        switch (Ctx.lookup_var(bound, name)) {
+        | None => ([use, ...free], m)
+        | Some({ id, _ }) =>
+          let m =
+            switch (Id.Map.find(m, id)) {
+            | Some(Info.InfoPat(info)) =>
+              let co_ctx = CoCtx.union([[use], info.co_ctx]);
+              let warnings =
+                List.filter(
+                  info.warnings,
+                  ~f=
+                    fun
+                    | Pat(UnusedVar(x)) => !String.equal(name, x)
+                    | _ => true,
+                );
+              add_info(
+                Pat.info_ids(info.user_term),
+                InfoPat({
+                  ...info,
+                  co_ctx,
+                  warnings,
+                }),
+                m,
+              );
+            | _ => m
+            };
+          (free, m);
+        }
+      );
+    };
   /* The constraint of a list's element or tail, given its pattern's info and
      elaboration at the type refined by its siblings. The elaboration has the
      labels of that type, but coverage is about the type that is `known`: a label
@@ -5347,13 +5387,16 @@ and upat_to_info_map =
                 elab,
               )
             );
-      let typ_co_ctx =
-        List.fold(infos, ~init=(ctx, []), ~f=((ctx_p, used), p: Info.pat) =>
-          (p.ctx, [CoCtx.mk(ctx, ctx_p, p.typ_co_ctx), ...used])
-        )
-        |> snd
-        |> List.rev
-        |> CoCtx.union;
+      let (_, used, m) =
+        List.fold(
+          infos,
+          ~init=(ctx, [], m),
+          ~f=((ctx_p, used, m), p: Info.pat) => {
+            let (free, m) = in_pattern(ctx, ctx_p, p.typ_co_ctx, m);
+            (p.ctx, [free, ...used], m);
+          },
+        );
+      let typ_co_ctx = CoCtx.union(List.rev(used));
       let ctx = ctx';
       let probe_targets =
         SubexpProbeTargets.union_all(
@@ -5437,9 +5480,9 @@ and upat_to_info_map =
         refines
           ? constraint_of_elab(~refined, ~known, ~ctx, info, elab)
           : info.constraint_;
+      let (free, m) = in_pattern(ctx, hd.ctx, tl.typ_co_ctx, m);
       add(
-        ~typ_co_ctx=
-          CoCtx.union([hd.typ_co_ctx, CoCtx.mk(ctx, hd.ctx, tl.typ_co_ctx)]),
+        ~typ_co_ctx=CoCtx.union([hd.typ_co_ctx, free]),
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~rule_ty=List(hd.ty) |> Typ.temp,
         ~syn_ty=
@@ -5620,6 +5663,13 @@ and upat_to_info_map =
               may_miss
                 ? Coverage.Constraint.Hole(Some(info.constraint_))
                 : info.constraint_;
+            let (free, m) =
+              in_pattern(
+                ctx_tuple,
+                ctx,
+                CoCtx.union([label_co_ctx, info.typ_co_ctx]),
+                m,
+              );
             (
               info.ctx,
               [entry_tys, ...tys],
@@ -5627,11 +5677,7 @@ and upat_to_info_map =
               m,
               [info, ...info_all],
               [elab, ...elabs],
-              [
-                CoCtx.union([label_co_ctx, info.typ_co_ctx])
-                |> CoCtx.mk(ctx_tuple, ctx),
-                ...typ_co_ctxs,
-              ],
+              [free, ...typ_co_ctxs],
             );
           },
         );
