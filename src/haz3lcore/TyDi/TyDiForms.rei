@@ -18,6 +18,14 @@ module Delims: {
 };
 
 module Typ: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type tables = {
+    leading: list((Language.Token.t, Language.Typ.t)),
+    operands: list((Language.Token.t, Language.Typ.t)),
+    operators: list((Language.Token.t, Language.Typ.t)),
+  };
+  let tables: unit => tables;
+  let install: tables => unit;
   let deliberately_untyped: list(Language.Token.t);
   let of_const_mono_delim: Lazy.t(list((Language.Token.t, Language.Typ.t)));
   let of_infix_delim: Lazy.t(list((Language.Token.t, Language.Typ.t)));

@@ -61,7 +61,7 @@ let tests = (
     /* How its cost grows is checked in bench/scaling ("labeled tuple"). */
     test_case(
       "A large tuple with labels is inserted too",
-      `Quick,
+      `Slow,
       () => {
         let code =
           "let big = ("

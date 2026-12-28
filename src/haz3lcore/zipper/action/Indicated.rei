@@ -20,6 +20,10 @@ let index: ZipperBase.t => option(Util.Id.t);
 /* The decorated piece and its binding, without borrowing a proxy's sites. */
 let site: ZipperBase.t => option(Util.Id.t);
 let binding: (ZipperBase.t, PageStatics.t) => option(Util.Id.t);
+/* For an unindicated caret only. */
+let proxy: ZipperBase.t => option((Util.Id.t, Language.Secondary.cls));
+let borrowed:
+  ((Util.Id.t, Language.Secondary.cls), Language.Info.t) => Language.Info.t;
 let ci_of: (ZipperBase.t, PageStatics.t) => option(Language.Statics.Info.t);
 let presented_ci:
   (ZipperBase.t, PageStatics.t) => option(Language.Statics.Info.t);

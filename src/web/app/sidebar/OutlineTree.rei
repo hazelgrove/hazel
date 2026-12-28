@@ -7,7 +7,7 @@ let empty: t;
 let same_signs: (t, t) => bool;
 let request:
   (
-    ~syntax: Haz3lcore.CachedSyntax.t,
+    ~program: Haz3lcore.Segment.t,
     ~paths: Haz3lcore.EntryPath.t,
     ~problems: Haz3lcore.ProblemCollection.problem_collection,
     ~statics: Haz3lcore.CachedStatics.t,

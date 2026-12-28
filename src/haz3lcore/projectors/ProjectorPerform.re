@@ -23,12 +23,6 @@ open OptUtil.Syntax;
  * neighboring infix operation was added which binds tighter. Again,
  * this is the same as would happen if unparenthesizing a subterm. */
 
-/* Get the root term ID from a segment, if it's a well-formed term */
-let seg_root_id = (seg: Base.segment): option(Id.t) =>
-  try(Some(Segment.root_id(Segment.skel(seg), seg))) {
-  | _ => None
-  };
-
 /* Both menu eligibility and placement try the written syntax first.
    Only a projector opting into elaboration gets a second chance. */
 let init_model = (kind, any: Language.Any.t, ~elaborated) => {
@@ -351,7 +345,7 @@ let go =
       let restore_syntax = pr.syntax;
       let underlying_seg = Piece.unparenthesize(restore_syntax);
       let z =
-        switch (seg_root_id(underlying_seg)) {
+        switch (Segment.root_id_opt(underlying_seg)) {
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
@@ -370,7 +364,7 @@ let go =
          projector stands for a whole term, so a selection that isn't one,
          like a `let ... in` header without its body, doesn't project:
          the code around it would expect the missing part. */
-      let* term_id = seg_root_id(seg);
+      let* term_id = Segment.root_id_opt(seg);
       let+ piece = init(kind, seg, ~elaborated);
       let z =
         switch (piece) {
@@ -388,7 +382,7 @@ let go =
       let restore_syntax = pr.syntax;
       let underlying_seg = Piece.unparenthesize(restore_syntax);
       let z =
-        switch (seg_root_id(underlying_seg)) {
+        switch (Segment.root_id_opt(underlying_seg)) {
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
@@ -618,7 +612,7 @@ let try_place_syntax_projector =
     | seg =>
       let* piece = init(kind, seg, ~elaborated);
       let z =
-        switch (seg_root_id(seg), piece) {
+        switch (Segment.root_id_opt(seg), piece) {
         | (Some(term_id), Projector(new_pr)) =>
           migrate_refractor(term_id, new_pr.id, z)
         | _ => z
@@ -643,7 +637,7 @@ let try_toggle_syntax_projector =
     | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
       let underlying_seg = Piece.unparenthesize(pr.syntax);
       let z =
-        switch (seg_root_id(underlying_seg)) {
+        switch (Segment.root_id_opt(underlying_seg)) {
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
@@ -659,7 +653,7 @@ let try_toggle_syntax_projector =
     | seg =>
       let* piece = init(kind, seg, ~elaborated);
       let z =
-        switch (seg_root_id(seg), piece) {
+        switch (Segment.root_id_opt(seg), piece) {
         | (Some(term_id), Projector(new_pr)) =>
           migrate_refractor(term_id, new_pr.id, z)
         | _ => z
@@ -677,7 +671,7 @@ let try_remove_syntax_projector =
     | [Projector(pr)] =>
       let underlying_seg = Piece.unparenthesize(pr.syntax);
       let z =
-        switch (seg_root_id(underlying_seg)) {
+        switch (Segment.root_id_opt(underlying_seg)) {
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
@@ -738,7 +732,7 @@ let revalidate_projectors_in_segment =
       switch (MakeTerm.for_projection(inner_seg)) {
       | None =>
         let z2 =
-          switch (seg_root_id(inner_seg)) {
+          switch (Segment.root_id_opt(inner_seg)) {
           | Some(tid) => migrate_refractor(pr.id, tid, z1)
           | None => z1
           };
@@ -749,7 +743,7 @@ let revalidate_projectors_in_segment =
         ) {
         | None =>
           let z2 =
-            switch (seg_root_id(inner_seg)) {
+            switch (Segment.root_id_opt(inner_seg)) {
             | Some(tid) => migrate_refractor(pr.id, tid, z1)
             | None => z1
             };

@@ -15,3 +15,4 @@ let ids_to_multiprobe:
   (Util.Id.t, TermData.t, TermMap.t, Measured.t, PageStatics.t) =>
   option(list(option(Util.Id.t)));
 let has_function_type: (Util.Id.t, PageStatics.t) => bool;
+let can_probe: (Util.Id.t, PageStatics.t) => bool;

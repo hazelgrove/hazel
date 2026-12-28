@@ -166,6 +166,32 @@ let menu = () =>
     check(bool, "closed by typing", false, is_open(typed));
   });
 
+let check_probe_menu = (local_menu: CodeEditable.Model.t) => {
+  check(
+    bool,
+    "menu open",
+    true,
+    CodeEditable.Model.context_menu_is_open(local_menu),
+  );
+  let items =
+    ContextMenu.get_all_items(
+      ~takes=CellEditor.Update.takes(Editable),
+      ~info_map=PageStatics.of_cache(local_menu.statics),
+      local_menu.editor.state.zipper,
+    );
+  let has_probe =
+    List.exists(items, ~f=(item: Util.Menu.item(ContextMenu.command)) =>
+      switch (item) {
+      | Action({ action: Perform(Probe(ToggleManual)), enabled: true, _ }) =>
+        true
+      | Action(_)
+      | Submenu(_)
+      | Divider => false
+      }
+    );
+  check(bool, "context menu offers ToggleProbe", true, has_probe);
+};
+
 let deferred_queries = () =>
   with_slide("let x = 1 + 2 in\nx", (step, m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -235,23 +261,7 @@ let deferred_queries = () =>
       false,
       PageStatics.pending(PageStatics.of_cache(local_menu.statics)),
     );
-    let items =
-      ContextMenu.get_all_items(
-        ~takes=CellEditor.Update.takes(Editable),
-        ~info_map=PageStatics.of_cache(local_menu.statics),
-        local_menu.editor.state.zipper,
-      );
-    let has_probe =
-      List.exists(items, ~f=(item: Util.Menu.item(ContextMenu.command)) =>
-        switch (item) {
-        | Action({ action: Perform(Probe(ToggleManual)), enabled: true, _ }) =>
-          true
-        | Action(_)
-        | Submenu(_)
-        | Divider => false
-        }
-      );
-    check(bool, "context menu offers ToggleProbe", true, has_probe);
+    check_probe_menu(local_menu);
     /* 2. Expanding selection catches up statics to escalate to parent term. */
     let (s1, whole1) =
       CellStack.update(

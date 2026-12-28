@@ -772,11 +772,27 @@ let history = {
             let source = head ++ " in\n" ++ paste(index);
             let start = edit(~refresh=true, H.mk_model(), Paste("0"));
             let start = edit(start, Select(All));
-            let info = (m: Web.History.Model.t) =>
-              Web.Page.Update.get_editor(m.current).statics.info_map;
-            let before = info(start);
+            let editor = (m: Web.History.Model.t) =>
+              Web.Page.Update.get_editor(m.current);
+            let before = editor(start).statics;
             let pending = edit(start, Paste(source));
-            require("statics pending", phys_equal(before, info(pending)));
+            let pasted = editor(pending);
+            let z = pasted.editor.state.zipper;
+            /* A new probe changes what the evaluator must capture. That
+               paste bypasses debounce, even with the same settings. */
+            if (CachedStatics.probes_differ(z, before)) {
+              require(
+                "checked new probes",
+                !CachedStatics.outdated(pasted.statics)
+                && !CachedStatics.probes_differ(z, pasted.statics)
+                && !phys_equal(before.info_map, pasted.statics.info_map),
+              );
+            } else {
+              require(
+                "statics pending",
+                phys_equal(before.info_map, pasted.statics.info_map),
+              );
+            };
             require(
               "paste changed the code",
               !same(segment(start), segment(pending)),
@@ -784,7 +800,7 @@ let history = {
             let ready = roundtrip(start, pending) |> refresh;
             require(
               "late statics arrived",
-              !phys_equal(before, info(ready)),
+              !phys_equal(before.info_map, editor(ready).statics.info_map),
             );
             ignore(roundtrip(start, ready));
             /* Edit a definition without changing its anchor. A cache keyed
@@ -921,8 +937,8 @@ module Drawn = {
       ~inject=_ => Ui_effect.Ignore,
       ~selected=Some(MainEditor),
       ~mode=Editable,
-      ~cull=false,
       ~lines=true,
+      ~cull=false,
       ~result_kind=`StatusLine,
       ce,
     )

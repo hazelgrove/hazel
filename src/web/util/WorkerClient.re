@@ -13,7 +13,9 @@ let max_ack_retries = 3;
 let eval_timeout_ms = 20000; // Evaluation timeout in ms
 
 type callbacks = {
-  on_result: Response.t => unit,
+  on_checked: (string, option(Haz3lcore.PageReply.t)) => unit,
+  on_result:
+    (~value_answer: option(Haz3lcore.PageReply.t), Response.t) => unit,
   on_timeout: Request.batch => unit,
   on_ack: Request.batch => unit,
   on_stream: (key, ServerMessage.stream_update) => unit,
@@ -45,6 +47,12 @@ let new_request_id = (): int => {
 };
 let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
 let latest_request: ref(option(latest)) = ref(None);
+/* A slide receives two independent answers. Result retires evaluation,
+   but must not discard a Checked still in transit. Retain only its
+   receiver, never a previous editor or a second request number. */
+let pending_check:
+  ref(option((int, (key, option(Haz3lcore.PageReply.t)) => unit))) =
+  ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
 let eval_remaining = ref(eval_timeout_ms);
@@ -158,6 +166,10 @@ let post_evaluate = (worker, request: Request.t) => {
 let fail_latest = latest => {
   clear_timeouts();
   latest_request := None;
+  Option.iter(pending_check^, ~f=((_, send)) =>
+    List.iter(latest.request.batch, ~f=((key, _)) => send(key, None))
+  );
+  pending_check := None;
   EvalMetrics.record_timeout(~id=latest.request.request_id);
   latest.callbacks.on_timeout(latest.request.batch);
 };
@@ -166,6 +178,7 @@ let cancel = (~keep=false, ()): unit => {
   let running = Option.is_some(latest_request^);
   clear_timeouts();
   latest_request := None;
+  pending_check := None;
   last_abandoned := last_request_id^;
   /* A restored result may need no request at all. Stop any displaced
      run now. Release both copies only when we leave the cells. */
@@ -222,12 +235,29 @@ let rec setup_worker_message_handler = worker => {
           switch (latest_request^) {
           | None => retire_worker()
           | Some(latest) when latest.request.request_id == request_id =>
-            restart_worker();
-            fail_latest(latest);
+            /* A slide cannot finish its display without this check.
+               Once, reload the worker and resend the same request in
+               full, even if the user typed nothing after the crash. */
+            if (latest.ack_retries == 0
+                && List.exists(latest.request.batch, ~f=((_, v)) =>
+                     Option.is_some(v.Request.input.question)
+                   )) {
+              retry(latest);
+            } else {
+              restart_worker();
+              fail_latest(latest);
+            }
           | Some(latest) => retry(latest)
           }
         );
-      | ServerMessage.Checked({ request_id }) =>
+      | ServerMessage.Checked({ key, request_id, reply }) =>
+        switch (pending_check^) {
+        | Some((id, receive)) when id == request_id =>
+          pending_check := None;
+          Option.iter(reply, ~f=Haz3lcore.PageReply.install_forms);
+          receive(key, reply);
+        | _ => ()
+        };
         clear_timer(check_timeout_id);
         Option.iter(
           latest_request^,
@@ -254,7 +284,10 @@ let rec setup_worker_message_handler = worker => {
              * can take tens of ms and must not delay evaluation latency. */
             copies :=
               Request.finished(copies^, result.request_id, result.response);
-            latest.callbacks.on_result(result.response);
+            latest.callbacks.on_result(
+              ~value_answer=result.value_answer,
+              result.response,
+            );
             WorkerMetrics.record_response(result.request_id, msg);
             EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
           },
@@ -325,11 +358,12 @@ and start_ack_timeout = (~cold_start, latest) => {
     with_latest(latest.request.request_id, retry)
   );
 }
-and retry = latest => {
-  restart_worker();
+and retry = latest =>
   if (latest.ack_retries >= max_ack_retries) {
+    retire_worker();
     fail_latest(latest);
   } else {
+    restart_worker();
     let latest = {
       ...latest,
       ack_retries: latest.ack_retries + 1,
@@ -340,8 +374,7 @@ and retry = latest => {
       start_eval_timeout(latest);
     };
     start_ack_timeout(~cold_start=true, latest);
-  };
-}
+  }
 
 /* Count Ack waits and all evaluation slices in the same budget, excluding
    only the time the worker spends preparing cells. */
@@ -398,8 +431,18 @@ let supersede =
       (
         batch @ carried,
         {
-          on_result: split(prev.callbacks.on_result, callbacks.on_result),
+          on_result: (~value_answer, results) =>
+            split(
+              prev.callbacks.on_result(~value_answer=None),
+              callbacks.on_result(~value_answer),
+              results,
+            ),
           on_timeout: split(prev.callbacks.on_timeout, callbacks.on_timeout),
+          on_checked: (key, reply) =>
+            (is_old(key) ? prev.callbacks.on_checked : callbacks.on_checked)(
+              key,
+              reply,
+            ),
           on_ack: split(prev.callbacks.on_ack, callbacks.on_ack),
           on_stream: (key, update) =>
             (is_old(key) ? prev.callbacks.on_stream : callbacks.on_stream)(
@@ -414,8 +457,10 @@ let supersede =
 let request =
     (
       ~request_id: int,
+      ~on_checked=(_, _) => (),
       batch: Request.batch,
-      ~on_result: Response.t => unit,
+      ~on_result:
+         (~value_answer: option(Haz3lcore.PageReply.t), Response.t) => unit,
       ~on_timeout: Request.batch => unit,
       ~on_ack: Request.batch => unit,
       ~on_stream: (key, ServerMessage.stream_update) => unit,
@@ -427,6 +472,7 @@ let request =
       latest_request^,
       batch,
       {
+        on_checked,
         on_result,
         on_timeout,
         on_ack,
@@ -443,6 +489,14 @@ let request =
     ack_retries: 0,
     repaired: false,
   };
+  pending_check :=
+    (
+      switch (batch) {
+      | [(_, { input: { question: Some(_), _ }, _ })] =>
+        Some((request_id, callbacks.on_checked))
+      | _ => None
+      }
+    );
   latest_request := Some(latest);
   post_evaluate(get_worker(), latest.request);
   eval_remaining := eval_timeout_ms;

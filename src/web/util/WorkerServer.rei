@@ -34,6 +34,7 @@ module ServerMessage: {
   };
   [@deriving (show, sexp, yojson)]
   type result = {
+    value_answer: option(Haz3lcore.PageReply.t),
     request_id: int,
     response: Response.t,
     eval_time: Util.TimeUtil.span,
@@ -43,7 +44,11 @@ module ServerMessage: {
     | NeedFull(ack)
     | Ack(ack)
     | Checking(ack)
-    | Checked(ack)
+    | Checked({
+        key: string,
+        request_id: int,
+        reply: option(Haz3lcore.PageReply.t),
+      })
     | Stream(stream)
     | Result(result)
     | Coverage(string);

@@ -77,6 +77,7 @@ let target = (~id=?, source: PageStatics.t, z: Zipper.t) => {
     let%bind ids =
       switch (PageStatics.occurrences(source, site)) {
       | Current(_, ids) => Ok(ids)
+      | Not_asked => Error("Rename needs the whole program.")
       | Pending(_) => Error("Still checking this program.")
       };
     let name = ref(None);

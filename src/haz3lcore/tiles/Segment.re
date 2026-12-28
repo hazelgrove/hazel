@@ -1924,10 +1924,10 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
         | Grout(_)
         | Secondary(_) => p
         };
-      let (pre, label) =
+      let (pre, stale) =
         split_stale(pre, before, seg) |> Option.value(~default=(pre, []));
       let pre = List.rev(pre);
-      pre @ remold_after(~owed, pre, label @ List.map(seg, ~f=inside), s);
+      pre @ remold_after(~owed, pre, stale @ List.map(seg, ~f=inside), s);
     };
   go(~owed=[], ~was=Some((was, s, [])), seg, s);
 };
@@ -2296,6 +2296,12 @@ let sort_of = (skel: Skel.t, seg: t): Sort.t =>
 
 let root_id = (skel: Skel.t, seg: t): Id.t =>
   skel |> Skel.root |> Util.Aba.first_a |> List.nth_exn(seg) |> Piece.id;
+
+let root_id_opt = (seg: t): option(Id.t) =>
+  switch (root_id(skel(seg), seg)) {
+  | id => Some(id)
+  | exception Skel.Nonconvex_segment => None
+  };
 
 /* Whether `f` holds of a piece, in the tiles' children too. */
 let exists_deep = (~f: Piece.t => bool) => {

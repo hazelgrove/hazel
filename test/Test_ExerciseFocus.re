@@ -24,6 +24,7 @@ let answer = () =>
   | Some({ request: { batch, _ }, callbacks, _ }) =>
     WorkerClient.cancel();
     callbacks.on_result(
+      ~value_answer=None,
       List.map(batch, ~f=((key, request)) =>
         (key, WorkerServer.evaluate_sync(WorkerProgram.prepare(request)))
       ),

@@ -370,10 +370,12 @@ let option_program = (~root) => {
   ++ "case x | N => 0 | S(n) => n end";
 };
 
-/* Small enough for the caret to reach every member. Include blank
-   lines either side of comments, literal projectors and open forms. */
+/* Different spellings of the same member boundary for cuts, moves
+   and references that cross the gap. */
 let member_boundaries = [|"; ", "\n", " ", "\n    "|];
 
+/* Small enough for the caret to reach every member. Include blank
+   lines either side of comments, literal projectors and open forms. */
 let item_programs = (~root): array(string) => {
   let outer = (body, tail) =>
     Sort.equal(root, Mod)
@@ -483,9 +485,63 @@ let item_programs = (~root): array(string) => {
         "module M : { let a : Int; let b : Bool } = { let (a, b) = (1, true); let x = a }"
         ++ sep
         ++ " M.a",
+        "let j = of_jdmt a |- b end" ++ sep ++ " j",
+        "let f(x) = x + 1" ++ sep ++ " f(^^probe(3))",
         option_program(~root),
         "let m = (length=1, x=2)" ++ sep ++ "\nm.le",
         outer("  type T = Int", "let x : M.T = 1" ++ sep ++ "\nx + x"),
+        "let get = fun (m : { let x : Int }) -> m.x"
+        ++ sep
+        ++ "\nlet b = get({ let h = 1; let x = h })"
+        ++ sep
+        ++ "\nb + 1",
+        "module A : { type T = ?; let x : T } = { type T = Int; let x = 1 }"
+        ++ sep
+        ++ "\nmodule B = A"
+        ++ sep
+        ++ "\nlet m = if true then A else B"
+        ++ sep
+        ++ "\nlet f = fun a -> a"
+        ++ sep
+        ++ "\n(f(m), m.x)",
+        /* A second path to an unfinished type, including after the first
+           name is rebound. The paths meet in annotations and uses. */
+        "module M : { let x : Int } = { type T = Int; let x : T = 1 }"
+        ++ sep
+        ++ "\nmodule N = M"
+        ++ sep
+        ++ "\nlet a : N.T = M.x"
+        ++ sep
+        ++ "\na",
+        "module M : { type T; let x : T } = { type T = Int; let x = 1; let extra = 2 }"
+        ++ sep
+        ++ "\nmodule N = M"
+        ++ sep
+        ++ "\nlet y : M.T = N.x"
+        ++ sep
+        ++ "\n(y, N.extra)",
+        "module M = { type T = Int; let x = 1 }"
+        ++ sep
+        ++ "\nmodule N = M"
+        ++ sep
+        ++ "\nmodule M = { type T = Bool; let x = true }"
+        ++ sep
+        ++ "\nlet y : N.T = N.x"
+        ++ sep
+        ++ "\n(y, M.x)",
+        "module M : { type T = Int; let x : T } = { type T = Int; let x = 1; let y = 2 }"
+        ++ sep
+        ++ "\nmodule N = M"
+        ++ sep
+        ++ "\nlet a : N.T = M.x"
+        ++ sep
+        ++ "\na + N.x",
+        "module M : { let x : Int; let (x : Int) : Int } = { let x = 1 }"
+        ++ sep
+        ++ " M.x",
+        "module M : { let x : Int  ; let y : Int } = { let x = 1  ; let y = 2 }"
+        ++ sep
+        ++ " M.y",
       |],
       programs_with_tests(~root),
     );

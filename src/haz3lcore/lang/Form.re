@@ -871,6 +871,13 @@ let is_compound = (label: FormLabel.t, sort: Sort.t): bool =>
     || Sort.equal(mold.out, Exp)
     && Sort.equal(sort, Mod)
   );
+let is_hole_label = (t: string) =>
+  String.equal(t, " ")
+  || Token.is_explicit_hole(t)
+  || Token.is_implicit_hole_marker(t)
+  || Token.is_concave_hole_marker(t)
+  || Token.is_llm_hole(t);
+
 /* A form only a member level holds: every compound row of [label] is
  * Mod or Sig sorted (`let =`, `type =`, `module =`, a sig's `let` and
  * `module`). Only the compound rows: a one-token label (a sig's `let`)
@@ -1132,10 +1139,3 @@ let compound_remold_candidates = (label: FormLabel.t, sort: Sort.t): list(t) =>
   |> List.filter_map(~f=((fam, m): (family, Mold.t)) =>
        Sort.equal(m.out, sort) ? Some(Compound(fam)) : None
      );
-
-let is_hole_label = (t: string) =>
-  String.equal(t, " ")
-  || Token.is_explicit_hole(t)
-  || Token.is_implicit_hole_marker(t)
-  || Token.is_concave_hole_marker(t)
-  || Token.is_llm_hole(t);

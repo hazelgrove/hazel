@@ -1,3 +1,4 @@
+open Util;
 open Language;
 open Poly;
 
@@ -182,31 +183,33 @@ module Typ = {
          derive_self_ty(t) |> Option.map(~f=ty => (t, ty))
        );
 
-  /* Lazy: each entry runs Parser + Statics per token, which is pure
-   * startup cost for the worker/CLI; forced at the suggestion call
-   * sites (suggest_form). */
-  let of_const_mono_delim: Lazy.t(list((Token.t, Typ.t))) =
-    lazy(
-      derive_table(
-        Token.sort_uniq(Delims.const_mono(Exp) @ Delims.const_mono(Pat)),
-      )
-    );
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type tables = {
+    leading: list((Token.t, Typ.t)),
+    operands: list((Token.t, Typ.t)),
+    operators: list((Token.t, Typ.t)),
+  };
 
-  let of_infix_delim: Lazy.t(list((Token.t, Typ.t))) =
+  /* A worker sends the grammar's tables before the first checked offer.
+     Without one, the same derivation runs locally on first use. */
+  let installed: ref(option(tables)) = ref(None);
+  let install = tables => installed := Some(tables);
+  let table = (get, delims) =>
     lazy(
-      derive_table(Token.sort_uniq(Delims.infix(Exp) @ Delims.infix(Pat)))
+      switch (installed^) {
+      | Some(tables) => get(tables)
+      | None =>
+        derive_table(Token.sort_uniq(delims(Sort.Exp) @ delims(Sort.Pat)))
+      }
     );
-
-  /* Leading delimiters (with expander) parse to their completed forms,
-   * so e.g. "fun " derives Arrow(?, ?) and "[ " derives [?]. Only the
-   * Exp/Pat domains matter: suggest_form consults the table only for
-   * those sorts. */
-  let of_leading_delim: Lazy.t(list((Token.t, Typ.t))) =
-    lazy(
-      derive_table(
-        Token.sort_uniq(Delims.leading(Exp) @ Delims.leading(Pat)),
-      )
-    );
+  let of_const_mono_delim = table(t => t.operands, Delims.const_mono);
+  let of_infix_delim = table(t => t.operators, Delims.infix);
+  let of_leading_delim = table(t => t.leading, Delims.leading);
+  let tables = () => {
+    leading: Lazy.force(of_leading_delim),
+    operands: Lazy.force(of_const_mono_delim),
+    operators: Lazy.force(of_infix_delim),
+  };
 
   /* Whether a form of type [self_ty] fits at [ci]. Where a `poly` is
      expected, an operand may also fit under the implicit typfuns that an

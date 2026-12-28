@@ -11,7 +11,9 @@ let queue: (t, WorkerServer.key, WorkerServer.Request.value) => int;
  * actions, each an Answer to this request. `dispatch` delivers one action to
  * one position. */
 let send:
+  /* None ends a failed check. A check-only request has no value to wait for. */
   (
+    ~checked: (int, option(Haz3lcore.PageReply.t)) => unit=?,
     t,
     ~pos_of_key: WorkerServer.key => 'pos,
     ~dispatch: ('pos, EvalResult.Update.t) => unit

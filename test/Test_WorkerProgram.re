@@ -181,6 +181,7 @@ let edit_law = {
 
 let raw = (segment): value => {
   input: {
+    question: None,
     program: Pieces(segment, Exp),
     settings: CoreSettings.on,
     ana: None,
@@ -323,7 +324,7 @@ let repair = () => {
           ~on_stream=(_, _) => (),
           ~on_timeout=_ => fail("timeout"),
           ~on_result=
-            resp =>
+            (~value_answer as _, resp) =>
               List.iter(
                 resp,
                 ~f=
@@ -396,7 +397,8 @@ let checking = () => {
             ~on_ack=_ => (),
             ~on_stream=(_, _) => (),
             ~on_timeout=_ => expired := [n, ...expired^],
-            ~on_result=_ => results := [n, ...results^],
+            ~on_result=
+              (~value_answer as _, _) => results := [n, ...results^],
           );
         let check_for = (n, f) => {
           ask(n);
@@ -625,10 +627,285 @@ let long_program = () => {
   });
 };
 
+/* Renaming the first unused binder changes every following context.
+   None of the following warnings needs another copy of that context. */
+let many_problems = (n, rhs) => {
+  let lines = List.init(n, ~f=i => "let x" ++ Int.to_string(i) ++ rhs);
+  let source = CorpusUtil.seg_of(String.concat(~sep="\n", lines @ ["0"]));
+  let z = Zipper.unzip(~direction=Left, source);
+  let step = (z, a) =>
+    Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty, z, a);
+  let z =
+    List.fold(
+      List.init(6, ~f=_ => Action.Move(Local(Right, ByChar))),
+      ~init=z,
+      ~f=step,
+    );
+  let run = (~last, z) => {
+    let check = check_program(~last, raw(MakeTerm.semantic_source(z)));
+    let q = PageReply.question(Editor.Model.mk(~root=Exp, z));
+    (check, PageReply.answer(q, check));
+  };
+  let (first, opened) =
+    run(~last=CachedStatics.empty, Zipper.unzip(~direction=Left, source));
+  /* The slide opens before the user moves to the first binder. This
+     check-only answer is the actual base for the first edit. */
+  let moved =
+    PageReply.answer(
+      ~base=opened,
+      {
+        ...PageReply.question(Editor.Model.mk(~root=Exp, z)),
+        previous: Some(0),
+        check_only: true,
+      },
+      first,
+    );
+  let base =
+    Option.value_exn(
+      PageReply.expand(
+        Some((0, opened)),
+        PageReply.difference((0, opened), moved),
+      ),
+    );
+  let (last, after) = run(~last=first, step(z, Insert("a")));
+  let message =
+    WorkerServer.Active.encode_response(
+      Checked({
+        request_id: 2,
+        key: "",
+        reply: Some(PageReply.difference((1, base), after)),
+      }),
+    );
+  let bytes =
+    WorkerServer.Active.size_response(message) |> Byte_units.bytes_int_exn;
+  let reply =
+    switch (WorkerServer.Active.decode_response(message)) {
+    | Checked({ reply: Some(r), _ }) =>
+      Option.value_exn(PageReply.expand(Some((1, base)), r))
+    | _ => fail("no reply")
+    };
+  let page =
+    PageReply.receive(
+      ~request_id=2,
+      reply,
+      {
+        ...CachedStatics.empty,
+        requested: 2,
+        revision: 0,
+      },
+    );
+  check(int, "all warnings", n, List.length(page.warning_ids));
+  List.iter(last.error_ids @ last.warning_ids, ~f=id =>
+    check(
+      bool,
+      "expanded lexical context",
+      true,
+      Poly.compare(
+        Option.map(Id.Map.find(last.info_map, id), ~f=Info.ctx_of),
+        Option.map(Id.Map.find(page.info_map, id), ~f=Info.ctx_of),
+      )
+      == 0,
+    )
+  );
+  let names = s =>
+    List.map(page.warning_ids, ~f=id =>
+      PageStatics.display_info(Decoration, id, PageStatics.of_cache(s))
+      |> Option.map(~f=Info.warnings_of)
+    );
+  check(
+    bool,
+    "same warning names",
+    true,
+    Poly.equal(names(last), names(page)),
+  );
+  check(
+    bool,
+    "the same warnings",
+    true,
+    List.equal(Id.equal, last.warning_ids, page.warning_ids),
+  );
+  check(
+    bool,
+    Printf.sprintf("one changed binder sent %d bytes", bytes),
+    true,
+    bytes < 8192,
+  );
+};
+
+let questioned = () => {
+  let z =
+    Test_Editing.parse_zipper(
+      "let a = 1 + 2 in let b = a * 3 in let c = b in c¦",
+    );
+  let (page, v) = stage(z);
+  let question = PageReply.question(Editor.Model.mk(~root=Exp, z));
+  let value = {
+    ...v,
+    input: {
+      ...v.input,
+      question: Some(question),
+    },
+  };
+  let rejected =
+    try(
+      {
+        ignore(
+          post(
+            empty,
+            {
+              request_id: 1,
+              batch: [("a", value), ("b", value)],
+            },
+          ),
+        );
+        false;
+      }
+    ) {
+    | Invalid_argument(_) => true
+    };
+  check(bool, "one slide only", true, rejected);
+  let ids = EvalWorklist.pending_ids(page.info_map);
+  check(int, "waiting lines", 4, Id.Map.length(ids));
+  Loop.with_worker((~send, ~take_posted) => {
+    let base = ref(None);
+    List.iter(
+      [1, 2],
+      ~f=request_id => {
+        let question = {
+          ...question,
+          previous: Option.map(base^, ~f=fst),
+          check_only: request_id == 2,
+        };
+        send({
+          request_id,
+          batch: [
+            (
+              "",
+              {
+                ...value,
+                input: {
+                  ...value.input,
+                  question: Some(question),
+                },
+              },
+            ),
+          ],
+        });
+        ignore(Loop.drain());
+        let posted = take_posted();
+        let reply =
+          List.find_map_exn(posted, ~f=(m: WorkerServer.ServerMessage.t) =>
+            switch (m) {
+            | Checked({ reply, _ }) => reply
+            | _ => None
+            }
+          );
+        let full = Option.value_exn(PageReply.expand(base^, reply));
+        base := Some((request_id, full));
+        let st =
+          PageReply.receive(
+            ~request_id,
+            full,
+            {
+              ...CachedStatics.empty,
+              requested: request_id,
+              revision: 0,
+            },
+          );
+        check(
+          bool,
+          "ids only when a value follows",
+          true,
+          Id.Map.equal(
+            Unit.equal,
+            request_id == 1 ? ids : Id.Map.empty,
+            PageStatics.pending_eval_ids(PageStatics.of_cache(st)),
+          ),
+        );
+        check(
+          bool,
+          "summary and checked value",
+          true,
+          List.exists(posted, ~f=(m: WorkerServer.ServerMessage.t) =>
+            switch (m) {
+            | Result({
+                response: [(_, Ok((_, state)))],
+                value_answer: Some(_),
+                _,
+              }) =>
+              request_id == 1 && Id.Map.is_empty(state.incr_eval.entries)
+            | Result({ response: [], value_answer: None, _ }) =>
+              request_id == 2
+            | _ => false
+            }
+          ),
+        );
+      },
+    );
+  });
+};
+/* Deliver even the failed Checked twice, after Result has retired the
+   evaluation callback. There must still be exactly one terminal answer. */
+let failed_question = () => {
+  let v = program("1");
+  let value = {
+    ...v,
+    input: {
+      ...v.input,
+      question: Some(PageReply.display),
+    },
+  };
+  let failures = ref(0);
+  let order = messages =>
+    List.rev(messages)
+    |> List.concat_map(~f=(msg: WorkerServer.ServerMessage.t) =>
+         switch (msg) {
+         | Checked({ key, request_id, _ }) =>
+           let failed =
+             WorkerServer.ServerMessage.Checked({
+               key,
+               request_id,
+               reply: None,
+             });
+           [failed, failed];
+         | _ => [msg]
+         }
+       );
+  Loop.with_client(
+    ~order,
+    (~receive) => {
+      Web.WorkerClient.request(
+        ~request_id=Web.WorkerClient.new_request_id(),
+        ~on_checked=
+          (_, r) =>
+            if (Option.is_none(r)) {
+              incr(failures);
+            },
+        ~on_ack=_ => (),
+        ~on_result=(~value_answer as _, _) => (),
+        ~on_stream=(_, _) => (),
+        ~on_timeout=_ => fail("timed out"),
+        [("", value)],
+      );
+      receive();
+      ignore(Loop.drain());
+      receive();
+      check(int, "failed check delivered once", 1, failures^);
+    },
+  );
+};
 let tests = (
   "WorkerProgram",
   edit_law
   @ [
+    test_case("rename before 100 errors", `Slow, () =>
+      many_problems(100, " : Int = true in")
+    ),
+    test_case("a failed check ends the wait", `Quick, failed_question),
+    test_case("questions and waiting lines", `Quick, questioned),
+    test_case("the first of 2000 warnings", `Slow, () =>
+      many_problems(2000, " = 1 in")
+    ),
     test_case("a parameterized constructor and its pattern", `Quick, () =>
       replay(
         ~root=Exp,

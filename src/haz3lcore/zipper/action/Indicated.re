@@ -196,45 +196,55 @@ let binding = (z, source) =>
     PageStatics.optional(PageStatics.binding(source, id))
   );
 
-let ci_using = (z: ZipperBase.t, lookup): option(Language.Statics.Info.t) =>
-  /* First try the decoration indication function. If it succeeds,
-   * look up the piece's info. If not (e.g. only secondary neighbors),
-   * create a 'virtual' info map entry for the secondary notation,
-   * borrowing semantic context from a nearby 'proxy' term. */
+/* Only secondary notation borrows a context. The worker needs the
+   same neighbor as the local inspector, not the term at that neighbor. */
+let proxy = (z: ZipperBase.t) => {
+  let sibs = ZipperBase.sibs_with_sel(z);
+  let* cls =
+    switch (Siblings.neighbors(sibs)) {
+    /* If on side of comment, say we're on comment */
+    | (Some(Secondary(sl)), Some(Secondary(_)))
+        when Secondary.is_comment(sl) =>
+      Some(Language.Secondary.cls_of(sl))
+    | (Some(Secondary(_)), Some(Secondary(sr)))
+        when Secondary.is_comment(sr) =>
+      Some(Language.Secondary.cls_of(sr))
+    | (_, Some(Secondary(s)))
+    | (Some(Secondary(s)), _) => Some(Language.Secondary.cls_of(s))
+    | _ => None
+    };
+  let* proxy_id =
+    switch (Siblings.neighbors(Siblings.trim_secondary(sibs))) {
+    | (_, Some(p))
+    | (Some(p), _) => Some(Piece.id(p))
+    | _ => None
+    };
+  Some((proxy_id, cls));
+};
+let borrowed = ((id, cls), ci) =>
+  Language.Statics.Info.Secondary({
+    id,
+    cls: Secondary(cls),
+    sort: Language.Statics.Info.sort_of(ci),
+    ctx: Language.Statics.Info.ctx_of(ci),
+  });
+
+let ci_using = (~preview=false, z: ZipperBase.t, info_map) =>
   switch (site(z)) {
-  | Some(id) => lookup(id)
+  | Some(id) =>
+    preview
+      ? PageStatics.display_info(Suggestion, id, info_map)
+      : PageStatics.optional(PageStatics.lookup(id, info_map))
   | None =>
-    let sibs = ZipperBase.sibs_with_sel(z);
-    let* cls =
-      switch (Siblings.neighbors(sibs)) {
-      /* If on side of comment, say we're on comment */
-      | (Some(Secondary(sl)), Some(Secondary(_)))
-          when Secondary.is_comment(sl) =>
-        Some(Language.Secondary.cls_of(sl))
-      | (Some(Secondary(_)), Some(Secondary(sr)))
-          when Secondary.is_comment(sr) =>
-        Some(Language.Secondary.cls_of(sr))
-      | (_, Some(Secondary(s)))
-      | (Some(Secondary(s)), _) => Some(Language.Secondary.cls_of(s))
-      | _ => None
-      };
-    let* proxy_id =
-      switch (Siblings.neighbors(Siblings.trim_secondary(sibs))) {
-      | (_, Some(p))
-      | (Some(p), _) => Some(Piece.id(p))
-      | _ => None
-      };
-    let+ ci = lookup(proxy_id);
-    Language.Statics.Info.Secondary({
-      id: proxy_id,
-      cls: Secondary(cls),
-      sort: Language.Statics.Info.sort_of(ci),
-      ctx: Language.Statics.Info.ctx_of(ci),
-    });
+    let* (id, _) as p = proxy(z);
+    let+ ci =
+      preview
+        ? PageStatics.display_info(Suggestion, id, info_map)
+        : PageStatics.optional(PageStatics.for_context(id, info_map));
+    borrowed(p, ci);
   };
 
-let ci_of = (z, info_map) =>
-  ci_using(z, id => PageStatics.optional(PageStatics.lookup(id, info_map)));
+let ci_of = (z, info_map) => ci_using(z, info_map);
 
 /* The ci of what the indicated term presents: its own, except that the
    parentheses around a tuple present the tuple, as they are part of its
@@ -252,25 +262,24 @@ let presented_ci =
         InfoPat({ user_term: { term: Var(_), _ }, _ })
       ) as name,
     ) as ci =>
-    let rec declaration = id =>
-      switch (
-        Option.bind(
-          PageStatics.optional(PageStatics.parent(info_map, id)), ~f=id =>
-          PageStatics.optional(PageStatics.lookup(id, info_map))
-        )
-      ) {
+    /* Pattern ancestors can start with the pattern itself. The diagnostic
+       already names the entire declaration, even on a partial reply. Ask
+       that declaration which binder it introduces, through any wrappers. */
+    let id = Language.Info.id_of(name);
+    List.find_map(PageStatics.marks(info_map).errors, ~f=error =>
+      switch (PageStatics.optional(PageStatics.lookup(error, info_map))) {
       | Some(
-          (
-            InfoMPat({ user_term: { term: Asc(_), _ }, _ }) |
-            InfoPat({ user_term: { term: Asc(_), _ }, _ })
-          ) as parent,
-        ) =>
-        declaration(Language.Info.id_of(parent))
-      | Some(InfoSig({ marks: [SigDuplicateMember(_), ..._], _ })) as item => item
-      /* No other parent declares this name. */
-      | _ => ci
-      };
-    declaration(Language.Info.id_of(name));
+          InfoSig({ marks: [SigDuplicateMember(_), ..._], user_term, _ }),
+        ) as item
+          when
+            Option.exists(
+              Language.Sig.declared_value(user_term), ~f=((_, binder)) =>
+              Id.equal(id, binder)
+            ) => item
+      | _ => None
+      }
+    )
+    |> Option.first_some(_, ci);
   | Some(
       InfoExp({
         user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
@@ -346,8 +355,8 @@ let ci_for_completion =
     | Some(_) as ci => ci
     /* completion may have consumed the neighbor token (witness
        prefix), leaving no info at its id — fall back to indication */
-    | None => ci_using(z, lookup)
+    | None => ci_using(~preview, z, info_map)
     }
-  | _ => ci_using(z, lookup)
+  | _ => ci_using(~preview, z, info_map)
   };
 };

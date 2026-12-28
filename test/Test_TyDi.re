@@ -1115,24 +1115,27 @@ let math = "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : 
 
 let prefix_pruning_tests = (
   "TyDi.PrefixPruning",
-  [
-    test_case("same suggestions kept, with and without", `Quick, () => {
-      List.iter(
-        ~f=code => ignore(prefix_pruning_is_exact(code)),
-        [
-          "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
-          "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
-          math,
-          "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
-          "let m = { type T = Int; let value = 1 } in m.va¦",
-          "let x : String = St¦",
-          "let x : Int = Str¦",
-          "let x : Bool = Li¦",
-          "let x : [Int] = Li¦",
-          "let x : Int = 12¦",
-        ],
-      )
-    }),
+  List.map(
+    ~f=
+      code =>
+        test_case(
+          "same suggestions with and without pruning at " ++ code, `Quick, () =>
+          ignore(prefix_pruning_is_exact(code))
+        ),
+    [
+      "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
+      "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
+      math,
+      "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
+      "let m = { type T = Int; let value = 1 } in m.va¦",
+      "let x : String = St¦",
+      "let x : Int = Str¦",
+      "let x : Bool = Li¦",
+      "let x : [Int] = Li¦",
+      "let x : Int = 12¦",
+    ],
+  )
+  @ [
     /* The control: a qualified suggestion is still offered, so the
        comparison above covers entries the pruning keeps. */
     test_case("a module-typed variable still completes", `Quick, () =>

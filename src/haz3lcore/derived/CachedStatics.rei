@@ -7,8 +7,39 @@ module Touched: {
   let mem: (t, Util.Id.t) => bool;
 };
 
+/* Relations that cannot be recovered from individual inspector records. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type query =
+  | Detail
+  | Binding
+  | Body
+  | Definition
+  | Projection
+  | Sort;
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type relations = {
+  /* Positive answers already name their sites. Keep the explicit negatives
+     too, so silence is never evidence that a requested detail is absent. */
+  absent: list((query, Util.Id.t)),
+  pending_eval: Language.EvalWorklist.t,
+  probe_sites: option(list(Util.Id.t)),
+  targets_of: Util.Id.Map.t(list(Util.Id.t)),
+  toplevel: Util.Id.Map.t(Util.Id.t),
+  params: Util.Id.Map.t(list(Util.Id.t)),
+  functions: Util.Id.Map.t(unit),
+  unprobeable: Util.Id.Map.t(unit),
+  implied: option(((Util.Direction.t, Util.Id.t), Util.Id.t)),
+  definition_bodies: Util.Id.Map.t(Util.Id.t),
+  sites: Util.Id.Map.t(list(Util.Id.t)),
+  bindings: Util.Id.Map.t(Util.Id.t),
+  definitions_of: Util.Id.Map.t(Util.Id.t),
+  projections: Util.Id.Map.t(Language.Exp.t),
+  sorts: Util.Id.Map.t(Language.Sort.t),
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  relations: option(relations),
   definitions: option(Language.Statics.cache),
   term: Language.Exp.t,
   elaborated: Language.Exp.t,
@@ -44,6 +75,7 @@ let compute_targets:
   ) =>
   Language.Sample.targets;
 let probe_ids_of_zipper: Zipper.t => Language.Id.Map.t(unit);
+let probes_differ: (Zipper.t, t) => bool;
 let init_from_term:
   (
     ~settings: Language.CoreSettings.t,

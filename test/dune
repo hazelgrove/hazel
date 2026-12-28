@@ -34,7 +34,7 @@
  (preprocess
   (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
 
-; perf_budgets runs Test_PerfBudgets, which haz3ltest does not
+; perf_budgets runs Test_PerfBudgets and Test_WorkerAnswers, which haz3ltest does not
 ; (docs/performance.md). runner_standin is for test_run_node.js.
 
 (executables

@@ -397,12 +397,12 @@ let tests = (
   [
     test_case(
       "derivation doc slides are exported before Documentation is opened",
-      `Quick,
+      `Slow,
       derivation_doc_slides_exported,
     ),
     test_case(
       "derivation doc slides survive export + import",
-      `Quick,
+      `Slow,
       derivation_doc_slides_round_trip,
     ),
     test_case(
@@ -417,27 +417,27 @@ let tests = (
     ),
     test_case(
       "only an instructor's tutorial export holds hidden tests",
-      `Quick,
+      `Slow,
       hidden_tests_are_exported_to_instructors_only,
     ),
     test_case(
       "configuration survives export + import",
-      `Quick,
+      `Slow,
       configuration_round_trips,
     ),
     test_case(
       "an untouched configuration stays untouched after export + import",
-      `Quick,
+      `Slow,
       untouched_configuration_stays_untouched,
     ),
     test_case(
       "exports without a configuration field still parse",
-      `Quick,
+      `Slow,
       pre_configuration_export_imports,
     ),
     test_case(
       "importing an export without configuration keeps the stored one",
-      `Quick,
+      `Slow,
       pre_configuration_import_keeps_configuration,
     ),
     test_case(

@@ -210,12 +210,6 @@ module Update = {
     | DebugConsole(_) => false
     };
 
-  let with_current_statics = (model: Model.t): Model.t => {
-    ...model,
-    statics:
-      CachedStatics.up_to_date(model.editor.state.zipper, model.statics),
-  };
-
   let update =
       (~check_rename=?, ~settings: Settings.t, action: t, model: Model.t)
       : Updated.t(Model.t) => {
@@ -235,11 +229,21 @@ module Update = {
           ids,
         );
       };
+    let model =
+      if (CachedStatics.outdated(model.statics)
+          && reads_statics(action, model)) {
+        {
+          ...model,
+          statics:
+            CachedStatics.up_to_date(
+              model.editor.state.zipper,
+              model.statics,
+            ),
+        };
+      } else {
+        model;
+      };
     let perform = (action: Action.t, model: Model.t) => {
-      let model =
-        CachedStatics.outdated(model.statics)
-        && reads_term_info(action, model.editor.state.zipper)
-          ? with_current_statics(model) : model;
       let edited =
         PerfMetrics.time_perform(~action, () =>
           Editor.Update.update(
@@ -341,8 +345,13 @@ module Update = {
       JsUtil.copy_text(text);
       Updated.return_quiet(model);
     | RenameField(Open(row)) =>
-      let model = with_current_statics(model);
-      let rename = RenameField.start(row, model.editor, model.statics);
+      let rename =
+        RenameField.start(
+          ~settings=settings.core,
+          row,
+          model.editor,
+          model.statics,
+        );
       Updated.return_quiet({
         ...model,
         context_menu: None,
@@ -379,10 +388,6 @@ module Update = {
       DebugConsole.print(~settings, model, key);
       model |> Updated.return_quiet;
     | ContextMenu(action) =>
-      /* the menu offers what can be done with the term at the caret */
-      let model =
-        opens_context_menu(action, model)
-          ? with_current_statics(model) : model;
       let new_state =
         ContextMenu.WithContext.update(
           ~info_map=PageStatics.of_cache(model.statics),
@@ -734,7 +739,8 @@ module View = {
         globals.color_highlights,
       ),
       VarHighlight.view(
-        ~ids=?Option.map(rename, ~f=(r: RenameField.t) => r.ids),
+        ~highlights=?
+          Option.map(rename, ~f=(r: RenameField.t) => r.highlights),
         ~measured=syntax.measured,
         ~font_metrics=globals.live.font_metrics,
         ~info_map,
@@ -1073,6 +1079,10 @@ module View = {
     /* never cull a cell that opted out: the range is measured on another
        cell */
     let visible = cull ? globals.live.visible_rows : None;
+    /* While waiting draw the same samples the syntax reserved rows for. */
+    let sources = model.editor.syntax.sources;
+    let dynamics =
+      PageStatics.pending(sources.statics) ? sources.dynamics : dynamics;
     let refractor_data =
       RefractorView.mk_data(
         ~owner=model.view_id,

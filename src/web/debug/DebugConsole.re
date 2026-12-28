@@ -19,6 +19,7 @@ let print =
     switch (PageStatics.debug_info_map(PageStatics.of_cache(statics))) {
     | Current(_, dump) => print(dump)
     | Pending(_) => print("Waiting for statics")
+    | Not_asked => print("Whole check is in the worker")
     }
   | "F5" when settings.core.dynamics =>
     let env_init = Language.Builtins.env_init;

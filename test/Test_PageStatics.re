@@ -178,6 +178,18 @@ let shown = (model: Code.Model.t) => {
     detail(cursor.inspected),
     detail(cursor.entry_value),
     cursor.checking,
+    detail(
+      ImpliedHole.at_caret(
+        ~root=model.editor.root,
+        ~statics=model.statics,
+        z,
+      ),
+    ),
+    Option.bind(Indicated.index(z), ~f=id =>
+      Option.bind(Q.optional(Q.parent(s, id)), ~f=id =>
+        Q.optional(Q.definition_body(s, id))
+      )
+    ),
     Q.marks(s),
     panel(~syntax=model.editor.syntax, model.statics),
     Indicated.binding(z, s),
@@ -205,7 +217,8 @@ let delayed = (~root, previous, z) => {
     let hidden = (answer: Q.answer(_)) =>
       switch (answer) {
       | Pending(r) => Int.equal(r, st.requested)
-      | Current(_) => false
+      | Current(_)
+      | Not_asked => false
       };
     let cursor =
       Code.Model.get_cursor_info({
@@ -752,15 +765,553 @@ let accumulated = (~root) => {
         });
     };
 };
+/* A stack is a collection of views of one answer. Read the problems at
+   their actual outline rows, the marks in each open pane, and the F2
+   field both at the caret and on a declaration away from it. */
+let readers = (model: Code.Model.t) => {
+  open Web;
+  let { editor, statics, _ }: CodeWithStatics.Model.t = model;
+  let { syntax, root, _ }: Haz3lcore.Editor.t = editor;
+  let entries = Outline.build(~root, Outline.create(), syntax.segment);
+  let paths = EntryPath.update(EntryPath.empty, entries);
+  let problems =
+    ProblemCollection.make(
+      ~display_warnings=true,
+      [
+        {
+          label: None,
+          sources: [
+            {
+              syntax,
+              statics,
+            },
+          ],
+        },
+      ],
+    );
+  let evaluation = EvalResult.Model.init;
+  let marks =
+    OutlineTree.request(
+      ~program=CompletionQuery.engine_seg(~syntax, editor.state.zipper),
+      ~paths,
+      ~problems,
+      ~statics,
+      ~evaluation,
+      OutlineTree.empty,
+    );
+  let rec flatten = rows =>
+    List.concat_map(rows, ~f=(e: Outline.entry) =>
+      [e, ...flatten(e.children)]
+    );
+  let rows = flatten(entries);
+  let counts =
+    List.map(rows, ~f=e =>
+      (
+        OutlineTree.errors(marks, ~folded=false, e),
+        OutlineTree.errors(marks, ~folded=true, e),
+      )
+    );
+  let field = row => RenameField.start(row, editor, statics);
+  let row =
+    List.find_map(rows, ~f=(e: Outline.entry) =>
+      switch (e.kind) {
+      | Value
+      | Function
+      | Type => Some(e.id)
+      | _ => None
+      }
+    );
+  let stack =
+    CellStack.restore(List.map(entries, ~f=(e: Outline.entry) => e.id));
+  let panes =
+    CellStack.refresh(
+      stack,
+      {
+        editor: model,
+        result: evaluation,
+      },
+    ).
+      panes;
+  let cells =
+    List.map(
+      panes,
+      ~f=((id, p: CodeWithStatics.Model.t)) => {
+        let info = Q.of_cache(p.statics);
+        (
+          id,
+          Q.display_marks(info),
+          panel(~syntax=p.editor.syntax, p.statics),
+        );
+      },
+    );
+  (counts, cells, field(None), Option.map(row, ~f=id => field(Some(id))));
+};
+
+let delivered =
+    (~send: WorkerProgram.t => unit, ~take_posted, ~root, ~base, ~previous, z) => {
+  let model = Code.Model.mk(Editor.Model.mk(~root, z));
+  let now = calculate(~is_edited=true, ~statics_mode=Force, model);
+  let request_id = Web.WorkerClient.new_request_id();
+  let source = CompletionQuery.engine_seg(~syntax=model.editor.syntax, z);
+  let pending =
+    switch (previous^) {
+    | None =>
+      PageReply.waiting(~request_id, ~root, ~source, CachedStatics.empty)
+    | Some((before, checked, sparse)) =>
+      let pending =
+        PageReply.waiting(
+          ~previous=before,
+          ~request_id,
+          ~root,
+          ~source,
+          sparse,
+        );
+      let local: CachedStatics.t = {
+        ...checked,
+        requested: request_id,
+        revision: 0,
+        touched: Q.touched(~root, z, checked),
+      };
+      require(
+        "worker and local decoration while waiting",
+        Poly.equal(
+          Q.display_marks(Q.of_cache(local)),
+          Q.display_marks(Q.of_cache(pending)),
+        ),
+      );
+      pending;
+    };
+  let waiting =
+    calculate(
+      ~is_edited=true,
+      ~statics_mode=Remote,
+      {
+        ...model,
+        statics: pending,
+      },
+    );
+  require(
+    "no pending problems for commands",
+    switch (Q.problems(Q.of_cache(waiting.statics))) {
+    | Pending(n) => n == request_id
+    | Current(_)
+    | Not_asked => false
+    },
+  );
+  let input =
+    WorkerProgram.input(~settings, ~ana=None, ~pinned=None, now.statics);
+  let question = {
+    ...PageReply.question(waiting.editor),
+    check_only: true,
+    previous: Option.map(base^, ~f=fst),
+    probe_sites: Some([]),
+  };
+  send({
+    request_id,
+    batch: [
+      (
+        "",
+        {
+          input: {
+            ...input,
+            question: Some(question),
+          },
+          previous: None,
+          prev: IncrEval.empty,
+        },
+      ),
+    ],
+  });
+  ignore(Test_WorkerServer.Loop.drain());
+  let messages = take_posted();
+  require(
+    "check only",
+    List.exists(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+      switch (m) {
+      | Result({ response: [], value_answer: None, _ }) => true
+      | _ => false
+      }
+    ),
+  );
+  switch (
+    List.find_exn(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+      switch (m) {
+      | Checked(_) => true
+      | _ => false
+      }
+    )
+  ) {
+  | Checked({ request_id, reply: Some(reply), _ }) =>
+    if (Option.is_some(base^)) {
+      require(
+        "missing base",
+        Option.is_none(PageReply.expand(None, reply)),
+      );
+      require(
+        "wrong base",
+        Option.is_none(PageReply.expand(Some((request_id, reply)), reply)),
+      );
+    };
+    let reply = Option.value_exn(PageReply.expand(base^, reply));
+    base := Some((request_id, reply));
+    let receive = PageReply.receive(~request_id, reply);
+    let late = {
+      ...waiting.statics,
+      requested: request_id + 1,
+    };
+    require("displaced", phys_equal(receive(late), late));
+    let statics = receive(waiting.statics);
+    require("duplicate", phys_equal(receive(statics), statics));
+    previous := Some((source, now.statics, statics));
+    let probes = st => {
+      let info_map = Q.of_cache(st);
+      let current = AutoProbePerform.current_toplevel_def(info_map, z);
+      let rows =
+        Option.map(current, ~f=id =>
+          (
+            ProbePerform.function_sugar_param_anchors(info_map, id),
+            ProbeTargets.ids_from_term(
+              ~syntax=now.editor.syntax,
+              ~info_map,
+              id,
+            ),
+          )
+        );
+      let indicated =
+        Option.map(Indicated.index(z), ~f=id =>
+          ProbeTargets.target_subterm_ids(id, info_map)
+        );
+      (current, rows, indicated);
+    };
+    require(
+      "probe and parameter anchors and lines",
+      Poly.equal(probes(statics), probes(now.statics)),
+    );
+    let arrived =
+      calculate(
+        ~is_edited=false,
+        ~statics_mode=Remote,
+        {
+          ...waiting,
+          statics,
+        },
+      );
+    require("worker display", Poly.equal(shown(now), shown(arrived)));
+    let (counts, cells, caret, row) = readers(now);
+    let (counts2, cells2, caret2, row2) = readers(arrived);
+    require("outline error counts", Poly.equal(counts, counts2));
+    require("cell marks", Poly.equal(cells, cells2));
+    require("F2 at caret", Poly.equal(caret, caret2));
+    require("F2 on row", Poly.equal(row, row2));
+    let local = Q.of_cache(now.statics);
+    let remote = Q.of_cache(arrived.statics);
+    /* A changed leaf can have an unchanged path. Check the whole path
+       after both the initial answer and each expanded difference. */
+    let cursor = Code.Model.get_cursor_info(now);
+    /* Separate checks may freshen type annotations. Compare the sites
+       that determine the scope, as well as the class, sort and mode. */
+    let same_secondary = (a, b) => {
+      let view = info => {
+        let ctx = Info.ctx_of(info);
+        (
+          Info.id_of(info),
+          Info.cls_of(info),
+          Info.sort_of(info),
+          ctx.use_mode,
+          List.map(ctx.entries, ~f=Ctx.get_id),
+        );
+      };
+      Poly.equal(view(a), view(b));
+    };
+    Id.Map.iteri(statics.info_map, ~f=(~key, ~data) =>
+      switch (data) {
+      | Info.Secondary(_) =>
+        require(
+          "borrowed context is not a term",
+          switch (Q.lookup(key, remote)) {
+          | Not_asked => true
+          | _ => false
+          },
+        );
+        require(
+          "virtual cursor scope",
+          Option.equal(same_secondary, cursor.info, Some(data)),
+        );
+      | _ =>
+        require(
+          "ancestors of a selected detail",
+          Option.exists(
+            Statics.Map.lookup(key, now.statics.info_map), ~f=info =>
+            List.equal(
+              Id.equal,
+              Info.all_ancestors_of(info),
+              Info.all_ancestors_of(data),
+            )
+          ),
+        )
+      }
+    );
+    let refined = info_map =>
+      List.map(Segment.IDs.all(source), ~f=id =>
+        Q.refine_sort(~info_map, ~id, Drv(Exp))
+      );
+    require(
+      "derivation token colours",
+      Poly.equal(refined(local), refined(remote)),
+    );
+    List.iter(
+      List.filter_opt([cursor.info, cursor.inspected, cursor.entry_value]),
+      ~f=info => {
+        let id = Info.id_of(info);
+        switch (info) {
+        | Secondary(_) =>
+          /* A space displays the borrowed context. Its neighbor's type
+             is not the type of the space. */
+          require(
+            "secondary inspector",
+            Option.equal(
+              same_secondary,
+              Some(info),
+              Indicated.ci_of(z, remote),
+            ),
+          )
+        | _ =>
+          require(
+            "type shown at the cursor",
+            Option.equal(
+              Typ.equal,
+              Q.optional(Q.ty_of(id, local)),
+              current(request_id, Q.ty_of(id, remote)),
+            ),
+          )
+        };
+      },
+    );
+    List.iter(
+      Option.value_map(Indicated.site(z), ~default=[], ~f=id =>
+        Q.display_sites(local, id)
+      ),
+      ~f=id =>
+      require(
+        "highlight sort",
+        Option.equal(
+          Sort.equal,
+          Q.optional(Q.sort(local, id)),
+          current(request_id, Q.sort(remote, id)),
+        ),
+      )
+    );
+    Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
+      Option.iter(ProjectorInfo.projection_id(p), ~f=id =>
+        require(
+          "projected expression",
+          Option.equal(
+            Exp.fast_equal,
+            Q.optional(Q.projection(local, id)),
+            current(request_id, Q.projection(remote, id)),
+          ),
+        )
+      )
+    );
+  | _ => QCheck.Test.fail_report("lost reply")
+  };
+};
+
+/* What the page reads of the worker's answer to its own question */
+let answered = z => {
+  let st =
+    CachedStatics.init(
+      ~settings,
+      ~root=Exp,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      z,
+    );
+  let reply =
+    PageReply.answer(PageReply.question(Editor.Model.mk(~root=Exp, z)), st);
+  let remote =
+    PageReply.receive(
+      ~request_id=st.revision,
+      reply,
+      {
+        ...CachedStatics.empty,
+        requested: st.revision,
+      },
+    );
+  (Q.of_cache(st), Q.of_cache(remote));
+};
+
+let coverage = () => {
+  let z = Test_Editing.parse_zipper("let x = 1 in x¦");
+  let id = Id.mk();
+  let question = PageReply.question(Editor.Model.mk(~root=Exp, z));
+  let st =
+    CachedStatics.init(
+      ~settings,
+      ~root=Exp,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      z,
+    );
+  let read = q =>
+    Q.of_cache(
+      PageReply.receive(
+        ~request_id=1,
+        PageReply.answer(q, st),
+        {
+          ...CachedStatics.empty,
+          requested: 1,
+          revision: 0,
+        },
+      ),
+    );
+  let remote = read(question);
+  let missed = a =>
+    switch (a) {
+    | Q.Not_asked => true
+    | Current(_)
+    | Pending(_) => false
+    };
+  require(
+    "omitted reads",
+    missed(Q.lookup(id, remote))
+    && missed(Q.parent(remote, id))
+    && missed(Q.binding(remote, id))
+    && missed(Q.sites(remote, id))
+    && missed(Q.projection(remote, id))
+    && missed(Q.sort(remote, id))
+    && missed(Q.occurrences(remote, id))
+    && missed(Q.completion(remote)),
+  );
+  let asked =
+    read({
+      ...question,
+      nearby: [id],
+      projections: [id],
+    });
+  require(
+    "explicit negatives",
+    Option.is_none(current(1, Q.lookup(id, asked)))
+    && Option.is_none(current(1, Q.projection(asked, id))),
+  );
+};
+let derivation_colours = () => {
+  let z = Test_Editing.parse_zipper("let j = of_jdmt a |- b end in ¦j");
+  let (local, remote) = answered(z);
+  let sorts = info_map =>
+    List.map(Segment.IDs.all(Zipper.unselect_and_zip(z)), ~f=id =>
+      Sort.show(Q.refine_sort(~info_map, ~id, Drv(Exp)))
+    );
+  Alcotest.(check(list(string)))(
+    "the sort of every token",
+    sorts(local),
+    sorts(remote),
+  );
+  Alcotest.(check(bool))(
+    "some token is refined",
+    true,
+    List.exists(sorts(local), ~f=s =>
+      !String.equal(s, Sort.show(Drv(Exp)))
+    ),
+  );
+};
+
+/* Auto Probe follows the caret out of a function whose sample has the focus.
+   The focus stays, as the line is only no longer probed. */
+let focus_left_behind = () => {
+  let z =
+    Test_Editing.parse_zipper("let f = fun x -> x + 1 in\nlet g = 2 in\ng¦");
+  let find = is_it => {
+    let (local, _) = answered(z);
+    List.find_exn(Segment.IDs.all(Zipper.unselect_and_zip(z)), ~f=id =>
+      Option.exists(Q.optional(Q.lookup_exp(id, local)), ~f=info =>
+        is_it(info.user_term)
+      )
+    );
+  };
+  let line = find(e => Exp.fast_equal(e, AtOnce.exp("x + 1")));
+  let anchor = find(e => Exp.fast_equal(e, AtOnce.exp("2")));
+  let z =
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        sample_focus: {
+          ...r.sample_focus,
+          probe: Some(line),
+        },
+        autoprobe_target: [anchor],
+        pending_probe_cursor:
+          Some({
+            ids: [line],
+            kind: If_lost,
+          }),
+      }
+    );
+  let (local, remote) = answered(z);
+  let focus = info_map =>
+    ProbeFocus.resolve_pending_probe_cursor(
+      ~run=Finished(Id.Map.empty),
+      ~autoprobe_mode=Caret,
+      ~dynamics=Dynamics.Map.empty,
+      ~info_map,
+      z,
+    ).
+      refractors.
+      sample_focus.
+      probe;
+  Alcotest.(check(bool))(
+    "the page's own check keeps it",
+    true,
+    Option.equal(Id.equal, Some(line), focus(local)),
+  );
+  Alcotest.(check(bool))(
+    "the worker's answer keeps it",
+    true,
+    Option.equal(Id.equal, Some(line), focus(remote)),
+  );
+  Alcotest.(check(bool))(
+    "the last anchor is still there",
+    true,
+    Option.is_some(Q.optional(Q.lookup(anchor, remote))),
+  );
+};
+
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
     ~count=100,
-    "untouched decorations survive a sequence of deferred edits",
-    cases,
-    through_edits(accumulated),
+    "late and duplicate replies agree with a local check",
+    /* One change exercises a full answer and a patch at both roots. */
+    QuickAndSlow.is_quick_run
+      ? Fuzz.edits(~steps=1, QCheck.oneof_list([3, 4, 6, 8, 9, 12, 14]))
+      : cases,
+    inputs => {
+      Test_WorkerServer.Loop.with_worker((~send, ~take_posted) =>
+        ignore(
+          through_edits(
+            (~root) =>
+              delivered(
+                ~send,
+                ~take_posted,
+                ~root,
+                ~base=ref(None),
+                ~previous=ref(None),
+              ),
+            inputs,
+          ),
+        )
+      );
+      true;
+    },
   )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "untouched decorations survive a sequence of deferred edits",
+      cases,
+      through_edits(accumulated),
+    )
   @ QuickAndSlow.law(
       ~quick=3,
       ~count=100,
@@ -805,6 +1356,13 @@ let tests = (
       interleaved,
     )
   @ [
+    Alcotest.test_case("missing and negative answers", `Quick, coverage),
+    Alcotest.test_case("derivation colours", `Quick, derivation_colours),
+    Alcotest.test_case(
+      "focus on a line that Auto Probe has left",
+      `Quick,
+      focus_left_behind,
+    ),
     Alcotest.test_case("syntax while waiting", `Quick, pending_inspector),
     Alcotest.test_case("keep untouched marks", `Quick, calm_marks),
     Alcotest.test_case("module and member marks", `Quick, module_marks),

@@ -1,5 +1,8 @@
 type callbacks = {
-  on_result: WorkerServer.Response.t => unit,
+  on_checked: (string, option(Haz3lcore.PageReply.t)) => unit,
+  on_result:
+    (~value_answer: option(Haz3lcore.PageReply.t), WorkerServer.Response.t) =>
+    unit,
   on_timeout: WorkerServer.Request.batch => unit,
   on_ack: WorkerServer.Request.batch => unit,
   on_stream:
@@ -65,8 +68,14 @@ let supersede:
 let request:
   (
     ~request_id: int,
+    ~on_checked: (string, option(Haz3lcore.PageReply.t)) => unit=?,
     WorkerServer.Request.batch,
-    ~on_result: WorkerServer.Response.t => unit,
+    ~on_result:
+      (
+        ~value_answer: option(Haz3lcore.PageReply.t),
+        WorkerServer.Response.t
+      ) =>
+      unit,
     ~on_timeout: WorkerServer.Request.batch => unit,
     ~on_ack: WorkerServer.Request.batch => unit,
     ~on_stream:

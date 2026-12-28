@@ -478,7 +478,8 @@ module Live = {
     switch (statics_mode) {
     | Defer => refresh_waits := true
     | Force => refresh_waits := false
-    | Normal => ()
+    | Normal
+    | Remote => ()
     };
     {
       queued,
@@ -929,6 +930,90 @@ let replay = (t: Live.t): (Live.t, int) => {
   (Live.finish(streamed), unreached);
 };
 
+/* Start from real sample stacks. The editor decides which frames to
+   request, and the bar itself decides which names and jumps to show. */
+let frame_answers = () => {
+  open Haz3lcore;
+  let ed = load(nested_map_times_ten);
+  Test_WorkerServer.Loop.with_worker((~send, ~take_posted) =>
+    List.iteri(
+      [0, 1, 2, 3],
+      ~f=(i, k) => {
+        let z = click(ed, ed.z, 2, k);
+        let editor = Editor.Model.mk(~root=Exp, z);
+        let editor = {
+          ...editor,
+          syntax: {
+            ...ed.syntax,
+            sources: {
+              ...ed.syntax.sources,
+              dynamics: ed.dynamics,
+            },
+          },
+        };
+        let frames = Editor.Model.shown(editor).bar;
+        check(bool, "focused frames", true, !List.is_empty(frames));
+        let request_id = i + 1;
+        let input: WorkerProgram.input(Segment.t) = {
+          program: Pieces(MakeTerm.semantic_source(z), Exp),
+          settings: CoreSettings.on,
+          ana: None,
+          question:
+            Some({
+              ...PageReply.question(editor),
+              check_only: true,
+            }),
+          probe_ids: CachedStatics.probe_ids_of_zipper(z),
+          focus: WorkerProgram.focus(z.refractors.sample_focus.pinned),
+        };
+        send({
+          request_id,
+          batch: [
+            (
+              "",
+              {
+                input,
+                previous: None,
+                prev: IncrEval.empty,
+              },
+            ),
+          ],
+        });
+        ignore(Test_WorkerServer.Loop.drain());
+        let reply =
+          List.find_map_exn(
+            take_posted(), ~f=(m: WorkerServer.ServerMessage.t) =>
+            switch (m) {
+            | Checked({ reply, _ }) => reply
+            | _ => None
+            }
+          );
+        let remote =
+          PageStatics.of_cache(
+            PageReply.receive(
+              ~request_id,
+              reply,
+              {
+                ...CachedStatics.empty,
+                requested: request_id,
+                revision: 0,
+              },
+            ),
+          );
+        let labels = info_map =>
+          List.map(frames, ~f=(frame: CallStack.frame) =>
+            Web.SampleFocusBar.get_fn_info(~info_map, frame.id)
+          );
+        check(
+          bool,
+          "frame labels and jumps",
+          true,
+          Poly.equal(labels(statics_of(ed)), labels(remote)),
+        );
+      },
+    )
+  );
+};
 /* What the page does to a probe on a row, one step at a time. */
 [@deriving show({ with_path: false })]
 type step =
@@ -1226,6 +1311,7 @@ let only_value_probes_select_law =
 let tests = (
   "Evaluator.ProbeFocus",
   [
+    test_case("worker answers for the focused sample", `Slow, frame_answers),
     test_case(
       "Nested map: focusing the outer map's result keeps the selected iteration",
       `Quick,

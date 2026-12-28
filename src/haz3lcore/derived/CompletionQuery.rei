@@ -14,3 +14,7 @@ let padding:
 let tab_text: (Zipper.t, CanonicalCompletion.insertion) => option(string);
 let tab_action:
   (~root: Sort.t, ~seg: Segment.t=?, Zipper.t) => option(Action.t);
+
+let chip_at_site:
+  (~root: Sort.t, ~source: Segment.t, (Util.Direction.t, Util.Id.t)) =>
+  option(CanonicalCompletion.insertion);

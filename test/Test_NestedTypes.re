@@ -1310,6 +1310,7 @@ let messages =
                   "cell",
                   (
                     {
+                      question: None,
                       program: Stitched(expr),
                       settings: CoreSettings.on,
                       ana: None,
@@ -1345,6 +1346,7 @@ let messages =
         let response =
           Encoding.encode_response(
             Result({
+              value_answer: None,
               request_id: 1,
               response: [("cell", value)],
               eval_time: Time_ns.Span.zero,

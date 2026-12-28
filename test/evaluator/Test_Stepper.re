@@ -908,7 +908,7 @@ m.two@<Int>(4)|},
        evaluation of a program with a `pause` filter. */
     test_case(
       "nth_exp inverts exp_idx on every subexpression (#2331)",
-      `Quick,
+      `Slow,
       () => {
         let check_all = (e: Exp.t) => {
           let subs = ref([]);

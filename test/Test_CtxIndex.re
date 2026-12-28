@@ -427,7 +427,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
 
 let random_ctxs =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=20,
     ~count=1000,
     "lookups in a ctx made in any way are scans of its entries",
     QCheck.make(
@@ -562,7 +562,7 @@ let tests = (
   "Ctx.Index",
   random_ctxs
   @ [
-    test_case("Probes slide: index is the scan", `Quick, () =>
+    test_case("Probes slide: index is the scan", `Slow, () =>
       check_ctxs(
         "probes",
         sample(
@@ -573,7 +573,7 @@ let tests = (
         ),
       )
     ),
-    test_case("Tables left join slide: index is the scan", `Quick, () =>
+    test_case("Tables left join slide: index is the scan", `Slow, () =>
       check_ctxs(
         "leftjoin",
         sample(
@@ -587,7 +587,7 @@ let tests = (
       )
     ),
     /* User bindings that shadow builtin names, of each kind. */
-    test_case("shadowed builtin names", `Quick, () =>
+    test_case("shadowed builtin names", `Slow, () =>
       check_ctxs(
         "shadowing",
         ctxs_of(

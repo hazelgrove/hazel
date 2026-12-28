@@ -1,4 +1,5 @@
 /* A command gets Current for the requested revision or Pending until it is checked.
+   Not_asked means a selected answer did not cover this read.
    Current with no value means the checked program has no information there.
    Only display queries can reuse earlier evidence for layout, provisional
    suggestions and decoration in definitions untouched since that check. */
@@ -16,10 +17,14 @@ let checking:
 
 type answer('a) =
   | Current(int, 'a)
-  | Pending(int);
-/* Omit the detail or decline the action while waiting. */
+  | Pending(int)
+  | Not_asked;
+/* Omit the detail or decline the action while waiting or outside the selected sites. */
 let optional: answer(option('a)) => option('a);
 /* Local details including context and user syntax. Parent skips hidden ancestors. */
+/* Secondary notation can borrow a sort and context without requesting
+   the term. Such an answer does not cover lookup or ty_of. */
+let for_context: (Language.Id.t, t) => answer(option(Language.Info.t));
 let lookup: (Language.Id.t, t) => answer(option(Language.Info.t));
 let lookup_exp: (Language.Id.t, t) => answer(option(Language.Info.exp));
 let ty_of: (Language.Id.t, t) => answer(option(Language.Typ.t));
@@ -36,7 +41,8 @@ let refine_sort:
 
 /* Resolve a use, including projected members. A jump does not enumerate uses. */
 let binding: (t, Language.Id.t) => answer(option(Language.Id.t));
-/* Rename also needs the binder itself, even at the indicated name. */
+/* Whole-program commands only. A selected reply never certifies the
+   absence of other uses, including links through a signature. */
 let symbol: (t, Language.Info.t) => answer(option(Language.Id.t));
 let occurrences: (t, Language.Id.t) => answer(Language.Id.Set.t);
 let enclosing_let_of_binding:
@@ -45,7 +51,7 @@ let enclosing_let_of_binding:
 let sites: (t, Language.Id.t) => answer(list(Language.Id.t));
 
 /* Original ids, in checker order. ErrorSites chooses their visible positions.
-   marks hides both lists while waiting. */
+   marks hides both lists while waiting or outside the selected sites. */
 type problems = {
   errors: list(Language.Id.t),
   warnings: list(Language.Id.t),
@@ -73,3 +79,19 @@ let display_info: (use, Language.Id.t, t) => option(Language.Info.t);
 let display_projection: (t, Language.Id.t) => option(Language.Exp.t);
 let display_marks: t => problems;
 let display_sites: (t, Language.Id.t) => list(Language.Id.t);
+
+let resolve:
+  (t, ~local: unit => 'a, ~remote: CachedStatics.relations => 'a) => 'a;
+let sort: (t, Language.Id.t) => answer(option(Language.Sort.t));
+let display_sort: (t, Language.Id.t) => option(Language.Sort.t);
+let definition_body: (t, Language.Id.t) => answer(option(Language.Id.t));
+let touched_between:
+  (
+    ~root: Language.Sort.t,
+    ~before: Segment.t,
+    ~after: Segment.t,
+    option(CachedStatics.Touched.t)
+  ) =>
+  CachedStatics.Touched.t;
+/* Expression leaves awaiting a value. Empty for a check-only question. */
+let pending_eval_ids: t => Language.EvalWorklist.t;

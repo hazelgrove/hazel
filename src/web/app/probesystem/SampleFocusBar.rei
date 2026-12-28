@@ -9,3 +9,8 @@ let view:
     ~info_map: Haz3lcore.PageStatics.t
   ) =>
   Virtual_dom.Vdom.Node.t;
+
+/* The label and navigation site of one displayed sample. */
+let get_fn_info:
+  (~info_map: Haz3lcore.PageStatics.t, Language.Id.t) =>
+  (option(string), option(Language.Id.t));
