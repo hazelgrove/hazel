@@ -44,6 +44,13 @@ let jump_to = (~globals: Globals.t, id: Id.t, _) =>
 
 let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
   switch (ci) {
+  /* Warnings share one rendering across all sorts. Errors take precedence. */
+  | _ when Language.Info.is_warning(ci) && !Language.Info.is_error(ci) =>
+    CursorInspector.warning_view(
+      ~globals,
+      ~in_sidebar=true,
+      Language.Info.warnings_of(ci),
+    )
   | InfoExp({ cls, message, _ } as ie) =>
     CursorInspector.exp_view(
       ~globals,
@@ -61,23 +68,16 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
       ip,
     )
   | InfoTyp(info) => CursorInspector.typ_view(~globals, info)
-  | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
-    CursorInspector.tpat_view(
-      ~globals,
-      ~ctx,
-      cls,
-      ~marks,
-      ~message,
-      ~warnings,
-    )
+  | InfoTPat({ cls, marks, message, ctx, _ }) =>
+    CursorInspector.tpat_view(~globals, ~ctx, cls, ~marks, ~message)
   /* InfoDrv has no marks and routes errors through its own renderer, so
      defer entirely to the cursor inspector's drv_view rather than building
      a generic problem-row from cls/marks/message like the cases above. */
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
   | InfoLabel(info) => CursorInspector.label_info_view(info)
-  | InfoMod({ cls, _ })
-  | InfoSig({ cls, _ })
-  | InfoMPat({ cls, _ }) =>
+  | InfoMPat(_)
+  | InfoSig(_) => CursorInspector.item_view(ci)
+  | InfoMod({ cls, _ }) =>
     span_c("problem-description", [text(Language.Cls.show(cls))])
   | Secondary(_) => div([])
   };

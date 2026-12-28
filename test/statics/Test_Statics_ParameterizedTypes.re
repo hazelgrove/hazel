@@ -1689,7 +1689,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_closed_elab(
           "single-arg Option(MyInt)",
@@ -1831,7 +1839,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_ok_and_restatics(
           "Flip(Int, Bool) with L(true)",
@@ -1954,7 +1970,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_pat_elab(
           "unannotated Option match",

@@ -12,15 +12,33 @@ let fresh: term => t = IdTagged.fresh;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 
-/* The module names the pattern binds. */
-let rec names = (mp: t): list(Var.t) =>
-  switch (IdTagged.term_of(mp)) {
-  | Var(name) => [name]
-  | Asc(mp, _) => names(mp)
+type parts = {
+  name: option(Var.t),
+  name_pat: t,
+  typ: option(TermBase.Typ.t),
+};
+
+let rec parts = (mp: t): parts =>
+  switch (mp.term) {
+  | Var(name) => {
+      name: Some(name),
+      name_pat: mp,
+      typ: None,
+    }
+  | Asc(inner, typ) => {
+      ...parts(inner),
+      typ: Some(typ),
+    }
   | Invalid(_)
   | EmptyHole
-  | MultiHole(_) => []
+  | MultiHole(_) => {
+      name: None,
+      name_pat: mp,
+      typ: None,
+    }
   };
+
+let name = (mp: t): option(Var.t) => parts(mp).name;
 
 let hole = (tms: list(TermBase.Any.t)): TermBase.MPat.term =>
   switch (tms) {

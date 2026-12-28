@@ -12,7 +12,8 @@ let rec equal_segment = (a: segment, b: segment) => {
 and equal_piece = (a: piece, b: piece) => {
   switch (a, b) {
   | (Tile(t1), Tile(t2)) =>
-    Tile.label(t1) == Tile.label(t2)
+    t1.form == t2.form
+    && Tile.label(t1) == Tile.label(t2)
     && List.equal(equal_segment, t1.children, t2.children)
     && Tile.mold(t1) == Tile.mold(t2)
     && t1.shards == t2.shards

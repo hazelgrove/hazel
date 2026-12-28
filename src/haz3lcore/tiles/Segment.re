@@ -992,7 +992,61 @@ and remold_sig = (acc: t, shape, seg: t): t =>
           let (acc, shape, rest) =
             remold_typ_uni([Tile(t), ...acc], shape, tl, [Sig]);
           remold_sig(acc, shape, rest);
-        | _ => remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+        | (_, { shape, sort: MPat }) =>
+          let (acc, shape, rest) =
+            remold_mpat_uni([Tile(t), ...acc], shape, tl, [Sig]);
+          remold_sig(acc, shape, rest);
+        | (_, { sort: Drv(_) | Any | Rul | Exp | Mod | Sig | Label, _ }) =>
+          remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+        }
+      }
+    }
+  }
+and remold_mpat_uni =
+    (acc: t, shape, seg: t, parent_sorts: list(Sort.t)): (t, Nib.Shape.t, t) =>
+  switch (seg) {
+  | [] => (acc, shape, [])
+  | [hd, ...tl] =>
+    switch (hd) {
+    | Secondary(_)
+    | Grout(_) => remold_mpat_uni([hd, ...acc], shape, tl, parent_sorts)
+    | Projector(p) =>
+      remold_mpat_uni(
+        [hd, ...acc],
+        snd(ProjectorCore.shapes(p)),
+        tl,
+        parent_sorts,
+      )
+    | Tile(t) =>
+      switch (remold_tile(MPat, shape, t)) {
+      | None => (acc, shape, seg)
+      | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
+      | Some(t) =>
+        switch (Tile.nibs(t)) {
+        | (_, { shape, sort: Typ }) =>
+          let (acc, shape, rest) =
+            remold_typ_uni(
+              [Tile(t), ...acc],
+              shape,
+              tl,
+              [Sort.MPat, ...parent_sorts],
+            );
+          remold_mpat_uni(acc, shape, rest, parent_sorts);
+        | (
+            _,
+            {
+              sort:
+                Drv(_) | Any | Pat | TPat | Rul | Exp | Mod | Sig | MPat |
+                Label,
+              _,
+            },
+          ) =>
+          remold_mpat_uni(
+            [Tile(t), ...acc],
+            snd(Tile.shapes(t)),
+            tl,
+            parent_sorts,
+          )
         }
       }
     }

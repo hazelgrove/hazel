@@ -31,12 +31,21 @@ let tpat_view:
     ~ctx: Language.Ctx.t,
     Language.Cls.t,
     ~marks: list(Language.Mark.t),
-    ~message: option(Language.Message.t),
-    ~warnings: list(Language.Warning.list_item)
+    ~message: option(Language.Message.t)
+  ) =>
+  Virtual_dom.Vdom.Node.t;
+
+let warning_view:
+  (
+    ~globals: Globals.t,
+    ~in_sidebar: bool,
+    list(Language.Warning.list_item)
   ) =>
   Virtual_dom.Vdom.Node.t;
 
 let label_info_view: Language.Info.label => Virtual_dom.Vdom.Node.t;
+
+let item_view: Language.Info.t => Virtual_dom.Vdom.Node.t;
 
 let view:
   (

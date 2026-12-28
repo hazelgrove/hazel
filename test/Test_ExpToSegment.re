@@ -66,6 +66,20 @@ module TempGrammar =
 let tests = (
   "ExpToSegment",
   [
+    test_case("A test hint prints through a dynamic error", `Quick, () =>
+      TempGrammar.Exp.(
+        {
+          let show_hint = h =>
+            print_seg(exp_to_segment(hinted_test(bool(true), h)));
+          check(
+            Alcotest.string,
+            "hint",
+            show_hint(int(1)),
+            show_hint(dynamic_error_hole(int(1), DivideByZero)),
+          );
+        }
+      )
+    ),
     test_case(
       "TypToSegment highlights the changed temporary label",
       `Quick,
@@ -1272,6 +1286,8 @@ let roundtrip_tests = (
     roundtrip_test({|Unknown op|}, {|1 @@@ 2|}),
     roundtrip_test({|Unknown op: chained|}, {|1 @@@ 2 @@@ 3|}),
     roundtrip_test({|Unknown op: spaced|}, {|1  @@@  2|}),
+    roundtrip_test({|Unknown op: one character|}, {|1 % 2|}),
+    roundtrip_test({|Unknown op: one character, chained|}, {|1 % 2 % 3|}),
     roundtrip_test({|Negative int|}, {|-42|}),
     roundtrip_test({|Variable|}, {|x|}),
     roundtrip_test({|String literal|}, {|"hello"|}),
@@ -1487,6 +1503,10 @@ in f(42)|},
        this, PreserveExact printed glommed unparseable text (of_propTruthend) */
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),
     roundtrip_text_test(
+      {|Drv: a quoted name|},
+      {|of_alfa_exp fun $p : $t -> $x end|},
+    ),
+    roundtrip_text_test(
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},
     ),
@@ -1622,6 +1642,22 @@ end|}),
     roundtrip_test(
       {|Sig: multiple lets|},
       {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: module|},
+      {|let m : { module Inner : { let x : Int }; let y : Int } = { module Inner = { let x = 1 }; let y = 2 } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: module without a signature|},
+      {|type S = { module Inner; let y : Int } in 1|},
+    ),
+    roundtrip_test(
+      {|Sig: invalid number|},
+      {|type S = { let x : Int; 5 } in 1|},
+    ),
+    roundtrip_test(
+      {|Sig: invalid name|},
+      {|type S = { let x : Int; y } in 1|},
     ),
   ],
 );
@@ -2083,6 +2119,10 @@ let roundtrip_incomplete_tests = (
     roundtrip_incomplete_test(
       {|Sig: incomplete SigType|},
       {|1 : { type T }|},
+    ),
+    roundtrip_incomplete_test(
+      {|Sig: module, no signature after its colon|},
+      {|1 : { module M : ; let x : Int }|},
     ),
     /* Typed bare rules are standalone |, => token tiles (real rule
        tiles only form inside a case), so these roundtrip via the
@@ -2671,6 +2711,7 @@ let renamed_binder_tests = (
                           name: TyVar_Util.renamed("y", 1),
                           in_term: TyVar.of_written("y"),
                           id: TPat.rep_id(tp),
+                          written_at: IdTagged.place_of_id(TPat.rep_id(tp)),
                           kind: Abstract,
                           typ_kind: TypKind.Type,
                         },

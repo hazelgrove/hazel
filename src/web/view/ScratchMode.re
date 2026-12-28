@@ -45,53 +45,6 @@ module Scratchpad = {
     kind: kind_persistent,
   };
 
-  let persist = (s: t): persistent => {
-    switch (s.kind) {
-    | Code({ editor, agent }) =>
-      let current_zipper = editor.editor.editor.state.zipper;
-      let current_segment = Zipper.zip(current_zipper);
-      let original = Init.find_documentation_slide(s.name);
-      /* Originals are text-backed (committed .hz) and mint fresh ids on
-         every parse, so id-sensitive segment equality can never match;
-         compare by the text projection instead — FastParse loads the
-         text verbatim, so an unedited slide prints byte-identically
-         modulo the stored final newline (the writer's artifact, which
-         the print never carries). */
-      let unchanged =
-        switch (original) {
-        | None => false
-        | Some(pce) =>
-          String.equal(
-            MarkerParse.seg_to_text(
-              ~refractors=current_zipper.refractors.manuals,
-              current_segment,
-            ),
-            Util.StringUtil.strip_final_newline(
-              pce.editor.zipper.backup_text,
-            ),
-          )
-        };
-      let editor_persist =
-        if (unchanged) {
-          None;
-        } else {
-          Some(CellEditor.Model.persist(editor));
-        };
-      {
-        name: s.name,
-        kind:
-          CodePersist({
-            editor: editor_persist,
-            agent: Agent.Persistent.persist(agent),
-          }),
-      };
-    | Drv(m) => {
-        name: s.name,
-        kind: DrvPersist(DerivationExerciseMode.Model.persist(m)),
-      }
-    };
-  };
-
   let mk_code = (~name, ~editor, ()): t => {
     name,
     kind:
@@ -322,11 +275,12 @@ module Persist = {
           Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
         };
       };
-    | (false, Drv(_)) =>
-      switch (Scratchpad.persist(sp).kind) {
-      | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-      | CodePersist(_) => ()
-      }
+    | (false, Drv(m)) =>
+      save_slide_kind(
+        prefix,
+        sp.name,
+        DrvPersist(DerivationExerciseMode.Model.persist(m)),
+      )
     };
 
   let save_current = (~autosave: bool, prefix: string, model: Model.t): unit => {
@@ -574,23 +528,12 @@ let add_shared =
       model: Model.t,
     )
     : Model.t => {
-  /* zipper: "" = the intentional text path (share links carry only
-     text); a non-empty sentinel would take the sexp arm and print the
-     stale-serialization warning on every share-link load */
+  /* Share carries editor text. Supply the writer's newline that the
+     backup reader removes, even when the editor ends in a newline. */
   let editor =
-    CellEditor.Model.unpersist(
-      ~settings,
-      {
-        editor: {
-          root: Exp,
-          zipper: {
-            zipper: "",
-            backup_text: text,
-          },
-        },
-        result: EvalResult.Model.init |> EvalResult.Model.persist,
-      },
-    );
+    PersistentZipper.of_text(text ++ "\n")
+    |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+    |> CellEditor.Model.unpersist(~settings);
   let shared = CellEditor.Model.to_string(editor);
   let holds_shared = (sp: Scratchpad.t) => {
     let sp =
@@ -645,7 +588,14 @@ let integrate_share =
     let name =
       JsUtil.QueryParams.get_param("name")
       |> Option.value(~default="Unknown Share");
-    add_shared(~settings, ~name, ~text=StringUtil.decompress(data), model);
+    switch (StringUtil.decompress(data)) {
+    | text => add_shared(~settings, ~name, ~text, model)
+    /* Exceptions are an open type, and whichever one decoding raises, the
+       link has no text to open. */
+    | exception _ =>
+      prerr_endline("Ignoring share link with invalid URL encoding.");
+      model;
+    };
   };
 
 module Update = {

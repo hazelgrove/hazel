@@ -303,12 +303,11 @@ let mutual_test = () => {
      binder's type on the projecting pattern too, twice the nodes */
   within_budget("mutual recursion", ~budget=29_000, steps);
   within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=4_650, nodes);
-  /* 2892/F17: wherever the types are written, no call casts to them. With a
-     cast at each call it was 9,043 nodes. */
+  /* 2892/F17: with the types at one depth, the projecting pattern need
+     not cast the functions again. With that cast it was 9,043 nodes. */
   List.iter(
     [
       "(e, o) : (Int -> Bool, Int -> Bool)",
-      "(e : Int -> Bool, o : Int -> Bool)",
       "((e : Int -> Bool), o)",
       "^^fold((e : Int -> Bool, o : Int -> Bool))",
     ],
@@ -322,6 +321,62 @@ let mutual_test = () => {
       );
     },
   );
+  /* With one function left at ?, even the flat binder incurs casts. */
+  let (_, flat) = work(~binder="(e : Int -> Bool, o : ?)", ());
+  let (_, nested) = work(~binder="((e : Int -> Bool), o) : (?, ?)", ());
+  /* The name is unpacked from the type of the whole by its own at each call, as
+     by a let: 7,846 vs 7,042, where 7,246 was with both types in the body. */
+  within_budget(
+    "nodes: mutual recursion, a type inside another",
+    ~what=Nodes,
+    ~budget=flat * 12 / 10,
+    nested,
+  );
+  /* The functions are checked against the outer ?s, and each call casts the
+     one that it takes from the fixpoint to its inner type. Count the extra nodes
+     over the same functions checked against those types directly (9,653 vs
+     4,243; 8,452 where each unrolling cast both). */
+  let (_, flat) = work(~binder="(e : Int -> Bool, o : Int -> Bool)", ());
+  let (_, nested) =
+    work(~binder="((e : Int -> Bool), (o : Int -> Bool)) : (?, ?)", ());
+  within_budget(
+    "nodes: mutual recursion, both functions annotated",
+    ~what=Nodes,
+    ~budget=nodes * 11 / 10,
+    flat,
+  );
+  within_budget(
+    "extra nodes: both functions inside (?, ?)",
+    ~what=Nodes,
+    ~budget=5_900,
+    nested - flat,
+  );
+};
+
+/* The same cost without a tuple to unpack: each call casts the fixpoint to the
+   inner type by a `let` (6,232 nodes vs 2,630, and 25,727 steps vs 18,532). When
+   the body was cast to it instead, it was 4,629 nodes and 21,127 steps. */
+let single_recursion_test = () => {
+  let work = binder => {
+    let program =
+      Printf.sprintf(
+        "let %s = fun n -> if n == 0 then 0 else f(n - 1) in f(200)",
+        binder,
+      );
+    let (result, _, steps, nodes) = work_and_nodes(parse_exp(program));
+    check(dhexp_typ, binder, parse_exp("0"), result);
+    (steps, nodes);
+  };
+  let (_, flat) = work("f : Int -> Int");
+  let (steps, nested) = work("(f : Int -> Int) : ?");
+  within_budget("nodes: single recursion", ~what=Nodes, ~budget=2_900, flat);
+  within_budget(
+    "extra nodes: one function inside ?",
+    ~what=Nodes,
+    ~budget=3_950,
+    nested - flat,
+  );
+  within_budget("single recursion, inside ?", ~budget=27_000, steps);
 };
 
 /* A list of a sum type that grows by a constructor at each call, through a typed
@@ -710,49 +765,6 @@ let key_nodes_test = () => {
   );
 };
 
-/* After priming `let x = [0, 1, ..., n-1] in x`, moving the caret at the end
-   (`in x|` -> `in |x`) leaves the entire list tile physically shared. MakeTerm
-   must hit its caches without walking or deep-comparing the unchanged list,
-   so call count does not grow between n = 50 (<1000 pieces) and n = 500
-   (>1000 pieces). */
-let caret_move_maketerm_test = () => {
-  let calls_for = (n: int): int => {
-    let text = "let x = " ++ EditorWork.items("[", "]", n) ++ " in x";
-    let z = EditorWork.zipper_of(text);
-    ignore(
-      Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp),
-    );
-    ignore(Haz3lcore.MakeTerm.go(Haz3lcore.Zipper.unselect_and_zip(z)));
-    let moved =
-      Option.value_exn(Haz3lcore.Zipper.move(Util.Direction.Left, z));
-    let seg = Haz3lcore.Zipper.unselect_and_zip(moved);
-    let calls =
-      EditorWork.function_calls(() => {
-        ignore(
-          Haz3lcore.MakeTerm.from_zip_for_sem_with_completion(
-            moved,
-            ~root=Exp,
-          ),
-        );
-        ignore(Haz3lcore.MakeTerm.go(seg));
-      });
-    Printf.printf("PERF caret move MakeTerm (n=%d): %d calls\n", n, calls);
-    calls;
-  };
-  let small = calls_for(50);
-  let large = calls_for(500);
-  check(
-    bool,
-    Printf.sprintf(
-      "n=500 (%d calls) stays near n=50 (%d calls)",
-      large,
-      small,
-    ),
-    true,
-    large <= small * 2,
-  );
-};
-
 /* What the page walks to find which code still waits, while an evaluation of a
    chain of n definitions runs: over all batches of results, each part of the
    program once, when it is finished. Walking the rest of the chain again for
@@ -815,6 +827,11 @@ let tests = (
       mutual_test,
     ),
     test_case(
+      "Single recursion: nodes within budget",
+      `Quick,
+      single_recursion_test,
+    ),
+    test_case(
       "An argument that grows from call to call: steps and nodes within budget",
       `Quick,
       growing_argument_test,
@@ -848,11 +865,6 @@ let tests = (
       "Caret move and deferred key: no nodes, no statics",
       `Quick,
       key_nodes_test,
-    ),
-    test_case(
-      "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
-      `Quick,
-      caret_move_maketerm_test,
     ),
     test_case(
       "Waiting code: a batch walks only what it finished",

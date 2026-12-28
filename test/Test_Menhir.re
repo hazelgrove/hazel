@@ -1402,6 +1402,14 @@ let ex5 = list_of_mylist(x) in
         {|type S = { type T = Int; let x : Int } in 1|},
       ),
       menhir_maketerm_equivalent_test(
+        "Sig with module members",
+        {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Sig with an unannotated module member",
+        {|type S = { module N; let y : Int } in 1|},
+      ),
+      menhir_maketerm_equivalent_test(
         "Sig type unannotated member",
         {|let m : { let x } = { let x = 1 } in m|},
       ),
@@ -2272,6 +2280,13 @@ let shrink_and_convert_group = {
             "module binder",
             shrink_exp,
             [mp => Module([ModItemModule(mp, Undefined)])],
+            AscMPat(VarMPat("M"), VoidType),
+            VarMPat("M"),
+          );
+          check_inside(
+            "module binder of a signature",
+            shrink_typ,
+            [mp => Sig([SigItemModule(mp)])],
             AscMPat(VarMPat("M"), VoidType),
             VarMPat("M"),
           );

@@ -1283,6 +1283,33 @@ let tests = (
       )
     ),
     test_case(
+      "The names that a derivation term quotes are renamed with their binder",
+      `Quick,
+      () => {
+        let f = (x, y) =>
+          parse(
+            Printf.sprintf("fun $%s -> (of_alfa_exp $%s + $z end)", x, y),
+          );
+        List.iter(
+          [
+            (f("x", "x"), f("y", "y"), true),
+            (f("x", "x"), f("y", "x"), false),
+            (f("x", "y"), f("y", "y"), false),
+            (f("x", "u"), f("y", "u"), true),
+          ],
+          ~f=((a, b, same)) =>
+          check(
+            bool,
+            QCheck_Util.show_core_exp(a)
+            ++ " and "
+            ++ QCheck_Util.show_core_exp(b),
+            same,
+            Equality.semantic.exp(a, b),
+          )
+        );
+      },
+    ),
+    test_case(
       "Derivation quotes that differ in one place are unequal", `Quick, () =>
       List.iter(
         [
@@ -1409,6 +1436,18 @@ let tests = (
         check(bool, "one object in equal environments", true, in_envs(1, 1));
         check(bool, "one object in two environments", false, in_envs(1, 2));
       },
+    ),
+    test_case(
+      "Moving parentheses invalidates the page's evaluation result", `Quick, () =>
+      check(
+        bool,
+        "same annotation trace, different probe sites",
+        false,
+        Language.Exp.fast_equal_with_annotations(
+          Exp.tuple([Language.Exp.fresh(Parens(Exp.int(1))), Exp.int(2)]),
+          Exp.tuple([Exp.int(1), Language.Exp.fresh(Parens(Exp.int(2)))]),
+        ),
+      )
     ),
     test_case(
       "Annotations of a type that a term holds many times",

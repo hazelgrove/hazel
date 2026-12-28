@@ -737,7 +737,7 @@ let test_qualified_type_label_highlight_parameterized =
   );
 
 /* Regression: hovering on the `T` part of a qualified type access
-   `M.T` must highlight the corresponding `type T = …` declaration
+   `M.T` must highlight the corresponding `type T = …` definition
    inside the module. The `T` is a label (it isn't a tvar reference in
    the outer ctx — the binding lives inside the module's exports).
    The fix records the alias's tile id on the synthesized `Label` in
@@ -745,7 +745,7 @@ let test_qualified_type_label_highlight_parameterized =
    the parent `ProdProjection` to recover it. */
 let test_qualified_type_label_highlight =
   test_case(
-    "Type: qualified-access label highlights inside-module declaration",
+    "Type: qualified-access label highlights inside-module definition",
     `Quick,
     () => {
       let exp = parse_exp("let m = { type T = Int } in let x : m.T = 5 in x");
@@ -770,7 +770,7 @@ let test_qualified_type_label_highlight =
       let (def_id, _) = Option.value_exn(find_tvar_binding(info_map, "T"));
       check(
         bool,
-        "label use highlights the alias declaration",
+        "label use highlights the alias definition",
         true,
         has_id(highlight_ids(info_map, use_info), def_id),
       );

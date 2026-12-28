@@ -428,6 +428,79 @@ let error_tests = [
       check(bool, "body has no warning", false, Info.is_warning(body));
     },
   ),
+  test_case(
+    "A quoted name in a malformed type still uses its binding",
+    `Quick,
+    () => {
+      let term =
+        infos("let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end");
+      let binder = pat_where(term, is_pat_var("$a"));
+      check(bool, "unused $a", false, Info.is_warning(binder));
+    },
+  ),
+  test_case(
+    "A part of a malformed derivation term has the sort of its place",
+    `Quick,
+    () => {
+      let errors = code =>
+        infos(code)
+        |> List.filter_map(
+             ~f=
+               fun
+               | Info.InfoDrv(info) => DrvInfo.error_of(info)
+               /* Intentional: only the derivation terms are of interest. */
+               | _ => None,
+           )
+        |> List.map(
+             ~f=
+               fun
+               | DrvInfo.MultiHole => "malformed"
+               | VarNoJoin(sort, _) => "no " ++ DrvSort.show(sort)
+               | (BadToken(_) | FreeVar | NoJoin(_)) as error =>
+                 DrvInfo.show_error(error),
+           )
+        |> List.sort(~compare=String.compare);
+      List.iter(
+        [
+          ("let $p = of_prop Truth end in of_prop $p $p end", ["malformed"]),
+          ("of_prop case Truth end end", ["malformed"]),
+          (
+            "let $c = of_ctx [] end in of_ctx case $c end end",
+            ["malformed"],
+          ),
+          (
+            "let $j = of_jdmt [] |- Truth end in of_jdmt case $j end end",
+            ["malformed"],
+          ),
+          (
+            "let $p = of_prop Truth end in of_jdmt [] |- case $p end end",
+            ["malformed"],
+          ),
+          (
+            "let $t = of_alfa_typ Num end in of_alfa_typ $t $t end",
+            ["malformed"],
+          ),
+          (
+            "let $e = of_alfa_exp 1 end in of_prop $e $e end",
+            ["malformed", "no Prop", "no Prop"],
+          ),
+          /* No expression has the sort of a pattern: there it is one of ALFA. */
+          ("of_alfa_exp fun x - 1 -> x end", ["malformed"]),
+          (
+            "let $e = of_alfa_exp 1 end in of_alfa_exp fun $e + $e -> x end",
+            ["malformed"],
+          ),
+          (
+            "let $e = of_alfa_exp 1 end in of_alfa_exp case $e | L(x) -> $e end end",
+            ["malformed", "malformed", "malformed"],
+          ),
+          ("of_alfa_exp fun case 1 end -> 2 end", ["malformed"]),
+        ],
+        ~f=((code, expected)) =>
+        check(list(string), code, expected, errors(code))
+      );
+    },
+  ),
 ];
 
 let typable_tests = [

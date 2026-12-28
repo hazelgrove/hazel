@@ -104,6 +104,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
+  | (ExpectedSignatureName, ExpectedSignatureName) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
@@ -192,6 +193,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      ExpectedSignatureName |
       ExpectedStringLiteral |
       IsMulti |
       DuplicateLabel(_) |

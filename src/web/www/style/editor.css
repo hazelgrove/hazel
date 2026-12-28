@@ -657,7 +657,7 @@ svg:has(.child-line) {
 
 /* Implicit `poly`, `typfun`, and `@<...>` type instantiations inserted by
    elaboration, shown dimmed when the "Implicit quantifiers" setting is on
-   (CodeViewable.view_typ_with, Code.view). */
+   (CodeViewable.view_typ, Code.view). */
 .implicit-poly {
   display: inline-flex;
   align-items: baseline;

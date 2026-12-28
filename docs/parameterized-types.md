@@ -247,7 +247,7 @@ A lowercase type name that nothing in scope binds is quantified by the binding
 whose annotation it is written in, and a term checked against a `poly` gets the
 `typfun` it lacks. `ImplicitQuantification.rei` states the rules: which names,
 where the `typfun` goes, and what is displayed (see also
-`CodeViewable.view_typ_with`). What a written name means is as with Haskell's
+`CodeViewable.view_typ`). What a written name means is as with Haskell's
 scoped type variables:
 
 > The type variables of an annotation, those of its outermost `poly` (written, or
@@ -277,7 +277,8 @@ What meets in several files:
 - **Which binding quantifies.** A `let` does, and so does each `let` line of a
   signature, for itself: after
   `module M : { let id : a -> a } = { let id = fun x -> x }`, write
-  `M.id@<Int>(1)`. A `module` does not, and neither does a `type`. So with
+  `M.id@<Int>(1)`. A `module` does not, nor does a
+  signature's `module` line, and neither does a `type`. So with
   `type Stack(a) = { let empty : [a] }`, `module M : Stack(a) = …` has the error
   that `a` is not found. A polymorphic module is written out:
   `module M : poly a -> Stack(a) = …`.
@@ -636,7 +637,7 @@ The meet of two tuples lines their entries up by what each says of its label
 (`TupleEntry.line_up_all`), and then meets their types as any others. An entry
 that takes no label takes none for any argument: in `F(?)` with
 `type F(a) = (a, Int)` the first entry is `(?)`, and not a `?` that could still
-be labeled (`TupleEntry.map_type`).
+be labeled (`TupleEntry.map_types`).
 
 ### Loops
 
@@ -732,7 +733,7 @@ Parameterized type aliases inside modules export their full representation
 through the module's labeled-tuple type. See `docs/modules.md` for the full
 mechanics; the parameterized-types specifics:
 
-- A declaration means the same inside a module as in an expression:
+- A type definition means the same inside a module as in an expression:
   `TypeDecl.resolve` gives both `TyAlias` and
   `ModuleHelpers.collect_type_exports` the alias's type function (a
   `TypAbs`-chain over the parameters of a `Param(head, params)` tpat, wrapped
