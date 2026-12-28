@@ -51,6 +51,13 @@ The laws check the elaboration, the stepper, the evaluator's result and its
 probe samples, including discarded results and individual `test` calls.
 Each edit starts from the original program. The laws check its steps too,
 and run the evaluator with the original cache.
+The elaboration checks every argument. After a step a call checked at
+`?` may reveal incompatible types, as in
+`let x : ? = int_of_string in x(true)`. The call still has to keep its
+result type, and the unsatisfied demand for a string explains the stop.
+A constructor stores its argument as data, so the payload must still
+have the declared type. In a complete call the types must agree too.
+
 [Final.re](evaluator/Final.re) looks for a hole, a failed cast or unboxing,
 a static error at the operation, an unbound name or an undefined operation.
 It checks all strict operands. [FinalPattern.re](evaluator/FinalPattern.re)

@@ -309,7 +309,7 @@ let check_quotes = (~quoted=(_, _) => true, drv) => {
 type stage =
   | Exact
   | Elaboration
-  | Residual;
+  | Residual(bool); /* whether the program was complete */
 
 /* [at] is told of each node and its type. For progress and preservation
    read both the elaboration and residual terms. A failed elimination of a value
@@ -326,49 +326,30 @@ let rec type_of =
   open Util.OptUtil.Syntax;
   let type_of = type_of(~stage);
   let gradual = !Poly.equal(stage, Exact);
-  let residual = Poly.equal(stage, Residual);
-  let go = type_of(~at, env);
-  /* A step can reveal more of the function's type while the argument
-     is still at ?. A library body can also expose the cast on a
-     parameter that will check an inconsistent argument. */
-  /* At the wrong arity statics casts the instantiation to ?. The cast
-     may step away before the type application. Then a whole chain of
-     calls was checked at ?, although the function now says more.
-     Keep its result type, as a binder of poly ? may also become known. */
-  let rec wrong_arity = fn =>
-    switch (Exp.strip_wrappers(fn).term) {
-    | Ap(_, f, _) => wrong_arity(f)
-    | TypAp(f, arg) =>
-      switch (Option.map(go(f), ~f=head)) {
-      | Some(Poly(tp, _)) =>
-        !TPat.binds_any_number(tp)
-        && List.length(TPat.binders_of(tp))
-        != List.length(TypDeferral.slots(arg))
-      /* No other type declares a number of type arguments. */
-      | Some(_)
-      | None => false
-      }
-    /* Only calls can continue that chain. */
-    | _ => false
+  let residual =
+    switch (stage) {
+    | Residual(_) => true
+    | Exact
+    | Elaboration => false
     };
-  let check_arg = (fn: Exp.t, input, actual, expected) => {
-    let rec checked_at_call = fn =>
-      Typ.is_consistent(Ctx.empty, actual, expected)
-      || (
-        switch (Exp.strip_wrappers(fn).term) {
-        /* A projection from a substituted module can reveal a function
-           behind a field of type ?. Check its parameter cast as usual. */
-        | Dot({ term: Tuple(fields), _ }, { term: Label(name), _ }) =>
-          Option.exists(TupleEntry.find(name, fields), ~f=checked_at_call)
-        | Asc(_) => true
-        | Fun(p, _, _, _) => at_least(cast_by(p, input), input)
-        | Ap(_)
-        | TypAp(_) => wrong_arity(fn)
-        /* No other form carries a cast on the argument. */
-        | _ => false
-        }
-      );
-    if (!at_least(actual, expected) && !(residual && checked_at_call(fn))) {
+  let go = type_of(~at, env);
+  /* At elaboration, every argument must supply the input type. A step
+     can reveal two *incompatible* types on either side of an application
+     checked at ?. For example, ((let z=1 in fun x:Bool -> x):?)(3).
+     An ordinary call checks what it binds at the parameter (see Fun
+     below), or demands its shape at a primitive. A constructor instead
+     stores the argument as data. There its type must still hold.
+     On a complete program the two sides must stay consistent too. */
+  let check_arg = (fn, actual, expected) => {
+    let fits =
+      switch (stage, Exp.strip_wrappers(fn).term) {
+      | (Exact | Elaboration, _)
+      | (Residual(_), Constructor(_)) => at_least(actual, expected)
+      /* A call which does not store data can make a demand at run time. */
+      | (Residual(complete), _) =>
+        !complete || Typ.is_consistent(Ctx.empty, actual, expected)
+      };
+    if (!fits) {
       at(e, Types([actual, expected]));
     };
   };
@@ -603,7 +584,7 @@ let rec type_of =
       switch (head(fn_ty)) {
       /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
-        Option.iter(arg_ty, ~f=ty => check_arg(fn, ty_in, ty, ty_in));
+        Option.iter(arg_ty, ~f=ty => check_arg(fn, ty, ty_in));
         switch (custom(fn), arg_ty) {
         | (Some((kind, _)), Some(ty)) => Some(custom_output(kind, ty, out))
         /* The ordinary arrow result needs no specialization. */
@@ -639,7 +620,7 @@ let rec type_of =
         | Ok(tys) =>
           List.iter2_exn(
             given, List.map(tys, ~f=TupleEntry.value), ~f=(ty, expected) =>
-            Option.iter(ty, ~f=t => check_arg(fn, ty_in, t, expected))
+            Option.iter(ty, ~f=t => check_arg(fn, t, expected))
           );
           let is_left = arg => Exp.is_deferral(TupleEntry.value(arg));
           /* One with a label takes an argument with it or without. */

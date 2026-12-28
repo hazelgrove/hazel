@@ -52,7 +52,7 @@ let variables = (a, b) =>
     Typ.free_vars(a) @ Typ.free_vars(b), ~init=Ctx.empty, ~f=(ctx, x) =>
     Typ.bind_apart(ctx, Var(x) |> TPat.temp)
   );
-let read = (~source=?, e: Exp.t): said => {
+let read = (~source=?, ~complete=false, e: Exp.t): said => {
   let unmarked =
     Option.exists(source, ~f=info =>
       List.is_empty(Statics.Map.error_ids(info))
@@ -94,7 +94,7 @@ let read = (~source=?, e: Exp.t): said => {
     };
   let typ =
     Types.type_of(
-      ~stage=Option.is_none(source) ? Residual : Elaboration,
+      ~stage=Option.is_none(source) ? Residual(complete) : Elaboration,
       ~at,
       Lazy.force(Types.builtins),
       e,
@@ -106,8 +106,8 @@ let read = (~source=?, e: Exp.t): said => {
 };
 
 /* A residual can be more precise than its slot. */
-let has_type = (~source=?, e: Exp.t, typ: Typ.t): verdict =>
-  switch (read(~source?, e)) {
+let has_type = (~source=?, ~complete=false, e: Exp.t, typ: Typ.t): verdict =>
+  switch (read(~source?, ~complete, e)) {
   | { misfit: Some(why), _ } => fails(e, why)
   | { typ: None, _ } => fails(e, "it does not say its type")
   | { typ: Some(t), _ } =>
@@ -336,11 +336,11 @@ let elaboration_keeps_type = (info, elab: Exp.t, typ: Typ.t): verdict =>
   property("elaboration keeps the type", has_type(~source=info, elab, typ));
 
 /* Every step keeps the program's type. */
-let preservation = (~check_statics, e, next, typ) =>
+let preservation = (~complete, ~check_statics, e, next, typ) =>
   property(
     "preservation",
     ~after_step_from=e,
-    has_type(next, typ)
+    has_type(~complete, next, typ)
     &&& (check_statics ? has_no_static_error(next) : Holds),
   );
 
@@ -384,8 +384,8 @@ let nothing_stuck_inside = (~complete, info, state) =>
   );
 
 /* A completed evaluation preserves the program's type. */
-let result_keeps_type = (v, typ) =>
-  property("the evaluator preserves the type", has_type(v, typ));
+let result_keeps_type = (~complete, v, typ) =>
+  property("the evaluator preserves the type", has_type(~complete, v, typ));
 
 /* ---- How they are tested ---- */
 
@@ -416,7 +416,7 @@ let check_steps = (~max_steps, ~complete, ~evaluated, info_map, elab, typ) => {
         | Fails(problem) => breaks(problem)
         }
       | Some(next) =>
-        switch (preservation(~check_statics, e, next, typ)) {
+        switch (preservation(~complete, ~check_statics, e, next, typ)) {
         | Fails(problem) => breaks(problem)
         | Holds => steps(n + 1, next)
         }
@@ -425,7 +425,9 @@ let check_steps = (~max_steps, ~complete, ~evaluated, info_map, elab, typ) => {
   };
   /* StepperView also starts with the library substituted. */
   let first = Substitution.in_exp(Builtins.env_init, elab);
-  switch (property("closing over the library", has_type(first, typ))) {
+  switch (
+    property("closing over the library", has_type(~complete, first, typ))
+  ) {
   | Holds => steps(0, first)
   | Fails(problem) => breaks(problem)
   };
@@ -467,7 +469,7 @@ let run = (~prev, ~max_steps, info, exp, elab) => {
         switch (
           final(~complete, info, v)
           &&& nothing_stuck_inside(~complete, info, state)
-          &&& result_keeps_type(v, typ)
+          &&& result_keeps_type(~complete, v, typ)
         ) {
         | Fails(problem) => breaks(problem)
         | Holds =>
@@ -817,6 +819,27 @@ let expect_stop = (msg, expected, e) =>
     },
   );
 
+let arguments = () => {
+  let i = Typ.temp(Atom(Int));
+  let tag =
+    ConstructorMap.Variant("A", ConstructorMap.empty_variant_ann, Some(i));
+  let arrow = Typ.temp(Arrow(i, Typ.temp(Sum([tag]))));
+  let apply = f =>
+    Exp.temp(Ap(Forward, Exp.temp(f), Exp.temp(Atom(Bool(true)))));
+  let stored = apply(Constructor("A", Some(Some(arrow))));
+  let demand = apply(BuiltinFun("int_of_string"));
+  let wrong = (msg, expected, reading) =>
+    Alcotest.(check(bool))(msg, expected, Option.is_some(reading.misfit));
+  wrong("the constructor stores this argument", true, read(stored));
+  wrong(
+    "the elaboration must check it",
+    true,
+    read(~source=Statics.Map.empty, demand),
+  );
+  wrong("a complete call must agree", true, read(~complete=true, demand));
+  wrong("a call can expose a failed demand", false, read(demand));
+};
+
 let operations = () => {
   let n = i => Exp.temp(Atom(Int(Bigint.of_int(i))));
   let div = b => Exp.temp(BinOp(Int(Divide), n(8), n(b)));
@@ -1080,6 +1103,23 @@ let tests = (
     holds_of(
       ~require_complete=true,
       "(nat_of_float(nan), nat_of_float(infinity), nat_of_float(neg_infinity), nat_of_float(1.5))",
+    ),
+    holds_of("((let z=1 in fun x:Bool -> x):?)(3)"),
+    holds_of("(typfun a -> let z=1 in fun x:Bool -> x)@<Int,Int>(3)"),
+    holds_of(
+      "let f=typfun a,b -> fun x:Int -> fun y:Int -> x in f@<Int>(true)(true)",
+    ),
+    holds_of("let f=typfun a,b -> int_of_string in f@<Int>(true)"),
+    holds_of("type T(a,b) = +A(Int) in A@<Int>(true)"),
+    holds_of("let x : ? = int_of_string in x(true)"),
+    holds_of("((case true | _ => fun x:Bool -> x end):?)(3)"),
+    holds_of(
+      "let f=typfun a,b -> fun x:(Int,Int) -> x in f@<Int>(_,true)(true)",
+    ),
+    Alcotest.test_case(
+      "when a call must check its argument",
+      `Quick,
+      arguments,
     ),
     Alcotest.test_case(
       "evidence for a partial operation",
