@@ -165,9 +165,10 @@ let difference =
   };
 };
 
-/* The symbols that touch at the caret come apart as they would typed from left
- * to right, whatever was typed first and whatever a deletion left: `|` typed
- * before `|-` makes `||` `-`. Where they do not, type them again. */
+/* A single key in a paste or load must be ready for the next one
+ * before the whole reading runs. Retype across an incomplete form
+ * here: a second `=` across the hole in `let x =` takes its first
+ * one away, and `<` after `+@` opens a type application. */
 let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
   let (left, right) = (List.rev(touching(Left, z)), touching(Right, z));
   let tokens = left @ right;

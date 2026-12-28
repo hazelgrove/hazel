@@ -1499,6 +1499,36 @@ let accepted_examples =
     ],
   );
 
+/* The `in` makes the definition an expression even while the
+   middle delimiter is only offered, also when the braces came last. */
+let member_with_in =
+  Alcotest.test_case(
+    "accepting a missing equals sign in a module preserves the expression",
+    `Quick,
+    () => {
+      let check = z =>
+        switch (accepted_is_running(~accept=accept_all, z)) {
+        | Same => ()
+        | Another(what) => Alcotest.fail(what)
+        | Not_finished =>
+          Alcotest.fail("nothing completed in " ++ text_in(z))
+        };
+      List.iter(
+        ["module M{}in", "let x 1 in", "type t a in"],
+        ~f=text => {
+          check(Order.enter(Typed, Zipper.init(), "{" ++ text ++ "}"));
+          check(
+            snd(
+              List.last_exn(
+                Order.steps(text, Wrap(0, String.length(text), "{")),
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+
 /* The closing bracket offered after the arrow belongs to the type
    application. It cannot extend the arrow of the recursive type. */
 let tab_after_arrow =
@@ -1646,6 +1676,7 @@ let tests = [
         ~count=300,
         "accepting with Tab leaves the program that ran",
         Tab,
-      ),
+      )
+    @ [member_with_in],
   ),
 ];
