@@ -603,8 +603,11 @@ let act =
   | Select(PointToPoint((p1, p2))) =>
     /* Precise range selection from two exact points — always char-level
      * regardless of the smart-selection setting. Smart rounding would
-     * overshoot the intended endpoints. */
+     * overshoot the intended endpoints. Start from a bare caret, as a
+     * click does, so offsets inside the previous range stay with their
+     * own tokens when the walk to p1 begins. */
     z
+    |> Move.unselect_at_focus
     |> Move.to_point(~measured=syntax.measured, ~goal=p1)
     |> Option.bind(~f=z =>
          Select.to_point(
