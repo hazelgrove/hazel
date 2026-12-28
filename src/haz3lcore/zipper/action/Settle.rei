@@ -16,6 +16,8 @@ let go:
     ~d: Util.Direction.t=?,
     /* Keep the hole introduced for an argument, as in B(?). */
     ~merge_tokens: bool=?,
+    /* Only a new hole at the deletion can inherit its id. */
+    ~grout_id: Util.Id.t=?,
     ~deleted: bool=?,
     Zipper.t,
     ~root: Sort.t

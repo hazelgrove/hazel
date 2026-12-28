@@ -114,7 +114,20 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
     | (Outer, [], Some(right))
         when
           !Token.is_potential_operand(right)
-          && !String.is_prefix(right, ~prefix=".") => Token.is_potential_operand
+          && !String.is_prefix(right, ~prefix=".") =>
+      /* A decimal can take only a prefix of a name. Pasting 2^x
+         after 1. must let the 2 finish the number before ^ starts
+         another word. */
+      switch (Zipper.neighbor_token(Left, z)) {
+      | Some(left)
+          when String.contains(left, '.') && Token.is_potential_operand(left) => (
+          c =>
+            Token.is_potential_operand(c)
+            && Token.is_potential_operand(Token.append(left, c))
+        )
+      | Some(_)
+      | None => Token.is_potential_operand
+      }
     | (Outer | Inner(_), _, _) => (_ => false)
     };
   switch (List.split_while(cs, ~f=continues), cs) {

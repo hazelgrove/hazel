@@ -796,16 +796,16 @@ module Expansion = {
     in_case: lazy(false),
   };
 
-  /* The sort that decides: the first that expands the token of the local one,
-     the parent's, and Exp. As in remolding, what has no form in its place is
-     the expression it would be on its own: bare expressions are module items,
-     and read as expressions between the braces of a signature and the brackets
-     of a type too, closed already or not.
-     Special case: a semicolon with a Mod or Sig parent prefers that (for ModSeq
-     or SigSeq over CellJoin). */
+  /* Try the local sort, then its parent, then the expression the token
+     would open on its own. A module or signature only starts a member
+     where the local sort says so, after `{` or `;`. Inside a member,
+     falling back to the signature would take the `let` of `let x = 1 in x`
+     for a declaration just because the closing brace is already there.
+     The separator itself belongs to the enclosing body. */
   let effective_sort =
-      (~expansions, { local, parent, _ }: place, t: Token.t): Sort.t =>
-    if (String.equal(t, ";") && (parent == Sort.Mod || parent == Sort.Sig)) {
+      (~expansions, { local, parent, _ }: place, t: Token.t): Sort.t => {
+    let in_body = parent == Mod || parent == Sig;
+    if (String.equal(t, ";") && in_body) {
       parent;
     } else {
       switch (expansions) {
@@ -820,11 +820,12 @@ module Expansion = {
             && Option.is_none(in_sort(Exp, expansions))
             && Token.is_typ_var(t) => local
       | [_, ..._] as expansions =>
-        [local, parent, Exp]
+        (in_body ? [local, Exp] : [local, parent, Exp])
         |> List.find(~f=sort => Option.is_some(in_sort(sort, expansions)))
         |> Option.value(~default=parent)
       };
     };
+  };
 
   /* The label of the form that a typed token opens, or is by itself, its sort,
      and the direction to expand it in: rightwards for leading delimiters,

@@ -2052,8 +2052,17 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
    change with that reading before the next action can repair it. */
 let action_sequence = ((root, text, actions)) => {
   let step = (z, a) =>
-    perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
-    |> observe(~root, z, a);
+    switch (perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)) {
+    | after => observe(~root, z, a, after)
+    | exception e =>
+      QCheck.Test.fail_reportf(
+        "CRASH %s during %s\n%s\n%s",
+        Test_EditSequence.location(e),
+        Action.show(a),
+        Exn.to_string(e),
+        Test_EditSequence.stack(e),
+      )
+    };
   let z =
     String.fold(text, ~init=Zipper.init(), ~f=(z, c) =>
       step(z, Insert(String.of_char(c)))
@@ -2984,6 +2993,10 @@ let kept_partners_case = ((example, (word, at))) => {
 /* Edits of a finished program, one after another, of which the last leaves a
    finished program too: it is the program of its text. */
 let finished_by = [
+  /* In the type or pattern of a signature member, a misplaced expression
+     still owns its delimiters, even when the braces were closed first. */
+  ("1:{let x : ?}", [Over(Pasted, 10, 10, " let y=1 in")]),
+  ("1:{let : Int}", [Type(7, "module N={} in")]),
   (
     annotated ++ "module M = {x let y = 1} in M.y",
     [Key(String.length(annotated) + 12, Right)],
@@ -3269,6 +3282,9 @@ let edits_of_delimiters = [
 
 /* A decimal after a word is a decimal once it is no longer the word's. */
 let edits_beside_decimals = [
+  /* Only the first part of 2^x or 2$y belongs to the decimal. */
+  ("a )", Over(Pasted, 1, 1, ") => 1.2^x | A(_")),
+  ("a )", Over(Pasted, 1, 1, ") => 1.2$y | A(_")),
   ("a1.2", Type(1, " + ")),
   ("f(a1.2)", Type(3, ", ")),
   ("a1.2", Over(Pasted, 1, 1, "\"b\"")),
@@ -3284,6 +3300,7 @@ let edits_beside_decimals = [
 /* A bracket or an `if` typed into a member of a module or of a signature, whose
    sort is not the body's (#2575). */
 let edits_of_members = [
+  ("(?? = let ()=? in ()):{module M : ?}", Copied(3, 17, 33)),
   ("module M = { type T = Int } in 1", Type(22, "+A(")),
   ("module M = { type T = +A(Int } in 1", Type(28, ")")),
   ("let M = { type T = Int } in 1", Type(19, "+A(")),
@@ -5660,6 +5677,11 @@ let tests = [
         ~speed=`Quick,
         "of_jdmt matched_sum with end",
         Copied(19, 24, 19),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "case ! _ ) (b) => 1.2^x | A(_| => ! () end",
+        Copied(13, 29, 8),
       ),
       keyword_deleted,
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),

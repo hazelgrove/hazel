@@ -1272,8 +1272,8 @@ module Trim = {
     };
   };
 
-  let add_grout = (shape: Nib.Shape.t, (wss, gs): t): t =>
-    cons_g(Grout.mk_fits_shape(shape), (wss, gs));
+  let add_grout = (~id=?, shape: Nib.Shape.t, (wss, gs): t): t =>
+    cons_g(Grout.mk_fits_shape(~id?, shape), (wss, gs));
 
   // grout in trim usually fits r but may not fit l; when one edit turned the
   // shapes on both its sides it fits neither (see below)
