@@ -79,7 +79,7 @@ let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
  * left of the caret. */
 let replace_token =
     (d: Direction.t, ~caret_at: int, t: Token.t, z: t, ~root): option(t) =>
-  if (Token.is_potential_operator(t) && !Token.is_potential_token(t)) {
+  if (Token.is_potential_operator(t) && !Form.is_potential_token(t)) {
     let left_len = (z: t) => List.length(fst(z.relatives.siblings));
     let chars = Token.to_list(t);
     let* z = delete(d, z);
@@ -220,8 +220,8 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
       switch (d) {
       | Left
           when
-            Token.is_potential_token(token)
-            && !Token.is_potential_token(after) =>
+            Form.is_potential_token(token)
+            && !Form.is_potential_token(after) =>
         /* A suffix like >> or .23 needs more than one piece. Read only
            that suffix so partially typed pieces cannot absorb a neighbor. */
         let* z = Zipper.delete(Right, z);
