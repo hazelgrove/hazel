@@ -1742,8 +1742,11 @@ let place_trailing_shards =
                         : wall_position(
                             seg,
                             ~from=cursor,
+                            /* A trailing shard is missing here. The
+                               member form can still have the sort of
+                               an open bracket on the line before. */
                             ~member=
-                              at_members(sort) && Tile.open_member_name(t),
+                              at_members(sort) && is_member_head(Tile(t)),
                           );
                 switch (sort_clip, wall) {
                 | (Some(a), Some(b)) => Some(min(a, b))
