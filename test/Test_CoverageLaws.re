@@ -400,7 +400,10 @@ let rec instances = (ty: option(ty), p: C.t): list(C.t) => {
       ~f=
         fun
         | Chain(t) => unroll(t)
-        | t => t,
+        | (
+            Bool | Int | SInt | Nat | Float | String | Sum(_) | List(_) |
+            Tuple(_)
+          ) as t => t,
     );
   switch (p) {
   | Truth
