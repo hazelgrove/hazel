@@ -711,6 +711,12 @@ let swept_stale = () => {
   check(bool, "live kept", true, Swept.find_opt(t, 0) == Some(0));
 };
 
+/* Replay a saved program with the same IDs and freshly loaded objects. */
+let cold_and_saved = (seg, check) => {
+  check(seg);
+  check(Segment.t_of_sexp(Segment.sexp_of_t(seg)));
+};
+
 /* Closing an earlier opener must leave the last complete item in place,
    even on a second read of the same saved IDs. */
 let keeps_tail = (text, ()) => {
@@ -738,8 +744,7 @@ let keeps_tail = (text, ()) => {
       phys_equal(last, List.last_exn(result.completed_seg)),
     );
   };
-  kept(seg);
-  kept(Segment.t_of_sexp(Segment.sexp_of_t(seg)));
+  cold_and_saved(seg, kept);
   let before = CanonicalCompletion.items_completed^;
   kept(List.drop_last_exn(seg) @ CorpusUtil.seg_of("2"));
   check(
@@ -747,6 +752,57 @@ let keeps_tail = (text, ()) => {
     "changing the last digit leaves the opener cached",
     before,
     CanonicalCompletion.items_completed^,
+  );
+};
+
+/* The last hole and its line break can share a completion unit with
+   a damaged statement. Rebuilding that statement leaves both intact. */
+let kept_hole = () => {
+  let seg = Option.value_exn(CorpusUtil.typed_seg("1);\n"));
+  let tail = ps => List.take(List.rev(ps), 2);
+  cold_and_saved(
+    seg,
+    seg => {
+      let read = CanonicalCompletion.complete_items(~sort=Exp, seg);
+      check(bool, "a final hole", true, Piece.is_grout(List.last_exn(seg)));
+      check(
+        bool,
+        "supplied a bracket",
+        false,
+        List.is_empty(read.shard_records),
+      );
+      check(
+        bool,
+        "hole and line break unchanged",
+        true,
+        Segment.ptr_eq(tail(seg), tail(read.completed_seg)),
+      );
+    },
+  );
+};
+
+/* A saved module still has its own pieces inside the unchanged member. */
+let kept_member = (src, ()) => {
+  let seg = Option.value_exn(CorpusUtil.typed_seg(src));
+  let digit = s =>
+    List.hd_exn(EditingPrelude.find_tiles(t => Tile.label(t) == ["1"], s));
+  cold_and_saved(
+    seg,
+    seg => {
+      let read = CanonicalCompletion.complete_items(~sort=Exp, seg);
+      check(
+        bool,
+        "unfinished second member",
+        false,
+        List.is_empty(read.shard_records),
+      );
+      check(
+        bool,
+        "unchanged first member",
+        true,
+        phys_equal(digit(seg), digit(read.completed_seg)),
+      );
+    },
   );
 };
 
@@ -806,5 +862,9 @@ let tests = (
         `Quick,
         keeps_tail(text),
       )
+    )
+  @ [test_case("an unchanged trailing hole", `Quick, kept_hole)]
+  @ List.map(["{1;(}", "module M={1;(} in 0"], ~f=src =>
+      test_case("saved member in " ++ src, `Quick, kept_member(src))
     ),
 );

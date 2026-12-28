@@ -54,6 +54,19 @@ let is_added_semi = (seg: Segment.t, r: CanonicalCompletion.shard_record) =>
     }
   );
 
+/* A second completion must add no delimiter and change no piece,
+   including inside a form the first pass has only just closed. */
+let settled = (~root, result: CanonicalCompletion.completion_result) => {
+  let again =
+    CanonicalCompletion.complete_segment_deep(
+      ~sort=root,
+      result.completed_seg,
+    );
+  List.is_empty(again.shard_records)
+  && List.is_empty(again.insertions)
+  && Segment.same_pieces(result.completed_seg, again.completed_seg);
+};
+
 /* the completion kept per item against the whole segment's: the terms read
    after them, and which shards of which tiles were there. Left open, as the
    term shows neither: the ids of the grout each run mints, and on which side
@@ -75,6 +88,8 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
           term(~root, items),
         )) {
     differ("read otherwise");
+  } else if (!settled(~root, items)) {
+    differ("completion left a second pass work to do");
   } else {
     let records = (r: CanonicalCompletion.completion_result) =>
       List.filter(r.shard_records, ~f=x => !is_added_semi(r.completed_seg, x))
@@ -1507,6 +1522,60 @@ let changed_neighbor = () => {
   changed_context(~root, first, seg);
 };
 
+/* A member needs a separator after a missing operand. A let-in can
+   supply the operand itself. Test both with the closing brace absent. */
+let new_members = () =>
+  List.iter(
+    [
+      (Sort.Exp, "{+\n let", "{?+?;\n let?=?}"),
+      (Mod, "(\n{+\n let", "(?);\n{?+?;\n let?=?}"),
+      (Mod, "{1+\n let x=1 in x", "{1+\n let x=1 in x}"),
+      (Mod, "{1+\n type T=Int", "{1+?;\n type T=Int}"),
+      (Exp, "{1+\n module M={}", "{1+?;\n module M={}}"),
+    ],
+    ~f=((root, src, want)) => {
+      let source = typed(~root, src);
+      let items = CanonicalCompletion.complete_items(~sort=root, source);
+      check(list(string), src, [], completion(~root, source));
+      check(
+        string,
+        src,
+        want,
+        Printer.of_segment(
+          ~holes="?",
+          ~concave_holes="~",
+          items.completed_seg,
+        ),
+      );
+    },
+  );
+
+/* A closer below a completed binder belongs on its own line, even
+   when another item follows the closer. */
+let opener_line = () => {
+  let source = typed(~root=Exp, "let=in\n);\n");
+  let whole = CanonicalCompletion.complete_segment_deep(~sort=Exp, source);
+  let items = CanonicalCompletion.complete_items(~sort=Exp, source);
+  let show = Printer.of_segment(~holes="?", ~concave_holes="~");
+  let want = "let?=?in\n(?);\n?";
+  Test_CompletionItems.check_parity("unaffected binder", source);
+  check(string, "whole opener line", want, show(whole.completed_seg));
+  check(string, "item opener line", want, show(items.completed_seg));
+  check(
+    bool,
+    "opener chip points to that line",
+    true,
+    Poly.equal(
+      items.insertions,
+      CanonicalCompletion.derive_insertions(
+        ~original=source,
+        ~records=whole.shard_records,
+        whole.completed_seg,
+      ),
+    ),
+  );
+};
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1545,5 +1614,11 @@ let tests = (
   @ [
     test_case("indentation changes before the item", `Quick, changed_indent),
     test_case("another member follows the item", `Quick, changed_neighbor),
+    test_case("members of a just-closed module", `Quick, new_members),
+    test_case(
+      "opener after a line break and before a cut",
+      `Quick,
+      opener_line,
+    ),
   ],
 );

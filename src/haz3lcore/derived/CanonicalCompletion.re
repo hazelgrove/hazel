@@ -660,7 +660,12 @@ let opener_schedule =
     };
     let at_of = (idx: int) =>
       switch (Segment.skel(subseg)) {
-      | exception _ => 0
+      | exception Skel.Nonconvex_segment =>
+        /* A cut after a semicolon can leave its operand outside this
+           segment. Start at the first piece the opener can enclose,
+           as the leftmost operand of a complete skeleton would. */
+        Segment.next_content(~skip=Segment.skip_secondary, subseg, 0)
+        |> Option.value_map(~default=idx, ~f=fst)
       | skel => opener_insertion_index(skel, idx) |> Option.value(~default=0)
       };
     /* A synthesized opener must not cross an unmatched opener (whose
@@ -2435,12 +2440,13 @@ let rec complete_segment =
       Option.is_some(only_tile)
         ? [] : Segment.incomplete_tiles_deep(completed_seg);
     let was_incomplete = lazy(Segment.incomplete_tiles_deep(seg));
-    /* so can rules be left without a `case`, which only a level where all
-       tiles are complete gets */
-    let rules_left =
-      List.is_empty(remaining)
-      && !List.is_empty(all_incomplete)
-      && has_bare_rule(~sort, completed_seg);
+    /* Reassembly can expose a bare rule or put an open slot next to
+       a member head inside a newly closed module. Only another deep
+       pass can finish the new children. This pass closed a tile. */
+    let exposed =
+      !List.is_empty(all_incomplete)
+      && List.is_empty(remaining)
+      && has_open_end(~sort, ~follows, completed_seg);
     if (Option.is_none(only_tile)
         && (
           !List.is_empty(remaining)
@@ -2448,7 +2454,7 @@ let rec complete_segment =
             List.length(remaining) < List.length(Lazy.force(was_incomplete))
             || !List.is_empty(wrap_records)
           )
-          || rules_left
+          || exposed
         )) {
       let rest =
         complete_segment_deep(
@@ -3432,6 +3438,9 @@ let rec complete_item_uncached =
         );
       {
         ...result,
+        /* An open unit can also hold untouched items such as the hole
+           after its last semicolon. Recover their original objects. */
+        completed_seg: EditIdentity.restore(item, result.completed_seg),
         insertions:
           derive_insertions(
             ~original=item,
@@ -3455,18 +3464,18 @@ and complete_item =
           Segment.ptr_eq(ps, item)
           && same_follows(f, follows)
           && Option.equal(Int.equal, l, line) => r
-    /* an untouched item comes back as itself, not as the entry's pieces */
+    /* A copy loaded under the same IDs owns its pieces, including the
+       untouched members inside a module with an unfinished sibling. */
     | Some((ps, f, l, r))
         when
           same_pieces(ps, item)
           && same_follows(f, follows)
-          && Option.equal(Int.equal, l, line) =>
-      phys_equal(r.completed_seg, ps)
-        ? {
-          ...r,
-          completed_seg: item,
-        }
-        : r
+          && Option.equal(Int.equal, l, line) => {
+        ...r,
+        completed_seg:
+          phys_equal(r.completed_seg, ps)
+            ? item : EditIdentity.restore(item, r.completed_seg),
+      }
     | _ =>
       let r = complete_item_uncached(~line, ~sort, ~follows, item);
       Swept.replace(item_cache, key, (item, follows, line, r));
