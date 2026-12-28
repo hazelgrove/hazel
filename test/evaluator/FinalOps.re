@@ -14,6 +14,9 @@ let arithmetic =
   | (SInt(Divide), SInt(_), SInt(0)) => Some(DivideByZero)
   | (Int(Power), Int(_), Int(n)) when Bigint.(n < zero) =>
     Some(NegativeExponent)
+  | (Int(Power), Int(_), Int(n))
+  | (Nat(Power), Nat(_), Nat(n)) when Bigint.(n > of_int(Int.max_value)) =>
+    Some(IntegerTooBig)
   | (SInt(Power), SInt(_), SInt(n)) when n < 0 => Some(NegativeExponent)
   /* No other arithmetic operation on these literals produces an error. */
   | _ => None
@@ -91,6 +94,7 @@ let outside_domain = (name, arg: Exp.t) =>
     | "sint_divide" => undefined(SInt(Divide))
     | "nat_divide" => undefined(Nat(Divide))
     | "int_power" => undefined(Int(Power))
+    | "nat_power" => undefined(Nat(Power))
     | "sint_power" => undefined(SInt(Power))
     /* Other binary calls have no such domain restriction. */
     | _ => false

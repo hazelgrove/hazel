@@ -1129,6 +1129,14 @@ let tests = (
       ~require_complete=true,
       {|(string_unescaped("\q"), string_unescaped("\x"), string_unescaped("\256"), string_unescaped("\123"))|},
     ),
+    holds_of(
+      ~require_complete=true,
+      "(1 ** (2 ** 31), int_power(1, 2 ** 31), 1 ** (-(2 ** 31)))",
+    ),
+    holds_of(
+      ~require_complete=true,
+      "use Nat in (1 ** (2 ** 31), nat_power(1, 2 ** 31))",
+    ),
     Alcotest.test_case(
       "evidence for a partial operation",
       `Quick,

@@ -310,6 +310,11 @@ let just = (f, x, y) => Ok(f(x, y));
 let int_power = (x, y) =>
   if (y < Bigint.zero) {
     Error(InvalidOperationError.NegativeExponent);
+  } else if (Option.is_none(Bigint.to_int(y))) {
+    /* Bigint.pow takes the exponent as a machine integer. */
+    Error(
+      InvalidOperationError.IntegerTooBig,
+    );
   } else {
     Ok(Bigint.pow(x, y));
   };
@@ -360,7 +365,7 @@ let semantics_of_bin_op = (op: op_bin): bin_semantics =>
       "Cannot subtract natural numbers, for truncated subtraction use `monus`",
     )
   | Nat(Times) => Defined(Nat, Nat, Nat, just(Bigint.( * )))
-  | Nat(Power) => Defined(Nat, Nat, Nat, just(Bigint.pow))
+  | Nat(Power) => Defined(Nat, Nat, Nat, int_power)
   | Nat(Divide) => Defined(Nat, Nat, Nat, int_divide)
   | Nat(LessThan) => Defined(Nat, Nat, Bool, just((<)))
   | Nat(LessThanOrEqual) => Defined(Nat, Nat, Bool, just((<=)))
