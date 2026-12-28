@@ -1175,6 +1175,45 @@ let edges = () =>
     test(step(zoom, act(Open(List.hd_exn(entry.children).id))));
   });
 
+/* Dismissing an assistant offer does not select a hidden brace. */
+let edge_offer = action =>
+  with_slide("module M = {1} in 0", (step, m, rows) => {
+    let md = List.hd_exn(rows);
+    let body = Option.value_exn(md.body);
+    let zoomed = step(m, act(Zoom(body)));
+    let protect = at => {
+      let at =
+        switch (action) {
+        | Action.Destruct(Local(Right, _)) => selected(step, at, Move(End))
+        | _ => selected(step, at, Move(Start))
+        };
+      let offered = selected(step, at, Buffer(Set(LLM("7"))));
+      check(
+        bool,
+        "assistant offer",
+        true,
+        Selection.non_empty_parsed_buffer(zipper(offered).selection),
+      );
+      let result = selected(step, offered, action);
+      check(
+        string,
+        "hidden brace preserved",
+        U.text_of(m),
+        U.text_of(result),
+      );
+      check(
+        bool,
+        "offer dismissed at the same site",
+        true,
+        Poly.equal(site(at), site(result))
+        && !Selection.is_buffer(zipper(result).selection),
+      );
+      check(bool, "kept zoom", true, inside(body, result));
+    };
+    protect(zoomed);
+    protect(step(zoomed, act(Open(List.hd_exn(md.children).id))));
+  });
+
 let unfinished = () =>
   with_slide(
     ~typed=true,
@@ -2889,6 +2928,15 @@ let tests = (
     ),
     test_case("zoom leaves an unfinished suffix alone", `Quick, () =>
       leave_offer(true)
+    ),
+    test_case("Backspace at the brace with an offer", `Quick, () =>
+      edge_offer(Destruct(Local(Left, ByChar)))
+    ),
+    test_case("Delete at the brace with an offer", `Quick, () =>
+      edge_offer(Destruct(Local(Right, ByChar)))
+    ),
+    test_case("Cut at the brace with an offer", `Quick, () =>
+      edge_offer(Cut)
     ),
     test_case("a cell starts halfway along the line", `Quick, shared_line),
     test_case("duplicate reveals the continuation", `Quick, () =>
