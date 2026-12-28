@@ -624,7 +624,7 @@ let accepted_is_running = (~accept, z: Zipper.t): acceptance => {
   let typed = lazy(Order.read_whole(text));
   if (!is_unfinished(z)
       || is_unfinished(accepted)
-      || !has_all_delimiters(Lazy.force(typed))) {
+      || !Reading.is_finished(Order.reading(Lazy.force(typed)))) {
     Not_finished;
   } else {
     let ran = running(z);
@@ -1069,33 +1069,6 @@ let fail = (property, history, what) =>
     what,
   );
 
-/* Two words that meet are still two in the editor. `words_left_apart` is the
-   example, with more around the words than Misreadings.words_that_meet lets by. */
-let has_words_apart = (read: Segment.t, z: Zipper.t): bool => {
-  let held = Order.reading(Zipper.unselect_and_zip(~erase_buffer=true, z));
-  List.exists(Order.reading(read).tokens, ~f=(whole: Reading.token) =>
-    !Misreadings.is_symbol(whole.word)
-    && List.exists(held.tokens, ~f=(part: Reading.token) =>
-         whole.at < part.at && part.at < Reading.stop(whole)
-       )
-  );
-};
-
-/* What Test_TypingOrder.misreadings still has an example of, and that. Whatever
-   leaves that list is no longer let by here. */
-let is_known_misreading = (z: Zipper.t): bool => {
-  let text = text_in(z);
-  let read = Order.read_whole(text);
-  has_words_apart(read, z)
-  || (
-    switch (Order.against_whole(~exceptions=Misreadings.all, text, read, z)) {
-    | Excused(_) => true
-    | Alike
-    | Otherwise(_) => false
-    }
-  );
-};
-
 /* The states after each key, but for those of the first text */
 let edited_states = (history): list(step) =>
   switch (stages(history)) {
@@ -1110,15 +1083,9 @@ let finished_text_is_the_program = (~count, history): bool =>
     edited_states(history),
     ~f=({ now, z }) => {
       let verdict = judge(z);
-      let is_known =
-        switch (verdict) {
-        | Other_program(_) => is_known_misreading(z)
-        | Unfinished
-        | Held(_) => false
-        };
-      count(is_known ? None : Some(verdict));
+      count(verdict);
       switch (verdict) {
-      | Other_program(_) when !is_known =>
+      | Other_program(_) =>
         fail(
           "finished_text_is_the_program",
           history,
@@ -1128,7 +1095,6 @@ let finished_text_is_the_program = (~count, history): bool =>
             Test_MenhirFuzz.print_core(running(z)),
           ),
         )
-      | Other_program(_)
       | Held(_)
       | Unfinished => true
       };
@@ -1143,19 +1109,18 @@ let finished_texts = {
     aim(~minimum=100, "held as typed in order, refused by the file parser");
   let otherwise =
     aim("held as typed in order, which the file parser reads otherwise");
-  let known = aim("of the kinds of Test_TypingOrder.misreadings");
   let count = verdict =>
     switch (verdict) {
-    | None => QuickAndSlow.reach(known)
-    | Some(Held(File)) => QuickAndSlow.reach(by_file)
-    | Some(Held(Typed_refused_by_file)) => QuickAndSlow.reach(refused)
-    | Some(Held(Typed_other_than_file)) => QuickAndSlow.reach(otherwise)
-    | Some(Unfinished | Other_program(_)) => ()
+    | Held(File) => QuickAndSlow.reach(by_file)
+    | Held(Typed_refused_by_file) => QuickAndSlow.reach(refused)
+    | Held(Typed_other_than_file) => QuickAndSlow.reach(otherwise)
+    | Unfinished
+    | Other_program(_) => ()
     };
   QuickAndSlow.law(
     ~quick=2,
     ~count=800,
-    ~aims=[by_file, refused, otherwise, known],
+    ~aims=[by_file, refused, otherwise],
     ~slow_cases=histories(~size=6, ~upto=4, ()),
     "a finished text is the program, whatever edits led there",
     histories(~size=2, ~upto=2, ()),
@@ -1246,8 +1211,7 @@ let values_after_edits = {
     | [{ after, _ }, ...edited] =>
       let program = text_of(after);
       switch (List.last(List.concat_map(edited, ~f=stage => stage.steps))) {
-      | Some({ now, z })
-          when String.equal(now, program) && !is_known_misreading(z) =>
+      | Some({ now, z }) when String.equal(now, program) =>
         QuickAndSlow.reach(compared);
         switch (has_the_value_of_its_text(program, z)) {
         | None => true
@@ -1319,16 +1283,14 @@ let offered = (words: list(string), before, after): int => {
 };
 let is_offered = (words, before, after) => offered(words, before, after) > 0;
 
+let is_symbol = word =>
+  !String.exists(word, ~f=c => Char.is_alphanum(c) || Char.equal(c, '_'));
+
 let wrong_offers = [
   {
     name: "a hole in brackets that are closed around nothing",
     covers: is_offered(Reading.empty_pairs),
     example: (All_at_once, typed_in_order(["let x = ("])),
-  },
-  {
-    name: "a rule without its pattern, where the bar and the arrow meet",
-    covers: is_offered(["|=>"]),
-    example: (All_at_once, typed_in_order(["case x |"])),
   },
   {
     name: "a definition whose first word is gone",
@@ -1360,8 +1322,7 @@ let wrong_offers = [
     covers: (before, after) => {
       let rec has_call = tokens =>
         switch (tokens) {
-        | [left, "(", ..._]
-            when !Misreadings.is_symbol(left) || String.equal(left, "?") =>
+        | [left, "(", ..._] when !is_symbol(left) || String.equal(left, "?") =>
           true
         | [")" | "]" | "}" | "()" | "[]" | "{}", "(", ..._] => true
         | [_, ...tokens] => has_call(tokens)
@@ -1390,27 +1351,6 @@ let wrong_offers = [
           ...typed,
           edits:
             typed.edits @ [Remove(Backspace, [3]), Remove(Delete, [1])],
-        },
-      );
-    },
-  },
-  {
-    name: "a delimiter of which Tab types the rest",
-    covers: (before, after) =>
-      List.exists(Order.tokens_in(Zipper.unselect_and_zip(before)), ~f=part =>
-        offered([part], before, after) < 0
-        && List.exists(Reading.later_delimiters, ~f=whole =>
-             String.is_prefix(whole, ~prefix=part)
-             && is_offered([whole], before, after)
-           )
-      ),
-    example: {
-      let typed = typed_in_order(["(case 1 e", ")", " B)"]);
-      (
-        Tab,
-        {
-          ...typed,
-          edits: typed.edits @ [Remove(Delete, [1])],
         },
       );
     },
@@ -1500,7 +1440,7 @@ let bracket_was_there = text =>
         let last = ref(None);
         ignore(
           finished_text_is_the_program(
-            ~count=verdict => last := verdict,
+            ~count=verdict => last := Some(verdict),
             {
               ...typed,
               edits,
@@ -1554,7 +1494,8 @@ let accepted_examples =
       ("let a = |(|1 in a + 2", []),
       ("(|(a|, c)", []),
       ("let x : |(|a = b|)| = 1 in x", [Remove(Backspace, [3])]),
-      ("let a = (1 + 2\\nlet b = 3 in\\na + b", []),
+      ("let a = (1 + 2\nlet b = 3 in\na + b", []),
+      ("case x |", []),
     ],
   );
 
@@ -1616,44 +1557,23 @@ let id_in_use_twice =
     },
   );
 
-/* `pa` and `use`: to be repaired; then this fails, and `has_words_apart` can go. */
-let words_left_apart =
-  Alcotest.test_case(
-    "a word that a keyword joins stays apart",
-    `Quick,
-    () => {
-      let typed = typed_in_order(["pa", "use 1 in 2"]);
-      let history = {
-        ...typed,
-        edits: [Add(Typed, [1]), Add(Typed, [0])],
-      };
-      let { now, z } = List.last_exn(edited_states(history));
-      Alcotest.(check(string))("text", "pause 1 in 2", now);
-      Alcotest.(check(bool))(
-        "is another program",
-        true,
-        switch (judge(z)) {
-        | Other_program(_) => has_words_apart(Order.read_whole(now), z)
-        | Held(_)
-        | Unfinished => false
-        },
-      );
-    },
-  );
-
-/* One text is two programs, by whether it is pasted or typed: to be repaired; then
-   this fails and goes. */
+/* A text is one program, pasted or typed. */
 let typed_or_pasted = text =>
   Alcotest.test_case(
-    "typed, not what is pasted: " ++ text,
+    "typed and pasted: " ++ text,
     `Quick,
     () => {
-      let program = Option.value_exn(program_of(text));
-      let entered = entry => Order.enter(entry, Zipper.init(), text);
-      Alcotest.(check(pair(bool, bool)))(
-        "pasted and typed are what the file parser reads",
-        (true, false),
-        (holds(program, entered(Pasted)), holds(program, entered(Typed))),
+      let whole = Order.read_whole(text);
+      List.iter(
+        [Order.Typed, Pasted],
+        ~f=entry => {
+          let z = Order.enter(entry, Zipper.init(), text);
+          Alcotest.(check(option(string)))(
+            "is read as the text",
+            None,
+            Order.difference(text, whole, z),
+          );
+        },
       );
     },
   );
@@ -1696,13 +1616,8 @@ let tests = [
     brackets_that_were_there
     @ accepted_examples
     @ List.map(~f=still_wrong, wrong_offers)
-    @ List.map(~f=typed_or_pasted, ["1.2...1.2", "{let a = 1 in 2}"])
-    @ [
-      tab_over_a_selection,
-      id_in_use_twice,
-      words_left_apart,
-      id_lost_by_splitting,
-    ]
+    @ [typed_or_pasted("1.2...1.2")]
+    @ [tab_over_a_selection, id_in_use_twice, id_lost_by_splitting]
     @ finished_texts
     @ same_ids
     @ values_after_edits

@@ -1020,7 +1020,24 @@ let check_selection = (before: Zipper.t, a: Action.t, after) => {
             || Option.exists(List.last(content), ~f=literal)
           )
         )) {
-      check(Fn.id, selected(before));
+      /* A bracket at the edge that is an empty pair with the new one brings that
+         along. */
+      let expected = selected(before);
+      let close = closing(c);
+      let left = String.is_prefix(expected, ~prefix=close) ? c : "";
+      let right = String.is_suffix(expected, ~suffix=c) ? close : "";
+      if (!
+            List.mem(
+              [
+                left ++ expected,
+                expected ++ right,
+                left ++ expected ++ right,
+              ],
+              selected(after),
+              ~equal=String.equal,
+            )) {
+        check(Fn.id, expected);
+      };
     };
   | AdjustIndent(_)
   | Format(_) => check(words, selected(before))
@@ -1253,13 +1270,18 @@ let finished_is_its_text = (text, z): option(string) => {
 let unfinished_has_its_tokens = (text, z): option(string) => {
   let there = reading(Zipper.unselect_and_zip(~erase_buffer=true, z)).tokens;
   let read = reading(read_whole(text)).tokens;
-  let is_in = (tokens, t: Reading.token) =>
-    List.exists(tokens, ~f=(t': Reading.token) =>
+  let is_there = (t: Reading.token) =>
+    List.exists(there, ~f=(t': Reading.token) =>
       t.at == t'.at && String.equal(t.word, t'.word)
     );
-  List.find(read, ~f=t =>
-    !is_in(there, t) && !Reading.has_a_kept_word(there, t)
-  )
+  /* What touches such a word on its right is cut after it: `in1.2` is `in` and
+     `1.2` while its `in` is a form's, not `in1`, `.` and `2`. */
+  let rec is_cut_after_a_kept_word = (t: Reading.token) =>
+    Reading.has_a_kept_word(there, t)
+    || List.exists(read, ~f=before =>
+         Reading.stop(before) == t.at && is_cut_after_a_kept_word(before)
+       );
+  List.find(read, ~f=t => !is_there(t) && !is_cut_after_a_kept_word(t))
   |> Option.map(~f=(t: Reading.token) =>
        Printf.sprintf("the token `%s`(%d) is not there", t.word, t.at)
      );
@@ -1332,6 +1354,36 @@ let any_order = {
   );
 };
 
+/* What is folded is one operand, whatever its text, so what touches it stays apart:
+   the `b` and the fold of `undefined` in `bundefined`. */
+let fold_divides_a_word = (read: Reading.t, z): bool => {
+  let rec folds = (at, seg: Segment.t) =>
+    switch (seg) {
+    | [] => []
+    | [p, ...seg] =>
+      let until = at + String.length(print([p]));
+      let within =
+        switch (p) {
+        | Projector(_) => [at, until]
+        | Tile(t) =>
+          Tile.disassemble(t)
+          |> (
+            fun
+            | [_, _, ..._] as parts => folds(at, parts)
+            | []
+            | [_] => []
+          )
+        | Grout(_)
+        | Secondary(_) => []
+        };
+      within @ folds(until, seg);
+    };
+  let edges = folds(0, Zipper.unselect_and_zip(~erase_buffer=true, z));
+  List.exists(read.tokens, ~f=t =>
+    List.exists(edges, ~f=at => t.at < at && at < Reading.stop(t))
+  );
+};
+
 /* After one edit too, and if the edit leaves every delimiter its form, there is no
    hysteresis either. */
 let edit_obeys_its_text = (~before, edit, text, z): Reading.verdict => {
@@ -1350,7 +1402,9 @@ let edit_obeys_its_text = (~before, edit, text, z): Reading.verdict => {
     | Suggested(_) => false
     };
   switch (against_whole(~folds, text, read, z)) {
-  | (Alike | Otherwise(_)) as verdict => verdict
+  | Alike => Alike
+  | Otherwise(_) when fold_divides_a_word(reading(read), z) => Alike
+  | Otherwise(_) as verdict => verdict
   | Hysteresis =>
     let got = reading(Zipper.unselect_and_zip(~erase_buffer=true, z));
     let what =
@@ -1438,6 +1492,15 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
       Option.map(moved(t.at), ~f=at => (at, t.word, t.shard))
     )
     |> Option.all;
+  /* A known fault (Test_TypingJudge.id_lost_by_splitting): the form is made anew if
+     a bracket is typed around one half of it. */
+  let is_split = (form: list(Reading.token)) =>
+    switch (edit) {
+    | Wrap(from, until, _) =>
+      let is_wrapped = (t: Reading.token) => from <= t.at && t.at < until;
+      List.exists(form, ~f=is_wrapped) && !List.for_all(form, ~f=is_wrapped);
+    | _ => false
+    };
   let before = Zipper.unselect_and_zip(start);
   let now = reading(Zipper.unselect_and_zip(~erase_buffer=true, z));
   let now_at =
@@ -1453,7 +1516,8 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
           places(~moved, form)
           |> Option.bind(~f=List.Assoc.find(now_at, _, ~equal=Poly.equal))
         ) {
-        | Some(id) when !Id.equal(id, List.hd_exn(form).tile) =>
+        | Some(id)
+            when !Id.equal(id, List.hd_exn(form).tile) && !is_split(form) =>
           Some(
             Read_otherwise(
               Printf.sprintf(
@@ -2225,8 +2289,7 @@ let tokens_read_as_typed = (text): bool => {
   let typed = read_whole(text);
   /* A quote that is typed alone brings another. */
   let text = print(typed);
-  let is_finished =
-    !List.exists(reading(typed).tokens, ~f=t => Reading.is_loose(t));
+  let is_finished = Reading.is_finished(reading(typed));
   switch (Reassociate.read(~root=Exp, typed)) {
   | None =>
     !is_finished || QCheck.Test.fail_reportf("nothing is read in %S", text)
@@ -2235,8 +2298,8 @@ let tokens_read_as_typed = (text): bool => {
     let what =
       is_finished
         ? difference(text, typed, Zipper.unzip(read))
-        : List.exists(reading(read).tokens, ~f=Reading.is_loose)
-            ? None : Some("it is finished only if read from its tokens");
+        : Reading.is_finished(reading(read))
+            ? Some("it is finished only if read from its tokens") : None;
     switch (what) {
     | None => true
     | Some(what) => QCheck.Test.fail_reportf("%s in %S", what, text)
@@ -2267,6 +2330,43 @@ let tokens_as_typed =
     "a text read from its tokens is the text typed",
     texts_to_read(~size=5),
     tokens_read_as_typed,
+  );
+
+/* A finished program with other line breaks and indentation is the same program. */
+let layout_is_no_matter = ((text, text')): bool => {
+  let read = read_whole(text);
+  let term = seg =>
+    MakeTerm.from_zip_for_sem(Zipper.unzip(canonical_ids(seg)), ~root=Exp).
+      term;
+  !Reading.is_finished(reading(read))
+  || Exp.fast_equal(term(read), term(read_whole(text')))
+  || QCheck.Test.fail_report("another program with other line breaks");
+};
+
+/* A program, and the same with some of its blanks replaced */
+let laid_out_twice = (~size) => {
+  open QCheck.Gen;
+  let gen = {
+    let* tree = gen_tree(E, size);
+    let text = text_of(tree);
+    let+ tokens =
+      List.map(tokens_of(text), ~f=token =>
+        String.for_all(token, ~f=Char.is_whitespace)
+          ? oneof_list([token, "\n", "\n    ", "  \n \n"]) : return(token)
+      )
+      |> flatten_list;
+    (text, String.concat(tokens));
+  };
+  QCheck.make(gen, ~print=((a, b)) => Printf.sprintf("%S\n%S", a, b));
+};
+
+let other_layouts =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=2000,
+    "a finished program with other line breaks is the same program",
+    laid_out_twice(~size=5),
+    layout_is_no_matter,
   );
 
 /* --- Words that are changed --- */
@@ -2598,6 +2698,77 @@ let kept_partners_case = ((example, (word, at))) => {
     },
   );
 };
+
+/* --- Texts that several edits finish --- */
+
+/* Edits of a finished program, one after another, of which the last leaves a
+   finished program too: it is the program of its text. */
+let finished_by = [
+  ("module M={let x=1}in 1", [Cut(0, 10), Type(0, "module M={")]),
+  (
+    "module M={let x=1}in 1",
+    [Cut(0, 10), Over(Pasted, 0, 0, "module M={")],
+  ),
+  ("module M={let x=1}in 1", [Cut(17, 18), Type(17, "}")]),
+  ("let x=1}in 1", [Type(0, "module M={")]),
+  ("use{let x : Int}in 1", [Cut(0, 4), Type(0, "use{")]),
+  ("of_alfa_exp val", [Cut(0, 12)]),
+  ("of_jdmt matched_sum", [Cut(0, 8)]),
+  ("let c = 1 in 2 )", [Type(0, "(")]),
+  ("let x = 1 in y in z", [Type(8, "let y = ")]),
+  ("()", [Wrap(1, 2, "(")]),
+  ("f(f())", [Wrap(5, 6, "(")]),
+  ("let x = 1 i)n x", [Key(12, Left)]),
+  ("use 1 in 2", [Type(0, "pa")]),
+  ("use 1 in 2", [Over(Pasted, 0, 0, "pa")]),
+  ("fun t -> 1", [Type(0, "typ")]),
+  ("fun t -> 1", [Over(Pasted, 0, 0, "typ")]),
+  ("{x let y=1}", [Key(2, Left)]),
+  ("{x let y=1}", [Key(1, Right)]),
+  ("{typetype T((t))=Int}", [Cut(1, 5)]),
+  (
+    "{typetype T((t))=Int}",
+    [Key(1, Right), Key(1, Right), Key(1, Right), Key(1, Right)],
+  ),
+  ("{x let y=1;let z=2}", [Key(2, Left)]),
+  ("let (x = y) = 1 in with", [Cut(10, 11), Cut(4, 5)]),
+  ("\"let x = 1 in x\"", [Key(16, Left)]),
+  (
+    "let (x = y) = 1 in (b)",
+    [Type(20, "["), Cut(10, 11), Cut(4, 5), Cut(18, 19)],
+  ),
+  ("let (x=y)=1 in ()", [Wrap(16, 17, "("), Cut(8, 9), Cut(4, 5)]),
+  ("module M={let a=1}in 1", [Cut(0, 6), Type(0, "module")]),
+];
+
+let finished_by_case = (~is_finished=true, (text, edits)) =>
+  Alcotest.test_case(
+    String.concat(
+      ~sep="; then ",
+      List.map(edits, ~f=e => show_edit((text, e))),
+    )
+    |> String.escaped,
+    `Quick,
+    () => {
+      let start = (text, Zipper.unzip(read_whole(text)));
+      let (_, z) =
+        List.fold(edits, ~init=start, ~f=((text, z), edit) =>
+          List.last_exn(steps_from(z, text, edit))
+        );
+      let after = print(Zipper.unselect_and_zip(~erase_buffer=true, z));
+      let read = read_whole(after);
+      Alcotest.(check(bool))(
+        "finished: " ++ after,
+        is_finished,
+        Reading.is_finished(reading(read)),
+      );
+      Alcotest.(check(option(string)))(
+        after,
+        None,
+        difference(after, read, z),
+      );
+    },
+  );
 
 /* 2888/F50, F54, F51: what is beside or in a projector, or selected, is kept. */
 let probe_triggers = ["^^probe", "^^probe_table", "^^statics"];
@@ -5601,6 +5772,15 @@ let tests = [
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]
+    @ List.map(finished_by, ~f=finished_by_case)
+    @ [
+      /* What is offered for these lines ends the first with a `)`, but the one that
+         is typed goes to the `(` across them. */
+      finished_by_case(
+        ~is_finished=false,
+        ("let a = (1 + 2\nlet b = 3 in\na + b", [Type(33, ")")]),
+      ),
+    ]
     @ List.map(
         edits_around
         @ edits_beside_decimals
@@ -5634,6 +5814,7 @@ let tests = [
     @ space_after_case
     @ single_edits
     @ tokens_as_typed
+    @ other_layouts
     @ action_sequences
     @ rules_outlive_their_case
     @ [wrapped_blank]

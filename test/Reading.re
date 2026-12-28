@@ -183,15 +183,18 @@ type dispute = {
   got: list(token),
 };
 
-/* A delimiter whose form is not finished, or which has none, as a lone `in`. A
-   word that opens a form elsewhere, as `val`, is a name where it opens none. */
+/* A delimiter whose form is not finished, or which has none, as a lone `in`. A word
+   that is no keyword everywhere, as `with` or `val`, is a name where it is an
+   operand by itself. */
 let is_loose = (t: token) =>
   List.length(t.shards) < List.length(Form.label_of(t.form))
   || is_member(delimiters, t.word)
   && (
     switch (t.form) {
     | Compound(_) => false
-    | Tok(_)
+    | Tok(_) =>
+      !Form.Expansion.is_leading(t.word)
+      && (Token.is_keyword(t.word) || !Token.is_var(t.word))
     | TokInfix(_) => !Form.Expansion.is_leading(t.word)
     }
   );

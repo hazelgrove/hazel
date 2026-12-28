@@ -890,6 +890,9 @@ let cut_and_paste = (z: Zipper.t): Zipper.t => {
   );
 };
 
+let perform_all =
+  Test_Editing.perform(~settings=deep_reassociate_settings, Zipper.init());
+
 let reassociate_regression_tests = [
   /* Typing `(Foo(5` then inserting a closing `)` before the existing one
    * should reassociate so the new `)` closes the inner application paren and
@@ -1049,6 +1052,48 @@ in
    * `in` is typed just before existing content instead of at the document
    * end (space-separated so the keyword doesn't merge with it). Exercises
    * the accept-path regrout where no new grout is needed. */
+  /* While something else is unfinished, here a `[`, the text is not read whole, and
+     the delimiters that are typed still find their forms. */
+  test_case("Second let and its in, after an open bracket", `Quick, () =>
+    check(
+      int,
+      "lets",
+      2,
+      complete_count(
+        ["let", "=", "in"],
+        perform_all(
+          Test_Editing.mk("[let a = ¦1 in a")
+          @ Test_Editing.string_to_ltr_actions("let b = ")
+          @ [Move(End)]
+          @ Test_Editing.string_to_ltr_actions(" in c"),
+        ),
+      ),
+    )
+  ),
+  test_case(
+    "Second pair of brackets, after an open bracket",
+    `Quick,
+    () => {
+      let z =
+        perform_all(
+          Test_Editing.mk("[(¦a)") @ [Insert("("), Move(End), Insert(")")],
+        );
+      check(int, "pairs", 2, complete_count(["(", ")"], z));
+    },
+  ),
+  test_case(
+    "Second let, its in uncommented, after an open bracket",
+    `Quick,
+    () => {
+      let z =
+        perform_all(
+          Test_Editing.mk("[let a = ¦1 in a\n# in c#")
+          @ Test_Editing.string_to_ltr_actions("let b = ")
+          @ [Move(End), ToggleLineComment],
+        );
+      check(int, "lets", 2, complete_count(["let", "=", "in"], z));
+    },
+  ),
   test_case(
     "Second in before outer body reassociates without crash",
     `Quick,
