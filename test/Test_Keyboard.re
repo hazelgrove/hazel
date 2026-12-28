@@ -105,4 +105,23 @@ let lines = [
   ),
 ];
 
-let tests = ("Editing.Keyboard", lines);
+let erase_line = [
+  example("a¦bc", [key(~cmd=true, Mac, "Backspace")], "¦bc"),
+  example("x+a¦bc", [key(~cmd=true, Mac, "Backspace")], "¦bc"),
+  example("abc+\na¦bc", [key(~cmd=true, Mac, "Backspace")], "abc+\n¦bc"),
+  example("abc+\n¦def", [key(~cmd=true, Mac, "Backspace")], "abc+\n¦def"),
+  example("a¦bc", [key(~shift=true, ~cmd=true, Mac, "Backspace")], "¦bc"),
+  example("a¦bc", [key(~ctrl=true, Mac, "k")], "a¦"),
+  example("a¦bc+\ndef", [key(~ctrl=true, Mac, "k")], "a¦\ndef"),
+  example("abc+¦\ndef", [key(~ctrl=true, Mac, "k")], "abc+¦def"),
+  example("abc¦", [key(~ctrl=true, Mac, "k")], "abc¦"),
+  example("a¦b§c", [key(~ctrl=true, Mac, "k")], "a¦c"),
+  example(
+    "x #abc\nde¦f\nghi#",
+    [key(~ctrl=true, Mac, "k")],
+    "x #abc\nde¦\nghi#",
+  ),
+  example("x #abc¦\ndef#", [key(~ctrl=true, Mac, "k")], "x #abc¦def#"),
+];
+
+let tests = ("Editing.Keyboard", lines @ erase_line);

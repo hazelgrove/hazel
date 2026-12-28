@@ -85,6 +85,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowRight" => now(Select(Resize(Line(Right))))
     | "ArrowUp" => now(Select(Resize(Start)))
     | "ArrowDown" => now(Select(Resize(End)))
+    | "Backspace" => now(Destruct(Line(Left)))
     | "s" => now(Format(Pretty))
     | _ => None
     }
@@ -139,6 +140,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     switch (key) {
     | "a" => now(Move(Line(Left)))
     | "e" => now(Move(Line(Right)))
+    | "k" => now(Destruct(Line(Right)))
     | _ => None
     }
   | { key: D("f"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Down, _ } =>

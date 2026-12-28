@@ -219,68 +219,30 @@ let cleanup = (d: Direction.t, z: t, ~root): t =>
   |> Insert.merge_or_noop(~root)
   |> Zipper.rescan_reassemble(d, ~root);
 
-let is_multiline_comment: option(Piece.t) => bool =
-  fun
-  | Some(Secondary(w))
-      when
-        Secondary.is_comment(w)
-        && String.contains(Secondary.get_string(w.content), '\n') =>
-    true
-  | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_))
-  | None => false;
-
-let destroy_line_selection = (z: t, ~root): t =>
-  if (Selection.is_empty(z.selection)) {
-    z;
-  } else {
-    z
-    |> Zipper.normalize_char_selection
-    |> capture
-    |> destroy_selection
-    |> cleanup(Left, ~root);
-  };
-
-/* Delete from caret to start of line (Cmd+Backspace). Inside a multiline
- * comment, Select.to_linebreak steps by character and stops at the
- * comment's internal linebreak; normalizing keeps the rest of the comment.
- * On the comment's first row, delete back to its opening delimiter; from
- * just after it, continue as from before the comment. Elsewhere select
- * by token, stopping at a multiline comment that ends on this row, then
- * delete that comment's part of the row, keeping its closing delimiter. */
-let delete_to_line_start = (z: t, ~root): option(t) => {
-  let in_multiline_comment =
-    switch (z.caret, Zipper.caret_token(z)) {
-    | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
-      Some((idx, fst(Token.split_nth(token, idx + 1))))
-    | (Inner(_) | Outer, _) => None
+/* Delete to the same boundary as Shift+Home/End. On the first row of
+   a multiline comment, Cmd+Backspace stops at its opening #. From just
+   inside it, continue as from before the comment. Ctrl+K at the end of
+   the line takes the newline itself. */
+let delete_to_linebreak = (d: Direction.t, z: t, ~root): option(t) => {
+  let* selected =
+    switch (d, z.caret, Zipper.caret_token(z)) {
+    | (Left, Inner(i), Some(token))
+        when
+          Zipper.multiline_step(Left, z)
+          && !String.contains(fst(Token.split_nth(token, i + 1)), '\n') =>
+      if (i == 0) {
+        Select.to_linebreak(Left, Caret.set(Outer, z));
+      } else {
+        let+ z = Select.local_by_char(Left, z);
+        Caret.set(Inner(0), z);
+      }
+    | (Right, _, _) when Zipper.text_linebreak_on(Right, z) =>
+      Select.local_by_char(Right, z)
+    | _ => Select.to_linebreak(d, z)
     };
-  let row_start = ((left, _) as neighbors) =>
-    Zipper.linebreak_on(Left, neighbors) || is_multiline_comment(left);
-  let rec select_chars = (n, z) =>
-    n <= 0
-      ? Some(z)
-      : Option.bind(Select.local_by_char(Left, z), ~f=select_chars(n - 1));
-  let* z =
-    switch (in_multiline_comment) {
-    | Some((_, before)) when String.contains(before, '\n') =>
-      Select.to_linebreak(Left, z)
-    | Some((idx, _)) when idx > 0 => select_chars(idx, z)
-    | Some(_)
-    | None =>
-      let z =
-        Option.is_some(in_multiline_comment)
-          ? Zipper.Caret.set(Outer, z) : z;
-      row_start(Zipper.generalized_neighbors(z))
-        ? Some(z) : Zipper.do_until(Select.local(Left), row_start, z);
-    };
-  let z = destroy_line_selection(z, ~root);
-  switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
-  | (Outer, left) when is_multiline_comment(left) =>
-    let* z = Move.by_char(Left, z);
-    let* z = Select.to_linebreak(Left, z);
-    Some(destroy_line_selection(z, ~root));
-  | (Outer | Inner(_), _) => Some(z)
-  };
+  Selection.is_empty(selected.selection)
+    ? Some(z)
+    : destruct(d, selected, ~root) |> Option.map(~f=cleanup(d, ~root));
 };
 
 let go_local =
@@ -324,7 +286,6 @@ let go = (action: Action.destruct, z: t, ~root): option(t) => {
   | Line(d) when !Selection.is_empty(z.selection) =>
     destruct(d, z, ~root) |> Option.map(~f=cleanup(d, ~root))
   | Local(d, chunk) => go_local(d, chunk, z, ~root)
-  | Line(Left) => delete_to_line_start(z, ~root)
-  | Line(Right) => None /* Not yet implemented */
+  | Line(d) => delete_to_linebreak(d, z, ~root)
   };
 };
