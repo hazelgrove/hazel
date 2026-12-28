@@ -699,6 +699,33 @@ let typ_is_constructor_expected = t =>
     false
   };
 
+let rec pre_labeled_pat = (info: pat): pat =>
+  switch (info.label_inference) {
+  | Some(SingletonLabelInference({ pre_labeled_info: pli, _ })) =>
+    pre_labeled_pat(pli)
+  | Some(MultiLabelInference(_))
+  | None => info
+  };
+
+/* Bindings introduced by a pattern, keeping the written site id when a
+   bare variable was lifted into an inferred singleton tuple. */
+let pat_bindings = (info: pat): Binding.s =>
+  switch (info.label_inference) {
+  | Some(SingletonLabelInference({ pre_labeled_info, _ })) =>
+    let inner_id = Pat.rep_id(pre_labeled_info.user_term);
+    let outer_id = Pat.rep_id(info.user_term);
+    List.map(Pat.bindings(info.user_term), ~f=(b: Binding.t) =>
+      Id.equal(b.id, inner_id)
+        ? {
+          ...b,
+          id: outer_id,
+        }
+        : b
+    );
+  | Some(MultiLabelInference(_))
+  | None => Pat.bindings(info.user_term)
+  };
+
 let rec pre_labeled_info = (info: t): t =>
   switch (info) {
   | InfoExp({
@@ -707,12 +734,7 @@ let rec pre_labeled_info = (info: t): t =>
       _,
     }) =>
     pre_labeled_info(InfoExp(pli))
-  | InfoPat({
-      label_inference:
-        Some(SingletonLabelInference({ pre_labeled_info: pli, _ })),
-      _,
-    }) =>
-    pre_labeled_info(InfoPat(pli))
+  | InfoPat(pat) => InfoPat(pre_labeled_pat(pat))
   | _ => info
   };
 

@@ -110,11 +110,11 @@ let subtree_of =
    `let f(x) = ...` are f and, if PARAMS, its parameters. */
 let binders_of = (~params: bool, pat: Info.t): Binding.s =>
   switch (pat) {
-  | InfoPat({ user_term, _ }) =>
+  | InfoPat({ user_term, _ } as info) =>
     switch (FunctionSugar.detect(user_term)) {
     | Some((f, args, _)) =>
       List.concat_map(~f=Pat.bindings, params ? [f, ...args] : [f])
-    | None => Pat.bindings(user_term)
+    | None => Info.pat_bindings(info)
     }
   | InfoTPat({ user_term, _ }) =>
     switch (TPat.alias_head(user_term)) {

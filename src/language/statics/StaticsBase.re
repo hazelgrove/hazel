@@ -55,7 +55,7 @@ module Map = {
 
   let bound_in = (m: t, id: Id.t): Binding.s =>
     switch (lookup(id, m)) {
-    | Some(InfoPat({ user_term, _ })) => Pat.bindings(user_term)
+    | Some(InfoPat(info)) => Info.pat_bindings(info)
     | _ => []
     };
 
@@ -318,7 +318,9 @@ module Map = {
     switch (own_binding_site_of(m, ci)) {
     | Some(_) as b => b
     | None =>
-      switch (ci) {
+      /* A variable lifted into an inferred singleton tuple still names its
+         written binding site, as get_binding_site resolves uses through it. */
+      switch (Info.pre_labeled_info(ci)) {
       | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
       | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
       | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })

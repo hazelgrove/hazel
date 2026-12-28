@@ -6362,6 +6362,37 @@ let justified =
           changed_uses(~written, Lazy.force(after), before, site),
         )
     );
+  let lifted_pat = (m, id) =>
+    switch ((Statics.Map.lookup(id, m): option(Info.t))) {
+    | Some(
+        InfoPat({ label_inference: Some(SingletonLabelInference(_)), _ }),
+      ) =>
+      true
+    | Some(
+        InfoPat({
+          label_inference: Some(MultiLabelInference(_)) | None,
+          _,
+        }) |
+        InfoExp(_) |
+        InfoTyp(_) |
+        InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        InfoLabel(_) |
+        InfoDrv(_) |
+        Secondary(_),
+      )
+    | None => false
+    };
+  let label_changed = () =>
+    List.exists(written, ~f=id =>
+      !
+        Bool.equal(
+          lifted_pat(before, id),
+          lifted_pat(Lazy.force(after), id),
+        )
+    );
   let cause = msg => {
     let says = why =>
       String.equal(
@@ -6378,6 +6409,8 @@ let justified =
     || says("a label on a value of unknown type may refer to this member.")
     && in_module(before, site, (is_type, _) => !is_type)
     && hidden_label(before, old, by)
+    || says("a parameter would match a different label.")
+    && label_changed()
     || says(Printf.sprintf("a use would refer to another \"%s\".", by))
     && captured()
     || says("a use of it would no longer be in its scope.")
@@ -6661,8 +6694,83 @@ let rename_keeps_meaning = command => {
       command
         ? Test_Editing.perform_one(Rename(Some(site), by), z)
         : run_agent_action_on(z, Update(Pattern, path, pattern));
+    if (command) {
+      let written = Id.Set.of_list(Segment.IDs.all(Zipper.zip(z)));
+      List.iter(Id.Set.to_list(written), ~f=uid =>
+        switch (
+          Option.bind(
+            Statics.Map.lookup(uid, before),
+            ~f=Statics.Map.binding_site_of(before),
+          )
+        ) {
+        | Some(target_site) when !Id.Set.mem(written, target_site) =>
+          ignore(
+            fail(
+              "binding site outside editor",
+              Id.to_string(uid),
+              Id.to_string(target_site),
+            ),
+          )
+        | Some(_)
+        | None => ()
+        }
+      );
+    };
     let proposal = proposed(~before, ~site, ~old, ~by, z);
-    switch (edit(z, path, by, replace_word(~old, ~by, pattern))) {
+    let outcome = edit(z, path, by, replace_word(~old, ~by, pattern));
+    if (command) {
+      let written = Id.Set.of_list(Segment.IDs.all(Zipper.zip(z)));
+      let uses =
+        Statics.Map.ids_referencing_binding(before, site)
+        |> Id.Set.to_list
+        |> List.filter(~f=u => !Id.equal(u, site) && Id.Set.mem(written, u));
+      List.iter(
+        uses,
+        ~f=use_id => {
+          let from_use =
+            Test_Editing.perform_one(Rename(Some(use_id), by), z);
+          switch (outcome, from_use) {
+          | (Ok(a), Ok(b))
+              when String.equal(render_zipper(a), render_zipper(b)) =>
+            ()
+          | (Error(e1), Error(e2)) when Action.Failure.equal(e1, e2) => ()
+          | (Ok(a), Ok(b)) =>
+            ignore(
+              fail(
+                "rename from use differs",
+                render_zipper(a),
+                render_zipper(b),
+              ),
+            )
+          | (Error(e1), Error(e2)) =>
+            ignore(
+              fail(
+                "refusal from use differs",
+                Action.Failure.show(e1),
+                Action.Failure.show(e2),
+              ),
+            )
+          | (Ok(a), Error(e)) =>
+            ignore(
+              fail(
+                "rename from use refused",
+                render_zipper(a),
+                Action.Failure.show(e),
+              ),
+            )
+          | (Error(e), Ok(b)) =>
+            ignore(
+              fail(
+                "rename from use accepted",
+                Action.Failure.show(e),
+                render_zipper(b),
+              ),
+            )
+          };
+        },
+      );
+    };
+    switch (outcome) {
     | Error(e) =>
       if (!justified(~command, ~before, ~site, ~old, ~by, proposal, e)) {
         fail(

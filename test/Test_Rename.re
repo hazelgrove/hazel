@@ -26,6 +26,12 @@ let renames = (~name, init, new_name, expected) =>
 let choose_name = "Choose a name defined in this editor.";
 let unknown_carrier = {|Not renaming "x" to "z": a label on a value of unknown type may refer to this member.|};
 let member_collision = {|Not renaming "x" to "y": the module has another member "y".|};
+let changed_label = (old, by) =>
+  Printf.sprintf(
+    {|Not renaming "%s" to "%s": a parameter would match a different label.|},
+    old,
+    by,
+  );
 
 let refuses = (~name, ~reason, init, new_name) =>
   test_case(name, `Quick, () =>
@@ -716,6 +722,111 @@ let tests = (
       "type T = +N in case (a=N) | ¦N => 1 end",
       "M",
       "type T = +M in case (a=M) | ¦M => 1 end",
+    ),
+    refuses(
+      ~name="lifted parameter from the binder",
+      ~reason=changed_label("x", "y"),
+      "let f : (x=Int) -> Int = fun ¦x -> x in f(1)",
+      "y",
+    ),
+    refuses(
+      ~name="lifted parameter from a use",
+      ~reason=changed_label("x", "y"),
+      "let f : (x=Int) -> Int = fun x -> ¦x in f(1)",
+      "y",
+    ),
+    refuses(
+      ~name="nested lifted parameter from the binder",
+      ~reason=changed_label("x", "y"),
+      "let f : (x=(x=Int)) -> Int = fun ¦x -> x in f(1)",
+      "y",
+    ),
+    refuses(
+      ~name="nested lifted parameter from a use",
+      ~reason=changed_label("x", "y"),
+      "let f : (x=(x=Int)) -> Int = fun x -> ¦x in f(1)",
+      "y",
+    ),
+    renames(
+      ~name="lifted parameter to the same name from the binder",
+      "let f : (x=Int) -> Int = fun ¦x -> x in f(1)",
+      "x",
+      "let f : (x=Int) -> Int = fun ¦x -> x in f(1)",
+    ),
+    renames(
+      ~name="lifted parameter to the same name from a use",
+      "let f : (x=Int) -> Int = fun x -> ¦x in f(1)",
+      "x",
+      "let f : (x=Int) -> Int = fun x -> ¦x in f(1)",
+    ),
+    refuses(
+      ~name="parameter gaining an inferred label",
+      ~reason=changed_label("y", "x"),
+      "let f : (x=Int) -> Int = fun ¦y -> y in f(1)",
+      "x",
+    ),
+    renames(
+      ~name="parameter keeping no inferred label",
+      "let f : (x=Int) -> Int = fun ¦y -> y in f(1)",
+      "z",
+      "let f : (x=Int) -> Int = fun ¦z -> z in f(1)",
+    ),
+    renames(
+      ~name="parameter with an explicit label",
+      "let f : (x=Int) -> Int = fun (x=¦x) -> x in f(1)",
+      "y",
+      "let f : (x=Int) -> Int = fun (x=¦y) -> y in f(1)",
+    ),
+    test_case("lifted parameter highlights both binder and use", `Quick, () =>
+      List.iter(
+        [
+          "let f : (x=Int) -> Int = fun x -> x in f(1)",
+          "let f : (x=(x=Int)) -> Int = fun x -> x in f(1)",
+        ],
+        ~f=src => {
+          let z = Test_Editing.parse_text(src);
+          let map =
+            CompositionGo.Public.mk_statics_with(
+              ~root=Exp,
+              Language.CoreSettings.on,
+              z,
+            );
+          let tiles =
+            EditingPrelude.find_tiles(
+              t => Tile.has_label(t, ["x"]),
+              Zipper.zip(z),
+            );
+          switch (List.rev(tiles)) {
+          | [use, binder, ..._] =>
+            let binder_info = Util.Id.Map.find_exn(map, binder.id);
+            let use_info = Util.Id.Map.find_exn(map, use.id);
+            check(
+              list(string),
+              src ++ " from binder",
+              [Util.Id.to_string(use.id)],
+              Language.Statics.Map.var_highlight_ids(map, binder_info)
+              |> List.map(~f=Util.Id.to_string),
+            );
+            check(
+              list(string),
+              src ++ " from use",
+              [Util.Id.to_string(binder.id)],
+              Language.Statics.Map.var_highlight_ids(map, use_info)
+              |> List.map(~f=Util.Id.to_string),
+            );
+            check(
+              list(string),
+              src ++ " bound_in",
+              [Util.Id.to_string(binder.id)],
+              Language.Statics.Map.bound_in(map, binder.id)
+              |> List.map(~f=(b: Language.Binding.t) =>
+                   Util.Id.to_string(b.id)
+                 ),
+            );
+          | _ => fail("expected label, binder and use of x in " ++ src)
+          };
+        },
+      )
     ),
   ]
   @ scoped_rename,

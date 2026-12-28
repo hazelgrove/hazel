@@ -592,9 +592,18 @@ let gen_shadowing = (~quick): Gen.t(string) => {
                 in_fun,
                 sp("if %s < 1 then 0 else %s(%s - 1) + %s", y, x, y, in_fun),
               ]);
+            let other =
+              List.find_exn(["x", "y", "z"], ~f=l =>
+                !String.equal(l, x) && !String.equal(l, y)
+              );
+            let* label = oneof_list([y, other]);
             oneof_list([
               (x, sp("fun %s -> %s", y, body)),
               (sp("%s : Int -> Int", x), sp("fun %s -> %s", y, body)),
+              (
+                sp("%s : (%s=Int) -> Int", x, label),
+                sp("fun %s -> %s", y, body),
+              ),
               (sp("%s(%s)", x, y), body),
               (sp("%s(%s : %s): Int", x, y, t), body),
             ]);

@@ -214,3 +214,4 @@ let projector_kind_of: t => option(ProjectorKind.t);
 let get_binding_site: t => option(Util.Id.t);
 let typ_is_constructor_expected: typ => bool;
 let pre_labeled_info: t => t;
+let pat_bindings: pat => Binding.s;
