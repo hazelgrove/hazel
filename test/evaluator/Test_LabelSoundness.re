@@ -1998,7 +1998,8 @@ let primary_infos = (map: Statics.Map.t): list(Info.t) =>
   );
 
 /* The ids of the tuples, tuple patterns, tuple types and arguments of partial
-   applications of a program, in the order they are written, and whether each repeats a label */
+   applications of a program, in the order they are written, and whether each
+   repeats a label */
 let tuples_written = (e: Exp.t): list((Id.t, bool)) => {
   let found = ref([]);
   let find = (id, entries) =>
@@ -2048,8 +2049,9 @@ let tuples_written = (e: Exp.t): list((Id.t, bool)) => {
 
 /* The errors that are not on a label, each as its node's sort and its message.
    A message shows a type as it is written, so no `y=`, the label that is
-   repeated, is kept in it. Left out is that one of the tuples `repeating` a label does not fit a tuple
-   type: there may be no such error, as that on the label says enough. */
+   repeated, is kept in it. Left out is that one of the tuples `repeating` a
+   label does not fit a tuple type: there may be no such error, as that on the
+   label says enough. */
 let errors_beside_labels =
     (~repeating: list(Id.t), map: Statics.Map.t): list(string) => {
   let is_tuple = (info, ty) =>
