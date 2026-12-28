@@ -1295,8 +1295,8 @@ let partition_segment =
  * original shards (fully synthetic); printing deletes the tile and
  * splices its content back out (see ExpToSegment strip pass). The tile
  * id derives deterministically from the first rule tile so reparses are
- * stable across keystrokes. Incomplete rule tiles (missing =>) are not
- * wrapped in v1: wrap detection runs before trailing completion. */
+ * stable across keystrokes. A rule that was missing its => can be
+ * wrapped on the pass after trailing completion. */
 /* Rule-chain nodes anywhere in the partition skel: nodes whose root
  * pieces are complete ["|","=>"] rule tiles. Each yields the index span
  * (leftmost..rightmost, kids included: scrutinee + clauses) to wrap in a
@@ -2375,8 +2375,17 @@ let rec complete_segment =
     let remaining =
       Option.is_some(only_tile)
         ? [] : Segment.incomplete_tiles_deep(completed_seg);
+    /* Finishing a rule (or enclosing its former case in another
+       form) can leave it at the top level. Give it the same case
+       wrapper as a rule that was already complete. Making that
+       wrapper also counts as progress: there can still be a `test`
+       around it waiting for its end. */
+    let has_rules =
+      Option.is_none(only_tile)
+      && (Sort.equal(sort, Exp) || Sort.equal(sort, Any))
+      && List.exists(completed_seg, ~f=Piece.is_case_rule);
     let retry =
-      if (List.is_empty(remaining)) {
+      if (List.is_empty(remaining) && !has_rules) {
         None;
       } else {
         /* Keep the original tiles for projecting later-pass anchors. */
@@ -2389,6 +2398,9 @@ let rec complete_segment =
           );
         List.length(remaining) < List.length(before)
         || !List.is_empty(reopened)
+        || !List.is_empty(wrap_records)
+        && List.count(completed_seg, ~f=Piece.is_case_rule)
+        < List.count(seg, ~f=Piece.is_case_rule)
           ? Some((
               before,
               List.fold(reopened, ~init=completed, ~f=Id.Set.add),

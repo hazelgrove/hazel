@@ -2151,8 +2151,9 @@ let severance_tests = [
   ),
 ];
 
-/* Completion recurses while the incomplete count strictly decreases —
-   no fixed pass ceiling. 30 obligations (the old fuel of 24 left 5). */
+/* Each pass either closes a form, wraps a rule, or reaches a
+   previously unseen opener. There is no fixed pass ceiling.
+   30 obligations (the old fuel of 24 left 5). */
 let depth_tests = [
   test(
     ~name="30 nested openers complete fully",
@@ -2161,6 +2162,37 @@ let depth_tests = [
   ),
 ];
 let depth_count_tests = [
+  test_case(
+    "a completed rule is wrapped even on the last pass",
+    `Quick,
+    () => {
+      let complete =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp);
+      List.iter(
+        [
+          "if a case b | x",
+          "test if a case b | x",
+          "test if a case b | x => 1",
+        ],
+        ~f=text => {
+          let r = complete(must_parse(text));
+          check(int, text, 0, count_incomplete_deep(r.completed_seg));
+          check(
+            bool,
+            "no rule outside a case",
+            false,
+            List.exists(r.completed_seg, ~f=Piece.is_case_rule),
+          );
+          check(
+            string_testable,
+            "already complete",
+            print_seg(r.completed_seg),
+            print_seg(complete(r.completed_seg).completed_seg),
+          );
+        },
+      );
+    },
+  ),
   /* Slow: completion grows faster than quadratically in this nesting, and
      parsing the prefixes with the typing parser costs more still */
   test_case(
