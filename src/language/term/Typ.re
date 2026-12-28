@@ -4383,7 +4383,11 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
        active. In `rec R -> rec S -> R`, closing R before entering S
        would keep reopening the two forever to look for a tuple. */
     | (None, Recursive)
-        when !is_type || List.mem(free_vars(ty), own, ~equal=TyVar.equal) =>
+        when
+          !is_type
+          || List.exists(forms.within, ~f=opened =>
+               List.mem(free_vars(ty), opened.own, ~equal=TyVar.equal)
+             ) =>
       switch (find(ty)) {
       /* A loop within this type needs no entry. It remains the type
          of the field, just as `rec S -> S` does when written alone. */

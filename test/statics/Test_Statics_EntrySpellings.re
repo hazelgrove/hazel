@@ -56,11 +56,14 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
   let field = t => Entry(t, E.label(index));
   let def = E.definition(graph);
   /* Write every edge of the graph under a binder, or select it from
-     another recursive type. This changes the way into the next entry
-     even when the graph is circular and no witness can be supplied. */
+     another recursive type and then enter a binder. This changes the
+     way into the next entry even on a circle without a witness. */
   let through = t =>
     Entry(
-      Rec("Via", Record([("item", t), ("tail", List(Var("Via")))])),
+      Rec(
+        "Via",
+        Record([("item", Rec("U", t)), ("tail", List(Var("Via")))]),
+      ),
       "item",
     );
   let alias =
