@@ -3548,8 +3548,6 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["type t = {let", " x : Int} in a"], [2, 1]),
   /* A letter typed into `()`, with another `)` after it. */
   entered_case(["(i", "n (x", ") a)"], [3, 2, 1]),
-  /* A number goes on over dots, and a name over `^`, in a file too (2888/F71). */
-  entered_case(~speed=`Quick, ["1.2", ".3"], [1, 2]),
   /* What the fast parser reads otherwise. */
   entered_case(~entry=Pasted, ["of_alfa_exp ", "a end"], [2, 1]),
   /* And a word that is a derivation's keyword. */
@@ -3670,6 +3668,25 @@ let reads_as_typed = text => {
   && check("pasted", enter(Pasted, Zipper.init(), text));
 };
 
+/* Whether the decoration is on the number, beside it, or around the whole
+   expression, it must not hide a token boundary from the file reader. Each
+   number is one token: typing groups the pieces of a projection (`_.1`) in a
+   probe, a file has its parentheses already (Segment.probe_argument). */
+let decorated_numbers = {
+  open QCheck.Gen;
+  let* number = oneof_list(["1.2.3", "1..2", "1.2.a", "1_.1", "1.2"]);
+  let* trigger = oneof_list(["^^probe", "^^statics", "^^fold"]);
+  let* n = int_range(2, 5);
+  let* at = int_bound(n - 1);
+  let* decorated = int_bound(n);
+  let+ (l, r) = oneof_list([("(", ")"), ("[", "]")]);
+  let wrap = (i, text) =>
+    i == decorated ? trigger ++ "(" ++ text ++ ")" : text;
+  let entries =
+    List.init(n, ~f=i => wrap(i, i == at ? number : Int.to_string(i)));
+  wrap(n, l ++ String.concat(~sep=", ", entries) ++ r);
+};
+
 let annotated_child = {
   open QCheck.Gen;
   let* term = oneof_list(["1", "a", "f()", "^^slider(2)", string_over_lines]);
@@ -3703,13 +3720,10 @@ let every_operator_after_a_type =
     () => {
       let operators =
         List.filter_map(Form.forms, ~f=((_, { label, mold, _ }: Form.def)) =>
-          switch (label, mold.nibs) {
-          | (
-              [token],
-              ({ shape: Concave(_), _ }, { shape: Concave(_), _ }),
-            ) =>
-            Some(token)
-          | _ => None
+          switch (label) {
+          | [token] => Mold.is_infix_op(mold) ? Some(token) : None
+          | []
+          | [_, _, ..._] => None
           }
         )
         |> List.dedup_and_sort(~compare=String.compare);
@@ -5399,6 +5413,24 @@ let tests = [
     )
     @ [
       Alcotest.test_case(
+        "a late token needing recovery keeps a probe in an earlier piece",
+        `Quick,
+        () => {
+          let text =
+            "let first = ^^probe(4) in "
+            ++ EditorWork.let_chain(20)
+            ++ " + 1.2.3";
+          let z = load_probe(text);
+          Alcotest.(check(bool))("probe", true, has_one_probe(z));
+          Alcotest.(check(string))("file", text, MarkerParse.to_text(z));
+          Alcotest.(check(bool))(
+            "tokens and term",
+            true,
+            reads_as_typed(text),
+          );
+        },
+      ),
+      Alcotest.test_case(
         "a probe stays on an annotated fold",
         `Quick,
         () => {
@@ -5994,6 +6026,22 @@ let tests = [
             );
           },
         )
+      )
+    @ List.map(["1.2.3", "(1.2.3, ^^probe(4))", "^^fold(1.2.3)"], ~f=text =>
+        Alcotest.test_case("load and paste " ++ text, `Quick, () =>
+          Alcotest.(check(bool))(
+            "reads as typed",
+            true,
+            reads_as_typed(text),
+          )
+        )
+      )
+    @ QuickAndSlow.law(
+        ~quick=6,
+        ~count=120,
+        "a decoration anywhere preserves the tokens on load and paste",
+        QCheck.make(~print=Fn.id, decorated_numbers),
+        reads_as_typed,
       )
     @ [every_operator_after_a_type]
     @ in_any_order
