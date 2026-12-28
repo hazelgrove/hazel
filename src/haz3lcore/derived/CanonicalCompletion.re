@@ -2641,7 +2641,11 @@ and complete_segment_deep =
       seg: Segment.t,
     )
     : completion_result => {
-  let seg = Segment.take_back(~sort, seg);
+  /* Reclaiming an equals can move a pattern into a value slot.
+     Only the pieces before that move are known to be settled. */
+  let taken = Segment.take_back(~sort, seg);
+  let seg =
+    phys_equal(taken, seg) ? seg : Segment.settle(~was=seg, taken, sort);
   let seg = recover_heads(~sort, seg);
   /* each child on the line of its tile, at [level]; a member list at its
      module's member level */

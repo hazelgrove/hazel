@@ -2009,6 +2009,21 @@ let exposed_rule = () =>
     )
   );
 
+/* Reclaiming a binding's equals gives its value an expression
+   slot, even when only a sibling still needs a delimiter. */
+let reclaimed_equal = () =>
+  List.iter([(Sort.Mod, ""), (Exp, " in 0")], ~f=((root, tail)) =>
+    exact_preview(
+      ~root,
+      ~edit=(
+        (0, 19),
+        List.init(4, ~f=_ => Action.Destruct(Local(Right, ByChar))),
+      ),
+      "module M={case 1|1=>let y=1 in 1 end;(}" ++ tail,
+      "module M={case 1|1=>let y=1 in 1 end;(?)}" ++ tail,
+    )
+  );
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -2080,6 +2095,11 @@ let tests = (
       "a prefix closes the case before its rule",
       `Quick,
       exposed_rule,
+    ),
+    test_case(
+      "reclaiming an equals also changes its child sort",
+      `Quick,
+      reclaimed_equal,
     ),
   ],
 );
