@@ -424,7 +424,7 @@ let rec sides = (piece: Any.t): sides => {
     | Cons(_, r, _) => ending(Exp(r), infix(Precedence.cons))
     | ListConcat(_, r, _) => ending(Exp(r), infix(Precedence.concat))
     | TupleExtension(_, r) => ending(Exp(r), infix(Precedence.plus))
-    | Dot(_) => infix(Precedence.dot)
+    | Dot(_, l) => before_field(Precedence.dot, l)
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Seq(_, r) => ending(Exp(r), infix(Precedence.semi))
     | Ap(Reverse, r, _) => ending(Exp(r), infix(Precedence.eqs))
@@ -504,7 +504,7 @@ let rec sides = (piece: Any.t): sides => {
     }
   | Typ(t) =>
     switch (t.term) {
-    | ProdProjection(_) => infix(Precedence.type_dot)
+    | ProdProjection(_, l) => before_field(Precedence.type_dot, l)
     | ProdExtension(_, t) => before_type(Precedence.ap, t)
     | Prod([]) => closed
     | Prod([_]) => infix(Precedence.lab)
@@ -576,6 +576,14 @@ and before_type = (operator: Precedence.t, t: Typ.t): sides => {
         incr(types_searched);
         looser(Some(operator), sides(Typ(t)).open_at(Right));
       },
+}
+/* So can the hole in place of a field: `(x.a !!! -1)(y)`. */
+and before_field = (operator: Precedence.t, l: Label.t): sides => {
+  ...closed,
+  open_at:
+    fun
+    | Left => Some(operator)
+    | Right => looser(Some(operator), sides(Label(l)).open_at(Right)),
 }
 /* On either side a hole's outer piece may leave a looser operator open than its
    own: a prefix form takes in what comes after, a postfix form what comes
@@ -2392,13 +2400,9 @@ and parenthesize_label =
             let edges = sides(kid);
             let open_at = edges.open_at;
             switch (open_at(Left), open_at(Right), kid) {
-            /* Keep a negative literal's minus inside the field. */
-            | (
-                None,
-                Some(_),
-                Exp({ term: Atom(_), _ }) | Pat({ term: Atom(_), _ }),
-              )
-                when beside != Precedence.lab => [
+            /* After a dot a prefix form takes in all that follows the field:
+               `x.fun y -> y; z`. */
+            | (None, Some(_), _) when beside != Precedence.lab => [
                 enclose(kid),
               ]
             | (

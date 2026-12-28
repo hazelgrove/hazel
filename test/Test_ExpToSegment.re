@@ -4588,6 +4588,39 @@ let hole_operator_tests = (
     reads_back_test("1: -2", "1:? - 2"),
     reads_back_test("x.a !!! -1", "x.a !!! -1"),
     reads_back_test("x.a !: -1", "x.a !: -1"),
+    test_case("What follows a field is not read into it", `Quick, () =>
+      List.iter(
+        [
+          ("x.(1)", "x. (1)"),
+          ("x.(true)", "x. (true)"),
+          ("x.(1.0)", "x. (1.0)"),
+          ("x.(())", "x. (())"),
+          ("x.(fun y -> y); z", "x. (fun y -> y); z"),
+          ("x.(fun y -> y)(2)", "x. (fun y -> y)(2)"),
+          ("M.(if true then 1 else 2) + 3", "M. (if true then 1 else 2) + 3"),
+          ("(x.(let y = 1 in y), z)", "(x. (let y = 1 in y), z)"),
+          ("(_.(type t = Void in x), _)", "(_ . (type t = Void in x), _)"),
+          ("1 : T.(rec t -> t) -> Int", "1:T. (rec t -> t) -> Int"),
+          /* an operator that binds as tightly as the dot */
+          ("(x.a !!! -1)(y)", "(x.a !!! -1)(y)"),
+          ("(x.a !!! fun y -> y); z", "(x.a !!! fun y -> y); z"),
+        ],
+        ~f=((source, expected)) => {
+          let read = text =>
+            Option.value_exn(Parser.to_term(text, ~root=Exp));
+          let term = read(source);
+          let printed =
+            Test_Menhir.strip_wrap(term) |> exp_to_segment |> print_seg;
+          check(string, "printed", expected, printed);
+          check(
+            bool,
+            "read back",
+            true,
+            Printed.equal.exp(term, read(printed)),
+          );
+        },
+      )
+    ),
     reads_back_test("1 : (A(Int) * Int)", "1:(A(Int) * Int)"),
     reads_back_test("1 !: x", "1 !: x"),
     reads_back_test("(f @< a > = x)", "((f @< a >)=x)"),
