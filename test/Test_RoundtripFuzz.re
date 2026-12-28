@@ -1500,8 +1500,8 @@ let rec has_signature = (seg: Segment.t): bool =>
 
 /* The laws of UnfinishedPrints: the properties are there, the programs here. */
 module Unfinished = {
-  /* Those of [Written], but no projection: where code is read as a name, its `.`
-     goes to what stands before (known_changes). */
+  /* Leave projections out of arbitrary name positions. Draw them in
+     expression bodies below (lacks_arrow). */
   let atoms = (sort: Sort.t): array(string) =>
     Array.filter(Written.atoms(sort), ~f=atom =>
       !(Sort.equal(sort, Exp) && String.is_prefix(atom, ~prefix="x."))
@@ -1573,6 +1573,33 @@ module Unfinished = {
     first ++ String.concat(below);
   };
 
+  /* Without an arrow, an unclosed form can still be the body. Draw its
+     first delimiter and its expression, including projections, on the
+     same line as the pattern or below it. */
+  let lacks_arrow = {
+    open QCheck.Gen;
+    let* pattern = oneof_array(Written.atoms(Pat));
+    let* inside = oneof_array(Written.atoms(Exp));
+    let* opener =
+      Written.closed(Exp)
+      |> Array.filter_map(
+           ~f=
+             fun
+             | ([first, _], [Sort.Exp]) => Some(first)
+             | _ => None,
+         )
+      |> oneof_array;
+    let* subject = oneof_array(Written.atoms(Exp));
+    let* (start, finish) =
+      oneof_list([
+        ("fun", ""),
+        ("case |", " end"),
+        ("case " ++ subject ++ " |", " end"),
+      ]);
+    let+ gap = oneof_weighted([(3, return(" ")), (1, line_break)]);
+    start ++ " " ++ pattern ++ gap ++ opener ++ " " ++ inside ++ finish;
+  };
+
   /* An operator below an unclosed list, which it takes for its operand. */
   let operator_below = {
     open QCheck.Gen;
@@ -1603,7 +1630,15 @@ module Unfinished = {
       let+ below = String.contains(above, '{') ? closer([" )", " ]"]) : any;
       above ++ n ++ below;
     };
-    oneof_weighted([(1, any), (3, two)]);
+    /* The opener can belong in a definition that follows another form. */
+    let definition = {
+      let* first = operand(Exp, 0);
+      let* n = line_break;
+      let* value = operand(Exp, 0);
+      let+ body = closer([" )", " ]"]);
+      "( " ++ first ++ " )" ++ n ++ "let t = " ++ value ++ " in\n" ++ body;
+    };
+    oneof_weighted([(1, any), (3, two), (1, definition)]);
   };
 
   /* KNOWN FAULT, excused in the laws: where a type's name belongs, code prints
@@ -1630,7 +1665,7 @@ module Unfinished = {
     found^;
   };
 
-  let law = (name, ~quick, ~count, ~settles, programs) => {
+  let law = (name, ~quick, ~count, programs) => {
     let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
     let signature = QuickAndSlow.aim("excused for a signature");
     let code_for_name = QuickAndSlow.aim("for code as a type's name");
@@ -1652,7 +1687,7 @@ module Unfinished = {
           true;
         } else {
           QuickAndSlow.reach(compared);
-          switch (UnfinishedPrints.broken(~settles, typed)) {
+          switch (UnfinishedPrints.broken(typed)) {
           | None => true
           | Some((property, printed)) =>
             QCheck.Test.fail_reportf(
@@ -1697,11 +1732,6 @@ module Unfinished = {
       ("reads_back", "{ let x = (fun ? -> ? (1 \n2"),
     ),
     (
-      "a projection where a type's name belongs",
-      "typfun x.a, ) let",
-      ("reads_back", "typfun x\n\n .\na, ?)  let"),
-    ),
-    (
       "a line after an `=` in an unclosed pattern",
       "let (w =\n1 in 2",
       ("reads_back", "let (w= 1 in 2"),
@@ -1722,24 +1752,9 @@ module Unfinished = {
       ("reads_back", "module M = [2 - x  x)"),
     ),
     (
-      "a projection in a list after a rule that lacks its arrow",
-      "case | A [ x.a end",
-      ("reads_back", "case ? | A \n[x.a end"),
-    ),
-    (
       "a closer below an unclosed list, in a test",
       "test [\n\n)",
       ("reads_back", "test [\n\n)"),
-    ),
-    (
-      "a closer after an operator without operand",
-      "type ! ) (",
-      ("reads_back", "type\n!\n)("),
-    ),
-    (
-      "a list right after a stray bracket",
-      "type = ] [ 1",
-      ("reads_back", "type ? =] \n[1"),
     ),
     (
       "an `=` on the line between two closers",
@@ -1751,16 +1766,6 @@ module Unfinished = {
       "+ type ) in",
       ("reads_back", "? + (type) in ?)"),
     ),
-    (
-      "an unclosed type argument that a closer follows",
-      "@< 1 ) module",
-      ("reads_back", "? @<\n1\n)  module"),
-    ),
-    (
-      "a definition on a line below a finished form",
-      "( x )\n\nlet t = 1 in\nx )",
-      ("stays", "(x)  let t = 1 in\nx)"),
-    ),
   ];
 
   let tests =
@@ -1768,23 +1773,24 @@ module Unfinished = {
       "an unfinished program prints as itself",
       ~quick=4,
       ~count=400,
-      ~settles=true,
       lacks_end,
     )
+    @ law(
+        "so does a rule or function without its arrow",
+        ~quick=4,
+        ~count=80,
+        lacks_arrow,
+      )
     @ law(
         "so does one with an operator below it",
         ~quick=2,
         ~count=24,
-        ~settles=true,
         operator_below,
       )
-    /* It may not settle at once: a line that starts with a definition is
-       printed after the one above, and a closer below then takes both. */
     @ law(
         "so does one with a closing bracket that lacks its opening one",
         ~quick=4,
         ~count=400,
-        ~settles=false,
         lacks_start,
       )
     @ List.map(known_changes, ~f=((name, typed, broken)) =>

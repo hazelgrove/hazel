@@ -5180,18 +5180,23 @@ let has_pieces = (any: Any.t): bool => {
   count^ > 1;
 };
 
-/* The holes someone wrote. Any other is implied by the text around it, even
-   where the settings print it as a `?` too. */
-let collect_written_holes = (any: Any.t): Id.Set.t => {
-  let acc = ref(Id.Set.empty);
+/* An explicit hole and a line break before an operand can both decide
+   where a missing delimiter belongs, even under AutoFormat. */
+let written_layout = (any: Any.t) => {
+  let holes = ref(Id.Set.empty);
+  let starts = ref(Id.Set.empty);
   iter_annotations(
-    ann =>
+    ann => {
       if (Option.is_some(hole_lexeme(ann))) {
-        List.iter(ann.ids, ~f=id => acc := Id.Set.add(acc^, id));
-      },
+        List.iter(ann.ids, ~f=id => holes := Id.Set.add(holes^, id));
+      };
+      if (List.exists(fst(ann.secondary), ~f=is_linebreak)) {
+        List.iter(ann.ids, ~f=id => starts := Id.Set.add(starts^, id));
+      };
+    },
     any,
   );
-  acc^;
+  (holes^, starts^);
 };
 
 let collect_ids = (any: Any.t): Id.Set.t => {
@@ -5373,6 +5378,7 @@ let rec strip_synthesized_shards =
           ~secondary: Settings.secondary_handling,
           ~written: option(Id.Set.t),
           ~written_holes: Id.Set.t,
+          ~line_starts: Id.Set.t,
           masks: Id.Map.t(IdTagged.IdTag.incomplete_mask),
           seg: Segment.t,
         )
@@ -5483,9 +5489,47 @@ let rec strip_synthesized_shards =
       : List.init(blank ? 2 : 1, ~f=_ =>
           Piece.Secondary(mk_newline(Id.mk()))
         );
+  let is_added = (t: Tile.t): bool =>
+    Poly.equal(t.form, Compound(Parens))
+    && Option.exists(written, ~f=written => !Id.Set.mem(written, t.id));
+  let can_be_item = (acc: Segment.t): bool =>
+    switch (List.find(acc, ~f=p => !Piece.is_secondary(p))) {
+    | None => true
+    | Some(Tile(t)) => Tile.is_semi(t)
+    | Some(Grout(_) | Projector(_) | Secondary(_)) => false
+    };
+  /* Whether a piece, once the delimiters that its term lacks are out, lacks its
+     first or last one, or leaves such a piece outside of those that it has.
+     [is_item]: it stands where an item of a module can (see is_unclosed). */
+  let rec lacks_end = (~is_item: bool, p: Piece.t): bool =>
+    switch (p) {
+    | Tile(t) =>
+      let any_lacks_end =
+        List.exists(~f=List.exists(~f=lacks_end(~is_item)));
+      switch (Id.Map.find(masks, t.id)) {
+      | None => is_added(t) && any_lacks_end(t.children)
+      | Some({ present: [], _ }) => any_lacks_end(t.children)
+      | Some({ present: [first, ..._] as shards, _ }) =>
+        let t = {
+          ...t,
+          shards,
+        };
+        first > 0
+        || (is_item ? is_unclosed(t) : !Tile.has_end(Right, t))
+        || any_lacks_end(List.drop(t.children, List.last_exn(shards)));
+      };
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  let starts_line = seg =>
+    Segment.next_content(~skip=Segment.skip_secondary_and_grout, seg, 0)
+    |> Option.exists(~f=((_, p)) => Id.Set.mem(line_starts, Piece.id(p)));
+  let can_clip = t =>
+    CanonicalCompletion.clippable_sort(snd(Tile.nibs(t)).sort);
   /* What follows a form whose last delimiter is missing: the form's last
      operand, if it takes one there, or else another piece of the hole that
-     the form is in. Either starts the next line, or it would be read before
+     the form is in. Usually it starts the next line, or it would be read before
      that delimiter: `if true` and `1` below it is an `else`, `if true 1` a
      `then`. */
   let after_missing_end =
@@ -5523,6 +5567,24 @@ let rec strip_synthesized_shards =
     | _ when is_exact || has_prefix => (acc, rest)
     /* the space before the next delimiter around the form: `debug (x in 1` */
     | [] => (acc, rest)
+    /* The reader can end a pattern or type at a change of sort. Keep an
+       unfinished operand on its original line so completion sees the whole
+       run together, as in `fun A [x.a`. With several delimiters still to
+       place after an operand, a break distinguishes their slots. */
+    | [_, ..._]
+        when
+          can_clip(form)
+          && (
+            !ends_in_operand(acc)
+            || takes_operand
+            && Tile.r_shard(form)
+            + 2 == Tile.arity(form)
+          )
+          && !starts_line(next)
+          && List.exists(next, ~f=lacks_end(~is_item=false)) => (
+        acc,
+        without_line_break(rest),
+      )
     | [_, ..._] when takes_operand =>
       on_next_line(~blank=goes_on(next), next)
     | [Grout({ shape: Concave, _ }) as g, ...rest] => (
@@ -5552,39 +5614,6 @@ let rec strip_synthesized_shards =
       )
     };
   };
-  let is_added = (t: Tile.t): bool =>
-    Poly.equal(t.form, Compound(Parens))
-    && Option.exists(written, ~f=written => !Id.Set.mem(written, t.id));
-  let can_be_item = (acc: Segment.t): bool =>
-    switch (List.find(acc, ~f=p => !Piece.is_secondary(p))) {
-    | None => true
-    | Some(Tile(t)) => Tile.is_semi(t)
-    | Some(Grout(_) | Projector(_) | Secondary(_)) => false
-    };
-  /* Whether a piece, once the delimiters that its term lacks are out, lacks its
-     first or last one, or leaves such a piece outside of those that it has.
-     [is_item]: it stands where an item of a module can (see is_unclosed). */
-  let rec lacks_end = (~is_item: bool, p: Piece.t): bool =>
-    switch (p) {
-    | Tile(t) =>
-      let any_lacks_end =
-        List.exists(~f=List.exists(~f=lacks_end(~is_item)));
-      switch (Id.Map.find(masks, t.id)) {
-      | None => is_added(t) && any_lacks_end(t.children)
-      | Some({ present: [], _ }) => any_lacks_end(t.children)
-      | Some({ present: [first, ..._] as shards, _ }) =>
-        let t = {
-          ...t,
-          shards,
-        };
-        first > 0
-        || (is_item ? is_unclosed(t) : !Tile.has_end(Right, t))
-        || any_lacks_end(List.drop(t.children, List.last_exn(shards)));
-      };
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
   let rec go = (acc: Segment.t, seg: Segment.t): Segment.t =>
     switch (seg) {
     | [] => List.rev(acc)
@@ -5609,6 +5638,7 @@ let rec strip_synthesized_shards =
                 ~secondary,
                 ~written,
                 ~written_holes,
+                ~line_starts,
                 masks,
                 child,
               ),
@@ -5778,12 +5808,35 @@ let rec strip_synthesized_shards =
                operand or function: x) and y) on successive lines. A line that
                starts with the closer goes on with an unfinished form above. */
             let above = List.drop_while(acc, ~f=Piece.is_secondary);
-            let blank =
-              switch (Segment.incomplete_tiles(last_line(above))) {
-              | [] => false
-              | unfinished => goes_on(unfinished, emitted)
-              };
-            List.rev_append(emitted, newlines(~blank, ()) @ above);
+            let unfinished = Segment.incomplete_tiles(last_line(above));
+            let on_next_line = above => {
+              let blank =
+                !List.is_empty(unfinished) && goes_on(unfinished, emitted);
+              List.rev_append(emitted, newlines(~blank, ()) @ above);
+            };
+            switch (above) {
+            /* A definition at the start of a line keeps a closer below
+               from taking what came before it (CanonicalCompletion). */
+            | [prefix, ...earlier] when is_compound_prefix(prefix) =>
+              let earlier = List.drop_while(earlier, ~f=Piece.is_secondary);
+              let earlier =
+                List.exists(earlier, ~f=p =>
+                  !Segment.skip_secondary_and_grout(p)
+                )
+                  ? newlines(~blank=false, ()) @ earlier : earlier;
+              on_next_line([prefix, ...earlier]);
+            /* A pending operator or a junction at the end of a type
+               already bounds the span of the closer. */
+            | [Tile(last), ..._]
+                when Tile.is_complete(last) && !ends_in_operand(above) =>
+              append_spaced(~secondary, above, emitted)
+            | [Tile(_), Grout({ shape: Concave, _ }), ..._]
+                when
+                  List.is_empty(before)
+                  && List.exists(unfinished, ~f=can_clip) =>
+              append_spaced(~secondary, above, emitted)
+            | _ => on_next_line(above)
+            };
           } else {
             append_spaced(~secondary, acc, emitted);
           };
@@ -5861,11 +5914,13 @@ let finish =
       seg;
     } else {
       let written = Option.map(written, ~f=collect_ids);
+      let (written_holes, line_starts) = written_layout(any);
       let seg =
         strip_synthesized_shards(
           ~secondary=settings.secondary,
           ~written,
-          ~written_holes=collect_written_holes(any),
+          ~written_holes,
+          ~line_starts,
           masks,
           seg,
         );
