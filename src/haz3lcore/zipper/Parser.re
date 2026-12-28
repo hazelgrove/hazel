@@ -518,11 +518,14 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
 let try_segment_paste =
     (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
   let* (cached, seg) = segment_cache^;
-  /* The editor can have stripped indentation from the copy. The text
-     arriving at Paste, including its leading spaces, is final. */
+  /* Paste reindents the lines after each new line break. The first
+     line goes at the caret, so its leading spaces must match exactly. */
   let matches =
     String.equal(cached, clipboard)
-    || String.equal(prepare_clipboard(z, cached), clipboard);
+    || Option.exists(String.index(cached, '\n'), ~f=n =>
+         String.is_prefix(clipboard, ~prefix=String.prefix(cached, n))
+         && String.equal(prepare_clipboard(z, cached), clipboard)
+       );
   if (!matches || !can_splice_paste(clipboard, z, ~root)) {
     None;
   } else {

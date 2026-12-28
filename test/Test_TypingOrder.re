@@ -5064,17 +5064,22 @@ let tests = [
             ~finally=() => Parser.segment_cache := cache,
             ~f=
               () => {
-                let before = enter(Typed, Zipper.init(), "x");
-                Parser.set_segment_cache(
-                  Parser.to_segment("y", ~root=Exp),
-                  "y",
-                );
-                let pasted = perform(before, Paste(" y"));
-                Alcotest.(check(string))(
-                  "space at the boundary",
-                  "x y",
-                  print(Zipper.unselect_and_zip(pasted)),
-                );
+                let check = (before, cached, text, expected) => {
+                  let before = enter(Typed, Zipper.init(), before);
+                  Parser.set_segment_cache(
+                    Parser.to_segment(cached, ~root=Exp),
+                    cached,
+                  );
+                  let pasted = perform(before, Paste(text));
+                  Alcotest.(check(string))(
+                    "space at the boundary",
+                    expected,
+                    print(Zipper.unselect_and_zip(pasted)),
+                  );
+                };
+                check("x", "y", " y", "x y");
+                check("x + ", " y", "y", "x + y");
+                check("", " y\n  + 1", "y\n+ 1", "y\n+ 1");
               },
           );
         },
