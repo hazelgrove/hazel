@@ -6768,8 +6768,7 @@ and print_argument = arg =>
 and ctr_pretty_print =
   fun
   | ConstructorMap.Variant(ctr, _, None) => ctr
-  | ConstructorMap.Variant(ctr, _, Some(t)) =>
-    ctr ++ print_argument(t)
+  | ConstructorMap.Variant(ctr, _, Some(t)) => ctr ++ print_argument(t)
   | ConstructorMap.BadEntry(_) => "?"
 and paren_pretty_print = typ =>
   if (needs_parens(typ)) {

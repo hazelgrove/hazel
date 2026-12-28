@@ -512,7 +512,12 @@ let type_arguments_test =
 
 let region_tests = [
   test_case("Type messages keep unit arguments and payloads", `Quick, () =>
-    check(string, "both spellings", "A() + B(F(()))", Typ.pretty_print(typ("+ A() + B(F(()))")))
+    check(
+      string,
+      "both spellings",
+      "A() + B(F(()))",
+      Typ.pretty_print(typ("+ A() + B(F(()))")),
+    )
   ),
   test_case("A unit argument shares its application tile", `Quick, () =>
     check(
