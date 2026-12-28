@@ -311,6 +311,7 @@ module Update = {
     let zipper =
       AutoProbePerform.update_tail(
         ~on=tail_probe && settings.dynamics,
+        ~autoprobe_mode,
         ~syntax,
         ~info_map=source,
         zipper,

@@ -201,6 +201,34 @@ let extent = ((e, continuation)) => {
   );
   ids^;
 };
+/* A statement or result has no declaration. Its first written
+   piece names the outermost expression starting there, stopping
+   before the next operand of a sequence. */
+let error_regions = (term_data, term) => {
+  let expressions = ref(Id.Map.empty);
+  let at_expression = (e: Exp.t) =>
+    switch (e.term) {
+    | Seq(_) => ()
+    | _ =>
+      TermData.segment(Exp.rep_id(e), term_data)
+      |> Option.bind(
+           ~f=List.find(~f=p => !Segment.skip_secondary_and_grout(p)),
+         )
+      |> Option.iter(~f=p => {
+           let key = Piece.id(p);
+           if (!Id.Map.mem(expressions^, key)) {
+             expressions := Id.Map.set(expressions^, ~key, ~data=(e, None));
+           };
+         })
+    };
+  let definitions = parsed_items(~term_data, ~at_expression, term);
+  id =>
+    Option.first_some(
+      Id.Map.find(definitions, id),
+      Id.Map.find(expressions^, id),
+    );
+};
+
 let check_errors = (~root, e) => {
   /* All source errors in this program are inside a definition, including
      any in an otherwise unlabelled expression. Include one foreign id. */
@@ -216,7 +244,32 @@ let check_errors = (~root, e) => {
   let paths = EntryPath.update(EntryPath.empty, rows);
   let checked = statics(~root, source);
   let syntax = CachedSyntax.init(~root, Zipper.unzip(source));
-  let regions = Id.Map.map(parsed_items(checked.term), ~f=extent);
+  let region = error_regions(syntax.term_data, checked.term);
+  let regions =
+    List.fold(
+      flatten(rows), ~init=Id.Map.empty, ~f=(regions, entry: Outline.entry) =>
+      switch (region(entry.id)) {
+      | Some(item) => Id.Map.set(regions, ~key=entry.id, ~data=extent(item))
+      | None =>
+        switch (entry.kind, TermData.segment(entry.id, syntax.term_data)) {
+        | (Statement | Result, Some(seg)) =>
+          /* An invalid recovered term need not have an expression.
+             Its written payload still has a parser range. */
+          let ids =
+            List.fold(Segment.IDs.all(seg), ~init=Id.Map.empty, ~f=(set, id) =>
+              Id.Map.set(set, ~key=id, ~data=())
+            );
+          Id.Map.set(regions, ~key=entry.id, ~data=ids);
+        | _ =>
+          QCheck.Test.fail_reportf(
+            "no parsed region for %s of %s in %s",
+            entry.label,
+            show(rows),
+            CorpusUtil.text_of(source),
+          )
+        }
+      }
+    );
   let verify = (expected, ids) => {
     let marks =
       request(
@@ -239,15 +292,12 @@ let check_errors = (~root, e) => {
           n + verify_row(c)
         );
       let expected =
-        Option.value_map(
-          Id.Map.find(regions, entry.id), ~default=folded, ~f=set =>
-          List.count(ids, ~f=Id.Map.mem(set))
-        );
+        List.count(ids, ~f=Id.Map.mem(Id.Map.find_exn(regions, entry.id)));
       if (expected != folded || folded != open_count) {
         QCheck.Test.fail_reportf(
           "%s in %s: parsed %d, folded %d, open %d",
           entry.label,
-          show(rows),
+          show(rows) ++ " of " ++ CorpusUtil.text_of(source),
           expected,
           folded,
           open_count,

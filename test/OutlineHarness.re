@@ -57,10 +57,11 @@ let of_exp = (~root=Sort.Exp, e) => {
    and the outline's lookup of a head in the tile map. The order of
    visiting siblings in map_term is unspecified, so take source order
    from the pieces. */
-let parsed_items = (~term_data=?, term) => {
+let parsed_items = (~term_data=?, ~at_expression=?, term) => {
   let items = ref(Id.Map.empty);
   let add = (key, data) => items := Id.Map.set(items^, ~key, ~data);
   let f_exp = (go, e: Exp.t) => {
+    Option.iter(at_expression, ~f=visit => visit(e));
     switch (e.term) {
     | Let(_, _, body)
     | TyAlias(_, _, body)

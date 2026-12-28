@@ -10,7 +10,7 @@ open Test_Undo;
 type page = {
   mutable model: CrashHandling.Model.t,
   scheduled: Queue.t(Page.Update.t),
-  record: (History.Model.t, Page.Update.t) => unit,
+  record: (History.Model.t, Page.Update.t, History.Model.t) => unit,
   /* the page gets what the worker has posted, and applies nothing yet */
   receive: unit => unit,
 };
@@ -82,6 +82,7 @@ let apply_one = (page: page, action: Page.Update.t) => {
       | Released(key) => key
       | key => key
       },
+      updated.model.model.current,
     );
   };
   page.model =
@@ -139,7 +140,7 @@ let with_page =
       ~transmit=?,
       ~dispatch=?,
       ~order=?,
-      ~record=(_, _) => (),
+      ~record=(_, _, _) => (),
       f,
     ) =>
   Test_SaveLeft.with_clean_store(
@@ -857,6 +858,8 @@ let key_name = (key: CodeEditable.Update.t) =>
   | RenameField(Open(_)) => "open rename"
   | RenameField(Submit(field, name)) =>
     "rename " ++ field.name ++ " to " ++ name
+  | Perform(Probe(Pin(_))) => "pin"
+  | Perform(Probe(StepInto(_))) => "step into"
   | Perform(Project(SampleFocus(_))) => "sample"
   | _ => CodeEditable.Update.show(key)
   };
@@ -876,9 +879,78 @@ let requires_check = (~task, ~first_tab, key: CodeEditable.Update.t) =>
   | _ => false
   };
 
+/* Use the frame the user can point to before a new check starts. */
+let sample_command = (~step, page) => {
+  open Language;
+  let samples = cell(page).editor.editor.syntax.sources.dynamics;
+  let sample =
+    Util.Id.Map.data(samples)
+    |> List.concat
+    |> List.find_exn(~f=(s: Sample.t) => Option.is_some(s.frame));
+  let frame = Option.value_exn(sample.frame);
+  let stack = CallStack.ids_of_stack(sample.call_stack);
+  let call =
+    CallStack.ids_of_stack(Option.value_exn(Sample.call_of(sample)));
+  CodeEditable.Update.Perform(
+    Probe(step ? StepInto(stack, frame) : Pin(call)),
+  );
+};
+
+/* Both actions pin that exact call. Stepping must also leave the
+   call on the last line and land in the definition on the first. */
+let check_call = (key: CodeEditable.Update.t, after: History.Model.t) => {
+  open Haz3lcore;
+  let editor = Page.Update.get_editor(after.current).editor;
+  let z = editor.state.zipper;
+  let pinned = call =>
+    if (!
+          Option.equal(
+            List.equal(Id.equal),
+            Some(call),
+            z.refractors.sample_focus.pinned,
+          )) {
+      fail("did not pin the selected call");
+    };
+  switch (key) {
+  | Perform(Probe(Pin(call))) => pinned(call)
+  | Perform(Probe(StepInto(stack, frame))) =>
+    pinned([frame.id, ...stack]);
+    let point = Zipper.Caret.point(editor.syntax.measured, z);
+    check(int, "jump to definition", 0, point.row);
+  | _ => ()
+  };
+};
+
+/* Force the reference check on this very calculate pass. A refresh
+   after a deferred pass has already let the probes move once. */
+let immediate = (page, action) => {
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  act(page, action);
+  if (Haz3lcore.CachedStatics.outdated(cell(page).editor.statics)) {
+    fail("the reference deferred a check");
+  };
+};
+
+let finished = h =>
+  switch (CellEditor.Update.run(scratchpad_of(h).editor)) {
+  | Finished(_) => true
+  | Unsettled
+  | Stopped => false
+  };
+
 /* Compare each logged input with the immediate page, including its
    program and caret before application. Settings can overtake a wait. */
-let record_input = (~task, ~first_tab, trace, h: History.Model.t, action) => {
+let record_input =
+    (
+      ~task,
+      ~first_tab,
+      ~visible,
+      ~sources,
+      trace,
+      h: History.Model.t,
+      action,
+      after,
+    ) => {
   open Haz3lcore;
   let model = Page.Update.get_editor(h.current);
   let z = model.editor.state.zipper;
@@ -887,6 +959,10 @@ let record_input = (~task, ~first_tab, trace, h: History.Model.t, action) => {
   let remember = name => {
     let z = Zipper.clear_unparsed_buffer(z);
     let source = MakeTerm.semantic_source(z);
+    sources := [Segment.IDs.all(source), ...sources^];
+    if (Poly.equal(WorkerClient.slide_mode^, Slides) && finished(h)) {
+      visible := [List.length(trace^), ...visible^];
+    };
     let measured = Measured.of_segment(source, Id.Map.empty, Id.Map.empty);
     let point = Util.Point.show(Zipper.Caret.point(measured, z));
     let anchor =
@@ -917,6 +993,7 @@ let record_input = (~task, ~first_tab, trace, h: History.Model.t, action) => {
       };
       ignore(check_slide(h, model, ~settled=true));
     };
+    check_call(key, after);
     remember(key_name(key));
   | None =>
     switch (action) {
@@ -928,21 +1005,80 @@ let record_input = (~task, ~first_tab, trace, h: History.Model.t, action) => {
   };
 };
 
-/* Two equal counts do not put probes on the same pieces. Number them
-   by positions in the visible source, independent of the two sets of ids. */
-let probe_positions = (z, probes) => {
+/* Compare a line as drawn. A run looking for a pin can additionally
+   report a call at Id.invalid. Sample.mk_pinned is not a probe and
+   has no line. It must still produce the same focus and bar. */
+let line_reading = (line: Language.Shown.line) => {
+  let sample = (s: Language.Sample.t) => QCheck_Util.show_core_exp(s.value);
+  Printf.sprintf(
+    "%s/%s/%s/%b/%b",
+    String.concat(~sep=",", List.map(line.samples, ~f=sample)),
+    Option.value_map(line.index, ~f=Int.to_string, ~default="-"),
+    Option.value_map(line.goes_to, ~f=sample, ~default="-"),
+    line.has_focus,
+    line.is_reachable,
+  );
+};
+
+/* Compare both the visible probes and the chosen calls by their
+   positions in the source, independent of the two sets of ids. */
+let probe_reading = (~sources, z, probes, shown: Language.Shown.t) => {
   open Haz3lcore;
   let source = Segment.IDs.all(MakeTerm.semantic_source(z));
-  Id.Map.keys(probes)
-  |> List.map(~f=id =>
-       switch (List.findi(source, ~f=(_, piece) => Id.equal(piece, id))) {
-       | Some((i, _)) => i
-       | None => fail("probe outside the program")
-       }
-     )
-  |> List.sort(~compare=Int.compare)
-  |> List.map(~f=Int.to_string)
-  |> String.concat(~sep=",");
+  let position = id =>
+    switch (List.findi(source, ~f=(_, piece) => Id.equal(piece, id))) {
+    | Some((i, _)) => Int.to_string(i)
+    | None =>
+      /* A manual probe survives deletion for undo. It must still
+         name the same earlier piece, and cannot have a sample now. */
+      if (!List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal)
+          || Option.exists(Language.Shown.line(id, shown), ~f=line =>
+               !List.is_empty(line.samples) || Option.is_some(line.goes_to)
+             )) {
+        fail("a live probe or call outside the program");
+      };
+      List.find_mapi_exn(sources, ~f=(ago, pieces) =>
+        List.find_mapi(pieces, ~f=(i, p) =>
+          Id.equal(id, p)
+            ? Some(Printf.sprintf("deleted %d/%d", ago, i)) : None
+        )
+      );
+    };
+  let lines =
+    Id.Map.keys(probes)
+    |> List.map(~f=id => {
+         let draws =
+           Option.value_map(
+             Language.Shown.line(id, shown),
+             ~default="-",
+             ~f=line_reading,
+           );
+         (position(id), draws);
+       })
+    |> List.sort(~compare=Poly.compare)
+    |> List.map(~f=((i, draws)) => i ++ "=" ++ draws)
+    |> String.concat(~sep=" ");
+  let path = ids => List.map(ids, ~f=position) |> String.concat(~sep=",");
+  Option.iter(Language.Shown.line(Id.invalid, shown), ~f=line =>
+    if (!List.is_empty(line.samples)
+        || Option.is_some(line.goes_to)
+        || line.has_focus
+        || line.is_reachable
+        || Option.is_some(line.index)) {
+      fail("a pin appeared as a line");
+    }
+  );
+  let pin = Option.value_map(shown.focus.pinned, ~f=path, ~default="-");
+  let bar = path(Language.CallStack.ids_of_stack(shown.bar));
+  Printf.sprintf(
+    "%s pin %s bar %s at %d/%d, found %b",
+    lines,
+    pin,
+    bar,
+    shown.focus.index,
+    shown.bar_from,
+    shown.has_pinned_call,
+  );
 };
 
 let split_checks = messages =>
@@ -972,42 +1108,292 @@ let before_cut = (cut, m: WorkerServer.ServerMessage.t) =>
   | _ => true
   };
 
-let ordered = ((which, keys, deliveries)) => {
-  let (source, first, command) =
-    switch (which) {
-    | 10 => (
-        signed("let m = (length=1,x=2) in m.l"),
-        "e",
-        CodeEditable.Update.TAB,
-      )
-    | 11 => (
-        signed("offset"),
-        " ",
-        CodeEditable.Update.RenameField(Open(None)),
-      )
-    | 0 => ("let m = (length=1,x=2) in m.l", "e", CodeEditable.Update.TAB)
-    | 1 => (
-        "let xy = 1 in x",
-        "y",
-        Perform(Move(Goal(BindingSiteOfIndicatedVar))),
-      )
-    | 2 => ("let y = 1 in y + ", "2", Perform(Probe(ToggleManual)))
-    | 3 => ("let x = 1 in x + ", "1", Perform(Select(Term(Current))))
-    | 4 => ("let f : Int -> Int = ", "?", Perform(Introduce))
-    | 5 => ("^slide", "r", Perform(Insert(" ")))
-    | 8
-    | 9 => (
-        "let f(x) =\n x + 1 in\nlet y = f(3) + 1 in\ny + ",
-        "2",
-        Perform(Move(Local(Left, ByChar))),
-      )
-    | 6 => ("let f(x) = x + 1 in f(2) + ", "1", Perform(Probe(ToggleAuto)))
-    | _ => (
-        "let x = 1 in x + tru",
-        "e",
-        Perform(Move(Goal(NextProblem(Right)))),
-      )
+/* Each row starts with a program, a key that changes it, and a
+   command. The two sample commands use the frame on the actual page. */
+let command_task = which =>
+  if (which == 12 || which == 13) {
+    (
+      "let f = fun x -> x + 1 in\n^^probe(f(3)) + 4",
+      "1",
+      sample_command(~step=which == 12),
+    );
+  } else {
+    let (source, first, cmd) =
+      switch (which) {
+      | 10 => (
+          signed("let m = (length=1,x=2) in m.l"),
+          "e",
+          CodeEditable.Update.TAB,
+        )
+      | 11 => (
+          signed("offset"),
+          " ",
+          CodeEditable.Update.RenameField(Open(None)),
+        )
+      | 0 => ("let m = (length=1,x=2) in m.l", "e", CodeEditable.Update.TAB)
+      | 1 => (
+          "let xy = 1 in x",
+          "y",
+          Perform(Move(Goal(BindingSiteOfIndicatedVar))),
+        )
+      | 2 => ("let y = 1 in y + ", "2", Perform(Probe(ToggleManual)))
+      | 3 => ("let x = 1 in x + ", "1", Perform(Select(Term(Current))))
+      | 4 => ("let f : Int -> Int = ", "?", Perform(Introduce))
+      | 5 => ("^slide", "r", Perform(Insert(" ")))
+      | 8
+      | 9 => (
+          "let f(x) =\n x + 1 in\nlet y = f(3) + 1 in\ny + ",
+          "2",
+          Perform(Move(Local(Left, ByChar))),
+        )
+      | 6 => (
+          "let f(x) = x + 1 in f(2) + ",
+          "1",
+          Perform(Probe(ToggleAuto)),
+        )
+      | _ => (
+          "let x = 1 in x + tru",
+          "e",
+          Perform(Move(Goal(NextProblem(Right)))),
+        )
+      };
+    (source, first, _ => cmd);
+  };
+
+let begin_row = (~which, ~take: (int, Page.Update.t) => unit, ~drain, page) => {
+  let (source, first, command) = command_task(which);
+  if (which == 9) {
+    take(0, Globals(Set(Dynamics)));
+  };
+  if (which == 8 || which == 9) {
+    take(0, Globals(Set(SetAutoprobe(All))));
+  };
+  take(0, Globals(ActiveEditor(Paste(source))));
+  if (which == 12 || which == 13) {
+    drain(12);
+  };
+  let command = command(page);
+  if (which == 10 || which == 11) {
+    let size = open_members(page);
+    let key = a => Page.Update.Editors(Scratch(Stack(In(size, a))));
+    take(1, key(Perform(Insert(first))));
+    take(2, key(which == 11 ? RenameField(Open(Some(size))) : command));
+    if (which == 11) {
+      drain(12);
+      let field = Option.value_exn(cell(page).editor.rename);
+      check(string, "named member", "size", field.name);
+      take(2, key(RenameField(Submit(field, "count"))));
+      let text = text_of(history(page));
+      if (String.is_substring(text, ~substring="size")
+          || !String.is_substring(text, ~substring="M.count")) {
+        fail("signature link lost in " ++ text);
+      };
     };
+  } else {
+    take(1, insert(first));
+    take(2, Editors(Scratch(CellAction(MainEditor(command)))));
+  };
+};
+
+/* A key to apply after the command, even if its check is still pending. */
+let following_key = (n): Page.Update.t =>
+  switch (n) {
+  | 10 => Editors(Scratch(CellAction(MainEditor(TAB))))
+  | 11 => Globals(ActiveEditor(Move(Goal(BindingSiteOfIndicatedVar))))
+  | 12 => Globals(ActiveEditor(Move(Local(Left, ByChar))))
+  | 13 => Globals(ActiveEditor(Probe(ToggleManual)))
+  | 14 => insert("+")
+  | 15 => Globals(ActiveEditor(Select(Term(Current))))
+  | 16 => undo
+  | 17 => redo
+  | 24 => delete(Left)
+  | 25 => delete(Right)
+  | _ => insert(Int.to_string(n))
+  };
+
+/* Settings take effect immediately, even while a command waits.
+   Replay each switch between the same two inputs. */
+let key_schedule =
+    (~remote, ~visible, ~switches, ~deliveries, ~trace, ~drain, page) => {
+  let toggle = apply => {
+    let enabled = () => history(page).current.globals.settings.core.dynamics;
+    let before = enabled();
+    apply(page, Page.Update.Globals(Set(Dynamics)));
+    check(bool, "evaluation switched", !before, enabled());
+  };
+  let rec replay_switches = () =>
+    switch (Queue.peek(switches)) {
+    | Some((at, ready)) when at == List.length(trace^) =>
+      ignore(Queue.dequeue_exn(switches));
+      if (ready) {
+        drain(12);
+      };
+      toggle(immediate);
+      replay_switches();
+    | _ => ()
+    };
+  let gap = i =>
+    if (Int.bit_and(deliveries, Int.shift_left(1, i)) != 0) {
+      drain(12);
+    };
+  let take = (i, action) =>
+    if (remote) {
+      act(page, action);
+      gap(i);
+    } else {
+      replay_switches();
+      if (List.mem(visible^, List.length(trace^), ~equal=Int.equal)) {
+        drain(12);
+      };
+      immediate(page, action);
+    };
+  let switch_at = i =>
+    if (remote) {
+      Queue.enqueue(
+        switches,
+        (List.length(trace^), finished(history(page))),
+      );
+      toggle(act);
+      gap(i);
+    };
+  (take, switch_at, replay_switches);
+};
+
+/* Submit the remaining keys. Some land between two worker replies. */
+let follow_row =
+    (
+      ~remote,
+      ~keys,
+      ~split,
+      ~deliver_requests,
+      ~take: (int, Page.Update.t) => unit,
+      ~toggle,
+      page,
+    ) => {
+  let slide =
+    switch (history(page).current.editors) {
+    | Scratch({ current, _ }) => current
+    | _ => fail("expected scratch")
+    };
+  List.iteri(
+    keys,
+    ~f=(i, n) => {
+      settle(page);
+      switch (n) {
+      | 18 =>
+        take(i + 3, Editors(Scratch(AddSlide)));
+        take(i + 3, Editors(Scratch(SwitchSlide(slide))));
+      | 19 => toggle(i + 3)
+      | 20
+      | 22
+      | 23 when !remote => take(i + 3, insert("2"))
+      | 21 when !remote => take(i + 3, insert("3"))
+      | 20
+      | 22
+      | 23 =>
+        /* Arrival schedules a refresh. Before the frame applies
+           it, another key is already behind it in Bonsai's FIFO. */
+        deliver_requests();
+        ignore(Test_WorkerServer.Loop.drain());
+        split := n == 22 ? Before_result : n == 23 ? Before_check : Together;
+        page.receive();
+        Queue.enqueue(page.scheduled, insert("2"));
+      | 21 => Queue.enqueue(page.scheduled, insert("3"))
+      | _ => take(i + 3, following_key(n))
+      };
+    },
+  );
+};
+
+let check_member_edit = (~which, ~keys, page) => {
+  if ((which == 10 || which == 11) && List.equal(Int.equal, keys, [14, 16])) {
+    check_open(page);
+  };
+  if (which == 10
+      && List.equal(Int.equal, keys, [14, 16])
+      && !String.is_substring(text_of(history(page)), ~substring="m.length")) {
+    fail("no completion before undo in " ++ text_of(history(page)));
+  };
+};
+
+let click_sample = (~enter, page) => {
+  let samples = cell(page).editor.editor.syntax.sources.dynamics;
+  let sample =
+    Util.Id.Map.to_alist(samples)
+    |> List.concat_map(~f=snd)
+    |> List.find_exn(~f=(s: Language.Sample.t) =>
+         !List.is_empty(s.call_stack)
+       );
+  enter(
+    page,
+    Page.Update.Globals(
+      ActiveEditor(
+        Project(
+          SampleFocus(Capture(Language.Sample.capture_of_sample(sample))),
+        ),
+      ),
+    ),
+  );
+};
+
+/* A value has to account for every requested probe, even one added
+   by an earlier answer or by clicking a call. */
+let check_targets = (page, probes) =>
+  switch (EvalResult.Model.run(cell(page).result)) {
+  | Finished(targets) =>
+    Util.Id.Map.iter_keys(probes, ~f=id =>
+      if (!Util.Id.Map.mem(targets, id)) {
+        fail("finished run forgot a requested probe");
+      }
+    )
+  | _ => fail("no finished run for the settled command")
+  };
+
+/* Take one reading of the settled program, calls and rendered caret. */
+let read_row = (~remote, ~sources, ~click_call, page) => {
+  let editor = cell(page).editor;
+  if (Haz3lcore.CachedStatics.outdated(editor.statics)) {
+    fail("unanswered check");
+  };
+  let z = editor.editor.state.zipper;
+  let probes = Haz3lcore.CachedStatics.probe_ids_of_zipper(z);
+  if (!Util.Id.Map.equal(Unit.equal, probes, editor.statics.probe_ids)) {
+    fail("worker missed probes added during display");
+  };
+  if (history(page).current.globals.settings.core.dynamics) {
+    check_targets(page, probes);
+  };
+  let shown = Haz3lcore.Editor.Model.shown(editor.editor);
+  if (click_call && List.is_empty(shown.bar)) {
+    fail("no call bar after clicking a sample");
+  };
+  if (remote && !List.is_empty(shown.bar)) {
+    let fresh = local_check(page, editor);
+    List.iter(shown.bar, ~f=(frame: Language.CallStack.frame) =>
+      List.iter([frame.id, ...Option.to_list(frame.fn_def_id)], ~f=id =>
+        if (Util.Id.Map.mem(fresh.info_map, id)
+            && !Util.Id.Map.mem(editor.statics.info_map, id)) {
+          fail("missing call on sample bar");
+        }
+      )
+    );
+  };
+  /* A livelit's expansion introduces a projector. The plain
+     text printer removes its id, so read both endpoints from
+     the editor that actually draws them. */
+  let measured = editor.editor.syntax.measured;
+  let caret = Haz3lcore.Zipper.Caret.point(measured, z);
+  let anchor = Haz3lcore.Zipper.selection_anchor_point(measured, z);
+  probe_reading(~sources, z, probes, shown)
+  ++ " "
+  ++ Util.Point.show(caret)
+  ++ Option.value_map(anchor, ~default="", ~f=Util.Point.show)
+  ++ " "
+  ++ Haz3lcore.Printer.of_zipper(~holes="?", z);
+};
+
+/* Deliver requests, replies and keys through the actual page loop. */
+let run_row = (~visible, ~switches, ~remote, (which, keys, deliveries)) => {
   let split = ref(Together);
   let later = ref([]);
   let order = messages => {
@@ -1018,279 +1404,130 @@ let ordered = ((which, keys, deliveries)) => {
     later := rest;
     split := Together;
     let (checks, others) = split_checks(messages);
-    Int.bit_and(deliveries, 128) != 0 ? others @ checks @ checks : messages;
+    remote && Int.bit_and(deliveries, 128) != 0
+      ? others @ checks @ checks : messages;
   };
-  let run = remote => {
-    let answer = ref("");
-    let trace = ref([]);
-    let pending = Queue.create();
-    let dispatch = send =>
-      if (remote && Int.bit_and(deliveries, 256) != 0) {
-        Queue.enqueue(pending, send);
-      } else {
-        send();
-      };
-    let deliver_requests = () => {
-      while (!Queue.is_empty(pending)) {
-        if (Test_WorkerServer.Loop.queued^ > 0) {
-          Test_WorkerServer.Loop.run_slice();
-        };
-        Queue.dequeue_exn(pending, ());
-      };
+  let sources = ref([]);
+  let answer = ref("");
+  let trace = ref([]);
+  let pending = Queue.create();
+  let dispatch = send =>
+    if (remote && Int.bit_and(deliveries, 256) != 0) {
+      Queue.enqueue(pending, send);
+    } else {
+      send();
     };
-    WorkerClient.slide_mode := remote ? Slides : Local;
-    Exn.protect(
-      ~finally=
-        () => {
-          WorkerClient.slide_mode := Local;
+  let deliver_requests = () => {
+    while (!Queue.is_empty(pending)) {
+      if (Test_WorkerServer.Loop.queued^ > 0) {
+        Test_WorkerServer.Loop.run_slice();
+      };
+      Queue.dequeue_exn(pending, ());
+    };
+  };
+  WorkerClient.slide_mode := remote ? Slides : Local;
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slide_mode := Local;
 
-          SlideCheck.reset();
-        },
-      ~f=
-        () =>
-          with_page(
-            ~order,
-            ~dispatch,
-            ~record=record_input(~task=which, ~first_tab=ref(true), trace),
-            (page, ~run as _, ~finish) => {
-              let rec drain = budget => {
-                if (budget == 0) {
-                  fail("worker requests never stopped");
-                };
-                deliver_requests();
-                finish();
-                if (Test_WorkerServer.Loop.queued^ > 0
-                    || !Queue.is_empty(pending)) {
-                  drain(budget - 1);
-                };
+        SlideCheck.reset();
+      },
+    ~f=
+      () =>
+        with_page(
+          ~order,
+          ~dispatch,
+          ~record=
+            record_input(
+              ~task=which,
+              ~first_tab=ref(true),
+              ~visible,
+              ~sources,
+              trace,
+            ),
+          (page, ~run as _, ~finish) => {
+            let rec drain = budget => {
+              if (budget == 0) {
+                fail("worker requests never stopped");
               };
-              let take = (i, action) => {
-                act(page, action);
-                if (!remote) {
-                  refresh(page);
-                };
-                if (!remote
-                    || Int.bit_and(deliveries, Int.shift_left(1, i)) != 0) {
-                  drain(12);
-                };
+              deliver_requests();
+              finish();
+              if (Test_WorkerServer.Loop.queued^ > 0
+                  || !Queue.is_empty(pending)) {
+                drain(budget - 1);
               };
-              if (which == 9) {
-                take(0, Globals(Set(Dynamics)));
-              };
-              if (which == 8 || which == 9) {
-                take(0, Globals(Set(SetAutoprobe(All))));
-              };
-              take(0, Globals(ActiveEditor(Paste(source))));
-              if (which >= 10) {
-                let size = open_members(page);
-                let key = a =>
-                  Page.Update.Editors(Scratch(Stack(In(size, a))));
-                take(1, key(Perform(Insert(first))));
-                take(
-                  2,
-                  key(
-                    which == 11 ? RenameField(Open(Some(size))) : command,
-                  ),
-                );
-                if (which == 11) {
-                  drain(12);
-                  let field = Option.value_exn(cell(page).editor.rename);
-                  check(string, "named member", "size", field.name);
-                  take(2, key(RenameField(Submit(field, "count"))));
-                  let text = text_of(history(page));
-                  if (String.is_substring(text, ~substring="size")
-                      || !String.is_substring(text, ~substring="M.count")) {
-                    fail("signature link lost in " ++ text);
-                  };
-                };
-              } else {
-                take(1, insert(first));
-                take(
-                  2,
-                  Editors(Scratch(CellAction(MainEditor(command)))),
-                );
-              };
-
-              let slide =
-                switch (history(page).current.editors) {
-                | Scratch({ current, _ }) => current
-                | _ => fail("expected scratch")
-                };
-              List.iteri(
-                keys,
-                ~f=(i, n) => {
-                  settle(page);
-                  switch (n) {
-                  | 18 =>
-                    take(i + 3, Editors(Scratch(AddSlide)));
-                    take(i + 3, Editors(Scratch(SwitchSlide(slide))));
-                  | 19 => take(i + 3, Globals(Set(Dynamics)))
-                  | 20
-                  | 22
-                  | 23 =>
-                    /* Arrival schedules a refresh. Before the frame applies
-                       it, another key is already behind it in Bonsai's FIFO. */
-                    deliver_requests();
-                    ignore(Test_WorkerServer.Loop.drain());
-                    split :=
-                      !remote
-                        ? Together
-                        : n == 22
-                            ? Before_result : n == 23 ? Before_check : Together;
-                    page.receive();
-                    Queue.enqueue(page.scheduled, insert("2"));
-                  | 21 => Queue.enqueue(page.scheduled, insert("3"))
-                  | _ =>
-                    take(
-                      i + 3,
-                      switch (n) {
-                      | 10 => Editors(Scratch(CellAction(MainEditor(TAB))))
-                      | 11 =>
-                        Globals(
-                          ActiveEditor(
-                            Move(Goal(BindingSiteOfIndicatedVar)),
-                          ),
-                        )
-                      | 12 =>
-                        Globals(ActiveEditor(Move(Local(Left, ByChar))))
-                      | 13 => Globals(ActiveEditor(Probe(ToggleManual)))
-                      | 14 => insert("+")
-                      | 15 => Globals(ActiveEditor(Select(Term(Current))))
-                      | 16 => undo
-                      | 17 => redo
-                      | 24 => delete(Left)
-                      | 25 => delete(Right)
-                      | _ => insert(Int.to_string(n))
-                      },
-                    )
-                  };
-                },
+            };
+            let (take, toggle, replay_switches) =
+              key_schedule(
+                ~remote,
+                ~visible,
+                ~switches,
+                ~deliveries,
+                ~trace,
+                ~drain,
+                page,
               );
-              settle(page);
-              if (!remote) {
-                refresh(page);
-              };
+            begin_row(~which, ~take, ~drain, page);
+            follow_row(
+              ~remote,
+              ~keys,
+              ~split,
+              ~deliver_requests,
+              ~take,
+              ~toggle,
+              page,
+            );
+            settle(page);
+            if (!remote) {
+              replay_switches();
+              check(
+                bool,
+                "all setting changes seen",
+                true,
+                Queue.is_empty(switches),
+              );
+            };
+            drain(12);
+            if (remote) {
+              check(bool, "no withheld result", true, List.is_empty(later^));
+              check_cells(page, ~seen=ref([]), ~settled=true);
+            };
+            check_member_edit(~which, ~keys, page);
+            let click_call = which == 8 && List.is_empty(keys);
+            if (click_call) {
+              click_sample(~enter=remote ? act : immediate, page);
               drain(12);
-              if (remote) {
-                check(
-                  bool,
-                  "no withheld result",
-                  true,
-                  List.is_empty(later^),
-                );
-                check_cells(page, ~seen=ref([]), ~settled=true);
-              };
-              if (which >= 10 && List.equal(Int.equal, keys, [14, 16])) {
-                check_open(page);
-              };
-              if (which == 10
-                  && List.equal(Int.equal, keys, [14, 16])
-                  && !
-                       String.is_substring(
-                         text_of(history(page)),
-                         ~substring="m.length",
-                       )) {
-                fail(
-                  "no completion before undo in " ++ text_of(history(page)),
-                );
-              };
-              let click_call = which == 8 && List.is_empty(keys);
-              if (click_call) {
-                let samples =
-                  cell(page).editor.editor.syntax.sources.dynamics;
-                let sample =
-                  Util.Id.Map.to_alist(samples)
-                  |> List.concat_map(~f=snd)
-                  |> List.find_exn(~f=(s: Language.Sample.t) =>
-                       !List.is_empty(s.call_stack)
-                     );
-                act(
-                  page,
-                  Globals(
-                    ActiveEditor(
-                      Project(
-                        SampleFocus(
-                          Capture(Language.Sample.capture_of_sample(sample)),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-                drain(12);
-              };
-              let editor = cell(page).editor;
-              if (Haz3lcore.CachedStatics.outdated(editor.statics)) {
-                fail("unanswered check");
-              };
-              let z = editor.editor.state.zipper;
-              let probes = Haz3lcore.CachedStatics.probe_ids_of_zipper(z);
-              if (!
-                    Util.Id.Map.equal(
-                      Unit.equal,
-                      probes,
-                      editor.statics.probe_ids,
-                    )) {
-                fail("worker missed probes added during display");
-              };
-              switch (EvalResult.Model.run(cell(page).result)) {
-              | Finished(targets)
-                  when
-                    remote
-                    && history(page).current.globals.settings.core.dynamics =>
-                Util.Id.Map.iter_keys(editor.statics.probe_ids, ~f=id =>
-                  if (!Util.Id.Map.mem(targets, id)) {
-                    fail("finished run forgot a requested probe");
-                  }
-                )
-              | _
-                  when
-                    remote
-                    && history(page).current.globals.settings.core.dynamics =>
-                fail("no finished run for the settled command")
-              | _ => ()
-              };
-              let shown = Haz3lcore.Editor.Model.shown(editor.editor);
-              if (click_call && List.is_empty(shown.bar)) {
-                fail("no call bar after clicking a sample");
-              };
-              if (remote && !List.is_empty(shown.bar)) {
-                let fresh = local_check(page, editor);
-                List.iter(shown.bar, ~f=(frame: Language.CallStack.frame) =>
-                  List.iter(
-                    [frame.id, ...Option.to_list(frame.fn_def_id)], ~f=id =>
-                    if (Util.Id.Map.mem(fresh.info_map, id)
-                        && !Util.Id.Map.mem(editor.statics.info_map, id)) {
-                      fail("missing call on sample bar");
-                    }
-                  )
-                );
-              };
-              /* A livelit's expansion introduces a projector. The plain
-                 text printer removes its id, so read both endpoints from
-                 the editor that actually draws them. */
-              let measured = editor.editor.syntax.measured;
-              let caret = Haz3lcore.Zipper.Caret.point(measured, z);
-              let anchor =
-                Haz3lcore.Zipper.selection_anchor_point(measured, z);
-              answer :=
-                probe_positions(z, probes)
-                ++ " probes, "
-                ++ Int.to_string(Util.Id.Map.length(shown.lines))
-                ++ " lines, "
-                ++ Util.Point.show(caret)
-                ++ Option.value_map(anchor, ~default="", ~f=Util.Point.show)
-                ++ " "
-                ++ Haz3lcore.Printer.of_zipper(~holes="?", z);
-            },
-          ),
-    );
-    if (List.length(trace^) < 2) {
-      fail("no logged edits");
-    };
-    String.concat(~sep="\n", List.rev([answer^, ...trace^]));
+            };
+            answer := read_row(~remote, ~sources=sources^, ~click_call, page);
+          },
+        ),
+  );
+  if ((which == 12 || which == 13)
+      && !
+           List.exists(
+             trace^,
+             ~f=String.is_prefix(~prefix=which == 12 ? "step into" : "pin"),
+           )) {
+    fail("the command on the sample was never applied");
   };
-  let expected = run(false);
-  let actual = run(true);
+  if (List.length(trace^) < 2) {
+    fail("no logged edits");
+  };
+  String.concat(~sep="\n", List.rev([answer^, ...trace^]));
+};
+
+/* Check every key at the same source and caret, and every displayed
+   sample and call after settlement. Give the immediate page the same
+   opportunity to see an evaluation and the same settings at each input. */
+let ordered = row => {
+  /* A held command may see an evaluation while waiting for its check.
+     Record which inputs actually had a finished run before them. Let
+     the immediate page finish its own evaluations in those same gaps. */
+  let visible = ref([]);
+  let switches = Queue.create();
+  let actual = run_row(~visible, ~switches, ~remote=true, row);
+  let expected = run_row(~visible, ~switches, ~remote=false, row);
   if (!String.equal(expected, actual)) {
     QCheck.Test.fail_reportf("immediate %s, worker %s", expected, actual);
   };
@@ -1397,54 +1634,130 @@ let with_slide_worker = f => {
   );
 };
 
-/* A check can add an automatic probe. A result that did not know
-   about it must not settle the request for the initial focus. */
-let automatic_focus = (~result_first, source) =>
+/* A pair for the paste must actually be delivered together. */
+let checks_after_results = (~paired, ~result_first, messages) => {
+  let (checks, others) = split_checks(messages);
+  List.iter(checks, ~f=check =>
+    switch (check) {
+    | WorkerServer.ServerMessage.Checked({ request_id, reply: Some(_), _ }) =>
+      if (List.exists(others, ~f=(m: WorkerServer.ServerMessage.t) =>
+            switch (m) {
+            | Result(r) => r.request_id == request_id
+            | _ => false
+            }
+          )) {
+        paired := true;
+      }
+    | _ => ()
+    }
+  );
+  result_first ? others @ checks : messages;
+};
+/* Watch the chosen sample on the page after the paste. */
+let first_sample = (~local=false, ~result_first=false, source) =>
   with_slide_worker(() => {
-    let paired = ref(false);
-    let order = messages => {
-      let (checks, others) = split_checks(messages);
-      List.iter(checks, ~f=check =>
-        switch (check) {
-        | WorkerServer.ServerMessage.Checked({
-            request_id,
-            reply: Some(_),
-            _,
-          }) =>
-          if (List.exists(others, ~f=(m: WorkerServer.ServerMessage.t) =>
-                switch (m) {
-                | Result(r) => r.request_id == request_id
-                | _ => false
-                }
-              )) {
-            paired := true;
-          }
-        | _ => ()
-        }
-      );
-      result_first ? others @ checks : messages;
+    if (local) {
+      WorkerClient.slide_mode := Local;
     };
+    let paired = ref(false);
+    let sample = ref(None);
+    let enter = local ? immediate : act;
     with_page(
-      ~order,
+      ~order=checks_after_results(~paired, ~result_first),
       (page, ~run as _, ~finish) => {
-        act(page, Globals(Set(SetAutoprobe(All))));
+        enter(page, Globals(Set(SetAutoprobe(All))));
         finish_all(finish);
         paired := false;
-        act(page, Globals(ActiveEditor(Paste(source))));
+        enter(page, Globals(ActiveEditor(Paste(source))));
         finish_all(finish);
-        check(bool, "check and value for the paste", true, paired^);
+        if (!local) {
+          check(bool, "check and value for the paste", true, paired^);
+        };
         let editor = cell(page).editor.editor;
         let shown = Haz3lcore.Editor.Model.shown(editor);
-        let chosen = Option.value_exn(shown.chosen);
-        check(
-          string,
-          "automatic focus on the first line",
-          "1",
-          QCheck_Util.show_core_exp(chosen.value),
-        );
+        sample :=
+          Option.map(shown.chosen, ~f=s => QCheck_Util.show_core_exp(s.value));
       },
     );
+    Option.value_exn(sample^);
   });
+
+/* A check can add an automatic probe. Whichever reply arrives first,
+   choose the same sample as an immediate check. Assuming that the
+   first line always wins disagrees with the local page on 1; then 2. */
+let automatic_focus = source => {
+  let expected = first_sample(~local=true, source);
+  check(string, "check first", expected, first_sample(source));
+  check(
+    string,
+    "value first",
+    expected,
+    first_sample(~result_first=true, source),
+  );
+};
+
+/* An edit of the last line must not move the probe on x to
+   f(x), even while the check is pending. */
+let parameter_probe = (~during=?, ()) =>
+  with_slide_worker(() =>
+    with_page((page, ~run as _, ~finish) => {
+      let editor = () => cell(page).editor.editor;
+      let probes = () => editor().state.zipper.refractors.multis.ephemerals;
+      act(page, Globals(Set(SetAutoprobe(All))));
+      act(page, Globals(ActiveEditor(Paste("let f(x) =\n0 in\n1"))));
+      finish_all(finish);
+      let parameter =
+        Util.Id.Map.keys(probes())
+        |> List.find_exn(~f=id =>
+             String.equal(Test_TailProbe.text(editor().syntax, id), "x")
+           );
+      let check_x = () => {
+        check(
+          bool,
+          "probe on x",
+          true,
+          Util.Id.Map.mem(probes(), parameter),
+        );
+        check(
+          string,
+          "same parameter",
+          "x",
+          Test_TailProbe.text(editor().syntax, parameter),
+        );
+      };
+      act(page, insert("+"));
+      check(
+        bool,
+        "waiting",
+        true,
+        Haz3lcore.CachedStatics.outdated(cell(page).editor.statics),
+      );
+      check_x();
+      Option.iter(
+        during,
+        ~f=setting => {
+          act(page, Globals(Set(setting)));
+          check(
+            bool,
+            "drawer off",
+            true,
+            Option.is_none(editor().state.zipper.refractors.tail_target),
+          );
+          check_x();
+          act(page, Globals(Set(setting)));
+          check_x();
+        },
+      );
+      finish_all(finish);
+      check_x();
+      check(
+        bool,
+        "drawer back",
+        true,
+        Option.is_some(editor().state.zipper.refractors.tail_target),
+      );
+    })
+  );
 
 /* Resending an accepted edit must preserve the base of its samples. */
 let duplicate_edit = () =>
@@ -2024,7 +2337,7 @@ let mark_deadline = (~members=false, ()) => {
 let command_rows =
   QCheck.(
     triple(
-      int_bound(11),
+      int_bound(13),
       map(
         xs => [14, ...xs],
         list_size(
@@ -3093,17 +3406,29 @@ let tests = (
       ends_with_its_own_result,
     )
   @ [
+    test_case("Step into a sample while the check waits", `Slow, () =>
+      ignore(ordered((12, [], 256)))
+    ),
+    test_case("Pin a sample before the next key", `Slow, () =>
+      ignore(ordered((13, [14, 16], 128)))
+    ),
     test_case("A partial result cannot decide the automatic focus", `Quick, () =>
-      automatic_focus(~result_first=true, "1;\n2")
+      automatic_focus("1;\n2")
     ),
     test_case("The automatic focus is independent of reply order", `Slow, () =>
       List.iter(
         ["1;\n2", "[1,\n2]", "let x = 1 in\nx + "],
-        ~f=source => {
-          automatic_focus(~result_first=false, source);
-          automatic_focus(~result_first=true, source);
-        },
+        ~f=automatic_focus,
       )
+    ),
+    test_case("Keep the parameter probe while the drawer moves", `Quick, () =>
+      parameter_probe()
+    ),
+    test_case("Toggle the drawer while waiting", `Quick, () =>
+      parameter_probe(~during=TailProbe, ())
+    ),
+    test_case("Toggle evaluation while waiting", `Quick, () =>
+      parameter_probe(~during=Dynamics, ())
     ),
   ],
 );

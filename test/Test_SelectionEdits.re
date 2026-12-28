@@ -250,7 +250,10 @@ let projector_faults = (z: Zipper.t, results) => {
 };
 
 /* Check each outcome once against the state before the key. */
-let faults = (z: Zipper.t): list(string) => {
+let faults = (offered: Zipper.t): list(string) => {
+  /* Deletion dismisses a suggestion before acting on the actual code.
+     Send the key with the suggestion still present in the editor. */
+  let z = Buffer.buffer_clear(offered);
   let selected = !Selection.is_empty(z.selection);
   let results =
     List.filter_map(
@@ -263,23 +266,24 @@ let faults = (z: Zipper.t): list(string) => {
               ? !List.is_empty(fst(z.relatives.siblings))
               : Option.is_some(inner_caret(z))
           );
-        run(~required, z, key);
+        run(~required, offered, key);
       },
     );
-  caret_faults(z, results)
+  caret_faults(offered, results)
   @ selection_faults(z, results)
   @ projector_faults(z, results);
 };
 
 /* A random selection can shrink to nothing. In that case also select one
    character towards the interior, so every history tests a marked range. */
-let select_one = (z: Zipper.t) => {
+let select_one = (offered: Zipper.t) => {
+  let z = Zipper.clear_unparsed_buffer(offered);
   let d =
     Option.is_some(Zipper.generalized_neighbor(Right, z))
       ? Util.Direction.Right : Left;
   let key = Action.Select(Resize(Local(d, ByChar)));
-  let (_, next) = Option.value_exn(run(~required=true, z, key));
-  if (Selection.is_empty(next.selection)) {
+  let (_, next) = Option.value_exn(run(~required=true, offered, key));
+  if (Selection.is_empty(Buffer.buffer_clear(next).selection)) {
     QCheck.Test.fail_reportf(
       "empty selection after %s in %s",
       Action.show(key),
@@ -313,14 +317,15 @@ let law =
             programs[start],
             String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
             fault,
-            Test_Editing.printer(z),
+            Test_Editing.printer(Zipper.clear_unparsed_buffer(z)),
           )
         };
       check(actions, z);
       let next = Test_RoundtripFuzz.apply(z, select);
       check(actions @ [select], next);
-      if (Selection.is_empty(next.selection)
-          && Selection.is_empty(z.selection)) {
+      let unmarked = z =>
+        Selection.is_empty(Buffer.buffer_clear(z).selection);
+      if (unmarked(next) && unmarked(z)) {
         let (one, marked) = select_one(next);
         check(actions @ [select, one], marked);
       };
@@ -357,8 +362,10 @@ let delete_suffix =
 /* Select All must reach the same end with the same pieces as a selection
    extended from the start, also from a selection across delimiters.
    Selection must preserve the holes, their spaces and projector contents. */
-let all_is_walked = (z: Zipper.t): bool => {
-  let all = Select.all(z);
+let all_is_walked = (offered: Zipper.t): bool => {
+  let z = Buffer.buffer_clear(offered);
+  let (_, all) =
+    Option.value_exn(run(~required=true, offered, Select(All)));
   let walked = z |> Zipper.unselect |> Move.to_start |> Select.to_end;
   List.equal(Piece.identical, all.selection.content, walked.selection.content)
   && Zipper.equal(all, walked)
@@ -370,24 +377,28 @@ let all_is_walked = (z: Zipper.t): bool => {
 
 let select_all_law =
   QuickAndSlow.law(
-    ~quick=4,
-    ~count=1000,
-    "Select All covers the source and keeps every piece of a walked selection",
-    Test_RoundtripFuzz.edits_of(programs),
-    ((start, _, _) as case) => {
-      let (actions, z) =
-        Test_RoundtripFuzz.(
-          edited(programs, ~edit=n => [wide_action_of(n)], case)
-        );
-      all_is_walked(z)
-      || QCheck.Test.fail_reportf(
-           "%s, after %s: `%s`",
-           programs[start],
-           String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
-           text(z),
-         );
-    },
-  );
+    /* Computing statics for the real command adds a read. Keep the
+       complete histories for full runs. */
+
+      ~quick=3,
+      ~count=1000,
+      ~slow_cases=Test_RoundtripFuzz.edits_of(programs),
+      "Select All covers the source and keeps every piece of a walked selection",
+      Test_RoundtripFuzz.edits_of(~steps=3, programs),
+      ((start, _, _) as case) => {
+        let (actions, z) =
+          Test_RoundtripFuzz.(
+            edited(programs, ~edit=n => [wide_action_of(n)], case)
+          );
+        all_is_walked(z)
+        || QCheck.Test.fail_reportf(
+             "%s, after %s: `%s`",
+             programs[start],
+             String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+             text(z),
+           );
+      },
+    );
 
 /* Wrapping a keyword leaves its other delimiters outside the wrapper.
    Each edit, including Select All, must still yield a term. */
@@ -636,6 +647,65 @@ let select_over_hint = () => {
   Alcotest.(check(string))("replace b", "as", text(edited));
 };
 
+/* A provisional suggestion can use the selection field but neither
+   Select All nor a deletion should treat it as part of the program. */
+let dismissal = (hint, source) => {
+  let perform = Test_Editing.perform(~settings=Test_RoundtripFuzz.settings);
+  let z = Test_Editing.parse_with_caret(source ++ "¦");
+  let offered = perform(z, [Buffer(Set(hint))]);
+  Alcotest.(check(bool))(
+    "has an offer after " ++ source,
+    true,
+    Selection.is_buffer(offered.selection)
+    && !Selection.is_empty(offered.selection),
+  );
+  Alcotest.(check(string))(
+    "select the program",
+    source,
+    source_text(perform(offered, [Select(All)]).selection.content),
+  );
+  Alcotest.(check(bool))("same walked range", true, all_is_walked(offered));
+  let back = Action.Destruct(Local(Left, ByChar));
+  Alcotest.(check(string))(
+    "Backspace acts on the source",
+    String.drop_suffix(source, 1),
+    source_text(Zipper.zip(perform(offered, [back]))),
+  );
+  Alcotest.(check(list(string)))(
+    "delete with an offer",
+    [],
+    faults(offered),
+  );
+  /* Extending into a parsed suggestion can accept it one token at a
+     time. Only a TyDi suggestion is always cleared on Shift+Left. */
+  switch (hint) {
+  | TyDi =>
+    let mark = Action.Select(Resize(Local(Left, ByChar)));
+    let marked = perform(offered, [mark]);
+    let control = perform(z, [mark]);
+    Alcotest.(check(bool))(
+      "same marked character",
+      true,
+      Zipper.equal(control, marked),
+    );
+    let probe = Action.Probe(ToggleManual);
+    let next = perform(marked, [probe]);
+    Alcotest.(check(string))("probe keeps the code", source, text(next));
+  | LLM(suffix) =>
+    let accepted = perform(offered, [Buffer(Accept)]);
+    Alcotest.(check(string))(
+      "accepted suggestion joins the source",
+      source ++ suffix,
+      source_text(Zipper.zip(accepted)),
+    );
+    Alcotest.(check(bool))(
+      "Select All after acceptance",
+      true,
+      all_is_walked(accepted),
+    );
+  };
+};
+
 /* Selecting part of a token to the right of a fold never opens the fold. */
 let partial_after_fold = () => {
   let folded =
@@ -726,6 +796,18 @@ let tests = (
   ]
   @ [
     Alcotest.test_case("select with a completion", `Quick, select_over_hint),
+    Alcotest.test_case("dismiss a TyDi hint on ab", `Quick, () =>
+      dismissal(TyDi, "ab")
+    ),
+    Alcotest.test_case("dismiss a TyDi hint on le", `Quick, () =>
+      dismissal(TyDi, "le")
+    ),
+    Alcotest.test_case("dismiss a TyDi hint on in", `Quick, () =>
+      dismissal(TyDi, "in")
+    ),
+    Alcotest.test_case("dismiss a parsed suggestion", `Quick, () =>
+      dismissal(LLM("+ 2"), "1")
+    ),
   ]
   @ [
     Alcotest.test_case(

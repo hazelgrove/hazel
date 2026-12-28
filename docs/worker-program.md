@@ -14,32 +14,47 @@ request can use that pair while the inspector waits for fresh types.
 Later requests send `EditIdentity.between` from the last post, including
 all changes since then. The worker completes, parses, checks and elaborates
 with the same functions as the page. Source, completion and parsed ids
-agree, as do expression and pattern ids in the elaboration. Internal
-types in constructor schemas can have fresh ids.
+agree. Elaboration preserves the same expression, pattern, rule, label
+and signature ids on both sides. Written type and type pattern ids
+agree too. Generated types in constructor schemas can have fresh ids.
 
 Each request includes the settings, root sort for source, expected type,
 probe ids, pinned call and the id of the probe being stepped. The worker
-keeps function values in the samples of that probe. Each side supplies its own builtins and livelit
-functions. A cell stitched from several editors needs the combined
-unelaborated term instead of a single segment. A new cell without a
-first snapshot can also send its initial placeholder term.
+keeps function values in the samples of that probe. Each side supplies
+its own builtins and livelit functions. A cell stitched from several
+editors needs the combined unelaborated term instead of a single
+segment. A new cell without a first snapshot can also send its initial
+placeholder term.
 
 A batch number versions every cell it updates. Each change names its base.
 A mismatch rejects the batch. The page resends the current batch in full
-once. Replies name the request. Only current replies reach the cells.
+once. If the same request arrives again after acceptance, the worker
+acknowledges it again. Applying the change twice would invalidate the
+copy needed for the reply already on its way. Replies name the request.
+Only current replies reach the cells.
 A newer batch carries forward any other cells still waiting. The worker
 applies the changes immediately and checks the newest batch at the next
 slice. Evaluation yields between slices. Type checking cannot yield.
 
 A request can also ask about types. `PageReply.question` names the pieces
-the page shows something for: at the caret, projectors and probes. The
-worker answers in `Checked`, from the check it evaluates with and through
-the same `PageStatics`. See `PageReply.rei`.
+the page needs for the caret, projectors and probes. The worker answers
+in `Checked`, from the same check used for evaluation. Both sides use
+`PageStatics`. See `PageReply.rei`.
 
 `Checking` and `Checked` bracket preparation of each cell. The page pauses
 the five-second acknowledgement and twenty-second evaluation deadlines
 during this interval, even across an edit. A separate sixty-second limit
-bounds a stuck check. A replacement worker starts with full inputs.
+bounds a stuck check. A repeated notice cannot start another interval.
+A replacement worker starts with full inputs and has fifteen seconds to
+acknowledge them.
+
+A slide can receive the check and the result in either order. If only
+the value arrives, the page waits half a second for its check before
+asking a replacement worker for just the check. Losing the last result
+can still give a timeout. Neither loss discards the answer that arrived.
+A command can have a shorter deadline than either answer. After 300 ms
+it shows a notice. At two seconds the page skips that command with a
+notice and goes on with the keys behind it.
 
 Undo and redo cancel outstanding work. Within the same cells both sides
 keep their sources and caches. A restored result can display immediately.
