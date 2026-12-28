@@ -472,29 +472,10 @@ let canonical_ids = (seg: Segment.t): Segment.t => {
 let holes_first = EditingPrelude.holes_first;
 let reading = Reading.of_segment(~print);
 
-/* What is folded, as its code */
-let rec unfolded = (seg: Segment.t): Segment.t =>
-  List.map(seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Projector(pr) => unfolded(Piece.unparenthesize(pr.syntax))
-    | Tile(t) => [
-        Piece.Tile({
-          ...t,
-          children: List.map(t.children, ~f=unfolded),
-        }),
-      ]
-    | Grout(_)
-    | Secondary(_) => [p]
-    }
-  )
-  |> List.concat;
-
-/* What is there against the same text read from left to right: the text, then
-   the pieces and the term, then, if the pieces differ, each token and hole
-   (Reading.reads_alike). What the edit folded is compared as its code. */
-let against_whole = (~folds=false, text, read: Segment.t, z): Reading.verdict => {
-  let there = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let seg = folds ? unfolded(there) : there;
+/* Compare the text, then the pieces and the term, then, if the pieces
+   differ, each token and hole (Reading.reads_alike). */
+let against_whole = (text, read: Segment.t, z): Reading.verdict => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let term = seg =>
     MakeTerm.from_zip_for_sem(
       Zipper.unzip(canonical_ids(holes_first(seg))),
@@ -892,30 +873,31 @@ let indented = (text, z): string => {
   String.equal(flush(text), flush(after)) ? after : text;
 };
 
+let fold_of = z => {
+  let found = ref([]);
+  let _ =
+    ZipperBase.MapPiece.go(
+      p => {
+        switch (p) {
+        | Projector(pr) => found := [pr, ...found^]
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_) => ()
+        };
+        [p];
+      },
+      z,
+    );
+  List.hd(found^);
+};
+
 /* Fold what is selected, and do this to the projector, which stands for a part
    of the text. None if it is no term. */
 let fold_and = (text, z, then_): option((string, Zipper.t)) => {
   open Util.OptUtil.Syntax;
-  let ids = z => {
-    let found = ref([]);
-    let _ =
-      ZipperBase.MapPiece.go(
-        p => {
-          switch (p) {
-          | Projector(pr) => found := [pr, ...found^]
-          | Tile(_)
-          | Grout(_)
-          | Secondary(_) => ()
-          };
-          [p];
-        },
-        z,
-      );
-    found^;
-  };
   let z = perform(z, Project(SetIndicated(Specific(Fold))));
   let z = perform(z, Unselect);
-  let* pr = List.hd(ids(z));
+  let* pr = fold_of(z);
   let at = side => Move.jump_to_side_of_id(side, z, pr.id);
   let* start = at(Left);
   let from = offset(start);
@@ -1361,43 +1343,44 @@ let any_order = {
   );
 };
 
-/* What is folded is one operand, whatever its text, so what touches it stays apart:
-   the `b` and the fold of `undefined` in `bundefined`. */
-let fold_divides_a_word = (read: Reading.t, z): bool => {
-  let rec folds = (at, seg: Segment.t) =>
-    switch (seg) {
-    | [] => []
-    | [p, ...seg] =>
-      let until = at + String.length(print([p]));
-      let within =
-        switch (p) {
-        | Projector(_) => [at, until]
-        | Tile(t) =>
-          Tile.disassemble(t)
-          |> (
-            fun
-            | [_, _, ..._] as parts => folds(at, parts)
-            | []
-            | [_] => []
-          )
-        | Grout(_)
-        | Secondary(_) => []
-        };
-      within @ folds(until, seg);
-    };
-  let edges = folds(0, Zipper.unselect_and_zip(~erase_buffer=true, z));
-  List.exists(read.tokens, ~f=t =>
-    List.exists(edges, ~f=at => t.at < at && at < Reading.stop(t))
-  );
-};
+/* fault_of checks the original text and settlement, including the fold.
+   Its surroundings see a single operand, even when it hides loose
+   delimiters. Mark its place with a string, which cannot join a
+   neighboring token. Restore the projector before choosing sorts:
+   a string ends a type annotation where a fold need not. */
+let with_fold_as_operand = (text, z) =>
+  switch (fold_of(z)) {
+  | None => (text, read_whole(text), z)
+  | Some(pr) =>
+    let word = {|"fold"|};
+    let operand = Piece.mk_tile(Form.classify_label(Exp, [word]), []);
+    let mask = (
+      fun
+      | Piece.Projector(_) => [operand]
+      | (Tile(_) | Secondary(_) | Grout(_)) as p => [p]
+    );
+    let z = Zipper.MapPiece.go(mask, z);
+    let text = print(Zipper.unselect_and_zip(~erase_buffer=true, z));
+    let read =
+      Zipper.MapPiece.of_segment(
+        fun
+        | Tile(t) when Tile.has_label(t, [word]) => [Piece.Projector(pr)]
+        | (Tile(_) | Secondary(_) | Grout(_) | Projector(_)) as p => [p],
+        read_whole(text),
+      );
+    (
+      text,
+      Zipper.MapPiece.of_segment(mask, Segment.settle(~was=[], read, Exp)),
+      z,
+    );
+  };
 
 /* After one edit too, and if the edit leaves every delimiter its form, there is no
    hysteresis either. */
 let edit_obeys_its_text = (~before, edit, text, z): Reading.verdict => {
-  let read = read_whole(text);
-  let folds =
+  let (text, read, z) =
     switch (edit) {
-    | Folded(_) => true
+    | Folded(_) => with_fold_as_operand(text, z)
     | Type(_)
     | Wrap(_)
     | Cut(_)
@@ -1406,19 +1389,17 @@ let edit_obeys_its_text = (~before, edit, text, z): Reading.verdict => {
     | Copied(_)
     | Complete(_)
     | Complete_all(_)
-    | Suggested(_) => false
+    | Suggested(_) => (text, read_whole(text), z)
     };
-  switch (against_whole(~folds, text, read, z)) {
+  switch (against_whole(text, read, z)) {
   | Alike => Alike
-  | Otherwise(_) when fold_divides_a_word(reading(read), z) => Alike
   | Otherwise(_) as verdict => verdict
   | Hysteresis =>
     let got = reading(Zipper.unselect_and_zip(~erase_buffer=true, z));
     let what =
       Reading.leaves_owners(~before, ~fresh=reading(read), ~got)
         ? Some("no delimiter was edited, but a form kept its partners")
-        : fold_divides_a_word(reading(read), z)
-            ? None : unfinished_has_its_tokens(text, z);
+        : unfinished_has_its_tokens(text, z);
     Option.value_map(what, ~default=Reading.Hysteresis, ~f=what =>
       Otherwise(what)
     );
@@ -5998,6 +5979,21 @@ let tests = [
         ~speed=`Quick,
         "{let x  1} <=. of_alfa_tpat a end",
         Over(Pasted, 7, 12, "1"),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "1:?  c+Int",
+        Folded(2, 3, Key_beside(Right, Right)),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        ")(::^x",
+        Folded(2, 5, Key_beside(Left, Left)),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "?..undefined1 >. . }/ {\\",
+        Folded(3, 12, Key_beside(Left, Left)),
       ),
       edit_case(`Slow, ("1 + llet x = f(1) in x", Key(5, Left))),
       /* The text read whole attaches else to if and leaves the
