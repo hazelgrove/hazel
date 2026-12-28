@@ -112,7 +112,7 @@ let rec parameters = (v: Exp.t) =>
 /* A cast can put a value into one named field. An existing singleton
    with the wrong label can only be the field when that field may itself
    be a tuple. A recursive chain of labels with no end cannot be built. */
-let lifts = (v: Exp.t, inner) => {
+let lifts = (v: Exp.t, ~singleton, inner) => {
   let rec finite = (seen, t) =>
     switch (Types.head(t)) {
     | Prod([Labeled(_, { term: Label(_), _ }, child)]) =>
@@ -127,7 +127,7 @@ let lifts = (v: Exp.t, inner) => {
     };
   let possible =
     switch (v.term) {
-    | Tuple([_]) =>
+    | _ when singleton =>
       switch (Types.head(inner)) {
       | Prod(_)
       | Unknown(_) => true
@@ -154,41 +154,20 @@ let lifts = (v: Exp.t, inner) => {
   possible && finite([], inner);
 };
 
-/* A cast on a primitive, a partial application or a constructor can
-   wait for the argument. On data of the requested shape it must step,
-   including when it has work to do inside the fields of a tuple. */
-let cast = (e, v: Exp.t, t, reason) => {
-  let steps = () => raise(Not_final(e));
-  let blocked = Option.first_some(reason, failed);
-  switch (v.term, Types.head(t)) {
-  | (_, Unknown(_)) => steps()
-  | (Fun(_), Arrow(_)) => steps()
-  | (BuiltinFun(_) | DeferredAp(_), Arrow(a, b))
-      when Typ.is_unknown(a) && Typ.is_unknown(b) =>
-    steps()
-  | (_, Arrow(_)) when callable(v) => reason
-  | (TypFun(p, _, _), Poly(q, _)) when accepts_binders(p, q) => steps()
-  | (_, Poly(_)) when Option.is_some(parameters(e)) => reason
-  | (ListLit(_) | Cons(_) | ListConcat(_), List(_)) => steps()
-  | (Tuple(es), Prod(ts)) =>
-    switch (FinalPattern.type_order(ts, es), ts) {
-    | (Ordered(_), _) => steps()
-    | (Undecided, _) => Some(Hole)
-    | (Different, [Labeled(_, { term: Label(_), _ }, inner)])
-        when lifts(v, inner) =>
-      steps()
-    | (Different, _) => blocked
-    }
-  | (_, Prod([Labeled(_, { term: Label(_), _ }, inner)]))
-      when lifts(v, inner) =>
-    steps()
-  | (Atom(a), Atom(cls)) when Atom.equal_cls(cls, Atom.cls_of_t(a)) =>
-    steps()
-  | (LabelLit(a), Label(b)) when String.equal(a, b) => steps()
-  | (DrvQuote(_, a), DrvQuoteTy(b)) when DrvSort.equal(a, b) => steps()
-  | (ProofObject(a), ProofOf(b))
-      when Exp.fast_equal_ignoring_list_types(a, b) =>
-    steps()
+/* A cast that reveals the same outer form. Its parts may still have
+   casts of their own, even when the outer form is visible. */
+let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
+  switch (v.term, ty) {
+  | (_, Unknown(_))
+  | (Fun(_), Arrow(_))
+  | (ListLit(_) | Cons(_) | ListConcat(_), List(_)) => true
+  | (BuiltinFun(_) | DeferredAp(_), Arrow(a, b)) =>
+    Typ.is_unknown(a) && Typ.is_unknown(b)
+  | (TypFun(p, _, _), Poly(q, _)) => accepts_binders(p, q)
+  | (Atom(a), Atom(cls)) => Atom.equal_cls(cls, Atom.cls_of_t(a))
+  | (LabelLit(a), Label(b)) => String.equal(a, b)
+  | (DrvQuote(_, a), DrvQuoteTy(b)) => DrvSort.equal(a, b)
+  | (ProofObject(a), ProofOf(b)) => Exp.fast_equal_ignoring_list_types(a, b)
   | (Constructor(_, Some(Some(s))), Sum(_))
   | (
       Ap(
@@ -197,10 +176,45 @@ let cast = (e, v: Exp.t, t, reason) => {
         _,
       ),
       Sum(_),
-    )
-      when Typ.is_consistent(Ctx.empty, s, t) =>
-    steps()
+    ) =>
+    Typ.is_consistent(Ctx.empty, s, t)
+  | _ => false
+  };
+
+/* A function may keep a cast until it gets its argument. It is still
+   a value, so another annotation can put it in a field. */
+let waits = (v, ty: Typ.term) =>
+  switch (ty) {
+  | Arrow(_) => callable(v)
+  | Poly(q, _) =>
+    Option.exists(parameters(v), ~f=p => accepts_binders(p, q))
+  | _ => false
+  };
+
+let pattern = {
+  let passes = (v, t, ty) => reveals(v, t, ty) || waits(v, ty);
+  let tuple_fields = FinalPattern.tuple_fields(~lifts, ~passes);
+  FinalPattern.observe(~tuple_fields);
+};
+
+/* A cast on a primitive, a partial application or a constructor can
+   wait for the argument. On data of the requested shape it must step,
+   including when it has work to do inside the fields of a tuple. */
+let cast = (e, v: Exp.t, t, reason) => {
+  let steps = () => raise(Not_final(e));
+  let blocked = Option.first_some(reason, failed);
+  switch (v.term, Types.head(t)) {
   | (If(_) | Match(_) | Let(_), _) => steps()
+  | (_, Prod(ts)) =>
+    switch (
+      FinalPattern.product(~lifts=lifts(v), ts, FinalPattern.entries(v), v)
+    ) {
+    | Ordered(_) => steps()
+    | Undecided => Some(Hole)
+    | Different => blocked
+    }
+  | (_, ty) when reveals(v, t, ty) => steps()
+  | (_, ty) when waits(v, ty) => reason
   /* The outer shapes disagree, or the operand itself is indeterminate. */
   | _ => blocked
   };
@@ -244,7 +258,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   let patterns = (~site=e, ps, v, why) =>
     switch (
       List.find_map(ps, ~f=p =>
-        switch (FinalPattern.observe(p, v)) {
+        switch (pattern(p, v)) {
         | Select => Some(true)
         | Blocked => Some(false)
         | Next => None

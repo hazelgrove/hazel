@@ -94,37 +94,70 @@ let may_reorder = (ps, es) => {
   <= List.count(es, ~f=TupleEntry.label_unknown);
 };
 
-/* An annotation only matters for a part the pattern looks at. A name
-   or wildcard can take even a failed cast. For a tuple, follow the
-   demands on each field through the annotations from inside to out. */
-let tuple_fields = (es, annotations) => {
-  open Util.OptUtil.Syntax;
-  let start = List.map(es, ~f=TupleEntry.map(v => (v, [])));
-  Util.OptUtil.fold_left_opt(
-    (fields, t) =>
-      switch (Types.head(t)) {
-      | Prod(ts) =>
-        let+ ordered =
-          switch (type_order(ts, fields)) {
-          | Ordered(es) => Some(es)
-          | Undecided
-          | Different => None
-          };
-        List.map2_exn(ordered, ts, ~f=(e, t) =>
-          TupleEntry.map(
-            ((v, tys)) => (v, [TupleEntry.value(t), ...tys]),
-            e,
-          )
-        );
-      /* A cast to any other concrete type cannot reveal fields. */
-      | _ => None
-      },
-    List.rev(annotations),
-    start,
-  );
+/* The same product demand can occur in a cast or in a pattern. A
+   possible match of the existing label always precludes a lift. */
+let product = (~lifts, ts, fields, whole) => {
+  let order =
+    Option.value_map(fields, ~default=Different, ~f=type_order(ts));
+  let singleton =
+    switch (fields) {
+    | Some([_]) => true
+    | _ => false
+    };
+  switch (order, ts) {
+  | (Different, [Labeled(_, { term: Label(name), _ }, inner)])
+      when lifts(~singleton, inner) =>
+    Ordered([TupleEntry.labeled(name, whole)])
+  | _ => order
+  };
 };
 
-let rec observe = (~annotations=[], p: Pat.t, v: Exp.t): decision => {
+let entries = (v: Exp.t) =>
+  switch (v.term) {
+  | Tuple(es) => Some(es)
+  | _ => None
+  };
+
+/* A name can take even a failed cast. A tuple pattern needs the fields
+   that the annotations expose, from inside to out. When a cast lifts
+   the whole value, its earlier demands follow it into the new field. */
+let tuple_fields = (~lifts, ~passes, v, annotations) => {
+  let rec fields = (es, prior, remaining) =>
+    switch (remaining) {
+    | [] => es
+    | [t, ...rest] =>
+      switch (Types.head(t)) {
+      | Prod(ts) =>
+        switch (product(~lifts=lifts(v), ts, es, (v, prior))) {
+        | Ordered(es) =>
+          let es =
+            List.map2_exn(es, ts, ~f=(e, t) =>
+              TupleEntry.map(
+                ((v, tys)) => (v, [TupleEntry.value(t), ...tys]),
+                e,
+              )
+            );
+          fields(Some(es), [t, ...prior], rest);
+        | Undecided
+        | Different => None
+        }
+      | ty when Option.is_none(es) && passes(v, t, ty) =>
+        fields(None, [t, ...prior], rest)
+      /* A failed cast cannot reveal fields under another annotation. */
+      | _ => None
+      }
+    };
+  let start =
+    Option.map(entries(v), ~f=List.map(~f=TupleEntry.map(v => (v, []))));
+  fields(start, [], List.rev(annotations));
+};
+
+let rec observe =
+        (~tuple_fields, ~annotations=[], p: Pat.t, v: Exp.t): decision => {
+  let observe = observe(~tuple_fields);
+  /* A cast to ? asks nothing, including inside an annotated field. */
+  let annotations =
+    List.filter(annotations, ~f=t => !Typ.is_unknown(Typ.strip_wrappers(t)));
   let accepts = f => List.for_all(annotations, ~f=t => f(Types.head(t)));
   let element = t =>
     switch (Types.head(t)) {
@@ -173,12 +206,7 @@ let rec observe = (~annotations=[], p: Pat.t, v: Exp.t): decision => {
   | Wild => Select
   | Parens(p)
   | Projector(_, p) => observe(~annotations, p, v)
-  | Asc(p, t) =>
-    observe(
-      ~annotations=Typ.is_unknown(t) ? annotations : [t, ...annotations],
-      p,
-      v,
-    )
+  | Asc(p, t) => observe(~annotations=[t, ...annotations], p, v)
   | Atom(a) =>
     let cls = Atom.cls_of_t(a);
     switch (v.term) {
@@ -238,38 +266,34 @@ let rec observe = (~annotations=[], p: Pat.t, v: Exp.t): decision => {
       };
     })
   | Tuple(ps) =>
-    switch (v.term) {
-    | Tuple(es) when List.length(ps) == List.length(es) =>
+    switch (tuple_fields(v, annotations)) {
+    | Some(fields) when List.length(ps) == List.length(fields) =>
       let open_slot = (p: TupleEntry.t(Pat.t)) =>
         switch (p) {
         | Unlabeled(_) => true
         | Labeled(_) => false
         };
-      switch (tuple_fields(es, annotations)) {
-      | None => Blocked
-      | Some(fields) =>
-        switch (order(~open_slot, ps, fields)) {
-        | Ordered(fields) =>
-          List.fold2_exn(
-            ps,
-            fields,
-            ~init=Select,
-            ~f=(a, p, e) => {
-              let (v, annotations) = TupleEntry.value(e);
-              together(a, observe(~annotations, TupleEntry.value(p), v));
-            },
-          )
-        | Undecided => Blocked
-        | Different =>
-          let singleton =
-            switch (ps, es) {
-            | ([p], [e]) =>
-              Option.is_some(TupleEntry.known_label_name(p))
-              && Poly.equal(TupleEntry.label_status(e), NoLabel)
-            | _ => false
-            };
-          singleton || may_reorder(ps, fields) ? Blocked : Next;
-        }
+      switch (order(~open_slot, ps, fields)) {
+      | Ordered(fields) =>
+        List.fold2_exn(
+          ps,
+          fields,
+          ~init=Select,
+          ~f=(a, p, e) => {
+            let (v, annotations) = TupleEntry.value(e);
+            together(a, observe(~annotations, TupleEntry.value(p), v));
+          },
+        )
+      | Undecided => Blocked
+      | Different =>
+        let singleton =
+          switch (ps, fields) {
+          | ([p], [e]) =>
+            Option.is_some(TupleEntry.known_label_name(p))
+            && Poly.equal(TupleEntry.label_status(e), NoLabel)
+          | _ => false
+          };
+        singleton || may_reorder(ps, fields) ? Blocked : Next;
       };
     /* Even the tuple's arity is a demand. */
     | _ => Blocked

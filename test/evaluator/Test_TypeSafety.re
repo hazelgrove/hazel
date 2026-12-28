@@ -1187,6 +1187,32 @@ let observations = () => {
   check("a different site", false, mark(fits, zero), missed);
   check("a match still steps", false, mark(fits, one), fits);
   expect_stop("a tuple can be matched by name", false, bind(ba, ab));
+  /* Ask the judge about the match after the scrutinee has stepped.
+     Running the whole program alone would never test an early stop. */
+  let through = (src, v, expected) => {
+    let exp = Test_Evaluator_Prelude.parse_exp(src);
+    let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+    ignore(check_example(info, exp, elab));
+    switch (elab.term) {
+    | Match(_, [(p, _), ..._]) =>
+      Alcotest.(check(bool))(
+        src,
+        true,
+        Poly.equal(expected, Final.pattern(p, v)),
+      )
+    | _ => Alcotest.fail(src)
+    };
+  };
+  through(
+    "case (1 : ?) | ((a=x) : (a=Int)) => x end",
+    one,
+    FinalPattern.Select,
+  );
+  through("case (? : ?) | ((a=x) : (a=Int)) => x end", hole, Blocked);
+  through("case (1 : ?) | ((a=0) : (a=?)) => 4 | _ => 3 end", one, Next);
+  through("case (1 : ?) | ((a=(b=1)) : (a=(b=Int))) => 2 end", one, Select);
+  through("case (1 : ?) | (((a=x) : (a=Int)) : Int) => x end", one, Select);
+  through("case (1 : ?) | (((a=x) : (a=Int)) : Bool) => x end", one, Blocked);
   expect_stop("a successful cast", false, cast(one, Atom(Int)));
   expect_stop("a failed cast", true, cast(one, Atom(Bool)));
   expect_stop(
