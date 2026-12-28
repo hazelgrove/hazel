@@ -591,7 +591,15 @@ let small_edit =
   switch (w.batch) {
   | [("x", ({ program: Pieces(Load(_), _), _ }, None))] when revision == 1 =>
     ()
-  | [("x", ({ program: Pieces(Change(base, _), _), _ }, Some(cache)))]
+  | [
+      (
+        "x",
+        (
+          { program: Pieces(Change(base, _), _), _ },
+          Some(Resume(cache)),
+        ),
+      ),
+    ]
       when revision > 1 && base == revision - 1 && cache == base =>
     ()
   | _ => fail("edit lost its source or evaluation base")
@@ -747,6 +755,29 @@ let same_evaluation = () => {
       }),
     );
     run(4, z2);
+    /* Restore a program whose evaluator cache is no longer live.
+       A sample base is not permission to reuse a different run. */
+    prev := IncrEval.empty;
+    let (_, w, _, _, state) =
+      next_value(
+        ~send,
+        ~take_posted,
+        ~sent,
+        ~prev,
+        ~reference=IncrEval.empty,
+        5,
+        z,
+      );
+    switch (w.batch) {
+    | [("x", (_, Some(Samples(4))))] => ()
+    | _ => fail("last shared samples after a cold restore")
+    };
+    check(
+      bool,
+      "restored without evaluation reuse",
+      true,
+      Id.Map.is_empty(state.incr_eval.reused),
+    );
   });
 };
 

@@ -44,6 +44,10 @@ bounds a stuck check. A replacement worker starts with full inputs.
 Undo and redo cancel outstanding work. Within the same cells both sides
 keep their sources and caches. A restored result can display immediately.
 A pending cell asks again. Each cell keeps the cache selected by the last
-request and up to one newer result in transit. A request names its cache
-by revision. Older history can miss this cache and run cold. Leaving the
-slide or changing the set of cells releases the copies.
+request and up to one newer result in transit. A request names the result
+both sides can use. `Resume` allows the evaluator to reuse work from that
+revision. Undo to an older program can miss the live cache. In this case
+`Samples` names a result that both sides still have. The evaluator starts
+cold. Its reply can still describe changes to captured lists and call
+arguments against those samples. Leaving the slide or changing the set
+of cells releases the copies.
