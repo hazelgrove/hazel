@@ -1331,11 +1331,11 @@ let with_fold_as_operand = (text, z) =>
         | (Tile(_) | Secondary(_) | Grout(_) | Projector(_)) as p => [p],
         read_whole(text),
       );
-    (
-      text,
-      Zipper.MapPiece.of_segment(mask, Segment.settle(~was=[], read, Exp)),
-      z,
-    );
+    /* A different sort can also change the holes between the new forms. */
+    let read =
+      Segment.settle(~was=[], read, Exp)
+      |> Segment.regrout(Nib.Shape.(concave(), concave()));
+    (text, Zipper.MapPiece.of_segment(mask, read), z);
   };
 
 /* Even an edit that restores the same text may have changed the forms
@@ -5347,6 +5347,11 @@ let tests = [
         ~speed=`Quick,
         "1:?  c+Int",
         Folded(2, 3, Key_beside(Right, Right)),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "module M : end [ proof_of = {??} in ?||a",
+        Folded(11, 12, Key_beside(Left, Left)),
       ),
       no_fault_case(
         ~speed=`Quick,
