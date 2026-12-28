@@ -17,7 +17,7 @@ let tests = (
               "A",
               None,
             );
-          list_concat(a, a)
+          list_concat(~ty=FIError.Typ.unknown(SynSwitch), a, a)
         ),
       )
     }),
@@ -27,7 +27,7 @@ let tests = (
         list(unknown(Internal)),
         FIError.Exp.(
           let a = var(~ann=Some(Marks([Free("a")])), "a");
-          list_concat(a, a)
+          list_concat(~ty=FIError.Typ.unknown(SynSwitch), a, a)
         ),
       )
     }),

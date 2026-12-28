@@ -251,6 +251,7 @@ let mk_translation_doc =
                     ~selected=None,
                     ~caption=None,
                     ~locked=true,
+                    ~lines=false,
                     zipper
                     |> Editor.Model.mk(~root=Exp)
                     |> CellEditor.Model.mk
@@ -321,7 +322,7 @@ let mk_explanation =
 
 let expander_deco =
     (
-      ~globals as { font_metrics, _ } as globals: Globals.t,
+      ~globals as { live: { font_metrics, _ }, _ } as globals: Globals.t,
       ~docs: ExplainThisModel.t,
       ~inject,
       ~options: list((ExplainThisForm.form_id, Segment.t)),
@@ -437,7 +438,7 @@ let example_view =
       ~examples: list(ExplainThisForm.example),
       ~model: ExplainThisModel.t,
     ) => {
-  examples == []
+  List.is_empty(examples)
     ? []
     : [
       div(
@@ -467,6 +468,7 @@ let example_view =
                     ~selected=None,
                     ~caption=None,
                     ~locked=true,
+                    ~lines=false,
                     {
                       Lazy.force(term)
                       |> Zipper.unzip
@@ -501,21 +503,6 @@ let curried_spine = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
   switch (go(pat, [])) {
   | (head, [_, _, ..._] as args) => Some((head, args))
   | _ => None
-  };
-};
-
-let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
-  switch (pat.term) {
-  | Parens(p)
-  | Asc(p, _) => bypass_parens_and_annot_pat(p)
-  | _ => pat
-  };
-};
-
-let rec bypass_parens_pat = (pat: Pat.t) => {
-  switch (pat.term) {
-  | Parens(p) => bypass_parens_pat(p)
-  | _ => pat
   };
 };
 
@@ -847,7 +834,7 @@ let decide =
       /* A form carries its own colorings; `~colorings` overrides them for the
          least specific form of a group, which is shared across a family of
          groups and so is not built for this particular call site. */
-      let colorings = colorings == [] ? doc.colorings : colorings;
+      let colorings = List.is_empty(colorings) ? doc.colorings : colorings;
       Doc({
         group,
         form: doc,
@@ -897,7 +884,19 @@ let decide =
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
-    | _ => Prose("Signature item")
+    | Sig(SigModule) => message_single(SigModuleDecl.single)
+    | Sig(Invalid | EmptyHole | MultiHole)
+    /* Not classes of a signature item. */
+    | Drv(_)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Mod(_)
+    | MPat(_)
+    | Label(_) => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
@@ -965,7 +964,7 @@ let decide =
       | Atom(Float(f)) => get_message(TerminalExp.float_exps(f))
       | Atom(String(s)) => get_message(TerminalExp.string_exps(s))
       | Atom(Nat(i)) => get_message(TerminalExp.nat_exps(i))
-      | ListLit(terms) =>
+      | ListLit((terms, _)) =>
         get_message(ListExp.listlits(~n=List.length(terms)))
       | TypFun(tpat, body, _) =>
         get_message(
@@ -995,7 +994,7 @@ let decide =
             group,
           );
         };
-        let pat = bypass_parens_and_annot_pat(pat);
+        let pat = Pat.unannotated(pat);
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(body);
         switch (pat.term) {
@@ -1180,7 +1179,7 @@ let decide =
         }
       | Var(n) => get_message(TerminalExp.var_exps(n))
       | Let(pat, def, body) =>
-        let pat = bypass_parens_and_annot_pat(pat);
+        let pat = Pat.unannotated(pat);
         let pat_id = IdTagged.rep_id(pat);
         let def_id = IdTagged.rep_id(def);
         let body_id = IdTagged.rep_id(body);
@@ -1470,7 +1469,7 @@ let decide =
         let hint_id = IdTagged.rep_id(hint);
         let body_id = IdTagged.rep_id(body);
         get_message(HintedTestExp.tests(~hint_id, ~body_id));
-      | Cons(hd, tl) =>
+      | Cons(hd, tl, _) =>
         let hd_id = IdTagged.rep_id(hd);
         let tl_id = IdTagged.rep_id(tl);
         get_message(ListExp.listcons(~hd_id, ~tl_id));
@@ -1478,7 +1477,7 @@ let decide =
         let x_id = IdTagged.rep_id(x);
         let y_id = IdTagged.rep_id(y);
         get_message(TupleExp.tuple_extensions(~x_id, ~y_id));
-      | ListConcat(xs, ys) =>
+      | ListConcat(xs, ys, _) =>
         let xs_id = IdTagged.rep_id(xs);
         let ys_id = IdTagged.rep_id(ys);
         get_message(ListExp.listconcats(~xs_id, ~ys_id));
@@ -1555,7 +1554,8 @@ let decide =
       };
     get_message_exp(term.term);
   | Some(InfoPat({ user_term: term, _ })) =>
-    switch (bypass_parens_pat(term).term) {
+    let pat = Pat.strip_wrappers(term);
+    switch (pat.term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
     | Wild => get_message(TerminalPat.wild)
@@ -1632,7 +1632,7 @@ let decide =
     | Ap(x, arg) =>
       let x_id = IdTagged.rep_id(x);
       let arg_id = IdTagged.rep_id(arg);
-      switch (Pat.ctr_name(x), curried_spine(bypass_parens_pat(term))) {
+      switch (Pat.ctr_name(x), curried_spine(pat)) {
       | (Some(_), _) => get_message(AppPat.conaps(~x_id, ~arg_id))
       | (None, Some((head, args))) =>
         get_message(
@@ -1646,14 +1646,15 @@ let decide =
     | Constructor(con, _) => get_message(TerminalPat.ctr(con))
     | Asc(pat, typ) =>
       let pat_id = IdTagged.rep_id(pat);
-      let typ_id = IdTagged.rep_id(typ);
+      /* the annotation as written: an implicit `poly` is not on screen */
+      let typ_id = IdTagged.rep_id(ImplicitQuantification.strip_typ(typ));
       get_message(TypAnnPat.typann(~pat_id, ~typ_id));
     | Invalid(_) => Prose("Not a valid pattern")
     | Parens(_)
     | Projector(_) =>
-      // Shouldn't be hit?
+      /* Already stripped. */
       NoDoc
-    }
+    };
   | Some(InfoTyp({ user_term: term, _ } as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {
@@ -1946,7 +1947,7 @@ let view_doc =
       );
     let highlight_deco = [
       Highlight.colors(
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=editor.syntax,
         highlights,
       ),
@@ -2089,7 +2090,7 @@ let view =
       ),
     ]
     @ (
-      example == []
+      List.is_empty(example)
         ? []
         : [section(~section_clss="examples", ~title="Examples", example)]
     ),

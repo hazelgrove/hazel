@@ -26,8 +26,9 @@
    A type holding an expression, a signature or projector data gets no hash
    (None), and callers then compute as if there were no cache. Binder names
    count, so alpha-equivalent types hash differently: a missed reuse, never a
-   wrong one. An Unknown's provenance does not count; callers whose answer
-   depends on it must not use this. */
+   wrong one. An Unknown's provenance does not count, nor what its hole holds,
+   which can be an expression; callers whose answer depends on it must not use
+   this, or ask TermBase.holds_other_terms. */
 type t = (int, int, int);
 
 let mask = 0x3FFFFFFF;

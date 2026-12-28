@@ -630,32 +630,49 @@ and mpat =
   /* NB: the parser reads only `_` as an InvalidMPat, so one drawn from
      gen_invalid_token (e.g. `^o^`) is a Menhir grammar gap until A1 adds the
      INVALID token. */
-  | InvalidMPat([@gen gen_invalid_token] string)
+  | InvalidMPat(
+      [@gen QCheck.Gen.(oneof([return("_"), gen_invalid_token]))] string,
+    )
   | EmptyHoleMPat
   | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
   | AscMPat(mpat, typ)
 
 and sig_item =
   | SigItemLet(pat)
-  | SigItemType(tpat, typ);
+  | SigItemType(tpat, typ)
+  | SigItemModule(mpat);
 
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
  * 5 is three levels (5, 2, 1) and takes about 0.7 GB; 8 adds a fourth and
- * runs out of memory. So the fuel is fixed, and each tree is built once, on
- * first use. Bound here, before the curated generators below shadow the
- * derived names. */
+ * runs out of memory. So the fuel is fixed, unless a property asks for less (2
+ * is two levels, in no time), and each tree is built once, on first use. Bound
+ * here, before the curated generators below shadow the derived names. */
 let full_fuel = 5;
-let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ) = {
-  let tree = lazy(gen_typ_sized(full_fuel));
-  (~size=default_ppx_size, ()) =>
-    with_ppx_size(size, st => Lazy.force(tree, st));
+let gen_full =
+    (gen_sized: int => QCheck.Gen.t('a))
+    : ((~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t('a)) => {
+  let tree = Core.Memo.general(~hashable=Core.Int.hashable, gen_sized);
+  (~size=default_ppx_size, ~fuel=full_fuel, ()) =>
+    with_ppx_size(size, st => tree(fuel, st));
 };
-let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp) = {
-  let tree = lazy(gen_exp_sized(full_fuel));
-  (~size=default_ppx_size, ()) =>
-    with_ppx_size(size, st => Lazy.force(tree, st));
-};
+let gen_typ_full = gen_full(gen_typ_sized);
+let gen_exp_full = gen_full(gen_exp_sized);
+
+/* Draw an item directly. Otherwise a signature member is three draws
+   below an expression, too rare for laws about declarations. */
+let gen_item_exp_full =
+  gen_full(fuel =>
+    QCheck.Gen.(
+      oneof([
+        map(item => Module([item]), gen_mod_item_sized(fuel)),
+        map(
+          item => TyAlias(VarTPat("S"), Sig([item]), TupleExp([])),
+          gen_sig_item_sized(fuel),
+        ),
+      ])
+    )
+  );
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
  * QCheck's size and so run out of memory on the first draw, and
@@ -2159,6 +2176,8 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
+        | SigItemModule(mp) =>
+          shrink_mpat(mp) >|= ((mp: mpat) => SigItemModule(mp))
         }
       )
   );
@@ -2177,7 +2196,15 @@ let arb_exp = (~minimal_idents=false, size) =>
 
 /* Every constructor, to a fixed depth (see full_fuel). `size` is the term's
    budget of list-like elements (see ppx_size_budget). */
-let arb_typ_full = (~size=?, ()) =>
-  QCheck.make(~print=show_typ, ~shrink=shrink_typ, gen_typ_full(~size?, ()));
-let arb_exp_full = (~size=?, ()) =>
-  QCheck.make(~print=show_exp, ~shrink=shrink_exp, gen_exp_full(~size?, ()));
+let arb_typ_full = (~size=?, ~fuel=?, ()) =>
+  QCheck.make(
+    ~print=show_typ,
+    ~shrink=shrink_typ,
+    gen_typ_full(~size?, ~fuel?, ()),
+  );
+let arb_exp_full = (~size=?, ~fuel=?, ()) =>
+  QCheck.make(
+    ~print=show_exp,
+    ~shrink=shrink_exp,
+    gen_exp_full(~size?, ~fuel?, ()),
+  );

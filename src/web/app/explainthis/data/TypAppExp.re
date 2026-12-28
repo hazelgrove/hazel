@@ -4,20 +4,17 @@ open Example;
 
 let typfunap_exp_ex = {
   sub_id: TypFunAp,
-  term:
-    mk_example(
-      "let id : \n poly a -> (a -> a) = \n typfun a -> \n fun x : a -> x \n in id@<Int>",
-    ),
-  message: "The polymorphic identity function is instantiated at Int. The type variable a is bound to Int in the type abstraction's body, which evaluates to the identity function on integers.",
+  term: mk_example("let id : a -> a = \n fun x -> x \n in id@<Int>(1)"),
+  message: "The type argument says what a stands for. With Int, id has the type Int -> Int.",
 };
 
 let typfunap2_exp_ex = {
   sub_id: TypFunAp2,
   term:
     mk_example(
-      "let swap : \n poly a, b -> (a, b) -> (b, a) = \n typfun a, b -> \n fun (x, y) -> (y, x) \n in swap@<Int, Bool>((1, true))",
+      "let swap : (a, b) -> (b, a) = \n fun (x, y) -> (y, x) \n in swap@<Int, Bool>((1, true))",
     ),
-  message: "swap binds two type variables, so one application supplies both type arguments.",
+  message: "The type of swap has two type variables, a and b. One application gives both type arguments, in the order in which the variables first appear.",
 };
 
 /* `e@<T>`, `e@<T1, T2>`: instantiating a polymorphic value. */

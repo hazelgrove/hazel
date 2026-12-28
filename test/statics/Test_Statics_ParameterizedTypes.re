@@ -565,7 +565,12 @@ let x : Either(Int) = A(3) in x
              );
         };
         let checks = src =>
-          check(int, src, 0, List.length(static_errors(src)));
+          check(
+            int,
+            src,
+            0,
+            List.length(errors(statics_unchecked(parse_menhir_exp(src)))),
+          );
         checks(program(~params="", ~args="", ~at=""));
         checks(program(~params="(k)", ~args="(k)", ~at="(Int)"));
       },
@@ -597,6 +602,16 @@ let x : Either(Int) = A(3) in x
           "let f : poly t -> t -> M.Res(t) = typfun t -> fun z -> Done(z) in f",
         );
         once("(Done(3) : M.Res(Int))");
+        /* In a signature, the module's item is checked against it. */
+        once(
+          "module N : { let x : M.Res(Int) } = { let x = Done(3) } in N.x",
+        );
+        once(
+          "let n : { let x : M.Res(Int); let i : a -> a } = { let x = Done(3); let i = fun y -> y } in n",
+        );
+        once(
+          "let n : { type F(b) = + N + C(b); let x : F(Int, Int) } = { let x = C(3) } in n",
+        );
         once(
           "fun r : M.Res(Int) -> case r | Done(x) => x | Fail(_) => 0 end",
         );
@@ -1339,9 +1354,12 @@ A
           if (Option.is_none(alias_ty^)) {
             switch (info) {
             | Info.InfoExp({ ctx, _ }) =>
-              switch (Ctx.lookup_tvar(ctx, TyVar.of_written("MyEither"))) {
+              switch (
+                Ctx.lookup_in_term(ctx, TyVar.of_written("MyEither"))
+                |> Option.bind(~f=Ctx.lookup_tvar(ctx))
+              ) {
               | Some(Singleton(t)) => alias_ty := Some(t)
-              | Some(Abstract)
+              | Some(Abstract | Called(_))
               | None => ()
               }
             /* An expression's context holds the alias, so no other info is
@@ -1671,7 +1689,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_closed_elab(
           "single-arg Option(MyInt)",
@@ -1813,7 +1839,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_ok_and_restatics(
           "Flip(Int, Bool) with L(true)",
@@ -1936,7 +1970,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_pat_elab(
           "unannotated Option match",

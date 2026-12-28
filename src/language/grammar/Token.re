@@ -64,21 +64,20 @@ let is_string = t =>
 let string_delim = "\"";
 let empty_string = append(string_delim, string_delim);
 let is_string_delim = y => String.equal(string_delim, y);
-/* Byte-based, which is exactly right here: every delimiter we quote with is
-   a one-byte ASCII character, so the bytes stripped are the delimiters
-   whatever the quoted content is. */
+/* The first and last delimiter of a non-empty quoted token or comment. Each is
+   one ASCII byte, so cut by bytes: a combining mark that follows one shares its
+   grapheme, but is part of the content. */
+let delims = (s: t): (t, t) => (
+  String.sub(s, ~pos=0, ~len=1),
+  String.sub(s, ~pos=String.length(s) - 1, ~len=1),
+);
 let strip_quotes = (~quote="\"", s) =>
   if (String.length(s) < 2) {
     s;
-  } else if (!String.equal(String.sub(s, ~pos=0, ~len=1), quote)
-             || !
-                  String.equal(
-                    String.sub(s, ~pos=String.length(s) - 1, ~len=1),
-                    quote,
-                  )) {
-    s;
   } else {
-    String.sub(s, ~pos=1, ~len=String.length(s) - 2);
+    let (opening, closing) = delims(s);
+    String.equal(opening, quote) && String.equal(closing, quote)
+      ? String.sub(s, ~pos=1, ~len=String.length(s) - 2) : s;
   };
 
 let string_quote = s => "\"" ++ s ++ "\"";
@@ -372,6 +371,9 @@ let is_potential_operand =
     ),
   );
 
+/* Operator-shaped. Molding accepts any such run, so a saved token from
+ * before the lexing rule (`:,`) still molds as an operator; which runs are
+ * one token when typed is Form.is_potential_token. */
 let is_potential_operator =
   /* Multiline operators not supported */
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ "]+$"));
@@ -381,27 +383,8 @@ let is_potential_operator =
 let begins_with_potential_operator =
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ {|\^]+|}));
 
-let is_potential_token = t =>
-  if (match(regexp("^>"), t)) {
-    /* This case is necessary due to the ambiguity between operators
-     * beginning with `>` and `>` as closing delimiter for type ap;.
-     * e.g. `map@<a>==1 has an ambiguous lex otherwise*/
-    String.equal(t, ">")
-    || String.equal(t, ">=")
-    || String.equal(t, ">.")
-    || String.equal(t, ">=.");
-  } else {
-    String.equal(t, "()")
-    || String.equal(t, "[]")
-    || String.equal(t, "{}")
-    || String.equal(t, "¿")  /* implicit-hole marker; see Haz3lcore.MarkerParse */
-    || String.equal(t, "⧖")  /* operator-hole marker; see concave_hole_marker */
-    || is_potential_operand(t)
-    || is_potential_operator(t)
-    || is_string(t)
-    || is_comment(t)
-    || is_quoted_label(t);
-  };
+/* Whether a string can be one token is decided by Form.is_potential_token,
+ * since a run of operator characters must spell (a prefix of) a delimiter. */
 
 let int_regexp = regexp("^-?\\d+[0-9_]*$");
 let is_float = match(regexp("^-?[0-9]*\\.?[0-9]*((e|E)-?[0-9]*)?$"));

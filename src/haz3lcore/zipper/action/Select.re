@@ -831,7 +831,9 @@ let escalate_from_term =
       parent_id,
       z,
     );
-  } else if (has_mod_cls(root_id, info_map)) {
+  } else if (has_mod_cls(root_id, info_map)
+             || !Id.Map.mem(term_data, parent_id)) {
+    /* A parent without syntax is a let that expanding a module made */
     let* p = Zipper.parent(z);
     select_as_parent(Piece.id(p), z, term_data, info_map);
   } else {

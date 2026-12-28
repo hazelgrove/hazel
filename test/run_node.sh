@@ -149,9 +149,9 @@ case "${SHOW_SKIPS:-0}" in
 esac
 
 # Alcotest's last line, "Test Successful in 12.3s. 456 tests run.", which under
-# GitHub Actions is followed by ::endgroup::.
+# GitHub Actions is followed by ::endgroup::, and in a slow run by the laws' lines.
 summary_line() {
-  awk '{ gsub(/::endgroup::/, "") } NF { last = $0 } END { print last }' "$1"
+  awk '{ gsub(/::endgroup::/, "") } NF && !/^Law: / { last = $0 } END { print last }' "$1"
 }
 
 skip_lines() {
@@ -200,6 +200,9 @@ for ((i = 0; i < SHARDS; i++)); do
     echo "shard $i/$SHARDS: FAILED (exit $code), log below"
   fi
 done
+
+# What the laws of the slow run say of their cases (QuickAndSlow.re)
+grep -h '^Law: ' "$SHARD_DIR"/*.log | sort
 
 for i in "${failed[@]}"; do
   echo

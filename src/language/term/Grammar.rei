@@ -44,7 +44,7 @@ and exp_term('a) =
   | Undefined
   | Atom(Atom.t)
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
-  | ListLit(list(exp_t('a)))
+  | ListLit((list(exp_t('a)), typ_t('a)))
   | Constructor(string, option(option(typ_t('a))))
   | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t))
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))
@@ -72,8 +72,8 @@ and exp_term('a) =
   | Closure(Environment.t(exp_t('a)), exp_t('a))
   | Parens(exp_t('a))
   | Projector(projector_data, exp_t('a))
-  | Cons(exp_t('a), exp_t('a))
-  | ListConcat(exp_t('a), exp_t('a))
+  | Cons(exp_t('a), exp_t('a), typ_t('a))
+  | ListConcat(exp_t('a), exp_t('a), typ_t('a))
   | UnOp(Operators.op_un, exp_t('a))
   | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
   | BuiltinFun(string)
@@ -162,6 +162,8 @@ and sig_term('a) =
   | MultiHole(list(any_t('a)))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
+  /* `module M : S` */
+  | SigModule(mpat_t('a))
 and sig_t('a) = Annotated.t(sig_term('a), 'a)
 and mpat_term('a) =
   | Invalid(string)
@@ -284,7 +286,11 @@ module Factory:
         ) =>
         exp_t(DefaultAnnotation.t);
       let list_lit:
-        (~ann: DefaultAnnotation.t=?, list(exp_t(DefaultAnnotation.t))) =>
+        (
+          ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t),
+          list(exp_t(DefaultAnnotation.t))
+        ) =>
         exp_t(DefaultAnnotation.t);
       let constructor:
         (
@@ -489,6 +495,7 @@ module Factory:
       let cons:
         (
           ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -496,6 +503,7 @@ module Factory:
       let list_concat:
         (
           ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -861,6 +869,9 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         sig_t(DefaultAnnotation.t);
+      let sig_module:
+        (~ann: DefaultAnnotation.t=?, mpat_t(DefaultAnnotation.t)) =>
+        sig_t(DefaultAnnotation.t);
     };
     module MPat: {
       let invalid:
@@ -939,7 +950,8 @@ module UnitGrammar: {
     let drv_exp:
       (~ann: unit=?, Language__DrvGrammar.any_t(unit), DrvSort.t) =>
       exp_t(unit);
-    let list_lit: (~ann: unit=?, list(exp_t(unit))) => exp_t(unit);
+    let list_lit:
+      (~ann: unit=?, ~ty: typ_t(unit), list(exp_t(unit))) => exp_t(unit);
     let constructor:
       (~ann: unit=?, string, option(option(typ_t(unit)))) => exp_t(unit);
     let fn:
@@ -1010,9 +1022,12 @@ module UnitGrammar: {
     let parens: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
     let projector:
       (~ann: unit=?, projector_data, exp_t(unit)) => exp_t(unit);
-    let cons: (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+    let cons:
+      (~ann: unit=?, ~ty: typ_t(unit), exp_t(unit), exp_t(unit)) =>
+      exp_t(unit);
     let list_concat:
-      (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+      (~ann: unit=?, ~ty: typ_t(unit), exp_t(unit), exp_t(unit)) =>
+      exp_t(unit);
     let un_op: (~ann: unit=?, Operators.op_un, exp_t(unit)) => exp_t(unit);
     let bin_op:
       (~ann: unit=?, Operators.op_bin, exp_t(unit), exp_t(unit)) =>
@@ -1133,6 +1148,7 @@ module UnitGrammar: {
     let multi_hole: (~ann: unit=?, list(any_t(unit))) => sig_t(unit);
     let sig_let: (~ann: unit=?, pat_t(unit)) => sig_t(unit);
     let sig_type: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => sig_t(unit);
+    let sig_module: (~ann: unit=?, mpat_t(unit)) => sig_t(unit);
   };
   module MPat: {
     let invalid: (~ann: unit=?, string) => mpat_t(unit);

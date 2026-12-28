@@ -176,7 +176,7 @@ let introduce_data =
       }),
     )
       when
-        Introduce.can_introduce_exp_type(Language.MatchedTyp.head(ctx, ana)) => [
+        Introduce.can_introduce_exp_type(Introduce.introduced_type(ctx, ana)) => [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",

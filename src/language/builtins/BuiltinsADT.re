@@ -197,10 +197,10 @@ module Option = {
                 match(
                   var("opt"),
                   [
-                    (pat_none, list_lit([])),
+                    (pat_none, list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.ap(pat_some, Pat.var("x")),
-                      list_lit([var("x")]),
+                      list_lit(~ty=unknown(Internal), [var("x")]),
                     ),
                   ],
                 ),
@@ -363,7 +363,10 @@ module Shortcut = {
           Forward,
           ctr("Bound"),
           tuple([
-            list_lit(List.map(~f=exp_of_key_mod, mods)),
+            list_lit(
+              ~ty=unknown(Internal),
+              List.map(~f=exp_of_key_mod, mods),
+            ),
             string(key),
           ]),
         )
@@ -394,7 +397,7 @@ module Shortcut = {
             Unboxing.unbox(ListLit, mods),
             Unboxing.unbox(Atom(String), key),
           ) {
-          | (Matches(ms), Matches(k)) =>
+          | (Matches((ms, _)), Matches(k)) =>
             Some(Bound(List.filter_map(~f=key_mod_of_exp, ms), k))
           | _ => None
           }
@@ -834,6 +837,7 @@ let create_type_alias =
     name: TyVar.of_written(name),
     in_term: TyVar.of_written(name),
     id: Id.invalid,
+    written_at: None,
     kind: Ctx.Singleton(typ),
     typ_kind: TypKind.of_param_count(List.length(params)),
   });

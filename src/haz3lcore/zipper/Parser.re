@@ -40,11 +40,11 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
     let last_char = List.last_exn(chars);
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
-        Token.is_potential_token(Token.append(t, first_char))
+        Form.is_potential_token(Token.append(t, first_char))
       );
     let right =
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-        Token.is_potential_token(Token.append(last_char, t))
+        Form.is_potential_token(Token.append(last_char, t))
       );
     left || right;
   };
@@ -62,7 +62,7 @@ let try_segment_paste =
       None;
     } else if (!String.equal(trim(clipboard), "")
                && !boundary_merges(trim(clipboard), z)) {
-      let seg = Segment.IDs.replace(seg);
+      let (seg, _) = Segment.IDs.replace(seg);
       Some(Zipper.insert_segment(z, seg, ~root));
     } else {
       None;

@@ -17,6 +17,8 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: true,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: false,
   project_tables: false,
 };
 
@@ -64,6 +66,20 @@ module TempGrammar =
 let tests = (
   "ExpToSegment",
   [
+    test_case("A test hint prints through a dynamic error", `Quick, () =>
+      TempGrammar.Exp.(
+        {
+          let show_hint = h =>
+            print_seg(exp_to_segment(hinted_test(bool(true), h)));
+          check(
+            Alcotest.string,
+            "hint",
+            show_hint(int(1)),
+            show_hint(dynamic_error_hole(int(1), DivideByZero)),
+          );
+        }
+      )
+    ),
     test_case(
       "TypToSegment highlights the changed temporary label",
       `Quick,
@@ -1091,6 +1107,8 @@ let exp_to_segment_roundtrip_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: true,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: false,
   project_tables: false,
 };
 
@@ -1268,6 +1286,8 @@ let roundtrip_tests = (
     roundtrip_test({|Unknown op|}, {|1 @@@ 2|}),
     roundtrip_test({|Unknown op: chained|}, {|1 @@@ 2 @@@ 3|}),
     roundtrip_test({|Unknown op: spaced|}, {|1  @@@  2|}),
+    roundtrip_test({|Unknown op: one character|}, {|1 % 2|}),
+    roundtrip_test({|Unknown op: one character, chained|}, {|1 % 2 % 3|}),
     roundtrip_test({|Negative int|}, {|-42|}),
     roundtrip_test({|Variable|}, {|x|}),
     roundtrip_test({|String literal|}, {|"hello"|}),
@@ -1483,6 +1503,10 @@ in f(42)|},
        this, PreserveExact printed glommed unparseable text (of_propTruthend) */
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),
     roundtrip_text_test(
+      {|Drv: a quoted name|},
+      {|of_alfa_exp fun $p : $t -> $x end|},
+    ),
+    roundtrip_text_test(
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},
     ),
@@ -1618,6 +1642,22 @@ end|}),
     roundtrip_test(
       {|Sig: multiple lets|},
       {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: module|},
+      {|let m : { module Inner : { let x : Int }; let y : Int } = { module Inner = { let x = 1 }; let y = 2 } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: module without a signature|},
+      {|type S = { module Inner; let y : Int } in 1|},
+    ),
+    roundtrip_test(
+      {|Sig: invalid number|},
+      {|type S = { let x : Int; 5 } in 1|},
+    ),
+    roundtrip_test(
+      {|Sig: invalid name|},
+      {|type S = { let x : Int; y } in 1|},
     ),
   ],
 );
@@ -2080,6 +2120,10 @@ let roundtrip_incomplete_tests = (
       {|Sig: incomplete SigType|},
       {|1 : { type T }|},
     ),
+    roundtrip_incomplete_test(
+      {|Sig: module, no signature after its colon|},
+      {|1 : { module M : ; let x : Int }|},
+    ),
     /* Typed bare rules are standalone |, => token tiles (real rule
        tiles only form inside a case), so these roundtrip via the
        unknown-op lexeme machinery, not the case wrap. Edit-derived
@@ -2426,8 +2470,9 @@ let pad_ids_tests = (
   ],
 );
 
-/* A type binder statics renamed (Typ.unshadow) prints as the user wrote it,
-   so results and the stepper show the program's own names. */
+/* A type binder that statics named, by its site or as a renaming, prints as
+   the user wrote it, so results and the stepper show the program's own
+   names. */
 /* [text], parsed, with each type variable written as a key of
    [renamings] renamed to its value. */
 let parse_renaming = (renamings, text) => {
@@ -2528,14 +2573,13 @@ let renamed_binder_tests = (
     ),
     /* A binder written where its name was free can end up, by substitution,
        around a renaming of that name. Its whole scope is in the term, so
-       it is the one printed apart; the renaming keeps `T1` for where it
-       prints apart itself. */
+       it is the one printed apart, with the lowest number free. */
     test_case(
       "a written binder under a renaming of its name that its scope uses prints apart",
       `Quick,
       () =>
       prints_as(
-        "typfun T -> typfun T2 -> (? : T)",
+        "typfun T -> typfun T1 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun Ta -> typfun T -> (? : Ta)",
@@ -2547,7 +2591,7 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> (? : T)",
+        "typfun T1 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun T -> (? : Ta)",
@@ -2573,12 +2617,40 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> fun (x : T -> (T(Int) + C(T2))) -> x",
+        "typfun T1 -> fun (x : T -> (T(Int) + C(T1))) -> x",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun T -> fun (x : Ta -> (T(Int) + C(T))) -> x",
         ),
       )
+    ),
+    /* Statics names each binder by its id, which says nothing of where in the
+       text it is. */
+    test_case(
+      "binders of one name are numbered in the order of the text, whatever their ids",
+      `Quick,
+      () => {
+        let (first, second) = {
+          let (x, y) = (Language.Id.mk(), Language.Id.mk());
+          Language.Id.compare(x, y) < 0 ? (x, y) : (y, x);
+        };
+        List.iter(
+          ~f=
+            ((middle, inner)) =>
+              prints_as(
+                "typfun T -> typfun T1 -> typfun T2 -> ((? : T), (? : T1), (? : T2))",
+                parse_renaming(
+                  [
+                    ("Ta", TyVar.of_written("T")),
+                    ("Tb", TyVar.at("T", Binder(middle))),
+                    ("Tc", TyVar.at("T", Binder(inner))),
+                  ],
+                  "typfun Ta -> typfun Tb -> typfun Tc -> ((? : Ta), (? : Tb), (? : Tc))",
+                ),
+              ),
+          [(first, second), (second, first)],
+        );
+      },
     ),
     test_case("a renaming apart takes no name the term writes", `Quick, () =>
       prints_as(
@@ -2588,6 +2660,32 @@ let renamed_binder_tests = (
           "typfun Ta -> ((? : T), (? : T1), (? : Ta))",
         ),
       )
+    ),
+    test_case(
+      "a site-named typfun around a proof_of keeps its name and round-trips",
+      `Quick,
+      () => {
+        let roundtrip_well_typed = src => {
+          let exp = parse_renaming([], src);
+          let (_, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+          let printed = print_seg(exp_to_segment(elab));
+          let reparsed = parse_renaming([], printed);
+          let (info_map, _) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              reparsed,
+            );
+          check(list(string), printed, [], ErrorPrint.all(info_map));
+        };
+        roundtrip_well_typed(
+          "typfun a -> fun (p : proof_of (fun (x : a) -> true)(?) end) -> p",
+        );
+        roundtrip_well_typed(
+          "typfun a -> fun (x : a) -> typfun a -> fun (p : proof_of (fun (y : a) -> true)(?) end) -> (x, p)",
+        );
+      },
     ),
     test_case(
       "a renamed type binder prints as written",
@@ -2613,6 +2711,7 @@ let renamed_binder_tests = (
                           name: TyVar_Util.renamed("y", 1),
                           in_term: TyVar.of_written("y"),
                           id: TPat.rep_id(tp),
+                          written_at: IdTagged.place_of_id(TPat.rep_id(tp)),
                           kind: Abstract,
                           typ_kind: TypKind.Type,
                         },
