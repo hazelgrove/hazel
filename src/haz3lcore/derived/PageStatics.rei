@@ -24,10 +24,10 @@ type answer('a) =
   | Not_asked;
 /* Omit the detail or decline the action while waiting or outside the selected sites. */
 let optional: answer(option('a)) => option('a);
-/* Local details including context and user syntax. Parent skips hidden ancestors. */
 /* Secondary notation can borrow a sort and context without requesting
    the term. Such an answer does not cover lookup or ty_of. */
 let for_context: (Language.Id.t, t) => answer(option(Language.Info.t));
+/* Local details including context and user syntax. Parent skips hidden ancestors. */
 let lookup: (Language.Id.t, t) => answer(option(Language.Info.t));
 let lookup_exp: (Language.Id.t, t) => answer(option(Language.Info.exp));
 let ty_of: (Language.Id.t, t) => answer(option(Language.Typ.t));

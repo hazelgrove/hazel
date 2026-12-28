@@ -15,6 +15,13 @@ let current = (revision, answer) =>
   | _ => QCheck.Test.fail_report("missing or wrong revision")
   };
 
+/* F2 keeps exactly one name more than highlighting, the one indicated. */
+let same_names = (ids, peers) =>
+  !List.contains_dup(peers, ~compare=Id.compare)
+  && List.for_all(peers, ~f=Id.Set.mem(ids))
+  && List.length(Id.Set.to_list(ids)) == List.length(peers)
+  + 1;
+
 /* Compare answers with the checker and check the group of names from
    every member. Include ids that are neither binders nor uses. */
 let agreement = (~root, z) => {
@@ -73,18 +80,28 @@ let agreement = (~root, z) => {
     let others = id => current(s.revision, Q.sites(source, id));
     let group = id => [id, ...others(id)] |> List.sort(~compare=Id.compare);
     let peers = others(id);
-    Option.iter(found, ~f=info =>
-      Option.iter(
-        current(s.revision, Q.symbol(source, info)),
-        ~f=site => {
-          let ids = current(s.revision, Q.occurrences(source, site));
-          require(
-            "rename includes the binder and every highlight",
-            Id.Set.mem(ids, site) && List.for_all(peers, ~f=Id.Set.mem(ids)),
-          );
-        },
-      )
+    let direct_site = Option.bind(direct, ~f=Statics.Map.symbol_id(map));
+    let answer_site =
+      Option.bind(found, ~f=info =>
+        current(s.revision, Q.symbol(source, info))
+      );
+    require(
+      "rename target",
+      Option.equal(Id.equal, direct_site, answer_site),
     );
+    switch (direct_site) {
+    | None => require("no highlights without a name", List.is_empty(peers))
+    | Some(site) =>
+      let ids = current(s.revision, Q.occurrences(source, site));
+      require(
+        "rename includes every linked occurrence",
+        Id.Set.equal(ids, Statics.Map.ids_referencing_binding(map, site)),
+      );
+      require(
+        "rename includes the binder and exactly one more name than highlighting",
+        Id.Set.mem(ids, site) && same_names(ids, peers),
+      );
+    };
     require(
       "never highlight the indicated id",
       !List.mem(peers, id, ~equal=Id.equal),
