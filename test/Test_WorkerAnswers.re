@@ -1,5 +1,5 @@
 /* Count every encoded worker-to-page message for each key after the first
-   answer. The tail probe captures x, n or the entire xs respectively.
+   answer. Include a key inside xs, so the tail probe captures a new list.
    A missing check, result, or captured value must not buy a smaller reply. */
 open Alcotest;
 open Language;
@@ -50,6 +50,7 @@ let program = (kind, n) => {
     ++ Int.to_string(n - 1)
     ++ " + 423"
   | `Bound => list() ++ "let n = length(xs) in\nn + 423"
+  | `Changed => list() ++ "length(xs)"
   | `Direct => list() ++ "length(xs) +\n423"
   | `Signature =>
     let (sig_items, mod_items) = sig_parts();
@@ -78,6 +79,31 @@ let same_capture = (a: Sample.Env.entry, b: Sample.Env.entry) =>
     | _ => false
     }
   );
+
+/* A change to a captured value must reach the drawer in the same answer. */
+let fresh_samples = page => {
+  open Test_UndoDuringRun;
+  let cell = cell(page);
+  let s = local_check(page, cell.editor);
+  let fresh =
+    WorkerProgram.of_statics(
+      ~prev=IncrEval.empty,
+      ~pinned=None,
+      ~targets=s.targets,
+      s,
+    );
+  switch (WorkerServer.evaluate_sync(fresh)) {
+  | Error(_) => fail("reference evaluation failed")
+  | Ok((_, state)) =>
+    check(bool, "tail sampled", false, Id.Map.is_empty(state.probes));
+    Test_Evaluator_Prelude.check_same_samples(
+      "changed capture",
+      Test_Evaluator_Prelude.ids_in(s.term),
+      state.probes,
+      Option.value_exn(cell.result.settled).probes,
+    );
+  };
+};
 
 let budget = (name, kind, n) => {
   Test_UndoDuringRun.(
@@ -109,12 +135,15 @@ let budget = (name, kind, n) => {
           act(page, Globals(ActiveEditor(Paste(src))));
           finish_all(finish);
           switch (kind) {
+          | `Changed
           | `SignatureMember =>
-            let lines = String.split_lines(src);
+            let pattern = Poly.equal(kind, `Changed) ? "1" : "423";
+            let lines =
+              String.split_lines(Test_Undo.text_of(history(page)));
             let (row, col) =
               List.find_mapi_exn(lines, ~f=(r, line) =>
-                String.substr_index(line, ~pattern="423")
-                |> Option.map(~f=c => (r, c + 3))
+                String.substr_index(line, ~pattern)
+                |> Option.map(~f=c => (r, c + String.length(pattern)))
               );
             act(
               page,
@@ -160,10 +189,11 @@ let budget = (name, kind, n) => {
             act(page, Test_Undo.insert("1"));
             finish_all(finish);
             let bytes = List.sum((module Int), sizes^, ~f=snd);
-            let (_, value) = shown(page);
+            let (text, value) = shown(page);
             let term = Int.of_string("423" ++ String.make(key, '1'));
             let expected =
               switch (kind) {
+              | `Changed => n
               | `Chain => term + 1
               | `Signature => term + 2
               | `SignatureMember => 2
@@ -171,16 +201,27 @@ let budget = (name, kind, n) => {
               | `Direct => term + n
               };
             check(string, "value", Int.to_string(expected), value);
-            check(
-              bool,
-              "same captures",
-              true,
-              Id.Map.equal(
-                List.equal(List.equal(same_capture)),
-                before,
-                captures(),
-              ),
-            );
+            if (Poly.equal(kind, `Changed)) {
+              let line = List.nth_exn(String.split_lines(text), 1);
+              check(
+                string,
+                "edited the first list element",
+                String.make(key + 1, '1') ++ ",",
+                String.strip(line),
+              );
+              fresh_samples(page);
+            } else {
+              check(
+                bool,
+                "same captures",
+                true,
+                Id.Map.equal(
+                  List.equal(List.equal(same_capture)),
+                  before,
+                  captures(),
+                ),
+              );
+            };
             let saw = tag => List.Assoc.mem(sizes^, tag, ~equal=Poly.equal);
             check(
               bool,
@@ -353,6 +394,12 @@ let punctuation = [
 let tests = (
   "Worker answers",
   punctuation
+  @ List.map([2, 512], ~f=n =>
+      test_case(
+        "change a captured element among " ++ Int.to_string(n), `Slow, () =>
+        budget("changed", `Changed, n)
+      )
+    )
   @ List.concat_map(
       [("chain", `Chain), ("bound", `Bound), ("direct", `Direct)],
       ~f=((name, kind)) =>
