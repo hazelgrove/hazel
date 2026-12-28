@@ -4420,7 +4420,7 @@ module Enclosed = {
         "Parentheses do not part the braces of a module",
         `Quick,
         () => {
-          let text = "module M = { let x = 1 in x; 2 } in 2";
+          let text = "module M = { (let x = 1 in x); 2 } in 2";
           check(string, "printed", text, print(read(text)));
         },
       ),
