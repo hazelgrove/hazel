@@ -90,13 +90,16 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
     tag => List.iter(tag.ids, ~f=id => source := Id.Set.add(source^, id)),
     current.term,
   );
+  /* A key in the whole map is an observable address, even when it
+     belongs to an implicit binder. Never rename a reference to it. */
+  let fixed = id => Id.Set.mem(source^, id) || Id.Map.mem(whole, id);
   let normalize = () => {
     let names = ref(Id.Map.empty);
     let rec go = (bound, s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
       switch (s) {
       | Atom(a) when String.length(a) == 36 =>
         switch (Id.of_string(a)) {
-        | Some(id) when !Id.Set.mem(source^, id) =>
+        | Some(id) when !fixed(id) =>
           let n =
             Option.value_or_thunk(
               Id.Map.find(names^, id),
@@ -185,20 +188,13 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
   if (Id.Map.length(whole) != Id.Map.length(current.info_map)) {
     fail("different numbers of infos");
   };
-  /* Synthetic ids can be minted in a different order on each walk. */
-  let generated = m =>
-    Id.Map.fold(m, ~init=[], ~f=(~key, ~data, acc) =>
-      Id.Set.mem(source^, key) ? acc : [normalize((), sexp(data)), ...acc]
-    )
-    |> List.sort(~compare=Poly.compare);
-  if (generated(whole) != generated(current.info_map)) {
-    failwith("different synthetic infos");
-  };
-  List.iter(Id.Set.to_list(source^), ~f=id =>
-    switch (Id.Map.find(whole, id), Id.Map.find(current.info_map, id)) {
-    | (None, None) => ()
-    | (Some(a), Some(b)) => same(Info.class_of(a), sexp, a, b)
-    | _ => fail("missing or extra info")
+  Id.Map.iteri(whole, ~f=(~key, ~data) =>
+    switch (Id.Map.find(current.info_map, key)) {
+    | Some(actual) => same(Info.class_of(data), sexp, data, actual)
+    | None =>
+      fail(
+        "missing " ++ Info.class_of(data) ++ " info at " ++ Id.to_string(key),
+      )
     }
   );
 };
