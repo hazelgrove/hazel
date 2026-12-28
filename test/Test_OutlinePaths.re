@@ -392,6 +392,39 @@ let unfinished = () => {
   );
 };
 
+/* Recovery can put a member sequence in the name slot of a module
+   head. Each statement still has its own destination, including the last. */
+let recovered_members =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=24,
+    "a recovered member sequence keeps its last row",
+    QCheck.(
+      triple(
+        int_bound(99),
+        list_size(Gen.int_range(0, 4), int_bound(99)),
+        int_bound(99),
+      )
+    ),
+    ((first, middle, last)) => {
+      let values = [first, ...middle @ [last]];
+      let text = String.concat(~sep=";", List.map(values, ~f=Int.to_string));
+      let members = CorpusUtil.seg_of(~root=Mod, text);
+      let head = Piece.mk_tile((Form.Compound(ModuleMod), Mod), [members]);
+      let source = [head, ...CorpusUtil.seg_of(~root=Mod, "0")];
+      let rows = build(~root=Mod, create(), source);
+      let statements = List.hd_exn(rows).children;
+      let written = List.filter(members, ~f=p => !Piece.is_semi(p));
+      List.for_all(statements, ~f=row => Poly.equal(row.kind, Statement))
+      && List.equal(
+           Id.equal,
+           List.map(written, ~f=Piece.id),
+           List.map(statements, ~f=row => row.id),
+         )
+      && check_locations(~root=Mod, source);
+    },
+  );
+
 let tests = (
   "Outline",
   [
@@ -411,5 +444,6 @@ let tests = (
   @ kept(~root=Exp)
   @ kept(~root=Mod)
   @ [test_case("the last member and a change of root", `Quick, at_members)]
-  @ [test_case("unfinished member", `Quick, unfinished)],
+  @ [test_case("unfinished member", `Quick, unfinished)]
+  @ recovered_members,
 );
