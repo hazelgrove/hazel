@@ -335,6 +335,18 @@ let rec string_field = (v: Exp.t) =>
   | _ => false
   };
 
+/* A label hole might name this field, unless another entry already does.
+   Omission and extension both need to know which fields to keep. */
+let may_hide = (es, name) =>
+  List.exists(es, ~f=TupleEntry.label_unknown)
+  && !
+       List.exists(es, ~f=e =>
+         Option.exists(
+           TupleEntry.known_label_name(e),
+           ~f=String.equal(name),
+         )
+       );
+
 /* A tuple builtin can require more than its declared arrow. */
 let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
   switch (kind, v.term) {
@@ -366,24 +378,21 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
       SelectLabels | ProjectLabels | OmitLabels,
       Tuple([Unlabeled(receiver), lab, ...labs]),
     ) =>
-    (
-      !Poly.equal(kind, OmitLabels)
-      || (
-        switch (receiver.term) {
-        | Tuple(_) => true
-        /* Only omit needs a tuple up front. */
-        | _ => false
-        }
-      )
+    List.for_all(
+      [lab, ...labs],
+      ~f=
+        fun
+        | Unlabeled({ term: LabelLit(name), _ }) =>
+          switch (kind, receiver.term) {
+          | (OmitLabels, Tuple(es)) => !may_hide(es, name)
+          | (OmitLabels, _) => false
+          /* Projection and selection return field accesses. Only
+             omission needs the actual set of remaining entries. */
+          | _ => true
+          }
+        /* Every requested label must be a bare label literal. */
+        | _ => false,
     )
-    && List.for_all(
-         [lab, ...labs],
-         ~f=
-           fun
-           | Unlabeled({ term: LabelLit(_), _ }) => true
-           /* Every requested label must be a bare label literal. */
-           | _ => false,
-       )
   /* All other shapes fail these demands. */
   | _ => false
   };

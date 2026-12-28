@@ -237,21 +237,13 @@ let supplies_slots = (es, arg: Exp.t) => {
 /* A label hole on this side could change the extension only by
    acquiring a label on the other side that this side lacks. */
 let may_hide = (here, there) =>
-  List.exists(here, ~f=TupleEntry.label_unknown)
-  && List.exists(there, ~f=e =>
-       switch (TupleEntry.label_status(e)) {
-       | UnknownLabel => true
-       | Named(n) =>
-         !
-           List.exists(here, ~f=x =>
-             Option.exists(
-               TupleEntry.known_label_name(x),
-               ~f=String.equal(n),
-             )
-           )
-       | NoLabel => false
-       }
-     );
+  List.exists(there, ~f=e =>
+    switch (TupleEntry.label_status(e)) {
+    | UnknownLabel => List.exists(here, ~f=TupleEntry.label_unknown)
+    | Named(name) => FinalOps.may_hide(here, name)
+    | NoLabel => false
+    }
+  );
 
 let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   let go = check(~probe=false, info);

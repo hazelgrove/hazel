@@ -914,6 +914,23 @@ let observations = () => {
   let labeled = (n, x) => TupleEntry.labeled(n, x);
   let ab = Exp.temp(Tuple([labeled("a", one), labeled("b", hole)]));
   let ba = Pat.fresh(Tuple([labeled("b", wild), labeled("a", lit)]));
+  let row =
+    Exp.temp(
+      Tuple([
+        labeled("a", one),
+        Labeled(IdTagged.IdTag.temp(), Label.temp(EmptyHole), one),
+      ]),
+    );
+  let omit = name =>
+    Exp.temp(
+      Ap(
+        Forward,
+        Exp.temp(BuiltinFun("omit_labels")),
+        pair(row, Exp.temp(LabelLit(name))),
+      ),
+    );
+  expect_stop("the hole could supply b", true, omit("b"));
+  expect_stop("the hole cannot supply another a", false, omit("a"));
   expect_stop("a wildcard needs no observation", false, bind(wild, hole));
   expect_stop("a literal needs an atom", true, bind(lit, hole));
   expect_stop(
@@ -1189,6 +1206,8 @@ let tests = (
       `Quick,
       quotations,
     ),
+    holds_of("omit_labels(((a=1,?=true):?),`b`)"),
+    holds_of("omit_labels((a=1,?=true),`a`)"),
     ...List.append(law(~original=true), law(~original=false)),
   ],
 );
