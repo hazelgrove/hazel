@@ -1744,6 +1744,36 @@ and uexp_to_info_map_core =
       Unknown(Internal) |> Typ.temp,
     );
 
+  /* Only expressions in a multi-hole survive elaboration. Their probes
+     are still live, whether the hole is an expression or a module item. */
+  let hole_parts = (~ctx, ~ancestors, m, tms) => {
+    let (m, results) =
+      List.fold_map(tms, ~init=m, ~f=(m, any: Any.t) =>
+        switch (any) {
+        | Exp(e) =>
+          let (e_info, e_elab, m) = go(~ctx, ~ancestors, ~ana=syn, e, m);
+          (m, (e_info.co_ctx, Some((e_info.probe_targets, e_elab))));
+        | Pat(_)
+        | Typ(_)
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Label(_)
+        | Any(_) =>
+          let (co_ctx, _any_elab, m) =
+            any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, any, m);
+          (m, (co_ctx, None));
+        }
+      );
+    let exp_co_ctxs = List.map(results, ~f=fst);
+    let (exp_probe_targets, exp_elabs) =
+      List.unzip(List.filter_map(results, ~f=snd));
+    (exp_co_ctxs, exp_probe_targets, exp_elabs, m);
+  };
+
   // This is the case where we aren't a singleton labeled tuple
   let default_case = () => {
     switch (term) {
@@ -1762,37 +1792,8 @@ and uexp_to_info_map_core =
     | MultiHole(tms) =>
       /* Elaborate MultiHole as right-associative Seq through all Exp children;
        * non-Exp children still get info-mapped but are dropped from elaboration. */
-      let (m, results) =
-        List.fold_map(tms, ~init=m, ~f=(m, any: Any.t) =>
-          switch (any) {
-          | Exp(e) =>
-            let (e_info, e_elab, m) = go(~ana=syn, e, m);
-            (m, (e_info.co_ctx, Some((e_info.probe_targets, e_elab))));
-          | Pat(_)
-          | Typ(_)
-          | TPat(_)
-          | Rul(_)
-          | Drv(_)
-          | Mod(_)
-          | Sig(_)
-          | MPat(_)
-          | Label(_)
-          | Any(_) =>
-            let (co_ctx, _any_elab, m) =
-              any_to_info_map(
-                ~only_type,
-                ~ctx,
-                ~ancestors=ancestors_inclusive,
-                ~probe_ids,
-                any,
-                m,
-              );
-            (m, (co_ctx, None));
-          }
-        );
-      let exp_co_ctxs = List.map(results, ~f=fst);
-      let (exp_probe_targets, exp_elabs) =
-        List.unzip(List.filter_map(results, ~f=snd));
+      let (exp_co_ctxs, exp_probe_targets, exp_elabs, m) =
+        hole_parts(~ctx, ~ancestors=ancestors_inclusive, m, tms);
       /* Only the outermost sequence has the hole's id. The value and the
          samples kept for an id are those of one expression. */
       let rec nest_seqs = (~wrap=rewrap, exps: list(Exp.t)): Exp.t =>
@@ -4614,48 +4615,49 @@ and uexp_to_info_map_core =
               m,
             );
           | Invalid(_)
-          | EmptyHole =>
+          | EmptyHole
+          | MultiHole(_) =>
+            let (uses, targets, term, m) =
+              switch (item.term) {
+              | MultiHole(tms) =>
+                let (uses, targets, exps, m) =
+                  hole_parts(~ctx, ~ancestors, m, tms);
+                (
+                  uses,
+                  targets,
+                  Mod.hole(List.map(exps, ~f=(e): Any.t => Exp(e))),
+                  m,
+                );
+              | _ => ([], [], item.term, m)
+              };
             let (c, m) = go_rest(~ctx, ~siblings, m);
+            let hole =
+              CoCtx.singleton(
+                "$hole",
+                Mod.rep_id(item),
+                Unknown(Internal) |> Typ.temp,
+              );
+            let co_ctx = CoCtx.union([hole, c.co_ctx, ...uses]);
+            let probe_targets =
+              SubexpProbeTargets.union_all([c.probe_targets, ...targets]);
             let m =
               add_item(
                 ~ctx,
                 ~ty=None,
-                ~co_ctx=c.co_ctx,
+                ~co_ctx,
                 ~scope_co_ctx=c.co_ctx,
                 item,
                 m,
-              );
-            (with_item(c, item, item.term), m);
-          | MultiHole(tms) =>
-            /* A hole item binds nothing. As an expression hole, it keeps
-               only its expression children, elaborated: the others are
-               written syntax, which an elaborated term does not carry. */
-            let (co_ctxs, tms_elab, m) =
-              multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
-            let co_ctx = CoCtx.union(co_ctxs);
-            let (c, m) = go_rest(~ctx, ~siblings, m);
-            let m =
-              add_item(
-                ~ctx,
-                ~ty=None,
-                ~co_ctx=CoCtx.union([co_ctx, c.co_ctx]),
-                ~scope_co_ctx=c.co_ctx,
-                item,
-                m,
-              );
-            let exps =
-              List.filter(
-                ~f=(any: Any.t) => Option.is_some(Any.is_exp(any)),
-                tms_elab,
               );
             (
               with_item(
                 {
                   ...c,
-                  co_ctx: CoCtx.union([co_ctx, c.co_ctx]),
+                  co_ctx,
+                  probe_targets,
                 },
                 item,
-                Mod.hole(exps),
+                term,
               ),
               m,
             );
@@ -7842,7 +7844,7 @@ and sig_to_info_map =
     (d.co_ctx, Sig(s_term), add_sig_info(m));
   | SigModule(mp) =>
     let (co_ctx, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, MPat(mp), m);
+      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
     (co_ctx, Sig(s_term), add_sig_info(m));
   };
 }

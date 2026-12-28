@@ -317,6 +317,21 @@ let tests = (
   "Unused Variable Warnings",
   [
     check_unused(
+      "a module hole may use an outer variable",
+      "let x = 1 in { ? }",
+      [],
+    ),
+    check_unused(
+      "a module hole may use a shadowed member",
+      "{ let x = 1; ?; let x = 2 }",
+      [],
+    ),
+    check_unused(
+      "a module hole does not use a later binding",
+      "{ ?; let x = 1; let x = 2 }",
+      ["x"],
+    ),
+    check_unused(
       "a type in a nested module declaration uses its module",
       "module A = { type T = Int } in { type U = { module B : { type T = A.T } }; let y = 1 }.y",
       [],

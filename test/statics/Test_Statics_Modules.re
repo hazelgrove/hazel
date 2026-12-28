@@ -1096,6 +1096,36 @@ let test_bare_item_in_a_hole_is_its_expression =
     },
   );
 
+let test_probed_module_hole =
+  Alcotest.test_case(
+    "a module hole keeps the probes of its expressions",
+    `Quick,
+    () => {
+      open Language;
+      let e = parse_exp("1 + 2");
+      let exp = Exp.fresh(Module([Mod.fresh(MultiHole([Exp(e)]))]));
+      let (infos, _) =
+        Statics.mk(
+          ~probe_ids=Id.Map.singleton(Exp.rep_id(e), ()),
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          exp,
+        );
+      switch (Id.Map.find_exn(infos, Exp.rep_id(exp))) {
+      | InfoExp(info) =>
+        Alcotest.(check(bool))(
+          "probe retained",
+          false,
+          SubexpProbeTargets.equal(
+            info.probe_targets,
+            SubexpProbeTargets.empty,
+          ),
+        )
+      | _ => Alcotest.fail("expected a module expression")
+      };
+    },
+  );
+
 let test_item_scope_references_are_variables =
   Alcotest.test_case(
     "A module item's scope co-context holds only variable references",
@@ -5595,6 +5625,7 @@ let tests = (
     test_item_types,
     test_item_infos_are_module_items,
     test_bare_item_in_a_hole_is_its_expression,
+    test_probed_module_hole,
     test_item_scope_references_are_variables,
     /* Sig annotation tests */
     test_empty_sig_annotation,
