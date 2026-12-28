@@ -1268,10 +1268,11 @@ module Drawn = {
       m,
     );
   };
-  let sample = (ce: C.Model.t, id) =>
+  let samples = (ce: C.Model.t, id) =>
     Id.Map.find(Web.EvalResult.Model.dynamics(ce.result), id)
-    |> Option.bind(~f=List.hd)
-    |> Option.map(~f=Language.Sample.ref_of_sample);
+    |> Option.value(~default=[])
+    |> List.map(~f=Language.Sample.ref_of_sample);
+  let sample = (ce, id) => List.hd(samples(ce, id));
   let show = (~mode=?, span, ce) =>
     act(~mode?, Probe(ShowSteps(span)), ce);
   /* The drawer and editable syntax space braces differently. The lexer
@@ -1392,27 +1393,60 @@ module Drawn = {
     inspect(late);
   };
 
-  let random = ((src, mask, k)) => {
+  let retried =
+    QuickAndSlow.aim("subsets with no samples, also tried all sites");
+
+  /* Keep the empty display as a case and also require a call to open.
+     Choose among all samples of each site in source order. */
+  let call = ((src, mask, k)) => {
     let z = Test_TailProbe.zipper(src);
-    let ids =
-      Fuzz.drawer_sites(z)
-      |> List.filteri(~f=(i, _) => mask land 1 lsl (i mod 30) != 0);
-    let ce = start(Fuzz.probes(z, ids));
-    let choices = List.filter_map(ids, ~f=sample(ce));
-    switch (choices) {
-    | [] => inspect(ce)
-    | _ =>
-      let span = List.nth_exn(choices, k mod List.length(choices));
-      let open_ = show(span, ce);
-      let step = 5 + k mod 7;
-      let taller = update(DrawerRows(Steps(span), step), open_);
-      switch (k mod 3) {
-      | 0 => inspect(~step, taller)
-      | 1 => inspect(open_)
-      | _ =>
-        let closed = act(Probe(HideSteps), taller);
-        inspect(update(DrawerRows(Steps(span), step), closed));
+    let sites = Fuzz.drawer_sites(z);
+    let from_sites = ids => {
+      let ce = start(Fuzz.probes(z, ids));
+      (ce, List.concat_map(ids, ~f=id => samples(ce, id)));
+    };
+    let chosen =
+      List.filteri(sites, ~f=(i, _) => mask land 1 lsl (i mod 30) != 0);
+    let (ce, spans) =
+      switch (from_sites(chosen)) {
+      | (ce, []) =>
+        inspect(ce);
+        QuickAndSlow.reach(retried);
+        from_sites(sites);
+      | found => found
       };
+    require("a sample to open", !List.is_empty(spans));
+    (ce, List.nth_exn(spans, k mod List.length(spans)));
+  };
+
+  let measured_steps = (ce, span, step) => {
+    let opened = show(span, ce);
+    let taller = update(DrawerRows(Steps(span), step), opened);
+    require("live step height", height(taller, span) == step);
+    require(
+      "one visible step drawer",
+      List.length(H.select(view(taller), ~selector=".steps-drawer")) == 1,
+    );
+    (opened, taller);
+  };
+
+  /* An open call takes the measured rows. Its report cannot reopen it. */
+  let random = ((_, _, k) as case) => {
+    let (ce, span) = call(case);
+    let step = 5 + k mod 7;
+    let (opened, taller) = measured_steps(ce, span, step);
+    inspect(~step, taller);
+    switch (k mod 3) {
+    | 0 => ()
+    | 1 => inspect(opened)
+    | _ =>
+      let closed = act(Probe(HideSteps), taller);
+      let late = update(DrawerRows(Steps(span), step), closed);
+      require(
+        "no steps after close",
+        Option.is_none(late.editor.editor.syntax.drawers.steps),
+      );
+      inspect(late);
     };
     true;
   };
@@ -1497,6 +1531,36 @@ module Drawn = {
     );
     true;
   };
+  /* A source edit ends stepping. An old height arriving afterwards
+     must neither mount a drawer nor keep its reservation. */
+  let edit_open_call = (span, before, key) => {
+    let text = (ce: C.Model.t) =>
+      Test_SelectionEdits.source_text(
+        MakeTerm.semantic_source(ce.editor.editor.state.zipper),
+      );
+    let h = height(before, span);
+    require("steps were measured when editing", h > 0);
+    let edited = act(key, before);
+    require(
+      "edit changed the source",
+      !String.equal(text(edited), text(before)),
+    );
+    require(
+      "steps close on edit",
+      Option.is_none(edited.editor.editor.syntax.drawers.steps),
+    );
+    let late = update(DrawerRows(Steps(span), h + 1), edited);
+    require(
+      "no late step reservation",
+      Option.is_none(late.editor.editor.syntax.drawers.steps),
+    );
+    require(
+      "no drawn steps after editing",
+      List.is_empty(H.select(view(late), ~selector=".steps-drawer")),
+    );
+    late;
+  };
+
   /* Edit an evaluated program with live samples. Compare with a new
      editor opened from the resulting zipper, without any saved drawers. */
   let edit = ((src, mask, k)) => {
@@ -1529,6 +1593,29 @@ module Drawn = {
     inspect(next);
     true;
   };
+  /* Removing measured steps must leave an unchanged proof at its own height. */
+  let keep_proof = () => {
+    let z = Test_TailProbe.zipper("theorem a = true in\n1");
+    let syntax = CachedSyntax.init(~root=Exp, z);
+    let site =
+      List.find_exn(Fuzz.drawer_sites(z), ~f=id =>
+        String.equal(Test_TailProbe.text(syntax, id), "1")
+      );
+    let ce = start(Fuzz.probes(z, [site]));
+    let span = Option.value_exn(sample(ce, site));
+    let proofs = (ce: C.Model.t) => ce.editor.editor.syntax.drawers.proofs;
+    let (id, proof) = List.hd_exn(Id.Map.to_alist(proofs(ce)));
+    let (_, tall) = measured_steps(ce, span, 11);
+    let both = update(DrawerRows(Proofs(proof.content), 8), tall);
+    inspect(~step=11, ~proof=8, both);
+    let late = edit_open_call(span, act(Move(End), both), Insert("0"));
+    require(
+      "unchanged proof keeps its height",
+      Id.Map.find_exn(proofs(late), id).measured_rows == 8,
+    );
+    inspect(~proof=8, late);
+  };
+
   let columns = () => {
     let z =
       Test_TailProbe.zipper(
@@ -1598,6 +1685,7 @@ let drawn =
   QuickAndSlow.law(
     ~quick=1,
     ~count=25,
+    ~aims=[Drawn.retried],
     "the tallest visible drawer determines every gap",
     Fuzz.drawer_cases,
     Drawn.random,
@@ -2050,6 +2138,11 @@ let tests = (
   @ nested_edits
   @ wrapped_lets
   @ [
+    Alcotest.test_case(
+      "an edit closes measured steps and keeps the proof height",
+      `Quick,
+      Drawn.keep_proof,
+    ),
     Alcotest.test_case("adopted ids in a member", `Quick, inline_collections),
   ]
   @ [
