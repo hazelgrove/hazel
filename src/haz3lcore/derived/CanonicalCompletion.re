@@ -2435,12 +2435,13 @@ let rec complete_segment =
       Option.is_some(only_tile)
         ? [] : Segment.incomplete_tiles_deep(completed_seg);
     let was_incomplete = lazy(Segment.incomplete_tiles_deep(seg));
-    /* so can rules be left without a `case`, which only a level where all
-       tiles are complete gets */
-    let rules_left =
-      List.is_empty(remaining)
-      && !List.is_empty(all_incomplete)
-      && has_bare_rule(~sort, completed_seg);
+    /* Reassembly can expose a bare rule or put an open slot next to
+       a member head inside a newly closed module. Only another deep
+       pass can finish the new children. This pass closed a tile. */
+    let exposed =
+      !List.is_empty(all_incomplete)
+      && List.is_empty(remaining)
+      && has_open_end(~sort, ~follows, completed_seg);
     if (Option.is_none(only_tile)
         && (
           !List.is_empty(remaining)
@@ -2448,7 +2449,7 @@ let rec complete_segment =
             List.length(remaining) < List.length(Lazy.force(was_incomplete))
             || !List.is_empty(wrap_records)
           )
-          || rules_left
+          || exposed
         )) {
       let rest =
         complete_segment_deep(
