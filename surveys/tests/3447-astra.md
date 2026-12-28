@@ -2,14 +2,16 @@
 
 ## For the maintainer
 
-1. **The action type disappears from the two random laws.** In `Div([OnClick(1), OnInput(fun s -> s)], [])` the click sends an integer and input sends a string. At seed 42, 166 of the 300 random views failed when read as Html(Int), the generator’s chosen action. 126 mixed action families. It asks only whether a CSS selector finds a mark. Give the whole tree one action type, have Hazel check it, then change just the action type and require the mismatch where the action is made. Check the message on firing too.
-2. **What the option says and what the browser shows are different questions.** Compare `Select([Value("b")], [Option([], "a"), Option([], "b")])` with the same view using `Node("select", ...)`. Only the first path tells the options which one to pick. The tests never mount either tree. The redraw helper calls a hook itself on an object containing one boolean. It cannot establish what happens when the browser inserts the options.
-3. **“Every value” is false as written.** `Node("math", [], []) : Html(())` deliberately draws the error marker. Conversely `Div([Class("hazel-dom-error")], [])` is a real div that the law can mistake for a hole. `Create("", "x")` draws nothing. Give every input an expected outcome, including the precise mark or omission. A raw tag or attribute name is still just a String.
-4. **The event table can lose a modifier or a captured variable without changing any expected output.** Ctrl and Alt are both down, Shift and Meta both up. No table row needs a binding from outside the function. Compare independently varied fields and apply the returned function to a second argument.
+1. **A view checked at Html(Int) sends an unusable action.** I tried `let a = OnClick("bad") in Button([a], []) : Html(Int)`. No marks. Clicking sent `"bad":Int`, a failed cast. With `let a = OnKeyDown(fun e -> e.key) in Button([a], []) : Html(Int)`, pressing A sent `"a":Int`. The handler failure exception is too wide in the tests and the implementation misses this failure entirely. Fix both paths before relying on this boundary.
+2. **A different type's constructor is mistaken for an event.** I tried `type Foo = + OnClick(String) in let x : Foo = OnClick("x") in let y : ? = x in Button([y], []) : Html(Int)`. No marks. Clicking sent the plain string `"x"`. Discarding the cast and recognizing the name alone is unjustified. A failed conversion must not grant an unrelated value the behaviour of a builtin.
+3. **The main laws lose the action type.** 166 of 300 generated trees had marks at Html(Int), including 126 mixing result families. `Img([OnMouseUp(fun x -> x), OnBlur(1)])` came out of the generator. The tests passed even after I let Node accept a child with any action, or let OnChange return any type. Require the same action from the whole tree and check the message after dispatch.
+4. **A selection can change on an identical redraw.** I mounted `Node("select", [Value("b")], [Option([], "a"), Option([], "b")])` with virtual-dom in jsdom. It showed a, then b. The named Select showed b twice. A missing match silently showed the first choice. A nested SVG script also changed which option HazelDOM selected. The tests inspect the tree before insertion. Check the live control after each update.
+5. **Three other mistakes passed all three seeds and the quick suite.** I replaced Ctrl by Alt, stripped a handler's environment and kept custom children of foreignObject in SVG. Try one modifier at a time, a handler that reads an enclosing binding, and `Node("div", [], [])` as the child. The old named Div resets its children to HTML on its own.
+6. **“Every value” is false as written.** I tried `Node("math", [], []) : Html(())`. No marks, then an error saying Html was expected. Conversely `Div([Class("hazel-dom-error")], [])` is a real div with the class the law treats as evidence of failure. Checking for any trace of any attribute is too weak. Give each rejected name, omitted flag and invalid part a specific outcome and still check the rest of the drawing.
 
 ## What has to hold
 
-I read all 16 changed source files' changes, including the new renderer and interface in full, the changed tests, the stack description and the view contract at `424a6081a5dd` over `1914ec3d7c52`. The posted description predates the checked branch.
+I read the complete changes to all 16 source files, including the new renderer and interface in full, the changed tests, the stack description and the view contract at `424a6081a5dd` over `1914ec3d7c52`. The posted description predates the checked branch.
 
 **Promise.** A view is a Hazel value whose elements draw as specified and whose handlers send actions of the one type its update consumes, so an interaction writes the corresponding new model back into the program.
 
@@ -49,7 +51,7 @@ I also read the 10 direct JSON conversions and one added fixed round trip, and t
 
 ## Full counts before planting
 
-I ran `QCHECK_SEED=42 bash test/run_node.sh test 'HazelDOM|HazelJson.JsonADT|LivelitProj|Ctx.Index'` after @check and the test build. All 210 rows ran and passed, with 143 DOM, 39 JSON, 19 projector and 9 index rows. No whole full suite. QuickAndSlow registers two rows per law. These are comparisons, not necessarily distinct inputs. I read the predicates for early exits and checked the slow counts in the run.
+I ran `QCHECK_SEED=42 bash test/run_node.sh test 'HazelDOM|HazelJson.JsonADT|LivelitProj|Ctx.Index'` after @check and the test build. All 210 rows ran and passed, with 143 DOM, 39 JSON, 19 projector and 9 index rows. No whole full suite. QuickAndSlow registers two rows per law. Repeated inputs count as separate comparisons. I read the predicates for early exits and checked the slow counts in the run.
 
 | Predicate | Quick row | Additional full row tried / compared | Discarded |
 |---|---:|---:|---:|
@@ -64,7 +66,7 @@ Read at `Test_HazelDOM.re:1255–1389`, lists draw 0–3 entries at three levels
 
 ## What actually came out
 
-I instrumented the same predicates temporarily, with all mutations off, seed 42. I printed the generated terms with `QCheck_Util.show_core_exp`, reparsed with `AtOnce`, appended the relevant `(Int)` ascription and counted programs with any mark using `statics_unchecked` and `errors`. I counted constructor occurrences in the printed programs. I counted handler result families from their literal bodies and payloads, separating Int, String, KeyEvent, MouseEvent and the coordinate pair. These observations did not change what passed.
+I instrumented the same predicates temporarily, with all mutations off, seed 42. I printed the generated terms with `QCheck_Util.show_core_exp`, appended the relevant `(Int)` ascription, reparsed with `AtOnce` and counted programs with any mark using `statics_unchecked` and `errors`. I counted constructor occurrences in the printed programs. I counted handler result families from their literal bodies and payloads, separating Int, String, KeyEvent, MouseEvent and the coordinate pair. These observations did not change what passed.
 
 | Draw | Quick 100 | Slow 300 |
 |---|---:|---:|
@@ -77,15 +79,15 @@ I instrumented the same predicates temporarily, with all mutations off, seed 42.
 | Standalone Attr with marks at Attr(Int) | 20 | 60 (20%) |
 | Standalone event attributes / distinct attribute constructors | 30 / 41 | 104 / 48 |
 
-Every marked program contained an identity handler and vice versa. A shortest one was `Button([OnChange(fun x -> x)], [])`. A mixed draw was `Img([OnMouseUp(fun x -> x), OnBlur(1)])`. Some marked trees would work at a different m. A mixture would require loss of precision, for instance an unknown. Only 134 trees and 240 attributes of the 300 each were clean at the chosen Int. Even the 134 include 103 trees without handlers.
+Every marked program contained an identity handler and vice versa. A shortest one was `Button([OnChange(fun x -> x)], [])`. A mixed draw was `Img([OnMouseUp(fun x -> x), OnBlur(1)])`. Some marked trees would work at a different m. A mixture cannot have a single precise action type. Only 134 trees and 240 attributes of the 300 each were clean at the chosen Int. Even the 134 include 103 trees without handlers.
 
-There were 278 distinct printed trees and 99 distinct printed standalone attributes in the slow draws. Style and Disabled each occurred once standalone. 31 trees repeated an event constructor somewhere. Five contained both Select and Option. Of 40 Select nodes, one had Value and it had no matching option. The 46 custom tags were b1 (18), a (16), svg (12). No foreignObject, form, file input or custom option. The slow JSON row used 263 distinct prefixes, including 15 draws of the empty prefix, 230 containing backslash and 228 containing newline.
+There were 278 distinct printed trees and 99 distinct printed standalone attributes in the slow draws. Style and Disabled each occurred once standalone. 31 trees repeated an event constructor somewhere. Five contained both Select and Option. Of 40 Select nodes, one had Value and it had no matching option. The 46 custom tags were b1 (18), a (16), svg (12). No custom foreignObject, custom form, file input or custom option. The slow JSON row used 263 distinct prefixes, including 15 draws of the empty prefix, 230 containing backslash and 228 containing newline.
 
 I also tried 24 small programs with statics, evaluation and drawing. Both a module and a type named Attr left the two inline Button checks intact (clean at 1, marked at "bad"). A user sum `type Foo = + Text(String) in Text("else") : Foo` drew the text when passed directly to render. `constructor_of` reads a spelling and shape, never declaration identity. This questions “anything else draws as a marked hole”. Decide whether render requires a proven Html input. For arbitrary terms, check their type at entry or preserve the owner. No such check follows from the two table comparisons.
 
 ## Experiment fixed before the first run
 
-Seed 42 first, then 137 and 3447 only for survivors. I chose ten switches, including removals of earlier repairs, before running anything. They erase the Node child parameter, erase the OnChange result parameter, discard a handler closure, read Alt for Ctrl, drop the emotion update, forget file protection via Create, select duplicate matches, include script text, ignore foreignObject when descending and omit JSON key decoding. This first reading precedes all planting.
+Seed 42 first, then 137 and 3447 only for survivors. I chose ten switches, including removals of earlier repairs, before running anything. They erase the Node child parameter, erase the OnChange result parameter, discard a handler closure, read Alt for Ctrl, drop the emotion update, forget file protection via Create, select duplicate matches, include script text, ignore foreignObject when descending and omit JSON key decoding. I pushed the initial reading and counts as `865741d599` before planting.
 
 ## Can the laws have no exceptions?
 
@@ -98,7 +100,7 @@ I read these conditions in the tested revision. Counts below are affected rows o
 | Condition or test | How many | Verdict and repair |
 |---|---|---|
 | `List.is_empty(errors(...)) == false` | 8 of 16 typing rows | Too wide. Any mark anywhere, including an unbound type, earns credit. Require the intended mismatch or missing argument and a clean paired program. |
-| `TypParamAp(head, _)`, `"m" => ...1`, `Arrow(_) => ... x` | All 300 HTML and 300 attribute slow cases lack a type check | Unjustified. Identity returns the payload, so an input event can send a string to an integer update. Generate handlers returning the chosen m and have statics check the tree. |
+| `TypParamAp(head, _)`, `"m" => ...1`, `Arrow(_) => ... x` | All 300 HTML and 300 attribute slow cases lack a type check | Unjustified. Identity returns the payload, so a tree intended for Int can contain a string action. Generate handlers returning the chosen m and have statics check the tree. |
 | `Atom(Bool) => ...true` | Zero false flags drawn in either law | Too wide. Presence for true, absence for false is right for Disabled, ReadOnly, Required, AutoFocus and BoolAttr. Checked and Selected must set false as a property too. Test both on the same initially opposite control. Fixed rows try both truth values. |
 | `~shortest=1` because `Classes([])` can draw nothing | Zero empty lists in standalone attribute payloads | Too wide. Also loses empty Style. Compare the specified empty result with an unchanged sibling. |
 | `List.is_empty(H.select(...))` | All 300 HTML slow cases | Unjustified as a general drawing test. Dropping children, actions or attributes can remove evidence. Check tag, child count, text, namespace and properties at their paths. Do not use a user class alone as a diagnostic. |
@@ -142,3 +144,41 @@ I compiled all ten choices once with one environment switch. Each process enable
 | 10. Do not decode JSON keys | HazelJson.JsonADT 0, newline law | 1 |
 
 I treated the ten-mistake ceiling as including repair reversals. 1 and 2 locally remove F44, 5 breaks the new callback, 6–8 undo file, first-match and script repairs and 9–10 undo namespace handoff and key unescaping. I did not revert every historical commit. No independent switch for wrapper splitting, negative Float, checkbox soft setting, SetModel typing, key routing, bubbling, form prevention, editable hooks, invalid name checks, SVG marker placement, tag tables, grouped options, whitespace or boolean option values, or step limits. The fixed checks above are evidence by reading and baseline execution, not measured sensitivity for those changes.
+
+Each of 1, 2, 3, 4 and 9 also passed all 10,043 quick rows in its own process at seed 42. I ran the original tests with counting disabled for every mutation. I tried the stricter observations at seed 42 against the same switches.
+
+| Survived | Smallest change I tried that detected it | Why missed |
+|---|---|---|
+| 1 | Put a Button sending 7 inside Node. Change only Html(Int) to Html(String). | Neither the type of a Node's child nor a negative case for that edge was checked. |
+| 2 | Use `Input([OnChange(fun s -> 7)])` with the same pair of annotations. | OnInput and OnChange are separate declarations. Only one was checked negatively. |
+| 3 | Apply a closure binding answer to 42, whose argument is 7. | The wrapper tests strip an empty environment from a literal. Evaluation normally substitutes captures at `Evaluator.re:584`. This is a direct test of the msg_of interface. |
+| 4 | Fire a key event with Ctrl alone. The new test tries each modifier alone and observes all four fields. | The one fixture had Ctrl equal to Alt and Shift equal to Meta. |
+| 9 | Put a custom div immediately under foreignObject in the drawn namespace table. | The raw-tree example used named Div, while the path table called the right helper even when rendering bypassed it. |
+
+All five new observations failed on the respective switch and passed without it. I then strengthened the two negative checks to compare the exact expected and actual types, gave the keyboard case an explicit type and checked its marks. I did not replant after these refinements. Switching only the generator back to identity failed both new typing laws in both their quick and slow rows. With result-directed generation, all 152 HazelDOM rows passed, including 300/300 slow comparisons on each of the two rendering and two typing laws.
+
+## Why an invalid action gets out
+
+I fired the evaluated programs in the first two findings with the test harness's real injection callback and fake input fields. This is the renderer API. The current slider and emotion do not let a user supply an arbitrary handler. I did not demonstrate a crash in either built-in. An exploratory attempt to fire at the outer div instead of its nested button raised “No handler found”. I counted no dispatch observation for that probe.
+
+* Inline `Button([OnClick("bad")], []) : Html(Int)` has one mark, expected Int, got String. Giving the attribute or the entire button an unannotated let binding removes the mark. Writing `Attr(String)` or `Html(String)` on that binding restores it. A named button with 5 at `Html(Msg)`, where `type Msg = + Inc + Dec`, sent `5:(Inc + Dec)`. Valid Inc and Add(5) actions arrived intact. Repeated clicks on one button's two handlers gave [7, 8] for one click, and [8] with a hole instead of 7.
+* I read the reason in `ConstructorStaticsHelpers.re:320–365` and `Statics.re:2162–2218`. Without an expected result the constructor gets an unknown type argument. This is a deliberate feature of gradual typing. A later use at a precise type can need a dynamic check. The design question is whether an unannotated view should infer more. Dropping failed actions is required either way.
+* `Transition.re:1559–1593` returns Constructor for a cast with no step, and `ValueChecker.re:31–42` keeps the operand's classification for that case. The comment in `HazelDOM.re:66–71` assumes failed casts are excluded. Both msg_of and on_msg rely on that assumption. `test/evaluator/Test_TypeSafety.re:159–196` already calls out the distinction and checks for stuck casts inside data, leaving function bodies alone. Its general law excludes unknowns in elaboration. Reuse the dynamics' notion of callable casts and value parts (`Ascriptions.re:210–245`) for a shared check of usable results, including nested failures. Keep the two dispatch paths in step. Do not reject every function with a cast.
+* The user-defined OnClick is a second route. A failed conversion **around the attribute** is stripped at `Exp.re:129–131,178` before `HazelDOM.constructor_of` matches just the name. Checking only the message would accept the string as a value. Reject a failed cast before reading the constructor or unboxing its parts. Keep legitimate transparent wrappers and preserve the marks on bad data. Check the host's action decoder before update. The tests should compare the good sibling as well.
+
+## Mounted selection
+
+I serialized the raw trees from the checked renderer, restored their value/selected SoftSetHook objects and reconstructed VNodes with the installed virtual-dom library. I used its own createElement and then diff/patch of a fresh copy in jsdom 26.1.0. Chromium could not initialize its nested sandbox. These measurements are a DOM simulation, without browser layout, live editing or undo. In the same harness the range with Value 500 before Max 999 showed 500 both times. The exact keyboard selector matched text, number and date, and missed range, file, submit, checkbox, color and button in jsdom only.
+
+| Program, with `a` and `b` denoting `Option([], "a")` and `Option([], "b")` | First / identical redraw | Verdict |
+|---|---|---|
+| `Node("select", [Value("b")], [a, b])` | a / b | Wrong. `Select([Value("b")], [a, b])` gave b / b. A custom select goes through html_element with a value property applied before inserting the children. |
+| `Select([Value("z")], [a, b])` | a / a | Wrong for controlled Value. Both options say selected=false but insertion can choose the first. Specify the no-match result, e.g. selectedIndex −1 as after assigning an absent value. |
+| `Select([Value("ab")], [Option([], "x"), Node("option", [], [Text("a"), Node("svg", [], [Node("script", [], [Text("0")])]), Text("b")])])` | x / x | Wrong. The live option values were x and ab. Only the HTML branch clears the text buffer for script. The [HTML option text algorithm](https://html.spec.whatwg.org/multipage/form-elements.html#get-html-aware-text-content) skips SVG script too. |
+| `Select([Value("b")], [Option([Value("a"), Value("b")], "A")])` | b / b | The serialized property was b but selected=false. The single-option fallback masked disagreement. `value_in` takes the first value while the virtual DOM keeps the last. Define one duplicate rule. |
+
+Read `HazelDOM.re:606–679,730–798` and virtual-dom's installed `virtualdom.compiled.pretty.js:487–518`. Prefer one post-children synchronization for both spellings, using the actual option values in tree order, after mount and patch. The [select algorithms](https://html.spec.whatwg.org/multipage/form-elements.html#the-select-element) make insertion and setting value distinct operations. That would remove the duplicate interpretation of labels, whitespace, scripts and custom value attributes. Include the model rejecting an edit and a changed option list with unchanged Value.
+
+## Comparison with dev
+
+I built a temporary copy of `1914ec3d7c52` and ran 14 small statics/evaluation probes. Dev has no HazelDOM. It reported three marks for each let-bound click and key example (free event constructor, free Button and unknown Html), two for the foreign OnClick example, five for custom select and the missing match, ten for the nested SVG example and six for the duplicate Value example. Node math had two. The user's Text sum alone had zero. I checked the gradual behaviour independently. Dev gave one mismatch to `Some("bad") : Option(Int)` and none to `let a = Some("bad") in a : Option(Int)`. It reported no marks for `let s : ? = "bad" in s : Int` and ValueChecker returned true. This PR adds a consumer that takes “finished” for “safe to pass to update”. I trashed the dev copy.
