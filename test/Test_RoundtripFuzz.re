@@ -1760,6 +1760,13 @@ let kept_promises =
       "1 : { type t = a = 1 + 2 }",
       "{ type == ** = () }",
       "1 : { type == == = () }",
+      /* Parentheses after the B would apply the type. */
+      "x : A B y : C f @< D >",
+      ": (a = ) A ? : () f @< >",
+      ": a b ? : () f + g",
+      ": Bool x.`a b` : () f @< >",
+      "x : A y.z : B f + g",
+      "x : A 1 : B f @< C >",
       /* A hole belongs to an operator on either side of it. */
       "{ -> ? }",
       "{ ? -> ? }",

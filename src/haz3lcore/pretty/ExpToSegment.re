@@ -1207,17 +1207,24 @@ let paren_juxtaposed =
     && (i == last || reads_bare(Left, open_at(Right)))
       ? (piece, edges) : (enclose(piece), closed);
   };
-  let rec close_types = pieces =>
+  let rec close_types = (~after_type, pieces) =>
     switch (pieces) {
     /* A piece ending in a type would take in the pieces after it
        (`x:[Bool]  [1, 2]` reads `[1, 2]` into the type). A type is a piece of a
        term's hole only where it follows a type (the `y` of
-       `fun x : Int  y -> 1`): parens would give it a term to follow. */
-    | [(piece, edges), (next, _) as pair, ...rest] => [
-        edges.ends_in_type() && !starts_in_type(next)
-          ? enclose(piece) : piece,
-        ...close_types([pair, ...rest]),
-      ]
+       `fun x : Int  y -> 1`): parens would give it a term to follow.
+       For the same reason, parentheses after that type piece
+       would be read as a type application: `x : A B y : C f @< D >`. */
+    | [(piece, edges), (next, _) as pair, ...rest] =>
+      let ends = edges.ends_in_type();
+      let close = !after_type && ends && !starts_in_type(next);
+      [
+        close ? enclose(piece) : piece,
+        ...close_types(
+             ~after_type=ends && !close || Option.is_some(Any.is_typ(piece)),
+             [pair, ...rest],
+           ),
+      ];
     | [(piece, _)] => [piece]
     | [] => []
     };
@@ -1227,7 +1234,7 @@ let paren_juxtaposed =
     let operands = List.mapi(pieces, ~f=operand);
     /* In a type binder a `:` is no ascription, and no type goes on after it. */
     operator_ends_type(ann, pieces) || Sort.equal(sort, TPat)
-      ? List.map(operands, ~f=fst) : close_types(operands);
+      ? List.map(operands, ~f=fst) : close_types(~after_type=false, operands);
   };
 };
 
