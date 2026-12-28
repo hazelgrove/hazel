@@ -5362,6 +5362,51 @@ let module_member_tests = (
       },
     ),
     test_case(
+      "editing a member just before a semicolon",
+      `Quick,
+      () => {
+        let code = "{ let x = 1; let y = x + 1 }";
+        List.iter(
+          [
+            Action.Structural.Update(Definition, "x", "5"),
+            Update(BindingClause, "x", "let x = 5"),
+          ],
+          ~f=action =>
+          check_rendered(
+            "first member",
+            "{ let x = 5; let y = x + 1 }",
+            apply_and_render(code, action),
+          )
+        );
+        check_rendered(
+          "type member",
+          "{ type T = Bool; let y = 1 }",
+          apply_and_render(
+            "{ type T = Int; let y = 1 }",
+            Update(Definition, "T", "Bool"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "the edit checks its own member for errors",
+      `Quick,
+      () => {
+        let code = "module M = { let x = 1; let bad = true + 1 } in M.x";
+        check_rendered(
+          "unrelated error",
+          "module M = { let x = 2 + 2; let bad = true + 1 } in M.x",
+          apply_and_render(code, Update(Definition, "M/x", "2 + 2")),
+        );
+        expect_failure_mentioning(
+          "{ let x = 1; let y = x }",
+          Update(Definition, "x", "true + 2"),
+          ["static error"],
+          "edited member",
+        );
+      },
+    ),
+    test_case(
       "update_definition on a member",
       `Quick,
       () => {

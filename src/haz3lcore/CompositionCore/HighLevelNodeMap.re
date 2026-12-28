@@ -893,18 +893,16 @@ let path_to_node = (node_map: t, path: string): node => {
 
 let node_of_cursor =
     (node_map: t, z: Zipper.t, info_map: Id.Map.t(Info.t)): node => {
-  switch (nearest_form(z, info_map, Left)) {
+  /* Just before a semicolon the operand on the left belongs to the edited
+     member. The nearest form with parts can be the separator itself, which
+     belongs to the whole module. */
+  let enclosing = ci =>
+    Option.bind(ci, ~f=info => lowest_enclosing_node_of(info, node_map));
+  switch (enclosing(Indicated.ci_of(z, info_map))) {
+  | Some(node) => node
   | None =>
-    raise(
-      Failure(
-        "No current position found for cursor when trying to get node of cursor",
-      ),
-    )
-  | Some(info) =>
-    switch (lowest_enclosing_node_of(info, node_map)) {
-    | Some(node) => node
-    | None => raise(Failure("No lowest enclosing node found for cursor"))
-    }
+    enclosing(nearest_form(z, info_map, Left))
+    |> OptUtil.get_or_fail("No lowest enclosing node found for cursor")
   };
 };
 
