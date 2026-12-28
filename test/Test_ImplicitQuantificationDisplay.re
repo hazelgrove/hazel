@@ -1932,10 +1932,8 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         );
       },
     ),
-    /* Regression (2955/F6): ProjectorView.mk_view must thread core_settings
-       through flex_code into simple_code so implicit `poly` quantifiers inside
-       projectors (such as TypeProj / `^^statics(id)`) are dimmed when
-       "Implicit quantifiers" is on. */
+    /* Keep the projector and statics fixed across the toggle. A cached
+       linked view must follow the current quantifier setting. */
     test_case(
       "ProjectorView dims implicit poly in TypeProj when setting is on",
       `Quick,
