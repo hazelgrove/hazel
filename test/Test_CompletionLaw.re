@@ -43,16 +43,23 @@ let term = (~root: Sort.t, r: CanonicalCompletion.completion_result) => {
     term;
 };
 
-/* an added `;` was no part of the program, and has an id made from the piece
-   its member starts with, which the two find in another place */
-let is_added_semi = (seg: Segment.t, r: CanonicalCompletion.shard_record) =>
-  List.is_empty(r.original_shards)
-  && (
-    switch (Segment.find_ctx(seg, r.tile_id)) {
-    | Some((_, _, p)) => Piece.is_semi(p)
-    | None => false
-    }
+/* A supplied separator is unwritten, even if both passes forget its
+   record. Check the converse for written semicolons too. */
+let supplied_semis_marked =
+    (source, result: CanonicalCompletion.completion_result) => {
+  let semis = EditingPrelude.find_tiles(Tile.is_semi);
+  let written =
+    List.fold(semis(source), ~init=Id.Set.empty, ~f=(ids, t: Tile.t) =>
+      Id.Set.add(ids, t.id)
+    );
+  let marked =
+    List.fold(result.shard_records, ~init=Id.Set.empty, ~f=(ids, r) =>
+      List.is_empty(r.original_shards) ? Id.Set.add(ids, r.tile_id) : ids
+    );
+  List.for_all(semis(result.completed_seg), ~f=t =>
+    Id.Set.mem(written, t.id) != Id.Set.mem(marked, t.id)
   );
+};
 
 /* A second completion must add no delimiter and change no piece,
    including inside a form the first pass has only just closed. */
@@ -90,10 +97,11 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
     differ("read otherwise");
   } else if (!settled(~root, items)) {
     differ("completion left a second pass work to do");
+  } else if (!supplied_semis_marked(source, items)) {
+    differ("a semicolon has the wrong written status");
   } else {
     let records = (r: CanonicalCompletion.completion_result) =>
-      List.filter(r.shard_records, ~f=x => !is_added_semi(r.completed_seg, x))
-      |> Test_CompletionItems.records_sorted;
+      Test_CompletionItems.records_sorted(r.shard_records);
     records(whole) == records(items)
       ? []
       : differ(
