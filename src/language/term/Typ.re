@@ -4835,6 +4835,7 @@ and normalize_term =
       take_path(normalize(ctx, operand), path);
     /* An application in it is left as it is. */
     | ProdExtension(_) => TypWalk.map_parts(normalize(ctx), reduct)
+    /* Reduced to another form, so normalizing it does not re-enter here. */
     | _ => normalize(ctx, reduct)
     };
   | Sum(ts) =>
