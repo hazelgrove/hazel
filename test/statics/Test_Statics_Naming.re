@@ -807,7 +807,29 @@ let ages = "type Age = Int in type Size = Int in let a : Age = 1 in let s : Size
 let point_or_vector = "Point.T and Vector.T";
 let age_or_size = "Age and Size";
 
+let nested = "module P = { module N = { type T = Int; let x : T = 1 } } in module Q = { module K = { type T = Int; let x : T = 2 } } in";
 let together_tests = [
+  together(
+    "neither of two nested paths wins by being last",
+    ~said="P.N.T and Q.K.T",
+    nested,
+    ["if true then P.N.x else Q.K.x", "if true then Q.K.x else P.N.x"],
+    "Int",
+  ),
+  together(
+    "nested paths disagree in either list order",
+    ~said="P.N.T and Q.K.T",
+    nested,
+    ["[P.N.x, Q.K.x]", "[Q.K.x, P.N.x]"],
+    "[Int]",
+  ),
+  together(
+    "a longer path and a shorter path disagree",
+    ~said="M.T and P.N.T",
+    nested ++ " module M = { type T = Int; let x : T = 2 } in",
+    ["if true then M.x else P.N.x", "if true then P.N.x else M.x"],
+    "Int",
+  ),
   test(
     "paths with one root disagree in label order regardless of interning", () =>
     List.iter(

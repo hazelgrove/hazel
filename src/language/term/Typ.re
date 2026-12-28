@@ -9307,18 +9307,16 @@ let shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t => {
   /* As in meet, comparing the normal forms may have introduced
      projections by position. They are not names a program can use. */
   let named = shared_names_with(~args=TypWalk.visits(), ctx, ~met, a, b);
-  if (phys_equal(named, met)) {
-    met;
-  } else if (List.exists(parts(met), ~f=has_projection)
-             && !List.exists(parts(named), ~f=has_names)) {
-    /* There are no names to reconcile inside. Keep the entries as the
-       meet read them, e.g. A.x in an unlabeled field, not their expansion. */
-    IdTagged.with_names(
-      IdTagged.names(named),
-      met,
-    );
-  } else {
-    without_positions(ctx, named);
+  switch (term_of(met)) {
+  | Prod(_)
+      when
+        !phys_equal(named, met)
+        && List.exists(parts(met), ~f=has_projection)
+        && !List.exists(parts(named), ~f=has_names) =>
+    /* Keep the spelling of a tuple's entries, e.g. A.x in an unlabeled
+       field. The steps of a path such as P.N.T are not tuple entries. */
+    IdTagged.with_names(IdTagged.names(named), met)
+  | _ => phys_equal(named, met) ? met : without_positions(ctx, named)
   };
 };
 
