@@ -7006,6 +7006,12 @@ and resolved_utyp_to_info_map_once =
     /* The body is read with the binder standing for the whole type, closed, so
        whatever it expands to is closed. */
     let ty = TypeDecl.close(ctx, utyp);
+    let closed_body =
+      switch (ty.term) {
+      | Rec(_, body) => body
+      /* Closing only changes signatures. */
+      | _ => assert(false)
+      };
     /* The kind of the body, whatever is expected here: the `rec` is marked
        if it is not the kind it should have, and its body is not again. Its
        variable has it too, so it is found before the body is gone through. */
@@ -7021,10 +7027,10 @@ and resolved_utyp_to_info_map_once =
             utpat,
             [],
             typ_kind,
-            TypeDecl.close(abstract, tbody),
+            closed_body,
           );
         (inside, Some((abstract, name, checked)));
-      | None => (tbody, None)
+      | None => (closed_body, None)
       };
     let ctx_body =
       switch (TPat.tyvar_of_utpat(utpat)) {
@@ -7052,7 +7058,7 @@ and resolved_utyp_to_info_map_once =
       };
     add(
       ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
-      ~ty,
+      ~ty=Rec(utpat, body.ty) |> rewrap,
       ~typ_kind,
       ~warnings=Warning.rec_type(ctx, utpat, ty),
       m,

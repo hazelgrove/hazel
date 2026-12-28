@@ -109,7 +109,11 @@ let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
      )
   |> ClosedSig.of_items;
 
-let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
+/* While a recursive definition is being closed its name is abstract,
+   like a parameter. Unlike a parameter it can have entries. Carry these
+   names through a signature, including into each member's definition,
+   until the complete definition is available to Kinding. */
+let rec resolve_in = (~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
   TPat.alias_head(tpat)
   |> Option.map(~f=((written, head, params)) => {
        /* The definition may refer to the alias itself and to the head's
@@ -137,7 +141,8 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
        let def = ImplicitQuantification.resolve_written(ctx_def, def);
        /* What a line of a signature quantifies is that line's own binder by now,
           and no name that closing could mean by another. */
-       let closed = close(ctx_def, def);
+       let close_def = close_in(~own=[name, ...own]);
+       let closed = close_def(ctx_def, def);
        let def_kind = Kinding.kind_of_typ(ctx_def, closed);
        let kind =
          switch (params) {
@@ -152,8 +157,14 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            Typ.bind_named(ctx, ~name, ~typ_kind=kind, binder, Abstract),
            params,
          );
+       /* A recursive reference in a signature item must be judged with
+          this kind too. Its first reading was only to find the kind. */
+       let closed =
+         Typ.has_open_sig(def)
+         && List.mem(Typ.free_vars(closed), name, ~equal=TyVar.equal)
+           ? close_def(ctx_def, def) : closed;
        let (inside, body) =
-         Kinding.recursive_body(ctx_def, binder, params, kind, closed);
+         Kinding.recursive_body(~own, ctx_def, binder, params, kind, closed);
        let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
        let (typ, needs_entries_of_itself) =
@@ -184,16 +195,12 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
                ),
        };
      })
-and close = (~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   if (!Typ.has_open_sig(ty)) {
     ty;
   } else {
     let under = (tp, body) =>
-      close(
-        ~known?,
-        Typ.bind_apart(~typ_kind=TypKind.Unknown, ctx, tp),
-        body,
-      );
+      close_in(~own, ~known?, Typ.bind_apart(ctx, tp), body);
     Typ.map_term(
       ~f_typ=
         (continue, ty) => {
@@ -202,11 +209,29 @@ and close = (~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Sig(Open(items)) =>
             Sig(
               Closed(
-                closed_of_scopes(sig_item_scopes(~known?, ctx, items)),
+                closed_of_scopes(
+                  sig_item_scopes_in(~own, ~known?, ctx, items),
+                ),
               ),
             )
             |> rewrap
-          | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
+          | Rec(tp, body) =>
+            let names = TPat.tyvars_of(tp);
+            let read = typ_kind =>
+              close_in(
+                ~own=names @ own,
+                ~known?,
+                Typ.bind_apart(~typ_kind, ctx, tp),
+                body,
+              );
+            let first = read(TypKind.Unknown);
+            let closed =
+              List.exists(names, ~f=name =>
+                List.mem(Typ.free_vars(first), name, ~equal=TyVar.equal)
+              )
+                ? read(Kinding.kind_of_typ(ctx, rewrap(Rec(tp, first))))
+                : first;
+            Rec(tp, closed) |> rewrap;
           | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
           | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
           /* Terms as the user wrote them */
@@ -237,8 +262,8 @@ and close = (~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
 /* Each item is read where the members before it are bound, as the program's
    declarations are, and what it makes of their names is then made references to
    them by where they are ([refer]). */
-and sig_item_scopes =
-    (~known=?, ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
+and sig_item_scopes_in =
+    (~own, ~known=?, ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
   List.folding_map(
     Sig.declarations(items),
     ~init=(ctx, Ctx.TyVarMap.empty),
@@ -257,8 +282,8 @@ and sig_item_scopes =
         let read =
           Sig.map_typ(
             ty =>
-              close(~known?, ctx, ty)
-              |> Kinding.erase_kind_errors(~known?, ctx)
+              close_in(~own, ~known?, ctx, ty)
+              |> Kinding.erase_kind_errors(~own, ~known?, ctx)
               |> Typ.unbound_to_unknown(ctx),
             written,
           );
@@ -290,7 +315,7 @@ and sig_item_scopes =
       };
       switch (written.term) {
       | SigType(tp, def) =>
-        switch (resolve(ctx, tp, def)) {
+        switch (resolve_in(~own, ctx, tp, def)) {
         | None => value()
         | Some(decl) when Ctx.is_base_typ(decl.written) => (
             (ctx, siblings),
@@ -346,6 +371,10 @@ and sig_item_scopes =
     },
   );
 };
+
+let resolve = resolve_in(~own=[]);
+let close = close_in(~own=[]);
+let sig_item_scopes = sig_item_scopes_in(~own=[]);
 
 let annotation = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   close(~known?, ctx, ty)

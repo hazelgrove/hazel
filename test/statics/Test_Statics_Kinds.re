@@ -1792,8 +1792,10 @@ let recursive_applications =
         ["Type parameter application: TypWantProduct"],
       ),
       ("type A = abs q -> (a=[A(q)]) in 1", []),
-      /* A projection selects a type member. Selecting a value in
-         its place also marks the missing type member on the label. */
+      /* A projection selects a type member. A value of the same name
+         contributes nothing to its head, so the value's annotation
+         cannot force a circular lookup. If there is only the value,
+         the missing type is the error and A is unknown. */
       (
         "type A = { type b = A.c }.b in 1",
         ["Type variable: TypWantProduct"],
@@ -1804,17 +1806,16 @@ let recursive_applications =
       ),
       (
         "type A = { let b : A.c }.b in 1",
-        [
-          "Module member: ModuleTypeMemberNotFound",
-          "Type variable: TypWantProduct",
-        ],
+        ["Module member: ModuleTypeMemberNotFound"],
       ),
       (
         "type A = { type B = Int; let a : A.b }.a in 1",
-        [
-          "Module member: ModuleTypeMemberNotFound",
-          "Type variable: TypWantProduct",
-        ],
+        ["Module member: ModuleTypeMemberNotFound"],
+      ),
+      ("type A = { type b = (c=Int); let b : A.c }.b in 1", []),
+      (
+        "type A = { type b = Int; let b : A.c }.b in 1",
+        ["Type variable: TypWantProduct"],
       ),
       ("type A = A.b(Int) in 1", ["Type variable: TypWantProduct"]),
       (
@@ -1873,6 +1874,43 @@ let tests = (
   @ qcheck_one_mark
   @ taking_from_a_parameter
   @ [
+    check_type_errors(
+      "A signature sees its enclosing binder at its kind and keeps recursive entries",
+      [
+        (
+          "let m : (rec R -> { type T = Int; let x : R.T }) = { type T = Int; let x = \"oops\" } in m",
+          ["String literal: ExpectationMismatch"],
+        ),
+        (
+          "type R = { type T = Int; let self : () -> R; let x : R.T } in let m : R = { type T = Int; let self = fun () -> ?; let x = \"oops\" } in m",
+          ["String literal: ExpectationMismatch"],
+        ),
+        (
+          "let f : poly a -> { let x : a(Int) } = typfun a -> { let x = 1 } in f@<Int>.x",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "type F(a) = { let x : F } in let m : F(Int) = { let x = 1 } in m",
+          ["Type variable: TypKindMismatch"],
+        ),
+        (
+          "type U = (abs a -> { let x : a(Int) })(Int) in let m : U = { let x = 1 } in m",
+          ["Type parameter application: TypParamApplyNonArrowKind"],
+        ),
+        (
+          "let x : (rec A -> { type T = Int; type U = A.T; let x : U }) = {type T = Int; type U = Int; let x = true} in x",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "let m : (rec R -> { type T = Int; let x : R.T }) = { type T = Int; let x = 3 } in m",
+          [],
+        ),
+        (
+          "type R = { type T = Int; let self : () -> R; let x : R.T } in let m : R = { type T = Int; let self = fun () -> ?; let x = 3 } in m",
+          [],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,

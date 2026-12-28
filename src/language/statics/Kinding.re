@@ -36,11 +36,11 @@ type scope = {
   judged: bool,
 };
 
-let new_scope = (~known=_ => None, ~forms=?, ctx): scope => {
+let new_scope = (~own=[], ~known=_ => None, ~forms=?, ctx): scope => {
   found: TypWalk.visits(),
   forms:
     Option.value_or_thunk(forms, ~default=() => Typ.normal_forms_in(ctx)),
-  own: [],
+  own,
   recursion: None,
   known,
   judged: false,
@@ -473,9 +473,9 @@ let projection = (~at, ~forms, ctx, operand, label) =>
     },
   );
 
-let recursive_body = (~forms=?, ctx, tp, params, typ_kind, body) =>
+let recursive_body = (~own=?, ~forms=?, ctx, tp, params, typ_kind, body) =>
   recursive_body_in(
-    new_scope(~forms?, ctx),
+    new_scope(~own?, ~forms?, ctx),
     ctx,
     tp,
     params,
@@ -484,8 +484,9 @@ let recursive_body = (~forms=?, ctx, tp, params, typ_kind, body) =>
   );
 
 let erase_kind_errors =
-    (~any_kind=false, ~known=?, ~forms=?, ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let scope = new_scope(~known?, ~forms?, ctx);
+    (~any_kind=false, ~own=?, ~known=?, ~forms=?, ctx: Ctx.t, ty: Typ.t)
+    : Typ.t => {
+  let scope = new_scope(~own?, ~known?, ~forms?, ctx);
   let judged = judge(scope, ctx, ty);
   any_kind ? Lazy.force(judged.typ) : as_proper(scope, ctx, judged);
 };

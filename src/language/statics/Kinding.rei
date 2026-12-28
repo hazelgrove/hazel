@@ -30,6 +30,7 @@ let projection:
    parameters in scope. */
 let recursive_body:
   (
+    ~own: list(TyVar.t)=?,
     ~forms: Typ.normal_forms=?,
     Ctx.t,
     TPat.t,
@@ -45,12 +46,15 @@ let recursive_body:
    definition, which may itself be a type function. Each `?` holds the type
    function it replaces (Typ.ill_kinded).
    A signature must be closed (TypeDecl.close), which judges its items.
+   In one of those items [own] names enclosing recursive definitions whose
+   entries are known only when the whole definition has been read.
 
    A written type is reduced or normalized only once it has been through here:
    an ill-kinded one may have no normal form. */
 let erase_kind_errors:
   (
     ~any_kind: bool=?,
+    ~own: list(TyVar.t)=?,
     ~known: Typ.t => option(TypKind.t)=?,
     ~forms: Typ.normal_forms=?,
     Ctx.t,
