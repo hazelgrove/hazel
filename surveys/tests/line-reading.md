@@ -205,3 +205,7 @@ The two pieces of the last ` 1` remain equal including their IDs, yet neither is
 **Final quick run, tried at 42.** The three shards ran 4,212, 4,190 and 4,197 tests. Of 12,599, exactly one failed, CompletionItems 6 in the full numbering. All previous checks of equivalence, grout count, records and insertions there passed before the physical identity failure. The separate CompletionItems run also stopped at this seventh test. The survey branch intentionally includes this failing test. The production tree is unchanged.
 
 **Final Parser pieces run at 42.** All 47 tests passed. The six full cut laws kept the same 395 cuts and checked all 808 proposals, including the previously discarded 413. The quick counterparts checked 37 texts for 17 cuts. These totals exclude the two definitions laws. I did not rerun the full deletion or single-edit groups after adding the chip and provenance assertions.
+
+**Final loading run at 42.** The real persistence path and the uncut typer agreed on all 1,500 generated programs, including the 541 fast rejections. All three quick draws reached comparison too. The stronger check makes the blanket exemption unnecessary on this sample.
+
+The final member run at 42 also passed all 1,500 cases with the added chip and provenance checks on both states. The independent member oracle still checks names only.
