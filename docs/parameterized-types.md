@@ -506,6 +506,10 @@ Asc(Ap(TypAp(A, TypTuple([Int, Bool])), 3), Either(Int, Bool))
 Single-argument cases (`Some(3) : Option(Int)`) keep a bare
 `TypAp(Some, Int)` without a `TypTuple` wrapper.
 
+Naming the family again leaves its arguments unchanged. After
+`type B = Box`, a constructor expected at `Box(Int)`, `B(Int)` or a field
+of that type takes `Int` in all three cases (`Typ.unfold_to_family`).
+
 A constructor holds its argument as it is, and evaluation does not look at it.
 So `C(e)` is elaborated with `e` cast to what `C` takes, and a constructor
 that is not applied where it stands is elaborated under a cast to its own type,
@@ -640,19 +644,14 @@ knowing that same head. So `type A = A.b` fails at the definition and
 `type A = (a=A.a)` fails at the projection. In `type A = (a=[A.a])`, the
 list already gives the entry a head.
 
-`Typ.open_type` gives the recursive type its own name and parameters.
-`Typ.resolve_entry` finds each field's head once in that scope. It follows
-only the projections needed for that head. Repeating a pending path is a
-cycle even at growing arguments. Statics marks one projection on each
-cycle. An extension exposes the fields without demanding their heads.
+`Typ.resolve_entry` finds the head of each entry, or the circle of
+projections that needs that head, which gets one error.
 
 A field that refers back to itself below a constructor stays a projection.
 For `type T = (a=(T.a,T.a))`, the normal form of the entry is still `T.a`
 with the name expanded. Unrolling it once gives the pair. Other projections
 reduce to their definitions, even when the definition selects a field of
-another recursive type. Kind checking and elaboration share the results
-for each type scope through `Typ.normal_forms_in`. In particular, offering
-all the labels at each dot can reuse the heads found at previous dots.
+another recursive type.
 
 The meet of two tuples lines their entries up by what each says of its label
 (`TupleEntry.line_up_all`), and then meets their types as any others. An entry
