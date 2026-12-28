@@ -157,14 +157,52 @@ let recalculate = (~root, z, old: CachedSyntax.t) =>
     CachedSyntax.mark_old(old),
   );
 
+/* Keep every observation, even an unavailable command or just a move.
+   In an otherwise idle history, require a real edit too. Replacing a
+   selected 7 with 7 can leave the text identical, so type an 8 then. */
+let exercise_edits = (~root, ~observe, ~edit, extra, programs, case) => {
+  let initial = ref(None);
+  let changed = ref(false);
+  let inspect = (action, z) => {
+    observe(action, z);
+    if (! changed^) {
+      let text =
+        Test_SelectionEdits.source_text(MakeTerm.semantic_source(z));
+      switch (initial^) {
+      | None => initial := Some(text)
+      | Some(before) => changed := !String.equal(text, before)
+      };
+    };
+  };
+  let (_, z) =
+    Fuzz.edited(~root, ~load, ~observe=inspect, programs, ~edit, case);
+  if (! changed^) {
+    QuickAndSlow.reach(extra);
+    let type_digit = (z, key) => {
+      let next = required_action(~root, z, key);
+      inspect(Some(key), next);
+      next;
+    };
+    let next = type_digit(z, Insert("7"));
+    if (! changed^) {
+      ignore(type_digit(next, Insert("8")));
+    };
+    require("an edit changed the source", changed^);
+  };
+};
+
 let after_edits = (~root) => {
   let programs = Fuzz.item_programs(~root);
+  let extra = QuickAndSlow.aim("histories needed an extra digit");
   QuickAndSlow.law(
-    ~quick=3,
+    ~aims=[extra],
+    /* A drawn edit can expand to an entire word. Bound only quick histories. */
+    ~quick=2,
     ~count=250,
+    ~slow_cases=Fuzz.edits_of(programs),
     "after each edit, syntax, positions and drawn lines agree with a whole read at "
     ++ Sort.show(root),
-    Fuzz.edits_of(programs),
+    Fuzz.edits_of(~steps=2, programs),
     ((start, left, _) as case) => {
       /* A layout can be read for the first time after later edits have
          reused its chunks. Keep the first snapshot unobserved until then. */
@@ -190,6 +228,12 @@ let after_edits = (~root) => {
             );
           if (Option.is_none(first^)) {
             first := Some((syntax.segment, measured));
+          } else {
+            layout_agrees(
+              "without drawers",
+              M.of_segment(syntax.segment, Id.Map.empty, Id.Map.empty),
+              measured,
+            );
           };
           check(~root, z, syntax);
           check_normalization(
@@ -213,15 +257,13 @@ let after_edits = (~root) => {
           )
         };
       };
-      ignore(
-        Fuzz.edited(
-          ~root,
-          ~load,
-          ~observe,
-          programs,
-          ~edit=n => [Fuzz.wide_action_of(n)],
-          case,
-        ),
+      exercise_edits(
+        ~root,
+        ~observe,
+        ~edit=n => [Fuzz.wide_action_of(n)],
+        extra,
+        programs,
+        case,
       );
       let (seg, measured) =
         Option.value_exn(first^, ~message="no initial layout");
@@ -293,12 +335,16 @@ let settling_edit = {
 
 let settled = (~root) => {
   let programs = Array.append(Fuzz.forms, Fuzz.item_programs(~root));
+  let extra = QuickAndSlow.aim("histories needed an extra digit");
   QuickAndSlow.law(
-    ~quick=5,
+    ~aims=[extra],
+    /* A drawn edit can expand to an entire word. Bound only quick histories. */
+    ~quick=2,
     ~count=600,
+    ~slow_cases=Fuzz.edits_of(programs),
     "after each edit, whole mold and hole passes change nothing at "
     ++ Sort.show(root),
-    Fuzz.edits_of(programs),
+    Fuzz.edits_of(~steps=2, programs),
     ((start, left, _) as case) => {
       let observe = (action, z) =>
         try(require_settled(~root, z)) {
@@ -312,15 +358,13 @@ let settled = (~root) => {
             Exn.to_string(exn),
           )
         };
-      ignore(
-        Fuzz.edited(
-          ~root,
-          ~load,
-          ~observe,
-          programs,
-          ~edit=settling_edit,
-          case,
-        ),
+      exercise_edits(
+        ~root,
+        ~observe,
+        ~edit=settling_edit,
+        extra,
+        programs,
+        case,
       );
       true;
     },
@@ -555,6 +599,8 @@ let operators =
     ((module_root, index, n)) => {
       let root = module_root ? Sort.Mod : Exp;
       let ops = [|"+", "*", "-", "==", "++", "<"|];
+      /* Keeping + must still shift the following tokens. */
+      let spaces = index == 0 ? 1 + n mod 2 : n mod 3;
       let start = CorpusUtil.seg_of(~root, "1 + 2 * 3");
       let replacement =
         EditingPrelude.find_tiles(
@@ -568,7 +614,7 @@ let operators =
         Zipper.MapPiece.of_segment(
           fun
           | Tile(t) when Tile.has_label(t, ["+"]) =>
-            List.init(n mod 3, ~f=_ =>
+            List.init(spaces, ~f=_ =>
               Piece.Secondary(Secondary.mk_space(Id.mk()))
             )
             @ [
@@ -580,6 +626,7 @@ let operators =
           | p => [p],
           start,
         );
+      require("changed operator or spacing", !same(start, next));
       ignore(check_program(~root, ~previous, "operators after", next));
       true;
     },
