@@ -5627,6 +5627,17 @@ let tests = [
         "case ! _ ) (b) => 1.2^x | A(_| => ! () end",
         Copied(13, 29, 8),
       ),
+      no_fault_case(
+        ~speed=`Quick,
+        "let 1.2::^x = proof_object () end in  ?? -> c",
+        Copied(3, 33, 9),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "^x *. 1.2 }. {let x = 1<=",
+        Copied(2, 23, 0),
+      ),
+      no_fault_case(~speed=`Quick, "$y) }", Over(Pasted, 0, 0, "4.56 + (")),
       keyword_deleted,
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
       subtracts_in_a_derivation("of_alfa_exp 1 : a - 2 end"),

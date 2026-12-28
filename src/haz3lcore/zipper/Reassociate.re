@@ -1286,52 +1286,37 @@ let finish = (~join: bool, ~root, z: t) => {
   (finished, is_changed, original);
 };
 
-/* Tokens on the level of the caret that an edit let touch, as where a paste ends,
-   are one in an unfinished program too, but a form keeps its delimiters. */
+/* In an unfinished program a form keeps its delimiters, but the loose
+   tokens still join. A paste can end inside a different form from the
+   one it started in. When the reading found a join, look in every
+   segment, including the other children and siblings of ancestors. */
 let join_loose = (~root, ~deep, z: t): t => {
+  let is_probed = Zipper.has_manual(z);
   let (pre, suf) = z.relatives.siblings;
-  let whole = pre @ suf;
-  let { tokens, caret, is_changed, _ } =
+  /* Only at the caret do the two sides have to be read together,
+     tracking the caret through the new tokens. */
+  let away = seg =>
+    phys_equal(seg, pre) || phys_equal(seg, suf)
+      ? seg : join_run(~is_probed, seg);
+  let joined = deep ? Zipper.MapSegment.go(away, z) : z;
+  let (pre, suf) = joined.relatives.siblings;
+  let { tokens, caret, is_changed } =
     cut_runs(
-      ~is_probed=Zipper.has_manual(z),
+      ~is_probed,
       ~caret=place_of(~index=List.length(pre), z),
-      whole,
+      pre @ suf,
     );
-  /* Taking away `case` can free a rule's arrow inside parentheses.
-     Look inside only if the whole reading found a join. Intact forms
-     here still keep their delimiters. */
-  let joined =
-    deep
-      ? ListUtil.map_keep(
-          (p: Piece.t) =>
-            switch (p) {
-            | Tile(t) =>
-              let t2 =
-                Tile.map_children(
-                  Segment.map_deep(
-                    join_run(~is_probed=Zipper.has_manual(z)),
-                  ),
-                  t,
-                );
-              phys_equal(t, t2) ? p : Piece.Tile(t2);
-            | Secondary(_)
-            | Grout(_)
-            | Projector(_) => p
-            },
-          tokens,
-        )
-      : tokens;
-  is_changed || !phys_equal(tokens, joined)
+  is_changed || !phys_equal(z, joined)
     ? Zipper.settle(
         ~was=Zipper.zip(z),
         ~root,
         ~d=Right,
         {
-          ...z,
+          ...joined,
           caret: caret_at(caret),
           relatives: {
-            ...z.relatives,
-            siblings: ListUtil.split_n(caret.index, joined),
+            ...joined.relatives,
+            siblings: ListUtil.split_n(caret.index, tokens),
           },
         },
       )
