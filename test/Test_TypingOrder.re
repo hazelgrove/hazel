@@ -3238,6 +3238,9 @@ let edits_of_delimiters = [
 
 /* A decimal after a word is a decimal once it is no longer the word's. */
 let edits_beside_decimals = [
+  /* Only the first part of 2^x or 2$y belongs to the decimal. */
+  ("a )", Over(Pasted, 1, 1, ") => 1.2^x | A(_")),
+  ("a )", Over(Pasted, 1, 1, ") => 1.2$y | A(_")),
   ("a1.2", Type(1, " + ")),
   ("f(a1.2)", Type(3, ", ")),
   ("a1.2", Over(Pasted, 1, 1, "\"b\"")),
@@ -5613,6 +5616,11 @@ let tests = [
         ~speed=`Quick,
         "of_jdmt matched_sum with end",
         Copied(19, 24, 19),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "case ! _ ) (b) => 1.2^x | A(_| => ! () end",
+        Copied(13, 29, 8),
       ),
       keyword_deleted,
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
