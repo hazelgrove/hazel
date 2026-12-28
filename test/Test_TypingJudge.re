@@ -60,11 +60,8 @@ let may_be_finished = (text: string): bool => {
   );
 };
 
-/* Typed from left to right, no delimiter of the text is loose or missing. */
-let has_all_delimiters = (typed: Segment.t): bool =>
-  !List.exists(Order.reading(typed).tokens, ~f=Reading.is_loose);
-
-/* Nor is anything empty, broken or no form of its place. */
+/* A finished reading also needs an operator between operands. Asking
+   the term alone misses a word in that place inside a derivation. */
 let is_finished = (typed: Segment.t, term: Exp.t): bool => {
   let is_broken = (term: Exp.term) =>
     switch (term) {
@@ -73,8 +70,9 @@ let is_finished = (typed: Segment.t, term: Exp.t): bool => {
     /* only what is wrong with the text itself is asked for */
     | _ => false
     };
-  has_all_delimiters(typed)
-  && List.is_empty(Order.reading(typed).holes)
+  let read = Order.reading(typed);
+  Reading.is_finished(read)
+  && List.is_empty(read.holes)
   && !Programs.has(is_broken, term);
 };
 
@@ -1701,6 +1699,27 @@ let typed_or_pasted = text =>
     },
   );
 
+let derivation_operator =
+  Alcotest.test_case(
+    "a word between operands leaves a derivation unfinished", `Quick, () =>
+    List.iter(
+      [
+        ("of_jdmt ? t x end", false),
+        ("of_alfa_exp ? t x end", false),
+        ("of_jdmt matched_arrow ? t matched_arrow with 1 end", false),
+        ("of_jdmt matched_arrow ? with 1 end", true),
+      ],
+      ~f=((text, finished)) => {
+        let read = Order.read_whole(text);
+        Alcotest.(check(bool))(
+          text,
+          finished,
+          is_finished(read, term_of(read)),
+        );
+      },
+    )
+  );
+
 let move_across_a_delimiter =
   Alcotest.test_case(
     "cut and paste check the forms on each side of the cut", `Quick, () =>
@@ -1813,6 +1832,7 @@ let tests = [
       id_in_use_twice,
       paste_inside_a_form,
       move_across_a_delimiter,
+      derivation_operator,
     ]
     @ finished_texts
     @ same_ids
