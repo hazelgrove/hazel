@@ -6,15 +6,15 @@
 2. **What can be saved?** The paper requires automatic serialization and excludes functions. #3453 checks ordinary types, so even `type Model = HTML` can hide event handlers. Follow the paper and check what can occur inside each model type.
 3. **What is generated?** The paper decodes and checks a function of the listed splices. #3453 turns `^n(3)` into a call to the module's `expand` on 3, and #3443 puts splice values inside its argument. Ask whether computing the answer directly is enough for Hazel's clients.
 
-## Baseline
+## Does the built-in slider complain on dev?
 
-On dev 1914ec3d, `let x = 3 in ^slider(x)` gets “Bad internal livelit model”. The built-in slider accepts integer literals and a minus applied to one (`src/language/Livelit.re:19–25`). After checking the argument against the model type, `src/language/statics/Statics.re:2234–2263` passes the written term to the expander and marks failure (`src/web/app/inspector/CursorInspector.re:1167`). In #3453, `src/language/statics/UserLivelit.re:125–130,161` always supplies an expansion for a defined use.
+Yes. On dev 1914ec3d, `let x = 3 in ^slider(x)` gets “Bad internal livelit model”. With no binding it also reports “Variable x is not bound”. The CLI runs the bound example to the residual `^slider(3)`. It also flags `^slider(1+2)` and leaves `^slider(3)`, while a literal `^slider(3)` checks and runs to 3. The built-in slider accepts integer literals and a minus applied to one (`src/language/Livelit.re:19–25`). After checking the argument against the model type, `src/language/statics/Statics.re:2234–2263` passes the written term to the expander and marks failure (`src/web/app/inspector/CursorInspector.re:1167`). In #3453, `src/language/statics/UserLivelit.re:125–130,161` always supplies an expansion for a defined use.
 
 ## How to read the evidence
 
 I compared the three supplied chapters. **D** means *Livelit Definitions*, **C** means *A Simply Typed Livelit Calculus*, and **E** means *Livelits by Example*. Quoted words are from those chapters. The calculus deliberately drops captures and parameters. I use the fuller interface in D and E where they differ. An absent feature is **not there yet**. **Different** means a working path makes a different choice. “Same” is about the stated behavior, with no claim of a machine-checked theorem for these branches.
 
-Each number below selects the source tree for the line references beside it. These are the heads inspected, in feature order. The first two adjacent pairs are not literal Git ancestor pairs at these tips.
+Each number below selects the source tree for the line references beside it. These are the heads inspected, in feature order. The heads of #3447 and #3452 each have commits absent from the next head. From #3453 onward each tip is an ancestor of the next.
 
 | Part | Branch | Commit | First contribution |
 |---|---|---|---|
@@ -43,7 +43,7 @@ Paths below use these directories. For example, `S/Statics.re` means `src/langua
 
 ### Definition and invocation
 
-1. **Scope and packaging.** D says “Livelit definitions are scoped and packaged like any other definition.” **Same** for lexical scope and shadowing from #3453, **different** for packaging. Only an expression let's whole pattern can bind a livelit, and its right side must be a module literal. A module item, destructuring pattern or module variable gets a mark. See #3453 `S/UserLivelit.re:64–70,132–145,176–205`, `S/Statics.re:3501–3539,4052`. See N1 below.
+1. **Scope and packaging.** D says “Livelit definitions are scoped and packaged like any other definition.” **Same** for lexical scope and shadowing from #3453, **different** for packaging. Only an expression let's whole pattern can bind a livelit, and its right side must be a module literal. A module item, destructuring pattern or module variable gets a mark. See #3453 `S/UserLivelit.re:64–70,132–145,176–204`, `S/Statics.re:3501–3539,4052`. See N1 below and S10 for the exception to shadowing in the editor.
 2. **Declaration and lookup.** D says the declaration “defines its name and its expansion type.” C's first EApLivelit premise looks up that name. **Same** from #3453. The caret binder and member `Expansion` supply these facts. The context holds the binding id, model, action and expansion types. A missing name is marked free. See `S/UserLivelit.re:155–168`, `S/Statics.re:1770–1781,2918–2934,2963–2979`.
 3. **Implementation.** D adds “a fourth component, expansion generation” to model-view-update. **Same** seven roles from #3453. The required types are `Model`, `Action`, `Expansion`. The signature checks `init : UpdateCmd(Model)`, `update : Model -> Action -> UpdateCmd(Model)`, `view : Model -> ViewCmd(HTML)` and `expand : Model -> Expansion`. Helpers are allowed. The differences in these types matter below. See `S/UserLivelit.re:39–67,85–122`, `S/Statics.re:3501–3522`.
 4. **Composition.** D says “Livelit implementations can themselves invoke other livelits.” C allows several staging strategies. **Same** for earlier bindings from #3453. The definition is checked where written, then added to the body context. It can call another expansion at run time. See `S/Statics.re:2918–2934,3501–3539`, `S/UserLivelit.re:124–130`, N2.
@@ -85,7 +85,7 @@ Unless marked otherwise, this section cites #3443. The commands first exist as t
 
 ## Programs and observations
 
-I built the named heads in separate archives, using the hazel-js-upgrade switch and `dune build @check` before compiling. For dev and #3453 I ran the CLI's `analyze` and `run` on the same files. For boxes I used a temporary driver in the archives calling the existing static and evaluation helpers (`test/Test_UserLivelits.re:72–86`, `test/evaluator/Test_Evaluator_Prelude.re:381` at #3443) and the projector, space trigger and simulated click used in `test/Test_UserLivelitProj.re:87–102,216–223,459–469`. The latter sees the outgoing edit. The fixture starts with no probe samples and stubs sub-editor drawing (`test/Test_LivelitProj.re:24–34,111–148`). “Draws” refers to the virtual DOM. I did not drive a browser.
+I built the named heads in separate archives, using the hazel-js-upgrade switch and `dune build @check` before compiling. For dev and #3453 I ran the CLI's `analyze` and `run` on the same files. For boxes I used a temporary driver in the archives calling the existing static and evaluation helpers (`test/Test_UserLivelits.re:72–86`, `test/evaluator/Test_Evaluator_Prelude.re:381` at #3443) and the projector, space trigger and simulated click used in `test/Test_UserLivelitProj.re:87–102,216–224,459–469`. The latter sees the outgoing edit. The fixture starts with no probe samples and stubs sub-editor drawing (`test/Test_LivelitProj.re:24–34,111–148`). “Draws” refers to the virtual DOM. I did not drive a browser.
 
 ### N. Definitions (#3453) and their boxes (#3456)
 
@@ -114,6 +114,7 @@ let ^n = {
 | N8 | Put the whole program with expand body `m+k` inside `(fun k -> ...)(2)`. | Clean, gives 5. #3456 says “Variable k is a function's parameter, which has a value only when the function is applied” even though the program applies it. The space trigger leaves `^n`. |
 | N9 | Try `(^n(true), 3+4)`. Separately make expand return `true` and use `(^n(3), 3+4)`. | Both report “Expecting type Int but got inconsistent type Bool” and run to `(true:Int, 7)`. |
 | N10 | In #3456 replace init, then separately the entire view function, by `?`. | No static errors for the holes. Bad init leaves the typed name, but an existing use draws 3. Bad view draws “Expected view to answer Pure(...)”. Both programs still give 3. |
+| N11 | Remove update in #3443. | The definition gets “Module is missing members required by its signature: update”. The box reports “Expected view to answer a command”. |
 
 ### S. Splices (#3443)
 
@@ -148,4 +149,27 @@ For S7–S8 I also ran the projector with the actual splices from `Segment.splic
 * **S8. Editor path.** `Editor(((m.r, FixedWidth(1)),fun h -> Pure(h)))` and width 70 both produce the same `livelit-splice` wrapper and call the editor. So does `Pure(Splice(m.r))`. `ResultView(((m.r, FixedWidth(8)),fun h -> Pure(case h | Some(x) => x | None => Text("missing") end)))` shows the HTML error `?` on 3. Replacing `Bind((eval_splice(m.r), ...))` by `EvalSplice((m.r, ...))` with the same continuation also checks but draws `?`. This is distinct from the live result classification in S7.
 * **S9. A ref as the entire model.** With direct `EvalSplice`, `Editor`, `ResultView` or S3's set, even `^n((3))` reports that the command expects a SpliceRef. The projector looks up the original model's id in the elaborated use (`I/LivelitProj.re:327–341`). I printed that lookup alongside S4's elaboration. It picked `(3)`, inside the fresh wrapper. For the tuple it picked the whole tuple with its wrapped ref. This is a projector defect, independent of whether splices should carry values.
 
-Two further #3443 controls on N worked. `3 |> ^n` gave 3. Declaring `Expansion = Int -> Int` with expand body `fun k -> m + k` made `^n(3)(4)` give 7. Calling an earlier user livelit `^z` that doubles its argument from expand as `^z(m)+1` also gave 7 for model 3.
+* **S10. Shadowing.** Rename the tuple livelit and its use to `^slider` in the `Pure(Splice(m.r))` test. It still checks and elaborates to the user definition's expand with a wrapped ref, but the editor marker becomes `?`. In #3443 `I/LivelitProj.re:205–215` skips splice creation by matching a built-in spelling, whereas drawing uses context lookup at lines 509–532.
+
+Three further #3443 controls on N worked. `3 |> ^n` gave 3. Declaring `Expansion = Int -> Int` with expand body `fun k -> m + k` made `^n(3)(4)` give 7. Calling an earlier user livelit `^z` that doubles its argument from expand as `^z(m)+1` also gave 7 for model 3.
+
+## What the stack adds
+
+The paper already has monads and HTML handlers. These are the particular choices and extensions in the PRs.
+
+| Addition | Effect on the rules |
+|---|---|
+| HTML with handlers, #3447–#3452 | HazelDOM dispatches messages and a standalone HTML projector can rewrite HTML. Dropping the message type affects 11. See #3447 `P/HazelDOM.re:16,821` and #3452 `I/HTMLProj.re:213–238`. |
+| Pure and commands, #3453–#3443 | Hazel sums and continuations implement the paper's commands. Unknown types in Bind weaken 3 and 18. See #3443 `B/BuiltinsADT.re:459–525`. |
+| JIT, #3444 | Optional compiled views and Pure updates can fall back to interpretation. No new binding or typing rule. See `I/LivelitProj.re:307–372,405–420`, `R/HazelJitValue.re:20–35`. |
+| Foreign data, #3445 | ForeignRef names an unpersisted value that an expansion can query. This affects 7, 24 and the purity assumption of 20. See `R/ForeignStore.re:1–29`, `B/BuiltinsADT.re:693–715`. |
+| Cells and actions, #2873 | JS actions allow transactional writes during init and update, and cannot run in view. This extends 3 and 18 while preserving that separation. See `B/BuiltinsAct.re:1–28`, `src/language/term/Typ.re:6998–7012`, `R/UserLivelitEval.re:449–454,741–771`. |
+| Game examples, #3446 | No further language rule. Pinball and Gnome Dig use foreign state and queries. See `hazel-programs/docs/livelits/pinball-aside.hz:341–358,740–745,768–773` and `gnome-dig-aside.hz:350–355,448–452` in the same directory. |
+
+### Checks on the other heads
+
+* **HTML.** #3447 rejects `Button([OnClick(true)], [Text("go")]) : Html(Int)` with an Int/Bool error. #3452 accepts the same button at `HTML`. This change predates user definitions.
+* **F. Foreign state.** In N on #3445 use Model `ForeignRef`, init `foreign_new(1)`, model `ForeignRef(("f0",1))`, update answer `Bind((foreign_set((m,9)),fun q -> Pure(m)))`, view answer `Bind((foreign_get(m),fun y -> Pure(Button([OnClick(1)],[Text(string_of_int(y))]))))` and expand body `foreign_query(m,fun y -> y,1.)`. The program and button both showed 1. Clicking returned the same ref. Re-evaluating the original source in the same process gave 9 and the button showed 9. Reload fallback to 1 follows from the store code. I did not test a browser reload.
+* **Cells.** On #2873 use `let b = floats32(1) in bind(set(cell(b,0),2.),fun q -> bind(get(cell(b,0)),fun y -> pure(int_of_float(y))))` as N's init, `pure(m+a)` as update's answer and a button sending 1. It checked, the trigger inserted 2 and clicking on model 3 wrote 4.
+* **Games.** I ran `bash test/run_node.sh test 'LivelitGames'` on #3446. Both static checks passed. Both interpreter play tests failed before the view. Gnome Dig stopped at `NewGame(7.)`. Pinball applied `Tick(1000.)` then stopped at `Frames(10.)`. Both exceeded the 1,000,000-step update limit. See `test/Test_LivelitGames.re:29–49,142–180,195–262` for its parser workaround and test actions, `R/UserLivelitEval.re:36–55` for limits. The paper specifies no step count.
+* **JIT and final head.** With compiled views enabled on #3444 and #3446 the counter click wrote 4, N6 still wrote `3 + true`, S1 still returned true, and S7 still drew “val” on `? + 1` and “none” for the two-call example without samples. Both Node runs logged “the compiled definition did not run” and counted 14 interpreted views including fixture setup. This verifies fallback only. With compilation off at #3446 I also reproduced N5 and S9. I did not establish equivalence of successful compiled runs.
