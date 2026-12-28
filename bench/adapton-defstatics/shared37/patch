@@ -1,0 +1,5 @@
+patch('Bg(a,b){return gs(a[2],function(a){if(0===a[0])','Bg(a,b){if(activeReads37)activeReads37(b);return gs(a[2],function(a){if(0===a[0])')
+patch('function\nbZ_(G,x,R,_,bd,f,g,h,i,j){var',Path('../shared37/chain.js').read_text()+'\nfunction\nbZ_(G,x,R,_,bd,f,g,h,i,j){var')
+patch('V=b?b[1][1]:U,z=bZ_(', 'V=b?b[1][1]:U,z=(globalThis.__lane37===1&&globalThis.__shared37?sharedItems37:bZ_)(')
+patch('aU0[1]=0;c_w[1]=0;', 'aU0[1]=0;c_w[1]=0;globalThis.__workDS37={};')
+patch('verified:globalThis.__hash37?.verified||0,gap:', 'items:{...globalThis.__workDS37,analyzed:aU0[1],summed:c_w[1]},verified:globalThis.__hash37?.verified||0,gap:')
