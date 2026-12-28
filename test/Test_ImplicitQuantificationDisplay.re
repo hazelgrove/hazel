@@ -1306,10 +1306,7 @@ let g : b -> a -> ? = f in g|},
             rich_off: false,
           })
           |> Sexplib.Sexp.to_string;
-        let entry: Refractors.entry = {
-          kind: Probe,
-          model: drawer_model,
-        };
+        let entry = Refractors.mk_entry(~model=drawer_model, Probe);
         let z: Zipper.t = {
           ...z0,
           refractors: {
