@@ -638,6 +638,42 @@ let laws = (root: Sort.t) => {
       },
     );
 
+  /* Copy the entire drawing, including comments, holes and the syntax
+     inside projectors. Only the ids may differ. */
+  let rec same_drawing = (a: Piece.t, b: Piece.t) =>
+    switch (a, b) {
+    | (Tile(x), Tile(y)) =>
+      Tile.same_shape(x, y)
+      && List.equal(List.equal(same_drawing), x.children, y.children)
+    | (Secondary(x), Secondary(y)) => Poly.equal(x.content, y.content)
+    | (Projector(x), Projector(y)) =>
+      ProjectorCore.equal(
+        same_drawing,
+        {
+          ...x,
+          id: y.id,
+        },
+        y,
+      )
+    | _ => Piece.equal(a, b)
+    };
+
+  /* The same old id must always give the same new one, and conversely.
+     A projector can share its id with a piece of its syntax. */
+  let fresh_copy = (~before, original, copy) => {
+    let old = Segment.IDs.all(original);
+    let fresh = Segment.IDs.all(copy);
+    let domain = Id.Set.of_list(Segment.IDs.all(before));
+    let distinct = ids =>
+      List.length(List.dedup_and_sort(ids, ~compare=Id.compare));
+    let pairs =
+      List.dedup_and_sort(List.zip_exn(old, fresh), ~compare=Poly.compare);
+    let unique = List.length(pairs);
+    unique == distinct(old)
+    && unique == distinct(fresh)
+    && List.for_all(fresh, ~f=id => !Id.Set.mem(domain, id));
+  };
+
   let copies =
     QuickAndSlow.law(
       ~quick=4,
@@ -662,12 +698,30 @@ let laws = (root: Sort.t) => {
         let a = id(seg, 0);
         let { program, focus } = edit(seg, [a], Duplicate);
         let copy = Option.value_exn(focus);
-        let (_, _, p) = Option.value_exn(Segment.find_ctx(program, copy));
-        let old = Id.Set.of_list(Segment.IDs.all(seg));
+        /* A member's value is a sibling of its head. At expression
+           root the head holds the value and the result follows it. */
+        let (original, suffix) =
+          if (mod_root) {
+            /* The outer spaces are between the row and its braces. */
+            let (_, inside) = Segment.split_space_run(seg);
+            let (suffix, body) = Segment.split_space_run(List.rev(inside));
+            (List.rev(body), List.rev(suffix));
+          } else {
+            List.split_n(seg, 1);
+          };
+        let at =
+          List.drop_while(program, ~f=p => !Id.equal(Piece.id(p), copy));
+        let (drawing, after) = List.split_n(at, List.length(original));
+        require(
+          "whole copy",
+          program,
+          List.equal(same_drawing, original, drawing)
+          && Segment.same_pieces(after, suffix),
+        );
         require(
           "fresh ids",
           program,
-          !List.exists(Segment.IDs.all_piece(p), ~f=Id.Set.mem(old)),
+          fresh_copy(~before=seg, original, drawing),
         );
         let (x, y) = (
           List.hd_exn(rows(seg)),
