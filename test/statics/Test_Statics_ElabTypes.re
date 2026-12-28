@@ -493,12 +493,10 @@ let rec type_of =
           List.map(entries, ~f=entry => go(TupleEntry.value(entry))),
         );
       let entries = TupleEntry.with_values(entries, tys);
-      /* The label of a value without one is known, even at type ?. */
-      Prod(
-        gradual
-          ? List.map(entries, ~f=TupleEntry.close_type_if(true)) : entries,
-      )
-      |> temp;
+      /* An elaborated tuple has its labels already. Even if its field
+         has type ?, an unlabeled field has no label, as in T(?) for
+         type T(a) = (a, T(a)). */
+      Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))) |> temp;
     /* It carries the type its elements were cast to. */
     | ListLit((es, ty)) =>
       let+ ty = one([Some(ty), ...List.map(es, ~f=go)]);
@@ -1970,6 +1968,8 @@ let labels_of_the_type_only =
           "type T(a) = + N + C((x=Int, _=a)) in C((true, (1 : ?)))",
           "type T(a) = + N + C((x=Int, _=a)) in C((1, (1 : ?)))",
           "let t : (Int, _=?) = (1, (true : ?)) in t",
+          "type T(a) = (a, x=T(Bool)) in let f : T(?) -> Int = ? in f(?, x=?)",
+          "type T(a) = (a, T(a)) in let f : (Int, T(?)) -> Int = ? in f(1, ((1 : ?), (?, ?)))",
           "type T(a, b) = + N + C((b, ?=b, a)) in let x : ? = 1 in C((_=1, x, x))",
         ],
         ~f=src => {
