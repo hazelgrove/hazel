@@ -118,6 +118,57 @@ module Update = {
     | _ => false
     };
 
+  let opens_context_menu =
+      (action: ContextMenu.Model.action, model: Model.t): bool =>
+    switch (action) {
+    | Open => true
+    /* the right click */
+    | Toggle => !Model.context_menu_is_open(model)
+    | Close
+    | Up
+    | Down
+    | EnterSubmenu(_)
+    | BackSubmenu
+    | SetSelected(_) => false
+    };
+
+  let tab_action = (model: Model.t): Action.t => {
+    let z = model.editor.state.zipper;
+    Selection.is_buffer(z.selection)
+      ? Buffer(Accept)
+      : (
+        /* caret pinned to a quiver chip: Tab dispatches that
+           obligation (CompletionQuery.tab_action — the same list
+           the quiver draws at the caret), whether or not an inline
+           buffer is showing (buffers only appear on edits; the
+           chip is always live) */
+        switch (
+          CompletionQuery.tab_action(
+            ~root=model.editor.root,
+            ~seg=CompletionQuery.engine_seg(~syntax=model.editor.syntax, z),
+            z,
+          )
+        ) {
+        | Some(a) => a
+        | None =>
+          Zipper.can_put_down(z)
+            ? Put_down : Move(Goal(NextProblem(Right)))
+        }
+      );
+  };
+
+  let reads_statics = (action: t, model: Model.t): bool =>
+    switch (action) {
+    | Perform(action) => reads_term_info(action)
+    | RenameField(Open(_)) => true
+    | RenameField(Submit(field, name)) =>
+      Option.is_some(field.site) && !String.equal(field.name, name)
+    | ContextMenu(action) => opens_context_menu(action, model)
+    | TAB => reads_term_info(tab_action(model))
+    | RenameField(Cancel)
+    | DebugConsole(_) => false
+    };
+
   let with_current_statics = (model: Model.t): Model.t => {
     ...model,
     statics:
@@ -258,14 +309,9 @@ module Update = {
       model |> Updated.return_quiet;
     | ContextMenu(action) =>
       /* the menu offers what can be done with the term at the caret */
-      let opens =
-        switch (action) {
-        | Open => true
-        /* the right click */
-        | Toggle => !Model.context_menu_is_open(model)
-        | _ => false
-        };
-      let model = opens ? with_current_statics(model) : model;
+      let model =
+        opens_context_menu(action, model)
+          ? with_current_statics(model) : model;
       let new_state =
         ContextMenu.WithContext.update(
           ~info_map=model.statics.info_map,
@@ -286,31 +332,7 @@ module Update = {
        * but can't immediately put down, move to next position of
        * interest, which is closet of: nearest position where can
        * put down, farthest position where can put down, next hole */
-      let z = model.editor.state.zipper;
-      let action: Action.t =
-        Selection.is_buffer(z.selection)
-          ? Buffer(Accept)
-          : (
-            /* caret pinned to a quiver chip: Tab dispatches that
-               obligation (CompletionQuery.tab_action — the same list
-               the quiver draws at the caret), whether or not an inline
-               buffer is showing (buffers only appear on edits; the
-               chip is always live) */
-            switch (
-              CompletionQuery.tab_action(
-                ~root=model.editor.root,
-                ~seg=
-                  CompletionQuery.engine_seg(~syntax=model.editor.syntax, z),
-                z,
-              )
-            ) {
-            | Some(a) => a
-            | None =>
-              Zipper.can_put_down(z)
-                ? Put_down : Move(Goal(NextProblem(Right)))
-            }
-          );
-      perform(action, model);
+      perform(tab_action(model), model)
     };
   };
 
