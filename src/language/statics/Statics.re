@@ -4303,7 +4303,9 @@ and uexp_to_info_map_core =
                  member(
                    ~label,
                    entry,
-                   export(~siblings, b.ctx_scope, entry.typ),
+                   /* A later part of one pattern can use an earlier module
+                      of that same pattern, just as a later item can. */
+                   export(~siblings=with_these, b.ctx_scope, entry.typ),
                  )
                )
           );
@@ -4921,7 +4923,6 @@ and upat_to_info_map =
         ~ctx=ctx,
         ~co_ctx=co_ctx,
         ~ana=ana,
-        ~ancestors=ancestors_inclusive,
         /* The type this pattern's rule gives it, built from its
            children's settled types (their ty). */
         ~rule_ty: Typ.t,

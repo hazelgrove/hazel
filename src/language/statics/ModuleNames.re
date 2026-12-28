@@ -28,17 +28,21 @@ let as_matched =
 
 /* [m] has what the parts of [e] were found to be. */
 let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
-  /* Look up a definition only where it can give another name to a
-     module. In a block only the body can do so. */
-  let analyzed =
-    switch (e.term) {
-    | Var(_)
-    | Constructor(_)
-    | Dot(_)
-    | Tuple(_) => StaticsBase.Map.lookup_exp(Exp.rep_id(e), m)
-    | _ => None
-    };
+  named_at(m, e, StaticsBase.Map.lookup_exp(Exp.rep_id(e), m));
+}
+and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
   switch (e.term, analyzed) {
+  /* A lifted value names the same part as an explicit one-field tuple.
+     The info before the lift can itself describe a tuple or another lift. */
+  | (
+      _,
+      Some({
+        label_inference:
+          Some(SingletonLabelInference({ pre_labeled_info, _ })),
+        _,
+      }),
+    ) =>
+    Parts([named_at(m, e, Some(pre_labeled_info))])
   | (Var(_) | Constructor(_), Some({ ctx, _ })) =>
     switch (ModuleHelpers.path_root(ctx, e)) {
     | Some({ name, typ, _ }) when Typ.is_module(ctx, typ) =>
@@ -111,7 +115,6 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
     ) =>
     Nothing
   };
-};
 
 /* The path each variable of [pat] is bound to, in the order they are bound. By
    its place, as a pattern can have two of one name. [m] has what the parts of
