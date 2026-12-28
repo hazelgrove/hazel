@@ -47,6 +47,17 @@ let long = members => {
   );
 };
 
+/* Polymorphic comparison loses the sign of zero. Test the bits of
+   the input and of the elaboration, which may resolve numeric literals. */
+let signed_zero = term =>
+  FloatLitBits.has_signed_zero(
+    FloatLitBits.of_key(~ana=Statics.syn, ~ctx=Ctx.empty, term),
+  );
+
+let exact_term = (a, b) =>
+  IncrementalCheck.same(a, b)
+  && (!signed_zero(a) || Exp.sexp_of_t(a) == Exp.sexp_of_t(b));
+
 /* The last semantic parse must still read the pieces under this selection. */
 let reads_current_source = (~root, z, st: CachedStatics.t) => {
   let source = MakeTerm.semantic_source(z);
@@ -54,7 +65,7 @@ let reads_current_source = (~root, z, st: CachedStatics.t) => {
   let whole = IncrementalCheck.whole(~root, ~masks, completed);
   IncrementalCheck.require(
     "the term agrees with a whole read of this zipper",
-    IncrementalCheck.same(whole.term, st.term),
+    exact_term(whole.term, st.term),
   );
 };
 
@@ -77,118 +88,154 @@ let probes_agree = (~probe_ids, whole, st: CachedStatics.t) => {
   );
 };
 
-/* Check all fields. A normal form can choose a different bound name
-   when an alias is first expanded in a different scope. Only that
-   name may change, never the tag on a binder or any of its uses. */
-let compare_walk = (~probe_ids, current: CachedStatics.t) => {
-  let (whole, elab) = Statics.mk(~probe_ids, settings, ctx, current.term);
-  probes_agree(~probe_ids, whole, current);
-  let source = ref(Id.Set.add(Id.Set.empty, Id.invalid));
-  Exp.each_tag(
-    tag => List.iter(tag.ids, ~f=id => source := Id.Set.add(source^, id)),
-    current.term,
-  );
-  /* A key in the whole map is an observable address, even when it
-     belongs to an implicit binder. Never rename a reference to it. */
-  let fixed = id => Id.Set.mem(source^, id) || Id.Map.mem(whole, id);
-  let normalize = () => {
-    let names = ref(Id.Map.empty);
-    let rec go = (bound, s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
-      switch (s) {
-      | Atom(a) when String.length(a) == 36 =>
-        switch (Id.of_string(a)) {
-        | Some(id) when !fixed(id) =>
-          let n =
-            Option.value_or_thunk(
-              Id.Map.find(names^, id),
-              ~default=() => {
-                let n = Id.Map.length(names^);
-                names := Id.Map.set(names^, ~key=id, ~data=n);
-                n;
-              },
-            );
-          Atom("fresh" ++ Int.to_string(n));
-        | _ => s
-        }
-      | Atom(_) => s
-      /* Embedded normal forms may freshen a binder differently. Compare
-         each use by the position of its binder, preserving free names,
-         shadowing and the rest of the annotation. The same types occur
-         inside infos as well as the elaborated expression. */
-      | List([
-          Atom("Rec" | "Poly" | "TypAbs" | "TypFun") as form,
-          List([List([Atom("term"), _]), ..._]) as tp,
-          body,
-          ...args,
-        ]) =>
-        let pattern = TPat.t_of_sexp(tp);
-        let vars = TPat.tyvars_of(pattern);
-        let inside = List.map(vars, ~f=TyVar.sexp_of_t) @ bound;
-        List([
-          form,
-          /* Renaming preserves the binder's own annotation. */
-          go([], TPat.sexp_of_t(TPat.to_written(pattern))),
-          go(inside, body),
-          ...List.map(args, ~f=go(bound)),
-        ]);
-      | List(
-          [
-            List([Atom("term"), List([Atom("Var"), x])]),
-            List([
-              Atom("annotation"),
-              List([List([Atom("ids"), ids]), ...tags]),
-            ]),
-          ] as xs,
-        ) =>
-        switch (List.findi(bound, ~f=(_, name) => name == x)) {
-        | Some((i, _)) =>
-          List([
-            Atom("bound"),
-            Atom(Int.to_string(i)),
-            go(bound, ids),
-            go(bound, List(tags)),
-          ])
-        | None => List(List.map(xs, ~f=go(bound)))
-        }
-      | List(xs) => List(List.map(xs, ~f=go(bound)))
-      };
-    go([]);
-  };
-  let left = normalize();
-  let right = normalize();
-  let same = (what, sexp, a, b) =>
-    if (Poly.compare(a, b) != 0) {
-      let x = left(sexp(a));
-      let y = right(sexp(b));
-      let rec why = (x: Sexplib.Sexp.t, y: Sexplib.Sexp.t) =>
-        switch (x, y) {
-        | (List(xs), List(ys)) when List.length(xs) == List.length(ys) =>
-          List.find_map(List.zip_exn(xs, ys), ~f=((a, b)) =>
-            a != b ? Some(why(a, b)) : None
-          )
-          |> Option.value(~default="")
-        | _ =>
-          Sexplib.Sexp.to_string(x) ++ " vs " ++ Sexplib.Sexp.to_string(y)
-        };
-      if (x != y) {
-        failwith(what ++ " differs: " ++ why(x, y));
-      };
+/* Only an annotation's id field can contain a freshly minted node id.
+   Keys, source addresses and strings in the program remain literal. The
+   same numbering spans the elaboration and all infos of a single walk. */
+let annotation_ids = fixed => {
+  let names = ref(Id.Map.empty);
+  atom => {
+    let id = Id.t_of_sexp(atom);
+    if (fixed(id)) {
+      atom;
+    } else {
+      let n =
+        Option.value_or_thunk(
+          Id.Map.find(names^, id),
+          ~default=() => {
+            let n = Id.Map.length(names^);
+            names := Id.Map.set(names^, ~key=id, ~data=n);
+            n;
+          },
+        );
+      Sexplib.Sexp.Atom("fresh" ++ Int.to_string(n));
     };
-  same("elaboration", Exp.sexp_of_t, elab, current.elaborated);
-  let ids = ids => Sexplib.Sexp.List(List.map(ids, ~f=Id.sexp_of_t));
-  same("error ids", ids, Statics.Map.error_ids(whole), current.error_ids);
-  same(
-    "warning ids",
-    ids,
-    Statics.Map.warning_ids(whole),
-    current.warning_ids,
+  };
+};
+
+let normalize = fixed => {
+  let name = annotation_ids(fixed);
+  let rec go = (bound, s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
+    switch (s) {
+    | Atom(_) => s
+    | List([
+        List([Atom("ids"), List(ids)]),
+        List([Atom("secondary"), _]) as secondary,
+        ...rest,
+      ]) =>
+      List([
+        List([Atom("ids"), List(List.map(ids, ~f=name))]),
+        secondary,
+        ...List.map(rest, ~f=go(bound)),
+      ])
+    /* Embedded normal forms may freshen a binder differently. Compare
+       each use by the position of its binder, preserving free names,
+       shadowing and the rest of the annotation. The same types occur
+       inside infos as well as the elaborated expression. */
+    | List([
+        Atom("Rec" | "Poly" | "TypAbs" | "TypFun") as form,
+        List([List([Atom("term"), _]), ..._]) as tp,
+        body,
+        ...args,
+      ]) =>
+      let pattern = TPat.t_of_sexp(tp);
+      let vars = TPat.tyvars_of(pattern);
+      let inside = List.map(vars, ~f=TyVar.sexp_of_t) @ bound;
+      List([
+        form,
+        /* Renaming preserves the binder's own annotation. */
+        go([], TPat.sexp_of_t(TPat.to_written(pattern))),
+        go(inside, body),
+        ...List.map(args, ~f=go(bound)),
+      ]);
+    | List(
+        [
+          List([Atom("term"), List([Atom("Var"), x])]),
+          List([Atom("annotation"), _]) as annotation,
+        ] as xs,
+      ) =>
+      switch (List.findi(bound, ~f=(_, name) => name == x)) {
+      | Some((i, _)) =>
+        List([
+          Atom("bound"),
+          Atom(Int.to_string(i)),
+          go(bound, annotation),
+        ])
+      | None => List(List.map(xs, ~f=go(bound)))
+      }
+    | List(xs) => List(List.map(xs, ~f=go(bound)))
+    };
+  go([]);
+};
+
+let rec why = (x: Sexplib.Sexp.t, y: Sexplib.Sexp.t) =>
+  switch (x, y) {
+  | (List(xs), List(ys)) when List.length(xs) == List.length(ys) =>
+    List.find_map(List.zip_exn(xs, ys), ~f=((a, b)) =>
+      a != b ? Some(why(a, b)) : None
+    )
+    |> Option.value(~default="")
+  | _ => Sexplib.Sexp.to_string(x) ++ " vs " ++ Sexplib.Sexp.to_string(y)
+  };
+
+/* Polymorphic comparison equates the two signed zeros. Also register
+   ids in equal records, since another record may refer back to one. */
+let difference = (left, right, sexp, a, b) => {
+  let x = left(sexp(a));
+  let y = right(sexp(b));
+  x == y ? None : Some(why(x, y));
+};
+
+/* The comparison must distinguish literal values even with identical tags. */
+let different_literals = (a, b, ()) => {
+  let e = Exp.fresh(Atom(a));
+  let other: Exp.t = {
+    ...e,
+    term: Atom(b),
+  };
+  let pair = () => normalize(Id.equal(Exp.rep_id(e)));
+  check(
+    bool,
+    "two distinct literal values never compare equal",
+    true,
+    !exact_term(e, other)
+    && Option.is_some(difference(pair(), pair(), Exp.sexp_of_t, e, other)),
   );
+};
+
+/* Protect the addresses of removed nodes as well. An old address
+   cannot legitimately be paired with a new synthetic one. */
+let source_ids = terms => {
+  let source = ref(Id.Set.empty);
+  List.iter(terms, ~f=term =>
+    Exp.each_tag(
+      tag => List.iter(tag.ids, ~f=id => source := Id.Set.add(source^, id)),
+      term,
+    )
+  );
+  source^;
+};
+
+let compare_contents =
+    (~previous: CachedStatics.t, whole, elab, current: CachedStatics.t) => {
+  let source = source_ids([previous.term, current.term]);
+  /* Keys are observable addresses even for implicit binders. */
+  let fixed = id =>
+    Id.equal(id, Id.invalid)
+    || Id.equal(id, Id.nullary_ap_flag)
+    || Id.is_implicit(id)
+    || Id.Set.mem(source, id)
+    || Id.Map.mem(whole, id)
+    || Id.Map.mem(previous.info_map, id);
+  let left = normalize(fixed);
+  let right = normalize(fixed);
+  let same = (what, sexp, a, b) =>
+    Option.iter(difference(left, right, sexp, a, b), ~f=reason =>
+      failwith(what ++ " differs: " ++ reason)
+    );
+  same("elaboration", Exp.sexp_of_t, elab, current.elaborated);
   let trim = Ctx.retail(~from=ctx, ~onto=Ctx.empty);
   let sexp = i =>
     Info.sexp_of_t(Option.value(Info.map_ctx(trim, i), ~default=i));
-  if (Id.Map.length(whole) != Id.Map.length(current.info_map)) {
-    fail("different numbers of infos");
-  };
   Id.Map.iteri(whole, ~f=(~key, ~data) =>
     switch (Id.Map.find(current.info_map, key)) {
     | Some(actual) => same(Info.class_of(data), sexp, data, actual)
@@ -198,6 +245,38 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
       )
     }
   );
+};
+
+/* Check all fields. A normal form can choose a different bound name
+   when an alias is first expanded in a different scope. Only that
+   name may change, never the tag on a binder or any of its uses. */
+let compare_walk = (~previous, ~probe_ids, current: CachedStatics.t) => {
+  let (whole, elab) = Statics.mk(~probe_ids, settings, ctx, current.term);
+  probes_agree(~probe_ids, whole, current);
+  IncrementalCheck.require(
+    "same error ids",
+    List.equal(Id.equal, Statics.Map.error_ids(whole), current.error_ids),
+  );
+  IncrementalCheck.require(
+    "same warning ids",
+    List.equal(
+      Id.equal,
+      Statics.Map.warning_ids(whole),
+      current.warning_ids,
+    ),
+  );
+  if (Id.Map.length(whole) != Id.Map.length(current.info_map)) {
+    fail("different numbers of infos");
+  };
+  /* Only bypass serialization if the complete answer already agrees
+     and there is no signed zero. Pairing a subset loses links between
+     otherwise equal and unequal records. */
+  if (signed_zero(current.term)
+      || signed_zero(elab)
+      || !IncrementalCheck.same(elab, current.elaborated)
+      || !Id.Map.equal(IncrementalCheck.same, whole, current.info_map)) {
+    compare_contents(~previous, whole, elab, current);
+  };
 };
 
 let step = (~root, previous, z) => {
@@ -211,7 +290,11 @@ let step = (~root, previous, z) => {
       z,
     );
   reads_current_source(~root, z, st);
-  compare_walk(~probe_ids=CachedStatics.probe_ids_of_zipper(z), st);
+  compare_walk(
+    ~previous,
+    ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
+    st,
+  );
   st;
 };
 
@@ -653,7 +736,7 @@ let probe = () => {
           ~probe_ids,
           before.term,
         );
-      compare_walk(~probe_ids, after);
+      compare_walk(~previous, ~probe_ids, after);
       shared(before, after);
       after;
     },
@@ -870,6 +953,19 @@ let tests = (
       ),
     ),
     test_case("renaming never erases occurrence ids", `Quick, capture),
+    test_case(
+      "signed zero is observable in an elaboration",
+      `Quick,
+      different_literals(Float(0.0), Float(-0.0)),
+    ),
+    test_case(
+      "strings shaped like ids are literal data",
+      `Quick,
+      different_literals(
+        String(Id.to_string(Id.mk())),
+        String(Id.to_string(Id.mk())),
+      ),
+    ),
   ]
   @ List.map(replacements, ~f=((name, _, _, _, _) as r) =>
       test_case(
