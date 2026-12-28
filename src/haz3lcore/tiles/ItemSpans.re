@@ -398,9 +398,19 @@ let raw_spans =
               && (!at_mod || Sort.equal(t.sort, Sort.Mod))
               && reach_before(i) <= right_operand(p) =>
           ends_at(i)
-        /* a Mod skel reads a concave grout as a member `;` */
+        /* A Mod skel reads a concave grout as a member `;`. At a cut
+           made by read_raws the unfinished form has already ended, so
+           its right operand cannot take the separator into the core. */
         | Grout({ shape: Concave, _ })
-            when at_mod && grout && reach_before(i) <= Precedence.mod_seq =>
+            when
+              at_mod
+              && grout
+              && (
+                i
+                + 1 == len
+                && len < Array.length(arr)
+                || reach_before(i) <= Precedence.mod_seq
+              ) =>
           ends_at(i)
         | Tile(_)
         | Grout(_)
