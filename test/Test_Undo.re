@@ -153,10 +153,11 @@ let edit = (a: Haz3lcore.Action.t): Page.Update.t =>
   Globals(ActiveEditor(a));
 
 let history_step = n =>
-  switch (n mod 6) {
+  switch (n mod 8) {
   | 0 => undo
   | 1 => redo
-  | _ => edit(Test_RoundtripFuzz.wide_action_of(n / 6))
+  | 2 => edit(ApplyCompletion(n / 8 mod 3 == 0 ? All : Next))
+  | _ => edit(Test_RoundtripFuzz.wide_action_of(n / 8))
   };
 
 /* Delete an opener or both sides of a wrap and edit beside the restored
