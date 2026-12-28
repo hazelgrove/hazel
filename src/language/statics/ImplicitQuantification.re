@@ -494,6 +494,14 @@ module Names =
 let except = (names: Names.t, bound: list(TyVar.t)): Names.t =>
   Names.filter(((x, _)) => !List.mem(bound, x, ~equal=TyVar.equal), names);
 
+/* Only occurrences before a dot can refer to a value binder. */
+let except_roots = (names, bound) =>
+  Names.filter(
+    ((x, before_dot)) =>
+      !before_dot || !List.mem(bound, TyVar.written(x), ~equal=String.equal),
+    names,
+  );
+
 /* The names in an expression, which depend on it alone: it is asked for them
    again for each definition that it is nested in, and for each curried `poly`
    around it. */
@@ -519,11 +527,9 @@ and names_from_type = (tp: TPat.t, def: Typ.t, after: Names.t): Names.t =>
 and names_from_def =
     (line: Any.t, names: list(string), ty: Typ.t, def: Exp.t, after: Names.t)
     : Names.t => {
-  let is_module = ((x, before_dot)) =>
-    before_dot && List.mem(names, TyVar.written(x), ~equal=String.equal);
   List.fold(
     annotated_parts(ty, def),
-    ~init=Names.(union(names_in(line), filter(x => !is_module(x), after))),
+    ~init=Names.union(names_in(line), except_roots(after, names)),
     ~f=(names, (part, variables)) =>
     names_in(Exp(part))
     |> except(_, List.map(variables, ~f=fst))
@@ -575,8 +581,9 @@ and compute_names_in = (part: Any.t): Names.t => {
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | ModExp(_)
-        | ModVal(_) => Names.union(names_in(Mod(item)), after)
+        | ModExp(_) => Names.union(names_in(Mod(item)), after)
+        | ModVal(name, value) =>
+          Names.union(names_in(Exp(value)), except_roots(after, [name]))
         }
       )
       |> add
@@ -626,8 +633,11 @@ and compute_names_in = (part: Any.t): Names.t => {
   let f_typ = (continue, t: Typ.t) => {
     switch (t.term) {
     | Var(x) => add(Names.singleton((x, false)))
-    | ProdProjection({ term: Var(x), _ }, _) =>
-      add(Names.singleton((x, true)))
+    | ProdProjection(base, _) =>
+      switch (Typ.strip_wrappers(base).term) {
+      | Var(x) => add(Names.singleton((x, true)))
+      | _ => ignore(continue(t): Typ.t)
+      }
     | Poly(tp, body)
     | TypAbs(tp, body)
     | Rec(tp, body) => add(names_under(tp, Typ(body)))
@@ -643,9 +653,12 @@ and compute_names_in = (part: Any.t): Names.t => {
         /* These bind no type name. */
         | Invalid(_)
         | EmptyHole
-        | MultiHole(_)
+        | MultiHole(_) => Names.union(names_in(Sig(item)), after)
         | SigLet(_)
-        | SigModule(_) => Names.union(names_in(Sig(item)), after)
+        | SigModule(_) =>
+          let bound =
+            Sig.declared_value(item) |> Option.map(~f=fst) |> Option.to_list;
+          Names.union(names_in(Sig(item)), except_roots(after, bound));
         }
       )
       |> add;
@@ -664,7 +677,6 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Parens(_)
     | Projector(_)
     | ProofOf(_)
-    | ProdProjection(_)
     | TypeMember(_)
     | ProdExtension(_) => ignore(continue(t): Typ.t)
     };
@@ -1182,8 +1194,15 @@ let wrap_exp =
           && List.exists(
                others,
                ~f=other => {
-                 let is_used = ((x, _)) =>
-                   List.mem(names, x, ~equal=TyVar.equal);
+                 let is_used = ((x, before_dot)) =>
+                   List.mem(names, x, ~equal=TyVar.equal)
+                   && !(
+                        before_dot
+                        && Option.exists(
+                             Ctx.lookup_var(ctx, TyVar.written(x)), ~f=v =>
+                             Typ.is_path_root(ctx, VarEntry(v))
+                           )
+                      );
                  Names.exists(is_used, names_in(other));
                },
              );

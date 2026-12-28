@@ -315,6 +315,45 @@ let typ_forms: list((string, list(Typ.t), Typ.t)) = {
 let tests = (
   "Statics.ImplicitQuantification",
   [
+    test_case(
+      "a module path does not use an outer poly variable with its root's name",
+      `Quick,
+      () => {
+        let around = body =>
+          "let id : poly a -> (a -> a) = fun x -> x in let f : poly a -> (a -> a) = "
+          ++ body
+          ++ " in f";
+        List.iter(
+          [
+            "module a = { type T = Int } in let _ : (a).T = 1 in id",
+            "let a = { type T = Int } in let _ : ((a)).T = 1 in id",
+            "let _ : { module a : { type T = Int }; let x : a.T } = { module a = { type T = Int }; let x = 1 } in id",
+            "let _ : { let a : { type T = Int }; let x : (a).T } = { let a = { type T = Int }; let x = 1 } in id",
+          ],
+          ~f=body =>
+          no_errors(around(body))
+        );
+        let stepped = src =>
+          Exp.map_term(
+            ~f_mod=
+              (continue, item) =>
+                switch (item.term) {
+                | ModuleMod(_, value) => {
+                    ...item,
+                    term: ModVal("a", value),
+                  }
+                | _ => continue(item)
+                },
+            parse_exp(src),
+          );
+        no_errors(
+          ~parse=stepped,
+          around(
+            "let _ = { module a = { type T = Int }; let x : a.T = 1 } in id",
+          ),
+        );
+      },
+    ),
     test_case("a type alias quantifies nothing", `Quick, () =>
       List.iter(
         [
