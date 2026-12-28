@@ -939,30 +939,70 @@ let laid_out_members =
         };
       },
     )
-    |> List.intersperse(
-         ~sep=(Broken.int(r, 2) == 0 ? word : delim)(";") @ line(),
+    |> List.mapi(~f=(i, member) =>
+         (i == 0 ? [] : delim(";") @ line()) @ member
        )
     |> List.concat;
   let tokens =
     Sort.equal(root, Mod)
       ? members(1)
       : word("module M = {") @ line() @ members(1) @ word("\n} in\n1");
-  (tokens, Broken.delimiters(tokens));
+  let semis = Broken.delimiters(tokens);
+  let gone = List.filter(semis, ~f=_ => Broken.int(r, 2) == 0);
+  (tokens, List.is_empty(gone) ? [pick(semis)] : gone);
 };
 
-let formats_otherwise = (~root: Sort.t, seed: int): option(string) => {
-  let (tokens, gone) = laid_out_members(~root, seed);
-  let formatted = seg =>
+let reformatted = QuickAndSlow.aim(~minimum=1, "layouts changed");
+let mixed =
+  QuickAndSlow.aim(~minimum=1, "some separators kept, others removed");
+
+/* These comments occupy one line. Indenting can only change spaces.
+   In particular, a written semicolon keeps its identity. */
+let formatted = (~root, seg) => {
+  let out =
     Zipper.unzip(seg)
     |> Perform.reindent_zipper(~root)
-    |> Printer.of_zipper(~holes="", ~concave_holes="")
-    |> String.split_lines
-    |> List.map(~f=line =>
-         String.rstrip(String.filter(line, ~f=c => !Char.equal(c, ';')))
-       )
-    |> String.concat(~sep="\n");
-  let written = formatted(CorpusUtil.seg_of(~root, Broken.text(tokens)));
-  let missing = formatted(Broken.deleted(~root, tokens, gone));
+    |> Zipper.unselect_and_zip;
+  let content =
+    Zipper.MapPiece.of_segment(p => Piece.is_space(p) ? [] : [p]);
+  if (!Segment.same_pieces(content(seg), content(out))) {
+    fail("Format changed more than spacing in " ++ Printer.of_segment(seg));
+  };
+  if (!Segment.same_pieces(seg, out)) {
+    QuickAndSlow.reach(reformatted);
+  };
+  out;
+};
+
+/* Indentation is the same with and without line-end separators.
+   Set aside only the exact semicolons deleted from the second program. */
+let formats_otherwise = (~root: Sort.t, seed: int): option(string) => {
+  let (tokens, gone) = laid_out_members(~root, seed);
+  let written = CorpusUtil.seg_of(~root, Broken.text(tokens));
+  let missing = Broken.deleted(~root, tokens, gone);
+  let semis = EditingPrelude.find_tiles(Tile.is_semi);
+  let omit =
+    List.zip_exn(Broken.delimiters(tokens), semis(written))
+    |> List.filter_map(~f=((i, t: Tile.t)) =>
+         List.mem(gone, i, ~equal=Int.equal) ? Some(t.id) : None
+       );
+  if (List.length(semis(missing))
+      + List.length(gone) != List.length(semis(written))) {
+    fail(
+      "failed to delete the chosen semicolons in " ++ Broken.text(tokens),
+    );
+  };
+  if (!List.is_empty(semis(missing))) {
+    QuickAndSlow.reach(mixed);
+  };
+  let without =
+    Zipper.MapPiece.of_segment(p =>
+      Piece.is_semi(p) && List.mem(omit, Piece.id(p), ~equal=Id.equal)
+        ? [] : [p]
+    );
+  let print = Printer.of_segment(~holes="", ~concave_holes="");
+  let written = print(without(formatted(~root, written)));
+  let missing = print(formatted(~root, missing));
   String.equal(written, missing)
     ? None
     : Some(
@@ -976,6 +1016,7 @@ let formats_otherwise = (~root: Sort.t, seed: int): option(string) => {
 
 let format_law =
   holds(
+    ~aims=[reformatted, mixed],
     ~quick=4,
     ~count=1500,
     ~differs=formats_otherwise,
