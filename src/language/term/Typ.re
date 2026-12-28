@@ -3174,38 +3174,45 @@ let fast_equal = Equality.semantic.typ;
 let fast_equal_with_annotations = Equality.semantic_with_annotations.typ;
 let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 
-/* Looking up every label of one product should take one pass through
-   the entries. VALID for the lifetime of the (immutable) list. */
-let project_entry:
-  (list(TupleEntry.t(t)), string) => option(TupleEntry.t(t)) = {
+/* Looking up all the labels of one product, even missing ones, should
+   take one pass. VALID for the lifetime of the immutable list. */
+let lookup_entry:
+  (list(TupleEntry.t(t)), string) => (option(TupleEntry.t(t)), bool) = {
   let products = ObjectTable.create();
   let index = entries => {
     let by_name = Hashtbl.create((module String));
-    List.iter(entries, ~f=entry =>
-      Option.iter(TupleEntry.known_label_name(entry), ~f=name =>
-        Hashtbl.set(by_name, ~key=name, ~data=entry)
-      )
-    );
-    by_name;
+    let opened =
+      List.fold(entries, ~init=false, ~f=(opened, entry) =>
+        switch (TupleEntry.known_label_name(entry)) {
+        | Some(name) =>
+          ignore(Hashtbl.add(by_name, ~key=name, ~data=entry));
+          opened;
+        | None => opened || is_open_entry(entry)
+        }
+      );
+    (by_name, opened);
   };
   (entries, label) =>
     switch (entries) {
-    | [] => None
-    | [_] => LabeledTuple.find_label(TupleEntry.get_label, entries, label)
-    | [_, _, ..._] =>
-      Hashtbl.find(
-        ObjectTable.find_or_add(products, entries, () => index(entries)),
-        label,
+    | [] => (None, false)
+    | [entry] => (
+        LabeledTuple.find_label(TupleEntry.get_label, entries, label),
+        is_open_entry(entry),
       )
+    | [_, _, ..._] =>
+      let (by_name, opened) =
+        ObjectTable.find_or_add(products, entries, () => index(entries));
+      (Hashtbl.find(by_name, label), opened);
     };
 };
 
+let project_entry = (entries, label) => fst(lookup_entry(entries, label));
+
 let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
-  switch (project_entry(tys, label)) {
-  | Some(entry) => Some(TupleEntry.value(entry))
-  | None =>
-    List.exists(tys, ~f=is_open_entry)
-      ? Some(Unknown(Internal) |> temp) : None
+  switch (lookup_entry(tys, label)) {
+  | (Some(entry), _) => Some(TupleEntry.value(entry))
+  | (None, true) => Some(Unknown(Internal) |> temp)
+  | (None, false) => None
   };
 
 /* Drop `_=` on products of 2+ entries, keeping `?` closed as `(?)`. */
