@@ -109,3 +109,13 @@ The lost-keyword excuse is wider than items. For example `let x = "let"` losing 
 These limits are in 7893a9dcb4. I found no dropped round change. The existing fixpoint check uses printed pattern equality after removing inserted casts. The stranded type binder survives and the lower dot spacing and example already match.
 
 All 46 quick ReadBack, display and flat-print tests passed at 42. At 13577 only the elaboration law failed. The step, result and hiding laws passed.
+
+## #2903 on #2902 · row-middle 7bf236ec12
+
+**One round rule left out.** For `case x ( | a => 1 end`, 02bea7cb69 keeps a lone implied operand after a written opener when the next operand is empty (src/haz3lcore/pretty/ExpToSegment.re:5491–5503). Test_ReadBack.re:1004 expected `case x(? | a => 1 end`. The join expects `case x( | a => 1 end` at 1000. The lower step already omits that hole at a missing boundary (5f1aeb7563, ExpToSegment.re:5565–5566). The joined rule at 5241–5255,5562–5578 retains that behavior and the round's treatment before an operator. The result avoids inventing a question mark. I found no competing rule.
+
+**Reduced coverage.** The random gap after the last real token of `x # c # ` is no longer drawn directly. Test_ParserAgreement.re:115–120,217–236 and Mistyped.re:149–150 attach gaps before tokens. A trailing empty token can still carry a gap. The found table moves to Slow (621), as do the exception examples in Test_TypingOrder.re:876, unfinished stack tests in Test_LongSegments.re:127–138, two edit replays in Test_RoundtripFuzz.re:476,521, unclosed cases in Test_MakeTerm.re:2174–2192 and printer cases in Test_ExpToSegment.re:539,4990,5054–5074. Printed equality and changed-word quick draws fall from three to two (Test_Printed.re:687 and Test_TypingOrder.re:2415), with full counts 500 and 3,000 unchanged.
+
+The guest forms, quoted pieces, laws and remaining examples are present. Five negative examples become positive checks, including `typfun t (let A = 1 in 2)`. The blanket type-name exclusion is gone.
+
+At 42 all 125 ReadBack and IncompleteLayout tests passed. At 12903 all 53 invalid-input tests passed. The invalid-input law tried 200 inputs at each seed.
