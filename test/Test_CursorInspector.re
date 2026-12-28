@@ -2850,6 +2850,39 @@ let tests = (
       },
     ),
     test_case(
+      "the inspector explains a duplicate at the declared name",
+      `Quick,
+      () => {
+        let says_duplicate = (expected, code) => {
+          let shown = at_caret(code);
+          check(
+            bool,
+            code ++ " shows " ++ shown,
+            expected,
+            String.is_substring(shown, ~substring="declared more than once"),
+          );
+        };
+        List.iter(
+          [
+            "let m : { let x : Int; let x¦ : Bool } = { let x = 1 } in m",
+            "type S = { let x; let x¦ } in 1",
+            "type S = { let x : Int; let (x¦ : Bool) } in 1",
+            "type S = { let x : Int; let (x¦) : Bool } in 1",
+            "type S = { type T = Int; type T¦ = Bool } in 1",
+            "type S = { type T = Int; type T¦(a) = a } in 1",
+            "type S = { module M : {}; module M¦ : {} } in 1",
+            "type S = { module x : {}; let x¦ } in 1",
+          ],
+          ~f=says_duplicate(true),
+        );
+        says_duplicate(false, "type S = { let x¦; let x } in 1");
+        says_duplicate(
+          false,
+          "type S = { type T = Int; type T(a¦) = a } in 1",
+        );
+      },
+    ),
+    test_case(
       "a member that a signature has already is an error at the second",
       `Quick,
       () =>

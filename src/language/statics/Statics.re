@@ -4895,7 +4895,6 @@ and upat_to_info_map =
         ~ctx=ctx,
         ~co_ctx=co_ctx,
         ~ana=ana,
-        ~ancestors=ancestors_inclusive,
         /* The type this pattern's rule gives it, built from its
            children's settled types (their ty). */
         ~rule_ty: Typ.t,
