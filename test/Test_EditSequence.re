@@ -512,24 +512,25 @@ let law =
            let example = fault => {
              let ((kind, what), keys, details) = shorten(~start, fault);
              let label = String.equal(kind, "crashes") ? "CRASH" : kind;
-             Printf.sprintf(
-               "%s %s\n%s\n%s",
-               label,
-               what,
-               show(keys),
-               details,
-             );
+             let summary =
+               Printf.sprintf("%s %s\n%s", label, what, show(keys));
+             (summary, summary ++ "\n" ++ details);
            };
            let by_line = ((a, _, _), (b, _, _)) => Poly.compare(a, b);
-           let examples =
-             List.sort(faults^, ~compare=by_line) |> List.map(~f=example);
-           Alcotest.failf(
-             "%s\n%s",
+           let (summaries, examples) =
+             List.sort(faults^, ~compare=by_line)
+             |> List.map(~f=example)
+             |> List.unzip;
+           let counts =
              List.map(aims, ~f=(aim: QuickAndSlow.aim) =>
                Printf.sprintf("%d %s", aim.reached, aim.what)
              )
-             |> String.concat(~sep=", "),
-             String.concat(~sep="\n\n", examples),
+             |> String.concat(~sep=", ");
+           raise(
+             QuickAndSlow.Counterexample(
+               String.concat(~sep="\n", summaries),
+               counts ++ "\n" ++ String.concat(~sep="\n\n", examples),
+             ),
            );
          };
        };
