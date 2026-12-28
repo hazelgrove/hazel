@@ -891,12 +891,10 @@ let settle =
     Settle.go(~was, z, ~root)
   | _ when !Action.is_edit(a) => z
   | Put_down =>
-    /* Keep the delimiter whole. If end joins 2, spacing can put a space
-       between the inner caret and end2. Settle before spacing, since a
-       hole between the tokens already keeps them apart. */
-    Settle.go(~was, ~merge_tokens=false, z, ~root)
+    /* Give `then` its space before `1` while the caret is still after
+       the word. Read the result as typed, including any empty pair. */
+    Settle.go(~was, ~boundary=Space(space_put_down_boundary), z, ~root)
     |> trigger
-    |> space_put_down_boundary
   | Paste(_) =>
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
@@ -957,7 +955,7 @@ let settle =
           | Structural(_) => false
           },
         /* The hole that is introduced, as in `B(?)`, is to be filled. */
-        ~merge_tokens=a != Introduce,
+        ~boundary=a == Introduce ? Keep : Merge,
         z,
         ~root,
       );

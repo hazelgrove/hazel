@@ -1538,6 +1538,32 @@ let test_respace = (~name, ~input, ~expected, ()): test_case(_) =>
   );
 
 let respace_tests = [
+  test_case(
+    "Formatting keeps tokens apart across holes and before a dot", `Quick, () =>
+    List.iter(
+      ["( )", "f( )", "[ ]", "{ }", "_ . ()", "1 . x", "r . x"],
+      ~f=text => {
+        let code = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+        List.iter(
+          [
+            seg => PrettySegment.prettify(seg),
+            SpaceNormalize.go(~canonicalize=true),
+          ],
+          ~f=format => {
+            let formatted = Printer.of_segment(~holes="", format(code));
+            let typed =
+              Option.value_exn(Parser.to_segment(formatted, ~root=Exp));
+            Alcotest.check(
+              EditingPrelude.segment,
+              text,
+              Test_Editing.without_secondary(code),
+              Test_Editing.without_secondary(typed),
+            );
+          },
+        );
+      },
+    )
+  ),
   test_respace(
     ~name="run collapses to one space",
     ~input="1  +   2",

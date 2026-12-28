@@ -336,13 +336,18 @@ let close_empty_pairs = (z: Zipper.t): Zipper.t =>
     z,
   );
 
+type boundary =
+  | Merge
+  | Keep
+  | Space(Zipper.t => Zipper.t);
+
 let settle =
     (
       ~is_step: bool,
       ~was: Zipper.t,
       ~settled: Segment.t=[],
       ~d: Direction.t=Right,
-      ~merge_tokens=true,
+      ~boundary=Merge,
       ~deleted=false,
       z: Zipper.t,
       ~root: Sort.t,
@@ -364,16 +369,20 @@ let settle =
     /* Removing a probe invocation exposes its argument to a neighbor.
        Keep the two tokens distinct, whether pasted or typed. Regrouting
        supplies the missing operator when one is needed. */
-    let merge_tokens =
-      merge_tokens
-      && (
-        phys_equal(was.refractors.manuals, z.refractors.manuals)
-        || List.is_empty(z.refractors.manuals)
-      );
+    let boundary =
+      !phys_equal(was.refractors.manuals, z.refractors.manuals)
+      && !List.is_empty(z.refractors.manuals)
+        ? Keep : boundary;
     let deleted = deleted || !List.is_empty(selected_code(was));
+    let (local, space, join) =
+      switch (boundary) {
+      | Merge => (merging(~deleted), Fn.id, true)
+      | Keep => (around_caret(~deleted), Fn.id, false)
+      | Space(f) => (around_caret(~deleted), f, true)
+      };
     let was = program(was);
     let reassociate = z =>
-      is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, z);
+      is_step ? z : Reassociate.go(~was, ~join, ~root, space(z));
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
     | [] =>
@@ -383,12 +392,7 @@ let settle =
           ...z,
           selection: Selection.empty,
         }
-        |> (merge_tokens ? merging(~deleted) : around_caret(~deleted))(
-             ~was,
-             ~settled,
-             ~d,
-             ~root,
-           )
+        |> local(~was, ~settled, ~d, ~root)
         |> reassociate;
       {
         ...z,
