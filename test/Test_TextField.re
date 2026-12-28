@@ -140,7 +140,7 @@ module Field = {
     replace(span, "");
   };
 
-  let start = () => {
+  let start = (~offer, ()) => {
     let current = ref(at("", 0));
     let past = ref([]);
     let future = ref([]);
@@ -163,6 +163,9 @@ module Field = {
       switch (key) {
       | Undo => restore(past, future)
       | Redo => restore(future, past)
+      /* The offered text is an input. Insert at the focus, even if
+         some text on either side of that point is still selected. */
+      | Tab => edit(replace(at(f.text, f.focus), offer))
       | Edit(Move(m)) => current := move(f, false, m)
       | Edit(Select(Resize(m))) => current := move(f, true, m)
       | Edit(Select(PointToPoint((p, q)))) =>
@@ -193,20 +196,19 @@ module Field = {
 };
 
 /* Read the two ends independently of movement and of clipboard formatting. */
+let code = seg =>
+  Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[], seg);
 let read = (z: Zipper.t) => {
   let z = Zipper.clear_buffer(z);
-  let text = Test_TypingOrder.print(Zipper.unselect_and_zip(z));
+  let text = code(Zipper.unselect_and_zip(z));
   if (Selection.is_empty(z.selection)) {
-    Field.at(text, Test_TypingOrder.offset(z));
+    Field.at(text, Test_TypingOrder.offset_with(~print=code, z));
   } else {
-    let start = Test_TypingOrder.offset(Zipper.Caret.set(Outer, z));
+    let start =
+      Test_TypingOrder.offset_with(~print=code, Zipper.Caret.set(Outer, z));
     let (l, _) = Zipper.char_selection_offsets(z);
     let i = start + Option.value(l, ~default=-1) + 1;
-    let selected =
-      Zipper.trim_selected_text(
-        z,
-        Test_TypingOrder.print(z.selection.content),
-      );
+    let selected = Zipper.trim_selected_text(z, code(z.selection.content));
     let j = i + String.length(selected);
     z.selection.focus == Right
       ? Field.range(text, i, j) : Field.range(text, j, i);
@@ -229,7 +231,9 @@ let compare_field = (key, expected: Field.t, got: Field.t) => {
   };
 };
 let start = () => {
-  let field = Field.start();
+  /* The Tab histories here all complete a wrapped condition. Completion
+     Law checks arbitrary offers and the plan for accept-all. */
+  let field = Field.start(~offer=" then ", ());
   (_before, key, _clipboard, after) =>
     compare_field(key, field(key), read(zipper(after)));
 };
@@ -442,8 +446,32 @@ let lines = {
     Redo,
   ];
 };
+let complete_condition = {
+  open QCheck.Gen;
+  let* name = oneof_list(["a", "true", "value", "1 + 2"]);
+  let* entry =
+    oneof_list([type_keys("if " ++ name), [Edit(Paste("if " ++ name))]]);
+  let+ wrap = oneof_list(["(", "["]);
+  entry
+  @ [
+    select,
+    Edit(Insert(wrap)),
+    Tab,
+    Undo,
+    Redo,
+    Undo,
+    backspace,
+    Undo,
+    Tab,
+  ];
+};
 let cases =
-  QCheck.Gen.oneof_weighted([(5, plain), (4, gestures), (1, lines)]);
+  QCheck.Gen.oneof_weighted([
+    (5, plain),
+    (4, gestures),
+    (1, lines),
+    (2, complete_condition),
+  ]);
 
 let tests = (
   "Text Field",

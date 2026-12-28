@@ -297,7 +297,7 @@ let print =
   );
 
 /* How many characters of the text are left of the caret. */
-let offset = (z: Zipper.t): int => {
+let offset_with = (~print, z: Zipper.t): int => {
   let left_of = ((a, (pre, _)): Ancestors.generation): Segment.t =>
     pre
     @ [
@@ -320,6 +320,8 @@ let offset = (z: Zipper.t): int => {
     };
   String.length(print(whole)) + inner;
 };
+
+let offset = offset_with(~print);
 
 /* Stand before a zero-width hole to reach the preceding character,
    or after it for forward Delete. */
