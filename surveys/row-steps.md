@@ -59,3 +59,9 @@ At 42 all 200 selected quick examples and laws passed in ExpToSegment, operator 
 Both six-part laws, the 150/400 full draws, the 200 unfinished minimum, and the needed-parentheses examples survive. The earlier walk still checks 200 cases. The generator and stray-operator table use `===` for one unknown operator in place of the now split `!!!`, as does `fun x : Int + "s" === 1 -> 1` in Test_ExpToSegment.re:3838. The missing-in example at 3843 no longer expects trailing blanks after the final item.
 
 At 42 all 74 quick HoleOperators and Printed Programs tests passed. I separately fed the three displaced negatives above to the existing test in memory at 42. All three now keep every promise without excuses, so their old negative assertions fail. At 12897 the unfinished law passed 400 cases after 30 exclusions. Only the finished law failed.
+
+## #3605 on #3587 · row-upper b6923e91c4
+
+No loss or regression found against 172e73cf25. Indentation, caret restoration, spacing and comments survive. Indent and Spacing use the same completion and second-pass check as Pretty, now on the final result. The lower dot guard still keeps `-1 .x` separate. The complete corpus fixture matches byte for byte. The examples and three laws keep their cases and thresholds. The generator adds a padded opener and a deeper continuation. The old list-closer failure now checks every caret for success.
+
+At 42 all 163 Format reading and PrettyPrint tests passed, including the corpus. At 13605 the 34 Format reading tests passed, with 394 of 400 layouts accepted, 400 caret and 200 spacing cases.
