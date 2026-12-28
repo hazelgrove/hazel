@@ -139,6 +139,7 @@ let rec values = (ty: ty): list(C.t) =>
    through one does not rule out a later arm. A mismatch elsewhere still wins. */
 let rec matches = (~holes, p: C.t, v: C.t): bool =>
   switch (p, v) {
+  /* A wildcard places no restriction on the value, even for a sure match. */
   | (Truth, _) => true
   | (Hole(_), _) => holes
   | (BigInt(m), BigInt(n)) => Bigint.equal(m, n)
