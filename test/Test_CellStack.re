@@ -1723,24 +1723,68 @@ let scope = m => {
   | Some(id) => (Sort.Mod, fst(Option.value_exn(Program.within(id, z))))
   };
 };
-/* A hidden line break belongs to the border between panes. */
-let visible = m => {
+/* Compare the whole pane, including its last piece. One initial
+   newline may be shown by the border and the end hole can be local. */
+let pane_ids = (~first, ~borders, id, local: CodeEditable.Model.t, raw) => {
+  let shown = local.editor.syntax.segment;
+  let shown =
+    Program.has_padding(id, shown) ? List.drop_last_exn(shown) : shown;
+  if (Segment.same_pieces(raw, shown)) {
+    Segment.ids(shown);
+  } else {
+    switch (raw) {
+    | [br, ...rest]
+        when
+          !first
+          && Piece.is_linebreak(br)
+          && Segment.same_pieces(rest, shown) =>
+      Segment.ids(borders ? raw : shown)
+    | _ =>
+      QCheck.Test.fail_reportf(
+        "pane %s shows %s instead of %s",
+        Id.str8(id),
+        CorpusUtil.text_of(shown),
+        CorpusUtil.text_of(raw),
+      )
+    };
+  };
+};
+
+/* What is actually shown must cover each open cut, in order. */
+let visible = (~borders=true, m) => {
   let s = stack(m);
   let (root, z) = scope(m);
-  (
-    if (List.is_empty(s.panes)
-        || Option.exists(s.zoom, ~f=CellStack.active(s))) {
-      Segment.ids(Zipper.zip(z));
-    } else {
-      Program.divide(~root, ~prefer=?List.hd(s.ids), Program.whole(z))
-      |> Program.cells
-      |> List.concat_map(~f=(c: Program.cell) =>
-           List.mem(ids(m), c.id, ~equal=Id.equal)
-             ? Segment.ids(Zipper.zip(c.zipper)) : []
-         );
-    }
-  )
-  |> Id.Set.of_list;
+  let pieces =
+    switch (s.panes) {
+    | [] => Segment.ids(editor(m).editor.syntax.segment)
+    | [(id, local)] when inside(id, m) =>
+      pane_ids(~first=true, ~borders, id, local, Zipper.unselect_and_zip(z))
+    | _ =>
+      let expected =
+        Program.divide(~root, ~prefer=?List.hd(s.ids), Program.whole(z))
+        |> Program.cells
+        |> List.filter_mapi(~f=(i, c: Program.cell) =>
+             List.mem(s.ids, c.id, ~equal=Id.equal) ? Some((i, c)) : None
+           );
+      List.map2_exn(
+        expected,
+        s.panes,
+        ~f=((i, c: Program.cell), (id, local)) => {
+          if (!Id.equal(c.id, id)) {
+            QCheck.Test.fail_report("wrong open cells or order");
+          };
+          pane_ids(
+            ~first=i == 0,
+            ~borders,
+            id,
+            local,
+            Zipper.unselect_and_zip(c.zipper),
+          );
+        },
+      )
+      |> List.concat;
+    };
+  Id.Set.of_list(pieces);
 };
 
 /* Undo can move an item out of the module. Keeping the zoom means
@@ -1750,7 +1794,7 @@ let hidden = (~undo, m, changed) => {
     undo
       ? Zipper.unselect_and_zip(snd(scope(changed)))
       : editor(changed).editor.syntax.segment;
-  let was = visible(m);
+  let was = visible(~borders=false, m);
   let now = visible(changed);
   let old = Id.Set.of_list(Segment.ids(editor(m).editor.syntax.segment));
   List.find(Segment.ids(source), ~f=id =>
@@ -1798,13 +1842,76 @@ let undo_out = () =>
     );
   });
 
+/* A row command must make the same decision in both views, including
+   the reason when neither editor can apply it. */
+let row_decision = (before, whole, (left, right)) =>
+  switch (left, right) {
+  | (Ok(changed), Ok(control)) => (changed, control)
+  | (Error(a), Error(b)) when EntryEdit.equal_refusal(a, b) => (
+      before,
+      whole,
+    )
+  | _ =>
+    let answer = (
+      fun
+      | Ok(_) => "edited"
+      | Error(why) => EntryEdit.describe(why)
+    );
+    QCheck.Test.fail_reportf(
+      "row decision: cells %s, slide %s",
+      answer(left),
+      answer(right),
+    );
+  };
+
+/* An F2 refusal must say why and leave the program, history and
+   selection alone. Return the message before cancelling the field. */
+let rename_row = (step, m, id, name) => {
+  let opened = step(m, main(RenameField(Open(Some(id)))));
+  let draft = Option.value_exn(editor(opened).rename);
+  let edited = step(opened, main(RenameField(Submit(draft, name))));
+  switch (editor(edited).rename) {
+  | None => (edited, None)
+  | Some(field) =>
+    if (!Poly.equal(zipper(m), zipper(edited))
+        || U.undo_len(m) != U.undo_len(edited)) {
+      QCheck.Test.fail_report("refused rename changed the editor");
+    };
+    let why = Option.value_exn(field.error);
+    if (String.is_empty(why)) {
+      QCheck.Test.fail_report("empty refusal");
+    };
+    (step(edited, main(RenameField(Cancel))), Some(why));
+  };
+};
+
 /* The control has no cells. Address rows by source order because a
    duplicate mints different ids on each slide. Send character edits at
    the same absolute point, regardless of which view chose the point. */
 let mixed = {
   let programs = F.item_programs(~root=Exp);
   let draw = F.edits_of(programs);
+  let accepted = QuickAndSlow.aim(~minimum=1, "row edits accepted");
+  let refused = QuickAndSlow.aim("row edits refused");
+  let renames = QuickAndSlow.aim(~minimum=1, "renames accepted");
+  let declined = QuickAndSlow.aim("renames refused");
+  let steps = QuickAndSlow.aim(~minimum=120, "pane comparisons");
+  let preserved = QuickAndSlow.aim(~minimum=1, "survivor checks");
+  let edits = QuickAndSlow.aim(~minimum=1, "changed text");
+  let no_action = QuickAndSlow.aim("unavailable actions");
+  let rejected = QuickAndSlow.aim("paired key refusals");
   QuickAndSlow.law(
+    ~aims=[
+      accepted,
+      refused,
+      renames,
+      declined,
+      steps,
+      preserved,
+      edits,
+      no_action,
+      rejected,
+    ],
     ~quick=1,
     ~count=120,
     "mixed edits agree with the slide and every visible cell is live",
@@ -1862,10 +1969,33 @@ let mixed = {
           let rows = m =>
             Outline.build(Outline.create(), editor(m).editor.syntax.segment)
             |> OutlineHarness.flatten;
-          let attempt = (m, a) =>
-            try(step(m, a)) {
-            | Action.Failure.Exception(_) => m
+          let paired_step = (m, here, w, there) => {
+            let attempt = (m, key) =>
+              try((step(m, key), None)) {
+              | Action.Failure.Exception(why) => (m, Some(why))
+              };
+            let (m, left) = attempt(m, here);
+            let (w, right) = attempt(w, there);
+            switch (left, right) {
+            | (None, None) => ()
+            | (Some(Cant_destruct), Some(Cant_destruct))
+            | (Some(Cant_move), Some(Cant_move)) =>
+              QuickAndSlow.reach(rejected)
+            | _ =>
+              let why =
+                Option.value_map(
+                  ~default="applied",
+                  ~f=Action.Failure.show,
+                  _,
+                );
+              QCheck.Test.fail_reportf(
+                "cell %s, slide %s",
+                why(left),
+                why(right),
+              );
             };
+            (m, w);
+          };
           let rec walk = (m, w, k, ops) =>
             switch (ops) {
             | [] => ()
@@ -1891,7 +2021,11 @@ let mixed = {
                 List.nth_exn(xs, seed mod List.length(xs));
               let choice = op / 16;
               let each = f => (f(m, fst), f(w, snd));
-              let view = action => (attempt(m, act(action)), w);
+              let view = action => (step(m, act(action)), w);
+              let unavailable = () => {
+                QuickAndSlow.reach(no_action);
+                (m, w);
+              };
               let type_at = (a: Action.t) => {
                 let (_, p, _) = site(m);
                 let control = step(w, main(point(p.row, p.col)));
@@ -1901,7 +2035,7 @@ let mixed = {
                   | None => main(a)
                   | Some(id) => act(In(id, a))
                   };
-                (attempt(m, here), attempt(control, main(a)));
+                paired_step(m, here, control, main(a));
               };
               let (changed, control) =
                 try(
@@ -1920,7 +2054,7 @@ let mixed = {
                       step(m, Globals(Undo)),
                       step(w, Globals(Undo)),
                     )
-                  | (0, _) => (m, w)
+                  | (0, _) => unavailable()
                   | (1, _) => view(ZoomOut)
                   | (2, _) when !List.is_empty(ids(m)) =>
                     view(Close(pick(ids(m), choice)))
@@ -1930,61 +2064,67 @@ let mixed = {
                   | (6, _) =>
                     let bodies = List.filter_map(before, ~f=e => e.body);
                     List.is_empty(bodies)
-                      ? (m, w) : view(Zoom(pick(bodies, choice)));
+                      ? unavailable() : view(Zoom(pick(bodies, choice)));
                   | (7 | 8, _) =>
                     /* A jump can accept a pending completion. */
                     let (a, b) = pick(paired, choice);
-                    (
-                      attempt(m, act(Open(a.id))),
-                      attempt(
-                        w,
-                        main(Perform(Move(Goal(TileId(b.id))))),
-                      ),
+                    paired_step(
+                      m,
+                      act(Open(a.id)),
+                      w,
+                      main(Perform(Move(Goal(TileId(b.id))))),
                     );
                   | (9 | 10, _) =>
                     let target = pick(paired, choice);
-                    each((m, get) => {
-                      let id = get(target).id;
-                      let opened =
-                        step(m, main(RenameField(Open(Some(id)))));
-                      let draft = Option.value_exn(editor(opened).rename);
-                      let edited =
-                        step(
-                          opened,
-                          main(
-                            RenameField(
-                              Submit(draft, "fresh" ++ Int.to_string(k)),
-                            ),
-                          ),
-                        );
-                      Option.is_none(editor(edited).rename)
-                        ? edited : step(edited, main(RenameField(Cancel)));
-                    });
+                    let ((edited, left), (control, right)) =
+                      each((m, get) =>
+                        rename_row(
+                          step,
+                          m,
+                          get(target).id,
+                          "fresh" ++ Int.to_string(k),
+                        )
+                      );
+                    if (!Option.equal(String.equal, left, right)) {
+                      fail("different rename decisions");
+                    };
+                    QuickAndSlow.reach(
+                      Option.is_none(left) ? renames : declined,
+                    );
+                    (edited, control);
                   | (tag, _) =>
                     let target = pick(paired, choice);
                     let dest = pick(paired, choice / List.length(paired));
-                    each((m, get) => {
-                      let d = get(dest).id;
-                      let op: EntryEdit.op =
-                        switch (tag) {
-                        | 11 => Delete
-                        | 12 => Duplicate
-                        | 13 => Move(Into(d))
-                        | 14 => Move(After(d))
-                        | _ => Move(Before(d))
+                    let answers =
+                      each((m, get) => {
+                        let d = get(dest).id;
+                        let op: EntryEdit.op =
+                          switch (tag) {
+                          | 11 => Delete
+                          | 12 => Duplicate
+                          | 13 => Move(Into(d))
+                          | 14 => Move(After(d))
+                          | _ => Move(Before(d))
+                          };
+                        let ids =
+                          if (choice mod 3 == 1 && List.length(paired) > 1) {
+                            [
+                              /* Adjacent choices, including refused cuts across levels. */
+                              get(target).id,
+                              get(pick(paired, choice + 1)).id,
+                            ];
+                          } else {
+                            [get(target).id];
+                          };
+                        try(Ok(step(m, edit_rows(ids, op)))) {
+                        | Action.Failure.Exception(Entry_edit_failure(why)) =>
+                          Error(why)
                         };
-                      let ids =
-                        if (choice mod 3 == 1 && List.length(paired) > 1) {
-                          [
-                            /* Adjacent choices, including refused cuts across levels. */
-                            get(target).id,
-                            get(pick(paired, choice + 1)).id,
-                          ];
-                        } else {
-                          [get(target).id];
-                        };
-                      attempt(m, edit_rows(ids, op));
-                    });
+                      });
+                    QuickAndSlow.reach(
+                      Result.is_ok(fst(answers)) ? accepted : refused,
+                    );
+                    row_decision(m, w, answers);
                   }
                 ) {
                 | exn => fail(Exn.to_string(exn))
@@ -1999,13 +2139,20 @@ let mixed = {
                   U.text_of(control),
                 );
               };
-              let source = editor(changed).editor.syntax.segment;
-              if (!List.is_empty(ids(m))
-                  && (
-                    op < 0
-                    || List.mem([0, 3, 4, 5], op mod 16, ~equal=Int.equal)
-                  )) {
-                Option.iter(hidden(~undo=op mod 16 == 0, m, changed), ~f=id =>
+              QuickAndSlow.reach(steps);
+              if (!String.equal(U.text_of(m), U.text_of(changed))) {
+                QuickAndSlow.reach(edits);
+              };
+              ignore(visible(changed));
+              let tag = op mod 16;
+              let stays = !List.mem([1, 2, 6, 7, 8], tag, ~equal=Int.equal);
+              if (!List.is_empty(ids(m)) && stays) {
+                /* Undo, redo and row commands can restore or duplicate a
+                   closed row. Keep the survivors within the current scope. */
+                QuickAndSlow.reach(preserved);
+                let survivors =
+                  tag == 0 || tag >= 9 || Poly.equal(draw, `Redo);
+                Option.iter(hidden(~undo=survivors, m, changed), ~f=id =>
                   fail(
                     "hid a visible or inserted piece "
                     ++ Id.str8(id)
@@ -2014,41 +2161,6 @@ let mixed = {
                   )
                 );
               };
-              List.iter(
-                stack(changed).panes,
-                ~f=((id, local)) => {
-                  /* Check the entire visible slice at its own ids against
-                     the source, independently of how Program divided it. */
-                  let shown = local.editor.syntax.segment;
-                  let shown =
-                    Program.has_padding(id, shown)
-                      ? List.drop_last_exn(shown) : shown;
-                  switch (Segment.find_ctx(source, id)) {
-                  | None => fail("missing cell")
-                  | Some((_, _, Tile(t))) when inside(id, changed) =>
-                    if (!Segment.same_pieces(List.concat(t.children), shown)) {
-                      fail("stale module");
-                    }
-                  | Some((seg, pos, _)) =>
-                    let at =
-                      List.findi_exn(shown, ~f=(_, p) =>
-                        Id.equal(Piece.id(p), id)
-                      )
-                      |> fst;
-                    if (pos < at
-                        || !
-                             Segment.same_pieces(
-                               List.take(
-                                 List.drop(seg, pos - at),
-                                 List.length(shown),
-                               ),
-                               shown,
-                             )) {
-                      fail("stale cell");
-                    };
-                  };
-                },
-              );
               if (!List.mem([1, 6, 7, 8], op mod 16, ~equal=Int.equal)) {
                 Option.iter(stack(m).zoom, ~f=id =>
                   if (List.exists(rows(changed), ~f=e =>
