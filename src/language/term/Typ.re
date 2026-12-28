@@ -2430,14 +2430,19 @@ let names_vars: t => bool =
     )
   );
 
+let within = (enter, continue, node) => {
+  let leave = enter(node);
+  let result = continue(node);
+  leave();
+  result;
+};
+
 let written_apart_by =
     (
       ~exp_binder: TermBase.Exp.t => option(TPat.t),
       map:
         (
-          ~f_exp:
-            (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) =>
-            TermBase.Exp.t,
+          ~enter: (TermBase.Exp.t, unit) => unit,
           ~f_typ: (t => t, t) => t,
           ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
           'a
@@ -2476,8 +2481,7 @@ let written_apart_by =
   };
   let all =
     vars_by(
-      (~f_typ, ~f_tpat, x) =>
-        map(~f_exp=(continue, e) => continue(e), ~f_typ, ~f_tpat, x),
+      (~f_typ, ~f_tpat, x) => map(~enter=_ => Fn.id, ~f_typ, ~f_tpat, x),
       x,
     );
   /* The type binders a type scopes over all of itself. */
@@ -2530,21 +2534,19 @@ let written_apart_by =
   let free_by = (map, node) => {
     let free = ref([]);
     let bound = ref([]);
-    let under = (binders: list(TPat.t), walk) => {
+    let enter_binders = (binders: list(TPat.t)) => {
       let outside = bound^;
       bound :=
         List.concat_map(binders, ~f=flatten_tpat)
         |> List.filter_map(~f=TPat.tyvar_of_utpat)
         |> (xs => xs @ bound^);
-      let walked = walk();
-      bound := outside;
-      walked;
+      () => bound := outside;
     };
-    let f_exp = (continue, exp) =>
-      under(Option.to_list(exp_binder(exp)), () => continue(exp));
+    let enter = exp => enter_binders(Option.to_list(exp_binder(exp)));
+    let f_exp = within(enter);
     let _ =
       map(
-        ~f_exp,
+        ~enter,
         ~f_typ=
           past_ctrs(
             ~f_exp,
@@ -2555,7 +2557,10 @@ let written_apart_by =
                   free := [y, ...free^];
                 }
               );
-              under(typ_binders(ty), () => continue(ty));
+              let leave = enter_binders(typ_binders(ty));
+              let result = continue(ty);
+              leave();
+              result;
             }),
           ),
         node,
@@ -2580,7 +2585,7 @@ let written_apart_by =
          free in it. A binder prints as written unless a variable free in
          the node already prints so, which it would capture, or a distinct
          sibling binder in [binders] shares its written name; then as apart. */
-      let within = (binders: list(TPat.t), free, walk) => {
+      let enter_binders = (binders: list(TPat.t), free) => {
         let outside = scoped^;
         let bound_here =
           List.filter_map(
@@ -2611,22 +2616,22 @@ let written_apart_by =
             scoped := [(x, name), ...scoped^];
           },
         );
-        let walked = walk();
-        scoped := outside;
-        walked;
+        () => scoped := outside;
       };
       let free_of_typ =
-        free_by((~f_exp, ~f_typ, ty) => map_term(~f_exp, ~f_typ, ty));
-      let free_of_exp =
-        free_by((~f_exp, ~f_typ, exp) =>
-          TermBase.Exp.map_term(~f_exp, ~f_typ, exp)
+        free_by((~enter, ~f_typ, ty) =>
+          map_term(~f_exp=within(enter), ~f_typ, ty)
         );
-      let f_exp = (continue, exp) =>
+      let free_of_exp =
+        free_by((~enter, ~f_typ, exp) =>
+          TermBase.map_program(~enter, ~f_typ, Exp(exp))
+        );
+      let enter = exp =>
         switch (exp_binder(exp)) {
-        | Some(tp) =>
-          within([tp], lazy(free_of_exp(exp)), () => continue(exp))
-        | None => continue(exp)
+        | Some(tp) => enter_binders([tp], lazy(free_of_exp(exp)))
+        | None => Fn.id
         };
+      let f_exp = within(enter);
       let f_tpat = (continue, tp) =>
         continue(
           Option.value_map(TPat.tyvar_of_utpat(tp), ~default=tp, ~f=x =>
@@ -2634,7 +2639,7 @@ let written_apart_by =
           ),
         );
       map(
-        ~f_exp,
+        ~enter,
         ~f_typ=
           past_ctrs(
             ~f_exp,
@@ -2647,9 +2652,11 @@ let written_apart_by =
                   (Var(TyVar.of_written(printed(x))): term) |> rewrap,
                 );
               | None =>
-                within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
-                  continue(ty)
-                )
+                let leave =
+                  enter_binders(typ_binders(ty), lazy(free_of_typ(ty)));
+                let result = continue(ty);
+                leave();
+                result;
               }
             ),
           ),
@@ -2662,7 +2669,8 @@ let written_apart_by =
 let written_apart =
   written_apart_by(
     ~exp_binder=_ => None,
-    (~f_exp, ~f_typ, ~f_tpat, ty) => map_term(~f_exp, ~f_typ, ~f_tpat, ty),
+    (~enter, ~f_typ, ~f_tpat, ty) =>
+      map_term(~f_exp=within(enter), ~f_typ, ~f_tpat, ty),
   );
 
 /* ctx extended with type variable `entry`, keeping type resolution
