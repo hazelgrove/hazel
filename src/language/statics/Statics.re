@@ -28,6 +28,7 @@ module Written = {
   let lookup_typ = (pending, m, id) =>
     switch (Option.bind(pending^, ~f=table => Hashtbl.find(table, id))) {
     | Some(Info.InfoTyp(info)) => Some(info)
+    /* Only type infos are returned; any other info sort yields None. */
     | Some(_) => None
     | None => StaticsBase.Map.lookup_typ(id, m)
     };
