@@ -355,6 +355,37 @@ let derive_typ_tests = [
       );
     },
   ),
+  test_case(
+    "A constructor's type can be shown when its payload contains a signature",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "let x : + A((abs a -> { let y : a })(Int)) = ? in x",
+        "type S = + A({ type T = Int; let y : T }) + B in 0",
+        "type S = + A([ { module M : { let y : Int } } ]) in 0",
+      ],
+      ~f=src => {
+        let m = statics(AtOnce.exp(src));
+        let (ctx, sum) =
+          Id.Map.data(m)
+          |> List.find_map(
+               ~f=
+                 fun
+                 | Info.InfoTyp({
+                     ctx,
+                     message: Some(TypOk(Variant("A", sum))),
+                     _,
+                   }) =>
+                   Some((ctx, sum))
+                 | _ => None,
+             )
+          |> Option.value_exn;
+        let _ = Naming.show(~ctx, [sum], sum);
+        check(bool, src, false, Typ.has_open_sig(sum));
+      },
+    )
+  ),
   /* Var(name) with Constructor/VariantExpected */
   test_case(
     "Var under ConstructorExpected Unique => Variant(name, sum)",

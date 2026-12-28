@@ -6957,7 +6957,9 @@ and resolved_utyp_to_info_map_once =
             ~ctx,
             ~ancestors=ancestors_inclusive,
             ~seen,
-            ~ty_sum=utyp,
+            /* A constructor's message can be inspected before
+               the info for the sum, so it too needs a closed type. */
+            ~ty_sum=TypeDecl.close(ctx, utyp),
           ),
         ~init=(m, [], [], []),
         variants,
