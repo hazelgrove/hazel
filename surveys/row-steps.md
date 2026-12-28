@@ -33,3 +33,15 @@ The new Parentheses suite replaces the removed tables as in the round. It keeps 
 The follow-up matters. Test_Parentheses.re:571–581 still compares 6,838 prints with 283 grammar refusals. Four pairs move from necessary to existing exceptions (three to looser forms and one to sums). No exception predicate grew. The lexer now uses the lower symbol split via FastParse. The follow-up also fixes the labeled type expected by CursorInspector.
 
 At 42 all 782 selected quick tests passed across the suites above. At 12895 all five Parentheses tests passed including the exhaustive table and 1,000 nested draws, 892 read by Menhir.
+
+## #2896 on #2895 · 45879a230a
+
+**Lost checks.** Try `1 : Int === - 2` and its own print `1:Int === ? - 2`. At a1a8aff4c9, test/Test_Printed.re:618 checked the equality biconditional for the generated pair and again for the first program paired with its print. Lines 944–960 now check only the generated pair, as in the round. The new first-print check (646,915–939) can excuse this missing operand and asks a different question. Quick sizes lose 3 (formerly line 630), though draws rise from 3/500 to 10/1,000 and full sizes stay. The first-print law adds 20/1,500.
+
+The exact seed 116 walk for `:\n2():i` (a1a8aff4c9, test/Test_RoundtripFuzz.re:552–570) disappears. The shorter `:1()l` and `:2():i` at 469–479 exercise the call, without that newline. Seed 108 does get a replay at 623. The general walk now rejects any lost bracket. The remaining `if)t` check at 423–439 verifies the class of difference, no longer the exact returned string.
+
+**Round 6ce6763c57 is present with adaptations.** MakeTerm keeps the unknown operator. ExpToSegment takes its sort from the left piece, protects open type operands and preserves calls, adjacent prefixes and binder brackets. It composes with #2895's last-type rule. The lower hint check at ExpToSegment.re:3702–3718 already protects an exposed test in `hint (test false end) test true end`. The broad hint wrapper stays out.
+
+The marked holes, bare function at the end of a member, malformed abs binder, typed regressions, type-color restriction and first-print tables survive. The lower lexer splits `!!!`, so `===` takes its place as a single unknown operator in the generator and examples (Test_Printed.re:265,994–1000,1079). The exact bang run loses that draw. `1 : 2().a(1)` becomes a positive case and projection alone no longer excuses a call. I found no restored deletion or competing rule.
+
+At 42 all 200 selected quick examples and laws passed in ExpToSegment, operator operands, Printed and edit regressions. I also passed the exact seed 116 actions to replay_case in memory in place of seed 108. All 15 replays passed, so the missing test hides no failure here. At 12896 all 75 Printed and TypToSegment.Ids tests passed. The first-print law tried 1,500 cases with 12 excuses, and equality tried 1,000.
