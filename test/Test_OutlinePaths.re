@@ -467,6 +467,47 @@ let recovered_members =
     },
   );
 
+/* An expression or unfinished binding inside a type parameter list
+   keeps its own term-map entry instead of losing its id to `Param`. */
+let nested_type_param = () => {
+  let cache = create();
+  let before = CorpusUtil.seg_of("{ type\n(let x = 1 in 2) }");
+  ignore(build(cache, before));
+  let after =
+    Test_Editing.perform(
+      Zipper.unzip(before),
+      [
+        Move(Point(Util.Point.mk(~row=0, ~col=6), None)),
+        Insert(" "),
+        Insert("T"),
+      ],
+    )
+    |> MakeTerm.semantic_source;
+  let kept = build(cache, after);
+  let cold = build(create(), after);
+  check(string, "kept agrees with cold", show(cold), show(kept));
+  check(
+    string,
+    "hosted let remains visible",
+    "result [type T [let x]]",
+    show(cold),
+  );
+  check(bool, "hosted let jump", true, check_locations(after));
+  let stranded = CorpusUtil.seg_of("y type T (let x = 1)");
+  check(
+    string,
+    "nested unfinished type T (let x = 1)",
+    "result [type T [let x]]",
+    show(build(create(), stranded)),
+  );
+  check(
+    bool,
+    "nested unfinished type T (let x = 1) jump",
+    true,
+    check_locations(stranded),
+  );
+};
+
 let tests = (
   "Outline",
   [
@@ -488,6 +529,13 @@ let tests = (
   @ [test_case("the last member and a change of root", `Quick, at_members)]
   @ [test_case("unfinished member", `Quick, unfinished)]
   @ [test_case("reach a result without case or end", `Quick, bare_rule)]
+  @ [
+    test_case(
+      "hosted expression inside a type parameter list",
+      `Quick,
+      nested_type_param,
+    ),
+  ]
   @ broken_locations
   @ recovered_members,
 );

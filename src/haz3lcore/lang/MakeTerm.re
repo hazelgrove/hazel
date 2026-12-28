@@ -2261,20 +2261,39 @@ and tpat = unsorted => {
   let lexeme = take_lexeme();
   /* In `T(a, b)` the commas live on the params MultiHole that
      `tpat_term` flattens into `Param`'s list; keep their ids on the
-     `Param` so the cursor on a `,` finds the alias head. */
+     `Param` so the cursor on a `,` finds the alias head. Any other
+     MultiHole (such as a hosted expression in `type T (let x = 1 in 2)`)
+     stays inside `Param`'s list and keeps its own ids in the term map. */
   let extra_ids =
-    switch (unsorted) {
-    | Post(
-        TPat(_),
-        ([(_, (F(Compound(Ap | Parens)), [TPat(params)]))], []),
-      ) =>
-      switch (params.term) {
-      | MultiHole(_) => IdTagged.ids(params)
-      /* Only a comma list has `,` ids to carry over to the `Param`. */
-      | _ => []
+    switch (term) {
+    | Param(_) =>
+      switch (unsorted) {
+      | Post(
+          TPat(_),
+          ([(_, (F(Compound(Ap | Parens)), [TPat(params)]))], []),
+        ) =>
+        switch (params.term) {
+        | MultiHole(_) when is_comma_tpat_list(params) =>
+          IdTagged.ids(params)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | Var(_)
+        | Parens(_)
+        | Param(_)
+        | Tuple(_) => []
+        }
+      | Post(_)
+      | Op(_)
+      | Pre(_)
+      | Bin(_) => []
       }
-    /* Without a parameter list there are no `,` ids to carry over. */
-    | _ => []
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Var(_)
+    | Parens(_)
+    | Tuple(_) => []
     };
   let ids = ids(unsorted) @ extra_ids;
   return(ty => TPat(ty), ~lexeme, ids, term);
