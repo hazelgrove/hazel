@@ -1194,20 +1194,28 @@ let wide_modules = {
       "module M : { module N : { type T = Int; let y : T }; let z : ? } = { module N = { let h = 1; type T = ?; ? }; let z = N.y } in M.z",
       Runs("?:Int"),
     ),
+    /* A second signature cannot assume that the first one's hole
+       supplied y. Filling the module hole with z would make it fail. */
     (
       "a hole item in the module's signature",
       "let m : { let h : Int; let x : Int; ? } = { let h = 1; let x = 2; ? } in (m : { let x : Int; let y : Int })",
-      Runs_around_a_hole("{ let x = 2; let y = ?:Int }"),
+      Runs_around_a_hole(
+        "{ let h = 1; let x = 2; ? }:{ let h:?; let x:?; ? }:{ let x:Int; let y:Int }",
+      ),
     ),
     (
       "a hole item in the module's signature, at a let",
       "let m : { let h : Int; let x : Int; ? } = { let h = 1; let x = 2; ? } in let a : { let x : Int; let y : Int } = m in a",
-      Runs_around_a_hole("{ let x = 2; let y = ?:Int }"),
+      Runs_around_a_hole(
+        "{ let h = 1; let x = 2; ? }:{ let h:?; let x:?; ? }:{ let x:Int; let y:Int }",
+      ),
     ),
     (
       "a hole item in a nested module's signature",
       "let m : { module N : { let h : Int; let x : Int; ? } } = { module N = { let h = 1; let x = 2; ? } } in (m : { module N : { let x : Int; let y : Int } })",
-      Runs_around_a_hole("{ module N = { let x = 2; let y = ?:Int } }"),
+      Runs_around_a_hole(
+        "{ module N = { let h = 1; let x = 2; ? }:{ let h:?; let x:?; ? }:{ let x:Int; let y:Int } }",
+      ),
     ),
     (
       "a name that is a hole",

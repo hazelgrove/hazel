@@ -804,12 +804,35 @@ let test_hole_items_through_unknown =
           {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in m.x|},
         ),
         (
-          "({ let y = 2; ?; let x = 1 }:{ ? }).y",
+          "({ let x = 1; let y = 2; ? }:{ let x:?; ? }).y",
           {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in m.y|},
         ),
         (
           "{ let x = 1 }",
           {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in (m : { let x : Int })|},
+        ),
+        /* An unlisted member can still be missing, even with nothing
+           before the hole for it to shadow. */
+        (
+          "({ ?; let x = 1 }:{ ? }:{ let y:Int; let x:Int }).x",
+          {|let m : { let x : Int; ? } = { ?; let x = 1 } in (m : { let y : Int; let x : Int }).x|},
+        ),
+        (
+          "({ let x = 1; let z = 0 }:{ let y:Int; let x:Int }).x",
+          {|let m : { let x : Int; ? } = { let z = 0; let x = 1 } in (m : { let y : Int; let x : Int }).x|},
+        ),
+        (
+          "({ ?; let x = 1 }:{ ? }:{ type T = Int; let x:Int }).x",
+          {|let m : { let x : Int; ? } = { ?; let x = 1 } in (m : { type T = Int; let x : Int }).x|},
+        ),
+        /* The first signature knows x, but a later ? does not. */
+        (
+          "1",
+          {|let m : { let x : Int; ? } = { let x = 1; ?; let y = 2 } in (m : { let y : Int; let x : Int }).x|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|let m : { let x : Int; ? } = { let x = 1; ? } in ((m : ?) : { let x : Int }).x|},
         ),
         /* What is after the last hole is known, whatever is before it. */
         (
@@ -825,7 +848,7 @@ let test_hole_items_through_unknown =
           {|let m : { let a : Int; ? } = { let y = 1; ?; type U = Int; let a = 3 } in (m : { type U = Int })|},
         ),
         (
-          "({ let y = 1; ?; let z = 2; ?; let a = 3; let w = 4 }:{ ? }, 4)",
+          "({ let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 }:{ let a:?; ? }, 4)",
           {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 } in (m, m.w)|},
         ),
         /* However the module comes to the `?`: by its name, as an argument, as a
@@ -924,7 +947,7 @@ let test_nested_modules_through_unknown =
       /* A guard on p leaves the surrounding hole in place. */
       check_results(
         ~expected=
-          "(({ let p = { let x = 2 }; ?; let a = 1 }:{ ? }).p:{ let x:Int }).x",
+          "(({ let a = 1; let p = { let x = 2 }; ? }:{ let a:?; ? }).p:{ let x:Int }).x",
         {|let m : { let a : Int; ? } = { let a = 1; let p = { let x = 2 }; ? } in (m.p : { let x : Int }).x|},
       );
       check_results(
