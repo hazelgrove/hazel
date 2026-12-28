@@ -108,6 +108,9 @@ let at_caret = (~jumped=?, t, z: Zipper.t) => {
     | [] => None
     | entries => Some(entries)
     };
+  /* A semicolon can carry a diagnostic on the enclosing expression.
+     For navigation, prefer the adjacent item on either side of it. */
+  let content = p => Piece.is_semi(p) ? None : Some(Piece.id(p));
   /* A one-character operator between two terms cannot be indicated.
      Move.jump_to_tile lands just after it, at the same position as a
      jump to the term on the right. Honour that choice at this boundary. */
@@ -119,7 +122,7 @@ let at_caret = (~jumped=?, t, z: Zipper.t) => {
             Id.equal(Piece.id(p), id)
           ) =>
       Some(id)
-    | _ => Option.map(Indicated.at_caret(z), ~f=i => Piece.id(i.piece))
+    | _ => Option.bind(Indicated.at_caret(z), ~f=i => content(i.piece))
     };
   switch (Option.bind(indicated, ~f=path)) {
   | Some(entries) => entries
@@ -144,7 +147,7 @@ let at_caret = (~jumped=?, t, z: Zipper.t) => {
       | _ => None
       };
     let nearby =
-      List.filter_map([finished, r, l], ~f=Option.map(~f=Piece.id));
+      List.filter_map([finished, r, l], ~f=Option.bind(~f=content));
     let above =
       List.map(z.relatives.ancestors, ~f=((a: Ancestor.t, _)) => a.id);
     Option.value(List.find_map(nearby @ above, ~f=path), ~default=[]);

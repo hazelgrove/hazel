@@ -57,13 +57,15 @@ let of_exp = (~root=Sort.Exp, e) => {
    and the outline's lookup of a head in the tile map. The order of
    visiting siblings in map_term is unspecified, so take source order
    from the pieces. */
-let parsed_items = (~term_data=?, ~at_expression=?, term) => {
+let parsed_items = (~term_data=?, ~at_expression=?, ~at_binding=?, term) => {
   let items = ref(Id.Map.empty);
   let add = (key, data) => items := Id.Map.set(items^, ~key, ~data);
   let f_exp = (go, e: Exp.t) => {
     Option.iter(at_expression, ~f=visit => visit(e));
     switch (e.term) {
-    | Let(_, _, body)
+    | Let(p, _, body) =>
+      Option.iter(at_binding, ~f=visit => visit(p));
+      add(Exp.rep_id(e), (e, Some(body)));
     | TyAlias(_, _, body)
     | ModuleExp(_, _, body)
     | Theorem(_, _, body)
@@ -113,7 +115,9 @@ let parsed_items = (~term_data=?, ~at_expression=?, term) => {
   };
   let f_mod = (go, m: Mod.t) => {
     switch (m.term) {
-    | ModLet(_)
+    | ModLet(p, _) =>
+      Option.iter(at_binding, ~f=visit => visit(p));
+      add(Mod.rep_id(m), (Exp.temp(Module([m])), None));
     | ModType(_)
     | ModuleMod(_) => add(Mod.rep_id(m), (Exp.temp(Module([m])), None))
     | ModExp(e) =>

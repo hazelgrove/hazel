@@ -186,19 +186,24 @@ let projector = () => {
    that definition. Subtract it to get each definition's own extent.
    A folded row must hold exactly the errors in that extent. Opening the
    row redistributes its count, whatever other rows are open. */
-let extent = ((e, continuation)) => {
+let extent = (sugar, (e, continuation)) => {
   let ids = ref(Id.Map.empty);
-  Exp.each_tag(
-    t =>
-      List.iter(t.ids, ~f=id => ids := Id.Map.set(ids^, ~key=id, ~data=())),
-    e,
-  );
-  Option.iter(continuation, ~f=body =>
+  let visit = (f, e) =>
     Exp.each_tag(
-      t => List.iter(t.ids, ~f=id => ids := Id.Map.remove(ids^, id)),
-      body,
-    )
-  );
+      t =>
+        List.iter(
+          t.ids,
+          ~f=id => {
+            f(id);
+            Option.iter(Id.Map.find(sugar, id), ~f=def =>
+              Exp.each_tag(tag => List.iter(tag.ids, ~f), def)
+            );
+          },
+        ),
+      e,
+    );
+  visit(id => ids := Id.Map.set(ids^, ~key=id, ~data=()), e);
+  Option.iter(continuation, ~f=visit(id => ids := Id.Map.remove(ids^, id)));
   ids^;
 };
 /* A statement is the left operand of a sequence. That boundary
@@ -222,15 +227,27 @@ let error_regions = (term_data, term) => {
     | Seq(first, _) => remember(~statement=true, first)
     | _ => remember(~statement=false, e)
     };
-  let definitions = parsed_items(~term_data, ~at_expression, term);
+  /* Each generated function or ascription belongs to its written
+     binder. Expand once per binding, without traversing its body. */
+  let sugar = ref(Id.Map.empty);
+  let empty = Exp.temp(EmptyHole);
+  let at_binding = p => {
+    let (_, def) = SugaredLet.desugar(p, empty);
+    if (!phys_equal(def, empty)) {
+      sugar := Id.Map.set(sugar^, ~key=Pat.rep_id(p), ~data=def);
+    };
+  };
+  let definitions =
+    parsed_items(~term_data, ~at_expression, ~at_binding, term);
   id =>
     Option.first_some(
       Id.Map.find(definitions, id),
       Id.Map.find(expressions^, id),
-    );
+    )
+    |> Option.map(~f=extent(sugar^));
 };
 
-let check_errors = (~root, e) => {
+let check_errors = (~root, ~expect_error=false, e) => {
   /* All source errors in this program are inside a definition, including
      any in an otherwise unlabelled expression. Include one foreign id. */
   let p = Pat.fresh(Var("root"));
@@ -244,13 +261,16 @@ let check_errors = (~root, e) => {
   let rows = Outline.build(~root, Outline.create(), source);
   let paths = EntryPath.update(EntryPath.empty, rows);
   let checked = statics(~root, source);
+  if (expect_error && List.is_empty(checked.error_ids)) {
+    failf("no diagnostic in %s", CorpusUtil.text_of(source));
+  };
   let syntax = CachedSyntax.init(~root, Zipper.unzip(source));
   let region = error_regions(syntax.term_data, checked.term);
   let regions =
     List.fold(
       flatten(rows), ~init=Id.Map.empty, ~f=(regions, entry: Outline.entry) =>
       switch (region(entry.id)) {
-      | Some(item) => Id.Map.set(regions, ~key=entry.id, ~data=extent(item))
+      | Some(ids) => Id.Map.set(regions, ~key=entry.id, ~data=ids)
       | None =>
         switch (entry.kind, TermData.segment(entry.id, syntax.term_data)) {
         | (Statement | Result, Some(seg)) =>
@@ -1647,7 +1667,12 @@ let alias_drop_target = () => {
 let check_error_text = (~root, src) => {
   let seg = CorpusUtil.seg_of(src);
   let (parsed, _) = MakeTerm.from_segment_for_sem(~root=Exp, seg);
-  check(bool, src, true, check_errors(~root, parsed.term));
+  check(
+    bool,
+    src,
+    true,
+    check_errors(~root, ~expect_error=true, parsed.term),
+  );
 };
 
 /* The last tuple entry does not belong to the statement before ;. */
@@ -1657,6 +1682,39 @@ let seq_in_tuple = () =>
     ~f=root => {
       check_error_text(~root, "(1; 2, bad)");
       check_error_text(~root, "(bad; 2, 3)");
+    },
+  );
+
+/* An error in the generated function belongs to the written binding. */
+let sugared_inexhaustive = () => {
+  check_error_text(~root=Exp, "let f(1) = 2 in f");
+  check_error_text(~root=Exp, "let f(1)(2) = 3 in f");
+  check_error_text(~root=Mod, "{ let f(1) = 2 }");
+};
+
+/* The sequence itself is ill typed. Its separator belongs to the
+   enclosing definition even when both operands are well typed. */
+let sequence_error = () => {
+  check_error_text(~root=Exp, "(1; 2) @< Int >");
+  check_error_text(~root=Mod, "{ (1; 2) @< Int > }");
+};
+
+/* A caret touching the separator still points to the finished item. */
+let sequence_caret = () =>
+  List.iter(
+    ["let x = (1¦; 2) in x", "let x = (1;¦ 2) in x"],
+    ~f=src => {
+      let z = Test_Editing.parse_with_caret(src);
+      let rows =
+        Outline.build(Outline.create(), MakeTerm.semantic_source(z));
+      let marked =
+        EntryPath.at_caret(EntryPath.update(EntryPath.empty, rows), z);
+      check(
+        list(string),
+        src,
+        ["x", "statement"],
+        List.map(marked, ~f=row => row.label),
+      );
     },
   );
 
@@ -1709,5 +1767,12 @@ let tests = (
     test_case("an unmatched let in a pattern", `Quick, stranded),
     test_case("leading hole after an incomplete type", `Quick, leading_hole),
     test_case("syntax errors while a check is pending", `Quick, structural),
+    test_case(
+      "inexhaustive pattern in function sugar",
+      `Quick,
+      sugared_inexhaustive,
+    ),
+    test_case("error on a sequence separator", `Quick, sequence_error),
+    test_case("caret beside a sequence separator", `Quick, sequence_caret),
   ],
 );
