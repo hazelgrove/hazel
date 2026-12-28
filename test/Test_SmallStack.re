@@ -101,6 +101,20 @@ let flat_list = () => {
   };
 };
 
+/* Comparing two long sequences must reach the last expression on a worker stack. */
+let compare_last = () => {
+  let sequence = last =>
+    Fn.apply_n_times(
+      ~n=1000,
+      body => Exp.fresh(Seq(F.Exp.int(1), body)),
+      F.Exp.int(last),
+    );
+  let same = Equality.syntactic.exp;
+  let original = sequence(0);
+  check(bool, "same final literal", true, same(original, sequence(0)));
+  check(bool, "changed final literal", false, same(original, sequence(1)));
+};
+
 let tests = (
   "Small stack",
   [
@@ -110,5 +124,6 @@ let tests = (
       reuse,
     ),
     test_case("A list of 4,000 numbers is pasted", `Quick, flat_list),
+    test_case("compare through 1,000 semicolons", `Quick, compare_last),
   ],
 );
