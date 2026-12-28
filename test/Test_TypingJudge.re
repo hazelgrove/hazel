@@ -587,11 +587,13 @@ let running = (z: Zipper.t): Exp.t =>
 let accept_all = (z: Zipper.t): Zipper.t =>
   Order.perform(z, ApplyCompletion(All));
 
-let is_unfinished = (z: Zipper.t): bool =>
-  !
-    Segment.deep_tile_complete(
-      Zipper.unselect_and_zip(~erase_buffer=true, z),
-    );
+/* A guess is final only if accepting it leaves no further offer.
+   Even whole tiles can be missing an enclosing form. */
+let is_unfinished = (z: Zipper.t): bool => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  !Segment.deep_tile_complete(seg)
+  || !List.is_empty(CanonicalCompletion.for_editor(seg).insertions);
+};
 
 /* Tab at the caret, as long as it accepts something */
 let rec accept_by_tab = (~tries=30, z: Zipper.t): Zipper.t =>
@@ -619,10 +621,11 @@ type acceptance =
 /* Accepting all that is offered leaves the program that was running: it is the
    term of what is there then, and the one that its text says. */
 let accepted_is_running = (~accept, z: Zipper.t): acceptance => {
-  let accepted = is_unfinished(z) ? accept(z) : z;
+  let unfinished = is_unfinished(z);
+  let accepted = unfinished ? accept(z) : z;
   let text = saved_text(accepted);
   let typed = lazy(Order.read_whole(text));
-  if (!is_unfinished(z)
+  if (!unfinished
       || is_unfinished(accepted)
       || !Reading.is_finished(Order.reading(Lazy.force(typed)))) {
     Not_finished;
@@ -1529,6 +1532,36 @@ let member_with_in =
     },
   );
 
+/* A rule in the value of a let has no case of its own. Accepting
+   the arrow makes the rule whole, which offers the case around it. */
+let successive_offers =
+  Alcotest.test_case(
+    "accepting one offer can make another",
+    `Quick,
+    () => {
+      let z =
+        Order.enter(Typed, Zipper.init(), "case let=Ain")
+        |> Order.move_to(10)
+        |> Order.perform(_, Insert("|"));
+      let rule = accept_all(z);
+      Alcotest.(check(bool))(
+        "every tile has all its delimiters",
+        true,
+        Segment.deep_tile_complete(Zipper.zip(rule)),
+      );
+      switch (accepted_is_running(~accept=accept_all, z)) {
+      | Not_finished => ()
+      | Same
+      | Another(_) => Alcotest.fail("still offered the case")
+      };
+      switch (accepted_is_running(~accept=accept_all, rule)) {
+      | Same => ()
+      | Another(what) => Alcotest.fail(what)
+      | Not_finished => Alcotest.fail("the case should finish it")
+      };
+    },
+  );
+
 /* The closing bracket offered after the arrow belongs to the type
    application. It cannot extend the arrow of the recursive type. */
 let tab_after_arrow =
@@ -1723,6 +1756,6 @@ let tests = [
         "accepting with Tab leaves the program that ran",
         Tab,
       )
-    @ [member_with_in, paste_before_form],
+    @ [member_with_in, paste_before_form, successive_offers],
   ),
 ];
