@@ -1,12 +1,72 @@
-/* Reading text and printing what was read: the print reads back as the
-   same term, and holds still. The reader and the printer together decide
-   these. Printer-only tests are in Test_ExpToSegment, reader-only ones in
-   Test_MakeTerm. */
+/* The first print keeps the words in order, even for unfinished input.
+   The tests below also ask when a print reads back as the same term and
+   holds still. Printer-only tests are in Test_ExpToSegment, reader-only
+   ones in Test_MakeTerm. */
 
 open Alcotest;
 open Haz3lcore;
 open Language;
 open ReadBack;
+
+/* The lexer skips comments and whitespace. Printing chooses parentheses,
+   hole markers and the quoting of labels. Keep quoted contents intact. */
+let words = text =>
+  Test_ParserAgreement.tokens_of(text)
+  |> List.concat_map(~f=token =>
+       switch (token) {
+       | "?"
+       | "¿"
+       | "⧖"
+       | "("
+       | ")"
+       | "()" => []
+       | _ when Token.is_quoted_label(token) => [
+           Token.strip_quotes(~quote=Token.label_delim, token),
+         ]
+       /* Menhir rejects a whole word containing e.g. a nonbreaking space.
+          The editor reads several tokens there. */
+       | _ =>
+         Form.is_potential_token(token)
+           ? [token] : Form.tokens_of_run(token)
+       }
+     );
+
+/* Printing can insert separators between items, but must keep those typed. */
+let rec same_words = (typed, printed) =>
+  switch (typed, printed) {
+  | ([a, ...xs], [b, ...ys]) when String.equal(a, b) => same_words(xs, ys)
+  | (_, [";", ...ys]) => same_words(typed, ys)
+  | ([], []) => true
+  | _ => false
+  };
+
+/* The first print keeps every word in order, even in an unfinished program. */
+let keeps_words = (typed, printed) =>
+  same_words(words(typed), words(printed));
+
+let check_words = typed => {
+  let printed =
+    switch (reprint(typed)) {
+    | None => QCheck.Test.fail_reportf("No first print for: %s", typed)
+    | Some(printed) => printed
+    };
+  keeps_words(typed, printed)
+  || QCheck.Test.fail_reportf(
+       "The first print lost or changed tokens.\nTyped: %s\nPrinted: %s",
+       typed,
+       printed,
+     );
+};
+
+let first_print =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=200,
+    ~slow_cases=Mistyped.programs(~size=20, ()),
+    "ReadBack: the first print keeps every word in order",
+    Mistyped.programs(~size=3, ~fuel=2, ()),
+    check_words,
+  );
 
 /* Programs with a few tokens changed, left out or put in (Mistyped). Of a
    finished one all of print_reads_back holds. Unfinished ones have no such
@@ -840,17 +900,22 @@ let invalid_input_tests = (
           "forall [d, _]?)\ny",
           "case\nx| => type\ny",
           "case\n^b:Float\n  let\n  |",
+          /* A signature item in the unfinished expression's body. */
           "1 : { p let\nmodule\nN }",
+          "1 : { p type\n#c# let _ }",
           /* parentheses were added */
           "typfun (x.(y)) -> 1",
         ],
-        ~f=typed =>
-        check(
-          bool,
-          typed,
-          true,
-          holds_still(prints(Option.value_exn(Typed.read(typed)))),
-        )
+        ~f=typed => {
+          let p = prints(Option.value_exn(Typed.read(typed)));
+          check(
+            bool,
+            typed ++ " printed as " ++ p.first,
+            true,
+            keeps_words(typed, p.first),
+          );
+          check(bool, typed, true, holds_still(p));
+        },
       )
     ),
     test_case(
@@ -1041,7 +1106,7 @@ let invalid_input_tests = (
         )
       )
     ),
-    ...typed_invalid_forms,
+    ...List.append(first_print, typed_invalid_forms),
   ],
 );
 

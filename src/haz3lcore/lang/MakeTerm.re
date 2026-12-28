@@ -880,18 +880,22 @@ let is_hole_label = (t: string) =>
   || Token.is_concave_hole_marker(t)
   || Token.is_llm_hole(t);
 
-/* Whether a form of several delimiters is one of `guest` and not of `host`.
+/* Whether a form belongs to `guest` and not to `host`. A single keyword
+   (`let` or `module` in a signature) needs its form just as several delimiters
+   do: unlike an operator, it cannot print as the lexeme of a hole.
    Forms with a mold at both (parens, lists) are read where they stand. */
 let is_head_of = (~guest: Sort.t, ~host: Sort.t, h: head): bool =>
   switch (h) {
-  | F(f) =>
+  | F(Compound(_) as f) =>
     let label = Form.label_of(f);
     let has_mold = sort =>
-      List.exists(
-        Form.base_candidates(label), ~f=((_, m): (Form.t, Mold.t)) =>
+      List.exists(Form.compound_defs(label), ~f=((_, m: Mold.t)) =>
         m.out == sort
       );
-    List.length(label) >= 2 && has_mold(guest) && !has_mold(host);
+    Option.for_all(op_lexeme(f), ~f=Token.is_keyword)
+    && has_mold(guest)
+    && !has_mold(host);
+  | F(Tok(_) | TokInfix(_))
   | ProjWrap
   | Sec => false
   };
@@ -916,6 +920,18 @@ let is_guest = (~guest: Sort.t, ~host: Sort.t, tm: unsorted): bool =>
   | [] => false
   | heads => List.for_all(heads, ~f=is_head_of(~guest, ~host))
   };
+
+/* Only the outer hole owns the whitespace when it shares the form's ids. */
+let hosted = (~keep_whitespace, t: IdTagged.t('a)): IdTagged.t('a) =>
+  keep_whitespace
+    ? t
+    : {
+      ...t,
+      annotation: {
+        ...t.annotation,
+        secondary: IdTagged.IdTag.empty_secondary,
+      },
+    };
 
 /* A kid at the expected sort, else the kid in a cross-sort hole */
 let exp_kid = (kid: Any.t): Exp.t =>
@@ -1328,42 +1344,18 @@ and drv_tpat_term: unsorted => (Drv.TPat.term, list(Id.t)) = {
    sort. The hole around it is built from the same root tiles and has the same
    ids, and `return` would record the whitespace around these on both, to be
    printed twice: it is the hole's, unless the hole gets other ids. */
-and guest = (~keep_whitespace=false, ~host: Sort.t, tm): option(Any.t) => {
-  let hosted = (annotation: IdTagged.IdTag.t): IdTagged.IdTag.t =>
-    keep_whitespace
-      ? annotation
-      : {
-        ...annotation,
-        secondary: IdTagged.IdTag.empty_secondary,
-      };
+and guest = (~keep_whitespace=false, ~host: Sort.t, tm): option(Any.t) =>
   if (is_guest(~guest=Exp, ~host, tm)) {
-    let e = exp(tm);
-    Some(
-      Exp({
-        ...e,
-        annotation: hosted(e.annotation),
-      }),
-    );
+    Some(Exp(hosted(~keep_whitespace, exp(tm))));
   } else if (is_guest(~guest=Typ, ~host, tm)) {
-    let t = typ(tm);
-    Some(
-      Typ({
-        ...t,
-        annotation: hosted(t.annotation),
-      }),
-    );
+    Some(Typ(hosted(~keep_whitespace, typ(tm))));
   } else if (is_guest(~guest=Mod, ~host, tm)) {
-    let m = mod_(tm);
-    Some(
-      Mod({
-        ...m,
-        annotation: hosted(m.annotation),
-      }),
-    );
+    Some(Mod(hosted(~keep_whitespace, mod_(tm))));
+  } else if (is_guest(~guest=Sig, ~host, tm)) {
+    Some(Sig(hosted(~keep_whitespace, sig_(tm))));
   } else {
     None;
-  };
-}
+  }
 /* What a hole holds for a form that no case for `host` reads */
 and guest_or_kids = (~host: Sort.t, tm: unsorted): list(Any.t) =>
   switch (guest(~host, tm)) {
