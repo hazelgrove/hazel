@@ -424,6 +424,7 @@ let typ_if_unsaid = (info: Info.t) =>
       _,
     }) =>
     declaration_if_unsaid(ctx, name, ana)
+  /* Only a constructor expression or pattern can be used at unsaid type arguments. */
   | _ => None
   };
 
