@@ -295,7 +295,8 @@ let go_local =
         let to_delete = n > level ? 1 : min(2, n);
         let+ result = delete_spaces(to_delete, z);
         cleanup(d, without_id(result), ~root);
-      | _ => destruct(d, z, ~root) |> Option.map(~f=cleanup(d, ~root))
+      | (Left | Right, None | Some(_)) =>
+        destruct(d, z, ~root) |> Option.map(~f=cleanup(d, ~root))
       }
     | Action.ByToken =>
       if (d == Left && left_neighbor_is_whitespace(z)) {
