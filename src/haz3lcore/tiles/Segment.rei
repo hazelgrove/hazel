@@ -43,7 +43,7 @@ module Trim: {
   let ws: t => seg;
   let strip_grout: t => t;
   let merge: t => t;
-  let add_grout: (Nib.Shape.t, t) => t;
+  let add_grout: (~id: Util.Id.t=?, Nib.Shape.t, t) => t;
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };

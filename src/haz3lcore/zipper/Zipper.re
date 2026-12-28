@@ -95,13 +95,13 @@ let keep_probed_holes = (f, z: t) =>
     MapPiece.go(p => [mark(p)], z) |> f |> restore;
   };
 
-let regrout = (d: Direction.t, z: t): t => {
+let regrout = (~grout_id=?, d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
   keep_probed_holes(
     (z: t) =>
       {
         ...z,
-        relatives: Relatives.regrout(d, z.relatives),
+        relatives: Relatives.regrout(~grout_id?, d, z.relatives),
       },
     z,
   );
@@ -128,7 +128,7 @@ let keep_inside = (z: t): t =>
 
 /* Finish an edit or a reassociation. Either can displace a delimiter,
  * and its new mold decides whether it can stand on its own. */
-let settle = (~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
+let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
   let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
   /* What can stand where the delimiter is, the molds say. */
   let relatives =
@@ -141,7 +141,7 @@ let settle = (~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
     ...z,
     relatives,
   }
-  |> regrout(Direction.toggle(d))
+  |> regrout(~grout_id?, Direction.toggle(d))
   |> keep_inside;
 };
 
