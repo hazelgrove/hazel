@@ -886,6 +886,69 @@ let context_law =
     keeps_independent,
   );
 
+/* Prefer an edit to a type, including within a signature, then a
+   term or a name. Try choices on the original pieces so that the
+   fixture is independent of the checker's response. */
+let item_edit = (~keep_id, ~at, ~program, seg) => {
+  let choices = [
+    ("Int", "Bool"),
+    ("1", "true"),
+    ("2", "a"),
+    (EditorWork.literal(1), "true"),
+    ("a", "arg"),
+    ("x", "value"),
+  ];
+  switch (
+    List.find_map(
+      choices,
+      ~f=((needle, repl)) => {
+        let (after, changed) =
+          CorpusUtil.edit_token(~keep_id, ~at, ~needle, ~repl, seg);
+        changed ? Some(after) : None;
+      },
+    )
+  ) {
+  | None => fail("no editable token in " ++ program)
+  | Some(s) => s
+  };
+};
+
+/* Every source, including hidden types, functions over modules and
+   quoted judgments, gets a semantic edit under both id policies. */
+let every_item = (~root, ()) => {
+  let programs = Test_RoundtripFuzz.item_programs(~root);
+  check(bool, "item sources", true, Array.length(programs) > 0);
+  Array.iter(
+    programs,
+    ~f=program => {
+      let seg =
+        MakeTerm.semantic_source(Test_RoundtripFuzz.load(~root, program));
+      let first = item_edit(~keep_id=true, ~at=`First, ~program, seg);
+      let last = item_edit(~keep_id=false, ~at=`Last, ~program, seg);
+      let start = step(~root, CachedStatics.empty, Zipper.unzip(seg));
+      List.fold(
+        [first, seg, last],
+        ~init=start,
+        ~f=(previous, s) => {
+          let next =
+            switch (step(~root, previous, Zipper.unzip(s))) {
+            | st => st
+            | exception exn => fail(program ++ "\n" ++ Exn.to_string(exn))
+            };
+          if (exact_term(previous.term, next.term)) {
+            fail("no semantic edit in " ++ program);
+          };
+          next;
+        },
+      )
+      |> ignore;
+    },
+  );
+  print_endline(
+    Printf.sprintf("All %d item programs checked", Array.length(programs)),
+  );
+};
+
 /* Which of two declarations a path starts at is a matter of their order,
    and neither changes. */
 let reordered = (program, ()) => {
@@ -1329,6 +1392,16 @@ let tests = (
       ),
     ),
     test_case("walks retained after type changes", `Slow, retained),
+    test_case(
+      "every item program changes at Exp",
+      `Slow,
+      every_item(~root=Exp),
+    ),
+    test_case(
+      "every item program changes at Mod",
+      `Slow,
+      every_item(~root=Mod),
+    ),
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
     test_case(
