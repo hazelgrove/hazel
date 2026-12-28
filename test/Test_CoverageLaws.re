@@ -823,20 +823,32 @@ let program_law =
     },
   );
 
-let taken = (ty, elab, v) => {
+let taken = (ty, plain, written, v) => {
   let input = AtOnce.exp("(" ++ source(v) ++ " : " ++ ty ++ ")");
   let (map, arg) = StandaloneProgram.statics_and_elab(input);
   if (!Id.Map.is_empty(Test_Statics_Prelude.collect_errors(map))) {
     failwith("bad argument " ++ source(v));
   };
-  let app = IdTagged.FreshGrammar.Exp.ap(Forward, elab, arg);
-  let result = Test_Evaluator_Prelude.evaluate(app);
-  switch (result.term) {
-  | Atom(Int(n)) => Bigint.to_int(n) |> Option.value_exn
-  /* Every arm returns its integer index, so no other result
-     can identify a taken arm. */
-  | _ => failwith("no arm on " ++ source(v))
+  let run = elab => {
+    let app = IdTagged.FreshGrammar.Exp.ap(Forward, elab, arg);
+    let result = Test_Evaluator_Prelude.evaluate(app);
+    switch (result.term) {
+    | Atom(Int(n)) => Bigint.to_int(n) |> Option.value_exn
+    /* Every arm returns its integer index, so no other result
+       can identify a taken arm. */
+    | _ => failwith("no arm on " ++ source(v))
+    };
   };
+  let (a, b) = (run(plain), run(written));
+  if (a != b) {
+    QCheck.Test.fail_reportf(
+      "on %s the plain case took arm %d and the written case took arm %d",
+      source(v),
+      a,
+      b,
+    );
+  };
+  a;
 };
 
 /* Every listed input of an exhaustive match takes an arm. */
@@ -863,30 +875,37 @@ let evaluator_law = {
     "an_accepted_match_takes_an_arm",
     arb_programs(true),
     p => {
+      let plain = inspect(p.plain, p.arms);
       let v = inspect(p.written, p.arms);
-      switch (v.missing) {
-      | Some(_) =>
-        /* A spurious mark would skip evaluation even with a wildcard. */
-        List.exists(values(p.ty), ~f=x => !covered(~holes=true, p.arms, x))
-      | None =>
-        QuickAndSlow.reach(accepted);
-        if (!List.is_empty(v.redundant)) {
-          QuickAndSlow.reach(marked);
-        };
-        let indices =
-          List.map(values(p.ty), ~f=taken(p.annotation, v.elab));
-        an_accepted_match_takes_an_arm(p.arms, indices)
-        && (
-          redundant_arms_are_exactly_the_untaken_ones(
-            p.arms,
-            indices,
-            v.redundant,
-          )
-          || QCheck.Test.fail_report(
-               "redundant_arms_are_exactly_the_untaken_ones",
-             )
-        );
-      };
+      coverage_depends_on_what_the_type_is(p.ty, plain, v)
+      && (
+        switch (v.missing) {
+        | Some(_) =>
+          /* A spurious mark would skip evaluation even with a wildcard. */
+          List.exists(values(p.ty), ~f=x => !covered(~holes=true, p.arms, x))
+        | None =>
+          QuickAndSlow.reach(accepted);
+          if (!List.is_empty(v.redundant)) {
+            QuickAndSlow.reach(marked);
+          };
+          let indices =
+            List.map(
+              values(p.ty),
+              ~f=taken(p.annotation, plain.elab, v.elab),
+            );
+          an_accepted_match_takes_an_arm(p.arms, indices)
+          && (
+            redundant_arms_are_exactly_the_untaken_ones(
+              p.arms,
+              indices,
+              v.redundant,
+            )
+            || QCheck.Test.fail_report(
+                 "redundant_arms_are_exactly_the_untaken_ones",
+               )
+          );
+        }
+      );
     },
   );
 };
