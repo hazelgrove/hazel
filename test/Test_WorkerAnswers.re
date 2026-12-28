@@ -113,6 +113,15 @@ let same_literal = (source: CachedStatics.t, actual) => {
       true,
       Equality.syntactic_with_annotations.exp(literal.elab_term, i.elab_term),
     );
+    check(
+      bool,
+      "literal in the running program",
+      true,
+      Equality.syntactic_with_annotations.exp(
+        literal.program.program_term,
+        i.program.program_term,
+      ),
+    );
   | _ => fail("the enclosing list was not answered")
   };
 };
@@ -194,6 +203,16 @@ let fresh_samples = (page, before) => {
   switch (WorkerServer.evaluate_sync(fresh)) {
   | Error(_) => fail("reference evaluation failed")
   | Ok((value, state)) =>
+    switch (Util.Calc.get_value(cell.result.result)) {
+    | ResultOk({ result, _ }) =>
+      check(
+        bool,
+        "value from a fresh evaluation",
+        true,
+        Exp.fast_equal(value, result),
+      )
+    | _ => fail("missing value")
+    };
     capture_round_trip(before, value, state);
     let written = Test_Evaluator_Prelude.ids_in(s.term);
     let actual = Option.value_exn(cell.result.settled).probes;
@@ -229,7 +248,8 @@ let fresh_samples = (page, before) => {
    much the list's length changes. Check every intermediate reply. */
 let digits =
   List.init(3, ~f=i => (Test_Undo.insert("1"), String.make(i + 1, '1'), 0));
-let budget = (~at=1, ~edits=digits, name, kind, n) => {
+let budget =
+    (~at=1, ~edits=digits, ~limit=1200, ~checked_limit=?, name, kind, n) => {
   Test_UndoDuringRun.(
     with_slide_worker(() => {
       let sizes = ref([]);
@@ -359,16 +379,38 @@ let budget = (~at=1, ~edits=digits, name, kind, n) => {
                 true,
                 saw(`Checked) && saw(`Result),
               );
-              Printf.printf("%s %d key %d: %d bytes\n", name, n, key, bytes);
-              if (bytes > 1200) {
-                failf(
-                  "%s %d key %d sent %d bytes (budget 1200)",
+              let within = (label, bytes, cap) => {
+                Printf.printf(
+                  "%s%s %d key %d: %d bytes\n",
+                  label,
                   name,
                   n,
                   key,
                   bytes,
                 );
+                if (bytes > cap) {
+                  failf(
+                    "%s%s %d key %d sent %d bytes (budget %d)",
+                    label,
+                    name,
+                    n,
+                    key,
+                    bytes,
+                    cap,
+                  );
+                };
               };
+              within("", bytes, limit);
+              Option.iter(
+                checked_limit,
+                ~f=cap => {
+                  let total =
+                    List.sum((module Int), sizes^, ~f=((tag, size)) =>
+                      Poly.equal(tag, `Checked) ? size : 0
+                    );
+                  within("Checked ", total, cap);
+                },
+              );
             },
           );
         },
@@ -573,9 +615,30 @@ let space_at_end = (n, speed) =>
       n,
     )
   );
+/* A trailing comma adds a hole to both the check and the sample.
+   Its separator and the brackets name the same list. Count the check
+   separately so sending that detail twice cannot hide in the total. */
+let comma = (~checked_limit, n, speed) =>
+  test_case(Printf.sprintf("comma after item %d", n), speed, () =>
+    budget(
+      ~at=n,
+      ~edits=[
+        (Test_Undo.insert(","), ",?", 1),
+        (Test_Undo.insert("3"), ",3", 1),
+        (Test_Undo.undo, ",?", 1),
+        (Test_Undo.undo, "", 0),
+      ],
+      ~limit=1536,
+      ~checked_limit,
+      "comma",
+      `Changed,
+      n,
+    )
+  );
 let quick = (
   "Worker reply",
   [
+    comma(~checked_limit=880, 1, `Quick),
     smallest,
     undo_change(2, `Quick),
     add_element(2, `Quick),
@@ -615,5 +678,9 @@ let tests = (
       )
     )
   @ [undo_twice(4, `Quick), undo_twice(512, `Slow)]
-  @ [space_at_end(3, `Quick), space_at_end(512, `Slow)],
+  @ [space_at_end(3, `Quick), space_at_end(512, `Slow)]
+  @ [
+    comma(~checked_limit=880, 1, `Quick),
+    comma(~checked_limit=960, 512, `Slow),
+  ],
 );

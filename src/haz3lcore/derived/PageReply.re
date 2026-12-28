@@ -143,6 +143,7 @@ type t = {
    traversal when packing and unpacking. */
 let map_members =
     (
+      ~packing=false,
       ~definitions,
       ~declarations,
       ~elements,
@@ -196,11 +197,22 @@ let map_members =
       };
     | _ => t
     };
+  /* Visit both fields to record their link numbers in order. Share
+     the shortened terms only on the way out. A later patch may keep
+     one shared shell but change the two sets of links independently. */
+  let reuse = (a, b, first, second) =>
+    packing && phys_equal(a, b) ? first : second;
   switch (info) {
   | InfoExp({ user_term: { term: Module(_) | ListLit(_), _ }, _ } as i) =>
     let user_term = exp(i.user_term);
     let elab_term = exp(i.elab_term);
-    let program_term = exp(i.program.program_term);
+    let program_term =
+      reuse(
+        i.elab_term,
+        i.program.program_term,
+        elab_term,
+        exp(i.program.program_term),
+      );
     Info.InfoExp({
       ...i,
       user_term,
@@ -212,10 +224,11 @@ let map_members =
     });
   | InfoTyp({ user_term: { term: Sig(_), _ }, _ } as i) =>
     let user_term = typ(i.user_term);
-    let ty = typ(i.ty);
+    let ty = reuse(i.user_term, i.ty, user_term, typ(i.ty));
     let message =
       switch (i.message) {
-      | Some(TypOk(Type(t))) => Some(Message.TypOk(Type(typ(t))))
+      | Some(TypOk(Type(t))) =>
+        Some(Message.TypOk(Type(reuse(i.ty, t, ty, typ(t)))))
       | message => message
       };
     InfoTyp({
@@ -294,43 +307,54 @@ let pack = infos => {
   let defs = index(PhysMemo.create(), _ => false, item => Definition(item));
   let decls =
     index(PhysMemo.create(), _ => false, item => Declaration(item));
+  let pack_detail = info => {
+    let refs = ref([]);
+    let save = (c: Ctx.t) => {
+      refs := [scope(c.entries), ...refs^];
+      Some(Ctx.set_use_mode(Ctx.empty, c.use_mode));
+    };
+    let parents = ids => {
+      refs := [path(ids), ...refs^];
+      Some([]);
+    };
+    /* Derivations carry their own opaque ancestry. */
+    let short =
+      switch (info) {
+      | Info.InfoDrv(_) => info
+      | _ => Option.value_exn(Info.map_ctx(~parents, save, info))
+      };
+    let save_list = (index, items) => {
+      refs := [index(items), ...refs^];
+      [];
+    };
+    let trivia = runs => {
+      refs := [intern(0, Trivia(runs)), ...refs^];
+      IdTagged.IdTag.empty_secondary;
+    };
+    let short =
+      map_members(
+        ~packing=true,
+        ~trivia,
+        ~delimiters=save_list(path),
+        ~elements=save_list(elems),
+        ~definitions=save_list(defs),
+        ~declarations=save_list(decls),
+        short,
+      );
+    (List.rev(refs^), short);
+  };
+  /* The brackets and a separator can name one Info. Keep its links
+     with it, and share only within this answer. */
+  let packed = PhysMemo.create();
   let details =
     List.map(
       Id.Map.to_alist(infos),
       ~f=((id, info)) => {
-        let refs = ref([]);
-        let save = (c: Ctx.t) => {
-          refs := [scope(c.entries), ...refs^];
-          Some(Ctx.set_use_mode(Ctx.empty, c.use_mode));
-        };
-        let parents = ids => {
-          refs := [path(ids), ...refs^];
-          Some([]);
-        };
-        /* Derivations carry their own opaque ancestry. */
-        let short =
-          switch (info) {
-          | Info.InfoDrv(_) => info
-          | _ => Option.value_exn(Info.map_ctx(~parents, save, info))
-          };
-        let save_list = (index, items) => {
-          refs := [index(items), ...refs^];
-          [];
-        };
-        let trivia = runs => {
-          refs := [intern(0, Trivia(runs)), ...refs^];
-          IdTagged.IdTag.empty_secondary;
-        };
-        let short =
-          map_members(
-            ~trivia,
-            ~delimiters=save_list(path),
-            ~elements=save_list(elems),
-            ~definitions=save_list(defs),
-            ~declarations=save_list(decls),
-            short,
+        let (refs, short) =
+          PhysMemo.find_or_add(packed, info, ~compute=() =>
+            pack_detail(info)
           );
-        (id, List.rev(refs^), short);
+        (id, refs, short);
       },
     );
   (links^, details);
