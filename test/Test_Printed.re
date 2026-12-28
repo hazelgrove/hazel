@@ -1159,6 +1159,38 @@ let first_print_tests =
     )
   );
 
+/* Evaluation leaves `(_=a)` as a tuple of one entry without a label, which only
+   the `_ =` tells from `(a)`. */
+let entries_in_a_binder =
+  List.map(
+    ["type [(_=a)] = Int in 1", "type [(_=a)] (?) = Int in 1"], ~f=text =>
+    test_case(
+      "an entry without a label in the binder of " ++ text,
+      `Quick,
+      () => {
+        let found = ref(false);
+        let e =
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e) =>
+                switch (e.term) {
+                | Tuple([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) =>
+                  found := true;
+                  {
+                    ...e,
+                    term: Tuple([Unlabeled(v)]),
+                  };
+                | _ => continue(e)
+                },
+            Law.program(text),
+          );
+        check(bool, "has such an entry", true, found^);
+        check(string, "print", text, Law.show(e));
+        check(bool, "reads back", true, Law.reads_back(e));
+      },
+    )
+  );
+
 /* `M()` and `M(())` differ only in the parentheses of a call. */
 let law_tells_calls_apart =
   test_case(
@@ -2137,6 +2169,7 @@ let tests = (
     ...print_reads_back_test
        @ known_open_tests
        @ first_print_tests
+       @ entries_in_a_binder
        @ Law.tests
        @ normal_form_tests,
   ],

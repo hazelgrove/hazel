@@ -2411,17 +2411,21 @@ and parenthesize_tpat =
       tpat: TPat.t,
     )
     : TPat.t => {
+  let parenthesize_tpat =
+    parenthesize_tpat(~parenthesization, ~show_filters, ~show_ascriptions);
   let (term, rewrap: TPat.term => TPat.t) = IdTagged.unwrap(tpat);
   switch (term) {
   // Indivisible forms dont' change
   | Var(_)
-  | Param(_)
-  | Tuple(_)
-  | Parens(_)
   | Invalid(_)
   | EmptyHole => tpat
 
   // Other forms
+  | Param(head, params) =>
+    Param(parenthesize_tpat(head), List.map(~f=parenthesize_tpat, params))
+    |> rewrap
+  | Tuple(tps) => Tuple(List.map(~f=parenthesize_tpat, tps)) |> rewrap
+  | Parens(tp) => Parens(parenthesize_tpat(tp)) |> rewrap
   | MultiHole(xs) =>
     MultiHole(
       List.map(
