@@ -1828,20 +1828,6 @@ let known_to_fail =
     ],
   );
 
-/* Whether there are braces where a type belongs. A module's items in them,
-   `1 : ({ let x = 1; x } && x)`, are a hole that does not print the `{` and the
-   `;`, or that prints parentheses around an item. */
-let rec has_signature = (seg: Segment.t): bool =>
-  List.exists(seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Tile({ form: Compound(ModBody), sort: Typ, _ }) => true
-    | Tile(t) => List.exists(t.children, ~f=has_signature)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    }
-  );
-
 /* The laws of UnfinishedPrints: the properties are there, the programs here. */
 module Unfinished = {
   /* Leave projections out of arbitrary name positions. Draw them in
@@ -1987,32 +1973,26 @@ module Unfinished = {
 
   let law = (name, ~quick, ~count, programs) => {
     let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
-    let signature = QuickAndSlow.aim("excused for a signature");
     QuickAndSlow.law(
       ~quick,
       ~count,
-      ~aims=[compared, signature],
+      ~aims=[compared],
       name,
       QCheck.make(~print=Fn.id, programs),
       typed => {
         let seg = UnfinishedPrints.pieces(typed);
         /* a cut may take nothing */
         QCheck.assume(!Segment.deep_tile_complete(seg));
-        if (has_signature(seg)) {
-          QuickAndSlow.reach(signature);
-          true;
-        } else {
-          QuickAndSlow.reach(compared);
-          switch (UnfinishedPrints.broken(typed)) {
-          | None => true
-          | Some((property, printed)) =>
-            QCheck.Test.fail_reportf(
-              "%s: %S printed as %S",
-              property,
-              typed,
-              printed,
-            )
-          };
+        QuickAndSlow.reach(compared);
+        switch (UnfinishedPrints.broken(typed)) {
+        | None => true
+        | Some((property, printed)) =>
+          QCheck.Test.fail_reportf(
+            "%s: %S printed as %S",
+            property,
+            typed,
+            printed,
+          )
         };
       },
     );
