@@ -82,24 +82,22 @@ let probes_agree =
    Keys, source addresses and strings in the program remain literal. The
    same numbering spans the elaboration and all infos of a single walk. */
 let annotation_ids = fixed => {
-  let names = ref(Id.Map.empty);
-  atom => {
-    let id = Id.t_of_sexp(atom);
-    if (fixed(id)) {
-      atom;
-    } else {
-      let n =
-        Option.value_or_thunk(
-          Id.Map.find(names^, id),
-          ~default=() => {
-            let n = Id.Map.length(names^);
-            names := Id.Map.set(names^, ~key=id, ~data=n);
-            n;
-          },
-        );
-      Sexplib.Sexp.Atom("fresh" ++ Int.to_string(n));
-    };
-  };
+  /* The same address occurs in many types and ancestor records.
+     Decode a UUID once per answer, including fixed addresses. */
+  let names = Hashtbl.create((module String));
+  let next = ref(0);
+  fun
+  | Sexplib.Sexp.Atom(key) as atom =>
+    Hashtbl.find_or_add(names, key, ~default=() =>
+      if (fixed(Id.t_of_sexp(atom))) {
+        atom;
+      } else {
+        let name = "fresh" ++ Int.to_string(next^);
+        incr(next);
+        Sexplib.Sexp.Atom(name);
+      }
+    )
+  | List(_) => fail("expected a node id");
 };
 
 let normalize = fixed => {
@@ -445,10 +443,10 @@ let other_modes = () => {
   );
 };
 
-let example = (text, needle, repl, assertion, ()) => {
+let example = (~at=`First, text, needle, repl, assertion, ()) => {
   let seg = CorpusUtil.seg_of(text);
   let (edited, changed) =
-    CorpusUtil.edit_token(~at=`First, ~keep_id=true, ~needle, ~repl, seg);
+    CorpusUtil.edit_token(~at, ~keep_id=true, ~needle, ~repl, seg);
   check(bool, "edited", true, changed);
   let before = step(~root=Exp, CachedStatics.empty, Zipper.unzip(seg));
   let after = step(~root=Exp, before, Zipper.unzip(edited));
@@ -469,6 +467,14 @@ let unused = (_, after: CachedStatics.t) => {
   );
 };
 
+/* A definition's program record is built by statics. It stays the
+   same object even if the info around it needs a new context. */
+let analysis = (id, m) =>
+  Option.value_exn(Statics.Map.lookup_exp(id, m)).program;
+
+let reused = (before: CachedStatics.t, after: CachedStatics.t, id) =>
+  phys_equal(analysis(id, before.info_map), analysis(id, after.info_map));
+
 let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
   let second = (e: Exp.t) =>
     switch (e.term) {
@@ -481,15 +487,13 @@ let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
     true,
     phys_equal(second(before.elaborated), second(after.elaborated)),
   );
+  check(
+    bool,
+    "unchanged analysis",
+    true,
+    reused(before, after, Exp.rep_id(second(before.term))),
+  );
 };
-
-/* A definition's program record is built by statics. It stays the
-   same object even if the info around it needs a new context. */
-let analysis = (id, m) =>
-  Option.value_exn(Statics.Map.lookup_exp(id, m)).program;
-
-let reused = (before: CachedStatics.t, after: CachedStatics.t, id) =>
-  phys_equal(analysis(id, before.info_map), analysis(id, after.info_map));
 
 /* Both versions must check all 4,000 bindings and the final use. */
 let many_bindings = (previous, seg) => {
@@ -553,18 +557,22 @@ let long = members => {
   check(pair(int, int), "kept, rechecked", (3999, 1), (kept, rechecked));
 };
 
+let example_text = "let x = 1 in let f = fun n -> n + x in let y = 3 in f(y)";
+let definition_ids = (st: CachedStatics.t) =>
+  switch (st.term.term) {
+  | Let(_, x, { term: Let(_, f, { term: Let(p, y, _), _ }), _ }) => (
+      Exp.rep_id(x),
+      Exp.rep_id(f),
+      Exp.rep_id(y),
+      Pat.rep_id(p),
+    )
+  | _ => fail("expected x, f and y")
+  };
+
 /* The changed x is checked. Only a type change invalidates f. Neither
    edit invalidates y, whose new context still has to mention both. */
 let dependency = (same_type, before: CachedStatics.t, after: CachedStatics.t) => {
-  let (x, f, y) =
-    switch (after.term.term) {
-    | Let(_, x, { term: Let(_, f, { term: Let(_, y, _), _ }), _ }) => (
-        Exp.rep_id(x),
-        Exp.rep_id(f),
-        Exp.rep_id(y),
-      )
-    | _ => fail("expected x, f and y")
-    };
+  let (x, f, y, _) = definition_ids(after);
   let kept = reused(before, after);
   let (fresh, _) = whole_check(~probe_ids=Id.Map.empty, after.term);
   check(
@@ -586,11 +594,34 @@ let dependency = (same_type, before: CachedStatics.t, after: CachedStatics.t) =>
 
 let changing_x = same_type =>
   example(
-    "let x = 1 in let f = fun n -> n + x in let y = 3 in f(y)",
+    example_text,
     "1",
     same_type ? "2" : "true",
     dependency(same_type),
   );
+
+/* A lost use changes the warning on y without changing any definition. */
+let last_use = (before: CachedStatics.t, after) => {
+  let (x, f, y, binder) = definition_ids(after);
+  check(
+    bool,
+    "no unused name before",
+    true,
+    List.is_empty(before.warning_ids),
+  );
+  check(
+    bool,
+    "only y becomes unused",
+    true,
+    List.equal(Id.equal, after.warning_ids, [binder]),
+  );
+  check(
+    bool,
+    "keep all three analyses",
+    true,
+    List.for_all([x, f, y], ~f=reused(before, after)),
+  );
+};
 
 /* Editing a use below an unchanged type declaration keeps its analysis. */
 let kept_declaration = (before: CachedStatics.t, after: CachedStatics.t) => {
@@ -635,12 +666,32 @@ let renamed = (before: CachedStatics.t, after: CachedStatics.t) => {
   check(list(string), "new name only", expected, names(hole(after)));
 };
 
-/* A token replacement keeps the id, unlike delete followed by paste.
-   Here we know exactly which definition can be kept. Exercise its
-   identity in both directions, including under an unrelated rename.
-   Each is a case of its own, so that a quick run has them all: what is
-   changed, the program, the token and its replacement, and whether the
-   second definition is kept. */
+/* Every edit predicts the fate of a particular expression. Name
+   it by token and occurrence (counting from one in the original
+   program), or take the second definition, which may be a hole. */
+type witness =
+  | KeepsSecond
+  | Keeps(string, int)
+  | Rechecks(string, int);
+
+let expect_analysis = (seg, witness) =>
+  switch (witness) {
+  | KeepsSecond => shared
+  | Keeps(token, n)
+  | Rechecks(token, n) =>
+    let matches = Test_Editing.find_tiles_by_label([token], seg);
+    let id = List.nth_exn(matches, n - 1).id;
+    (
+      (before, after) =>
+        check(
+          bool,
+          "analysis kept at " ++ token,
+          witness == Keeps(token, n),
+          reused(before, after, id),
+        )
+    );
+  };
+
 let replacements = [
   /* The trial expectation for x is unknown on both walks. It fits
      the first signature only. Reusing the trial loses that decision. */
@@ -649,112 +700,121 @@ let replacements = [
     "module M : { type T = Bool; let x : T } = { type T = Float; let x = true } in M.x",
     "Bool",
     "Int",
-    false,
+    Rechecks("true", 1),
   ),
-  ("a use appears", "let a = 1 in let b = 2 in b", "2", "a", false),
+  ("a use appears", "let a = 1 in let b = 2 in b", "2", "a", Keeps("1", 1)),
   (
     "a constructor becomes bound",
     "type T = + A in let x = B in x",
     "A",
     "B",
-    false,
+    Rechecks("B", 1),
   ),
   (
     "an alias behind a resolved module path",
     "type T = Int in module M = { type U = T } in let a : M.U = 1 in let b = a in b + 1",
     "Int",
     "Bool",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a type from a shadowed module",
     "module M = { type T = Int } in let a : M.T = 1 in module M = { type T = Bool } in let b = a in b + 1",
     "Int",
     "Float",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a constructor behind a module",
     "type T = + A in module A = {} in let f = fun A -> 1 in f",
     "A",
     "B",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a value of the same type",
     "let a = 1 in let f = fun n -> n + a in f(2)",
     "1",
     "2",
-    true,
+    KeepsSecond,
   ),
-  ("a name that is not used", "let a = 1 in let f = ? in f", "a", "v", true),
+  (
+    "a name that is not used",
+    "let a = 1 in let f = ? in f",
+    "a",
+    "v",
+    KeepsSecond,
+  ),
   (
     "a type behind two aliases",
     "type T = Int in type U = T in let a : U = 1 in type U = Bool in let b = a in b + 1",
     "Int",
     "Float",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a member of a nested module",
     "module M = { module N = { let x = 1; let y = x }; let p = N.y } in let b = M.p in b + 1",
     "1",
     "true",
-    false,
+    Rechecks("x", 2),
   ),
   (
     "a named signature",
     "type S = { let x : Int; let y : Int } in module O = { module M : S = { let x = 1; let y = 2 } } in O.M.x",
     "Int",
     "Bool",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a changed expectation under parentheses",
     "let m = ({let a = 1; let b = a} : {let b : Int}) in m.b",
     "Int",
     "Bool",
-    false,
+    Keeps("1", 1),
   ),
   (
     "a constructor's name",
     "type S = Aa + Bb in let h : S = Aa in case h | Aa => 1 | Bb => 2 end",
     "Bb",
     "Cc",
-    false,
+    Rechecks("Aa", 2),
   ),
   (
     "the mode of operators",
     "use Float in let x = 1.0 + 2.0 in let y = x in y",
     "Float",
     "Int",
-    false,
+    Rechecks("1.0", 1),
   ),
   (
     "a type member",
     "module M = { type T = Int; let x = 1 } in type U = M.T in let y : U = M.x in y",
     "Int",
     "Bool",
-    false,
+    Keeps("1", 1),
   ),
   (
     "a type that only the signature around names",
     "type T = Int in module M : { let x : T } = { let x = 1 } in M.x",
     "Int",
     "Bool",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a constructor that only a pattern names",
     "type T = + A(Int) in let f = fun A(n) -> n in f",
     "Int",
     "Bool",
-    false,
+    Rechecks("n", 2),
   ),
 ];
 
-let replacement = ((_, program, needle, repl, keeps_second), ()) => {
+/* The same id survives the edit, restoration and replay. Each
+   transition must preserve the whole answer and reuse as predicted. */
+let replacement = ((_, program, needle, repl, witness), ()) => {
   let seg = CorpusUtil.seg_of(program);
+  let expect = expect_analysis(seg, witness);
   let (new_seg, changed) =
     CorpusUtil.edit_token(~at=`First, ~keep_id=true, ~needle, ~repl, seg);
   if (!changed) {
@@ -767,9 +827,7 @@ let replacement = ((_, program, needle, repl, keeps_second), ()) => {
     ~init=first,
     ~f=(before, z) => {
       let after = step(~root=Exp, before, z);
-      if (keeps_second) {
-        shared(before, after);
-      };
+      expect(before, after);
       after;
     },
   )
@@ -1610,6 +1668,11 @@ let tests = (
       ),
     ),
     test_case("same type keeps f and y", `Quick, changing_x(true)),
+    test_case(
+      "only the use of y is removed",
+      `Quick,
+      example(~at=`Last, example_text, "y", "3", last_use),
+    ),
     test_case(
       "new type invalidates f but keeps y",
       `Quick,
