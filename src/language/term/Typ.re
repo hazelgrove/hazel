@@ -2208,6 +2208,7 @@ let rec leads_on = (~reduce, ~is_value: bool, ctx: Ctx.t, ty: t): bool =>
     let exposed = reduce(ctx, ty);
     switch (term_of(exposed)) {
     | Prod(_) => !is_value
+    | Var(x) => Ctx.is_alias(ctx, x)
     | _ => Ctx.may_be_module(exposed)
     };
   | Unknown(_)
@@ -2262,6 +2263,15 @@ let kind_as_root =
   } else {
     Abstract;
   };
+
+/* A later item can apply this type or take one of its entries to
+   decide between two roots. Both reading the item and displaying
+   it need the definition when it is already closed. */
+let root_binding = (~reduce, ctx_def, ~params, def) => {
+  let body = type_function(params, def);
+  !has_open_sig(body) && List.is_empty(free_vars(body))
+    ? Ctx.Singleton(body) : kind_as_root(~reduce, ctx_def, ~params, def);
+};
 
 /* A value binder can be the root of a path, so even an ordinary
    parameter can change type scope. An expression in a proof or type hole
@@ -2504,14 +2514,7 @@ and resolve_vars_in_items =
            ...item,
            term: SigType(tp', def),
          };
-         /* A later item can apply this type or select one of its
-            entries to decide between two roots. A closed definition
-            can already answer that question, unlike a placeholder. */
-         let body = type_function(params, def);
-         let kind =
-           !has_open_sig(body) && List.is_empty(free_vars(body))
-             ? Ctx.Singleton(body)
-             : kind_as_root(~reduce, ctx_def, ~params, def);
+         let kind = root_binding(~reduce, ctx_def, ~params, def);
          (bound_as(kind), item);
        | SigLet(_)
        | SigModule(_)
@@ -2726,7 +2729,7 @@ let bind_alias =
   let heads = TPat.binders_of(tp);
   let ctx_def =
     bind_binders(ctx, heads @ List.concat_map(params, ~f=TPat.binders_of));
-  let kind = kind_as_root(~reduce, ctx_def, ~params, def);
+  let kind = root_binding(~reduce, ctx_def, ~params, def);
   (
     with_recursive_root(~reduce, ~params, ctx_def, tp, def),
     bind_binders(~kind, ctx, heads),
@@ -6315,17 +6318,46 @@ let head_type = (ctx: Ctx.t, ty: t): t =>
 
 /* Resolve and display paths with the same test for a possible root.
    An open signature may not be reduced until its items are closed. */
-let root_head = (ctx, ty) => {
-  let unresolved = name =>
-    Option.exists(Ctx.lookup_var_named(ctx, name), ~f=entry =>
-      has_open_sig(entry.typ)
+let root_head_with = (~close, ctx, ty) => {
+  /* A written signature can contain a value of a type such as X.A
+     with X declared on an earlier line. At a choice of roots, read
+     any such signature before taking an entry from it. */
+  let open_values =
+    List.filter_map(free_vars(ty), ~f=name =>
+      Option.filter(Ctx.lookup_var_named(ctx, name), ~f=entry =>
+        has_open_sig(entry.typ)
+      )
     );
-  has_open_sig(ty) || List.exists(free_vars(ty), ~f=unresolved)
-    ? ty : head_type(ctx, ty);
+  switch (close) {
+  | _ when List.is_empty(open_values) && !has_open_sig(ty) =>
+    head_type(ctx, ty)
+  | None => ty
+  | Some(close) =>
+    let ctx =
+      List.fold(open_values, ~init=ctx, ~f=(ctx, entry: Ctx.var_entry) =>
+        Ctx.extend(
+          ctx,
+          VarEntry({
+            ...entry,
+            typ: close(ctx, entry.typ),
+          }),
+        )
+      );
+    head_type(ctx, close(ctx, ty));
+  };
 };
-let recursive_root = recursive_root(~reduce=root_head);
+let root_head = root_head_with(~close=None);
+let recursive_root = (~close, ~params, ctx, name, def) =>
+  recursive_root(
+    ~reduce=root_head_with(~close=Some(close)),
+    ~params,
+    ctx,
+    name,
+    def,
+  );
 let is_path_root = is_path_root(~reduce=root_head);
-let resolve_vars = resolve_vars(~reduce=root_head);
+let resolve_vars = (~close=?, ~on_line=?, ctx, ty) =>
+  resolve_vars(~reduce=root_head_with(~close), ~on_line?, ctx, ty);
 let read_in = read_in(~reduce=root_head);
 let bind_alias = bind_alias(~reduce=root_head);
 let show_vars_in = show_vars_in(~reduce=root_head);

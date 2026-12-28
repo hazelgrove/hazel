@@ -6076,7 +6076,11 @@ and utyp_to_info_map =
     ~ctx,
     ~expects,
     ~ancestors,
-    ImplicitQuantification.resolve_written(ctx, utyp),
+    ImplicitQuantification.resolve_written(
+      ~close=(ctx, ty) => TypeDecl.close(ctx, ty),
+      ctx,
+      utyp,
+    ),
     m,
   )
 /* utyp_to_info_map, and the type the written type stands for, as a type

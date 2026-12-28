@@ -401,8 +401,9 @@ let quantify_pat = (~ctx: Ctx.t, ~def=?, p: Pat.t): (Pat.t, list(variable)) =>
   | Definition(variables) => (p, variables)
   };
 
-let resolve_written = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+let resolve_written = (~close=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   Typ.resolve_vars(
+    ~close?,
     ~on_line=(ctx, p) => fst(quantify_pat(~ctx, p)),
     ctx,
     ty,

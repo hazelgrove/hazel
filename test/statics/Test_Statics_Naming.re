@@ -307,6 +307,16 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  test("An applied type member can tell us a later value is scalar", () => {
+    error_says(
+      "type p=(t=Bool) in let it:{type I(a)=a;let p:I(Int);let y:p.t}=? in (it:Bool)",
+      "let y:p.t",
+    );
+    error_says(
+      "type p=(t=Bool) in let it={type I(a)=a;let p:I(Int)=1;let y:p.t=true} in (it:Bool)",
+      "let y:p.t",
+    );
+  }),
   Alcotest.test_case(
     "A recursive entry can be read at its binder beside a module", `Quick, () =>
     error_says(

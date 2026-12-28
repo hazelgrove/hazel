@@ -2193,6 +2193,60 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "Only a module value can take the place of an older type after reduction",
+      [
+        (
+          "type p=(t=Bool) in type S={let p:(abs a -> Int)({});let y:p.t} in 0",
+          [],
+        ),
+        (
+          "type p=(t=Bool) in type I(a)=Int in type S={let p:I({});let y:p.t} in 0",
+          [],
+        ),
+        (
+          "type p=(t=Bool) in type S={module X:{type A=Int};let p:X.A;let y:p.t} in 0",
+          [],
+        ),
+        (
+          "typfun a -> type m = (t = + A + B) in fun (m : (x=a).x) -> case (A : m.t) | A => 1 end",
+          [
+            "Case expression: InexhaustiveMatch",
+            "Case expression: InexhaustiveMatch",
+          ],
+        ),
+        (
+          "typfun a -> type m = (t = + A + B) in type I(b)=b in fun (m : I(a)) -> case (A : m.t) | A => 1 end",
+          [
+            "Case expression: InexhaustiveMatch",
+            "Case expression: InexhaustiveMatch",
+          ],
+        ),
+        (
+          "typfun a -> module M = { type T = + A + B } in type M = (x=a).x in case (A : M.T) | A => 1 end",
+          [
+            "Case expression: InexhaustiveMatch",
+            "Case expression: InexhaustiveMatch",
+          ],
+        ),
+        (
+          "type p=(t=Bool) in type S={module X:{type B=Int;type A=B};let p:X.A;let y:p.t} in fun(s:S) -> (s.y:Int)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+        (
+          "type p=(t=Bool) in type S={module X:{type A={type t=Int}};let p:X.A;let y:p.t} in fun(s:S) -> (s.y:Bool)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+        (
+          "module T={type a=Bool} in type T=(abs a -> a)((a=Int,b=T.a,c={})) in (true:T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module T={type a=Bool} in type I(a)=a in type T=I({type a=Int;type b=T.a}) in (true:T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
