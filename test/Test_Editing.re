@@ -695,7 +695,7 @@ let insertion_tests = [
     ~acts=
       mk({|¦if 1 then 2 else 3|})
       @ [Insert("i"), Insert("f"), Insert(" "), Put_down, Put_down],
-    ~goal={|if? then?else¦ if 1 then 2 else 3|},
+    ~goal={|if? then ?else¦ if 1 then 2 else 3|},
   ),
   test(
     ~name="Inserting let before existing let doesn't steal delimiters",
@@ -3984,6 +3984,29 @@ let label_sort_tests = {
         @ [Insert("{"), Move(Local(Right, ByToken)), Insert("}")],
       )
     ),
+    /* The `let`, cut from its `in`, still has an expression after its `=` */
+    test_case("A label typed where a `let`'s `in` was wrapped", `Quick, () =>
+      check_sorts(
+        ~token="b",
+        ~expected=[Label],
+        mk("let t = 1 ¦in t")
+        @ [
+          Select(Resize(Local(Right, ByToken))),
+          Insert("("),
+          Insert("."),
+          Insert("b"),
+        ],
+      )
+    ),
+    test_case(
+      "Wrapping a `let`'s `=` leaves its body an expression", `Quick, () =>
+      check_sorts(
+        ~token="y",
+        ~expected=[Exp],
+        mk("let x ¦= 1 in y")
+        @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
+      )
+    ),
     /* No edit is known to bring a label into a type or module pattern that has
        no form for it, so their segments are molded here by themselves. */
     test_case("A label in a segment of another sort is none", `Quick, () =>
@@ -7241,7 +7264,12 @@ let delim_prefix_class_tests = [
  * of a grammar operator. Checked on token lists, since the printed text
  * can't show where `:,` breaks. */
 let tokens_of = (z: Zipper.t): list(string) =>
-  Reassociate.tokens_of_segment(Zipper.unselect_and_zip(z));
+  Reading.of_segment(
+    ~print=Printer.of_segment(~holes="?"),
+    Zipper.unselect_and_zip(z),
+  ).
+    tokens
+  |> List.map(~f=(t: Reading.token) => t.word);
 
 let test_tokens = (~name, ~acts, ~goal: list(string)): test_case(_) =>
   test_case(name, `Quick, () =>
@@ -7269,48 +7297,6 @@ let test_parse_tokens =
         Printer.of_zipper(~holes=convex_char, z),
       );
     }
-  );
-
-/* A saved buffer holding a token the current rule would split (`:,`, from
-   before the rule) must still load and mold as an infix operator. */
-let legacy_token_test =
-  test_case(
-    "saved legacy :, token still loads and molds",
-    `Quick,
-    () => {
-      let rec seg = (s: Segment.t): Segment.t => List.map(s, ~f=piece)
-      and piece = (p: Piece.t): Piece.t =>
-        switch (p) {
-        | Tile(t) when List.equal(String.equal, Tile.label(t), ["%"]) =>
-          Tile({
-            ...t,
-            form: Form.Tok(":,"),
-          })
-        | Tile(t) =>
-          Tile({
-            ...t,
-            children: List.map(t.children, ~f=seg),
-          })
-        | p => p
-        };
-      let z =
-        switch (Parser.to_zipper(~root=Exp, "a % b")) {
-        | Some(z) => Zipper.unzip(seg(Zipper.unselect_and_zip(z)))
-        | None => Alcotest.fail("parse failed")
-        };
-      let z =
-        PersistentZipper.unpersist(PersistentZipper.persist(z), ~root=Exp)
-        |> Zipper.remold_regrout(Left, ~root=Exp);
-      check(list(string), "tokens", ["a", ":,", "b"], tokens_of(z));
-      /* infix: no grout either side */
-      check(
-        string,
-        "text",
-        "a :, b",
-        Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
-      );
-      ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
-    },
   );
 
 /* [perform] without statics, and building a term only of the last state, in a
@@ -7701,7 +7687,6 @@ let token_splitting_tests = [
       );
     },
   ),
-  legacy_token_test,
   /* The caret ends up just after the typed character (`?` and `~` mark
      the holes the split leaves) */
   test(

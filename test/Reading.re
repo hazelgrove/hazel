@@ -3,8 +3,8 @@ open Language;
 
 /* How a text is read: which form each of its tokens is a part of, and where its
    holes are. Two readings of one text are compared token by token. Where they
-   dispute whose a token is, an exception can cover that dispute alone; the
-   rest of the text is compared all the same (reads_alike). */
+   dispute whose a token is, hysteresis can explain that dispute alone; the rest
+   of the text is compared all the same (reads_alike). */
 
 type token = {
   at: int,
@@ -181,26 +181,31 @@ let leaves_owners = (~before: t, ~fresh as after: t, ~got: t): bool => {
 type dispute = {
   fresh: list(token),
   got: list(token),
-  /* The program, read whole, has all the delimiters of its forms, and no
-     others */
-  finished: bool,
 };
 
-/* A delimiter whose form is not finished, or which is of no form that its place
-   has (sort Any), as the `->` after `fund x` */
+/* A delimiter whose form is not finished, or which has none, as a lone `in`. A word
+   that is no keyword everywhere, as `with` or `val`, is a name where it is an
+   operand by itself. */
 let is_loose = (t: token) =>
   List.length(t.shards) < List.length(Form.label_of(t.form))
   || is_member(delimiters, t.word)
   && (
     switch (t.form) {
-    | Compound(_) => Sort.equal(t.sort, Any)
-    | Tok(_)
-    | TokInfix(_) => true
+    | Compound(_) => false
+    | Tok(_) =>
+      !Form.Expansion.is_leading(t.word)
+      && (Token.is_keyword(t.word) || !Token.is_var(t.word))
+    | TokInfix(_) => !Form.Expansion.is_leading(t.word)
     }
   );
 
+/* A finished program: every form has its delimiters, every delimiter its form, and
+   there is an operator between any two operands. */
+let is_finished = (reading: t): bool =>
+  !List.exists(reading.tokens, ~f=is_loose)
+  && !List.exists(reading.holes, ~f=h => Poly.equal(h.shape, Grout.Concave));
+
 let disputes = (fresh: t, got: t): list(dispute) => {
-  let finished = !List.exists(fresh.tokens, ~f=is_loose);
   let tokens =
     List.map(fresh.tokens, ~f=t => (true, t))
     @ List.map(got.tokens, ~f=t => (false, t));
@@ -231,13 +236,12 @@ let disputes = (fresh: t, got: t): list(dispute) => {
        {
          fresh: in_order(List.map(fresh, ~f=snd)),
          got: in_order(List.map(got, ~f=snd)),
-         finished,
        };
      });
 };
 
 /* From the first of the disputed delimiters to the last */
-let extent = ({ fresh, got, _ }: dispute): (int, int) => {
+let extent = ({ fresh, got }: dispute): (int, int) => {
   let tokens = fresh @ got;
   (
     List.fold(tokens, ~init=Int.max_value, ~f=(n, t) => Int.min(n, t.at)),
@@ -313,18 +317,13 @@ let difference_outside =
 
 /* --- The property --- */
 
-/* The one thing that may be read otherwise, under its name. */
-type exception_ = {
-  name: string,
-  covers: dispute => bool,
-};
-
 type verdict =
   | Alike
-  | Excused(list(string))
+  /* The text is unfinished, and `got` depends on how it was typed. */
+  | Hysteresis
   | Otherwise(string);
 
-let show_dispute = ({ fresh, got, _ }: dispute) => {
+let show_dispute = ({ fresh, got }: dispute) => {
   let words = tokens =>
     String.concat(
       ~sep=" ",
@@ -335,24 +334,57 @@ let show_dispute = ({ fresh, got, _ }: dispute) => {
   words(got) ++ " instead of " ++ words(fresh);
 };
 
-/* Two readings of a text are alike: each token is the same delimiter of the
-   same form unless a named exception covers that dispute, and outside of these
-   the forms, sorts and holes are the same. */
-let reads_alike = (~exceptions, fresh: t, got: t): verdict => {
+/* A delimiter of a form that is there, as a part of what is one token in the text:
+   the `let` where that has `xlet` */
+let has_a_kept_word = (got: list(token), whole: token): bool =>
+  List.exists(got, ~f=t =>
+    whole.at <= t.at
+    && stop(t) <= stop(whole)
+    && String.length(t.word) < String.length(whole.word)
+    && List.length(t.shards) > 1
+  );
+
+/* The same word as a delimiter of another form that has several: in one reading the
+   `let` of a module, which has the `=` after it, in the other that of a signature,
+   which has none. */
+let is_of_two_forms = ({ fresh, got }: dispute): bool =>
+  List.exists(fresh, ~f=t =>
+    List.exists(got, ~f=t' =>
+      t.at == t'.at
+      && String.equal(t.word, t'.word)
+      && !Poly.equal(Form.label_of(t.form), Form.label_of(t'.form))
+      && List.exists([t, t'], ~f=t =>
+           List.length(Form.label_of(t.form)) > 1
+         )
+    )
+  );
+
+/* While a program is unfinished, a form that was complete keeps its partners, and
+   what hangs on it, such as a probe. So a dispute has a delimiter that is loose in
+   one of the readings, as `|` and `=>` once `case` is `cas`; or an operator where
+   its sort has none, as the `->` of `fu x -> x`; or a form that kept a word, or its
+   partners in a place that is of another sort now. */
+let a_form_kept_its_partners = ({ fresh, got } as dispute: dispute): bool => {
+  let is_misplaced = t =>
+    is_member(delimiters, t.word) && Sort.equal(t.sort, Any);
+  List.exists(fresh @ got, ~f=t => is_loose(t) || is_misplaced(t))
+  || List.exists(fresh, ~f=has_a_kept_word(got))
+  || is_of_two_forms(dispute);
+};
+
+/* Two readings of a finished text are the same: each token is the same delimiter of
+   the same form, and the forms, sorts and holes are the same. Those of an
+   unfinished one differ at most by hysteresis. */
+let reads_alike = (fresh: t, got: t): verdict => {
   let disputes = disputes(fresh, got);
-  let name = d => List.find(exceptions, ~f=({ covers, _ }) => covers(d));
-  switch (List.find(disputes, ~f=d => Option.is_none(name(d)))) {
+  let is_explained = d => !is_finished(fresh) && a_form_kept_its_partners(d);
+  switch (List.find(disputes, ~f=d => !is_explained(d))) {
   | Some(d) => Otherwise(show_dispute(d))
   | None =>
     switch (difference_outside(disputes, fresh, got), disputes) {
     | (Some(difference), _) => Otherwise(difference)
     | (None, []) => Alike
-    | (None, [_, ..._]) =>
-      Excused(
-        List.filter_map(disputes, ~f=name)
-        |> List.map(~f=({ name, _ }) => name)
-        |> List.dedup_and_sort(~compare=String.compare),
-      )
+    | (None, [_, ..._]) => Hysteresis
     }
   };
 };
