@@ -3472,6 +3472,10 @@ and applied = {
    [own] and the parameters, and an entry that it refers to stays a reference,
    `own(args).l`. So each entry is worked out once, whoever asks for it. */
 and opened = {
+  /* The same definition with a group of parameters for each group of
+     arguments. A recursive function may be used both bare and applied. */
+  arities: list(int),
+  at_arguments: list(t) => opened,
   own: TyVar.t,
   params: list(TPat.t),
   body: t,
@@ -3737,6 +3741,15 @@ let same_self = (self1: t, self2: t): bool =>
   || Option.equal(TyVar.equal, var_of(self1), var_of(self2))
   && Option.is_some(var_of(self1));
 
+/* An entry as a function of the recursive type's parameters. */
+let abstract_entry = (of_: opened, head) =>
+  List.fold_right(of_.params, ~init=head, ~f=(tp, body) =>
+    TypAbs(tp, body) |> temp
+  );
+
+let arities_of = args =>
+  List.map(args, ~f=arg => List.length(TypDeferral.slots(arg)));
+
 /* What [found] is of, by its definition, [self] put back for the type's own name.
    One object as a function of the arguments, for all that ask. */
 let defined = ({ of_, key, self, args, head, _ }: found): t => {
@@ -3749,10 +3762,7 @@ let defined = ({ of_, key, self, args, head, _ }: found): t => {
     | Some((_, _, fn)) => fn
     | None =>
       let fn =
-        List.fold_right(of_.params, ~init=head, ~f=(tp, body) =>
-          TypAbs(tp, body) |> temp
-        )
-        |> subst(self, TPat.temp(Var(of_.own)));
+        abstract_entry(of_, head) |> subst(self, TPat.temp(Var(of_.own)));
       of_.closed = [(key, self, fn), ...of_.closed];
       fn;
     };
@@ -4142,19 +4152,26 @@ and entries_of = (~on_cycle, forms, ctx: Ctx.t, ty: t): (operand, t) =>
 and open_type =
     (forms, ctx: Ctx.t, { head, binder, body, args, _ }: recursive_spine)
     : opened => {
-  let arities = List.map(~f=List.length);
-  let arity = arities(List.map(args, ~f=TypDeferral.slots));
+  let arities = arities_of(args);
   let table = TypWalk.table_for([head], forms.opened);
   let known = Option.value(ObjectTable.find(table, head), ~default=[]);
-  let has_arity = ({ params, _ }) =>
-    List.equal(
-      Int.equal,
-      arity,
-      arities(List.map(params, ~f=TPat.binders_of)),
-    );
+  let has_arity = opened => List.equal(Int.equal, arities, opened.arities);
   switch (List.find(known, ~f=has_arity)) {
   | Some(opened) => opened
   | None =>
+    /* Keep the definition, never the first actual arguments. */
+    let at = args =>
+      open_type(
+        forms,
+        ctx,
+        {
+          head,
+          binder,
+          body,
+          args,
+          path: [],
+        },
+      );
     let own = {
       let free = free_vars(body);
       TPat.tyvar_of_utpat(binder)
@@ -4188,6 +4205,10 @@ and open_type =
         args,
       );
     let rec opened = {
+      arities,
+      at_arguments: args =>
+        List.equal(Int.equal, arities, arities_of(args))
+          ? opened : at(args),
       own,
       params,
       body,
@@ -4215,7 +4236,7 @@ and find_entry = (forms, ctx: Ctx.t, ty: t): Result.t(found, list(Id.t)) => {
   let (self, args) = head_and_args(operand);
   let (of_, self, args, path) =
     switch (operand_of(forms.within, ctx, operand)) {
-    | Own(opened) => (opened, self, args, path)
+    | Own(opened) => (opened.at_arguments(args), self, args, path)
     | Tuple(_)
     | Recursive
     | Variable(_)
@@ -5202,9 +5223,10 @@ let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 
 /* The head [ty] reduces to, and whether that rests on a projection from a type
    variable, which is taken for `?`. */
-let reduce_head = (ctx: Ctx.t, ty: t): (t, bool) => {
+let reduce_head = (~forms=?, ctx: Ctx.t, ty: t): (t, bool) => {
   let blocked = ref(false);
-  let ty = weak_head_normalize(~on_variable=_ => blocked := true, ctx, ty);
+  let ty =
+    weak_head_normalize(~forms?, ~on_variable=_ => blocked := true, ctx, ty);
   (ty, blocked^);
 };
 
@@ -5217,7 +5239,16 @@ type usage = {
   rest: bool,
 };
 
-/* Which parameters of the type function [fn] matter.
+/* A recursive definition or one of its entries. The answer to a call
+   that comes back to this one in the same round is what was known at
+   the start of the round. A loop has no further rounds (-1). */
+type demand = {
+  definition: t,
+  mutable used: usage,
+  mutable round: int,
+};
+
+/* Which parameters of a recursive type or one of its entries matter.
 
    RULE. A parameter matters if the definition uses it outside the function's
    own recursive calls, or passes it to a parameter of one that matters: the
@@ -5232,13 +5263,11 @@ type usage = {
    shows. No unrolling is needed to see it, which for a function that calls
    itself at a changing argument, `T(a) = + E + C(T((a, a)))`, would not end.
 
-   Where a parameter is used only in part, `P(a).x` in `P`, all of it counts: two
-   arguments that differ in another entry only are then told apart, and types
-   that differ are never taken for the same. So the rule above holds one way
-   only there, and such a type can equal a third that both of the two equal,
-   without their being equal. In an extension only the entries that survive
-   count, and in a projection only the selected entry. */
-let usage = (ctx: Ctx.t, fn: t): usage => {
+   Each entry is a separate function of the same parameters. For
+   `T(a) = (x=[T([a]).x], y=a)`, only the whole and y depend on a. An
+   extension uses only its surviving entries. A projection blocked on an
+   abstract parameter counts the operand whole. */
+let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
   let none = {
     vars: [],
     params: [],
@@ -5250,11 +5279,21 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
      original context. Under binders [scope] keeps those names abstract
      when reducing a projection, just as they are when inspecting a variable. */
   let aliases: Hashtbl.t(TyVar.t, usage) = Hashtbl.create((module TyVar));
+  let forms = (scope, calls) => {
+    ...in_scope(scope),
+    within: List.map(calls, ~f=fst),
+  };
   /* [bound]: the parameters and other variables bound on the way, innermost
      first; [calls]: the recursive functions around [ty], as far as their
      usage is known; [visits]: what each type was found to use, as far. */
   let rec go =
-          (~scope, ~bound, ~calls: list((TyVar.t, usage)), ~visits, ty: t)
+          (
+            ~scope,
+            ~bound,
+            ~calls: list((opened, (list(step), list(t)) => usage)),
+            ~visits,
+            ty: t,
+          )
           : usage =>
     TypWalk.visit(visits, ty, () =>
       within(~scope, ~bound, ~calls, ~visits, ty)
@@ -5269,7 +5308,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
         go(
           ~scope,
           ~bound=names @ bound,
-          ~calls=List.filter(calls, ~f=((x, _)) => !mem(names, x)),
+          ~calls,
           ~visits=TypWalk.under(names, visits),
           ty,
         ),
@@ -5280,9 +5319,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
       ...none,
       vars:
         List.fold(tys, ~init=[], ~f=(vars, ty) =>
-          List.exists(free_vars(ty), ~f=x =>
-            mem(bound, x) || List.Assoc.mem(calls, x, ~equal=TyVar.equal)
-          )
+          List.exists(free_vars(ty), ~f=mem(bound))
             ? union(here(ty).vars, vars) : vars
         ),
     };
@@ -5292,33 +5329,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
       params: [],
       rest: true,
     };
-    switch (term_of(ty)) {
-    | Var(x) =>
-      switch (List.Assoc.find(calls, x, ~equal=TyVar.equal)) {
-      | Some(usage) => usage
-      | None when mem(bound, x) || !Ctx.is_alias(ctx, x) => whole()
-      | None =>
-        Hashtbl.find_or_add(aliases, x, ~default=() =>
-          Option.value_map(
-            Ctx.lookup_alias(ctx, x),
-            ~default=none,
-            ~f=go(~scope=ctx, ~bound=[], ~calls=[], ~visits=TypWalk.visits()),
-          )
-        )
-      }
-    | TypAbs(tp, body) =>
-      let (tp, body) = under(tp, body);
-      {
-        ...body,
-        vars: without(body.vars, TPat.tyvars_of(tp)),
-        params:
-          List.map(TPat.binders_of(tp), ~f=b =>
-            Option.exists(TPat.tyvar_of_utpat(b), ~f=mem(body.vars))
-          )
-          @ body.params,
-      };
-    | TypParamAp(fn, arg) =>
-      let fn = here(fn);
+    let apply = (fn, arg) => {
       List.fold(
         TypDeferral.slots(arg),
         ~init=(fn, []),
@@ -5353,51 +5364,51 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
           params: List.rev_append(deferred, fn.params),
         }
       );
-    /* Its own calls start out using nothing, and use more as more is found to,
-       until nothing changes.
-
-       This ends. How many parameters are listed depends on the head of the
-       definition. If that is no call of the function itself, the first round
-       finds them all, and after it one of them can only come to matter: the
-       last round is at most the one after as many as there are. If it is, as
-       in `type T = abs a -> T`, each round can list more, and there would be
-       no last. That is a loop ([non_contractive]): no type former is ever
-       reached, so nothing it is given shows. It is told by the second round
-       listing more than the first. */
-    | Rec(tp, body) =>
-      let (scope, tp, body) = under_binder(scope, tp, body);
-      switch (TPat.tyvar_of_utpat(tp)) {
-      | None => here(body)
-      | Some(name) =>
-        let round = (call: usage) => {
-          let found =
-            go(
-              ~scope,
-              ~bound=[name, ...bound],
-              ~calls=[(name, call), ...calls],
-              ~visits=TypWalk.under([name], visits),
-              body,
-            );
-          {
-            ...found,
-            vars: without(found.vars, [name]),
-          };
-        };
-        let rec last = (before: usage) => {
-          let found =
-            round({
-              ...before,
-              vars: [],
-            });
-          if (List.length(found.params) != List.length(before.params)) {
-            none;
-          } else {
-            List.equal(Bool.equal, found.params, before.params)
-              ? found : last(found);
-          };
-        };
-        last(round(none));
+    };
+    let call = x =>
+      List.find_map(calls, ~f=((of_, use)) =>
+        TyVar.equal(of_.own, x) ? Some(use) : None
+      );
+    switch (term_of(ty)) {
+    | Var(x) =>
+      switch (call(x)) {
+      | Some(use) => use([], [])
+      | None when mem(bound, x) || !Ctx.is_alias(ctx, x) => whole()
+      | None =>
+        Hashtbl.find_or_add(aliases, x, ~default=() =>
+          Option.value_map(
+            Ctx.lookup_alias(ctx, x),
+            ~default=none,
+            ~f=go(~scope=ctx, ~bound=[], ~calls=[], ~visits=TypWalk.visits()),
+          )
+        )
+      }
+    | TypAbs(tp, body) =>
+      let (tp, body) = under(tp, body);
+      {
+        ...body,
+        vars: without(body.vars, TPat.tyvars_of(tp)),
+        params:
+          List.map(TPat.binders_of(tp), ~f=b =>
+            Option.exists(TPat.tyvar_of_utpat(b), ~f=mem(body.vars))
+          )
+          @ body.params,
       };
+    | TypParamAp(fn, arg) => apply(here(fn), arg)
+    | Rec(binder, body) =>
+      family(
+        ~scope,
+        ~bound,
+        ~calls,
+        ~visits,
+        {
+          head: ty,
+          binder,
+          body,
+          path: [],
+          args: [],
+        },
+      )
     | Poly(tp, body) =>
       let (tp, { vars, _ }) = under(tp, body);
       {
@@ -5409,13 +5420,28 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) =>
-      /* The same entry is used however its operand is written. If a
-         parameter blocks reduction, it can still supply any entry. */
-      switch (reduce_head(scope, ty)) {
-      | (_, true)
-      | ({ term: ProdProjection(_) | ProdExtension(_), _ }, false) => whole()
-      | (head, false) => here(head)
-      }
+      let (head, blocked) =
+        reduce_head(~forms=forms(scope, calls), scope, ty);
+      switch (term_of(head)) {
+      | _ when blocked => whole()
+      | ProdProjection(_) =>
+        let (operand, path) = operand_and_path(head);
+        let (fn, args) = head_and_args(operand);
+        let used =
+          switch (Option.bind(var_of(fn), ~f=call), recursive_spine(head)) {
+          | (Some(use), _) => Some(use(path, args))
+          | (None, Some(spine)) =>
+            Some(family(~scope, ~bound, ~calls, ~visits, spine))
+          | (None, None) => None
+          };
+        switch (used) {
+        | Some(used) => List.fold(args, ~init=used, ~f=apply)
+        | None => whole()
+        };
+      | ProdExtension(_) => whole()
+      /* A reduced projection or extension has exposed another type. */
+      | _ => here(head)
+      };
     | List(ty) => all([ty])
     | Arrow(t1, t2) => all([t1, t2])
     | Prod(tys) => all_entries(TupleEntry.without_repeated_labels(tys))
@@ -5438,8 +5464,101 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
     | Deferral
     | Label(_) => none
     };
+  }
+  /* Solve the least fixed point for the entries reached from the one
+     requested. The arguments only select an arity. Always read the
+     definition under its parameters, even on a call at larger arguments.
+     After the first round only an unused parameter or variable can come
+     to matter, and there are finitely many entries and variables. */
+  and family =
+      (
+        ~scope,
+        ~bound,
+        ~calls,
+        ~visits,
+        { path, args, _ } as spine: recursive_spine,
+      ) => {
+    let root =
+      open_type(
+        forms(scope, calls),
+        scope,
+        {
+          ...spine,
+          args: [],
+        },
+      );
+    let name = root.own;
+    let demand = definition => {
+      definition,
+      used: none,
+      round: 0,
+    };
+    let whole = demand(root.body);
+    let entries = lazy(Hashtbl.Poly.create());
+    let ask = (path, args) =>
+      if (List.is_empty(path)) {
+        whole;
+      } else {
+        let key = key_of(path);
+        Hashtbl.find_or_add(
+          Lazy.force(entries),
+          (key, arities_of(args)),
+          ~default=() => {
+            let of_ = root.at_arguments(args);
+            let head =
+              switch (resolve_entry(of_, path)) {
+              | Head(head)
+              | SameAs(head) => head
+              | Circle(_) => Unknown(Internal) |> temp
+              };
+            demand(abstract_entry(of_, head));
+          },
+        );
+      };
+    let round = ref(0);
+    let changed = ref(false);
+    let rec use = (path, args) => {
+      let d = ask(path, args);
+      if (d.round >= 0 && d.round != round^) {
+        let first = d.round == 0;
+        d.round = round^;
+        let before = d.used;
+        let found =
+          go(
+            ~scope=root.scope,
+            ~bound=[name, ...bound],
+            ~calls=[(root, use), ...calls],
+            ~visits=TypWalk.under([name], visits),
+            d.definition,
+          );
+        let found = {
+          ...found,
+          vars: without(found.vars, [name]),
+        };
+        /* A function that acquires more parameters on the next
+           round is a loop such as `rec T -> abs a -> T`. */
+        if (!first && List.length(before.params) != List.length(found.params)) {
+          d.round = (-1);
+          d.used = none;
+          changed := true;
+        } else if (!List.equal(Bool.equal, before.params, found.params)
+                   || !Bool.equal(before.rest, found.rest)
+                   || List.exists(found.vars, ~f=v => !mem(before.vars, v))) {
+          d.used = found;
+          changed := true;
+        };
+      };
+      d.used;
+    };
+    let rec last = () => {
+      incr(round);
+      changed := false;
+      let used = use(path, args);
+      changed^ ? last() : used;
+    };
+    last();
   };
-  go(~scope=ctx, ~bound=[], ~calls=[], ~visits=TypWalk.visits(), fn);
+  family(~scope=ctx, ~bound=[], ~calls=[], ~visits=TypWalk.visits(), spine);
 };
 
 let is_unknown = (ty: t): bool =>
@@ -5721,7 +5840,8 @@ type known = {
   by_definitions: bool,
   mutable said_less: bool,
   /* And the function without idle calls. */
-  usages: Lazy.t(Hashtbl.t(TypHash.t, (usage, t))),
+  usages:
+    Lazy.t(Hashtbl.t((TypHash.t, list(string), list(int)), (usage, t))),
 };
 
 /* Whether two types are the same as written, but for how a `?` came about: by
@@ -6063,18 +6183,25 @@ and meet_terms =
       };
     known.resting = go(known.resting);
   };
-  let usage_and_calls = fn => {
+  let usage_and_calls =
+      ({ head: fn, args, path, _ } as call: recursive_spine) => {
     let find = () => {
-      let used = usage(ctx, fn);
-      (used, without_idle_calls(used, fn));
+      let used = usage(ctx, call);
+      /* A parameter idle in one entry can still matter to a sibling. */
+      (used, List.is_empty(path) ? without_idle_calls(used, fn) : fn);
     };
     switch (TypHash.hash(fn)) {
-    | Some(key) =>
-      Hashtbl.find_or_add(Lazy.force(known.usages), key, ~default=find)
+    | Some(hash) =>
+      let key = (
+        hash,
+        key_of(path),
+        List.is_empty(path) ? [] : arities_of(args),
+      );
+      Hashtbl.find_or_add(Lazy.force(known.usages), key, ~default=find);
     | None => find()
     };
   };
-  let usage = fn => fst(usage_and_calls(fn));
+  let usage = call => fst(usage_and_calls(call));
   /* The variables bound on the way that stand for types: those of a `poly` or an
      `abs`, and no name of a function (by_definitions). */
   let variables =
@@ -6093,14 +6220,9 @@ and meet_terms =
 
   /* A pair with a recursive type in it. */
   let call_of = (ty: t): option(call) => {
-    let+ { head, args, path, _ } = recursive_spine(ty);
-    let (used, fn) =
-      List.is_empty(args)
-        ? (lazy(usage(head)), head)
-        : {
-          let (used, fn) = usage_and_calls(head);
-          (lazy(used), fn);
-        };
+    let+ { head, args, path, _ } as call = recursive_spine(ty);
+    let used = lazy(usage_and_calls(call));
+    let fn = List.is_empty(args) ? head : snd(Lazy.force(used));
     let (_, args) =
       List.fold_map(
         args,
@@ -6109,7 +6231,7 @@ and meet_terms =
           let slots = TypDeferral.slots(arg);
           let slots' =
             List.mapi(slots, ~f=(j, slot) =>
-              parameter_matters(Lazy.force(used), i + j)
+              parameter_matters(fst(Lazy.force(used)), i + j)
                 ? reduce_within(ctx, slot) : Unknown(Internal) |> temp
             );
           (i + List.length(slots), argument_group(slots'));
@@ -6303,53 +6425,56 @@ and meet_terms =
      arguments are alike here and not in the call. And where one calls itself
      and the other has `?`, M calls itself, though that place is only the one's.
      Such a pair has to be unfolded. */
-  let by_definitions = (ty1: t, ty2: t): option(met) =>
-    switch (term_of(ty1), term_of(ty2)) {
-    | (Rec(tp1, body1), Rec(tp2, body2)) =>
-      let (tp, body1, body2) =
-        shared_binder(~apart=true, ctx, tp1, body1, tp2, body2);
-      /* What the two hand on that matters to neither tells nothing of them. */
-      let (body1, body2) = {
-        let (used1, used2) = (usage(ty1), usage(ty2));
-        let idle = i =>
-          !parameter_matters(used1, i) && !parameter_matters(used2, i);
-        let is_any =
-          List.existsi(used1.params, ~f=(i, _) => idle(i))
-          && List.length(used1.params) == List.length(used2.params);
-        switch (TPat.tyvar_of_utpat(tp)) {
-        | Some(name) when is_any => (
-            without_idle_arguments(~idle, name, body1),
-            without_idle_arguments(~idle, name, body2),
-          )
-        | Some(_)
-        | None => (body1, body2)
-        };
+  let by_definitions =
+      (call1: recursive_spine, call2: recursive_spine): option(met) => {
+    let { head: ty1, binder: tp1, body: body1, _ } = call1;
+    let { head: ty2, binder: tp2, body: body2, _ } = call2;
+    let used = call =>
+      usage({
+        ...call,
+        path: [],
+      });
+    let (used1, used2) = (used(call1), used(call2));
+    let (tp, body1, body2) =
+      shared_binder(~apart=true, ctx, tp1, body1, tp2, body2);
+    /* What the two hand on that matters to neither tells nothing of them. */
+    let (body1, body2) = {
+      let idle = i =>
+        !parameter_matters(used1, i) && !parameter_matters(used2, i);
+      let is_any =
+        List.existsi(used1.params, ~f=(i, _) => idle(i))
+        && List.length(used1.params) == List.length(used2.params);
+      switch (TPat.tyvar_of_utpat(tp)) {
+      | Some(name) when is_any => (
+          without_idle_arguments(~idle, name, body1),
+          without_idle_arguments(~idle, name, body2),
+        )
+      | Some(_)
+      | None => (body1, body2)
       };
-      let+ met =
-        meet_within(
-          ~work,
-          ~known,
-          ~assumed,
-          ~growing,
-          ~at_top=false,
-          ~as_both,
-          ~bound=TPat.tyvars_of(tp) @ bound,
-          bind_apart(
-            ~typ_kind=
-              TypKind.of_param_count(List.length(usage(ty1).params)),
-            ctx,
-            tp,
-          ),
-          body1,
-          body2,
-        );
-      {
-        ...met,
-        ty: met.left ? ty1 : met.right ? ty2 : Rec(tp, met.ty) |> temp,
-      };
-    /* Only a `rec` is defined by what it says of itself. */
-    | _ => None
     };
+    let+ met =
+      meet_within(
+        ~work,
+        ~known,
+        ~assumed,
+        ~growing,
+        ~at_top=false,
+        ~as_both,
+        ~bound=TPat.tyvars_of(tp) @ bound,
+        bind_apart(
+          ~typ_kind=TypKind.of_param_count(List.length(used1.params)),
+          ctx,
+          tp,
+        ),
+        body1,
+        body2,
+      );
+    {
+      ...met,
+      ty: met.left ? ty1 : met.right ? ty2 : Rec(tp, met.ty) |> temp,
+    };
+  };
   /* Whether the meet of two definitions is that of the types at [args1] and
      [args2], the meets of which have been noted, and that of the definitions
      with them. What is unmatched in a definition is so in the types around it
@@ -6382,8 +6507,9 @@ and meet_terms =
      neither, the types are the same whatever the arguments are, and no time is
      spent on those: two that are the same are kept, a `?` gives way to the
      other, and any other two become `?`, in either order. */
-  let part_of_args = (fn1, fn2, args1, args2): option(list(t)) => {
-    let (used1, used2) = (usage(fn1), usage(fn2));
+  let part_of_args =
+      (call1: recursive_spine, call2: recursive_spine): option(list(t)) => {
+    let (used1, used2) = (lazy(usage(call1)), lazy(usage(call2)));
     let rec go = (i, args1, args2) =>
       switch (args1, args2) {
       | ([], []) => Some([])
@@ -6391,8 +6517,8 @@ and meet_terms =
         let slot = (i, slot1, slot2) => {
           let+ met =
             switch (
-              parameter_matters(used1, i),
-              parameter_matters(used2, i),
+              parameter_matters(Lazy.force(used1), i),
+              parameter_matters(Lazy.force(used2), i),
             ) {
             | (true, true) => meet(ctx, slot1, slot2)
             | (true, false) =>
@@ -6463,7 +6589,7 @@ and meet_terms =
       | ([], [_, ..._])
       | ([_, ..._], []) => None
       };
-    go(0, args1, args2);
+    go(0, call1.args, call2.args);
   };
   /* Two uses of recursive functions. The functions are one if their
      definitions are the same, however they are written: a name in one may be
@@ -6478,12 +6604,12 @@ and meet_terms =
           : settle(
               hashes => By_definitions(hashes),
               (call1.head, call2.head),
-              () => by_definitions(call1.head, call2.head),
+              () => by_definitions(call1, call2),
             );
   let of_calls = (call1: recursive_spine, call2: recursive_spine) => {
     switch (definitions(call1, call2)) {
     | Some({ blocked: false, _ } as fn) =>
-      let args = part_of_args(call1.head, call2.head, call1.args, call2.args);
+      let args = part_of_args(call1, call2);
       switch (args) {
       | Some(args) when holds_at(fn, call1.args, call2.args) =>
         Some(
@@ -6506,13 +6632,10 @@ and meet_terms =
     let is_one =
       List.equal(String.equal, key_of(call1.path), key_of(call2.path))
       && Option.exists(definitions(call1, call2), ~f=is_both);
-    switch (
-      is_one
-        ? part_of_args(call1.head, call2.head, call1.args, call2.args) : None
-    ) {
+    switch (is_one ? part_of_args(call1, call2) : None) {
     | Some(args) =>
       Some(whole(take_path(at_args(call1.head, args), call1.path)))
-    /* That an argument matters to the type says not that it does to the entry. */
+    /* Different definitions or paths can still name the same entry. */
     | None => through_recursion()
     };
   };
@@ -6670,12 +6793,14 @@ and meet_terms =
     /* Tried only once on the way, or types in types would be compared twice at
        every step inwards. */
     | (Rec(_), Rec(_)) when at_top && known.by_definitions =>
-      switch (by_definitions(ty1, ty2)) {
+      let* call1 = recursive_spine(ty1);
+      let* call2 = recursive_spine(ty2);
+      switch (by_definitions(call1, call2)) {
       | Some({ blocked: false, _ } as met) when holds_at(met, [], []) =>
         Some(whole(met.ty))
       | Some(_)
       | None => through_recursion()
-      }
+      };
     | _ when is_call(ty1) || is_call(ty2) => through_recursion()
     /* A stuck application meets only an application of the same shape. Whatever
        another type's form is, the two are different heads that will never

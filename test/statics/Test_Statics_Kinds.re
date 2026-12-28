@@ -746,13 +746,17 @@ module Entries = {
 
   /* Give the definition a name and parameter, or their replacements for
      writing out an unrolling. */
-  let body = ({ entries, extends, _ } as t, self, arg) => {
+  let body = (~grow=false, { entries, extends, _ } as t, self, arg) => {
+    let next = at(t, self, grow ? List(arg) : arg);
+    /* Adding an unrelated field leaves all the chosen entries intact. */
+    let next =
+      grow && extends ? Extend(next, Record([("other", arg)])) : next;
     let ty =
       fun
       | Given => arg
       | Same(j) => Entry(at(t, self, List(arg)), label(j))
       | Lists(js) =>
-        List.map(js, ~f=j => List(Entry(at(t, self, arg), label(j))))
+        List.map(js, ~f=j => List(Entry(next, label(j))))
         |> List.reduce_exn(~f=(t1, t2) => Tuple(t1, t2));
     let fields =
       List.mapi(entries, ~f=(i, entry) => (label(i), ty(entry)));
@@ -764,11 +768,11 @@ module Entries = {
     };
   };
 
-  let definition = ({ family, _ } as t) =>
+  let definition = (~grow=?, { family, _ } as t) =>
     Alias({
       name: "A",
       params: family ? ["t"] : [],
-      def: body(t, Var("A"), family ? Var("t") : Int),
+      def: body(~grow?, t, Var("A"), family ? Var("t") : Int),
       kind: family ? TypKind.arrows([Type], Type) : Type,
     });
 

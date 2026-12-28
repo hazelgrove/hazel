@@ -243,6 +243,62 @@ let same_entry = ({ graph, index, bad, _ } as sample) => {
   );
 };
 
+/* An extra field always uses the parameter. It matters to the selected
+   field precisely if there is a path to a use. Wrapping the argument in
+   another list at every edge makes unrolling until it repeats impossible. */
+let arguments_program = ((graph, index)) => {
+  let at = arg => "A(" ++ arg ++ ")." ++ E.label(index);
+  Print.item(E.definition(~grow=true, graph))
+  ++ " let x : ("
+  ++ Print.commas(List.map(["Int", "Bool", "?"], ~f=at))
+  ++ ") = ? in 0";
+};
+let arguments = most => {
+  let gen = rs => {
+    let graph = E.gen(~circles=false, ~most, rs);
+    let index = QCheck.Gen.int_bound(List.length(graph.entries) - 1, rs);
+    (
+      {
+        ...graph,
+        family: true,
+        entries: graph.entries @ [Given],
+      },
+      index,
+    );
+  };
+  QCheck.make(gen, ~print=arguments_program, ~shrink=((graph, index)) =>
+    QCheck.Iter.map(graph => (graph, index), E.shrink(graph))
+  );
+};
+
+let used = QuickAndSlow.aim(~minimum=1, "parameter used");
+let unused = QuickAndSlow.aim(~minimum=1, "parameter unused");
+let uses_argument = ((graph: E.t, index) as case) => {
+  let rec reaches = (seen, i) =>
+    !List.mem(seen, i, ~equal=Int.equal)
+    && (
+      switch (List.nth_exn(graph.entries, i)) {
+      | Given => true
+      | Same(_)
+      | Lists(_) =>
+        List.exists(references(graph, i), ~f=reaches([i, ...seen]))
+      }
+    );
+  let matters = reaches([], index);
+  QuickAndSlow.reach(matters ? used : unused);
+  let (ctx, ty) =
+    Test_Statics_TypeLoops.annotation(arguments_program(case));
+  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  | Prod([Unlabeled(a), Unlabeled(b), Unlabeled(h)]) =>
+    Bool.equal(Typ.equal_up_to_aliases(ctx, a, b), !matters)
+    && Bool.equal(Typ.is_consistent(ctx, a, b), !matters)
+    && Bool.equal(Typ.equal_up_to_aliases(ctx, a, h), !matters)
+    && Typ.is_consistent(ctx, a, h)
+  /* The test writes exactly these three fields. */
+  | _ => QCheck.Test.fail_report("expected three uses")
+  };
+};
+
 let tests = (
   "Statics.EntrySpellings",
   QuickAndSlow.law(
@@ -253,5 +309,14 @@ let tests = (
     cases(3),
     ~slow_cases=cases(7),
     same_entry,
-  ),
+  )
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=250,
+      ~aims=[used, unused],
+      "the_argument_matters_iff_the_entry_reaches_a_use",
+      arguments(3),
+      ~slow_cases=arguments(7),
+      uses_argument,
+    ),
 );
