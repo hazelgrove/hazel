@@ -1087,6 +1087,26 @@ let operations = () => {
     false,
     Exp.temp(Tuple([Unlabeled(Exp.temp(EmptyHole)), Unlabeled(div(2))])),
   );
+  Alcotest.(check(bool))(
+    "an undefined cons tail cannot hide a failed cast in the head",
+    true,
+    Poly.equal(
+      Final.observe(
+        Statics.Map.empty,
+        Exp.temp(
+          Cons(
+            Exp.temp(
+              Asc(Exp.temp(Atom(Bool(true))), Typ.temp(Atom(Int))),
+            ),
+            error(div(0), DivideByZero),
+            Types.unknown,
+          ),
+        ),
+      ).
+        status,
+      Final.Indeterminate(Failed_cast),
+    ),
+  );
 };
 
 let observations = () => {

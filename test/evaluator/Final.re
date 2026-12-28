@@ -434,10 +434,10 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
      a list tail, a concatenation two lists, an extension two tuples
      whose labels are settled. Other values fail these demands. */
   | Cons(a, b, _) =>
-    let why = go(b);
-    ignore(go(a));
+    let why = both(go(a), go(b));
     switch (b.term) {
     | ListLit(_) => stuck()
+    /* Any non-list tail fails the list demand of cons. */
     | _ => Option.first_some(why, failed)
     };
   | ListConcat(a, b, _)
