@@ -28,6 +28,7 @@ module Written = {
   let lookup_typ = (pending, m, id) =>
     switch (Option.bind(pending^, ~f=table => Hashtbl.find(table, id))) {
     | Some(Info.InfoTyp(info)) => Some(info)
+    /* An entry of another sort still shadows an older type at this id. */
     | Some(_) => None
     | None => StaticsBase.Map.lookup_typ(id, m)
     };
@@ -5322,10 +5323,9 @@ and resolved_utyp_to_info_map_once =
         };
       switch (fn_kind) {
       | TypKind.Unknown =>
-        /* Callee kind unknown (e.g. unbound type var). Don't pile
-           a "cannot apply" mark on top of the free-variable mark
-           already reported at the callee. */
-        ok(Message.Type(utyp))
+        /* No second mark for an unbound callee. A deferred application
+           can still have an arrow kind when the callee is a loop. */
+        ok_of_kind(Message.Type(utyp))
       | TypKind.Type => err(Mark.TypParamApplyNonArrowKind(fn_kind))
       | TypKind.Arrow(expected, _) =>
         /* The callee's result, abstracted over any deferred slots,

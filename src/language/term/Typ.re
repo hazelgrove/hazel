@@ -3699,21 +3699,28 @@ let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
   };
 };
 
-/* Whether [ty], reduced with its entries [Kept], shows what type it is. An entry
-   of a variable, or of a type inside its own definition, does not yet. */
-let shows_head = (within: list(opened), ctx: Ctx.t, ty: t): bool =>
-  switch (operand_of(within, ctx, ty)) {
+let parameter_of = (of_: opened, x) =>
+  List.exists(of_.params, ~f=tp =>
+    List.mem(TPat.tyvars_of(tp), x, ~equal=TyVar.equal)
+  );
+
+/* Whether [ty], reduced with its entries [Kept], shows what type it is at
+   every argument. In A(t) = (a=A(A(t).a).b, b=t), the head of b depends on
+   the argument. Follow it while the demand for a is still active. */
+let shows_head = (of_: opened, ty: t): bool =>
+  switch (operand_of(of_.forms.within, of_.scope, ty)) {
   | Tuple(_)
   | Recursive
   | NoEntries => true
-  | Own(_)
-  | Variable(_) =>
+  | Own({ own: x, _ })
+  | Variable(x) =>
     let (operand, path) = operand_and_path(ty);
-    List.is_empty(path)
+    !parameter_of(of_, x)
+    && List.is_empty(path)
     && (
       switch (term_of(operand)) {
       | ProdExtension(_) => false
-      /* A variable, by itself or at arguments. */
+      /* A name, by itself or at arguments. */
       | _ => true
       }
     );
@@ -3829,6 +3836,7 @@ let rec weak_head_normalize =
           ~apply=true,
           ~recursive_names=false,
           ~entries=Reduced,
+          ~positions=false,
           ~on_variable=ignore,
           ~on_cycle=ignore,
           /* The normal forms found so far, in ctx, for those that taking an
@@ -3844,6 +3852,7 @@ let rec weak_head_normalize =
       ~apply,
       ~recursive_names,
       ~entries,
+      ~positions,
       ~on_variable,
       ~on_cycle,
       ~forms?,
@@ -3867,6 +3876,7 @@ let rec weak_head_normalize =
     let head =
       weak_head_normalize(
         ~entries,
+        ~positions,
         ~on_variable,
         ~on_cycle,
         ~forms?,
@@ -3952,7 +3962,7 @@ let rec weak_head_normalize =
     let operand =
       reduce(~recursive_names=true, ~entries=Kept, ~forms=Some(forms));
     let operand_of = operand_of(forms.within, ctx);
-    let entries_of = entries_of(~on_cycle, forms, ctx);
+    let entries_of = entries_of(~positions, ~on_cycle, forms, ctx);
     /* A variable stands for the tuple [written], or for one that it needs. */
     let report = written => {
       let rec go = ty => {
@@ -4068,13 +4078,7 @@ let rec weak_head_normalize =
               | Reduced => go_in(defined(found))
               }
             /* What its head is, it is at any arguments. */
-            | Some(entry)
-                when
-                  shows_head(
-                    found.of_.forms.within,
-                    found.of_.scope,
-                    found.head,
-                  ) => entry
+            | Some(entry) when shows_head(found.of_, found.head) => entry
             /* An argument has its head, which a variable can block. */
             | Some(entry) =>
               let blocked = ref(false);
@@ -4124,12 +4128,13 @@ let rec weak_head_normalize =
   | ProofOf(_) => ty
   };
 }
-/* The entries of [ty], reduced with its entries [Kept], for an extension of it: a
-   [Tuple], if it is one; and the definition that has them. The heads of a recursive type's entries are not needed
-   for that, so each that refers to the type is given as a reference to it. Its
-   definition instead would repeat `A ... B` inside itself in
-   `type A = (a=A ... B)`. */
-and entries_of = (~on_cycle, forms, ctx: Ctx.t, ty: t): (operand, t) =>
+/* The entries of [ty] for an extension, and the definition that has them.
+   Traversals that go on into the fields need references even to unnamed
+   fields, or `A ... B` repeats inside itself in `type A = (A ... B, Int)`.
+   At a use only a labeled field can be named. Keep the others as written,
+   with the arguments substituted. */
+and entries_of =
+    (~positions, ~on_cycle, forms, ctx: Ctx.t, ty: t): (operand, t) =>
   switch (operand_of(forms.within, ctx, ty)) {
   | (Tuple(_) | Variable(_) | NoEntries) as operand => (operand, ty)
   | Recursive
@@ -4156,13 +4161,13 @@ and entries_of = (~on_cycle, forms, ctx: Ctx.t, ty: t): (operand, t) =>
           && List.mem(free_vars(ty), own, ~equal=TyVar.equal);
         };
         let reference = (i, entry: TupleEntry.t(t)) => {
-          let label =
-            switch (entry) {
-            | Labeled(_, { term: Label(_), _ } as label, _) => label
-            | Labeled(_)
-            | Unlabeled(_) => position_label(i)
-            };
-          TupleEntry.map(_ => ProdProjection(tuple, label) |> temp, entry);
+          let at = label =>
+            TupleEntry.map(_ => ProdProjection(tuple, label) |> temp, entry);
+          switch (entry) {
+          | Labeled(_, { term: Label(_), _ } as label, _) => at(label)
+          | Labeled(_)
+          | Unlabeled(_) => positions ? at(position_label(i)) : entry
+          };
         };
         let entries =
           List.mapi(List.zip_exn(written, tys), ~f=(i, (written, entry)) =>
@@ -4170,7 +4175,7 @@ and entries_of = (~on_cycle, forms, ctx: Ctx.t, ty: t): (operand, t) =>
           );
         (Tuple(entries), definition);
       /* The tuple of another recursive type, or of an argument. */
-      | _ => entries_of(~on_cycle, forms, ctx, definition)
+      | _ => entries_of(~positions, ~on_cycle, forms, ctx, definition)
       };
     }
   }
@@ -4345,14 +4350,19 @@ and resolve_entry = (of_: opened, path: list(step)): entry => {
       Circle(List.filter_opt([site, ...List.map(since, ~f=snd)]));
     } else {
       of_.asked := [(key, site), ...before];
-      let entry = work_out_entry(of_, path);
+      /* Only a traversal can have asked for a position. Keep its
+         references when following it through further extensions. */
+      let positions =
+        List.exists(key, ~f=String.is_prefix(~prefix=position_mark));
+      let entry = work_out_entry(~positions, of_, path);
       of_.asked := before;
       Hashtbl.set(of_.found, ~key, ~data=entry);
       entry;
     };
   };
 }
-and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
+and work_out_entry =
+    (~positions, { own, params, body, scope, forms, _ } as of_, path) => {
   let circle = ref(None);
   let find = find_entry(forms, scope);
   let rec settle = (ty: t): entry => {
@@ -4360,6 +4370,7 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
       weak_head_normalize(
         ~recursive_names=true,
         ~entries=Kept,
+        ~positions,
         ~on_cycle=sites => circle := Some(sites),
         ~forms,
         scope,
@@ -4374,7 +4385,7 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
         when phys_equal(opened, of_) && (!is_type || List.is_empty(path)) =>
       switch (find(ty)) {
       | Error(sites) => Circle(sites)
-      | Ok({ head, ty, _ }) when shows_head(forms.within, scope, head) =>
+      | Ok({ of_: target, head, ty, _ }) when shows_head(target, head) =>
         SameAs(ty)
       /* What an argument is taken from can be known here. */
       | Ok(found) => settle(defined(found))
@@ -4385,16 +4396,18 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
     | (None, Recursive)
         when
           !is_type
-          || List.exists(forms.within, ~f=opened =>
-               List.mem(free_vars(ty), opened.own, ~equal=TyVar.equal)
+          || List.exists(free_vars(ty), ~f=x =>
+               parameter_of(of_, x)
+               || List.exists(forms.within, ~f=opened =>
+                    TyVar.equal(x, opened.own)
+                  )
              ) =>
       switch (find(ty)) {
       /* A loop within this type needs no entry. It remains the type
          of the field, just as `rec S -> S` does when written alone. */
       | Error([]) when is_type => Head(ty)
       | Error(sites) => Circle(sites)
-      | Ok({ of_, head, ty, _ })
-          when !is_type && shows_head(of_.forms.within, of_.scope, head) =>
+      | Ok({ of_, head, ty, _ }) when !is_type && shows_head(of_, head) =>
         Head(ty)
       | Ok(found) =>
         switch (settle(defined(found))) {
@@ -4403,10 +4416,7 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
            still present when the field is closed. Its references must
            include them here too, even if one unfolding discards them. */
         | Head(head)
-            when
-              is_type
-              && !List.is_empty(path)
-              && shows_head(forms.within, scope, head) =>
+            when is_type && !List.is_empty(path) && shows_head(of_, head) =>
           Head(ty)
         | (Head(_) | SameAs(_) | Circle(_)) as entry => entry
         }
@@ -4441,6 +4451,7 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
              ~default=Head(Unknown(Internal) |> temp),
              ~f=settle,
            )
+      /* Only a product exposes fields directly; project from any other head. */
       | _ => settle(take_path(head, [last]))
       }
     | Ok({ ty, _ }) => settle(take_path(ty, [last]))
@@ -4805,6 +4816,7 @@ and normalize_term =
         ~apply,
         ~recursive_names=true,
         ~entries,
+        ~positions=true,
         ~forms=?shared,
         ~on_variable=_ => blocked := true,
         ~on_cycle=_ => blocked := true,
@@ -4823,6 +4835,7 @@ and normalize_term =
       take_path(normalize(ctx, operand), path);
     /* An application in it is left as it is. */
     | ProdExtension(_) => TypWalk.map_parts(normalize(ctx), reduct)
+    /* Reduced to another form, so normalizing it does not re-enter here. */
     | _ => normalize(ctx, reduct)
     };
   | Sum(ts) =>
@@ -4849,8 +4862,9 @@ and normalize_term =
 let with_entries_kept = (ctx, ty) =>
   weak_head_normalize(~entries=Kept, ctx, ty);
 
-let weak_head_normalize =
+let weak_head =
     (
+      ~positions,
       ~rec_counter=?,
       ~apply=?,
       ~recursive_names=?,
@@ -4862,6 +4876,7 @@ let weak_head_normalize =
     )
     : t =>
   weak_head_normalize(
+    ~positions,
     ~rec_counter?,
     ~apply?,
     ~recursive_names?,
@@ -4871,6 +4886,9 @@ let weak_head_normalize =
     ctx,
     ty,
   );
+
+let weak_head_normalize = weak_head(~positions=false);
+let head_for_traversal = weak_head(~positions=true);
 
 let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t =>
   normalize_kept(
@@ -4934,7 +4952,7 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
             | ProdExtension(_) =>
               let blocked = ref(false);
               let ty' =
-                weak_head_normalize(
+                head_for_traversal(
                   ~recursive_names=true,
                   ~on_variable=_ => blocked := true,
                   ctx,
@@ -5251,7 +5269,7 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
     | TypParamAp(_)
     | ProdProjection(_)
     | ProdExtension(_) =>
-      let app = weak_head_normalize(ctx, ty);
+      let app = head_for_traversal(ctx, ty);
       switch (term_of(app)) {
       | TypParamAp(_)
       | ProdProjection(_) =>
@@ -5349,7 +5367,7 @@ let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 let reduce_head = (~forms=?, ctx: Ctx.t, ty: t): (t, bool) => {
   let blocked = ref(false);
   let ty =
-    weak_head_normalize(~forms?, ~on_variable=_ => blocked := true, ctx, ty);
+    head_for_traversal(~forms?, ~on_variable=_ => blocked := true, ctx, ty);
   (ty, blocked^);
 };
 
@@ -5708,27 +5726,28 @@ let without_idle_arguments = (~idle: int => bool, name: TyVar.t, ty: t): t => {
     /* A call is an application. */
     | _ => TypWalk.map_parts(go, ty)
     }
-  /* Applied to arguments, and how many of the variable's own they are; None for
-     another function. */
-  and call = (ty: t): (t, option(int)) =>
-    switch (unwrap(ty)) {
-    | (Var(x), _) when TyVar.equal(x, name) => (ty, Some(0))
+  /* Which positions are idle in the next group of arguments. A deferred
+     slot keeps its place ahead of the parameters of any later groups. */
+  and call = (ty: t): (t, int => bool) =>
+    switch (unwrap(strip_wrappers(ty))) {
+    | (Var(x), _) when TyVar.equal(x, name) => (ty, idle)
     | (TypParamAp(fn, arg), rewrap) =>
       let (fn, before) = call(fn);
       let slots = TypDeferral.slots(arg);
+      let pending =
+        List.filter_mapi(slots, ~f=(i, slot) =>
+          TypDeferral.is_deferral(slot) ? Some(i) : None
+        );
+      let filled = List.length(slots) - List.length(pending);
+      let after = i =>
+        before(Option.value(List.nth(pending, i), ~default=filled + i));
       let slots' =
         List.mapi(slots, ~f=(i, slot) =>
-          Option.exists(before, ~f=n => idle(n + i))
-          && !TypDeferral.is_deferral(slot)
+          before(i) && !TypDeferral.is_deferral(slot)
             ? Unknown(Internal) |> temp : go(slot)
         );
-      (
-        TypParamAp(fn, argument_group(slots')) |> rewrap,
-        /* What a deferred slot takes comes after the others. */
-        TypDeferral.has_deferral(arg)
-          ? None : Option.map(before, ~f=n => n + List.length(slots)),
-      );
-    | _ => (go(ty), None)
+      (TypParamAp(fn, argument_group(slots')) |> rewrap, after);
+    | _ => (go(ty), (_ => false))
     };
   go(ty);
 };

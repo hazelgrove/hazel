@@ -979,6 +979,33 @@ let normalization_preserves_type = (info: Info.typ) => {
   || says(info, "changes type under normalization");
 };
 
+let deferred_calls =
+  Alcotest.test_case(
+    "Filling a slot later preserves its place in a recursive call", `Quick, () =>
+    List.iter(
+      [
+        "type N5(a, b) = (poly c -> N5(Int, _)(Int)) in 0",
+        "type F(a, b) = (a, [F(_, _)(Int, _)(Int)]) in 0",
+        "type F(a, b) = (b, [(F(_, Int))(Int)]) in 0",
+        "type F(a) = abs b -> (a, [F(_)(Int)(Int)]) in 0",
+      ],
+      ~f=src => {
+        let m =
+          statics(Test_Statics_ParameterizedTypes.parse_menhir_exp(src));
+        Alcotest.(check(list(string)))(
+          src,
+          [],
+          Test_Statics_AlphaRenaming.errors_in(m),
+        );
+        Alcotest.(check(bool))(
+          src,
+          true,
+          List.for_all(types_in(m), ~f=normalization_preserves_type),
+        );
+      },
+    )
+  );
+
 /* Taking an entry commutes with unrolling its recursive operand once. */
 let entry_is_entry_of_unrolling = ((ctx, recursive, label)) => {
   let body = Option.value_exn(Typ.unroll(ctx, recursive));
@@ -1335,6 +1362,52 @@ let has_hole =
     }
   );
 
+/* Reusing the recorded kinds must give exactly the same recovery. */
+let check_recorded = (m, info: Info.typ) => {
+  let ty = info.user_term;
+  let own = Kinding.kind_of_typ(info.ctx, ty);
+  if (!TypKind.equal(own, info.typ_kind)) {
+    says(
+      info,
+      Printf.sprintf(
+        "recorded as %s, and is %s",
+        TypKind.to_string(info.typ_kind),
+        TypKind.to_string(own),
+      ),
+    );
+  };
+  let any_kind = TypExpectation.equal(info.expects, AnyKindExpected);
+  let erase = (~known=?, ()) =>
+    Kinding.erase_kind_errors(~any_kind, ~known?, info.ctx, ty);
+  let erased = erase();
+  if (!Typ.fast_equal(erased, erase(~known=Statics.Map.kind_of(m), ()))) {
+    says(info, "is erased otherwise by what is recorded");
+  };
+  erased;
+};
+
+let deferred_entry =
+  Alcotest.test_case(
+    "A deferred call can expose a type function at another field", `Quick, () =>
+    List.iter(
+      [
+        "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self.x)).y = ? in 0",
+        "type D = rec R -> R in let x : (rec S -> (y=[S.x], x=D(_))).y = ? in 0",
+        "let x : (rec S -> (x=(rec R -> R)(_), y=S.x, z=S.y)).z = ? in 0",
+      ],
+      ~f=src => {
+        let m =
+          statics(Test_Statics_ParameterizedTypes.parse_menhir_exp(src));
+        Alcotest.(check(list(string)))(
+          src,
+          ["Type parameter application: TypKindMismatch"],
+          Test_Statics_AlphaRenaming.errors_in(m),
+        );
+        List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));
+      },
+    )
+  );
+
 let qcheck_recorded =
   QuickAndSlow.law(
     ~quick=26,
@@ -1364,28 +1437,7 @@ let qcheck_recorded =
         infos,
         ~f=info => {
           let ty = info.user_term;
-          let own = Kinding.kind_of_typ(info.ctx, ty);
-          if (!TypKind.equal(own, info.typ_kind)) {
-            says(
-              info,
-              Printf.sprintf(
-                "recorded as %s, and is %s",
-                TypKind.to_string(info.typ_kind),
-                TypKind.to_string(own),
-              ),
-            );
-          };
-          let any_kind = TypExpectation.equal(info.expects, AnyKindExpected);
-          let erase = (~known=?, ()) =>
-            Kinding.erase_kind_errors(~any_kind, ~known?, info.ctx, ty);
-          let erased = erase();
-          if (!
-                Typ.fast_equal(
-                  erased,
-                  erase(~known=Statics.Map.kind_of(m), ()),
-                )) {
-            says(info, "is erased otherwise by what is recorded");
-          };
+          let erased = check_recorded(m, info);
           /* A type that is no part of another, including the definition of
              a signature member. An unused member is absent from the tuple
              the signature denotes, so check the definition in its own right
@@ -1742,6 +1794,22 @@ let tests = (
     from_an_unknown_type,
     recursive_entries,
     recursive_applications,
+    deferred_calls,
+    deferred_entry,
+    check_type_errors(
+      "Deferring a slot on a hole is gradual through an unrolling too",
+      [
+        ("let x : (rec R -> ?)(_) = 1 in 0", []),
+        (
+          "type D = rec R -> ? in let x : (rec S -> (a=D(_), b=S.a)).b = 1 in 0",
+          [],
+        ),
+        (
+          "type V = (rec R -> R)(_, Option) in 0",
+          ["Type variable: TypKindMismatch"],
+        ),
+      ],
+    ),
     check_type_errors(
       "A type application demands its callee, even inside a recursive field",
       [
@@ -1935,6 +2003,10 @@ let tests = (
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
+          "type A(t) = (A([t]) ... (c=Bool), x=t) in let v : A(Int) ... (d=Bool) = (true, 1, true) in v",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
           "type A = (a=(A ... (b=Int)).a) in true : A.a",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
@@ -1974,6 +2046,18 @@ let tests = (
         ),
         (
           "type A(t) = (a=A([t]).a) in 0 : A(Int).a",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A(t) = (a=A(A(t).a).b,b=t) in let x : A(Int).a = true in x + 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type B(u) = (x=u,rest=[B(u)]) in type A = (a=B(A.a).x) in let v : A.a = true in v + 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type A(t) = (x=rec S -> t,y=A(A(t).y).x) in let v : A(Int).y = true in v + 1",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
         (
