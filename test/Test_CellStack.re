@@ -1346,6 +1346,49 @@ let brace_edits = () => {
   });
 };
 
+/* Command palette and global editor actions route through CellStack so
+   Select All inside a zoom selects only the module body, never its braces. */
+let command_palette_zoom = () =>
+  with_slide("module M = {let x = 1} in 2", (step, m, rows) => {
+    let body = Option.value_exn(List.hd_exn(rows).body);
+    let zoom = step(m, act(Zoom(body)));
+    let via_action =
+      step(zoom, Page.Update.Globals(ActiveEditor(Select(All))));
+    let cleared_action =
+      selected(step, via_action, Destruct(Local(Left, ByChar)));
+    check(
+      string,
+      "deleting Select All via ActiveEditor keeps braces",
+      "module M = {} in 2",
+      U.text_of(cleared_action),
+    );
+    let captured = ref(None);
+    let cursor =
+      Page.Selection.get_cursor_info(
+        ~inject=a => Ui_effect.of_sync_fun(() => captured := Some(a), ()),
+        ~selection=zoom.current.selection,
+        zoom.current,
+      );
+    let select_all =
+      List.find_exn(cursor.contextual_actions, ~f=(a: ContextualAction.t) =>
+        Poly.equal(a.id, ShortcutAction.SelectAll)
+      );
+    Ui_effect.Expert.handle(
+      ~on_exn=raise,
+      Option.value_exn(select_all.update_action),
+    );
+    let action = Option.value_exn(captured^);
+    let via_palette = step(zoom, action);
+    let cleared =
+      selected(step, via_palette, Destruct(Local(Left, ByChar)));
+    check(
+      string,
+      "deleting Select All from command palette keeps braces",
+      "module M = {} in 2",
+      U.text_of(cleared),
+    );
+  });
+
 /* Dismissing an assistant offer does not select a hidden brace. */
 let edge_offer = action =>
   with_slide("module M = {1} in 0", (step, m, rows) => {
@@ -3104,6 +3147,11 @@ let tests = (
       "line/token delete, Shift+Backspace and comment protect hidden braces",
       `Quick,
       brace_edits,
+    ),
+    test_case(
+      "command palette and global actions route through CellStack",
+      `Quick,
+      command_palette_zoom,
     ),
     test_case(
       "clear and refill, including a one-member cell",
