@@ -186,6 +186,10 @@ module Update = {
         ...model,
         editors:
           Tutorial.put_main_editor(~selection=pos, model.editors, new_editor),
+        cells:
+          Tutorial.get_stitched(pos, model.cells)
+          |> CellEditor.Model.dismiss_rename
+          |> Tutorial.put_stitched(pos, model.cells),
       }
       |> Updated.return;
     | ResetTutorial =>
@@ -198,6 +202,11 @@ module Update = {
       {
         ...model,
         editors: new_editors,
+        cells:
+          Tutorial.map_stitched(
+            _ => CellEditor.Model.dismiss_rename,
+            model.cells,
+          ),
       }
       |> Updated.return;
     | Change_report_view =>

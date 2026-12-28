@@ -369,7 +369,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
       ~recalculate=true,
       ~scroll=Always,
       ~logged=true,
-      (s, whole),
+      (s, CellEditor.Model.dismiss_rename(whole)),
     );
   };
   let move = id => {

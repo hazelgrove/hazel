@@ -1960,7 +1960,58 @@ let tutorial_rename = () => {
       },
     );
   refused(result.historic, result.model.cells.user_impl);
+  List.iter(
+    [TutorialMode.Update.ResetTutorial, ResetEditor(YourImpl)],
+    ~f=action => {
+      let reset =
+        TutorialMode.Update.update(
+          ~settings,
+          ~schedule_action=(),
+          action,
+          result.model,
+        );
+      check(
+        bool,
+        "tutorial reset closes the draft",
+        true,
+        Option.is_none(reset.model.cells.user_impl.editor.rename),
+      );
+    },
+  );
 };
+
+/* Reset either view of the tests. Both point at the replaced source. */
+let reset_rename = () => {
+  let update = CodeExerciseMode.Update.update(~settings, ~schedule_action=());
+  let open_ = pos =>
+    CodeExerciseMode.Update.Editor(
+      pos,
+      CellEditor.Update.MainEditor(RenameField(Open(None))),
+    );
+  let opened = update(open_(YourTestsTesting), code_exercise()).model;
+  check(
+    bool,
+    "draft opened",
+    true,
+    Option.is_some(opened.cells.user_tests.editor.rename),
+  );
+  let reset = pos => update(ResetEditor(pos), opened).model;
+  check(
+    bool,
+    "unrelated reset preserves draft",
+    true,
+    Option.is_some(reset(YourImpl).cells.user_tests.editor.rename),
+  );
+  List.iter([CodeExercise.YourTestsTesting, YourTestsValidation], ~f=pos =>
+    check(
+      bool,
+      "test reset closes the draft",
+      true,
+      Option.is_none(reset(pos).cells.user_tests.editor.rename),
+    )
+  );
+};
+
 let theorem_rename = () => {
   let start =
     TheoremExerciseMode.Model.of_spec(
@@ -2189,6 +2240,7 @@ let exercise_rename = (hidden, allowed) => {
 let tests = (
   "ReadOnlyCells",
   [
+    test_case("reset closes only its own draft", `Quick, reset_rename),
     test_case("renaming preserves a tutorial test", `Quick, tutorial_rename),
     test_case("renaming preserves a theorem", `Quick, theorem_rename),
     test_case("rename from student tests reaches validation", `Quick, () =>

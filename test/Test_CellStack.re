@@ -2510,6 +2510,111 @@ let assistant = () =>
     check(bool, "still zoomed", true, inside(body, edited));
   });
 
+/* A draft is shown exactly in the selected code editor. */
+let fields = (opened: History.Model.t, focus) =>
+  Web.CodeEditable.View.view(
+    ~globals=opened.current.globals,
+    ~signal=_ => Ui_effect.Ignore,
+    ~edit_mode=
+      Web.EditMode.Editable({
+        inject: _ => Ui_effect.Ignore,
+        escape: _ => Ui_effect.Ignore,
+        take_focus: _ => Ui_effect.Ignore,
+        focus,
+      }),
+    ~takes=_ => true,
+    ~lines=true,
+    ~shown=true,
+    ~dynamics=Language.Dynamics.Map.empty,
+    editor(opened),
+  )
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+  |> Virtual_dom_test_helpers.Node_helpers.select(~selector=".rename-field")
+  |> List.length;
+
+let rename_lifecycle = () =>
+  with_slide("module M = { let x = 1 } in 2", (step, m, rows) => {
+    let body = Option.value_exn(List.hd_exn(rows).body);
+    /* Finish the initial page calculation before comparing zippers. */
+    let m = step(m, Page.Update.Globals(ActiveEditor(Move(End))));
+    let opened = step(m, main(RenameField(Open(None))));
+    let field = Option.value_exn(editor(opened).rename);
+    check(bool, "explanation only", true, Option.is_none(field.site));
+    check(int, "selected field", 1, fields(opened, Some()));
+    check(int, "unselected field", 0, fields(opened, None));
+    let submitted =
+      step(opened, main(RenameField(Submit(field, field.name))));
+    check(
+      bool,
+      "Enter dismisses explanation",
+      true,
+      Option.is_none(editor(submitted).rename),
+    );
+    check(
+      bool,
+      "opening keeps the site",
+      true,
+      Poly.equal(site(m), site(opened)),
+    );
+    check(
+      bool,
+      "no edit",
+      true,
+      Poly.equal(zipper(opened), zipper(submitted)),
+    );
+    let cancelled = step(opened, main(RenameField(Cancel)));
+    check(
+      bool,
+      "same as cancel",
+      true,
+      Poly.equal(zipper(cancelled), zipper(submitted)),
+    );
+    let zoomed = step(opened, act(Zoom(body)));
+    check(
+      bool,
+      "Zoom dismisses draft",
+      true,
+      Option.is_none(editor(zoomed).rename),
+    );
+  });
+
+/* Returning to the slide must not reopen a draft dismissed by navigation. */
+let rename_slide = () =>
+  with_slide("let x = 1 in x", (step, m, _) => {
+    let original = U.scratchpad_of(m);
+    let first =
+      ScratchMode.Scratchpad.mk_code(
+        ~name="Cells",
+        ~editor=original.editor,
+        (),
+      );
+    let editors =
+      Editors.Model.Scratch({
+        current: 0,
+        scratchpads: [first, ScratchMode.Scratchpad.blank_code("Next")],
+      });
+    let m = {
+      ...m,
+      current: {
+        ...m.current,
+        editors,
+      },
+    };
+    let m = step(m, Page.Update.Globals(ActiveEditor(Move(End))));
+    let opened = step(m, main(RenameField(Open(None))));
+    let draft = Option.value_exn(editor(opened).rename);
+    check(string, "draft for x", "x", draft.name);
+    let returned =
+      step(step(opened, Test_SaveLeft.slide(1)), Test_SaveLeft.slide(0));
+    check(
+      bool,
+      "draft closed",
+      true,
+      Option.is_none(editor(returned).rename),
+    );
+    check(string, "no edit", U.text_of(m), U.text_of(returned));
+  });
+
 let rename_use = () =>
   with_slide(
     "let a = 1 in module M = {let x = a; let y = a} in a", (step, m, rows) => {
@@ -2522,6 +2627,20 @@ let rename_use = () =>
     let opened = step(m, field(Open(None)));
     let draft = Option.value_exn(editor(opened).rename);
     check(string, "outer binding", "a", draft.name);
+    let refused = step(opened, field(Submit(draft, "let")));
+    check(
+      bool,
+      "editable refusal keeps the draft",
+      true,
+      Option.exists(editor(refused).rename, ~f=f => Option.is_some(f.error)),
+    );
+    let left = step(refused, act(ZoomOut));
+    check(
+      bool,
+      "leaving drops the draft",
+      true,
+      Option.is_none(editor(left).rename),
+    );
     let changed = step(opened, field(Submit(draft, "n")));
     check(
       string,
@@ -3375,6 +3494,12 @@ let tests = (
       `Quick,
       rename_use,
     ),
+    test_case(
+      "a draft belongs to the selected editor",
+      `Quick,
+      rename_lifecycle,
+    ),
+    test_case("switching slides closes the draft", `Quick, rename_slide),
     test_case("zoom needs a module brace", `Quick, invalid_zoom),
     test_case("an unfinished brace offers no zoom", `Quick, unfinished),
     test_case(

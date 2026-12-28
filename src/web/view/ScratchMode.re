@@ -1113,6 +1113,14 @@ module Update = {
       model |> Updated.return_quiet(~recalculate=true);
     | SwitchSlide(i) =>
       WorkerClient.cancel();
+      let model =
+        on_code(code =>
+          return_quiet({
+            ...code,
+            editor: CellEditor.Model.dismiss_rename(code.editor),
+          })
+        ).
+          model;
       let* current = i |> Updated.return(~historic=false);
       Persist.hydrate_current(
         ~settings=settings.core,
