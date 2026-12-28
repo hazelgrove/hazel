@@ -139,29 +139,35 @@ let incomplete_tiles_to_missing_shards = seg =>
 let global_missing_shards = (seg: t) =>
   seg |> incomplete_tiles_deep |> incomplete_tiles_to_missing_shards;
 
-/* [incomplete_tiles_deep] with a memo per top-level piece: a piece's own is
-   context-free, and an edit leaves most pieces as they were */
+/* [incomplete_tiles_deep] with a memo per compound tile: a tile's own
+   incomplete descendants are context-free, and an edit inside a top-level
+   let or module body leaves almost all sibling compound tiles as they were. */
 let incomplete_tiles_memo: Swept.t(Id.t, (Piece.t, list(Tile.t))) =
   Swept.mk();
 
 let incomplete_tiles_incr = (seg: t): list(Tile.t) => {
   Swept.next_pass(incomplete_tiles_memo);
-  List.concat_map(
-    seg,
-    ~f=
-      fun
-      | Piece.Tile({ id, _ }) as p =>
+  let rec go = (acc, seg: t) =>
+    List.fold_left(seg, ~init=acc, ~f=(acc, p) =>
+      switch (p) {
+      | Piece.Tile({ children: [], _ } as t) =>
+        Tile.is_complete(t) ? acc : [t, ...acc]
+      | Piece.Tile({ id, children, _ } as t) =>
         switch (Swept.find_opt(incomplete_tiles_memo, id)) {
-        | Some((p', tiles)) when phys_equal(p', p) => tiles
+        | Some((p', tiles)) when phys_equal(p', p) =>
+          List.rev_append(tiles, acc)
         | _ =>
-          let tiles = incomplete_tiles_deep([p]);
+          let own = Tile.is_complete(t) ? [] : [t];
+          let tiles = List.rev(List.fold_left(children, ~init=own, ~f=go));
           Swept.replace(incomplete_tiles_memo, id, (p, tiles));
-          tiles;
+          List.rev_append(tiles, acc);
         }
       | Grout(_)
       | Secondary(_)
-      | Projector(_) => [],
-  );
+      | Projector(_) => acc
+      }
+    );
+  List.rev(go([], seg));
 };
 
 let global_missing_shards_incr = (seg: t): list(Tile.t) =>
