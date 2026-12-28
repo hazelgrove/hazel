@@ -11,3 +11,4 @@ let remove: (t('k, 'v), 'k) => unit;
 let clear: t('k, 'v) => unit;
 /* Whether the table has made its WeakMap: only replace makes it. */
 let allocated: t('k, 'v) => bool;
+let find_or_add: (t('k, 'v), 'k, ~compute: unit => 'v) => 'v;

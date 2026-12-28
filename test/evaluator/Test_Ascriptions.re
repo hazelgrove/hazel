@@ -358,6 +358,76 @@ let with_parts = (): list((string, Exp.t)) => {
 };
 let key_tests = [
   test_case(
+    "list wrappers sharing cells keep distinct element types",
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      let cells = [parse_and_evaluate("1")];
+      let ints = DHExp.fresh(ListLit((cells, typ("Int"))));
+      let unknown = DHExp.fresh(ListLit((cells, typ("?"))));
+      let target = typ("[Int]");
+      ignore(push(ints, target));
+      check(
+        bool,
+        "known wrapper",
+        true,
+        Ascriptions.known_to_have(ints, target),
+      );
+      check(
+        bool,
+        "different wrapper",
+        false,
+        Ascriptions.known_to_have(unknown, target),
+      );
+      switch (DHExp.term_of(push(unknown, target))) {
+      | ListLit((_, element)) =>
+        check(bool, "retyped", true, Typ.fast_equal(element, typ("Int")))
+      /* Retyping these integer cells must produce a list. */
+      | _ => fail("expected a list")
+      };
+    },
+  ),
+  test_case(
+    "only root and immediate parts are remembered and a hit skips their walk",
+    `Quick,
+    () => {
+      Ascriptions.forget_known_types();
+      let value = parse_and_evaluate("(((1, 2), 3), 4)");
+      let target = typ("(((Int, Int), Int), Int)");
+      let first = d =>
+        switch (DHExp.term_of(d)) {
+        | Tuple([Unlabeled(x), _]) => x
+        /* Each tested level is an unlabeled pair in the fixture above. */
+        | _ => fail("expected a pair")
+        };
+      let child = first(value);
+      let cast = DHExp.fresh(Asc(value, target));
+      let run = () => {
+        let before = IdTagged.built^;
+        let result = Ascriptions.transition_multiple(cast);
+        let built = IdTagged.built^ - before;
+        check(bool, "identity", true, phys_equal(result, value));
+        built;
+      };
+      let cold = run();
+      check(bool, "root", true, Ascriptions.known_to_have(value, target));
+      check(
+        bool,
+        "child",
+        true,
+        Ascriptions.known_to_have(child, typ("((Int, Int), Int)")),
+      );
+      check(
+        bool,
+        "grandchild",
+        false,
+        Ascriptions.known_to_have(first(child), typ("(Int, Int)")),
+      );
+      check(bool, "cold cast builds child casts", true, cold > 0);
+      check(int, "cached cast builds no nodes", 0, run());
+    },
+  ),
+  test_case(
     "a term with parts is known once told, and only as itself",
     `Quick,
     () => {

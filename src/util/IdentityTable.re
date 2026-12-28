@@ -30,12 +30,22 @@ let map = (table: t('k, 'v)): Js.Unsafe.any =>
    WeakMap.set throws a TypeError on those. */
 let ty_object: Lazy.t(Js.t(Js.js_string)) = lazy(Js.string("object"));
 let ty_function: Lazy.t(Js.t(Js.js_string)) = lazy(Js.string("function"));
-let is_object = (key: 'k): bool => {
-  let ty: Js.t(Js.js_string) = Js.typeof(Obj.magic(key));
-  phys_equal(ty, Lazy.force(ty_object))
-  && !phys_equal(Obj.repr(key), Obj.repr(Js.null))
-  || phys_equal(ty, Lazy.force(ty_function));
-};
+let on_js =
+  switch (Stdlib.Sys.backend_type) {
+  | Other("js_of_ocaml") => true
+  | Native
+  | Bytecode
+  | Other(_) => false
+  };
+
+let is_object = (key: 'k): bool =>
+  on_js
+  && {
+    let ty: Js.t(Js.js_string) = Js.typeof(Obj.magic(key));
+    phys_equal(ty, Lazy.force(ty_object))
+    && !phys_equal(Obj.repr(key), Obj.repr(Js.null))
+    || phys_equal(ty, Lazy.force(ty_function));
+  };
 
 let find_opt = (table: t('k, 'v), key: 'k): option('v) =>
   switch (table.map) {
@@ -71,3 +81,12 @@ let allocated = (table: t('k, 'v)): bool => Option.is_some(table.map);
 /* A WeakMap cannot be emptied or listed, so clearing drops it for a new
    one, made at the next use. */
 let clear = (table: t('k, 'v)): unit => table.map = None;
+
+let find_or_add = (table, key, ~compute) =>
+  switch (find_opt(table, key)) {
+  | Some(value) => value
+  | None =>
+    let value = compute();
+    replace(table, key, value);
+    value;
+  };

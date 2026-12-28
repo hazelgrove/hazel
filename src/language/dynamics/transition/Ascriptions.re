@@ -800,6 +800,9 @@ let rec transition_at = (~recursive=false, ~depth=0, d: DHExp.t) =>
       };
       result;
     }
+  /* Only a recursive cast within the memo depth can use an identity
+     result. A single step must remain visible to the stepper. All other
+     terms and deeper casts follow the ordinary transition rules. */
   | _ => step(~recursive, ~depth, d)
   }
 and step = (~recursive, ~depth, d: DHExp.t): option(DHExp.t) => {
