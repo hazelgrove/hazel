@@ -1917,7 +1917,13 @@ let gen_actions = (~size) => {
   (
     root,
     text,
-    first @ List.map(edits, ~f=Test_RoundtripFuzz.wide_action_of),
+    /* A written probe is a command whose text disappears when it fires.
+       Paste ordinary text here and keep the probe keys in the sequence. */
+    first
+    @ List.map(
+        edits,
+        ~f=Test_RoundtripFuzz.wide_action_of(~other_paste="()"),
+      ),
   );
 };
 
