@@ -5678,6 +5678,38 @@ let tests = [
     @ rules_outlive_their_case
     @ [
       Alcotest.test_case(
+        "a kept `in` leaves the same operand gap across a line break or comment",
+        `Quick,
+        () => {
+          /* The form keeps its `in` in `iny`. Both readings still need
+             an operand between + and =, wherever the layout falls. */
+          let edit = (root, before, after, layout) => {
+            let at = Util.Point.mk(~row=0, ~col=String.length(before));
+            ignore(
+              action_sequence((
+                root,
+                before ++ after,
+                [
+                  Move(Point(at, None)),
+                  Insert("="),
+                  Move(Local(Left, ByChar)),
+                  Insert("y"),
+                  Insert("+"),
+                  layout,
+                ],
+              )),
+            );
+          };
+          edit(
+            Mod,
+            "!module M : _ = {let x = 1} in",
+            {| [] >= ["b",_]|},
+            Insert("\n"),
+          );
+          edit(Exp, "let x = 1 in", " 1", Paste("#c#"));
+        },
+      ),
+      Alcotest.test_case(
         "a comment cut apart by a selection closes again around the caret",
         `Quick,
         () => {
