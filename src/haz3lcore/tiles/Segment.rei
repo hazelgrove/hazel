@@ -27,6 +27,7 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
 let label_fits_after: Nib.Shape.t => bool;
+let is_item_gap: (array(Piece.t), int) => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
@@ -91,7 +92,6 @@ let root_id: (Skel.t, t) => Util.Id.t;
 let tiles: t => list(Tile.t);
 let deep_tile_complete: Piece.segment => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
-let probe_argument: (~loading: bool, t) => (Util.Id.t, t);
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));

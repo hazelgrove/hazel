@@ -113,8 +113,8 @@ type reading = {
    expressions. */
 let surroundings: list(list(string) => reading) = {
   let joined = (sep, f, lines) => String.concat(~sep, List.map(lines, ~f));
-  let lets = lines =>
-    joined("", e => "let x = " ++ e ++ " in\n", lines) ++ "x";
+  let bindings = joined("", e => "let x = " ++ e ++ " in\n");
+  let lets = lines => bindings(lines) ++ "x";
   let members = joined(";\n", e => "let x = " ++ e);
   let calls = joined("", e => "f(" ++ e ++ ");\n");
   let read = (~root=Sort.Exp, ~child_of=?, text, lines) => {
@@ -154,7 +154,10 @@ let surroundings: list(list(string) => reading) = {
     read(~child_of=("( )", 1), lets),
     read(~child_of=("module M = { } in M.x", 2), members),
     read(~child_of=("let x in 1", 1), lines => " x, y = " ++ lets(lines)),
-  ];
+  ]
+  @ List.map(EditorWork.open_forms, ~f=((_, opening)) =>
+      after(opening, bindings)
+    );
 };
 
 let show_reading = ({ text, root, child_of }) =>
@@ -178,7 +181,15 @@ let in_child = ((source, depth)) => {
 };
 
 let gen_line =
-  QCheck.Gen.map(Test_TypingOrder.text_of, Test_TypingOrder.gen_tree(E, 1));
+  QCheck.Gen.(
+    map(
+      Test_TypingOrder.text_of,
+      oneof([
+        Test_TypingOrder.gen_tree(E, 0),
+        Test_TypingOrder.gen_tree(E, 1),
+      ]),
+    )
+  );
 
 /* Many short lines put many cuts in one program without a deep tree. Half of the
    texts have a token changed anywhere, also across a line's end. Shrinks by
@@ -628,7 +639,7 @@ let place_law = {
       triple(make(gen_place), arb_tokens, bool)
       |> set_print((((program, steps, selected), tokens, loading)) =>
            Printf.sprintf(
-             "%S read %d steps into %S, over %d pieces, loading: %b",
+             "%S read %d steps into %S, selecting up to %d pieces at an outer caret, loading: %b",
              tokens_text(tokens),
              steps,
              program,
@@ -668,32 +679,44 @@ let place_law = {
 let visits_to_read = ({ text, root, child_of }) => {
   let zipper_init = Option.map(child_of, ~f=in_child);
   let before = TypingWork.total^;
-  ignore(Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root));
-  TypingWork.total^ - before;
+  let checks = TypingWork.cut_checks^;
+  Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root)
+  |> Option.value_exn
+  |> ignore;
+  (TypingWork.total^ - before, TypingWork.cut_checks^ - checks);
 };
 
-/* Each further line costs about as much to read as the one before: the last 16
-   of 32 lines take less than three times the visits of the 8 before them. Work
-   in step with the length takes twice as much there, and quadratic work four
-   times. */
-let grows_in_step = (~eight, ~sixteen, ~thirty_two) =>
-  thirty_two - sixteen < 3 * (sixteen - eight);
-
-let each_line_costs_the_same = (program: int => reading) => {
-  let visits = n => visits_to_read(program(n));
-  let (eight, sixteen, thirty_two) = (visits(8), visits(16), visits(32));
-  grows_in_step(~eight, ~sixteen, ~thirty_two)
+/* Doubling the number of extra lines should double their cost. Quadratic
+   work would quadruple it. Allow some variation between cuts. */
+let grows_in_step = (name, n, a, b, c) =>
+  c - b < 3 * (b - a)
     ? Ok()
     : Error(
         Printf.sprintf(
-          "each_line_costs_the_same fails: %d, %d and %d visits for 8, 16 and 32 lines",
-          eight,
-          sixteen,
-          thirty_two,
+          "each_line_costs_the_same fails: %d, %d and %d %s for %d, %d and %d lines",
+          a,
+          b,
+          c,
+          name,
+          n,
+          2 * n,
+          4 * n,
         ),
       );
+
+/* Both total visits and checks of saved cuts grow at most linearly. */
+let each_line_costs_the_same = (~n=8, program: int => reading) => {
+  open Util.Result.Syntax;
+  let visits = n => visits_to_read(program(n));
+  let (a, ca) = visits(n);
+  let (b, cb) = visits(2 * n);
+  let (c, cc) = visits(4 * n);
+  let* () = grows_in_step("visits", n, a, b, c);
+  ca == cb && cb == cc ? Ok() : grows_in_step("cut checks", n, ca, cb, cc);
 };
 
+/* The cost of typing each key can hide a repeated walk of saved pieces
+   at 32 lines. Only the full run draws chains of 256 lines. */
 let growth_law =
   QuickAndSlow.law(
     ~quick=1,
@@ -706,7 +729,9 @@ let growth_law =
          )
     ),
     ((line, surrounding)) =>
-    each_line_costs_the_same(n => surrounding(List.init(n, ~f=_ => line)))
+    each_line_costs_the_same(~n=QuickAndSlow.is_quick_run ? 8 : 64, n =>
+      surrounding(List.init(n, ~f=_ => line))
+    )
     |> Result.iter_error(~f=QCheck.Test.fail_report)
     |> (() => true)
   );
@@ -809,6 +834,8 @@ let after_a_cut =
       "{ let = = = 1 in x + $A } ",
       "{ let a = b = c = 1 in x; 2 in",
       "{ let a = 1 + 2 + 3 in x }",
+      "{let=,)= in",
+      "{ let y = a, x) = 1 in 2}",
     ],
     ~f=text =>
     Alcotest.test_case("a cut is taken back, " ++ text, `Quick, () =>
@@ -929,6 +956,13 @@ let tests = (
   "Parser: pieces read as the whole",
   after_a_cut
   @ [
+    /* The `;` ends no item of the module, as the type arguments are open. */
+    same(
+      "a let after a semicolon in open type arguments",
+      ~root=Mod,
+      ~min_segment_size=1,
+      "@< ; - (a) let ",
+    ),
     same(
       "a later probe can reach across multiplication",
       ~min_segment_size=1,
@@ -1149,6 +1183,26 @@ let tests = (
   ]
   @ [
     Alcotest.test_case(
+      "a space splits in from inx and closes over a cut in a module",
+      `Quick,
+      () => {
+        let was = with_caret("typfun T(?) -> ^x * A", 16);
+        Alcotest.(check(bool))(
+          "between ^ and x",
+          true,
+          Poly.(
+            was.caret == Inner(0) && Zipper.caret_token(was) == Some("^x")
+          ),
+        );
+        let text = "{ let y = , let x = 1 in + in + a = ";
+        Alcotest.(check(bool))(
+          "same zipper",
+          true,
+          reads_as_typed(~was, ~zipper_init=was, text, ~root=Exp),
+        );
+      },
+    ),
+    Alcotest.test_case(
       "the missing = of a parent let takes in the cut pattern",
       `Quick,
       () => {
@@ -1212,15 +1266,15 @@ let tests = (
       recovery_corpus,
     ),
     Alcotest.test_case(
-      "a cut keeps the written pair of a probed tuple", `Quick, () => {
-      /* Entry keeps the pair. Recovery reads files, where the pair
-         is just decoration. Both paths cut at the first blank. */
+      "a cut keeps the probe of a tuple whose pair goes", `Quick, () => {
+      /* The pair is the command's, so the tuple joins the one around it. Both
+         ways of reading cut at the first blank. */
       List.iter(
         [
-          ("1, ^^probe(a, b)", "1, (a, b)"),
-          ("f(1, ^^probe(a, b))", "f(1, (a, b))"),
-          ("[1, ^^probe(2, 3)]", "[1, (2, 3)]"),
-          ("(x = ^^probe(1, 2))", "(x = (1, 2))"),
+          ("1, ^^probe(a, b)", "1, a, b"),
+          ("f(1, ^^probe(a, b))", "f(1, a, b)"),
+          ("[1, ^^probe(2, 3)]", "[1, 2, 3]"),
+          ("(x = ^^probe(1, 2))", "(x = 1, 2)"),
         ],
         ~f=((text, expected)) =>
         switch (Recovery.to_zipper(text, ~root=Exp)) {
@@ -1291,6 +1345,20 @@ let tests = (
   @ place_law
   @ lines_law
   @ growth_law
+  @ [
+    Alcotest.test_case("inner bindings in a module member", `Slow, () =>
+      each_line_costs_the_same(~n=64, n =>
+        {
+          text:
+            "module M = {\nlet y =\n"
+            ++ String.concat(List.init(n, ~f=_ => "let x = 1 in\n")),
+          root: Exp,
+          child_of: None,
+        }
+      )
+      |> Result.iter_error(~f=Alcotest.fail)
+    ),
+  ]
   @ known_to_cost_more
   @ law(
       ~name="any tokens, cut everywhere",
@@ -1318,7 +1386,8 @@ let tests = (
       ~count=300,
       ~min_segment_size=1,
       ~root=Drv(Exp),
-      arb_tokens,
+      /* Give the reader places to cut at the derivation sort. */
+      arb_tokens_with(~often=["|-", "==>", "/\\", "\\/", "+", ","]),
       tokens_text,
     )
   @ law(
