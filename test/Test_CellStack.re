@@ -1293,6 +1293,143 @@ let edges = () =>
     test(step(zoom, act(Open(List.hd_exn(entry.children).id))));
   });
 
+/* Token delete leaves the token before looking left. All the keys
+   which can touch a hidden brace must keep the original zipper. */
+let brace_edits = () =>
+  with_slide("module M = {let x = 1} in M.x", (step, m, rows) => {
+    let entry = List.hd_exn(rows);
+    let body = Option.value_exn(entry.body);
+    let zoom = step(m, act(Zoom(body)));
+    let protect = (at, action) => {
+      let after = selected(step, at, action);
+      check(
+        bool,
+        Action.show(action),
+        true,
+        inside(body, after) && Poly.equal(zipper(at), zipper(after)),
+      );
+    };
+    let test = start => {
+      protect(start, AdjustIndent(Left, AtBoundary));
+      protect(start, Destruct(Line(Left)));
+      let first = selected(step, start, Move(Local(Right, ByChar)));
+      protect(first, Destruct(Local(Left, ByToken)));
+      protect(
+        selected(step, start, Move(End)),
+        Destruct(Local(Right, ByToken)),
+      );
+    };
+    test(zoom);
+    test(step(zoom, act(Open(List.hd_exn(entry.children).id))));
+  });
+
+/* Delete only the prefix shown on the first line. */
+let shared_delete = () =>
+  with_slide("module M = { let x = 1 } in M.x", (step, m, rows) => {
+    let body = Option.value_exn(List.hd_exn(rows).body);
+    let zoom = step(m, act(Zoom(body)));
+    let at =
+      Fn.apply_n_times(
+        ~n=5,
+        m => selected(step, m, Move(Local(Right, ByChar))),
+        zoom,
+      );
+    let after = selected(step, at, Destruct(Line(Left)));
+    check(
+      string,
+      "Cmd+Backspace stops at the opening brace",
+      "module M = {x = 1 } in M.x",
+      U.text_of(after),
+    );
+    check(bool, "still in zoom", true, inside(body, after));
+    check(
+      string,
+      "undo the prefix",
+      U.text_of(m),
+      U.text_of(step(after, Globals(Undo))),
+    );
+  });
+
+/* Comment and uncomment a line that contains both hidden braces. */
+let shared_comment = () =>
+  with_slide("module M = {let x = 1} in M.x", (step, m, rows) => {
+    let entry = List.hd_exn(rows);
+    let body = Option.value_exn(entry.body);
+    let zoom = step(m, act(Zoom(body)));
+    let toggle = m => selected(step, m, ToggleLineComment);
+    let stand_alone =
+      CorpusUtil.seg_of(~root=Mod, "let x = 1")
+      |> Zipper.unzip(~direction=Left)
+      |> Test_Editing.perform_one(~root=Mod, ToggleLineComment)
+      |> Result.ok
+      |> Option.value_exn
+      |> Zipper.zip;
+    let inside_text =
+      Printer.of_segment(~holes="?", ~refractors=[], stand_alone);
+    check(
+      string,
+      "only the member is commented",
+      "#let x = 1#",
+      Printer.of_segment(~holes="", ~refractors=[], stand_alone),
+    );
+    let check_line = m => {
+      let after = toggle(m);
+      check(
+        string,
+        "bounded line",
+        "module M = {" ++ inside_text ++ "} in M.x",
+        U.text_of(after),
+      );
+      check(bool, "stayed in zoom", true, inside(body, after));
+      check(
+        string,
+        "one undo",
+        U.text_of(m),
+        U.text_of(step(after, Globals(Undo))),
+      );
+      check(string, "uncomment", U.text_of(m), U.text_of(toggle(after)));
+    };
+    check_line(zoom);
+    check_line(step(zoom, act(Open(List.hd_exn(entry.children).id))));
+  });
+
+/* Selection direction does not change which part of a shared line
+   a comment can reach. Use the command on bare members as a control. */
+let comment_range = () => {
+  let members = "let a = 1;\nlet b = 2";
+  let wrap = s => "module M = {" ++ s ++ "} in M.b";
+  let raw = CorpusUtil.seg_of(~root=Mod, members) |> Zipper.unzip;
+  let command = (z, a) =>
+    switch (Test_Editing.perform_one(~root=Mod, a, z)) {
+    | Ok(z) => z
+    | Error(e) => fail(Action.Failure.show(e))
+    };
+  let control = command(command(raw, Select(All)), ToggleLineComment);
+  let text = z =>
+    Printer.of_segment(~holes="", ~refractors=[], Zipper.zip(z));
+  check(string, "both members", "#let a = 1;#\n#let b = 2#", text(control));
+  with_slide(
+    wrap(members),
+    (step, m, rows) => {
+      let body = Option.value_exn(List.hd_exn(rows).body);
+      let all = selected(step, step(m, act(Zoom(body))), Select(All));
+      List.iter(
+        [all, selected(step, all, Select(ToggleFocus))],
+        ~f=at => {
+          let after = selected(step, at, ToggleLineComment);
+          check(
+            string,
+            "both braces survive",
+            wrap(text(control)),
+            text(zipper(after)),
+          );
+          check(bool, "selection stays inside", true, inside(body, after));
+        },
+      );
+    },
+  );
+};
+
 /* Dismissing an assistant offer does not select a hidden brace. */
 let edge_offer = action =>
   with_slide("module M = {1} in 0", (step, m, rows) => {
@@ -1324,7 +1461,10 @@ let edge_offer = action =>
         "offer dismissed at the same site",
         true,
         Poly.equal(site(at), site(result))
-        && !Selection.is_buffer(zipper(result).selection),
+        && !Selection.is_buffer(zipper(result).selection)
+        && List.for_all(stack(result).panes, ~f=((_, p)) =>
+             !Selection.is_buffer(p.editor.state.zipper.selection)
+           ),
       );
       check(bool, "kept zoom", true, inside(body, result));
     };
@@ -1655,7 +1795,16 @@ let hidden_edge = (body, m, a: Action.t) => {
     Selection.is_empty(z.selection)
     && !Option.exists(Move.by_char(d, z), ~f=encloses(body, m));
   switch (a) {
+  | Destruct(Local(Left, ByToken)) =>
+    /* Inside the first token Backspace targets the previous piece. */
+    edge(Left)
+    || Selection.is_empty(z.selection)
+    && Option.exists(Zipper.generalized_neighbor(Left, z), ~f=p =>
+         Id.equal(Piece.id(p), body)
+       )
   | Destruct(Local(d, _)) => edge(d)
+  | Destruct(Line(Left))
+  | AdjustIndent(Left, AtBoundary)
   | Cut => edge(Left)
   | _ => false
   };
@@ -1665,8 +1814,16 @@ let hidden_edge = (body, m, a: Action.t) => {
    so type at the chosen site instead. */
 let zoom_edits = (n, ns) =>
   switch (n mod 6) {
-  | 1 => [Action.Destruct(Local(Left, ByChar))]
-  | 2 => [Action.Destruct(Local(Right, ByChar))]
+  | 1 => [
+      Action.Destruct(Local(Left, ByChar)),
+      Destruct(Local(Left, ByToken)),
+      AdjustIndent(Left, AtBoundary),
+      Destruct(Line(Left)),
+    ]
+  | 2 => [
+      Action.Destruct(Local(Right, ByChar)),
+      Destruct(Local(Right, ByToken)),
+    ]
   | 3 => [Action.Select(All), Destruct(Local(Left, ByChar)), Insert("1")]
   | _ =>
     List.concat_map(
@@ -3088,6 +3245,18 @@ let tests = (
       "outline edits and undo keep the current scope",
       `Slow,
       crossing,
+    ),
+    test_case("word and line deletes at hidden braces", `Quick, brace_edits),
+    test_case(
+      "line deletion starts at the visible edge",
+      `Quick,
+      shared_delete,
+    ),
+    test_case("line comment stays inside zoom", `Quick, shared_comment),
+    test_case(
+      "a comment on a selection up to both braces",
+      `Quick,
+      comment_range,
     ),
     test_case("the assistant's edits keep the zoom", `Quick, assistant),
     test_case("an edit outside the zoom", `Quick, edit_outside),

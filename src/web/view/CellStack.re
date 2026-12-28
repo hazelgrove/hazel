@@ -312,6 +312,52 @@ let on_pane: CodeEditable.Update.t => bool =
   | CopySelection(_)
   | DebugConsole(_) => false;
 
+/* Only the hidden braces bound edits. A cell boundary in the middle
+   of a module is just another position in the same program. */
+let zoom_limit = (action: Action.t, z: Zipper.t) => {
+  let edge = (d, z) => Option.is_none(Move.by_char(d, z));
+  let touches = d => {
+    let at = Move.unselect_at_focus(Zipper.set_focus(z, d));
+    Option.exists(Move.to_linebreak_raw(d, at), ~f=edge(d));
+  };
+  let stop = (d, z) => edge(d, z) ? `Stop : `Whole;
+  switch (action) {
+  | ToggleLineComment => touches(Left) || touches(Right) ? `Body : `Whole
+  /* Every delete key removes an existing selection as it stands. */
+  | _ when !Selection.is_empty(z.selection) => `Whole
+  /* Destruct.delete_token first exits an inner caret to the left. */
+  | Destruct(Local(d, ByToken)) => stop(d, Zipper.Caret.set(Outer, z))
+  | Destruct(Local(d, BySmart | ByChar)) => stop(d, z)
+  /* Both Shift+Backspace and Cut can become ordinary Backspace. */
+  | AdjustIndent(_, AtBoundary)
+  | Cut => stop(Left, z)
+  | Destruct(Line(Left)) =>
+    edge(Left, z) ? `Stop : touches(Left) ? `Body : `Whole
+  | _ => `Whole
+  };
+};
+
+/* Use the ordinary line command on exactly the visible part of a
+   shared line. Put its zipper back before recording the whole edit. */
+let edit_body = (run, whole: CellEditor.Model.t, z, put) => {
+  open Updated;
+  let original = whole.editor.editor;
+  let body = Editor.Model.mk(~root=Mod, z);
+  let* (s, edited: CellEditor.Model.t) =
+    run(CellEditor.Model.with_editor(body, whole));
+  let next = edited.editor.editor;
+  let restored = {
+    ...next,
+    root: original.root,
+    state: {
+      ...next.state,
+      zipper: put(next.state.zipper),
+    },
+    syntax: CachedSyntax.mark_old(original.syntax),
+  };
+  (s, CellEditor.Model.with_editor(restored, edited));
+};
+
 let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
   open Updated;
   let stay = () => return_quiet((s, whole));
@@ -495,23 +541,46 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
         let* local = CodeEditable.Update.update(~settings, a, local);
         (with_pane(~s, local), put(~whole, id, local));
       };
-      /* A suggestion is cleared before deletion and therefore does
-         not protect a hidden brace. Check the actual module, since a
-         member edge may be well inside it. */
-      let at_brace = d =>
-        Option.bind(
-          s.zoom,
-          ~f=body => {
-            let w = was_active ? whole : put(id, local);
-            let state = w.editor.editor.state;
-            let zipper = Buffer.buffer_clear(state.zipper);
-            let blocked =
-              Option.exists(Program.within(body, zipper), ~f=((z, _)) =>
-                Selection.is_empty(z.selection)
-                && Option.is_none(Move.by_char(d, z))
-              );
-            blocked
-              ? Some(
+      let target = () => was_active ? whole : put(id, local);
+      let run = w => {
+        let* edited =
+          CellEditor.Update.update(
+            ~settings,
+            ~mode=Editable,
+            MainEditor(a),
+            w,
+          );
+        /* The action closes a menu, and the menu is the copy's. */
+        (
+          with_pane({
+            ...local,
+            context_menu: None,
+          }),
+          edited,
+        );
+      };
+      let protected =
+        switch (s.zoom, a) {
+        | (
+            Some(body),
+            Perform(
+              (
+                Destruct(_) | AdjustIndent(_, AtBoundary) | Cut |
+                ToggleLineComment
+              ) as key,
+            ),
+          ) =>
+          let w = target();
+          let state = w.editor.editor.state;
+          /* A dismissed offer cannot protect the brace. */
+          let zipper = Buffer.buffer_clear(state.zipper);
+          Option.bind(Program.within(body, zipper), ~f=((z, put_body)) =>
+            switch (zoom_limit(key, z)) {
+            | `Whole => None
+            | `Stop =>
+              Some(
+                return_quiet((
+                  s,
                   moved(
                     w,
                     {
@@ -519,15 +588,11 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
                       zipper,
                     },
                   ),
-                )
-              : None;
-          },
-        );
-      let protected =
-        switch (a) {
-        | Perform(Destruct(Local(d, _))) => at_brace(d)
-        /* Cut with an empty selection is also Backspace. */
-        | Perform(Cut) => at_brace(Left)
+                )),
+              )
+            | `Body => Some(edit_body(run, w, z, put_body))
+            }
+          );
         | _ => None
         };
       /* Here has resolved the active pane, including any previous keys
@@ -545,7 +610,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
         | _ => None
         };
       switch (protected, handoff) {
-      | (Some(w), _) => return_quiet((s, w))
+      | (Some(result), _) => result
       | (None, Some(`Escape(d))) => leave(id, d, None, stay)
       | (None, Some(`Action(action))) =>
         dispatch(~settings, In(id, action), s, whole)
@@ -606,22 +671,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
           )
         | RenameField(_)
         | TAB
-        | DebugConsole(_) =>
-          let* whole =
-            CellEditor.Update.update(
-              ~settings,
-              ~mode=Editable,
-              MainEditor(a),
-              was_active ? whole : put(id, local),
-            );
-          /* The action closes a menu, and the menu is the copy's. */
-          (
-            with_pane({
-              ...local,
-              context_menu: None,
-            }),
-            whole,
-          );
+        | DebugConsole(_) => run(target())
         }
       };
     }
