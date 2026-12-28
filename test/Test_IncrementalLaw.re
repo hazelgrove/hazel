@@ -34,9 +34,18 @@ let check =
      its newly allocated grout IDs. The choice of where to complete is
      tested independently by Test_CompletionLaw. */
   let source = MakeTerm.semantic_source(z);
-  Option.iter(CachedSyntax.semantic_source(z, syntax), ~f=s =>
-    require("cached source", same(source, s))
-  );
+  /* Only the matching zipper may use the fast path. An unparsed hint
+     belongs to display alone. In all cases check completion below. */
+  let (relatives, selection, _) = syntax.zipped;
+  let current =
+    phys_equal(relatives, z.relatives) && phys_equal(selection, z.selection);
+  switch (CachedSyntax.semantic_source(z, syntax), z.selection.mode) {
+  | (Some(_), Buffer(Unparsed)) =>
+    Alcotest.fail("semantic source includes an unparsed hint")
+  | (Some(s), _) => require("cached source", same(source, s))
+  | (None, Buffer(Unparsed)) => ()
+  | (None, _) => require("cache missed its own zipper", !current)
+  };
   {
     let (semantic, snapshot) =
       MakeTerm.from_zip_for_sem_with_completion(z, ~root);
@@ -188,12 +197,12 @@ let after_edits = (~root) => {
           case,
         ),
       );
-      Option.iter(first^, ~f=((seg, measured)) =>
-        layout_agrees(
-          "earlier snapshot",
-          M.of_segment(seg, Id.Map.empty, Id.Map.empty),
-          measured,
-        )
+      let (seg, measured) =
+        Option.value_exn(first^, ~message="no initial layout");
+      layout_agrees(
+        "earlier snapshot",
+        M.of_segment(seg, Id.Map.empty, Id.Map.empty),
+        measured,
       );
       true;
     },
