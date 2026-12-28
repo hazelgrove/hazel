@@ -564,67 +564,134 @@ let with_probe = (rand, z) => {
   };
 };
 
+let edit = n =>
+  switch (n mod 5) {
+  | 0 => Test_RoundtripFuzz.label_edit(n / 5)
+  | 1 => [
+      Action.Select(Resize(Local(Left, ByToken))),
+      Paste(n mod 2 == 0 ? "true" : "1"),
+    ]
+  | _ => [Test_RoundtripFuzz.wide_action_of(n / 5)]
+  };
+
+/* The quick draw uses one action group on a short source. The full
+   draw keeps all sources, including arbitrary omissions, and all steps. */
+let draw = (~root, ~short, seed, rand) => {
+  let items = Test_RoundtripFuzz.item_programs(~root);
+  let programs =
+    if (short) {
+      Array.filter(items, ~f=s => String.length(s) <= 32);
+    } else {
+      let (tokens, gone) = Test_CompletionLaw.Broken.source(~root, seed);
+      let broken = Test_CompletionLaw.Broken.text(~without=gone, tokens);
+      Array.append(items, [|broken|]);
+    };
+  let (i, left, actions) =
+    QCheck.Gen.generate1(~rand, Test_RoundtripFuzz.edits_of(programs).gen);
+  let i = !short && seed mod 4 == 0 ? Array.length(programs) - 1 : i;
+  let actions = short ? List.take(actions, 1) : actions;
+  (programs[i], left, actions);
+};
+
+let revisions = (~root, ~short, seed) => {
+  let rand = Stdlib.Random.State.make([|seed|]);
+  let (program, left, actions) = draw(~root, ~short, seed, rand);
+  let history = ref([]);
+  let observe = (_, z) => history := [z, ...history^];
+  ignore(
+    Test_RoundtripFuzz.edited(
+      ~root,
+      ~observe,
+      [|program|],
+      ~edit,
+      (0, left, actions),
+    ),
+  );
+  let moved = move_item(~root, rand, List.hd_exn(history^));
+  let history = List.map(moved @ history^, ~f=with_probe(rand));
+  let forward = List.rev(history);
+  /* Walk back and forward with a live cache. Editor undo, which drops
+     that cache, has a separate law in Test_Undo. */
+  let replay = List.tl_exn(history) @ List.tl_exn(forward);
+  (program, forward, replay);
+};
+
+module Counts = {
+  open QuickAndSlow;
+  let compared = aim("whole comparisons");
+  let forward = aim("forward steps");
+  let changed = aim("forward term changes");
+  let probes = aim("forward probe changes");
+  let kept = aim(~minimum=1, "forward term changes keeping an info");
+  let all = [compared, forward, changed, probes, kept];
+
+  /* A lower bound. Moving a definition may copy every info to give it
+     a new context, even when the analysis was kept. */
+  let transition = (a: CachedStatics.t, b: CachedStatics.t) => {
+    reach(forward);
+    if (!Id.Map.equal(Unit.equal, a.probe_ids, b.probe_ids)) {
+      reach(probes);
+    };
+    if (!exact_term(a.term, b.term)) {
+      reach(changed);
+      if (Id.Map.existsi(a.info_map, ~f=(~key, ~data) =>
+            Option.exists(Id.Map.find(b.info_map, key), ~f=phys_equal(data))
+          )) {
+        reach(kept);
+      };
+    };
+  };
+};
+
+/* Every revision, even one left unchanged by an inapplicable action,
+   agrees with reading and checking it anew. */
+let agrees_after_edits = ((short, members, seed)) => {
+  let root: Sort.t = members ? Mod : Exp;
+  let (program, forward, replay) = revisions(~root, ~short, seed);
+  let check = (previous, z) =>
+    switch (step(~root, previous, z)) {
+    | st =>
+      QuickAndSlow.reach(Counts.compared);
+      st;
+    | exception exn =>
+      QCheck.Test.fail_reportf(
+        "checking a revision, seed %d, %s\n%s",
+        seed,
+        program,
+        Exn.to_string(exn),
+      )
+    };
+  let initial = check(CachedStatics.empty, List.hd_exn(forward));
+  let last =
+    List.fold(
+      List.tl_exn(forward),
+      ~init=initial,
+      ~f=(previous, z) => {
+        let next = check(previous, z);
+        Counts.transition(previous, next);
+        next;
+      },
+    );
+  ignore(List.fold(replay, ~init=last, ~f=check));
+  true;
+};
+
+let histories = (~short) =>
+  QCheck.map(
+    ~rev=((_, members, seed)) => (members, seed),
+    ((members, seed)) => (short, members, seed),
+    QCheck.(pair(bool, int_bound(0xffffff))),
+  );
+
 let law =
   QuickAndSlow.law(
     ~quick=1,
     ~count=500,
-    "after edits, undo and redo every info agrees with a whole walk",
-    QCheck.(pair(bool, int_bound(0xffffff))),
-    ((members, seed)) => {
-      let root: Sort.t = members ? Mod : Exp;
-      let rand = Stdlib.Random.State.make([|seed|]);
-      let (tokens, gone) = Test_CompletionLaw.Broken.source(~root, seed);
-      let broken = Test_CompletionLaw.Broken.text(~without=gone, tokens);
-      let programs =
-        Array.append(Test_RoundtripFuzz.item_programs(~root), [|broken|]);
-      let (i, left, actions) =
-        QCheck.Gen.generate1(
-          ~rand,
-          Test_RoundtripFuzz.edits_of(programs).gen,
-        );
-      let i = seed mod 4 == 0 ? Array.length(programs) - 1 : i;
-      let history = ref([]);
-      let observe = (_, z) => history := [z, ...history^];
-      let edit = n =>
-        switch (n mod 5) {
-        | 0 => Test_RoundtripFuzz.label_edit(n / 5)
-        | 1 => [
-            Action.Select(Resize(Local(Left, ByToken))),
-            Paste(n mod 2 == 0 ? "true" : "1"),
-          ]
-        | _ => [Test_RoundtripFuzz.wide_action_of(n / 5)]
-        };
-      ignore(
-        Test_RoundtripFuzz.edited(
-          ~root,
-          ~observe,
-          programs,
-          ~edit,
-          (i, left, actions),
-        ),
-      );
-      let moved = move_item(~root, rand, List.hd_exn(history^));
-      let history = List.map(moved @ history^, ~f=with_probe(rand));
-      let forward = List.rev(history);
-      let states = forward @ List.tl_exn(history) @ List.tl_exn(forward);
-      ignore(
-        List.fold(states, ~init=CachedStatics.empty, ~f=(previous, z) =>
-          switch (step(~root, previous, z)) {
-          | st => st
-          | exception exn =>
-            QCheck.Test.fail_report(
-              Printf.sprintf(
-                "seed %d, %s\n%s",
-                seed,
-                programs[i],
-                Exn.to_string(exn),
-              ),
-            )
-          }
-        ),
-      );
-      true;
-    },
+    ~slow_cases=histories(~short=false),
+    ~aims=Counts.all,
+    "each edit, move and replay agrees with a fresh whole check",
+    histories(~short=true),
+    agrees_after_edits,
   );
 
 /* Which of two declarations a path starts at is a matter of their order,
