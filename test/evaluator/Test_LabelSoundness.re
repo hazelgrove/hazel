@@ -2295,6 +2295,30 @@ let labels_once = (n: int): Gen.t(list(string)) =>
     Gen.shuffle_list(["", "", "", "", "x=", "y=", "z="]),
   );
 
+/* A let asks for a label left open by the type of its value. The
+   value may have that label in the same place, elsewhere or nowhere. */
+let open_let = {
+  let* n = Gen.int_range(2, 4);
+  let* labels = labels_once(n);
+  let value =
+    written(List.mapi(labels, ~f=(i, l) => (l, Int.to_string(i))));
+  let* ty = pick(["?", written(List.init(n, ~f=_ => ("", "?")))]);
+  let* name = pick(["x=", "y=", "z="]);
+  let* ps =
+    Gen.shuffle_list([
+      (name, "v : Int"),
+      ...List.init(n - 1, ~f=_ => ("", "_")),
+    ]);
+  Gen.return(
+    Printf.sprintf(
+      "let t : %s = %s in let %s = t in v",
+      ty,
+      value,
+      written(ps),
+    ),
+  );
+};
+
 /* And with y repeated, written `@y=`. x twice would be a repeated label too, and
    not written as one. */
 let labels_repeated = (n: int): Gen.t(list(string)) => {
@@ -4508,5 +4532,13 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ law(
+      "A let demands labels left open by its value's type",
+      ~count=40,
+      ~enough=40,
+      ~print=Fn.id,
+      open_let,
+      soundness,
+    ),
 );
