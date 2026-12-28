@@ -331,15 +331,18 @@ let mutual_test = () => {
   /* With one function left at ?, even the flat binder incurs casts. */
   let (_, flat) = work(~binder="(e : Int -> Bool, o : ?)", ());
   let (_, nested) = work(~binder="((e : Int -> Bool), o) : (?, ?)", ());
+  /* The name is unpacked from the type of the whole by its own at each call, as
+     by a let: 7,846 vs 7,042, where 7,246 was with both types in the body. */
   within_budget(
     "nodes: mutual recursion, a type inside another",
     ~what=Nodes,
-    ~budget=flat * 11 / 10,
+    ~budget=flat * 12 / 10,
     nested,
   );
-  /* The functions are checked against the outer ?s. Unrolling the fixpoint
-     casts them to the inner types each time. Count the extra nodes over the
-     same functions checked against those types directly (8,452 vs 4,244). */
+  /* The functions are checked against the outer ?s, and each call casts the
+     one that it takes from the fixpoint to its inner type. Count the extra nodes
+     over the same functions checked against those types directly (9,653 vs
+     4,243; 8,452 where each unrolling cast both). */
   let (_, flat) = work(~binder="(e : Int -> Bool, o : Int -> Bool)", ());
   let (_, nested) =
     work(~binder="((e : Int -> Bool), (o : Int -> Bool)) : (?, ?)", ());
@@ -352,32 +355,35 @@ let mutual_test = () => {
   within_budget(
     "extra nodes: both functions inside (?, ?)",
     ~what=Nodes,
-    ~budget=4_630,
+    ~budget=5_900,
     nested - flat,
   );
 };
 
-/* The same cost without a tuple to unpack (4,629 vs 2,630). */
+/* The same cost without a tuple to unpack: each call casts the fixpoint to the
+   inner type by a `let` (6,232 nodes vs 2,630, and 25,727 steps vs 18,532). When
+   the body was cast to it instead, it was 4,629 nodes and 21,127 steps. */
 let single_recursion_test = () => {
-  let nodes = binder => {
+  let work = binder => {
     let program =
       Printf.sprintf(
         "let %s = fun n -> if n == 0 then 0 else f(n - 1) in f(200)",
         binder,
       );
-    let (result, _, _, nodes) = work_and_nodes(parse_exp(program));
+    let (result, _, steps, nodes) = work_and_nodes(parse_exp(program));
     check(dhexp_typ, binder, parse_exp("0"), result);
-    nodes;
+    (steps, nodes);
   };
-  let flat = nodes("f : Int -> Int");
-  let nested = nodes("(f : Int -> Int) : ?");
+  let (_, flat) = work("f : Int -> Int");
+  let (steps, nested) = work("(f : Int -> Int) : ?");
   within_budget("nodes: single recursion", ~what=Nodes, ~budget=2_900, flat);
   within_budget(
     "extra nodes: one function inside ?",
     ~what=Nodes,
-    ~budget=2_200,
+    ~budget=3_950,
     nested - flat,
   );
+  within_budget("single recursion, inside ?", ~budget=27_000, steps);
 };
 
 /* A list of a sum type that grows by a constructor at each call, through a typed
@@ -962,11 +968,11 @@ let beside = (d, word: string, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t => {
   Option.value_exn(Move.jump_to_side_of_id(d, z, id));
 };
 
-/* A key in the middle of 900 definitions, a line each. A letter or a digit is no
-   delimiter that a form could own, so nothing is looked for; a delimiter is
-   looked for in the definition around it, and beside it, once over the 900
-   definitions but not into them, only while that is unfinished. It costs the same with an unfinished form far away, as there usually
-   is while one works. */
+/* A key in the middle of 900 definitions, a line each. Inside a name or a number
+   nothing is looked for. After any other key the whole text is read, for what is
+   finished to be exactly its program (Reassociate.go): three looks at each of its
+   10,000 tokens, or one if it is unfinished. That is about a tenth of what such a
+   key takes anyway, for the terms and the statics. */
 let middle_key_test = () => {
   let lines = n =>
     parts(~sep="\n", n, i => "let x" ++ i ++ " = f(1, (2 + 3)) in") ++ "\n";
@@ -984,17 +990,17 @@ let middle_key_test = () => {
     [
       ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
       ("a digit", 0, Right, "6", [], typed("5")),
-      ("an operator", 4, Right, "6", [], typed("+")),
-      ("a delimiter deleted", 929, Right, "8", [], [delete]),
+      ("an operator", 30610, Right, "6", [], typed("+")),
+      ("a delimiter deleted", 11000, Right, "8", [], [delete]),
       (
         "a delimiter typed, that finishes the item",
-        16,
+        30610,
         Right,
         "8",
         [delete],
         typed(")"),
       ),
-      ("a delimiter typed, that does not", 926, Left, "6", [], typed("(")),
+      ("a delimiter typed, that does not", 11000, Left, "6", [], typed("(")),
     ],
     ~f=((name, budget, d, word, before, keys)) => {
       let count = z =>
@@ -1006,7 +1012,6 @@ let middle_key_test = () => {
       let there = count(finished);
       let far = count(unfinished);
       within_budget(name, ~what=Searched, ~budget, there);
-      /* It is itself one of the pieces around the item. */
       check(
         bool,
         name ++ ", with an unfinished form far away: as much",
@@ -1077,9 +1082,9 @@ let pasted_tests = {
       ~budget=n => 5 * n,
       n => "let s = \"hello (\\nworld\" in " ++ lets(n) ++ " s",
     ),
-    /* A real one, which a loaded or pasted program can have */
+    /* So it does with a real one, and the string stays one (2cf2fc1f97). */
     pasted(
-      "a string over a linebreak",
+      "a string over two lines",
       ~budget=n => 5 * n,
       n => "let s = \"hello (\nworld\" in " ++ lets(n) ++ " s",
     ),

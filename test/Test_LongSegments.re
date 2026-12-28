@@ -249,6 +249,42 @@ let tests = (
         Alcotest.(check(bool))("read again", true, read_again);
       },
     ),
+    safe(
+      "read a whole text after an edit",
+      on_each(
+        [
+          words,
+          lazy(
+            repeat(() => [tile([","]), tile(["-"])]) |> List.drop(_, 1)
+          ),
+          lazy(
+            repeat(() =>
+              [
+                Piece.mk_tile(
+                  Form.classify_label(Exp, ["let", "=", "in"]),
+                  [
+                    [space(), tile(~sort=Pat, ["a"]), space()],
+                    [space(), tile(["1"]), space()],
+                  ],
+                ),
+                space(),
+              ]
+            )
+            @ [tile(["a"])]
+          ),
+          unfinished,
+        ],
+        seg => {
+          ignore(Reassociate.read(~root=Exp, seg));
+          Reassociate.go(
+            ~was=seg @ [tile(["+"])],
+            ~join=true,
+            ~root=Exp,
+            Zipper.unzip(seg),
+          );
+        },
+      ),
+    ),
     safe("triples of a long chain", () =>
       ignore(
         Util.Aba.aba_triples(
