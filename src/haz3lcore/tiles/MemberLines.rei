@@ -34,6 +34,7 @@ let partition_segment:
   (
     ~use_indent_heuristic: bool=?,
     ~absorb_empty_lines: bool=?,
+    ~keep_trailing_lb: bool=?,
     ~line: option(int)=?,
     Segment.t
   ) =>

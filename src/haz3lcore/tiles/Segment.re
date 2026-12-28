@@ -2117,12 +2117,13 @@ let take_back = (~sort, seg: t): t => {
         )
       }
     );
-  if (List.contains_dup(incomplete, ~compare=(a: Tile.t, b: Tile.t) =>
-        Id.compare(a.id, b.id)
-      )) {
+  if (taken
+      || List.contains_dup(incomplete, ~compare=(a: Tile.t, b: Tile.t) =>
+           Id.compare(a.id, b.id)
+         )) {
     reassemble(seg') |> remold(_, sort);
   } else {
-    taken ? reassemble(seg') : seg;
+    seg;
   };
 };
 
@@ -2585,7 +2586,8 @@ let root_sort = (root: Sort.t): Sort.t => Sort.equal(root, Mod) ? Mod : Exp;
 let is_in_tile = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) =>
-    Tile.ends_with_in(t)
+    Tile.arity(t) > 1
+    && Tile.ends_with_in(t)
     && List.mem(t.shards, List.length(Tile.label(t)) - 1, ~equal=Int.equal)
     && (
       switch (Tile.shapes(t)) {

@@ -241,6 +241,7 @@ let partition_segment =
     (
       ~use_indent_heuristic=true,
       ~absorb_empty_lines=false,
+      ~keep_trailing_lb=false,
       ~line: option(int)=None,
       seg: Segment.t,
     )
@@ -315,9 +316,14 @@ let partition_segment =
         );
       }
 
-    /* Heuristic 2: relative indent */
+    /* Heuristic 2: relative indent. When [keep_trailing_lb] is set (a unit
+       cut before another), a lone trailing linebreak at [rest = []] was kept
+       here by the enclosing partition (e.g. a blank line's first break). */
     | [Secondary(w), ...rest]
-        when use_indent_heuristic && Secondary.is_linebreak(w) =>
+        when
+          use_indent_heuristic
+          && Secondary.is_linebreak(w)
+          && (!keep_trailing_lb || !List.is_empty(rest)) =>
       let spaces_after = count_leading_spaces(rest);
       switch (incomplete_indent) {
       | Some(inc_ind)

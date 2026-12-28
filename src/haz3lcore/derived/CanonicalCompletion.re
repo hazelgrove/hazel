@@ -1251,6 +1251,29 @@ let member_semi = (~sort: Sort.t, after: Piece.t): Piece.t =>
     children: [],
   });
 
+/* does [seg] end in an `in` without its body? */
+let ends_open = (seg: Segment.t): bool =>
+  switch (
+    List.find(List.rev(seg), ~f=p =>
+      !Piece.is_secondary(p) && !Piece.is_grout(p)
+    )
+  ) {
+  | Some(p) => Segment.is_in_tile(p)
+  | None => false
+  };
+
+/* Does an unfinished partition before [next] hand [next] to a trailing `in`
+   as its Exp body instead of ending a member there? */
+let takes_in_body =
+    (~next: follows, seg: Segment.t, incomplete: list(Tile.t)): bool =>
+  !is_member_head(next.head)
+  && (
+    ends_open(seg)
+    || List.exists(incomplete, ~f=t =>
+         Tile.ends_with_in(t) && !Tile.has_end(Right, t)
+       )
+  );
+
 /* [seg] ended with its member's `;`, after its last content (before
    trailing trivia), unless a `;` ends it already, or an open `in` that
    [next] fills */
@@ -1613,6 +1636,21 @@ let place_trailing_shards =
     } else {
       j;
     };
+  /* Same-line trailing spaces, comments and junction grout: a multiline form
+     keeps its closer after a trailing linebreak, never after a comment or
+     stray spaces on the line above. */
+  let rec back_over_inline = (seg, j, floor) =>
+    if (j > floor) {
+      switch (List.nth(seg, j - 1)) {
+      | Some(Piece.Secondary(w)) when !Secondary.is_linebreak(w) =>
+        back_over_inline(seg, j - 1, floor)
+      | Some(Piece.Grout({ shape: Concave, _ })) =>
+        back_over_inline(seg, j - 1, floor)
+      | _ => j
+      };
+    } else {
+      j;
+    };
   /* A NAKED rule tile at placement level marks broken case
      structure (healthy rules live inside their case tile's child).
      Rules wall off placement for any shard whose slot isn't
@@ -1910,10 +1948,13 @@ let place_trailing_shards =
                   /* plain append glues over trailing secondaries and
                      debris: a single-line form's closer must not land
                      after a trailing linebreak (alone on the next or
-                     blank line) when its content ends here */
-                  let backed =
-                    !multiline && glue < List.length(seg)
-                      ? Some(glue) : None;
+                     blank line) when its content ends here; a multiline
+                     form still backs over same-line spaces and comments */
+                  let stop =
+                    multiline
+                      ? back_over_inline(seg, List.length(seg), cursor)
+                      : glue;
+                  let backed = stop < List.length(seg) ? Some(stop) : None;
                   switch (
                     switch (hole_min_stop) {
                     | Some(_) as s => s
@@ -2074,18 +2115,19 @@ let rec complete_segment =
         && !has_bare_rule(~sort, seg)) {
       ([], []);
     } else {
-      let parts = partition_segment(~use_indent_heuristic, ~line, seg);
+      let parts =
+        partition_segment(
+          ~use_indent_heuristic,
+          ~keep_trailing_lb=Option.is_some(follows),
+          ~line,
+          seg,
+        );
       (parts, member_ends(~line, ~sort, ~follows, seg, parts));
     };
   let bounds = bounds(~follows);
-  /* boundary sanitation only matters once a split actually happened */
-  let partitioned =
+  let sanitize = subseg =>
     List.length(partitioned) <= 1 && Option.is_none(follows)
-      ? partitioned
-      : partitioned
-        |> List.map(~f=((subseg, inc)) =>
-             (drop_dangling_grout(subseg), inc)
-           );
+      ? subseg : drop_dangling_grout(subseg);
 
   /* Orphaned rule chains: per-partition case/end wrap spans (Exp/Any
      sort only; drv has its own rule forms) */
@@ -2127,10 +2169,21 @@ let rec complete_segment =
            subseg,
            incomplete,
            has_incomplete_case || Option.is_some(only_tile)
-             ? [] : wraps_of(subseg),
+             ? [] : wraps_of(sanitize(subseg)),
          );
        });
 
+  /* Complete only the first partition that still has work on this pass so
+     earlier open forms finish and settle the sort of later partitions before
+     any tile in a later partition is completed. */
+  let active =
+    List.findi(partitioned, ~f=(_, (_, inc, wraps)) =>
+      switch (only_tile) {
+      | Some(id) => List.exists(inc, ~f=(t: Tile.t) => Id.equal(t.id, id))
+      | None => !List.is_empty(inc) || !List.is_empty(wraps)
+      }
+    )
+    |> Option.map(~f=fst);
   let all_incomplete =
     List.concat_map(~f=((_, inc, _)) => inc, partitioned);
   /* fully synthetic tiles: case/end wraps, member `;`s */
@@ -2140,10 +2193,12 @@ let rec complete_segment =
     prefixes: [],
   };
   let wrap_records =
-    partitioned
-    |> List.concat_map(~f=((_, _, wraps)) =>
-         wraps |> List.map(~f=((_, _, id)) => synthetic(id))
-       );
+    switch (active) {
+    | None => []
+    | Some(ai) =>
+      let (_, _, wraps) = List.nth_exn(partitioned, ai);
+      wraps |> List.map(~f=((_, _, id)) => synthetic(id));
+    };
 
   /* once its tiles are complete, a member whose open slot meets a member
      head gets its `;` (materialize_one leaves other members as typed) */
@@ -2158,7 +2213,7 @@ let rec complete_segment =
         List.map(~f=synthetic, semis),
       )
     };
-  if (List.length(all_incomplete) == 0 && List.is_empty(wrap_records)) {
+  if (Option.is_none(active)) {
     /* No structural changes — but still regrout: edits can leave
        stray grout (glom ( onto an orphan )) and Segment.skel
        silently drops pieces on shape-invalid segments. Children have
@@ -2232,175 +2287,201 @@ let rec complete_segment =
            }
          )
       |> Option.map(~f=((_, _, t)) => t);
-    /* per partition: ONE tile (or the wraps) per pass; remaining
-     * tiles complete in later passes against the materialized result */
-    let completed_parts =
-      partitioned
-      |> List.mapi(~f=(pi, (subseg, incomplete, wraps)) => {
-           let content_follows =
-             Option.is_some(follows)
-             || List.filteri(~f=(qi, _) => qi > pi, partitioned)
-             |> List.exists(~f=((sg, _, _)) => has_content(sg));
-           let chosen =
-             switch (only_tile) {
-             | Some(id) =>
-               incomplete
-               |> List.filter(~f=(t: Tile.t) => Id.equal(t.id, id))
-             | None =>
-               !List.is_empty(wraps)
-                 ? [] : choose(subseg, incomplete) |> Option.to_list
-             };
-           let chosen_id =
-             switch (chosen) {
-             | [t] => Some(t.id)
-             | _ => None
-             };
-           let wrap_ins =
-             wraps
-             |> List.concat_map(~f=((l_idx, r_idx, wrap_id)) =>
-                  switch (List.nth(subseg, l_idx), List.nth(subseg, r_idx)) {
-                  | (Some(lp), Some(rp)) => [
-                      {
-                        adjacent_id: Piece.id(lp),
-                        side: Direction.Left,
-                        delimiters: [
-                          {
-                            text: "case",
-                            leading_hole: false,
-                            trailing_hole: None,
-                            typed_len: None,
-                            of_shard: Some((wrap_id, 0)),
-                          },
-                        ],
-                      },
-                      {
-                        adjacent_id: Piece.id(rp),
-                        side: Direction.Right,
-                        delimiters: [
-                          {
-                            text: "end",
-                            leading_hole: false,
-                            trailing_hole: None,
-                            typed_len: None,
-                            of_shard: Some((wrap_id, 1)),
-                          },
-                        ],
-                      },
-                    ]
-                  | _ => []
-                  }
-                );
-           let static_ins =
-             (
-               Option.is_none(chosen_id)
-                 ? []
-                 : leading_insertions(
-                     ~sort,
-                     ~only=chosen_id,
-                     subseg,
-                     incomplete,
-                   )
-             )
-             @ middle_insertions(chosen)
-             @ wrap_ins;
-           /* aggregate-append viz anchor: the partition's last piece (the
-              trailing linebreak for blank-line partitions) */
-           let aggregate_anchor = List.last(subseg);
-           let wrap_inserts =
-             wraps
-             |> List.concat_map(~f=((l_idx, r_idx, id)) => {
-                  let (l, r) = case_wrap_shards(id);
-                  [(l_idx, l), (r_idx + 1, r)];
-                });
-           let subseg = splice_at_indices(subseg, wrap_inserts);
-           /* interior gaps are filled in place before shard insertion */
-           let subseg =
-             subseg
-             |> List.map(~f=(pc: Piece.t) =>
-                  switch (pc) {
-                  | Tile(t)
-                      when
-                        !Tile.is_complete(t)
-                        && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
-                    Piece.Tile(complete_middle_shards(t))
-                  | pc => pc
-                  }
-                );
-           let (subseg, opener_abs) =
-             Option.is_none(chosen_id)
-               ? (subseg, [])
-               : insert_openers(~sort, ~only=chosen_id, subseg, incomplete);
-           let ending = List.nth_exn(ends, pi);
-           let (subseg, trail_ins, abs) =
-             place_trailing_shards(
-               ~sort,
-               ~ends_member=Option.is_some(ending),
-               ~aggregate_anchor,
-               ~content_follows,
-               ~line,
-               subseg,
-               chosen,
+    /* Only the active (first damaged) partition runs on this pass.
+       When it ends a member and more partitions follow, complete it alone
+       within its member boundary so an open form inside it cannot swallow
+       later members on a subsequent pass. */
+    let active_idx = Option.value_exn(active);
+    let (active_subseg, active_inc, active_wraps) =
+      List.nth_exn(partitioned, active_idx);
+    let active_ending = List.nth_exn(ends, active_idx);
+    let isolate_member =
+      Option.is_none(only_tile)
+      && List.length(partitioned) > 1
+      && (
+        switch (active_ending) {
+        | Some(next) => !takes_in_body(~next, active_subseg, active_inc)
+        | None => false
+        }
+      );
+    let (seg_with_shards, shard_records, insertions) =
+      if (isolate_member) {
+        let part_line =
+          List.take(partitioned, active_idx)
+          |> List.fold_left(~init=line, ~f=(l, (sg, _, _)) =>
+               MemberLines.line_after(~line=l, sg)
              );
-           /* Keep this line separate while the two sides finish. */
-           let (subseg, semis) =
-             switch (chosen, ending) {
-             | ([_], Some(next)) => seal(~sort, ~next, subseg)
-             | _ => (subseg, [])
-             };
-           (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen, semis);
-         });
-    let insertions =
-      List.concat_map(~f=((_, ins, _, _, _)) => ins, completed_parts);
-    let seg_with_shards =
-      List.concat_map(~f=((sg, _, _, _, _)) => sg, completed_parts);
-    let chosen_all =
-      List.concat_map(~f=((_, _, _, ch, _)) => ch, completed_parts);
-    let shard_records =
-      List.map(
-        ~f=
-          (t: Tile.t) =>
-            {
-              tile_id: t.id,
-              original_shards: t.shards,
-              prefixes: [],
-            },
-        chosen_all,
-      )
-      @ wrap_records
-      @ List.map(
-          ~f=synthetic,
-          List.concat_map(
-            ~f=((_, _, _, _, semis)) => semis,
-            completed_parts,
-          ),
-        );
-    /* Prefix absorptions: trailing witnesses from placement, middle
-       witnesses re-derived from the (pure, deterministic) split plan */
-    let absorbed =
-      List.concat_map(~f=((_, _, ab, _, _)) => ab, completed_parts)
-      @ List.filter_map(
-          ~f=
-            (t: Tile.t) =>
-              switch (middle_split_plan(t)) {
-              | Some((_, _, _, Some(sp))) => Some((t.id, sp))
-              | _ => None
-              },
-          chosen_all,
-        );
-    let shard_records =
-      shard_records
-      |> List.map(~f=(r: shard_record) =>
-           {
-             ...r,
-             prefixes:
-               List.filter_map(
-                 ~f=
-                   ((tid, sp)) =>
-                     Id.equal(tid, r.tile_id) ? Some(sp) : None,
-                 absorbed,
-               ),
-           }
-         );
+        let sub_res =
+          complete_segment_deep(
+            ~use_indent_heuristic,
+            ~follows=active_ending,
+            ~line=part_line,
+            ~cut=true,
+            ~sort,
+            active_subseg,
+          );
+        let seg_with_shards =
+          partitioned
+          |> List.mapi(~f=(pi, (sg, _, _)) =>
+               pi == active_idx ? sub_res.completed_seg : sg
+             )
+          |> List.concat;
+        (seg_with_shards, sub_res.shard_records, sub_res.insertions);
+      } else {
+        let subseg = sanitize(active_subseg);
+        let content_follows =
+          Option.is_some(follows)
+          || List.filteri(~f=(qi, _) => qi > active_idx, partitioned)
+          |> List.exists(~f=((sg, _, _)) => has_content(sg));
+        let chosen =
+          switch (only_tile) {
+          | Some(id) =>
+            active_inc |> List.filter(~f=(t: Tile.t) => Id.equal(t.id, id))
+          | None =>
+            !List.is_empty(active_wraps)
+              ? [] : choose(subseg, active_inc) |> Option.to_list
+          };
+        let chosen_id =
+          switch (chosen) {
+          | [t] => Some(t.id)
+          | _ => None
+          };
+        let wrap_ins =
+          active_wraps
+          |> List.concat_map(~f=((l_idx, r_idx, wrap_id)) =>
+               switch (List.nth(subseg, l_idx), List.nth(subseg, r_idx)) {
+               | (Some(lp), Some(rp)) => [
+                   {
+                     adjacent_id: Piece.id(lp),
+                     side: Direction.Left,
+                     delimiters: [
+                       {
+                         text: "case",
+                         leading_hole: false,
+                         trailing_hole: None,
+                         typed_len: None,
+                         of_shard: Some((wrap_id, 0)),
+                       },
+                     ],
+                   },
+                   {
+                     adjacent_id: Piece.id(rp),
+                     side: Direction.Right,
+                     delimiters: [
+                       {
+                         text: "end",
+                         leading_hole: false,
+                         trailing_hole: None,
+                         typed_len: None,
+                         of_shard: Some((wrap_id, 1)),
+                       },
+                     ],
+                   },
+                 ]
+               | _ => []
+               }
+             );
+        let static_ins =
+          (
+            Option.is_none(chosen_id)
+              ? []
+              : leading_insertions(
+                  ~sort,
+                  ~only=chosen_id,
+                  subseg,
+                  active_inc,
+                )
+          )
+          @ middle_insertions(chosen)
+          @ wrap_ins;
+        /* aggregate-append viz anchor: the partition's last piece (the
+           trailing linebreak for blank-line partitions) */
+        let aggregate_anchor = List.last(subseg);
+        let wrap_inserts =
+          active_wraps
+          |> List.concat_map(~f=((l_idx, r_idx, id)) => {
+               let (l, r) = case_wrap_shards(id);
+               [(l_idx, l), (r_idx + 1, r)];
+             });
+        let subseg = splice_at_indices(subseg, wrap_inserts);
+        /* interior gaps are filled in place before shard insertion */
+        let subseg =
+          subseg
+          |> List.map(~f=(pc: Piece.t) =>
+               switch (pc) {
+               | Tile(t)
+                   when
+                     !Tile.is_complete(t)
+                     && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
+                 Piece.Tile(complete_middle_shards(t))
+               | pc => pc
+               }
+             );
+        let (subseg, opener_abs) =
+          Option.is_none(chosen_id)
+            ? (subseg, [])
+            : insert_openers(~sort, ~only=chosen_id, subseg, active_inc);
+        let (subseg, trail_ins, abs) =
+          place_trailing_shards(
+            ~sort,
+            ~ends_member=Option.is_some(active_ending),
+            ~aggregate_anchor,
+            ~content_follows,
+            ~line,
+            subseg,
+            chosen,
+          );
+        /* Keep this line separate while the two sides finish. */
+        let (subseg, semis) =
+          switch (chosen, active_ending) {
+          | ([_], Some(next)) => seal(~sort, ~next, subseg)
+          | _ => (subseg, [])
+          };
+        let seg_with_shards =
+          partitioned
+          |> List.mapi(~f=(pi, (sg, _, _)) => pi == active_idx ? subseg : sg)
+          |> List.concat;
+        let absorbed =
+          opener_abs
+          @ abs
+          @ List.filter_map(
+              ~f=
+                (t: Tile.t) =>
+                  switch (middle_split_plan(t)) {
+                  | Some((_, _, _, Some(sp))) => Some((t.id, sp))
+                  | _ => None
+                  },
+              chosen,
+            );
+        let shard_records =
+          (
+            List.map(
+              ~f=
+                (t: Tile.t) =>
+                  {
+                    tile_id: t.id,
+                    original_shards: t.shards,
+                    prefixes: [],
+                  },
+              chosen,
+            )
+            @ wrap_records
+            @ List.map(~f=synthetic, semis)
+          )
+          |> List.map(~f=(r: shard_record) =>
+               {
+                 ...r,
+                 prefixes:
+                   List.filter_map(
+                     ~f=
+                       ((tid, sp)) =>
+                         Id.equal(tid, r.tile_id) ? Some(sp) : None,
+                     absorbed,
+                   ),
+               }
+             );
+        (seg_with_shards, shard_records, trail_ins @ static_ins);
+      };
 
     /* Regrout to make the segment well-formed for reassemble */
     let regrouted = seg_with_shards |> Segment.regrout(bounds, _);
@@ -2438,11 +2519,20 @@ let rec complete_segment =
       !List.is_empty(all_incomplete)
       && List.is_empty(remaining)
       && has_open_end(~sort, ~follows, completed_seg);
+    let closed_any =
+      List.exists(shard_records, ~f=(r: shard_record) =>
+        !List.is_empty(r.original_shards)
+        && !
+             List.exists(remaining, ~f=(t: Tile.t) =>
+               Id.equal(t.id, r.tile_id)
+             )
+      );
     if (Option.is_none(only_tile)
         && (
           !List.is_empty(remaining)
           && (
             List.length(remaining) < List.length(Lazy.force(was_incomplete))
+            || closed_any
             || !List.is_empty(wrap_records)
           )
           || exposed
@@ -3193,17 +3283,6 @@ let opener_reach = (~sort, above: list(Segment.t), seg: Segment.t): int => {
   };
 };
 
-/* does [seg] end in an `in` without its body? */
-let ends_open = (seg: Segment.t): bool =>
-  switch (
-    List.find(List.rev(seg), ~f=p =>
-      !Piece.is_secondary(p) && !Piece.is_grout(p)
-    )
-  ) {
-  | Some(p) => Segment.is_in_tile(p)
-  | None => false
-  };
-
 /* An unfinished form can depend on the indentation and gaps in
    earlier links of a let chain. An open slot alone only needs the
    piece on its left and the next head. */
@@ -3331,16 +3410,27 @@ let units_of =
           [seg, ...above];
         },
       );
-    /* the first of [seg]'s rules has no `case` before it */
-    let rec bare_rule = (seg: Segment.t) =>
-      switch (seg) {
-      | [Tile(t), ..._]
-          when
-            Tile.is_case(t) && Tile.has_end(Left, t) && !Tile.is_complete(t) =>
-        false
-      | [p, ...seg] => has_bare_rule(~sort, [p]) || bare_rule(seg)
-      | [] => false
-      };
+    /* A rule in [seg] has no open `case` before it, or an open `case` before
+       it closes early at a witness token, leaving a rule behind. */
+    let bare_rule = (seg: Segment.t) => {
+      let rec go = (pos, ps: Segment.t) =>
+        switch (ps) {
+        | [Tile(t), ..._]
+            when
+              Tile.is_case(t)
+              && Tile.has_end(Left, t)
+              && !Tile.is_complete(t) =>
+          switch (find_trailing_site(~sort, seg, ~cursor=pos + 1, t, 1)) {
+          | Some(TrailWitness(w)) =>
+            has_bare_rule(~sort, List.drop(seg, w + 1))
+          | Some(TrailJunction(_))
+          | None => false
+          }
+        | [p, ...rest] => has_bare_rule(~sort, [p]) || go(pos + 1, rest)
+        | [] => false
+        };
+      go(0, seg);
+    };
     let damaged = (seg: Segment.t) =>
       has_bare_rule(~sort, seg)
       || !List.is_empty(Segment.incomplete_tiles(seg));
@@ -3430,16 +3520,7 @@ let units_of =
               /* an `in` added at a member's end takes the next line as its
                  body, unless that starts a member (seal) */
               | Some(next) =>
-                let open_tiles = Segment.incomplete_tiles(seg);
-                /* Only one tile closes in each part on a pass. While
-                   another stays open it can still mold a bracket in
-                   the next unfinished member, even across the new ;. */
-                List.length(open_tiles) > 1
-                && damaged(us[j + 1])
-                || !is_member_head(next.head)
-                && List.exists(open_tiles, ~f=t =>
-                     Tile.ends_with_in(t) && !Tile.has_end(Right, t)
-                   );
+                takes_in_body(~next, seg, Segment.incomplete_tiles(seg))
               | None => goes_on(us[j + 1])
               }
             )) {
@@ -3556,32 +3637,23 @@ and complete_members =
    ends the members whose slots are left open: an operator before a member may
    first be read as one there */
 and complete_opened =
-    (~line, ~sort, ~follows, item: Segment.t): completion_result =>
-  if (List.is_empty(Segment.incomplete_tiles_deep(item))) {
-    remolded_item(~sort, ~follows, item)
-    |> Option.value(~default=item)
+    (~line, ~sort, ~follows, item: Segment.t): completion_result => {
+  let remolded = remolded_item(~sort, ~follows, item);
+  let r =
+    Option.value(remolded, ~default=item)
     |> complete_item(~line, ~sort, ~follows);
-  } else {
-    let r = complete_item(~line, ~sort, ~follows, item);
-    switch (remolded(~sort, ~follows, r.completed_seg)) {
-    | None => r
-    | Some(seg) =>
-      let ended = complete_item_uncached(~line, ~sort, ~follows, seg);
-      let shard_records = r.shard_records @ ended.shard_records;
-      {
-        completed_seg: ended.completed_seg,
-        shard_records,
-        insertions:
-          List.is_empty(ended.shard_records)
-            ? r.insertions
-            : derive_insertions(
-                ~original=item,
-                ~records=shard_records,
-                ended.completed_seg,
-              ),
-      };
+  switch (remolded) {
+  | None => r
+  | Some(_) =>
+    let orig_ids = originals(item);
+    {
+      ...r,
+      completed_seg: restore_pieces(orig_ids, r.completed_seg),
+      insertions:
+        insertions_from(~orig_ids, ~records=r.shard_records, r.completed_seg),
     };
-  }
+  };
+}
 
 /* a level's slices completed one by one, each with what follows it. New grout
    at a slice's end is one too many where the next slice starts with its own.
