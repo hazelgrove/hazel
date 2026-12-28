@@ -2,7 +2,7 @@
 
 ## For the maintainer
 
-1. **The action type disappears from the two random laws.** In `Div([OnClick(1), OnInput(fun s -> s)], [])` the click sends an integer and input sends a string. Both handlers are exactly what the generator builds. It asks only whether a CSS selector finds a mark. Give the whole tree one action type, have Hazel check it, then change just the action type and require the mismatch where the action is made. Check the message on firing too.
+1. **The action type disappears from the two random laws.** In `Div([OnClick(1), OnInput(fun s -> s)], [])` the click sends an integer and input sends a string. At seed 42, 166 of the 300 random views failed when read as Html(Int), the generator’s chosen action. 126 mixed action families. It asks only whether a CSS selector finds a mark. Give the whole tree one action type, have Hazel check it, then change just the action type and require the mismatch where the action is made. Check the message on firing too.
 2. **What the option says and what the browser shows are different questions.** Compare `Select([Value("b")], [Option([], "a"), Option([], "b")])` with the same view using `Node("select", ...)`. Only the first path tells the options which one to pick. The tests never mount either tree. The redraw helper calls a hook itself on an object containing one boolean. It cannot establish what happens when the browser inserts the options.
 3. **“Every value” is false as written.** `Node("math", [], []) : Html(())` deliberately draws the error marker. Conversely `Div([Class("hazel-dom-error")], [])` is a real div that the law can mistake for a hole. `Create("", "x")` draws nothing. Give every input an expected outcome, including the precise mark or omission. A raw tag or attribute name is still just a String.
 4. **The event table can lose a modifier or a captured variable without changing any expected output.** Ctrl and Alt are both down, Shift and Meta both up. No table row needs a binding from outside the function. Compare independently varied fields and apply the returned function to a second argument.
@@ -43,7 +43,7 @@ I counted the following fixed cases by reading the tables in `test/Test_HazelDOM
 | 916–1096 | 7 | Bad model, JS input, slider shape, face counts, two mouth endpoints, slider update and click. The last two observe bubbling. |
 | 1098–1234 | 6 + 6 | Five wrappers plus nesting, and six fake key events. |
 
-The name tests and shape tests overlap on constructor membership. The selector walk and actual namespace observations overlap on SVG paths. The plain click row and the bubbling row both check dispatch, only the latter checks propagation. The two hole-result tests overlap, only one distinguishes the reason. The fixed newline object repeats the random round trip with extra backslashes. Keep independent answers where they differ.
+The name tests and shape tests overlap on constructor membership. The namespace walk and actual namespace observations overlap on SVG paths. The plain click row and the bubbling row both check dispatch, only the latter checks propagation. The two hole-result tests overlap, only one distinguishes the reason. The fixed newline object repeats the random round trip with extra backslashes. Keep independent answers where they differ.
 
 I also read the 10 direct JSON conversions and one added fixed round trip, and the two new projector rows. The old negative-model row already fires both controls through SetSyntax. It keeps only the last edit. The new Compute row counts edits. The fake box and projector keyboard rows do not type Z or perform undo. The unchanged `Test_CtxIndex.re:589–599` uses `module Attr` but ends with `Some(concat)`. It compares lookup to a scan in the same contexts. It never asks whether a view still accepts just the right actions. The general program generator (`test/Programs.re:25–49,370`) has a recursive family of its own, with no Html event semantics.
 
@@ -62,6 +62,83 @@ There is no assume, counterexample whitelist or pass on a failed precondition in
 
 Read at `Test_HazelDOM.re:1255–1389`, lists draw 0–3 entries at three levels then stop, standalone attribute lists within payloads draw 1–3, integers 0–9, booleans only true, strings only a, b1 and svg. All action variables become 1. Every arrow becomes identity. Type application discards its argument. The generator follows the production sum, so if the declared type itself is wrong it can manufacture precisely that mistake. The JSON prefix has length 0–16 from four characters, always the same two-entry object. No parser, file or text projector participates.
 
+## What actually came out
+
+I instrumented the same predicates temporarily, with all mutations off, seed 42. I printed the generated terms with `QCheck_Util.show_core_exp`, reparsed with `AtOnce`, appended the relevant `(Int)` ascription and counted programs with any mark using `statics_unchecked` and `errors`. I counted constructor occurrences in the printed programs. I counted handler result families from their literal bodies and payloads, separating Int, String, KeyEvent, MouseEvent and the coordinate pair. These observations did not change what passed.
+
+| Draw | Quick 100 | Slow 300 |
+|---|---:|---:|
+| HTML with marks at Html(Int) | 47 | 166 (55.3%) |
+| Trees with two or more different action families | 36 | 126 |
+| Trees with any handler / multiple handlers | 61 / 39 | 197 / 138 |
+| Trees with one element / no attributes | 43 / 14 | 117 / 43 |
+| Elements / attributes / event occurrences | 457 / 452 / 148 | 1,623 / 1,520 / 542 |
+| Largest tree / distinct root constructors | 20 / 39 | 26 / 41 |
+| Standalone Attr with marks at Attr(Int) | 20 | 60 (20%) |
+| Standalone event attributes / distinct attribute constructors | 30 / 41 | 104 / 48 |
+
+Every marked program contained an identity handler and vice versa. A shortest one was `Button([OnChange(fun x -> x)], [])`. A mixed draw was `Img([OnMouseUp(fun x -> x), OnBlur(1)])`. Some marked trees would work at a different m. A mixture would require loss of precision, for instance an unknown. Only 134 trees and 240 attributes of the 300 each were clean at the chosen Int. Even the 134 include 103 trees without handlers.
+
+There were 278 distinct printed trees and 99 distinct printed standalone attributes in the slow draws. Style and Disabled each occurred once standalone. 31 trees repeated an event constructor somewhere. Five contained both Select and Option. Of 40 Select nodes, one had Value and it had no matching option. The 46 custom tags were b1 (18), a (16), svg (12). No foreignObject, form, file input or custom option. The slow JSON row used 263 distinct prefixes, including 15 draws of the empty prefix, 230 containing backslash and 228 containing newline.
+
+I also tried 24 small programs with statics, evaluation and drawing. Both a module and a type named Attr left the two inline Button checks intact (clean at 1, marked at "bad"). A user sum `type Foo = + Text(String) in Text("else") : Foo` drew the text when passed directly to render. `constructor_of` reads a spelling and shape, never declaration identity. This questions “anything else draws as a marked hole”. Decide whether render requires a proven Html input. For arbitrary terms, check their type at entry or preserve the owner. No such check follows from the two table comparisons.
+
 ## Experiment fixed before the first run
 
 Seed 42 first, then 137 and 3447 only for survivors. I chose ten switches, including removals of earlier repairs, before running anything. They erase the Node child parameter, erase the OnChange result parameter, discard a handler closure, read Alt for Ctrl, drop the emotion update, forget file protection via Create, select duplicate matches, include script text, ignore foreignObject when descending and omit JSON key decoding. This first reading precedes all planting.
+
+## Can the laws have no exceptions?
+
+Yes. Quantify over all outcomes. Define what a malformed node, bad name, omitted flag, indeterminate action and exhausted budget must do, and compare the remainder of the same drawing or edit as usual. Keep the input. Give each failed case a reason. Test a positive neighbour so that a missing listener, an empty tree or a broken parser cannot satisfy a negative test.
+
+### Where the judge gives things away
+
+I read these conditions in the tested revision. Counts below are affected rows or branches in the run above. **None** was an explicit QCheck discard. “Too wide” concerns the test even where the behaviour is right.
+
+| Condition or test | How many | Verdict and repair |
+|---|---|---|
+| `List.is_empty(errors(...)) == false` | 8 of 16 typing rows | Too wide. Any mark anywhere, including an unbound type, earns credit. Require the intended mismatch or missing argument and a clean paired program. |
+| `TypParamAp(head, _)`, `"m" => ...1`, `Arrow(_) => ... x` | All 300 HTML and 300 attribute slow cases lack a type check | Unjustified. Identity returns the payload, so an input event can send a string to an integer update. Generate handlers returning the chosen m and have statics check the tree. |
+| `Atom(Bool) => ...true` | Zero false flags drawn in either law | Too wide. Presence for true, absence for false is right for Disabled, ReadOnly, Required, AutoFocus and BoolAttr. Checked and Selected must set false as a property too. Test both on the same initially opposite control. Fixed rows try both truth values. |
+| `~shortest=1` because `Classes([])` can draw nothing | Zero empty lists in standalone attribute payloads | Too wide. Also loses empty Style. Compare the specified empty result with an unchanged sibling. |
+| `List.is_empty(H.select(...))` | All 300 HTML slow cases | Unjustified as a general drawing test. Dropping children, actions or attributes can remove evidence. Check tag, child count, text, namespace and properties at their paths. Do not use a user class alone as a diagnostic. |
+| `leaves_a_trace` | All 300 attribute slow cases | Unjustified as evidence that the right attribute was read. Any hook, handler, class or even a marked span can pass. Compare with the bare host and the expected field, then fire handlers. |
+| `Result.ok` | 4 of 7 direct applications expect None | Too wide. A loop, invalid integer, division by zero and hole can all raise the same exception or time out. Check the budget result separately and the precise failure kind on each finite program. |
+| `Result.is_ok` | 3 of 3 function rows | Too wide. Two arbitrary values pass the positives. Any error passes the tuple failure. Apply the returned function, inspect the other tuple field and check the failure reason. |
+| `ignore_function_types`, `ignore_list_types`, ignored parens, function names, explicit unlabelling and unknown provenance | Read in `Test_Evaluator_Prelude.re:7–25`. No successful event comparison asks for a function or list message's type. | Tolerable for evaluating literal answers. Insufficient for checking m. Independently type the source and test functions by application. Constructor types and dynamic errors are compared by default. |
+| `(_, stopped)` with stopped ignored in event rows | All 16 one-handler rows, also the three text rows and offsets | Too wide for the bubbling claim. The two separate positives only guard slider input and click. Assert both effects on the same event, including failure and submit. |
+| `matches` returns a supplied answer for a hard-coded selector | 6 isolated and 1 projector row | Justified for testing routing alone. Wrong as a test of undo. No real field is queried. Mount the box, drag, press the shortcut and compare the whole source before and after undo. |
+| `BadEntry(_) => None` | Zero entries in either declared sum | Too wide for future changes. Fail on a bad declaration where the type is enumerated, even when the two filtered name lists coincide. |
+
+### What the implementation declines to draw or send
+
+Read in `HazelDOM.re`. I counted fixed examples separately from random draws. No whole example is excused by any of these production cases.
+
+* **Missing, wrong or indeterminate element** (lines 17–60, 567–594, 804–818). Five whole non-elements or missing arguments and one SVG child hole in the shape table. A local visible mark is right. A broken child list can replace the parent. Test a list with good neighbours and a bad item rather than forgiving the whole tree.
+* **Rejected tag spelling** (368–389, 770–775). Three HTML names and two colon tags under SVG. Preventing a DOM exception is justified. Applying the same ASCII and colon restriction in every namespace is too wide for a claim about all DOM names. Specify the subset explicitly or validate per namespace. The marker should name the bad tag.
+* **`math`** (773–775). One shape row. Tolerable as an explicit unsupported namespace. A well-typed page with valid markup gets a misleading type diagnostic. Declare this outcome in the law and show the limitation in the diagnostic.
+* **Bad attribute or indeterminate part** (404–444). Four bad names together and one `Class(?)` in two rows. Keeping siblings is right. A console-only omission leaves the author guessing and cannot distinguish an invalid name from a missing reader. Preserve the drawing and report the exact part on the host. Check each omission singly as well.
+* **File input with Value** (619–631, 694–701). Two rows, named Type and custom Create. Suppressing a nonempty assignment is justified. Testing whether *any* declaration ever said file instead of resolving the final type is too wide. Resolve duplicate attributes once and use that same result when drawing. Empty string is a separate clearing decision.
+* **Controlled Select** (633–679, 730–755, 779–795). Nine fixed matching rows. Replacing the parent's Value by child selection is tolerable only if the mounted result agrees. The option label reader collapses ASCII spaces, skips HTML script text and gives precedence to Value. Use the actual options after insertion as the judge, including missing and duplicate values, and update options and model together.
+* **Failed action, hole, runaway or exception** (63–118). One nonterminating program, three failed finite calls in dispatch_table, one bad tuple, one exact hole diagnostic, one unsuccessful text input and two failed direct clicks. Intentional overlap. Dropping a non-value and bounding work are justified. Treating every internal exception identically is too wide. Distinguish unexpected failures, test a finite call just within budget and check the adjacent handler still fires. The exact 100,000 boundary is untested.
+* **Browser-owned text and submit** (188–246, 323–330, 446–458, 825–854). One direct editable hook input, one paired control test, three prevent-default rows. Keeping text undo local and suppressing built-in submission are justified. Hook installation, update, removal, repeated listeners and a submit with both effects are unmeasured. Test a redraw with a different handler, then remove it. The hook keeps a mutable ref, replaced on update, and removes its listener on destruction. The selection predicate is fresh per Select and each custom option gets its own label buffer.
+* **Invalid model and JS view** (`LivelitCtx.re:76–85`). One invalid slider, JS input and Compute. A visible error and the separate JS route are justified for this cut. No test of losing a subsequent valid update after an invalid model.
+
+## Focused mutation results
+
+I compiled all ten choices once with one environment switch. Each process enabled one mistake. I used Alcotest `--bail` (the installed first-failure option), two processes at a time. Row numbers below are zero-based. I ran the survivors again at seeds 137 and 3447. No new failure in either run.
+
+| Switch and change | Seed 42 first failure or survivor | Rows started |
+|---|---|---:|
+| 1. Node takes children at Html(?) | survived HazelDOM, BuiltinsADT, Ctx.Index | 162 |
+| 2. OnChange returns ? | survived same groups | 162 |
+| 3. Strip the handler's outer wrappers before applying it | survived HazelDOM | 143 |
+| 4. Read ctrl from altKey | survived HazelDOM | 143 |
+| 5. Keep the old emotion model after input | LivelitProj 18, negative model sent unchanged | 19 |
+| 6. Stop recognizing file type via Create | HazelDOM 42, custom file input kept value x | 43 |
+| 7. Select every match | HazelDOM 43, third option also true | 44 |
+| 8. Include script text in the option label | HazelDOM 50, ab no longer selected | 51 |
+| 9. Descend with the current namespace, bypassing foreignObject | survived HazelDOM | 143 |
+| 10. Do not decode JSON keys | HazelJson.JsonADT 0, newline law | 1 |
+
+I treated the ten-mistake ceiling as including repair reversals. 1 and 2 locally remove F44, 5 breaks the new callback, 6–8 undo file, first-match and script repairs and 9–10 undo namespace handoff and key unescaping. I did not revert every historical commit. No independent switch for wrapper splitting, negative Float, checkbox soft setting, SetModel typing, key routing, bubbling, form prevention, editable hooks, invalid name checks, SVG marker placement, tag tables, grouped options, whitespace or boolean option values, or step limits. The fixed checks above are evidence by reading and baseline execution, not measured sensitivity for those changes.
