@@ -1451,6 +1451,53 @@ x",
           )
         }
       ),
+      test_case("A semicolon ends an unfinished signature item", `Quick, () =>
+        List.iter(
+          [
+            (
+              "let x : T",
+              Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+            ),
+            (
+              "module N : {}",
+              Sig.sig_module(MPat.asc(MPat.var("N"), Typ.sig_([]))),
+            ),
+            ("type U = T", Sig.sig_type(TPat.var("U"), Typ.var("T"))),
+          ],
+          ~f=((text, item)) =>
+          exp_check(
+            module_exp(
+              MPat.asc(
+                MPat.var("M"),
+                Typ.sig_([
+                  Sig.sig_type(TPat.var("T"), Typ.empty_hole()),
+                  item,
+                ]),
+              ),
+              module_([]),
+              int(0),
+            ),
+            "module M : { type T; " ++ text ++ " } = {} in 0",
+          )
+        )
+      ),
+      test_case("A local binding can be a whole module item", `Quick, () =>
+        List.iter(
+          ["let x = 1 in x", "type T = Int in 1", "module N = {} in N"],
+          ~f=text =>
+          exp_check(
+            module_exp(
+              MPat.var("M"),
+              module_([
+                Mod.mod_exp(parse_exp(text)),
+                Mod.mod_exp(int(2)),
+              ]),
+              int(2),
+            ),
+            "module M = { " ++ text ++ "; 2 } in 2",
+          )
+        )
+      ),
       test_case("Signature with module item", `Quick, () =>
         exp_check(
           let_(
