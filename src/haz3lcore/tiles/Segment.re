@@ -1688,13 +1688,14 @@ let is_open_case = (p: Piece.t): bool =>
    delimiter it is. A complete expression is also a module member: with its `in`,
    a let does not open a ModLet. */
 let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
-  let (_, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
+  let (sort, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
   List.equal(String.equal, label, Tile.label(t))
-  || Sort.equal(place.local, Mod)
+  /* After a type, the parent can be what opens the member. Its
+     final `in` decides this even when the `=` is missing. */
+  || Sort.equal(sort, Mod)
   && Sort.equal(t.sort, Exp)
-  /* The final `in` decides this even when the `=` is missing. */
   && Tile.has_end(Right, t)
-  && Form.is_compound(Tile.label(t), place.local);
+  && Form.is_compound(Tile.label(t), sort);
 };
 
 /* A module definition can still acquire an `in` after its right hand side. */

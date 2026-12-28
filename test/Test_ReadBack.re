@@ -1479,7 +1479,15 @@ let module_definition = (i, (kind, value)) => {
    previous expression's argument, leaving no gap to recover. */
 let semicolon_cases = {
   open QCheck.Gen;
-  let expressions = ["test true end", "f(1)", "2", "use Int in 1"];
+  let expressions = [
+    "test true end",
+    "f(1)",
+    "2",
+    "use Int in 1",
+    "let x = 1 in x",
+    "type T = Int in 1",
+    "module N = {} in N",
+  ];
   let* n = int_range(2, 5);
   let* cut = int_range(1, n - 1);
   let* gap = oneof_list(["\n", "\n  ", " #before#\n ", "\n#after# ", "\n\n"]);

@@ -1517,6 +1517,20 @@ x",
           )
         )
       ),
+      test_case("A local binding after a type still owns its in", `Quick, () =>
+        List.iter(
+          ["let x = 1 in x", "type T = Int in 1", "module N = {} in N"],
+          ~f=text =>
+          exp_check(
+            module_([
+              Mod.mod_type(TPat.var("T"), Typ.int()),
+              Mod.mod_exp(parse_exp(text)),
+              Mod.mod_exp(int(2)),
+            ]),
+            "{ type T = Int\n" ++ text ++ "; 2 }",
+          )
+        )
+      ),
       test_case("Signature with module item", `Quick, () =>
         exp_check(
           let_(
