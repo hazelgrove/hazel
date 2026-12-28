@@ -4885,7 +4885,7 @@ let rec weak_head_normalize =
           ~rec_counter=rec_counter + 1,
           ~apply,
           ~recursive_names=true,
-          ~entries=Kept,
+          ~entries=within_path && !is_kept ? Reduced : Kept,
           ~positions,
           ~on_variable,
           ~on_cycle,
@@ -4909,22 +4909,17 @@ let rec weak_head_normalize =
         let source = (operand_of(tuple), Label.name(label));
         let submodule =
           switch (source) {
-          | (Recursive | Own(_), Some(name)) when within_path =>
+          | (Recursive | Own(_), Some(name)) when within_path && !is_kept =>
             let* found = Result.ok(find_entry(forms, ctx, tuple));
-            if (is_sig(found.head)) {
-              let members = members_of(go(defined(found)));
-              let* value = Sig.find_value(members, name);
-              let value = go(value);
-              switch (operand_of(value)) {
-              | Own(_)
-              | Recursive =>
-                let* sub = Result.ok(find_entry(forms, ctx, value));
-                is_sig(sub.head) ? Some(value) : None;
-              | _ => is_sig(value) ? Some(value) : None
-              };
-            } else {
-              None;
-            };
+            is_sig(found.head)
+              ? path_module(
+                  ~rec_counter,
+                  forms,
+                  ctx,
+                  members_of(go(defined(found))),
+                  name,
+                )
+              : None;
           | _ => None
           };
         switch (submodule, source) {
@@ -4940,9 +4935,7 @@ let rec weak_head_normalize =
           let members = members_of(tuple);
           let inner =
             within_path
-              ? Sig.find_value(members, name)
-                |> Option.bind(~f=module_head(~rec_counter, ctx))
-              : None;
+              ? path_module(~rec_counter, forms, ctx, members, name) : None;
           switch (Option.first_some(inner, Sig.find_type_def(members, name))) {
           | None => unknown()
           | Some(definition) =>
@@ -5351,23 +5344,46 @@ and work_out_entry =
           |> argument_group
         ),
       );
-    switch (find(take_path(at_parameters, before))) {
-    | Error(sites) => Circle(sites)
-    | Ok({ key, head, _ })
-        when List.equal(String.equal, key, key_of(before)) =>
-      switch (term_of(head)) {
-      /* Reduced already, so no label is twice in it. */
-      | Prod(tys) =>
-        take_entry(tys, last)
-        |> Option.value_map(
-             ~default=Head(Unknown(Internal) |> temp),
-             ~f=settle,
-           )
-      /* Only a product exposes fields directly; project from any other head. */
-      | _ => settle(take_path(head, [last]))
-      }
-    | Ok({ ty, _ }) => settle(take_path(ty, [last]))
+    /* Only the final label must name a type. Leave the full path
+       on the stack while walking through a submodule, so even a
+       cycle entirely inside that submodule returns to this entry. */
+    let rec select = (taken, steps) => {
+      let prefix = List.rev(taken);
+      switch (find(take_path(at_parameters, prefix))) {
+      | Error(sites) => Circle(sites)
+      | Ok({ key, head, ty, _ }) =>
+        switch (steps) {
+        | [(_, label) as step, ...more] =>
+          let through = {
+            let* name = Label.name(label);
+            path_module(
+              ~rec_counter=0,
+              forms,
+              scope,
+              members_of(head),
+              name,
+            );
+          };
+          switch (through) {
+          | Some(value) => settle(take_path(value, more @ [last]))
+          | None => select([step, ...taken], more)
+          };
+        | [] when !List.equal(String.equal, key, key_of(prefix)) =>
+          settle(take_path(ty, [last]))
+        | [] =>
+          switch (term_of(head)) {
+          | Prod(tys) =>
+            take_entry(tys, last)
+            |> Option.value_map(
+                 ~default=Head(Unknown(Internal) |> temp),
+                 ~f=settle,
+               )
+          | _ => settle(take_path(head, [last]))
+          }
+        }
+      };
     };
+    select([], before);
   };
 }
 /* A reference under a constructor is recursive just when it leads back.
@@ -5479,6 +5495,28 @@ and recursive_entry =
     take_path(at_args(self, args), path);
   | Some(_)
   | None => entry
+  };
+}
+/* A step inside a path selects a value only if that value is
+   a module. Keep a recursive signature under its name so another
+   projection can reach the same entry. */
+and path_module = (~rec_counter, forms, ctx, members, name) => {
+  let* value = Sig.find_value(members, name);
+  let value =
+    weak_head_normalize(
+      ~rec_counter=rec_counter + 1,
+      ~forms,
+      ~entries=Kept,
+      ~recursive_names=true,
+      ctx,
+      value,
+    );
+  switch (operand_of(forms.within, ctx, value)) {
+  | Own(_)
+  | Recursive =>
+    let* found = Result.ok(find_entry(forms, ctx, value));
+    is_sig(found.head) ? Some(value) : None;
+  | _ => is_sig(value) ? Some(value) : None
   };
 }
 /* A value used as the root of a type path contributes only the
@@ -5801,6 +5839,8 @@ and normalize_term =
         let operand =
           weak_head_normalize(
             ~within_path=true,
+            ~entries=Kept,
+            ~recursive_names=true,
             ~apply,
             ~forms=?shared,
             ctx,
