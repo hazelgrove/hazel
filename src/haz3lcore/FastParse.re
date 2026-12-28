@@ -195,19 +195,6 @@ let weave =
     | (Some(_), Some(_)) => String.equal(src, printed)
     };
   let in_projector = ref(false);
-  /* Check the source boundary before the weave hides it inside a projector
-     or removes a probe. A trigger itself separates its argument from its
-     neighbours, even in `in^^probe(x)`. A fused spelling like [] goes through
-     expect just once, so there is no boundary inside it. */
-  let check_boundary = (t: tok) =>
-    if ((loading || in_projector^)
-        && idx^ > 0
-        && String.is_empty(t.gap)
-        && SpaceNormalize.joins(toks[idx^ - 1].text, t.text)
-        && Option.is_none(Token.of_projector_invoke(t.text))) {
-      note("typed, it has other tokens");
-      raise(Mismatch);
-    };
   /* Returns (gap before the token, the SOURCE spelling that matched).
      The source spelling is what must land in the zipped piece: it equals
      the segment's token except through the float-equivalence accept. */
@@ -219,7 +206,6 @@ let weave =
       raise(Mismatch);
     };
     let t = toks[idx^];
-    check_boundary(t);
     if (String.equal(t.text, text)
         || float_equal_toks(t.text, text)
         || label_equal_toks(t.text, text)) {
@@ -256,7 +242,6 @@ let weave =
       raise(Mismatch);
     };
     let t = toks[idx^];
-    check_boundary(t);
     if (String.equal(t.text, "?")
         || String.equal(t.text, implicit_hole)
         || String.equal(t.text, concave_hole)) {
@@ -395,7 +380,6 @@ let weave =
     | [_, ..._] when !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
-      /* Use the same grouping and target as typed invocations. */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
       let (id, inner) = Segment.probe_argument(~loading, inner);
       refractors := [(id, trigger), ...refractors^];
@@ -597,10 +581,21 @@ let attempt =
         ) {
         | exception _ => None
         | (woven, refractors) =>
-          Some({
-            segment: woven @ gap_pieces(trailing_gap),
-            refractors,
-          })
+          let (opened, refractors) =
+            loading
+              ? ProbeTerms.open_groups(~root=Exp, woven, refractors)
+              : (woven, refractors);
+          /* It settles what is around a group, and in `x ⧖ (^^probe(1 :: 1))`
+             the bracket would take the place of the hole. */
+          if (Segment.keeps_holes(~before=woven, opened)) {
+            Some({
+              segment: opened @ gap_pieces(trailing_gap),
+              refractors,
+            });
+          } else {
+            note("opening a probe's argument would take away a written hole");
+            None;
+          };
         }
       };
     }

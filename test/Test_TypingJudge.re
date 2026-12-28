@@ -522,12 +522,11 @@ let lost_id =
   );
 };
 
-/* What is selected and typed over, or around, has some of a form's delimiters and
-   not all. */
+/* Wrapping part of a form separates the ids of the delimiters inside
+   and outside the new brackets (Insert.wrap_balanced). */
 let splits_a_form = ((there, z): (list(word), Zipper.t), after, edit): bool => {
   let selected =
     switch (edit) {
-    | Over(_, old, _) => old
     | Wrap(first, last) =>
       List.drop_while(after, ~f=w => w.id != first)
       |> List.take_while(~f=w => w.id != last)
@@ -536,6 +535,7 @@ let splits_a_form = ((there, z): (list(word), Zipper.t), after, edit): bool => {
     | Remove(_)
     | Move(_)
     | Copy(_)
+    | Over(_)
     | Undo(_) => []
     };
   let is_selected = id => List.mem(selected, id, ~equal=Int.equal);
@@ -1129,7 +1129,7 @@ let finished_texts = {
 };
 
 /* A finished form that has the same words before and after an edit keeps its
-   id. `id_lost_by_splitting` is why some edits are left out. */
+   id, except when wrapped in part. */
 let forms_keep_their_ids = (~observe, history): bool =>
   switch (first_lost_id(~observe, ~known=splits_a_form, history)) {
   | None => true
@@ -1355,21 +1355,6 @@ let wrong_offers = [
       );
     },
   },
-  {
-    name: "a token that what Tab types goes on",
-    covers: (before, after) => {
-      let there = Order.tokens_in(Zipper.unselect_and_zip(after));
-      List.exists(Order.tokens_in(Zipper.unselect_and_zip(before)), ~f=part =>
-        offered([part], before, after) < 1
-        && List.exists(there, ~f=whole =>
-             !String.equal(whole, part)
-             && String.is_prefix(whole, ~prefix=part)
-             && is_offered([whole], before, after)
-           )
-      );
-    },
-    example: (Tab, typed_in_order(["@<rec-"])),
-  },
 ];
 
 /* While a text is unfinished, what runs is the text with all filled in that
@@ -1514,6 +1499,23 @@ let accepted_examples =
     ],
   );
 
+/* The closing bracket offered after the arrow belongs to the type
+   application. It cannot extend the arrow of the recursive type. */
+let tab_after_arrow =
+  Alcotest.test_case(
+    "Tab closes the type application after the recursive type",
+    `Slow,
+    () => {
+      let z = Order.enter(Typed, Zipper.init(), "@<rec-");
+      switch (accepted_is_running(~accept=accept(Tab), z)) {
+      | Same => ()
+      | Not_finished =>
+        Alcotest.fail("unfinished: " ++ text_in(accept(Tab, z)))
+      | Another(what) => Alcotest.fail(what)
+      };
+    },
+  );
+
 /* After a wrap what was wrapped stays selected, and Tab types what is offered
    over it: `if a` in brackets becomes `(then )`. To be repaired; then this
    fails, and `accept` need not unselect. */
@@ -1593,12 +1595,9 @@ let typed_or_pasted = text =>
     },
   );
 
-/* In `((a))` a `(` is pasted over `(a`: the brackets around it stay as they are,
-   but get another id. To be repaired; then this fails, and `splits_a_form` can
-   go. */
-let id_lost_by_splitting =
+let paste_inside_a_form =
   Alcotest.test_case(
-    "a paste over one half of a form renames the form around it",
+    "pasting over half of a form keeps the id of the brackets around it",
     `Quick,
     () => {
       let typed = typed_in_order(["(", "(", "a", ")", ")"]);
@@ -1619,11 +1618,42 @@ let id_lost_by_splitting =
       };
       Alcotest.(check(option(pair(string, string))))(
         "the first form with another id",
-        Some(("( )", "(())")),
+        None,
         first_lost_id(history),
       );
     },
   );
+
+/* However a finished text with invocations is entered, the editor holds what the
+   file parser reads, and that is the text with only their brackets. Where the two
+   differ on that one, as `module M = {1} in 1, 2`, it is no matter of probes. */
+let invocations_are_read_as_entered = ({ text, grouped }: Order.invoked) =>
+  switch (program_of(grouped), Order.load_probe(text)) {
+  | (Some(program), loaded)
+      when
+        !Order.has_invocation(loaded)
+        && holds(program, Zipper.unzip(Order.read_whole(grouped))) =>
+    let ways = [
+      ("loaded", loaded),
+      ("typed", Order.enter(Typed, Zipper.init(), text)),
+      ("pasted", Order.enter(Pasted, Zipper.init(), text)),
+    ];
+    /* The file parser refuses a bare pair in an invocation. */
+    Option.for_all(
+      program_of(text),
+      ~f=Test_MenhirFuzz.equal_terms(program),
+    )
+    && List.for_all(ways, ~f=((via, z)) =>
+         holds(program, z)
+         || QCheck.Test.fail_reportf(
+              "invocations_are_read_as_entered: %s, %s is %s",
+              via,
+              text,
+              Test_MenhirFuzz.print_core(running(z)),
+            )
+       );
+  | (Some(_) | None, _) => QCheck.assume_fail()
+  };
 
 let tests = [
   (
@@ -1631,11 +1661,18 @@ let tests = [
     brackets_that_were_there
     @ accepted_examples
     @ List.map(~f=still_wrong, wrong_offers)
-    @ [typed_or_pasted("1.2...1.2")]
-    @ [tab_over_a_selection, id_in_use_twice, id_lost_by_splitting]
+    @ [tab_after_arrow, typed_or_pasted("1.2...1.2")]
+    @ [tab_over_a_selection, id_in_use_twice, paste_inside_a_form]
     @ finished_texts
     @ same_ids
     @ values_after_edits
+    @ QuickAndSlow.law(
+        ~quick=3,
+        ~count=600,
+        "an invocation is what the file parser reads, however entered",
+        Order.invoked,
+        invocations_are_read_as_entered,
+      )
     @ accepted_offers(
         ~quick=1,
         ~count=500,
