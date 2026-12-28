@@ -2495,7 +2495,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
           Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
           && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
       Drv(Exp)
-    | _ => s
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => s
     };
 
   switch (skel) {
