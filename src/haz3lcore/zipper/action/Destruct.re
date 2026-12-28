@@ -212,8 +212,13 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
       let lo = min(pos, edge);
       let (before, _) = Token.split_nth(token, lo);
       let (_, after) = Token.split_nth(token, max(pos, edge));
-      Insert.replace_shard_inplace(Right, before ++ after, z, ~root)
-      |> Option.map(~f=Caret.set(Inner(lo - 1)));
+      let next = before ++ after;
+      /* Concatenating around the cut can merge adjacent clusters (e.g. a
+         Prepend code point joining the closing delimiter), shortening the
+         token by one grapheme. */
+      let caret_idx = max(0, min(lo - 1, Token.length(next) - 2));
+      Insert.replace_shard_inplace(Right, next, z, ~root)
+      |> Option.map(~f=Caret.set(Inner(caret_idx)));
     } else {
       let (before, after) = Token.split_nth(token, pos);
       let z = Caret.set(Outer, z);

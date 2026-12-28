@@ -191,4 +191,45 @@ let wrapped_name =
     },
   );
 
-let tests = ("Editing.DeleteWord", [wrapped_name, ...law]);
+let cluster_merge_caret_in_bounds =
+  Alcotest.test_case(
+    "deleting text that merges a cluster with a delimiter keeps caret in bounds",
+    `Quick,
+    () => {
+      /* U+0600 (Prepend) before a newline is its own grapheme in `#\u0600\na#`.
+         Deleting `\na` merges U+0600 with the closing `#`, shortening the token
+         to 2 clusters; the caret must stay within bounds so further edits work. */
+      let z =
+        Test_Editing.perform(
+          Zipper.init(),
+          [
+            Insert("#"),
+            Insert("x"),
+            Insert("\n"),
+            Insert("a"),
+            Move(Start),
+            Move(Local(Right, ByChar)),
+            Move(Local(Right, ByChar)),
+            Insert("\xd8\x80"),
+            Move(Local(Left, ByChar)),
+            Destruct(Local(Left, ByChar)),
+            Move(Local(Right, ByChar)),
+          ],
+        );
+      let after =
+        Test_Editing.perform(z, [Destruct(Local(Right, ByToken))]);
+      Alcotest.(check(option(string)))(
+        "no caret fault",
+        None,
+        Test_SelectionEdits.caret_fault(after),
+      );
+      ignore(
+        Test_Editing.perform(after, [Destruct(Local(Right, ByChar))]),
+      );
+    },
+  );
+
+let tests = (
+  "Editing.DeleteWord",
+  [wrapped_name, cluster_merge_caret_in_bounds, ...law],
+);
