@@ -49,6 +49,7 @@ module Expansion: {
     parent: Sort.t,
     in_case: Lazy.t(bool),
   };
+  let at_root: Sort.t => place;
   let typed: (place, Token.t) => (Sort.t, FormLabel.t, Util.Direction.t);
   let is_leading: Token.t => bool;
   /* Whether `t`, a later delimiter that a form waits for, goes to that form.
@@ -69,6 +70,7 @@ let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
 let is_compound: (FormLabel.t, Sort.t) => bool;
+let hides_opener: (Expansion.place, Token.t) => bool;
 let classify_label: (Sort.t, FormLabel.t) => (t, Sort.t);
 let parens_form: Sort.t => (t, Sort.t);
 let remold_candidates: (FormLabel.t, Sort.t) => list((t, Sort.t));
