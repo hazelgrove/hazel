@@ -673,9 +673,17 @@ module Session = {
           | [] => go(n - 1, z')
           | [k, ...ks] =>
             switch (act(~root, z', k)) {
-            /* a key the editor cannot take in a badly broken program, which
-               it could not before either: the session ends */
-            | exception (Assert_failure(_) | Invalid_argument(_)) => None
+            | exception exn =>
+              Some(
+                Printf.sprintf(
+                  "%s at %d:%d raised %s after reaching\n%s",
+                  Action.show(k),
+                  step.at.row,
+                  step.at.col,
+                  Exn.to_string(exn),
+                  show(z'),
+                ),
+              )
             | z' =>
               switch (differs(~root, MakeTerm.semantic_source(z'))) {
               | [] => keys(z', ks)
