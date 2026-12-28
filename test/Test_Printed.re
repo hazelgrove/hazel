@@ -1163,7 +1163,14 @@ let first_print_tests =
    the `_ =` tells from `(a)`. */
 let entries_in_a_binder =
   List.map(
-    ["type [(_=a)] = Int in 1", "type [(_=a)] (?) = Int in 1"], ~f=text =>
+    [
+      "type [(_=a)] = Int in 1",
+      "type [(_=a)] (?) = Int in 1",
+      "type t([(_=a)], b) = Int in 1",
+      "type t(([(_=a)])) = Int in 1",
+      "1:(poly [(_=a)], b -> a)",
+    ],
+    ~f=text =>
     test_case(
       "an entry without a label in the binder of " ++ text,
       `Quick,
