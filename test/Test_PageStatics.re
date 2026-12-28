@@ -1179,41 +1179,59 @@ let selected_details = (now: Code.Model.t, statics: CachedStatics.t, remote) => 
   );
 };
 
-/* Each inspected or displayed term keeps its type and its typed scope. */
-let cursor_answers = (~request_id, ~z, now: Code.Model.t, local, remote) => {
+/* Ask the checker about this particular detail, even if a second
+   term owns the lookup at its representative id. */
+let detail_type = info => {
+  let id = Info.id_of(info);
+  Statics.Map.ty_of(id, Id.Map.singleton(id, info));
+};
+let same_typed_detail = (a, b) =>
+  same_scope(a, b)
+  && Option.equal(
+       Typ.equal_with_annotations,
+       detail_type(a),
+       detail_type(b),
+     );
+
+/* The expression under the cursor and its representative need not
+   have the same sort. In the unfinished binder let {;##h = 1 the
+   indicated expression can have a pattern as its representative.
+   Compare each reader with itself on the other check, and each lookup
+   with the lookup at that same address. */
+let cursor_answers = (~request_id, now, arrived, local, remote) => {
   let cursor = Code.Model.get_cursor_info(now);
-  List.iter(
-    List.filter_opt([cursor.info, cursor.inspected, cursor.entry_value]),
-    ~f=info => {
+  let actual = Code.Model.get_cursor_info(arrived);
+  let compare = (name, expected, found) => {
+    require(
+      "typed scope of " ++ name,
+      Option.equal(same_typed_detail, expected, found),
+    );
+    switch (expected) {
+    | Some(Secondary(_))
+    | None => ()
+    | Some(info) =>
       let id = Info.id_of(info);
-      switch (info) {
-      | Secondary(_) =>
-        /* A space displays the borrowed context. Its neighbor's type
-           is not the type of the space. */
-        require(
-          "secondary inspector",
-          Option.equal(same_scope, Some(info), Indicated.ci_of(z, remote)),
-        )
-      | _ =>
-        require(
-          "typed scope of an inspected term",
-          Option.equal(
-            same_scope,
-            Some(info),
-            current(request_id, Q.lookup(id, remote)),
-          ),
-        );
-        require(
-          "type shown at the cursor",
-          Option.equal(
-            Typ.equal,
-            Q.optional(Q.ty_of(id, local)),
-            current(request_id, Q.ty_of(id, remote)),
-          ),
-        );
-      };
-    },
-  );
+      require(
+        "typed scope at the representative of " ++ name,
+        Option.equal(
+          same_typed_detail,
+          Q.optional(Q.lookup(id, local)),
+          current(request_id, Q.lookup(id, remote)),
+        ),
+      );
+      require(
+        "type at the representative of " ++ name,
+        Option.equal(
+          Typ.equal,
+          Q.optional(Q.ty_of(id, local)),
+          current(request_id, Q.ty_of(id, remote)),
+        ),
+      );
+    };
+  };
+  compare("indicated term", cursor.info, actual.info);
+  compare("inspected term", cursor.inspected, actual.inspected);
+  compare("entry value", cursor.entry_value, actual.entry_value);
 };
 
 /* Check token colours, including every highlighted name. */
@@ -1410,14 +1428,14 @@ let delivered =
   let remote = Q.of_cache(arrived.statics);
   indicated_answers(~z, ~request_id, local, remote);
   selected_details(now, statics, remote);
-  cursor_answers(~request_id, ~z, now, local, remote);
+  cursor_answers(~request_id, now, arrived, local, remote);
   colours(~z, ~source, ~request_id, local, remote);
   projection_answers(~z, ~request_id, now, local, remote);
 };
 
 /* Send real source changes after the first question. Both sender and
    receiver must move on to the edit before answering its readers. */
-let answer_edits = (purpose, inputs) => {
+let with_questions = (purpose, f) =>
   Test_WorkerServer.Loop.with_wire(
     ~step_limit=5000,
     (~send, ~take_posted) => {
@@ -1427,23 +1445,39 @@ let answer_edits = (purpose, inputs) => {
         copies := next;
         send(w);
       };
-      ignore(
-        through_edits(
-          (~root) =>
-            delivered(
-              ~purpose,
-              ~send=post,
-              ~take_posted,
-              ~root,
-              ~base=ref(None),
-              ~previous=ref(None),
-            ),
-          inputs,
-        ),
+      f((~root) =>
+        delivered(
+          ~purpose,
+          ~send=post,
+          ~take_posted,
+          ~root,
+          ~base=ref(None),
+          ~previous=ref(None),
+        )
       );
     },
   );
+
+let answer_edits = (purpose, inputs) => {
+  with_questions(purpose, check => ignore(through_edits(check, inputs)));
   true;
+};
+
+/* In an unfinished binder the indicated expression can share its
+   representative with a pattern. Ask about both, including the comment. */
+let unfinished_binder = () => {
+  let root = Sort.Mod;
+  let initial = Test_Editing.caret_at(~root, "let ¦h = 1");
+  let key = Test_Editing.act_exn(~root, ~statics=CachedStatics.empty);
+  let z =
+    List.fold(["{", ";", "#"], ~init=initial, ~f=(z, s) =>
+      key(z, Insert(s))
+    );
+  require(
+    "a piece indicated inside the binder",
+    Option.is_some(Indicated.site(z)),
+  );
+  with_questions(Probing, check => check(~root, z));
 };
 
 /* What the page reads of the worker's answer to its own question */
@@ -1706,6 +1740,11 @@ let tests = (
           sibling_marks(~root, "missing", "bad");
         },
       )
+    ),
+    Alcotest.test_case(
+      "the two sites in an unfinished binder",
+      `Quick,
+      unfinished_binder,
     ),
   ],
 );
