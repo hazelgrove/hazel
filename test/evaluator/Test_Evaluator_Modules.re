@@ -1247,6 +1247,24 @@ let test_member_annotation_is_checked =
     )
   );
 
+/* #3695. A repeated declaration gets a mark, but it does not take an
+   extra slot in the module or displace the name that follows it. */
+let repeated_signature_member =
+  test_case("A repeated name leaves the other members in place", `Quick, () =>
+    List.iter(
+      [
+        {|module M : { let x : Int; let x : Int; let y : Int } = { let x = 1; let x = 2; let y = 3 } in M.y|},
+        {|module M : { let x : Int; let x : Int; let y : Int } = { let y = 3; let x = 1 } in (fun m -> m.y)(M)|},
+        {|module M : { module N : {}; module N : {}; let y : Int } = { module N = {}; let y = 3 } in module A = M in A.y|},
+        {|module M : { type T = Int; type T = Int; let y : T } = { type T = Int; let y = 3 } in M.y|},
+      ],
+      ~f=source => {
+        parse_and_evaluate_test("3", source);
+        stepper_agrees(source);
+      },
+    )
+  );
+
 let test_hole_signature_sealed_at_branch_meet =
   test_case(
     "A module typed with a hole signature is sealed when merged with a closed signature",
@@ -1261,6 +1279,7 @@ let test_hole_signature_sealed_at_branch_meet =
 let tests = (
   "Evaluator.Modules",
   [
+    repeated_signature_member,
     test_hole_signature_sealed_at_branch_meet,
     test_member_annotation_is_checked,
     retained_type_stepper_regression,

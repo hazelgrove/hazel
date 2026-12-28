@@ -5323,22 +5323,25 @@ let test_name_twice_in_sig =
     List.iter(
       [
         "{ let x : Int; let x : Bool }",
+        "{ let x : Int; let x : Int; let y : Int }",
         "{ let x : Int; module x : { let a : Bool } }",
         "{ module x : { let a : Bool }; let x : Int }",
         "{ module x : { let a : Int }; module x : { let a : Bool } }",
       ],
       ~f=signature => {
         let exp =
-          parse_exp("module M : " ++ signature ++ " = { let x = ? } in M");
+          parse_exp(
+            "module M : " ++ signature ++ " = { let x = ?; let y = 3 } in M",
+          );
         let second = ref([]);
         ignore(
           Language.TermBase.Exp.map_term(
             ~f_typ=
               (continue, ty) => {
                 switch (ty.term) {
-                | Sig(Open([_, item])) =>
+                | Sig(Open([_, item, ..._])) =>
                   second := [Language.Sig.rep_id(item)]
-                /* Only the signature has two items. */
+                /* Only the outer signature has more than one item. */
                 | _ => ()
                 };
                 continue(ty);
