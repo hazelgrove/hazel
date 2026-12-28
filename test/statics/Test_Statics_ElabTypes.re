@@ -272,7 +272,7 @@ let library_function = (e, tag) =>
 
 /* A name in a quotation must supply a term of the sort in which it
    occurs. Failed substitution leaves an abbreviation error in its place. */
-let check_quotes = (~quoted=(_, _) => true, drv) => {
+let check_quotes = (~quoted, drv) => {
   let valid = ref(true);
   let visit = (wrap, continue, node) => {
     let part: Drv.Any.t = wrap(node);

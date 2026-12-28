@@ -807,6 +807,23 @@ let expect_stop = (msg, expected, e) =>
     },
   );
 
+let quotations = () =>
+  List.iter(
+    [
+      "of_alfa_exp $e + 1 end",
+      "of_alfa_exp $e + ? end",
+      "of_alfa_pat $p : Num end",
+      "of_alfa_typ $t -> Num end",
+      "of_alfa_tpat $a end",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      expect_stop(src, false, exp);
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      ignore(check_example(info, exp, elab));
+    },
+  );
+
 let arguments = () => {
   let i = Typ.temp(Atom(Int));
   let tag =
@@ -1166,6 +1183,11 @@ let tests = (
       "observations through patterns and casts",
       `Quick,
       observations,
+    ),
+    Alcotest.test_case(
+      "an abbreviation in a quotation must be resolved",
+      `Quick,
+      quotations,
     ),
     ...List.append(law(~original=true), law(~original=false)),
   ],

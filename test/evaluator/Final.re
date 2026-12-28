@@ -331,10 +331,14 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   /* A universal proposition has no computational interpretation.
      It is a proof obligation. */
   | Forall(_) => Some(Undefined_operation)
-  /* A quotation with a hole waits. Every complete quotation must check. */
+  /* Every abbreviation must have been replaced, even beside a hole.
+     A missing or ill-sorted abbreviation leaves a hole of its own. */
   | DrvQuote(drv, _) =>
-    Drv.Any.contains_hole(drv)
-      ? Some(Hole) : Types.check_quotes(drv) ? None : stuck()
+    if (!List.is_empty(Drv.Any.quoted_names(drv))) {
+      stuck();
+    } else {
+      Drv.Any.contains_hole(drv) ? Some(Hole) : None;
+    }
   /* These values have no strict subterms. */
   | Atom(_)
   | Constructor(_, Some(Some(_)))
