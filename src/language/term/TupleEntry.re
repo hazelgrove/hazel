@@ -155,11 +155,6 @@ let type_is_closed = (entry: t(TermBase.Typ.t)): bool =>
   | Written(_) => false
   };
 
-let map_type =
-    (f: TermBase.Typ.t => TermBase.Typ.t, entry: t(TermBase.Typ.t))
-    : t(TermBase.Typ.t) =>
-  close_type_if(type_is_closed(entry), map(f, entry));
-
 type lined_up =
   | Agree(slot)
   | Differ
@@ -245,6 +240,27 @@ let take_repeated_labels = (entries: list(t('e))): list(t((slot, 'e))) => {
 let without_repeated_labels = (entries: list(t('e))): list(t('e)) =>
   List.exists(entries, ~f=has_repeated_label(entries))
     ? List.map(take_repeated_labels(entries), ~f=map(snd)) : entries;
+
+let close_types_as =
+    (before: list(t(TermBase.Typ.t)), after: list(t(TermBase.Typ.t)))
+    : list(t(TermBase.Typ.t)) => {
+  let is_repeated = has_repeated_label(before);
+  let close = (before, after) =>
+    close_type_if(type_is_closed(before), after);
+  List.map2_exn(before, after, ~f=(entry, entry') =>
+    is_repeated(entry)
+      ? map(
+          ty => value(close(Unlabeled(value(entry)), Unlabeled(ty))),
+          entry',
+        )
+      : close(entry, entry')
+  );
+};
+
+let map_types =
+    (f: TermBase.Typ.t => TermBase.Typ.t, entries: list(t(TermBase.Typ.t)))
+    : list(t(TermBase.Typ.t)) =>
+  close_types_as(entries, List.map(entries, ~f=map(f)));
 
 /* The claims of a tuple's entries, as if those with a repeated label had
    none */

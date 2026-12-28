@@ -380,7 +380,7 @@ let label_claim = TupleEntry.type_claim;
 
 let closed_if = TupleEntry.close_type_if;
 let is_closed = TupleEntry.type_is_closed;
-let map_entry = TupleEntry.map_type;
+let map_entries = TupleEntry.map_types;
 
 let may_line_up = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): bool =>
   TupleEntry.may_line_up(label_claim(e1), label_claim(e2));
@@ -641,7 +641,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
       | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
       | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
-      | Prod(tys) => Prod(List.map(~f=map_entry(go), tys)) |> rewrap
+      | Prod(tys) => Prod(map_entries(go, tys)) |> rewrap
       | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
       | Poly(tp2, ty) when binder_shadows_x(tp2) => Poly(tp2, ty) |> rewrap
       | Poly(tp2, ty) =>
@@ -2869,18 +2869,13 @@ let rec apply_written_abs = (ty: t): t =>
             beta(fn, arg)
             |> Option.value(~default=TypParamAp(fn, arg) |> rewrap);
           }
-        /* An entry that takes no label shows none taken once reduced (map_entry,
-           but with each part done once). */
+        /* An entry that takes no label shows none taken once reduced
+           (map_entries, but with each part done once). */
         | Prod(entries) =>
           let done_ = continue(ty);
           switch (tuple_type(done_)) {
           | Entries(reduced) =>
-            Prod(
-              List.map2_exn(entries, reduced, ~f=entry =>
-                closed_if(is_closed(entry))
-              ),
-            )
-            |> rewrap
+            Prod(TupleEntry.close_types_as(entries, reduced)) |> rewrap
           /* Its parts are mapped, and it is what it was. */
           | MayBeTuple
           | NoTuple => done_
@@ -3226,9 +3221,7 @@ and desugar_within = (visits, ctx, ty) => {
       desugar_sig_in(visits, ctx, t2),
     )
     |> rewrap
-  | Prod(ts) =>
-    Prod(List.map(~f=TupleEntry.map_type(desugar_sig_in(visits, ctx)), ts))
-    |> rewrap
+  | Prod(ts) => Prod(map_entries(desugar_sig_in(visits, ctx), ts)) |> rewrap
   | List(t) => List(desugar_sig_in(visits, ctx, t)) |> rewrap
   | TypAbs(tp, t) => TypAbs(tp, desugar_sig_in(visits, ctx, t)) |> rewrap
   | Sum(sm) =>
@@ -3977,8 +3970,10 @@ and normalize_term =
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | TypTuple(ts) => TypTuple(List.map(~f=normalize(ctx), ts)) |> rewrap
   | Prod(ts) =>
-    let ts = List.map(~f=map_entry(normalize(ctx)), ts);
-    Prod(TupleEntry.without_repeated_labels(ts)) |> rewrap;
+    Prod(
+      map_entries(normalize(ctx), TupleEntry.without_repeated_labels(ts)),
+    )
+    |> rewrap
   /* One that an application blocks comes back as it is. */
   | ProdProjection(tuple, label) =>
     let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);

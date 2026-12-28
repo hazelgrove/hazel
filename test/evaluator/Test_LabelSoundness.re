@@ -2498,8 +2498,21 @@ let program_with_repeated: Gen.t(string) = {
   let first = List.mapi(ints, ~f=(i, v) => i == left_out ? "_" : v);
   let value = tuple(labels, ints);
   let* ty = type_of("Int");
+  /* Types that become `?` only once the name is looked up or given */
+  let* of_alias = type_of("U");
+  let* of_parameter = type_of("t");
   let* by_name =
     pick([
+      Printf.sprintf(
+        "type U = ? in type T = %s in let v : T = %s",
+        of_alias,
+        value,
+      ),
+      Printf.sprintf(
+        "type T(t) = %s in let v : T(?) = %s",
+        of_parameter,
+        value,
+      ),
       Printf.sprintf("type T = %s in let v : T = %s", ty, value),
       Printf.sprintf("type T(t) = %s in let v : T(Int) = %s", ty, value),
       Printf.sprintf(
@@ -3124,6 +3137,8 @@ let tests = (
         "let f : (y=Int, z=Int, w=Int) -> ? = fun (y=a, z=b, w=c) -> (a, b, c) in f(@y=1, @y=2, _)(3)",
         "let f : (Int, Int, Int) -> ? = fun (a, b, c) -> (a, b, c) in f(@y=1, _, @y=3)(2)",
         "let f : (Int, Int, Int) -> ? = fun (a, b, c) -> (a, b, c) in f(@y=_, 2, @y=_)(1, 3)",
+        "type U = ? in let v : (@y=U, @y=Int) = (x=1, 2) in 1",
+        "type T(t) = (@y=t, @y=Int) in let v : T(?) = (x=1, 2) in 1",
       ],
       ~f=marked =>
       holds("Repeated labels: " ++ with_repeated(marked), () =>
