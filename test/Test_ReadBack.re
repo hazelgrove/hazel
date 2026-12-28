@@ -116,7 +116,6 @@ let typed_invalid_forms = {
   let over_lines =
     QuickAndSlow.aim(~minimum=190, "finished or the same term over lines");
   let argument = QuickAndSlow.aim("excused, a paren after a hole's piece");
-  let split = QuickAndSlow.aim("excused, an item split out of a hole");
   let count = (aim, holds) =>
     if (holds) {
       QuickAndSlow.reach(aim);
@@ -126,7 +125,7 @@ let typed_invalid_forms = {
     ~slow_cases=
       QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
     ~count=200,
-    ~aims=[finished, still, over_lines, argument, split],
+    ~aims=[finished, still, over_lines, argument],
     "ReadBack: typed invalid input prints stably and reads back",
     QCheck.pair(
       QCheck_Util.arb_exp_full(~size=3, ~fuel=2, ()),
@@ -148,7 +147,6 @@ let typed_invalid_forms = {
         count(still, holds_still(p));
         count(over_lines, is_finished || same_term_over_lines(term));
         count(argument, is_finished && p.argument_after_hole);
-        count(split, is_finished && has_split_piece(term));
         check_prints(~typed, p);
       };
     },
@@ -701,42 +699,46 @@ let invalid_input_tests = (
         },
       )
     ),
-    /* The case has_split_piece excuses in print_reads_back. The stray
-       `w` leaves `SInt` outside the ascription's type; the hole joining the
-       item and `SInt` is split so that `x` still binds, and `SInt`, a type,
-       is an item of its own, which the print writes after a `;`, where it
-       reads as the constructor.
-       TODO: read the split-out type back as a type. */
+    /* A type the reader splits out still belongs after the ascription.
+       Putting it after a semicolon would make it a constructor. */
     test_case(
-      "A type split out of a module item reads back as an expression",
-      `Slow,
+      "A type split out of a module item reads back as a type",
+      `Quick,
       () => {
-        /* Both checks require exactly the two module items shown below.
-           Any other term or item list fails the check. */
-        let items = (text: string): list(Mod.term) =>
-          switch (Option.value_exn(Typed.read(text)).term) {
-          | Module(items) => List.map(items, ~f=(item: Mod.t) => item.term)
-          | _ => []
-          };
         let typed = "{ let x = 9 : w SInt }";
-        check(
-          bool,
-          "the type is an item of its own",
-          true,
-          switch (items(typed)) {
-          | [ModLet(_), ModExp({ term: MultiHole([Typ(_)]), _ })] => true
-          | _ => false
-          },
-        );
         let printed = Option.value_exn(reprint(typed));
-        check(string, "its print", "{ let x = 9:w; SInt }", printed);
-        check(
-          bool,
-          "the print reads back with the type as an expression",
-          true,
-          switch (items(printed)) {
-          | [ModLet(_), ModExp({ term: Constructor("SInt", _), _ })] => true
-          | _ => false
+        List.iter([typed, printed], ~f=text =>
+          check(
+            bool,
+            text,
+            true,
+            switch (Option.value_exn(Typed.read(text)).term) {
+            | Module([
+                { term: ModLet(_), _ },
+                { term: ModExp({ term: MultiHole([Typ(_)]), _ }), _ },
+              ]) =>
+              true
+            | _ => false
+            },
+          )
+        );
+        List.iter(
+          [
+            typed,
+            "{ let x = 9 : w SInt; let y = x }",
+            "{ let x = 1 : Int ? }",
+            "1 : { a x === = () }",
+          ],
+          ~f=text => {
+            let term = Option.value_exn(Typed.read(text));
+            check(
+              bool,
+              text,
+              true,
+              !is_incomplete(term)
+              && check_prints(~typed=text, prints(term))
+              && same_term_over_lines(term),
+            );
           },
         );
       },
@@ -776,8 +778,7 @@ let invalid_input_tests = (
         ~f=check_kept,
       )
     ),
-    /* print_reads_back skips term equality for the unfinished binding
-       and the split type. Check the whole text on both prints. */
+    /* Check the whole text on both prints, even for the unfinished binding. */
     test_case(
       "Incomplete and split module items print stably",
       `Quick,
@@ -1330,23 +1331,22 @@ let invalid_input_tests = (
         },
       )
     ),
-    /* The `;` that a signature lacks changes what follows. The law above can
-       draw such a program, so a run at another seed may fail on one. */
     test_case(
-      "Known to fail: a signature without a `;` between its items",
+      "An unfinished expression after a gap in a signature stays an expression",
       `Quick,
-      () => {
-        let typed = "y : {let (_ = _) let";
-        let term = Option.value_exn(Typed.read(typed));
-        let holds =
-          try(
-            check_prints(~typed, prints(term)) && same_term_over_lines(term)
-          ) {
-          /* A property fails by raising as well. */
-          | _ => false
-          };
-        check(bool, typed, false, holds);
-      },
+      () =>
+      List.iter(
+        ["y : {let (_ = _) let", "y : {let x let y", "y : {let x module N"],
+        ~f=typed => {
+          let term = Option.value_exn(Typed.read(typed));
+          check(
+            bool,
+            typed,
+            true,
+            check_prints(~typed, prints(term)) && same_term_over_lines(term),
+          );
+        },
+      )
     ),
     test_case("Unfinished programs keep their grouping", `Quick, () =>
       List.iter(

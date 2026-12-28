@@ -1631,6 +1631,11 @@ let kept_promises =
       "{ let x : (  ) ; type t = (  ) ; x }",
       /* The pieces of an item's hole group as those of any other. */
       "{ type t = 1 = ( Int a.b ) ; x }",
+      "{ type u = a |> rec u -> a }",
+      "{ type u = a |> rec u -> a; let x = 1 }",
+      "{ let x = 9 : w SInt; let y = x }",
+      "1:{let x let y",
+      "1:{let x module M",
       /* An expression operator need not end the type in parentheses. */
       "{type T = (Int && rec a -> Float)}",
       "{type T = (a @ a.b)}",
@@ -1670,7 +1675,6 @@ let known_to_fail =
         "x == y !: fun z -> z : A = 1",
       ),
       ("a space in a sum's entry", "1 : (+ A (Int))"),
-      ("two words side by side in an item", "{ type u = a |> rec u -> a }"),
     ],
   );
 

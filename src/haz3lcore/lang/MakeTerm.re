@@ -319,9 +319,8 @@ let kids_of_tiles = (tiles: tiles) =>
   |> Aba.join(Fn.id, kid => [kid])
   |> List.concat;
 /* Shard provenance from canonical completion: tile id -> shard mask
- * (physically present indices + partially-typed prefixes). Empty
- * unless parsing a canonically completed segment. Written only by
- * go_impl; read via get_incomplete. */
+ * (physically present indices + partially-typed prefixes). A gap
+ * adopted as an item separator has no written shards. */
 let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
   ref(Id.Map.empty);
 
@@ -546,12 +545,34 @@ let return = (wrap, ~lexeme=None, ids, term) => {
   tm;
 };
 
+/* A gap within an item can be part of a hole, where it is an actual
+   operator. Only mark one as a missing separator if the braces adopt it. */
+let item_gaps = ref(Id.Set.empty);
+let split_items = (flatten, body) => {
+  let ids = ref([]);
+  let separator = id => {
+    ids := [id, ...ids^];
+    if (Id.Set.mem(item_gaps^, id)) {
+      shard_masks :=
+        Id.Map.set(
+          shard_masks^,
+          ~key=id,
+          ~data={
+            present: [],
+            prefixes: [],
+          },
+        );
+    };
+  };
+  let items = flatten(~separator, body);
+  (items, List.rev(ids^));
+};
+
 /* The items of a signature's body. A stray form was in a hole with its ids
  * (guest), as an item; flatten_sig puts it into one with an id of its
  * own, so the ids are the form's again. */
 let split_sig = (body: Sig.t) => {
-  let ids = ref([]);
-  let items = flatten_sig(~separator=id => ids := [id, ...ids^], body);
+  let (items, ids) = split_items(flatten_sig, body);
   List.iter(items, ~f=item =>
     switch (item.term) {
     | MultiHole(kids) =>
@@ -565,7 +586,7 @@ let split_sig = (body: Sig.t) => {
     | Invalid(_) => ()
     }
   );
-  (items, List.rev(ids^));
+  (items, ids);
 };
 
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
@@ -1166,7 +1187,29 @@ let item_body = (sort: Sort.t, skel: Skel.t, level: level) =>
         items([(gap, item), ...acc], rest);
       };
     let (head, rest) = group(first, List.zip_exn(ops, middle @ [last]));
-    (join(head, items([], rest)), between_lines);
+    let rest = items([], rest);
+    /* A semicolon is safe before trailing stray tokens or at a line boundary,
+       where the next item is read on its own. Within a line a type or
+       a form in the same run can depend on what came before it. Its
+       missing separators are synthetic, like other absent delimiters. */
+    let depends_on_left = ((_, part)) =>
+      switch (part) {
+      | Skel.Op(([i], [])) =>
+        switch (level.pieces[i]) {
+        | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
+        | Tile(t) => Sort.equal(t.sort, Typ) || !List.is_empty(t.children)
+        | _ => false
+        }
+      | _ => true
+      };
+    if (!between_lines) {
+      let needed =
+        List.drop_while(List.rev(rest), ~f=part => !depends_on_left(part));
+      List.iter(needed, ~f=((i, _)) =>
+        item_gaps := Id.Set.add(item_gaps^, Piece.id(level.pieces[i]))
+      );
+    };
+    (join(head, rest), between_lines);
   | _ => (skel, false)
   };
 
@@ -1563,10 +1606,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | (F(Compound(ModBody)), [Mod(body)]) =>
         switch (body.term) {
         | MultiHole(_) =>
-          let ids = ref([]);
-          let items =
-            flatten_mod(~separator=id => ids := [id, ...ids^], body);
-          let ids = List.rev(ids^);
+          let (items, ids) = split_items(flatten_mod, body);
           adopted_ids := ids @ adopted_ids^;
           /* An item that was a piece of the hole until now, a stray `?`
              or token, is still there as the expression it was. */
@@ -2722,6 +2762,7 @@ let reset = (~masks=Id.Map.empty, ()) => {
   adopted_ids := [];
   levels := Stdlib.Hashtbl.create(1);
   secondary_map := Id.Map.empty;
+  item_gaps := Id.Set.empty;
   shard_masks := masks;
   pending_lexeme := None;
 };

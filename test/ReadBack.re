@@ -59,8 +59,16 @@ let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {
   found^;
 };
 
-/* Whether some tile in the term is missing a shard. */
-let is_incomplete = some_annotation(~f=ann => !List.is_empty(ann.incomplete));
+/* Whether a tile in the term is missing a shard. A missing separator
+   between items is a gap, not an unfinished tile: still check every
+   promise for those programs. */
+let is_incomplete =
+  some_annotation(~f=ann =>
+    List.exists(ann.incomplete, ~f=((id, mask)) =>
+      Id.equal(id, IdTagged.IdTag.rep_id(ann))
+      || !List.is_empty(mask.present)
+    )
+  );
 
 /* Load text through PersistentZipper, trying the fast parser first. */
 let reprint = (text: string): option(string) =>
@@ -92,48 +100,6 @@ let rec paren_after_hole_piece = (seg: Segment.t): bool =>
   | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
     paren_after_hole_piece(rest)
   };
-
-/* Whether a module has an item that is a hole without an expression in it. The
-   reader splits a hole that holds items into its items, so that they still bind
-   (MakeTerm.flatten_mod), and a piece of another sort left between them (the
-   type `SInt` of `{ let x = 9 : w SInt }`) becomes an item of its own, as
-   `Void ... ()` does in `{ type t = w Void ... () }`. Alone after a `;` its
-   print reads back as an expression, so no text reads back as that item. In a
-   signature it is a labeled entry (`x === = ()` in `{ a x === = () }`), whose
-   `=` after a `;` is no entry's. Only these two shapes lose their sort. Nested
-   modules and signatures are looked through too.
-   TODO: read these back. */
-let has_split_piece = (e: Exp.t): bool => {
-  let found = ref(false);
-  let _ =
-    Exp.map_term(
-      ~f_mod=
-        (continue, item: Mod.t) => {
-          switch (item.term) {
-          | ModExp({ term: MultiHole([_, ..._] as pieces), _ })
-              when
-                !
-                  List.exists(pieces, ~f=piece =>
-                    Option.is_some(Any.is_exp(piece))
-                  ) =>
-            found := true
-          | _ => ()
-          };
-          continue(item);
-        },
-      ~f_sig=
-        (continue, item: Sig.t) => {
-          switch (item.term) {
-          | MultiHole([Exp({ term: Tuple([Labeled(_)]), _ })]) =>
-            found := true
-          | _ => ()
-          };
-          continue(item);
-        },
-      e,
-    );
-  found^;
-};
 
 /* === What printing promises, whatever was typed === */
 
@@ -323,7 +289,7 @@ let check_prints = (~typed: option(string)=?, p: prints): bool => {
     is_incomplete(term)
     || promised(
          "the print reads as the same term",
-         argument || has_split_piece(term) || same_term(p),
+         argument || same_term(p),
        )
     && promised("the print prints as itself", argument || same_print(p))
     && promised("the second print holds still", holds_still(p))
