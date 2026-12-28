@@ -87,9 +87,36 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
   };
 };
 
-let names_module = (p: TermBase.Pat.t): bool =>
+let has_mark = (marker, p: TermBase.Pat.t): bool =>
   switch (IdTagged.ids(p)) {
-  | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
+  | [id, mark, ..._] => Id.equal(mark, marker(id))
   | [_]
   | [] => false
   };
+
+let names_module = has_mark(module_name_id);
+
+/* A let member can quantify its own type variables, unlike a module name.
+   Both name the whole value even when its only field has that name. */
+let member_id = Id.derive_implicit(~salt="module-member");
+let rec mark_member = (p: TermBase.Pat.t): TermBase.Pat.t => {
+  let (term, rewrap) = Pat.unwrap(p);
+  switch (term) {
+  | Var(_) =>
+    let id = IdTagged.rep_id(p);
+    {
+      ...p,
+      annotation: {
+        ...p.annotation,
+        ids: [id, member_id(id), ...List.tl_exn(p.annotation.ids)],
+      },
+    };
+  | Parens(inner) => Parens(mark_member(inner)) |> rewrap
+  | Projector(data, inner) => Projector(data, mark_member(inner)) |> rewrap
+  | Asc(inner, ty) => Asc(mark_member(inner), ty) |> rewrap
+  /* A destructuring pattern still takes its value apart. */
+  | _ => p
+  };
+};
+
+let binds_whole = p => names_module(p) || has_mark(member_id, p);

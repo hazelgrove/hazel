@@ -316,13 +316,10 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
 };
 
 let stepper_laws = {
-  /* Without the known faults below, for which a type function that is in a module
-     is not found, and its application is left */
   let programs =
     Programs.arb({
       ...Programs.running,
       shadows: true,
-      own_label: false,
       size: 2,
     });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
@@ -353,17 +350,7 @@ let known_faults = {
     | Some((before, after)) => Typ.is_more_precise(Ctx.empty, after, before)
     | None => true
     };
-  let gives = (expected, src) =>
-    Equality.ignoring_ascriptions.exp(
-      evaluate(elaborate(parse_exp(src))),
-      parse_exp(expected),
-    );
   [
-    /* The member is matched with the field, as if by an annotation. Repaired by
-       the new modules. */
-    known_fault("a member with the name of its value's only field", () =>
-      gives("3", "module M = { let a = (a=3) } in M.a.a")
-    ),
     /* These recheck a step with statics. Test_TypeSafety reads the
        cast calculus directly, including the types on lists and tuples. */
     known_fault("a step drops the explicit nonlabel of a hole", () =>
@@ -371,11 +358,6 @@ let known_faults = {
     ),
     known_fault("a step loses precision in a column projection", () =>
       keeps_type("[(), []].x")
-    ),
-    /* So is a module that is the only member of one of its own name. Repaired
-       by the new modules. */
-    known_fault("a module in a module of the same name", () =>
-      gives("1", "module M = { module M = { let a = 1 } } in M.M.a")
     ),
   ];
 };
@@ -676,8 +658,6 @@ let cast_to_alias_law = {
       Programs.gen_typed({
         ...Programs.running,
         shadows: true,
-        /* See the known faults. */
-        own_label: false,
         quantifiers: false,
       }),
     ),

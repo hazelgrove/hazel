@@ -5,7 +5,6 @@ type options = {
   shadows: bool,
   stuck: bool,
   quotations: bool,
-  own_label: bool,
   module_types: bool,
   quantifiers: bool,
   unknowns: bool,
@@ -15,7 +14,6 @@ let running = {
   shadows: false,
   stuck: false,
   quotations: true,
-  own_label: true,
   module_types: true,
   quantifiers: true,
   unknowns: true,
@@ -310,12 +308,9 @@ let new_name = (scope: scope, prefix, few, st): string =>
   scope.options.shadows && !List.is_empty(few) && percent(50, st)
     ? pick(few, st) : prefix ++ Int.to_string(scope.count);
 let module_name = scope => {
-  let is_kept = m =>
-    scope.options.own_label
-    || !Option.equal(String.equal, scope.within, Some(m));
   /* A module that hides a constructor leaves some types without a value. */
   let few = scope.options.unknowns ? ["M", "N"] : ["O", "W"];
-  new_name(scope, "M", List.filter(few, ~f=is_kept));
+  new_name(scope, "M", few);
 };
 let alias_name = scope => new_name(scope, "T", ["T", "U"]);
 
@@ -709,14 +704,8 @@ and gen_intro = (scope, t, fuel, st): string => {
   | Labeled(fields)
       when
         percent(25, st)
-        && List.for_all(fields, ~f=((label, t)) =>
-             switch (label, t) {
-             | ("_" | "?", _) => false
-             | (_, Labeled([(own, _)])) =>
-               scope.options.own_label || String.(own != label)
-             /* Only a value with a single field can be taken for the field. */
-             | _ => true
-             }
+        && List.for_all(fields, ~f=((label, _)) =>
+             !String.equal(label, "_") && !String.equal(label, "?")
            ) =>
     let member = ((label, t)) => "let " ++ label ++ " = " ++ exp(t);
     "{ " ++ String.concat(~sep="; ", List.map(fields, ~f=member)) ++ " }";
@@ -1475,12 +1464,7 @@ and gen_module_definition = (scope, fuel, st) => {
     };
   };
   let t = gen_ty(scope, 1, st);
-  let member =
-    switch (t) {
-    | Labeled([("a", _)]) when !scope.options.own_label => "m"
-    /* Only the single field of a value can have the member's name. */
-    | _ => "a"
-    };
+  let member = "a";
   switch (pick([`Type, `Thrown_away, `Definitions], st)) {
   | `Type =>
     let value = gen_exp(scope, t, 1, st);

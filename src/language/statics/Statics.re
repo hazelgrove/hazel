@@ -3142,7 +3142,11 @@ and uexp_to_info_map_core =
         | None => (p_ana_ctx, Fn.id)
         | Some({ name, id }) =>
           switch (
-            ModuleHelpers.definition_type_exports(ctx, ~ana=p_syn.ty, def_written)
+            ModuleHelpers.definition_type_exports(
+              ctx,
+              ~ana=p_syn.ty,
+              def_written,
+            )
           ) {
           | None => (p_ana_ctx, Fn.id)
           | Some(exports_ty) =>
@@ -3198,11 +3202,15 @@ and uexp_to_info_map_core =
           let p_elab =
             switch (p_elab.term) {
             | Asc(inner, ty)
-                when (MPat.names_module(inner)
-                      || ImplicitQuantification.has_implicit_id(IdTagged.ids(p_elab)))
-                     && !Typ.has_unknown(ty)
-                     && Typ.fast_equal(ty, embedded_typ(ctx, def.elab_syn_ty)) =>
-              inner
+                when
+                  (
+                    MPat.names_module(inner)
+                    || ImplicitQuantification.has_implicit_id(
+                         IdTagged.ids(p_elab),
+                       )
+                  )
+                  && !Typ.has_unknown(ty)
+                  && Typ.fast_equal(ty, embedded_typ(ctx, def.elab_syn_ty)) => inner
             | _ => p_elab
             };
           /* A named pattern demands a cast at an open field of (?, ?).
@@ -4975,17 +4983,14 @@ and upat_to_info_map =
                  ) =>
           default_case()
         | MayBeTuple =>
-          /* Unknown type could be a singleton labeled tuple. Only elaborate
-             (destructure) if the pattern is a Var whose name matches the label.
-             Otherwise, the pattern should have the full tuple type. */
-          switch (Pat.strip_wrappers(upat).term) {
-          | Var(name) when String.equal(name, l1) =>
-            /* Pattern name matches label - this is destructuring */
+          /* An ordinary let can destructure by the field's name.
+             A module or member of that name binds the whole value. */
+          let bare = Pat.strip_wrappers(upat);
+          switch (bare.term) {
+          | Var(name) when String.equal(name, l1) && !MPat.binds_whole(bare) =>
             lift_into_singleton(l1, ana_ty, m) |> snd
-          | _ =>
-            /* Pattern name doesn't match label - use full tuple type */
-            default_case()
-          }
+          | _ => default_case()
+          };
         | Entries(_)
         | NoTuple => lift_into_singleton(l1, ana_ty, m) |> snd
         };

@@ -386,7 +386,7 @@ let rec type_of =
         switch (Exp.strip_wrappers(fn).term) {
         /* A projection from a substituted module can reveal a function
            behind a field of type ?. Check its parameter cast as usual. */
-        | Dot({term: Tuple(fields), _}, {term: Label(name), _}) =>
+        | Dot({ term: Tuple(fields), _ }, { term: Label(name), _ }) =>
           Option.exists(TupleEntry.find(name, fields), ~f=checked_at_call)
         | Asc(_) => true
         | Fun(p, _, _, _) => at_least(cast_by(p, input), input)

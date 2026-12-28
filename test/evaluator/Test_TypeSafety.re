@@ -211,7 +211,10 @@ let unknown_builtins = (elab: Exp.t): list(Var.t) =>
 
 type judged =
   | Too_long
-  | Safe(bool, bool)
+  | Safe({
+      stepped_to_end: bool,
+      complete: bool,
+    })
   | Breaks(string);
 
 let evaluator_limit = 100_000;
@@ -222,19 +225,26 @@ let sample_value = (sample: Sample.t) =>
 
 /* A probe may be on the body inside transparent wrappers. */
 let rec probes = (state, e: Exp.t) =>
-  switch (Id.Map.find(EvaluatorState.get_probes(state), Exp.rep_id(e)), e.term) {
+  switch (
+    Sample.Map.lookup(Exp.rep_id(e), EvaluatorState.get_probes(state)),
+    e.term,
+  ) {
   | (Some(samples), _) => samples
   | (None, Asc(v, _) | Parens(v) | Projector(_, v)) => probes(state, v)
   | (None, _) => []
   };
 
-/* A test steps to (), so account for each indeterminate result at its body. */
+/* A test steps to (), so check each report against the return from that call. */
 let test_results = (~complete, info, state) => {
-  let blocked = sample => {
+  let agrees = (sample, report: TestMap.instance_report) => {
     let e = sample_value(sample);
-    switch (e.term) {
-    | Atom(Bool(_)) => false
-    | _ =>
+    switch (e.term, report.status) {
+    | (Atom(Bool(b)), Pass) => b
+    | (Atom(Bool(b)), Fail) => !b
+    | (Atom(Bool(_)), Indet)
+    | (_, Pass | Fail) => false
+    | (_, Indet) =>
+      /* Any non-Bool value fails the test's unboxing demand. */
       switch (Final.classify(~probe=true, info, e)) {
       | Indeterminate(Undefined_operation) => true
       | Value
@@ -245,19 +255,20 @@ let test_results = (~complete, info, state) => {
   };
   EvaluatorState.get_tests(state)
   |> TestMap.to_list
-  |> List.find_map(~f=((_, instances)) => {
-       let indets = List.count(instances, ~f=(r: TestMap.instance_report) =>
-         Poly.equal(r.status, Indet)
-       );
+  |> List.find_map(~f=((_, instances): TestMap.report) =>
        switch (instances) {
        | [] => None
-       | [{exp: {term: Test(body) | HintedTest(body, _), _}, _}, ..._] =>
-         List.count(probes(state, body), ~f=blocked) == indets
-           ? None : Some(body)
+       | [{ exp: { term: Test(body) | HintedTest(body, _), _ }, _ }, ..._] =>
+         let returns = probes(state, body);
+         List.length(returns) == List.length(instances)
+         && List.for_all2_exn(returns, instances, ~f=agrees)
+           ? None : Some(body);
        | [r, ..._] => Some(r.exp)
-       };
-     })
-  |> Option.value_map(~default=Holds, ~f=body => fails(body, "a test did not give a Bool or a reason"));
+       }
+     )
+  |> Option.value_map(~default=Holds, ~f=body =>
+       fails(body, "a test did not give the reported Bool or a reason")
+     );
 };
 
 /* The evaluator records each return, including separate calls at the same
@@ -301,14 +312,16 @@ let reason =
 
 /* ---- The properties ---- */
 
-/* A program is complete if it has no static error, no hole and no `?`: neither as
-   written, nor in its elaboration, nor in the type of a builtin that it uses.
-   (Statics leaves out some annotations of a module's members, so the elaboration
-   alone does not show every `?`.) */
+/* A complete program has no errors, holes or unknown types in the source,
+   elaboration or types of the builtins it uses. */
 let is_complete = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =>
   !has_static_error(info_map)
-  && List.for_all([exp, elab], ~f=e =>
-       !has_hole(e) && !has_unknown_type(e)
+  && List.for_all(
+       [exp, elab],
+       ~f=e => {
+         let { hole, typ } = gaps(e);
+         !hole && !typ;
+       },
      )
   && List.is_empty(unknown_builtins(elab));
 
@@ -327,20 +340,26 @@ let preservation = (~check_statics, e, next, typ) =>
 
 /* When no step is possible, every strict part is a value or has a reason to stop. */
 let progress = status =>
-  property("progress", switch (status) {
+  property(
+    "progress",
+    switch (status) {
     | Final.Value
     | Indeterminate(_) => Holds
     | Unexplained(e) => fails(e, "no reason to stop")
-    });
+    },
+  );
 
 /* In a complete program only an undefined operation such as 1 / 0 can block a result. */
 let progress_for_complete_programs = (e, status) =>
-  property("progress for complete programs", switch (status) {
+  property(
+    "progress for complete programs",
+    switch (status) {
     | Final.Value
     | Indeterminate(Undefined_operation) => Holds
     | Indeterminate(why) => fails(e, "expected a value. " ++ reason(why))
     | Unexplained(stuck) => fails(stuck, "no reason to stop")
-    });
+    },
+  );
 
 let final = (~complete, ~probe=false, info, e) => {
   let status = Final.classify(~probe, info, e);
@@ -352,7 +371,9 @@ let final = (~complete, ~probe=false, info, e) => {
 let nothing_stuck_inside = (~complete, info, state) =>
   property(
     "nothing stuck inside",
-    all(samples(state), ~f=s => final(~complete, ~probe=true, info, sample_value(s)))
+    all(samples(state), ~f=s =>
+      final(~complete, ~probe=true, info, sample_value(s))
+    )
     &&& test_results(~complete, info, state),
   );
 
@@ -362,22 +383,26 @@ let result_keeps_type = (v, typ) =>
 
 /* ---- How they are tested ---- */
 
-let run =
-    (~prev, ~max_steps: int, info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t) => {
-  let typ = Test_Evaluator_Prelude.elaborated_type(info_map, exp);
-  let complete = is_complete(info_map, exp, elab);
-  /* #3551 checked source statics on library-free steps only. Substituting
-     the library can expose bodies that have never been elaborated. */
+let breaks = ({ at, why }) => Breaks(why ++ "\n" ++ Types.text(at));
+
+/* Check each step, up to the work limits, and progress when no step is offered. */
+let check_steps = (~max_steps, ~complete, info_map, elab, typ) => {
+  /* Substitution can expose unelaborated library bodies. Only the
+     additional source check needs the program to be library-free. */
   let check_statics = complete && List.is_empty(Exp.free_vars(elab));
-  let breaks = ({at, why}) => Breaks(why ++ "\n" ++ Types.text(at));
+  let safe = stepped_to_end =>
+    Safe({
+      stepped_to_end,
+      complete,
+    });
   let rec steps = (n, e) =>
     if (n >= max_steps || Test_Evaluator_Prelude.is_larger_than(3000, e)) {
-      Safe(false, complete);
+      safe(false);
     } else {
       switch (Test_Evaluator_Prelude.single_step(e)) {
       | None =>
         switch (final(~complete, info_map, e)) {
-        | Holds => Safe(true, complete)
+        | Holds => safe(true)
         | Fails(problem) => breaks(problem)
         }
       | Some(next) =>
@@ -387,45 +412,51 @@ let run =
         }
       };
     };
-  switch (elaboration_keeps_type(info_map, elab, typ)) {
+  /* StepperView also starts with the library substituted. */
+  max_steps == 0
+    ? safe(false) : steps(0, Substitution.in_exp(Builtins.env_init, elab));
+};
+
+let evaluate = (~prev, info, exp, elab) => {
+  let eval_info =
+    Test_Evaluator_Prelude.eval_info_with_probes(
+      {
+        all: true,
+        own: [],
+      },
+      exp,
+      info,
+    );
+  Evaluator.evaluate_and_limit(
+    ~prev,
+    ~eval_info,
+    ~env=Builtins.env_init,
+    ~step_limit=evaluator_limit,
+    elab,
+  );
+};
+
+/* Check elaboration, the evaluator and its discarded results, then the stepper. */
+let run = (~prev, ~max_steps, info, exp, elab) => {
+  let typ = Test_Evaluator_Prelude.elaborated_type(info, exp);
+  let complete = is_complete(info, exp, elab);
+  switch (elaboration_keeps_type(info, elab, typ)) {
   | Fails(problem) => (breaks(problem), IncrEval.empty)
   | Holds =>
-    let eval_info =
-      Test_Evaluator_Prelude.eval_info_with_probes(
-        {
-          all: true,
-          own: [],
-        },
-        exp,
-        info_map,
-      );
-    switch (
-      Evaluator.evaluate_and_limit(
-        ~prev,
-        ~eval_info,
-        ~env=Builtins.env_init,
-        ~step_limit=evaluator_limit,
-        elab,
-      )
-    ) {
+    switch (evaluate(~prev, info, exp, elab)) {
     | StepLimitExceeded => (Too_long, IncrEval.empty)
     | LimitedCompleted((v, state)) =>
-      let end_result = final(~complete, info_map, v);
       let result =
         switch (
-          end_result &&& nothing_stuck_inside(~complete, info_map, state)
+          final(~complete, info, v)
+          &&& nothing_stuck_inside(~complete, info, state)
+          &&& result_keeps_type(v, typ)
         ) {
         | Fails(problem) => breaks(problem)
-        | Holds =>
-          switch (result_keeps_type(v, typ)) {
-          | Fails(problem) => breaks(problem)
-          /* StepperView starts with the library substituted. */
-          | Holds when max_steps == 0 => Safe(false, complete)
-          | Holds => steps(0, Substitution.in_exp(Builtins.env_init, elab))
-          }
+        | Holds => check_steps(~max_steps, ~complete, info, elab, typ)
         };
       (result, EvaluatorState.get_incr_eval(state));
-    };
+    }
   };
 };
 
@@ -474,20 +505,12 @@ type case = {
 
 /* Draw both complete programs and programs with indeterminate parts. */
 let gen =
-    (
-      ~size=Programs.running.size,
-      ~edits: int,
-      ~labeled=false,
-      ~original=false,
-      st,
-    )
-    : case => {
+    (~size=Programs.running.size, ~edits: int, ~original=false, st): case => {
   let options =
     original
       ? {
         ...Programs.running,
         shadows: true,
-        own_label: false,
         unknowns: false,
         quotations: Programs.percent(50, st),
         size,
@@ -506,9 +529,12 @@ let gen =
     exp:
       Programs.parse(
         QuickAndSlow.is_quick_run
-          ? (original ? Programs.gen_typed(options, st).alone : Test_Statics_Let.gen_labeled(1, st))
-          : labeled && Programs.percent(10, st)
-          ? Test_Statics_Let.gen_labeled(2, st) : Programs.gen(options, st),
+          ? original
+              ? Programs.gen_typed(options, st).alone
+              : Test_Statics_Let.gen_labeled(1, st)
+          : !original && Programs.percent(10, st)
+              ? Test_Statics_Let.gen_labeled(2, st)
+              : Programs.gen(options, st),
       ),
     edits:
       List.init(edits, ~f=_ =>
@@ -519,7 +545,7 @@ let gen =
   };
 };
 
-/* Each edit starts with the same source program and its evaluator cache. */
+/* After each edit the same evaluator laws hold with the original cache. */
 let judge_edit = (~prev, exp, edit) => {
   let edited = ProgramEdits.apply(edit, exp);
   let (info, elab) = StandaloneProgram.statics_and_elab(edited);
@@ -541,13 +567,8 @@ let judge_edit = (~prev, exp, edit) => {
   (judged, has_static_error(info), !Id.Map.is_empty(cache.reused));
 };
 
-/* Keep #3551's stream and edit count alongside the broader generator.
-   Both run the same properties, including on every incomplete draw. */
-let law = (~original) => {
-  /* Small programs, few steps and few edits, to be quick */
-  let (size, edits, max_steps) =
-    QuickAndSlow.is_quick_run
-      ? (1, 1, 2) : original ? (5, 20, 40) : (4, 2, 40);
+/* Count complete programs separately even though the laws check every draw. */
+let coverage = (~original) => {
   let aim = QuickAndSlow.aim;
   let compared = aim(~minimum=20, "compared");
   let complete = aim(~minimum=original ? 20 : 0, "complete programs");
@@ -565,25 +586,79 @@ let law = (~original) => {
   let reused = aim(~minimum=1, "edits reusing a result");
 
   let edited_too_long = aim("edits too long");
+  let aims = [
+    compared,
+    complete,
+    complete_edits,
+    stepped,
+    left_out,
+    at_two_types,
+    at_labels,
+    no_rules,
+    tested,
+    with_error,
+    edited,
+    marked,
+    reused,
+    edited_too_long,
+  ];
+  let reach = QuickAndSlow.reach;
+  let program = (info, exp, elab, judged) => {
+    switch (judged) {
+    | Breaks(why) => Alcotest.fail(why)
+    | Too_long =>
+      Alcotest.fail("a generated program exceeded the evaluation limit")
+    | Safe({ stepped_to_end, complete: is_complete }) =>
+      if (has_static_error(info)) {
+        reach(with_error);
+      };
+      let applied = applied(elab);
+      List.iter(
+        [
+          (compared, true),
+          (complete, is_complete),
+          (stepped, stepped_to_end),
+          (left_out, Test_ImplicitQuantificationLaws.inserts(elab)),
+          (at_two_types, applied.at_two_types),
+          (at_labels, applied.at_labels),
+          (no_rules, Programs.has_empty_case(exp)),
+          (tested, Programs.has_test(exp)),
+        ],
+        ~f=((aim, is_reached)) =>
+        is_reached ? reach(aim) : ()
+      );
+    };
+  };
+  let edit = ((result, has_error, did_reuse)) => {
+    switch (result) {
+    | Breaks(why) => Alcotest.fail(why)
+    | Safe({ complete: is_complete, _ }) =>
+      if (is_complete) {
+        reach(complete_edits);
+      };
+      reach(edited);
+      if (has_error) {
+        reach(marked);
+      };
+      if (did_reuse) {
+        reach(reused);
+      };
+    | Too_long => reach(edited_too_long)
+    };
+  };
+  (aims, program, edit);
+};
+
+/* Both streams check every program and edit, including incomplete ones. */
+let law = (~original) => {
+  let (size, edits, max_steps) =
+    QuickAndSlow.is_quick_run
+      ? (1, 1, 2) : original ? (5, 20, 40) : (4, 2, 40);
+  let (aims, program, edited) = coverage(~original);
   QuickAndSlow.law(
     ~quick=1,
     ~count=80,
-    ~aims=[
-      compared,
-      complete,
-      complete_edits,
-      stepped,
-      left_out,
-      at_two_types,
-      at_labels,
-      no_rules,
-      tested,
-      with_error,
-      edited,
-      marked,
-      reused,
-      edited_too_long,
-    ],
+    ~aims,
     original
       ? "Progress and preservation for complete programs"
       : "Progress and preservation for all programs",
@@ -597,66 +672,17 @@ let law = (~original) => {
               edits,
             })
           ),
-      gen(
-        ~size,
-        ~edits,
-        ~original,
-        ~labeled=!original,
-      ),
+      gen(~size, ~edits, ~original),
     ),
     ({ exp, edits }) => {
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
       let (judged, prev) =
         run(~prev=IncrEval.empty, ~max_steps, info, exp, elab);
-      let reach = QuickAndSlow.reach;
+      program(info, exp, elab, judged);
+      List.iter(edits, ~f=edit => edited(judge_edit(~prev, exp, edit)));
       switch (judged) {
-      | Breaks(why) => Alcotest.fail(why)
-      | Too_long =>
-        Alcotest.fail("a generated program exceeded the evaluation limit")
-      | Safe(is_all, is_complete) =>
-        if (has_static_error(info)) {
-          reach(with_error);
-        };
-        let applied = applied(elab);
-        List.iter(
-          [
-            (compared, true),
-            (complete, is_complete),
-            (stepped, is_all),
-            (left_out, Test_ImplicitQuantificationLaws.inserts(elab)),
-            (at_two_types, applied.at_two_types),
-            (at_labels, applied.at_labels),
-            (no_rules, Programs.has_empty_case(exp)),
-            (tested, Programs.has_test(exp)),
-          ],
-          ~f=((aim, is_reached)) =>
-          is_reached ? reach(aim) : ()
-        );
-      };
-      List.iter(
-        edits,
-        ~f=edit => {
-          let (result, has_error, did_reuse) = judge_edit(~prev, exp, edit);
-          switch (result) {
-          | Breaks(why) => Alcotest.fail(why)
-          | Safe(_, is_complete) =>
-            if (is_complete) {
-              reach(complete_edits);
-            };
-            reach(edited);
-            if (has_error) {
-              reach(marked);
-            };
-            if (did_reuse) {
-              reach(reused);
-            };
-          | Too_long => reach(edited_too_long)
-          };
-        },
-      );
-      switch (judged) {
-      | Safe(_, true) => true
-      | Safe(_, false)
+      | Safe({ complete: true, _ }) => true
+      | Safe({ complete: false, _ })
       | Too_long
       | Breaks(_) =>
         original && QuickAndSlow.is_quick_run ? QCheck.assume_fail() : true
@@ -666,14 +692,17 @@ let law = (~original) => {
 };
 
 let law_of = src => {
-  let exp = Programs.parse(src);
+  let exp = Test_Evaluator_Prelude.parse_exp(src);
   let (info, elab) = StandaloneProgram.statics_and_elab(exp);
   fst(run(~prev=IncrEval.empty, ~max_steps=100, info, exp, elab));
 };
-let holds_of = (~speed=`Slow, src) =>
+let holds_of = (~speed=`Slow, ~require_complete=false, src) =>
   Alcotest.test_case(src, speed, () =>
     switch (law_of(src)) {
-    | Safe(_) => ()
+    | Safe({ complete, _ }) =>
+      if (require_complete && !complete) {
+        Alcotest.fail("expected a complete program");
+      }
     | Breaks(why) => Alcotest.fail(why)
     | Too_long => Alcotest.fail("the law says nothing of it")
     }
@@ -699,8 +728,10 @@ let names_unknown_builtin = src =>
         true,
         !has_static_error(info) && !List.is_empty(unknown_builtins(elab)),
       );
-      switch (fst(run(~prev=IncrEval.empty, ~max_steps=100, info, exp, elab))) {
-      | Safe(_, false) => ()
+      switch (
+        fst(run(~prev=IncrEval.empty, ~max_steps=100, info, exp, elab))
+      ) {
+      | Safe({ complete: false, _ }) => ()
       | Breaks(why) => Alcotest.fail(why)
       | _ => Alcotest.fail("expected an incomplete program that terminates")
       };
@@ -717,10 +748,14 @@ let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> 
 let tests = (
   "TypeSafety",
   [
-    holds_of(~speed=`Quick, "let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)"),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)",
+    ),
     holds_of(~speed=`Quick, "let (a=x,b=y):(a=Int)=(1,2) in x"),
-    /* In an ordinary let the matching label binds the field. Unlike the
-       module member in Test_Evaluator_Properties, the dot itself is marked. */
+    /* In an ordinary let the matching label binds the field. Unlike a
+       module member, the dot itself is marked. */
     Alcotest.test_case(
       "the mark on a projection after a punning let",
       `Quick,
@@ -758,6 +793,8 @@ let tests = (
         );
       },
     ),
+    holds_of("{ let a = (a=false) }"),
+    holds_of("{ let a = case ? | x => (a=x) end }"),
     /* 2955 */
     holds_of(
       "module N = { module M : { let x : Int } = { let x = 1 } } in N.M.x + 1",
@@ -805,8 +842,12 @@ let tests = (
     ),
     names_unknown_builtin("(map : ([Int], (Int -> Int)) -> [Int])"),
     /* A program's own function of the same name, also as a module's member */
-    holds_of(own_option_bind ++ " in " ++ bound_number),
     holds_of(
+      ~require_complete=true,
+      own_option_bind ++ " in " ++ bound_number,
+    ),
+    holds_of(
+      ~require_complete=true,
       "module M = { "
       ++ own_option_bind
       ++ "; let x = "
@@ -832,13 +873,19 @@ let tests = (
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",
         ],
-        ~f=src =>
-        Alcotest.check(
-          Alcotest.bool,
-          src,
-          true,
-          has_hole(Test_Evaluator_Prelude.parse_exp(src)),
-        )
+        ~f=src => {
+          let exp = Test_Evaluator_Prelude.parse_exp(src);
+          let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+          Alcotest.(check(bool))(src, true, has_hole(exp));
+          switch (
+            fst(run(~prev=IncrEval.empty, ~max_steps=100, info, exp, elab))
+          ) {
+          | Safe({ complete: false, _ }) => ()
+          | Breaks(why) => Alcotest.fail(why)
+          | _ =>
+            Alcotest.fail("expected an incomplete program that terminates")
+          };
+        },
       )
     ),
     holds_of("let a = (a=3) in a.a"),
@@ -854,6 +901,7 @@ let tests = (
     holds_of({|string_sub("abc", 5, 9)|}),
     holds_of("let x : (a=Int) = true in x"),
     holds_of("forall x -> true"),
+    holds_of("let f = fun n : Int -> test n == 1 end in (f(1), f(2))"),
     holds_of("test ? end"),
     holds_of("test 1 end"),
     holds_of("let x = 1 in option_bind(None, fun x : Int -> Some(x))"),
@@ -866,7 +914,6 @@ let tests = (
     holds_of("?(_,1)"),
     holds_of("(_=false):(?=Bool)"),
     holds_of("case true | None => 1 | Some(x) => 0 end"),
-
     holds_of(
       {|let $e = of_alfa_exp 1 end in fun (y : Int) -> (string_length("a"), of_alfa_exp $e + 2 end)|},
     ),

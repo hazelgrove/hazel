@@ -42,13 +42,7 @@ let testable_as_shown =
   );
 
 /* As the laws compare */
-let check_runs =
-    (
-      ~on_compared=?,
-      ~require_comparison,
-      ~may_diverge,
-      runs,
-    ) =>
+let check_runs = (~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~same=Alcotest.equal(testable_as_shown),
@@ -59,8 +53,7 @@ let check_runs =
     runs,
   );
 
-let edit_law =
-    (~quick, ~count, ~require_comparison, programs, name) => {
+let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   let changed = QuickAndSlow.aim(~minimum=10, "edited");
   let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
   /* Arbitrary expressions need not elaborate, let alone exercise these. */

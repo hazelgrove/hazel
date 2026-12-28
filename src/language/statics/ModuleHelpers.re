@@ -455,7 +455,9 @@ let wrap_item =
   | ModLet(pat, def) =>
     IdTagged.fast_copy(
       Mod.rep_id(item),
-      Exp.fresh(Let(modlet_pat(ana_labels, pat), def, body)),
+      Exp.fresh(
+        Let(modlet_pat(ana_labels, MPat.mark_member(pat)), def, body),
+      ),
     )
   | ModType(tpat, typ) =>
     IdTagged.fast_copy(
@@ -666,8 +668,8 @@ let module_actual_type =
 
 /* The elaboration of a module, made from that of its expansion. Keep the casts
    on member patterns, just as for an ordinary let. The tuple that closes
-   the module gets the module's id, which elaborating the tuple has lost. Also the path to that
-   tuple: the items, each inside the one before, and the tuple. */
+   the module gets the module's id, which elaborating the tuple has lost.
+   Return the path through the nested items to that tuple too. */
 let rec module_elab =
         (~module_exp_id: Id.t, expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
   let (term, rewrap) = Exp.unwrap(expanded_elab);
@@ -677,8 +679,7 @@ let rec module_elab =
     (item, [item, ...path]);
   };
   switch (term) {
-  | Let(p, def, body) =>
-    around(body, body => Let(p, def, body))
+  | Let(p, def, body) => around(body, body => Let(p, def, body))
   | TyAlias(tpat, typ, body) =>
     around(body, body => TyAlias(tpat, typ, body))
   | Parens(body) => around(body, body => Parens(body))
