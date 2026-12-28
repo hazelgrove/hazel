@@ -189,6 +189,7 @@ let rec of_example = (p: Pat.t): C.t =>
 /* Each tuple in a well-shaped example has exactly the known labels. */
 let rec has_shape_of = (ty: ty, p: Pat.t): bool =>
   switch (ty, p.term) {
+  /* A chain admits exactly the patterns of its one-step unrolling. */
   | (Chain(t), _) => has_shape_of(unroll(t), p)
   | (Tuple(entries), Tuple(ps)) =>
     List.length(entries) == List.length(ps)
