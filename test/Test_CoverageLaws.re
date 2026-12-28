@@ -789,6 +789,8 @@ let taken = (ty, elab, v) => {
   let result = Test_Evaluator_Prelude.evaluate(app);
   switch (result.term) {
   | Atom(Int(n)) => Bigint.to_int(n) |> Option.value_exn
+  /* Every arm returns its integer index, so no other result
+     can identify a taken arm. */
   | _ => failwith("no arm on " ++ source(v))
   };
 };
