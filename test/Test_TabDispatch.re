@@ -587,7 +587,39 @@ let padding_tests =
       [0, 1, 2, 4],
     );
 
+let put_down_tests = [
+  test_case(
+    "With no chip, Tab inserts the missing word beside selected code",
+    `Quick,
+    () => {
+      open Test_EditSequence;
+      let keys =
+        type_keys("if a + b") @ [shift(Local(Left, ByToken)), Tab];
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (before, key, _, after) =>
+            if (key == Tab) {
+              Alcotest.check(
+                Alcotest.bool,
+                "fallback",
+                true,
+                Option.is_none(CompletionQuery.tab_action(zipper(before))),
+              );
+              Alcotest.check(
+                Alcotest.string,
+                "kept b",
+                "if a +? then¦ b",
+                Test_Editing.printer(Zipper.clear_buffer(zipper(after))),
+              );
+            },
+        keys,
+      );
+    },
+  ),
+];
 let tests = [
+  ("TabDispatch: selection", put_down_tests),
   ("TabDispatch: padding", padding_tests),
   ("TabDispatch: curated", curated),
   (

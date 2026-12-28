@@ -21,9 +21,9 @@ let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
 let put_down = (z: Zipper.t, ~root) => {
   open OptUtil.Syntax;
   let* target = z.caret == Outer ? Zipper.missing_shards_hd(z) : None;
-  let z =
-    Selection.is_empty(z.selection)
-      ? z : Zipper.normalize_and_destroy_selection(z, ~root);
+  /* Keep the target chosen by Tab, and put back the selected text
+     before looking at either side of the insertion. */
+  let z = Move.unselect_at_focus(z);
   let token = t => Tile.token(t, Tile.l_shard(t));
   /* A gap has no text. Relatives.pop also sees a surrounding delimiter. */
   let rec pad = (d, rs) =>

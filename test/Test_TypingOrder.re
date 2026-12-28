@@ -2244,7 +2244,7 @@ let digit_edits =
     edit_digit_reads_whole,
   );
 
-/* Draw the caret on either side of a blank, or replace the blank.
+/* Draw the caret on either side of a blank, or select the blank.
    The word being put down needs a boundary on both sides. Brackets
    can meet and form one token. */
 let put_down_text = {
@@ -2277,7 +2277,7 @@ let put_down_text = {
       drop(at + 1, at + 1),
       drop(at, at + 1),
       (l ++ ")", String.length(l), String.length(l), l ++ "()", None),
-      ("(" ++ l, 1, 1 + String.length(l), "()", None),
+      ("(" ++ l, 1, 1 + String.length(l), "(" ++ l ++ ")", None),
     ]);
   };
   let show = ((text, from, until, expected, _)) =>
