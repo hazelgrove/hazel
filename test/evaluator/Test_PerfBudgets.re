@@ -577,8 +577,8 @@ let needless_casts_test = () => {
    tables, which call builtins on small lists. */
 let builtin_casts_test = () => {
   let (_, _, steps) = work(parse_exp("length([])"));
-  /* 87 on 2026-12-24 */
-  within_budget("steps: a call of a builtin", ~budget=95, steps);
+  /* 87 on 2026-12-24, 64 without a trampoline bind after every step. */
+  within_budget("steps: a call of a builtin", ~budget=70, steps);
 };
 
 /* A tuple in a list is cast only where an entry has another type than the list
