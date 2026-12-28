@@ -33,7 +33,21 @@ let key =
 let press = (m: Editor.Model.t, k: Key.t) => {
   let settings = Test_Editing.default_settings;
   let z = m.state.zipper;
-  switch (Web.Keyboard.handle_key_event(k)) {
+  /* Exercise clipboard dispatch too. Supply the text the asynchronous
+     browser read would return, without changing the system clipboard. */
+  let action: option(Action.t) =
+    switch (
+      Web.CodeEditable.View.dispatch_key(Web.CodeWithStatics.Model.mk(m), k)
+    ) {
+    | Action(Perform(a)) => Some(a)
+    | Cut => Some(Cut)
+    | Paste => Some(Paste("xyz"))
+    | Copy
+    | Ignore
+    | Escape(_)
+    | Action(_) => None
+    };
+  switch (action) {
   | None => m
   | Some(a) =>
     let statics = Test_Editing.statics_of(~settings, z);
@@ -124,4 +138,14 @@ let erase_line = [
   example("x #abc¦\ndef#", [key(~ctrl=true, Mac, "k")], "x #abc¦def#"),
 ];
 
-let tests = ("Editing.Keyboard", lines @ erase_line);
+let clipboard = [
+  example("a¦bc", [key(~cmd=true, Mac, "x")], "a¦bc"),
+  example("a¦bc", [key(~ctrl=true, PC, "x")], "a¦bc"),
+  example("a¦b§c", [key(~cmd=true, Mac, "x")], "a¦c"),
+  example("a§b¦c", [key(~ctrl=true, PC, "x")], "a¦c"),
+  example("a¦b§c", [key(~cmd=true, Mac, "v")], "axyz¦c"),
+  example("a§b¦c", [key(~ctrl=true, PC, "v")], "axyz¦c"),
+  example("a¦b§c", [key(PC, "q")], "aq¦c"),
+];
+
+let tests = ("Editing.Keyboard", lines @ erase_line @ clipboard);

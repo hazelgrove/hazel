@@ -712,7 +712,10 @@ module View = {
     switch (bare_caret_handoff(model, key)) {
     | Some(result) => result
     | None =>
-      /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
+      /* As in the context menu, only cut/copy a selection. An empty
+         cut must neither overwrite the clipboard nor delete a neighbor. */
+      let has_selection =
+        !Haz3lcore.Selection.is_empty(model.editor.state.zipper.selection);
       switch (key) {
       | {
           key: D("c" | "C"),
@@ -732,7 +735,7 @@ module View = {
           alt: Up,
           _,
         } =>
-        Copy
+        has_selection ? Copy : Ignore
       | {
           key: D("x" | "X"),
           sys: Mac,
@@ -751,7 +754,7 @@ module View = {
           alt: Up,
           _,
         } =>
-        Cut
+        has_selection ? Cut : Ignore
       | {
           key: D("v" | "V"),
           sys: Mac,
@@ -781,7 +784,7 @@ module View = {
         | Some(action) => Action(action)
         | None => Ignore
         }
-      }
+      };
     };
 
   let view =
@@ -1253,7 +1256,7 @@ module View = {
               copy_selection(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
+              inject(Perform(Cut)),
             ])
           | Paste =>
             Effect.Many([
