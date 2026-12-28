@@ -74,10 +74,12 @@ let reads_current_source = (~root, z, st: CachedStatics.t) => {
 };
 
 /* The editor must keep the requested probes and capture what a whole check sees. */
-let probes_agree = (~probe_ids, whole, st: CachedStatics.t) => {
+let probes_agree =
+    (~settings: CoreSettings.t, ~probe_ids, whole, st: CachedStatics.t) => {
   IncrementalCheck.require(
     "all requested probes and no others",
-    Id.Map.equal(Unit.equal, probe_ids, st.probe_ids),
+    Bool.equal(settings.probe_all, st.probe_all)
+    && Id.Map.equal(Unit.equal, probe_ids, st.probe_ids),
   );
   let targets =
     CachedStatics.compute_targets(
@@ -254,7 +256,8 @@ let compare_contents =
 /* Check all fields. A normal form can choose a different bound name
    when an alias is first expanded in a different scope. Only that
    name may change, never the tag on a binder or any of its uses. */
-let compare_walk = (~previous, ~probe_ids, current: CachedStatics.t) => {
+let compare_walk =
+    (~settings=settings, ~previous, ~probe_ids, current: CachedStatics.t) => {
   let (whole, elab) = whole_check(~probe_ids, current.term);
   IncrementalCheck.require(
     "a completed check with an info at the root",
@@ -262,7 +265,7 @@ let compare_walk = (~previous, ~probe_ids, current: CachedStatics.t) => {
     && !CachedStatics.outdated(current)
     && Id.Map.mem(current.info_map, Exp.rep_id(current.term)),
   );
-  probes_agree(~probe_ids, whole, current);
+  probes_agree(~settings, ~probe_ids, whole, current);
   IncrementalCheck.require(
     "same error ids",
     List.equal(Id.equal, Statics.Map.error_ids(whole), current.error_ids),
@@ -289,6 +292,17 @@ let compare_walk = (~previous, ~probe_ids, current: CachedStatics.t) => {
   };
 };
 
+/* A live or restored answer is judged from the editor's input. */
+let check_editor = (~settings, ~root, ~previous, z, st) => {
+  reads_current_source(~root, z, st);
+  compare_walk(
+    ~settings,
+    ~previous,
+    ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
+    st,
+  );
+};
+
 let step = (~root, previous, z) => {
   let st =
     CachedStatics.init(
@@ -303,12 +317,7 @@ let step = (~root, previous, z) => {
     "the editor kept a walk",
     Option.is_some(st.definitions),
   );
-  reads_current_source(~root, z, st);
-  compare_walk(
-    ~previous,
-    ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
-    st,
-  );
+  check_editor(~settings, ~root, ~previous, z, st);
   st;
 };
 
@@ -959,6 +968,85 @@ let probe = () => {
   |> ignore;
 };
 
+let expect_a = (~binder, ~probe_all, ids, targets, id) => {
+  let explicit = List.mem(ids, id, ~equal=Id.equal);
+  let refs: Binding.s =
+    explicit
+      ? [
+        {
+          id: binder,
+          name: "a",
+        },
+      ]
+      : [];
+  let expected: option(Sample.capture_spec) =
+    probe_all || explicit
+      ? Some({
+          refs,
+          full: false,
+        })
+      : None;
+  check(
+    bool,
+    "capture the exact binder only at explicit sites",
+    true,
+    Option.equal(
+      Sample.equal_capture_spec,
+      expected,
+      Id.Map.find(targets, id),
+    ),
+  );
+};
+
+/* Probe both an occurrence and the pattern that binds it. Only an
+   explicit probe asks for the binding, even when all sites are active. */
+let probe_references = () => {
+  let before =
+    step(
+      ~root=Exp,
+      CachedStatics.empty,
+      Zipper.unzip(CorpusUtil.seg_of("let a = 1 in let b = a in b")),
+    );
+  let (binder, use) =
+    switch (before.term.term) {
+    | Let(p, _, { term: Let(_, a, _), _ }) => (
+        Pat.rep_id(p),
+        Exp.rep_id(a),
+      )
+    | _ => fail("expected a and its use")
+    };
+  let both = [binder, use];
+  List.fold(
+    [
+      (false, both),
+      (true, [use]),
+      (true, []),
+      (false, []),
+      (false, [binder]),
+    ],
+    ~init=before,
+    ~f=(previous, (probe_all, ids)) => {
+      let settings = {
+        ...settings,
+        probe_all,
+      };
+      let probe_ids = Id.Map.of_list(List.map(ids, ~f=id => (id, ())));
+      let after =
+        CachedStatics.init_from_term(
+          ~settings,
+          ~previous,
+          ~probe_ids,
+          ~is_dynamic_term=false,
+          before.term,
+        );
+      compare_walk(~settings, ~previous, ~probe_ids, after);
+      List.iter(both, ~f=expect_a(~binder, ~probe_all, ids, after.targets));
+      after;
+    },
+  )
+  |> ignore;
+};
+
 /* A lazy input once closed over the pass which held the previous walk.
    Counting fields by walking JS objects would miss that edge. Give each
    walk a private marker and let V8 count the survivors after a full GC.
@@ -1128,6 +1216,11 @@ let tests = (
       ),
     ),
     test_case("a statement at Mod", `Quick, statement),
+    test_case(
+      "probes capture the named binder while probe_all changes",
+      `Quick,
+      probe_references,
+    ),
     test_case("a probe moves from binder to definition", `Quick, probe),
     test_case(
       "type function beside implicit quantification",
