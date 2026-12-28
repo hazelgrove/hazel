@@ -448,7 +448,7 @@ let arb_program = (~root=Sort.Exp, ()) => {
    recursive types with constructors named like modules, and quoted derivation
    terms. All end, as a recursive call is on a smaller number, and most are well
    typed. */
-let gen_shadowing: Gen.t(string) = {
+let gen_shadowing = (~quick): Gen.t(string) => {
   open Gen;
   let sp = Printf.sprintf;
   /* The scope is a list of names, each with what it can be used as. */
@@ -699,7 +699,7 @@ let gen_shadowing: Gen.t(string) = {
   };
   let top = scope =>
     oneof_weighted([
-      (4, value(scope, 2)),
+      (4, value(scope, quick ? 1 : 2)),
       (
         2,
         return((
@@ -728,9 +728,9 @@ let gen_shadowing: Gen.t(string) = {
       (2, hiding(scope)),
       (1, quoted(scope)),
     ]);
-  let* n = int_range(1, 4);
+  let* n = quick ? return(1) : int_range(1, 4);
   let* (bindings, scope) = sequence(n, top, []);
-  let* result = int(scope, 2);
+  let* result = int(scope, quick ? 1 : 2);
   let one_or_none = oneofs =>
     list_size(int_range(0, 1), oneof_list(oneofs));
   let* quotes =
