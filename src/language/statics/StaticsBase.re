@@ -829,6 +829,23 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
     ) => ty
   };
 
+/* Whether a type is written anywhere in `p`. */
+let has_written_type = (p: Pat.t): bool => {
+  let found = ref(false);
+  let _ =
+    Pat.map_term(
+      ~f_pat=
+        (continue, p) => {
+          if (Pat.equal_cls(Pat.cls_of_term(p.term), Asc)) {
+            found := true;
+          };
+          continue(p);
+        },
+      p,
+    );
+  found^;
+};
+
 /* What a fix's body is checked against and ascribed with: `ana`, refined by
    the outermost types written on the binder, which win where they conflict with it, but
    not where they only say less: that is binder_typ, above.
@@ -847,8 +864,8 @@ let rec refined_by_binder =
   let go = refined_by_binder(ctx, m);
   let unknown = Unknown(Internal) |> Typ.temp;
   let info = p => Map.lookup_pat(Pat.rep_id(p), m);
-  /* Whether an entry's label is marked as one the tuple should not have:
-     unexpected, or repeated */
+  /* Whether an entry's label is marked as one the tuple should not have. The
+     elaboration has no repeated ones (TupleEntry.take_repeated_labels). */
   let label_is_marked = (entry: TupleEntry.t(Pat.t)) =>
     switch (entry) {
     | Labeled(_, { term: Label(_), _ } as l, _) =>
@@ -870,43 +887,13 @@ let rec refined_by_binder =
       )
     | Unlabeled(_) => false
     };
-  let has_written_type = p => {
-    let found = ref(false);
-    let _ =
-      Pat.map_term(
-        ~f_pat=
-          (continue, p) => {
-            if (Pat.equal_cls(Pat.cls_of_term(p.term), Asc)) {
-              found := true;
-            };
-            continue(p);
-          },
-        p,
-      );
-    found^;
-  };
-  /* Whether the entry's label is on another entry of the binder's too */
-  let has_repeated_label = (ps: list(TupleEntry.t(Pat.t))) => {
-    let repeated =
-      LabeledTuple.get_duplicate_labels(TupleEntry.get_label, ps);
-    entry =>
-      Option.exists(
-        TupleEntry.known_label_name(entry),
-        ~f=List.mem(repeated, ~equal=String.equal),
-      );
-  };
   /* `ty`, an entry of a tuple type, refined by the binder's entry there. Only
-     a name that is on no other entry and is not marked says what the label is:
-     any other label is left out, though ty may be open and so would take it.
-     Where it is only a guess that this is the entry's place, its form says
-     nothing, but a type written on it does. */
+     a name that is not marked says what the label is: any other label is left
+     out, though ty may be open and so would take it. Where it is only a guess
+     that this is the entry's place, its form says nothing, but a type written on
+     it does. */
   let entry =
-      (
-        ~is_guess,
-        ~is_repeated: TupleEntry.t(Pat.t) => bool,
-        ty: TupleEntry.t(Typ.t),
-        p: TupleEntry.t(Pat.t),
-      )
+      (~is_guess, ty: TupleEntry.t(Typ.t), p: TupleEntry.t(Pat.t))
       : TupleEntry.t(Typ.t) =>
     if (is_guess && !has_written_type(TupleEntry.value(p))) {
       ty;
@@ -914,7 +901,7 @@ let rec refined_by_binder =
       let refined = go(TupleEntry.value(ty), TupleEntry.value(p));
       let claim: TupleEntry.claim =
         switch (TupleEntry.known_label_name(p)) {
-        | Some(name) when !label_is_marked(p) && !is_repeated(p) =>
+        | Some(name) when !label_is_marked(p) =>
           Written(IdTagged.IdTag.temp(), Label.temp(Label(name)))
         | Some(_)
         | None => Open
@@ -981,12 +968,10 @@ let rec refined_by_binder =
     }
   | (Tuple(ps), Unknown(_)) =>
     let open_entry = Grammar.Unlabeled(unknown);
-    let is_repeated = has_repeated_label(ps);
-    Prod(List.map(ps, ~f=entry(~is_guess=false, ~is_repeated, open_entry)))
-    |> Typ.temp;
+    Prod(List.map(ps, ~f=entry(~is_guess=false, open_entry))) |> Typ.temp;
   | (Tuple(ps), Prod(tys)) =>
     /* Which entry of a tuple of the wrong size stands where is a guess, and
-       so is the place of one whose label is repeated or has none. */
+       so is the place of one whose label has no place there. */
     let same_size = List.length(ps) == List.length(tys);
     /* Whether the marked labels are all that is wrong with the tuple, each on
        a place without one, as match_entries has it */
@@ -997,16 +982,10 @@ let rec refined_by_binder =
          );
     /* An entry whose label has no place in ana */
     let is_extra = p => label_is_marked(p) && !fits;
-    let is_repeated = has_repeated_label(ps);
     let ps = same_size ? ps : List.filter(ps, ~f=p => !is_extra(p));
     switch (
       List.map2(tys, ps, ~f=(ty, p) =>
-        entry(
-          ~is_guess=!same_size || is_extra(p) || is_repeated(p),
-          ~is_repeated,
-          ty,
-          p,
-        )
+        entry(~is_guess=!same_size || is_extra(p), ty, p)
       )
     ) {
     | Ok(tys) => rebuilt(Prod(tys))
@@ -1060,72 +1039,6 @@ let rec refined_by_binder =
     | None => ana
     }
   };
-};
-
-/* The whole already accounts for the outermost written types. Add the
-   types inside them, following the parts Pat.without_types strips when a
-   recursive call takes its value from the fixpoint. A ? can hide a conflict
-   with a type further out, so the inner type wins even if unmarked. */
-let names_typ =
-    (ctx: Ctx.t, m: Map.t, whole: Typ.t, p: Pat.t): (Pat.t, Typ.t) => {
-  let rec go = (~inside, ty: Typ.t, p: Pat.t) => {
-    let (term, rewrap) = Pat.unwrap(p);
-    let under = (wrap: Pat.t => Pat.term, (inner, ty)) => (
-      rewrap(wrap(inner)),
-      ty,
-    );
-    switch (term) {
-    | Parens(inner) => under(p => Parens(p), go(~inside, ty, inner))
-    | Projector(data, inner) =>
-      under(p => Projector(data, p), go(~inside, ty, inner))
-    | Asc(inner, written) =>
-      under(
-        p => Asc(p, written),
-        switch (Map.lookup_pat(Pat.rep_id(p), m)) {
-        | None => go(~inside, ty, inner)
-        | Some({ syn_ty, _ }) =>
-          let ty = inside ? refined_where_consistent(ctx, ty, syn_ty) : ty;
-          go(~inside=true, ty, inner);
-        },
-      )
-    | Tuple(ps) =>
-      let head = MatchedTyp.head(ctx, ty);
-      switch (head.term) {
-      /* Let the binder supply the missing tuple shape, including its labels
-         and outermost entry types. Only types inside those remain to add. */
-      | Unknown(_) when inside =>
-        go(~inside=false, refined_by_binder(ctx, m, ty, p), p)
-      | Prod(tys) when List.length(tys) == List.length(ps) =>
-        /* Behind a ?, the binder can still be in its written order. Put
-           the unpacking pattern in the same order as the body too: a
-           partly labeled value cannot be reordered by name at run time. */
-        let (ps, entries) =
-          refine_entries(
-            ~entry=TupleEntry.term_claim,
-            tys,
-            ps,
-            ~f=(entry, p) => {
-              let (inner, ty) =
-                go(~inside, TupleEntry.value(entry), TupleEntry.value(p));
-              (
-                TupleEntry.map(_ => inner, p),
-                TupleEntry.map(_ => ty, entry),
-              );
-            },
-          )
-          |> List.unzip;
-        let refined = Prod(entries) |> Typ.temp;
-        (rewrap(Tuple(ps)), Typ.fast_equal(head, refined) ? ty : refined);
-      /* A type of another form or size than the tuple has no place for what is
-         written inside. The binder is marked for it. */
-      | _ => (p, ty)
-      };
-    /* Pat.without_types strips no type inside any other form: one that is
-       written there stays on the binder. */
-    | _ => (p, ty)
-    };
-  };
-  go(~inside=false, whole, p);
 };
 
 /* An expression's elab syn type refined by what its parent expects. */
@@ -1450,24 +1363,29 @@ let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
 let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
   casts_to(ctx, p, ty) ? p : ascribe_pat(ctx, p, ty);
 
-/* A fixpoint types itself from its binder. Cast its body to the same type
-   so unrolling preserves it. A let then casts to the whole by its pattern,
-   and a fix uses the returned type to cast back to the whole. Return the
-   aligned pattern for the let before adding the fixpoint's own cast. */
-let fixpoint =
-    (
-      ctx: Ctx.t,
-      m: Map.t,
-      ~whole: Typ.t,
-      p: Pat.t,
-      def: Exp.t,
-      def_ty: Typ.t,
-      env,
+/* `p` for a value of type `ty`: without the types on it, or on the entries of
+   its tuples, that the value has already. A cast to them would do nothing, but
+   be done at every recursive call. */
+let rec without_idle_types = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): Pat.t => {
+  let go = without_idle_types(ctx);
+  let (term, rewrap) = Pat.unwrap(p);
+  switch (term, MatchedTyp.head(ctx, ty).term) {
+  | (Asc(p, written), _) =>
+    let p = go(written, p);
+    is_same_typ(ctx, written, ty) ? p : Asc(p, written) |> rewrap;
+  | (Parens(p), _) => Parens(go(ty, p)) |> rewrap
+  | (Projector(data, p), _) => Projector(data, go(ty, p)) |> rewrap
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    Tuple(
+      List.map2_exn(ps, tys, ~f=(p, ty) =>
+        TupleEntry.map(go(TupleEntry.value(ty)), p)
+      ),
     )
-    : (Pat.t, Exp.term, Typ.t) => {
-  let (p, ty) = names_typ(ctx, m, whole, p);
-  let body = ascribe(ctx, Some(ty), def, def_ty);
-  (p, FixF(cast_param(ctx, p, ty), body, env), ty);
+    |> rewrap
+  /* A type on a part of anything else stays there. It is always right to leave
+     one: its cast does nothing, and only costs time. */
+  | _ => p
+  };
 };
 
 /* The element type of a list as its term has it, or None where the user wrote
@@ -1505,6 +1423,25 @@ let add_cast =
   let before = with_casts(d, casts);
   let after = ascribe(before);
   phys_equal(after, before) ? casts : [after, ...casts];
+};
+
+/* `fix (p : whole) -> def`, for a recursive `let` and for a `fix`. The names get
+   the types that p writes, as in a `let` of p that binds the fixpoint, and the
+   whole is of type `whole`. */
+let fixpoint =
+    (ctx: Ctx.t, ~whole: Typ.t, p: Pat.t, def: Exp.t, def_ty: Typ.t, env)
+    : Exp.term => {
+  let p =
+    switch (Pat.unwrap(p)) {
+    | (Asc(inner, written), rewrap) when is_same_typ(ctx, written, whole) =>
+      Asc(without_idle_types(ctx, written, inner), written) |> rewrap
+    /* Whatever else the pattern is, `whole` is not on it, so it is put there.
+       Only where there is no type at all is none needed. */
+    | _ =>
+      Typ.is_syn_switch(whole) && !has_written_type(p)
+        ? p : ascribe_pat(ctx, without_idle_types(ctx, whole, p), whole)
+    };
+  FixF(p, ascribe(ctx, Some(whole), def, def_ty), env);
 };
 
 /* Whether an ascription with id `id`, of a term with id `inner`, was inserted

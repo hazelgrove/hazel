@@ -2403,8 +2403,14 @@ let y : O.I.T = ? in y|},
             ],
           ),
           (
+            /* Written twice, l says nothing: nothing is expected of the
+               function, as without it. */
             "let p : (l = poly a -> a -> a, m = Int) = (l = fun (x : a) -> x, l = 1, m = 2) in p",
-            ["Duplicate label"],
+            [
+              "Type variable a is not bound",
+              "Duplicate label",
+              "Duplicate label",
+            ],
           ),
         ];
         check(

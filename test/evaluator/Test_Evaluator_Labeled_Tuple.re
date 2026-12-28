@@ -464,11 +464,10 @@ let tests = (
     test_case("Ascription removal for labels in let pattern", `Quick, () => {
       parse_and_evaluate_test("(a=1)", {|let x : (a=Int) = (a=1) in x|})
     }),
-    /* The second entry's label differs from the type's, so the ascription
-       stays stuck, as one of another size does (Cyrus, #2982) */
+    /* As (1, 2) does (#3687; it was to be stuck in #2982) */
     test_case("Repeated label ascribed to a labeled tuple type", `Quick, () =>
       parse_and_evaluate_test(
-        {|(a=1, a=2) : (a=Int, b=Int)|},
+        {|(a=1, b=2)|},
         {|((a=1, a=2) : (a=Int, b=Int))|},
       )
     ),
@@ -898,7 +897,7 @@ in fn("hello")|},
         parse_and_evaluate_test("((true) . a): Int", "((true) . a): Int");
         parse_and_evaluate_test(
           ~msg="Duplicate labels projected are indet",
-          "(a=1, a=2).a",
+          "(1, 2).a",
           {|(a=1, a=2).a|},
         );
       },
