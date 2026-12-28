@@ -229,7 +229,8 @@ let view_typ =
             switch (shown_here(ty)) {
             | Poly_dimmed(_, ty) =>
               Language.ImplicitQuantification.strip_typ(ty)
-            | other => shown_typ(other)
+            | Whole(ty)
+            | Poly_left_out(_, ty) => ty
             },
           )
         );
