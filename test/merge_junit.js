@@ -147,7 +147,7 @@ function reportLaws(parts, expectComplete) {
   const failures = [];
   const byName = (a, b) => a.name.localeCompare(b.name);
   for (const law of [...laws.values()].sort(byName)) {
-    const { name, title, rerun, aims, tried, count } = law;
+    const { name, case_name, title, rerun, aims, tried, count } = law;
     console.log([`Law: ${name}: ${tried} tried`,
       ...aims.map(({ reached, what }) => `${reached} ${what}`)].join(', '));
     // A counterexample takes precedence. A filtered run can legitimately
@@ -159,8 +159,8 @@ function reportLaws(parts, expectComplete) {
     const message = incomplete
       ? `received totals for ${law.ran} of ${law.parts} parts`
       : `${missed.reached} of ${tried} ${missed.what}, expected at least ${missed.minimum} in ${count}`;
-    console.error(`FAILED ${title}: ${name}: ${message}\n  ${rerun}`);
-    failures.push(failingEntry(message, rerun, name, 'HazelTests.' + title,
+    console.error(`FAILED ${title}: ${case_name}: ${message}\n  ${rerun}`);
+    failures.push(failingEntry(message, rerun, case_name, 'HazelTests.' + title,
       incomplete ? 'incomplete law' : 'missed aim'));
   }
   return failures;

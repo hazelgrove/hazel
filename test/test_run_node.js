@@ -705,6 +705,9 @@ test('a missed minimum fails the whole law and names its range', runner, () => {
     assert.match(stdout + stderr, /run_tests test '\^Laws\$' 1-3/);
     const { failures, errors } = parse(xml).counts;
     assert.equal(failures + errors, 1);
+    if (shards > 1) {
+      assert.match(xml, /<testcase name="a law, more" classname="HazelTests\.Laws"[^>]*><failure\b/);
+    }
   }
   const replay = runLaw(1, '5', ['test', '^Laws$', '1-3']);
   assert.equal(replay.status, 1);
@@ -823,6 +826,12 @@ test('an empty HAZEL_JUNIT_PATH means the default', runner, () => {
   const { xml } =
     expectStatus(0, ['test', '^Passes$'], { HAZEL_JUNIT_PATH: '' });
   assert.ok(parse(xml).counts.tests > 0);
+});
+
+test('an empty HAZEL_LAW_REPORT counts as unset', runner, () => {
+  const { stdout } = expectStatus(
+    0, ['test', '^Laws$', '1-3'], { STANDIN_LAW: '0', HAZEL_LAW_REPORT: '' });
+  assert.match(stdout, /^Law: a law: /m);
 });
 
 test('a case\'s time is written beside the report, one line per case', runner, () => {
