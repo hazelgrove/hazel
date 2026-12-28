@@ -606,9 +606,15 @@ let read =
           !loading
           && String.equal(List.last_exn(keys), ")")
           && expanded(~before=z, next)
+          /* Only a lone `in` can belong to a saved member. Look at the
+             assembled sibling: neighbor_token would also select the last
+             shard of an inner binding that already took this `in`. */
           || in_member(cuts)
           && Option.exists(
-               Zipper.neighbor_token(Left, next),
+               Option.bind(
+                 Siblings.neighbor(Left, next.relatives.siblings),
+                 ~f=Piece.token_of,
+               ),
                ~f=String.equal("in"),
              )
             ? (cuts, [])

@@ -125,7 +125,6 @@ let surroundings: list(list(string) => reading) = {
   let after = (opening, body) => read(lines => opening ++ body(lines));
   [
     read(lets),
-    after("let f = fun x -> (", bindings),
     read(lines => "module M = {\n" ++ members(lines) ++ "\n} in M.x"),
     read(lines => "let f = fun x -> (\n" ++ lets(lines) ++ ") in f(1)"),
     read(lines =>
@@ -155,7 +154,10 @@ let surroundings: list(list(string) => reading) = {
     read(~child_of=("( )", 1), lets),
     read(~child_of=("module M = { } in M.x", 2), members),
     read(~child_of=("let x in 1", 1), lines => " x, y = " ++ lets(lines)),
-  ];
+  ]
+  @ List.map(EditorWork.open_forms, ~f=((_, opening)) =>
+      after(opening, bindings)
+    );
 };
 
 let show_reading = ({ text, root, child_of }) =>
@@ -684,34 +686,37 @@ let visits_to_read = ({ text, root, child_of }) => {
   (TypingWork.total^ - before, TypingWork.cut_checks^ - checks);
 };
 
-/* Each further line costs about as much to read as the one before: the last 16
-   of 32 lines take less than three times the visits of the 8 before them. Work
-   in step with the length takes twice as much there, and quadratic work four
-   times. Some surroundings need no further cut checks. */
-let grows_in_step = (name, eight, sixteen, thirty_two) =>
-  thirty_two - sixteen < 3 * (sixteen - eight)
+/* Doubling the number of extra lines should double their cost. Quadratic
+   work would quadruple it. Allow some variation between cuts. */
+let grows_in_step = (name, n, a, b, c) =>
+  c - b < 3 * (b - a)
     ? Ok()
     : Error(
         Printf.sprintf(
-          "each_line_costs_the_same fails: %d, %d and %d %s for 8, 16 and 32 lines",
-          eight,
-          sixteen,
-          thirty_two,
+          "each_line_costs_the_same fails: %d, %d and %d %s for %d, %d and %d lines",
+          a,
+          b,
+          c,
           name,
+          n,
+          2 * n,
+          4 * n,
         ),
       );
 
 /* Both total visits and checks of saved cuts grow at most linearly. */
-let each_line_costs_the_same = (program: int => reading) => {
+let each_line_costs_the_same = (~n=8, program: int => reading) => {
   open Util.Result.Syntax;
   let visits = n => visits_to_read(program(n));
-  let (v8, c8) = visits(8);
-  let (v16, c16) = visits(16);
-  let (v32, c32) = visits(32);
-  let* () = grows_in_step("visits", v8, v16, v32);
-  c8 == c16 && c16 == c32 ? Ok() : grows_in_step("cut checks", c8, c16, c32);
+  let (a, ca) = visits(n);
+  let (b, cb) = visits(2 * n);
+  let (c, cc) = visits(4 * n);
+  let* () = grows_in_step("visits", n, a, b, c);
+  ca == cb && cb == cc ? Ok() : grows_in_step("cut checks", n, ca, cb, cc);
 };
 
+/* The cost of typing each key can hide a repeated walk of saved pieces
+   at 32 lines. Only the full run draws chains of 256 lines. */
 let growth_law =
   QuickAndSlow.law(
     ~quick=1,
@@ -724,7 +729,9 @@ let growth_law =
          )
     ),
     ((line, surrounding)) =>
-    each_line_costs_the_same(n => surrounding(List.init(n, ~f=_ => line)))
+    each_line_costs_the_same(~n=QuickAndSlow.is_quick_run ? 8 : 64, n =>
+      surrounding(List.init(n, ~f=_ => line))
+    )
     |> Result.iter_error(~f=QCheck.Test.fail_report)
     |> (() => true)
   );
@@ -1329,6 +1336,20 @@ let tests = (
   @ place_law
   @ lines_law
   @ growth_law
+  @ [
+    Alcotest.test_case("inner bindings in a module member", `Slow, () =>
+      each_line_costs_the_same(~n=64, n =>
+        {
+          text:
+            "module M = {\nlet y =\n"
+            ++ String.concat(List.init(n, ~f=_ => "let x = 1 in\n")),
+          root: Exp,
+          child_of: None,
+        }
+      )
+      |> Result.iter_error(~f=Alcotest.fail)
+    ),
+  ]
   @ known_to_cost_more
   @ law(
       ~name="any tokens, cut everywhere",
