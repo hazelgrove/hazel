@@ -301,6 +301,11 @@ let cases =
     ~steps=QuickAndSlow.is_quick_run ? 1 : 5,
     QCheck.int_bound(Array.length(Fuzz.item_programs(~root=Exp)) - 1),
   );
+/* A wide edit can type a whole definition. Exercise one key per draw
+   in the quick run and preserve whole sequences in the full laws. */
+let page_edit = n =>
+  QuickAndSlow.is_quick_run ? [Fuzz.wide_action_of(n)] : Fuzz.wide_edit(n);
+
 let through_edits = (check, (start, left, actions)) => {
   List.iter(
     [Sort.Exp, Mod],
@@ -313,7 +318,7 @@ let through_edits = (check, (start, left, actions)) => {
           ~load=Test_IncrementalLaw.load,
           ~observe=(_, z) => observe(z),
           programs,
-          ~edit=Fuzz.wide_edit,
+          ~edit=page_edit,
           (start mod Array.length(programs), left, actions),
         ),
       );
