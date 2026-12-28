@@ -330,7 +330,7 @@ let holds_expression: Mod.t => bool = {
   (item: Mod.t) =>
     switch (item.term) {
     | MultiHole(_) => true
-    | ModType(_, ty) => has_proof(ty)
+    | ModType(_, _, ty) => has_proof(ty)
     | Invalid(_)
     | EmptyHole
     | ModLet(_)
@@ -1930,13 +1930,13 @@ module Transition = (EV: EV_MODE) => {
             );
           /* The item is rendered as its expression. */
           discard(DHExp.rep_id(d1'));
-        | ModLet(dp, d1)
+        | ModLet(_, dp, d1)
         | ModRenamed(_, dp, d1) => bind(dp, d1)
         /* Elaboration turns a `module` item into a `let` item, as
            ModuleExp into Let. Type and hole items are skipped by
            split_pending: a hole may be a member still to be written. */
-        | ModuleMod(_, _)
-        | ModType(_, _)
+        | ModuleMod(_, _, _)
+        | ModType(_, _, _)
         | EmptyHole
         | MultiHole(_) =>
           let. _ = otherwise(env, d);

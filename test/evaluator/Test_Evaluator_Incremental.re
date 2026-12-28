@@ -1160,7 +1160,7 @@ let c = {
           ~f=
             (item: Mod.t) =>
               switch (item.term) {
-              | ModLet(_, _) => Some(Mod.rep_id(item))
+              | ModLet(_, _, _) => Some(Mod.rep_id(item))
               | _ => None
               },
           rest,

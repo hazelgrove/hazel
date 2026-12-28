@@ -131,7 +131,7 @@ module Map = {
         let declared = (~as_module) =>
           List.find_map(resolved, ~f=(item: Sig.t) =>
             switch (item.term) {
-            | SigType(tp, _)
+            | SigType(_, tp, _)
                 when
                   !as_module
                   && Option.exists(TPat.head_name_of(tp), ~f=x =>
@@ -268,13 +268,13 @@ module Map = {
         let* ci = lookup(ancestor_id, statics);
         switch (ci) {
         | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })
-        | InfoMod({ user_term: { term: ModLet(pat, def), _ }, _ }) =>
+        | InfoMod({ user_term: { term: ModLet(_, pat, def), _ }, _ }) =>
           List.exists(
             ~f=(b: Binding.t) => Id.equal(b.id, binding_id),
             Pat.bindings(SugaredLet.binder(pat)),
           )
             ? Some(IdTagged.rep_id(def)) : climb(rest)
-        | InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ }) =>
+        | InfoMod({ user_term: { term: ModuleMod(_, mp, def), _ }, _ }) =>
           List.exists(Pat.bindings(MPat.to_pat(mp)), ~f=(b: Binding.t) =>
             Id.equal(b.id, binding_id)
           )

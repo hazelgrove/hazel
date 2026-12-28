@@ -53,7 +53,15 @@ type hidden_error =
   | Escapes(string, string)
   | Dependent(string, string)
   | Compare(string, string)
-  | SeparateViews(string, string);
+  | SeparateViews(string, string)
+  | ExpectedSum
+  | PatternOnly(string, string, string, option(string))
+  | PrivateMember(string, string)
+  | PrivateDeclared(string)
+  | ExposedReadonly(string)
+  | MisplacedPrivate
+  | PrivateInSignature
+  | MisplacedReadonly;
 
 [@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =

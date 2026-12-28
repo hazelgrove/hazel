@@ -746,7 +746,7 @@ let module_abbreviation_tests = [
           ),
           Language.Mod.fresh(EmptyHole),
           Language.Mod.fresh(
-            ModType(TPat.var("Table"), Typ.list(Typ.int())),
+            ModType(Plain, TPat.var("Table"), Typ.list(Typ.int())),
           ),
           member("Inner", Exp.module_(digits)),
         ],
@@ -777,7 +777,7 @@ let module_abbreviation_tests = [
         Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
       let abbreviated: Exp.t = run_abbreviation(~available=20, original);
       switch (abbreviated.term) {
-      | Module([{ term: ModLet(_, _), _ }]) =>
+      | Module([{ term: ModLet(_, _, _), _ }]) =>
         /* Module structure preserved with single let */
         ()
       | _ => check(Alcotest.bool, "expected Module with ModLet", true, false)

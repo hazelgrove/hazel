@@ -1,0 +1,31 @@
+# READONLY SUMS AND PRIVATE VALUES #
+
+# How could we keep a count from going below zero? #
+# Give everyone a way to read a count and one way to make it. #
+
+module Count = {
+  readonly type T = + Count(Int);
+
+  private let floor = 0;
+
+  let make(n : Int) : T =
+    Count(if n < floor then floor else n)
+} in
+
+# Inside Count, make can use the constructor and the private floor. #
+# Outside, a pattern can open a Count.T to read the number. #
+
+let read(c : Count.T) =
+  case c
+  | Count(n) => n
+  end
+in
+
+test read(Count.make(-1)) == 0 end;
+
+# Try a negative argument here. Then try replacing Count.make(3) #
+# with Count(3) to see why clients go through make. #
+
+case Count.make(3)
+| Count(n) => n
+end

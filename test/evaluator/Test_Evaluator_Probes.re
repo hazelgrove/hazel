@@ -1096,6 +1096,11 @@ in quicksort([5, 0, 9, 3, 1])|},
 
 let module_tests = [
   probe_line_test(
+    "A probe reads a readonly payload",
+    {|module M = { readonly type T = + Count(Int); private let n = 3; let x = Count(n) } in case M.x | Count(n) => ^^probe(n) end|},
+    [(0, ["3"])],
+  ),
+  probe_line_test(
     "A probe on a private value shows the value",
     {|module A : { type T; let x : T } = { type T = Int; let x = 4 } in ^^probe(A.x)|},
     [(0, ["4"])],

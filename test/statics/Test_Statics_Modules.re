@@ -3380,7 +3380,7 @@ let duplicate_value = name =>
   duplicate_member(Val(name, Language.Typ.temp(Unknown(Internal))));
 let duplicate_type = name =>
   duplicate_member(
-    Type(name, [], Some(Language.Typ.temp(Unknown(Internal)))),
+    Type(name, Visible(Language.Typ.temp(Unknown(Internal)))),
   );
 let not_a_name = (m: Language.Mark.t) =>
   switch (m) {
@@ -4182,7 +4182,7 @@ let test_sig_items_carry_their_members =
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoSig({ member: Some(Type(name, _, Some(ty))), ctx, _ }) =>
+             | InfoSig({ member: Some(Type(name, Visible(ty))), ctx, _ }) =>
                Some(("type " ++ name, ctx, ty))
              | InfoSig({ member: Some(Val(name, ty)), ctx, _ }) =>
                Some(("let " ++ name, ctx, ty))

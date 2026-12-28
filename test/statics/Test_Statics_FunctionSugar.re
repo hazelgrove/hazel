@@ -62,7 +62,7 @@ let binder_wrapper_ids = (exp: Exp.t): (option(Id.t), Id.t) => {
     };
   switch (IdTagged.term_of(exp)) {
   | Let(p, _, _) => of_binder(p)
-  | Module([{ term: ModLet(p, _), _ }, ..._]) => of_binder(p)
+  | Module([{ term: ModLet(_, p, _), _ }, ..._]) => of_binder(p)
   | _ => Alcotest.fail("expected a top-level Let or module body")
   };
 };

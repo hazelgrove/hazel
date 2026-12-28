@@ -127,12 +127,12 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
       ~f=
         (acc, item: Mod.t) =>
           switch (item.term) {
-          | ModLet(p, def)
+          | ModLet(_, p, def)
           | ModRenamed(_, p, def) => acc |> find_in_let(name, p, def)
-          | ModuleMod(_, def)
+          | ModuleMod(_, _, def)
           | ModVal(_, def)
           | ModExp(def) => acc |> find_fn(name, def)
-          | ModType(_, _)
+          | ModType(_, _, _)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => acc
@@ -217,12 +217,12 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
       ~f=
         (item: Mod.t) =>
           switch (item.term) {
-          | ModLet(_, def)
+          | ModLet(_, _, def)
           | ModRenamed(_, _, def)
-          | ModuleMod(_, def)
+          | ModuleMod(_, _, def)
           | ModVal(_, def)
           | ModExp(def) => var_mention(name, def)
-          | ModType(_, _)
+          | ModType(_, _, _)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => false
@@ -312,12 +312,12 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
       ~f=
         (item: Mod.t) =>
           switch (item.term) {
-          | ModLet(_, def)
+          | ModLet(_, _, def)
           | ModRenamed(_, _, def)
-          | ModuleMod(_, def)
+          | ModuleMod(_, _, def)
           | ModVal(_, def)
           | ModExp(def) => var_applied(name, def)
-          | ModType(_, _)
+          | ModType(_, _, _)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => false
@@ -437,12 +437,12 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
         ~f=
           (item: Mod.t) =>
             switch (item.term) {
-            | ModLet(_, def)
+            | ModLet(_, _, def)
             | ModRenamed(_, _, def)
-            | ModuleMod(_, def)
+            | ModuleMod(_, _, def)
             | ModVal(_, def)
             | ModExp(def) => var_mention(name, def)
-            | ModType(_, _)
+            | ModType(_, _, _)
             | Invalid(_)
             | EmptyHole
             | MultiHole(_) => false

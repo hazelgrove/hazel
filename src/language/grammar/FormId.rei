@@ -116,6 +116,8 @@ type family =
   | Theorem
   | TypeAlias
   | ModBody
+  | Private
+  | Readonly
   | ModLet
   | SigTypeAbstract
   | ModType

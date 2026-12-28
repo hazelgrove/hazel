@@ -149,14 +149,15 @@ module Print = {
       )
     | Signature(t) =>
       Sig([
-        SigItemType(VarTPat("Element"), typ(side, t)),
-        SigItemLet(AscPat(VarPat("p"), TypVar("Element"))),
+        SigItemType(Plain, VarTPat("Element"), typ(side, t)),
+        SigItemLet(Plain, AscPat(VarPat("p"), TypVar("Element"))),
         SigItemModule(
+          Plain,
           AscMPat(
             VarMPat("Q"),
             Sig([
-              SigItemType(VarTPat("Inner"), TypVar("Element")),
-              SigItemLet(AscPat(VarPat("q"), TypVar("Inner"))),
+              SigItemType(Plain, VarTPat("Inner"), TypVar("Element")),
+              SigItemLet(Plain, AscPat(VarPat("q"), TypVar("Inner"))),
             ]),
           ),
         ),
@@ -247,11 +248,11 @@ module Print = {
     Module(
       List.map(items, ~f=(item): AST.mod_item =>
         switch (item) {
-        | TypeItem(l, t) => ModItemType(VarTPat(l), typ(side, t))
+        | TypeItem(l, t) => ModItemType(Plain, VarTPat(l), typ(side, t))
         | LetItem(l, t, d) =>
-          ModItemLet(AscPat(VarPat(l), typ(side, t)), exp(side, d))
+          ModItemLet(Plain, AscPat(VarPat(l), typ(side, t)), exp(side, d))
         | ModuleItem(l, items) =>
-          ModItemModule(VarMPat(l), module_(side, items))
+          ModItemModule(Plain, VarMPat(l), module_(side, items))
         }
       ),
     );

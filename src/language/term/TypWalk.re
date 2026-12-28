@@ -226,7 +226,7 @@ let free_vars_by =
           };
         let in_type =
           switch (item.term) {
-          | SigType(tp, _) =>
+          | SigType(_, tp, _) =>
             let params =
               switch (TPat.alias_head(tp)) {
               | Some((_, _, params)) =>
