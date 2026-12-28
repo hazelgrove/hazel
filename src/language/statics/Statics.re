@@ -3135,26 +3135,20 @@ and uexp_to_info_map_core =
             (def, def_elab, def_ctx, m, ty_p_ana);
           };
         };
-      /* Inject module type exports into body context */
-      let p_ana_ctx =
+      /* M.T is meaningful inside this binding only. Expand the local
+         alias in both result types before returning to the outer scope. */
+      let (p_ana_ctx, leaving) =
         switch (Pat.only_binding(p)) {
-        | None => p_ana_ctx
+        | None => (p_ana_ctx, Fn.id)
         | Some({ name, id }) =>
           switch (
-            ModuleHelpers.definition_type_exports(
-              ctx,
-              ~ana=p_syn.ty,
-              def_written,
-            )
+            ModuleHelpers.definition_type_exports(ctx, ~ana=p_syn.ty, def_written)
           ) {
-          | None => p_ana_ctx
+          | None => (p_ana_ctx, Fn.id)
           | Some(exports_ty) =>
-            Typ.extend_alias(
-              p_ana_ctx,
-              TyVar.of_written(name),
-              id,
-              exports_ty,
-            )
+            let local = TyVar.of_written(name);
+            let inner = Typ.extend_alias(p_ana_ctx, local, id, exports_ty);
+            (inner, Typ.normalize(~expand=TyVar.equal(local), inner));
           }
         };
       let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, body, m);
@@ -3168,7 +3162,7 @@ and uexp_to_info_map_core =
           p,
           m,
         );
-      let syn_ty_let = body.elab_syn_ty;
+      let syn_ty_let = leaving(body.elab_syn_ty);
       let p_constraint = Info.pat_constraint(p_ana);
       let marks_let =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
@@ -3198,6 +3192,19 @@ and uexp_to_info_map_core =
         if (!requires_fixf) {
           let (def_elab, m) =
             in_program(Exp.add_name(Pat.is_var(p)), def_elab, m);
+          /* A signature must check a value of another type, including ?.
+             When the definition already has that type, casting it again
+             would add a result cast at every call of an exported function. */
+          let p_elab =
+            switch (p_elab.term) {
+            | Asc(inner, ty)
+                when (MPat.names_module(inner)
+                      || ImplicitQuantification.has_implicit_id(IdTagged.ids(p_elab)))
+                     && !Typ.has_unknown(ty)
+                     && Typ.fast_equal(ty, embedded_typ(ctx, def.elab_syn_ty)) =>
+              inner
+            | _ => p_elab
+            };
           /* A named pattern demands a cast at an open field of (?, ?).
              A written label hole (?=1, b=2) must stay on the value. */
           let needs_label =
@@ -3291,7 +3298,7 @@ and uexp_to_info_map_core =
       add(
         ~elab_term,
         ~elab_syn_ty=syn_ty_let,
-        ~syn_ty=body.syn_ty,
+        ~syn_ty=leaving(body.syn_ty),
         ~marks=marks_let,
         /* A fixpoint binds the pattern in its definition too, so the names
            the definition uses recursively are not free in the let. */
@@ -3854,7 +3861,7 @@ and uexp_to_info_map_core =
         | _ => m
         };
       add(
-        ~elab_term=ModuleHelpers.moduleexp_elab(expanded_elab),
+        ~elab_term=expanded_elab,
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
         ~marks=[],

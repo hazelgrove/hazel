@@ -80,31 +80,20 @@ let rec bound =
   | Tuple(entries) =>
     let without_fields = t =>
       List.concat_map(entries, ~f=p => bound(TupleEntry.value(p), t));
-    switch (Option.map(ty, ~f=head)) {
-    | Some(Prod(ts)) when List.length(ts) == List.length(entries) =>
-      /* Behind a ? a binder can have a different field order.
-         Only a conflicting name takes away the field's type. A mark
-         on an unnamed field or on an explicit _ leaves the value's
-         type in place (LabeledTupleStaticsHelpers.match_entries). */
-      List.map2_exn(
-        entries,
-        in_pattern_order(entries, ts),
-        ~f=(p, t) => {
-          let field =
-            switch (
-              TupleEntry.known_label_name(p),
-              TupleEntry.known_label_name(t),
-            ) {
-            | (Some(a), Some(b)) when !LabeledTuple.equal_label(a, b) => unknown
-            | (Some(_), _)
-            | (None, _) => TupleEntry.value(t)
-            };
-          bound(TupleEntry.value(p), Some(field));
-        },
+    switch (Option.map(ty, ~f=t => (t, head(t)))) {
+    | Some((ty, Prod(_))) =>
+      /* A marked extra entry need not cost the others their types.
+         Match the annotation even when it gives fewer fields. */
+      open LabeledTupleStaticsHelpers;
+      let expected_labels = expected_labels_of_ana(Ctx.empty, ty, entries);
+      let (matched, fields, _) =
+        match_entries(Ctx.empty, ~expected_labels, ty, entries);
+      List.map2_exn(matched, fields, ~f=((_, p), t) =>
+        bound(TupleEntry.value(p), Some(TupleEntry.value(t)))
       )
-      |> List.concat
-    | Some(Unknown(_)) => without_fields(Some(unknown))
-    /* No other type supplies the right number of fields. */
+      |> List.concat;
+    | Some((_, Unknown(_))) => without_fields(Some(unknown))
+    /* No other type supplies fields. */
     | Some(_)
     | None => without_fields(None)
     };
@@ -391,10 +380,14 @@ let rec type_of =
     | _ => false
     };
   let check_arg = (fn: Exp.t, input, actual, expected) => {
-    let checked_at_call = () =>
+    let rec checked_at_call = fn =>
       Typ.is_consistent(Ctx.empty, actual, expected)
       || (
         switch (Exp.strip_wrappers(fn).term) {
+        /* A projection from a substituted module can reveal a function
+           behind a field of type ?. Check its parameter cast as usual. */
+        | Dot({term: Tuple(fields), _}, {term: Label(name), _}) =>
+          Option.exists(TupleEntry.find(name, fields), ~f=checked_at_call)
         | Asc(_) => true
         | Fun(p, _, _, _) => at_least(cast_by(p, input), input)
         | Ap(_)
@@ -403,7 +396,7 @@ let rec type_of =
         | _ => false
         }
       );
-    if (!at_least(actual, expected) && !(residual && checked_at_call())) {
+    if (!at_least(actual, expected) && !(residual && checked_at_call(fn))) {
       at(e, Types([actual, expected]));
     };
   };
