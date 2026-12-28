@@ -637,7 +637,7 @@ The meet of two tuples lines their entries up by what each says of its label
 (`TupleEntry.line_up_all`), and then meets their types as any others. An entry
 that takes no label takes none for any argument: in `F(?)` with
 `type F(a) = (a, Int)` the first entry is `(?)`, and not a `?` that could still
-be labeled (`TupleEntry.map_type`).
+be labeled (`TupleEntry.map_types`).
 
 ### Loops
 
