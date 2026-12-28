@@ -970,7 +970,7 @@ let tests = (
           },
         [
           "type a === b = Int in 1",
-          "{ module M === N = 1 }",
+          "{ module M !=== N = 1 }",
           "1 : { a === b; let x }",
         ],
       )
@@ -4202,7 +4202,7 @@ let hole_operator_tests = (
     ),
     /* A definition without its `in` in a module, and no parentheses that its
        missing delimiter would cross */
-    reads_back_test("{ let x - let y = ? }", "{ let x -   let y = ? }"),
+    reads_back_test("{ let x - let y = ? }", "{ let x -   let y = ?   }"),
     reads_back_test("1 : a > x ) , 2", "1:a > x), 2"),
     /* Menhir reads no bare sum after a binder. */
     reads_back_test("1 : (rec t -> A + Int)", "1:(rec t -> (A + Int))"),

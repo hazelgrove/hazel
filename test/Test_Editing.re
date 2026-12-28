@@ -7705,12 +7705,12 @@ let token_splitting_tests = [
     ~acts=mk("id@¦>5") @ [Insert("<"), Insert("A")],
     ~goal={|id@<A¦>~5|},
   ),
-  /* Known leftovers, pinned so a change to them is deliberate */
   test_tokens(
-    ~name="leftover: > after type application joins a following ==",
+    ~name="type application's > stays apart from a following ==",
     ~acts=string_to_ltr_actions("map@<a>==1"),
-    ~goal=["map", "@<", "a", ">=", "=", "1"],
+    ~goal=["map", "@<", "a", ">", "==", "1"],
   ),
+  /* Known leftover, pinned so a change to it is deliberate */
   test_tokens(
     ~name="leftover: |- before an operand reads as the turnstile",
     ~acts=string_to_ltr_actions("case x |-1"),
