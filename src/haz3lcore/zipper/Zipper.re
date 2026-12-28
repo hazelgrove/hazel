@@ -84,11 +84,32 @@ let hole_markers = (~protect, ~added=?, ()) => {
 let has_manual = (z: t, id) =>
   List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal);
 
+/* Whether a piece of which `f` holds has a probe of its own. This only looks, so
+   that a program with a probe somewhere is not made anew. */
+let is_probed = (f: Piece.t => bool, z: t): bool => {
+  let rec go = (seg: Segment.t) =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      f(p)
+      && has_manual(z, Piece.id(p))
+      || (
+        switch (p) {
+        | Tile({ children: [_, ..._] as children, _ }) =>
+          List.exists(children, ~f=go)
+        | Projector({ syntax, _ }) => go([syntax])
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_) => false
+        }
+      )
+    );
+  !List.is_empty(z.refractors.manuals) && go(zip(z));
+};
+
 /* The i in "let x = ^^probe() in x" briefly occupies the same operand
    position as the hole. Leave a missing operator between them until the
    rest of the delimiter arrives. */
 let keep_probed_holes = (f, z: t) =>
-  if (List.is_empty(z.refractors.manuals)) {
+  if (!is_probed(Piece.is_grout, z)) {
     f(z);
   } else {
     let (mark, restore) = hole_markers(~protect=has_manual(z), ());
@@ -110,8 +131,16 @@ let regrout = (d: Direction.t, z: t): t => {
 /* Remolding normally reads parentheses after an operand as
    application. A probe on the group still owns only that group.
    A probe that was already on a call keeps the call. */
-let keep_probe_groups = (~was=[], before: t, z: t) =>
-  if (List.is_empty(z.refractors.manuals)) {
+let keep_probe_groups = (~was=[], before: t, z: t) => {
+  let is_call = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ form: Compound(Ap | ApEmpty), _ }) => true
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  if (!is_probed(is_call, z)) {
     z;
   } else {
     let old = lazy(zip(before));
@@ -168,6 +197,7 @@ let keep_probe_groups = (~was=[], before: t, z: t) =>
       z,
     );
   };
+};
 
 let remold = (z: t, ~root): t => {
   assert(Selection.is_empty(z.selection));

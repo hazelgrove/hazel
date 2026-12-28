@@ -518,16 +518,14 @@ let weave =
           }
         };
       };
-    /* A probe decorates the surrounding segment. Only a projector
-       encloses a separate child, with its own root sort. */
+    /* Both enclose a separate child, with its own root sort: the brackets of a
+       probe hold its argument together (Segment.probe_argument). */
     let (wrapped, rest) =
-      projector
-        ? weave_child(
-            ~projector=true,
-            inner => Segment.sort_of(Segment.skel(inner), inner),
-            () => grab(seg, []),
-          )
-        : grab(seg, []);
+      weave_child(
+        ~projector,
+        inner => Segment.sort_of(Segment.skel(inner), inner),
+        () => grab(seg, []),
+      );
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };

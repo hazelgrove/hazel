@@ -2400,6 +2400,18 @@ let go =
     go_impl(~masks=Id.Map.empty),
   );
 
+/* The terms that the pieces of `seg` make by itself, whatever its sort */
+let terms_alone = (seg: Segment.t): TermMap.t =>
+  Fun.protect(
+    ~finally=() => reset(),
+    () => {
+      let level = level_of(seg);
+      let skel = skel_of(~sort=Exp, level);
+      ignore(go_s(sort_of(skel, level), skel, level));
+      map^;
+    },
+  );
+
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
    * This means that the term is complete, modulo non-empty holes and sort errors.

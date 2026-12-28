@@ -54,165 +54,250 @@ let settle = (z: Zipper.t): Zipper.t =>
     };
   };
 
-/* `seg` without the brackets of the groups `ids`, molded again, and whether its
-   text still has the same forms: `fun f : (Int -> Int) -> f(1)` is unfinished then.
-   What is in a projector is read by itself. */
-let without_groups = (ids: Id.Set.t, ~root: Sort.t, seg: Segment.t) => {
-  let same_forms = ref(true);
-  let rec level = (~root, seg: Segment.t): Segment.t => {
-    let changed = ref(false);
-    let rec open_ = (seg: Segment.t): Segment.t =>
-      List.concat_map(seg, ~f=(p: Piece.t) =>
-        switch (p) {
-        | Tile(t) when Id.Set.mem(ids, t.id) =>
-          changed := true;
-          open_(List.concat(t.children));
-        | Tile(t) => [Piece.Tile(Tile.map_children(open_, t))]
-        | Projector(pr) =>
-          let syntax =
-            level(~root=fst(Piece.sort(pr.syntax)), [pr.syntax]);
-          [
-            Projector({
-              ...pr,
-              syntax:
-                switch (syntax) {
-                | [syntax] => syntax
-                | []
-                | [_, _, ..._] => pr.syntax
-                },
-            }),
-          ];
-        | Grout(_)
-        | Secondary(_) => [p]
-        }
-      );
-    let opened = open_(seg);
-    if (changed^) {
-      let opened =
-        Segment.settle(~was=[], opened, root)
-        |> Segment.regrout(Nib.Shape.(concave(), concave()));
-      let read = seg => {
-        let z = Zipper.unzip(seg);
-        (z, fst(Reassociate.finish(~join=false, ~root, z)));
-      };
-      switch (read(opened)) {
-      | (z, Some(read)) when phys_equal(read, z) => ()
-      | (_, Some(_)) => same_forms := false
-      /* If the text is unfinished with the brackets too, no reading decides. */
-      | (_, None) =>
-        if (Option.is_some(snd(read(seg)))) {
-          same_forms := false;
-        }
-      };
-      opened;
-    } else {
-      opened;
-    };
-  };
-  let opened = level(~root, seg);
-  (opened, same_forms^);
-};
-
-type group = {
-  id: Id.t,
-  /* The root of what is in it, and its first and last piece of code */
+/* An argument that reading put into the brackets `group`: its root, and its first and
+   last piece, counted without blanks and comments */
+type argument = {
+  group: Id.t,
   root: Id.t,
-  ends: option((Id.t, Id.t)),
-  /* The group as it is read, unless it has an unfinished form in it */
-  term: option(Language.Any.t),
+  range: (int, int),
 };
 
-/* The group around the argument of a loaded invocation that `t` is, if any */
-let group_of = (t: Tile.t): option(group) =>
-  switch (t.children) {
-  | [content] when Tile.is_paren_shaped(t) =>
+/* `seg` without those of the brackets `groups` that reading put there, and what was
+   in them */
+let opened = (groups: Id.Map.t(unit), seg: Segment.t) => {
+  let argument_root = (id, content) =>
     switch (Segment.root_id(Segment.skel(content), content)) {
     | exception Skel.Nonconvex_segment => None
-    | root when Id.equal(t.id, Segment.argument_group_id(root)) =>
-      let code = List.filter(content, ~f=p => !Piece.is_secondary(p));
-      let ends =
-        Option.both(List.hd(code), List.last(code))
-        |> Option.map(~f=((l, r)) => (Piece.id(l), Piece.id(r)));
-      Some({
-        id: t.id,
-        root,
-        ends,
-        term: MakeTerm.for_projection([Tile(t)]),
-      });
-    | _ => None
-    }
-  | _ => None
+    | root =>
+      Id.equal(id, Segment.argument_group_id(root)) ? Some(root) : None
+    };
+  let rec go = (acc, seg: Segment.t) =>
+    List.fold(
+      seg,
+      ~init=acc,
+      ~f=((pieces, count, arguments), p: Piece.t) => {
+        let group =
+          switch (p) {
+          | Tile({ id, children: [content], _ }) when Id.Map.mem(groups, id) =>
+            argument_root(id, content)
+            |> Option.map(~f=root => (id, root, content))
+          | Tile(_)
+          | Projector(_)
+          | Grout(_)
+          | Secondary(_) => None
+          };
+        switch (group) {
+        | None => (
+            [p, ...pieces],
+            Piece.is_secondary(p) ? count : count + 1,
+            arguments,
+          )
+        | Some((group, root, content)) =>
+          let (pieces, after, arguments) =
+            go((pieces, count, arguments), content);
+          let range = (count, after - 1);
+          (
+            pieces,
+            after,
+            [
+              {
+                group,
+                root,
+                range,
+              },
+              ...arguments,
+            ],
+          );
+        };
+      },
+    );
+  let (pieces, _, arguments) = go(([], 0, []), seg);
+  (List.rev(pieces), arguments);
+};
+
+/* Where a segment stands: before the token `next` of a form, and that form by itself
+   with the segment in it */
+type place = {
+  next: Token.t,
+  form: Segment.t => Segment.t,
+};
+
+/* Whether the term with the root `root` keeps its parts in `around`. The commas of
+   `[1, 2]` and `f(_, 2)` are the list's and the application's, as are the `+` of
+   `+ A + B` the first one's, and `x@<A, B>` has two arguments. */
+let keeps_its_parts = (root: Id.t, around: Segment.t): bool =>
+  switch (Id.Map.find(MakeTerm.terms_alone(around), root)) {
+  | Some(Typ({ term: TypTuple(_), _ })) => false
+  | Some(term) =>
+    let own = Language.Any.rep_id(term);
+    /* An item of a module is known by an id that no piece has. */
+    Id.equal(own, root)
+    || !List.mem(Segment.ids(around), own, ~equal=Id.equal);
+  | None => true
   };
 
-/* Those of the groups around the arguments `ids` that have no other in them */
-let rec innermost = (ids: Id.Set.t, seg: Segment.t): list(group) =>
-  List.concat_map(seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Tile(t) =>
-      switch (List.concat_map(t.children, ~f=innermost(ids))) {
-      | [] when Id.Set.mem(ids, t.id) => Option.to_list(group_of(t))
-      | inner => inner
+/* Which of the `arguments` in `seg` came apart: those that are no operand there with
+   the same root and range, or that what is around them takes for its own */
+let came_apart = (~place: option(place), arguments, seg: Segment.t) => {
+  let code = List.filter(seg, ~f=p => !Piece.is_secondary(p));
+  let pieces = Array.of_list(code);
+  let root_of = skel => pieces[Aba.first_a(Skel.root(skel))];
+  let is_token = (p, token) =>
+    Option.equal(String.equal, Piece.token_of(p), token);
+  let is_whole = (~before, skel, { root, range: (lo, hi), _ }) =>
+    Poly.equal(Skel.range(skel), (lo, hi))
+    && (
+      switch (before) {
+      | Some(p) when is_token(p, Piece.token_of(root_of(skel))) =>
+        keeps_its_parts(root, List.sub(code, ~pos=lo - 1, ~len=hi - lo + 2))
+      | Some(_)
+      | None => true
       }
-    | Projector(pr) => innermost(ids, [pr.syntax])
-    | Grout(_)
-    | Secondary(_) => []
-    }
-  );
-
-/* Whether the argument is still the same form without its brackets. A pair without
-   brackets of its own is the arguments in `x@<a, b>` and `f(_, 2)`. */
-let is_same_form = ({ root, term, _ }: group, now: MakeTerm.t): bool =>
-  switch (term, Id.Map.find(now.terms, root)) {
-  | (Some(Exp({ term: Parens(was), _ })), Some(Exp(now))) =>
-    Language.Exp.(Poly.equal(cls_of_term(was.term), cls_of_term(now.term)))
-  | (Some(Typ({ term: Parens(was), _ })), Some(Typ(now))) =>
-    Language.Typ.(Poly.equal(cls_of_term(was.term), cls_of_term(now.term)))
-  /* No other sort has such arguments, and what changes its sort is what stands at
-     its place, as `M : S` after `module`. */
-  | _ => true
+    )
+    && Option.for_all(
+         place,
+         ~f=({ next, form }) => {
+           let is_separator =
+             List.exists([",", ";"], ~f=token =>
+               is_token(root_of(skel), Some(token))
+             );
+           /* `fun f : Int -> Int -> f(1)`: the first `->` would be the
+              function's. */
+           !
+             List.exists(List.sub(code, ~pos=lo, ~len=hi - lo + 1), ~f=p =>
+               is_token(p, Some(next))
+             )
+           && (
+             !is_separator
+             || hi
+             - lo
+             + 1 < Array.length(pieces)
+             || keeps_its_parts(root, form(seg))
+           );
+         },
+       );
+  let by_root =
+    List.map(arguments, ~f=argument => (argument.root, argument))
+    |> Id.Map.of_alist_reduce(~f=(argument, _) => argument);
+  /* `before` is the prefix operator that `skel` is the operand of. */
+  let rec whole = (~before=?, found, skel: Skel.t) => {
+    let root = Piece.id(root_of(skel));
+    let found =
+      Option.exists(Id.Map.find(by_root, root), ~f=is_whole(~before, skel))
+        ? Id.Set.add(found, root) : found;
+    let found =
+      List.fold(Aba.get_bs(Skel.root(skel)), ~init=found, ~f=whole);
+    switch (skel) {
+    | Op(_) => found
+    | Pre(root, r) => whole(~before=pieces[Aba.last_a(root)], found, r)
+    | Post(l, _) => whole(found, l)
+    | Bin(l, _, r) => whole(whole(found, l), r)
+    };
   };
+  let found =
+    switch (Skel.mk(List.mapi(code, ~f=(i, p) => (i, p)))) {
+    | skel => whole(Id.Set.empty, skel)
+    | exception Skel.Nonconvex_segment => Id.Set.empty
+    };
+  List.filter(arguments, ~f=({ root, _ }) => !Id.Set.mem(found, root));
+};
 
-/* Loading reads an invocation as typing does, which cannot know what comes next
-   and puts the argument in brackets. Now that the whole text is there, those go
-   without which the argument is still one term, the inner ones first. */
+/* What Hazel saves needs no brackets around the argument of a probe (`settle`). So
+   take all of them away and put back those whose argument came apart. That can
+   change what is around the others: look again until none does. */
 let open_groups =
     (~root: Sort.t, seg: Segment.t, probes: list((Id.t, 'a)))
     : (Segment.t, list((Id.t, 'a))) => {
-  let ids_of = groups => Id.Set.of_list(List.map(groups, ~f=g => g.id));
-  /* Those of `groups` that can all go, and `seg` without them. One that has to
-     stay changes what is around the others, so they are looked at again. */
-  let rec without = (seg, groups) =>
-    switch (groups) {
-    | [] => ([], seg)
-    | [_, ..._] =>
-      let (opened, same_forms) = without_groups(ids_of(groups), ~root, seg);
-      let now: MakeTerm.t = MakeTerm.go(opened);
-      let whole =
-        List.filter(groups, ~f=g =>
-          Poly.equal(g.ends, TermData.extreme_ids(g.root, now.term_data))
-          && is_same_form(g, now)
+  let roots = ref(Id.Map.empty);
+  let has_children = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ children: [_, ..._], _ })
+    | Projector(_) => true
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_) => false
+    };
+  let rec level = (~place=?, groups, sort, seg: Segment.t): Segment.t =>
+    if (!List.exists(seg, ~f=has_children)) {
+      seg;
+    } else {
+      let (code, arguments) = opened(groups, seg);
+      /* What is of another sort is read for its place: `A + B` after `1 :` or not,
+         and `1; 2` as the items of a module. */
+      let is_read_again = (p: Piece.t) =>
+        !Sort.equal(fst(Piece.sort(p)), Lazy.force(sort));
+      let read =
+        !List.is_empty(arguments) && List.exists(code, ~f=is_read_again)
+          ? Segment.remold(code, Lazy.force(sort))
+            |> Segment.regrout(Nib.Shape.(concave(), concave()))
+          : code;
+      let count = List.count(~f=p => !Piece.is_secondary(p));
+      let apart =
+        switch (arguments) {
+        | [] => []
+        /* A leading `+` that became an addition got a hole on its left. */
+        | [_, ..._] when count(read) != count(code) => arguments
+        | [_, ..._] => came_apart(~place, arguments, read)
+        };
+      switch (apart) {
+      | [] =>
+        List.iter(arguments, ~f=({ group, root, _ }) =>
+          roots := Id.Map.set(roots^, ~key=group, ~data=root)
         );
-      if (List.length(whole) < List.length(groups)) {
-        without(seg, whole);
-      } else {
-        same_forms ? (groups, opened) : ([], seg);
+        List.map(read, ~f=inside(groups));
+      | [_, ..._] =>
+        let groups =
+          List.fold(apart, ~init=groups, ~f=(groups, { group, _ }) =>
+            Id.Map.remove(groups, group)
+          );
+        level(~place?, groups, sort, seg);
       };
+    }
+  and inside = (groups, p: Piece.t): Piece.t =>
+    switch (p) {
+    | Tile({ children: [_, ..._] as children, shards, _ } as t) =>
+      let child = (i, seg) => {
+        let form = seg => {
+          let hole = [Piece.mk_grout(Convex)];
+          let children =
+            List.mapi(children, ~f=(j, _) => i == j ? seg : hole);
+          Segment.regrout(
+            Nib.Shape.(concave(), concave()),
+            [
+              Tile({
+                ...t,
+                children,
+              }),
+            ],
+          );
+        };
+        let place = {
+          next: Tile.token(t, List.nth_exn(shards, i + 1)),
+          form,
+        };
+        level(~place, groups, lazy(Mold.child_sort(Tile.mold(t), i)), seg);
+      };
+      Tile({
+        ...t,
+        children: List.mapi(children, ~f=child),
+      });
+    | Projector(pr) =>
+      Projector({
+        ...pr,
+        syntax: inside(groups, pr.syntax),
+      })
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_) => p
     };
-  /* `ids` are those not looked at yet. */
-  let rec go = (ids: list(Id.t), seg, probes) =>
-    switch (List.is_empty(ids) ? [] : innermost(Id.Set.of_list(ids), seg)) {
-    | [] => (seg, probes)
-    | groups =>
-      let (gone, seg) = without(seg, groups);
-      let looked_at = ids_of(groups);
-      let place = id =>
-        List.find(gone, ~f=g => Id.equal(g.id, id))
-        |> Option.value_map(~default=id, ~f=g => g.root);
-      go(
-        List.filter(ids, ~f=id => !Id.Set.mem(looked_at, id)),
-        seg,
-        List.map(probes, ~f=((id, entry)) => (place(id), entry)),
-      );
-    };
-  go(List.map(probes, ~f=fst), seg, probes);
+  switch (probes) {
+  | [] => (seg, [])
+  | [_, ..._] =>
+    let groups =
+      List.map(probes, ~f=((id, _)) => (id, ()))
+      |> Id.Map.of_alist_reduce(~f=((), ()) => ());
+    let seg = level(groups, lazy(root), seg);
+    let place = id => Option.value(Id.Map.find(roots^, id), ~default=id);
+    (seg, List.map(probes, ~f=((id, entry)) => (place(id), entry)));
+  };
 };

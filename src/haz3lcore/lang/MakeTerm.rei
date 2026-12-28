@@ -48,6 +48,7 @@ let go_impl:
   ) =>
   t;
 let go: Core.Memo.fn(Segment.t, t);
+let terms_alone: Segment.t => TermMap.t;
 let for_projection:
   Core.Memo.fn(
     Segment.t,

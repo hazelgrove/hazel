@@ -4818,7 +4818,8 @@ let probe_edits = {
 };
 
 /* Files with invocations, and their code without the probes: brackets stay only
-   where the argument would come apart, and the tokens beside stay apart. */
+   where the argument would come apart, and the tokens beside stay apart. With one
+   invocation in another both can come apart, and one pair could then go. */
 let probe_files = [
   ("[^^probe(1, 2)]", "[(1, 2)]"),
   ("[^^probe(a=1, b=2)]", "[(a=1, b=2)]"),
@@ -4839,8 +4840,17 @@ let probe_files = [
   ("f(^^probe(1, 2))", "f(1, 2)"),
   ("f(^^probe(_, 2))", "f((_, 2))"),
   ("x@<^^statics(Int, Bool)>", "x@<(Int, Bool)>"),
-  ("2 * ^^statics(^^probe(1 + 2) + 3)", "2 * (1 + 2 + 3)"),
-  ("^^statics(^^probe(1 + 2) * 3)", "(1 + 2) * 3"),
+  ("2 * ^^statics(^^probe(1 + 2) + 3)", "2 * ((1 + 2) + 3)"),
+  ("^^probe(1 : A + B)", "1 : A + B"),
+  ("2 * ^^probe(1 : A + B)", "2 * (1 : A + B)"),
+  ("[^^probe(1 : Int), 2]", "[1 : Int, 2]"),
+  (
+    "let x : T(^^probe(Int, Bool)) = 1 in x",
+    "let x : T((Int, Bool)) = 1 in x",
+  ),
+  ("{^^probe(1; 2)}", "{(1; 2)}"),
+  ("-^^probe(-1)", "--1"),
+  ("^^statics(^^probe(1 + 2) * 3)", "((1 + 2) * 3)"),
   ("let a = 1 in (a) * ^^probe(a + a)", "let a = 1 in (a) * (a + a)"),
   ("^^fold(^^probe(1 + 2))", "^^fold(1 + 2)"),
   ("^^fold(-^^probe(1 + 2))", "^^fold(-(1 + 2))"),
@@ -5139,8 +5149,12 @@ let invoked: QCheck.arbitrary(invoked) = {
         Poly.equal(kind, E)
           ? names
           : List.filter(names, ~f=name => !String.equal(name, "^^fold"));
+      /* What comes after the annotation is read as more of its type or not. */
+      let annotated = Poly.equal(kind, E) ? ["%e : %t + %t"] : [];
+      let arguments =
+        [any, any ++ ", " ++ any, ...operators] @ annotated @ annotated;
       let invocations =
-        List.concat_map([any, any ++ ", " ++ any, ...operators], ~f=argument =>
+        List.concat_map(arguments, ~f=argument =>
           List.map(names, ~f=name => name ++ "(" ++ argument ++ ")")
         );
       invocations @ operators @ operators @ forms(kind);
@@ -5188,6 +5202,46 @@ let is_as_with_brackets = (~via, { grouped, text }, z) =>
 let has_invocation = z =>
   String.is_substring(print(Zipper.zip(z)), ~substring="^^");
 
+/* Each needs brackets for a reason of its own: a sum that is more of the type or
+   not, the arrow of `fun`, the parts of a call, a list, a type, a module, a sum. */
+let invocations_alike =
+  List.map(
+    [
+      "^^probe(1 : A + B)",
+      "2 * ^^probe(1 : A + B)",
+      "1 : ^^probe(A + B)",
+      "^^probe(1 : A) + B",
+      "2 * ^^probe(1 + ^^probe(1 : A + B))",
+      "fun f : ^^probe(Int -> Int) -> f(1)",
+      "f(^^probe(_, 2))",
+      "[^^probe(1, 2)]",
+      "fun [^^probe([], x)] -> x",
+      "x@<^^probe(Int, Bool)>",
+      "let x : T(^^probe(Int, Bool)) = 1 in x",
+      "{^^probe(1; 2)}",
+      "let ^^probe(a=x, b=y) = 1 in 2",
+      "let x : (+ ^^probe(A + B)) = A in x",
+      "- ^^probe(-1)",
+    ],
+    ~f=text =>
+    Alcotest.test_case(
+      "loaded as typed: " ++ text,
+      `Quick,
+      () => {
+        let typed = enter(Typed, Zipper.init(), text);
+        let loaded = load_probe(text);
+        Alcotest.(check(bool))(
+          "the same term",
+          true,
+          Test_MenhirFuzz.equal_terms(
+            probe_term(typed),
+            probe_term(loaded),
+          ),
+        );
+      },
+    )
+  );
+
 let invocations_hold_together = {
   let apart =
     QuickAndSlow.aim(~minimum=100, "with brackets that have to stay");
@@ -5207,7 +5261,15 @@ let invocations_hold_together = {
       if (!expanded) {
         QuickAndSlow.reach(refused);
       };
+      /* An invocation after an operand, as after the word `1.2...`, is no call:
+         an operator is missing. Brackets there would be one. */
+      let after_operand =
+        String.is_substring(
+          MarkerParse.to_text(file),
+          ~substring=Token.concave_hole_marker ++ "^^",
+        );
       !expanded
+      || after_operand
       || is_as_with_brackets(~via="loaded", case, file)
       && is_as_with_brackets(
            ~via="typed",
@@ -5773,6 +5835,7 @@ let tests = [
     triggers
     @ probe_operands
     @ invocations_hold_together
+    @ invocations_alike
     @ probe_examples
     @ [
       Alcotest.test_case(

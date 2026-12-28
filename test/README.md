@@ -262,6 +262,7 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 Known limits of probe and delimiter editing include these cases.
 
+- The brackets of a probe do not hold a label: `2*^^probe(a=1)` is `(2*a)=1`, with the probe on all of it, typed or loaded.
 - Typing `let x = ^^probe(a)in x` extends the word to `ain`. Incomplete files such as `let x = ^^probe(1 + 2)in (x, )` can likewise join `2in` in the typing parser. Removing a probe before saving can expose the same boundary.
 - Assistant updates reuse unchanged pieces with their existing probes. Updating `a` to `^^probe(a)` can therefore leave it unprobed.
 - Deleting `)` in `^^probe(1 + 2) * 3` can leave an invocation that reloads as plain code.
