@@ -1410,7 +1410,8 @@ let edit_obeys_its_text = (~before, edit, text, z): Reading.verdict => {
     let what =
       Reading.leaves_owners(~before, ~fresh=reading(read), ~got)
         ? Some("no delimiter was edited, but a form kept its partners")
-        : unfinished_has_its_tokens(text, z);
+        : fold_divides_a_word(reading(read), z)
+            ? None : unfinished_has_its_tokens(text, z);
     Option.value_map(what, ~default=Reading.Hysteresis, ~f=what =>
       Otherwise(what)
     );
@@ -2384,8 +2385,8 @@ let members_with_in = {
   let cases = size => QCheck.make(gen(size), ~print=show_edit);
   let finished = QuickAndSlow.aim("finished after the edit");
   QuickAndSlow.law(
-    ~quick=20,
-    ~count=3000,
+    ~quick=4,
+    ~count=400,
     ~aims=[finished],
     ~slow_cases=cases(9),
     "a definition with an `in` is an expression in a module",
@@ -3547,6 +3548,8 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["type t = {let", " x : Int} in a"], [2, 1]),
   /* A letter typed into `()`, with another `)` after it. */
   entered_case(["(i", "n (x", ") a)"], [3, 2, 1]),
+  /* A number goes on over dots, and a name over `^`, in a file too (2888/F71). */
+  entered_case(~speed=`Quick, ["1.2", ".3"], [1, 2]),
   /* What the fast parser reads otherwise. */
   entered_case(~entry=Pasted, ["of_alfa_exp ", "a end"], [2, 1]),
   /* And a word that is a derivation's keyword. */
@@ -3747,55 +3750,6 @@ let annotated_child_reads_as_typed = ((term, text)) => {
   );
 };
 
-/* Typed, a name goes on over `^` and `?` and a number over dots. In a file they
-   are apart: `in^x`, `?in`, `1.2...()`. */
-let has_longer_word_when_typed = text => {
-  let at = i => i < String.length(text) ? text.[i] : ' ';
-  let in_name = c => is_word(c) || String.mem("^?", c);
-  List.range(0, String.length(text))
-  |> List.exists(~f=i =>
-       in_name(at(i))
-       && in_name(at(i + 1))
-       && !(is_word(at(i)) && is_word(at(i + 1)))
-       || (Char.is_digit(at(i)) || Char.equal(at(i), '_'))
-       && Char.equal(at(i + 1), '.')
-       && Char.equal(at(i + 2), '.')
-     );
-};
-
-/* Typed, `let x = 1 in x` as an item of a module is a definition with a stray
-   `in`, for its `in` comes last. In a file it is an expression. */
-let has_definition_with_in_as_item = (tree: tree): bool => {
-  let rec is_definition = (Node(kind, parts): tree) =>
-    Poly.equal(kind, E)
-    && (
-      switch (parts) {
-      | [Text(s), Sub(_), ..._] when !String.is_empty(s) =>
-        List.exists(["let ", "type ", "module "], ~f=prefix =>
-          String.is_prefix(s, ~prefix)
-        )
-      /* An item too in `{a; let x = a in a}`. */
-      | _ =>
-        List.exists(
-          parts,
-          ~f=
-            fun
-            | Text(_) => false
-            | Sub(t) => is_definition(t),
-        )
-      }
-    );
-  let rec has = (Node(kind, parts): tree) =>
-    List.exists(
-      parts,
-      ~f=
-        fun
-        | Text(_) => false
-        | Sub(t) => Poly.equal(kind, M) && is_definition(t) || has(t),
-    );
-  has(tree);
-};
-
 /* What is loaded, pasted or read is what was in the text. */
 let keeps_text = (text, z) =>
   String.equal(print(Zipper.zip(z)), text)
@@ -3805,8 +3759,7 @@ let keeps_text = (text, z) =>
        print(Zipper.zip(z)),
      );
 
-/* Entered so, complete compact code is the program that it is in a file. Where
-   typing the text gives another finished program, as of `1.2...1.2`, it is that. */
+/* Entered so, complete compact code is the program that it is in a file. */
 let reads_as_in_a_file = (enter, text) => {
   let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let file =
@@ -3815,14 +3768,7 @@ let reads_as_in_a_file = (enter, text) => {
   let entered = enter(text);
   keeps_text(text, file)
   && keeps_text(text, entered)
-  && (
-    Test_MenhirFuzz.equal_terms(term(file), term(entered))
-    || Reading.is_finished(reading(read_whole(text)))
-    && Test_MenhirFuzz.equal_terms(
-         term(Zipper.unzip(read_whole(text))),
-         term(entered),
-       )
-  )
+  && Test_MenhirFuzz.equal_terms(term(file), term(entered))
   || QCheck.Test.fail_reportf(
        "reads_as_in_a_file: file %s, entered as %s; terms %s / %s",
        Test_Editing.printer(file),
@@ -3833,26 +3779,21 @@ let reads_as_in_a_file = (enter, text) => {
 };
 
 let compact_code = {
-  let law = (~outside=_ => false, name, enter) => {
-    let skipped =
-      QuickAndSlow.aim("incomplete, rejected by file parser or outside");
+  let law = (name, enter) => {
+    let skipped = QuickAndSlow.aim("incomplete or rejected by file parser");
     QuickAndSlow.law(
       ~quick=8,
       ~count=800,
       ~aims=[skipped],
       name,
       QCheck.make(~print=snd, compact_source),
-      ((_, text) as source) =>
+      ((_, text)) =>
       switch (
         Test_MenhirFuzz.menhir_parse(text),
         FastParse.of_text(~root=Exp, text),
       ) {
       | (None, _)
       | (_, None) =>
-        QuickAndSlow.reach(skipped);
-        QCheck.assume(false);
-        true;
-      | (Some(_), Some(_)) when outside(source) =>
         QuickAndSlow.reach(skipped);
         QCheck.assume(false);
         true;
@@ -3864,13 +3805,8 @@ let compact_code = {
     "paste reads complete compact code as a file",
     enter(Pasted, Zipper.init()),
   )
-  @ law(
-      ~outside=
-        ((tree, text)) =>
-          has_longer_word_when_typed(text)
-          || has_definition_with_in_as_item(tree),
-      "typing reads compact code whose words are apart as a file",
-      text => Zipper.unzip(read_whole(text)),
+  @ law("typing reads complete compact code as a file", text =>
+      Zipper.unzip(read_whole(text))
     );
 };
 

@@ -163,7 +163,11 @@ let shape_affix = (d: Direction.t, affix: t, r: Nib.Shape.t): Nib.Shape.t =>
    there is. A tile with a form at another sort ends the run instead: it
    is where that sort's run begins. */
 let is_unmolded = (t: Tile.t): bool =>
-  List.is_empty(Form.base_candidates(Tile.label(t)));
+  switch (t.form) {
+  | Compound(_) => false
+  | Tok(_)
+  | TokInfix(_) => List.is_empty(Form.base_candidates(Tile.label(t)))
+  };
 
 /* Whether a tile molded as the start of a longer delimiter (the `-` of an
    `->` still being typed) is an infix operator of its own in an
@@ -191,6 +195,14 @@ let is_op_backup_of = (parent: Sort.t, t: Tile.t): bool =>
   | Tok(_)
   | Compound(_) => false
   };
+
+/* Whether the infix operator `t`, molded as in a type, ends the type that stands
+   before it in code of another sort: the `,` in `(1 : A, 2)` does, and in an
+   expression the `+` in `1 : A + 2`, and `-`. */
+let ends_a_type = (~in_exp: bool, t: Tile.t): bool =>
+  Tile.has_label_of(t, Comma)
+  || in_exp
+  && (Tile.has_label_of(t, Plus) || is_op_backup_of(Exp, t));
 
 /* The shape a label takes after this tile, when a label belongs on its right,
    as after `.` or a tuple's `=`. */
@@ -576,9 +588,10 @@ and remold_typ_uni =
          the hole a missing one gets. */
       | Some(t)
           when
-            Tile.has_label_of(t, Comma)
-            || (Tile.has_label_of(t, Plus) || is_op_backup_of(Exp, t))
-            && List.exists(~f=y => Sort.equal(Sort.Exp, y), parent_sorts) => (
+            ends_a_type(
+              ~in_exp=List.mem(parent_sorts, Sort.Exp, ~equal=Sort.equal),
+              t,
+            ) => (
           acc,
           Nib.Shape.Convex,
           seg,
@@ -1187,10 +1200,29 @@ module Trim = {
     |> List.concat;
 };
 
+/* `seg` itself if `made` has the same pieces: what no edit changed stays the same
+   in memory, so that who looks for a change (`differences`, the caches) need not
+   look into it. */
+let shared = (seg: t, made: t): t =>
+  List.equal(
+    (p: Piece.t, q: Piece.t) =>
+      phys_equal(p, q)
+      || (
+        switch (p, q) {
+        | (Secondary(a), Secondary(b)) => phys_equal(a, b)
+        | (Grout(a), Grout(b)) => phys_equal(a, b)
+        | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
+        }
+      ),
+    seg,
+    made,
+  )
+    ? seg : made;
+
 let rec regrout = ((l, r), seg) => {
   let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
-  Trim.to_seg(trim) @ tl;
+  shared(seg, Trim.to_seg(trim) @ tl);
 }
 and regrout_affix =
     (d: Direction.t, affix: t, r: Nib.Shape.t): (Trim.t, Nib.Shape.t, t) => {
@@ -1211,10 +1243,12 @@ and regrout_affix =
               [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
             );
           let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+            List.equal(phys_equal, t.children, children)
+              ? p
+              : Piece.Tile({
+                  ...t,
+                  children,
+                });
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -1634,7 +1668,7 @@ let can_continue_or_open: Token.t => bool = {
    as in `cas a | b => c`.
    `waiting` are the forms unfinished before `seg` (waiting_after). Where `stops`
    holds and no form of `seg` is open, the rest is read as it was. */
-let read_tokens =
+let reopen_forms =
     (
       ~keep_forms: bool,
       ~from: Lazy.t(int),
@@ -1980,7 +2014,17 @@ let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => 
         split_label(pre) |> Option.value(~default=(pre, []));
       let pre = List.rev(pre_rev);
       let old = seg;
-      let seg = label @ List.map(seg, ~f=inside);
+      /* What the code ends with as it did has nothing new inside. */
+      let rec same_end = (n, seg: t, was: t) =>
+        switch (seg, was) {
+        | ([p, ...seg], _) when is_gap(p) => same_end(n + 1, seg, was)
+        | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
+          same_end(n + 1, seg, was)
+        | _ => n
+        };
+      let n_same = same_end(0, List.rev(seg), List.rev(before));
+      let (changed, same) = List.split_n(seg, List.length(seg) - n_same);
+      let seg = label @ List.map(changed, ~f=inside) @ same;
       let seg =
         List.map2_exn(seg, remold_after(pre, seg, s), ~f=(p, q) =>
           switch (p, q) {
@@ -2021,7 +2065,7 @@ let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => 
             |> max(List.is_empty(before) ? 0 : count_tokens(item_rev))
           );
         switch (
-          read_tokens(
+          reopen_forms(
             ~keep_forms,
             ~from,
             ~place,

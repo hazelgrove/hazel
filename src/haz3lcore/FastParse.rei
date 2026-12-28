@@ -29,8 +29,5 @@ let of_text:
   ) =>
   option(Segment.t);
 /* A parsed segment as typing its text at `place` would give it, or None if that
-   has other tokens. With `as_file` a word may touch what typing would join to
-   it, as Menhir reads the `in` of `let x=1 in^x`. */
-let as_typed:
-  (~as_file: bool=?, ~place: Form.Expansion.place, Segment.t) =>
-  option(Segment.t);
+   has other tokens: Menhir reads an `in` in `let x=1 in^x`. */
+let as_typed: (~place: Form.Expansion.place, Segment.t) => option(Segment.t);

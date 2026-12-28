@@ -3600,9 +3600,10 @@ let edit_unfinished_form = {
         )
       ),
     );
-  QCheck.Test.make(
-    ~name="Every short edit of an unfinished form has a term",
-    ~count=40,
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "Every short edit of an unfinished form has a term",
     arb,
     ((form, n, edits)) => {
       let edit = (z, action) =>
@@ -3653,7 +3654,7 @@ let unfinished_form_tests =
   ]
   @ List.map(unfinished_forms, ~f=type_before_and_finish)
   @ List.map(unfinished_forms, ~f=break_and_restore_first_delimiter)
-  @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, edit_unfinished_form)];
+  @ edit_unfinished_form;
 
 /* Segment paste cache tests.
  * These test the internal optimization where copy/paste reuses the

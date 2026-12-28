@@ -47,6 +47,8 @@ module Trim: {
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };
+/* The first segment if the second has the same pieces, in memory. */
+let shared: (t, t) => t;
 let regrout: ((Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
 let regrout_affix:
   (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
@@ -65,6 +67,7 @@ let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
    some form are others. */
 let settle_reading: (~was: t, ~settled: t=?, t, Sort.t) => (t, bool);
 let presplit_orphans: t => t;
+let ends_a_type: (~in_exp: bool, Tile.t) => bool;
 let next_sort: (Sort.t, Tile.t) => Sort.t;
 let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 let rescan: t => t;

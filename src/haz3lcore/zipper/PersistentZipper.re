@@ -118,7 +118,20 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
    edge whitespace is content — leading/trailing blank lines round-trip. */
 let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
   let text = StringUtil.strip_final_newline(text);
-  switch (
+  /* As in a paste, tokens that typing would join are not read apart: `1.2.3` is one.
+     Not asked of a file with probes, as a probe keeps apart what it is between: the
+     `in` and the `x` of `in^^probe(x)`. */
+  let is_as_typed = ({ segment, refractors }: FastParse.parsed) =>
+    !List.is_empty(refractors)
+    || {
+      let place: Form.Expansion.place = {
+        local: root,
+        parent: root,
+        in_case: lazy(false),
+      };
+      Option.is_some(FastParse.as_typed(~place, segment));
+    };
+  let read =
     FastParse.parsed_of_text(
       ~materialize=Triggers.invoked_projector,
       ~loading=true,
@@ -126,7 +139,11 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
       ~root,
       text,
     )
-  ) {
+    |> Result.bind(~f=parsed =>
+         is_as_typed(parsed)
+           ? Ok(parsed) : Error("typed, it has other tokens")
+       );
+  switch (read) {
   | Ok({ segment, refractors }) =>
     /* Caret starts at the top: unzip's default direction (Right) leaves
        the caret after the whole program, and the editor scrolls the caret

@@ -597,8 +597,7 @@ let attempt =
    What a symbol is where, remolding says: Menhir has another `+` in
    `(1 : A + B)`. */
 let as_typed =
-    (~as_file=false, ~place: Form.Expansion.place, seg: Segment.t)
-    : option(Segment.t) => {
+    (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
   open OptUtil.Syntax;
   /* `before` is the token that the next one would stand against, if any; and
      `place.local` what comes after the last tile, as in Relatives.sort */
@@ -623,11 +622,7 @@ let as_typed =
               Option.exists(before, ~f=prev =>
                 SpaceNormalize.joins(prev, token)
               );
-            fused
-            && !as_file
-            || !is_token
-            || i == 0
-            && !Segment.opens_as_typed(place, t)
+            fused || !is_token || i == 0 && !Segment.opens_as_typed(place, t)
               ? None : Some(Some(token));
           };
           let+ (before, _) =
