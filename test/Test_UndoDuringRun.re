@@ -271,10 +271,13 @@ let check_shown = (msg, expected, page) =>
 let type_ = (page, text) =>
   String.iter(text, ~f=c => act(page, insert(String.of_char(c))));
 
-/* What a user and the worker do, in any order. The page applies an answer only
- * at an `Apply`, so that one can wait while the user undoes. */
+/* The page can receive an answer and wait to apply it until after undo.
+   A request to apply when nothing can be delivered instead types a key. */
 type step =
   | Digit(int)
+  | Backspace
+  | Delete
+  | Ask
   | Refresh /* the statics debounce fires */
   | Slice /* the worker runs one */
   | Receive /* the page gets what the worker has posted */
@@ -291,10 +294,13 @@ type step =
 let show_step =
   fun
   | Digit(n) => Printf.sprintf("Digit(%d)", n)
+  | Backspace => "Backspace"
+  | Delete => "Left, Delete"
+  | Ask => "select term"
   | Refresh => "Refresh"
   | Slice => "Slice"
   | Receive => "Receive"
-  | Apply => "Apply"
+  | Apply => "Apply or type 2"
   | Undo => "Undo"
   | Redo => "Redo"
   | Pin => "Pin"
@@ -304,7 +310,7 @@ let show_step =
   | Mode(mode) => Printf.sprintf("Mode(%s)", EditorMode.show(mode))
   | Finish => "Finish";
 
-/* The digits typed go to a number at the end, which is the program's value. */
+/* Start with an integer result, optionally preceded by a longer run. */
 let programs = [
   "",
   "let f(n) = n * 2 in f(3); ",
@@ -318,6 +324,9 @@ let sessions = (~short=false, ()) => {
   let step =
     oneof_weighted([
       (18, map(n => Digit(n), int_range(1, 9))),
+      (5, return(Backspace)),
+      (5, return(Delete)),
+      (6, return(Ask)),
       (18, return(Refresh)),
       (12, return(Slice)),
       (12, return(Receive)),
@@ -331,7 +340,10 @@ let sessions = (~short=false, ()) => {
       /* rare, as an exercise's cells take long */
       (
         short ? 0 : 1,
-        map(m => Mode(m), oneof_list([EditorMode.Scratch, Exercises])),
+        map(
+          m => Mode(m),
+          oneof_list([EditorMode.Scratch, Exercises, Documentation]),
+        ),
       ),
       (6, return(Finish)),
     ]);
@@ -485,11 +497,45 @@ let check_cells = (page, ~seen, ~settled) => {
   );
 };
 
+/* Documentation asks for a name where Scratch picks the next one. */
+let with_named_slides = f => {
+  open Js_of_ocaml;
+  let prompt = Js.Unsafe.get(Dom_html.window, "prompt");
+  let n = ref(0);
+  Js.Unsafe.set(
+    Dom_html.window,
+    "prompt",
+    Js.wrap_callback((_, _) => {
+      incr(n);
+      Js.string("Worker example " ++ Int.to_string(n^));
+    }),
+  );
+  Exn.protect(
+    ~finally=() => Js.Unsafe.set(Dom_html.window, "prompt", prompt),
+    ~f=() => with_page(f),
+  );
+};
+
 let ends_with_its_own_result = ((program, steps)) => {
-  with_page((page, ~run as _, ~finish) => {
+  with_named_slides((page, ~run as _, ~finish) => {
     let seen = ref([]);
-    let apply_next = () =>
-      Option.iter(Queue.dequeue(page.scheduled), ~f=apply_one(page));
+    /* Give the answer a chance to arrive before asking for an empty frame.
+       A frame with nothing to do still allows the next key. */
+    let progress = () => {
+      if (Test_WorkerServer.Loop.queued^ > 0) {
+        Test_WorkerServer.Loop.run_slice();
+      };
+      page.receive();
+    };
+    let apply_next = () => {
+      if (Queue.is_empty(page.scheduled)) {
+        progress();
+      };
+      switch (Queue.dequeue(page.scheduled)) {
+      | Some(action) => apply_one(page, action)
+      | None => apply_one(page, insert("2"))
+      };
+    };
     let settle_all = () => {
       refresh(page);
       finish_all(finish);
@@ -498,6 +544,17 @@ let ends_with_its_own_result = ((program, steps)) => {
     let take =
       fun
       | Digit(n) => apply_one(page, insert(Int.to_string(n)))
+      | Backspace => apply_one(page, delete(Left))
+      | Delete => {
+          apply_one(
+            page,
+            Globals(ActiveEditor(Move(Local(Left, ByChar)))),
+          );
+          check_cells(page, ~seen, ~settled=false);
+          apply_one(page, delete(Right));
+        }
+      | Ask =>
+        apply_one(page, Globals(ActiveEditor(Select(Term(Current)))))
       | Refresh => apply_one(page, refresh_statics(page))
       | Slice =>
         if (Test_WorkerServer.Loop.queued^ > 0) {
@@ -511,7 +568,8 @@ let ends_with_its_own_result = ((program, steps)) => {
       | Evaluation => apply_one(page, Globals(Set(Dynamics)))
       | Slide(n) =>
         switch (history(page).current.editors) {
-        | Scratch({ scratchpads, _ }) when n < List.length(scratchpads) =>
+        | Scratch({ scratchpads, _ })
+        | Documentation({ scratchpads, _ }) when n < List.length(scratchpads) =>
           apply_one(page, Editors(Scratch(SwitchSlide(n))))
         | Scratch(_)
         | Documentation(_)
