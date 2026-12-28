@@ -585,6 +585,26 @@ let padding_tests =
 
 let put_down_tests = [
   test_case(
+    "Completing a binding keeps the space before the newline", `Quick, () => {
+    Test_EditSequence.(
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, key, _, after) =>
+            if (key == Tab) {
+              Alcotest.check(
+                string,
+                "only the next line changes",
+                "let= \nin^^fold()",
+                Test_TextField.read(zipper(after)).text,
+              );
+            },
+        type_keys("let= \n")
+        @ [Edit(Project(SetIndicated(Specific(Fold)))), Tab],
+      )
+    )
+  }),
+  test_case(
     "With no chip, Tab inserts the missing word beside selected code",
     `Quick,
     () => {
