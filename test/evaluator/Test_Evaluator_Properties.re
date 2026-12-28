@@ -325,8 +325,25 @@ let stepper_laws = {
       own_label: false,
       size: 2,
     });
+  /* Without the known faults of a `theorem` that has no name and of `forall` */
+  let without_known_faults =
+    Exp.map_term(~f_exp=(continue, e) =>
+      switch (e.term) {
+      | Theorem({ term: Var(_), _ }, _, _) => continue(e)
+      | Theorem(_, statement, body) =>
+        continue({
+          ...e,
+          term: Theorem(Pat.fresh(Var("t")), statement, body),
+        })
+      | Forall(_, body) => continue(body)
+      /* No other form has these faults. */
+      | _ => continue(e)
+      }
+    );
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
-  let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
+  let expressions =
+    QCheck_Util.arb_exp(~minimal_idents=true, 10)
+    |> QCheck.map(~rev=Fn.id, without_known_faults);
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
@@ -358,7 +375,27 @@ let known_faults = {
       evaluate(elaborate(parse_exp(src))),
       parse_exp(expected),
     );
+  let steps_to_its_value = src =>
+    switch (evaluated_and_stepped(~max_steps=100, parse_exp(src))) {
+    | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+      Alcotest.equal(
+        testable_core_exp,
+        with_casts_run(stepped),
+        with_casts_run(evaluated),
+      )
+    | { evaluated: None, _ }
+    | { stepped: None, _ } => false
+    };
   [
+    /* TODO: the evaluator leaves these two as they are, without the
+       environment, so that `y` has no value there (Transition's Theorem and
+       Forall). The stepper has put it in. */
+    known_fault("a theorem without a name loses its variables", () =>
+      steps_to_its_value("let y = 1 in theorem _ = y in y")
+    ),
+    known_fault("a forall loses its variables", () =>
+      steps_to_its_value("let y = 1 in forall x -> y")
+    ),
     /* The member is matched with the field, as if by an annotation. Repaired by
        the new modules. */
     known_fault("a member with the name of its value's only field", () =>
