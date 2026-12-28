@@ -158,7 +158,8 @@ let field_collapsible =
   );
 };
 
-let field_typ = (~globals, ~raw, ~ctx, label: string, typ: Typ.t): Node.t =>
+let field_typ =
+    (~globals, ~raw, ~ctx, ~together=?, label: string, typ: Typ.t): Node.t =>
   if (raw) {
     field_str(label, Typ.show(Typ.cut_to_show(typ)));
   } else {
@@ -177,6 +178,7 @@ let field_typ = (~globals, ~raw, ~ctx, label: string, typ: Typ.t): Node.t =>
       CodeViewable.view_linked_typ(
         ~globals,
         ~ctx,
+        ~together?,
         ~settings=code_settings_ml,
         typ,
       ),
@@ -427,62 +429,80 @@ let label_inference_str = (li: option(Info.label_inference(_))): string =>
   };
 
 let exp_view = (~globals, ~raw, info: Info.exp): list(Node.t) =>
-  section(~globals, "InfoExp", () =>
-    [
-      field_str("id", id_str(Exp.rep_id(info.user_term))),
-      field_str("cls", Cls.show(info.cls)),
-      field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(~globals, ~raw, "user_term", Exp(info.user_term)),
-      field_any(~globals, ~raw, "elab_term", Exp(info.elab_term)),
-      field_typ(~globals, ~raw, ~ctx=info.typ_ctx, "ana", info.ana),
-      field_typ(~globals, ~raw, ~ctx=info.typ_ctx, "syn_ty", info.syn_ty),
-      field_typ(
-        ~globals,
-        ~raw,
-        ~ctx=info.typ_ctx,
-        "elab_syn_ty",
-        info.elab_syn_ty,
-      ),
-      field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
-      field_ctx(~globals, ~raw, "ctx", info.ctx),
-      field_co_ctx(~globals, ~raw, ~ctx=info.ctx, "co_ctx", info.co_ctx),
-      field_str(
-        "label_inference",
-        label_inference_str(info.label_inference),
-      ),
-      field_str(
-        "inferred_label",
-        Option.value(info.inferred_label, ~default="None"),
-      ),
-    ]
+  section(
+    ~globals,
+    "InfoExp",
+    () => {
+      let typ =
+        field_typ(
+          ~globals,
+          ~raw,
+          ~ctx=info.typ_ctx,
+          ~together=[info.syn_ty, info.ana, info.elab_syn_ty],
+        );
+
+      [
+        field_str("id", id_str(Exp.rep_id(info.user_term))),
+        field_str("cls", Cls.show(info.cls)),
+        field_str("ancestors", ancestors_str(info.ancestors)),
+        field_any(~globals, ~raw, "user_term", Exp(info.user_term)),
+        field_any(~globals, ~raw, "elab_term", Exp(info.elab_term)),
+        typ("ana", info.ana),
+        typ("syn_ty", info.syn_ty),
+        typ("elab_syn_ty", info.elab_syn_ty),
+        field_str("marks", marks_str(info.marks)),
+        field_str("warnings", warnings_str(info.warnings)),
+        field_ctx(~globals, ~raw, "ctx", info.ctx),
+        field_co_ctx(~globals, ~raw, ~ctx=info.ctx, "co_ctx", info.co_ctx),
+        field_str(
+          "label_inference",
+          label_inference_str(info.label_inference),
+        ),
+        field_str(
+          "inferred_label",
+          Option.value(info.inferred_label, ~default="None"),
+        ),
+      ];
+    },
   );
 
 let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
-  section(~globals, "InfoPat", () =>
-    [
-      field_str("id", id_str(Pat.rep_id(info.user_term))),
-      field_str("cls", Cls.show(info.cls)),
-      field_str("ancestors", ancestors_str(info.ancestors)),
-      field_any(~globals, ~raw, "user_term", Pat(info.user_term)),
-      field_any(~globals, ~raw, "elab_term", Pat(info.elab_term)),
-      field_typ(~globals, ~raw, ~ctx=info.ctx, "ana", info.ana),
-      field_typ(~globals, ~raw, ~ctx=info.ctx, "syn_ty", info.syn_ty),
-      field_typ(~globals, ~raw, ~ctx=info.ctx, "ty", info.ty),
-      field_str("marks", marks_str(info.marks)),
-      field_str("warnings", warnings_str(info.warnings)),
-      field_ctx(~globals, ~raw, "ctx", info.ctx),
-      field_co_ctx(~globals, ~raw, ~ctx=info.ctx, "co_ctx", info.co_ctx),
-      field_str("constraint_", Coverage.Constraint.show(info.constraint_)),
-      field_str(
-        "label_inference",
-        label_inference_str(info.label_inference),
-      ),
-      field_str(
-        "inferred_label",
-        Option.value(info.inferred_label, ~default="None"),
-      ),
-    ]
+  section(
+    ~globals,
+    "InfoPat",
+    () => {
+      let typ =
+        field_typ(
+          ~globals,
+          ~raw,
+          ~ctx=info.ctx,
+          ~together=[info.syn_ty, info.ana, info.ty],
+        );
+
+      [
+        field_str("id", id_str(Pat.rep_id(info.user_term))),
+        field_str("cls", Cls.show(info.cls)),
+        field_str("ancestors", ancestors_str(info.ancestors)),
+        field_any(~globals, ~raw, "user_term", Pat(info.user_term)),
+        field_any(~globals, ~raw, "elab_term", Pat(info.elab_term)),
+        typ("ana", info.ana),
+        typ("syn_ty", info.syn_ty),
+        typ("ty", info.ty),
+        field_str("marks", marks_str(info.marks)),
+        field_str("warnings", warnings_str(info.warnings)),
+        field_ctx(~globals, ~raw, "ctx", info.ctx),
+        field_co_ctx(~globals, ~raw, ~ctx=info.ctx, "co_ctx", info.co_ctx),
+        field_str("constraint_", Coverage.Constraint.show(info.constraint_)),
+        field_str(
+          "label_inference",
+          label_inference_str(info.label_inference),
+        ),
+        field_str(
+          "inferred_label",
+          Option.value(info.inferred_label, ~default="None"),
+        ),
+      ];
+    },
   );
 
 let typ_view = (~globals, ~raw, info: Info.typ): list(Node.t) =>

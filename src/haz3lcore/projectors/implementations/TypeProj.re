@@ -73,7 +73,8 @@ module M: Projector = {
         dynamic: option(Typ.t),
         static: Typ.t,
       })
-    | OfTyp(Typ.t);
+    | OfSelf
+    | OfExpected(Typ.t);
 
   /* The arrow, its tooltip and the content are one decision, so one cascade
      settles all three and none can drift from the others. */
@@ -91,11 +92,10 @@ module M: Projector = {
 
   let reading =
       (~samples: list(Sample.t), model: model, statics: Info.t): reading => {
-    let self_typ = self_ty(statics) |> totalize_ty;
     let self = () => {
       glyph: "⇒",
       description: "Self type",
-      content: OfTyp(self_typ),
+      content: OfSelf,
     };
     switch (model) {
     | Dynamic => {
@@ -108,7 +108,7 @@ module M: Projector = {
                 ~ctx=Info.ctx_of(statics),
                 samples,
               ),
-            static: self_typ,
+            static: totalize_ty(self_ty(statics)),
           }),
       }
     /* ↔ not ⇔: the bundled font has no bidirectional double arrow, and a
@@ -116,7 +116,7 @@ module M: Projector = {
     | _ when readings_agree(statics) => {
         glyph: "↔",
         description: "Self type matches expected type",
-        content: OfTyp(self_typ),
+        content: OfSelf,
       }
     | Self => self()
     | Expected =>
@@ -125,7 +125,7 @@ module M: Projector = {
       | Some(expected) => {
           glyph: "⇐",
           description: "Expected type",
-          content: OfTyp(expected),
+          content: OfExpected(expected),
         }
       }
     };
@@ -147,30 +147,38 @@ module M: Projector = {
       [text(glyph)],
     );
 
-  let typ_view = (content, ~statics, view_typ) => {
+  let typ_view = (content, ~statics, view_typ: View.typ) => {
     let ctx = Info.typ_ctx_of(statics);
-    let (typ, against): (Typ.t, option(Typ.t)) =
-      switch (content) {
-      | OfTyp(typ)
-      | FromRuntime({ dynamic: None, static: typ }) => (typ, None)
-      | FromRuntime({ dynamic: Some(typ), static }) => (typ, Some(static))
-      };
-    /* Expected and Self are compared across clicks. Read their names
-       together, in the same order as in the inspector's comparison. */
-    let together: option(list(Typ.t)) =
-      switch (against) {
-      | Some(_) => None
-      | None =>
+    let static_cell = expected => {
+      let unsaid = ConstructorStaticsHelpers.typ_if_unsaid(statics);
+      let self = Option.first_some(unsaid, self_ty(statics));
+      let together =
         Option.map(
-          Option.both(self_ty(statics), expected_ty(statics)),
-          ~f=((syn, ana)) =>
+          Option.both(self, expected_ty(statics)), ~f=((syn, ana)) =>
           [syn, ana]
+        );
+      switch (expected) {
+      | Some(typ) => view_typ(~ctx, ~together?, typ)
+      | None =>
+        view_typ(
+          ~ctx,
+          ~of_constructor=Option.is_some(unsaid),
+          ~together?,
+          totalize_ty(self),
         )
       };
-    div(
-      ~attrs=[Attr.classes(["type-cell"])],
-      [view_typ(~against?, ~together?, ~ctx, typ)],
-    );
+    };
+    let cell =
+      switch (content) {
+      /* Colour against the inferred instance, even when Self would
+         show the constructor's declaration. */
+      | FromRuntime({ dynamic: Some(typ), static }) =>
+        view_typ(~ctx, ~against=static, typ)
+      | OfExpected(typ) => static_cell(Some(typ))
+      | OfSelf
+      | FromRuntime({ dynamic: None, _ }) => static_cell(None)
+      };
+    div(~attrs=[Attr.classes(["type-cell"])], [cell]);
   };
 
   /* Statics are absent when the user has turned them off, and briefly while

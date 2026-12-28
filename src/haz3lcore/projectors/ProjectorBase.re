@@ -157,6 +157,17 @@ module View = {
     Node.t;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type typ =
+    (
+      ~against: Language.Typ.t=?,
+      ~of_constructor: bool=?,
+      ~together: list(Language.Typ.t)=?,
+      ~ctx: Language.Ctx.t,
+      Language.Typ.t
+    ) =>
+    Virtual_dom.Vdom.Node.t;
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
     info,
@@ -170,14 +181,7 @@ module View = {
     /* Read names among the types compared [together]. For a runtime
        reading, colour what [against]
        (the static type) does not account for. */
-    view_typ:
-      (
-        ~against: Language.Typ.t=?,
-        ~together: list(Language.Typ.t)=?,
-        ~ctx: Language.Ctx.t,
-        Language.Typ.t
-      ) =>
-      Virtual_dom.Vdom.Node.t,
+    view_typ: typ,
     /* Parent editor context on the projector */
     status,
     /* Core settings for feature flags */

@@ -1206,14 +1206,7 @@ let exp_view =
     };
   let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
-  let unsaid =
-    switch (cls, info.user_term.term) {
-    | (Exp(Constructor), Constructor(name, _)) =>
-      ConstructorStaticsHelpers.typ_if_unsaid(info.ctx, name, info.ana)
-    /* Only a constructor is used at type arguments without being applied to
-       them. A name written like one can be a module's: its class says so. */
-    | _ => None
-    };
+  let unsaid = ConstructorStaticsHelpers.typ_if_unsaid(InfoExp(info));
   let marks = info.marks;
   switch (marks != []) {
   | false =>
@@ -1354,14 +1347,7 @@ let pat_view =
     | _ => None
     };
   let inferred_label = info.inferred_label;
-  let unsaid =
-    switch (cls, info.user_term.term) {
-    | (Pat(Constructor), Constructor(name, _)) =>
-      ConstructorStaticsHelpers.typ_if_unsaid(info.ctx, name, info.ana)
-    /* Only a constructor is used at type arguments without being applied to
-       them. A name written like one can be a module's: its class says so. */
-    | _ => None
-    };
+  let unsaid = ConstructorStaticsHelpers.typ_if_unsaid(InfoPat(info));
   let introduced_labels =
     switch (info.label_inference) {
     | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels

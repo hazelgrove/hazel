@@ -77,20 +77,24 @@ module View: {
     ) =>
     Virtual_dom.Vdom.Node.t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type typ =
+    (
+      ~against: Language.Typ.t=?,
+      ~of_constructor: bool=?,
+      ~together: list(Language.Typ.t)=?,
+      ~ctx: Language.Ctx.t,
+      Language.Typ.t
+    ) =>
+    Virtual_dom.Vdom.Node.t;
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
     info,
     local: 'action => Ui_effect.t(unit),
     parent: external_action => Ui_effect.t(unit),
     view_seg: seg,
-    view_typ:
-      (
-        ~against: Language.Typ.t=?,
-        ~together: list(Language.Typ.t)=?,
-        ~ctx: Language.Ctx.t,
-        Language.Typ.t
-      ) =>
-      Virtual_dom.Vdom.Node.t,
+    view_typ: typ,
     status,
     core_settings: Language.CoreSettings.t,
   };

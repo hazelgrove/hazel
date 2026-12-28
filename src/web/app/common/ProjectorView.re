@@ -529,10 +529,11 @@ let mk_view =
             };
           | a => inject(handle(idx, p.kind, a))
           },
-        view_typ: (~against=?, ~together=?, ~ctx, typ) =>
+        view_typ: (~against=?, ~of_constructor=?, ~together=?, ~ctx, typ) =>
           CodeViewable.view_linked_typ(
             ~globals,
             ~against?,
+            ~of_constructor?,
             ~together?,
             ~ctx,
             typ,
