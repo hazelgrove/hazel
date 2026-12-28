@@ -3160,7 +3160,9 @@ let tests = (
     law(
       "Repeated labels say no more than none",
       ~count=800,
-      ~enough=300,
+      /* All draws compare types, marks and elaborations. About two in five
+         also give a finished value. Require a quarter to allow for chance. */
+      ~enough=200,
       ~print=with_repeated,
       program_with_repeated,
       repeated_say_nothing,
