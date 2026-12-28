@@ -861,6 +861,18 @@ let type_members_that_differ = {
     ++ " } in\nM";
   [
     (
+      "an annotation in a later item naming the disputed type",
+      "module M : { type T = Int } = { type T = Bool; let y : T = 1 } in M",
+      Errors([differs("Int")]),
+    ),
+    (
+      "an annotation at a use of the type function",
+      "module M : { type T(a) = Int } = { type T(a) = Bool; let y : T(Int) = 1 } in M",
+      Errors([
+        "Bool: Type member T is defined as abs a -> Bool but its signature declares abs a -> Int",
+      ]),
+    ),
+    (
       "a value of the module's type",
       m("let y = true"),
       Errors([differs("Int")]),

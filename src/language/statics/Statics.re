@@ -4523,14 +4523,34 @@ and uexp_to_info_map_core =
                 | (None, _)
                 | (_, None) => m
                 };
-              let (mismatched, redefined) =
-                Option.is_some(differs)
-                  ? ([label], [(label, decl.typ), ...redefined])
-                  : ([], redefined);
+              let (mismatched, redefined, ctx_rest) =
+                switch (differs) {
+                | None => ([], redefined, d.ctx_scope)
+                | Some(expected) =>
+                  /* Where a use could mean either definition, leave it
+                     unknown. At different kinds the two cannot stand in
+                     the same place, so a use still means the local one. */
+                  let ctx_rest =
+                    if (TypKind.consistent(
+                          decl.kind,
+                          Kinding.kind_of_typ(ctx, expected),
+                        )) {
+                      let alias =
+                        TypeDecl.bind(
+                          ~kind=Singleton(Unknown(Internal) |> Typ.temp),
+                          ctx,
+                          decl,
+                        );
+                      TypeDecl.bind_constructors(alias, decl);
+                    } else {
+                      d.ctx_scope;
+                    };
+                  ([label], [(label, decl.typ), ...redefined], ctx_rest);
+                };
               let (c, m) =
                 go_rest(
                   ~redefined,
-                  ~ctx=d.ctx_scope,
+                  ~ctx=ctx_rest,
                   ~siblings=
                     exported
                       ? Ctx.TyVarMap.set(
