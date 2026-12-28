@@ -203,22 +203,25 @@ and judge_form = (scope, ctx, ty) => {
       List.map(TypDeferral.slots(arg), ~f=slot =>
         (slot, TypDeferral.is_deferral(slot) ? None : Some(part(slot)))
       );
-    let slot_kinds =
-      lazy(
-        List.map(slots, ~f=((_, judged)) =>
-          Option.map(judged, ~f=({ kind, _ }) => Lazy.force(kind))
-        )
-      );
     {
+      /* Result kind depends only on which slots are deferred. Asking for
+         an argument's kind here can demand the result itself, as in
+         A.x when x = rec S -> First(S, A.x). Check the supplied kinds
+         once, when judging the application below. */
+
       kind:
         kind(() =>
           TypKind.apply_slots_kind(
             Lazy.force(fn.kind),
-            Lazy.force(slot_kinds),
+            List.map(slots, ~f=snd),
           )
         ),
       typ:
         typ(() => {
+          let slot_kinds =
+            List.map(slots, ~f=((_, judged)) =>
+              Option.map(judged, ~f=({ kind, _ }) => Lazy.force(kind))
+            );
           let slots =
             List.map(slots, ~f=((slot, judged)) =>
               Option.value_map(judged, ~default=slot, ~f=({ typ, _ }) =>
@@ -245,10 +248,7 @@ and judge_form = (scope, ctx, ty) => {
           );
           let ap = rewrap(TypParamAp(callee, arg));
           Option.is_some(
-            TypKind.apply_slots(
-              Lazy.force(fn.kind),
-              Lazy.force(slot_kinds),
-            ),
+            TypKind.apply_slots(Lazy.force(fn.kind), slot_kinds),
           )
             ? ap : at_unknown_args(scope, ctx, ap);
         }),

@@ -1699,6 +1699,23 @@ let tests = (
     recursive_entries,
     recursive_applications,
     check_type_errors(
+      "Finding the result kind does not demand a supplied argument",
+      [
+        (
+          "type First(a,b) = a in type A = (x=rec S -> First(S,A.x), y=A.x) in 1 : A.y",
+          ["Number literal: ExpectationMismatch"],
+        ),
+        (
+          "type First(a,b) = a in type A = (x=rec S -> First(A.x,S)) in 1",
+          ["Tuple projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type First(a,b) = a in type A = (x=rec S -> First(S,Option)) in 1",
+          ["Type variable: TypKindMismatch"],
+        ),
+      ],
+    ),
+    check_type_errors(
       "Finding the entries of a loop through nested binders terminates",
       [
         (
