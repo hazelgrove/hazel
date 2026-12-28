@@ -1835,6 +1835,18 @@ let unfinished_beside = () => {
   check_member("[[\n(\nlet=", "[[?]];\n(?);\nlet?=?");
 };
 
+/* A type still open on the second pass can change where the list
+   on the next line closes. Both readings must use that same context. */
+let molded_below = () =>
+  List.iter(["x=type T=(\nlet=[(1", "let a=type T=(\nlet b=[1,(2"], ~f=src =>
+    check(
+      list(string),
+      src,
+      [],
+      completion(~root=Mod, typed(~root=Mod, src)),
+    )
+  );
+
 /* A single unfinished line can need two separators. Their IDs
    must be distinct whichever boundary is discovered first. */
 let two_boundaries = () =>
@@ -1922,5 +1934,6 @@ let tests = (
     test_case("end between line breaks", `Quick, end_between_lines),
     test_case("end a member once", `Quick, unfinished_beside),
     test_case("several missing separators", `Quick, two_boundaries),
+    test_case("a type molds the member below", `Quick, molded_below),
   ],
 );

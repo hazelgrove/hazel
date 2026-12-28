@@ -3430,10 +3430,16 @@ let units_of =
               /* an `in` added at a member's end takes the next line as its
                  body, unless that starts a member (seal) */
               | Some(next) =>
-                !is_member_head(next.head)
-                && List.exists(Segment.incomplete_tiles(seg), ~f=t =>
+                let open_tiles = Segment.incomplete_tiles(seg);
+                /* Only one tile closes in each part on a pass. While
+                   another stays open it can still mold a bracket in
+                   the next unfinished member, even across the new ;. */
+                List.length(open_tiles) > 1
+                && damaged(us[j + 1])
+                || !is_member_head(next.head)
+                && List.exists(open_tiles, ~f=t =>
                      Tile.ends_with_in(t) && !Tile.has_end(Right, t)
-                   )
+                   );
               | None => goes_on(us[j + 1])
               }
             )) {
