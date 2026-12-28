@@ -403,8 +403,9 @@ let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
 };
 
 /* [differs] finds nothing at a random root and seed */
-let holds = (~quick, ~count, ~differs, name) =>
+let holds = (~aims=[], ~quick, ~count, ~differs, name) =>
   QuickAndSlow.law(
+    ~aims,
     ~quick,
     ~count,
     name,
@@ -594,9 +595,24 @@ module Session = {
     "fun x -> ",
   ];
 
-  /* a key with no effect there leaves the program */
-  let act = (~root, z: Zipper.t, a: Action.t): Zipper.t =>
-    Option.value(Deletions.perform(~root, z, a), ~default=z);
+  let compared = QuickAndSlow.aim("keys compared");
+  let backspaces = QuickAndSlow.aim("Backspaces");
+  let deletes = QuickAndSlow.aim("Deletes");
+  let refused = QuickAndSlow.aim("blocked deletions");
+  let aims = [compared, backspaces, deletes, refused];
+
+  /* At the edge of the program there may be nothing left to delete.
+     Compare that unchanged state and keep going. */
+  let act = (~edge=false, ~root, z: Zipper.t, a: Action.t): Zipper.t =>
+    switch (a, Test_Editing.act(~root, ~statics=CachedStatics.empty, z, a)) {
+    | (_, Ok(z)) => z
+    | (Move(_), Error(Cant_move)) => z
+    | (Destruct(_), Error(Cant_destruct)) when edge =>
+      QuickAndSlow.reach(refused);
+      z;
+    | (_, Error(e)) =>
+      fail(Action.show(a) ++ " failed with " ++ Action.Failure.show(e))
+    };
 
   /* somewhere in the program: keys typed or taken away */
   let step = (r, z: Zipper.t): step => {
@@ -610,13 +626,15 @@ module Session = {
       row,
       col: Broken.int(r, 1 + String.length(List.nth_exn(lines, row))),
     };
-    switch (Broken.int(r, 3)) {
-    | 0 =>
+    switch (Broken.int(r, 6)) {
+    | (0 | 3) as k =>
+      let direction = k == 0 ? Util.Direction.Left : Right;
       let n = 1 + Broken.int(r, 4);
       {
         at,
-        keys: List.init(n, ~f=_ => Action.Destruct(Local(Left, ByChar))),
-        what: Printf.sprintf("delete %d", n),
+        keys:
+          List.init(n, ~f=_ => Action.Destruct(Local(direction, ByChar))),
+        what: Printf.sprintf("%s %d", k == 0 ? "Backspace" : "Delete", n),
       };
     | _ =>
       let word = Broken.pick(r, words);
@@ -672,11 +690,27 @@ module Session = {
           switch (ks) {
           | [] => go(n - 1, z')
           | [k, ...ks] =>
-            switch (act(~root, z', k)) {
-            /* a key the editor cannot take in a badly broken program, which
-               it could not before either: the session ends */
-            | exception (Assert_failure(_) | Invalid_argument(_)) => None
+            switch (act(~edge=true, ~root, z', k)) {
+            | exception exn =>
+              Some(
+                Printf.sprintf(
+                  "%s at %d:%d raised %s after reaching\n%s",
+                  Action.show(k),
+                  step.at.row,
+                  step.at.col,
+                  Exn.to_string(exn),
+                  show(z'),
+                ),
+              )
             | z' =>
+              QuickAndSlow.reach(compared);
+              switch (k) {
+              | Destruct(Local(Left, ByChar)) =>
+                QuickAndSlow.reach(backspaces)
+              | Destruct(Local(Right, ByChar)) =>
+                QuickAndSlow.reach(deletes)
+              | _ => ()
+              };
               switch (differs(~root, MakeTerm.semantic_source(z'))) {
               | [] => keys(z', ks)
               | diffs =>
@@ -691,7 +725,7 @@ module Session = {
                     String.concat(~sep="\n", diffs),
                   ),
                 )
-              }
+              };
             }
           };
         keys(act(~root, z, Move(Point(step.at, None))), step.keys);
@@ -704,6 +738,7 @@ module Session = {
    the others, which are other items: so one edit of a finished program */
 let one_edit_law =
   holds(
+    ~aims=Session.aims,
     ~quick=2,
     ~count=3000,
     ~differs=Session.(run(~differs=completion, ~program=finished, ~steps=1)),
@@ -711,6 +746,7 @@ let one_edit_law =
   );
 let kept_law =
   holds(
+    ~aims=Session.aims,
     ~quick=1,
     ~count=1500,
     ~differs=Session.(run(~differs=kept, ~program=any, ~steps=5)),
@@ -1385,7 +1421,8 @@ let deleted_end_case =
                 "module Shop = {\n  let price = 3\n  test price == 3 end;\n  let count = price\n} in\nShop.count",
               ),
             ),
-          ~f=Session.act(~root=Exp),
+          ~f=(z, a) =>
+          Session.act(~root=Exp, z, a)
         );
       let seg = MakeTerm.semantic_source(z);
       check(
@@ -1416,7 +1453,8 @@ let edit_case = (~root=Sort.Mod, (name, program, (row, col), keys)) =>
         List.fold_left(
           [Action.Move(Point(Util.Point.mk(~row, ~col), None)), ...keys],
           ~init=Zipper.unzip(CorpusUtil.seg_of(~root, program)),
-          ~f=Session.act(~root),
+          ~f=(z, a) =>
+          Session.act(~root, z, a)
         );
       check(
         string,

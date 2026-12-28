@@ -124,6 +124,33 @@ let statics_of = (seg: Segment.t): CachedStatics.t =>
     MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term,
   );
 
+/* Use the corpus layout supplied by the caller. A failed insertion is a
+   failed example, even if reading the unchanged program would agree. */
+let type_key = (~root, ~statics, ~syntax, z, c) =>
+  switch (
+    Perform.go(
+      ~settings,
+      ~statics,
+      ~syntax,
+      ~root,
+      Action.Insert(String.make(1, c)),
+      {
+        zipper: z,
+        col_target: None,
+      },
+    )
+  ) {
+  | Ok(z) => z
+  | Error(e) =>
+    fail(
+      Stdlib.Printf.sprintf(
+        "could not insert %C (%s)",
+        c,
+        Action.Failure.show(e),
+      ),
+    )
+  };
+
 /* type [keys] on a new line after the k-th item, as a user would;
    [statics] are [seg]'s, given once for many items (a whole analysis of
    Mega 1k takes a second) */
@@ -145,23 +172,7 @@ let type_after_item =
          | None => statics_of(seg)
          };
        Stdlib.String.fold_left(
-         (z, c) =>
-           switch (
-             Perform.go(
-               ~settings,
-               ~statics,
-               ~syntax,
-               ~root=Exp,
-               Action.Insert(String.make(1, c)),
-               {
-                 zipper: z,
-                 col_target: None,
-               },
-             )
-           ) {
-           | Ok(z) => z
-           | Error(_) => z
-           },
+         type_key(~root=Exp, ~statics, ~syntax),
          z,
          keys,
        );
@@ -521,23 +532,7 @@ let typing_case = (~root, file: string, m: int, k: int, keys: string, ()) => {
       ignore(
         Stdlib.String.fold_left(
           (z, c) => {
-            let z =
-              switch (
-                Perform.go(
-                  ~settings,
-                  ~statics,
-                  ~syntax,
-                  ~root,
-                  Action.Insert(String.make(1, c)),
-                  {
-                    zipper: z,
-                    col_target: None,
-                  },
-                )
-              ) {
-              | Ok(z) => z
-              | Error(_) => z
-              };
+            let z = type_key(~root, ~statics, ~syntax, z, c);
             read :=
               read^
               + check_members(
