@@ -39,7 +39,8 @@ let all = (z: Zipper.t, ~root: Sort.t): Zipper.t =>
     z,
     CanonicalCompletion.materialize_all(~sort=root, prepared(z))
     |> SpaceNormalize.go,
-  );
+  )
+  |> Settle.close_empty_pairs;
 
 let one = (z: Zipper.t, ~root: Sort.t, id: Id.t): option(Zipper.t) =>
   CanonicalCompletion.materialize_one(~sort=root, prepared(z), id)

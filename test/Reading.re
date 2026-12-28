@@ -181,9 +181,26 @@ let leaves_owners = (~before: t, ~fresh as after: t, ~got: t): bool => {
 type dispute = {
   fresh: list(token),
   got: list(token),
+  /* The program, read whole, has all the delimiters of its forms, and no
+     others */
+  finished: bool,
 };
 
+/* A delimiter whose form is not finished, or which is of no form that its place
+   has (sort Any), as the `->` after `fund x` */
+let is_loose = (t: token) =>
+  List.length(t.shards) < List.length(Form.label_of(t.form))
+  || is_member(delimiters, t.word)
+  && (
+    switch (t.form) {
+    | Compound(_) => Sort.equal(t.sort, Any)
+    | Tok(_)
+    | TokInfix(_) => true
+    }
+  );
+
 let disputes = (fresh: t, got: t): list(dispute) => {
+  let finished = !List.exists(fresh.tokens, ~f=is_loose);
   let tokens =
     List.map(fresh.tokens, ~f=t => (true, t))
     @ List.map(got.tokens, ~f=t => (false, t));
@@ -214,12 +231,13 @@ let disputes = (fresh: t, got: t): list(dispute) => {
        {
          fresh: in_order(List.map(fresh, ~f=snd)),
          got: in_order(List.map(got, ~f=snd)),
+         finished,
        };
      });
 };
 
 /* From the first of the disputed delimiters to the last */
-let extent = ({ fresh, got }: dispute): (int, int) => {
+let extent = ({ fresh, got, _ }: dispute): (int, int) => {
   let tokens = fresh @ got;
   (
     List.fold(tokens, ~init=Int.max_value, ~f=(n, t) => Int.min(n, t.at)),
@@ -306,7 +324,7 @@ type verdict =
   | Excused(list(string))
   | Otherwise(string);
 
-let show_dispute = ({ fresh, got }: dispute) => {
+let show_dispute = ({ fresh, got, _ }: dispute) => {
   let words = tokens =>
     String.concat(
       ~sep=" ",
