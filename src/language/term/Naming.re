@@ -84,8 +84,10 @@ let definitions_in =
            })
       };
     };
+  /* The search is shared by this suffix. Do not inspect the types of
+     newer values which cannot introduce a name. */
   List.concat_map(
-    ctx.entries,
+    Ctx.type_scope(ctx),
     ~f=
       fun
       | Ctx.TVarEntry({ name, kind: Singleton(def), _ }) => [
