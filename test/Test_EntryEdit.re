@@ -962,6 +962,37 @@ let comment_position = () => {
   check(string, "trailing comment position", text(seg), text(returned));
 };
 
+/* A blank line belongs to the following member, even at a missing
+   separator. It follows that member on the way out and on return. */
+let leading_blank = () => {
+  let swap = (semi, above) => {
+    let seg =
+      Test_CompletionLaw.typed(
+        ~root=Mod,
+        "let a = 1" ++ semi ++ "\n" ++ above ++ "let b = 2",
+      );
+    let rs = Outline.build(~root=Mod, Outline.create(), seg);
+    let (a, b) = (List.hd_exn(rs).id, List.nth_exn(rs, 1).id);
+    let out = edit(~root=Mod, seg, [a], Move(After(b))).program;
+    let visible = s => Printer.of_segment(~holes="", ~concave_holes="", s);
+    check(
+      string,
+      "move with heading",
+      above ++ "let b = 2" ++ semi ++ "\nlet a = 1",
+      visible(out),
+    );
+    let returned = edit(~root=Mod, out, [a], Move(Before(b))).program;
+    check(string, "move back", visible(seg), visible(returned));
+  };
+  List.iter(
+    ["", ";"],
+    ~f=semi => {
+      swap(semi, "\n");
+      swap(semi, "# header #\n");
+    },
+  );
+};
+
 /* A space at the end of a line must survive when the line below
    moves out of the block. */
 let trailing_space = () => {
@@ -997,6 +1028,11 @@ let tests = (
   @ laws(Exp)
   @ laws(Mod)
   @ [
+    test_case(
+      "a missing separator before blank lines",
+      `Quick,
+      leading_blank,
+    ),
     test_case("space after the preceding semicolon", `Quick, trailing_space),
     test_case("bare rule", `Quick, bare_rule),
     test_case(
