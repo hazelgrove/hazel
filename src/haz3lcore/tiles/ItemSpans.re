@@ -1284,12 +1284,24 @@ let item_id = (lv: level, sp: span) =>
   | Stmt
   | Tail =>
     let (a, b) = sp.core;
-    let rec first = i =>
-      i >= b
-        ? sp.anchor
-        : Segment.skip_secondary_and_grout(lv.pieces[i])
-            ? first(i + 1) : Piece.id(lv.pieces[i]);
-    first(a);
+    /* A test already names a row of its own. Use the first piece
+       outside those rows, as Outline.expression does. A lone test
+       names the item. With just juxtaposed tests the cell still
+       needs a key, but neither test may edit the entire cell. */
+    let rec first = (i, test) =>
+      if (i >= b) {
+        Option.value(test, ~default=sp.anchor);
+      } else {
+        switch (lv.pieces[i]) {
+        | p when Segment.skip_secondary_and_grout(p) => first(i + 1, test)
+        | Tile({ form: Compound(Test | HintedTest), id, _ }) =>
+          let key =
+            Option.is_some(test) ? Id.derive(~salt="statement", id) : id;
+          first(i + 1, Some(key));
+        | p => Piece.id(p)
+        };
+      };
+    first(a, None);
   };
 
 /* the level's partition, each slice keyed by default by its span's anchor; a level

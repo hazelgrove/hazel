@@ -596,6 +596,29 @@ let leave_offer = () => {
   );
 };
 
+/* The cell and the outline must agree on which row edits a whole item. */
+let test_as_operand = () =>
+  List.iter([Sort.Exp, Mod], ~f=root =>
+    List.iter(
+      [
+        "test true end + 1; 2",
+        "hint \"a\" test true end + 1; 2",
+        "1 + test true end; 2",
+        "test true end; 2",
+      ],
+      ~f=src => {
+        let seg = CorpusUtil.seg_of(~root, src);
+        let rows = Outline.build(~root, Outline.create(), seg);
+        let p = Program.divide(~root, Program.whole(Zipper.unzip(seg)));
+        Alcotest.(check(list(string)))(
+          "cell ids match outline entries in " ++ src,
+          List.map(rows, ~f=r => Id.to_string(r.id)),
+          List.map(Program.cells(p), ~f=c => Id.to_string(c.id)),
+        );
+      },
+    )
+  );
+
 let tests = (
   "Program cells",
   partition
@@ -608,6 +631,11 @@ let tests = (
       "a suggestion stays out of the other cell",
       `Quick,
       leave_offer,
+    ),
+    Alcotest.test_case(
+      "statement starting with a test shares its outline id",
+      `Quick,
+      test_as_operand,
     ),
     Alcotest.test_case("newline in a literal", `Quick, multiline),
     Alcotest.test_case("type in a comment at a cut", `Quick, comment_at_cut),

@@ -1224,10 +1224,95 @@ let separator_space = last => {
   check(string, "back via " ++ text(out), text(seg), text(returned));
 };
 
+/* No operation on an operand may remove or duplicate the whole item. */
+let expect_operand = (~root, seg, row: Outline.entry) =>
+  List.iter([E.Delete, Duplicate], ~f=op =>
+    check(
+      bool,
+      text(seg) ++ " at " ++ row.label,
+      true,
+      Poly.equal(E.apply(~root, seg, [row.id], op), Error(Incomplete)),
+    )
+  );
+
+/* Only the parent row names the entire statement. */
+let test_as_operand = () =>
+  List.iter([Sort.Exp, Mod], ~f=root =>
+    List.iter(
+      [
+        "test true end + 1; 2",
+        "hint \"a\" test true end + 1; 2",
+        "1 + test true end; 2",
+        "test true end + test false end; 2",
+      ],
+      ~f=src => {
+        let seg = read(~root, src);
+        let stmt = List.hd_exn(Outline.build(~root, Outline.create(), seg));
+        check(
+          bool,
+          "a nested test in " ++ src,
+          true,
+          !List.is_empty(stmt.children),
+        );
+        List.iter(stmt.children, ~f=expect_operand(~root, seg));
+        let { program, _ } = edit(~root, seg, [stmt.id], Delete);
+        check(string, "delete statement " ++ src, "2", text(program));
+        let { program, focus } = edit(~root, seg, [stmt.id], Duplicate);
+        let copy =
+          List.nth_exn(Outline.build(~root, Outline.create(), program), 1);
+        check(
+          bool,
+          "focus the copy of " ++ src,
+          true,
+          Option.equal(Id.equal, focus, Some(copy.id)),
+        );
+      },
+    )
+  );
+
+/* Without an operator there can be two named rows and no parent row. */
+let adjacent_tests = () => {
+  let seg =
+    Test_CompletionLaw.typed(~root=Exp, "test true end test false end; 2");
+  let tests = List.take(rows(seg), 2);
+  check(
+    list(string),
+    "the two operands",
+    ["true", "false"],
+    List.map(tests, ~f=r => r.label),
+  );
+  List.iter(tests, ~f=expect_operand(~root=Exp, seg));
+};
+/* Duplicating a statement with a leading hole focuses the copy's row id,
+   not the leading grout. */
+let copy_leading_hole = () => {
+  let seg = Test_CompletionLaw.typed(~root=Exp, "+ 1; 2");
+  let stmt = id(seg, 0);
+  let { program, focus } = edit(seg, [stmt], Duplicate);
+  let copied = id(program, 1);
+  check(
+    option(string),
+    "focus matches duplicated row",
+    Some(Id.to_string(copied)),
+    Option.map(focus, ~f=Id.to_string),
+  );
+};
+
 let tests = (
   "EntryEdit",
   [
     test_case("one preview per program", `Quick, preview),
+    test_case(
+      "test operand does not own its statement",
+      `Quick,
+      test_as_operand,
+    ),
+    test_case("two tests with no operator", `Quick, adjacent_tests),
+    test_case(
+      "duplicating a leading-hole statement focuses its row",
+      `Quick,
+      copy_leading_hole,
+    ),
     test_case("move and delete", `Quick, examples),
     test_case("comment before the end", `Quick, comment_before_end),
     test_case("comment in an empty module", `Quick, comment_in_empty),

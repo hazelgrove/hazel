@@ -474,8 +474,8 @@ let arrive = (sort, col, i: item) => {
 };
 
 let copy = (i: item) => {
-  let body = fst(Segment.IDs.replace(i.body));
-  let id = Piece.id(need(Incomplete, List.hd(body)));
+  let (body, renaming) = Segment.IDs.replace(i.body);
+  let id = need(Incomplete, Id.Map.find(renaming, i.id));
   {
     ...i,
     id,

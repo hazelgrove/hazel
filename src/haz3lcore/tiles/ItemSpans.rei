@@ -146,8 +146,8 @@ let children: (level, int) => option(level);
 let core: (level, int) => Segment.t;
 /* A definition's slice without its module literal's members, if any. */
 let without_members: (level, int) => Segment.t;
-/* Identity for editing: a statement keeps its own first piece when
-   a move gives it a different separator. */
+/* Identity for editing: a statement keeps its own first piece outside
+   nested tests when a move gives it a different separator. */
 let item_id: (level, span) => Id.t;
 /* The partition, keyed by the join anchor unless given another key. */
 let keyed:
