@@ -60,6 +60,36 @@ let ordering = () => {
   check(list(string), "no deliveries left", [], events^);
 };
 
+/* Constant-size elements report once per observation, independently of the root. */
+let initial_reports = () => {
+  let el = Js.Unsafe.eval_string("({constantSize:true})");
+  let resized = [Js.Unsafe.inject(el)];
+  let calls = ref(0);
+  let watcher =
+    AfterLayout.watcher(
+      Place,
+      els => {
+        calls := calls^ + List.length(els);
+        () => ();
+      },
+    );
+  let frame = () => {
+    AfterLayout.schedule(((), ()) => ());
+    layout(~resized, ());
+  };
+  AfterLayout.watch(watcher, el);
+  frame();
+  check(int, "first report", 1, calls^);
+  AfterLayout.watch(watcher, el);
+  frame();
+  check(int, "same observation", 1, calls^);
+  AfterLayout.unwatch(watcher, el);
+  AfterLayout.watch(watcher, el);
+  frame();
+  AfterLayout.unwatch(watcher, el);
+  check(int, "fresh observation", 2, calls^);
+};
+
 /* One client's exception must not cost the others their turn, in this
    frame or in the next. */
 let failures = () => {
@@ -832,6 +862,7 @@ let tests = (
       `Quick,
       ordering,
     ),
+    test_case("first reports are per element", `Quick, initial_reports),
     test_case("an exception stays with its client", `Quick, failures),
     test_case("drawer height follows resize", `Quick, drawer),
     test_case("code boxes own their measurements", `Quick, box_size),
