@@ -148,4 +148,45 @@ let clipboard = [
   example("a¦b§c", [key(PC, "q")], "aq¦c"),
 ];
 
-let tests = ("Editing.Keyboard", lines @ erase_line @ clipboard);
+let mac = [
+  example("ab+\nx¦yz", [key(Mac, "Home")], "ab+\nx¦yz"),
+  example("ab+\nx¦yz", [key(Mac, "End")], "ab+\nx¦yz"),
+  example("ab+\nx¦yz", [key(~shift=true, Mac, "Home")], "¦ab+\nx§yz"),
+  example("a¦b+\nxyz", [key(~shift=true, Mac, "End")], "a§b+\nxyz¦"),
+  example("ab+\nx¦yz", [key(~ctrl=true, Mac, "a")], "ab+\n¦xyz"),
+  example(
+    "ab+\nx¦yz",
+    [key(~shift=true, ~ctrl=true, Mac, "e")],
+    "ab+\nx§yz¦",
+  ),
+  example("a¦bc", [key(~ctrl=true, Mac, "b")], "¦abc"),
+  example("a¦bc", [key(~ctrl=true, ~shift=true, Mac, "f")], "a§b¦c"),
+  example("ab+\nx¦yz", [key(~ctrl=true, Mac, "p")], "a¦b+\nxyz"),
+  example(
+    "a¦b+\nxyz",
+    [key(~ctrl=true, ~shift=true, Mac, "n")],
+    "a§b+\nx¦yz",
+  ),
+  example("a¦bc", [key(~ctrl=true, Mac, "h")], "¦bc"),
+  example("a¦bc", [key(~ctrl=true, Mac, "d")], "a¦c"),
+  example("a¦bc", [key(~ctrl=true, Mac, "Backspace")], "¦bc"),
+  example("a¦bc", [key(~alt=true, ~shift=true, Mac, "Backspace")], "¦bc"),
+  example("a¦bc", [key(~alt=true, ~shift=true, Mac, "Delete")], "a¦"),
+  example(
+    "a¦bc",
+    [key(~ctrl=true, ~shift=true, Mac, "ArrowRight")],
+    "a§bc¦",
+  ),
+  example(
+    "abcd¦ef+\nx+\nabcdef",
+    [key(Mac, "ArrowDown"), key(Mac, "ArrowDown")],
+    "abcdef+\nx+\nabcd¦ef",
+  ),
+  example(
+    "abcdef+\nx+\nabcd¦ef",
+    [key(~shift=true, Mac, "ArrowUp"), key(~shift=true, Mac, "ArrowUp")],
+    "abcd¦ef+\nx+\nabcd§ef",
+  ),
+];
+
+let tests = ("Editing.Keyboard", lines @ erase_line @ clipboard @ mac);
