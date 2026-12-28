@@ -398,7 +398,7 @@ let rec is_finished = (d: DHExp.t): bool =>
    another cast to `?` forgets even those names. */
 let is_guard = (s: TermBase.signature) => {
   let items = Sig.items(s);
-  Sig.has_hole_item(items)
+  List.exists(items, ~f=Sig.is_whole_hole)
   && List.for_all(items, ~f=item =>
        Sig.is_hole(item)
        || Option.exists(Sig.typ_of_item(item), ~f=Typ.is_syn_switch)
@@ -472,12 +472,13 @@ let seal =
          | TypeManifest(_) => None
          }
        );
-  let has_hole = Mod.has_hole_item(items);
-  let sig_has_hole = Sig.has_hole_item(Sig.items(s));
-  let last_hole =
+  let holes = Mod.holes(items);
+  let keeps = Sig.holes(Sig.items(s));
+  let last_hole = is_hole =>
     List.foldi(items, ~init=-1, ~f=(i, last, item) =>
-      Mod.is_hole_item(item) ? i : last
+      is_hole(item) ? i : last
     );
+  let last_type_hole = last_hole(Mod.is_type_hole);
   /* A type item sealing drops, one shadowed by a later item of its name
      or one the signature neither declares nor lets a hole item keep, is
      replaced in later items by its definition, so the sealed module
@@ -510,9 +511,14 @@ let seal =
       );
   let is_declared = x =>
     List.exists(members, ~f=((y, _)) => String.equal(x, y));
-  let keeps_holes = sig_has_hole && has_hole;
+  let keep_hole = item =>
+    keeps.values
+    && Mod.is_value_hole(item)
+    || keeps.types
+    && Mod.is_type_hole(item);
+  let keeps_holes = List.exists(items, ~f=keep_hole);
   let kept_type = (i, name) =>
-    is_last_of_name(i, name) && (is_type_member(name) || sig_has_hole);
+    is_last_of_name(i, name) && (is_type_member(name) || keeps.types);
   let substituted = () =>
     List.foldi(
       items,
@@ -605,11 +611,11 @@ let seal =
   let type_member = (name, ty) =>
     switch (Map.find(own_types, name)) {
     | Some((_, own)) => meet_for_good(own, ty)
-    | None => has_hole ? Some(ty) : None
+    | None => holes.types ? Some(ty) : None
     };
   let after_holes =
     lazy(
-      List.drop(items, last_hole + 1)
+      List.drop(items, last_hole(Mod.is_value_hole) + 1)
       |> List.concat_map(~f=Mod.labels)
       |> String.Set.of_list
     );
@@ -617,7 +623,9 @@ let seal =
     switch (m) {
     | Val(x, _) => Set.mem(Lazy.force(after_holes), x)
     | TypeManifest(name, _) =>
-      Option.exists(Map.find(own_types, name), ~f=((i, _)) => i > last_hole)
+      Option.exists(Map.find(own_types, name), ~f=((i, _)) =>
+        i > last_type_hole
+      )
     };
   let fits = bindings => {
     let names = String.Set.of_list(List.map(bindings, ~f=fst));
@@ -627,7 +635,7 @@ let seal =
       )
       && (
         switch (m) {
-        | Val(x, _) => has_hole || Set.mem(names, x)
+        | Val(x, _) => holes.values || Set.mem(names, x)
         | TypeManifest(name, ty) => Option.is_some(type_member(name, ty))
         }
       )
@@ -660,7 +668,7 @@ let seal =
                   Mod.fresh(ModVal(x, d));
                 });
            let undeclared =
-             sig_has_hole
+             keeps.values
                ? List.filter(bindings, ~f=((x, _)) => !is_declared(x))
                  |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
                : [];
@@ -702,7 +710,7 @@ let seal =
              let cast = type_members @ extra_types @ declared @ undeclared;
              let place = (i, item) =>
                if (Mod.is_hole_item(item)) {
-                 Some(item);
+                 keep_hole(item) ? Some(item) : None;
                } else if (List.exists(
                             List.drop(items, i + 1),
                             ~f=same(item),

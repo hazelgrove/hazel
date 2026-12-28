@@ -27,7 +27,22 @@ type reading =
 let read_item: t => reading;
 let member_of_item: t => option(member);
 let members: list(t) => list(member);
-/* A hole item could declare any member. */
+/* Values (including modules) and types have separate names. A whole
+   item hole can be either, a hole for a name can be just one. */
+[@deriving eq]
+type holes = {
+  values: bool,
+  types: bool,
+};
+let no_holes: holes;
+let covers: (holes, t) => bool;
+let covers_member: (holes, member) => bool;
+let has_hole_head: TermBase.TPat.t => bool;
+let is_whole_hole: t => bool;
+let holes: (~init: holes=?, list(t)) => holes;
+/* The unknown members that both signatures allow. */
+let common_holes: (holes, holes) => list(t);
+
 let is_hole: t => bool;
 let has_hole_item: list(t) => bool;
 /* An open signature reached an operation that reads its members' types.

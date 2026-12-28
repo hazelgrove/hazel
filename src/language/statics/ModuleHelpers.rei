@@ -52,14 +52,14 @@ let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 
    The type [ty] of a module without the members that the signature [ana] does not
    list, and without those of the modules in it. One with a hole item that is left
-   out, or that is written out with one ([~has_hole]), is assumed to have those
+   out, or that is written out with one ([~holes]), is assumed to have those
    that it lacks. [~is_inside]: as a module in another is asked about, whose
    recursive type is not unfolded. */
 let narrowed:
-  (~is_inside: bool=?, ~has_hole: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) => Typ.t;
+  (~is_inside: bool=?, ~holes: Sig.holes=?, Ctx.t, ~ana: Typ.t, Typ.t) => Typ.t;
 /* The same if it then fits the signature. */
 let at_written_signature:
-  (~is_inside: bool=?, ~has_hole: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) =>
+  (~is_inside: bool=?, ~holes: Sig.holes=?, Ctx.t, ~ana: Typ.t, Typ.t) =>
   option(Typ.t);
 
 /* An expression of type [ty] cast to [kept], which is [ty] without some members.

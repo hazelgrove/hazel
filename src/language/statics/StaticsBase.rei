@@ -157,7 +157,7 @@ let fold_patterns_with_modes:
 type leaves_out =
   | Nothing
   | At_signature
-  | If_written_out({has_hole: bool});
+  | If_written_out(Sig.holes);
 
 module type ExpressionStatics = {
   let uexp_to_info_map:

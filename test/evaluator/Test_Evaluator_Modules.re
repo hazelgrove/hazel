@@ -66,8 +66,8 @@ let test_bare_expression =
     parse_and_evaluate_test("{ let x = 2 }", {|{ 1 + 1; let x = 2 }|})
   });
 
-/* A hole binder may still bind any member, as a hole item may be one, and what it
-   is to match stays undecided, as at a `let`. */
+/* A value binder may still bind any value, and what it is to match
+   stays undecided, as at a `let`. An unnamed type is inert. */
 let test_hole_binder =
   test_case(
     "A module waits at a hole binder",
@@ -84,22 +84,9 @@ let test_hole_binder =
             "{ let x = 1; let ? = { let z = 2 }; let y = 1 + 1 }",
             "{ let x = 1; module ? = { let z = 1 + 1 }; let y = 1 + 1 }",
           ),
-          ("{ let x = 1; ? }", "{ let x = 1; type (?) = Int }"),
-          ("{ let x = 1; ? }", "{ let x = 1; type ?(a) = Int }"),
+          ("1", "({ let x = 1; type (?) = Int } : ?).x"),
+          ("1", "({ let x = 1; type ?(a) = Int } : ?).x"),
           ("1", "{ let x = 1; let ? = 2 }.x"),
-        ],
-      );
-      let waited =
-        parse_and_evaluate(
-          "(({ type T = Bool; ?; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
-        );
-      List.iter(
-        ~f=
-          program =>
-            check(dhexp_typ, program, waited, parse_and_evaluate(program)),
-        [
-          "(({ type T = Bool; type (?) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
-          "(({ type T = Bool; type ?(a) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
         ],
       );
       /* An unfinished function shorthand `let ?(x) = 1` may still bind any
@@ -750,6 +737,71 @@ let test_casts_through_unknown =
     )
   );
 
+let test_signature_name_holes =
+  test_case(
+    "A hole for a signature name keeps just its kind of member", `Quick, () =>
+    List.iter(
+      [
+        (
+          "1",
+          {|type T = Int in let m : { let ? : T } = { let x = 1 } in m.x|},
+        ),
+        (
+          "1",
+          {|let m : { module ? : { let a : Int } } = { module X = { let a = 1 } } in m.X.a|},
+        ),
+        (
+          "{ let x = 1 }",
+          {|let m : { let ? : Int } = { let x = 1; type T = Int } in m|},
+        ),
+        (
+          "{ type T = Int }",
+          {|let m : { type ? = Int } = { let x = 1; type T = Int } in m|},
+        ),
+        (
+          "1",
+          {|let m : { let ? : Int } = { let x = 1; type ? = Int } in m.x|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|let m : { let ? : Int } = { let x = 1; ? } in m.x|},
+        ),
+        /* Dropping a type in an intermediate cast must still let a
+           value hole stand for a later x. */
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|let m : { let ? : Int } = { type T = Int; let x = 1; ? } in m.x|},
+        ),
+        (
+          "2",
+          {|let m : { let ? : Int } = { type T = Int; let x = 1; let x = 2 } in m.x|},
+        ),
+        (
+          "1",
+          {|let m : { let ? : Int } = { type T = Int; ?; let x = 1 } in m.x|},
+        ),
+        (
+          "{ type T = Int; type ? = Int }:{ ? }:{ type T = Int }",
+          {|let m : { type ? = Int } = { let x = 1; type T = Int; type ? = Int } in (m : { type T = Int })|},
+        ),
+        (
+          "{ type T = Int }",
+          {|let m : { type ? = Int } = { let x = 1; ?; type T = Int } in (m : { type T = Int })|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|let m : { let ? : Int } = { let p = { let x = 1; ? } } in (m.p : { let x:Int }).x|},
+        ),
+        (
+          "2",
+          {|let m : { let ? : Int } = { let p = { let x = 1; let x = 2 } } in (m.p : { let x:Int }).x|},
+        ),
+      ],
+      ~f=((expected, program)) =>
+      check_results(~expected, program)
+    )
+  );
+
 /* A hole item can be an item of any name and type. A module that goes through `?`
    takes that with it: a cast to a signature, and a selection, wait as long as an
    item in a hole's place would give another result. */
@@ -779,6 +831,32 @@ let test_hole_items_through_unknown =
         (
           "({ let x = 1; ? }:{ ? }).x",
           {|let m : ? = { let x = 1; ? } in m.x|},
+        ),
+        /* An unnamed type can replace a type, never a value. */
+        (
+          "({ type ? = Int }:{ let x:Int }).x",
+          {|let m : { let x : Int } = { type ? = Int } in m.x|},
+        ),
+        (
+          "{ let ? = 1 }:{ type T = Int }",
+          {|let m : { type T = Int } = { let ? = 1 } in m|},
+        ),
+        ("1", {|(({ let x = 1; type ? = Int } : ?) : { let x : Int }).x|}),
+        (
+          "{ type T = Int }",
+          {|let m : { type T = Int } = { type ? = Int } in m|},
+        ),
+        (
+          "{ type T = Bool; type ? = Int }:{ ? }:{ type T = Bool }",
+          {|(({ type T = Bool; type ? = Int } : ?) : { type T = Bool })|},
+        ),
+        (
+          "({ type T = Bool; type (?) = Int; let x = 1 }:{ ? }:{ type T = Bool; let x:Int }).x",
+          {|(({ type T = Bool; type (?) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x|},
+        ),
+        (
+          "({ type T = Bool; type ?(a) = Int; let x = 1 }:{ ? }:{ type T = Bool; let x:Int }).x",
+          {|(({ type T = Bool; type ?(a) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x|},
         ),
         /* An item after all the holes is the one of its name. */
         ("{ let x = 1 }", {|(({ ?; let x = 1 } : ?) : { let x : Int })|}),
@@ -1451,6 +1529,7 @@ let tests = (
     test_member_before_stuck_item,
     test_hole_item_stays,
     test_casts_through_unknown,
+    test_signature_name_holes,
     test_hole_items_through_unknown,
     test_nested_modules_through_unknown,
     test_modules_in_sums,

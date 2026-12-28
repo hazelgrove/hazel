@@ -735,7 +735,7 @@ let is_any_module = (ty: t): bool =>
   switch (term_of(strip_wrappers(ty))) {
   | Sig(s) =>
     let items = Sig.items(s);
-    !List.is_empty(items) && List.for_all(items, ~f=Sig.is_hole);
+    !List.is_empty(items) && List.for_all(items, ~f=Sig.is_whole_hole);
   /* No other type is one of modules only. */
   | _ => false
   };
@@ -7489,7 +7489,7 @@ let lists_all = (side: t, met: t): bool =>
   /* The members, and the hole that could be more. */
   | (Sig(side), Sig(met)) =>
     let (side, met) = (Sig.items(side), Sig.items(met));
-    Bool.equal(Sig.has_hole_item(side), Sig.has_hole_item(met))
+    Sig.equal_holes(Sig.holes(side), Sig.holes(met))
     && List.for_all(Sig.members(met), ~f=member =>
          List.exists(Sig.members(side), ~f=Sig.same_kind(member))
        );
@@ -8460,8 +8460,8 @@ and meet_terms =
   /* Two signatures. They have the same members, in any order, value members by
      name and type members by name, but for those that a hole among the items of
      the other stands for; and each two of one name meet. The meet has the items
-     of the first, then the members only the second has, then a hole if both
-     have one.
+     of the first, then the members only the second has, then a hole for the
+     kinds of members that both still allow.
 
      Every member is paired by its name before any two are compared, and then
      each is read on its own, with a sibling's definition for the sibling. So
@@ -8469,8 +8469,8 @@ and meet_terms =
      items, or on which pairs were compared before. */
   let of_signatures = (xs, ys): option(met) => {
     let items1 = ClosedSig.items(xs);
-    let hole1 = Sig.has_hole_item(items1);
-    let hole2 = Sig.has_hole_item(ClosedSig.items(ys));
+    let holes1 = Sig.holes(items1);
+    let holes2 = Sig.holes(ClosedSig.items(ys));
     let read1 = resolved_items(Closed(xs));
     let members1 = Sig.members(read1);
     let members2 = sig_members(Closed(ys));
@@ -8478,13 +8478,14 @@ and meet_terms =
       List.filter(~f=m => !List.exists(members, ~f=Sig.same_kind(m)));
     let only1 = lacks(members2, members1);
     let only2 = lacks(members1, members2);
-    if (!List.is_empty(only1)
-        && !hole2
-        || !List.is_empty(only2)
-        && !hole1
+    if (!List.for_all(only1, ~f=Sig.covers_member(holes2))
+        || !List.for_all(only2, ~f=Sig.covers_member(holes1))
         /* A hole can be filled by a member that the other lacks. */
         || known.labels_known
-        && (hole1 || hole2)) {
+        && (
+          !Sig.equal_holes(holes1, Sig.no_holes)
+          || !Sig.equal_holes(holes2, Sig.no_holes)
+        )) {
       None;
     } else {
       /* Each item of the first as written, read on its own, and its type's
@@ -8538,7 +8539,7 @@ and meet_terms =
           },
         );
       let items = List.filter_opt(items);
-      let hole = hole1 && hole2 ? [TempGrammar.Sig.empty_hole()] : [];
+      let hole = Sig.common_holes(holes1, holes2);
       whole(
         Sig(
           Closed(

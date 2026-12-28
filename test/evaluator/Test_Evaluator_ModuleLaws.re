@@ -899,51 +899,73 @@ let filled_gives_the_same = (checked, drawn) => {
   true;
 };
 
-/* A hole that an item binds can still bind any member, as an item in the place of a
-   hole item can. A `type` item with one is a hole item once it runs: a program gives
-   the same with either. A `let` item with one never runs, as its value may not
-   match, so neither do the items after it: a program can wait where it does not
-   with a hole item, and what it gives without waiting is the same. */
+/* Giving a hole its item kind can settle a selection: a type cannot
+   rebind a value. What is settled then must still hold on filling the
+   name, and what was already settled for a whole item cannot change.
+   As in filled_gives_the_same, only through ? may a filling shadow a
+   name already there. */
 let holes_in_items = [
-  ("let ? = 20", `Never_runs),
-  ("let (?, _) = (20, 1)", `Never_runs),
-  ("module ? = { let z = 20 }", `Never_runs),
-  ("type (?) = Int", `Is_hole_item),
-  /* What has parameters is to have a name, and runs without one. */
-  ("type ?(a) = Int", `Marked_hole_item),
+  ("let ? = 20", ["x", "y", "z"], false),
+  ("let (?, _) = (20, 1)", ["x", "y", "z"], false),
+  ("module ? = { let z = 20 }", ["x", "y", "z"], false),
+  ("type (?) = Int", ["T", "U"], false),
+  ("type ?(a) = Int", ["T", "U"], true),
 ];
-let binds_a_hole_as_a_hole_item = (checked, drawn) => {
+let fills_a_hole_binder = (checked, drawn) => {
   let program = with_hole_filled(drawn, "?");
   let result = result_of(program);
+  let present = List.map(drawn.before @ drawn.after, ~f=fst);
   List.iter(
     holes_in_items,
-    ~f=((item, kind)) => {
+    ~f=((item, names, needs_name)) => {
       let bound = with_hole_filled(drawn, item);
-      let same = result' =>
-        check(option(string), program ++ ", and " ++ bound, result, result');
-      switch (kind, result) {
-      | (`Never_runs, _) =>
-        let result' = result_of(bound);
+      /* A parameterized alias needs a name even to check. Its type
+         item still runs, so compare its value too. */
+      let although_marked = needs_name && Option.is_some(result);
+      switch (result_of(~although_marked, bound)) {
+      | None => ()
+      | Some(bound_result) =>
         check(
           bool,
-          bound ++ " has errors as " ++ program,
-          Option.is_none(result),
-          Option.is_none(result'),
+          bound ++ " also checks with a whole hole",
+          true,
+          Option.is_some(result),
         );
-        if (Option.exists(result', ~f=result => !waits(result))) {
-          QuickAndSlow.reach(checked);
-          same(result');
+        if (!waits(bound_result)) {
+          Option.iter(result, ~f=before =>
+            if (!waits(before)) {
+              QuickAndSlow.reach(checked);
+              check(
+                string,
+                program ++ ", and " ++ bound,
+                before,
+                bound_result,
+              );
+            }
+          );
+          List.iter(names, ~f=name =>
+            if (drawn.through_unknown
+                || !List.mem(present, name, ~equal=String.equal)) {
+              let filled =
+                with_hole_filled(
+                  drawn,
+                  String.substr_replace_all(item, ~pattern="?", ~with_=name),
+                );
+              Option.iter(
+                result_of(filled),
+                ~f=value => {
+                  QuickAndSlow.reach(checked);
+                  check(
+                    string,
+                    bound ++ ", and " ++ filled,
+                    bound_result,
+                    value,
+                  );
+                },
+              );
+            }
+          );
         };
-      | (`Is_hole_item, _) =>
-        if (Option.is_some(result)) {
-          QuickAndSlow.reach(checked);
-        };
-        same(result_of(bound));
-      /* The question is wrong, which its other marks do not say. */
-      | (`Marked_hole_item, None) => ()
-      | (`Marked_hole_item, Some(_)) =>
-        QuickAndSlow.reach(checked);
-        same(result_of(~although_marked=true, bound));
       };
     },
   );
@@ -1853,14 +1875,14 @@ let tests = (
       ~quick=1,
       ~count=100,
       ~enough=100,
-      "A program gives around a hole that an item binds what it gives around a hole item, or waits",
+      "Filling a hole for a member name preserves a settled result",
       ~slow_cases=
         QCheck.make(gen_with_hole, ~print=with_hole_filled(_, "?")),
       QCheck.make(
         gen_hole_use(~short=true),
         ~print=with_hole_filled(_, "?"),
       ),
-      QuickAndSlow.count_applicable(binds_a_hole_as_a_hole_item),
+      QuickAndSlow.count_applicable(fills_a_hole_binder),
     ),
   ]),
 );

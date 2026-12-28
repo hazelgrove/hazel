@@ -242,34 +242,20 @@ let missing_items =
      );
 };
 
-/* The items of [have] the analyzed signature declares. */
-let declared_items =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
-  let want = Sig.members(ana_items);
-  have
-  |> List.filter(~f=item =>
-       switch (Sig.member_of_item(item)) {
-       | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(TypeManifest(t, _)) =>
-         Option.is_some(Sig.find_type_def(want, t))
-       | None => false
-       }
-     );
-};
-
-/* The items of [have] that the signature leaves a module: those it declares, or
-   all if a hole item in it may declare any. One that mentions a member that is
-   left out, or is one of [narrowed], is read on its own. */
+/* A signature leaves the members that it declares or a hole can
+   declare. Read an item on its own if it mentions a member left out
+   or one of [narrowed]. */
 let left_in =
-    (~ana_items: list(Sig.t), ~narrowed: list(Var.t)=[], have: list(Sig.t))
+    (~want, ~keeps: Sig.holes, ~narrowed: list(Var.t), have: list(Sig.t))
     : list(Sig.t) => {
-  let want = Sig.members(ana_items);
-  let keeps_all = Sig.has_hole_item(ana_items);
+  let declared = m =>
+    Sig.covers_member(keeps, m) || List.exists(want, ~f=Sig.same_kind(m));
   let stays = ({ root, _ }: Grammar.member_ref) =>
     switch (root) {
-    | TypeRoot(t) => keeps_all || Option.is_some(Sig.find_type_def(want, t))
+    | TypeRoot(t) =>
+      keeps.types || Option.is_some(Sig.find_type_def(want, t))
     | ValueRoot(x) =>
-      (keeps_all || Option.is_some(Sig.find_value(want, x)))
+      (keeps.values || Option.is_some(Sig.find_value(want, x)))
       && !List.mem(narrowed, x, ~equal=String.equal)
     };
   let mentions_only_what_stays = item => {
@@ -291,14 +277,22 @@ let left_in =
     ~f=(item, read) =>
     mentions_only_what_stays(item) ? item : read
   )
-  |> (items => keeps_all ? items : declared_items(~ana_items, items));
+  |> List.filter(~f=item =>
+       Option.exists(Sig.member_of_item(item), ~f=declared)
+     );
 };
 
 let narrowed =
-    (~is_inside=false, ~has_hole=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
+    (
+      ~is_inside=false,
+      ~holes=Sig.no_holes,
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      ty: Typ.t,
+    )
     : Typ.t => {
   /* Inside, a recursive type is not unfolded, so this ends. */
-  let rec go = (~has_hole=false, ~sig_of, ana, ty) =>
+  let rec go = (~holes=Sig.no_holes, ~sig_of, ana, ty) =>
     switch (sig_of(ana), sig_of(ty)) {
     | (Some(ana_sig), Some(ty_sig)) =>
       let ana_items = Typ.resolved_items(ana_sig);
@@ -314,15 +308,29 @@ let narrowed =
           }
         );
       let ty_items = ClosedSig.items(Sig.closed(ty_sig));
+      /* A written module's own holes aren't among its named members.
+         A cast dropping other members must still carry those holes. */
+      let source = Sig.holes(~init=holes, ty_items);
+      let keeps = Sig.holes(ana_items);
       let listed =
-        left_in(~ana_items, ~narrowed=List.map(narrowed, ~f=fst), ty_items);
-      /* A hole item in [ty_sig] may be the members [ana] declares that
-         [ty_sig] lacks; without a hole in [ana], the cast drops both the
-         extra members and the hole, so it assumes the missing ones too. */
+        left_in(
+          ~want=expected,
+          ~keeps,
+          ~narrowed=List.map(narrowed, ~f=fst),
+          ty_items,
+        )
+        @ Sig.common_holes(keeps, source);
+      /* A hole left in the source signature still stands for missing
+         members of its kind. For one that is lost, assume them now. */
       let assumed =
-        !Sig.has_hole_item(ana_items)
-        && (has_hole || Sig.has_hole_item(ty_items))
-          ? listed @ missing_items(~ana_items, listed) : listed;
+        Sig.equal_holes(source, Sig.no_holes)
+          ? listed
+          : listed
+            @ List.filter(missing_items(~ana_items, listed), ~f=item =>
+                Sig.covers(holes, item)
+                || !Sig.covers(keeps, item)
+                && Sig.covers(source, item)
+              );
       let items =
         Sig.map_values(assumed, ~f=(x, _) =>
           List.Assoc.find(narrowed, x, ~equal=String.equal)
@@ -337,12 +345,12 @@ let narrowed =
     /* No other type is a signature. */
     | _ => None
     };
-  go(~has_hole, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
+  go(~holes, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
 };
 let at_written_signature =
-    (~is_inside=?, ~has_hole=?, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
+    (~is_inside=?, ~holes=?, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
     : option(Typ.t) => {
-  let kept = narrowed(~is_inside?, ~has_hole?, ctx, ~ana, ty);
+  let kept = narrowed(~is_inside?, ~holes?, ctx, ~ana, ty);
   Typ.is_consistent(ctx, ana, kept) ? Some(kept) : None;
 };
 

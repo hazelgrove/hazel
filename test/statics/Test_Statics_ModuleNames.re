@@ -194,11 +194,33 @@ let note_tests = [
           | Var("w") => true
           | _ => false,
         );
+      /* B disagrees with its signature. Later items see an unknown
+         module, so the mismatch is reported at B alone (docs/modules.md).
+         In particular they must not see an alias for A. */
+      let b = Ctx.lookup_var(w_info.ctx, "B") |> Option.value_exn;
       check(
         bool,
-        "w + 1 is marked inconsistent rather than adopting A.T",
+        "B has no second name",
         true,
-        !List.is_empty(w_info.marks),
+        Option.is_none(b.stands_for),
+      );
+      check(
+        bool,
+        "B is unknown inside the module",
+        true,
+        Typ.is_unknown(b.typ),
+      );
+      check(
+        bool,
+        "w does not adopt A.T",
+        true,
+        Typ.is_unknown(Typ.normalize(w_info.ctx, w_info.syn_ty)),
+      );
+      check(
+        bool,
+        "the earlier mismatch is not repeated at w",
+        true,
+        List.is_empty(w_info.marks),
       );
     },
   ),
