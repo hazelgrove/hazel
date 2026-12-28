@@ -124,7 +124,7 @@ let gen_code_grading_report = (exercise): report => {
 };
 
 let grade_code_exercise = (spec, persistent_state): report => {
-  let spec = unpersist(persistent_state, ~spec, ~instructor_mode=true);
+  let spec = unpersist(persistent_state, ~spec);
   let zipper_spec: p(ZipperBase.t) =
     Web.CodeExercise.map(spec.eds, e => e.state.zipper, e => e.state.zipper);
   { eds: zipper_spec |> eds_of_spec(~settings=CoreSettings.on) }

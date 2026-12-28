@@ -33,18 +33,39 @@ let default_implicit_hole = Token.implicit_hole_marker;
    markers. Projectors are unfolded to trigger syntax (`^^fold(body)`)
    by `Triggers.projector_to_invoke`, which `Printer.of_segment` uses
    by default; the parsers reconstruct the wrapper from that syntax. */
-let seg_to_text =
-    (~implicit_hole=default_implicit_hole, ~refractors=[], segment): string =>
+let print =
+    (
+      ~implicit_hole=default_implicit_hole,
+      ~refractors=[],
+      ~projector_to_segment=?,
+      ~refractor_seg_to_seg=?,
+      segment,
+    )
+    : string =>
   Printer.of_segment(
     ~holes=implicit_hole,
     ~concave_holes=Token.concave_hole_marker,
     ~refractors,
+    ~projector_to_segment?,
+    ~refractor_seg_to_seg?,
     segment,
   );
 
-let to_text = (~implicit_hole=default_implicit_hole, z: Zipper.t): string =>
-  seg_to_text(
+let seg_to_text = (~implicit_hole=?, ~refractors=?, segment) =>
+  print(~implicit_hole?, ~refractors?, segment);
+
+let to_text =
+    (
+      ~implicit_hole=default_implicit_hole,
+      ~projector_to_segment=?,
+      ~refractor_seg_to_seg=?,
+      z: Zipper.t,
+    )
+    : string =>
+  print(
     ~implicit_hole,
+    ~projector_to_segment?,
+    ~refractor_seg_to_seg?,
     ~refractors=z.refractors.manuals,
     Zipper.unselect_and_zip(~erase_buffer=true, z),
   );
@@ -65,15 +86,9 @@ let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t =>
       Base.map_piece(~f_piece=(rec_call, p: piece) =>
         switch (p) {
         | Tile(t) when Tile.has_label(t, [implicit_hole]) =>
-          Grout({
-            id: t.id,
-            shape: Convex,
-          })
+          Grout(Grout.mk(~id=t.id, Convex))
         | Tile(t) when Tile.has_label(t, [Token.concave_hole_marker]) =>
-          Grout({
-            id: t.id,
-            shape: Concave,
-          })
+          Grout(Grout.mk(~id=t.id, Concave))
         | _ => rec_call(p)
         }
       ),
@@ -89,5 +104,5 @@ let strip_implicit_holes = (~implicit_hole: string, z: Zipper.t): Zipper.t =>
 let of_text =
     (~implicit_hole=default_implicit_hole, ~root, text: string)
     : option(Zipper.t) =>
-  Parser.to_zipper(~root, text)
+  Parser.to_zipper(~loading=true, ~root, text)
   |> Option.map(~f=strip_implicit_holes(~implicit_hole));

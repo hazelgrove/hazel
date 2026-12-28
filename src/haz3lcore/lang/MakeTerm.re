@@ -12,6 +12,7 @@ open Poly;
    */
 
 open Util;
+let secondary_text = Secondary.get_string;
 open Language;
 
 /* The dispatch payload of a root piece is its stored form id, with
@@ -116,23 +117,52 @@ let is_typ_bsum = is_nary(Any.is_typ, is_plus_form);
 let is_mod_seq = is_nary(Any.is_mod, is_semi_form);
 let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
 
+/* A term the parse builds around KID, which is not of the sort expected
+   there. Like every term that has no tile of its own, it gets an id derived
+   from what it is built from, not a fresh one, so that two parses of the same
+   pieces agree. */
+let cross_sort_hole = (hole: list(Any.t) => 'a, kid: Any.t): IdTagged.t('a) =>
+  IdTagged.derived(~salt="cross-sort", Any.rep_id(kid), hole([kid]));
+
+let item_of_exp = (e: Exp.t): Mod.t =>
+  IdTagged.derived(~salt="mod-exp", Exp.rep_id(e), ModExp(e): Mod.term);
+let cross_sort_item = kid => item_of_exp(cross_sort_hole(Exp.hole, kid));
+
 /* Flatten a module term into a list of module items.
    Module sequences (from semicolons) are stored as MultiHole([Mod(m1), Mod(m2)])
    during parsing and need to be flattened into a proper list for Module(items).
    Non-Mod children (from broken parse states during editing) are wrapped as
    module items to isolate breakage — valid items keep their statics. */
-let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
+let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) => {
   switch (m.term) {
   | MultiHole(kids) =>
-    kids
-    |> List.map(
-         ~f=
-           fun
-           | Grammar.Mod(m) => flatten_mod(m)
-           | Grammar.Exp(e) => [Mod.fresh(ModExp(e))]
-           | other => [Mod.fresh(ModExp(Exp.fresh(MultiHole([other]))))],
-       )
-    |> List.concat
+    List.concat_map(
+      ~f=
+        fun
+        | Grammar.Mod(m) => flatten_mod(m)
+        /* as as_mod_exp has it for an item between semicolons */
+        | Exp({ term: EmptyHole, annotation }) => [
+            {
+              term: EmptyHole,
+              annotation,
+            },
+          ]
+        | Exp({ term: Invalid(s), annotation }) => [
+            {
+              term: Invalid(s),
+              annotation,
+            },
+          ]
+        | Exp(e) => [item_of_exp(e)]
+        | (
+            Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
+            Label(_) |
+            Any(_)
+          ) as other => [
+            cross_sort_item(other),
+          ],
+      kids,
+    )
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
@@ -140,24 +170,72 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
   | EmptyHole
   | Invalid(_) => [m]
   };
+};
+
+/* An expression beside a gap in a signature, or a bare labeled entry there, which
+   is read as a signature's (operand_sort). */
+let is_no_item = (kid: TermBase.Any.t): bool =>
+  switch (kid) {
+  | Exp(_)
+  | Sig({ term: MultiHole([Label(_), Exp(_)]), _ }) => true
+  | Sig(_)
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | MPat(_)
+  | Label(_)
+  | Any(_) => false
+  };
 
 /* Flatten a signature term into a list of signature items.
    Signature sequences (from semicolons) are stored as MultiHole([Sig(s1), Sig(s2)])
    during parsing and need to be flattened into a proper list for Sig(items).
-   Non-Sig children are wrapped to isolate breakage, matching flatten_mod. */
-let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
+   Non-Sig children are wrapped to isolate breakage, as flatten_mod wraps a
+   module's. A hole made of an operator (its lexeme: see item_op) stays one
+   item. */
+let rec flatten_sig = (~separator, s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
+  | MultiHole(_) when Option.is_some(s.annotation.lexeme) => [s]
+  /* A gap between expressions in a signature is a hole in one item.
+     There is no declaration to recover by splitting it (as in as_mod_exp). */
+  | MultiHole([_, _, ..._] as kids) when List.for_all(kids, ~f=is_no_item) => [
+      s,
+    ]
   | MultiHole(kids) =>
-    kids
-    |> List.map(
-         ~f=
-           fun
-           | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
-           | other => [Sig.fresh(MultiHole([other]))],
-       )
-    |> List.concat
+    /* Each run owns the boundaries between its immediate children.
+       Visit them in order, including grout before a recovered item. */
+    let ids = ref(s.annotation.ids);
+    List.concat_mapi(
+      ~f=
+        (i, kid) => {
+          if (i > 0) {
+            switch (ids^) {
+            | [id, ...rest] =>
+              separator(id);
+              ids := rest;
+            | [] => ()
+            };
+          };
+          switch (kid) {
+          | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(~separator, s)
+          | (
+              Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
+              MPat(_) |
+              Label(_) |
+              Any(_)
+            ) as other => [
+              cross_sort_hole(Sig.hole, other),
+            ]
+          };
+        },
+      kids,
+    );
   | SigLet(_)
   | SigType(_, _)
+  | SigModule(_)
   | EmptyHole
   | Invalid(_) => [s]
   };
@@ -182,6 +260,21 @@ let is_rules = ((ts, kids): tiles): option(Aba.t(Pat.t, Exp.t)) => {
     |> Option.all;
   Aba.mk(ps, clauses);
 };
+
+/* A run of rules after what they match on, `e | p => e1 | ...` */
+let rules_of = (tm: unsorted): option(Rul.term) =>
+  switch (tm) {
+  | Bin(Exp(scrut), tiles, Exp(last_clause)) =>
+    is_rules(tiles)
+    |> Option.map(~f=((ps, clauses)): Rul.term =>
+         Rules(scrut, List.zip_exn(ps, clauses @ [last_clause]))
+       )
+  | Bin(_)
+  | Op(_)
+  | Pre(_)
+  | Post(_) => None
+  };
+
 let is_drv_rules = ((ts, kids): tiles): option(Aba.t(Drv.Pat.t, Drv.Exp.t)) => {
   open OptUtil.Syntax;
   let+ ps =
@@ -219,10 +312,107 @@ let kids_of_tiles = (tiles: tiles) =>
   |> Aba.map_a(kids_of_tile)
   |> Aba.join(Fn.id, kid => [kid])
   |> List.concat;
+/* Shard provenance from canonical completion: tile id -> shard mask
+ * (physically present indices + partially-typed prefixes). Empty
+ * unless parsing a canonically completed segment. Written only by
+ * go_impl; read via get_incomplete. */
+let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
+  ref(Id.Map.empty);
+
+/* The subset of this term's tiles that were completed, with their
+ * originally-present shards, for the annotation. */
+let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
+  Id.Map.is_empty(shard_masks^)
+    ? []
+    : ids
+      |> List.filter_map(~f=id =>
+           Id.Map.find(shard_masks^, id) |> Option.map(~f=mask => (id, mask))
+         );
+
+/* The parens a hole keeps for a postfix `(…)` carry the paren tile's incomplete
+   mask under that tile's id, so a `)` not yet typed isn't printed. */
+let hole_parens_annotation = (id: Id.t): IdTagged.IdTag.t => {
+  ...IdTagged.IdTag.hole_parens(id),
+  incomplete: get_incomplete([id]),
+};
+
 let kids_of_unsorted =
   fun
   | Op(tiles) => kids_of_tiles(tiles)
   | Pre(tiles, r) => kids_of_tiles(tiles) @ [r]
+  /* A one-argument application that falls back to a hole keeps its parens
+     as a Parens node around the argument: the bare kids alone would print as
+     `b c`, losing the `( )` tile (`x:a b(c) + 1` strands the type `b(c)` in
+     expression position, where it has no form). */
+  | Post(l, ([(id, (F(Compound(Parens | Ap)), [kid]))], [])) => {
+      let annotation = hole_parens_annotation(id);
+      let kid: Any.t =
+        switch (kid) {
+        | Exp(e) =>
+          Exp({
+            annotation,
+            term: Parens(e),
+          })
+        | Pat(p) =>
+          Pat({
+            annotation,
+            term: Parens(p),
+          })
+        | Typ(t) =>
+          Typ({
+            annotation,
+            term: Parens(t),
+          })
+        /* the `(b)` of `type t(b) + u = …` */
+        | TPat(tp) =>
+          TPat({
+            annotation,
+            term: Parens(tp),
+          })
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Label(_)
+        | Any(_) => kid
+        };
+      [l, kid];
+    }
+  /* `f()` falling back to a hole: the `()` has no kid, so keep it as a unit
+     in the head's sort (`?:1() l]` would otherwise print as `?:1 l]`). */
+  | Post(l, ([(id, (F(f), []))], [])) when is_empty_tuple_form(f) => {
+      let annotation = hole_parens_annotation(id);
+      [
+        l,
+        switch (l) {
+        | Pat(_) =>
+          Pat({
+            annotation,
+            term: Tuple([]),
+          })
+        | Typ(_) =>
+          Typ({
+            annotation,
+            term: Prod([]),
+          })
+        /* the other sorts have no unit of their own */
+        | Exp(_)
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Label(_)
+        | Any(_) =>
+          Exp({
+            annotation,
+            term: Tuple([]),
+          })
+        },
+      ];
+    }
   | Post(l, tiles) => [l] @ kids_of_tiles(tiles)
   | Bin(l, tiles, r) => [l] @ kids_of_tiles(tiles) @ [r];
 
@@ -234,13 +424,52 @@ let map: ref(TermMap.t) = ref(Id.Map.empty);
 /* The segment a skeleton was made from. The skeleton names its pieces by
  * index, and List.nth for each of them would be quadratic, so they are in an
  * array too, one for all the terms of the segment. */
-type level = {
-  seg: Segment.t,
-  pieces: array(Piece.t),
-};
+type level = Segment.SecondaryCollection.level;
+
+/* The levels that collecting the secondary of this parse has read, so that the
+ * parse need not make their arrays and skeletons again. Empty outside go_impl. */
+let levels: ref(Segment.SecondaryCollection.levels) =
+  ref(Stdlib.Hashtbl.create(1));
+
+/* An entry counts only for the very segment it was read from. No program is
+ * known in which two segments begin with the same id, but this is right even
+ * then. */
 let level_of = (seg: Segment.t): level => {
-  seg,
-  pieces: Array.of_list(seg),
+  let read =
+    switch (seg) {
+    | [p, ..._] => Stdlib.Hashtbl.find_opt(levels^, Piece.id(p))
+    | [] => None
+    };
+  switch (read) {
+  | Some(level) when phys_equal(level.seg, seg) => level
+  | Some(_)
+  | None => {
+      seg,
+      pieces: Array.of_list(seg),
+      skel: None,
+    }
+  };
+};
+
+/* Segment.skel(~sort, level.seg). The collected skeleton is at sort Exp, and
+ * only Mod and Sig read a segment differently: at a concave grout. */
+let skel_of = (~sort: Sort.t, level: level): Skel.t => {
+  let has_concave_grout =
+    Array.exists(~f=(p: Piece.t) =>
+      switch (p) {
+      | Grout({ shape: Concave, _ }) => true
+      | Grout({ shape: Convex, _ })
+      | Tile(_)
+      | Secondary(_)
+      | Projector(_) => false
+      }
+    );
+  switch (level.skel) {
+  | Some(skel)
+      when sort != Mod && sort != Sig || !has_concave_grout(level.pieces) => skel
+  | Some(_)
+  | None => Segment.skel(~sort, level.seg)
+  };
 };
 /* The sort of the first piece at the root, as Segment.sort_of */
 let sort_of = (skel: Skel.t, level: level): Sort.t =>
@@ -280,34 +509,11 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
   | [] => IdTagged.IdTag.empty_secondary
   };
 
-/* Shard provenance from canonical completion: tile id -> shard mask
- * (physically present indices + partially-typed prefixes). Empty
- * unless parsing a canonically completed segment. OWNERSHIP: only
- * go_impl may write it (set before the descent and left in place until
- * the next go_impl; it is not reset after, so for_projection, which does
- * not call go_impl, sees whatever the last parse left, and a memo hit on
- * of_semantic_source skips go_impl and leaves it from an earlier parse);
- * everything else reads via get_incomplete. Not
- * exception-safe: a raise mid-descent leaks the mask into the next
- * parse, like the file's other accumulator refs. */
-let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
-  ref(Id.Map.empty);
-
-/* The subset of this term's tiles that were completed, with their
- * originally-present shards, for the annotation. */
-let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
-  Id.Map.is_empty(shard_masks^)
-    ? []
-    : ids
-      |> List.filter_map(~f=id =>
-           Id.Map.find(shard_masks^, id) |> Option.map(~f=mask => (id, mask))
-         );
-
 /* Surface spelling of the token a *_term branch just parsed, when its
- * canonical print differs (int/float spellings, hole tokens). Set only
- * by non-recursive single-token branches, taken (and cleared) by the
- * sort wrapper immediately after — so the value can never leak across
- * terms. */
+ * canonical print differs (int/float spellings, hole tokens), or the
+ * operator a hole is made of (lone_op). Set by a branch after its kids
+ * are built, and taken (and cleared) by the sort wrapper immediately
+ * after — so the value can never leak across terms. */
 let pending_lexeme: ref(option(string)) = ref(None);
 let set_lexeme = (t: Token.t): unit => pending_lexeme := Some(t);
 let take_lexeme = (): option(string) => {
@@ -334,18 +540,27 @@ let return = (wrap, ~lexeme=None, ids, term) => {
   tm;
 };
 
-/* An expression kept whole inside a hole of another sort. Both are built from
- * the same root tiles, so both carry the same ids, and `return` would record
- * the whitespace around those tiles on each: printing the term then doubles
- * it. The outer term owns it, so the kid gives it up. */
-let hosted_exp = (e: Exp.t): Any.t =>
-  Exp({
-    ...e,
-    annotation: {
-      ...e.annotation,
-      secondary: IdTagged.IdTag.empty_secondary,
-    },
-  });
+/* The items of a signature's body. A stray form was in a hole with its ids
+ * (guest), as an item; flatten_sig puts it into one with an id of its
+ * own, so the ids are the form's again. */
+let split_sig = (body: Sig.t) => {
+  let ids = ref([]);
+  let items = flatten_sig(~separator=id => ids := [id, ...ids^], body);
+  List.iter(items, ~f=item =>
+    switch (item.term) {
+    | MultiHole(kids) =>
+      List.iter(kids, ~f=kid =>
+        map := TermMap.set_all(Any.ids(kid), kid, map^)
+      )
+    | SigLet(_)
+    | SigType(_, _)
+    | SigModule(_)
+    | EmptyHole
+    | Invalid(_) => ()
+    }
+  );
+  (items, List.rev(ids^));
+};
 
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
  *
@@ -476,8 +691,9 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     }
   /* Constructor applications in sum type definitions are implemented as having type sort;
      until they are reimplemented as their own sort, we must prevent these from being parsed
-     into types, where they can go on to mess with statics. Thus we let them fall through to
-     be parsed as multiholes, and then recognize them when we parse sum type definitions */
+     into types, where they can go on to mess with statics. So typ_term reads one as a hole
+     of the constructor and its parenthesized argument (its Post case), and it is recognized
+     here, when a sum type definition is parsed. */
   | {
       term:
         Unknown(
@@ -488,22 +704,38 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
                 annotation:
                   { ids: ids_ctr, secondary: (inner_before, _), _ },
               }),
-              Typ(u),
+              Typ({
+                term: Parens(u),
+                annotation: { incomplete, _ } as parens,
+              }),
             ]),
           ),
         ),
-      annotation: { ids: ids_ap, secondary: (_, outer_after), _ },
-    } =>
+      annotation: { ids: [ap_id], secondary: (_, outer_after), _ },
+    }
+      /* Only a postfix keeps the opening token. In `A === (Int)` the parens
+         belong to the right operand and the operator must survive. */
+      when IdTagged.IdTag.is_hole_parens(parens) =>
     /* For constructor applications, use the inner before (constructor's leading space)
-       and outer after (trailing space on the whole application) for round-tripping */
+       and outer after (trailing space on the whole application) for round-tripping.
+       An argument whose `)` is still to be typed carries the parens' mask, so
+       the application prints without one. */
     Variant(
       TyVar.written(ctr),
       {
-        ids: ids_ctr @ ids_ap,
+        ids: ids_ctr @ [ap_id],
         secondary: (inner_before, outer_after),
       },
-      Some(u),
+      Some({
+        ...u,
+        annotation: {
+          ...u.annotation,
+          incomplete: u.annotation.incomplete @ incomplete,
+        },
+      }),
     )
+  /* Only a name or its application declares a constructor. Keep any
+     other entry intact for the diagnostic and for printing. */
   | t => BadEntry(t);
 
 /* Normalize the tpat kid of a `poly` / `abs` / `typfun` binder: a
@@ -570,23 +802,98 @@ let rec binder_of_tpat = (tpat: TPat.t): TPat.t =>
    defined operator stranded at a foreign sort (a Compound) counts too. */
 let op_lexeme = (f: Form.t): option(Token.t) =>
   switch (Form.label_of(f)) {
-  | [t] when t != " " => Some(t)
+  | [t] when !String.equal(t, " ") => Some(t)
   | _ => None
   };
 
-/* For an operator the term's sort has no form for: keep the token's
-   spelling as the hole's lexeme, so ExpToSegment can print it back. The
-   kids may be of any sort, e.g. the `:` in `? : ? t ?` parses as
-   Bin(Exp, [:], Typ) in a typ context. */
-let keep_unknown_op = (unsorted: unsorted): unit =>
-  switch (unsorted) {
-  | Bin(_, ([(_id, (F(f), []))], []), _)
-  | Pre(([(_id, (F(f), []))], []), _) =>
-    Option.iter(~f=set_lexeme, op_lexeme(f))
+/* What the atom that a pattern's minus and literal fold into takes over from
+   the literal: its ids; its whitespace, which the minus's tile, the atom's
+   own, does not have; and as the lexeme everything written from the minus to
+   the last digit. Its whitespace goes after the atom's own, and the lexeme
+   tells how much of it stood before the digits (ExpToSegment.negative_pat). */
+let adopt_literal = (~minus_id: Id.t, literal: Pat.t): list(Id.t) => {
+  let { ids, secondary: (inside, after), lexeme, _ }: IdTagged.IdTag.t =
+    literal.annotation;
+  let (before, _) = get_secondary([minus_id]);
+  secondary_map :=
+    Id.Map.set(secondary_map^, ~key=minus_id, ~data=(before, inside @ after));
+  Option.iter(lexeme, ~f=digits =>
+    set_lexeme(
+      String.concat(
+        [
+          "-",
+          ...List.map(inside, ~f=(w: Secondary.t) =>
+               secondary_text(w.content)
+             ),
+        ]
+        @ [digits],
+      ),
+    )
+  );
+  adopted_ids := ids @ adopted_ids^;
+  ids;
+};
+
+/* The operator a form is, when it is one single-token tile around its
+   operands, or several of one operator between them (`x, y, z`). A hole made
+   of such a form records the operator as its lexeme, whatever the operands'
+   sorts, so the hole prints the operator back (`x === y`, `? === rec`, a
+   stranded `:: x`): in an expression, a pattern, a type or a type pattern, and
+   among a module's or a signature's items (item_op). A derivation's holes
+   don't keep it. The elaborator reads the lexeme as a stuck application, so
+   juxtaposition must not carry one: grout, whose pseudo-token is " ", has none
+   (see op_lexeme). */
+let lone_op: unsorted => option(Token.t) =
+  fun
+  | Pre(([(_, (F(f), []))], []), _) => op_lexeme(f)
+  /* tiles in one run are of one form (Skel.is_chainable) */
+  | Bin(_, ([(_, (F(f), [])), ..._], _), _) => op_lexeme(f)
   | Op(_)
   | Pre(_)
   | Post(_)
-  | Bin(_) => ()
+  | Bin(_) => None;
+
+/* The kids of a form no case reads, for the hole it becomes. Not only a
+   read: it also records the form's operator, when it is one, as the
+   pending lexeme (set_lexeme), which the hole's node then takes; so call
+   it once, where the hole is made. */
+let hole_kids = (tm: unsorted): list(Any.t) =>
+  switch (rules_of(tm)) {
+  /* Rules outside of a `case`, as those in the pattern of
+     `case 1 | _ | _ => m => 1 end`, stay together, so that the hole prints
+     their `|` and `=>` back. The whitespace is the hole's (see guest_or_kids). */
+  | Some(rules) =>
+    let ids = ids(tm);
+    [
+      Rul({
+        term: rules,
+        annotation:
+          IdTagged.IdTag.mk(
+            ~incomplete=get_incomplete(ids),
+            ids,
+            IdTagged.IdTag.empty_secondary,
+          ),
+      }),
+    ];
+  | None =>
+    Option.iter(~f=set_lexeme, lone_op(tm));
+    kids_of_unsorted(tm);
+  };
+
+/* The operator a hole among a signature's items is made of. Such a hole stays
+   one item, so that its print writes the operator back; any other is a run of
+   items with junk between them, which flatten_sig splits so that the items
+   still bind. The `;` between items is not one: splitting writes it back. */
+let item_op = (tm: unsorted): option(Token.t) =>
+  switch (tm) {
+  | Bin(_, ([(_, (F(f), [])), ..._], _), _) when is_semi_form(f) => None
+  | Op(_)
+  | Pre(_)
+  | Post(_)
+  | Bin(_) =>
+    /* only a token the printer writes back as an operator: a
+       signature's stranded `let` is none */
+    Option.filter(lone_op(tm), ~f=Form.is_op_lexeme)
   };
 
 let is_hole_label = (t: string) =>
@@ -596,30 +903,18 @@ let is_hole_label = (t: string) =>
   || Token.is_concave_hole_marker(t)
   || Token.is_llm_hole(t);
 
-/* A construct whose root tiles are all exp-only forms (if/then/else,
-   case/end, ...) stranded in a non-exp context: no typ/pat pattern can
-   match it, so without rerouting it falls to hole() and the tiles are
-   dropped on print. Labels with a mold at the host sort (parens,
-   lists, ->) are NOT rerouted — the sorted cases handle those. */
-let is_exp_only_head = (~host: Sort.t, h: head): bool =>
+/* Whether a form of several delimiters is one of `guest` and not of `host`.
+   Forms with a mold at both (parens, lists) are read where they stand. */
+let is_head_of = (~guest: Sort.t, ~host: Sort.t, h: head): bool =>
   switch (h) {
   | F(f) =>
     let label = Form.label_of(f);
-    List.length(label) >= 2
-    && (
-      switch (Form.base_candidates(label)) {
-      | [] => false
-      | cands =>
-        List.exists(
-          ~f=((_, m): (Form.t, Mold.t)) => m.out == Sort.Exp,
-          cands,
-        )
-        && List.for_all(
-             ~f=((_, m): (Form.t, Mold.t)) => m.out != host,
-             cands,
-           )
-      }
-    );
+    let has_mold = sort =>
+      List.exists(
+        Form.base_candidates(label), ~f=((_, m): (Form.t, Mold.t)) =>
+        m.out == sort
+      );
+    List.length(label) >= 2 && has_mold(guest) && !has_mold(host);
   | ProjWrap
   | Sec => false
   };
@@ -635,27 +930,59 @@ let root_heads: unsorted => list(head) = tm => {
   };
 };
 
-let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
+/* Whether a form of `guest` stands where `host` goes: an `if` in a type, or a
+   module's `let a = 1` inside the parenthesis that completion opens for the
+   `)` of `{ let a = 1 ) }`. No case for `host` matches it, and a hole of its
+   kids alone would lose its delimiters. */
+let is_guest = (~guest: Sort.t, ~host: Sort.t, tm: unsorted): bool =>
   switch (root_heads(tm)) {
   | [] => false
-  | heads => List.for_all(~f=is_exp_only_head(~host), heads)
+  | heads => List.for_all(heads, ~f=is_head_of(~guest, ~host))
   };
 
-/* Is this kid a constructor-named type variable? (the head of a
-   potential sum-type constructor application) */
-let is_ctr_headed: Any.t => bool =
-  fun
-  | Typ({ term: Var(name), _ }) => Token.is_ctr(TyVar.written(name))
-  | _ => false;
-
-let is_exp_kid: Any.t => bool =
-  fun
-  | Exp(_) => true
-  | _ => false;
-let is_pat_kid: Any.t => bool =
-  fun
-  | Pat(_) => true
-  | _ => false;
+/* A kid at the expected sort, else the kid in a cross-sort hole */
+let exp_kid = (kid: Any.t): Exp.t =>
+  switch (kid) {
+  | Exp(e) => e
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Label(_)
+  | Any(_) => cross_sort_hole(Exp.hole, kid)
+  };
+let pat_kid = (kid: Any.t): Pat.t =>
+  switch (kid) {
+  | Pat(p) => p
+  | Exp(_)
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Label(_)
+  | Any(_) => cross_sort_hole(Pat.hole, kid)
+  };
+let typ_kid = (kid: Any.t): Typ.t =>
+  switch (kid) {
+  | Typ(t) => t
+  | Exp(_)
+  | Pat(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Label(_)
+  | Any(_) => cross_sort_hole(Typ.hole, kid)
+  };
 
 /* What the comma case made a labeled entry is a singleton tuple again where
    the commas make no tuple: an element of a list literal, as in [l=32, 1],
@@ -727,6 +1054,89 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
   typ_args(arg) |> TypDeferral.map_slots(~f=defer_slot);
 };
 
+/* Skel gives grout in a module the precedence of a missing semicolon.
+   When the pieces after a definition still have the sort of its body,
+   the missing operator belongs inside the body instead. Group it there
+   before recording term ranges. A stray hole or invalid token, and a
+   following declaration, still start separate items. */
+let module_body = (skel: Skel.t, level: level): Skel.t =>
+  switch (skel) {
+  | Bin(first, (ops, middle), last)
+      when List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
+    /* Keep each gap paired with its right operand. Split at every
+       declaration, including one whose own body has a missing operator. */
+    let join = (left, rest) =>
+      switch (rest) {
+      | [] => left
+      | _ =>
+        let (gaps, parts) = List.unzip(rest);
+        let (inner, right) = ListUtil.split_last(parts);
+        Skel.Bin(left, Aba.mk(gaps, inner), right);
+      };
+    let group = (part: Skel.t, rest) =>
+      switch (part) {
+      | Pre(header, body)
+          when
+            Sort.equal(
+              fst(Piece.sort(level.pieces[Aba.first_a(header)])),
+              Mod,
+            ) =>
+        let (_, sort) = Piece.nib_sorts(level.pieces[Aba.first_a(header)]);
+        let (inside, rest) =
+          List.split_while(rest, ~f=((_, next)) =>
+            switch (level.pieces[Aba.first_a(Skel.root(next))]) {
+            | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
+            | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+            }
+          );
+        /* Module precedence found the boundary. Reparse just the body
+           at its own precedence, keeping indices into the original level. */
+        let body =
+          switch (List.last(inside)) {
+          | None => body
+          | Some((_, last)) =>
+            let (lo, _) = Skel.range(body);
+            let (_, hi) = Skel.range(last);
+            List.range(lo, hi + 1)
+            |> List.filter_map(~f=i => {
+                 let p = level.pieces[i];
+                 Piece.is_secondary(p) ? None : Some((i, p));
+               })
+            |> Skel.mk(~sort);
+          };
+        (Skel.Pre(header, body), rest);
+      | Op(_)
+      | Pre(_)
+      | Post(_)
+      | Bin(_) => (part, rest)
+      };
+    let rec items = (acc, rest) =>
+      switch (rest) {
+      | [] => List.rev(acc)
+      | [(gap, part), ...tail] =>
+        let (item, rest) = group(part, tail);
+        items([(gap, item), ...acc], rest);
+      };
+    let (head, rest) = group(first, List.zip_exn(ops, middle @ [last]));
+    join(head, items([], rest));
+  /* Only a definition followed by grout can lose part of its body. */
+  | _ => skel
+  };
+
+let module_definition: unsorted => option(TermBase.Mod.term) =
+  fun
+  /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
+  | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
+    Some(ModLet(p, e))
+  /* ModuleMod: module M = e - MPat inside tile, expression is the body */
+  | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
+    Some(ModuleMod(mp, e))
+  /* ModType: type t = T - the tpat is inside the tile, type is the body */
+  | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
+    Some(ModType(tp, ty))
+  /* No other form binds a name in a module. */
+  | _ => None;
+
 let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   switch (s) {
   | Drv(drv) =>
@@ -746,7 +1156,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   | Typ => Typ(typ(unsorted(Typ, skel, level)))
   | Exp => Exp(exp(unsorted(Exp, skel, level)))
   | Rul => Rul(rul(unsorted(Rul, skel, level)))
-  | Mod => Mod(mod_(unsorted(Mod, skel, level))) /* Phase 1.2: proper module parsing */
+  | Mod => Mod(mod_(unsorted(Mod, module_body(skel, level), level)))
   | Sig => Sig(sig_(unsorted(Sig, skel, level)))
   | MPat => MPat(mpat(unsorted(MPat, skel, level)))
   | Label =>
@@ -864,12 +1274,23 @@ and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t)) = {
     | Compound(Lte) => ret(Ana(l, r))
     | _ => ret(hole(tm))
     }
-  | Pre(([(_id, t)], []), Drv(Exp(r))) as tm =>
+  | Pre(([(id, t)], []), Drv(Exp(r))) as tm =>
     switch (t) {
     | (F(Compound(UnaryMinus)), []) => ret(Neg(r))
-    | (F(Compound(Not)), []) => ret(Impl(r, Falsity |> Drv.Exp.fresh))
+    | (F(Compound(Not)), []) =>
+      ret(
+        Impl(
+          r,
+          IdTagged.derived(~salt="falsity", id, Falsity: Drv.Exp.term),
+        ),
+      )
     | (F(Compound(UnaryEntail)), []) =>
-      ret(Entail(Ctx([]) |> Drv.Exp.fresh, r))
+      ret(
+        Entail(
+          IdTagged.derived(~salt="empty-ctx", id, Ctx([]): Drv.Exp.term),
+          r,
+        ),
+      )
     | (F(Compound(If)), [Drv(Exp(cond)), Drv(Exp(conseq))]) =>
       ret(If(cond, conseq, r))
     | (F(Compound(Let)), [Drv(Pat(pat)), Drv(Exp(def))]) =>
@@ -1009,6 +1430,52 @@ and drv_tpat_term: unsorted => (Drv.TPat.term, list(Id.t)) = {
   | _ as tm => ret(hole(tm));
 }
 
+/* A form that stands where `host` goes (see is_guest), as a term of its own
+   sort. The hole around it is built from the same root tiles and has the same
+   ids, and `return` would record the whitespace around these on both, to be
+   printed twice: it is the hole's, unless the hole gets other ids. */
+and guest = (~keep_whitespace=false, ~host: Sort.t, tm): option(Any.t) => {
+  let hosted = (annotation: IdTagged.IdTag.t): IdTagged.IdTag.t =>
+    keep_whitespace
+      ? annotation
+      : {
+        ...annotation,
+        secondary: IdTagged.IdTag.empty_secondary,
+      };
+  if (is_guest(~guest=Exp, ~host, tm)) {
+    let e = exp(tm);
+    Some(
+      Exp({
+        ...e,
+        annotation: hosted(e.annotation),
+      }),
+    );
+  } else if (is_guest(~guest=Typ, ~host, tm)) {
+    let t = typ(tm);
+    Some(
+      Typ({
+        ...t,
+        annotation: hosted(t.annotation),
+      }),
+    );
+  } else if (is_guest(~guest=Mod, ~host, tm)) {
+    let m = mod_(tm);
+    Some(
+      Mod({
+        ...m,
+        annotation: hosted(m.annotation),
+      }),
+    );
+  } else {
+    None;
+  };
+}
+/* What a hole holds for a form that no case for `host` reads */
+and guest_or_kids = (~host: Sort.t, tm: unsorted): list(Any.t) =>
+  switch (guest(~host, tm)) {
+  | Some(form) => [form]
+  | None => hole_kids(tm)
+  }
 and exp = unsorted => {
   let (term, inner_ids) = exp_term(unsorted);
   let lexeme = take_lexeme();
@@ -1021,7 +1488,11 @@ and exp = unsorted => {
     let (term, inner_ids) = drv_exp_term(unsorted);
     let ids = ids(unsorted) @ inner_ids;
     let exp = return(e => Drv(Exp(e)), ids, term);
-    Grammar.DrvQuote(Exp(exp), Jdmt) |> IdTagged.fresh;
+    IdTagged.derived(
+      ~salt="drv-quote",
+      Drv.Exp.rep_id(exp),
+      DrvQuote(Exp(exp), Jdmt): Exp.term,
+    );
   | _ =>
     let ids = ids(unsorted) @ inner_ids;
     let e: TermBase.exp_t = return(e => Exp(e), ~lexeme, ids, term);
@@ -1036,7 +1507,7 @@ and exp = unsorted => {
 }
 and exp_term: unsorted => (Exp.term, list(Id.t)) = {
   let ret = (tm: Exp.term) => (tm, []);
-  let hole = unsorted => Exp.hole(kids_of_unsorted(unsorted));
+  let hole = tm => Exp.hole(guest_or_kids(~host=Sort.Exp, tm));
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -1045,7 +1516,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       switch (t) {
       | (F(f), []) when is_empty_tuple_form(f) => ret(Tuple([]))
       | (F(Tok(t)), []) when Token.is_wild(t) => ret(Deferral(OutsideAp))
-      | (F(Tok(t)), []) when Token.is_empty_list(t) => ret(ListLit([]))
+      | (F(Tok(t)), []) when Token.is_empty_list(t) =>
+        ret(ListLit(([], Typ.unsettled)))
       | (F(Tok(t)), []) when Token.is_empty_module(t) => ret(Module([]))
       | (F(Tok(t)), []) when Token.is_bool(t) =>
         ret(Atom(Bool(bool_of_string(t))))
@@ -1076,25 +1548,37 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | { term: EmptyHole, _ } => ret(Module([body]))
         | { annotation: { ids, _ }, term: MultiHole(_) } =>
           adopted_ids := ids @ adopted_ids^;
-          (Module(flatten_mod(body)), ids);
+          let items = flatten_mod(body);
+          /* An item that was a piece of the hole until now, a stray `?`
+             or token, is still there as the expression it was. */
+          List.iter(items, ~f=item =>
+            map := TermMap.set_all(IdTagged.ids(item), Mod(item), map^)
+          );
+          (Module(items), ids);
         | _ => ret(Module(flatten_mod(body)))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
-      | (F(Compound(Parens)), [Exp(body)]) => ret(Parens(body))
+      | (F(Compound(ModBody)), [Sig(body)]) =>
+        /* A signature's braces where an expression goes (`1 : w { x } + 2`):
+           each item is one of the module, as a hole; see the cross-sort parens
+           case, and the module's above for the ids of the `;`s. */
+        let (items, ids) = split_sig(body);
+        adopted_ids := ids @ adopted_ids^;
+        (Module(List.map(items, ~f=s => cross_sort_item(Sig(s)))), ids);
       | (F(Compound(Parens)), [kid]) =>
-        /* Cross-sort parens (orphan-closer completion): the kid parses
-           at the tile's sort, not Exp; hole() would drop the tile and
-           strand its shard mask. */
-        ret(Parens(IdTagged.mk_internal([Id.mk()], Exp.hole([kid]))))
+        /* A cross-sort kid (orphan-closer completion) parses at the
+           tile's sort, not Exp; hole() would drop the tile and strand
+           its shard mask. */
+        ret(Parens(exp_kid(kid)))
       | (ProjWrap, [Exp(body)]) => ret(body.term)
-      | (F(Compound(ListLit)), [kid]) when !is_exp_kid(kid) =>
-        /* Cross-sort list brackets (see the cross-sort parens case) */
-        ret(ListLit([IdTagged.mk_internal([Id.mk()], Exp.hole([kid]))]))
-      | (F(Compound(ListLit)), [Exp(body)]) =>
+      | (F(Compound(ListLit)), [kid]) =>
         /* ListLit absorption: inner Tuple's comma IDs become part of ListLit.
            ID order: [bracket_id] @ comma_ids (outer first, then adopted).
            IMPORTANT: Must align with ExpToSegment.exp_to_pretty ListLit case,
-           which expects List.hd = bracket, List.tl = commas. */
+           which expects List.hd = bracket, List.tl = commas.
+           A cross-sort kid (see the parens case) becomes a MultiHole,
+           which takes the last arm. */
+        let body = exp_kid(kid);
         switch (body) {
         | { term: Tuple([Labeled(_)]), _ } =>
           /* Single labeled element: body IS the synthesized singleton
@@ -1102,11 +1586,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
              printer's singleton-unwrap restores the id (adopting its
              ids as comma ids would strand them: a one-element list
              has no commas) */
-          ret(ListLit([body]))
+          ret(ListLit(([body], Typ.unsettled)))
         | { term: Tuple([]), _ } =>
           /* Unit literal body: [()] is a one-element list of unit, not
              an empty element list (#1792) */
-          ret(ListLit([body]))
+          ret(ListLit(([body], Typ.unsettled)))
         | { annotation: { ids, _ }, term: Tuple(es) } =>
           adopted_ids := ids @ adopted_ids^;
           let element =
@@ -1114,9 +1598,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
               ~tuple=(es): Exp.term => Tuple(es),
               ~any=e => Exp(e),
             );
-          (ListLit(List.map(~f=element, es)), ids);
-        | term => ret(ListLit([term]))
-        }
+          (ListLit((List.map(~f=element, es), Typ.unsettled)), ids);
+        /* Only a tuple's commas separate elements, so a body of any other
+           form is the one element */
+        | term => ret(ListLit(([term], Typ.unsettled)))
+        };
       | (F(Compound(Test)), [Exp(test)]) => ret(Test(test))
       | (F(Compound(ProofObject)), [Exp(proof)]) =>
         ret(ProofObject(proof))
@@ -1332,32 +1818,22 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           | F(Compound(FNotEquals)) => BinOp(Float(NotEquals), l, r)
           | F(Compound(LogicalAnd)) => BinOp(Bool(And), l, r)
           | F(Compound(LogicalOr)) => BinOp(Bool(Or), l, r)
-          | F(Compound(Cons)) => Cons(l, r)
+          | F(Compound(Cons)) => Cons(l, r, Typ.unsettled)
           | F(Compound(CellJoin)) => Seq(l, r)
           | F(Compound(StringConcat)) => BinOp(String(Concat), l, r)
           | F(Compound(TupleExtension)) => TupleExtension(l, r)
           | F(Compound(Pipeline)) => Ap(Reverse, r, l)
-          | F(Compound(ListConcat)) => ListConcat(l, r)
-          | F(f) when Option.is_some(op_lexeme(f)) =>
-            /* Unknown infix operator: kids survive as a MultiHole and
-               the operator token as its lexeme (printed back by
-               ExpToSegment; elaborated as a stuck application). The
-               guard matters: grout arrives as the pseudo-token " ",
-               and juxtaposition must NOT carry a lexeme — the
-               elaborator uses its presence to distinguish stuck
-               applications from transient juxtaposition. */
-            Option.iter(~f=set_lexeme, op_lexeme(f));
-            hole(tm);
+          | F(Compound(ListConcat)) => ListConcat(l, r, Typ.unsettled)
+          /* An unknown infix operator: its kids survive as a MultiHole
+             and its token as the lexeme (see lone_op), printed back by
+             ExpToSegment and elaborated as a stuck application. */
           | _ => hole(tm)
           },
         )
       | _ => ret(hole(tm))
       }
     }
-  | (Pre(_) | Post(_) | Bin(_)) as tm => {
-      keep_unknown_op(tm);
-      ret(hole(tm));
-    };
+  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and pat = unsorted => {
   let (term, inner_ids) = pat_term(unsorted);
@@ -1373,11 +1849,8 @@ and pat = unsorted => {
 }
 and pat_term: unsorted => (Pat.term, list(Id.t)) = {
   let ret = (term: Pat.term) => (term, []);
-  let hole = unsorted => Pat.hole(kids_of_unsorted(unsorted));
+  let hole = tm => Pat.hole(guest_or_kids(~host=Sort.Pat, tm));
   fun
-  | tm when all_exp_only(~host=Sort.Pat, tm) =>
-    /* see typ_term: exp-only forms stranded in pattern context */
-    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -1400,19 +1873,18 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_wild(t) => ret(Wild)
       | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
-      | (F(Compound(Parens)), [Pat(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
-        /* Cross-sort parens (see the exp case) */
-        ret(Parens(IdTagged.mk_internal([Id.mk()], Pat.hole([kid]))))
+        /* Cross-sort kids: see the exp case */
+        ret(Parens(pat_kid(kid)))
       | (ProjWrap, [Pat(body)]) => ret(body.term)
-      | (F(Compound(ListLit)), [kid]) when !is_pat_kid(kid) =>
-        /* Cross-sort list brackets (see the cross-sort parens case) */
-        ret(ListLit([IdTagged.mk_internal([Id.mk()], Pat.hole([kid]))]))
-      | (F(Compound(ListLit)), [Pat(body)]) =>
+      | (F(Compound(ListLit)), [kid]) =>
         /* ListLit pattern absorption: inner Tuple's comma IDs become part of ListLit.
            ID order: [bracket_id] @ comma_ids (outer first, then adopted).
            IMPORTANT: Must align with ExpToSegment.pat_to_pretty ListLit case,
-           which expects List.hd = bracket, List.tl = commas. */
+           which expects List.hd = bracket, List.tl = commas.
+           A cross-sort kid (see the exp case) becomes a MultiHole, which
+           takes the last arm. */
+        let body = pat_kid(kid);
         switch (body) {
         | { term: Tuple([]), _ } =>
           /* Unit literal body: [()] is a one-element list of unit, not
@@ -1426,8 +1898,10 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
               ~any=p => Pat(p),
             );
           (ListLit(List.map(~f=element, ps)), ids);
+        /* Only a tuple's commas separate elements, so a body of any other
+           form is the one element */
         | term => ret(ListLit([term]))
-        }
+        };
       | (F(Tok(t)), []) when is_hole_label(t) =>
         set_lexeme(t);
         ret(hole(tm));
@@ -1463,10 +1937,6 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
   | Bin(Pat(p), tiles, Typ(ty)) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(TypeAsc)), []))], []) => ret(Asc(p, ty))
-    | ([(_id, (F(f), []))], []) when Option.is_some(op_lexeme(f)) =>
-      /* Unknown infix operator (see the exp Bin fallthrough) */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
     | _ => ret(hole(tm))
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Pat(r)) =>
@@ -1491,43 +1961,41 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     | None =>
       switch (tiles) {
       | ([(_id, (F(Compound(Cons)), []))], []) => ret(Cons(l, r))
-      | ([(_id, (F(f), []))], []) when Option.is_some(op_lexeme(f)) =>
-        /* Unknown infix operator (see the exp Bin fallthrough) */
-        Option.iter(~f=set_lexeme, op_lexeme(f));
-        ret(hole(tm));
       | _ => ret(hole(tm))
       }
     }
   | Pre(tiles, Pat(r)) as tm =>
     switch (tiles) {
-    | ([(minus, (F(Compound(UnaryMinus)), []))], []) =>
+    | ([(id, (F(Compound(UnaryMinus)), []))], []) =>
       /* Negative literal patterns: the pattern grammar has no unary ops,
          and a matched value is a plain negative atom, so fold the minus
          into the literal. The float fold is exact: IEEE negation only
          flips the sign bit and correctly-rounded decimal conversion
          commutes with sign, so -. parse(s) == parse("-" ++ s). The
-         literal's ids are adopted, as in ListLit absorption. The folded
-         atom prints as one token and takes its secondary from its first
-         id, the minus, whose Pre node owns only the run before it; so
-         give the minus the literal's run after too, and the literal's
-         spelling with the sign prepended. Non-literal operands (`-x`)
-         stay holes carrying the minus as their lexeme. */
-      let fold =
-          (
-            atom: Atom.t,
-            { annotation: { ids, secondary: (_, after), lexeme, _ }, _ }: Pat.t,
-          ) => {
-        adopted_ids := ids @ adopted_ids^;
-        let (before, _) = get_secondary([minus]);
-        secondary_map :=
-          Id.Map.set(secondary_map^, ~key=minus, ~data=(before, after));
-        Option.iter(~f=l => set_lexeme("-" ++ l), lexeme);
-        (Atom(atom): Pat.term, ids);
-      };
+         literal's ids are adopted, as in ListLit absorption, and so are
+         its whitespace and spelling (adopt_literal). Any other operand
+         (`-x`) stays in a hole carrying the minus as its lexeme, as any
+         stranded prefix operator does (see lone_op): the pattern grammar
+         has no form for the minus to be, and the other literals have no
+         negation. */
       switch (r.term) {
-      | Atom(Int(n)) => fold(Int(Bigint.neg(n)), r)
-      | Atom(Float(f)) => fold(Float(-. f), r)
-      | Atom(SInt(_) | Nat(_) | Bool(_) | String(_))
+      /* A literal has one minus: `- - 1` is a minus before `-1`. */
+      | Atom(Int(_) | Float(_))
+          when
+            Option.exists(
+              r.annotation.lexeme,
+              ~f=String.is_prefix(~prefix="-"),
+            ) =>
+        ret(hole(tm))
+      | Atom(Int(n)) => (
+          Atom(Int(Bigint.neg(n))),
+          adopt_literal(~minus_id=id, r),
+        )
+      | Atom(Float(f)) => (
+          Atom(Float(-. f)),
+          adopt_literal(~minus_id=id, r),
+        )
+      | Atom(Bool(_) | String(_) | SInt(_) | Nat(_))
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
@@ -1541,21 +2009,11 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | Parens(_)
       | Projector(_)
       | Ap(_)
-      | Asc(_) =>
-        set_lexeme("-");
-        ret(hole(tm));
-      };
-    | ([(_id, (F(f), []))], []) when Option.is_some(op_lexeme(f)) =>
-      /* Stranded prefix op; printed back by the 1-kid MultiHole op
-         branches */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
+      | Asc(_) => ret(hole(tm))
+      }
     | _ => ret(hole(tm))
     }
-  | (Pre(_) | Post(_) | Bin(_)) as tm => {
-      keep_unknown_op(tm);
-      ret(hole(tm));
-    };
+  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and typ = unsorted => {
   let (term, inner_ids) = typ_term(unsorted);
@@ -1570,23 +2028,21 @@ and typ = unsorted => {
 }
 and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   let ret = (term: Typ.term) => (term, []);
-  let hole = unsorted => Typ.hole(kids_of_unsorted(unsorted));
+  let hole = tm => Typ.hole(guest_or_kids(~host=Sort.Typ, tm));
   fun
-  | tm when all_exp_only(~host=Sort.Typ, tm) =>
-    /* exp-only forms stranded in type context (`? : if ? then ? else
-       ?` mid-edit) parse as exp inside a hole wrapper, keeping their
-       tiles, ids, and shard masks printable */
-    ret(Unknown(Hole(MultiHole([hosted_exp(exp(tm))]))))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
-      /* SigBody: parse signature body, similar to ModBody in exp_term */
-      switch (body) {
-      | { term: EmptyHole, _ } => ret(Sig([]))
-      | { annotation: { ids, _ }, term: MultiHole(_) } =>
+      switch (body.term) {
+      | MultiHole(_) =>
+        let (items, ids) = split_sig(body);
         adopted_ids := ids @ adopted_ids^;
-        (Sig(flatten_sig(body)), ids);
-      | _ => ret(Sig(flatten_sig(body)))
+        (Sig(items), ids);
+      | SigLet(_)
+      | SigType(_)
+      | SigModule(_)
+      | Invalid(_)
+      | EmptyHole => ret(Sig([body]))
       }
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
@@ -1608,15 +2064,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (_, (F(Tok(t)), [])) when Token.is_quoted_label(t) =>
           set_lexeme(t);
           Label(Token.strip_quotes(~quote=Token.label_delim, t));
-        | (_, (F(Compound(Parens)), [Typ(body)])) => Parens(body)
         | (_, (F(Compound(Parens)), [kid])) =>
-          /* Cross-sort parens (see the exp case) */
-          Parens(IdTagged.mk_internal([Id.mk()], Typ.hole([kid])))
+          /* Cross-sort kids: see the exp case */
+          Parens(typ_kid(kid))
         | (_, (ProjWrap, [Typ(body)])) => body.term
-        | (_, (F(Compound(ListLit)), [Typ(body)])) => List(body)
-        | (_, (F(Compound(ListLit)), [kid])) =>
-          /* Cross-sort list brackets (see the cross-sort parens case) */
-          List(IdTagged.mk_internal([Id.mk()], Typ.hole([kid])))
+        | (_, (F(Compound(ListLit)), [kid])) => List(typ_kid(kid))
         | (_, (F(Tok(t)), [])) when is_hole_label(t) =>
           set_lexeme(t);
           hole(tm);
@@ -1641,34 +2093,20 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
          type application. */
       | _ => ret(hole(tm))
       }
-    | ([(id, (F(Compound(Parens | Ap)), [kid]))], [])
-        when !List.is_empty(get_incomplete([id])) || !is_ctr_headed(l) =>
-      /* Keep the parens tile as a juxtaposed kid so it reprints
-         (hole() would drop it) — except for constructor-headed
-         post-parens (`A(Int)`), which must fall through bare: sum-type
-         parsing reads the MultiHole shape for ctor aps, and a Parens
-         node there prints as A((Int)). */
-      let t =
-        switch (l) {
-        | Typ(t) => t
-        | _ => IdTagged.mk_internal([Id.mk()], Typ.hole([l]))
-        };
-
-      let arg =
-        switch (kid) {
-        | Typ(arg) => arg
-        | _ => IdTagged.mk_internal([Id.mk()], Typ.hole([kid]))
-        };
+    | ([(id, (F(Compound(Parens | Ap)), [kid]))], []) =>
+      /* An application still to be closed, or one of or to a stranded
+         term. Keep the parens tile as a juxtaposed kid so it reprints (hole()
+         would drop it, and `A(y)` would print as `A y`). parse_sum_term reads
+         an unclosed `A(Int` in a sum from this shape. */
+      let t = typ_kid(l);
+      let arg = typ_kid(kid);
       ret(
         Unknown(
           Hole(
             MultiHole([
               Typ(t),
               Typ({
-                annotation: {
-                  ...IdTagged.IdTag.mk_internal([id]),
-                  incomplete: get_incomplete([id]),
-                },
+                annotation: hole_parens_annotation(id),
                 term: Parens(arg),
               }),
             ]),
@@ -1689,7 +2127,12 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     ret(Poly(binder_of_tpat(tpat), t))
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Rec(tpat, t))
-  | Pre(tiles, Typ({ term: Sum(t0), annotation: { ids, _ } })) as tm =>
+  /* `Void` is the empty sum as an atom, not a `+ A + B` tail to splice:
+     `+ Void` is one bad entry, as Menhir reads it. */
+  | Pre(
+      tiles,
+      Typ({ term: Sum([_, ..._] as t0), annotation: { ids, _ } }),
+    ) as tm =>
     /* Case for leading prefix + preceeding a sum */
     switch (tiles) {
     | ([(_, (F(Compound(SumSingle)), []))], []) =>
@@ -1708,46 +2151,38 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     ret(Prod([Labeled(IdTagged.IdTag.mk_internal([id]), l, r)]))
   | Bin(Typ(l), ([(_id, (F(Compound(Dot)), []))], []), Label(r)) =>
     ret(ProdProjection(l, r))
-  | Bin(Typ(t1), tiles, Typ(t2)) as tm
-      when Option.is_some(is_typ_bsum(tiles)) =>
+  | Bin(Typ(l), tiles, Typ(r)) as tm =>
     switch (is_typ_bsum(tiles)) {
     | Some(between_kids) =>
-      ret(Sum(List.map(~f=parse_sum_term, [t1] @ between_kids @ [t2])))
-    | None => ret(hole(tm))
-    }
-  | Bin(Typ(l), tiles, Typ(r)) as tm =>
-    switch (is_tuple_typ(tiles)) {
-    | Some(between_kids) =>
-      let tuple_children =
-        [l]
-        @ between_kids
-        @ [r]
-        |> List.map(~f=(child: Typ.t) =>
-             switch (child) {
-             /* as in exp_term */
-             | { term: Prod([Labeled(_, l, v)]), annotation } =>
-               Grammar.Labeled(annotation, l, v)
-             | _ => Unlabeled(child)
-             }
-           );
-
-      ret(Prod(tuple_children));
+      ret(Sum(List.map(~f=parse_sum_term, [l] @ between_kids @ [r])))
     | None =>
-      switch (tiles) {
-      | ([(_id, (F(Compound(TypeArrow)), []))], []) => ret(Arrow(l, r))
-      | ([(_id, (F(Compound(TupleExtension)), []))], []) =>
-        ret(ProdExtension(l, r))
-      | ([(_id, (F(f), []))], []) when Option.is_some(op_lexeme(f)) =>
-        /* Unknown infix operator (see the exp Bin fallthrough) */
-        Option.iter(~f=set_lexeme, op_lexeme(f));
-        ret(hole(tm));
-      | _ => ret(hole(tm))
+      switch (is_tuple_typ(tiles)) {
+      | Some(between_kids) =>
+        let tuple_children =
+          [l]
+          @ between_kids
+          @ [r]
+          |> List.map(~f=(child: Typ.t) =>
+               switch (child) {
+               /* as in exp_term */
+               | { term: Prod([Labeled(_, l, v)]), annotation } =>
+                 Grammar.Labeled(annotation, l, v)
+               | _ => Unlabeled(child)
+               }
+             );
+
+        ret(Prod(tuple_children));
+      | None =>
+        switch (tiles) {
+        | ([(_id, (F(Compound(TypeArrow)), []))], []) =>
+          ret(Arrow(l, r))
+        | ([(_id, (F(Compound(TupleExtension)), []))], []) =>
+          ret(ProdExtension(l, r))
+        | _ => ret(hole(tm))
+        }
       }
     }
-  | (Pre(_) | Bin(_)) as tm => {
-      keep_unknown_op(tm);
-      ret(hole(tm));
-    };
+  | (Pre(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and tpat = unsorted => {
   let term = tpat_term(unsorted);
@@ -1774,7 +2209,7 @@ and tpat = unsorted => {
 }
 and tpat_term: unsorted => TPat.term = {
   let ret = (term: TPat.term) => term;
-  let hole = unsorted => TPat.hole(kids_of_unsorted(unsorted));
+  let hole = tm => TPat.hole(guest_or_kids(~host=Sort.TPat, tm));
   let params_of_tpat = (tp: TPat.t): option(list(TPat.t)) =>
     switch (tp.term) {
     | MultiHole(things) when is_comma_tpat_list(tp) =>
@@ -1817,21 +2252,19 @@ and tpat_term: unsorted => TPat.term = {
   | Bin(TPat(t1), tiles, TPat(t2)) as tm =>
     switch (is_tuple_tpat(tiles)) {
     | Some(between_kids) =>
+      /* A list that no binder takes (binder_of_tpat, params_of_tpat) stays a
+         hole, which prints its comma. */
+      set_lexeme(",");
       ret(
         MultiHole(
           [Grammar.TPat(t1)]
           @ List.map(~f=(tpat: TPat.t) => Grammar.TPat(tpat), between_kids)
           @ [Grammar.TPat(t2)],
         ),
-      )
-    | None =>
-      keep_unknown_op(tm);
-      ret(hole(tm));
+      );
+    | None => ret(hole(tm))
     }
-  | (Pre(_) | Post(_) | Bin(_)) as tm => {
-      keep_unknown_op(tm);
-      ret(hole(tm));
-    };
+  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 /* Phase 1.2: Module parsing - placeholder implementation */
 and mod_ = unsorted => {
@@ -1843,7 +2276,43 @@ and mod_ = unsorted => {
 and mod_term: unsorted => TermBase.Mod.term = {
   let ret = (term: TermBase.Mod.term) => term;
   let hole = unsorted => Mod.hole(kids_of_unsorted(unsorted));
+  let as_mod_exp = (tm: unsorted): TermBase.Mod.term => {
+    let e = exp(tm);
+    switch (e.term) {
+    | EmptyHole => hole(tm)
+    /* A hole holding a module item is a run of items with junk in it
+       (`{ module x = ? x + x }`): flatten_mod splits it, so the items still
+       bind. One holding only expressions (`x === y`) is one item, its
+       expression a MultiHole that keeps the operator and its error. */
+    | MultiHole(_) =>
+      let holds_item =
+        List.exists(kids_of_unsorted(tm), ~f=kid =>
+          Option.is_some(Any.is_mod(kid))
+        );
+      switch (tm) {
+      | Bin(_)
+      | Pre(_)
+      | Post(_) => holds_item ? hole(tm) : ModExp(e)
+      | Op(_) => hole(tm)
+      };
+    /* As in every other sort. A token has no children, so `hole` would make
+       it an empty hole and lose its text. */
+    | Invalid(s) => Invalid(s)
+    /* Any expression can be an item; only the holes above have a form of
+       their own in this sort. */
+    | _ => ModExp(e)
+    };
+  };
+  /* An item's own form is left over only without its operands. As an
+     expression it would come back as a guest. */
+  let leftover = (tm: unsorted): TermBase.Mod.term =>
+    is_guest(~guest=Mod, ~host=Exp, tm) ? hole(tm) : as_mod_exp(tm);
   fun
+  | Pre(_) as tm =>
+    switch (module_definition(tm)) {
+    | Some(item) => item
+    | None => leftover(tm)
+    }
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -1851,15 +2320,10 @@ and mod_term: unsorted => TermBase.Mod.term = {
       | (F(Tok(t)), []) when is_hole_label(t) =>
         set_lexeme(t);
         ret(hole(tm));
-      | _ =>
-        /* Try parsing as expression and wrap as ModExp */
-        let e = exp(Op(tiles));
-        switch (e.term) {
-        | EmptyHole
-        | MultiHole(_)
-        | Invalid(_) => ret(hole(tm))
-        | _ => ret(ModExp(e))
-        };
+      /* Only a hole needs the item's own lexeme. Every other single
+         tile is an expression candidate, so exp owns its recognition
+         and recovery, including for new forms. */
+      | _ => ret(as_mod_exp(tm))
       }
     | _ => ret(hole(tm))
     }
@@ -1875,21 +2339,10 @@ and mod_term: unsorted => TermBase.Mod.term = {
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
     }
-  /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
-  | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
-    ret(ModLet(p, e))
-  /* ModuleMod: module M = e - MPat inside tile, expression is the body */
-  | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
-    ret(ModuleMod(mp, e))
-  /* ModType: type t = T - the tpat is inside the tile, type is the body */
-  | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(ModType(tp, ty))
-  /* Expression-level structures (binary ops, prefix, postfix) - wrap as ModExp */
-  /* A projection's right side is a label. */
-  | Bin(Exp(_), _, Exp(_) | Label(_)) as tm => ret(ModExp(exp(tm)))
-  | Pre(_, Exp(_)) as tm => ret(ModExp(exp(tm)))
-  | Post(Exp(_), _) as tm => ret(ModExp(exp(tm)))
-  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
+  /* Wrap as ModExp whenever `exp` can form a real term (including
+     `e:T` = Bin(Exp, Typ)); only true leftovers become a hole, which
+     flatten_mod would split into separate items. */
+  | (Bin(_) | Post(_)) as tm => leftover(tm);
 }
 and sig_ = unsorted => {
   let term = sig_term(unsorted);
@@ -1899,7 +2352,16 @@ and sig_ = unsorted => {
 }
 and sig_term: unsorted => TermBase.Sig.term = {
   let ret = (term: TermBase.Sig.term) => term;
-  let hole = unsorted => Sig.hole(kids_of_unsorted(unsorted));
+  /* As guest_or_kids and hole_kids do. split_sig gives the hole of a guest
+     (the second `let` of `{ let x; w let y }`, an expression's) ids of its
+     own. */
+  let hole = (tm: unsorted) =>
+    switch (guest(~keep_whitespace=true, ~host=Sort.Sig, tm)) {
+    | Some(form) => Sig.hole([form])
+    | None =>
+      Option.iter(~f=set_lexeme, item_op(tm));
+      Sig.hole(kids_of_unsorted(tm));
+    };
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -1931,6 +2393,9 @@ and sig_term: unsorted => TermBase.Sig.term = {
   /* SigType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
     ret(SigType(tp, ty))
+  /* SigModule: module m : S - the module name pattern is the body */
+  | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
+    ret(SigModule(mp))
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and mpat = unsorted => {
@@ -1941,7 +2406,7 @@ and mpat = unsorted => {
 }
 and mpat_term: unsorted => TermBase.MPat.term = {
   let ret = (term: TermBase.MPat.term) => term;
-  let hole = unsorted => MPat.hole(kids_of_unsorted(unsorted));
+  let hole = tm => MPat.hole(guest_or_kids(~host=Sort.MPat, tm));
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -2003,7 +2468,7 @@ and non_label = (root: Sort.t, unsorted): option(Any.t) =>
   }
 and label_term: unsorted => TermBase.Label.term = {
   let ret = (term: TermBase.Label.term) => term;
-  let hole = unsorted => Label.hole(kids_of_unsorted(unsorted));
+  let hole = unsorted => Label.hole(hole_kids(unsorted));
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -2025,8 +2490,8 @@ and label_term: unsorted => TermBase.Label.term = {
 
 and rul = (unsorted): Rul.t => {
   let e = exp(unsorted);
-  let mk_rules = (scrut: Exp.t, rules, ids): Rul.t => {
-    term: Rules(scrut, rules),
+  let mk = (term: Rul.term, ids): Rul.t => {
+    term,
     annotation:
       IdTagged.IdTag.mk(
         ~incomplete=get_incomplete(ids),
@@ -2034,22 +2499,11 @@ and rul = (unsorted): Rul.t => {
         get_secondary(ids),
       ),
   };
-  switch (e) {
-  | { term: MultiHole(_), _ } =>
-    switch (unsorted) {
-    | Bin(Exp(scrut), tiles, Exp(last_clause)) =>
-      switch (is_rules(tiles)) {
-      | Some((ps, leading_clauses)) =>
-        mk_rules(
-          scrut,
-          List.zip_exn(ps, leading_clauses @ [last_clause]),
-          ids(unsorted),
-        )
-      | None => mk_rules(e, [], [Id.invalid])
-      }
-    | _ => mk_rules(e, [], [Id.invalid])
-    }
-  | _ => mk_rules(e, [], [Id.invalid])
+  switch (e.term, rules_of(unsorted)) {
+  | (MultiHole(_), Some(rules)) => mk(rules, ids(unsorted))
+  /* No rule tiles to adopt. Rul.ids uses the scrutinee's ids when
+     asked for the ids of rules without delimiters. */
+  | _ => mk(Rules(e, []), [])
   };
 }
 
@@ -2064,7 +2518,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
       let _ = log_projector(pr);
       let sort = Piece.sort(syntax) |> fst;
       let seg = Piece.unparenthesize(syntax);
-      let inner = go_s(sort, Segment.skel(seg), level_of(seg));
+      let level = level_of(seg);
+      let inner = go_s(sort, skel_of(~sort=Exp, level), level);
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {
@@ -2114,7 +2569,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
       Aba.aba_triples(Aba.mk(shards, children))
       |> List.map(~f=((l, kid, r)) => {
            let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
-           go_s(s, Segment.skel(~sort=s, kid), level_of(kid));
+           let level = level_of(kid);
+           go_s(s, skel_of(~sort=s, level), level);
          })
     };
 
@@ -2124,6 +2580,28 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   let root: Aba.t(Piece.t, Skel.t) =
     Skel.root(skel) |> Aba.map_a(i => level.pieces[i]);
 
+  let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
+    switch (Aba.first_a(root), s) {
+    /* A bare labeled entry beside a signature gap belongs to the signature,
+       just as after a semicolon. As a singleton tuple it would gain parens
+       and turn the preceding piece into a call. */
+    | (Grout(_), _) when sort == Sig =>
+      switch (level.pieces[Aba.first_a(Skel.root(operand))]) {
+      | Tile(t) when Tile.is_tuple_label_eq(t) => Sort.Sig
+      | _ => s
+      }
+    /* In a derivation, an operator that stands in for the rest of a delimiter
+       (the `-` of `->`) makes no term, only parts. A part without a form at its
+       sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
+       as (Segment.remold_stray): read as a pattern, nothing would be left. */
+    | (Tile(t), Drv(_))
+        when
+          Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
+          && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
+      Drv(Exp)
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => s
+    };
+
   // maintaining this alternating ordered structure
   // for handling incomplete forms later
   let tiles =
@@ -2132,7 +2610,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
          let (_, s_l) = Piece.nib_sorts(p_l);
          let (s_r, _) = Piece.nib_sorts(p_r);
          let s = s_l == s_r ? s_l : Sort.Any;
-         go_s(s, kid, level);
+         go_s(operand_sort(s, kid), kid, level);
        })
     |> Aba.map_a(p
          // TODO throw proper exception
@@ -2146,13 +2624,16 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
-
   switch (skel) {
   | Op(_) => Op(tiles)
   | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
   | Post(l, _) => Post(go_s(l_sort, l, level), tiles)
   | Bin(l, _, r) =>
-    Bin(go_s(l_sort, l, level), tiles, go_s(r_sort, r, level))
+    Bin(
+      go_s(operand_sort(l_sort, l), l, level),
+      tiles,
+      go_s(operand_sort(r_sort, r), r, level),
+    )
   };
 };
 
@@ -2200,35 +2681,79 @@ let consolidate_adopted = (): unit => {
      });
 };
 
+/* Every parse leaves these empty, even if it raises: the next must not see
+ * them, and they would keep the parsed syntax alive. */
+let reset = (~masks=Id.Map.empty, ()) => {
+  map := TermMap.empty;
+  term_data := Id.Map.empty;
+  projectors := Id.Map.empty;
+  projector_list := [];
+  adopted_ids := [];
+  levels := Stdlib.Hashtbl.create(1);
+  secondary_map := Id.Map.empty;
+  shard_masks := masks;
+  pending_lexeme := None;
+};
+
 /* Unmemoized parse. ~masks carries shard provenance from canonical
  * completion (tile id -> originally-present shard indices); it cannot be
  * folded into a segment-keyed memo because the same completed segment can
  * arise from different visible segments with different masks. */
 let go_impl =
     (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) => {
-  map := TermMap.empty;
-  term_data := Id.Map.empty;
-  projectors := Id.Map.empty;
-  projector_list := [];
-  adopted_ids := [];
-  secondary_map := Segment.SecondaryCollection.collect(seg);
-  shard_masks := masks;
-  pending_lexeme := None;
-  let term = exp(unsorted(Exp, Segment.skel(seg), seg));
-  consolidate_adopted();
-  {
-    term,
-    term_data: term_data^,
-    terms: map^,
-    projectors: projectors^,
-    projector_list: projector_list^,
-  };
+  reset(~masks, ());
+  Fun.protect(
+    ~finally=() => reset(),
+    () => {
+      secondary_map :=
+        Segment.SecondaryCollection.collect(~levels=levels^, seg);
+      let term =
+        exp(unsorted(Exp, skel_of(~sort=Exp, level_of(seg)), seg));
+      consolidate_adopted();
+      {
+        term,
+        term_data: term_data^,
+        terms: map^,
+        projectors: projectors^,
+        projector_list: projector_list^,
+      };
+    },
+  );
 };
 
+/* An entry holds a program and its parse, and every edit makes a new program,
+   so only a few large ones are kept. Many small ones are asked for at once:
+   the code blocks of a lesson at every draw, an exercise's cells at every key.
+   Every table of whole programs is made here, so all obey the same bounds.
+   [is_large] is asked of a new entry's key and value, never on a hit. */
+let memo_by_size = (~is_large: ('a, 'b) => bool, f: 'a => 'b): ('a => 'b) => {
+  open Core.Hash_queue;
+  let table = () => create(Core.Hashtbl.Hashable.poly);
+  let (small, large) = (table(), table());
+  key =>
+    switch (lookup_and_move_to_back(small, key)) {
+    | Some(value) => value
+    | None =>
+      switch (lookup_and_move_to_back(large, key)) {
+      | Some(value) => value
+      | None =>
+        let value = f(key);
+        let (table, bound) =
+          is_large(key, value) ? (large, 8) : (small, 64);
+        if (length(table) >= bound) {
+          ignore(dequeue_front(table));
+        };
+        ignore(enqueue_back(table, key, value));
+        value;
+      }
+    };
+};
+
+let is_large_seg = Segment.has_more_pieces(~than=1000);
+
 let go =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=1000,
+  memo_by_size(
+    ~is_large=(seg, _) => is_large_seg(seg),
     go_impl(~masks=Id.Map.empty),
   );
 
@@ -2238,7 +2763,9 @@ let for_projection =
    * Specifically, it ensures there are no incomplete tiles in the segment, and
    * that no contained sub-segment is non-convex. However, there can still be convex
    * holes, singleton multiholes representing sort errors, non-singleton multiholes
-   * representing missing infix operators, and invalid tokens. */
+   * representing missing infix operators, and invalid tokens.
+   * The bound is larger than go's: a key is one projector's syntax, and
+   * drawing a page asks for every projector on it. */
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=1000,
@@ -2252,49 +2779,54 @@ let for_projection =
       | exception _ => None /* Returns None if any subsegment is non-convex */
       | skel =>
         let sort = Segment.sort_of(skel, seg);
-        let unsorted = unsorted(sort, skel, seg);
-        switch (sort) {
-        | Drv(_) =>
-          switch (drv_exp(unsorted)) {
-          | { term: Tuple(_), _ } => None
-          | _ => Some(Grammar.Drv(Exp(drv_exp(unsorted))))
-          }
-        | Exp =>
-          switch (exp(unsorted)) {
-          | { term: Tuple(_), _ } => None
-          | _ => Some(Grammar.Exp(exp(unsorted)))
-          }
-        | Pat =>
-          switch (pat(unsorted)) {
-          | { term: Tuple(_), _ } => None
-          | _ => Some(Pat(pat(unsorted)))
-          }
-        | Typ =>
-          switch (typ(unsorted)) {
-          | { term: Prod(_), _ } => None
-          | _ => Some(Typ(typ(unsorted)))
-          }
-        | TPat =>
-          switch (tpat(unsorted)) {
-          | _ => Some(TPat(tpat(unsorted)))
-          }
-        /* Rul case below prevents returning pseudo-terms
-         * consisting of case scrutinee + rule(s) */
-        | Rul => None
-        | Mod => Some(Mod(mod_(unsorted)))
-        | Sig => Some(Sig(sig_(unsorted)))
-        | MPat => Some(MPat(mpat(unsorted)))
-        | Label => Some(Label(label(sort, unsorted)))
-        /* Default unresolved sort to Exp, matching go_s above.
-         * Reject bare Tuple(_) for the same reason as the Exp
-         * branch: at top level it isn't well-structured in
-         * isolation. */
-        | Any =>
-          switch (exp(unsorted)) {
-          | { term: Tuple(_), _ } => None
-          | e => Some(Grammar.Exp(e))
-          }
-        };
+        Fun.protect(
+          ~finally=() => reset(),
+          () => {
+            let unsorted = unsorted(sort, skel, seg);
+            /* A bare tuple is no term in isolation, as its commas belong to
+             * the brackets around it. That is so of no other form, whatever
+             * it is: hence the second arm of each match on a term below. */
+            switch (sort) {
+            | Drv(_) =>
+              switch (drv_exp(unsorted)) {
+              | { term: Tuple(_), _ } => None
+              | e => Some(Grammar.Drv(Exp(e)))
+              }
+            | Exp =>
+              switch (exp(unsorted)) {
+              | { term: Tuple(_), _ } => None
+              | e => Some(Grammar.Exp(e))
+              }
+            | Pat =>
+              switch (pat(unsorted)) {
+              | { term: Tuple(_), _ } => None
+              | p => Some(Pat(p))
+              }
+            | Typ =>
+              switch (typ(unsorted)) {
+              | { term: Prod(_), _ } => None
+              | t => Some(Typ(t))
+              }
+            | TPat => Some(TPat(tpat(unsorted)))
+            /* Rul case below prevents returning pseudo-terms
+             * consisting of case scrutinee + rule(s) */
+            | Rul => None
+            | Mod => Some(Mod(mod_(unsorted)))
+            | Sig => Some(Sig(sig_(unsorted)))
+            | MPat => Some(MPat(mpat(unsorted)))
+            | Label => Some(Label(label(sort, unsorted)))
+            /* Default unresolved sort to Exp, matching go_s above.
+             * Reject bare Tuple(_) for the same reason as the Exp
+             * branch: at top level it isn't well-structured in
+             * isolation. */
+            | Any =>
+              switch (exp(unsorted)) {
+              | { term: Tuple(_), _ } => None
+              | e => Some(Grammar.Exp(e))
+              }
+            };
+          },
+        );
       };
     }
   );
@@ -2308,58 +2840,63 @@ type completion_snapshot = {
 };
 
 let semantic_source = (z: Zipper.t): Segment.t =>
-  z
-  |> Zipper.clear_unparsed_buffer
-  |> Zipper.unselect_and_zip(~erase_buffer=true);
+  z |> Zipper.clear_buffer |> Zipper.unselect_and_zip;
 
 /* The semantic term depends on the caret-free source alone, so it is
    memoized on that segment: a caret move or a selection changes the zipper
    but not its source, and reuses the parse. (Tutorial mode restitches its
    program on every calculate, caret moves included.) A hit returns the
    earlier result as is, so ids minted during completion (grout) are stable
-   across caret moves rather than fresh on each call. */
+   across caret moves rather than fresh on each call.
+   With the result comes whether the source is large, for the table of
+   zippers below: a caret move misses there, and is not to walk the source. */
 let of_semantic_source =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=16,
+  memo_by_size(
+    ~is_large=(_, (is_large, _)) => is_large,
     (seg: Segment.t) => {
-      let result =
-        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      let result = CanonicalCompletion.for_make_term(seg);
       let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+      /* complete_segment_deep rebuilds tiles even when nothing changed. Keeping
+         the original seg when structurally equal preserves physical sharing
+         with the zipper so memo lookups compare in O(spine) on caret moves
+         instead of deep-comparing every tile, and avoids retaining a copy. */
+      let completed =
+        List.is_empty(result.insertions)
+        && Id.Map.is_empty(masks)
+        && Poly.equal(result.completed_seg, seg)
+          ? seg : result.completed_seg;
+      /* When completion found no missing shards, reuse go's parse rather than
+         building and retaining a second copy of the same whole-program parse. */
+      let parsed =
+        Id.Map.is_empty(masks) ? go(completed) : go_impl(~masks, completed);
       (
-        go_impl(~masks, result.completed_seg),
-        {
-          source: seg,
-          completed: result.completed_seg,
-        },
+        is_large_seg(seg),
+        (
+          parsed,
+          {
+            source: seg,
+            completed,
+          },
+        ),
       );
     },
   );
 
-let from_zip_for_sem_with_completion = (z: Zipper.t, ~root: Sort.t) => {
-  /* Semantic terms come from the canonical completion of the visible
-   * segment (caret-independent, provenance-recorded), replacing the
-   * old caret-sensitive missing-shard dump. The ~root parameter matches the
-   * dev signature; completion is invoked at Exp. */
-  let _ = root;
-  of_semantic_source(semantic_source(z));
-};
-
-/* Keyed on the (zipper, root) pair. Memoizing the curried function on the
-   zipper alone cached only its partial application, so every call reran
-   completion and MakeTerm (Tutorial's stitch does, on every calculate).
-   Results are whole-program terms and maps, hence the small bound. This
-   outer memo only saves a repeat semantic_source on an equal zipper; the
-   caret-move win comes from of_semantic_source. root is part of the key
-   but ignored by the body (completion is always at Exp), so different roots
-   hold separate entries with equal results. */
+/* Keyed on the zipper. Memoizing the curried function on the zipper alone
+   cached only its partial application, so every call reran completion and
+   MakeTerm (Tutorial's stitch does, on every calculate). This outer memo
+   only saves a repeat semantic_source on an equal zipper; the caret-move
+   win comes from of_semantic_source.
+   Semantic terms come from the canonical completion of the visible segment
+   (caret-independent, provenance-recorded), always at Exp, so ~root goes
+   unused. */
 let from_zip_for_sem_with_completion = {
-  let memo =
-    Core.Memo.general(
-      ~hashable=Core.Hashtbl.Hashable.poly, ~cache_size_bound=16, ((z, root)) =>
-      from_zip_for_sem_with_completion(z, ~root)
+  let of_zipper =
+    memo_by_size(
+      ~is_large=(_, (is_large, _)) => is_large,
+      z => of_semantic_source(semantic_source(z)),
     );
-  (z, ~root) => memo((z, root));
+  (z: Zipper.t, ~root as _: Sort.t) => snd(of_zipper(z));
 };
 
 let from_zip_for_sem = (z, ~root) =>

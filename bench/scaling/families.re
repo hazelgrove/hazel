@@ -11,6 +11,11 @@ type t = {
   edit_after: int => string,
   /* The largest size measured, a power of two and at least 4. */
   largest: int,
+  /* Whether to evaluate with a probe on every expression and pattern, as the
+     setting "probe all" does. */
+  probed: bool,
+  /* Exercise the typing reader even if Menhir accepts the text. */
+  by_typing: bool,
 };
 
 let repeat = (n: int, f: int => string): string =>
@@ -48,6 +53,19 @@ let type_chain = (n: int): string =>
     )
   )
   ++ Printf.sprintf("v%d", n - 1);
+
+/* module M0 = { let a = 1000 } in module M1 = { let a = M0.a + 1001 } in
+   ... M{n-1}.a */
+let module_chain = (n: int): string =>
+  repeat(n, i =>
+    Printf.sprintf(
+      "module M%d = { let a = %s%s } in\n",
+      i,
+      i == 0 ? "" : Printf.sprintf("M%d.a + ", i - 1),
+      lit(i),
+    )
+  )
+  ++ Printf.sprintf("M%d.a", n - 1);
 
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
@@ -107,10 +125,11 @@ let labeled_tuple = (n: int): string =>
 
 /* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
    f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
-   text. */
+   text, and ANNOTATION is written after each name. */
 let nested_called =
     (
       ~def: string => string=Fun.id,
+      ~annotation="",
       ~param="x : Int",
       ~innermost="x",
       ~body: (int, string) => string,
@@ -121,13 +140,18 @@ let nested_called =
     i == n
       ? innermost
       : Printf.sprintf(
-          "let f%d = %s in f%d(1)",
+          "let f%d%s = %s in f%d(1)",
           i,
+          annotation,
           def(Printf.sprintf("fun %s -> %s", param, body(i, go(i + 1)))),
           i,
         );
   go(0);
 };
+
+/* test 1000 > 0 end; test 1001 > 0 end; ... 7 */
+let test_chain = (n: int): string =>
+  repeat(n, i => Printf.sprintf("test %s > 0 end;\n", lit(i))) ++ "7";
 
 /* As nested functions, but each calls itself, so statics takes the recursive
    path at every level. */
@@ -162,6 +186,65 @@ let nested_labeled_parameter =
       i,
     )
   );
+
+/* Where a type with one labeled field is expected, statics looks at the type of
+   what is there before it puts it into the tuple. In these three each such
+   place holds the next, in a definition or an argument, which are ascribed that
+   type. */
+
+/* let f0 : Int -> (a=Int) = fun x -> let f1 : Int -> (a=Int) = ... in f1(1)
+   in f0(1) */
+let nested_annotated_functions =
+  nested_called(~annotation=" : Int -> (a=Int)", ~body=(_, inner) => inner);
+
+/* let y0 : (a=Int) = let y1 : (a=Int) = ... 0 ... in y1.a + 1001
+   in y0.a + 1000 */
+let nested_annotated_lets = (n: int): string =>
+  repeat(n, i => Printf.sprintf("let y%d : (a=Int) = ", i))
+  ++ "0"
+  ++ repeat(
+       n,
+       i => {
+         let i = n - 1 - i;
+         Printf.sprintf(" in y%d.a + %s", i, lit(i));
+       },
+     );
+
+/* let f : (a=Int) -> Int = fun (a=x) -> x in f(1000 + f(1001 + ... 0)) */
+let nested_labeled_arguments = (n: int): string =>
+  "let f : (a=Int) -> Int = fun (a=x) -> x in "
+  ++ repeat(n, i => Printf.sprintf("f(%s + ", lit(i)))
+  ++ "0"
+  ++ repeat(n, _ => ")");
+
+/* Each calls itself, and holds the next in the definition of a variable that is
+   ascribed a type with one label. */
+let nested_labeled_definition =
+  nested_called(~body=(i, inner) =>
+    Printf.sprintf(
+      "if x < 1 then %s else let v : (a=Int) = 1 + (%s) in v.a + f%d(x - 1)",
+      lit(i),
+      inner,
+      i,
+    )
+  );
+
+/* let m0 : { let f : Int -> Int } = { let f(y : Int) : Int = ... + f(y - 1) }
+   in m0.f(1), where the ... holds the same for m1. The signature is a type with
+   one label too. */
+let nested_signatures = (n: int): string => {
+  let rec go = i =>
+    i == n
+      ? "0"
+      : Printf.sprintf(
+          "let m%d : { let f : Int -> Int } = { let f(y : Int) : Int = if y < 1 then %s else (%s) + f(y - 1) } in m%d.f(1)",
+          i,
+          lit(i),
+          go(i + 1),
+          i,
+        );
+  go(0);
+};
 
 /* Each first defines a helper whose parameter has the function's name, which
    hides the function in the helper only. */
@@ -212,6 +295,14 @@ let nested_in_type = (binding: string => string, n: int): string => {
 let nested_proof_types =
   nested_in_type(Printf.sprintf("p : proof_of (%s) == 1 end = ?"));
 
+/* As nested proof types, but each expression declares a type of its own, so
+   what is in it is read in another scope at every level, and resolved again
+   (Typ.resolve_vars_in_exp). */
+let nested_proof_types_with_types =
+  nested_in_type(
+    Printf.sprintf("p : proof_of (type T = Int in ((%s) : T) == 1) end = ?"),
+  );
+
 /* The type is a hole that holds the expression. Only a form that no type has
    can stand there: the `(...)` of `Int (...)` are a type application's. */
 let nested_type_holes =
@@ -219,122 +310,321 @@ let nested_type_holes =
 
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
-let all: list(t) = [
+/* A value of a sum type that is given on from call to call, one constructor
+   bigger each time: a list of n, or a tree of depth n whose halves are one
+   object. A call that goes through its argument makes the evaluation of the one
+   grow like n^2 and that of the other like 2^n. */
+let growing_list = (n: int): string =>
+  Printf.sprintf(
+    {|type L = + Nil + Cons(Int, L) in
+let mk : (Int, L) -> L =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(n, acc)) in
+let _ = mk(%d, Nil) in 0|},
+    n,
+  );
+let growing_tree = (n: int): string =>
+  Printf.sprintf(
+    {|type T = + Leaf + Node(T, T) in
+let mk : (Int, T) -> T =
+  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Node(acc, acc)) in
+let _ = mk(%d, Leaf) in 0|},
+    n,
+  );
+
+let editor_families: list(t) = [
+  {
+    name: "typed let chain",
+    text: n => "let change=-5 in\n" ++ EditorWork.let_chain(n),
+    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 32,
+    by_typing: true,
+    probed: false,
+  },
+  {
+    name: "typed module",
+    text: n =>
+      "let change=-5 in\nmodule M = {\n"
+      ++ String.concat(
+           ";\n",
+           List.init(n, i => Printf.sprintf("let x%d = %s", i, lit(i))),
+         )
+      ++ "\n} in M.x0",
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: true,
+    probed: false,
+  },
+  {
+    name: "typed case",
+    text: n =>
+      "let change=-5 in\ncase change\n"
+      ++ repeat(n, i => Printf.sprintf("| %d => %s\n", i, lit(i)))
+      ++ "| _ => 0\nend",
+    edit_after: middle_lit,
+    largest: 64,
+    by_typing: true,
+    probed: false,
+  },
   {
     name: "nested derivations",
     text: nested_derivations,
     edit_after: middle_lit,
     /* Its slow parse (see `known`) leaves no time for more. */
     largest: 8,
+    by_typing: false,
+    probed: false,
   },
   {
-    name: "nested proof types",
-    text: nested_proof_types,
+    name: "nested type holes",
+    text: nested_type_holes,
     edit_after: middle_lit,
-    /* Its slow parse (see `known`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "sum type",
     text: sum_type,
     edit_after: middle_lit,
     largest: 64,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "values of a sum type",
     text: sum_type_values,
     edit_after: n => lit(2 * n),
     largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "growing list",
+    text: growing_list,
+    edit_after: _ => "n - 1",
+    largest: 64,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "growing tree",
+    text: growing_tree,
+    edit_after: _ => "n - 1",
+    largest: 16,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "function chain",
     text: function_chain,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "let chain",
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
     largest: 64,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Only its evaluation differs from that of "let chain". */
+
+    name: "probed let chain",
+    text: EditorWork.let_chain,
+    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 64,
+    by_typing: false,
+    probed: true,
+  },
+  {
+    name: "test chain",
+    text: test_chain,
+    edit_after: middle_lit,
+    largest: 64,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "type chain",
     text: type_chain,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module chain",
+    text: module_chain,
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "nested lets",
     text: nested_lets,
     edit_after: middle_lit,
     largest: 64,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "nested functions",
     text: EditorWork.nested_functions(~name=Printf.sprintf("f%d")),
     edit_after: n => Printf.sprintf("in f%d(x", n / 2),
     largest: 32,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "nested parens",
     text: nested_parens,
     edit_after: middle_lit,
     largest: 64,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "list",
     text: EditorWork.items("[", "]"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "tuple",
     text: EditorWork.items("(", ")"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "labeled tuple",
     text: labeled_tuple,
     edit_after: middle_lit,
     largest: 256,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "nested recursive",
     text: nested_recursive,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "nested shadowed",
     text: nested_shadowed,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "nested ascribed",
     text: nested_ascribed,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
+    probed: false,
   },
   {
-    name: "nested type holes",
-    text: nested_type_holes,
+    name: "nested proof types with types",
+    text: nested_proof_types_with_types,
     edit_after: middle_lit,
-    /* Its slow parse (see `statics_only`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "nested proof types",
+    text: nested_proof_types,
+    edit_after: middle_lit,
+    largest: 16,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "nested labeled result",
     text: nested_labeled_result,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
+    probed: false,
   },
   {
     name: "nested labeled parameter",
     text: nested_labeled_parameter,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "nested annotated functions",
+    text: nested_annotated_functions,
+    edit_after: n => Printf.sprintf("in f%d(1", n / 2),
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "nested annotated lets",
+    text: nested_annotated_lets,
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "nested labeled arguments",
+    text: nested_labeled_arguments,
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "nested labeled definition",
+    text: nested_labeled_definition,
+    edit_after: middle_lit,
+    largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "nested signatures",
+    text: nested_signatures,
+    edit_after: middle_lit,
+    largest: 16,
+    by_typing: false,
+    probed: false,
   },
 ];
+
+/* Long chains exercise the checks at each ⧖ reduction in Menhir. */
+let hole_chain = (name, operand, prefix, suffix): t => {
+  name,
+  text: n =>
+    prefix ++ String.concat(" ⧖ ", List.init(n, _ => operand)) ++ suffix,
+  edit_after: _ => operand,
+  largest: 2048,
+  by_typing: false,
+  probed: false,
+};
+
+let menhir_only = [
+  hole_chain("expression holes", "1", "", ""),
+  hole_chain("pattern holes", "x", "let ", " = 1 in x"),
+  hole_chain("binder holes", "a", "typfun ", " -> 1"),
+];
+
+let all = editor_families @ menhir_only;

@@ -4,8 +4,22 @@ open Zipper;
 open Poly;
 
 let local = (d: Direction.t, z: t): option(t) =>
-  if (z.caret == Outer) {
+  if (d != z.selection.focus
+      && !z.selection.smart_rounded
+      && z.selection.anchor_caret != Outer
+      && List.length(z.selection.content) == 1) {
+    /* Cross an anchor inside this token without dropping the token. */
+    Some(
+      Zipper.set_focus(z, d) |> Zipper.Caret.set(Outer),
+    );
+  } else if (z.caret == Outer) {
     Zipper.select(d, z);
+  } else if (!Selection.is_empty(z.selection)) {
+    /* The token under an inner focus already belongs to the range.
+       Finish selecting it or remove it, keeping the other end fixed.
+       Moving first would collapse the range onto its anchor. */
+    let z = Zipper.Caret.set(Outer, z);
+    d == z.selection.focus ? Some(z) : Zipper.select(d, z);
   } else if (d == Left) {
     z
     |> Zipper.Caret.set(Outer)
@@ -831,7 +845,9 @@ let escalate_from_term =
       parent_id,
       z,
     );
-  } else if (has_mod_cls(root_id, info_map)) {
+  } else if (has_mod_cls(root_id, info_map)
+             || !Id.Map.mem(term_data, parent_id)) {
+    /* A parent without syntax is a let that expanding a module made */
     let* p = Zipper.parent(z);
     select_as_parent(Piece.id(p), z, term_data, info_map);
   } else {

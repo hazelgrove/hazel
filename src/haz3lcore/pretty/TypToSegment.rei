@@ -3,11 +3,13 @@
    A type is first put into the form it prints in -- signatures desugared to
    labeled tuples and written type functions applied (Typ.as_displayed), then
    an outermost implicit `poly` removed if the settings hide it and the type
-   does not read as another one without it in the [ctx] given, an unknown
-   written as a token made a plain unknown (Typ.forget_tokens), parens
-   inserted as real nodes, every node carrying the ids PadIds says printing it
-   consumes, each naming one node. Preparing adds nodes that carry tokens of
-   their own, so the ids here name that form, not the type passed in.
+   does not read as another one without it in the [ctx] given, one far too long
+   to show cut (Typ.cut_to_show, whatever the settings, as a type printed here
+   is shown to somebody), an unknown written as a token made a plain unknown
+   (Typ.forget_tokens), parens inserted as real nodes, every node carrying the
+   ids PadIds says printing it consumes, each naming one node. Preparing adds
+   nodes that carry tokens of their own, so the ids here name that form, not the
+   type passed in.
 
    typ_to_segment prints a type so that it reads back. The others are for
    showing a type to a reader (see Typ.as_shown). */

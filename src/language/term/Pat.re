@@ -33,6 +33,18 @@ let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
 let fresh: term => t = IdTagged.fresh;
 
+/* A cast on a recursive binder has to stay recognizable in a result.
+   An implicit id would mark it as an annotation from a module signature,
+   whose names statics need not resolve again. */
+let keep_inserted_cast = (~original: t, copy: t): t =>
+  switch (original.term, copy.term) {
+  | (Asc(before, _), Asc(after, _))
+      when IdTagged.is_elab_ascription(original, before) =>
+    IdTagged.elab_ascription(after, copy.term)
+  /* Only a copy of an inserted cast needs a derived id. */
+  | _ => copy
+  };
+
 let hole = (tms: list(TermBase.Any.t)): TermBase.Pat.term =>
   switch (tms) {
   | [] => EmptyHole
@@ -123,11 +135,31 @@ let show_cls: cls => string =
   | ApFunc => "Function definition"
   | Asc => "Annotation";
 
-let rec is_var = (pat: t): option(Var.t) => {
-  switch (pat.term) {
-  | Parens(pat)
-  | Projector(_, pat)
-  | Asc(pat, _) => is_var(pat)
+/* The pattern itself, including a hole or a non-name where a name
+   was required. Keep its id so statics can mark that site. */
+let rec unannotated = (pat: t): t => {
+  let p = strip_wrappers(pat);
+  switch (p.term) {
+  | Asc(inner, _) => unannotated(inner)
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Cons(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | Ap(_)
+  | Parens(_)
+  | Projector(_) => p
+  };
+};
+
+let is_var = pat =>
+  switch (unannotated(pat).term) {
   | Var(v) => Some(v)
   | Invalid(_)
   | EmptyHole
@@ -135,13 +167,15 @@ let rec is_var = (pat: t): option(Var.t) => {
   | Wild
   | Atom(_)
   | ListLit(_)
-  | Cons(_, _)
+  | Cons(_)
   | Tuple(_)
   | LabelLit(_)
   | Constructor(_)
-  | Ap(_) => None
+  | Ap(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_) => None
   };
-};
 
 let rec is_tuple_of_vars = (pat: t) =>
   Option.is_some(is_var(pat))
@@ -169,26 +203,6 @@ let rec is_tuple_of_vars = (pat: t) =>
     }
   );
 
-let rec get_var = (pat: t) => {
-  switch (pat.term) {
-  | Parens(pat)
-  | Projector(_, pat) => get_var(pat)
-  | Var(x) => Some(x)
-  | Asc(x, _) => get_var(x)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Cons(_, _)
-  | LabelLit(_)
-  | Tuple(_)
-  | Constructor(_)
-  | Ap(_) => None
-  };
-};
-
 let rec get_num_of_vars = (pat: t) =>
   switch (is_var(pat)) {
   | Some(_) => Some(1)
@@ -215,7 +229,7 @@ let rec get_num_of_vars = (pat: t) =>
 /* The ids p's statics info is stored under: a tuple also owns its
    entries' `=` tiles, as it owns its commas. A name or `_` is one token; that
    a `module` binds it is told by a second id, which owns nothing
-   (ImplicitQuantification.mark_module_name). */
+   (MPat.to_pat). */
 let info_ids = (p: t): list(Id.t) =>
   switch (p.term) {
   | Tuple(entries) => IdTagged.ids(p) @ TupleEntry.eq_ids(entries)
@@ -262,6 +276,14 @@ let rec bindings = (dp: t): Binding.s =>
 
 let bound_vars = (dp: t): list(Var.t) =>
   dp |> bindings |> List.map(~f=(b: Binding.t) => b.name);
+
+/* What a pattern binds, if it is one thing. */
+let only_binding = (dp: t): option(Binding.t) =>
+  switch (bindings(dp)) {
+  | [binding] => Some(binding)
+  | []
+  | [_, _, ..._] => None
+  };
 
 let get_duplicate_bindings = (pat: t) => {
   let bindings = bound_vars(pat);

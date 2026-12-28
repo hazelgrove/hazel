@@ -13,7 +13,6 @@ let compare = String.compare;
 let equal = String.equal;
 let concat = (sep, xs) => String.concat(~sep, xs);
 let starts_with = (~prefix, s) => String.is_prefix(s, ~prefix);
-let split_on_char = (on, s) => String.split(s, ~on);
 let sort_uniq = xs => List.dedup_and_sort(xs, ~compare);
 let match = StringUtil.match;
 let regexp = StringUtil.regexp;
@@ -56,29 +55,33 @@ let is_secondary = t =>
 
 /* STRINGS: special-case syntax */
 
-/* is_string: last clause is a somewhat hacky way of making sure
-   there are at most two quotes, in order to prevent merges */
-let string_regexp = regexp("^\"[^\n]*\"$"); /* Multiline strings not supported */
-let is_string = t =>
-  match(string_regexp, t) && List.length(split_on_char('"', t)) < 4;
+/* A text up to the next of its delimiters, over line breaks too: Enter in a
+   string makes a text box and not such a line break, but a program that is
+   loaded or pasted can have one, and stays as it is. A backslash is a character
+   like any other. */
+let is_delimited_by = (delim: char, t: t): bool =>
+  String.length(t) >= 2
+  && Char.equal(t.[0], delim)
+  && Char.equal(t.[String.length(t) - 1], delim)
+  && String.count(t, ~f=Char.equal(delim)) == 2;
+let is_string = is_delimited_by('"');
 let string_delim = "\"";
 let empty_string = append(string_delim, string_delim);
 let is_string_delim = y => String.equal(string_delim, y);
-/* Byte-based, which is exactly right here: every delimiter we quote with is
-   a one-byte ASCII character, so the bytes stripped are the delimiters
-   whatever the quoted content is. */
+/* The first and last delimiter of a non-empty quoted token or comment. Each is
+   one ASCII byte, so cut by bytes: a combining mark that follows one shares its
+   grapheme, but is part of the content. */
+let delims = (s: t): (t, t) => (
+  String.sub(s, ~pos=0, ~len=1),
+  String.sub(s, ~pos=String.length(s) - 1, ~len=1),
+);
 let strip_quotes = (~quote="\"", s) =>
   if (String.length(s) < 2) {
     s;
-  } else if (!String.equal(String.sub(s, ~pos=0, ~len=1), quote)
-             || !
-                  String.equal(
-                    String.sub(s, ~pos=String.length(s) - 1, ~len=1),
-                    quote,
-                  )) {
-    s;
   } else {
-    String.sub(s, ~pos=1, ~len=String.length(s) - 2);
+    let (opening, closing) = delims(s);
+    String.equal(opening, quote) && String.equal(closing, quote)
+      ? String.sub(s, ~pos=1, ~len=String.length(s) - 2) : s;
   };
 
 let string_quote = s => "\"" ++ s ++ "\"";
@@ -101,8 +104,7 @@ let bounding_box = (t: t): Point.t => {
   Point.mk(~row, ~col);
 };
 
-let quoted_label_regexp = regexp("^`[^`\n]*`$");
-let is_quoted_label = t => match(quoted_label_regexp, t);
+let is_quoted_label = is_delimited_by('`');
 let label_delim = "`";
 let is_quoted_label_delim = y => String.equal(label_delim, y);
 let label_quote = s => label_delim ++ s ++ label_delim;
@@ -183,17 +185,14 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
 
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
-   its comment opened on, so it keeps its place relative to the `#`. Scan
+   its comment opened on, so it keeps its place relative to the `#`, and one of
+   a string or a quoted label loses nothing. Scan
    ASCII delimiters without changing UTF-8 bytes; hashes in strings or
    quoted labels must not open comments. */
 let trim_leading_code_whitespace = (s: string): string => {
-  let s =
-    s
-    |> StringUtil.replace(regexp("\r\n"), _, "\n")
-    |> StringUtil.replace(regexp("\r"), _, "\n");
+  let s = StringUtil.unix_linebreaks(s);
   let result = Buffer.create(String.length(s));
   let quote = ref(None);
-  let escaped = ref(false);
   let line_start = ref(true);
   /* columns dropped from the current line, and from the line the open
      comment started on */
@@ -206,10 +205,6 @@ let trim_leading_code_whitespace = (s: string): string => {
           Buffer.add_char(result, c);
           line_start := true;
           line_cut := 0;
-          if (!Option.equal(Char.equal, quote^, Some('#'))) {
-            quote := None;
-          };
-          escaped := false;
         } else if (line_start^
                    && (Char.equal(c, ' ') || Char.equal(c, '\t'))
                    && (
@@ -224,16 +219,8 @@ let trim_leading_code_whitespace = (s: string): string => {
           Buffer.add_char(result, c);
           line_start := false;
           switch (quote^) {
-          | Some('#') =>
-            if (Char.equal(c, '#')) {
-              quote := None;
-            }
           | Some(q) =>
-            if (escaped^) {
-              escaped := false;
-            } else if (Char.equal(c, '\\')) {
-              escaped := true;
-            } else if (Char.equal(c, q)) {
+            if (Char.equal(c, q)) {
               quote := None;
             }
           | None =>
@@ -361,17 +348,21 @@ let non_name_chars = operator_chars ++ excluded_chars;
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
  * containing byte 0xA0. */
+/* A name, or a number with a `.` in it. The number starts with a digit, as
+ * Menhir's does: `_.a` is a projection from `_`, not one token. */
 let is_potential_operand =
   unicode_match(
     unicode_regexp(
       "^([^"
       ++ non_name_chars
-      ++ "]+)$|^([0-9_]+\\.(?:[^"
+      ++ "]+)$|^([0-9][0-9_]*\\.(?:[^"
       ++ non_name_chars
       ++ {|\^\$]|\.)*)$|},
     ),
   );
 
+/* Operator-shaped. Molding takes any such run for an operator, known or not;
+ * which runs are one token when typed is Form.is_potential_token. */
 let is_potential_operator =
   /* Multiline operators not supported */
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ "]+$"));
@@ -381,27 +372,8 @@ let is_potential_operator =
 let begins_with_potential_operator =
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ {|\^]+|}));
 
-let is_potential_token = t =>
-  if (match(regexp("^>"), t)) {
-    /* This case is necessary due to the ambiguity between operators
-     * beginning with `>` and `>` as closing delimiter for type ap;.
-     * e.g. `map@<a>==1 has an ambiguous lex otherwise*/
-    String.equal(t, ">")
-    || String.equal(t, ">=")
-    || String.equal(t, ">.")
-    || String.equal(t, ">=.");
-  } else {
-    String.equal(t, "()")
-    || String.equal(t, "[]")
-    || String.equal(t, "{}")
-    || String.equal(t, "¿")  /* implicit-hole marker; see Haz3lcore.MarkerParse */
-    || String.equal(t, "⧖")  /* operator-hole marker; see concave_hole_marker */
-    || is_potential_operand(t)
-    || is_potential_operator(t)
-    || is_string(t)
-    || is_comment(t)
-    || is_quoted_label(t);
-  };
+/* Whether a string can be one token is decided by Form.is_potential_token,
+ * since where a run of operator characters splits depends on the forms. */
 
 let int_regexp = regexp("^-?\\d+[0-9_]*$");
 let is_float = match(regexp("^-?[0-9]*\\.?[0-9]*((e|E)-?[0-9]*)?$"));
@@ -574,6 +546,9 @@ let bracket_pairs: list((t, t, list(t))) = [
 let is_opening_bracket = (t: t): bool =>
   List.exists(~f=((op, _, _)) => equal(op, t), bracket_pairs);
 
+let is_closing_bracket = (t: t): bool =>
+  List.exists(~f=((_, cl, _)) => equal(cl, t), bracket_pairs);
+
 let label_of_opening_bracket = (t: t): option(list(t)) =>
   List.find(~f=((op, _, _)) => equal(op, t), bracket_pairs)
   |> Option.map(~f=((_, _, lbl)) => lbl);
@@ -613,7 +588,7 @@ let is_implicit_hole_marker = t => String.equal(t, implicit_hole_marker);
  * OPERATOR hole (`1 <grout> 2`) that no operand marker can spell --
  * printing both shapes as `¿` made persisted text ambiguous AND
  * unparseable by the fast path (`1 ¿ 2` lexes as three operands),
- * dropping every reload of such a document into the quadratic
+ * dropping every reload of such a document into the slower
  * recovering parser. Same atomic-token character requirements as the
  * ¿ marker above. */
 let concave_hole_marker = "\xe2\xa7\x96"; /* ⧖ U+29D6 WHITE HOURGLASS */

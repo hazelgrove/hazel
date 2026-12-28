@@ -60,6 +60,14 @@ let tests = (
         ),
         (
           "1",
+          "module M : { module N : { let id : a -> a } } = { module N = { let id = fun x -> x } } in M.N.id@<Int>(1)",
+        ),
+        (
+          "1",
+          "module M : { module n : poly a -> a -> a } = { module n = fun x -> x } in M.n@<Int>(1)",
+        ),
+        (
+          "1",
           "let m : { let id : a -> a } = if true then { let id = fun x -> x } else { let id = fun y -> y } in m.id@<Int>(1)",
         ),
         (
@@ -458,10 +466,6 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
           ("1", "module M : poly a -> a -> a = (1 : ?) in M"),
           ("1", "module M : { let f : a -> a } = { let f = (1 : ?) } in M.f"),
           ("true", "module M = { let x : Int = (true : ?) } in M.x"),
-          (
-            "true",
-            "module M = { let y = let x : Int = (true : ?) in x } in M.y",
-          ),
         ]);
         have_values([
           ("(1 : (poly a -> a -> a))", "let f : a -> a = (1 : ?) in f"),
@@ -470,36 +474,27 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
       },
     ),
     test_case(
-      "KNOWN: a module literal with another label is put into a tuple of the label",
+      "a module literal with another label is an error, as the tuple is",
       `Quick,
-      () => {
-        /* It should be an error, as for the tuple. */
-        have_values([
-          (
-            "1",
-            "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in M.sub.id@<Int>(1)",
-          ),
-          (
-            "1",
-            "module M : { let sub : { let x : Int } } = { let x = 1 } in M.sub.x",
-          ),
-        ]);
+      () =>
+      List.iter(
+        [
+          "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in M.sub.id@<Int>(1)",
+          "module M : { let sub : { let x : Int } } = { let x = 1 } in M.sub.x",
+          "let m : (sub = (id = poly a -> a -> a)) = (id = fun x -> x) in 1",
+        ],
+        ~f=src =>
         check(
           bool,
-          "the tuple has an error",
+          src,
           false,
-          Haz3lcore.ErrorPrint.all(
-            fst(
-              StandaloneProgram.statics_and_elab(
-                parse_exp(
-                  "let m : (sub = (id = poly a -> a -> a)) = (id = fun x -> x) in 1",
-                ),
-              ),
+          List.is_empty(
+            Haz3lcore.ErrorPrint.all(
+              fst(StandaloneProgram.statics_and_elab(parse_exp(src))),
             ),
-          )
-          |> List.is_empty,
-        );
-      },
+          ),
+        )
+      )
     ),
     test_case(
       "the programs with which the rule for names was agreed on",

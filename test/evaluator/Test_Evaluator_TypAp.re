@@ -128,6 +128,26 @@ let tests = (
     )
   )
   @ [
+    test_case(
+      "a type-only hole keeps its inner binder through alias expansion",
+      `Quick,
+      () => {
+        let src = "type F(b) = poly a -> (b, (a, a Int)) in let g = typfun a -> fun (x : F(a)) -> x in g";
+        /* Ignore the extra grouping the printer can put around a hole. */
+        let compact =
+          String.filter(~f=c =>
+            !Char.is_whitespace(c) && !String.mem("()", c)
+          );
+        check(
+          string,
+          "the a in a Int refers to the inner binder in both ascriptions",
+          compact(
+            "typfun a -> fun (x:(poly a1 -> (a, (a1, a1 Int)))):(poly a1 -> (a, (a1, a1 Int))) -> x",
+          ),
+          compact(printed_with_ascriptions(parse_and_evaluate(src))),
+        );
+      },
+    ),
     /* A deferred type argument, `Result(String, _)`: the constructors
        instantiate at the arguments supplied later, and evaluation sees
        the same type as the full application. */
@@ -567,7 +587,6 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
       },
     ),
     /* Test_Statics_Polymorphism pins the type this result has to agree with. */
-    /* The binder is numbered by statics since `y` is in scope (Typ.unshadow). */
     test_case(
       "typfun binder shadows a type alias, so the body keeps `y` (#1717)",
       `Quick,
@@ -576,11 +595,8 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         "type y = Int in typfun y -> (? : y)",
         Language.IdTagged.FreshGrammar.(
           Exp.typ_fun(
-            Language.TPat.rename(TyVar_Util.renamed("y", 1), TPat.var("y")),
-            Exp.asc(
-              Exp.empty_hole(),
-              Language.Typ.temp(Var(TyVar_Util.renamed("y", 1))),
-            ),
+            TPat.var("y"),
+            Exp.asc(Exp.empty_hole(), Typ.var("y")),
             None,
           )
         ),
@@ -653,12 +669,11 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         );
       },
     ),
-    /* Both aliases are bound outside the result, so each prints as written.
-       Printed apart by number, the second `T`, Bool, was `T1`: the name of
-       the String alias. That the two print alike is
-       https://github.com/hazelgrove/hazel/issues/2971 */
+    /* Elaboration erases the aliases, so a result that named them could not
+       tell the two `T`s apart, nor `T1` from a renamed `T`
+       (https://github.com/hazelgrove/hazel/issues/2971). */
     test_case(
-      "a result prints a type bound outside it as written, not as another name the program binds",
+      "a result's functions name types, not the program's aliases for them",
       `Quick,
       () => {
         let printed =
@@ -672,12 +687,10 @@ let g = fun (y : T) -> y in
 (f, g)|},
             ),
           );
-        check(
-          bool,
-          printed,
-          false,
-          String.is_substring(printed, ~substring="T1"),
-        );
+        let names = substring => String.is_substring(printed, ~substring);
+        check(bool, printed ++ " names T", false, names("T"));
+        check(bool, printed ++ " names Int", true, names("Int"));
+        check(bool, printed ++ " names Bool", true, names("Bool"));
       },
     ),
     /* A constructor has the type it is cast to from there on. */
@@ -886,7 +899,7 @@ let g = fun (y : T) -> y in
              `typfun`, which is not shown. */
           (
             "(Some : poly a -> Bool -> Option(Int))",
-            "Some:Int -> (None + Some(Int)):Bool -> (None + Some(Int)):Bool -> (None + Some(Int))",
+            "Some:Int -> (None + Some(Int)):Bool -> (None + Some(Int))",
           ),
           (
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",
@@ -902,11 +915,11 @@ let g = fun (y : T) -> y in
             "Cons",
           ),
           /* This one takes no argument, and has no cast of its own. */
-          ("type T = + N in fun x -> (N : T)", "fun x:(?) -> (N : (+ N))"),
+          ("type T = + N in fun x -> (N : T)", "fun x:? -> (N : (+ N))"),
           /* A function that is written is no constructor. */
           (
             "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
-            "fun (x:((Int))):(Int) -> (C(x))",
+            "fun (x:Int):Int -> (C(x))",
           ),
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
@@ -991,7 +1004,7 @@ let g = fun (y : T) -> y in
         [
           (
             "type F(a) = a -> F(a) in let h : ? = string_of_int in let g : F(Int) = h in g(1)",
-            "\"1\" : (rec F -> (abs a -> a -> F(a)))(Int)",
+            "\"1\" : (rec F -> abs a -> a -> F(a))(Int)",
           ),
           (
             "type F = Int -> [F] in let mk = fun (x : Int, y : Int) -> [] in let h : ? = mk(1, _) in let g : F = h in g(2)",
@@ -999,7 +1012,7 @@ let g = fun (y : T) -> y in
           ),
           (
             "type F(a) = a -> [F(a)] in let mk = fun (x : Int, y : ?) -> [y] in let h : ? = mk(1, _) in let g : F(Int) = h in g(2)",
-            "[2 : (rec F -> (abs a -> a -> [F(a)]))(Int)]",
+            "[2 : (rec F -> abs a -> a -> [F(a)])(Int)]",
           ),
         ],
         ~f=((src, value)) => {
@@ -1047,7 +1060,7 @@ let g = fun (y : T) -> y in
           ),
           (
             "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g",
-            "typfun b1, b -> (fun x : (?) -> x) : ? -> (b1, b) : ? -> (b1, b)",
+            "typfun b, b1 -> (fun x : ? -> x) : ? -> (b, b1)",
           ),
         ],
         ~f=((src, value)) => {

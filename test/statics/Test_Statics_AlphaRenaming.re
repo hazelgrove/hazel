@@ -17,7 +17,11 @@ open Test_Statics_Prelude;
    when it defines a function, as statics reads it.
 
    Not generated: modules, which modules-ii rewrites, sums and
-   constructors, and patterns other than names. */
+   constructors, and patterns other than names.
+
+   Not drawn from `Programs`, which has no two names for a binder and no
+   unbound type name: it does not show one that a later binding captures
+   (#2478). */
 
 type side =
   | Left

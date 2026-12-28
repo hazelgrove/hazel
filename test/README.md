@@ -7,6 +7,39 @@ This directory contains the test suite for the Hazel project.
 - **Test Framework:** [Alcotest](https://github.com/mirage/alcotest)
 - **Execution:** Tests are run via `make` commands or the `run_tests` script.
 
+## Random Programs and Edits
+
+A property-based law about programs that run draws them from `Programs.re`: well
+typed programs that end, with options for what a law must leave out or wants
+besides, and smaller ones when it fails. `ProgramEdits.re` edits any program as
+a person does, ids kept, and puts probes on it. If a law misses a fault as no
+program or edit has the shape, add the shape there: every law gains it.
+`QCheck_Util.arb_exp` draws expressions of all forms, most of them ill typed.
+
+The specialized generators keep inputs or relationships that these laws need.
+
+- `Test_RoundtripFuzz` draws editing actions on segments. `ProgramEdits` works
+  on terms.
+- `Test_ImplicitQuantificationLaws` shares `Quantified` with `Programs`.
+  Its laws need the explicit and implicit forms of a definition.
+- `Test_LabelSoundness` draws related programs with labels or types changed.
+  `Test_LabeledLiteral` knows which labels a literal should be refused for
+  in expression and pattern positions.
+- `Test_Evaluator_ListTypes` hides parts of element types with `?`.
+  `Test_Evaluator_Casts` draws chains of casts through `?` and values that
+  fit or fail them, using `Test_Statics_TypeEquality`.
+- `Test_Stepper_TypeNames` forces type variables and aliases to compete
+  for the names `a` and `b`. `TypeScopes` tracks what a type name refers to,
+  including in propositions. `Test_Statics_AlphaRenaming` draws paired
+  renamings and free type names at risk of capture.
+- `Test_Statics_Let` draws recursive groups and partly annotated labeled
+  programs, including ill-typed ones, to compare passes of the checker.
+  `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
+- `Test_Statics_ElabTypes` reads the type from the elaborated term for an
+  exact comparison. The general elaboration law checks consistency.
+- `Test_Statics_Binders` draws one binder with several types, and compares the
+  plain `let`, the recursive one and the `fix` that it makes.
+
 ## How to Run Tests
 
 ### 1. Using Make
@@ -59,8 +92,9 @@ when you need to filter tests by group or number:
 ### 3. Running in Parallel
 
 The full and quick suites are split between Node.js processes, each running
-every Nth test case. Only a summary and the logs of failing shards are printed;
-each run keeps all its logs in a directory under `_build/haz3ltest-shards/`.
+every Nth test case. Only a summary, the logs of failing shards and the names of
+all failed tests are printed; each run keeps all its logs in a directory under
+`_build/haz3ltest-shards/`.
 Alcotest numbers the cases of each shard separately, so to rerun a failure use
 the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
 `QCHECK_LONG`, `QCHECK_LONG_FACTOR` and `QCHECK_COUNT` in effect. With
@@ -128,6 +162,8 @@ Other useful QCheck env vars:
   `run_node.sh` sets it to 42 if it is unset, so local runs and CI's Full tests
   draw the same cases every time. Each process prints the seed when it starts.
 - `QCHECK_VERBOSE=1` — print each generated case.
+- `HAZEL_LAW_PART=i/n` — check only this part of a slow law's cases
+  (`QuickAndSlow.law`), so that `n` processes share what one would check.
 
 When the suite is split, both are printed to the shards' logs (see above), of
 which only failing ones are shown.
@@ -159,7 +195,7 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
-- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
+- **`test/dune`** defines the library of all test modules (`hazelTests`), the test executable `haz3ltest.re`, which lists its suites, two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
 - **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
@@ -180,17 +216,56 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   `@test-quick` use `ocamldep -modules` to check for unreachable tests. Run the check and its
   regression tests alone with `dune build @test/test-linkage`.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
-- Tag a test `` `Slow `` if it is heavy next to the rest of the quick set:
-  about half a second on CI, where the `` `Quick `` tests (CI's Fast checks)
-  should stay under a minute in all. Your own machine can be twice as fast or
-  slow, so compare with other tests rather than the clock. Full tests run
-  everything.
+- A `` `Quick `` test takes at most `SLOW_TEST_S` seconds of processor time on CI
+  (`bench/test_times.py`, whose check **Test times** names the new and the slower
+  ones clearly over it, by half as much again). If yours takes more, look for the cause first: it may wait for
+  something to load or be built again, type a text key by key, or take a longer
+  program than its point needs. What is slow for a reason is `` `Slow ``, which only
+  Full tests run, and a property runs on as many cases as fit in the quick tests and
+  on all of them in the full ones (`QuickAndSlow.law`).
 - Read a long or a random program with `AtOnce.exp`, unless the test is about
   typing it. `Parser.to_term` types it one character after another, which is
-  quadratic, and often most of a test's time.
+  slow, and often most of a test's time.
 - `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
-  all in the slow one.
+  all in the slow one, which can also draw cases of its own (`~slow_cases`).
+  The full run ends with a line for each law showing how many cases it tried
+  and how many reached what the law is about (its `aims`). Look at it when
+  you change a generator.
+- A check that a shared helper makes on the programs of many tests adds up over
+  the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
+  `ProgramEntries.check_in_full_run` does.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
+- `Test_TypingOrder.re` compares edits, changed words and out-of-order entry with
+  reading the same text whole, from left to right. There are two laws:
+  - A finished text is one program, whatever edits led there: its tokens, forms,
+    sorts, holes and term are those of the text. This has no exceptions. A text is
+    finished if every form has its delimiters, every delimiter its form, and any
+    two operands an operator between them, which a word is not: `a t b` is
+    unfinished.
+  - An unfinished program has *hysteresis*: what it is can depend on how it was
+    typed, as complete forms keep their delimiters until the text is finished. So
+    in `cas x | a => b end` the `=>` stays with its `|`, for the `e` to come back.
+    The other tokens are those of the text, and any edit that finishes the text
+    gives the program of the first law. The full run prints how often a form kept
+    its delimiters; `kept_partners` has examples.
+
+  What is folded counts as one operand, whose text joins nothing beside it.
+- `Test_TypingJudge.re` edits random programs in several steps (also cuts, wraps,
+  replaced selections and undo) and compares each finished text with what Menhir
+  reads. It also checks ids, values, and that accepting what completion offers
+  leaves the program that ran. `wrong_offers` and the examples beside it name the
+  faults it still lets by: strike one when its example fails.
+- A walk that loses text in `Test_RoundtripFuzz.re` must be one of its
+  `known_losses`, which have examples too.
+- Full tests use one fixed seed. `extended-tests.yml` runs the suite every night
+  on four new seeds, which it prints. Turn a failure it finds into an example.
+
+Known limits of probe and delimiter editing include these cases.
+
+- A file containing `-^^probe(1 + 2)` reads as `-1 + 2`. Saving the grouped sum writes `-^^probe((1 + 2))`.
+- Typing `let x = ^^probe(a)in x` extends the word to `ain`. Incomplete files such as `let x = ^^probe(1 + 2)in (x, )` can likewise join `2in` in the typing parser. Removing a probe before saving can expose the same boundary.
+- Assistant updates reuse unchanged pieces with their existing probes. Updating `a` to `^^probe(a)` can therefore leave it unprobed.
+- Deleting `)` in `^^probe(1 + 2) * 3` can leave an invocation that reloads as plain code.
 
 ## Performance Budgets
 
@@ -216,6 +291,9 @@ It also holds the editor to no nodes, and no new statics, for a caret move and
 for a key pressed while statics waits, at 100 and at 400 bindings, with and
 without `probe_all`: work at every key that nothing needs.
 
+The editor budgets also bound tiles remolded per key independently of
+surrounding code size and pieces searched linearly in unfinished forms.
+
 Each budget is a ratchet, and the failure message says which way it tripped:
 
 - **Over budget** means a performance regression. Find it, or, if the extra
@@ -231,7 +309,8 @@ changes separately (e.g. `hazel bench-eval` before and after).
 
 The budgets and the scaling check (`bench/scaling/`) are the performance tests:
 they count work, block merges, and run with `make test-perf`, not with the quick
-or the full suite. [docs/performance.md](../docs/performance.md) has the table of
+or the full suite. So does the check that evaluating again after an edit gives
+no stale result, on every program in `hazel-programs`. [docs/performance.md](../docs/performance.md) has the table of
 what each kind of performance test is for, how long it takes, how to run it and
 how to accept a deliberate change, including the advisory **Performance report**.
 

@@ -6,6 +6,7 @@ type t = {
   def: Typ.t,
   kind: TypKind.t,
   meaning: Typ.alias_def,
+  needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   typ: Typ.t,
 };
 
@@ -29,12 +30,59 @@ let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
     decl.params,
   );
 
+/* Reduce just far enough to know the shape of the definition, while its
+   name is still abstract. Only a demand for its own entries blocks it.
+   In particular, (a=A.b) already has a shape, while (a=A.b).a needs A.
+   A type function has the shape of its body: `type A = abs q -> A(q).b` is
+   `type A(q) = A(q).b`. */
+let needs_entries_of_itself = (ctx, name, body) => {
+  let operands = ref([]);
+  /* None means some field may depend on a variable. It tells us neither
+     which variable nor whether that field was selected. */
+  let on_variable = operand =>
+    Option.iter(operand, ~f=((x, ty, written)) =>
+      if (TyVar.equal(name, x)) {
+        operands := [(ty, written), ...operands^];
+      }
+    );
+  let rec go = (ctx, ty) => {
+    let ty = Typ.weak_head_normalize(~on_variable, ctx, ty);
+    switch (Typ.term_of(ty)) {
+    | Rec(params, body)
+    | TypAbs(params, body) =>
+      let (ctx, _, body) = Typ.under_binder(ctx, params, body);
+      go(ctx, body);
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Poly(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => ()
+    };
+  };
+  go(ctx, body);
+  operands^;
+};
+
 let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
   TPat.head_of(tpat)
   |> Option.map(~f=((written, head, params)) => {
        /* The definition may refer to the alias itself and to the head's
-          parameters. Both bind through Typ.bind_tvar, so that names shadowing
-          outer ones are renamed apart before the definition is resolved. */
+          parameters. Both are bound before the definition is resolved, so
+          that it names them, and not outer types of their names. */
        let (ctx_self, name, binder) =
          Typ.bind_tvar(
            ctx,
@@ -48,7 +96,8 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            params,
            ~init=(ctx_self, []),
            ~f=((ctx, acc), p) => {
-             let (ctx, p) = Typ.bind_tpat_abstract(~skip_base=true, ctx, p);
+             let (ctx, p) =
+               Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, p);
              (ctx, [p, ...acc]);
            },
          );
@@ -77,10 +126,13 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          );
        let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
-       let typ =
+       let (typ, needs_entries_of_itself) =
          switch (meaning) {
-         | Plain => typ_fun
-         | Recursive(typ_rec) => typ_rec
+         | Plain => (typ_fun, lazy([]))
+         | Recursive(typ_rec) => (
+             typ_rec,
+             lazy(needs_entries_of_itself(ctx_def, name, body)),
+           )
          };
        {
          written,
@@ -90,6 +142,7 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          def,
          kind,
          meaning,
+         needs_entries_of_itself,
          typ: Typ.unbound_to_unknown(ctx, typ),
        };
      });
@@ -166,6 +219,7 @@ let bind_sig_item = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
     | None => ctx
     }
   | SigLet(_)
+  | SigModule(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => ctx

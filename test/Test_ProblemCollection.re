@@ -173,6 +173,24 @@ let trailing_var_after_let = () => {
   check(bool, "has multihole error", true, has_multihole_error(problems));
 };
 
+/* A syntax error that is an item of a module is listed as what it is, and not
+   as a static error of a module expression, with or without the `;` before it */
+let syntax_error_as_module_item = ((src, wrong)) => {
+  let (_, problems) = from_string_exn(src);
+  check(int, src ++ ": static", 0, count_by_category(Static, problems));
+  check(
+    list(string),
+    src ++ ": syntax",
+    [wrong],
+    List.filter_map(problems, ~f=(p: ProblemCollection.problem) =>
+      switch (p.category, p.source) {
+      | (Syntax, FromInfo(ci)) => Some(Language.Info.cls_label(ci))
+      | (_, FromInfo(_) | Structural(_) | FromProjector(_)) => None
+      }
+    ),
+  );
+};
+
 /* ---------- Helpers for source/collection tests ---------- */
 
 let source_from_string = (s: string): ProblemCollection.editor_source => {
@@ -795,7 +813,7 @@ let parens_list_the_marked_term = () =>
 
 /* ---------- Mark.is_syntax_error ----------
 
-   Exp and Pat ask whether the highest-ranked mark is a bad token or a
+   Exp, Pat, Label, Sig and MPat ask whether the top mark is a bad token or a
    multihole, so a higher-ranked static mark or a TypParseFailure hides
    them. Typ asks whether any mark is a bad token or a type parse failure,
    and does not count IsMulti. Every other sort never reports one. */
@@ -815,7 +833,7 @@ let check_syntax_error =
     Mark.is_syntax_error(sort, marks),
   );
 
-let exp_pat_syntax_error = (sort: Language.Sort.t, ()) => {
+let highest_decides = (sort: Language.Sort.t, ()) => {
   check_syntax_error(sort, [], false);
   check_syntax_error(sort, [BadToken("?")], true);
   check_syntax_error(sort, [IsMulti], true);
@@ -855,12 +873,33 @@ let other_sorts_no_syntax_error = () =>
           [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
         ),
     List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
-    @ [Any, TPat, Rul, Mod, Sig, MPat],
+    @ [Any, TPat, Rul, Mod],
   );
 
 let is_syntax_error_cases = [
-  test_case("Exp: highest mark decides", `Quick, exp_pat_syntax_error(Exp)),
-  test_case("Pat: highest mark decides", `Quick, exp_pat_syntax_error(Pat)),
+  test_case("Syntax errors in modules and signatures", `Quick, () =>
+    List.iter(
+      ~f=syntax_error_as_module_item,
+      [
+        ("type S = { _ } in ()", "Invalid signature"),
+        ("{ let x = 1 1abc }", "Invalid expression"),
+        ("{ let x = 1 1 @@ 2 }", "Broken expression"),
+        ("{ let x = 1; 1 @@ 2 }", "Broken expression"),
+        ("{ let x = 1; 1 @@ 2; let y = 3 }", "Broken expression"),
+      ],
+    )
+  ),
+  test_case(
+    "A wildcard is valid syntax but cannot name a signature field",
+    `Quick,
+    () => {
+      let (_, problems) = from_string_exn("type S = { let _ : Int } in ()");
+      check(int, "static", 1, count_by_category(Static, problems));
+      check(int, "syntax", 0, count_by_category(Syntax, problems));
+    },
+  ),
+  test_case("Exp: highest mark decides", `Quick, highest_decides(Exp)),
+  test_case("Pat: highest mark decides", `Quick, highest_decides(Pat)),
   test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),
   test_case(
     "Other sorts never report a syntax error",
@@ -920,6 +959,22 @@ let collect_cases = [
     "Parentheses under an annotation do not repeat an error",
     `Quick,
     wrapped_error_listed_once({|let x : Int = ((((("s"))))) in x|}),
+  ),
+  test_case("A wrong name in a signature is listed once", `Quick, () =>
+    List.iter(
+      ~f=
+        p =>
+          wrapped_error_listed_once(
+            "type S = { let start : Int; let " ++ p ++ " } in 1",
+            (),
+          ),
+      [
+        "(even, odd) : Int",
+        "((even, odd)) : Int",
+        "((_) : Int) : Bool",
+        "^^fold((even, odd)) : Int",
+      ],
+    )
   ),
 ];
 
@@ -1103,6 +1158,8 @@ let test_active_row = () =>
       ("let p = (a=1, b=2) in p.z|", 1),
       ("let p = (a=1, b=2) in p|.z", 0),
       ("1 + true|", 1),
+      /* an error at a module's name */
+      ("type S = { let x : Int; module x| : Int } in 1", 1),
     ],
     ~f=((marked, expected)) => {
       let col = String.index_exn(marked, '|');

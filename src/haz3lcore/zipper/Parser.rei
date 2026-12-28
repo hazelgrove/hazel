@@ -4,9 +4,23 @@ let segment_cache: ref(option((string, Segment.t)));
 let prepare_clipboard: (ZipperBase.t, string) => string;
 let set_segment_cache: (option(Segment.t), string) => unit;
 let boundary_merges: (string, Zipper.t) => bool;
+/* Whether the last key ended an operand that the next key would go on with, so
+   that it is to be typed apart from it: a quote after a closed string opens the
+   next one. */
+let ended: (~last: string, Zipper.t) => bool;
+/* What the pastes below leave is not settled: see Settle. */
 let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+/* Type the text. It is settled, also before if `was` is given: the settled code
+   that `zipper_init` was made of. */
 let to_zipper:
-  (~root: Sort.t, ~zipper_init: Zipper.t=?, string) => option(Zipper.t);
+  (
+    ~root: Sort.t,
+    ~loading: bool=?,
+    ~was: Zipper.t=?,
+    ~zipper_init: Zipper.t=?,
+    string
+  ) =>
+  option(Zipper.t);
 /* The settled pieces at the left of a zipper that has just read a blank, which
    nothing read later depends on or changes, and the zipper without them. None
    if there are none. */
@@ -18,9 +32,20 @@ let split_settled:
 let to_pieces:
   (~min_segment_size: int=?, string, ~root: Sort.t) =>
   option(list(Segment.t));
-/* The segment of [to_zipper(string)], up to ids, computed piece by piece. */
+/* The segment of [to_zipper(string)], up to ids, computed piece by piece and
+   regrouted as a whole: that can move a hole at the very end. */
 let to_segment:
   (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
+
+/* Only the assistant's fallback is limited. Tests can set a smaller
+   limit and observe work at the boundaries of actual typing steps. */
+let recovery_limit: int;
+type read_error =
+  | Budget_exceeded
+  | Typing_failed;
+let recover:
+  (~limit: int=?, ~observe: int => unit=?, string, ~root: Sort.t) =>
+  Core.result((Segment.t, Refractors.RefractorList.t), read_error);
 let fast_paste:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
 let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;

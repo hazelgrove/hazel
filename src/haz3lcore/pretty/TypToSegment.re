@@ -2,6 +2,7 @@ open Language;
 
 type t = {
   typ: Typ.t,
+  written: Typ.t,
   settings: ExpToSegment.Settings.t,
 };
 
@@ -22,9 +23,21 @@ let prepare =
     | Some(_)
     | None => Typ.as_displayed(typ)
     };
-  let (typ, _) =
+  let typ =
     (as_shown ? Typ.as_shown(shown) : shown)
-    |> Typ.forget_tokens
+    |> Typ.cut_to_show
+    |> Typ.forget_tokens;
+  let written =
+    settings.hide_fixpoints
+      ? Typ.map_term(
+          ~f_exp=
+            (continue, e) =>
+              ExpToSegment.hide_matching_fixpoint(continue(e)),
+          typ,
+        )
+      : typ;
+  let (typ, _) =
+    written
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,
@@ -34,14 +47,15 @@ let prepare =
     |> Typ.uniquify_ids;
   {
     typ,
+    written,
     settings,
   };
 };
 
-let to_segment = ({ typ, settings }) =>
+let to_segment = ({ typ, written, settings }) =>
   ExpToSegment.typ_to_pretty(~settings, typ)
   |> PrettySegment.select
-  |> ExpToSegment.strip_if_incomplete(Typ(typ))
+  |> ExpToSegment.finish(~settings, ~written=Typ(written), Typ(typ))
   |> ExpToSegment.uniquify_repeated_tiles;
 
 let diff_ids = (~ctx=?, ~against: t, t: t) =>
@@ -56,6 +70,21 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
         (cont, ty) => {
           if (List.length(ty.annotation.ids) < PadIds.necessary_ids(ty)) {
             ok := false;
+          };
+          /* map_term visits the name as a Var. The application tile
+             needs its own id on the variant, beside the name's. */
+          switch (ty.term) {
+          | Sum(variants) =>
+            List.iter(
+              ~f=
+                fun
+                | ConstructorMap.Variant(_, { ids: [], _ }, _)
+                | Variant(_, { ids: [_], _ }, Some(_)) => ok := false
+                | Variant(_, _, _)
+                | BadEntry(_) => (),
+              variants,
+            )
+          | _ => ()
           };
           cont(ty);
         },

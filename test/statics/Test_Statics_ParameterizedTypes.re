@@ -3,7 +3,7 @@ open Alcotest;
 open Language;
 
 let parse_menhir_exp = (src: string): TermBase.Exp.t =>
-  MenhirParser.Interface.parse_program(src)
+  Haz3lcore.FastParse.parse_program(src)
   |> MenhirParser.Conversion.Exp.of_menhir_ast
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.mk_internal([Id.mk()]));
 
@@ -565,7 +565,12 @@ let x : Either(Int) = A(3) in x
              );
         };
         let checks = src =>
-          check(int, src, 0, List.length(static_errors(src)));
+          check(
+            int,
+            src,
+            0,
+            List.length(errors(statics_unchecked(parse_menhir_exp(src)))),
+          );
         checks(program(~params="", ~args="", ~at=""));
         checks(program(~params="(k)", ~args="(k)", ~at="(Int)"));
       },
@@ -1349,7 +1354,10 @@ A
           if (Option.is_none(alias_ty^)) {
             switch (info) {
             | Info.InfoExp({ ctx, _ }) =>
-              switch (Ctx.lookup_tvar(ctx, TyVar.of_written("MyEither"))) {
+              switch (
+                Ctx.lookup_in_term(ctx, TyVar.of_written("MyEither"))
+                |> Option.bind(~f=Ctx.lookup_tvar(ctx))
+              ) {
               | Some(Singleton(t)) => alias_ty := Some(t)
               | Some(Abstract | Called(_))
               | None => ()
@@ -1681,7 +1689,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_closed_elab(
           "single-arg Option(MyInt)",
@@ -1823,7 +1839,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_ok_and_restatics(
           "Flip(Int, Bool) with L(true)",
@@ -1946,7 +1970,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_pat_elab(
           "unannotated Option match",

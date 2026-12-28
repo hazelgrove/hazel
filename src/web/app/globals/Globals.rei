@@ -13,7 +13,21 @@ module VisibleRows: {
       unit
     ) =>
     t;
-  let changed: (option(t), t) => bool;
+  let measure: (~font_metrics: FontMetrics.t) => option(t);
+  let filter: (option(t), list('a), 'a => (int, int)) => list('a);
+  let changed: (option(t), option(t)) => bool;
+};
+/* What only the open page knows, and the store does not: kept whole when the
+   page's state is replaced (Page.Model.keep_environment), so a field added
+   here is kept too. */
+module Live: {
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type t = {
+    font_metrics: FontMetrics.t,
+    meta_down: bool,
+    visible_rows: option(VisibleRows.t),
+    settings_filter: string,
+  };
 };
 module Action: {
   [@deriving (show({ with_path: false }), yojson, sexp)]
@@ -40,7 +54,7 @@ module Action: {
     | Log(log)
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
-    | UpdateVisibleRows(VisibleRows.t)
+    | UpdateVisibleRows(option(VisibleRows.t))
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException
@@ -51,25 +65,14 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     settings: Settings.t,
-    font_metrics: FontMetrics.t,
-    meta_down: bool,
-    visible_rows: option(VisibleRows.t),
-    settings_filter: string,
+    live: Live.t,
     color_highlights: option(ColorSteps.colorMap),
     inject_global: Action.t => Ui_effect.t(unit),
-    get_log_and: (string => unit) => unit,
     get_log_count: (int => unit) => unit,
-    export_all:
-      (
-        ~settings: Language.CoreSettings.t,
-        ~instructor_mode: bool,
-        ~log: string
-      ) =>
-      Yojson.Safe.t,
+    export_submission: (~filename: string) => unit,
     export_persistent: unit => unit,
   };
-  let init:
-    (~settings: Settings.Model.t=?, ~font_metrics: FontMetrics.t=?, unit) => t;
+  let init: (~settings: Settings.Model.t=?, unit) => t;
   let load: unit => t;
   let save: t => unit;
 };
