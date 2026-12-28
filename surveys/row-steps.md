@@ -119,3 +119,11 @@ All 46 quick ReadBack, display and flat-print tests passed at 42. At 13577 only 
 The guest forms, quoted pieces, laws and remaining examples are present. Five negative examples become positive checks, including `typfun t (let A = 1 in 2)`. The blanket type-name exclusion is gone.
 
 At 42 all 125 ReadBack and IncompleteLayout tests passed. At 12903 all 53 invalid-input tests passed. The invalid-input law tried 200 inputs at each seed.
+
+## #2902 on #2901 · row-middle 5f1aeb7563
+
+The round itself relaxes the parser laws. For example, in `x. <<1 ? `DivideByZero`>>` the field loses its error mark before comparison (test/Test_Menhir.re:302–325). At 225–300 and 335–368 a Menhir Failure can pass if the print reads after replacing invalid tokens and tests inside hints with holes. That checks the simplified program, without isolating the cause of refusal. The two independent 1,000-case laws at #2901 test/Test_Menhir.re:197,245 become four checks on the same 25 quick or 1,000 full programs at 444–487. Printed core equality replaces the separate normalized AST comparison. The editor must read every print back.
+
+I found no lost repair, example or law from 9a722532e3. The general generator keeps #2901’s depth bounds. A separate rare draw supplies eight tenths of quick cases and one tenth of full cases with full-run coverage targets. #2898 already encloses literal fields. The combined prefix rule keeps #2900’s negatives, including `(x.a !!! -1)(y)` (test/Test_ExpToSegment.re:4591–4623). Menhir already declines the comma after `in`. The conversion checks for `f(_)` and `a ... b` now compare the terms, and indicated tuples retain their indication. No competing rule or reversal found.
+
+At 42 all 453 selected tests passed. At 12902 the printed-term suite passed, with 18 of 1,000 prints left to the editor.
