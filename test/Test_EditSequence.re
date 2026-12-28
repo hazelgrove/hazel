@@ -530,4 +530,59 @@ let no_rules =
     },
   );
 
-let tests = ("Edit Sequence", [no_rules, ...law]);
+let across_forms =
+  Alcotest.test_case(
+    "edit across delimiters and inside a module",
+    `Quick,
+    () => {
+      let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
+      let paste = text => Edit(Paste(text));
+      let play = keys =>
+        run(~attempt=_ => (), ~observe=(_, _, _, _) => (), keys);
+      play([
+        paste("let m = {\n  let a = 1;\n\n} in m"),
+        click(Util.Point.mk(~row=2, ~col=0)),
+        ...type_keys("case a |"),
+      ]);
+      play([paste("type t = Int in "), select(13, 16), paste("")]);
+      play([
+        paste("xe y"),
+        select(0, 1),
+        Edit(Insert("(")),
+        select(0, 5),
+        Edit(Insert("(")),
+      ]);
+      play([
+        paste("x y"),
+        select(1, 2),
+        Edit(Copy),
+        select(2, 3),
+        PasteClipboard,
+        click(at(0)),
+        PasteClipboard,
+      ]);
+      List.iter(
+        [
+          ("let x = 1 in 2", 2, 3),
+          ("type t = Int in 1", 0, 1),
+          ("if a then b else c", 6, 8),
+          ("let x = 1 in 2", 10, 11),
+          ("let x = 1 in f((?)", 8, 16),
+        ],
+        ~f=((s, a, b)) =>
+        List.iter(["(", "[", "{"], ~f=c =>
+          play([
+            paste(s),
+            select(a, b),
+            Edit(Insert(c)),
+            Edit(Unselect),
+            Edit(Insert("a")),
+            Undo,
+            Undo,
+          ])
+        )
+      );
+    },
+  );
+
+let tests = ("Edit Sequence", [no_rules, across_forms, ...law]);
