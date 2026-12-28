@@ -101,7 +101,8 @@ let edited_slider_model = () => {
   );
   let elsewhere =
     Test_Evaluator_Incremental.replace_int_lit(~from=777, ~to_=778, exp);
-  let (result, _, incr) = Test_Evaluator_Incremental.eval_incr(~prev, elsewhere);
+  let (result, _, incr) =
+    Test_Evaluator_Incremental.eval_incr(~prev, elsewhere);
   check(dhexp_typ, "edit elsewhere", parse_exp("(13, 778)"), result);
   let r_rhs = Test_Evaluator_Incremental.nth_top_level_rhs(1, elsewhere);
   check(
@@ -123,7 +124,11 @@ let tests = (
       `Quick,
       changed_expansion,
     ),
-    test_case("Moving a slider vs editing elsewhere", `Quick, edited_slider_model),
+    test_case(
+      "Moving a slider vs editing elsewhere",
+      `Quick,
+      edited_slider_model,
+    ),
     test_case("A probe on a livelit shows its value", `Quick, probed),
     test_case("Ensure evaluation of livelit is as expected", `Quick, () => {
       List.iter(
