@@ -929,20 +929,25 @@ module Counts = {
   let forward = aim("forward steps");
   let changed = aim("forward term changes");
   let probes = aim("forward probe changes");
-  let kept = aim(~minimum=1, "forward term changes keeping an info");
+  let kept =
+    aim(~minimum=1, "forward term changes keeping an expression analysis");
   let all = [compared, forward, changed, probes, kept];
 
-  /* A lower bound. Moving a definition may copy every info to give it
-     a new context, even when the analysis was kept. */
+  /* The analysis survives a new location or context even when the
+     surrounding info needs replacing. Only count expression analyses. */
   let transition = (a: CachedStatics.t, b: CachedStatics.t) => {
     reach(forward);
-    if (!Id.Map.equal(Unit.equal, a.probe_ids, b.probe_ids)) {
+    if (!Bool.equal(a.probe_all, b.probe_all)
+        || !Id.Map.equal(Unit.equal, a.probe_ids, b.probe_ids)) {
       reach(probes);
     };
     if (!exact_term(a.term, b.term)) {
       reach(changed);
       if (Id.Map.existsi(a.info_map, ~f=(~key, ~data) =>
-            Option.exists(Id.Map.find(b.info_map, key), ~f=phys_equal(data))
+            switch (data: Info.t, Statics.Map.lookup_exp(key, b.info_map)) {
+            | (InfoExp(e), Some(f)) => phys_equal(e.program, f.program)
+            | _ => false
+            }
           )) {
         reach(kept);
       };
@@ -1048,19 +1053,31 @@ let scopes = (~short) => {
   );
 };
 
-let checked_term = (previous, term) => {
+/* For edits to the term itself, take the probe requests from the
+   input too. No syntax conversion lies between these versions. */
+let checked_term = (~probes=Test_Evaluator_Prelude.no_probes, previous, term) => {
+  let settings = {
+    ...settings,
+    probe_all: probes.all,
+  };
+  let probe_ids = Test_Evaluator_Prelude.probe_ids(probes);
   let st =
     CachedStatics.init_from_term(
       ~previous,
       ~settings,
+      ~probe_ids,
       ~is_dynamic_term=false,
       term,
     );
   IncrementalCheck.require(
+    "checked the given term",
+    exact_term(term, st.term),
+  );
+  IncrementalCheck.require(
     "kept a walk for the next edit",
     Option.is_some(st.definitions),
   );
-  compare_walk(~previous, ~probe_ids=Id.Map.empty, st);
+  compare_walk(~settings, ~previous, ~probe_ids, st);
   st;
 };
 
@@ -1091,6 +1108,95 @@ let context_law =
     "an independent definition survives changing scope with the whole answer intact",
     scopes(~short=true),
     keeps_independent,
+  );
+
+/* Exercise the edits used to test incremental evaluation, including
+   replacing type arguments, breaking signatures and editing quotations.
+   The arbitrary expressions include rule fragments in holes. The
+   grammar has two levels here, as in Test_Exp. Each further level
+   builds a whole tree of generators before the first draw. */
+let program_edits = {
+  open QCheck;
+  let programs =
+    oneof([
+      Programs.arb(Programs.running),
+      Programs.arb({
+        ...Programs.running,
+        shadows: true,
+        stuck: true,
+      }),
+      QCheck_Util.arb_exp_full(~size=12, ~fuel=3, ~loose_rules=true, ()),
+      QCheck_Util.arb_program(),
+      QCheck_Util.arb_program(~root=Mod, ()),
+      make(
+        Gen.map(Programs.parse, QCheck_Util.gen_shadowing(~quick=false)),
+      ),
+    ]);
+  triple(
+    programs,
+    list_size(
+      Gen.int_range(1, 3),
+      make(~print=ProgramEdits.show, ProgramEdits.gen),
+    ),
+    make(~print=ProgramEdits.show_probing, ProgramEdits.gen_probing),
+  )
+  |> set_print(((program, edits, probing)) =>
+       String.concat(
+         ~sep="\n",
+         [
+           Programs.show(program),
+           ProgramEdits.show_probing(probing),
+           ...List.map(edits, ~f=ProgramEdits.show),
+         ],
+       )
+     );
+};
+
+/* The initial term and every result must agree, including a request
+   with no applicable edit, which can still change probes. */
+let after_term_edits = ((program, edits, probing)) => {
+  let run = (previous, term) => {
+    let probes = ProgramEdits.probes_of(term, probing);
+    let next = checked_term(~probes, previous, term);
+    QuickAndSlow.reach(Counts.compared);
+    next;
+  };
+  let first = checked_term(CachedStatics.empty, program);
+  QuickAndSlow.reach(Counts.compared);
+  List.fold(
+    edits,
+    ~init=first,
+    ~f=(previous: CachedStatics.t, edit) => {
+      let next = run(previous, ProgramEdits.apply(edit, previous.term));
+      Counts.transition(previous, next);
+      next;
+    },
+  )
+  |> ignore;
+  true;
+};
+
+let quoted_edit = st => {
+  let program =
+    Programs.parse("let d = of_alfa_exp 1 end in let a = true in a");
+  let edit = ProgramEdits.Number(0, true);
+  IncrementalCheck.require(
+    "changed a number in a quotation",
+    Programs.has_quotation(program)
+    && !exact_term(program, ProgramEdits.apply(edit, program)),
+  );
+  (program, [edit], ProgramEdits.gen_probing(st));
+};
+
+let edit_law =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=200,
+    ~aims=Counts.all,
+    ~slow_cases=program_edits,
+    "each change of a term and its probes agrees with a fresh check",
+    QCheck.make(quoted_edit),
+    after_term_edits,
   );
 
 /* Prefer an edit to a type, including within a signature, then a
@@ -1375,19 +1481,11 @@ let probe = () => {
     [Some(p), Some(d), None],
     ~init=before,
     ~f=(previous, probe) => {
-      let probe_ids =
-        Option.value_map(probe, ~default=Id.Map.empty, ~f=id =>
-          Id.Map.singleton(id, ())
-        );
-      let after =
-        CachedStatics.init_from_term(
-          ~settings,
-          ~is_dynamic_term=false,
-          ~previous,
-          ~probe_ids,
-          before.term,
-        );
-      compare_walk(~previous, ~probe_ids, after);
+      let probes = {
+        ...Test_Evaluator_Prelude.no_probes,
+        own: Option.to_list(probe),
+      };
+      let after = checked_term(~probes, previous, before.term);
       shared(before, after);
       after;
     },
@@ -1453,20 +1551,12 @@ let probe_references = () => {
     ],
     ~init=before,
     ~f=(previous, (probe_all, ids)) => {
-      let settings = {
-        ...settings,
-        probe_all,
+      let probes = {
+        ...Test_Evaluator_Prelude.no_probes,
+        all: probe_all,
+        own: ids,
       };
-      let probe_ids = Id.Map.of_list(List.map(ids, ~f=id => (id, ())));
-      let after =
-        CachedStatics.init_from_term(
-          ~settings,
-          ~previous,
-          ~probe_ids,
-          ~is_dynamic_term=false,
-          before.term,
-        );
-      compare_walk(~settings, ~previous, ~probe_ids, after);
+      let after = checked_term(~probes, previous, before.term);
       List.iter(both, ~f=expect_a(~binder, ~probe_all, ids, after.targets));
       after;
     },
@@ -1811,5 +1901,6 @@ let tests = (
     ),
   ]
   @ law
-  @ context_law,
+  @ context_law
+  @ edit_law,
 );
