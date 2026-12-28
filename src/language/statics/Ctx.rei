@@ -102,9 +102,8 @@ let note_modules: (list((TyVar.t, TermBase.typ_t)), t) => t;
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
    tells: a name may stand for the type of one. */
 let may_be_module: TermBase.typ_t => bool;
-/* The entries of a ctx from the newest on that a type can name, a type or a module
-   that a path starts at: two ctxs for which this is one object read every type
-   alike. */
+/* From the newest type or value binding on. A value can also hide a path
+   root. Two ctxs for which this is one object read every type alike. */
 let type_scope: t => list(entry);
 /* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
    analysis consed onto its entries) to [onto] extended by the same entries, and

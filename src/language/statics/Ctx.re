@@ -158,12 +158,12 @@ let rec may_be_module = (ty: TermBase.typ_t): bool =>
   | ProofOf(_) => false
   };
 
-/* Whether a type can name the entry: a type, or a module that a path starts
-   at. */
+/* A path can name any value binder, even one which hides a module and
+   makes that path ill-typed. Such a binder changes name resolution too. */
 let is_in_types: entry => bool =
   fun
-  | TVarEntry(_) => true
-  | VarEntry({ typ, _ }) => may_be_module(typ)
+  | TVarEntry(_)
+  | VarEntry(_) => true
   | ConstructorEntry(_)
   | LivelitEntry(_) => false;
 
@@ -744,6 +744,16 @@ let filter_shadowed = (ctx: t): t =>
        ~f=
          ((ctx, term_set, typ_set), entry) => {
            switch (entry) {
+           | VarEntry({ name, _ })
+               when
+                 switch (TyVar.site(name)) {
+                 | Some(PathRoot(_)) => true
+                 | _ => false
+                 } => (
+               ctx,
+               term_set,
+               typ_set,
+             )
            | VarEntry({ name, _ })
            | ConstructorEntry({ name, _ }) =>
              let name = TyVar.written(name);

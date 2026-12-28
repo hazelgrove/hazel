@@ -33,6 +33,89 @@ let tests = (
   "Ctx",
   [
     test_case(
+      "a proof's path follows the current value binding even if it stops being a module",
+      `Quick,
+      () => {
+        let bind = (ctx, typ) =>
+          Typ.bind_var(ctx, ~name="m", ~typ, ~id=Id.mk(), ());
+        let signature =
+          switch (Test_Statics_Prelude.parse_exp("? : { type T = Int }").term) {
+          | Asc(_, ty) => TypeDecl.close(Ctx.empty, ty)
+          | _ => fail("expected a signature")
+          };
+        let (first, m) = bind(Ctx.empty, signature);
+        let (second, shadow) = bind(first, Typ.fresh_atom(Int));
+        let proof = () =>
+          Typ.fresh(ProofOf(Test_Statics_Prelude.parse_exp("1 : m.T")));
+        let root = (ctx, ty) =>
+          switch (Typ.resolve_vars(ctx, ty).term) {
+          | ProofOf({
+              term:
+                Asc(
+                  _,
+                  { term: ProdProjection({ term: Var(x), _ }, _), _ },
+                ),
+              _,
+            }) => x
+          | _ => fail("expected a path inside a proof")
+          };
+        let same = proof();
+        check(
+          bool,
+          "first binding",
+          true,
+          TyVar.equal(m, root(first, same)),
+        );
+        check(
+          bool,
+          "shadowing binding",
+          true,
+          TyVar.equal(shadow, root(second, same)),
+        );
+        check(
+          bool,
+          "fresh or reused",
+          true,
+          TyVar.equal(root(second, proof()), root(second, same)),
+        );
+        check(
+          bool,
+          "back to the first",
+          true,
+          TyVar.equal(m, root(first, same)),
+        );
+      },
+    ),
+    test_case(
+      "a path-only name does not shadow a variable in the visible context",
+      `Quick,
+      () => {
+        let id = Id.mk();
+        let (ctx, _) =
+          Typ.bind_var(
+            Ctx.empty,
+            ~name="m",
+            ~id,
+            ~typ=Typ.fresh_atom(Int),
+            (),
+          );
+        let (ctx, _) =
+          Typ.bind_path_root(
+            ctx,
+            ~name="m",
+            ~id=Id.mk(),
+            ~typ=Typ.fresh(Sig(Closed(ClosedSig.of_items([])))),
+          );
+        let visible = Ctx.lookup_var(Ctx.filter_shadowed(ctx), "m");
+        check(
+          bool,
+          "m",
+          true,
+          Option.exists(visible, ~f=v => Id.equal(v.id, id)),
+        );
+      },
+    ),
+    test_case(
       "filter_shadowed drops a type alias shadowed by a later one of its name",
       `Quick,
       () =>
