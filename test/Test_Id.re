@@ -92,6 +92,33 @@ let tests = (
   "Id",
   [
     test_case(
+      "A map built in bulk agrees with inserting the ids in order",
+      `Quick,
+      () => {
+        let table = Hashtbl.create((module Id));
+        let insert = (map, key, data) => {
+          Hashtbl.set(table, ~key, ~data);
+          Id.Map.set(map, ~key, ~data);
+        };
+        let same = map =>
+          check(
+            bool,
+            "same bindings",
+            true,
+            Id.Map.equal(Int.equal, map, Id.Map.of_table(table)),
+          );
+        same(Id.Map.empty);
+        let map = insert(Id.Map.empty, Id.invalid, 0);
+        same(map);
+        /* Include long common prefixes, ordinary ids and overwrites. */
+        let ids =
+          List.init(600, ~f=i => i mod 2 == 0 ? Id.mk() : Id.mk_implicit());
+        let map =
+          List.foldi(ids, ~init=map, ~f=(i, map, id) => insert(map, id, i));
+        same(insert(map, Id.invalid, -1));
+      },
+    ),
+    test_case(
       "Id.mk mints v4 ids in the old layout, across suffix runs",
       `Quick,
       () => {

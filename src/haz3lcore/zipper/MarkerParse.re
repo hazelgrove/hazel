@@ -86,29 +86,23 @@ let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t =>
       Base.map_piece(~f_piece=(rec_call, p: piece) =>
         switch (p) {
         | Tile(t) when Tile.has_label(t, [implicit_hole]) =>
-          Grout({
-            id: t.id,
-            shape: Convex,
-          })
+          Grout(Grout.mk(~id=t.id, Convex))
         | Tile(t) when Tile.has_label(t, [Token.concave_hole_marker]) =>
-          Grout({
-            id: t.id,
-            shape: Concave,
-          })
+          Grout(Grout.mk(~id=t.id, Concave))
         | _ => rec_call(p)
         }
       ),
     seg,
   );
 
-let strip_implicit_holes = (~implicit_hole: string, z: Zipper.t): Zipper.t =>
-  Zipper.zip(z)
-  |> replace_markers(~implicit_hole)
-  |> Zipper.unzip
-  |> ZipperBase.update_refractors(_, _ => z.refractors);
-
+/* When one token rules out a fast load, keep the settled prefixes out of
+   subsequent keystrokes. The pieces share their ids with the probe targets. */
 let of_text =
     (~implicit_hole=default_implicit_hole, ~root, text: string)
     : option(Zipper.t) =>
-  Parser.to_zipper(~root, text)
-  |> Option.map(~f=strip_implicit_holes(~implicit_hole));
+  Parser.read_segment(~loading=true, ~root, text)
+  |> Option.map(~f=((seg, manuals)) =>
+       replace_markers(~implicit_hole, seg)
+       |> Zipper.unzip
+       |> ZipperBase.update_manuals(_ => manuals)
+     );
