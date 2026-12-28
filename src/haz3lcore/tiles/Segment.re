@@ -1711,11 +1711,16 @@ let reopen_forms =
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
       let is_open = is_open || !Tile.has_end(Right, t);
-      let place_after = {
-        ...place,
-        local: next_sort(place.local, t),
-        in_case: is_open_case(p) ? lazy(true) : place.in_case,
-      };
+      /* The rest is inside an open form even before its last delimiter
+         arrives. A stray operator can change the local sort without
+         ending that context, as in `of_jdmt 1 / val 1 end end`. */
+      let place_after =
+        Tile.has_end(Right, t)
+          ? {
+            ...place,
+            local: next_sort(place.local, t),
+          }
+          : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
       let stays =
         (
           Tile.has_end(Left, t)
@@ -2316,38 +2321,6 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
    * specified, sort will be Any (see Piece.Sort) */
   let sort = Option.value(sort, ~default=sort_of(skel(seg), seg));
   mk_duo(sort, seg);
-};
-
-let argument_group_id = Id.derive(~salt="invocation-argument");
-
-/* The brackets of an invocation hold its argument together. The next operator is
-   not known yet, so keep them on a compound argument and pin the group itself.
-   With `loading`, the group's id says where it is from: ProbeTerms.open_groups
-   takes away those that the finished text does not need. */
-let probe_argument = (~loading, seg: t) => {
-  let tree = skel(seg);
-  let (lo, hi) = Skel.range(tree);
-  let root = List.nth_exn(seg, Aba.first_a(Skel.root(tree)));
-  /* A call already ends in its own delimiter and is one operand.
-     Its probe must sample the application to see arguments and frames.
-     Grouping a labeled entry would construct a singleton tuple. */
-  let single =
-    switch (root) {
-    | Tile({ form: Compound(Ap | ApEmpty), _ }) => true
-    | Tile(t) => Tile.is_tuple_label_eq(t)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
-  if (lo == hi || single) {
-    (Piece.id(root), seg);
-  } else {
-    let id = loading ? argument_group_id(Piece.id(root)) : Id.mk();
-    (
-      id,
-      [Piece.mk_tile(~id, Form.parens_form(sort_of(tree, seg)), [seg])],
-    );
-  };
 };
 
 let unparenthesize = (seg: t): t =>

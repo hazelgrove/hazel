@@ -394,40 +394,15 @@ let settle =
     };
   };
 
-let go =
-    (~was, ~settled=?, ~d=?, ~merge_tokens=?, ~deleted=?, z, ~root): Zipper.t => {
-  let after =
-    settle(
-      ~is_step=false,
-      ~was,
-      ~settled?,
-      ~d?,
-      ~merge_tokens?,
-      ~deleted?,
-      z,
-      ~root,
-    );
-  phys_equal(after.relatives, was.relatives)
-    ? after : ProbeTerms.settle(after);
-};
+let go = settle(~is_step=false);
 let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
 
 let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~loading, ~ci, z);
-    let after =
-      loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
-    /* If removing the parentheses gives the root to an outer form
-       (fun x ^^probe(-> 2)), leave the invocation visible. */
-    switch (expanded.refractors.manuals) {
-    | [(id, _), ..._]
-        when
-          !phys_equal(expanded.refractors, z.refractors)
-          && !List.mem(Segment.ids(program(after)), id, ~equal=Id.equal) => z
-    | _ => after
-    };
+    let expanded = Triggers.insert(~ci, z);
+    loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
   };
 
 let type_text =
