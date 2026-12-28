@@ -977,10 +977,6 @@ let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
   |> Option.map(~f=snd);
 };
 
-/* Put `seg` where the caret is, or in place of what is selected. */
-let insert_segment = (z: t, seg: Segment.t): t =>
-  z |> replace_selection(Right, seg) |> directional_unselect(Right);
-
 /* Put `seg` in place of what is selected, with the caret on its `d` side. */
 let replace_selected = (d: Direction.t, seg: Segment.t, z: t): t =>
   {
@@ -989,6 +985,17 @@ let replace_selected = (d: Direction.t, seg: Segment.t, z: t): t =>
   }
   |> replace_selection(d, seg)
   |> directional_unselect(d);
+
+/* Put `seg` where the caret is, or in place of what is selected.
+   Unselect with the caret Outer so directional_unselect does not treat an
+   Inner caret on the following token as indexing into `seg`. */
+let insert_segment = (z: t, seg: Segment.t): t => {
+  let caret = Selection.is_empty(z.selection) ? z.caret : Outer;
+  {
+    ...replace_selected(Right, seg, z),
+    caret,
+  };
+};
 
 /* Put `seg` in place of what is selected, selected too. */
 let replace_and_select = (d: Direction.t, seg: Segment.t, z: t): t => {
@@ -1003,22 +1010,7 @@ let adj_pos = (d: Direction.t, z: t): t =>
   | Right => OptUtil.replace(move(Left), z)
   };
 
-/* Unselect with the caret Outer: directional_unselect would step an Inner
- * caret one piece right, and the caller's adj_pos(Right) already does that,
- * leaving Inner(n) indexing the wrong token. */
-let put_down_core = (seg: Segment.t, z: t): t => {
-  ...
-    insert_segment(
-      {
-        ...z,
-        caret: Outer,
-      },
-      seg,
-    ),
-  caret: z.caret,
-};
-
-/* Like put_down_core but skips Relatives.reassemble.
+/* Like insert_segment but skips Relatives.reassemble.
  * Used for Inner-caret edits where the replaced token would
  * otherwise be absorbed back into an ancestor tile during
  * reassembly, leaving the caret pointing at the wrong piece.
@@ -1036,7 +1028,7 @@ let put_down_no_reassemble = (seg: Segment.t, z: t): t => {
 };
 
 let put_down_seg = (d: Direction.t, seg: Segment.t, z: t): t =>
-  z |> put_down_core(seg) |> adj_pos(d);
+  insert_segment(z, seg) |> adj_pos(d);
 
 let can_put_down = z =>
   switch (local_missing_shards(z)) {
