@@ -1604,6 +1604,40 @@ let indicated_table_projector = () => {
   check_table("folded list", folded);
 };
 
+/* A non-convex selection whose range root is not indicated (such as
+   `let x = 1 in let y = 2 in` selected left-to-right) has no convex
+   skeleton root, yet ProbePerform still resolves its term via
+   TermData.get_root_id_using_ranges. */
+let probe_nonconvex_selection = () => {
+  let key = Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty);
+  let z =
+    Test_Editing.parse_zipper("¦let x = 1 in let y = 2 in y")
+    |> (z => key(z, Select(Resize(Local(Right, ByToken)))))
+    |> (z => key(z, Select(Resize(Local(Right, ByToken)))));
+  Alcotest.(check(bool))(
+    "selection is non-convex",
+    true,
+    Option.is_none(Segment.root_id_opt(z.selection.content)),
+  );
+  let ed = Editor.Model.mk(~root=Exp, z);
+  let (local, remote) = answered(z);
+  let toggle_statics = info_map =>
+    ProbePerform.go(~statics=info_map, ~syntax=ed.syntax, ToggleStatics, z).
+      refractors.
+      manuals
+    |> List.length;
+  Alcotest.(check(int))(
+    "local places type probe",
+    1,
+    toggle_statics(local),
+  );
+  Alcotest.(check(int))(
+    "worker places type probe",
+    1,
+    toggle_statics(remote),
+  );
+};
+
 let coverage = () => {
   let z = Test_Editing.parse_zipper("let x = 1 in x¦");
   let id = Id.mk();
@@ -1851,6 +1885,11 @@ let tests = (
       "table projector at the caret without a selection",
       `Quick,
       indicated_table_projector,
+    ),
+    Alcotest.test_case(
+      "type probe on a non-convex selection",
+      `Quick,
+      probe_nonconvex_selection,
     ),
   ],
 );

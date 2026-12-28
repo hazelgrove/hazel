@@ -40,9 +40,10 @@ let question = (editor: Editor.t) => {
   let siblings = ZipperBase.sibs_with_sel(z);
   let (left, right) = Siblings.neighbors(Siblings.trim_secondary(siblings));
   let piece_id = Option.map(~f=Piece.id);
+  let has_selection =
+    !(Selection.is_empty(z.selection) || Selection.is_buffer(z.selection));
   let selection =
-    Selection.is_empty(z.selection) || Selection.is_buffer(z.selection)
-      ? None : Segment.root_id_opt(z.selection.content);
+    has_selection ? Segment.root_id_opt(z.selection.content) : None;
   let indicated = Indicated.site(z);
   let adjacent = List.filter_opt([piece_id(left), piece_id(right)]);
   {
@@ -62,13 +63,13 @@ let question = (editor: Editor.t) => {
         Indicated.index(z),
         piece_id(Siblings.neighbor(Left, z.relatives.siblings)),
         selection,
-        Option.bind(selection, ~f=_ =>
-          TermData.get_root_id_using_ranges(
-            z.selection.content,
-            syntax.term_data,
-            syntax.measured,
-          )
-        ),
+        has_selection
+          ? TermData.get_root_id_using_ranges(
+              z.selection.content,
+              syntax.term_data,
+              syntax.measured,
+            )
+          : None,
       ])
       @ syntax.projector_list
       /* Type displays need information but don't request samples. */
