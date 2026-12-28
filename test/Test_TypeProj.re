@@ -1,5 +1,6 @@
-/* Compare both readings with the rendered cursor bar at every expression
-   and pattern, including type argument suggestions and binding links. */
+/* Compare the rendered cursor bar and the type projector on each
+   expression and pattern. Check links by following them. For runtime
+   samples, inspect the corresponding value. */
 
 open Alcotest;
 open Haz3lcore;
@@ -564,6 +565,71 @@ let linked = (~hidden, code) =>
     },
   );
 
+/* At runtime the unknown component takes the type of the argument.
+   Compare the whole cell with the inspector on the resulting tuple, and
+   check which of its tokens were learned by running the program. */
+let sampled_readings =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=24,
+    "the inspector on a value and the projector on its sample agree",
+    QCheck.pair(
+      QCheck.bool,
+      QCheck.oneof_list([
+        ("true", "Bool"),
+        ("2.5", "Float"),
+        ({|"hello"|}, "String"),
+      ]),
+    ),
+    ((left, (arg, ty))) => {
+      let tuple = x => left ? "(" ++ x ++ ", 1)" : "(1, " ++ x ++ ")";
+      let (probes, statics) =
+        Test_DynamicTypInfer.evaluate_probes(
+          "let f = fun x -> ^^statics("
+          ++ tuple("x")
+          ++ ") in f("
+          ++ arg
+          ++ ")",
+        );
+      let (id, samples) =
+        switch (Id.Map.to_alist(probes)) {
+        | [(id, [_] as samples)] => (id, samples)
+        | _ => fail("expected a single probe with one sample")
+        };
+      let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
+      let term = AtOnce.exp(tuple(arg));
+      let value =
+        Statics.Map.lookup(
+          Exp.rep_id(term),
+          Test_Statics_Prelude.statics(term),
+        )
+        |> Option.value_exn;
+      let (globals, read) = observe(globals);
+      let view =
+        offside(
+          ~globals,
+          ~model="Dynamic",
+          ~dynamics={
+            samples,
+            sample_focus: Sample.Focus.init,
+            pinned_interval: None,
+          },
+          info,
+        );
+      let shown = H.select_first_exn(view, ~selector=".type-cell") |> read;
+      let learned =
+        H.select(view, ~selector=".dynamic > .token")
+        |> List.map(~f=H.inner_text);
+      check(
+        list(string),
+        "type of the value",
+        at_cursor(~globals, read, value),
+        [shown],
+      );
+      check(list(string), "runtime tokens", [ty], learned);
+      true;
+    },
+  );
 let tests = (
   "TypeProj",
   [
@@ -726,40 +792,6 @@ let tests = (
       },
     ),
     test_case(
-      "only the second tuple component comes from runtime",
-      `Quick,
-      () => {
-        let (probes, statics) =
-          Test_DynamicTypInfer.evaluate_probes(
-            "let f = fun x -> ^^probe((1, x)) in f(true)",
-          );
-        let (id, samples) =
-          switch (Id.Map.to_alist(probes)) {
-          | [(id, [_] as samples)] => (id, samples)
-          | _ => fail("expected a single probe with one sample")
-          };
-        let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
-        let view =
-          offside(
-            ~globals,
-            ~model="Dynamic",
-            ~dynamics={
-              samples,
-              sample_focus: Sample.Focus.init,
-              pinned_interval: None,
-            },
-            info,
-          );
-        check(
-          list(string),
-          "runtime tokens",
-          ["Bool"],
-          H.select(view, ~selector=".dynamic > .token")
-          |> List.map(~f=H.inner_text),
-        );
-      },
-    ),
-    test_case(
       "constructors show their declaration only at unknown arguments",
       `Quick,
       () => {
@@ -792,6 +824,7 @@ let tests = (
     linked(~hidden=false, "let f = fun (x : a) -> x in f"),
   ]
   @ compared_readings
+  @ sampled_readings
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=1000,
