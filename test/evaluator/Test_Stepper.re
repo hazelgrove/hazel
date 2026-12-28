@@ -829,10 +829,11 @@ m.two@<Int>(4)|},
             "of_alfa_exp $x + 1 end",
             "of_alfa_exp Error: Abbreviation not found + 1 end",
           ),
-          /* In a term that is malformed, the parts are read too. */
+          /* In a term that is malformed, the parts are read too: those of a binder
+             as type patterns, as `$a` is. */
           (
             "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
-            "of_alfa_typ rec Error: Abbreviation not a drv term is Num -> end",
+            "of_alfa_typ rec a is Num -> end",
           ),
           (
             "let $p = of_prop Truth end in of_prop $p $p end",
