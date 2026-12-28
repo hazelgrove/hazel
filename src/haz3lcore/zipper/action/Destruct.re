@@ -17,12 +17,12 @@ let remove_selection = (z: t) => {
                  ~f=(tt: Tile.t) => tt.id == t.id,
                  Relatives.local_missing_shards(z.relatives),
                ) =>
-      /* Don't want to capture the UUID if there are other shards
-       * that will persist with that id. This is a subtle condition,
-       * reliant on the selection being length 1 */
+      /* A shard left in the program still owns the form's id. */
       Some(t.id)
     | [Grout(g)] => Some(g.id)
-    | _ => None
+    | []
+    | [Tile(_) | Secondary(_) | Projector(_)]
+    | [_, _, ..._] => None
     };
   (destroy_selection(z), grout_id);
 };
