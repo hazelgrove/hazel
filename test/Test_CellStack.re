@@ -1636,18 +1636,17 @@ let rename_use = () =>
     );
   });
 
-/* The control has no cells. Address rows by source order because a
-   duplicate mints different ids on each slide. Send character edits at
-   the same absolute point, regardless of which view chose the point. */
+let scope = m => {
+  let z = zipper(m);
+  switch (stack(m).zoom) {
+  | None => (Sort.Exp, z)
+  | Some(id) => (Sort.Mod, fst(Option.value_exn(Program.within(id, z))))
+  };
+};
 /* A hidden line break belongs to the border between panes. */
 let visible = m => {
   let s = stack(m);
-  let z = zipper(m);
-  let (root, z) =
-    switch (s.zoom) {
-    | None => (Sort.Exp, z)
-    | Some(id) => (Sort.Mod, fst(Option.value_exn(Program.within(id, z))))
-    };
+  let (root, z) = scope(m);
   (
     if (List.is_empty(s.panes)
         || Option.exists(s.zoom, ~f=CellStack.active(s))) {
@@ -1664,6 +1663,52 @@ let visible = m => {
   |> Id.Set.of_list;
 };
 
+/* Undo can move an item out of the module. Keeping the zoom means
+   keeping every visible piece that still belongs to that scope. */
+let hidden = (~undo, m, changed) => {
+  let source =
+    undo
+      ? Zipper.unselect_and_zip(snd(scope(changed)))
+      : editor(changed).editor.syntax.segment;
+  let was = visible(m);
+  let now = visible(changed);
+  let old = Id.Set.of_list(Segment.ids(editor(m).editor.syntax.segment));
+  List.find(Segment.ids(source), ~f=id =>
+    (Id.Set.mem(was, id) || !undo && !Id.Set.mem(old, id))
+    && !Id.Set.mem(now, id)
+  );
+};
+
+let undo_out = () =>
+  with_slide("let a = 1 in module M = {x} in 0", (step, m, rows) => {
+    let a = List.hd_exn(rows).id;
+    let md = List.nth_exn(rows, 1);
+    let body = Option.value_exn(md.body);
+    let x = List.hd_exn(md.children).id;
+    let opened = step(step(m, act(Zoom(body))), act(Open(x)));
+    let moved = step(opened, edit_rows([a], Move(Before(x))));
+    check(bool, "moved into view", true, Id.Set.mem(visible(moved), a));
+    let back = step(moved, Globals(Undo));
+    check(string, "undo", U.text_of(m), U.text_of(back));
+    check(bool, "still zoomed", true, inside(body, back));
+    assert_ids("only the member is in view", [x], ids(back));
+    check(
+      bool,
+      "visible pieces",
+      true,
+      Option.is_none(hidden(~undo=true, moved, back)),
+    );
+    check(
+      bool,
+      "visible on redo",
+      true,
+      Id.Set.mem(visible(step(back, Globals(Redo))), a),
+    );
+  });
+
+/* The control has no cells. Address rows by source order because a
+   duplicate mints different ids on each slide. Send character edits at
+   the same absolute point, regardless of which view chose the point. */
 let mixed = {
   let programs = F.item_programs(~root=Exp);
   let draw = F.edits_of(programs);
@@ -1868,25 +1913,13 @@ let mixed = {
                     op < 0
                     || List.mem([0, 3, 4, 5], op mod 16, ~equal=Int.equal)
                   )) {
-                let was = visible(m);
-                let now = visible(changed);
-                let old =
-                  Id.Set.of_list(
-                    Segment.ids(editor(m).editor.syntax.segment),
-                  );
-                List.iter(Segment.ids(source), ~f=id =>
-                  if ((
-                        Id.Set.mem(was, id)
-                        || op
-                        mod 16 != 0
-                        && !Id.Set.mem(old, id)
-                      )
-                      && !Id.Set.mem(now, id)) {
-                    fail(
-                      "hid a visible or inserted piece in "
-                      ++ U.text_of(changed),
-                    );
-                  }
+                Option.iter(hidden(~undo=op mod 16 == 0, m, changed), ~f=id =>
+                  fail(
+                    "hid a visible or inserted piece "
+                    ++ Id.str8(id)
+                    ++ " in "
+                    ++ U.text_of(changed),
+                  )
                 );
               };
               List.iter(
@@ -2136,6 +2169,7 @@ let tests = (
   ]
   @ one_frame
   @ mixed
+  @ [test_case("undo moves a member out of the zoom", `Quick, undo_out)]
   @ within_law
   @ zoom_law
   @ reversal
