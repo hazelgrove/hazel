@@ -1322,6 +1322,52 @@ let modifier_bits = () => {
   );
 };
 
+/* In an Html(Int) view only successful actions reach the host, in order.
+   A valid neighbour must still fire when the other action fails a cast. */
+let dispatched_actions = (event_name, src, expected) =>
+  test_case(
+    src,
+    `Quick,
+    () => {
+      check_marks(src, []);
+      let html = Test_Evaluator_Prelude.parse_and_evaluate(src);
+      let (sent, stopped) =
+        fire(html, (node, extra) =>
+          H.trigger(node, ~event_name, ~extra_fields=extra @ event_fields)
+        );
+      check(bool, "the event bubbles", false, stopped);
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "actions received",
+        List.map(expected, ~f=int_exp),
+        sent,
+      );
+    },
+  );
+
+let dispatch_cast_tests = [
+  dispatched_actions(
+    "onclick",
+    {|let a = OnClick(1) in Button([a, OnClick(7)], []) : Html(Int)|},
+    [1, 7],
+  ),
+  dispatched_actions(
+    "onclick",
+    {|let a = OnClick("bad") in Button([a, OnClick(7)], []) : Html(Int)|},
+    [7],
+  ),
+  dispatched_actions(
+    "onkeydown",
+    {|let a = OnKeyDown(fun e -> e.key) in Button([a, OnKeyDown(fun e -> 7)], []) : Html(Int)|},
+    [7],
+  ),
+  dispatched_actions(
+    "onclick",
+    {|type Foo = + OnClick(String) in let x : Foo = OnClick("x") in let y : ? = x in Button([y, OnClick(7)], []) : Html(Int)|},
+    [7],
+  ),
+];
+
 let action_tests = [
   child_actions(
     "Node keeps the action of its child",
@@ -1352,7 +1398,8 @@ let tests = (
   @ livelit_tests
   @ strip_tests
   @ keep_keys_tests
-  @ action_tests,
+  @ action_tests
+  @ dispatch_cast_tests,
 );
 
 /* A value of type ty, drawn by following the type, so that a constructor
