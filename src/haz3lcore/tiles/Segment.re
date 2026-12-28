@@ -2121,7 +2121,7 @@ let take_back = (~sort, seg: t): t => {
       || List.contains_dup(incomplete, ~compare=(a: Tile.t, b: Tile.t) =>
            Id.compare(a.id, b.id)
          )) {
-    reassemble(seg') |> remold(_, sort);
+    settle(~was=seg, reassemble(seg'), sort);
   } else {
     seg;
   };

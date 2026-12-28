@@ -1178,7 +1178,7 @@ let openers: list((string, Sort.t, string, string)) = [
     "over a line's `let` that the `case` of the rules below takes in",
     Exp,
     "2;\ncase 2\n\nlet y = 3 in 1\n| _ => 4 )",
-    "(case2;\ncase 2end\n\nlet y = 3 in 1\n| _ => 4end )",
+    "(2;\ncase 2end\n\ncaselet y = 3 in 1\n| _ => 4end )",
   ),
 ];
 
@@ -1316,7 +1316,7 @@ let cuts =
       @ word(" ")
       @ delim("let")
       @ word(" y = x in 2; let x = 2 in\n  1 end;"),
-      "let y = x in 2; test let x = 2 in\n  1 end;?",
+      "let y = x in 2; let x = 2 in test 1 end;?",
     ),
     (
       "rules without `case`, whose `end` closes another form's rest",
