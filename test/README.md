@@ -240,6 +240,11 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   excuses one such group; the rest of the program is still compared, and the full
   run prints how often each exception was used. An example of each, in
   `misreadings`, fails when the exception stops applying: strike it then.
+- `Test_TypingJudge.re` edits random programs in several steps (also cuts, wraps,
+  replaced selections and undo) and compares each finished text with what Menhir
+  reads. It also checks ids, values, and that accepting what completion offers
+  leaves the program that ran. `wrong_offers` and the examples beside it name the
+  faults it still lets by: strike one when its example fails.
 - A walk that loses text in `Test_RoundtripFuzz.re` must be one of its
   `known_losses`, which have examples too.
 - Full tests use one fixed seed. `extended-tests.yml` runs the suite every night
