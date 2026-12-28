@@ -314,7 +314,8 @@ or remove it when the default suffices.
 1. Add a name to `Families.all` in `bench/scaling/families.re`. Reuse an
    existing generator for `text(n)` where possible. Set `edit_after(n)`
    to text ending near the midpoint where the check can type a digit.
-   Set `probed` to choose whether to probe everything.
+   Set `probed` to choose whether to probe everything. Set `by_typing`
+   to use `Parser.to_zipper` directly instead of the slide loader.
 2. Vary one dimension at a time so you can tell, for example, whether
    length or depth causes the extra work.
 3. Run the family by name. Each doubling should approach a factor of two.

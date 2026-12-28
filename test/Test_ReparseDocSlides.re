@@ -35,7 +35,7 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
           ~root=Exp,
           String.strip(text),
         ),
-        ParsedCorpus.to_segment(~root=Exp, text),
+        Parser.to_segment(~root=Exp, ParsedCorpus.normalize(text)),
       ) {
       | (None, _) => () /* fallback slide (menhir gap): fidelity checked above */
       | (Some(_), None) =>

@@ -434,6 +434,22 @@ type difference =
   | In_term
   | Raised(string);
 
+/* An independent reference: both parser entry points set settled pieces
+   aside. Keep the whole program at the caret for every key here. */
+let typed_zipper =
+    (~loading=false, ~was=?, ~zipper_init=Zipper.init(), text, ~root) => {
+  let keys =
+    Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
+  Settle.type_text(
+    ~loading,
+    ~was?,
+    ~auto_indent=false,
+    keys,
+    zipper_init,
+    ~root,
+  );
+};
+
 let read_whole = text =>
   Option.value_exn(Parser.to_segment(text, ~root=Exp));
 
@@ -898,6 +914,31 @@ let example_case = (~speed=`Slow, { name, covers, examples, _ }: exception_) =>
       },
     )
   );
+
+/* KNOWN: a program that does not read as its text read whole, and that no
+   exception excuses, so the law finds such ones at some seeds (99). Typed after
+   `::` with code to its right, `^x` becomes the two tokens `^` and `x`. It takes
+   a look at how the keys of `::^` join, one by one (Insert). */
+let known_failure = {
+  let (case, failure) = reversed("^x::^x ", "!", "^x");
+  let shown = show_case(case);
+  Alcotest.test_case(
+    "known to fail: " ++ shown,
+    `Slow,
+    () => {
+      Alcotest.(check(option(string)))(
+        "fails so, or strike it out if it does not",
+        Some(show_failure(failure)),
+        Option.map(first_disagreement(case), ~f=show_failure),
+      );
+      Alcotest.(check(bool))(
+        "is not excused",
+        false,
+        is_known_exception(case, failure),
+      );
+    },
+  );
+};
 
 /* --- Edits to a program that may be broken --- */
 
@@ -3224,10 +3265,7 @@ let read_at_once = text =>
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let keys =
-        Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
-      let z =
-        Settle.type_text(~auto_indent=false, keys, Zipper.init(), ~root=Exp);
+      let z = typed_zipper(text, ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
         text,
         holes_first(
@@ -5164,7 +5202,7 @@ let tests = [
   ),
   (
     "Typing Order: Known Exceptions",
-    List.map(known_exceptions, ~f=e => example_case(e))
+    [known_failure, ...List.map(known_exceptions, ~f=e => example_case(e))]
     @ [
       crossing_case(Type(16, " (")),
       crossing_case(Over(Pasted, 16, 16, " (")),

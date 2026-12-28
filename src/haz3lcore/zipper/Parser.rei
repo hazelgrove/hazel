@@ -28,12 +28,20 @@ let split_settled:
 let to_pieces:
   (~min_segment_size: int=?, string, ~root: Sort.t) =>
   option(list(Segment.t));
-/* The segment of [to_zipper(string)], up to ids, computed piece by piece. */
-let read_segment:
-  (~min_segment_size: int=?, ~loading: bool=?, string, ~root: Sort.t) =>
-  option((Segment.t, Refractors.RefractorList.t));
+/* The segment of [to_zipper(string)], up to ids, computed piece by piece and
+   regrouted as a whole: that can move a hole at the very end. */
 let to_segment:
   (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
+
+/* Only the assistant's fallback is limited. Tests can set a smaller
+   limit and observe work at the boundaries of actual typing steps. */
+let recovery_limit: int;
+type read_error =
+  | Budget_exceeded
+  | Typing_failed;
+let recover:
+  (~limit: int=?, ~observe: int => unit=?, string, ~root: Sort.t) =>
+  Core.result((Segment.t, Refractors.RefractorList.t), read_error);
 let fast_paste:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
 let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;

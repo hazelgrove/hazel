@@ -676,6 +676,13 @@ module Expansion = {
     in_case: Lazy.t(bool),
   };
 
+  /* The place after delimiter i, for readers without a zipper. */
+  let inside = (place: place, form, mold, i) => {
+    ...place,
+    local: Mold.child_sort(mold, i),
+    in_case: form == Compound(Case) ? lazy(true) : place.in_case,
+  };
+
   /* The sort that decides: the first that expands the token of the local one,
      the parent's, and Exp. As in remolding, what has no form in its place is
      the expression it would be on its own: bare expressions are module items,

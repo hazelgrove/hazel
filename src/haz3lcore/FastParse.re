@@ -3,9 +3,10 @@ open Poly;
 
 /* Linear-time text→segment for agent chunk inserts.
 
-   The simulated-typing parser (Parser.to_segment) is quadratic in chunk
-   size — each char pays a remold/regrout over the chunk-so-far — which
-   reads as a hung editor on multi-KB chunks. This fast path:
+   The simulated-typing parser (Parser.to_segment) settles the code after
+   each char. It sets finished pieces aside, but is still far slower, and
+   quadratic where there is no place to cut, as in one long expression
+   without blanks. This fast path:
 
      1. lexes the source once, keeping every token's text and the gap
         (whitespace/comments) before it;
@@ -662,11 +663,6 @@ let as_typed =
             && !opens_the_same(token)
               ? None : Some(Some(token));
           };
-          let inside = i => {
-            ...place,
-            Form.Expansion.local: Mold.child_sort(mold, i),
-            in_case: Tile.is_case(t) ? lazy(true) : place.in_case,
-          };
           let+ (before, _) =
             Aba.mk(t.shards, t.children)
             |> Aba.fold_left(
@@ -676,7 +672,8 @@ let as_typed =
                  },
                  (state, child, i) => {
                    let* (before, last) = state;
-                   let inside = inside(last);
+                   let inside =
+                     Form.Expansion.inside(place, t.form, mold, last);
                    let* (before, _) = go((before, inside), child);
                    let+ before = shard(before, i);
                    (before, i);
