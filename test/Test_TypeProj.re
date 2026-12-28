@@ -238,6 +238,35 @@ let linked = (~hidden, code) =>
           ~model="Self",
           info,
         );
+      let debug = (~inject_global, info) => {
+        let settings = globals.settings;
+        let globals = {
+          ...globals,
+          inject_global,
+          settings: {
+            ...settings,
+            sidebar: {
+              ...settings.sidebar,
+              debug_expanded: ["InfoExp"],
+            },
+          },
+        };
+        let sidebar =
+          Web.DebugSidebar.view(
+            ~globals,
+            ~cursor={
+              ...Web.Cursor.empty,
+              info: Some(info),
+            },
+          )
+          |> H.unsafe_convert_exn;
+        H.select(sidebar, ~selector=".debug-field")
+        |> List.find_exn(~f=field =>
+             H.select_first_exn(field, ~selector=".debug-field-name")
+             |> H.inner_text
+             |> String.equal("syn_ty")
+           );
+      };
       let expected =
         inspect(info) |> List.filter(~f=t => String.equal(t.text, "a"));
       switch (expected) {
@@ -247,6 +276,12 @@ let linked = (~hidden, code) =>
          Any other count or an absent target invalidates the oracle. */
       | _ => fail("expected one linked a in the inspector")
       };
+      check(
+        list(token),
+        "debug sidebar link and tag",
+        expected,
+        inspect(~render=debug, info),
+      );
       check(
         list(token),
         "projector link and tag",
