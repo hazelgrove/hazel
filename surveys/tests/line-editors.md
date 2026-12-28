@@ -103,3 +103,22 @@ Counts below are Exp then Mod where paired. No QCheck assumptions discarded case
 ## Experiment status
 
 This first reading precedes any fault switches. I chose ten before the first test. The next pass records the first failing property or example and separates a surviving mistake from a known seed failure.
+
+## Which mistakes the tests actually stopped
+
+Tried ten mutually exclusive changes selected by environment in one compiled bundle. The priorities were the edges the drafts or join repaired and the two asymmetric commands. Each first run used only the named affected groups at seed 42. The table gives the first failure. The local Alcotest uses `-e` for show-errors. The first Cell stack jobs continued after failure. I enabled its actual stop flag, `ALCOTEST_BAIL`, for the rest. Only the three survivors went on to the same groups at 73 and 113. All three survived both follow-ups.
+
+|PR|Single change|What noticed it at 42|
+|---|---|---|
+|#3575|Undo the nested Mod root choice of c3e3ed9b8a|Survived Outline and EntryPath, even the draft's seed 73 later|
+|#3575|Treat a failed run like an incomplete one, retaining stale signs|EntryPath 16, signs at Exp, quick. After a failed run on `test true end; test false end; let x = missing in ¿`|
+|#3579|Assign an inner caret to the left at a cut|Program cells 7, editing slow. Draw `(false,(0,0,[179699]))`, after starting a comment at `a + b;##`|
+|#3580 and join|Follow survivors only, losing the added-id part of 9e67ac8138|Cell stack 11, mixed slow. Paste `let q = 7 in` on the new line after b. Text agreed but q was hidden|
+|#3581|Guard only the left hidden brace|Cell stack 5, fixed Delete at the end of `module M = {let x = 1} in M.x`|
+|#3581 and join|Send keys to the pane drawn before the handoff|Cell stack 7, fixed Down then Backspace. The random quick and slow frame tests failed too|
+|#3595|Keep a slot's indentation on an attached blank|EntryEdit 13, reorder slow, draw 585621. Two spaces on an empty line|
+|#3595|Omit the sequence parentheses from b2fc5c8933|EntryEdit 6, fixed open middle. `print("a"); 2` became separate members|
+|#3596|Look below the first chosen row instead of the last on J|Survived EntryPath|
+|#3589|Return the generic new-error text when an outer use would be captured|Survived Rename and AgentTools.RenameLaw|
+
+The ten-switch cap means these are selected reversals, not a checkout of every historical repair. In particular I did not undo the comment-close, paste, scrolling, persistence, clipboard, cross-exercise or assistant changes individually. No additional production change is part of this survey.
