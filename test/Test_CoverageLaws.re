@@ -217,6 +217,7 @@ let rec has_shape_of = (ty: ty, p: Pat.t): bool =>
     | Some(None)
     | None => false
     }
+  /* A wildcard specifies no shape or labels. Inhabitation is separate. */
   | (_, Wild)
   | (Bool, Atom(Bool(_)))
   | (Int, Atom(Int(_)))
