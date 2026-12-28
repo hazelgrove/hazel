@@ -5061,7 +5061,10 @@ and upat_to_info_map =
      [inner_labels] go between [l] and the pattern, outermost first. The info of
      the entry comes with it. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
-    let original = Pat.fresh(term);
+    /* The binding pass and the pass that records uses must give this
+       entry the same site, including when a type path names it. */
+    let original =
+      IdTagged.derived(~salt="singleton-pattern", Pat.rep_id(upat), term);
     /* In a tuple of each inner label */
     let within = (~f, x) => List.fold_right(inner_labels, ~init=x, ~f);
     let singleton = p =>

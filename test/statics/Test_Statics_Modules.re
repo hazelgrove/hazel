@@ -6005,6 +6005,56 @@ let tests = (
         )
       )
     }),
+    Alcotest.test_case(
+      "A lifted parameter has one binding site in the body and its type",
+      `Quick,
+      () => {
+        open Language;
+        List.iter(
+          ["m", "(m)"],
+          ~f=param => {
+            let source =
+              "let f : (m = { type T = Int }) -> Int = fun "
+              ++ param
+              ++ " -> (1 : m.T) in f";
+            let functions =
+              exp_infos_at(
+                source,
+                fun
+                | InfoExp({ user_term: { term: Fun(_), _ }, _ }) => true
+                | _ => false,
+              );
+            List.iter(functions, ~f=(fn: Info.exp) =>
+              Alcotest.(check(bool))(
+                source,
+                true,
+                switch (fn.elab_syn_ty.term) {
+                | Arrow(_, result) =>
+                  Typ.equal_up_to_aliases(fn.ctx, result, FTemp.Typ.int())
+                | _ => false
+                },
+              )
+            );
+          },
+        );
+        let m =
+          statics(parse_exp("let f : (a = Int) -> Int = fun a -> a in f"));
+        let site =
+          Id.Map.data(m)
+          |> List.find_map(
+               ~f=
+                 fun
+                 | Info.InfoExp({ user_term: { term: Var("a"), _ }, _ }) as info =>
+                   Info.get_binding_site(info)
+                 | _ => None,
+             );
+        Alcotest.(check(bool))(
+          "binding site exists",
+          true,
+          Option.exists(site, ~f=Id.Map.mem(m)),
+        );
+      },
+    ),
     has_mark_test(
       "The type of a fixpoint leaves the scope of its tuple binder",
       {|let (_, y) = fix (m : { type T = Int }, x : m.T) -> ({ type T = Int }, 1) in let z : String = y in z|},
