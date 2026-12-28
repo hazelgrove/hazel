@@ -284,18 +284,8 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
       pair(programs, make(~print=Print.int, Gen.int_bound(1_000_000)))
     ),
     ((exp, seed)) => {
-      let state = Stdlib.Random.State.make([|seed|]);
       let others = ref(0);
-      let choose = steps =>
-        if (List.is_empty(steps)) {
-          None;
-        } else {
-          let n = Stdlib.Random.State.int(state, List.length(steps));
-          if (n > 0) {
-            incr(others);
-          };
-          List.nth(steps, n);
-        };
+      let choose = choose_step(seed, others);
       let result = evaluated_and_stepped(~max_steps=300, ~choose, exp);
       compared.count(result);
       switch (result) {

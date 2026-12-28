@@ -75,9 +75,11 @@ About one draw in twenty uses the full generator, showing all the
 results together. More seeds or `QCHECK_LONG=1 QCHECK_LONG_FACTOR=10`
 increase the number of independent programs and edits.
 
-In a full run the stepper follows the first offered step for up to 512
-steps while the term fits in 3,000 expressions. The report counts steps
-checked, traces to the end and stops at each bound, separately for
+In a full run the stepper follows one path for up to 512 steps while the
+term fits in 3,000 expressions. About a quarter of draws choose at random
+among all offered steps. The rest take the first. A failure reports the
+seed for replaying the choices. The report counts steps, choices beyond
+the first, traces to the end and stops at each bound, separately for
 originals and edits. Evaluation has its own 100,000-step limit. An
 original program exceeding it fails the test. An edit can introduce
 divergence. The law still checks its step prefix and counts the missing

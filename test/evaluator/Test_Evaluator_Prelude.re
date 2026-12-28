@@ -463,6 +463,22 @@ let step_limited =
     Fmt.using(Evaluator.show_limited_result, Fmt.string),
     equal_limited_result,
   );
+/* A reproducible path through the steps offered by the editor.
+   Count how often it takes an alternative to the first step. */
+let choose_step = (seed, others) => {
+  let state = Stdlib.Random.State.make([|seed|]);
+  steps =>
+    if (List.is_empty(steps)) {
+      None;
+    } else {
+      let n = Stdlib.Random.State.int(state, List.length(steps));
+      if (n > 0) {
+        incr(others);
+      };
+      List.nth(steps, n);
+    };
+};
+
 /* `choose` takes one of the steps that are offered. */
 let single_step = (~choose=List.hd, exp: Exp.t) => {
   let step =

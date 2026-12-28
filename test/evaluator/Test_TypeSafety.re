@@ -216,6 +216,7 @@ type trace = {
   endpoint,
   evaluated: bool,
   complete: bool,
+  other_steps: int,
 };
 type judged =
   | Safe(trace)
@@ -418,7 +419,13 @@ let result_keeps_type = (~complete, v, typ) =>
 let breaks = ({ at, why }) => Breaks(why ++ "\n" ++ Types.text(at));
 
 /* Check each step, up to the work limits, and progress when no step is offered. */
-let check_steps = (~max_steps, ~complete, ~evaluated, info_map, elab, typ) => {
+let check_steps =
+    (~order, ~max_steps, ~complete, ~evaluated, info_map, elab, typ) => {
+  let other = ref(0);
+  let choose =
+    Option.map(order, ~f=seed =>
+      Test_Evaluator_Prelude.choose_step(seed, other)
+    );
   /* Substitution can expose unelaborated library bodies. Only the
      additional source check needs the program to be library-free. */
   let check_statics = complete && List.is_empty(Exp.free_vars(elab));
@@ -426,6 +433,7 @@ let check_steps = (~max_steps, ~complete, ~evaluated, info_map, elab, typ) => {
     let stop = endpoint =>
       Safe({
         steps: n,
+        other_steps: other^,
         endpoint,
         evaluated,
         complete,
@@ -435,7 +443,7 @@ let check_steps = (~max_steps, ~complete, ~evaluated, info_map, elab, typ) => {
     } else if (Test_Evaluator_Prelude.is_larger_than(size_limit, e)) {
       stop(Size_limit);
     } else {
-      switch (Test_Evaluator_Prelude.single_step(e)) {
+      switch (Test_Evaluator_Prelude.single_step(~choose?, e)) {
       | None =>
         switch (final(~complete, info_map, e)) {
         | Holds => stop(Finished)
@@ -479,7 +487,7 @@ let evaluate = (~prev, info, exp, elab) => {
 };
 
 /* Check elaboration, the evaluator and its discarded results, then the stepper. */
-let run = (~prev, ~max_steps, info, exp, elab) => {
+let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
   let typ = Test_Evaluator_Prelude.elaborated_type(info, exp);
   let complete = is_complete(info, exp, elab);
   switch (elaboration_keeps_type(info, elab, typ)) {
@@ -487,7 +495,15 @@ let run = (~prev, ~max_steps, info, exp, elab) => {
   | Holds =>
     switch (evaluate(~prev, info, exp, elab)) {
     | StepLimitExceeded => (
-        check_steps(~max_steps, ~complete, ~evaluated=false, info, elab, typ),
+        check_steps(
+          ~order,
+          ~max_steps,
+          ~complete,
+          ~evaluated=false,
+          info,
+          elab,
+          typ,
+        ),
         IncrEval.empty,
       )
     | LimitedCompleted((v, state)) =>
@@ -499,7 +515,15 @@ let run = (~prev, ~max_steps, info, exp, elab) => {
         ) {
         | Fails(problem) => breaks(problem)
         | Holds =>
-          check_steps(~max_steps, ~complete, ~evaluated=true, info, elab, typ)
+          check_steps(
+            ~order,
+            ~max_steps,
+            ~complete,
+            ~evaluated=true,
+            info,
+            elab,
+            typ,
+          )
         };
       (result, EvaluatorState.get_incr_eval(state));
     }
@@ -547,6 +571,7 @@ let applied = (elab: Exp.t): applied => {
 type case = {
   exp: Exp.t,
   edit: ProgramEdits.edit,
+  order: option(int),
 };
 
 /* Most draws show just one result. Keep the full generator in both
@@ -589,14 +614,19 @@ let gen = (~original, st): case => {
       Programs.percent(75, st)
         ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 5999, st))
         : ProgramEdits.gen(st),
+    /* Also exercise other orders, including substituting a definition
+       before it has been evaluated. Replay the choices on an edit. */
+    order:
+      Programs.percent(25, st)
+        ? Some(QCheck.Gen.int_bound(1_000_000, st)) : None,
   };
 };
 
 /* Each edit gets its own trace. Its evaluation uses the original cache. */
-let judge_edit = (~prev, ~max_steps, exp, edit) => {
+let judge_edit = (~prev, ~order, ~max_steps, exp, edit) => {
   let edited = ProgramEdits.apply(edit, exp);
   let (info, elab) = StandaloneProgram.statics_and_elab(edited);
-  let (judged, cache) = run(~prev, ~max_steps, info, edited, elab);
+  let (judged, cache) = run(~prev, ~order?, ~max_steps, info, edited, elab);
   let judged =
     switch (judged) {
     | Breaks(why) =>
@@ -618,6 +648,7 @@ let judge_edit = (~prev, ~max_steps, exp, edit) => {
 let trace_counts = what => {
   let count = text => QuickAndSlow.aim(what ++ " " ++ text);
   let steps = count("steps checked");
+  let other = count("choices beyond the first");
   let finished = count("traces to the end");
   let limited =
     count(Printf.sprintf("traces stopped at %d steps", step_limit));
@@ -627,6 +658,7 @@ let trace_counts = what => {
     count(Printf.sprintf("evaluations over %d steps", evaluator_limit));
   let record = (trace: trace) => {
     steps.reached = steps.reached + trace.steps;
+    other.reached = other.reached + trace.other_steps;
     QuickAndSlow.reach(
       switch (trace.endpoint) {
       | Finished => finished
@@ -638,7 +670,7 @@ let trace_counts = what => {
       QuickAndSlow.reach(ran_on);
     };
   };
-  ([steps, finished, limited, large, ran_on], record);
+  ([steps, other, finished, limited, large, ran_on], record);
 };
 
 /* Count complete programs separately even though the laws check every draw. */
@@ -739,23 +771,33 @@ let law = (~original) => {
       ? "Progress and preservation for complete programs"
       : "Progress and preservation for all programs",
     QCheck.make(
-      ~print=({ exp, _ }) => Programs.show(exp),
+      ~print=
+        ({ exp, order, _ }) =>
+          switch (order) {
+          | None => Programs.show(exp)
+          | Some(seed) =>
+            Printf.sprintf(
+              "step choices from %d\n%s",
+              seed,
+              Programs.show(exp),
+            )
+          },
       ~shrink=
-        ({ exp, edit }, yield) =>
-          Programs.shrink(exp, exp =>
+        (drawn, yield) =>
+          Programs.shrink(drawn.exp, exp =>
             yield({
+              ...drawn,
               exp,
-              edit,
             })
           ),
       gen(~original),
     ),
-    ({ exp, edit }) => {
+    ({ exp, edit, order }) => {
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
       let (judged, prev) =
-        run(~prev=IncrEval.empty, ~max_steps, info, exp, elab);
+        run(~prev=IncrEval.empty, ~order?, ~max_steps, info, exp, elab);
       program(info, exp, elab, judged);
-      edited(judge_edit(~prev, ~max_steps, exp, edit));
+      edited(judge_edit(~prev, ~order, ~max_steps, exp, edit));
       true;
     },
   );
