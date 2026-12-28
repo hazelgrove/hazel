@@ -43,6 +43,18 @@ let term = (~root: Sort.t, r: CanonicalCompletion.completion_result) => {
     term;
 };
 
+/* The chips, with their anchors and holes, describe the completed program. */
+let chips_agree = (source, items: CanonicalCompletion.completion_result) => {
+  let projected =
+    CanonicalCompletion.derive_insertions(
+      ~original=source,
+      ~records=items.shard_records,
+      items.completed_seg,
+    );
+  Test_CompletionItems.insertions_sorted(projected)
+  == Test_CompletionItems.insertions_sorted(items.insertions);
+};
+
 /* Each semicolon supplied by completion must be marked as unwritten,
    even if both completion paths forgot the same mark. */
 let supplied_semis_marked =
@@ -78,6 +90,8 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
           term(~root, items),
         )) {
     differ("read otherwise");
+  } else if (!chips_agree(source, items)) {
+    differ("chips differ from the completed program");
   } else if (!supplied_semis_marked(source, items)) {
     differ("a supplied semicolon has no provenance");
   } else {
