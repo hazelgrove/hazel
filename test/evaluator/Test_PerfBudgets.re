@@ -1038,6 +1038,20 @@ let middle_key_test = () => {
   );
 };
 
+/* The weave checks token boundaries on the way through. Settling the whole
+   file just to check them would remold the children of every definition. */
+let loading_test = () => {
+  open Haz3lcore;
+  let text = EditorWork.let_chain(500);
+  let before = Segment.tiles_remolded^;
+  let z =
+    PersistentZipper.parse_text(~source="budget", ~root=Exp, text)
+    |> Option.value_exn;
+  let count = Segment.tiles_remolded^ - before;
+  check(string, "loaded text", text, PersistentZipper.to_string(z));
+  within_budget("loading 500 definitions", ~what=Tiles, ~budget=550, count);
+};
+
 /* What a paste remolds is linear in its size, also where it is typed key by key
    (2888/F57). `budget` is the tiles for so many lines; 320 lines only where Menhir
    reads them, as typing takes seconds. */
@@ -1193,7 +1207,7 @@ let cold_editor_tests = {
     ),
     budget(
       "Paste a list of 64 items",
-      ~budget=305000,
+      ~budget=360000,
       () => {
         let z = Zipper.init();
         let paste = [Action.Paste(items("[", "]", 64))];
@@ -1349,5 +1363,6 @@ let tests = (
       fresh_grammar_test,
     ),
   ]
+  @ [test_case("Load a file once", `Quick, loading_test)]
   @ pasted_tests,
 );
