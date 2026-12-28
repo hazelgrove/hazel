@@ -1624,6 +1624,37 @@ let paste_inside_a_form =
     },
   );
 
+/* However a finished text with invocations is entered, the editor holds what the
+   file parser reads, and that is the text with only their brackets. Where the two
+   differ on that one, as `module M = {1} in 1, 2`, it is no matter of probes. */
+let invocations_are_read_as_entered = ({ text, grouped }: Order.invoked) =>
+  switch (program_of(grouped), Order.load_probe(text)) {
+  | (Some(program), loaded)
+      when
+        !Order.has_invocation(loaded)
+        && holds(program, Zipper.unzip(Order.read_whole(grouped))) =>
+    let ways = [
+      ("loaded", loaded),
+      ("typed", Order.enter(Typed, Zipper.init(), text)),
+      ("pasted", Order.enter(Pasted, Zipper.init(), text)),
+    ];
+    /* The file parser refuses a bare pair in an invocation. */
+    Option.for_all(
+      program_of(text),
+      ~f=Test_MenhirFuzz.equal_terms(program),
+    )
+    && List.for_all(ways, ~f=((via, z)) =>
+         holds(program, z)
+         || QCheck.Test.fail_reportf(
+              "invocations_are_read_as_entered: %s, %s is %s",
+              via,
+              text,
+              Test_MenhirFuzz.print_core(running(z)),
+            )
+       );
+  | (Some(_) | None, _) => QCheck.assume_fail()
+  };
+
 let tests = [
   (
     "Typing Judge",
@@ -1635,6 +1666,13 @@ let tests = [
     @ finished_texts
     @ same_ids
     @ values_after_edits
+    @ QuickAndSlow.law(
+        ~quick=5,
+        ~count=600,
+        "an invocation is what the file parser reads, however entered",
+        Order.invoked,
+        invocations_are_read_as_entered,
+      )
     @ accepted_offers(
         ~quick=1,
         ~count=500,

@@ -394,7 +394,22 @@ let settle =
     };
   };
 
-let go = settle(~is_step=false);
+let go =
+    (~was, ~settled=?, ~d=?, ~merge_tokens=?, ~deleted=?, z, ~root): Zipper.t => {
+  let after =
+    settle(
+      ~is_step=false,
+      ~was,
+      ~settled?,
+      ~d?,
+      ~merge_tokens?,
+      ~deleted?,
+      z,
+      ~root,
+    );
+  phys_equal(after.relatives, was.relatives)
+    ? after : ProbeTerms.settle(after);
+};
 let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
 
 let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>

@@ -391,7 +391,6 @@ let weave =
     | [_, ..._] when !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
-      /* Use the same grouping and target as typed invocations. */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
       let (id, inner) = Segment.probe_argument(~loading, inner);
       refractors := [(id, trigger), ...refractors^];
@@ -593,10 +592,14 @@ let attempt =
         ) {
         | exception _ => None
         | (woven, refractors) =>
+          let (woven, refractors) =
+            loading
+              ? ProbeTerms.open_groups(~root=Exp, woven, refractors)
+              : (woven, refractors);
           Some({
             segment: woven @ gap_pieces(trailing_gap),
             refractors,
-          })
+          });
         }
       };
     }

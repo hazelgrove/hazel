@@ -4817,22 +4817,33 @@ let probe_edits = {
     );
 };
 
-/* File decoration is transparent, including in ambiguous handwritten
-   input. The second column is the program as read on dev. */
+/* Files with invocations, and their code without the probes: brackets stay only
+   where the argument would come apart, and the tokens beside stay apart. */
 let probe_files = [
-  ("[^^probe(1, 2)]", "[1, 2]"),
-  ("[^^probe(a=1, b=2)]", "[a=1, b=2]"),
-  ("1 : ^^probe(A + B)", "1 : A + B"),
+  ("[^^probe(1, 2)]", "[(1, 2)]"),
+  ("[^^probe(a=1, b=2)]", "[(a=1, b=2)]"),
+  ("1 : ^^probe(A + B)", "1 : (A + B)"),
   (
     "let g = fun f : ^^probe(Int -> Int) -> f(1) in g(fun x -> x)",
-    "let g = fun f : ^^probe(Int -> Int) -> f(1) in g(fun x -> x)",
+    "let g = fun f : (Int -> Int) -> f(1) in g(fun x -> x)",
   ),
-  ("let ^^probe(a=x, b=y) = 1 in 2", "let a=x, b=y = 1 in 2"),
+  ("let ^^probe(a=x, b=y) = 1 in 2", "let (a=x, b=y) = 1 in 2"),
   ("let x = 1 in^^probe(x + 1)", "let x = 1 inx + 1"),
   ("if^^probe(a && b)then 1 else 2", "ifa && bthen 1 else 2"),
-  ("-^^probe(1 + 2)", "-1 + 2"),
-  ("let a = 1 in (a) * ^^probe(a + a)", "let a = 1 in (a) * a + a"),
+  ("-^^probe(1 + 2)", "-(1 + 2)"),
+  ("2*^^probe(1+2)", "2*(1+2)"),
+  ("^^probe(1+2)*3", "(1+2)*3"),
+  ("a - ^^probe(b - c)", "a - (b - c)"),
+  ("^^probe(a - b) - c", "a - b - c"),
+  ("let x = ^^probe(1 + 2) in x", "let x = 1 + 2 in x"),
+  ("f(^^probe(1, 2))", "f(1, 2)"),
+  ("f(^^probe(_, 2))", "f((_, 2))"),
+  ("x@<^^statics(Int, Bool)>", "x@<(Int, Bool)>"),
+  ("2 * ^^statics(^^probe(1 + 2) + 3)", "2 * (1 + 2 + 3)"),
+  ("^^statics(^^probe(1 + 2) * 3)", "(1 + 2) * 3"),
+  ("let a = 1 in (a) * ^^probe(a + a)", "let a = 1 in (a) * (a + a)"),
   ("^^fold(^^probe(1 + 2))", "^^fold(1 + 2)"),
+  ("^^fold(-^^probe(1 + 2))", "^^fold(-(1 + 2))"),
   ("(a : I + A)", "(a : I + A)"),
 ];
 
@@ -5098,6 +5109,117 @@ let probe_operands = {
     "a probe preserves its operand",
     QCheck.make(gen, ~print=show),
     probe_preserves_operand,
+  );
+};
+
+/* A text with invocations in it, and the same with only their brackets */
+type invoked = {
+  text: string,
+  grouped: string,
+};
+
+/* An invocation can stand wherever an expression, a pattern or a type can, and
+   often holds an operator: a sum beside another, a pair in a list. A fold in a
+   fold of a pattern or type reads some atoms as an expression's. */
+let invoked: QCheck.arbitrary(invoked) = {
+  let names = ["^^probe", "^^statics", "^^probe_table", "^^fold"];
+  let forms = kind =>
+    switch (kind) {
+    | E
+    | P
+    | T =>
+      let (_, _, any) =
+        List.find_exn(kinds, ~f=((k, _, _)) => Poly.equal(k, kind));
+      let operators =
+        List.filter(forms(kind), ~f=form =>
+          String.is_prefix(form, ~prefix=any)
+          || String.is_suffix(form, ~suffix=any)
+        );
+      let names =
+        Poly.equal(kind, E)
+          ? names
+          : List.filter(names, ~f=name => !String.equal(name, "^^fold"));
+      let invocations =
+        List.concat_map([any, any ++ ", " ++ any, ...operators], ~f=argument =>
+          List.map(names, ~f=name => name ++ "(" ++ argument ++ ")")
+        );
+      invocations @ operators @ operators @ forms(kind);
+    | TP
+    | M
+    | S
+    | DE
+    | DT
+    | DP => forms(kind)
+    };
+  let gen =
+    QCheck.Gen.(
+      let* size = int_range(2, 6);
+      let+ tree = gen_tree(~forms, E, size);
+      let text = text_of(tree);
+      let grouped =
+        List.fold(names, ~init=text, ~f=(text, name) =>
+          String.substr_replace_all(text, ~pattern=name ++ "(", ~with_="(")
+        );
+      {
+        text,
+        grouped,
+      }
+    );
+  QCheck.make(gen, ~print=({ text, _ }) => text);
+};
+
+/* The brackets of an invocation hold its argument together: the program is that
+   of the text with only the brackets. */
+let is_as_with_brackets = (~via, { grouped, text }, z) =>
+  Test_MenhirFuzz.equal_terms(
+    probe_term(Zipper.unzip(read_whole(grouped))),
+    probe_term(z),
+  )
+  || QCheck.Test.fail_reportf(
+       "is_as_with_brackets: %s, %s is %s, and not %s",
+       via,
+       text,
+       MarkerParse.to_text(z),
+       grouped,
+     );
+
+/* A fold does not take every argument, as `()` for a type. Then the invocation is
+   still there. */
+let has_invocation = z =>
+  String.is_substring(print(Zipper.zip(z)), ~substring="^^");
+
+let invocations_hold_together = {
+  let apart =
+    QuickAndSlow.aim(~minimum=100, "with brackets that have to stay");
+  let refused = QuickAndSlow.aim("with an invocation that a fold refuses");
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=600,
+    ~aims=[apart, refused],
+    "typed, pasted or loaded, an invocation is its argument in brackets",
+    invoked,
+    ({ text, _ } as case) => {
+      let file = load_probe(text);
+      if (String.is_substring(MarkerParse.to_text(file), ~substring="((")) {
+        QuickAndSlow.reach(apart);
+      };
+      let expanded = !has_invocation(file);
+      if (!expanded) {
+        QuickAndSlow.reach(refused);
+      };
+      !expanded
+      || is_as_with_brackets(~via="loaded", case, file)
+      && is_as_with_brackets(
+           ~via="typed",
+           case,
+           enter(Typed, Zipper.init(), text),
+         )
+      && is_as_with_brackets(
+           ~via="pasted",
+           case,
+           enter(Pasted, Zipper.init(), text),
+         );
+    },
   );
 };
 
@@ -5538,7 +5660,7 @@ let tests = [
         () => {
           let z = load_probe(text) |> perform(_, Probe(RemoveAll));
           Alcotest.(check(string))(
-            "read as on dev",
+            "the code",
             plain,
             Printer.of_zipper(~holes="", ~concave_holes="", z),
           );
@@ -5650,6 +5772,7 @@ let tests = [
     "Typing Order: Triggers",
     triggers
     @ probe_operands
+    @ invocations_hold_together
     @ probe_examples
     @ [
       Alcotest.test_case(

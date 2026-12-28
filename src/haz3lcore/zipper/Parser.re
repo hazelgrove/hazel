@@ -184,6 +184,24 @@ let type_keys =
   Option.map(z, ~f=z => (z, keys, rest));
 };
 
+/* The brackets that loading put around the arguments of probes, taken away where
+   the finished text does not need them */
+let open_groups = (~root, z: Zipper.t): Zipper.t => {
+  let (seg, manuals) =
+    ProbeTerms.open_groups(
+      ~root,
+      Zipper.unselect_and_zip(~erase_buffer=true, z),
+      z.refractors.manuals,
+    );
+  {
+    ...Zipper.unzip(seg),
+    refractors: {
+      ...z.refractors,
+      manuals,
+    },
+  };
+};
+
 /* Insert characters one-by-one into a zipper. Used for paste and
    other operations that start from an existing zipper state. `was` is the
    settled code before, if some of it is gone from `zipper_init`. */
@@ -206,12 +224,14 @@ let to_zipper =
       | Some((z, _, cs)) => go(z, cs)
       }
     };
-  go(
-    Option.value_map(was, ~default=zipper_init, ~f=was =>
-      Settle.step(~was, zipper_init, ~root)
-    ),
-    Token.to_list(str),
-  );
+  let+ z =
+    go(
+      Option.value_map(was, ~default=zipper_init, ~f=was =>
+        Settle.step(~was, zipper_init, ~root)
+      ),
+      Token.to_list(str),
+    );
+  loading ? open_groups(~root, z) : z;
 };
 
 /* What has to hold at a cut. Reading goes on after a cut with the same zipper,
@@ -434,7 +454,8 @@ let join_pieces = (pieces: list(Segment.t)): Segment.t =>
 let read_segment = (~min_segment_size=?, ~loading=false, str, ~root) => {
   let+ (pieces, { manuals, _ }) =
     read_in_pieces(~min_segment_size?, ~loading, str, ~root);
-  (join_pieces(pieces), manuals);
+  let seg = join_pieces(pieces);
+  loading ? ProbeTerms.open_groups(~root, seg, manuals) : (seg, manuals);
 };
 
 let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
