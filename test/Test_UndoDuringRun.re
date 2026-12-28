@@ -354,70 +354,117 @@ let local_check = (page, editor: CodeWithStatics.Model.t) =>
     editor.editor.state.zipper,
   );
 
-/* A cell never shows the value of another program than its own, and once
- * everything has run it shows a value. `seen` has the programs and values that
- * were found right. */
+/* Check the marks and the inspector against a check of the actual zipper. */
+let check_slide = (page, editor: CodeWithStatics.Model.t, ~settled) => {
+  open Haz3lcore;
+  let fresh = local_check(page, editor);
+  if (CachedStatics.outdated(editor.statics)) {
+    if (settled) {
+      fail("a slide never received its check");
+    };
+  } else {
+    let z = editor.editor.state.zipper;
+    let display = statics => {
+      let source = PageStatics.of_cache(statics);
+      (
+        PageStatics.marks(source),
+        Option.map(Indicated.ci_of(z, source), ~f=Language.Info.cls_of),
+      );
+    };
+    if (!Poly.equal(display(fresh), display(editor.statics))) {
+      fail("marks or inspector from another program");
+    };
+  };
+  fresh;
+};
+
+/* While waiting for types, a cell cannot show progress on those types. */
+let check_progress = (statics, result: EvalResult.Model.t, ~evaluates) => {
+  open Haz3lcore;
+  if (CachedStatics.outdated(statics)) {
+    let progress =
+      EvalResult.Model.pending_eval_ids(
+        ~statics=PageStatics.of_cache(statics),
+        result,
+      );
+    if (!Util.Id.Map.is_empty(progress)) {
+      fail("progress for a check that has not arrived");
+    };
+  };
+  if (!evaluates) {
+    switch (
+      EvalResult.Model.shown(
+        ~dynamics=evaluates,
+        Util.Calc.get_value(result.result),
+      )
+    ) {
+    | Nothing => ()
+    | Message(_)
+    | Editor(_) => fail("evaluation is off but a result is shown")
+    };
+  };
+};
+
+/* A settled slide has the tests and samples of a cold local run. */
+let check_observations =
+    (term, state: Language.EvaluatorState.t, result: EvalResult.Model.t) =>
+  switch (Util.Calc.get_value(result.result)) {
+  | ResultOk({ state: actual, _ }) =>
+    Test_Evaluator_Prelude.check_same_samples(
+      "slide samples",
+      Test_Evaluator_Prelude.ids_in(term),
+      state.probes,
+      actual.probes,
+    );
+    check(
+      bool,
+      "slide tests",
+      true,
+      Poly.equal(
+        Language.TestMap.to_list(state.tests),
+        Language.TestMap.to_list(actual.tests),
+      ),
+    );
+  | _ => fail("no settled slide samples")
+  };
+
+/* During a local debounce a retained calculation must match the last
+   checked term. On a worker slide the reference is always the live source.
+   Only reuse a judgment on the identical immutable term and value. */
 let check_cells = (page, ~seen, ~settled) => {
   let evaluates = history(page).current.globals.settings.core.dynamics;
   List.iter(
     cells(page),
     ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
-      let { elaborated, info_map, targets, _ }: Haz3lcore.CachedStatics.t =
-        if (Poly.equal(WorkerClient.slide_mode^, Slides)
-            && String.is_empty(key)) {
-          if (settled && Haz3lcore.CachedStatics.outdated(editor.statics)) {
-            fail("a slide never received its check");
-          };
-          let fresh = local_check(page, editor);
-          if (!Haz3lcore.CachedStatics.outdated(editor.statics)) {
-            open Haz3lcore;
-            let expected = PageStatics.of_cache(fresh);
-            let actual = PageStatics.of_cache(editor.statics);
-            let z = editor.editor.state.zipper;
-            let here = source =>
-              Option.map(
-                Indicated.ci_of(z, source),
-                ~f=Language.Info.cls_of,
-              );
-            if (!
-                  Poly.equal(
-                    (PageStatics.marks(expected), here(expected)),
-                    (PageStatics.marks(actual), here(actual)),
-                  )) {
-              fail("marks or inspector from another program");
-            };
-          };
-          fresh;
-        } else {
-          editor.statics;
-        };
+      let slide =
+        Poly.equal(WorkerClient.slide_mode^, Slides) && String.is_empty(key);
+      let current =
+        slide ? check_slide(page, editor, ~settled) : editor.statics;
+      check_progress(editor.statics, result, ~evaluates);
       switch (EvalResult.Model.get_value(result)) {
-      /* the statics' debounce holds back the run as well */
-      | Some(_) when Haz3lcore.CachedStatics.outdated(editor.statics) => ()
       | Some(_) when !evaluates =>
         fail(key ++ " has a value, but evaluation is off")
       | Some(value)
           when
-            List.exists(seen^, ~f=((e, v)) =>
-              phys_equal(e, elaborated) && phys_equal(v, value)
-            ) =>
+            !(slide && settled)
+            && List.exists(seen^, ~f=((e, v)) =>
+                 phys_equal(e, current.elaborated) && phys_equal(v, value)
+               ) =>
         ()
       | Some(value) =>
         let own =
-          WorkerServer.evaluate_sync({
-            expr: elaborated,
-            eval_info_map:
-              Language.EvalInfo.of_info_map(
-                ~probe_all=false,
-                ~targets,
-                ~pinned=None,
-                info_map,
-              ),
-            prev: Language.IncrEval.empty,
-          });
-        switch (own) {
-        | Ok((own, _)) when Language.Exp.fast_equal(value, own) =>
-          seen := [(elaborated, value), ...seen^]
+          WorkerProgram.of_statics(
+            ~prev=Language.IncrEval.empty,
+            ~targets=current.targets,
+            ~pinned=result.cached_pinned,
+            current,
+          );
+        switch (WorkerServer.evaluate_sync(own)) {
+        | Ok((own, state)) when Language.Exp.fast_equal(value, own) =>
+          if (slide && settled) {
+            check_observations(current.term, state, result);
+          };
+          seen := [(current.elaborated, value), ...seen^];
         | Ok(_)
         | Error(_) => fail(key ++ " has the value of another program")
         };
@@ -1070,6 +1117,11 @@ let ordered = ((which, keys, deliveries)) => {
                     fail("finished run forgot a requested probe");
                   }
                 )
+              | _
+                  when
+                    remote
+                    && history(page).current.globals.settings.core.dynamics =>
+                fail("no finished run for the settled command")
               | _ => ()
               };
               let shown = Haz3lcore.Editor.Model.shown(editor.editor);
