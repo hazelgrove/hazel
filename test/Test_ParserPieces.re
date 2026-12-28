@@ -221,9 +221,9 @@ let arb_body_text = (~fuel=?, ()) =>
     |> set_print(body_text)
   );
 
-/* The law over texts that are cut: any other is read in one piece, which says
-   nothing. So each case is drawn again until it is cut, which takes three draws
-   or so, and fails if it never is. From 500 draws up also check how often
+/* Every proposed text must read as a whole, including ones the parser
+   declines to cut. Draw through the first cut so each batch still exercises
+   the optimization. From 500 draws up also check how often
    a raw draw is cut. On shorter runs that share varies too much by seed.
    Typing a text whole is quadratic, and a few
    long ones take nearly all of the time: the quick tests try [quick] of
@@ -241,29 +241,31 @@ let law =
       to_text,
     ) => {
   let (total, cut) = (ref(0), ref(0));
-  let that_are_cut = cases => {
-    let rec draw = (tries, rand) => {
+  let through_first_cut = cases => {
+    let rec draw = (tries, previous, rand) => {
       Int.incr(total);
       let case = QCheck.gen(cases, rand);
       if (is_cut(~min_segment_size?, to_text(case), ~root)) {
         Int.incr(cut);
-        case;
+        List.rev([case, ...previous]);
       } else if (tries > 1) {
-        draw(tries - 1, rand);
+        draw(tries - 1, [case, ...previous], rand);
       } else {
         failwith("none of 200 texts was cut");
       };
     };
-    QCheck.set_gen(draw(200), cases);
+    QCheck.set_gen(draw(200, []), QCheck.list(cases));
   };
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~slow_cases=?Option.map(slow_cases, ~f=that_are_cut),
+    ~slow_cases=?Option.map(slow_cases, ~f=through_first_cut),
     name,
-    that_are_cut(cases),
-    case =>
-    reads_as_whole(~min_segment_size?, to_text(case), ~root)
+    through_first_cut(cases),
+    batch =>
+    List.for_all(batch, ~f=case =>
+      reads_as_whole(~min_segment_size?, to_text(case), ~root)
+    )
   )
   |> List.map(~f=((name, speed, run)) =>
        Alcotest.test_case(
@@ -372,7 +374,7 @@ let arb_tokens_with = (~often) => {
       )
     );
   /* Two neighboring operators in an open form can start different sorts.
-     Put a top-level cut before them so [that_are_cut] keeps such cases. */
+     Put a top-level cut before them to exercise restoration. */
   let operators =
     QCheck.Gen.(
       map3(
