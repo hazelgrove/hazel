@@ -1113,6 +1113,14 @@ let delivered =
         ),
       )
     );
+    /* A worker answer enables exactly the same menu commands as a local check. */
+    let menu = info_map =>
+      Web.ContextMenu.get_all_items(
+        ~takes=Web.CellEditor.Update.takes(Editable),
+        ~info_map,
+        z,
+      );
+    require("context menu", Poly.equal(menu(local), menu(remote)));
     /* Both the selection menu and existing projectors read projections. */
     let same_projection = id =>
       require(
