@@ -847,11 +847,35 @@ let rec last_pieces = (typ: Typ.t): option((IdTagged.IdTag.t, list(Any.t))) =>
   | _ => None
   };
 
-/* Whether a type ends in what would be items of its own in a module or a
-   signature. */
-let ends_in_items = (typ: Typ.t): bool =>
+/* After a term's operator a module returns to expressions. A right
+   operand that still contains type syntax (`rec t -> t`, or the path
+   `a.b` read at type sort) needs the type's delimiters. */
+let carries_type = (piece: Any.t): bool => {
+  let found = ref(false);
+  /* Only the pieces of a hole: an ascription on an expression also
+     mentions a type, but there it belongs. */
+  let _: Any.t =
+    Any.map_term(
+      ~f_any=
+        (continue, piece) =>
+          switch (piece) {
+          | Typ(_)
+          | Sig(_) =>
+            found := true;
+            piece;
+          | _ => found^ ? piece : continue(piece)
+          },
+      piece,
+    );
+  found^;
+};
+
+/* A member's type ends before a new item or a term's operator. */
+let needs_item_parens = (typ: Typ.t): bool =>
   Option.exists(last_pieces(typ), ~f=((ann, pieces)) =>
     reads_as_items(ann, pieces)
+    || operator_ends_type(ann, pieces)
+    && List.exists(List.drop(pieces, 1), ~f=carries_type)
   );
 
 /* Parens around a piece, whatever binds in it. Sorts without parens stay as
@@ -914,7 +938,7 @@ let rec paren_last_piece = (typ: Typ.t): Typ.t => {
 let paren_item_typ =
     (~parenthesization: Settings.parenthesization, typ: Typ.t) =>
   switch (parenthesization) {
-  | Defensive when ends_in_items(typ) => Typ.fresh(Parens(typ))
+  | Defensive when needs_item_parens(typ) => Typ.fresh(Parens(typ))
   | Defensive => paren_last_piece(typ)
   | Structural => typ
   };

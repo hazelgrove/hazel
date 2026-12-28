@@ -1631,6 +1631,15 @@ let kept_promises =
       "{ let x : (  ) ; type t = (  ) ; x }",
       /* The pieces of an item's hole group as those of any other. */
       "{ type t = 1 = ( Int a.b ) ; x }",
+      /* An expression operator need not end the type in parentheses. */
+      "{type T = (Int && rec a -> Float)}",
+      "{type T = (a @ a.b)}",
+      "{type T = (a == [Int])}",
+      "{type T = (a @ a @ ( ))}",
+      "{type T = (a @ {let x:Int})}",
+      "1:{let x:(? && rec t -> t)}",
+      "1:{module N:(a @ a.b)}",
+      "1:{type T=(a @ ( ))}",
       /* What completes it adds no word. */
       "1 : (a > (rec",
     ],
