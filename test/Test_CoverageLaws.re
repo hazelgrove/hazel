@@ -615,7 +615,10 @@ let rec source = (p: C.t) =>
   | Ap(c, None) => c
   | Ap(c, Some(p)) => c ++ "(" ++ source(p) ++ ")"
   | Tuple(ps) => "(" ++ K.Print.commas(List.map(ps, ~f=source)) ++ ")"
-  | _ => failwith(C.show(p))
+  | Hole(_)
+  | SInt(_)
+  | Float(_)
+  | String(_) => failwith(C.show(p))
   };
 
 type programs = {
