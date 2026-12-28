@@ -213,7 +213,7 @@ let binders = (names: list(string), rs): string =>
 
 let typfun_of = (names: list(string), rs): src => {
   implicit: "",
-  explicit: "typfun " ++ binders(names, rs) ++ " -> ",
+  explicit: "typfun " ++ binders(names, rs) ++ " => ",
 };
 
 let poly_of = (quantified: list(string), rs): string =>
@@ -257,9 +257,9 @@ type form =
   | PolyAnnotated
   /* `let f(x : t1)(y : t2) : t = e` */
   | Sugar
-  /* `let f = fun (x : t1) -> fun (y : t2) -> (e : t)` */
+  /* `let f = fun (x : t1) => fun (y : t2) => (e : t)` */
   | Literal
-  /* `let f : poly a -> poly b -> t = typfun c -> e`: only the inner `typfun` */
+  /* `let f : poly a -> poly b -> t = typfun c => e`: only the inner `typfun` */
   | Half
   /* `type P = poly a -> t in let f : P = e`: only the `typfun` */
   | Aliased
@@ -343,7 +343,7 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
         values: [(x, t1), ...env.values],
       };
       cat([
-        same("(fun " ++ binder ++ " -> "),
+        same("(fun " ++ binder ++ " => "),
         gen(~env, t2, rs),
         same(")"),
       ]);
@@ -543,7 +543,7 @@ and gen_function =
       ? "(" ++ x ++ " : " ++ print(t) ++ ")" : x;
   cat([
     same(
-      String.concat(List.map(xs, ~f=x => "fun " ++ binder(x) ++ " -> ")),
+      String.concat(List.map(xs, ~f=x => "fun " ++ binder(x) ++ " => ")),
     ),
     around(
       gen_exp(
@@ -585,7 +585,7 @@ and gen_together =
     let use =
       "(let "
       ++ u
-      ++ " = fun (_ : Int) -> "
+      ++ " = fun (_ : Int) => "
       ++ other
       ++ "@<"
       ++ String.concat(args, ~sep=", ")
@@ -830,7 +830,7 @@ and gen_around =
     | 10 =>
       let poly = poly_of([a], rs) ++ a ++ " -> " ++ a;
       let identity =
-        cat([typfun_of([a], rs), same("fun (y : " ++ a ++ ") -> y")]);
+        cat([typfun_of([a], rs), same("fun (y : " ++ a ++ ") => y")]);
       let (before, after) =
         switch (form) {
         | 8 => ("(let " ++ fresh(counter, "g") ++ " : " ++ poly ++ " = ", "")
@@ -869,7 +869,7 @@ and gen_around =
           ++ "] = [",
         ),
         typfun_of([unmistakable(counter, a)], rs),
-        same("fun y -> (case ([] : [" ++ a ++ "]) | _ => y end)] in "),
+        same("fun y => (case ([] : [" ++ a ++ "]) | _ => y end)] in "),
         rest(rs),
         same(")"),
       ])
@@ -877,7 +877,7 @@ and gen_around =
     | 13 =>
       around(
         Printf.sprintf(
-          "(let %s : Int -> (poly %s -> %s -> %s) = (fun (_ : [%s]) -> fun _ -> typfun c -> fun y -> y)([]) in ",
+          "(let %s : Int -> (poly %s -> %s -> %s) = (fun (_ : [%s]) => fun _ => typfun c => fun y => y)([]) in ",
           fresh(counter, "g"),
           a,
           a,
@@ -1026,7 +1026,7 @@ and gen_binding =
     );
   let param = ((x, t)) => "(" ++ x ++ " : " ++ print(t) ++ ")";
   let funs = name =>
-    String.concat(List.map(xs, ~f=p => "fun " ++ name(p) ++ " -> "));
+    String.concat(List.map(xs, ~f=p => "fun " ++ name(p) ++ " => "));
   /* No name in it means one of [quantified]. */
   let hidden_body = rs => gen_exp(~ill, counter, env, fuel, t, rs);
   switch (form) {
@@ -1108,7 +1108,7 @@ and gen_binding =
         same(
           String.concat(List.map(quantified, ~f=a => poly_of([a], rs))),
         ),
-        same(print(t) ++ " = typfun " ++ name_of(own) ++ " -> "),
+        same(print(t) ++ " = typfun " ++ name_of(own) ++ " => "),
         ...List.map(others, ~f=a => typfun_of([binder(a)], rs)),
       ]
       @ [

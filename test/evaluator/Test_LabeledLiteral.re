@@ -354,7 +354,7 @@ let tests = (
       [
         ("let x = (a=1, b=2) in " ++ y ++ "x in y.c", a_b),
         ("let x = (a=1, b=2) in " ++ f ++ "f(x)", a_b),
-        ("let g = fun z -> (a=z, b=2) in " ++ f ++ "f(g(1))", a_b),
+        ("let g = fun z => (a=z, b=2) in " ++ f ++ "f(g(1))", a_b),
         (f ++ "f(((a=1, b=2) : (a=Int, b=Int)))", a_b),
         (f ++ "f((a=1) ... (b=2))", a_b),
         (

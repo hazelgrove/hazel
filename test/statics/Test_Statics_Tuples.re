@@ -127,7 +127,7 @@ module LetPatternLabels = {
             );
           let program =
             parse_exp(
-              "fun (x : " ++ ty ++ ") -> case x | 1 => 1 | _ => 0 end",
+              "fun (x : " ++ ty ++ ") => case x | 1 => 1 | _ => 0 end",
             );
           let before = IdTagged.built^;
           let _ = statics(program);
@@ -200,7 +200,7 @@ module LetPatternLabels = {
     /* Doubling at each dot, this would not finish. */
     no_marks(
       "A long chain of dots on an unknown",
-      "fun r -> r" ++ String.concat(List.init(40, ~f=_ => ".a")),
+      "fun r => r" ++ String.concat(List.init(40, ~f=_ => ".a")),
     ),
     /* 2782/F80: what a partial application leaves keeps its labels. */
     no_marks(
@@ -855,7 +855,7 @@ module OpenEntries = {
     /* 2782/F78: exponential before, over 100 s for 16 */
     LetPatternLabels.no_marks(
       "A long chain of projections from an unknown value is checked at once",
-      "fun (x : ?) -> x" ++ String.concat(List.init(40, ~f=_ => ".a")),
+      "fun (x : ?) => x" ++ String.concat(List.init(40, ~f=_ => ".a")),
     ),
   ];
 };

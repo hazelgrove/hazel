@@ -219,7 +219,7 @@ let assign_name_tests = [
     "assign_name_if_none names the function under a fixpoint", `Quick, () =>
     check(
       option(string),
-      "fix f -> fun named f",
+      "fix f => fun named f",
       Some("f"),
       name_of(
         unwrap_one(
@@ -526,7 +526,7 @@ let ty_subst_tests = [
     "ty_subst avoids capture of a variable free in a constructor type",
     `Quick,
     () => {
-      /* (typfun b -> A : (b/1 -> a) -> +A(b/1 -> a))[b/a]: the binder is
+      /* (typfun b => A : (b/1 -> a) -> +A(b/1 -> a))[b/a]: the binder is
          renamed, and clear of `b/1`, which occurs only in the constructor's
          type. */
       let b1 = () => Language.Typ.temp(Var(TyVar_Util.renamed("b", 1)));

@@ -289,7 +289,7 @@ let deep_reassociate_tests = [
            );
       let count_complete_funs = (z: Zipper.t) => {
         let seg = Zipper.zip(z);
-        let funs = Test_Editing.find_tiles_by_label(["fun", "->"], seg);
+        let funs = Test_Editing.find_tiles_by_label(["fun", "=>"], seg);
         List.count(funs, ~f=Tile.is_complete);
       };
       let z1 =
@@ -299,7 +299,7 @@ let deep_reassociate_tests = [
         Alcotest.fail("After 'fun ': outer fun broken");
       };
       let z2 =
-        Test_Editing.string_to_ltr_actions("y -> 1")
+        Test_Editing.string_to_ltr_actions("y => 1")
         |> Test_Editing.perform(~settings=deep_reassociate_settings, z1);
       if (count_complete_funs(z2) != 2) {
         Alcotest.fail(
@@ -479,12 +479,12 @@ let deep_reassociate_tests = [
           ),
         );
       };
-      let funs = Test_Editing.find_tiles_by_label(["fun", "->"], seg);
+      let funs = Test_Editing.find_tiles_by_label(["fun", "=>"], seg);
       let complete_funs = List.filter(~f=Tile.is_complete, funs);
       if (List.length(complete_funs) != 1) {
         Alcotest.fail(
           sprintf(
-            "Expected 1 complete fun/->. got %d",
+            "Expected 1 complete fun/=>. got %d",
             List.length(complete_funs),
           ),
         );
@@ -611,11 +611,11 @@ let deep_reassociate_tests = [
       let z =
         Test_Editing.parse_zipper(
           ~settings=deep_reassociate_settings,
-          {|fun (grove, row, col, plant) ->
-    mapi(grove, fun (i, r) ->
+          {|fun (grove, row, col, plant) =>
+    mapi(grove, fun (i, r) =>
         if i == row
         §then
-            mapi(r, fun (j, c) ->
+            mapi(r, fun (j, c) =>
                 if i == col
                 then plant¦
                 else c)
@@ -731,7 +731,7 @@ let deep_reassociate_tests = [
              ~settings=deep_reassociate_settings,
              Zipper.init(),
            );
-      /* 19 pieces: -> _ if _ true _ then _ let _ y _ = _ 1 _ in _ y */
+      /* 19 pieces: => _ if _ true _ then _ let _ y _ = _ 1 _ in _ y */
       let z_sel =
         sel_l(19)
         |> Test_Editing.perform(~settings=deep_reassociate_settings, z);
@@ -761,11 +761,11 @@ let comment_toggle_reassociate_tests = [
       let z =
         Test_Editing.mk_zipper(
           ~settings=deep_reassociate_settings,
-          {|fun (grove, row, col, plant) ->
-mapi(grove, fun (i, r) ->
+          {|fun (grove, row, col, plant) =>
+mapi(grove, fun (i, r) =>
 if i == row
 §then
-mapi(r, fun (j, c) ->
+mapi(r, fun (j, c) =>
 if i == col
 then plant¦
 else c)

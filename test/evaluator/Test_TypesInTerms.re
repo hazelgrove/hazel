@@ -18,11 +18,11 @@ let parse = (ctrs): Exp.t => {
       List.init(ctrs, ~f=i => "+ C" ++ Int.to_string(i) ++ "(Int) ")
       |> String.concat
     )
-    ++ "in let f : ? -> ? = fun x -> x in "
+    ++ "in let f : ? -> ? = fun x => x in "
     ++ many(i =>
          Printf.sprintf("let x%d : [T] = [C0(%d), f(C1(%d))] in ", i, i, i)
        )
-    ++ "let g = fun (y : Int) -> ("
+    ++ "let g = fun (y : Int) => ("
     ++ many(_ => "(f(C0(y)) : T), ")
     ++ "x0) in let k = 9999 in (g, k)",
   );

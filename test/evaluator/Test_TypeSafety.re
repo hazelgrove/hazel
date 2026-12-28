@@ -794,7 +794,7 @@ let holds_of = src =>
 
 /* The result of option_bind has an unknown payload type. Its caller can
    use the string as a number, a Bool or a function without a static error. */
-let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some("s") : Option(String))) | None => |};
+let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) => (Some("s") : Option(String))) | None => |};
 let option_bind_fault = (~known=false, name, src) =>
   Test_Evaluator_Prelude.known_fault(name, () =>
     switch (law_of(src)) {
@@ -826,7 +826,7 @@ let tests = (
       "let g : (Void -> String) -> (Void -> String) = fun f -> fun y -> f(y) in g(fun x : Void -> case x end)",
     ),
     holds_of(
-      "(fun f : (Void -> Int) -> fun y : Void -> f(y) + 1)(fun x -> case x end)",
+      "(fun f : (Void -> Int) => fun y : Void => f(y) + 1)(fun x => case x end)",
     ),
     /* A punning let is not the known fault with module members. */
     option_bind_fault(
@@ -841,12 +841,12 @@ let tests = (
       "a discarded cast of a string to a function from option_bind",
       "let _ = "
       ++ bound_string
-      ++ "(fun x : Int -> x) | Some(f) => (f : Int -> Int) end in 0",
+      ++ "(fun x : Int => x) | Some(f) => (f : Int -> Int) end in 0",
     ),
     option_bind_fault(
       "a partial application of a string from option_bind",
       bound_string
-      ++ "(fun (x : Int, y : Int) -> x + y)(_, 1) | Some(f) => f(_, 1) end",
+      ++ "(fun (x : Int, y : Int) => x + y)(_, 1) | Some(f) => f(_, 1) end",
     ),
     option_bind_fault(
       "a partial application of a nullary constructor from option_bind",

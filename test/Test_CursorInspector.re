@@ -1540,7 +1540,7 @@ let tests = (
             "( a = Int , b = Int ) inconsistent with expected type ( a = Int , b = Bool ) after reordering by labels",
           ),
           (
-            "let g : (l=a -> ?) = fun¦ x -> x in g",
+            "let g : (l=a -> ?) = fun¦ x => x in g",
             "( l = a -> a ) consistent with expected type ( l = a -> ? ) lifted to ( l = a -> a ) by automatically adding label l",
           ),
           /* An expression says it. */

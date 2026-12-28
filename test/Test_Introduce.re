@@ -339,7 +339,7 @@ let tests =
             check(
               string,
               "separate words",
-              before ++ " fun ? -> ?",
+              before ++ " fun ? => ?",
               Haz3lcore.Printer.of_zipper(~holes="?", z),
             );
           },
@@ -353,7 +353,7 @@ let tests =
         test_case("Function", `Quick, () => {
           introduction_test(
             "let x : Int -> Int =in x",
-            "let x : Int -> Int =fun ? -> ?in x",
+            "let x : Int -> Int =fun ? => ?in x",
           )
         }),
         test_case("Already parenthesized tuple", `Quick, () => {

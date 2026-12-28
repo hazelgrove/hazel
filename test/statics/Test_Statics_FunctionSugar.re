@@ -1,7 +1,7 @@
 /* Tests for the `let f(args) = body` function-definition sugar.
 
    Covers:
-     - Typechecking parity with the desugared `let f = fun (args) -> body` form
+     - Typechecking parity with the desugared `let f = fun (args) => body` form
      - Parameter-type annotations (`f(x: Int, y) = ...`)
      - Optional return-type annotations (`f(...) : Ret = ...`)
      - Single- and zero-argument forms
@@ -26,7 +26,7 @@ let collect_ids = (exp: Exp.t): list(Id.t) => {
   acc^;
 };
 
-/* After rewriting `let f(args) = def` to `let f = fun (args) -> def`,
+/* After rewriting `let f(args) = def` to `let f = fun (args) => def`,
    every id that appeared in the surface term must still resolve to
    some Info.t in the map produced by statics. */
 let info_map_preserves_ids = (name, src) =>

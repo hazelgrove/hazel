@@ -48,8 +48,8 @@ let stops_at_the_cast = {
   let setup = {|let bad : ? = "bad" in let seven : ? = 7 in let one : ? = 1 in |};
   let use = {|case r | "bad" => seven | _ => one end|};
   let f =
-    {|(fun n -> if n == 0 then bad else let r : ? = f(0) in |} ++ use ++ ")";
-  let two = "(" ++ f ++ ", fun x -> x)";
+    {|(fun n => if n == 0 then bad else let r : ? = f(0) in |} ++ use ++ ")";
+  let two = "(" ++ f ++ ", fun x => x)";
   let recursive = (name, binder, def) => (
     name,
     Printf.sprintf("let %s = %s in f(1)", binder, def),
@@ -89,32 +89,32 @@ let stops_at_the_cast = {
       recursive(
         "inside a labeled tuple's type",
         "(a=(f : Int -> Int), b=g) : (a=?, b=?)",
-        "(a=" ++ f ++ ", b=fun x -> x)",
+        "(a=" ++ f ++ ", b=fun x => x)",
       ),
       (
         "of a fix",
-        "let f = fix ((f : Int -> Int) : ?) -> " ++ f ++ " in f(1)",
+        "let f = fix ((f : Int -> Int) : ?) => " ++ f ++ " in f(1)",
       ),
       (
         "of a fix, in conflict with one around a `?`",
-        "let f = fix (((f : Int -> Int) : ?) : Int -> String) -> "
+        "let f = fix (((f : Int -> Int) : ?) : Int -> String) => "
         ++ f
         ++ " in f(1)",
       ),
       (
         "of a fix of two names",
-        "let (f, _) = fix (((f : Int -> Int), g) : ?) -> " ++ two ++ " in f(1)",
+        "let (f, _) = fix (((f : Int -> Int), g) : ?) => " ++ two ++ " in f(1)",
       ),
       (
         "of a let that is not recursive",
-        "let ((h : Int -> Int), g) : (?, ?) = (fun n -> bad, 1) in let r : ? = h(0) in "
+        "let ((h : Int -> Int), g) : (?, ?) = (fun n => bad, 1) in let r : ? = h(0) in "
         ++ use,
       ),
       (
         "of a parameter",
-        "(fun (((h : Int -> Int), g) : (?, ?)) -> let r : ? = h(0) in "
+        "(fun (((h : Int -> Int), g) : (?, ?)) => let r : ? = h(0) in "
         ++ use
-        ++ ")((fun n -> bad, 1))",
+        ++ ")((fun n => bad, 1))",
       ),
     ],
     ~f=((name, code)) =>
@@ -233,14 +233,14 @@ let runs_in_pair = (name, binder) =>
     "3",
     "let p : (Int, Int) = fix "
     ++ binder
-    ++ " -> (1, 2) in let (u, v) = p in u + v",
+    ++ " => (1, 2) in let (u, v) = p in u + v",
   );
 
 let runs_in_labeled_pair = (name, binder) =>
   runs(
     name,
     "3",
-    "let p : (a=Int, b=Int) = fix " ++ binder ++ " -> (a=1, b=2) in p.a + p.b",
+    "let p : (a=Int, b=Int) = fix " ++ binder ++ " => (a=1, b=2) in p.a + p.b",
   );
 
 /* Labels that are marked or empty are left out wherever `?` is expected of the
@@ -285,7 +285,7 @@ let runs_where_open =
        runs(
          label ++ " " ++ place,
          within("(1, 2)"),
-         program(within(entries) ++ " -> " ++ within("(1, 2)")),
+         program(within(entries) ++ " => " ++ within("(1, 2)")),
        )
      );
 
@@ -476,7 +476,7 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
           go(0)|},
       )
     ),
-    /* The double space in `(fix  -> )` is intentional: the pattern is empty
+    /* The double space in `(fix  => )` is intentional: the pattern is empty
      * (a hole), so keep it when reformatting. */
     test_case(
       "Applying a fixpoint with hole pattern and body (#1962)", `Quick, () =>

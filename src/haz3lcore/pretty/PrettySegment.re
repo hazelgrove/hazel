@@ -11,8 +11,8 @@ open Poly;
    Segments represent delimiter-delimited nesting only — a tile's children
    are the segments between its matched delimiters. This does NOT include
    operator precedence parsing (done by Skel / MakeTerm). For prefix forms
-   like `fun x -> body`, the segment doesn't know where `body` ends — the
-   rest of the segment after `->` may include operators that bind looser
+   like `fun x => body`, the segment doesn't know where `body` ends — the
+   rest of the segment after `=>` may include operators that bind looser
    than `fun`, which are NOT part of the body in the parsed term.
 
    Unfinished tiles add a dependency in the other direction. Before
@@ -120,8 +120,21 @@ let rec piece_width = (~intact=false, p: Piece.t): int =>
     }
   | Projector(_) => 10
   }
-and segment_flat_width = (~intact=false, seg: Segment.t): int =>
-  List.sum((module Int), seg, ~f=piece_width(~intact));
+and segment_flat_width = (~intact=false, seg: Segment.t): int => {
+  /* Even in an intact tile, Indentation replaces spaces on either side
+     of a linebreak. Counting them would change the next fit decision. */
+  let rec width = (total, spaces, pieces) =>
+    switch (pieces) {
+    | [] => total + spaces
+    | [p, ...rest] when intact && Piece.is_space(p) =>
+      width(total, spaces + 1, rest)
+    | [p, ...rest] when intact && Piece.is_linebreak(p) =>
+      width(total, 0, List.drop_while(rest, ~f=Piece.is_space))
+    | [p, ...rest] =>
+      width(total + spaces + piece_width(~intact, p), 0, rest)
+    };
+  width(0, 0, seg);
+};
 
 /* === Greedy layout algorithm (Lindig-style for strict evaluation) === */
 
@@ -753,7 +766,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
          Otherwise:      let x =\n  (...) in */
       let binding_content = strip_whitespace(binding_child);
       let in_suffix = cats([Space, shard(last_shard_idx)]);
-      /* Hanging lambda: keep `= fun ... ->` on the binding line when
+      /* Hanging lambda: keep `= fun ... =>` on the binding line when
          prefix + fun header fit the width budget (static decision —
          the greedy fits lookahead cannot express this preference
          without collapsing the params group). The body then breaks
@@ -861,7 +874,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
-  /* Prefix arrow forms: fun/->, fix/->, typfun/->, poly/->, forall/->, rec/-> */
+  /* A prefix binder keeps its parameter and arrow together. */
   | _ when Tile.is_prefix_arrow_form(t) =>
     switch (triples) {
     | [(_, param_child, _)] =>

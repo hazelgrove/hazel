@@ -349,7 +349,7 @@ let atom_lexeme =
 
 /* The loosest operator a text leaves open on each side, which an operator
    beside it competes with for the operand between them. None where nothing is
-   open: at an atom or a delimiter, before a prefix (`fun x -> …`) and after a
+   open: at an atom or a delimiter, before a prefix (`fun x => …`) and after a
    postfix (`f(…)`). */
 /* Inspect only the edge a neighbour needs. The last operand also
    determines whether more text would be taken into an ascription. */
@@ -404,7 +404,7 @@ let rec sides = (piece: Any.t): sides => {
   };
   switch (piece) {
   /* A negative literal groups as a negation in either sort: `(-5)(x)`,
-     `fun (-5)(x) -> 1`. At zero only the retained spelling carries the minus. */
+     `fun (-5)(x) => 1`. At zero only the retained spelling carries the minus. */
   | Exp({ term: Atom(a), _ })
   | Pat({ term: Atom(a), _ }) when Atom.is_negative(a) =>
     prefix(Precedence.neg)
@@ -674,7 +674,7 @@ let paren_pat_at =
       switch (pat.term) {
       /* When only the type crosses the boundary, close it there. Around
          the pattern, parens would also change how a trailing term reads
-         (the body of the function in `{ let x : fun y -> y : z }`). */
+         (the body of the function in `{ let x : fun y => y : z }`). */
       | Asc(p, t) when Precedence.asc < internal_precedence => {
           ...pat,
           term: Asc(p, Typ.fresh(Parens(t))),
@@ -698,9 +698,8 @@ let paren_pat_assoc_at =
       ? Pat.fresh(Parens(pat)) : pat
   };
 
-/* A function's parameter. One ascribed a type that would take in the function's
-   arrow gets parens, `fun (x : fun y -> y) -> x`. */
-let paren_param =
+/* A forall parameter can end in a type that would take the binder's arrow. */
+let paren_forall_param =
     (~parenthesization: Settings.parenthesization, pat: Pat.t): Pat.t =>
   switch (parenthesization, pat.term) {
   | (Defensive, Asc(_, t))
@@ -717,7 +716,7 @@ let paren_param =
    would make types: an operator that is an expression's only ends the type
    before it, but a binder takes it in, so `1 : rec t -> t + Int` has two
    expressions after the `->`. Outside a binder that is so where the `:` cannot
-   take the hole's first piece from it: `x : Int !: 1`, `1 : fun x -> 1`. */
+   take the hole's first piece from it: `x : Int !: 1`, `1 : fun x => 1`. */
 let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
   incr(types_searched);
   let go = holds_terms(~in_binder);
@@ -926,8 +925,8 @@ let enclose = (piece: Any.t): Any.t =>
    parens where it leaves an operator open that binds looser than the one beside
    it, or as tightly on the side the two don't associate to. Any other reads the
    same bare, and has to stay bare: parens after grout would read as a call
-   (`x  a  fun y -> y`), and what is in them reads at the sort around the hole,
-   where the piece did not (`y !!! z` in `fun x !!! y !!! z -> 1` is an
+   (`x  a  fun y => y`), and what is in them reads at the sort around the hole,
+   where the piece did not (`y !!! z` in `fun x !!! y !!! z => 1` is an
    expression, `(y !!! z)` a pattern). */
 let paren_juxtaposed =
     (
@@ -964,7 +963,7 @@ let paren_juxtaposed =
     /* A piece ending in a type would take in the pieces after it
        (`x:[Bool]  [1, 2]` reads `[1, 2]` into the type). A type is a piece of a
        term's hole only where it follows a type (the `y` of
-       `fun x : Int  y -> 1`): parens would give it a term to follow. */
+       `fun x : Int  y => 1`): parens would give it a term to follow. */
     | [(piece, edges), (next, _) as pair, ...rest] => [
         can_enclose(i)
         && edges.last_token() == InType
@@ -1126,7 +1125,7 @@ let rec parenthesize =
     |> rewrap
   | Fun(p, e, typ, n) =>
     Fun(
-      parenthesize_pat(p) |> paren_param(~parenthesization),
+      parenthesize_pat(~function_parameter=true, p),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
       typ, // argument_pat groups the elaborated type with the pattern at print time
       n,
@@ -1134,7 +1133,7 @@ let rec parenthesize =
     |> rewrap
   | Forall(p, e) =>
     Forall(
-      parenthesize_pat(p) |> paren_param(~parenthesization),
+      parenthesize_pat(p) |> paren_forall_param(~parenthesization),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
     )
     |> rewrap
@@ -1228,7 +1227,7 @@ let rec parenthesize =
     ProofObject(parenthesize(t) |> paren_at(Precedence.min)) |> rewrap
   | FixF(p, e, c) =>
     FixF(
-      parenthesize_pat(p) |> paren_param(~parenthesization),
+      parenthesize_pat(~function_parameter=true, p),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
       c // TODO: Parenthesize through closure
     )
@@ -1449,8 +1448,8 @@ and parenthesize_mod_item =
   /* An item ends at a `;`, and among items `let`, `type` and `module`
      open an item, not an expression's `… in` form. So a
      definition takes parens when it opens with one of those, or when its
-     last part is a sequence that nothing closes (`fun x -> a; b`). Any
-     other reads the same without them (`let f = fun x -> x`). */
+     last part is a sequence that nothing closes (`fun x => a; b`). Any
+     other reads the same without them (`let f = fun x => x`). */
   let rec needs_parens = (~at_start, e: Exp.t): bool =>
     switch (e.term) {
     | Seq(_) => true
@@ -1608,6 +1607,7 @@ and parenthesize_pat =
       ~show_filters: bool,
       ~show_ascriptions: bool,
       ~already_paren=false,
+      ~function_parameter=false,
       pat: Pat.t,
     )
     : Pat.t => {
@@ -1723,13 +1723,13 @@ and parenthesize_pat =
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
-    /* A parameter annotation must leave the function's arrow free.
-       Menhir's ascTyp admits names, base types and delimited types
-       directly. Other types can capture the arrow or need grouping. */
+    /* The => of fun and fix ends a full type, even an arrow. Forall
+       still needs the restricted ascTyp grammar. */
     let t = parenthesize_typ(t);
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
       switch (t.term) {
+      | Arrow(_) when function_parameter => t
       | Parens(_)
       | Atom(_)
       | Var(_)
@@ -2579,8 +2579,8 @@ let argument_pat = (~settings: Settings.t, p: Pat.t, t: option(Typ.t)): Pat.t =>
          ~parenthesization=settings.parenthesization,
          ~show_ascriptions=settings.show_ascriptions,
          ~show_filters=settings.show_filters,
+         ~function_parameter=true,
        )
-    |> paren_param(~parenthesization=settings.parenthesization)
   };
 
 /* A variable, or a cut label, keeps its sort even if its name is no token of the language:

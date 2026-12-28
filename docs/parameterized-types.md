@@ -276,7 +276,7 @@ What meets in several files:
 
 - **Which binding quantifies.** A `let` does, and so does each `let` line of a
   signature, for itself: after
-  `module M : { let id : a -> a } = { let id = fun x -> x }`, write
+  `module M : { let id : a -> a } = { let id = fun x => x }`, write
   `M.id@<Int>(1)`. A `module` does not, nor does a
   signature's `module` line, and neither does a `type`. So with
   `type Stack(a) = { let empty : [a] }`, `module M : Stack(a) = …` has the error
@@ -291,8 +291,8 @@ What meets in several files:
   that is not written there, so the item cannot name the type variables of its
   line. An item that quantifies names of its own is matched with its line as a
   written `typfun` is: with the line `let k : a -> b -> a`, both
-  `let k = fun x -> fun y -> x` and `let k(x : c)(y : d) = x` fit, and
-  `let k(x : c) = fun y -> x`, which takes one type argument and not two, does
+  `let k = fun x => fun y => x` and `let k(x : c)(y : d) = x` fit, and
+  `let k(x : c) = fun y => x`, which takes one type argument and not two, does
   not.
 - **Type exports.** A module literal under an implicit `typfun` exports no
   type aliases, as under a written one, since they may mention its binders:

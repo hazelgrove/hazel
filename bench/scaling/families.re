@@ -26,12 +26,12 @@ let repeat = (n: int, f: int => string): string =>
 let lit = (i: int): string => string_of_int(1000 + i);
 let middle_lit = (n: int): string => lit(n / 2);
 
-/* let f0 : Int -> Int = fun x -> x + 1000 in
-   let f1 : Int -> Int = fun x -> f0(x) + 1001 in ... f{n-1}(1) */
+/* let f0 : Int -> Int = fun x => x + 1000 in
+   let f1 : Int -> Int = fun x => f0(x) + 1001 in ... f{n-1}(1) */
 let function_chain = (n: int): string =>
   repeat(n, i =>
     Printf.sprintf(
-      "let f%d : Int -> Int = fun x -> %s + %s in\n",
+      "let f%d : Int -> Int = fun x => %s + %s in\n",
       i,
       i == 0 ? "x" : Printf.sprintf("f%d(x)", i - 1),
       lit(i),
@@ -71,12 +71,12 @@ let module_chain = (n: int): string =>
 let sum_type = (n: int): string =>
   "type T ="
   ++ repeat(n, i => Printf.sprintf(" + C%d(Int)", i))
-  ++ " in\nlet f = fun t : T ->\ncase t\n"
+  ++ " in\nlet f = fun t : T =>\ncase t\n"
   ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
   ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
 /* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
-   let f : Int -> T = fun x -> C0(L(x)) in
+   let f : Int -> T = fun x => C0(L(x)) in
    let xs : [T] = [f(1000), f(1001), ...] in xs
    n constructors and 4n expressions expected to be a T, each of a type that is
    known. What statics asks about an expected type at each expression must not
@@ -88,7 +88,7 @@ let sum_type = (n: int): string =>
 let sum_type_values = (n: int): string =>
   "type A = Int in\ntype B = + L(A) + R(A) in\ntype T ="
   ++ repeat(n, i => Printf.sprintf(" + C%d(B)", i))
-  ++ " in\nlet f : Int -> T = fun x -> C0(L(x)) in\nlet xs : [T] = ["
+  ++ " in\nlet f : Int -> T = fun x => C0(L(x)) in\nlet xs : [T] = ["
   ++ String.concat(
        ", ",
        List.init(4 * n, i => Printf.sprintf("f(%s)", lit(i))),
@@ -123,7 +123,7 @@ let labeled_tuple = (n: int): string =>
      )
   ++ ")";
 
-/* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
+/* let f0 = fun PARAM => BODY in f0(1), where BODY(0, inner) holds the same for
    f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
    text, and ANNOTATION is written after each name. */
 let nested_called =
@@ -143,7 +143,7 @@ let nested_called =
           "let f%d%s = %s in f%d(1)",
           i,
           annotation,
-          def(Printf.sprintf("fun %s -> %s", param, body(i, go(i + 1)))),
+          def(Printf.sprintf("fun %s => %s", param, body(i, go(i + 1)))),
           i,
         );
   go(0);
@@ -192,7 +192,7 @@ let nested_labeled_parameter =
    place holds the next, in a definition or an argument, which are ascribed that
    type. */
 
-/* let f0 : Int -> (a=Int) = fun x -> let f1 : Int -> (a=Int) = ... in f1(1)
+/* let f0 : Int -> (a=Int) = fun x => let f1 : Int -> (a=Int) = ... in f1(1)
    in f0(1) */
 let nested_annotated_functions =
   nested_called(~annotation=" : Int -> (a=Int)", ~body=(_, inner) => inner);
@@ -210,9 +210,9 @@ let nested_annotated_lets = (n: int): string =>
        },
      );
 
-/* let f : (a=Int) -> Int = fun (a=x) -> x in f(1000 + f(1001 + ... 0)) */
+/* let f : (a=Int) -> Int = fun (a=x) => x in f(1000 + f(1001 + ... 0)) */
 let nested_labeled_arguments = (n: int): string =>
-  "let f : (a=Int) -> Int = fun (a=x) -> x in "
+  "let f : (a=Int) -> Int = fun (a=x) => x in "
   ++ repeat(n, i => Printf.sprintf("f(%s + ", lit(i)))
   ++ "0"
   ++ repeat(n, _ => ")");
@@ -318,7 +318,7 @@ let growing_list = (n: int): string =>
   Printf.sprintf(
     {|type L = + Nil + Cons(Int, L) in
 let mk : (Int, L) -> L =
-  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(n, acc)) in
+  fun (n, acc) => if n == 0 then acc else mk(n - 1, Cons(n, acc)) in
 let _ = mk(%d, Nil) in 0|},
     n,
   );
@@ -326,7 +326,7 @@ let growing_tree = (n: int): string =>
   Printf.sprintf(
     {|type T = + Leaf + Node(T, T) in
 let mk : (Int, T) -> T =
-  fun (n, acc) -> if n == 0 then acc else mk(n - 1, Node(acc, acc)) in
+  fun (n, acc) => if n == 0 then acc else mk(n - 1, Node(acc, acc)) in
 let _ = mk(%d, Leaf) in 0|},
     n,
   );
@@ -624,7 +624,7 @@ let hole_chain = (name, operand, prefix, suffix): t => {
 let menhir_only = [
   hole_chain("expression holes", "1", "", ""),
   hole_chain("pattern holes", "x", "let ", " = 1 in x"),
-  hole_chain("binder holes", "a", "typfun ", " -> 1"),
+  hole_chain("binder holes", "a", "typfun ", " => 1"),
 ];
 
 let all = editor_families @ menhir_only;

@@ -620,7 +620,7 @@ end
             parse_exp(
               "type t = +A((a=t)) + Z in let f : (a=t) -> Int = fun "
               ++ pat
-              ++ " -> 1 in 1",
+              ++ " => 1 in 1",
             );
           let before = Language.IdTagged.built^;
           let _ = statics(exp);

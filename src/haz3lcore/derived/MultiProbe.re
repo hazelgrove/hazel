@@ -53,7 +53,7 @@ open Poly;
   *
   * Example: Function literal:
   *   let adder =
-  *     fun x -> x + 1 in  // probe on 'x + 1', NOT on 'fun x -> x + 1' (avoid function values)
+  *     fun x => x + 1 in  // probe on 'x + 1', NOT on 'fun x => x + 1' (avoid function values)
   *
   * Example: Variable with function type:
   *   let f = get_fn(true) in   // probe on 'get_fn(true)', NOT on 'f' if f has function type

@@ -267,8 +267,8 @@ let tests = (
            the function and different constructors are judged unequal. The
            comparison is incomparable, so it is stuck rather than decided. */
         let generic_sum =
-          "let a = typfun X -> fun (x : X) -> let y : +A(X)+B(X) = A(x) in y in "
-          ++ "let b = typfun X -> fun (x : X) -> let y : +A(X)+B(X) = B(x) in y in ";
+          "let a = typfun X => fun (x : X) => let y : +A(X)+B(X) = A(x) in y in "
+          ++ "let b = typfun X => fun (x : X) => let y : +A(X)+B(X) = B(x) in y in ";
         let stuck = (msg, s) =>
           check(
             Alcotest.bool,
@@ -284,12 +284,12 @@ let tests = (
         stuck(
           "Generic sum at a function type, different constructors",
           generic_sum
-          ++ "a@<Int -> Int>(fun x -> x) == b@<Int -> Int>(fun x -> x)",
+          ++ "a@<Int -> Int>(fun x => x) == b@<Int -> Int>(fun x => x)",
         );
         stuck(
           "Generic sum at a function type, same constructor",
           generic_sum
-          ++ "a@<Int -> Int>(fun x -> x) == a@<Int -> Int>(fun x -> x)",
+          ++ "a@<Int -> Int>(fun x => x) == a@<Int -> Int>(fun x => x)",
         );
         evaluation_test(
           "Generic sum at Int, different constructors",

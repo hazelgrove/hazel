@@ -6,7 +6,7 @@ open HighLevelNodeMap.Utils;
 /* The infos of the wanted parts of a binding, out of those of the program. A
    part is not checked again by itself: what it means can depend on where it
    stands. A function's name in `let f(x) = …` is no constructor pattern, and
-   the definition in `let id : a -> a = fun (x : a) -> x` is checked in the
+   the definition in `let id : a -> a = fun (x : a) => x` is checked in the
    `typfun` that its annotation puts around it. */
 let subtree_of =
     (
@@ -205,7 +205,7 @@ let get_refs_to_after_pattern_edit =
         )
       };
     /* Fn-sugar (`let f(x) = def`) scopes f AND the params over the def (it
-       desugars to a recursive `let f = fun x -> def`), so recursive calls
+       desugars to a recursive `let f = fun x => def`), so recursive calls
        and param uses live in the def's co_ctx; over the body only f is
        bound. Applied only when old and new patterns are both sugar — for
        plain lets the pattern does not scope over the def. Note the

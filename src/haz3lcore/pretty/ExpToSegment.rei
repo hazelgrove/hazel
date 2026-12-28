@@ -61,6 +61,7 @@ let parenthesize_pat:
     ~show_filters: bool,
     ~show_ascriptions: bool,
     ~already_paren: bool=?,
+    ~function_parameter: bool=?,
     Language.Pat.t
   ) =>
   Language.Pat.t;

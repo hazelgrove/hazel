@@ -451,7 +451,7 @@ let concave_marker_tests = [
   ),
   concave_marker_equivalent_test(
     "exp: fun body absorbs",
-    "fun x -> x " ++ h ++ " 1",
+    "fun x => x " ++ h ++ " 1",
   ),
   concave_marker_equivalent_test(
     "exp: else absorbs",
@@ -501,11 +501,11 @@ let concave_marker_tests = [
   ),
   concave_marker_equivalent_test(
     "pat: parenthesized annotated fun parameter, keyword constructor right",
-    "fun (x : Int) " ++ h ++ " Bool -> x",
+    "fun (x : Int) " ++ h ++ " Bool => x",
   ),
   concave_marker_equivalent_test(
     "pat: parenthesized annotated fun parameter, variable right",
-    "fun (x : Int) " ++ h ++ " y -> x",
+    "fun (x : Int) " ++ h ++ " y => x",
   ),
   concave_marker_equivalent_test(
     "pat: literal right of a type annotation (let)",
@@ -513,11 +513,11 @@ let concave_marker_tests = [
   ),
   concave_marker_equivalent_test(
     "pat: literal right of a type annotation (fun parameter)",
-    "fun x : Int " ++ h ++ " 1 -> 2",
+    "fun x : Int " ++ h ++ " 1 => 2",
   ),
   concave_marker_equivalent_test(
     "pat: fun parameter, keyword constructor right",
-    "fun x " ++ h ++ " Bool -> x",
+    "fun x " ++ h ++ " Bool => x",
   ),
   concave_marker_equivalent_test(
     "pat: cons tighter",
@@ -529,7 +529,7 @@ let concave_marker_tests = [
   ),
   concave_marker_equivalent_test(
     "pat: fun parameter",
-    "fun x " ++ h ++ " y -> 1",
+    "fun x " ++ h ++ " y => 1",
   ),
   concave_marker_equivalent_test(
     "pat: case rule",
@@ -1377,7 +1377,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             None,
             Some("f"),
           ),
-          "named_fun f x -> x + 5",
+          "named_fun f x => x + 5",
         ),
         full_parser_test(
           "basic sum type",
@@ -1452,7 +1452,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
       ],
       [
         /* Grammar gap fills 2026-08-06: multi-param fun, fun-level type
-           ascription (arrow types need parens), single-caret livelits.
+           ascription, single-caret livelits.
            Equivalence against MakeTerm is the contract that matters. */
         menhir_maketerm_equivalent_test(
           "multi-param fun",

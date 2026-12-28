@@ -355,7 +355,7 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
       let function_ = () => {
         let (f, x) = (fresh("f"), fresh("x"));
         let body = exp([x, ...scope], fuel / 2);
-        (sp("let %s = fun %s -> %s", f, x, body), [f ++ "(2)"]);
+        (sp("let %s = fun %s => %s", f, x, body), [f ++ "(2)"]);
       };
       let module_ = () => {
         let m = fresh("M");

@@ -19,9 +19,9 @@ Every `.hz` file here must parse (the corpus tests check that). Tutorial
 lesson sources, which mix prose with `@`-marker sections, use `.hzt`.
 
 ```hazel
-# Example: recursive function (requires arrow type annotation)
+# Example: recursive function (requires arrow type annotation) #
 let length : [Int] -> Int =
-fun xs ->
+fun xs =>
   case xs
   | [] => 0
   | hd::tl => 1 + length(tl)

@@ -771,7 +771,7 @@ let intent_preservation_tests = [
 
 /* Three-level intent preservation tests.
  *
- * Scenario: fun xs -> map(fun x -> map(fun y -> ..., inner), xs)
+ * Scenario: fun xs => map(fun x => map(fun y => ..., inner), xs)
  * called once. Three levels of call stacks:
  *   Top: [F]           (inside f call)
  *   Mid: [Mk, F]       (inside kth outer-map iteration)
@@ -1011,7 +1011,7 @@ let three_level_tests = [
  * depths share suffix relationships. The index encodes which depth
  * the user is currently looking at.
  *
- * Modeled after: let fact = fun ^^probe(x) -> ... fact(x-1) ... in fact(5)
+ * Modeled after: let fact = fun ^^probe(x) => ... fact(x-1) ... in fact(5)
  * Samples ordered by evaluation time: x=5, x=4, x=3, x=2, x=1 */
 
 /* A single frame ID shared by all recursive calls */

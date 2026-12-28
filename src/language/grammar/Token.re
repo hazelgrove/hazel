@@ -268,7 +268,7 @@ let keywords = [
   "hint",
   "module",
   /* The words that open a form and may be followed by a parenthesis
-     (`typfun (a, b) -> …`): listing them keeps the space before the `(` */
+     (`typfun (a, b) => …`): listing them keeps the space before the `(` */
   "fix",
   "typfun",
   "forall",

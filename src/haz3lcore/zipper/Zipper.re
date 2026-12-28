@@ -337,7 +337,7 @@ let reopen_pair = (z: t): Relatives.t => {
 };
 
 /* Give each token beside the caret that a form there or around it waits for to
- * that form (the `->` that a `fun` lacks), and put together what belongs
+ * that form (the `=>` that a `fun` lacks), and put together what belongs
  * together. Only after an edit, not as the caret moves. */
 let rescan = (z: t): t => {
   let z = {

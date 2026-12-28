@@ -82,7 +82,7 @@ let tests = (
       on_each(
         [
           lazy([tile(["a"]), tile([":"]), ...repeat(() => [tile(["B"])])]),
-          lazy([opening(["fun", "->"]), ...Lazy.force(words)]),
+          lazy([opening(["fun", "=>"]), ...Lazy.force(words)]),
         ],
         Segment.remold(_, Sort.Exp),
       ),

@@ -482,12 +482,22 @@ let trailing_single_tests = [
  */
 
 let multi_incomplete_tests = [
+  test(
+    ~name="the inner function took the arrow in a missing rule",
+    ~input="case x | fun y => 1 end",
+    ~expected="case x |?=> fun y => 1 end",
+  ),
+  test(
+    ~name="a new rule keeps its own arrow after an unfinished function",
+    ~input="case x | A => fun y | B => 1 end",
+    ~expected="case x | A => fun y=>? | B => 1 end",
+  ),
   /* Nested: let containing incomplete fun */
   test_sep(
     ~name="let with incomplete fun inside",
     ~input="let f = fun x",
     ~expected="let f = fun x -> ? in ?",
-    ~expected_no_sep="let f = fun x->?in?",
+    ~expected_no_sep="let f = fun x=>?in?",
   ),
   /* Nested: incomplete fun and let, column-0 content on next line.
    * The fun is completed in the let's child (gets hole for fun body).
@@ -496,7 +506,7 @@ let multi_incomplete_tests = [
     ~name="let with incomplete fun followed by application on next line",
     ~input={|let f = fun x
 f(1)|},
-    ~expected={|let f = fun x->?in
+    ~expected={|let f = fun x=>?in
 f(1)|},
   ),
   /* Sibling: inner let inside outer let's definition */
@@ -516,7 +526,7 @@ f(1)|},
   /* Fun inside fun - outer is complete if arrow is there */
   test_sep(
     ~name="incomplete fun inside complete fun",
-    ~input="fun x -> fun y",
+    ~input="fun x => fun y",
     ~expected="fun x -> fun y -> ?",
     ~expected_no_sep="fun x -> fun y->?",
   ),
@@ -525,7 +535,7 @@ f(1)|},
     ~name="three levels deep",
     ~input="let x = (let y = fun z",
     ~expected="let x = (let y = fun z -> ? in ?) in ?",
-    ~expected_no_sep="let x = (let y = fun z->?in?)in?",
+    ~expected_no_sep="let x = (let y = fun z=>?in?)in?",
   ),
   /* Multiple at same level - two open parens */
   test(~name="two open parens", ~input="((1", ~expected="((1))"),
@@ -588,7 +598,7 @@ y|},
     ~input={|fun x
   y|},
     ~expected={|fun x
-  ->y|},
+  =>y|},
   ),
   /* Mixed: some indented, some at column 0.
    * body is indented (no partition there), next is at col 0 (partition) */
@@ -598,7 +608,7 @@ y|},
   body
 next|},
     ~expected={|let f = fun x
-  ->bodyin
+  =>bodyin
 next|},
   ),
   /* === Blank line tests (existing behavior preserved) === */
@@ -687,7 +697,7 @@ a + b|},
    * The pattern hole ? is needed because `let` has no pattern. */
   test(
     ~name="indented incomplete let then same-indent let - partition",
-    ~input={|fun x ->
+    ~input={|fun x =>
     let
     let a = 1 in a|},
     ~expected={|fun x ->
@@ -697,7 +707,7 @@ a + b|},
   /* Incomplete let at col 4, followed by var at col 4 → partition */
   test(
     ~name="indented incomplete let then same-indent var - partition",
-    ~input={|fun x ->
+    ~input={|fun x =>
     let
     y|},
     ~expected={|fun x ->
@@ -708,10 +718,10 @@ a + b|},
    * The more-indented content becomes the pattern of the let. */
   test(
     ~name="indented incomplete let then more-indented var - no partition",
-    ~input={|fun x ->
+    ~input={|fun x =>
     let
       y|},
-    ~expected={|fun x ->
+    ~expected={|fun x =>
     let
       y=?in?|},
   ),
@@ -721,7 +731,7 @@ a + b|},
    * The partitioned content becomes a sibling, not absorbed into the fun body. */
   test(
     ~name="complete fun body with incomplete fun then same-indent",
-    ~input={|let f = fun x ->
+    ~input={|let f = fun x =>
   fun y
   body
 in f(1)|},
@@ -731,7 +741,6 @@ in f(1)|},
 in f(1)|},
   ),
   /* Incomplete fun at col 4, content also at col 4 → partition.
-   * The inner fun can't steal "->" from outer let.
    * Content at same indent is partitioned as sibling. */
   test(
     ~name="indented incomplete fun then same-indent content - partition",
@@ -1066,7 +1075,7 @@ let nth_crash_tests = [
       check(
         string_testable,
         "completed segment",
-        "case fun in->? |?=>?end",
+        "case fun in=>? |?=>?end",
         out,
       );
     },
@@ -1261,7 +1270,7 @@ let entry_experience_tests = [
     ~acts=
       Test_Editing.mk("let f = fun q ->\n¦q * 2 in\nf(1)")
       @ Test_Editing.string_to_ltr_actions("let y = 1\n"),
-    ~expected="let f = fun q ->\n  let y = 1in\n  q * 2 in\nf(1)",
+    ~expected="let f = fun q =>\n  let y = 1in\n  q * 2 in\nf(1)",
   ),
 ];
 
@@ -1276,7 +1285,7 @@ let entry_experience_tests = [
    a complete pattern.) */
 let symbolic_witness_tests = [
   edit_case(
-    ~name="deleted > of ->: dash witnesses arrow in Pat slot",
+    ~name="deleted > of =>: equals witnesses function arrow",
     ~acts=Test_Editing.mk("let f = fun x ->¦ x * 2 in f(3)") @ [destruct_l],
     ~expected="let f = fun x -> x * 2 in f(3)",
   ),
@@ -1287,9 +1296,6 @@ let symbolic_witness_tests = [
   ),
   edit_case(
     ~name="genuine minus beyond the frontier is not eaten",
-    /* both dashes now sit in the witness region (the Pat frontier no
-       longer clips at the first one), so the leftmost rule is what
-       keeps the body's real minus */
     ~acts=Test_Editing.mk("let f = fun x ->¦ x - 2 in f(1)") @ [destruct_l],
     ~expected="let f = fun x -> x - 2 in f(1)",
   ),
@@ -1368,7 +1374,7 @@ let leading_witness_tests = [
   ),
   edit_case(
     ~name="fu witnesses fun",
-    ~acts=Test_Editing.mk("fun¦ q -> q") @ [destruct_l],
+    ~acts=Test_Editing.mk("fun¦ q => q") @ [destruct_l],
     ~expected="fun q -> q",
   ),
   /* REGRESSION GUARD: a condition variable named i must not be eaten
@@ -1626,9 +1632,9 @@ let tydi_probe_tests = [
     ~expected="tok:e | ci:NONE | buf:lse",
   ),
   tydi_case(
-    ~name="dash suggests arrow remainder",
+    ~name="equals suggests arrow remainder",
     ~acts=Test_Editing.mk("fun x ->¦ x * 2") @ [destruct_l],
-    ~expected="tok:- | ci:NONE | buf:>",
+    ~expected="tok:= | ci:NONE | buf:>",
   ),
   tydi_case(
     ~name="non-head obligation suggests (en inside open paren)",
@@ -1917,22 +1923,22 @@ let bogus_materialize_test =
 let entry_stability_tests = [
   edit_case(
     ~name="bar alone: end stays after the rule",
-    ~acts=Test_Editing.mk("let new_fun =\nfun foo ->\ncase foo\n|¦\n2"),
+    ~acts=Test_Editing.mk("let new_fun =\nfun foo =>\ncase foo\n|¦\n2"),
     ~expected=
-      "let new_fun =\n  fun foo ->\n    case foo\n    |\n    2=>?endin?",
+      "let new_fun =\n  fun foo =>\n    case foo\n    |\n    2=>?endin?",
   ),
   edit_case(
     ~name="bar pattern arrow: end stays after the rule",
-    ~acts=Test_Editing.mk("let new_fun =\nfun foo ->\ncase foo\n| 1 =>¦\n2"),
+    ~acts=Test_Editing.mk("let new_fun =\nfun foo =>\ncase foo\n| 1 =>¦\n2"),
     ~expected=
-      "let new_fun =\n  fun foo ->\n    case foo\n    | 1 =>\n      2endin?",
+      "let new_fun =\n  fun foo =>\n    case foo\n    | 1 =>\n      2endin?",
   ),
   edit_case(
     ~name="complete rule: end after the rule body",
     ~acts=
-      Test_Editing.mk("let new_fun =\nfun foo ->\ncase foo\n| 1 => 2¦\n3"),
+      Test_Editing.mk("let new_fun =\nfun foo =>\ncase foo\n| 1 => 2¦\n3"),
     ~expected=
-      "let new_fun =\n  fun foo ->\n    case foo\n    | 1 => 2end\n    in3",
+      "let new_fun =\n  fun foo =>\n    case foo\n    | 1 => 2end\n    in3",
   ),
 ];
 

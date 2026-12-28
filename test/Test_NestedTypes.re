@@ -665,7 +665,7 @@ let cut_together =
     () => {
       let src =
         nest.def
-        ++ "fun (x : Nest(Int)) -> case x | "
+        ++ "fun (x : Nest(Int)) => case x | "
         ++ nest.value(12, "End(j)")
         ++ " => if true then (true, j) else (j, j) | _ => ? end";
       let message =

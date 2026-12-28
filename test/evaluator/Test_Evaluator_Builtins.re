@@ -11,7 +11,7 @@ let call_of_builtin = (name: string): string =>
   switch (name) {
   | "mem" => "mem([1, 2], 2)"
   | "flat_map"
-  | "concat_map" => name ++ "([1, 2], fun x -> [x, x])"
+  | "concat_map" => name ++ "([1, 2], fun x => [x, x])"
   | "slice" => "slice(1, 3, [10, 20, 30, 40])"
   | "sort" => "sort(fun (x, y) -> if x < y then Lt else Gt, [3, 1, 2])"
   | "unique" => "unique([1, 1, 2])"

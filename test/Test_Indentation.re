@@ -102,7 +102,7 @@ let indentation_tests = [
       |> Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char),
     )
   ),
-  /* an incrementor (fun ->) inside a child raises the level for ALL
+  /* an incrementor (fun =>) inside a child raises the level for ALL
      following sibling lines, not just the first (regression: chain
      lines after the first flattened back to the child opening) */
   test_indent_after_format(
@@ -403,7 +403,7 @@ x,
         Old expected:
           let a =
             (
-              fun x ->
+              fun x =>
                 x
               ,
               2
@@ -444,32 +444,32 @@ a|},
   test_indent(
     ~name="Indentation Incomplete Flow 2",
     ~init={|let a =
-fun x ->
+fun x =>
 |},
     ~goal={|let a =
-  fun x ->
+  fun x =>
     ?|},
   ),
   test_indent(
     ~name="Indentation Incomplete Flow 3",
     ~init={|let a =
-fun x ->
+fun x =>
 case x
 ||},
     ~goal={|let a =
-  fun x ->
+  fun x =>
     case x
     |?|},
   ),
   test_indent(
     ~name="Indentation Incomplete Flow 4",
     ~init={|let a =
-fun x ->
+fun x =>
 case x
 | _ =>
 |},
     ~goal={|let a =
-  fun x ->
+  fun x =>
     case x
     | _ =>
       ?|},
@@ -496,11 +496,11 @@ b|},
   ),
   test_indent(
     ~name="Indentation - Don't wrap over blank line 2",
-    ~init={|let a = fun x ->
+    ~init={|let a = fun x =>
 
 let b = 2 in
 b|},
-    ~goal={|let a = fun x ->
+    ~goal={|let a = fun x =>
 
 let b = 2 in
 b|},
@@ -508,11 +508,11 @@ b|},
   test_indent(
     ~name="Commas should reset indentation",
     ~init={|let a = (
-fun x ->
+fun x =>
 1,
 |},
     ~goal={|let a = (
-  fun x ->
+  fun x =>
     1,
   ?|},
   ),
@@ -865,13 +865,13 @@ let selective_reindent_tests = [
      CORE TESTS: These test the main selective re-indentation behavior
      ================================================================ */
   /* Example 1: Simple function wrap - re-indentation HAPPENS
-     Completing `fun x ->` should re-indent the body on next line */
+     Completing `fun x =>` should re-indent the body on next line */
   //   test_from_parse(
   //     ~name="Selective: fun wrap triggers re-indent",
   //     ~init={|¦
   // 1 + 1|},
-  //     ~acts=string_to_ltr_actions("fun x ->"),
-  //     ~goal={|fun x ->¦
+  //     ~acts=string_to_ltr_actions("fun x =>"),
+  //     ~goal={|fun x =>¦
   //   1 + 1|},
   //   ),
   /* Example 2: Incomplete outer let blocks re-indent
@@ -880,8 +880,8 @@ let selective_reindent_tests = [
   //     ~name="Selective: incomplete outer let blocks re-indent",
   //     ~init={|let y = ¦
   // 1 + 1|},
-  //     ~acts=string_to_ltr_actions("fun x ->"),
-  //     ~goal={|let y = fun x ->¦
+  //     ~acts=string_to_ltr_actions("fun x =>"),
+  //     ~goal={|let y = fun x =>¦
   // 1 + 1|},
   //   ),
   /* Parens completion triggers re-indent
@@ -922,7 +922,7 @@ if true then 1|});
       let result =
         string_to_ltr_actions("fun x ->") |> perform(z) |> printer;
       /* Desired behavior: SHOULD re-indent */
-      let desired = {|fun x ->¦
+      let desired = {|fun x =>¦
   if true then 1|};
       check(testable(Fmt.string, String.equal), desired, desired, result);
     }
@@ -1173,15 +1173,15 @@ let indent_ux_tests = [
 let grout_indent_tests = [
   test_indent_after_format(
     ~name="hole branches indent like literal branches",
-    ~init="let f =\nfun x ->\nlet x =\nif x < 0 then\nelse\nin\nf(3)",
+    ~init="let f =\nfun x =>\nlet x =\nif x < 0 then\nelse\nin\nf(3)",
     ~goal=
-      "let f =\n  fun x ->\n    let x =\n      if x < 0 then?\n      else?\n    in\n    f(3)",
+      "let f =\n  fun x =>\n    let x =\n      if x < 0 then?\n      else?\n    in\n    f(3)",
   ),
   test_indent_after_format(
     ~name="literal branches (mirror of the hole case)",
-    ~init="let f =\nfun x ->\nlet x =\nif x < 0 then\n1\nelse 2\nin\nf(3)",
+    ~init="let f =\nfun x =>\nlet x =\nif x < 0 then\n1\nelse 2\nin\nf(3)",
     ~goal=
-      "let f =\n  fun x ->\n    let x =\n      if x < 0 then\n        1\n      else 2\n    in\n    f(3)",
+      "let f =\n  fun x =>\n    let x =\n      if x < 0 then\n        1\n      else 2\n    in\n    f(3)",
   ),
 ];
 
@@ -1194,7 +1194,7 @@ let level_map_tests = [
     "level_map holds one entry per linebreak, nested children included",
     `Quick,
     () => {
-      let src = "let f =\nfun x ->\nlet y =\n1\nin\ny";
+      let src = "let f =\nfun x =>\nlet y =\n1\nin\ny";
       let seg =
         src
         |> string_to_ltr_actions
@@ -1261,7 +1261,7 @@ let deleted_opener_tests = [
         "no extra indent",
         /* The flush x starts a new partition in the binding child.
            The leftover arrow no longer indents it as a function body. */
-        "let go =\n   x ->\n  x\nin\ngo(1)",
+        "let go =\n   x =>\n  x\nin\ngo(1)",
         Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
       );
     },

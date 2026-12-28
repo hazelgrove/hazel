@@ -271,22 +271,22 @@ let corpus = [
    specificity plumbing must leave every line byte-identical; a diff here is
    either a regression or a deliberate, reviewed behavior change.
 
-   Note `fun (x) -> x`: the Base (fallback) form links the *parenthesized*
+   Note `fun (x) => x`: the Base (fallback) form links the *parenthesized*
    pattern while the Var form links the inner `x`. That asymmetry is real and
    easy to erase by accident, so it is pinned here. */
 let golden = [
   (
     "fun-var",
-    {|fun x -> x => (FunctionExp Base) colorings=[x,x]
-fun x -> x => (FunctionExp Var) colorings=[x,x]
+    {|fun x => x => (FunctionExp Base) colorings=[x,x]
+fun x => x => (FunctionExp Var) colorings=[x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]|},
   ),
   (
     "fun-parens-var",
     {|(x) => VarPat colorings=[]
-fun (x) -> x => (FunctionExp Base) colorings=[(x),x]
-fun (x) -> x => (FunctionExp Var) colorings=[x,x]
+fun (x) => x => (FunctionExp Base) colorings=[(x),x]
+fun (x) => x => (FunctionExp Var) colorings=[x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]|},
   ),
@@ -297,9 +297,9 @@ x => VarPat colorings=[]|},
 a => VarExp colorings=[]
 a => VarPat colorings=[]
 b => VarPat colorings=[]
-fun (a, b) -> a => (FunctionExp Base) colorings=[(a, b),a]
-fun (a, b) -> a => (FunctionExp Tuple) colorings=[(a, b),a]
-fun (a, b) -> a => (FunctionExp Tuple2) colorings=[a,a,b]|},
+fun (a, b) => a => (FunctionExp Base) colorings=[(a, b),a]
+fun (a, b) => a => (FunctionExp Tuple) colorings=[(a, b),a]
+fun (a, b) => a => (FunctionExp Tuple2) colorings=[a,a,b]|},
   ),
   (
     "fun-tuple3",
@@ -309,14 +309,14 @@ a => VarExp colorings=[]
 a => VarPat colorings=[]
 b => VarPat colorings=[]
 c => VarPat colorings=[]
-fun (a, b, c) -> a => (FunctionExp Base) colorings=[(a, b, c),a]
-fun (a, b, c) -> a => (FunctionExp Tuple) colorings=[(a, b, c),a]
-fun (a, b, c) -> a => (FunctionExp Tuple3) colorings=[a,a,b,c]|},
+fun (a, b, c) => a => (FunctionExp Base) colorings=[(a, b, c),a]
+fun (a, b, c) => a => (FunctionExp Tuple) colorings=[(a, b, c),a]
+fun (a, b, c) => a => (FunctionExp Tuple3) colorings=[a,a,b,c]|},
   ),
   (
     "fun-cons",
-    {|fun h:: t -> h => (FunctionExp Base) colorings=[h,h:: t]
-fun h:: t -> h => (FunctionExp ListCons) colorings=[h,h,t]
+    {|fun h:: t => h => (FunctionExp Base) colorings=[h,h:: t]
+fun h:: t => h => (FunctionExp ListCons) colorings=[h,h,t]
 h => VarExp colorings=[]
 h => VarPat colorings=[]
 h:: t => ConsPat colorings=[h,t]
@@ -326,15 +326,15 @@ t => VarPat colorings=[]|},
     "fun-intlit",
     {|1 => IntPat colorings=[]
 2 => IntExp colorings=[]
-fun 1 -> 2 => (FunctionExp Base) colorings=[1,2]
-fun 1 -> 2 => (FunctionExp Int) colorings=[1,2]|},
+fun 1 => 2 => (FunctionExp Base) colorings=[1,2]
+fun 1 => 2 => (FunctionExp Int) colorings=[1,2]|},
   ),
   (
     "fun-wild",
     {|3 => IntExp colorings=[]
 _ => WildPat colorings=[]
-fun _ -> 3 => (FunctionExp Base) colorings=[3,_]
-fun _ -> 3 => (FunctionExp Wild) colorings=[3]|},
+fun _ => 3 => (FunctionExp Base) colorings=[3,_]
+fun _ => 3 => (FunctionExp Wild) colorings=[3]|},
   ),
   (
     "let-var",
@@ -427,9 +427,9 @@ let f:(Int -> Bool -> Int) = f in f => (LetExp Var) colorings=[f,f,f]|},
   (
     "pipeline",
     {|1 => IntExp colorings=[]
-1 |> (fun x -> x) => PipelineExp colorings=[1,fun x -> x]
-fun x -> x => (FunctionExp Base) colorings=[x,x]
-fun x -> x => (FunctionExp Var) colorings=[x,x]
+1 |> (fun x => x) => PipelineExp colorings=[1,fun x => x]
+fun x => x => (FunctionExp Base) colorings=[x,x]
+fun x => x => (FunctionExp Var) colorings=[x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]|},
   ),
@@ -447,8 +447,8 @@ true => BoolExp colorings=[]|},
   (
     "fun-annot-pat",
     {|Int => IntTyp colorings=[]
-fun x:Int -> x => (FunctionExp Base) colorings=[x,x:Int]
-fun x:Int -> x => (FunctionExp Var) colorings=[x,x]
+fun x:Int => x => (FunctionExp Base) colorings=[x,x:Int]
+fun x:Int => x => (FunctionExp Var) colorings=[x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
 x:Int => TypAnnPat colorings=[Int,x]|},
@@ -471,8 +471,8 @@ f => VarExp colorings=[]
 f => VarPat colorings=[]
 f(3) => FunApExp colorings=[3,f]
 f(x) => ApFuncPat colorings=[f,x]
-fun x -> x * 2 => (FunctionExp Base) colorings=[x,x * 2]
-fun x -> x * 2 => (FunctionExp Var) colorings=[x,x * 2]
+fun x => x * 2 => (FunctionExp Base) colorings=[x,x * 2]
+fun x => x * 2 => (FunctionExp Var) colorings=[x,x * 2]
 let f(x) = x * 2 in f(3) => (LetExp ApFunc) colorings=[f,x,x * 2]
 let f(x) = x * 2 in f(3) => (LetExp Base) colorings=[f(x),x * 2]
 x * 2 => (BinOpExp (Int Times)) colorings=[2,x]
@@ -483,9 +483,9 @@ x => VarPat colorings=[]|},
     "typfun",
     {|a => VarTPat colorings=[]
 a => VarTyp colorings=[]
-fun x:a -> x => (FunctionExp Base) colorings=[x,x:a]
-fun x:a -> x => (FunctionExp Var) colorings=[x,x]
-typfun a -> fun x:a -> x => TypFunctionExp colorings=[a,fun x:a -> x]
+fun x:a => x => (FunctionExp Base) colorings=[x,x:a]
+fun x:a => x => (FunctionExp Var) colorings=[x,x]
+typfun a => fun x:a => x => TypFunctionExp colorings=[a,fun x:a => x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
 x:a => TypAnnPat colorings=[a,x]|},
@@ -586,21 +586,21 @@ f => VarExp colorings=[]
 f => VarPat colorings=[]
 f @< Int, Bool > => TypFunApExp colorings=[Bool,Int,f]
 f:(poly a, b -> (a, b) -> a) => TypAnnPat colorings=[f,poly a, b -> (a, b) -> a]
-fun (x, _) -> x => (FunctionExp Base) colorings=[(x, _),x]
-fun (x, _) -> x => (FunctionExp Tuple) colorings=[(x, _),x]
-fun (x, _) -> x => (FunctionExp Tuple2) colorings=[_,x,x]
-let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Base) colorings=[f,typfun a, b -> fun (x, _) -> x]
-let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Var) colorings=[f,f @< Int, Bool >,typfun a, b -> fun (x, _) -> x]
+fun (x, _) => x => (FunctionExp Base) colorings=[(x, _),x]
+fun (x, _) => x => (FunctionExp Tuple) colorings=[(x, _),x]
+fun (x, _) => x => (FunctionExp Tuple2) colorings=[_,x,x]
+let f:(poly a, b -> (a, b) -> a) = typfun a, b => fun (x, _) => x in f @< Int, Bool > => (LetExp Base) colorings=[f,typfun a, b => fun (x, _) => x]
+let f:(poly a, b -> (a, b) -> a) = typfun a, b => fun (x, _) => x in f @< Int, Bool > => (LetExp Var) colorings=[f,f @< Int, Bool >,typfun a, b => fun (x, _) => x]
 poly a, b -> (a, b) -> a => PolyTyp colorings=[(a, b) -> a,a,b]
-typfun a, b -> fun (x, _) -> x => TypFunctionExp colorings=[a,b,fun (x, _) -> x]
+typfun a, b => fun (x, _) => x => TypFunctionExp colorings=[a,b,fun (x, _) => x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]|},
   ),
   (
     "fun-tuplabel",
     {|(x=y) => LabeledPat colorings=[x,y]
-fun (x=y) -> y => (FunctionExp Base) colorings=[(x=y),y]
-fun (x=y) -> y => (FunctionExp TupLabel) colorings=[x,y,y]
+fun (x=y) => y => (FunctionExp Base) colorings=[(x=y),y]
+fun (x=y) => y => (FunctionExp TupLabel) colorings=[x,y,y]
 x => Label colorings=[]
 y => VarExp colorings=[]
 y => VarPat colorings=[]|},
@@ -647,11 +647,11 @@ true => BoolExp colorings=[]|},
 (x, y) => TuplePat colorings=[]
 1 => IntExp colorings=[]
 _ => DeferralExp colorings=[]
-fun (x, y) -> x + y => (FunctionExp Base) colorings=[(x, y),x + y]
-fun (x, y) -> x + y => (FunctionExp Tuple) colorings=[(x, y),x + y]
-fun (x, y) -> x + y => (FunctionExp Tuple2) colorings=[x,x + y,y]
-let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Base) colorings=[fun (x, y) -> x + y,plus]
-let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Var) colorings=[fun (x, y) -> x + y,plus,plus(1, _)]
+fun (x, y) => x + y => (FunctionExp Base) colorings=[(x, y),x + y]
+fun (x, y) => x + y => (FunctionExp Tuple) colorings=[(x, y),x + y]
+fun (x, y) => x + y => (FunctionExp Tuple2) colorings=[x,x + y,y]
+let plus = fun (x, y) => x + y in plus(1, _) => (LetExp Base) colorings=[fun (x, y) => x + y,plus]
+let plus = fun (x, y) => x + y in plus(1, _) => (LetExp Var) colorings=[fun (x, y) => x + y,plus,plus(1, _)]
 plus => VarExp colorings=[]
 plus => VarPat colorings=[]
 plus(1, _) => DeferredApExp colorings=[_,plus]

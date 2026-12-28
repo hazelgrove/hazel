@@ -37,7 +37,7 @@ let tests = (
         ~f=
           src => {
             let pat =
-              switch (parse_exp("fun " ++ src ++ " -> ?").term) {
+              switch (parse_exp("fun " ++ src ++ " => ?").term) {
               | Fun(p, _, _, _) => p
               | _ => fail("expected a lambda for: " ++ src)
               };

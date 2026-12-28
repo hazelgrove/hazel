@@ -236,7 +236,7 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.fun_, Exp, [Pat]),
       mk_pre_c(L, P.fun_, Drv(Exp), [Drv(Pat)]),
     ]
-  /* `typfun a -> e`: value-level type abstraction (System F's big-Lambda).
+  /* `typfun a => e`: value-level type abstraction (System F's big-Lambda).
      `abs a -> t`: type-level type function, e.g. the alias body in
      `type Option = abs a -> + None + Some(a)`. */
   | TypFun => [mk_pre_c(L, P.fun_, Exp, [TPat])]
@@ -420,7 +420,7 @@ let infix_delimiter_ops_prefixes: list(Token.t) =
 
 /* Symbolic analogue: proper prefixes of non-leading symbolic delimiters
  * of compound forms (`-` en route to `->`, `=` en route to `=>`), so
- * that e.g. the `-` of a nascent `fun x ->` holds an infix mold rather
+ * that e.g. the `-` of a nascent `forall x ->` holds an infix mold rather
  * than molding as unary minus and drawing junction grout. Stricter than
  * the alphanumeric set above: leading delimiters and the complete
  * tokens themselves are excluded, since complete symbolic operators

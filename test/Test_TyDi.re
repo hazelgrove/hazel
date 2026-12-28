@@ -84,8 +84,8 @@ let shadowed_alias_tests = {
     test(
       "An application",
       ~of_t=(
-        "let xyz : Int -> T = fun n -> true",
-        "let xyw : Int -> T = fun n -> 1",
+        "let xyz : Int -> T = fun n => true",
+        "let xyw : Int -> T = fun n => 1",
       ),
       ["xyw("],
     ),
@@ -93,8 +93,8 @@ let shadowed_alias_tests = {
     test(
       "An application of a member",
       ~of_t=(
-        "let xyz : (a=Int -> T, b=T) = (a=fun n -> true, b=true)",
-        "let xyw : (a=Int -> T, b=Int) = (a=fun n -> 1, b=1)",
+        "let xyz : (a=Int -> T, b=T) = (a=fun n => true, b=true)",
+        "let xyw : (a=Int -> T, b=Int) = (a=fun n => 1, b=1)",
       ),
       ["xyw.b", "xyw.a("],
     ),
@@ -106,7 +106,7 @@ let shadowed_alias_tests = {
     ),
     test(
       "A variable used below its pattern",
-      ~of_t=("let f = fun (b : T) -> b", "let g = fun (b : T) -> b"),
+      ~of_t=("let f = fun (b : T) => b", "let g = fun (b : T) => b"),
       ~then_="let (xy¦ : Int) = 1 in (f(xyz), g(xyw))",
       ["xyw"],
     ),
@@ -118,7 +118,7 @@ let shadowed_alias_tests = {
         let offered = f => {
           let ci =
             ci_when_loaded(
-              "type T = Bool in let f = fun (b : T) -> b in type T = Int in let g = fun (b : T) -> b in "
+              "type T = Bool in let f = fun (b : T) => b in type T = Int in let g = fun (b : T) => b in "
               ++ f
               ++ "(xy¦)",
             );
@@ -205,7 +205,7 @@ let entry_label_tests = (
     ),
     tydi_test(
       ~name="Labeled argument",
-      ~code="let f = fun (width=w, height=h) -> w in f(wi¦",
+      ~code="let f = fun (width=w, height=h) => w in f(wi¦",
       ~expect=Some("dth="),
     ),
     tydi_test(
@@ -296,7 +296,7 @@ let constructor_tests = (
     ),
     tydi_test(
       ~name="Constructor in pattern",
-      ~code="fun x : +None +Some(Int) -> case x | No¦",
+      ~code="fun x : +None +Some(Int) => case x | No¦",
       ~expect=Some("ne"),
     ),
     tydi_test(
@@ -805,12 +805,12 @@ let type_tests = (
     ),
     tydi_test(
       ~name="A type variable bound by typfun",
-      ~code="typfun elem -> fun x : el¦",
+      ~code="typfun elem => fun x : el¦",
       ~expect=Some("em"),
     ),
     tydi_test(
       ~name="A variable that the definition calls otherwise is not offered",
-      ~code="let f : poly elem -> elem -> elem = typfun b -> fun x : el¦",
+      ~code="let f : poly elem -> elem -> elem = typfun b => fun x : el¦",
       ~expect=None,
     ),
     tydi_test(
@@ -882,14 +882,14 @@ let qualified_tests = (
     tydi_test(
       ~name="Qualified: function application field",
       ~code=
-        "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
+        "let mm : (double=Int -> Int) = (double=fun n => n * 2) in let x : Int = mm¦",
       ~expect=Some(".double("),
     ),
     /* Prefix matching: partial module name */
     tydi_test(
       ~name="Qualified: partial module name prefix",
       ~code=
-        "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : Int = ma¦",
+        "let math : (square=Int -> Int) = (square=fun n => n * n) in let x : Int = ma¦",
       ~expect=Some("th.square("),
     ),
     /* Multiple fields: picks first alphabetically */
@@ -959,7 +959,7 @@ let base_typ_suppression_tests = (
     ),
     tydi_test(
       ~name="Nat not suggested as Pat operand over constructor",
-      ~code="fun x : +None +Some(Int) -> case x | No¦",
+      ~code="fun x : +None +Some(Int) => case x | No¦",
       ~expect=Some("ne"),
     ),
     tydi_test(
@@ -1047,7 +1047,7 @@ let prefix_pruning_is_exact = code => {
   };
 };
 
-let math = "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : Int = ma¦";
+let math = "let math : (square=Int -> Int) = (square=fun n => n * n) in let x : Int = ma¦";
 
 let prefix_pruning_tests = (
   "TyDi.PrefixPruning",
@@ -1057,7 +1057,7 @@ let prefix_pruning_tests = (
         ~f=code => ignore(prefix_pruning_is_exact(code)),
         [
           "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
-          "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
+          "let mm : (double=Int -> Int) = (double=fun n => n * 2) in let x : Int = mm¦",
           math,
           "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
           "let m = { type T = Int; let value = 1 } in m.va¦",

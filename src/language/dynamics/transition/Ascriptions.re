@@ -136,7 +136,7 @@ let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   | _ => None
   };
 
-/* What `typfun tp -> e` binds where it is cast to `poly tp' -> ty'`, and the type
+/* What `typfun tp => e` binds where it is cast to `poly tp' -> ty'`, and the type
    [e] is cast to there. As in Typ.shared_binders, what matches is element-wise,
    and binders of which one side does not say the number are the other's. A
    binder that the `typfun` does not name is the `poly`'s, so that the cast says

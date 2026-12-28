@@ -787,7 +787,7 @@ let taking_from_a_parameter = {
   let programs = [
     ty => "type F(p) = " ++ ty ++ " in let x : F((a=Int)) = true in x",
     ty => "let x : poly p -> [" ++ ty ++ "] = ? in x",
-    ty => "typfun p -> (? : " ++ ty ++ ")",
+    ty => "typfun p => (? : " ++ ty ++ ")",
     /* Would unfold for ever. */
     ty =>
       "module D = { type F(p) = (b="

@@ -991,7 +991,7 @@ let decide =
       | Fun(pat, body, _, _) =>
         /* The generic fallback form describes the *unbypassed* pattern, while
            the specific forms below describe the pattern with parens and
-           annotations stripped. These ids differ for e.g. `fun (x) -> x`. */
+           annotations stripped. These ids differ for e.g. `fun (x) => x`. */
         let unbypassed_pat_id = IdTagged.rep_id(pat);
         let basic = group => {
           let body_id = IdTagged.rep_id(body);

@@ -2767,7 +2767,7 @@ let blast_amount(i: Item): Int =
         switch (
           run_agent_action(
             code,
-            Insert(After, "Creatures/Items/name", "let weight = fun i -> 3;"),
+            Insert(After, "Creatures/Items/name", "let weight = fun i => 3;"),
           )
         ) {
         | Ok(_) => ()
@@ -4688,7 +4688,7 @@ let paste_funnel_tests = (
       "update_body with annotated `let eval` fails naming keyword", `Quick, () => {
       expect_failure_mentioning(
         "let a = 1 in a",
-        Update(Body, "a", "let eval : Int -> Int = fun t -> t in ?"),
+        Update(Body, "a", "let eval : Int -> Int = fun t => t in ?"),
         ["`eval` is a reserved keyword"],
         "update_body_let_eval",
       )

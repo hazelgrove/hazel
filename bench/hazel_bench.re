@@ -166,9 +166,9 @@ let program_benches = (label, n) => {
 
 let rich =
   "module Numbers = {let answer = 42} in\n"
-  ++ "let identity = typfun A -> fun x : A -> x in\n"
+  ++ "let identity = typfun A => fun x : A => x in\n"
   ++ "type Choice = +Empty +Full(Int) in\n"
-  ++ "let get = fun c : Choice -> case c | Empty => 0 | Full(n) => identity@<Int>(n) end in\n"
+  ++ "let get = fun c : Choice => case c | Empty => 0 | Full(n) => identity@<Int>(n) end in\n"
   ++ String.concat(
        "",
        List.init(12, i =>

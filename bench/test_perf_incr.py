@@ -42,7 +42,7 @@ class PerfIncr(unittest.TestCase):
             "last.hz": "let x = 2 + 3 in x + 41",
             "branch.hz": "if true then 4 else 8",
             "string.hz": 'let x = 4 in (x, "last")',
-            "tests.hz": "let f = fun x -> test x > 0 end in f(1); f(2); 3",
+            "tests.hz": "let f = fun x => test x > 0 end in f(1); f(2); 3",
             "failed.hz": "test 2 + 2 == 5 end",
             # The edit is to what the test expects, so the test fails after
             # it: the program as written is what counts.
@@ -54,7 +54,7 @@ class PerfIncr(unittest.TestCase):
             "zero.hz": "0",
             "big.hz": "let a = 2.5 in (a, 100000000000000000000.0, infinity)",
             "nan.hz": "(nan, 2.5)",
-            "lambda.hz": "let k = 5 in fun x -> x + k",
+            "lambda.hz": "let k = 5 in fun x => x + k",
             # The last literal is inside a projector: found only by a
             # traversal that looks inside projectors' syntax.
             "projector.hz": "let a = 2 in a + ^^fold(a * 7)",
@@ -122,7 +122,7 @@ class PerfIncr(unittest.TestCase):
 
     def test_compare_says_that_only_the_edited_program_did_not_end(self):
         run = self.compare("--step-limit", "5000",
-                           loop="let f = fun n -> if n == 2 then f(n) else 7 in f(1 + 0)")
+                           loop="let f = fun n => if n == 2 then f(n) else 7 in f(1 + 0)")
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("loop.hz, after the edit 0 -> 1 of its last number or string literal: "
                       "not compared: from scratch, it goes over the step limit", run.stdout)
@@ -148,17 +148,17 @@ class PerfIncr(unittest.TestCase):
             ("(1, 2)", "(1, 3)", "final result: `(1, 2)` from scratch, `(1, 3)` with the cache"),
             ("test 1 == 1 end; 0", "test 1 == 2 end; 0",
              "test results: test 1 in the text, `test 1 == 1 end`: run 1 is Pass from scratch, Fail with the cache"),
-            ("let f = fun x -> test x > 0 end in f(1); f(2); 3",
-             "let f = fun x -> test x > 0 end in f(1); f(0); 3",
+            ("let f = fun x => test x > 0 end in f(1); f(2); 3",
+             "let f = fun x => test x > 0 end in f(1); f(0); 3",
              "test results: test 1 in the text, `test x > 0 end`: run 2 is Pass from scratch, Fail with the cache"),
-            ("let f = fun x -> test x > 0 end in f(1); f(2); 3",
-             "let f = fun x -> test x > 0 end in f(1); 2; 3",
+            ("let f = fun x => test x > 0 end in f(1); f(2); 3",
+             "let f = fun x => test x > 0 end in f(1); 2; 3",
              "test results: test 1 in the text, `test x > 0 end`: runs: 2 from scratch, 1 with the cache"),
             ("test true end; 3", "3",
              "test results: test 1 in the text, `test true end`: evaluated only from scratch"),
             # Numbered as in the text, not as they ran
-            ("let f = fun x -> test x > 0 end in test 1 == 1 end; f(1); 3",
-             "let f = fun x -> test x > 0 end in test 1 == 1 end; f(0); 3",
+            ("let f = fun x => test x > 0 end in test 1 == 1 end; f(1); 3",
+             "let f = fun x => test x > 0 end in test 1 == 1 end; f(0); 3",
              "test results: test 1 in the text, `test x > 0 end`: run 1 is Pass"),
             ("(1, ?)", "(1, 2)", "final result: unfinished from scratch, finished with the cache"),
             # Far into a long text, and between characters of several bytes
@@ -191,7 +191,7 @@ class PerfIncr(unittest.TestCase):
         for a, b, same in (
             (nan + "n", nan + "n", True),
             (nan + "(n, 1.5)", nan + "(n, 1.5)", True),
-            (nan + "fun x -> n", nan + "fun y -> n", True),
+            (nan + "fun x => n", nan + "fun y => n", True),
             (nan + "n", "?", False),
             # Both indeterminate, so only the comparison tells them apart.
             (nan + "(n, ?)", "(?, ?)", False),
@@ -200,7 +200,7 @@ class PerfIncr(unittest.TestCase):
             ("(5, 1 => 2)", "(5, 1 => 3)", False),
             ("(1, ?)", "(1, $)", False),
             # Both functions, so values alike.
-            (nan + "fun x -> n", "fun x -> ?", False),
+            (nan + "fun x => n", "fun x => ?", False),
             (nan + "(n, ?)", nan + "(?, n)", False),
             (nan + "n", "1.5", False),
         ):

@@ -18,8 +18,8 @@ type syntax_result = {
   Helper function used in the function find_fn which takes the
   pattern (upat) and the definition (def) of a let expression and
   collects functions in def that are bound to variable name in
-  upat. Example: for the expression "let (a,b) = (fun x -> x+1, 41) in"
-  if name="a", then l=[fun x -> x+1]
+  upat. Example: for the expression "let (a,b) = (fun x => x+1, 41) in"
+  if name="a", then l=[fun x => x+1]
  */
 let rec find_in_let =
         (name: string, upat: Pat.t, def: Exp.t, l: list(Exp.t)): list(Exp.t) => {

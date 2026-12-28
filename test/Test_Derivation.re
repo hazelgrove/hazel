@@ -1483,6 +1483,17 @@ let tests = (
     ),
     test_case("S_LetPair_GT", `Quick, test_gradual_let_pair),
     /* syntax */
+    test_case("a function synthesizes an arrow type", `Quick, () =>
+      switch (Drv.Exp.term_of(parse_drv_exp("(fun x => x) => Int -> Int"))) {
+      | Syn(
+          { term: Parens({ term: Fun(_), _ }), _ },
+          { term: Arrow(_), _ },
+        ) =>
+        ()
+      | other =>
+        Alcotest.failf("unexpected judgement: %s", Drv.Exp.show_term(other))
+      }
+    ),
     test_case("parse Truth", `Quick, test_parse_truth),
     test_case("parse Falsity", `Quick, test_parse_falsity),
     test_case("parse Var (capitalized)", `Quick, test_parse_var),

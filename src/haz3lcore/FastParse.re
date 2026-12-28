@@ -351,15 +351,14 @@ let weave =
     in_projector := nested;
     (child, rest);
   };
-  let rec weave_seg = (seg: Segment.t): Segment.t => {
+  /* A flat list may have thousands of pieces. Consume tokens from the
+     left, keeping the woven prefix in reverse as in consume_trigger. */
+  let rec weave_seg = (~acc=[], seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
-    | Some((head, rest)) =>
-      /* bind before recursing: token consumption must follow order */
-      let tail = weave_seg(rest);
-      head @ tail;
+    | Some((head, rest)) => weave_seg(~acc=List.rev_append(head, acc), rest)
     | None =>
       switch (seg) {
-      | [] => []
+      | [] => List.rev(acc)
       | [Tile(pt), ...rest]
           when
             Tile.has_label(pt, ["+"])
@@ -367,7 +366,7 @@ let weave =
             && peek(0) != Some("+") =>
         /* the printer emits a leading + on sums; the source may not have
            one (both spellings read as the same Sum) — skip the piece */
-        weave_seg(rest)
+        weave_seg(~acc, rest)
       | [Tile(t), ..._] as seg
           when
             Tile.mold(t).out == Sort.Typ
@@ -379,10 +378,13 @@ let weave =
            the typing parser would make */
         /* Let the usual tile path check the marker before this + too.
            Remolding an annotation could otherwise swallow its hole. */
-        weave_seg([
-          Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
-          ...seg,
-        ])
+        weave_seg(
+          ~acc,
+          [
+            Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
+            ...seg,
+          ],
+        )
       | [Tile(t), ..._] when ambiguous_after_marker(t) =>
         note("ambiguous tile after a hole marker");
         raise(Mismatch);
@@ -396,12 +398,13 @@ let weave =
            empty-ap tile (operand-molded unit would read as juxtaposition) */
         let (gap, _) = expect("()");
         let sort = Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
-        let tail = weave_seg(rest);
-        gap_pieces(gap)
-        @ [Piece.mk_tile((Form.Compound(ApEmpty), sort), []), ...tail];
+        let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
+        weave_seg(
+          ~acc=[ap, ...List.rev_append(gap_pieces(gap), acc)],
+          rest,
+        );
       | [p, ...rest] =>
-        let head = weave_piece(p);
-        head @ weave_seg(rest);
+        weave_seg(~acc=List.rev_append(weave_piece(p), acc), rest)
       }
     };
   }

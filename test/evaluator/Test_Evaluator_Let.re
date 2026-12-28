@@ -8,7 +8,7 @@ let tests = (
     ),
     /* ===== Function-definition sugar evaluates correctly =====
        `let f(args) = body` must produce the same value as the explicit
-       `let f = fun (args) -> body` form. */
+       `let f = fun (args) => body` form. */
     test_case("function sugar: basic binary function", `Quick, () =>
       parse_and_evaluate_test(
         "7",

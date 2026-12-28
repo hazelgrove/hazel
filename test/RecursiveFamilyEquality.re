@@ -34,7 +34,7 @@ let cases = {
     ),
     (
       "list of functions",
-      l ++ "let x : L(Int -> Int) = Cons(fun n -> n, Nil) in x == x",
+      l ++ "let x : L(Int -> Int) = Cons(fun n => n, Nil) in x == x",
       None,
     ),
     (

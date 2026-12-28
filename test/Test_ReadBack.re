@@ -164,7 +164,7 @@ let forms_after_a_type = (name, speed, forms) =>
       List.iter(
         [
           "w ? : x " ++ form,
-          "fun w ? : x " ++ form ++ " -> 1",
+          "fun w ? : x " ++ form ++ " => 1",
           "module w ? : `x` " ++ form ++ " in 1",
         ],
         ~f=typed =>
@@ -1129,7 +1129,7 @@ let invalid_input_tests = (
       },
     ),
     test_case("An unmatched closer keeps the start of its operand", `Quick, () =>
-      List.iter(["x )\ny ) != z", "fun x -> (a, b) = b, c\n)"], ~f=text =>
+      List.iter(["x )\ny ) != z", "fun x => (a, b) = b, c\n)"], ~f=text =>
         check(
           bool,
           text,
@@ -1187,7 +1187,7 @@ let elaborated = {
     let derivation =
       map(
         sort =>
-          "(typfun t -> fun $x : t -> $x)@<" ++ DrvSort.to_string(sort) ++ ">",
+          "(typfun t => fun $x : t => $x)@<" ++ DrvSort.to_string(sort) ++ ">",
         oneof_list(DrvSort.all),
       );
     /* Typing the printed program dominates the cost. Even a single

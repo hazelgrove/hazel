@@ -917,7 +917,7 @@ let test_sig_item_type_member_is_no_other_type =
         1,
         {|type T = Int in
 type T = String in
-let f = fun (m : {type T = Bool; let x : T}) -> m.x in
+let f = fun (m : {type T = Bool; let x : T}) => m.x in
 let y : |}
         ++ outer
         ++ {| = f(?) in
@@ -1370,7 +1370,7 @@ let test_sig_line_reaches_item =
         [
           (
             "type S = " ++ line ++ " in module M : S",
-            arg => "let f = fun g -> g(" ++ arg ++ ")",
+            arg => "let f = fun g => g(" ++ arg ++ ")",
           ),
           ("module M : " ++ line, arg => "let f(g) : Int = g(" ++ arg ++ ")"),
         ],

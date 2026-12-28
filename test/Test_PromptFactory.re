@@ -45,7 +45,7 @@ let diagnose = (word: string): option(string) => {
   switch (diagnose_prog("let " ++ word ++ " = 1 in " ++ word ++ " + 1")) {
   | Some(why) => Some("let-form: " ++ why)
   | None =>
-    diagnose_prog("(fun " ++ word ++ " -> " ++ word ++ " + 1)(1)")
+    diagnose_prog("(fun " ++ word ++ " => " ++ word ++ " + 1)(1)")
     |> Option.map(~f=why => "fun-form: " ++ why)
   };
 };
@@ -273,7 +273,7 @@ r|},
       {|# The poly annotation pushes a into the body, so x needs no annotation #
 let id : poly a -> a -> a = typfun a -> fun x -> x in
 
-# Without one, annotate parameters: typfun a -> fun x : a -> x #
+# Without one, annotate parameters: typfun a => fun x : a => x #
 
 # Multi-binder: all type arguments at once (arity must match) #
 let const : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in

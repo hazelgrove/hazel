@@ -97,7 +97,7 @@ let semi = 35 |> right_associative;
 // ===== STRUCTURAL FORMS =====
 let if_ = 36;
 let fun_ = 37;
-// fun x -> _____
+// fun x => _____
 
 let lab = 39;
 

@@ -334,7 +334,7 @@ f(Mk(1)) + g(Mk(1, 2))|},
         check_marks(
           "arity, function argument",
           [arity],
-          e ++ "let f = fun (x : E(Int)) -> 1 in f(Lf(1))",
+          e ++ "let f = fun (x : E(Int)) => 1 in f(Lf(1))",
         );
         check_marks(
           "arity, alias definition",
@@ -450,7 +450,7 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
       List.iter(
         ["a", "c"],
         ~f=name => {
-          let src = "let f : poly a, b -> a = typfun " ++ name ++ " -> 1 in f";
+          let src = "let f : poly a, b -> a = typfun " ++ name ++ " => 1 in f";
           check(
             list(string),
             src,

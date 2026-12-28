@@ -95,7 +95,7 @@ let tests = (
           src => {
             /* The same text read as a pattern: the parameter of a lambda */
             let pat =
-              switch (parse_exp("fun " ++ src ++ " -> ?").term) {
+              switch (parse_exp("fun " ++ src ++ " => ?").term) {
               | Fun(p, _, _, _) => p
               | _ => fail("expected a lambda for: " ++ src)
               };
@@ -205,7 +205,7 @@ let tests = (
         ~f=
           ((src, expected)) => {
             let pat =
-              switch (parse_exp("fun (" ++ src ++ ") -> ?").term) {
+              switch (parse_exp("fun (" ++ src ++ ") => ?").term) {
               | Fun(p, _, _, _) => p
               | _ => fail("expected a lambda for: " ++ src)
               };

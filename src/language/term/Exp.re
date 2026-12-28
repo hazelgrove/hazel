@@ -807,7 +807,7 @@ let get_fn_name = (e: t): option(Var.t) =>
 
 /* Rewrite the name of the Fun or TypFun that `e` denotes, looking through
    what value_path does, so that
-   `let f = (fun x -> x) in ...` names its function too. */
+   `let f = (fun x => x) in ...` names its function too. */
 let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   let (term, rewrap) = unwrap(e);
   switch (term) {

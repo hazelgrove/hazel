@@ -278,7 +278,7 @@ let declared_in_propositions = {
     ++ declarations
     ++ " in module M : "
     ++ annotation
-    ++ " = { type T = Int; let x = fun y -> y } in ?:M end) = ? in ?";
+    ++ " = { type T = Int; let x = fun y => y } in ?:M end) = ? in ?";
   [
     annotated("type a = poly q -> q -> q", "a"),
     annotated("type a = poly q -> q -> q in type b = a", "b"),
@@ -486,7 +486,7 @@ let tests = (
       `Quick,
       () => {
         let mismatches = (~above="", binding) => {
-          let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
+          let p = "proof_of " ++ binding ++ " in (fun (z : n) => true)(?) end";
           above
           ++ "type n = Int in let p : "
           ++ p
@@ -528,16 +528,16 @@ let tests = (
             /* The module is under a `typfun`. */
             (
               "",
-              "let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
+              "let n : (x=(a -> a)) = { type T = Bool; let x = fun y => y }",
             ),
             /* A proposition in the proposition */
             (
               "",
-              "let q : proof_of let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
+              "let q : proof_of let n : (x=(a -> a)) = { type T = Bool; let x = fun y => y } in (fun (z : n) => true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
             ),
             (
               "",
-              "let n : poly a -> (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
+              "let n : poly a -> (x=(a -> a)) = { type T = Bool; let x = fun y => y }",
             ),
           ],
         );
@@ -552,7 +552,7 @@ let tests = (
             ),
             (
               "",
-              "let n : { let x : a -> a } = { type T = Bool; let x = fun y -> y }",
+              "let n : { let x : a -> a } = { type T = Bool; let x = fun y => y }",
             ),
           ],
         );

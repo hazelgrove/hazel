@@ -280,7 +280,7 @@ let tests = (
         );
       },
     ),
-    /* f0 = fun _ -> 0, and f(k+1) = fun _ -> fk as a closure over the
+    /* f0 = fun _ => 0, and f(k+1) = fun _ => fk as a closure over the
        environment that binds fk. Each inserted value is normalised once,
        so this takes time polynomial in the chain's length. Normalising
        each value twice, once to list its free names and again to insert
@@ -313,7 +313,7 @@ let tests = (
         );
       },
     ),
-    /* As above, but f1 = fun f0 -> f0 and f(k+2) = fun (f(k+1), fk) ->
+    /* As above, but f1 = fun f0 => f0 and f(k+2) = fun (f(k+1), fk) =>
        (f(k+1), fk): each body shadows the names its environment binds, so
        no value from the environment is inserted. Normalising the values of
        shadowed names anyway took time exponential in the chain's length. */
@@ -406,7 +406,7 @@ let tests = (
           );
         check(
           named,
-          "fun y -> [] : [proof_of x]",
+          "fun y => [] : [proof_of x]",
           under("y'", Exp.var("y")),
           Substitution.in_exp(env, under("y", Exp.var("x"))),
         );

@@ -23,12 +23,12 @@ decomposition and composition. The duplication of closure can be
 eliminated by careful consideration, but due to the lack of binding
 information, we cannot really solve the problem of nested closure. For
 example:
-```ocaml
+```hazel
 let a = ... in
 let b = ... in
 let c = ... in
-let y = fun x -> x in
-let z = y(fun x -> x) in
+let y = fun x => x in
+let z = y(fun x => x) in
 ```
 We noticed that in the closure of the second function literal
 `fun x -> x`, there is an entry from variable `y` to closed function
@@ -45,18 +45,18 @@ For now the UI is very primitive, and we cannot really handle overlapped
 steps. This is OK with current semantics, but if we want to allow user
 goes beyond the call-by-value or strict evaluation, we might need more
 flexible UI. For example:
-```ocaml
-let id = fun x -> x in
-(id (fun x -> id (x))) (3)
+```hazel
+let id = fun x => x in
+(id (fun x => id (x))) (3)
 ```
 User can choose one of the following options:
 1. Evaluate `id (x)`, turning the expression into
-```ocaml
-(id (fun x -> x)) (3)
+```hazel
+(id (fun x => x)) (3)
 ```
 2. Evaluate `id (fun x -> id (x))`, turning the expression into
-```ocaml
-(fun x -> id (x)) (3)
+```hazel
+(fun x => id (x)) (3)
 ```
 3. User cannot evaluate the outer-most function application.
 

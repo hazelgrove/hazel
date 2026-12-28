@@ -855,7 +855,7 @@ let pair : poly a, b -> a -> b -> (a, b) =
         let exp =
           Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
         /* Search the whole AST, including every type in it, for the user's
-           `poly a, b -> …` annotation and `typfun a, b -> …` value. Both
+           `poly a, b -> …` annotation and `typfun a, b => …` value. Both
            should have a single `Poly`/`TypFun` node whose binder is a
            `TPat.Tuple([_, _])`, not a chain of two `Poly`/`TypFun`s. */
         let poly_tuple_binders = ref(0);
@@ -2035,7 +2035,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "Leaf",
           ["Tree(Int)"],
           tree
-          ++ "fun (t : Tree(Int)) -> case t | Node(Node(_, _, Leaf), _, Leaf) => 1 | _ => 0 end",
+          ++ "fun (t : Tree(Int)) => case t | Node(Node(_, _, Leaf), _, Leaf) => 1 | _ => 0 end",
         );
         gets(
           "Nil",

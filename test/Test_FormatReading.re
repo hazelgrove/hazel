@@ -44,8 +44,8 @@ let unfinished = {
       ("(", ")"),
       ("[", "]"),
       ("let v = ", " in v"),
-      ("let f = fun x -> ", " in f"),
-      ("let f = fun x -> ", ""),
+      ("let f = fun x => ", " in f"),
+      ("let f = fun x => ", ""),
     ]);
   let* start =
     Test_Printed.Law.unfinished_start(
@@ -71,7 +71,7 @@ let unfinished = {
    list or call, even after a prefix or infix operator. */
 let wrapped_items = {
   open QCheck.Gen;
-  let* start = oneof_list(["[", "fun x -> fun y -> map(", "ys |> map("]);
+  let* start = oneof_list(["[", "fun x => fun y => map(", "ys |> map("]);
   let+ n = int_range(40, 60);
   "let xs = "
   ++ start
@@ -160,7 +160,7 @@ let programs = (~size, ~fuel) => {
     ++ keyword
     ++ String.make(spaces, ' ')
     ++ String.concat(param)
-    ++ " -> "
+    ++ " => "
     ++ String.concat(~sep=" + ", terms)
     ++ " in f";
   };
@@ -369,6 +369,12 @@ let tests = [
     [
       example(
         ~auto_indent=false,
+        ~expected="?a() #a\n  b#",
+        "a nullary call keeps the following comment aligned",
+        "?a() #a\n  b#",
+      ),
+      example(
+        ~auto_indent=false,
         ~expected="case 1\n| 0 => ( 2\n| n => 3\nend",
         "the closing end owns its break",
         "case 1\n| 0 => (2\n| n => 3\nend",
@@ -432,15 +438,15 @@ let tests = [
       ),
       example(
         ~auto_indent=false,
-        ~expected="let f = fun x ->\n  ( 1 + 2\n   3 in\nf",
+        ~expected="let f = fun x =>\n  ( 1 + 2\n   3 in\nf",
         "unfinished parentheses in a function body",
-        "let f = fun x -> (1+2\n3 in f",
+        "let f = fun x => (1+2\n3 in f",
       ),
       example(
         ~auto_indent=false,
-        ~expected="let half = fun x -> if x > 60 then x / 2\n half(85)",
+        ~expected="let half = fun x => if x > 60 then x / 2\n half(85)",
         "the next line stays outside both the if and the definition",
-        "let half = fun x -> if x > 60 then x / 2\nhalf(85)",
+        "let half = fun x => if x > 60 then x / 2\nhalf(85)",
       ),
       example(
         ~expected="if 1 + 2 == 3 then 4 + 5",
@@ -519,6 +525,10 @@ let tests = [
           | Ok(out) => fail("unexpected success: " ++ text(out))
           };
         },
+      ),
+      test_case(
+        "a rule's new indent leaves its body on the same line", `Quick, () =>
+        check(bool, "stable rule", true, holds(("case x |\ny => 1 end", 8)))
       ),
       test_case("a comma already broke before the next partition", `Quick, () =>
         check(bool, "one break", true, holds(("let: ,\nT )", 6)))

@@ -43,7 +43,7 @@
  *   operator-in-progress mold (`1 the 2` -> `then`); leading
  *   expectation, uniqueness-gated over the whole span (`le` mid-
  *   program under a broken let — but a scrutinee named `c` under a
- *   broken `case` is NOT eaten); symbolic sort-elimination (`fun x -
+ *   broken `case` is NOT eaten); symbolic sort-elimination (`forall x -
  *   1`: `-` has no infix Pat mold, so after a pattern it can only be
  *   a broken `->`; a genuine body minus lives at Exp, never taken).
  * - JUNCTION DROP: a deleted delimiter leaves concave grout where it
@@ -57,7 +57,7 @@
  *   form TABLE (edit-stable), not current molds; the possible-sort
  *   set only grows (`x : Mod.My` continues as Typ past `:`), so
  *   over-absorption degrades to no-clip:  `fun x` above an indented
- *   let-body -> `fun x -> let ...` (the `->` stops before the body).
+ *   let-body -> `fun x => let ...` (the `=>` stops before the body).
  * - OPENER PLACEMENT (leading shards): a synthesized opener splices
  *   at the start of its closer's left-operand span in the partition
  *   skel — maximal absorption, which closer semantics require:
@@ -952,8 +952,8 @@ let insert_openers =
  * it, so a hole follows; convex-right shards (`)`, `]`, `end`) are
  * self-terminating. When several delimiters land at one position,
  * later ones can't fill earlier holes — closers are all concave-LEFT,
- * so `let f = fun x` completes to `-> ? in ?` (the `in` can't serve
- * as the `->` body). */
+ * so `let f = fun x` completes to `=> ? in ?` (the `in` can't serve
+ * as the `=>` body). */
 let shard_trailing_hole = (t: Tile.t, shard_idx: int): option(Grout.shape) => {
   let (_, right_nib) = Mold.nibs(~index=shard_idx, Tile.mold(t));
   switch (right_nib.shape) {
@@ -1391,7 +1391,7 @@ let drop_dangling_grout = (subseg: Segment.t): Segment.t => {
  * shard's left-nib sort). For clippable (non-Exp) slots, the shard
  * lands at the frontier: before the first following top-level piece
  * that cannot inhabit that sort — `fun x` followed by a `let` line
- * completes `fun x -> let ...`, not by absorbing the let into the
+ * completes `fun x => let ...`, not by absorbing the let into the
  * pattern. When everything fits (or the slot is Exp-like), degrades
  * to the partition-end append. Tiles process inner-first, preserving
  * the old nesting order; an inner tile's own label rarely fits an

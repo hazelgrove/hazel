@@ -758,7 +758,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       ...ImplicitQuantification.is_left_out(ctx, name)
            ? [
              text("not found; write "),
-             code("typfun " ++ name ++ " -> ..."),
+             code("typfun " ++ name ++ " => ..."),
              text(" to bind it"),
            ]
            : [text("not found")],

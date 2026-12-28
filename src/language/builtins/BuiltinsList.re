@@ -221,7 +221,7 @@ let builtins =
       },
     },
     {
-      str: {|fix flat_map -> fun (xs, f) -> fold_left(xs, fun (acc,x) -> acc @ f(x), []))|},
+      str: {|fix flat_map => fun (xs, f) => fold_left(xs, fun (acc,x) => acc @ f(x), []))|},
       name: "flat_map",
       arg:
         Prod([
@@ -2539,11 +2539,11 @@ let builtins =
       },
     },
     {
-      str: {|fix sort -> fun (cmp, xs) ->
+      str: {|fix sort => fun (cmp, xs) =>
     let merge: ((?, ?) -> Int, [?], [?]) -> [?] =
-fun cmp, xs, ys ->
+fun cmp, xs, ys =>
 let go: ([?], [?], [?]) -> [?] =
-  fun xs, ys, acc ->
+  fun xs, ys, acc =>
     case (xs, ys)
       | [], [] => rev(acc)
         | [], ys => rev_append(acc, ys)
@@ -2555,7 +2555,7 @@ let go: ([?], [?], [?]) -> [?] =
             | Gt => go(x::xs, ys, y::acc)
             end in
             go(xs, ys, []) in
-      let split: [?] -> ([?], [?]) = fun xs ->
+      let split: [?] -> ([?], [?]) = fun xs =>
   case xs
   | [] => ([], [])
     | [x] => ([x], [])
@@ -2563,7 +2563,7 @@ let go: ([?], [?], [?]) -> [?] =
         let (xs, ys) = split(ys) in
         (x::xs, y::ys)
         end in
-        let merge_sort: [?] -> [?] = fun xs ->
+        let merge_sort: [?] -> [?] = fun xs =>
         case xs
     | [] => []
     | [x] => [x]
@@ -3046,7 +3046,7 @@ let go: ([?], [?], [?]) -> [?] =
             ),
           );
 
-        // filter(table, fun r -> index(r) == idx && new_col(r) == col)
+        // filter(table, fun r => index(r) == idx && new_col(r) == col)
         let filtered_values =
           ap(
             Forward,
@@ -3074,7 +3074,7 @@ let go: ([?], [?], [?]) -> [?] =
             ]),
           );
         /*   (label=col,
-             value=filter(table, fun r -> index(r) == idx && new_col(r) == col)
+             value=filter(table, fun r => index(r) == idx && new_col(r) == col)
              |>value) */
         let lvs =
           tuple_entries([

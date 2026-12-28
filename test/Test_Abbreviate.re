@@ -1514,8 +1514,8 @@ let probe_text_tests = [
             ),
             "^^fold(fun x -> x +. 1e100)",
           ),
-          (fun_of(large), "^^fold(fun x -> x + 1.23456789012…e29..."),
-          (fun_of(nested), "^^fold(fun x -> ^^fold(x + 1.2345…e29..."),
+          (fun_of(large), "^^fold(fun x => x + 1.23456789012…e29..."),
+          (fun_of(nested), "^^fold(fun x => ^^fold(x + 1.2345…e29..."),
         ],
         ~f=((value, expected)) =>
         check(string, expected, expected, probe_text(40, value))

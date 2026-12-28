@@ -3118,7 +3118,7 @@ let tests = (
           option(string),
           use,
           Some(expected),
-          result("let f = fun (a=x : Int, b=y : Int) -> x - y in " ++ use)
+          result("let f = fun (a=x : Int, b=y : Int) => x - y in " ++ use)
           |> Option.map(~f=show),
         )
       )
@@ -3259,7 +3259,7 @@ let tests = (
         ],
         ~f=src =>
         switch (
-          result("let sub = fun (a=x : Int, b=y : Int) -> x - y in " ++ src)
+          result("let sub = fun (a=x : Int, b=y : Int) => x - y in " ++ src)
         ) {
         | None => failf("`%s` has errors", src)
         | Some(v) =>
@@ -3379,7 +3379,7 @@ let tests = (
         ],
         ~f=rules =>
         if (Option.is_none(
-              result("fun (t : (a=Int, ?)) -> case t " ++ rules ++ " end"),
+              result("fun (t : (a=Int, ?)) => case t " ++ rules ++ " end"),
             )) {
           failf("%s has marks", rules);
         }
@@ -3521,7 +3521,7 @@ let tests = (
     gives(
       "1",
       sums
-      ++ "let f : O((?=Int)) -> Int = fun o -> case o | N => 1 | S(_) => 2 end in f(N)",
+      ++ "let f : O((?=Int)) -> Int = fun o => case o | N => 1 | S(_) => 2 end in f(N)",
     ),
     gives(
       "1",
@@ -3619,7 +3619,7 @@ let tests = (
           let src =
             "fun (x : "
             ++ ty
-            ++ ") -> case x"
+            ++ ") => case x"
             ++ String.concat(
                  List.map(arms, ~f=arm => " | " ++ arm ++ " => 0"),
                )
@@ -3725,7 +3725,7 @@ let tests = (
         ~f=call =>
         if (Option.is_none(
               result(
-                "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub in "
+                "let sub = fun (a=x : Int, b=y : Int) => x - y in let g : ? = sub in "
                 ++ call,
               ),
             )) {
@@ -3752,7 +3752,7 @@ let tests = (
       List.iter(["[(a=1)]", "[(b=1)]"], ~f=l =>
         switch (
           result(
-            "let sub = fun (a=x : Int, b=y : Int) -> x - y in map("
+            "let sub = fun (a=x : Int, b=y : Int) => x - y in map("
             ++ l
             ++ ", sub)",
           )

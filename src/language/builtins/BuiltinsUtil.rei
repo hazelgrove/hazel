@@ -12,7 +12,7 @@ type fn = {
   imp: DHExp.t => option(DHExp.t),
   custom_statics: option(Ctx.custom_statics),
 };
-/* `fix self -> body`. Every builtin written in Hazel is one, even if it does
+/* `fix self => body`. Every builtin written in Hazel is one, even if it does
    not call itself, as a fixpoint carries the environment it is closed over. */
 [@deriving (show({ with_path: false }), sexp)]
 type fixpoint = {

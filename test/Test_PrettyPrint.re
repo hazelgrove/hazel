@@ -728,7 +728,7 @@ x|},
 /* === Form handling: arrow forms, test/end, hint/test/end === */
 
 let form_tests = [
-  /* typfun/-> keeps header on one line (previously fell through to generic) */
+  /* typfun/=> keeps header on one line (previously fell through to generic) */
   test_format_seg(
     ~name="Typfun arrow stays on one line",
     ~width=20,
@@ -1074,7 +1074,7 @@ let nested_paren_break_tests = [
    The expression following a trailing `in` (let/in, type/in, filter/in)
    always lands on its own line, even when it would fit flat. Trailing
    holes (implicit empty grouts, explicit `?`) get the same treatment in
-   non-binding positions too (e.g., `fun x -> ?`). */
+   non-binding positions too (e.g., `fun x => ?`). */
 
 let trailing_hole_tests = [
   /* Exact example from the user request */

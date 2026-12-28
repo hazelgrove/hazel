@@ -176,6 +176,12 @@ let rejected = (name, txt) =>
 
 /* 2254/F164, F165: the types and binders of parameterized types. */
 let parameterized_type_sources = [
+  ("arrow in a parameter", "fun f : Int -> Int => f(1)"),
+  ("polymorphic parameter", "fun f : poly a -> a -> a => f"),
+  (
+    "recursive function in a rule",
+    "case x | y => fix f : A -> B => fun z => f(z) end",
+  ),
   ("applied parameter type", "fun x : Option(Int) -> x"),
   ("applied parameter type, two arguments", "fun x : Either(Int, Bool) -> x"),
   ("curried application", "fun x : F(Int)(Bool) -> x"),
@@ -331,7 +337,7 @@ let tests = (
       () => {
         let name = "a_name_long_enough_that_the_typing_parser_splits_its_text_after_it";
         let src =
-          "let f = fun x ->\n  let "
+          "let f = fun x =>\n  let "
           ++ name
           ++ " = x + 1 in\n  let b = "
           ++ name

@@ -8,7 +8,7 @@ open Grammar;
 
    is sugar for the explicit `Fun` form:
 
-       let f = fun (x: Int, y) -> x + y
+       let f = fun (x: Int, y) => x + y
 
    An optional return-type annotation on the binder
 
@@ -16,7 +16,7 @@ open Grammar;
 
    desugars to an ascription on the body:
 
-       let f = fun (x: Int, y) -> (x + y : Ret)
+       let f = fun (x: Int, y) => (x + y : Ret)
 
    The surface parser produces `Let(Ap(Var(f), args), def, body)` (optionally
    wrapped in `Asc(_, ret_ty)`). Statics elaborates it away: its `Let` case

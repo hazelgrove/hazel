@@ -12,6 +12,8 @@ let at_form_delimiter = (z: Zipper.t): bool =>
     switch (Tile.label(t)) {
     | [] => false
     | [token] =>
+      /* Typing the dash last in f @< a -> a > takes the first >
+         from the application. Its closer must move to the second >. */
       String.equal(token, "->")
       || Option.is_some(Zipper.find_missing_shard(token, z))
     | [_, _, ..._] => Tile.has_end(Left, t)
@@ -183,7 +185,7 @@ let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
     let expanded = Triggers.insert(~loading, ~ci, z);
     let after = go(~was=z, expanded, ~root);
     /* If removing the parentheses gives the root to an outer form
-       (fun x ^^probe(-> 2)), leave the invocation visible. */
+       (fun x ^^probe(=> 2)), leave the invocation visible. */
     switch (expanded.refractors.manuals) {
     | [(id, _), ..._]
         when

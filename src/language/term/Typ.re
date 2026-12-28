@@ -682,7 +682,7 @@ let subst_many = (args: list(t), binders: list(TPat.t), body: t): t => {
       subst(arg, binder, body)
     );
   /* Simultaneous: when an argument mentions one of the binders' names
-     (`(typfun a, b -> …)@<b, Int>`), rename the binders apart first so that
+     (`(typfun a, b => …)@<b, Int>`), rename the binders apart first so that
      argument is not substituted into again. */
   if (List.exists(
         ~f=

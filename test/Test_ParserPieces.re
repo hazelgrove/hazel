@@ -57,7 +57,7 @@ let lines_text = (~mistyped, (lines, seed)) => {
     switch (seed mod 10) {
     | 0 => (None, lets)
     | 1 => (None, "module M = {\n" ++ members ++ "\n} in M.x")
-    | 2 => (None, "let f = fun x -> (\n" ++ lets ++ ") in f(1)")
+    | 2 => (None, "let f = fun x => (\n" ++ lets ++ ") in f(1)")
     | 3 => (None, "case x\n" ++ joined("\n", e => "| 1 => " ++ e) ++ "\nend")
     | 4 => (None, "[\n" ++ joined(",\n", e => "(" ++ e ++ ")") ++ "]")
     | 5 => (None, "module M = {\n" ++ members ++ ";\nlet y = (\n" ++ lets)
@@ -735,7 +735,7 @@ let tests = (
       "expressions in a module",
       ~root=Mod,
       ~min_segment_size=1,
-      "1 : Int - 2 ; ^w^ @< (^_^) > ; let x = 1 ; fun (x, y) -> x ; type T = A + B ; 2 ",
+      "1 : Int - 2 ; ^w^ @< (^_^) > ; let x = 1 ; fun (x, y) => x ; type T = A + B ; 2 ",
     ),
     /* Inside a form with no separator of its own sort, a cut is made only after
        the same operator again: another one starts another run. */
@@ -848,8 +848,8 @@ let tests = (
         let chain = lines(999, i => Printf.sprintf("let x%d = 0 in\n", i));
         let pieces = [
           chain ++ "0",
-          "let f = fun x -> (\n" ++ body ++ "x",
-          "let f = fun x -> (\nlet x0 = 0 in\n"
+          "let f = fun x => (\n" ++ body ++ "x",
+          "let f = fun x => (\nlet x0 = 0 in\n"
           ++ lines(999, i =>
                Printf.sprintf("let x%d = x%d + %d in\n", i + 1, i, 1001 + i)
              )

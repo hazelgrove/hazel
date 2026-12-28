@@ -408,7 +408,7 @@ and remold_stray = (~in_drv=false, shape, t: Tile.t): Tile.t =>
   }
 /* What follows an unfinished form is its child, also after a stray one:
    `x - 1` in `fun x if y then x - 1 else 2` subtracts, and still does once the
-   `->` is typed. Only a complete one leaves the rest to the sort around it. */
+   `=>` is typed. Only a complete one leaves the rest to the sort around it. */
 and remold_after_tile = (s: Sort.t, acc: t, t: Tile.t, tl: t): t => {
   let after: Nib.t =
     Tile.has_end(Right, t)
@@ -874,7 +874,7 @@ and remold_mod = (acc: t, shape, seg: t): t =>
       switch (remold_tile(Mod, shape, t)) {
       | None =>
         /* No Mod form: an expression is an item too, and reads as it does
-           anywhere else, from this tile on (the `x` of `{ fun x -> x }` is a
+           anywhere else, from this tile on (the `x` of `{ fun x => x }` is a
            pattern, the type after the `:` of `{ ^w^:T }` a type). The `;`
            between items has a Mod form, so it never comes here, and
            `remold_exp_uni` always takes this tile. */
@@ -1448,7 +1448,7 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
  * that incomplete tile (giving it the incomplete tile's ID and label).
  *
  * This handles cases where delimiter association diverges from what
- * a full text reparse would produce — e.g., a standalone `->` that
+ * a full text reparse would produce — e.g., a standalone `=>` that
  * should be associated with an earlier `fun` but wasn't during
  * initial left-to-right insertion.
  *
@@ -1659,7 +1659,7 @@ let rescan = (seg: t): t => {
       );
     /* The shard of the first form that the token can be, if any. This handles
      * both fresh standalone tokens (label length 1) and orphaned shards from
-     * deleted forms (label length > 1), as when `fix` reuses the `->` of a
+     * deleted forms (label length > 1), as when `fix` reuses the `=>` of a
      * `fun`. */
     let match_ = (waiting, t: Tile.t, tl): option(Tile.t) =>
       switch (waiting, t.shards) {

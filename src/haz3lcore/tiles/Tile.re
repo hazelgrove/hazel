@@ -83,16 +83,16 @@ let is_definition_form = (t: t): bool =>
   | _ => false
   };
 
-/* binder prefix forms: fun/fix/typfun/poly/forall/rec */
+/* A rule also ends in =>, but has a scrutinee to its left. */
 let is_prefix_arrow_form = (t: t): bool =>
   switch (label(t)) {
-  | [_, "->"] => true
+  | [_, "->" | "=>"] => !is_case_rule(t)
   | _ => false
   };
 
 /* Shards that introduce the "body" determining a form's value:
  * a tile missing one of these has a hole-like value (body not yet
- * typed). "->" is deliberately excluded. Expects a single-shard
+ * typed). Both arrows are deliberately excluded. Expects a single-shard
  * tile as produced by missing_shards. */
 let is_body_introducing_shard = (shard: t): bool =>
   switch (shard.shards) {

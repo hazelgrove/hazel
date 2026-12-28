@@ -1520,7 +1520,7 @@ let coverage_tests =
         ~f=ty => {
           let errors =
             Test_ErrorPrint.errors_of(
-              "fun (x : " ++ ty ++ ") -> case x | 1 => 1 | _ => 2 end",
+              "fun (x : " ++ ty ++ ") => case x | 1 => 1 | _ => 2 end",
             );
           check(
             bool,

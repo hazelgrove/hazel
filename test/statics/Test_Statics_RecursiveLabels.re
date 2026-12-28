@@ -56,14 +56,14 @@ let levels = (~depth, field) =>
     ),
   );
 
-/* `fun (r : L30) -> case r | [[…1…]] => …`, and the same with `[] :: _`, each
+/* `fun (r : L30) => case r | [[…1…]] => …`, and the same with `[] :: _`, each
    lifted at every level. The work is up to the cube of the depth, so a quick run
    compares that of two small depths: were a level gone through twice, the second
    would take sixty times that of the first. */
 let list_patterns = {
   let program = (pattern, depth) =>
     levels(~depth, before => "[" ++ before ++ "]")
-    ++ Printf.sprintf("fun (r : L%d) -> case r | ", depth)
+    ++ Printf.sprintf("fun (r : L%d) => case r | ", depth)
     ++ pattern(depth)
     ++ " => 1 | _ => 2 end";
   let lifted = (name, pattern) => [
@@ -166,14 +166,14 @@ let tests = (
       "an argument that has the type is not lifted again",
       "0",
       nest
-      ++ "let b : B(Int) = (v = []) in let f : B(Int) -> Int = fun x -> case x.v | [] => 0 | _ => 1 end in f(b)",
+      ++ "let b : B(Int) = (v = []) in let f : B(Int) -> Int = fun x => case x.v | [] => 0 | _ => 1 end in f(b)",
     ),
     /* A lift at every level, or a list. Were any to analyze what is in it
        twice at one type, these would not finish. */
     without_errors(
       "patterns lifted at many levels",
       levels(~depth=30, before => "Option(" ++ before ++ ")")
-      ++ "fun (l : L30) -> case l | "
+      ++ "fun (l : L30) => case l | "
       ++ nested(~depth=30, "Some(", "1", ")")
       ++ " => 1 | _ => 2 end",
     ),
@@ -193,7 +193,7 @@ let tests = (
     ),
     without_errors(
       "list patterns at many levels, their type unknown",
-      "fun r -> case r | "
+      "fun r => case r | "
       ++ nested(~depth=30, "[", "1", "]")
       ++ " => 1 | _ => 2 end",
     ),
@@ -280,7 +280,7 @@ let tests = (
     without_errors(
       "a value of a chain of recursive types",
       finite_chain(~depth=40)
-      ++ "fun (v : R40) -> let w : (a = R40) = v in w.a",
+      ++ "fun (v : R40) => let w : (a = R40) = v in w.a",
     ),
     evaluates_to(
       "a value lifted into each of a chain of recursive types",

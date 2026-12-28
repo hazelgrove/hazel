@@ -458,7 +458,7 @@ let recursive_use_is_checked = (what, use) =>
   );
 
 /* An ascribed definition's own type says whether its let is recursive: only
-   then is F in scope in it. The definition is `fun x -> f(x)`, ascribed TY,
+   then is F in scope in it. The definition is `fun x => f(x)`, ascribed TY,
    and WRITE puts wrappers around that. */
 let ascription_decides = (~write=Fn.id, ty, ~recursive) => {
   let def = write(Printf.sprintf("((fun x -> f(x)) : %s)", ty));
@@ -920,7 +920,7 @@ let tests = (
         ),
         (
           "a type argument",
-          "(typfun a -> 1)@<proof_of (",
+          "(typfun a => 1)@<proof_of (",
           ") == 1 end>",
           true,
           `Slow,

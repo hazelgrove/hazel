@@ -1216,9 +1216,9 @@ and gen_type_function = (scope, fuel, st) => {
           body,
         );
       } else if (percent(70, st)) {
-        Printf.sprintf("let %s : poly a -> %s = typfun a -> %s", f, t, body);
+        Printf.sprintf("let %s : poly a -> %s = typfun a => %s", f, t, body);
       } else {
-        Printf.sprintf("let %s = typfun a -> (%s : %s)", f, body, t);
+        Printf.sprintf("let %s = typfun a => (%s : %s)", f, body, t);
       },
     ],
   );
@@ -1394,7 +1394,7 @@ and gen_projected_definition = (scope, st) => {
     bind(scope, x, t),
     [
       Printf.sprintf(
-        "let %s = case (fun %s -> [(a=%s)])(%s).a | [%sf] => %sf(%s) | _ => %s end",
+        "let %s = case (fun %s => [(a=%s)])(%s).a | [%sf] => %sf(%s) | _ => %s end",
         x,
         scope.options.unknowns
           ? n : Printf.sprintf("(%s : %s)", n, show(made_from)),
@@ -1433,7 +1433,7 @@ and gen_tested = (scope, st): string =>
     let condition =
       Printf.sprintf("%s == %s", x, number(bind(scope, x, Int)));
     Printf.sprintf(
-      "let _ = map([%s, %s], fun %s -> %s)",
+      "let _ = map([%s, %s], fun %s => %s)",
       number(scope),
       number(scope),
       x,

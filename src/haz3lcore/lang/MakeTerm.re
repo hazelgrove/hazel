@@ -1649,7 +1649,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | (F(Compound(Fun)), [Pat(pat)]) => Fun(pat, r, None, None)
         | (F(Compound(Forall)), [Pat(pat)]) => Forall(pat, r)
         | (F(Compound(Fix)), [Pat(pat)]) => FixF(pat, r, None)
-        /* `typfun a, b -> e` is one `TypFun` over `TPat.Tuple([a, b])` */
+        /* `typfun a, b => e` is one `TypFun` over `TPat.Tuple([a, b])` */
         | (F(Compound(TypFun)), [TPat(tpat)]) =>
           TypFun(binder_of_tpat(tpat), r, None)
         | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)
@@ -2597,7 +2597,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
       }
     /* In a derivation, an operator that stands in for the rest of a delimiter
        (the `-` of `->`) makes no term, only parts. A part without a form at its
-       sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
+       sort, as the `1` of `fun x - 1 => x`, is the expression that it was molded
        as (Segment.remold_stray): read as a pattern, nothing would be left. */
     | (Tile(t), Drv(_))
         when

@@ -804,10 +804,10 @@ module Written = {
     | _ => [|
         (["-"], []),
         (["!"], []),
-        (["fun", "->"], [Pat]),
-        (["fix", "->"], [Pat]),
+        (["fun", "=>"], [Pat]),
+        (["fix", "=>"], [Pat]),
         (["forall", "->"], [Pat]),
-        (["typfun", "->"], [TPat]),
+        (["typfun", "=>"], [TPat]),
         (["let", "=", "in"], [Pat, Exp]),
         (["theorem", "=", "in"], [Pat, Exp]),
         (["type", "=", "in"], [TPat, Typ]),
@@ -831,7 +831,7 @@ module Written = {
       oneof_list([
         ["1", op, "-2"],
         [name ++ ".a", op, "-1"],
-        ["fun", name, ":", "a", "==", "x", "->", name],
+        ["fun", name, ":", "a", "==", "x", "=>", name],
         [name, ":a", "b(c)", op, "1"],
         [name, ":a", "()", "+", "1"],
         ["1:a", "->", "1(" ++ name ++ ")"],
@@ -844,15 +844,15 @@ module Written = {
           ":",
           "fun",
           "y",
-          "->",
+          "=>",
           "y",
           ":",
           "z",
           "}",
         ],
         ["1", ":", "rec", "t", "->", name, op, "y", "+", "z"],
-        ["fun", name, ":", "1", "+", "z", "->", "1"],
-        ["fun", name, op, "-2", "->", name],
+        ["fun", name, ":", "1", "+", "z", "=>", "1"],
+        ["fun", name, op, "-2", "=>", name],
         ["{", "type", "t", "=", "(a", name ++ ")", "}"],
         ["{", "let", name, "=", "(x", "y)", ";", "1", "}"],
         ["1", ":", "(a", ">", name, "->", "c)"],
@@ -1021,7 +1021,7 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
      hole that does not print the `{` and the `;`;
    - the space in a sum's `A (Int)`;
    - an `=` after an ascription that is not in parentheses takes all before it
-     for a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses,
+     for a type's label, as in `x == y !: fun z => z : A = 1`. In parentheses,
      which `==` gives its operand, the ascription ends before the `=`. */
 let rec is_exception = (seg: Segment.t): bool => {
   let has = (family, sort) =>
@@ -1311,7 +1311,7 @@ let stray_operators =
       List.iter(
         ["+", "*", "**", "::", "@", "->", ">", "&&", "|>", "|", "!!!"], ~f=op =>
         List.iter(
-          [("(a ", " b)"), ("fun (a ", " b) -> 1"), ("1 : (a ", " b)")],
+          [("(a ", " b)"), ("fun (a ", " b) => 1"), ("1 : (a ", " b)")],
           ~f=((before, after)) => {
             let text = before ++ op ++ after;
             let seg = Option.value_exn(Parser.to_segment(text, ~root=Exp));

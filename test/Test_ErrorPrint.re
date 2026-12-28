@@ -617,7 +617,7 @@ let tests = [
           /* Shadowed where the payload is used: tagged, as any such type. */
           reports(
             tree
-            ++ "fun (t : Tree(Int)) -> type Tree(a) = + Bud(a) in case t | Node(l, _, _) => (l : Bool) | _ => true end",
+            ++ "fun (t : Tree(Int)) => type Tree(a) = + Bud(a) in case t | Node(l, _, _) => (l : Bool) | _ => true end",
             "Expecting type Bool but got inconsistent type Tree"
             ++ tag
             ++ "(Int)$",
@@ -626,7 +626,7 @@ let tests = [
           reports(
             "let f = "
             ++ tree
-            ++ "fun (t : Tree(Int)) -> case t | Node(l, _, _) => l | _ => t end in (f : Int)",
+            ++ "fun (t : Tree(Int)) => case t | Node(l, _, _) => l | _ => t end in (f : Int)",
             "got inconsistent type (rec Tree -> .*)(Int) -> (rec Tree -> .*)(Int)$",
           );
           /* A module's name can come to mean another module. */
@@ -718,7 +718,7 @@ let tests = [
             "id has type a' -> a'; it needs a type argument, e.g. id@<Int>",
           );
           says(
-            id ++ "(fun (x : Int) -> id)(3)(1)",
+            id ++ "(fun (x : Int) => id)(3)(1)",
             "This has type a -> a; it needs a type argument, e.g. e@<Int>",
           );
           says(

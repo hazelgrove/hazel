@@ -55,7 +55,7 @@ module M = { type T = Int } in
 let x : M.T = 6 in x                        -- M.T resolves to Int
 
 module M = { type A = Int -> Bool; type B = A } in
-let f : M.B = fun x -> x > 0 in f           -- M.B resolves to Int -> Bool
+let f : M.B = fun x => x > 0 in f           -- M.B resolves to Int -> Bool
 
 module M = { module P = { type S = Int } } in
 let x : M.P.S = 5 in x                      -- nested module access
@@ -328,7 +328,7 @@ For this resolution to work, `dot` precedence (10) must be tighter than `type_su
 **Constructors declared inside modules** are not added to the outer ctx as `ConstructorEntry` records — modules export only type aliases. So when `Cons(0) : M.List` is used outside the module, `Ctx.lookup_ctr` returns nothing. The type-checker handles this via `ctr_ana_typ` (which walks the analysis target's `get_sum_constructors`), and `Info.get_binding_site` mirrors the same path for var-highlight: peel `Arrow` layers from the constructor's analysis target (constructor-as-function position), call `Typ.get_sum_constructors`, find the variant by name, and use the variant's `ann.ids[0]` (the original declaration's tile id) as the binding-site id.
 
 **Known limitations** (require TypeMember enrichment — see `plans/module-future-work.md`):
-- Module-typed function parameters: `fun (m : { type T; let x : T }) -> m.T`
+- Module-typed function parameters: `fun (m : { type T; let x : T }) => m.T`
 - Function return values: `let m = some_fn() in m.T`
 - Signature type preservation: `desugar_sig` replaces a `SigType` entry's uses by its definition and keeps no member
 

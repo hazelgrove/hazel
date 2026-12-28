@@ -174,7 +174,7 @@ type step =
   | Beside_in_branch(typ)
   /* `f@<T>(x)`, f the identity and cast through `?`. */
   | Applied(typ)
-  /* The same, f of two types, or of types it does not name, `typfun ? -> …`, and
+  /* The same, f of two types, or of types it does not name, `typfun ? => …`, and
      cast through a type that does not say how many, `poly ? -> …`. */
   | Applied_to_two(typ)
   | Applied_unnamed(typ)

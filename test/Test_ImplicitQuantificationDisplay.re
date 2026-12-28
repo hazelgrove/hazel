@@ -333,7 +333,7 @@ let tests = (
         check(
           list(string),
           "its typfun is left out",
-          ["anotfound;writetypfuna->...tobindit"],
+          ["anotfound;writetypfuna=>...tobindit"],
           said(
             "let f : Int -> (poly a -> a -> a) = fun n -> fun x -> (x : a) in f",
           ),
@@ -443,14 +443,14 @@ let tests = (
           list(string),
           "in a pattern, nothing said",
           [": err -> Res ( err , ok )"],
-          shown_in_pattern(res ++ "fun x -> case x | Bad(e) => 1 end"),
+          shown_in_pattern(res ++ "fun x => case x | Bad(e) => 1 end"),
         );
         check(
           list(string),
           "in a pattern, said",
           [": Int -> Res ( Int , Bool )"],
           shown_in_pattern(
-            res ++ "fun (x : Res(Int, Bool)) -> case x | Bad(e) => 1 end",
+            res ++ "fun (x : Res(Int, Bool)) => case x | Bad(e) => 1 end",
           ),
         );
       },
@@ -478,9 +478,9 @@ let tests = (
               "let f : poly a, b -> (b, a) -> (a, b) = fun (x, y) -> (y, x) in let h : (b, a) -> (a, b) = f in h",
               ": poly a , b -> ( b , a ) -> ( a , b ) inconsistent with expected type poly b, a -> ( b , a ) -> ( a , b )",
             ),
-            (dropped ++ "[f, fun (x : Int) -> x]", "Elements" ++ numbers),
+            (dropped ++ "[f, fun (x : Int) => x]", "Elements" ++ numbers),
             (
-              dropped ++ "case 1 | 1 => f | _ => fun (x : Int) -> x end",
+              dropped ++ "case 1 | 1 => f | _ => fun (x : Int) => x end",
               "Branches" ++ numbers,
             ),
             (
@@ -511,7 +511,7 @@ let tests = (
         [("", "a -> a"), ("type a = Int in ", "a ' -> a '")],
         ~f=((alias, ty)) => {
           let src =
-            "let $id : a -> a = fun x -> x in "
+            "let $id : a -> a = fun x => x in "
             ++ alias
             ++ "of_alfa_exp $id end";
           let map = statics(parse_exp(src));
@@ -1031,7 +1031,7 @@ let g : b -> a -> ? = f in g|},
           words(
             message(
               id
-              ++ "let g : a -> Int = fun x -> let t : (f=a -> a) = id in 1 in g",
+              ++ "let g : a -> Int = fun x => let t : (f=a -> a) = id in 1 in g",
               is_var("id"),
             ),
           ),
@@ -1281,9 +1281,9 @@ let g : b -> a -> ? = f in g|},
       "CachedSyntax.calculate refreshes shapes when ~show_implicit_quantifiers toggles",
       `Quick,
       () => {
-        /* With 6 implicit type parameters, `fun (a1, b1, c1, d1, e1, f1) -> (a1, b1)`
+        /* With 6 implicit type parameters, `fun (a1, b1, c1, d1, e1, f1) => (a1, b1)`
            fits in one 80-column drawer row when the implicit `typfun` is hidden,
-           but wraps onto multiple rows when `typfun alpha, beta, ... ->` is shown. */
+           but wraps onto multiple rows when `typfun alpha, beta, ... =>` is shown. */
         let src = {|let f : (alpha, beta, gamma, delta, epsilon, zeta) -> (alpha, beta) = fun (a1, b1, c1, d1, e1, f1) -> (a1, b1) in f|};
         let z0 =
           switch (Parser.to_zipper(~root=Exp, src)) {
@@ -1827,7 +1827,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           implicit_quantifier_texts(id_on),
         );
 
-        /* Taking a LetBind step preserves the implicit id on `typfun a ->`. */
+        /* Taking a LetBind step preserves the implicit id on `typfun a =>`. */
         let id_ret =
           cached_statics_of({|let id : a -> a = fun x -> x in id|});
         let on_fn_settings = {

@@ -55,7 +55,7 @@ let tests = [
       example(let_input, "Int"),
       example("let x = ¦\nlet y = 2 in y", "?"),
       example("let f(x : Int) : Bool = ¦\nlet y = 2 in y", "Bool"),
-      example("let f : Int -> Bool = fun x ->¦", "Bool"),
+      example("let f : Int -> Bool = fun x =>¦", "Bool"),
       example("let x : Int = if true then¦", "Int"),
       example("if¦\nlet y = 2 in y", "Bool"),
       example("let x : Int = 1¦\nlet y = 2 in y", "none"),

@@ -20,7 +20,7 @@ let poly_pair_ex = {
   message: "A type abstraction over two type variables. One type application supplies both type arguments.",
 };
 
-/* `typfun a -> e`, `typfun a, b -> e`: a value-level type abstraction, the
+/* `typfun a => e`, `typfun a, b => e`: a value-level type abstraction, the
    values of `poly` types. [tpat_ids] are the binders' terms. */
 let typ_fun = (~binders: list((string, Id.t)), ~body_id: Id.t): form => {
   let tpat_ids = List.map(~f=snd, binders);

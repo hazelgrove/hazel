@@ -540,7 +540,7 @@ let tests = (
           List.map(
             ~f=
               text =>
-                switch (parse("fun (" ++ text ++ ") -> 1").term) {
+                switch (parse("fun (" ++ text ++ ") => 1").term) {
                 | Fun({ term: Parens(p), _ }, _, _, _) => p
                 /* the text above is a function with a pattern in parentheses */
                 | _ => Alcotest.fail(text)
@@ -2475,12 +2475,12 @@ end|}),
     /* Hinted test expressions (hint ... test ... end) */
     roundtrip_test({|HintedTest: simple|}, {|hint 1 test true end|}),
     roundtrip_test({|HintedTest: spaced|}, {|hint  1  test  true  end|}),
-    /* Fix expressions (fix ... ->) */
+    /* Fix expressions (fix ... =>) */
     roundtrip_test({|Fix: simple|}, {|fix f -> f|}),
     roundtrip_test({|Fix: with body|}, {|fix f -> f(1)|}),
     roundtrip_test({|Fix: spaced|}, {|fix f  ->  f|}),
     roundtrip_test({|Fix: compact|}, {|fix f->f|}),
-    /* TypFun expressions (typfun ... ->) */
+    /* TypFun expressions (typfun ... =>) */
     roundtrip_test({|TypFun: simple|}, {|typfun a -> 1|}),
     /* TypFun with typed body has defensive parens issue (type after :) - same as rec/poly */
     roundtrip_test({|TypFun: spaced|}, {|typfun a  ->  1|}),
@@ -4704,7 +4704,7 @@ let incomplete_layout_tests = (
       "if 1 then let x = 2 in x",
       "let y = if 1 then 2",
       "fun x",
-      "fun x -> if 1 then 2",
+      "fun x => if 1 then 2",
       "type T",
       "type t = Int",
       "type T = Int\n1",
@@ -4957,8 +4957,8 @@ let operator_hole_operand_tests = {
         ignore(MakeTerm.go(seg));
       },
     );
-  /* Elaboration drops a type's parentheses, and the print has to put them back:
-     without, the `-> Bool` of the first is the function's. */
+  /* Elaboration drops a type's parentheses. The print must still keep
+     the type arrow outside the function body in the first example. */
   let elaborated =
     List.map(
       [
@@ -4975,15 +4975,15 @@ let operator_hole_operand_tests = {
         ("fun x : (fun y -> y) -> x", "fun (x:fun y -> y):(?) -> x"),
         (
           "fun x : (rec t -> (f 1)) -> x",
-          "fun ((x:rec t -> f ⧖1):rec t -> f ⧖1) -> x",
+          "fun (x:rec t -> f ⧖1):rec t -> f ⧖1 => x",
         ),
         (
           "fun x : (Int -> (fun y -> y)) -> x",
-          "fun ((x:Int -> fun y -> y):Int -> fun y -> y) -> x",
+          "fun (x:Int -> fun y => y):Int -> fun y => y => x",
         ),
         (
           "fix x : (Int -> (fun y -> y)) -> 1",
-          "fix (x:Int -> fun y -> y) -> 1:Int -> fun y -> y",
+          "fix x:Int -> fun y => y => 1:Int -> fun y => y",
         ),
       ],
       ~f=((text, expected)) =>
@@ -5347,7 +5347,7 @@ let operator_hole_operand_tests = {
       ),
       prints_with_hole_as(
         "holes nested behind prefix operators",
-        "fun " ++ String.concat(List.init(49, ~f=_ => "- ")) ++ "-x -> ()",
+        "fun " ++ String.concat(List.init(49, ~f=_ => "- ")) ++ "-x => ()",
         fun_(Fn.apply_n_times(~n=50, prefix("-"), var("x"))),
       ),
       /* Operators side by side would read as one. One that is a whole term gets
@@ -5902,7 +5902,7 @@ let all = [
       "Printing an annotated binder twice adds no parentheses",
       QCheck.pair(
         QCheck.oneof_list([
-          ("fun x : ", " -> x"),
+          ("fun x : ", " => x"),
           ("let x : ", " = 1 in 2"),
           ("module M : ", " = 1 in 2"),
         ]),

@@ -248,11 +248,11 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
       )
     ),
     test_case("Multi-binder typfun with multi-arg @<>", `Quick, ()
-      /* `typfun a, b -> …` declares a single value-level type-
+      /* `typfun a, b => …` declares a single value-level type-
          abstraction value with two binders (curried internally), and
          `f@<Int, Bool>` applies both type arguments in one step via a
-         `TypTuple`. The example uses `pair = typfun a, b -> fun x, y
-         -> (x, y)` and then `pair@<Int, Bool>(3, true)` to build a
+         `TypTuple`. The example uses `pair = typfun a, b => fun x, y
+         => (x, y)` and then `pair@<Int, Bool>(3, true)` to build a
          pair value. */
       =>
         parse_and_evaluate_test(
@@ -264,7 +264,7 @@ pair@<Int, Bool>(3)(true)|},
       ),
     /* Regression: a recursive polymorphic `map` with parenthesized
        multi-binder polymorphism (`poly (a, b) -> …`, internal
-       `TPat.Tuple`) and `typfun (a, b) -> …` must fully evaluate the
+       `TPat.Tuple`) and `typfun (a, b) => …` must fully evaluate the
        resulting list — including any arithmetic inside the mapped
        function's body. The bug had `[1 + 1, 2 + 1, 3 + 1]` left
        unevaluated for the multi-binder form even though the curried
@@ -422,7 +422,7 @@ case x | Cons(b, Cons((n, _), _)) => (b, n) | _ => (false, 0) end|},
         parse_and_evaluate_test(
           {|3|},
           f_rec
-          ++ {|let count : T(Bool) -> Int = fun x -> case x | End(_) => 1 | More(_, rest) => 1 + count(rest) end in count(More(End(1), More(End(2), End(true))))|},
+          ++ {|let count : T(Bool) -> Int = fun x => case x | End(_) => 1 | More(_, rest) => 1 + count(rest) end in count(More(End(1), More(End(2), End(true))))|},
         );
       },
     ),
@@ -1028,7 +1028,7 @@ let g = fun (y : T) -> y in
         },
       )
     ),
-    /* `poly ? -> …` does not say how many types it takes, and `typfun ? -> …`
+    /* `poly ? -> …` does not say how many types it takes, and `typfun ? => …`
        not what it calls them. */
     test_case(
       "a type function cast to one with a hole for its types", `Quick, () =>

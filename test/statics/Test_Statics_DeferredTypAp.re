@@ -1195,7 +1195,7 @@ let tests = (
           "a folded application in an arrow",
           [at_option],
           result_param
-          ++ "let f : Int -> ^^fold(Result(Option, _)(Int)) = fun _ -> Ok(true) in f",
+          ++ "let f : Int -> ^^fold(Result(Option, _)(Int)) = fun _ => Ok(true) in f",
         );
       },
     ),

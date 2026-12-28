@@ -1,17 +1,17 @@
 # POLYMORPHISM #
 
-# A polymorphic value works at every type. Use typfun a -> e to #
+# A polymorphic value works at every type. Use typfun a => e to #
 # abstract over a type a and supply type arguments explicitly with #
 # e@<T>. For constructors like Some, Hazel can supply the type #
 # arguments from the expected type (see example 15). #
 
 # Both typfun and poly can usually be left out: #
-# let id : a -> a = fun x -> x (see section H). #
+# let id : a -> a = fun x => x (see section H). #
 
 
 # A. TYPE ABSTRACTION AND INSTANTIATION #
 
-# 1. typfun a -> e has the poly type poly a -> T #
+# 1. typfun a => e has the poly type poly a -> T #
 let id : poly a -> a -> a = typfun a -> fun x -> x in
 
 # 2. Instantiate with @<Type> in expression position #
@@ -26,7 +26,7 @@ let id2 = typfun a -> fun x : a -> x in # id2 : poly a -> a -> a #
 test id2@<Bool>(true) end;
 
 # 5. Inside typfun a, a is abstract: x : a supports no Int or String #
-# operations (fun x : a -> x + 1 is an error), only passing x around #
+# operations (fun x : a => x + 1 is an error), only passing x around #
 
 # 6. Poly types are equal up to renaming of bound type variables #
 let id3 : poly b -> b -> b = id in
@@ -194,7 +194,7 @@ test Fns.id@<Int>(1) == 1 end;
 test Fns.pair@<Int, Bool>(1)(true) == (1, true) end;
 
 # 25. Not quantified, so an error: a type variable in the middle of an #
-# expression, as in [fun (x : a) -> x], in a type, as in type T = a -> a, #
+# expression, as in [fun (x : a) => x], in a type, as in type T = a -> a, #
 # or in the annotation of several names, as in let (f, g) : (a -> a, a) #
 # (write poly there), a capitalized name, and the name of a built-in type #
 # in the wrong case, such as int #

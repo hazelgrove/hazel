@@ -207,7 +207,7 @@ let pause_fac_program = (body: string): Exp.t =>
   elaborate(
     parse_exp(
       {|let fac : Int -> Int =
-          fun n -> if n < 2 then 2 else n * fac(n - 1)
+          fun n => if n < 2 then 2 else n * fac(n - 1)
         in
         pause fac($v) in
         |}

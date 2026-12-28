@@ -303,7 +303,7 @@ let tests = (
           "one that an implicit poly binds",
           ["x:a", "y:b~", "z:b"],
           types_at(
-            "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
+            "let f : a -> b -> a = fun x => fun y => " ++ inner,
             ~at="z",
             ["x:", "y:", "z:"],
           )
@@ -329,7 +329,7 @@ let tests = (
           "and one that nothing binds",
           ["f:a' -> b' -> a'", "y:b~"],
           types_at(
-            "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
+            "let f : a -> b -> a = fun x => fun y => " ++ inner,
             ~at="z",
             ["f:", "y:"],
           )
@@ -385,7 +385,7 @@ let tests = (
           "one that a written typfun binds",
           true,
           types_at(
-            "let f : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun y -> "
+            "let f : poly a, b -> a -> b -> a = typfun a, b => fun x => fun y => "
             ++ inner,
             ~at="z",
             ["y:"],
@@ -397,7 +397,7 @@ let tests = (
           "but not an alias's parameter",
           ["type R(b)=+ C(b)", "y:b~"],
           types_at(
-            "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
+            "type R(b) = + C(b) in let f : a -> b -> a = fun x => fun y => "
             ++ inner,
             ~at="z",
             ["type R", "y:"],

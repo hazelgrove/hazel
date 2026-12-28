@@ -227,7 +227,7 @@ let program = (~direct=?, { family, steps }): string => {
     "type V = + A(Bool) + B([Bool]) in ",
     "type U = ",
     Option.value(direct, ~default=path),
-    " in (A, B(3), B(true), B([true]), A(true), fun B(n) -> n + 1, ",
+    " in (A, B(3), B(true), B([true]), A(true), fun B(n) => n + 1, ",
     uses,
     ")",
   ]);

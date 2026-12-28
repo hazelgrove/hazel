@@ -1491,7 +1491,7 @@ and uexp_to_info_map_core =
         };
       /* The peek tells the kind and no more: the operand is then checked
          against that kind, as one part of it can decide the kind of another
-         (`- (if b then 1.5 else (fix x -> 5))`). Where only the type is asked for, the
+         (`- (if b then 1.5 else (fix x => 5))`). Where only the type is asked for, the
          kind is all there is to know. Without this, a negation within the
          operand would be checked twice as often at each level. */
       let check_operand = (~ana) =>
@@ -2756,11 +2756,11 @@ and uexp_to_info_map_core =
       );
     | TypFun(utpat, body, tfname) =>
       /* `utpat` may be a single binder or a `TPat.Tuple([…])`
-         representing a multi-binder `typfun a, b -> e`. Extend the
+         representing a multi-binder `typfun a, b => e`. Extend the
          context with each binder, and rename the expected Poly's
          binders to the user-written names, all at once: renaming one
          at a time would capture when the names are permuted
-         (`typfun b, a -> …` against `poly a, b -> …`). */
+         (`typfun b, a => …` against `poly a, b -> …`). */
       let (name_expected_opt, item) =
         MatchedTyp.poly_pair_tolerant(ctx, ana);
       let m =
@@ -2828,7 +2828,7 @@ and uexp_to_info_map_core =
       );
     | Let(p, def, body) when Option.is_some(FunctionSugar.detect(p)) =>
       /* Syntactic sugar: `let f(x: Int, y): Ret = def` desugars to
-         `let f = fun (x: Int, y) -> (def : Ret)`. Build the rewrite and
+         `let f = fun (x: Int, y) => (def : Ret)`. Build the rewrite and
          delegate to the regular Let machinery by recursing; patch up
          the info map for pattern ids that vanish in the rewrite
          (the Ap wrapper and optional outer Asc). Same structural
@@ -2851,7 +2851,7 @@ and uexp_to_info_map_core =
       );
     | Let(p, def, body) =>
       /* `let x : a -> a = …` quantifies the annotation over `a`, and
-         `let f = fun (x : a) -> …` the definition. */
+         `let f = fun (x : a) => …` the definition. */
       let (p, own_tvars) =
         ImplicitQuantification.quantify_pat(~ctx, ~def, p);
       let go_def =

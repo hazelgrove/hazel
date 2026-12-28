@@ -745,34 +745,34 @@ let tests = (
             /* from the definition it is in, at any depth */
             {|let f : a -> a = fun x -> if true then (x : a) else (fun (y : a) -> y)(x) in f@<Int>(1)|},
             {|let f : a -> [a] = fun x -> let g : b -> [a] = fun y -> [(x : a)] in g@<a>(x) in f|},
-            p ++ {|let f : P = fun x -> x in f@<Int>(1)|},
+            p ++ {|let f : P = fun x => x in f@<Int>(1)|},
             p
-            ++ {|let f : a -> P = fun (x : a) -> fun y -> y in f@<Int>(1)@<Bool>(true)|},
+            ++ {|let f : a -> P = fun (x : a) => fun y => y in f@<Int>(1)@<Bool>(true)|},
             {|let ap(f : poly a -> a -> a) = f@<Int>(1) in ap(fun x -> x)|},
             "module M : "
             ++ sig_
-            ++ {|{ let id = fun x -> x; let k = 1 } in M.id@<Int>(1)|},
+            ++ {|{ let id = fun x => x; let k = 1 } in M.id@<Int>(1)|},
             /* An item has its own variables, whatever they are called. */
             "module M : "
             ++ sig_
             ++ {|{ let id(x : a) = x; let k = 1 } in M.id@<Int>(1)|},
             "module M : "
             ++ sig_
-            ++ {|{ let id = fun (x : c) -> x; let k = 1 } in M.id@<Int>(1)|},
+            ++ {|{ let id = fun (x : c) => x; let k = 1 } in M.id@<Int>(1)|},
             "module M : "
             ++ sig_
-            ++ {|{ let id : c -> c = fun (x : c) -> x; let k = 1 } in M.id@<Int>(1)|},
+            ++ {|{ let id : c -> c = fun (x : c) => x; let k = 1 } in M.id@<Int>(1)|},
           ],
         );
         List.iter(
           ~f=unbound,
           [
-            p ++ {|let f : P = fun (x : a) -> x in f@<Int>(1)|},
-            p ++ {|let f : P = fun x -> (x : a) in f@<Int>(1)|},
+            p ++ {|let f : P = fun (x : a) => x in f@<Int>(1)|},
+            p ++ {|let f : P = fun x => (x : a) in f@<Int>(1)|},
             {|let ap(f : poly a -> a -> a) = f@<Int>(1) in ap(fun (x : a) -> x)|},
             "module M : "
             ++ sig_
-            ++ {|{ let id = fun x -> if true then x else (x : a); let k = 1 } in M.id@<Int>(1)|},
+            ++ {|{ let id = fun x => if true then x else (x : a); let k = 1 } in M.id@<Int>(1)|},
             {|let m : { let id : poly a -> a -> a; let k : Int } = { let id = fun x -> if true then x else (x : a); let k = 1 } in m|},
             {|module M : { let id : poly a -> a -> a; let k : Int } = { let id = fun x -> if true then x else (x : a); let k = 1 } in M|},
           ],
@@ -780,11 +780,11 @@ let tests = (
         /* The `a` that is in scope is the one the user can see. */
         no_errors(
           p
-          ++ {|let f : a -> P = fun (x : a) -> fun y -> let z : a = x in y in f|},
+          ++ {|let f : a -> P = fun (x : a) => fun y => let z : a = x in y in f|},
         );
         has_error(
           p
-          ++ {|let f : a -> P = fun (x : a) -> fun y -> let z : a = y in y in f|},
+          ++ {|let f : a -> P = fun (x : a) => fun y => let z : a = y in y in f|},
         );
       },
     ),
@@ -819,10 +819,10 @@ let tests = (
           check(list(string), src, expected, offered(src));
         let p = "type P = poly a -> a -> a in ";
         offers({|let f : a -> a = fun x -> x in 1|}, ["a"]);
-        offers(p ++ {|let f : P = fun x -> x in 1|}, []);
+        offers(p ++ {|let f : P = fun x => x in 1|}, []);
         /* nor does it hide one that has a name */
         offers(
-          p ++ {|let f : a -> P = fun x -> fun y -> let z = x in y in 1|},
+          p ++ {|let f : a -> P = fun x => fun y => let z = x in y in 1|},
           ["a"],
         );
       },
@@ -836,15 +836,15 @@ let tests = (
           ~f=no_errors,
           [
             sig_ ++ {|{ let k(x : a)(y : b) : a = x; let z = 1 } in M|},
-            sig_ ++ {|{ let k = fun x -> fun y -> x; let z = 1 } in M|},
+            sig_ ++ {|{ let k = fun x => fun y => x; let z = 1 } in M|},
           ],
         );
         /* One type variable for the line's two: a single mark. */
         List.iter(
           [
-            sig_ ++ {|{ let k(x : a) = fun y -> x; let z = 1 } in M|},
+            sig_ ++ {|{ let k(x : a) = fun y => x; let z = 1 } in M|},
             sig_
-            ++ {|{ let k = typfun a -> fun (x : a) -> fun y -> x; let z = 1 } in M|},
+            ++ {|{ let k = typfun a => fun (x : a) => fun y => x; let z = 1 } in M|},
           ],
           ~f=src =>
           check(int, src, 1, List.length(marks(src)))
@@ -1179,7 +1179,7 @@ let tests = (
           [],
           fst(elab_binders({|let u : ? -> ? = fun x -> x in u|})),
         );
-        /* `(fun x -> x)@<Int>`: the callee's expected type is a `poly` with a
+        /* `(fun x => x)@<Int>`: the callee's expected type is a `poly` with a
            hole binder, which inserts nothing. */
         has_error({|(fun x -> x)@<Int>|});
       },
@@ -1374,7 +1374,7 @@ y@<Int>|},
           stack
           ++ "module N : { module M : "
           ++ ty
-          ++ " } = { module M = { let empty = []; let push = fun x -> fun s -> x::s } } in "
+          ++ " } = { module M = { let empty = []; let push = fun x => fun s => x::s } } in "
           ++ rest;
         free_a(line("Stack(a)", "N"));
         no_errors(
@@ -1571,7 +1571,7 @@ y@<Int>|},
         let src = box ++ {|let f : Box(a) = Box@<a>(?) in f@<Int>|};
         no_errors(src);
         check(binders, "typfun", [("a", true)], fst(elab_binders(src)));
-        no_errors(box ++ {|let f : a -> Box(Int) = fun _ -> Box(1) in f|});
+        no_errors(box ++ {|let f : a -> Box(Int) = fun _ => Box(1) in f|});
         no_errors(
           box ++ {|let f : (Box(Int), [a]) = (Box@<Int>(1), []) in f|},
         );
@@ -1688,9 +1688,9 @@ y@<Int>|},
             id
             ++ {|let f : a -> a = module M = { type a = Int; let x : a = 1 } in id in f@<Int>(1)|},
             id
-            ++ {|let f : a -> a = if true then id else fun (x : a) -> x in f@<Int>(1)|},
+            ++ {|let f : a -> a = if true then id else fun (x : a) => x in f@<Int>(1)|},
             id
-            ++ {|let f : a -> a = let h = typfun a -> fun (y : a) -> y in id in f@<Int>(1)|},
+            ++ {|let f : a -> a = let h = typfun a => fun (y : a) => y in id in f@<Int>(1)|},
             /* An item of a module has no names of its line in scope. */
             {|module M : { let f : a -> a } = { let f = let g(y : a) = y in fun x -> (g@<Int>(1); x) } in M.f@<Bool>(true)|},
           ],
@@ -1733,7 +1733,7 @@ y@<Int>|},
         /* A free variable beside a deferred slot, applied inline. */
         let inline_src =
           result
-          ++ {|let f : e -> Result(e, _)(Int) = fun x -> Error(x) in f@<Bool>(true)|};
+          ++ {|let f : e -> Result(e, _)(Int) = fun x => Error(x) in f@<Bool>(true)|};
         no_errors(inline_src);
         check(
           binders,
@@ -1745,7 +1745,7 @@ y@<Int>|},
         let alias_src =
           result
           ++ {|type StringResult = Result(String, _) in
-let f : a -> StringResult(a) = fun x -> Ok(x) in f@<Int>(1)|};
+let f : a -> StringResult(a) = fun x => Ok(x) in f@<Int>(1)|};
         no_errors(alias_src);
         check(
           binders,
@@ -1756,16 +1756,16 @@ let f : a -> StringResult(a) = fun x -> Ok(x) in f@<Int>(1)|};
         has_error(
           result
           ++ {|type StringResult = Result(String, _) in
-let f : a -> StringResult(a) = fun x -> Ok(1) in f|},
+let f : a -> StringResult(a) = fun x => Ok(1) in f|},
         );
         /* A quantifier named like the deferral binder is not captured. */
         let pair = "type Pair(a, b) = (a, b) in ";
         no_errors(
           pair
-          ++ {|let f : d -> Pair(d, _)(Int) = fun x -> (x, 1) in f@<Bool>(true)|},
+          ++ {|let f : d -> Pair(d, _)(Int) = fun x => (x, 1) in f@<Bool>(true)|},
         );
         has_error(
-          pair ++ {|let f : d -> Pair(d, _)(Int) = fun x -> (1, x) in f|},
+          pair ++ {|let f : d -> Pair(d, _)(Int) = fun x => (1, x) in f|},
         );
       },
     ),
@@ -1778,11 +1778,11 @@ let f : a -> StringResult(a) = fun x -> Ok(1) in f|},
           ~f=no_errors,
           [
             m
-            ++ {|let get : (M.Opt(a), a) -> a = fun (o, d) -> case o | Non => d | Som(x) => x end in (get@<Int>(Som(3), 0), get@<Bool>(Non, true))|},
+            ++ {|let get : (M.Opt(a), a) -> a = fun (o, d) => case o | Non => d | Som(x) => x end in (get@<Int>(Som(3), 0), get@<Bool>(Non, true))|},
             /* The alias of an application hides no constructor. */
             m
             ++ {|type S = M.Opt in type T = M.IntOpt in
-let f : (a, T) -> S(a) = fun (x, t) -> case t | Non => Non | Som(_) => Som(x) end in
+let f : (a, T) -> S(a) = fun (x, t) => case t | Non => Non | Som(_) => Som(x) end in
 (f@<Bool>(true, Som(3)), Som("s"))|},
             /* A nested module's types name the outer module's. */
             {|module O = { type Box(b) = + B(b); module I = { type U(c) = Box((c, Int)) } } in
@@ -2059,7 +2059,7 @@ let y : O.I.T = ? in y|},
             /* whichever order the entries are in */
             {|let (l = f, m = g) : (l = poly a -> a -> a, m = poly b -> b -> b) = (m = fun (x : b) -> x, l = fun (x : a) -> x) in (f@<Int>(1), g@<Bool>(true))|},
             id
-            ++ {|let f : a -> a = let (g, n) : (poly a -> a -> a, Int) = (fun (x : a) -> x, 1) in id in f@<Bool>(true)|},
+            ++ {|let f : a -> a = let (g, n) : (poly a -> a -> a, Int) = (fun (x : a) => x, 1) in id in f@<Bool>(true)|},
             /* the inner annotation's, where both have the name */
             {|let f : poly a -> a -> a = fun x -> let g : poly a -> a -> a = fun (y : a) -> y in g@<Bool>(true); x in f@<Int>(1)|},
           ],
@@ -2084,7 +2084,7 @@ let y : O.I.T = ? in y|},
         let used = definition =>
           "let f : a -> a = "
           ++ definition
-          ++ " in fun (z : a) -> z in f@<Int>(1)";
+          ++ " in fun (z : a) => z in f@<Int>(1)";
         List.iter(
           ~f=no_errors,
           [
@@ -2095,22 +2095,22 @@ let y : O.I.T = ? in y|},
               "let x : (abs a -> Int)(Bool) = 1 + (let _ = ([] : [a]) in 0)",
             ),
             used(
-              "let _ : proof_of (type a = Int in true) end = (fun (_ : [a]) -> proof_object (type a = Int in true) end)([])",
+              "let _ : proof_of (type a = Int in true) end = (fun (_ : [a]) => proof_object (type a = Int in true) end)([])",
             ),
-            used("let g : [poly a -> a -> a] = (fun (_ : [a]) -> [])([])"),
+            used("let g : [poly a -> a -> a] = (fun (_ : [a]) => [])([])"),
             used(
-              "let g : Int -> (poly a -> a -> a) = (fun (_ : [a]) -> fun _ -> typfun c -> fun y -> y)([])",
+              "let g : Int -> (poly a -> a -> a) = (fun (_ : [a]) => fun _ => typfun c => fun y => y)([])",
             ),
             used(
-              "let (l = g, h) : (l = poly a -> a -> a, Int) = (_ = (let _ = ([] : [a]) in 1), fun x -> x)",
+              "let (l = g, h) : (l = poly a -> a -> a, Int) = (_ = (let _ = ([] : [a]) in 1), fun x => x)",
             ),
             "type Box(t) = + B(t) in "
             ++ used(
-                 "let B(g : poly a -> a -> a) = B(typfun b -> fun (x : b) -> let _ = ([] : [a]) in x)",
+                 "let B(g : poly a -> a -> a) = B(typfun b => fun (x : b) => let _ = ([] : [a]) in x)",
                ),
             /* So does what is no use of a type variable. */
             id
-            ++ {|let f : a -> a = let (l = g, h) : (l = poly a -> a -> a, Int) = (_ = 1, fun (x : a) -> x) in id in f@<Bool>(true)|},
+            ++ {|let f : a -> a = let (l = g, h) : (l = poly a -> a -> a, Int) = (_ = 1, fun (x : a) => x) in id in f@<Bool>(true)|},
             id
             ++ {|let f : a -> a = let m = (let a = { type T = Int } in (1 : a.T)) in id in f@<Bool>(true)|},
             /* The module can have the name from another (2955/F47). */
@@ -2271,7 +2271,7 @@ let y : O.I.T = ? in y|},
         let twice = "let twice : (poly a -> a -> a) -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in ";
         let f = def =>
           "let f : Int -> (poly a -> a -> a) = " ++ def ++ " in f(1)@<Int>(2)";
-        has_error(twice ++ "twice(fun x -> x + 1)");
+        has_error(twice ++ "twice(fun x => x + 1)");
         check(
           string,
           "a variable of the parameter's type belongs to the annotation",
@@ -2281,7 +2281,7 @@ let y : O.I.T = ? in y|},
         /* The name of a `poly` further inside: the message says what to write. */
         List.iter(
           [
-            twice ++ "twice(fun x -> (x : a))",
+            twice ++ "twice(fun x => (x : a))",
             f("fun n -> fun x -> (x : a)"),
           ],
           ~f=src =>
@@ -2437,7 +2437,7 @@ let y : O.I.T = ? in y|},
       `Quick,
       () => {
         let def = inner =>
-          "let f : poly a -> a -> a = typfun b -> " ++ inner ++ " in f";
+          "let f : poly a -> a -> a = typfun b => " ++ inner ++ " in f";
         List.iter(
           [
             "type a = Int in fun (x : b) -> let y : a = 1 in x",

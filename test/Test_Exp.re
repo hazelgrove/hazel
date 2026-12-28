@@ -75,7 +75,7 @@ let tests = (
       "replace_all_ids refreshes labels and their = annotations",
       `Quick,
       () => {
-        /* (fun (a=x) -> ((a=1, b=2) : (a=Int, b=Int)).a)((a=3)) */
+        /* (fun (a=x) => ((a=1, b=2) : (a=Int, b=Int)).a)((a=3)) */
         let e =
           F.Exp.ap(
             Forward,
@@ -139,7 +139,7 @@ let tests = (
         );
       },
     ),
-    /* (a=(fun x -> x, fun y -> y), b=1).a holds the two functions of a,
+    /* (a=(fun x => x, fun y => y), b=1).a holds the two functions of a,
        not none for the tuple holding b=1 */
     test_case(
       "A projection counts the functions of the entry it projects",

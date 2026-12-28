@@ -690,7 +690,7 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | DrvQuote(_)
   | ProofObject(_)
   | Forall(_) => Around
-  /* stands for any of them: `let x : a = ?` elaborates as `typfun a -> ?` */
+  /* stands for any of them: `let x : a = ?` elaborates as `typfun a => ?` */
   | EmptyHole => Around
   /* A constructor that is not applied has a `poly` type, its schema, and gets a
      `typfun` only where that is not the expected one: `None` is a

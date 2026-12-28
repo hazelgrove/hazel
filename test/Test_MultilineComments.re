@@ -786,7 +786,7 @@ let tests = (
       let z =
         at("let f = fun x ->\n  #1 +\n\n  2# in f", 2, 0)
         |> perform(_, [ToggleLineComment]);
-      check(string, "indented", "letf=funx->\n1+\n\n2inf", unspaced(z));
+      check(string, "indented", "letf=funx=>\n1+\n\n2inf", unspaced(z));
     }),
     run("Cmd+Backspace on a comment's first row keeps its opening #", () => {
       let delete = (text, row, col) =>

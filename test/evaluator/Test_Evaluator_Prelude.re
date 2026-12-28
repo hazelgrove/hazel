@@ -596,7 +596,7 @@ let testable_core_exp =
    failure, statics' known one aside.
 
    `step_limit` counts the stepper's steps. The evaluator counts trampoline
-   operations, of which a step takes a hundred or so (`(fun x -> x + 1)(1)`
+   operations, of which a step takes a hundred or so (`(fun x => x + 1)(1)`
    is about 95): at the stepper's own limit it gave up on a quarter of
    generated programs, the ones that compute the most. */
 type consistency =

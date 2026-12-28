@@ -248,7 +248,7 @@ let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
    from a `TypTuple` of matching length, or `tau` itself for a single
    binder. Any other arity is a type error, which statics marks unless the type
    does not say the arity (`poly ? -> …`), or one of no names for the arguments
-   (`typfun ? -> …`); the binders are then taken as unknown so evaluation can
+   (`typfun ? => …`); the binders are then taken as unknown so evaluation can
    go on. */
 let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
   let binders = TPat.binders_of(tpat);

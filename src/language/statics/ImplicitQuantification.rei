@@ -7,8 +7,8 @@
       - `let x = e`, where `e` is a function literal: over those of its header,
         which are its parameter annotations, those of the function literals it
         directly returns, and the return annotation (`let f(x : a)(y : b) : c`
-        is sugar for such a literal). So `let swap = fun (p : (a, b)) -> …`
-        means `let swap = typfun a, b -> fun (p : (a, b)) -> …`. An annotation
+        is sugar for such a literal). So `let swap = fun (p : (a, b)) => …`
+        means `let swap = typfun a, b => fun (p : (a, b)) => …`. An annotation
         deeper in the body does not count, as it would change how many types
         `x` takes, and a function literal anywhere else quantifies nothing.
       `module x : t = e` quantifies nothing, and neither does the line
@@ -18,11 +18,11 @@
       they first occur. Scoping is lexical: a name that is bound around the
       annotation is not quantified again.
    2. A form whose own type is never a `poly`, such as a function or a list,
-      checked against `poly a -> t`, is checked as `typfun a -> e`. A variable
+      checked against `poly a -> t`, is checked as `typfun a => e`. A variable
       or application synthesizes its own type, which can be a `poly`. An
       unknown expected type inserts nothing.
       `let`, `type`, `if`, `case` and parentheses pass the `poly` on to the
-      part that their type is that of, so that `if b then id else fun x -> x`
+      part that their type is that of, so that `if b then id else fun x => x`
       has a `typfun` in the last part only. But where another part uses one of
       its names, the `typfun` goes around the whole form ([place]).
    3. The type variables of an annotation, those of its outermost `poly`

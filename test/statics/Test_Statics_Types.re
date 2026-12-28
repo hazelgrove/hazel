@@ -161,7 +161,7 @@ module NegationChains = {
       0,
     ),
     (
-      "fun f -> " ++ chain("- f(") ++ "1.5" ++ closed(")"),
+      "fun f => " ++ chain("- f(") ++ "1.5" ++ closed(")"),
       List.init(depth, ~f=_ => int),
       0,
     ),

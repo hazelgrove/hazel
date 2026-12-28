@@ -939,13 +939,13 @@ let insertion_tests = [
     ~acts=mk({|fun (a, b) -> x¦|}),
     ~goal={|fun (a, b) -> x¦|},
   ),
-  /* Test that typing `fun` before a standalone `->` reassociates them.
-   * Type `-> x`, move to start, type `fun a `. The rescan should convert
-   * the standalone `->` to fun's trailing delimiter. */
+  /* Test that typing `fun` before a standalone `=>` reassociates them.
+   * Type `=> x`, move to start, type `fun a `. The rescan should convert
+   * the standalone `=>` to fun's trailing delimiter. */
   test(
-    ~name="Rescan: fun typed before existing standalone ->",
-    ~acts=mk({|-> x¦|}) @ mv_l(4) @ string_to_ltr_actions("fun a "),
-    ~goal={|fun a ¦-> x|},
+    ~name="Rescan: fun typed before existing standalone =>",
+    ~acts=mk({|=> x¦|}) @ mv_l(4) @ string_to_ltr_actions("fun a "),
+    ~goal={|fun a ¦=> x|},
   ),
   /* REMOLDING REGRESSION: inserting ( to split a token into
    * function application should not leave concave grout.
@@ -1885,7 +1885,7 @@ x + y|};
     `Quick,
     () => {
       let z = mk_zipper({|if a then
-§fun b ->
+§fun b =>
 if c then d ¦else e
 else f|});
       let result = printer(z);
@@ -2500,14 +2500,14 @@ else f|});
     ~name=
       "Cmd+D on a function whose type variable is implicit: escalate to let",
     ~acts=
-      mk({|let f = ¦fun (x : a) -> x in f|})
+      mk({|let f = ¦fun (x : a) => x in f|})
       @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§let f = fun (x : a) -> x in¦ f|},
   ),
   test(
     ~name="Cmd+D on a function without type variables: escalate to let",
     ~acts=
-      mk({|let f = ¦fun (x : Int) -> x in f|})
+      mk({|let f = ¦fun (x : Int) => x in f|})
       @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§let f = fun (x : Int) -> x in¦ f|},
   ),
@@ -2753,7 +2753,7 @@ else f|});
         Select(Term(Current)),
         Select(Term(Current)),
       ],
-    ~goal={|§fun a -> x + y¦|},
+    ~goal={|§fun a => x + y¦|},
   ),
   /* --- If/then/else --- */
   test(
@@ -2930,11 +2930,11 @@ let rescan_tests = [
    * These test out-of-order typing where the rescan retroactively
    * matches standalone monotiles with incomplete tiles' missing shards.
    * Each test fails on dev (incomplete tiles remain) but passes with rescan. */
-  /* fun/-> : type `a -> x`, go to start, type `fun ` */
+  /* fun/=> : type `a => x`, go to start, type `fun ` */
   test_complete(
-    ~name="Rescan: fun before standalone ->",
-    ~acts=mk({|¦a -> x|}) @ string_to_ltr_actions("fun "),
-    ~goal={|fun ¦a -> x|},
+    ~name="Rescan: fun before standalone =>",
+    ~acts=mk({|¦a => x|}) @ string_to_ltr_actions("fun "),
+    ~goal={|fun ¦a => x|},
   ),
   /* let/=/in : type `= 1 in x`, go to start, type `let y ` */
   test_complete(
@@ -2984,19 +2984,19 @@ let rescan_tests = [
    * These test that orphaned shards from one form can be matched by
    * a different form with compatible delimiters.
    * These should FAIL until effective-label matching is implemented. */
-  /* Delete fun from `fun a -> x`, retype as fix.
-   * The orphaned ->[1] (label ["fun","->"]) should match fix's ->. */
+  /* Delete fun from `fun a => x`, retype as fix.
+   * The orphaned =>[1] (label ["fun","=>"]) should match fix's =>. */
   test_complete(
     ~name="Effective label: fix reuses orphaned fun arrow",
     ~acts=
-      mk({|¦fun a -> x|})
+      mk({|¦fun a => x|})
       @ [
         Destruct(Local(Right, ByChar)),
         Destruct(Local(Right, ByChar)),
         Destruct(Local(Right, ByChar)),
       ]
       @ string_to_ltr_actions("fix"),
-    ~goal={|fix¦ a -> x|},
+    ~goal={|fix¦ a => x|},
   ),
   /* Delete let from `let y = 1 in x`, retype as type.
    * The orphaned =[1] and in[2] should match type's = and in. */
@@ -3012,16 +3012,16 @@ let rescan_tests = [
       @ string_to_ltr_actions("type"),
     ~goal={|type¦ y = 1 in x|},
   ),
-  /* Recovery workflow: fun (a, b -> ), insert ) after b, delete old ).
+  /* Recovery workflow: fun (a, b => ), insert ) after b, delete old ).
    * After inserting ), the new ) matches ( (backpack). Move to old ),
-   * delete it. The rescan should then match fun with ->. */
+   * delete it. The rescan should then match fun with =>. */
   test_complete(
-    ~name="Recovery: fun (a, b -> a) via insert-then-delete",
+    ~name="Recovery: fun (a, b => a) via insert-then-delete",
     ~acts=
-      mk({|fun (a, b -> a)¦|})
-      @ mv_l(6)  /* fun (a, b¦ -> ) */
-      @ string_to_ltr_actions(")")  /* fun (a, b)¦ -> ) */
-      @ mv_r(6)  /* fun (a, b) -> )¦ */
+      mk({|fun (a, b => a)¦|})
+      @ mv_l(6)  /* fun (a, b¦ => ) */
+      @ string_to_ltr_actions(")")  /* fun (a, b)¦ => ) */
+      @ mv_r(6)  /* fun (a, b) => )¦ */
       @ [Destruct(Local(Left, ByChar))], /* delete old ) */
     ~goal={|fun (a, b) -> a¦|},
   ),
@@ -3284,7 +3284,7 @@ let module_tests = [
 
 /* ===== SHARD THEFT / PREPEND EDITING TESTS =====
    These test scenarios where typing new code directly before existing
-   multi-delimiter forms (let/=/in, fun/->, if/then/else) causes delimiter
+   multi-delimiter forms (let/=/in, fun/=>, if/then/else) causes delimiter
    mis-association. The core issue: appending a character to an adjacent
    shard of a complete tile disassembles it, and rescan greedily steals
    the orphaned shards for the nearest incomplete tile.
@@ -3431,11 +3431,11 @@ let shard_theft_tests = [
       };
     },
   ),
-  /* Similar bug with fun/->: type `fun x -> e`, prepend `fun y -> `. */
+  /* Similar bug with fun/=>: type `fun x => e`, prepend `fun y => `. */
   test_complete(
     ~name="Prepend fun definition before existing fun",
-    ~acts=mk({|¦fun x -> e|}) @ string_to_ltr_actions("fun y -> "),
-    ~goal={|fun y -> ¦fun x -> e|},
+    ~acts=mk({|¦fun x => e|}) @ string_to_ltr_actions("fun y => "),
+    ~goal={|fun y => ¦fun x => e|},
   ),
   /* Similar bug with if/then/else */
   test_complete(
@@ -3486,7 +3486,7 @@ let shard_theft_tests = [
 /* A program that ends before a form has all its delimiters, and the rest of it. */
 let unfinished_forms = [
   ("let c = 3", " in c"),
-  ("let f = fun a -> a", " in f(1)"),
+  ("let f = fun a => a", " in f(1)"),
   ("let a = 1 in let b = 2", " in b"),
   ("type S = Int", " in 1"),
   ("theorem t = 1", " in t"),
@@ -3494,9 +3494,9 @@ let unfinished_forms = [
   ("if true then 1", " else 2"),
   ("if true", " then 1 else 2"),
   ("case 1 | _ => 3", " end"),
-  ("fun a", " -> a"),
-  ("typfun a", " -> 1"),
-  ("fix a", " -> a"),
+  ("fun a", " => a"),
+  ("typfun a", " => 1"),
+  ("fix a", " => a"),
   ("test 1", " end"),
   ("hint 1 test 2", " end"),
   ("use Int", " in 1"),
@@ -4068,8 +4068,8 @@ let label_sort_tests = {
     test_case("A form left of a lone = parses at its own sort", `Quick, () =>
       [
         ("(x + y =", ["+"]),
-        ("fun x -> a = x", ["fun", "->"]),
-        ("typfun a -> x = 1", ["typfun", "->"]),
+        ("fun x => a = x", ["fun", "=>"]),
+        ("typfun a => x = 1", ["typfun", "=>"]),
       ]
       |> List.iter(~f=((text, label)) => {
            let z = mk(text ++ "¦") |> perform(Zipper.init());
@@ -5240,10 +5240,10 @@ let char_selection_tests = [
     "Cut and paste partial keyword (via Cut)",
     `Quick,
     () => {
-      let z = mk_zipper({|§fu¦n x -> x|});
+      let z = mk_zipper({|§fu¦n x => x|});
       let z = perform(z, [Cut, Paste("fu")]);
       let actual = printer(z);
-      let expected = {|fu¦n x -> x|};
+      let expected = {|fu¦n x => x|};
       /* Verify text round-trips AND internal state is clean */
       let bp = Zipper.local_missing_shards(z);
       let inc = Segment.incomplete_tiles(snd(z.relatives.siblings));
@@ -5256,10 +5256,10 @@ let char_selection_tests = [
     "Cut and paste partial keyword (via Destruct)",
     `Quick,
     () => {
-      let z = mk_zipper({|§fu¦n x -> x|});
+      let z = mk_zipper({|§fu¦n x => x|});
       let z = perform(z, [Destruct(Local(Right, ByChar)), Paste("fu")]);
       let actual = printer(z);
-      let expected = {|fu¦n x -> x|};
+      let expected = {|fu¦n x => x|};
       let bp = Zipper.local_missing_shards(z);
       let inc = Segment.incomplete_tiles(snd(z.relatives.siblings));
       check(testable(Fmt.string, String.equal), "text", expected, actual);
@@ -5572,14 +5572,14 @@ let multi_delim_selection_bug_tests = [
   test(
     ~name=
       "Bug C2: shrink into 'let' from multi-piece selection keeps selection",
-    ~acts=mk({|let x = f¦un y -> y in x|}) @ sel_l(9) @ sel_r(1),
-    ~goal={|l¦et x = f§un y -> y in x|},
+    ~acts=mk({|let x = f¦un y => y in x|}) @ sel_l(9) @ sel_r(1),
+    ~goal={|l¦et x = f§un y => y in x|},
   ),
   /* Bug A coverage across more delimiters. */
   test(
     ~name="Bug A5: shift+right from Inner(0) of 'fun' selects 1 char (u)",
-    ~acts=mk({|f¦un x -> x|}) @ sel_r(1),
-    ~goal={|f§u¦n x -> x|},
+    ~acts=mk({|f¦un x => x|}) @ sel_r(1),
+    ~goal={|f§u¦n x => x|},
   ),
   test(
     ~name="Bug A6: shift+right from Inner(0) of 'then' selects 1 char (h)",
@@ -5647,8 +5647,8 @@ let multi_delim_selection_bug_tests = [
   test(
     ~name=
       "Round-trip: grow_r 3, shrink_l 3 from Inner of multi-shard returns to start",
-    ~acts=mk({|f¦un x -> x|}) @ sel_r(3) @ sel_l(3),
-    ~goal={|f¦un x -> x|},
+    ~acts=mk({|f¦un x => x|}) @ sel_r(3) @ sel_l(3),
+    ~goal={|f¦un x => x|},
   ),
   test(
     ~name=
@@ -5886,12 +5886,12 @@ let cross_boundary_tests = [
   ),
   test_cut_paste(
     ~name="Cut-paste partial 'fun' keyword",
-    ~init={|§fu¦n x -> x|},
+    ~init={|§fu¦n x => x|},
     (),
   ),
   test_cut_paste(
-    ~name="Cut-paste partial '->' keyword",
-    ~init={|fun x §-¦> x|},
+    ~name="Cut-paste partial '=>' keyword",
+    ~init={|fun x §=¦> x|},
     (),
   ),
   test_cut_paste(
@@ -5925,7 +5925,7 @@ let cross_boundary_tests = [
   ),
   test_cut_paste(
     ~name="Cut-paste across fun-> boundary",
-    ~init={|fu§n x -¦> x|},
+    ~init={|fu§n x =¦> x|},
     (),
   ),
   /* TODO: if/then/else 3-shard backpack issue: cutting across
@@ -6474,7 +6474,7 @@ world|})
     ~acts=
       mk(
         {|¦let xs = [1, 2, 3] in
-let f = fun x -> x + 1 in
+let f = fun x => x + 1 in
 let ys = [f(x) for x in xs] in
 ys|},
       )
@@ -7118,7 +7118,7 @@ let grapheme_tests = [
 ];
 
 /* Prints only — for transient states where incomplete tiles are expected
- * (e.g. a fun awaiting its ->). */
+ * (e.g. a fun awaiting its =>). */
 let test_print = (~name, ~acts, ~goal): test_case(_) =>
   test_case(
     name,
@@ -7136,18 +7136,18 @@ let test_print = (~name, ~acts, ~goal): test_case(_) =>
 
 /* A symbolic delimiter prefix in operator position holds a backup infix
  * mold (Form.symbolic_delim_prefixes) rather than molding prefix and
- * drawing junction grout: `fun x -` reads as a pending `->`, not as
+ * drawing junction grout: `forall x -` reads as a pending `->`, not as
  * unary minus applied to a missing operand. */
 let pending_delim_tests = [
   test_print(
     ~name="Pat: minus after complete pattern holds infix pending ->",
-    ~acts=mk({|fun x -¦|}),
-    ~goal={|fun x -¦?|},
+    ~acts=mk({|forall x -¦|}),
+    ~goal={|forall x -¦?|},
   ),
   test_print(
     ~name="Pat: minus completes to -> normally",
-    ~acts=mk({|fun x -¦|}) @ string_to_ltr_actions("> x"),
-    ~goal={|fun x -> x¦|},
+    ~acts=mk({|forall x -¦|}) @ string_to_ltr_actions("> x"),
+    ~goal={|forall x -> x¦|},
   ),
   test_complete(
     ~name="Pat: negative literal pattern still molds prefix",
@@ -7207,7 +7207,7 @@ let test_delim_prefix = (~name, ~acts, ~tok, ~expect): test_case(_) =>
 let delim_prefix_class_tests = [
   test_delim_prefix(
     ~name="Pat: minus pending -> is a delimiter prefix",
-    ~acts=mk({|fun x -¦|}),
+    ~acts=mk({|forall x -¦|}),
     ~tok="-",
     ~expect=true,
   ),
@@ -7558,8 +7558,8 @@ let retype_opener_tests = [
   ),
   test_reconnection(
     ~name="Retype fun past an unopened )",
-    ~acts=mk("fun¦ x) -> 1") @ retype("fun"),
-    ~goal="fun¦ x) -> 1",
+    ~acts=mk("fun¦ x) => 1") @ retype("fun"),
+    ~goal="fun¦ x) => 1",
     ~missing=["("],
   ),
   test_reconnection(

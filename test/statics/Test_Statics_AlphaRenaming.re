@@ -67,7 +67,7 @@ type exp =
   /* `let x : t = d in e`, with [d] one [defines_let] accepts: [x] is not
      in scope in [d]. */
   | Let(names, typ, exp, exp)
-  /* `let f : (t1 -> t2) = fun (x : t1) -> d in e`: [f] is in scope in
+  /* `let f : (t1 -> t2) = fun (x : t1) => d in e`: [f] is in scope in
      [d]. */
   | LetFun(names, typ, typ, names, exp, exp);
 

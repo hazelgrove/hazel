@@ -326,7 +326,7 @@ module Law = {
         (2, parens(between(field(e), [","], e))),
         (1, list_of(e)),
         (2, map2((f, x) => f @ ["("] @ x @ [")"], e, e)),
-        (4, map2((p, e) => ["fun"] @ p @ ["->"] @ e, p, e)),
+        (4, map2((p, e) => ["fun"] @ p @ ["=>"] @ e, p, e)),
         (
           3,
           map3(
@@ -988,7 +988,7 @@ let tests = (
         List.iter(
           [
             l => "(" ++ l ++ "=1, 2)",
-            l => "fun (" ++ l ++ "=x, y) -> 1",
+            l => "fun (" ++ l ++ "=x, y) => 1",
             l => "1 : (" ++ l ++ "=Int, Bool)",
           ],
           ~f=program =>
@@ -1140,7 +1140,7 @@ let tests = (
             )
           );
         differ("expression", hole => hole);
-        differ("pattern", hole => "fun " ++ hole ++ " -> 1");
+        differ("pattern", hole => "fun " ++ hole ++ " => 1");
         differ("type", hole => "1 : " ++ hole);
         differ("type pattern", hole => "type " ++ hole ++ " = Int in 1");
       },
@@ -1230,7 +1230,7 @@ let tests = (
         );
         /* The operator is the pattern's, and not the ascription's. */
         List.iter(["x + y", "-x", "x !!! y", "x th y"], ~f=text =>
-          switch (read("fun " ++ text ++ " -> 1").term) {
+          switch (read("fun " ++ text ++ " => 1").term) {
           | Fun(p, body, None, None) =>
             printing_loses("a typed function of " ++ text, eq =>
               eq.exp(
@@ -1507,7 +1507,7 @@ let tests = (
       "a builtin under a binder of its name equals the variable",
       `Quick,
       () => {
-        /* Both print as `fun x -> x`. */
+        /* Both print as `fun x => x`. */
         let fun_x = body => Exp.fn(Pat.var("x"), body, None, None);
         printing_loses("fun x -> <builtin x> ≈ fun x -> x", eq =>
           eq.exp(fun_x(Exp.builtin_fun("x")), fun_x(Exp.var("x")))

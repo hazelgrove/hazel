@@ -640,7 +640,7 @@ tupTypeEntry:
     | OPEN_SQUARE_BRACKET; l = label; SINGLE_EQUAL; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(TupleType([TupLabelType(typ_label(l), t)])) }
 
 (* Atomic types: the same as a type, as the head of a sum with no leading plus,
-   and in a fun parameter's ascription (ascTyp). *)
+   and in a forall parameter's ascription (ascTyp). *)
 typAtom:
     | T_TYP; s = STRING { InvalidTyp(s) }
     | s = INVALID { InvalidTyp(s) }
@@ -743,9 +743,9 @@ exp_asc_body:
 exp_asc_typ_inner:
     | t = typ_core(exp_asc_typ_inner, exp_asc_body) { t }
 
-tupPatEntry:
-    | p = pat {p}
-    | l = expLabel; SINGLE_EQUAL; p = pat { TupLabelPat(pat_label(l), p) }
+tupPatEntry(pattern):
+    | p = pattern { p }
+    | l = expLabel; SINGLE_EQUAL; p = pattern { TupLabelPat(pat_label(l), p) }
 
 nonAscriptingPat:
     | OPEN_TRIPLE_CURLY; p = pat; CLOSE_TRIPLE_CURLY { IndicationPat(p) }
@@ -754,7 +754,7 @@ nonAscriptingPat:
     | PROJECTOR_INVOKE; OPEN_PAREN; p = pat; CLOSE_PAREN; { p }
     | OPEN_PAREN; p = pat; CLOSE_PAREN { ParenPat(p) }
     | OPEN_PAREN; l = expLabel; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(pat_label(l), p)])) }
-    | OPEN_PAREN; p = tupPatEntry; COMMA; pats = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ParenPat(TuplePat(p :: pats)) }
+    | OPEN_PAREN; p = tupPatEntry(pat); COMMA; pats = separated_nonempty_list(COMMA, tupPatEntry(pat)); CLOSE_PAREN { ParenPat(TuplePat(p :: pats)) }
     |  P_PAT; s = STRING { InvalidPat(s) }
     | s = INVALID { InvalidPat(s) }
     | WILD { WildPat }
@@ -785,7 +785,7 @@ appliedPat:
     | f = appliedPat; UNIT { ApPat(f, TuplePat([])) }
     (* Several arguments, labels allowed: `Down(x, y)`, `Some(value=v, count=c)`,
        as for expressions. *)
-    | f = appliedPat; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
+    | f = appliedPat; OPEN_PAREN; a = tupPatEntry(pat); COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry(pat)); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
     (* One labeled argument, as the printer writes it: `A(x=p)`, `A(_=p)`. *)
     | f = appliedPat; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(pat_label(l), a)])) }
 
@@ -796,54 +796,18 @@ negativePat:
     | MINUS; i = INT { AtomPat (Int (Bigint.neg i)) }
     | MINUS; f = FLOAT { AtomPat (Float (Float.neg f)) }
 
-(* One fun parameter, optionally ascribed. The ascription binds to the
-   ELEMENT (MakeTerm parity: fun a, b : T -> e ascribes only b). Bare
-   cons chains are legal params in Hazel (fun x :: y -> ...). *)
-funAscElem:
-    | p = funHoleChain; { p }
-    (* Labeled parameter: fun label=l, value=v -> ... *)
-    | l = expLabel; SINGLE_EQUAL; p = funHoleChain; { TupLabelPat(pat_label(l), p) }
+(* Only forall needs a restricted annotation. Inside parentheses or
+   brackets the pattern always has the full type grammar again. *)
+%inline pat:
+    | p = patternWith(typ) { p }
 
-(* Concave grout between parameters (`fun x ⧖ y -> e`): looser than
-   cons, as in `pat`, and left-nested like the other sorts' chains. A
-   hole right after an ascription goes into the type instead (PAT_ASC),
-   unless the parameter is parenthesized: `fun (x : Int) ⧖ y -> e`. *)
-funHoleChain:
-    | p = funAscAtom; { p }
-    | p = funHoleChain; CONCAVE_HOLE; q = funAscAtom; { hole_pat p q }
-
-funAscAtom:
-    | p = funConsPat; { p }
-    | p = funConsElem; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(left_pat p, t), q) }
-
-(* Ascription binds tighter than cons, so it attaches to the cons element:
-   `fun p : T :: q ->` is ConsPat(AscPat(p,T), q), as MakeTerm reads it.
-   Left-recursive because asc is left-associative. *)
-funConsElem:
-    | p = appliedPat; { p }
-    | p = negativePat; { p }
-    | p = funConsElem; COLON; t = ascTyp; { AscPat(left_pat p, t) } %prec PAT_ASC
-
-funConsPat:
-    | p = funConsElem; { p }
-    | p = funConsElem; CONS; rest = funConsPat; { ConsPat(left_pat p, rest) }
-
-funPat:
-    | p = funHoleChain; { p }
-    (* A lone labeled parameter is a one-field tuple: `fun a=x -> e` *)
-    | l = expLabel; SINGLE_EQUAL; p = funHoleChain; { TuplePat([TupLabelPat(pat_label(l), p)]) }
-    (* Multi-parameter sugar: fun a, b -> e binds a tuple pattern *)
-    | p = funAscElem; COMMA; ps = separated_nonempty_list(COMMA, funAscElem);
-      { TuplePat(p :: ps) }
-
-pat:
-    | p1 = pat; COLON; t1 = typ;  { AscPat(left_pat p1, t1) } %prec PAT_ASC
-    | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(left_pat p1, t1), q) }
-    (* | p1 = pat; AS; p2 = pat; { AsPat(p1, p2) } *)
-    | p1 = pat; CONS; p2 = pat { ConsPat(left_pat p1, p2) }
-    | p1 = pat; CONCAVE_HOLE; p2 = pat { hole_pat p1 p2 }
-    | p = appliedPat; { p }
-    | p = negativePat; { p }
+patternWith(annotation):
+    | p = patternWith(annotation); COLON; t = annotation { AscPat(left_pat p, t) } %prec PAT_ASC
+    | p = patternWith(annotation); COLON; t = annotation; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(left_pat p, t), q) }
+    | p = patternWith(annotation); CONS; q = patternWith(annotation) { ConsPat(left_pat p, q) }
+    | p = patternWith(annotation); CONCAVE_HOLE; q = patternWith(annotation) { hole_pat p q }
+    | p = appliedPat { p }
+    | p = negativePat { p }
 
 (* Right neighbours of a hole after a pattern ascription that the
    editor molds as patterns, not types (`let x : Int ⧖ 1`): literals,
@@ -856,32 +820,36 @@ patOnlyAtom:
     | TRUE {AtomPat (Bool true)}
     | FALSE {AtomPat (Bool false)}
 
+(* A rule and a function take the same pattern, including a bare tuple
+   or a lone labeled entry. The full type grammar ends naturally at =>. *)
+parameter(pattern):
+    | p = pattern { p }
+    | p = tupPatEntry(pattern); COMMA; ps = separated_nonempty_list(COMMA, tupPatEntry(pattern)) { TuplePat(p :: ps) }
+    | l = expLabel; SINGLE_EQUAL; p = pattern { TuplePat([TupLabelPat(pat_label(l), p)]) }
+
 rul:
-    | TURNSTILE; p = pat; EQUAL_ARROW; e = exp; { (p, e) }
-    (* Bare tuple rule pattern: | Var(x), Var(y) => ... *)
-    | TURNSTILE; p1 = tupPatEntry; COMMA; ps = separated_nonempty_list(COMMA, tupPatEntry); EQUAL_ARROW; e = exp; { (TuplePat(p1 :: ps), e) }
-    | TURNSTILE; l = expLabel; SINGLE_EQUAL; p = pat; EQUAL_ARROW; e = exp; { (TuplePat([TupLabelPat(pat_label(l), p)]), e) }
+    | TURNSTILE; p = parameter(pat); EQUAL_ARROW; e = exp; { (p, e) }
 
 case:
     | CASE; e = exp; l = list(rul); END; { CaseExp(e, l) }
 
-(* Types legal in a fun-parameter ascription without parentheses: no
-   top-level arrow, so the -> after the ascription always closes the fun.
-   Arrow-typed ascriptions need parens: fun f : (A -> B) -> ... *)
+(* Types legal in a forall-parameter ascription without parentheses: no
+   top-level arrow, so the -> after the ascription always closes the forall.
+   Arrow-typed ascriptions need parens: forall f : (A -> B) -> ... *)
 ascTyp:
     | t = typ_proj { t }
-    (* Binder types in ascription position: fun f : poly c -> (c -> c) -> …
-       — the poly body is an ascTyp so the NEXT arrow stays the fun's. *)
+    (* Binder types in ascription position: forall f : poly c -> (c -> c) -> …
+       — the poly body is an ascTyp so the NEXT arrow stays the forall's. *)
     | t = binderTyp(ascTyp) { t }
     | t1 = ascTyp; CONCAVE_HOLE; t2 = ascTyp { hole_typ t1 t2 }
 
-(* A fun body takes in a following `;`, as in Hazel: `fun x -> 1; 2` is
+(* A fun body takes in a following `;`, as in Hazel: `fun x => 1; 2` is
    Fun(x, Seq(1, 2)). Module members aren't affected: the lexer emits
    MOD_SEMI between them, which no exp production consumes. *)
-funExp: 
-    | FUN; p = funPat; DASH_ARROW; e1 = exp; { Fun (p, e1, None) } %prec BINDER_BODY
-    | NAMED_FUN; name = expIdent; p = funPat; DASH_ARROW; e1 = exp { Fun (p, e1, Some(name)) } %prec BINDER_BODY
-    | FORALL; p = funPat; DASH_ARROW; e1 = exp; { ForallExp(p, e1) } %prec BINDER_BODY
+funExp:
+    | FUN; p = parameter(pat); EQUAL_ARROW; e1 = exp; { Fun (p, e1, None) } %prec BINDER_BODY
+    | NAMED_FUN; name = expIdent; p = parameter(pat); EQUAL_ARROW; e1 = exp { Fun (p, e1, Some(name)) } %prec BINDER_BODY
+    | FORALL; p = parameter(patternWith(ascTyp)); DASH_ARROW; e1 = exp; { ForallExp(p, e1) } %prec BINDER_BODY
 
 
 %inline ifExp:
@@ -905,7 +873,7 @@ tpat:
     | t1 = tpat; CONCAVE_HOLE; t2 = tpat { hole_tpat t1 t2 }
     | OPEN_PAREN; t = tpat; CLOSE_PAREN {ParenTPat(t)}
 
-(* `poly a, b -> t`, `abs a, b -> t` and `typfun a, b -> e` allow a comma-separated list of
+(* `poly a, b -> t`, `abs a, b -> t` and `typfun a, b => e` allow a comma-separated list of
    binders directly, with optional parens around the list (`poly (a, b) -> t`).
    A single tpat collapses to a bare tpat; two or more become a `TupleTPat`. *)
 polyTpat:
@@ -975,8 +943,8 @@ plainExp:
     | TRUE { Atom (Bool true) }
     | f = funExp {f}
     | FALSE { Atom (Bool false) }
-    | FIX;  p = funPat; DASH_ARROW; e = exp { FixF(p, e) } %prec BINDER_BODY
-    | TYP_FUN; t = polyTpat; DASH_ARROW; e = exp {TypFun(t, e)} %prec BINDER_BODY
+    | FIX;  p = parameter(pat); EQUAL_ARROW; e = exp { FixF(p, e) } %prec BINDER_BODY
+    | TYP_FUN; t = polyTpat; EQUAL_ARROW; e = exp {TypFun(t, e)} %prec BINDER_BODY
     | QUESTION { EmptyHole }
     | a = filterAction; cond = exp; IN; body = exp { Filter(a, cond, body)} %prec LET_EXP
     | TEST; e = exp; END { Test(e) }

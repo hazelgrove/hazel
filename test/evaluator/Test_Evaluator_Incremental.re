@@ -790,7 +790,7 @@ let test_function_arg_edit_reuses_other_calls = () => {
 /* Editing an expression sequenced before a function call should not force
  * the call to rerun. User repro:
  *
- *   let f = fun x ->
+ *   let f = fun x =>
  *     5;
  *   in
  *   6; f(20)
@@ -1622,7 +1622,7 @@ let test_add_inner_let_shadows_outer_binding = () => {
  * Minimal repro (user-reported, modules are irrelevant — the trigger is the
  * Parens wrapper around the Fun body of a recursive let-binding):
  *
- *   let f = (fun (n:Int) ->
+ *   let f = (fun (n:Int) =>
  *     if n < 2 then 1 else f(n - 1)) in
  *   let _ = 55 in
  *   f(8)
@@ -1634,8 +1634,8 @@ let test_add_inner_let_shadows_outer_binding = () => {
  * return the cached value. The Ap id is stable across runs and its elab is
  * unchanged.
  *
- * User-reported observation: with `fun n -> ...` (no parens) reuse fires;
- * with `(fun (n:Int) -> ...)` it doesn't. The Parens / type-annotation
+ * User-reported observation: with `fun n => ...` (no parens) reuse fires;
+ * with `(fun (n:Int) => ...)` it doesn't. The Parens / type-annotation
  * presumably changes how the rhs elaborates (FixF wrapping, Parens around
  * the Fun, etc.), making `newly_dirty_vars` see a different value at f's
  * rhs id and falsely flag `f` dirty — which invalidates f(8). */
@@ -3312,7 +3312,7 @@ let test_same_samples_of_functions = () => {
   );
 };
 
-/* `fun n -> x`, and the same under a closure in which `x` is 1 */
+/* `fun n => x`, and the same under a closure in which `x` is 1 */
 let bare_function =
   IdTagged.FreshGrammar.(Exp.fn(Pat.var("n"), Exp.var("x"), None, None));
 let closed = (value, body) =>

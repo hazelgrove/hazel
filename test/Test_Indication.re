@@ -424,11 +424,11 @@ let let_binding_tests = [
 ];
 
 let fun_tests = [
-  /* --- fun x -> x
+  /* --- fun x => x
    * The fun tile includes pattern child; body is right operand --- */
   ind(
     ~name="Fun: before fun keyword",
-    ~input={|¦fun x -> x|},
+    ~input={|¦fun x => x|},
     ~indicated="fun x -> [R,S]",
   ),
   ind(
@@ -751,7 +751,7 @@ let inner_caret_tests = [
 ];
 
 let complex_tests = [
-  /* --- let f = fun x -> x + 1 in f(2) --- */
+  /* --- let f = fun x => x + 1 in f(2) --- */
   ind(
     ~name="Complex: before let",
     ~input={|¦let f = fun x -> x + 1 in f(2)|},

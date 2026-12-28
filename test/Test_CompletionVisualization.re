@@ -63,8 +63,8 @@ let simple_tests = [
   test(
     ~name="fun missing arrow",
     ~input="fun x",
-    /* x fills the pattern, so no preceding hole before -> */
-    ~expected={|fun x·    // -> ?|},
+    /* x fills the pattern, so no preceding hole before => */
+    ~expected={|fun x·    // => ?|},
   ),
   test(~name="open paren", ~input="(1 + 2", ~expected={|(1 + 2·    // )|}),
   /* Leading openers anchor Left of the absorbed span's first piece */
@@ -141,13 +141,13 @@ let complex_tests = [
     ~expected={|(1 + 2) + (3·    // )|},
   ),
   /* Multiple different incomplete constructs on same line:
-   * - fun x needs `-> ?`
+   * - fun x needs `=> ?`
    * - let y = 1 needs `in ?`
    * - second paren needs `)` */
   test(
     ~name="fun and let incomplete on same line",
     ~input="(fun x) (let y = 1",
-    ~expected={|(fun x·) (let y = 1·    // -> ? in ? )|},
+    ~expected={|(fun x·) (let y = 1·    // => ? in ? )|},
   ),
   /* Deeply nested: all parens incomplete, all lets incomplete.
    * Completions listed innermost-to-outermost. */
@@ -242,7 +242,7 @@ let indent_tests = [
   /* Same-indent triggers partition. */
   test(
     ~name="indented let then same-indent content",
-    ~input={|fun x ->
+    ~input={|fun x =>
     let
     y|},
     /* the = hole is real (no definition); the in meets y, no hole */
@@ -254,7 +254,7 @@ let indent_tests = [
    * Child insertions are now captured and visualized. */
   test(
     ~name="incomplete fun in complete let body",
-    ~input={|let f = fun x ->
+    ~input={|let f = fun x =>
   fun y
   body
 in f(1)|},

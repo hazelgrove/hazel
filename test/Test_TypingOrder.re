@@ -1692,6 +1692,7 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
       "1 + 2",
       "= 1 in",
       "end",
+      "=> 1",
       "-> 1",
       ") + (",
       "{1}",
@@ -1935,7 +1936,6 @@ let gen_history = {
   let* bracket = oneof_list(["(", "[", "{"]);
   let* word = oneof_list(["a", "x", "y"]);
   let* digit = oneof_list(["1", "2", "3"]);
-  let* binder = oneof_list(["fun", "fix"]);
   let* declaration = oneof_list(["let", "type"]);
   let* entry = oneof_list([Typed, Pasted]);
   let* tail = oneof_list(["z", "x", "b"]);
@@ -1943,7 +1943,6 @@ let gen_history = {
   let i = String.length(prefix);
   let start = prefix ++ word ++ " in " ++ word;
   let pair = bracket ++ closing(bracket);
-  let name = binder ++ " f : ";
   oneof_list([
     (
       start,
@@ -1962,17 +1961,12 @@ let gen_history = {
     ("let" ++ tail, [Cut(3, 4), Type(3, " x = 1 in x")]),
     ("let x = . " ++ digit ++ " in 2", [Key(8, Left), Type(7, "=")]),
     ("f(1)" ++ word, [Over(entry, 1, 4, tail)]),
-    (name ++ " -> 3", [Over(entry, 8, 8, "Int -> Int")]),
-    (name ++ " -> (1 : Int -> Int)", [Copied(17, 27, 8)]),
-    (name ++ "Int > Int -> 3", [Type(12, "-")]),
-    ("fun " ++ word ++ " : Int -> a) -> x", [Type(4, "(")]),
     ("let " ++ word ++ " in a)", [Over(entry, 4, 4, "(")]),
     (
       "(test (if " ++ digit ++ " then 1) else " ++ word ++ ") end)",
       [Over(entry, 17, 17, "(")],
     ),
     ("case" ++ tail ++ " || 1 => " ++ digit ++ " end", [Cut(4, 7)]),
-    ("x : M.fun " ++ word ++ " -> 1", [Cut(6, 10)]),
     ("(e." ++ word ++ " let x = 3)", [Cut(5, 10)]),
     ("case let x = 1 | 2 => " ++ digit ++ " end", [Cut(5, 10)]),
     ("(r." ++ word ++ "(x) let (y) = 3)", [Cut(6, 14)]),
@@ -2181,6 +2175,7 @@ let replacements =
   | "[" => ["(", "{"]
   | "{" => ["(", "["]
   | "->" => ["=>"]
+  | "=>" => ["->"]
   | "=" => ["=="]
   | _ => [];
 
@@ -2631,17 +2626,17 @@ let edits_out_of_order = [
   ("module M let {= x in 1} = 1", Wrap(16, 17, "(")),
   ("let [_, xlet = let _ = a in a in ] x = 1 in a", Type(36, "if ")),
   /* A form around the caret gets its end when another loses its own. */
-  ("let 1 typfun a in = t -> a", Type(15, "let ")),
-  ("let 1 typfun a in = t -> a", Cut(15, 17)),
+  ("let 1 typfun a in = t => a", Type(15, "let ")),
+  ("let 1 typfun a in = t => a", Cut(15, 17)),
   /* 2888/F36: a delimiter that is wrapped, and the form it was of. */
   ("let x = 1 in f(2)", Wrap(6, 7, "(")),
   ("if a then 1 else f(2)", Wrap(5, 9, "(")),
   /* 2888/F37: a part of a delimiter, deleted or typed over. */
-  ("let 1 typfun a in = t -> a", Cut(15, 16)),
-  ("let 1 typfun ab in = t -> a", Cut(14, 17)),
-  ("let 1 typfun a in = t -> a", Over(Typed, 15, 16, "x")),
-  ("let 1 typfun a in = t -> a", Over(Pasted, 15, 16, "x")),
-  ("let 1 typfun a in = t -> a", Over(Typed, 15, 16, "\"")),
+  ("let 1 typfun a in = t => a", Cut(15, 16)),
+  ("let 1 typfun ab in = t => a", Cut(14, 17)),
+  ("let 1 typfun a in = t => a", Over(Typed, 15, 16, "x")),
+  ("let 1 typfun a in = t => a", Over(Pasted, 15, 16, "x")),
+  ("let 1 typfun a in = t => a", Over(Typed, 15, 16, "\"")),
   /* Its term once raised: the form's middle put before its beginning. */
   ("let x = 1", Type(3, "l")),
   /* 2888/F48: a suggestion beside a hole. */
@@ -2656,8 +2651,6 @@ let edits = [
   ("f(1)b", Over(Typed, 1, 4, "o")),
   ("let a in a)", Type(4, "(")),
   ("if a else b)", Type(3, "(")),
-  ("fun f :  -> 3", Over(Pasted, 8, 8, "Int -> Int")),
-  ("fun f : Int > Int -> 3", Type(12, "-")),
   ("f()", Over(Typed, 2, 3, "1)")),
   ("letzz", Over(Typed, 3, 5, " x = 1 in x")),
   ("if_ a then b else c", Over(Typed, 2, 3, " ")),
@@ -2668,7 +2661,6 @@ let edits = [
   ("letx", Cut(3, 4)),
   /* A delimiter displaced by reassociation, and one left beyond the
      caret, its parent or a label. */
-  ("fun x : Int -> a) -> x", Type(4, "(")),
   ("(e.a let x = 3)", Cut(5, 10)),
   ("(r.a(x) let (y) = 3)", Cut(6, 14)),
   ("case (x) let (y) = 1 end", Cut(7, 15)),
@@ -2963,7 +2955,7 @@ let in_any_order = [
   ),
   entered_case(["test test", " a end", " end"], [1, 3, 2]),
   entered_case(["(let ", "x = 1 in 1", ", b = 2)"], [1, 3, 2]),
-  entered_case(["((fix (x", ")", " -> a))"], [1, 3, 2]),
+  entered_case(["((fix (x", ")", " => a))"], [1, 3, 2]),
   entered_case(~retyped=9, ["", "f @< Int > > a"], [1, 2]),
   entered_case(["f @< a -", "> a >"], [2, 1]),
   entered_case(~speed=`Quick, ~retyped=2, ["(())"], [1]),
@@ -3022,7 +3014,7 @@ let compact_source = {
       ("let x=", " in x"),
       ("[1,", "]"),
       ("(1,", ")"),
-      ("(fun x->", ")(2)"),
+      ("(fun x=>", ")(2)"),
       ("case 1|x=>", " end"),
       ("1+", ""),
       ("", ""),
@@ -3166,7 +3158,7 @@ let pasted_strings = {
     operator_case("negative tuple item", "(1,-2)", "(1, -2)"),
     operator_case(
       "negative function body",
-      "(fun x->-x)(2)",
+      "(fun x=>-x)(2)",
       "(fun x-> -x)(2)",
     ),
     operator_case(
@@ -3571,7 +3563,7 @@ let typed_last = [
   ["1 : [a", " > b", "]"],
   ["1 : (a", " : b", ")"],
   ["fun (a", " + b", ")"],
-  ["", "typfun (a > b) ", "-> 1"],
+  ["", "typfun (a > b) ", "=> 1"],
   /* Only modules have these two sorts: a binder and a signature. */
   ["", "module M > ", "N = 1 in 2"],
   ["", "1 : { x >", " y }"],
@@ -3584,8 +3576,8 @@ let typed_last = [
   /* The run of a derivation's type goes on past an unknown token. */
   ["", "of_alfa_exp", " x : ^w^ -> b end"],
   /* A form typed where another's delimiter is still missing. */
-  ["fun x ", "-> ", "if x > 1 then x - 1 else 2"],
-  ["typfun a ", "-> ", "fun x : a -> x"],
+  ["fun x ", "=> ", "if x > 1 then x - 1 else 2"],
+  ["typfun a ", "=> ", "fun x : a => x"],
   ["let x ", "= 5 in ", "let y = - 2 in y"],
   ["type T ", "= Int in ", "let y : T = 2 in y"],
   /* The insertion itself completes the tile around the caret. */
@@ -3602,9 +3594,9 @@ let typed_last = [
   ["1 + ", "l", "et x = (1, 2) in x"],
   ["1 + ", "l", "et x = 1 : Int - 2 in x"],
   ["1 + ", "t", "ype T = [Int] in 1"],
-  ["fun (", "a)", "x -> 1"],
+  ["fun (", "a)", "x => 1"],
   ["1 : [", "Int]", "x"],
-  ["fun (a, ", "b)", "x -> a"],
+  ["fun (a, ", "b)", "x => a"],
   /* An operator with no form in a derivation's brackets. */
   ["of_alfa_typ (a", " > b", ") end"],
   ["of_alfa_exp (a", " != b", ") end"],
@@ -3631,7 +3623,7 @@ let typed_last = [
   ["(1 ", "+", " a = 1)"],
   ["(a = 1", ", ", "b = 2)"],
   ["(a ", "=", "= 1)"],
-  ["fun (a ", "=", " x) -> x"],
+  ["fun (a ", "=", " x) => x"],
   ["let (", "a", " = x) = (a = 1) in x"],
   ["1 : (a ", "=", " Int)"],
   ["1 : (", "a", " = Int, b = Int)"],
@@ -3876,7 +3868,7 @@ let probe_files = [
   ("1 : ^^probe(A + B)", "1 : A + B"),
   (
     "let g = fun f : ^^probe(Int -> Int) -> f(1) in g(fun x -> x)",
-    "let g = fun f : Int -> Int -> f(1) in g(fun x -> x)",
+    "let g = fun f : Int -> Int => f(1) in g(fun x => x)",
   ),
   ("let ^^probe(a=x, b=y) = 1 in 2", "let a=x, b=y = 1 in 2"),
   ("let x = 1 in^^probe(x + 1)", "let x = 1 in^^probe(x + 1)"),
@@ -3900,7 +3892,7 @@ let probe_examples = {
     (
       "let g = fun f : ",
       "^^probe(Int -> Int)",
-      " -> f(1) in g(fun x -> x)",
+      " => f(1) in g(fun x => x)",
       "(Int -> Int)",
     ),
     ("let ", "^^probe(a=x, b=y)", " = 1 in 2", "(a=x, b=y)"),
@@ -4121,7 +4113,7 @@ let probe_operands = {
           1,
           oneof_list([
             ("let x = ", "a", " in x"),
-            ("let f = fun ", "a : Int", " -> a in f(2)"),
+            ("let f = fun ", "a : Int", " => a in f(2)"),
             ("case [1] | ", "a::b", " => a | _ => 0 end"),
             ("let ", "x :: y", " = [1] in x"),
             ("let x : ", "Int -> Int", " = fun a -> a in x(3)"),
@@ -4894,7 +4886,7 @@ let tests = [
         "a probe that would lose its target stays visible", `Quick, () =>
         List.iter(
           [
-            ("fun x ^^probe(-> 2)", "fun x ^^probe((-> 2))"),
+            ("fun x ^^probe(=> 2)", "fun x ^^probe((=> 2))"),
             ("let x ^^probe(= 1) in 2", "let x ^^probe(= 1) in 2"),
           ],
           ~f=((text, saved)) => {
@@ -4992,7 +4984,6 @@ let tests = [
       edit_case(`Quick, ("x", Over(Pasted, 0, 0, "a #c# b"))),
       edit_case(`Quick, ("ax", Type(1, "\n"))),
       edit_case(`Quick, ("casex || 1 => 2 end", Cut(4, 7))),
-      edit_case(`Quick, ("x : M.fun T -> 1", Cut(6, 10))),
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]

@@ -133,7 +133,7 @@ let counter = name =>
   ++ " : Counter = { type T = Int; let start = 0; let next(n) = n + 1; let read(n) = n } in\n";
 let a = counter("A");
 let two = a ++ counter("Other");
-let id = a ++ "let id : Counter -> Counter = fun m -> m in\n";
+let id = a ++ "let id : Counter -> Counter = fun m => m in\n";
 
 /* Each with its value where the signature gives the type T. Where it hides T,
    an ERR is an error, and any other program has the same value. */
@@ -170,12 +170,12 @@ let programs = [
   ("parens", a ++ "let b = (A) in\nA.read(b.start)", "0"),
   (
     "function",
-    a ++ "let f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(A)",
+    a ++ "let f = fun (m : Counter) => m.read(m.next(m.start)) in\nf(A)",
     "1",
   ),
   (
     "param alias",
-    a ++ "let f = fun (m : Counter) -> let n = m in m.read(n.start) in\nf(A)",
+    a ++ "let f = fun (m : Counter) => let n = m in m.read(n.start) in\nf(A)",
     "0",
   ),
   ("result named", id ++ "let a = id(A) in\na.read(a.start)", "0"),
@@ -820,7 +820,7 @@ let ways = [
   (
     "fun (m)",
     (signature, takes, m) =>
-      "(fun (m : " ++ signature ++ ") -> m" ++ takes ++ ")(" ++ m ++ ")",
+      "(fun (m : " ++ signature ++ ") => m" ++ takes ++ ")(" ++ m ++ ")",
   ),
 ];
 
@@ -1551,7 +1551,7 @@ let in_a_recursive_function =
           module_text(~order, [], members),
         );
       let inside =
-        "let k = fun n : Int -> if n < 1 then ("
+        "let k = fun n : Int => if n < 1 then ("
         ++ alone
         ++ ") else k(n - 1) in k(1)";
       let type_and_errors = program => {
@@ -1585,7 +1585,7 @@ let nested_in_modules = {
     levels == 0
       ? "x"
       : Printf.sprintf(
-          "let f%d = fun x : Int -> let m : %s in m.v + f%d(x - 1) in f%d(1)",
+          "let f%d = fun x : Int => let m : %s in m.v + f%d(x - 1) in f%d(1)",
           levels,
           module_(program(~module_, levels - 1)),
           levels,

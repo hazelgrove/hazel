@@ -269,7 +269,7 @@ and go_part =
               /* Continuation lines in children: with content before and
                * after the linebreak, use child indentation. Only fires
                * after Format (at typing time next is unknown). max, not
-               * base + 2: an incrementor earlier in the child (fun ->)
+               * base + 2: an incrementor earlier in the child (fun =>)
                * may have raised the running level, which sibling lines
                * must inherit. */
               | (_, Some(_)) when not_top => max(level, base + 2)
