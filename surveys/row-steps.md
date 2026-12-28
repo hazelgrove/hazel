@@ -23,3 +23,13 @@ At 42 all 148 quick tests selected in ParserAgreement, AgentPersist and the two 
 The new ModulePrinting file and registration match the round. The two laws cover printing and typing, including the sequence inside `use Int in (let z = 1 in (1; 2))`. The negative case `1 : { x y }` remains. AST.re:1059–1066,1243–1270 adds expression and module members and nonempty signatures with alias binders. MakeTerm checks actual tile ids, including projectors, and excuses a judgment only for a shared id. The lower split of `!!!` explains the use of `===` for the unknown operator in Test_MakeTerm.re:517–524. I found no competing rule, restored deletion, smaller count or wider exception.
 
 At 42 all five ModulePrinting tests passed, including both extended tables. At 12894 all 109 MakeTerm tests passed, including 800 full editor-action cases.
+
+## #2895 on #2894 · e8f86e32ca through a1a8aff4c9
+
+**All of 331d832240 is accounted for.** The printer no longer adds parentheses to parentheses. The type on a signature's final pattern can stand bare, with protection for a leading plus and a hole. The lower rule for a definition on the right of a module item still permits `{ module M = let x = 1 in x; 3 }`. The three wrappers and lone binder case removed in #2894 stay out. I found no duplicate rule.
+
+The new Parentheses suite replaces the removed tables as in the round. It keeps the examples, the witness for each of five exceptions, module chains and items, and 20/1,000 nested draws. Test_Printed reads the actual print without collapsing doubled parentheses and still checks the pair with its own print. The inspector, explanation, error, type, evaluator and settling expectations follow the new grouping, including `fun x:? -> x`.
+
+The follow-up matters. Test_Parentheses.re:571–581 still compares 6,838 prints with 283 grammar refusals. Four pairs move from necessary to existing exceptions (three to looser forms and one to sums). No exception predicate grew. The lexer now uses the lower symbol split via FastParse. The follow-up also fixes the labeled type expected by CursorInspector.
+
+At 42 all 782 selected quick tests passed across the suites above. At 12895 all five Parentheses tests passed including the exhaustive table and 1,000 nested draws, 892 read by Menhir.
