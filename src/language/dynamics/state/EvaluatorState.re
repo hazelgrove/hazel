@@ -171,6 +171,14 @@ let get_theorems = ({ theorems, _ }) => theorems;
 
 let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
 
+/* A scan of the call stack costs more than a comparison at its head,
+   but both take one evaluator step. Count the comparisons themselves. */
+let pin_comparisons = ref(0);
+let same_call_site = (a, b) => {
+  incr(pin_comparisons);
+  Id.equal(a, b);
+};
+
 let update =
     (
       eval_info: EvalInfo.t,
@@ -247,7 +255,7 @@ let update =
              does not grow with recursion depth. */
           let (pinned_tail, state) =
             switch (pinned_tail) {
-            | [id] when Id.equal(id, app_id) => (
+            | [id] when same_call_site(id, app_id) => (
                 [],
                 record_event(
                   state,
@@ -260,7 +268,7 @@ let update =
                   ),
                 ),
               )
-            | [id, ...rest] when Id.equal(id, app_id) => (rest, state)
+            | [id, ...rest] when same_call_site(id, app_id) => (rest, state)
             | []
             | [_, ..._] => ([], state)
             };

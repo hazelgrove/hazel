@@ -251,8 +251,8 @@ let delivery = () => {
     ignore(Loop.drain());
     check(
       list(string),
-      "duplicate and overtaken",
-      ["ack 1", "ack 2", "resync", "ack 3", "result 3: 3"],
+      "ack the duplicate without discarding the accepted base",
+      ["ack 1", "ack 2", "ack 2", "ack 3", "result 3: 3"],
       List.filter_map(take_posted(), ~f=shown),
     );
   });
@@ -371,12 +371,17 @@ let repair = () => {
   );
 };
 
-let checking = () => {
+let checking = (~overtake=false, ()) => {
   module Client = Web.WorkerClient;
   Loop.with_timers(advance => {
+    let before_start = ref(None);
     let during = ref(None);
     let before = (msg: WorkerServer.ServerMessage.t) =>
       switch (msg) {
+      | Checking(_) =>
+        let action = before_start^;
+        before_start := None;
+        Option.iter(action, ~f=f => f());
       | Checked(_) =>
         let action = during^;
         during := None;
@@ -413,10 +418,15 @@ let checking = () => {
             Option.is_none(during^),
           );
         };
+        if (overtake) {
+          before_start := Some(() => ask(2));
+        };
         check_for(
           1,
           () => {
-            ask(2);
+            if (!overtake) {
+              ask(2);
+            };
             advance(26000.);
             check(
               bool,
@@ -1042,6 +1052,53 @@ let failed_question = () => {
     },
   );
 };
+/* A repeated check message cannot buy another evaluation budget. */
+let repeated_phase = replay_start =>
+  Loop.with_timers(advance => {
+    module Client = Web.WorkerClient;
+    let held = ref(None);
+    let again = ref(false);
+    let order = messages => {
+      List.iter(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+        switch (m) {
+        | Checking(_) when replay_start => held := Some(m)
+        | Checked(_) when !replay_start => held := Some(m)
+        | _ => ()
+        }
+      );
+      again^ ? [Option.value_exn(held^), ...messages] : messages;
+    };
+    Loop.with_client(
+      ~order,
+      (~receive) => {
+        let expired = ref(0);
+        Client.request(
+          ~request_id=Client.new_request_id(),
+          [("x", program("1"))],
+          ~on_ack=_ => (),
+          ~on_stream=(_, _) => (),
+          ~on_timeout=_ => incr(expired),
+          ~on_result=
+            (~value_answer as _, _) => fail("evaluation has not run"),
+        );
+        receive();
+        Loop.run_slice();
+        receive();
+        advance(15000.);
+        check(int, "the evaluation is within budget", 0, expired^);
+        again := true;
+        receive();
+        advance(5001.);
+        check(
+          int,
+          "the original evaluation deadline still applies",
+          1,
+          expired^,
+        );
+      },
+    );
+  });
+
 let same_deadline = () => {
   module Client = Web.WorkerClient;
   let v = program("length(range(1, 3000))");
@@ -1137,7 +1194,9 @@ let tests = (
     test_case("fold just after an unfinished module member", `Quick, ()
       /* Wide edit 1 folds the indicated x. */
       => replay(~root=Mod, [|"let b = (1\nx"|], (0, 0, [1]))),
-    test_case("deadlines while a check is in progress", `Quick, checking),
+    test_case("deadlines while a check is in progress", `Quick, () =>
+      checking()
+    ),
     test_case("one repair and cold restart", `Quick, repair),
     test_case(
       "same results, tests, probes and reuse",
@@ -1153,6 +1212,16 @@ let tests = (
       "4000 lines from pieces through evaluation",
       `Slow,
       long_program,
+    ),
+    test_case("Checking twice still leaves 20 s for evaluation", `Quick, () =>
+      repeated_phase(true)
+    ),
+    test_case("Checked twice still leaves 20 s for evaluation", `Quick, () =>
+      repeated_phase(false)
+    ),
+    test_case(
+      "a new key can precede the notice of an ongoing check", `Quick, () =>
+      checking(~overtake=true, ())
     ),
   ],
 );

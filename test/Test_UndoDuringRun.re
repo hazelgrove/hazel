@@ -1075,6 +1075,93 @@ let marks_come_back = () => {
   );
 };
 
+let with_slide_worker = f => {
+  let saved = WorkerClient.slide_mode^;
+  WorkerClient.slide_mode := Slides;
+  Exn.protect(
+    ~finally=
+      () => {
+        SlideCheck.reset();
+        WorkerClient.slide_mode := saved;
+      },
+    ~f,
+  );
+};
+
+/* Resending an accepted edit must preserve the base of its samples. */
+let duplicate_edit = () =>
+  with_slide_worker(() => {
+    let double = ref(false);
+    let posts = ref(0);
+    let transmit = (send, r: WorkerProgram.posted) => {
+      send(r);
+      if (double^) {
+        incr(posts);
+        if (posts^ == 1) {
+          send(r);
+        };
+      };
+    };
+    with_page(
+      ~transmit,
+      (page, ~run as _, ~finish) => {
+        act(page, Globals(ActiveEditor(Paste("let x = 1 in x + 1"))));
+        finish_all(finish);
+        act(page, Globals(ActiveEditor(Move(End))));
+        finish_all(finish);
+        double := true;
+        act(page, insert("1"));
+        finish_all(finish);
+        check(int, "the accepted edit needs no new base", 1, posts^);
+        check_shown("latest value", ("let x = 1 in x + 11", "12"), page);
+        check_cells(page, ~seen=ref([]), ~settled=true);
+      },
+    );
+  });
+
+/* A delivered result cannot cancel recovery of its missing type check. */
+let lost_check = () =>
+  with_slide_worker(() =>
+    Test_WorkerServer.Loop.with_timers(advance => {
+      let lost = ref(None);
+      let received = ref(false);
+      let order = messages =>
+        List.filter(messages, ~f=(message: WorkerServer.ServerMessage.t) =>
+          switch (message) {
+          | Checked({ request_id, reply: Some(_), _ })
+              when Option.is_none(lost^) =>
+            lost := Some(request_id);
+            false;
+          | Result({ request_id, _ })
+              when Option.equal(Int.equal, lost^, Some(request_id)) =>
+            received := true;
+            true;
+          | _ => true
+          }
+        );
+      with_page(
+        ~order,
+        (page, ~run as _, ~finish) => {
+          act(page, insert("1"));
+          finish_all(finish);
+          check(
+            bool,
+            "received the result without its check",
+            true,
+            received^,
+          );
+          /* A replacement worker gets its own fresh message loop. */
+          WorkerServer.install_message_handler();
+          advance(501.);
+          settle(page);
+          finish_all(finish);
+          check(string, "typed one", "1", text_of(history(page)));
+          check_cells(page, ~seen=ref([]), ~settled=true);
+        },
+      );
+    })
+  );
+
 /* Never acknowledge the edit. A deadline must release everything after
    the command, even when it still cannot answer that command. */
 let no_answer = () => {
@@ -2499,6 +2586,14 @@ let tests = (
         finish();
         check_shown("restored", ("1", "1"), page);
       })
+    ),
+  ]
+  @ [
+    test_case("recover a missing check after the result", `Quick, lost_check),
+    test_case(
+      "duplicate an accepted edit of a capture",
+      `Quick,
+      duplicate_edit,
     ),
   ]
   @ history_posts

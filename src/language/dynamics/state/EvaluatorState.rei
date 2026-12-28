@@ -36,6 +36,8 @@ let get_probes: t => Sample.Map.t;
 let get_theorems:
   t => list((Util.Id.t, string, Environment.t(Exp.t), Exp.t));
 let get_incr_eval: t => incr_eval;
+/* Call-site comparisons made in looking for a pinned call, for tests. */
+let pin_comparisons: ref(int);
 let update:
   (
     EvalInfo.t,

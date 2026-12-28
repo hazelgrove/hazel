@@ -23,11 +23,15 @@ let renames = (~name, init, new_name, expected) =>
     check(result, name, Ok(expected), rename(init, new_name))
   );
 
-let refuses = (~name, init, new_name) =>
+let choose_name = "Choose a name defined in this editor.";
+let unknown_carrier = {|Not renaming "x" to "z": a label on a value of unknown type may refer to this member.|};
+let member_collision = {|Not renaming "x" to "y": the module has another member "y".|};
+
+let refuses = (~name, ~reason, init, new_name) =>
   test_case(name, `Quick, () =>
     switch (rename(init, new_name)) {
     | Ok(printed) => fail("Expected a refusal, got " ++ printed)
-    | Error(CantRename(_)) => ()
+    | Error(CantRename(actual)) => check(string, name, reason, actual)
     | Error(e) => fail("Expected CantRename, got " ++ Action.Failure.show(e))
     }
   );
@@ -42,6 +46,30 @@ let invalid_name = (~name, init, new_name) =>
       rename(init, new_name),
     )
   );
+
+/* Both ends of a selection must still be valid caret positions after
+   shortening the name, whichever end was the anchor. */
+let selection_ends = () => {
+  let check_end = (label, z) =>
+    Option.iter(Test_SelectionEdits.caret_fault(z), ~f=why =>
+      failf("%s: %s", label, why)
+    );
+  let selected = (input, name, expected) => {
+    let z = Test_Editing.parse_zipper(input);
+    check(string, "partial selection", input, Test_Editing.printer(z));
+    switch (Test_Editing.perform_one(Rename(None, name), z)) {
+    | Ok(after) =>
+      check_end("focus", after);
+      check_end("anchor", Zipper.toggle_focus(after));
+      check(string, input, expected, Test_Editing.printer(after));
+    | Error(e) => fail(Action.Failure.show(e))
+    };
+  };
+  selected("fun a§b¦ -> 0", "x", "fun §x¦ -> 0");
+  selected("fun a¦b§ -> 0", "x", "fun ¦x§ -> 0");
+  selected("fun a§b¦c -> abc", "xy", "fun x§y¦ -> xy");
+  selected("fun abc -> a¦b§c", "xy", "fun xy -> x¦y§");
+};
 
 let tests = (
   "Rename",
@@ -182,7 +210,12 @@ let tests = (
       "y",
       "let y = 1 in y¦ + 1 ~2",
     ),
-    refuses(~name="free variable", "let x = 1 in ¦y", "z"),
+    refuses(
+      ~name="free variable",
+      ~reason=choose_name,
+      "let x = 1 in ¦y",
+      "z",
+    ),
     invalid_name(~name="not a name", "let x = 1 in ¦x + 2", "1"),
     invalid_name(~name="keyword", "let x = 1 in ¦x", "let"),
     invalid_name(~name="delimiter", "let x = 1 in ¦x", "then"),
@@ -230,11 +263,14 @@ let tests = (
     ),
     refuses(
       ~name="new name captures an inner reference",
+      ~reason={|Not renaming "x" to "y": a use would refer to another "y".|},
       "let ¦x = 1 in let y = 2 in x + y",
       "y",
     ),
     refuses(
       ~name="new name captures an outer reference",
+      ~reason=
+        {|Not renaming "y" to "x": a use of "x" would refer to this definition instead.|},
       "let x = 1 in let ¦y = 2 in x + y",
       "x",
     ),
@@ -385,14 +421,21 @@ let tests = (
       "n",
       "type S = { let n : Int } in module M : S = { let ¦n = 1 } in module N : S = { let n = 2 } in M.n + N.n",
     ),
-    refuses(~name="structural label", "let p = (x=1, y=2) in p.¦x", "n"),
+    refuses(
+      ~name="structural label",
+      ~reason=choose_name,
+      "let p = (x=1, y=2) in p.¦x",
+      "n",
+    ),
     refuses(
       ~name="unknown carrier",
+      ~reason=unknown_carrier,
       "module M = { let ¦x = 1 } in let m : ? = M in m.x",
       "z",
     ),
     refuses(
       ~name="unknown argument",
+      ~reason=unknown_carrier,
       "module M = { let ¦x = 1 } in let f = fun m -> m.x in f(M)",
       "z",
     ),
@@ -417,19 +460,22 @@ let tests = (
         rename("let (x, ¦y) = (1, 2) in 3", "x"),
       )
     ),
-    refuses(~name="prelude", "¦string_length", "len"),
+    refuses(~name="prelude", ~reason=choose_name, "¦string_length", "len"),
     refuses(
       ~name="module member collision",
+      ~reason=member_collision,
       "module M = { let ¦x = 1; let y = 2 } in M.x",
       "y",
     ),
     refuses(
       ~name="module member collision, from the signature",
+      ~reason=member_collision,
       "module M : { let ¦x : Int } = { let y = 2; let x = 1 } in M.x",
       "y",
     ),
     refuses(
       ~name="module member collision, from a path",
+      ~reason=member_collision,
       "module M : { let x : Int } = { let y = 2; let x = 1 } in M.¦x",
       "y",
     ),
@@ -454,6 +500,11 @@ let tests = (
           |> Result.map(~f=Test_Editing.printer),
         );
       },
+    ),
+    test_case(
+      "shortening a selected name preserves valid endpoints",
+      `Quick,
+      selection_ends,
     ),
   ],
 );

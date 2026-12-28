@@ -420,8 +420,8 @@ let stream_if_due = (running): running => {
 
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
  * terminate/respawn. */
-let post_ack = (request: Request.t) =>
-  post_message(ServerMessage.Ack({ request_id: request.request_id }));
+let post_ack = request_id =>
+  post_message(ServerMessage.Ack({ request_id: request_id }));
 
 /* The same walk answers an ordinary request and a change of site while
    its value is still running. Neither path needs to reconstruct a context. */
@@ -772,14 +772,27 @@ let install_message_handler = (~step_limit=total_step_limit, ~on_walk=?, ()) => 
 
   let evaluate = (posted: Request.posted) => {
     let request_id = posted.request_id;
+    let repairing =
+      switch (model^.runtime) {
+      | WaitingForLoad => true
+      | Idle
+      | Starting(_)
+      | Running(_) => false
+      };
     if (request_id < model^.revision) {
       post_message(NeedFull({ request_id: request_id }));
+    } else if (request_id == model^.revision && !repairing) {
+      /* The edit already advanced our copy. Applying it again would
+         reject its old base and make the page discard the very cache
+         the pending result can still reference. */
+      post_ack(
+        request_id,
+      );
     } else {
       switch (Request.receive(model^.copies, posted)) {
       | None =>
         /* Even a missed edit overtakes the old evaluation. Remember
-           the new number so late deltas cannot restart an older batch.
-           A duplicate of the current edit leaves its run alone. */
+           the new number so late deltas cannot restart an older batch. */
         if (request_id > model^.revision) {
           commit({
             ...model^,
@@ -789,86 +802,73 @@ let install_message_handler = (~step_limit=total_step_limit, ~on_walk=?, ()) => 
         };
         post_message(NeedFull({ request_id: request_id }));
       | Some((copies, request)) =>
-        post_ack(request);
-        /* A duplicate repaired in full already has its evaluation. */
-        let repairing =
-          switch (model^.runtime) {
-          | WaitingForLoad => true
-          | Idle
-          | Starting(_)
-          | Running(_) => false
-          };
-        if (request_id > model^.revision || repairing) {
-          let current = {
-            ...model^,
-            revision: request_id,
-            copies,
-          };
-          switch (current.runtime, current.walk, request.batch) {
-          | (
-              Running(run),
-              Some((input, walk)),
-              [
-                (
-                  key,
-                  { input: { question: Some(question), _ }, _ } as value,
-                ),
-              ],
-            )
-              when
-                String.equal(key, run.key)
-                && List.Assoc.mem(
-                     current.answers,
-                     run.request_id,
-                     ~equal=Int.equal,
-                   )
-                && Request.same_input(input, value.input) =>
-            /* The slice is already queued. Retarget the response, preserving
-               the trampoline, its step count, stream and evaluation clock. */
-            post_message(Checking({ request_id: request_id }));
-            switch (answer(current, request_id, value, question, walk)) {
-            | (next, reply) =>
-              post_message(
-                Checked({
-                  request_id,
-                  key,
-                  reply: Some(reply),
-                }),
-              );
-              commit({
-                ...next,
-                runtime:
-                  Running({
-                    ...run,
-                    request_id,
-                  }),
-              });
-            | exception exn =>
-              post_message(
-                Checked({
-                  request_id,
-                  key,
-                  reply: None,
-                }),
-              );
-              post_batch_result(
-                ~value_answer=None,
-                current.copies,
+        post_ack(request_id);
+        let current = {
+          ...model^,
+          revision: request_id,
+          copies,
+        };
+        switch (current.runtime, current.walk, request.batch) {
+        | (
+            Running(run),
+            Some((input, walk)),
+            [
+              (key, { input: { question: Some(question), _ }, _ } as value),
+            ],
+          )
+            when
+              String.equal(key, run.key)
+              && List.Assoc.mem(
+                   current.answers,
+                   run.request_id,
+                   ~equal=Int.equal,
+                 )
+              && Request.same_input(input, value.input) =>
+          /* The slice is already queued. Retarget the response, preserving
+             the trampoline, its step count, stream and evaluation clock. */
+          post_message(Checking({ request_id: request_id }));
+          switch (answer(current, request_id, value, question, walk)) {
+          | (next, reply) =>
+            post_message(
+              Checked({
                 request_id,
-                [(key, error_response(exn))],
-              );
-              commit({
-                ...current,
-                runtime: Idle,
-              });
-            };
-          | _ =>
-            eval_total := Core.Time_ns.Span.zero;
+                key,
+                reply: Some(reply),
+              }),
+            );
+            commit({
+              ...next,
+              runtime:
+                Running({
+                  ...run,
+                  request_id,
+                }),
+            });
+          | exception exn =>
+            post_message(
+              Checked({
+                request_id,
+                key,
+                reply: None,
+              }),
+            );
+            post_batch_result(
+              ~value_answer=None,
+              current.copies,
+              request_id,
+              [(key, error_response(exn))],
+            );
             commit({
               ...current,
-              runtime: Starting(request),
+              runtime: Idle,
             });
           };
+        | _ =>
+          eval_total := Core.Time_ns.Span.zero;
+          commit({
+            ...current,
+            runtime: Starting(request),
+          });
         };
       };
     };

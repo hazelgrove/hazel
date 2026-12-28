@@ -3,7 +3,6 @@
    A missing check, result, or captured value must not buy a smaller reply. */
 open Alcotest;
 open Language;
-open Web;
 open Haz3lcore;
 
 let program = (kind, n) => {
@@ -80,22 +79,9 @@ let same_capture = (a: Sample.Env.entry, b: Sample.Env.entry) =>
     }
   );
 
-let with_worker = f => {
-  let saved = WorkerClient.slide_mode^;
-  WorkerClient.slide_mode := Slides;
-  Exn.protect(
-    ~finally=
-      () => {
-        SlideCheck.reset();
-        WorkerClient.slide_mode := saved;
-      },
-    ~f,
-  );
-};
-
 let budget = (name, kind, n) => {
   Test_UndoDuringRun.(
-    with_worker(() => {
+    with_slide_worker(() => {
       let sizes = ref([]);
       let order = messages => {
         List.iter(

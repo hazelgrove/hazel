@@ -54,12 +54,13 @@ let new_request_id = (): int => {
 };
 let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
 let latest_request: ref(option(latest)) = ref(None);
-/* A slide receives two independent answers. Result retires evaluation,
-   but must not discard a Checked still in transit. Retain only its
-   receiver, never a previous editor or a second request number. */
-let pending_check:
-  ref(option((int, (key, option(Haz3lcore.PageReply.t)) => unit))) =
-  ref(None);
+/* A slide has two terminal messages. Keep the request until both
+   arrive so either can be recovered without replaying the other. */
+type outstanding =
+  | Both
+  | CheckOnly
+  | ResultOnly;
+let outstanding = ref(ResultOnly);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
 let eval_remaining = ref(eval_timeout_ms);
@@ -67,6 +68,15 @@ let eval_started = ref(0.);
 /* This timer belongs to the worker. Superseding or cancelling a request
    must neither forget nor extend a check already in progress. */
 let check_timeout_id = ref(None);
+let checking = ref(None);
+/* There is one preparation per key, even in a multi-editor batch.
+   A repeated Checked must not resume the clock a second time. */
+let unchecked = ref([]);
+/* An earlier request may start checking before the worker has heard
+   about a new key. Only a message from the worker proves it is past
+   that request. A fresh worker can retry the same number. */
+let checked_through = ref(0);
+let past = id => checked_through := Int.max(checked_through^, id);
 
 let clear_timer = timer_ref => {
   switch (timer_ref^) {
@@ -74,6 +84,11 @@ let clear_timer = timer_ref => {
   | None => ()
   };
   timer_ref := None;
+};
+
+let stop_check = () => {
+  clear_timer(check_timeout_id);
+  checking := None;
 };
 
 let clear_timeouts = () => {
@@ -161,6 +176,7 @@ let copies = ref(Request.empty);
  * Encodes once: the Evaluation panel needs the posted byte length, and records
  * the send here so its latency clock starts as close to the post as it can. */
 let post_evaluate = (worker, request: Request.t) => {
+  unchecked := List.map(request.batch, ~f=fst);
   let (next, posted) = Request.post(copies^, request);
   let message = ClientMessage.Evaluate(posted);
   WorkerMetrics.record_request(request.request_id, message);
@@ -173,19 +189,22 @@ let post_evaluate = (worker, request: Request.t) => {
 let fail_latest = latest => {
   clear_timeouts();
   latest_request := None;
-  Option.iter(pending_check^, ~f=((_, send)) =>
-    List.iter(latest.request.batch, ~f=((key, _)) => send(key, None))
-  );
-  pending_check := None;
-  EvalMetrics.record_timeout(~id=latest.request.request_id);
-  latest.callbacks.on_timeout(latest.request.batch);
+  let left = outstanding^;
+  if (!Poly.equal(left, ResultOnly)) {
+    List.iter(latest.request.batch, ~f=((key, _)) =>
+      latest.callbacks.on_checked(key, None)
+    );
+  };
+  if (!Poly.equal(left, CheckOnly)) {
+    EvalMetrics.record_timeout(~id=latest.request.request_id);
+    latest.callbacks.on_timeout(latest.request.batch);
+  };
 };
 
 let cancel = (~keep=false, ()): unit => {
   let running = Option.is_some(latest_request^);
   clear_timeouts();
   latest_request := None;
-  pending_check := None;
   last_abandoned := last_request_id^;
   /* A restored result may need no request at all. Stop any displaced
      run now. Release both copies only when we leave the cells. */
@@ -228,65 +247,91 @@ let rec setup_worker_message_handler = worker => {
         with_latest(
           request_id,
           latest => {
-            clear_timer(ack_timeout_id);
-            latest.callbacks.on_ack(latest.request.batch);
+            /* The new Ack proves that the worker finished any check
+               overtaken by this request, even if its Checked was lost. */
+            past(request_id - 1);
+            let overtook = Option.exists(checking^, ~f=id => id < request_id);
+            if (overtook) {
+              stop_check();
+              start_eval_timeout(latest);
+            };
+            if (overtook || Option.is_some(ack_timeout_id^)) {
+              clear_timer(ack_timeout_id);
+              latest.callbacks.on_ack(latest.request.batch);
+            };
           },
         )
       | ServerMessage.Checking({ request_id }) =>
-        if (Option.is_some(eval_timeout_id^)) {
-          let elapsed = Float.to_int(now -. eval_started^);
-          eval_remaining := Int.max(0, eval_remaining^ - elapsed);
-        };
-        clear_timeouts();
-        set_deadline(check_timeout_id, ~delay_ms=check_timeout_ms, () =>
-          switch (latest_request^) {
-          | None => retire_worker()
-          | Some(latest) when latest.request.request_id == request_id =>
-            /* A slide cannot finish its display without this check.
-               Once, reload the worker and resend the same request in
-               full, even if the user typed nothing after the crash. */
-            if (latest.ack_retries == 0
-                && List.exists(latest.request.batch, ~f=((_, v)) =>
-                     Option.is_some(v.Request.input.question)
-                   )) {
-              retry(latest);
-            } else {
-              restart_worker();
-              fail_latest(latest);
-            }
-          | Some(latest) => retry(latest)
-          }
-        );
+        if (request_id > checked_through^
+            && !Option.exists(checking^, ~f=id => id >= request_id)) {
+          stop_check();
+          checking := Some(request_id);
+          start_check_timeout(request_id, now);
+        }
       | ServerMessage.Checked({ key, request_id, reply }) =>
-        switch (pending_check^) {
-        | Some((id, receive)) when id == request_id =>
-          pending_check := None;
-          Option.iter(reply, ~f=Haz3lcore.PageReply.install_forms);
-          receive(key, reply);
-        | _ => ()
+        let current =
+          Option.exists(latest_request^, ~f=l =>
+            l.request.request_id == request_id
+          );
+        if (!current || List.mem(unchecked^, key, ~equal=String.equal)) {
+          if (current) {
+            unchecked :=
+              List.filter(unchecked^, ~f=k => !String.equal(key, k));
+          };
+          past(
+            current && !List.is_empty(unchecked^)
+              ? request_id - 1 : request_id,
+          );
+          if (Option.exists(checking^, ~f=id => id <= request_id)) {
+            stop_check();
+            Option.iter(
+              latest_request^,
+              ~f=latest => {
+                start_eval_timeout(latest);
+                if (!current) {
+                  start_ack_timeout(~cold_start=false, latest);
+                };
+              },
+            );
+          };
         };
-        clear_timer(check_timeout_id);
-        Option.iter(
-          latest_request^,
-          ~f=latest => {
-            start_eval_timeout(latest);
-            /* The check's own Ack preceded Checking. A request that
-               overtook it can only now get its Ack. */
-            if (request_id != latest.request.request_id) {
-              start_ack_timeout(~cold_start=false, latest);
+        with_latest(
+          request_id,
+          latest => {
+            clear_timer(ack_timeout_id);
+            if (!Poly.equal(outstanding^, ResultOnly)) {
+              if (Poly.equal(outstanding^, CheckOnly)) {
+                clear_timeouts();
+                latest_request := None;
+              };
+              outstanding := ResultOnly;
+              Option.iter(reply, ~f=Haz3lcore.PageReply.install_forms);
+              latest.callbacks.on_checked(key, reply);
             };
           },
         );
       | ServerMessage.Stream({ request_id, key, update }) =>
         with_latest(request_id, latest =>
-          latest.callbacks.on_stream(key, update)
+          if (!Poly.equal(outstanding^, CheckOnly)) {
+            latest.callbacks.on_stream(key, update);
+          }
         )
       | ServerMessage.Result(result) as msg =>
-        with_latest(
-          result.request_id,
-          latest => {
+        with_latest(result.request_id, latest =>
+          if (!Poly.equal(outstanding^, CheckOnly)) {
             clear_timeouts();
-            latest_request := None;
+            stop_check();
+            past(result.request_id);
+            if (Poly.equal(outstanding^, Both)) {
+              /* The worker has finished checking. Give a reordered
+                 answer one grace period before asking for it again. */
+              outstanding := CheckOnly;
+              set_deadline(eval_timeout_id, ~delay_ms=grace_ms, () =>
+                with_latest(result.request_id, retry)
+              );
+            } else {
+              latest_request := None;
+            };
             /* Hand the result off first; benchmarking the other encodings
              * can take tens of ms and must not delay evaluation latency. */
             let response =
@@ -298,7 +343,7 @@ let rec setup_worker_message_handler = worker => {
             );
             WorkerMetrics.record_response(result.request_id, msg);
             EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
-          },
+          }
         )
       | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
       };
@@ -338,7 +383,8 @@ and get_worker = () =>
   }
 
 and retire_worker = (): unit => {
-  clear_timer(check_timeout_id);
+  stop_check();
+  checked_through := 0;
   copies := Request.empty;
   EvalMetrics.incr_restarts();
   switch (worker_ref.contents) {
@@ -359,6 +405,32 @@ and restart_worker = () => {
   worker_ref := Some(init_worker());
 }
 
+and start_check_timeout = (request_id, now) => {
+  if (Option.is_some(eval_timeout_id^)) {
+    let elapsed = Float.to_int(now -. eval_started^);
+    eval_remaining := Int.max(0, eval_remaining^ - elapsed);
+  };
+  clear_timeouts();
+  set_deadline(check_timeout_id, ~delay_ms=check_timeout_ms, () =>
+    switch (latest_request^) {
+    | None => retire_worker()
+    | Some(latest) when latest.request.request_id == request_id =>
+      /* A slide cannot finish its display without this check.
+         Once, reload the worker and resend the same request in
+         full, even if the user typed nothing after the crash. */
+      if (latest.ack_retries == 0
+          && List.exists(latest.request.batch, ~f=((_, v)) =>
+               Option.is_some(v.Request.input.question)
+             )) {
+        retry(latest);
+      } else {
+        restart_worker();
+        fail_latest(latest);
+      }
+    | Some(latest) => retry(latest)
+    }
+  );
+}
 and start_ack_timeout = (~cold_start, latest) => {
   clear_timer(ack_timeout_id);
   let duration = cold_start ? ack_cold_start_timeout_ms : ack_timeout_ms;
@@ -375,8 +447,43 @@ and retry = latest =>
     fail_latest(latest);
   } else {
     restart_worker();
+    let request = latest.request;
+    let request =
+      if (Poly.equal(outstanding^, CheckOnly)) {
+        clear_timer(eval_timeout_id);
+        let batch =
+          List.map(
+            request.batch,
+            ~f=((key, v)) => {
+              let question =
+                Option.map(v.input.question, ~f=q =>
+                  {
+                    ...q,
+                    check_only: true,
+                  }
+                );
+              (
+                key,
+                {
+                  ...v,
+                  input: {
+                    ...v.input,
+                    question,
+                  },
+                },
+              );
+            },
+          );
+        {
+          ...request,
+          batch,
+        };
+      } else {
+        request;
+      };
     let latest = {
       ...latest,
+      request,
       ack_retries: latest.ack_retries + 1,
     };
     latest_request := Some(latest);
@@ -479,8 +586,9 @@ let request =
     : unit => {
   /* Only a change of the evaluation input gets a fresh budget. Account
      for the live slice before replacing the callback and deadline. */
+  let running = Poly.equal(outstanding^, CheckOnly) ? None : latest_request^;
   let continuing =
-    switch (latest_request^, batch) {
+    switch (running, batch) {
     | (Some({ request: { batch: [(k, old)], _ }, _ }), [(key, now)]) =>
       Option.is_some(now.input.question)
       && Option.is_some(old.input.question)
@@ -501,7 +609,7 @@ let request =
   clear_timeouts();
   let (batch, callbacks) =
     supersede(
-      latest_request^,
+      running,
       batch,
       {
         on_checked,
@@ -521,12 +629,11 @@ let request =
     ack_retries: 0,
     repaired: false,
   };
-  pending_check :=
+  outstanding :=
     (
       switch (batch) {
-      | [(_, { input: { question: Some(_), _ }, _ })] =>
-        Some((request_id, callbacks.on_checked))
-      | _ => None
+      | [(_, { input: { question: Some(_), _ }, _ })] => Both
+      | _ => ResultOnly
       }
     );
   latest_request := Some(latest);
