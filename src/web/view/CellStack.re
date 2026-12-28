@@ -601,6 +601,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
         switch (a) {
         | Perform(Move(move)) =>
           CodeEditable.View.move_handoff(
+            ~between_cells=true,
             ~takes=CellEditor.Update.takes(Editable),
             local,
             move,
@@ -631,7 +632,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
           };
         /* The end hole is not drawn, and is taken off again after the move:
            stepping over it would leave the caret where it is. */
-        | Perform(Move(Local(Right, ByChar)))
+        | Perform(Move(Local(Right, _)))
             when
               Selection.is_empty(local.editor.state.zipper.selection)
               && Program.before_padding(id, local.editor.state.zipper) =>

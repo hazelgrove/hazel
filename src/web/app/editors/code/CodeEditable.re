@@ -820,13 +820,20 @@ module View = {
   /* Keyboard has decoded the move. Decide handoffs where the live caret
      is known: in the listener for a single editor, in Here for a stack. */
   let move_handoff =
-      (~takes: ContextMenu.command => bool, model: Model.t, move: Action.move) => {
+      (
+        ~between_cells=false,
+        ~takes: ContextMenu.command => bool,
+        model: Model.t,
+        move: Action.move,
+      ) => {
     let z = model.editor.state.zipper;
     if (!Haz3lcore.Selection.is_empty(z.selection)) {
       None;
     } else {
       switch (move) {
-      | Local(d, ByChar) when at_edge(d, z) => Some(`Escape(d))
+      /* Adjacent cells are one program, including for word movement. */
+      | Local(d, by) when (between_cells || by == ByChar) && at_edge(d, z) =>
+        Some(`Escape(d))
       | Vertical(Up, ByChar) when at_edge(Left, z) => Some(`Escape(Left))
       | Vertical(Down, ByChar) when at_edge(Right, z) =>
         Some(`Escape(Right))

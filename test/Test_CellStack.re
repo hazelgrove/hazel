@@ -114,6 +114,28 @@ let arrows = () =>
     check(bool, "right goes on", true, CellStack.active(stack(next), y));
     let back = press(step, next, "ArrowLeft");
     check(bool, "left goes back", true, CellStack.active(stack(back), x));
+    /* Neither the invisible end hole nor the true left edge is a token. */
+    List.iter(
+      [Action.ByToken, BySmart],
+      ~f=by => {
+        let left =
+          step(next, act(In(y, Perform(Move(Local(Left, by))))));
+        check(
+          bool,
+          "word left goes back",
+          true,
+          CellStack.active(stack(left), x),
+        );
+        let right =
+          step(at_end, act(In(x, Perform(Move(Local(Right, by))))));
+        check(
+          bool,
+          "word right goes on",
+          true,
+          CellStack.active(stack(right), y),
+        );
+      },
+    );
     let down = press(step, at_end, "ArrowDown");
     check(bool, "down goes on", true, CellStack.active(stack(down), y));
     /* No editor follows the last one: the caret stays at its end. */

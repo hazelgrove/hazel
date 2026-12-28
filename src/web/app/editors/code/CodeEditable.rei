@@ -178,7 +178,12 @@ module View: {
     | Action(Update.t)
     | Ignore;
   let move_handoff:
-    (~takes: ContextMenu.command => bool, Model.t, Haz3lcore.Action.move) =>
+    (
+      ~between_cells: bool=?,
+      ~takes: ContextMenu.command => bool,
+      Model.t,
+      Haz3lcore.Action.move
+    ) =>
     option(
       [
         | `Escape(Util.Direction.t)
