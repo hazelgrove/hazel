@@ -1113,17 +1113,21 @@ let delivered =
         ),
       )
     );
+    /* Both the selection menu and existing projectors read projections. */
+    let same_projection = id =>
+      require(
+        "projected expression for selection or projector",
+        Option.equal(
+          Exp.fast_equal_with_annotations,
+          current(now.statics.revision, Q.projection(local, id)),
+          current(request_id, Q.projection(remote, id)),
+        ),
+      );
+    if (!Selection.is_empty(z.selection) && !Selection.is_buffer(z.selection)) {
+      Option.iter(Segment.root_id_opt(z.selection.content), ~f=same_projection);
+    };
     Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
-      Option.iter(ProjectorInfo.projection_id(p), ~f=id =>
-        require(
-          "projected expression",
-          Option.equal(
-            Exp.fast_equal,
-            Q.optional(Q.projection(local, id)),
-            current(request_id, Q.projection(remote, id)),
-          ),
-        )
-      )
+      Option.iter(ProjectorInfo.projection_id(p), ~f=same_projection)
     );
   | _ => QCheck.Test.fail_report("lost reply")
   };
