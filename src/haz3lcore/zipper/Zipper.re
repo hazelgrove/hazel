@@ -316,7 +316,9 @@ let reopen_pair = (z: t): Relatives.t => {
     let matches = (
       fun
       | Piece.Tile(t) => Tile.effective_label(t) == [tok]
-      | _ => false
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
     );
     let (l, r) = rs.siblings;
     switch (

@@ -266,7 +266,9 @@ module Make =
       List.concat_map(z.selection.content, ~f=(p: Piece.t) =>
         switch (p) {
         | Grout(g) => List.map(Grout.owed_spaces(g), ~f=Piece.secondary)
-        | _ => []
+        | Tile(_)
+        | Secondary(_)
+        | Projector(_) => []
         }
       );
     let seg = owed @ seg;

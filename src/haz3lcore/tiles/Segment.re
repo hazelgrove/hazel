@@ -1298,7 +1298,15 @@ let after_unmolded = (sort: Sort.t): Sort.t =>
   switch (sort) {
   | Mod
   | Sig => Exp
-  | sort => sort
+  | Drv(_)
+  | Any
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Exp
+  | MPat
+  | Label => sort
   };
 
 let next_sort = (sort, t) =>
@@ -2239,7 +2247,9 @@ let probe_argument = (~loading, seg: t) => {
     switch (root) {
     | Tile({ form: Compound(Ap | ApEmpty), _ }) => true
     | Tile(t) => Tile.is_tuple_label_eq(t)
-    | _ => false
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
     };
   /* On disk, the invocation is only a decoration. Any pair in the
      program has already been printed inside it. */
