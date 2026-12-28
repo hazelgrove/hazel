@@ -697,6 +697,24 @@ let one_family = (rs): case => {
   };
 };
 
+/* A bare `?` in a tuple leaves the label open. Wrapping it, even in
+   Id, would assert the absence of a label and change the type (#3687). */
+let respell_parts = (f, ty) =>
+  switch (ty) {
+  | Tuple(entries) =>
+    Tuple(
+      List.map(
+        entries,
+        ~f=
+          fun
+          | (Unwritten, Hole) as entry => entry
+          | (label, ty) => (label, f(ty)),
+      ),
+    )
+  /* Only a tuple has a label at stake. */
+  | _ => map_parts(f, ty)
+  };
+
 /* A type in place of a part of [ty], at some places: the same one written in
    another way, `?`, or another. Uses of definitions are renumbered by [name].
    [fuel]: how many steps of recursion are written out inside each other. */
@@ -710,7 +728,7 @@ let rec respell = (~fuel=2, ~defs, ~params, ~name, ~changes, ty, rs): typ => {
       | ty => ty
       }
     | Use(i, args) => Use(name(i), List.map(args, ~f=go))
-    | _ => map_parts(go, ty)
+    | _ => respell_parts(go, ty)
     };
   switch (ty, below(14, rs)) {
   /* One step written out. */
@@ -810,21 +828,7 @@ let rec with_holes = (ty: typ, rs): typ =>
 /* [ty] with some of its parts written as what reduces to them, `?` too, but not
    where that would say that an entry has no label. */
 let rec written_through = (ty: typ, rs): typ => {
-  let ty =
-    switch (ty) {
-    | Tuple(entries) =>
-      Tuple(
-        List.map(
-          entries,
-          ~f=
-            fun
-            | (Unwritten, Hole) as entry => entry
-            | (label, ty) => (label, written_through(ty, rs)),
-        ),
-      )
-    /* Only entries say something of labels. */
-    | _ => map_parts(written_through(_, rs), ty)
-    };
+  let ty = respell_parts(written_through(_, rs), ty);
   below(4, rs) == 0
     ? Written(pick([Applied, Applied_to_two, Entry]: list(way), rs), ty)
     : ty;
@@ -837,7 +841,7 @@ let within_body = (f: typ => typ, body: typ): typ =>
   | Open(entries) =>
     Open(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
   | Tuple(_)
-  | List(_) => map_parts(f, body)
+  | List(_) => respell_parts(f, body)
   | Int
   | Bool
   | Hole
@@ -1696,6 +1700,41 @@ let tests = (
           Option.exists(met, ~f=is_meet(ctx, left, right));
         check(bool, "A(Int)", true, is_left(Typ.meet(ctx, left, right)));
         check(bool, "swapped", true, is_left(Typ.meet(ctx, right, left)));
+      },
+    ),
+    test_case(
+      "a different spelling preserves which tuple entries can take labels",
+      `Quick,
+      () => {
+        let open_entry = (Unwritten, Hole);
+        let ty =
+          Tuple([
+            open_entry,
+            (Unwritten, List(Tuple([open_entry, (Unwritten, Held)]))),
+          ]);
+        let def = {
+          arity: 0,
+          body: ty,
+        };
+        let rs = Stdlib.Random.State.make([|42|]);
+        let same = other =>
+          check(string, "reduced", print(ty), print(plain(other)));
+        for (_ in 1 to 100) {
+          same(
+            respell(~defs=[], ~params=0, ~name=Fn.id, ~changes=false, ty, rs),
+          );
+          let { defs, left, _ } =
+            case_written_through(
+              {
+                defs: [def],
+                left: ty,
+                right: ty,
+              },
+              rs,
+            );
+          same(left);
+          same(List.hd_exn(defs).body);
+        };
       },
     ),
     test_case(
