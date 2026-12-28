@@ -1,61 +1,53 @@
 # Finished texts whose program is another one
 
 From `finish/2888-judge`, on `origin/try/2888-with-2695` at **8f0af62508** (the whole text read after each edit
-of a delimiter). "Program" is what Menhir's parser reads, "editor" the term that the editor holds. `[ ]` marks
-what is typed, pasted or deleted last. 11,700 random histories: 20,958 finished states held, 115 hold another
-program (91 of them kind 2). In progress.
+of a delimiter). "Program" is what Menhir's parser reads, "editor" the term that the editor holds. 11,700 random
+histories: 20,958 finished states held, 115 hold another program (91 of them kind 1). In progress.
 
-All that was found on 14be59b671 (sections "Old state" below) is repaired, and so are 2,493 cases of a delimiter
-deleted and typed again, or a wrap put on and taken off, on 47 programs.
+All that was found on 14be59b671 ("Old state" below) is repaired, and so are 2,493 cases of a delimiter deleted
+and typed again, or a wrap put on and taken off, on 47 programs.
 
-## 1. A word is typed or pasted directly before a keyword, and they become one word (not on dev's list: see below)
-
-| Then | Before it | Text | Editor |
-|---|---|---|---|
-| `fun t -> 1` | `[typ]` | `typfun t -> 1` | `typ` beside `fun t -> 1`, unfinished |
-| `use 1 in 2` | `[pa]` | `pause 1 in 2` | `pa` beside `use 1 in 2`, unfinished |
-
-Typed or pasted, the same. The same with a blank cut (`a module={}in 1` to `amodule={}in 1`). dev: not known, my
-replay stops there because dev's text differs.
-
-## 2. `()` keeps a hole
-
-`(fix x->)` with the `)` wrapped and unwrapped, and other ways to `(())`: editor `((?))`, program `(())`. The
-most frequent one. The smallest case is still to be found; dev has the hole in some of them too.
-
-## 3. Between braces, a definition whose word gets free by a deletion waits for an `in`
-
-| Text | Edit | Program | Editor |
-|---|---|---|---|
-| `{[x] let y=1}` | Backspace over `x` | `{ let y = 1 }` | `{ let y = 1  ? }`, unfinished |
-| `{[x] type t=Int}` | Backspace over `x` | `{ type t = Int }` | `{ type t = Int  ? }`, unfinished |
-| `module M = {[x] let y=1} in M.y` | Backspace over `x` | the same without `x` | the `let` is unfinished |
-
-Held if the `x` is cut instead, and if it stands directly before the word (`{xlet y=1}`). dev: not known (its
-replay stops earlier).
-
-## 4. The two halves of `in` are not joined when a `)` between them is deleted
-
-`let x = (1) i[)]n x`, Delete or Backspace over the `)`: program `let x = (1) in x`, editor `let x = (1) i (n x)`,
-unfinished. Held for `(`, `[` and for a wrap around the `i`. The same with `end` and `then`. dev: not known.
-
-## 5. Accepting what completion offers gives another program than the one that ran
-
-| Text | Ran | Accepted | Runs then | dev |
+| | Do | Text | Editor | dev |
 |---|---|---|---|---|
-| `(` | `(?)` | `()` | `()`, the unit | the same with Tab; accepting all: held |
-| `let x = ( in x` | `let x = (?) in x` | `let x = () in x` | `let x = () in x` | held |
-| `case x \|` | `case x \| ? => ? end` | `case x \|=> end` | `case (x \|=> ?) end`: one operator `\|=>` | held |
-| `of_prop (a` | the derivation of `(a)` | `of_prop (a)end` | another term, printed alike | the same |
-| `of_alfa_exp fun x` | likewise | `of_alfa_exp fun x-> end` | likewise | the same |
+| 1 | type `()`, select the `)`, type `(` | `(())` | `((?))`: a hole for the unit | the same |
+| 2 | type `let x = 1 i)n x`, Backspace over the `)` | `let x = 1 in x` | `let x = 1 i (n x)`, unfinished | **held**, not between brackets |
+| 2 | the same with a wrap: `module Int={}in 1`, `i` wrapped in `[ ]`, `[` deleted, then `]` | the first text | `i` beside `n` | **held** |
+| 3 | type `use 1 in 2`, type or paste `pa` before it | `pause 1 in 2` | `pa` beside `use 1 in 2` | the same |
+| 3 | type `fun t -> 1`, type or paste `typ` before it | `typfun t -> 1` | `typ` beside `fun t -> 1` | the same |
+| 4 | type `{x let y=1}`, Backspace or Delete over the `x` | `{ let y=1}` | the `let` waits for an `in` | the same |
+| 4 | type `{typetype T((t))=Int}`, Delete over the first `type` | `{type T((t))=Int}` | `{ type T((t)) = Int ? }` | **held** |
+
+- 2 is not in the rule but in the joining of words: the two halves of `in`, `end`, `then`, `true` stay two tokens
+  when the bracket between them goes. Held for `(` or `[` between them.
+- 4: held if the `x` is cut, was typed after the rest, or stands directly before the word. The text after the edit is finished, so the
+  whole should be read; either the `x` does not count as an edit of a delimiter, or the `let` keeps its form.
+
+## 5. Completion: another program after accepting than the one that ran
+
+| Text | Accept | Ran | Runs then | dev |
+|---|---|---|---|---|
+| **select `if a`, type `(`, press Tab** | Tab | `(if a ...)` | `(then )`: **the code is lost** | the same |
+| the same with `[let x = 1]` (`[in ]`), `(hint)`, `(let x = 1 i)` (`(n)`) | Tab | | | the same |
+| `(`, `f(`, `let x = [` | all, Tab | `(?)`, a hole | `()`, the unit | all: held; Tab: the same |
+| `let x = ( in x` | all | `let x = (?) in x` | `let x = () in x` | held |
+| `case x \|` | all | `case x \| ? => ? end` | `case (x \|=> ?) end`: one operator `\|=>` | held |
+| `of_prop (a`, `of_alfa_exp fun x`, `of_jdmt val` | all, Tab | the derivation lacks its `end` | it has it | the same |
+| `type t=Int=1 in 1`, `type` deleted | all, Tab | `t = (Int = 1) in 1`, the number | `type t = (Int=1) in 1`, a label | not known |
+| `module M:Int={1} in 1`, `module` deleted | all, Tab | the number 1 in brackets | the module `{1}` | not known |
+
+After the wrap the selection stays, and what Tab types (`CompletionQuery.tab_action`) goes over it.
 
 The examples you gave are held, by accepting all and by Tab, or nothing is offered: `(` before `1` in
 `let a = 1 in a + 2`, `(` before `(a, c)`, `)` and `(` deleted in `let x : (a = b) = 1 in x`, and the three lines.
 
-## 6. A crash, on dev too
+## 6. A crash after an undo, on dev too
 
-`Assert_failure Tile.re:230` (`Tile.reassemble`, the shards of a tile out of order), in one random history of
-eight edits with undo. Being reduced.
+Type `[a`, delete the `[`, undo, type `f(` before the `[`: `Invalid_argument "List.init -1"` (Ancestor.re:74).
+Type `/`, wrap it in `{}`, delete both, undo twice, type `(1` after it, delete the `{`: `Assert_failure Tile.re:230`.
+
+Cause: `Destruct.capture` stores the id of the deleted tile in `Grout.grout_cache`, for the next hole that is made.
+Undo brings the tile back and leaves the id stored, so the next hole gets an id that is in use, and the two are
+then taken for shards of one tile. Clearing the stored id at an undo (or at the end of each action) repairs it.
 
 # Old state (14be59b671), repaired by 8f0af62508
 
