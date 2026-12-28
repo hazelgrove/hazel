@@ -906,12 +906,46 @@ let rec paren_last_piece = (typ: Typ.t): Typ.t => {
   };
 };
 
+/* Whether a piece is a type, or a hole with one among its pieces: the `a.b` of
+   `(:: a.b)`, which a type's parentheses hold. */
+let rec has_type_piece = (piece: Any.t): bool =>
+  switch (piece) {
+  | Typ(_) => true
+  | Exp({ term: MultiHole(pieces), _ }) =>
+    List.exists(pieces, ~f=has_type_piece)
+  | Exp({ term: Parens(e), _ }) => has_type_piece(Exp(e))
+  /* A type in any other term is where that term has one, in parentheses or
+     not. */
+  | _ => false
+  };
+
+/* Whether an operator that no type has ends a type before some of its pieces
+   that are types. Where no delimiter closes the type, they would be read as
+   terms. */
+let rec is_cut_short = (typ: Typ.t): bool =>
+  switch (typ.term) {
+  | Unknown(Hole(MultiHole(pieces))) =>
+    operator_ends_type(typ.annotation, pieces)
+    && List.exists(List.drop(pieces, 1), ~f=has_type_piece)
+    || List.exists(pieces, ~f=piece =>
+         Option.exists(Any.is_typ(piece), ~f=is_cut_short)
+       )
+  | Rec(_, t)
+  | Poly(_, t)
+  | TypAbs(_, t)
+  | Arrow(_, t)
+  | ProdExtension(_, t) => is_cut_short(t)
+  /* as last_pieces: no other type ends in one that takes no parentheses */
+  | _ => false
+  };
+
 /* The type of a `type` item. No delimiter ends it, so `{ type t = (a  b) }`
-   keeps its parens. */
+   and `{ type t = (:: a.b) }` keep their parens. */
 let paren_item_typ =
     (~parenthesization: Settings.parenthesization, typ: Typ.t) =>
   switch (parenthesization) {
-  | Defensive when ends_in_items(typ) => Typ.fresh(Parens(typ))
+  | Defensive when ends_in_items(typ) || is_cut_short(typ) =>
+    Typ.fresh(Parens(typ))
   | Defensive => paren_last_piece(typ)
   | Structural => typ
   };

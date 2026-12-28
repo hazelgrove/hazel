@@ -1548,6 +1548,10 @@ let needed_parentheses =
       /* A `;` would start another item. */
       "{ type t = (poly t -> a ; b) ; x }",
       "{ let x = 1 : (a -> poly t -> b ; c) ; x }",
+      /* An operator that no type has would end it. */
+      "{ type t = (:: a.b) ; x }",
+      "{ type t = (a && (+ A(Int) + b)) ; x }",
+      "{ type t = (a -> b |> rec u -> u) ; x }",
       "1 : { let x : (poly t -> a ; b) ; type u = a }",
       /* The `in` or the `>` would come before the operator. */
       "( type t = ( a : a ) ; x",
