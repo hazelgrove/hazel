@@ -7944,7 +7944,7 @@ let fill_shards = (e, m) => {
   m_ref^;
 };
 
-let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+let mk_uncached = (~ana, ~probe_ids, ctx, e) => {
   /* A type from outside names bindings as a program would. */
   let ana = Typ.resolve_vars(ctx, ana);
   let (_, elab, m) =
@@ -8018,7 +8018,7 @@ let by_key =
     ~cache_size_bound=1000,
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
-      let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));
+      let (m, elab) = mk_uncached(~ana, ~probe_ids, ctx, e);
       FloatLitBits.has_signed_zero(bits)
         ? {
           missed := true;
@@ -8057,7 +8057,7 @@ let mk =
             if (bits_equal(bits, cached_bits)) {
               (m, elab);
             } else {
-              let (m, elab) = mk_uncached((ana, ctx, exp, probe_ids));
+              let (m, elab) = mk_uncached(~ana, ~probe_ids, ctx, exp);
               cell := (bits, m, elab);
               (m, elab);
             };
