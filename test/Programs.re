@@ -1279,10 +1279,10 @@ and gen_tuple_definition = (scope, fuel, st) => {
     [Printf.sprintf("let %s = %s", pattern, definition)],
   );
 }
-/* One recursive function, alone or beside an integer, or two that may
-   call each other. A call is on a
-   smaller argument, or on the same one from the second to the first. Past 2
-   the recursion ends at once, so that a program takes few steps. */
+/* One recursive function, alone or beside an integer, or two that may call each
+   other. A call is on a smaller argument, or on the same one from the second to
+   the first. Past 2 the recursion ends at once, so that a program takes few
+   steps. */
 and gen_recursive_definition = (scope, st) => {
   let f1 = name(scope, Arrow(Int, Int), st);
   let f2 = f1 ++ "g";
