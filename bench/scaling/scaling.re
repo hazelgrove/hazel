@@ -318,6 +318,16 @@ let with_caret_at =
   };
 };
 
+/* Select All must return the ids of the entire program at each size. */
+let count_selection = z => {
+  let (ids, work) =
+    count(() => Selection.selection_ids(Select.all(z).selection));
+  if (!List.equal(Id.equal, ids, Segment.ids(Zipper.zip(z)))) {
+    failwith("scaling: Select All missed part of the program");
+  };
+  work;
+};
+
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
 let measure = (family: Families.t, n: int): list((stage, int)) => {
@@ -440,12 +450,8 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
          The let chain grows both in depth and in number of lines. */
       let page =
         if (family.name == "let chain") {
-          let (_, select_all) =
-            count(() =>
-              Selection.selection_ids(
-                Select.all(model.state.zipper).selection,
-              )
-            );
+          let select_all = count_selection(model.state.zipper);
+          skip_uncounted();
           let (ids, pending) =
             count(() => EvalWorklist.pending_ids(cached.info_map));
           /* Enough lines for the work at line breaks to stand out from
@@ -522,7 +528,17 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
                 ignore(Zipper.Caret.nhbr_max_idx(Right, model.state.zipper));
               }
             });
-          [(Format, format), (Parent, parent_work), (NextToken, next)];
+          /* One number per line, as in the large list editing tests. */
+          let lines =
+            EditorWork.definition(Elements, 16 * n) |> EditorWork.zipper_of;
+          skip_uncounted();
+          let select_all = count_selection(lines);
+          [
+            (Format, format),
+            (Parent, parent_work),
+            (NextToken, next),
+            (SelectAll, select_all),
+          ];
         } else {
           [];
         };
