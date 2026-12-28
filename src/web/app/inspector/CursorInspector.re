@@ -451,20 +451,22 @@ let warning_view = (~globals, ~in_sidebar, warnings) => {
   /* Keep the tooltip and the styled line in the same words. */
   let words = s => (s, text(s));
   let literal = s => (s, code(s));
+  /* The sidebar's notes are sentences; the inspector's end without a stop. */
+  let stop = in_sidebar ? "." : "";
   let note = (warning: Warning.list_item) =>
     switch (warning) {
     | Pat(UnusedVar(name)) =>
       (in_sidebar ? [words("Warning: Variable")] : [])
-      @ [literal(name), words(in_sidebar ? "is unused." : "is unused")]
+      @ [literal(name), words("is unused" ++ stop)]
     | TPat(NonContractive(name)) => [
         words(in_sidebar ? "Warning: Type" : "Type"),
         (name, view_typ_name(~globals, name)),
-        words("is defined as itself."),
+        words("is defined as itself" ++ stop),
       ]
     | Typ(NonContractive(name)) => [
         words(in_sidebar ? "Warning: Recursive type" : "Recursive type"),
         literal("rec " ++ name),
-        words("is defined as itself."),
+        words("is defined as itself" ++ stop),
       ]
     };
   let (labels, nodes) = List.concat_map(warnings, ~f=note) |> List.unzip;
