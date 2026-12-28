@@ -1264,6 +1264,8 @@ let invalid_input_tests = (
     test_case("A missing equals before a module body", `Quick, () =>
       List.iter(
         [
+          "module : a { let =",
+          "module : a { let = 1",
           "module x:() {let x=1} in x",
           "module x:() {module x=?} in x",
           "module x:() {let `x` === = ()} in x",
