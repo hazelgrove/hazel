@@ -239,36 +239,33 @@ let rec names_open_field = (ctx, p: Pat.t, ty: Typ.t): bool => {
   };
 };
 
-/* A named pattern can demand more than the definition's type or the
-   pattern's annotation. In let (a=x,y):? = (1,2) in x, pass through the
-   written ? first. The inner pattern already has the type with the labels. */
-let cast_for_let_labels = (ctx, p, pat_ty, d, def_ty, m) => {
-  let bare = Pat.unannotated(p);
-  let source =
-    switch (Pat.strip_wrappers(p).term) {
-    | Asc(_, ty) => ty
-    /* Only an explicit pattern ascription supplies its own type. */
-    | _ => def_ty
-    };
-  if (names_open_field(ctx, p, source)) {
+/* Check a label demand at the boundary where the definition meets the
+   pattern. In (a=x,y):? the tuple under the ? supplies the labels. In
+   (p:T):? it is T that comes next. Using p's labels instead could reorder
+   the value before T has seen it. */
+let cast_for_let_labels = (ctx, p, pat_ty, d, def_ty, m) =>
+  if (names_open_field(ctx, p, def_ty)) {
+    let p = Pat.strip_wrappers(p);
+    let (inner, source) =
+      switch (p.term) {
+      | Asc(inner, ty) => (Pat.strip_wrappers(inner), ty)
+      /* With no annotation the pattern meets the definition itself. */
+      | _ => (p, def_ty)
+      };
     let target =
-      switch (Map.lookup_pat(Pat.rep_id(bare), m)) {
+      switch (Map.lookup_pat(Pat.rep_id(inner), m)) {
       | Some(info) => info.ty
       | None => pat_ty
       };
     let d =
       phys_equal(source, def_ty)
         ? d : cast_unless_equal(ctx, source, d, def_ty);
-    /* Only a refinement can be put on the definition. A second annotation
-       can put the same labels in a different order. Matching reads it
-       after the outer one, so leave the change of order to the pattern. */
     Typ.is_consistent(ctx, source, target)
       ? cast_in_program(ascribe_argument(ctx, target), d, source, m)
       : (d, m);
   } else {
     (d, m);
   };
-};
 
 /* Whether every variable `p` binds is under an ascription, which alone then
    says the variable's type: what the pattern is matched with does not refine
@@ -3271,7 +3268,7 @@ and uexp_to_info_map_core =
              ]),
              Pat.bound_vars(p),
            );
-      let (elab_term, m) =
+      let (p_elab, value, value_ty, m) =
         if (!requires_fixf) {
           let (def_elab, m) =
             in_program(Exp.add_name(Pat.is_var(p)), def_elab, m);
@@ -3293,17 +3290,9 @@ and uexp_to_info_map_core =
             /* Only an outer signature ascription can be elided here. */
             | _ => p_elab
             };
-          let (def_elab, m) =
-            cast_for_let_labels(
-              ctx,
-              p_elab,
-              p_ana.ty,
-              def_elab,
-              def.elab_syn_ty,
-              m,
-            );
-          (Let(p_elab, def_elab, body_elab) |> rewrap, m);
+          (p_elab, def_elab, def.elab_syn_ty, m);
         } else {
+          let whole = binder_typ(ctx, m, ty_p_ana, p_elab);
           let fixf = {
             let def_elab =
               def_elab
@@ -3320,14 +3309,7 @@ and uexp_to_info_map_core =
             let def_elab =
               IdTagged.fresh_deterministic(fun_id, def_elab.term);
             let fixf =
-              fixpoint(
-                ctx,
-                ~whole=binder_typ(ctx, m, ty_p_ana, p_elab),
-                p_elab,
-                def_elab,
-                def.elab_syn_ty,
-                None,
-              );
+              fixpoint(ctx, ~whole, p_elab, def_elab, def.elab_syn_ty, None);
             IdTagged.mk_internal([fun_id], fixf);
           };
           /* The fixpoint binds the names that the function uses recursively. A
@@ -3361,10 +3343,12 @@ and uexp_to_info_map_core =
               Exp.value_path(fixf),
               m,
             );
-          (Let(p_elab, fixf, body_elab) |> rewrap, m);
+          (p_elab, fixf, whole, m);
         };
+      let (value, m) =
+        cast_for_let_labels(ctx, p_elab, p_ana.ty, value, value_ty, m);
       add(
-        ~elab_term,
+        ~elab_term=Let(p_elab, value, body_elab) |> rewrap,
         ~elab_syn_ty=syn_ty_let,
         ~syn_ty=leaving(body.syn_ty),
         ~marks=marks_let,

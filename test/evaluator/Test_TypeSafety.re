@@ -1441,12 +1441,27 @@ let tests = (
       "let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)",
     ),
     Alcotest.test_case(
-      "a failed label cast marks the displayed tuple", `Quick, () =>
-      cast_mark(
-        ~expected="(a=?, ?)",
-        ~actual="(Int, Int)",
-        "let t : (?, ?) = (1, 2) in let (a=_, _) = t in 1",
-      )
+      "a failed label cast marks the displayed tuple",
+      `Quick,
+      () => {
+        cast_mark(
+          ~expected="(a=?, ?)",
+          ~actual="(Int, Int)",
+          "let t : (?, ?) = (1, 2) in let (a=_, _) = t in 1",
+        );
+        /* A recursive definition meets the same label demand as a plain one. */
+        let check =
+          cast_mark(
+            ~expected="(z=Int -> Int, ?)",
+            ~actual="(x=? -> Int, z=? -> Int)",
+          );
+        check(
+          "let ((x=f,z=g):(z=(Int -> Int),?)):(?,?) = (x=(fun n -> 1),z=(fun n -> 2)) in 0",
+        );
+        check(
+          "let ((x=f,z=g):(z=(Int -> Int),?)):(?,?) = (x=(fun n -> if n < 1 then 1 else f(n - 1)),z=(fun n -> 2)) in 0",
+        );
+      },
     ),
     Alcotest.test_case(
       "a failed cast marks the folded function",
