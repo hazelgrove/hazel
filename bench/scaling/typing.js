@@ -57,7 +57,16 @@ async function turn(url, target, program) {
     await page.keyboard.press("Control+v");
     const token = page.getByText(target, {exact: true}).first();
     await token.waitFor({timeout: 90000});
-    await page.waitForFunction(() => document.querySelector(".result")?.innerText.includes("0"));
+    await page.waitForFunction(() => {
+      const result = document.querySelector(".result");
+      if (result) return result.innerText.includes("0");
+      const bar = document.querySelector("#dynamics");
+      return Boolean(
+        bar &&
+        !bar.classList.contains("running") &&
+        bar.innerText.includes("Ran")
+      );
+    });
     await token.scrollIntoViewIfNeeded();
     const r = await token.boundingBox();
     await page.mouse.click(r.x + r.width - 1, r.y + r.height / 2);

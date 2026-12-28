@@ -556,8 +556,8 @@ or two local definitions. Counting skeleton builds also catches a second
 read of the rows during collection of a member's whitespace.
 
 To time **keydown to the changed token** in Chromium, build each version
-with `dune build --profile release src/web/www` and serve the two sites on
-localhost. Use a machine with Chromium and Node's `playwright-core`
+with `dune build --profile release src` and serve each `_build/default/src/web/www`
+on localhost. Use a machine with Chromium and Node's `playwright-core`
 available. Set `CHROMIUM` if the executable is outside `/usr/bin`.
 Use the scaling bundle from the new checkout for both sites.
 
