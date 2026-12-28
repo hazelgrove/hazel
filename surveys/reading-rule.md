@@ -10,11 +10,11 @@ Type `let (x = y) = 1 in with`. Delete the closing parenthesis first, then the o
 * **Fresh keys** — `let x = (y = 1) in with`. The first belongs to Let.
 * **Inside finish** — read_finished takes the first one, and the settled candidate has the same molds as fresh typing. has_misplaced is false. **is_finished rejects the candidate**. Changing the last word to `2` in the initial program and doing the same deletions gets the fresh reading.
 
-Even `with` alone is Tok at Exp, with no outstanding shards, and fails is_finished. It is a name here. It occurs later in `matched_arrow`, `matched_prod` and `matched_sum` (language/grammar/FormId.re:248–250), and opens no form. So is_alone rejects it in every sort. The exemption for words that open somewhere covers `val` and `poly`, but misses words that only *continue* somewhere else. The test of whether a token is a stray must account for its legal uses at this place. A global spelling set cannot decide it.
+Even `with` alone is Tok at Exp, with no outstanding shards, and fails is_finished. I checked that MakeTerm gives `Var("with")`. It occurs later in `matched_arrow`, `matched_prod` and `matched_sum` (src/language/grammar/FormId.re:248–250), and opens no form. So is_alone rejects a standalone Tok of that spelling regardless of sort. The exemption for words that open somewhere covers `val` and `poly`, but misses words that only *continue* somewhere else. The test of whether a token is a stray must account for its legal uses at this place. A global spelling set cannot decide it.
 
 ## Reproduced failures
 
-Each row starts from an empty editor. Type the first column, then make the edit. I compared the actual token owners, not just the spelling printed with holes hidden. Several examples come from `HITS.md` on `finish/2888-judge` (a4ec38afea). The tests here additionally inspect the decision inside the reader.
+Each row starts from an empty editor. Type the first column, then make the edit. I compared token owners even when the text looked identical with holes hidden. Several examples come from `HITS.md` on `finish/2888-judge` (a4ec38afea). The tests here additionally inspect the decision inside the reader.
 
 | Start | Edit and resulting text | Held | Fresh keys or intended edit |
 |---|---|---|---|
@@ -28,6 +28,12 @@ The first failure distinguishes two questions. The spelling list did not change,
 
 For the empty pair `go_request` put both pairs together and `finish` left them alone. The selection branch in Settle.go returns directly from around_selection, bypassing close_empty_pairs. Unselecting and calling finish again kept □. Calling close_empty_pairs then gave unit. A finished and stable structure can therefore still be wrong. Explicit hole syntax and a hole carrying a probe must not be erased by such a repair.
 
+### Undo can restore the page and leave a deleted id behind
+
+I repeated the first undo case from `HITS.md` §6 using `test/Test_Undo.re:8–55`. Type `[a`, move to Start, Delete forward one character, Undo. The page is physically identical to the one before Delete. Type `f` then `(`. On the second key the unmodified editor raises `Invalid_argument "List.init -1"`. In a separate process I changed only one thing, calling `Grout.cache_id(None)` immediately after Undo. The result was `f([a`.
+
+Destruct.capture (zipper/action/Destruct.re:9–29) saves the deleted id for the next replacement hole. A deletion that needs no hole can leave that id in a module-level ref (tiles/Grout.re:33–57). History.Update.restore (src/web/app/History.re:41) replaces the page without touching the ref. The original tile is live again when mk_fits_shape reuses its id. A transfer scoped to the edit that deleted the tile would also avoid carrying an id across a page change. This failure precedes any guarantee about retaining ids in finish.
+
 ### Completion and identity
 
 * Type `((a))`, put a manual probe on the outer group, select just `(a` at offsets [1,3), paste `(`. Both readings give `(())` and both outer delimiters survive. The original manual id was in Segment.ids through selection and absent after paste. The probe had no live target. No accepted repair or whole substitution was needed for this loss. A guarantee about ids in taken_apart alone cannot prevent it.
@@ -40,7 +46,7 @@ For the empty pair `go_request` put both pairs together and `finish` left them a
 **Backspace can be a paste.** At the end of `"let x = 1 in x"`, Backspace removes both quotes and puts the code `let x = 1 in x` in their place. The old window sees one string. The new one sees just the last `x`. Neither sees a delimiter. I measured false from changes_delimiters here and for `"() a"`. Both locally assembled results agreed with fresh typing. This is a missed *trigger*.
 
 * `Destruct.outer → unwrap_quote` calls `Settle.type_text`. This repeatedly inserts, settles and runs triggers. Its calls of `Settle.go` default to identity for reassociation. There is local remolding, sometimes including a rescan, but no `Reassociate.finish`.
-* `Perform.settle` supplies `Some(was)` for Insert or local ByChar/BySmart deletion with no real selection. It tests the action constructor, not how much code the action changed. `go_with` first tries the old repairs. It decides whether to call `finish` from the input **before** those repairs.
+* `Perform.settle` supplies `Some(was)` for Insert or local ByChar/BySmart deletion with no real selection. The action constructor gives no bound on how much code changed. `go_with` first tries the old repairs. It decides whether to call `finish` from the input **before** those repairs.
 * `changes_delimiters` takes at most one word and eight tokens per side from each version and asks for membership of each (id, shard index, spelling) in three words and 24 tokens per side of the other. Secondary pieces end a word, grout is skipped, projectors cost a token but contribute no delimiter. It checks both directions. This is neither an ordered comparison nor a test of the region replaced. Increasing either constant cannot cover an arbitrary string. Backspace after a fold can expose arbitrarily much syntax too (`Triggers.destruct`).
 
 ### Which paths run the check
@@ -60,7 +66,9 @@ All callback paths are subject to the physical no-change guard in Settle.go. A d
 
 **Simplest safe trigger.** At each committed code change, after token boundaries and any trigger expansion are known, unconditionally try the whole reading. Include internal callers which inspect statics before returning to Perform. Reuse the common settle path with a distinction between an intermediate operation and a commit. Avoid recursively finishing the reader's own internal steps. An optimization needs a proof that the whole affected token stream and its entry context are unchanged. Even an exact diff restricted to multi-form delimiter spellings misses changes of sort. Rebuilding from stale token boundaries is a separate problem.
 
-This is a correctness baseline. It conflicts with the zero-search letter/digit budgets in `test/evaluator/Test_PerfBudgets.re:965–1019`. One cheap exemption worth proving is replacement *inside* one ordinary operand by another of the same lexical and molding class, with both boundaries, neighbors, ownership, projector state and effective sort unchanged. In particular, adding or removing an entire operand is different. Measuring only the presence of a delimiter in the changed characters will miss that.
+I tried forcing finish on every go_with in 43 selected histories. Backspacing the `x` in `{ x let a=1}` now gave ModLet. The two tiles left by deleting `)` in `i)n` stayed separate. This experiment leaves the callers with no callback untouched.
+
+An unconditional read conflicts with the zero-search letter/digit budgets in `test/evaluator/Test_PerfBudgets.re:965–1019`. One cheap exemption worth proving is replacement *inside* one ordinary operand by another of the same lexical and molding class, with both boundaries, neighbors, ownership, projector state and effective sort unchanged. In particular, adding or removing an entire operand is different. Measuring only the presence of a delimiter in the changed characters will miss that.
 
 ## What is being read
 
@@ -84,7 +92,7 @@ There are three separate comparisons. `Settle.merging` can change the tokens. `R
 
 **The output of finish is not necessarily what is held.** Type `let (x=y)=1 in ()`. Select the final `)`, type `(`, unselect, then delete `)` and `(` around `x=y` in that order. The wrap leaves the two pairs and a hole. On the last deletion the old repairs did nothing. Finish changed the owner of `=` and returned `let x=y=1 in ((□))`. The editor held `let x=y=1 in (())`, with one unit token inside the group, as fresh keys give. The caret stayed before `x`.
 
-* Inside finish, `Relatives.tokens_before` counts shards, secondary pieces, projectors and gaps. `Segment.split_tokens` splits at the same count before regrouting. `Relatives.reassemble` reconstructs ancestors across the cut. `Zipper.settle` runs incremental settling, can free stranded shards and settle again, protects probe groups, regrouts with probed holes protected and keeps an inner caret inside its token. This is a position by pieces, not an invariant under retokenization.
+* Inside finish, `Relatives.tokens_before` counts shards, secondary pieces, projectors and gaps. `Segment.split_tokens` splits at the same count before regrouting. `Relatives.reassemble` reconstructs ancestors across the cut. `Zipper.settle` runs incremental settling, can free stranded shards and settle again, protects probe groups, regrouts with probed holes protected and keeps an inner caret inside its token. A count of pieces can change when the same characters are tokenized differently.
 * Outside finish, with no selection, Settle.go calls close_empty_pairs and Zipper.settle again **only when reassociation returned a physically different zipper**. This changed the group in the example. Then there can still be a trigger and local formatting. An active selection takes the other branch. Merely rerunning Settle.go with the same zipper as `was` would exercise its no-change guard.
 * I called finish directly a second time on each of 16 replacing calls in the final 73 history replays, including repetitions. It returned the identical zipper each time. I saw no change in character offset across these calls. This tests idempotence of finish on that sample. It proves neither general idempotence nor correctness of a fixed point. In the skipped brace example an unconditional second attempt *does* change what the editor holds.
 
@@ -123,3 +131,61 @@ These are reasons to preserve the effects if preserving current behavior on unfi
 I tried three small deletions together. Remove the body of `shard_pieces` and use `Tile.shard_of` followed by `Tile.to_piece` for each index (Tile.re:168 already does exactly this). Drop the shard list from each value of `fresh_map`. Its sole lookup in repair_fresh_ids discards that field and instead checks actual shard order in the candidate. Remove the two structural list comparisons in `request_changed`. Today consume_tokens_in_order returns the very same list or a strictly shorter suffix, so physical equality on each of the two fields suffices. If that contract is undesirable, return an explicit consumption flag.
 
 On the original and trimmed versions I ran the 29 existing `Editing.*Reassociate` tests, including the displaced closer and nested Let cases, plus the same 73 history replays. The existing tests passed on both and I saw no final token-owner difference. This does not license deleting the repair paths. Turning off `explode_incomplete` alone also made no difference on 43 targeted replays, but Siblings.rescan only calls Segment.presplit_orphans at the top level. Recursive splitting inside incomplete children and the no-conversion fallback differ. I would keep it pending a stronger test.
+
+## The revised bound — every locally finished form kept current
+
+This would fix the distant bracket example. Let ends at `in`. On deleting the parentheses around `x=y` the Let prefix can be reread immediately, even with an unmatched `[` in the body. **It still fails to justify treating every finished child as one piece.** The entry conditions can change, and even a successful read can change the end of the enclosing form.
+
+### (a) Finished alone and finished in place
+
+Paste `test c end ` just before `test` in `hint a test b end`. I recorded these owners on the two sides of finish. The vertical bars here separate tiles.
+
+    before paste     HintedTest(hint a test b end)
+    entering finish  HintedTest(hint a [Test(test c end)] test b end)
+    fresh and held   HintedTest(hint a test c end) | Test(test b end)
+
+The old Hint had all its delimiters before and after paste, with the very same id and partners. There was no loose delimiter inside it. Neither older repair changed it. No previously unfinished ancestor became finished. If the new Test is the chosen unit, rereading it alone misses the change. If “around” strictly excludes the insertion itself, choosing the old Hint works **provided** the reader can break into the new Test and emit a sibling beyond the new end of Hint. Reading the old span as a single form ending at its old last delimiter fails. Defining “finished” to include already having the right partners would require answering the question before picking the region.
+
+The change also occurs with an explicit separator and no missing operator. Paste `test c end; ` in the same spot. Both the editor and fresh keys give `hint a test c end; test b end`, two tiles separated by a semicolon.
+
+Local and parent sort alone cannot distinguish the two uses of `test`. Both are at Exp. Reassociate.read_finished:830 first checks the next awaited delimiter. Segment.read_tokens:1591 already has the same concern in is_waited_for. A reusable result needs unchanged token boundaries and an equivalent entry state, including pending delimiters. It also needs to leave the surrounding reader at the right place.
+
+Three other entry conditions changed the result in the tests.
+
+* Paste `1 : ` before `poly t -> t`. At Exp the name and arrow are separate. Now `poly` owns the arrow and `t` is a type pattern. Similarly `{let x : Int}` alone has a ModLet waiting for `=`. In `1 : {let x : Int}` the same braces contain a complete signature member.
+* Delete the `e` of `case` in `case a | b => c end`. The editor keeps the `|` and `=>` together as Rule at Any. Fresh `cas a | b => c end` and isolated `| b => c` have separate tokens and `b` at Exp. Reinsert the `e` in freshly typed `cas a | b => c end` and Rule returns with `b` at Pat. Even in `case a | b => c : Int | d => e end` the second bar opens Rule. Form.Expansion.typed uses in_case across the ascription. Retaining a Rule while the case is unfinished is reasonable hysteresis, but counting its shards cannot establish that it reads the same in place.
+* Paste `typ` against the left edge of `fun x -> 1`. The whole new token in fresh text is `typfun`. The editor keeps the old Fun and a separate `typ`. A complete form can lose even its first token to the preceding word.
+
+### (b) Even a previously finished child can come apart
+
+Type `hint (test a end) test b end`, delete `)` then `(`. The child Test has the **same id, opener and closer** initially, after the first deletion, and on entry to finish after the second. In this case the outer form really did become finished under the revised definition. Choosing it is right. Skipping its complete child would still leave the first `test a end` intact. Fresh keys and finish give `hint □ test a end` followed by `test b end`. The first `test` is the middle of Hint and its `end` closes Hint. No edit touched the child. Only what was waiting outside it changed.
+
+An even shorter check starts with `test b end`. Paste `hint a ` at the very start. The old Test both opens and closes in the unchanged suffix, yet now both tokens belong to Hint. I also got this with one key by inserting `t` after `hin` in `hin a test b end`. For an ordinary closer, paste `b)(` just after the opener of `(a)`. Both held and fresh give `(b)(a)`. The first opener keeps its id but takes the inserted closer, and the pasted opener takes the old closer outside the paste.
+
+### (c) Where a form ends
+
+At the top there is a segment. There need be no enclosing tile. A Let tile has children between `let`, `=` and `in`. The body after `in` is outside it. A ModLet ends even earlier at `=`. A semicolon is itself a tile. The nearest existing boundary rule is Segment.ends_item (:1526), with Tile.is_definition_form (:77), and the use of sort_after, waiting_after and stops at Segment.re:1941–1977. It uses a complete definition prefix or semicolon and looks for a matching old boundary with no form still open across it. It does not make every separator a safe stopping point.
+
+In `let a=1 in a; let b=2 in b` type `x` after the first body `a`. Both readings have `ax` between the first Let tile and the semicolon, inside neither. Both Lets keep their ids. I found the separator at Exp in `1;2`, Mod in `{1;2}`, Sig in `1 : {let x : Int;let y : Int}`.
+
+**A change can cross the semicolon.** Type `{x let y=1;let z=2}` and Backspace over the `x`. The held `{ let y=1;let z=2}` has **two** expression Lets waiting for `in`, with `;` at Exp. Fresh keys give two ModLets, both complete at `=`, with `;` at Mod. Even the second member needs reconsideration here. No delimiter spelling changed. A restriction to edits of those spellings alone loses this case before it can ask which form became complete.
+
+Use the root segment as the fallback for edits between forms and the child segment at its actual sort inside braces. To shorten a read one would need to establish that the remaining suffix starts with the same lexical boundary, sort, case context and obligations. Until that is established the suffix can include more members. Treating the program as an enclosing form expresses the desired result at the root. It does not prove that the proposed choice of smaller reads maintains it.
+
+### (d) Can the old searches go under this rule?
+
+* In `(a)` insert `(` before `a`. The old pair now has an unfinished opener inside. Holding its partner agrees with the tie decision. But the substring `(a)` starting at the **second** opener reads complete in isolation. Taking *any* complete substring would steal the closer. The distinction between held forms and substrings matters.
+* In `[let a = let b = 1 in a` obtained above, append ` in c`. With the request search disabled the old outer Let still ends at the first `in`, the inner still waits, and the new `in` is loose **outside** the old span. No held Let became complete. The surrounding bracket remains unfinished. The text from the first Let through the new `in` does read complete and gives the desired two Lets. Finding that new extent across an old partner is exactly the work still required. The second `)` appended to `[((a)` is the same issue.
+* Uncommenting the line with ` in c` needs that same discovery at uncomment time. The later paste of `x ` before `[` neither changes a delimiter nor completes a form there. The revised rule could avoid the later thorough rescue only if every route, including uncomment, had already established the invariant.
+
+So the desired local readings can explain these results once the right extent is known. The rule over already held forms does not find that extent. Searching for freshly complete spans instead must also settle the competing claims on the one closer in `((a)`. I would keep the older behavior until a replacement passes both sides of this test.
+
+## Repeating these checks
+
+I used temporary tests in `test/Test_Reassociate.re`. The relevant path is Perform.re:845 → Settle.re:257–388 → Reassociate.re:971 and :886 → Segment.re:1711 and Zipper.re:194. I recorded the input to go_with, the results of request and fallback, the decision to read, the return from finish and the final zipper. I also called read_finished on taken_apart, then Segment.settle with empty history, so a failed gate could be distinguished from a failed read. For the window I inspected the two inputs to changes_delimiters before repair.
+
+* I used `test/Test_Editing.re:46–105` for Insert actions and fresh typing at Exp. Its perform requires a successful edit and reconstructs the semantic term after each action. `test/Reading.re:35` already records the tiles, words, shards and sorts at each position. Two tokens with the same tile id within one reading have the same owner. Across histories compare the owner positions. Across an edit also check actual surviving ids.
+* I reused the forms, movement, offset, selection and projector-enabled actions from `test/Test_TypingOrder.re:154,276–357,849`. Its perform_at can return the input on error, so I checked the sample spelling and verified that a fold really appeared and what was in it. The ordinary Test_Editing settings disable projectors. The temporary command interpreter extended what steps_from at :1029 can express with calls to finish, close_empty_pairs and the two older searches on an intermediate zipper. There is no new generator.
+* I would extend edit_reads_whole (:1302) with these short histories. Its reference is Parser.to_segment (:457). against_whole normalizes hole placement and ids, and some disputes can pass under Misreadings.all after the owner check. The four exceptions explicitly cover empty pairs, meeting words, module items and loose delimiters. Reading.is_loose (:191) also counts standalone delimiter spellings such as `with`. A loose token elsewhere does not excuse every dispute. Test the name in a distant body and change the binder twice. A one-step edit of a complete example misses the history in the proposed bound, too.
+* **Fresh reading.** When direct fresh keys give a finished program, the committed result agrees on text, token boundaries, owners, holes, sorts and term. Establish the expected completeness independently of is_finished, especially for legal names. Check the decision to read separately even when the two answers agree. **Stability.** Call finish again directly on its output and check identity. The existing unsettled check (:1119) tests molding and grout.
+* **Survival.** Track both ends of each unchanged form, its id and attached probes through the entire edit. must_preserve_probes (:1669) excludes paste. For a surviving word check the caret against the letters on either side. For unfinished code check the actual partner positions. **Completion.** Compare the offered program with its materialization before comparing to fresh keys. **Undo.** Compare the next edits on a restored page with the same edits on the original page in a clean process.
