@@ -468,6 +468,23 @@ let insert_at_program_boundary_tests = (
 let update_definition_tests = (
   "AgentTools.UpdateDefinition",
   [
+    test_case("the brackets of a probe hold its argument together", `Quick, () =>
+      switch (
+        run_agent_action(
+          "let a = 1 in a",
+          Update(Definition, "a", "2 * ^^probe(1 + 2)"),
+        )
+      ) {
+      | Error(e) => Alcotest.fail(Action.Failure.show(e))
+      | Ok(z) =>
+        check(
+          string,
+          "saved",
+          "let a = 2 * ^^probe((1 + 2)) in a",
+          MarkerParse.to_text(z),
+        )
+      }
+    ),
     test_case(
       "update_definition with complex expression",
       `Quick,

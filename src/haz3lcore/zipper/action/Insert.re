@@ -203,14 +203,25 @@ let parens_edge_case = (char: string, z: t): bool =>
  * (where a new token would steal that delimiter and cause shard theft
  * during rescan). A tile that lost it starts with a later one, such as
  * the `=` of a deleted `let`, and `!` typed before that makes `!=`.
- * Leftward merges (extending the trailing delimiter) are legitimate
- * editing (e.g., typing after `in` to make `inner`). */
+ * A trailing word can still be extended, as `in` to make `inner`. */
 let has_multishard_right_sibling = (z: t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
   | Some(Tile(t)) => Tile.has_end(Left, t) && List.length(t.shards) > 1
   | Some(Grout(_) | Secondary(_) | Projector(_))
   | None => false
   };
+
+/* Check before popping the neighbor: once it has been taken apart its
+   delimiter looks like an operator free to join the one beside it. */
+let symbolic_edge = (d, token, z: t) =>
+  Token.is_potential_operator(token)
+  && (
+    switch (Siblings.neighbor(d, z.relatives.siblings)) {
+    | Some(Tile(t)) => Tile.is_multidelimiter(t) && Tile.is_complete(t)
+    | Some(Grout(_) | Secondary(_) | Projector(_))
+    | None => false
+    }
+  );
 
 /* A closing bracket typed after the hole of its empty pair closes it: `[(` typed
  * before a `]` leaves the caret after the hole in the `(`, and the `)` makes
@@ -238,7 +249,8 @@ let sibling_appendability = (char: string, z: t): appendability =>
   | (Some(t), _)
       when
         Form.is_potential_token(Token.append(t, char))
-        && !parens_edge_case(char, z) =>
+        && !parens_edge_case(char, z)
+        && !symbolic_edge(Left, t, z) =>
     Some((Left, Token.append(t, char)))
   | (_, Some(t))
       when
@@ -370,20 +382,16 @@ let read_on = (z: t, ~root): t => {
       | (Some(_) | None, _) => seg
       };
     };
-  let is_word = t => String.equal(t, ".") || Token.is_potential_operand(t);
   let apart = (seg: Segment.t): Segment.t =>
     switch (seg) {
     | [] => []
     | [first, ...rest] =>
       switch (token_alone(first)) {
       | Some((t, token)) when !Form.is_potential_token(token) =>
-        let tokens = Form.tokens_of_run(token);
-        List.for_all(tokens, ~f=is_word)
-          ? List.mapi(tokens, ~f=(i, token) =>
-              typed(i == 0 ? t.id : Id.mk(), token)
-            )
-            @ rest
-          : seg;
+        List.mapi(Form.tokens_of_run(token), ~f=(i, token) =>
+          typed(i == 0 ? t.id : Id.mk(), token)
+        )
+        @ rest
       | Some(_)
       | None => seg
       }
@@ -500,6 +508,8 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
       when
         Form.is_potential_token(Token.append(l, r))
         && z.caret == Outer
+        && !symbolic_edge(Left, l, z)
+        && !symbolic_edge(Right, r, z)
         && (
           !has_multishard_right_sibling(z)
           || Form.Expansion.is_leading(Token.append(l, r))
@@ -609,21 +619,6 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z, ~root);
-  let content =
-    snd(
-      read_on(
-        {
-          ...z,
-          relatives: {
-            siblings: ([], content),
-            ancestors: [],
-          },
-        },
-        ~root,
-      ).
-        relatives.
-        siblings,
-    );
   /* Taking the selection out takes forms and tokens apart, and lets others
    * come together around it: the `let` and `in` that had the `=` between. And
    * what is left of a word can be a delimiter that a form there waits for: the
@@ -643,6 +638,15 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
       |> Zipper.rescan
     ).
       relatives;
+  /* Wrapping an opener frees its closing symbol outside the new brackets. */
+  let (pre, suf) = outside.siblings;
+  let outside = {
+    ...outside,
+    siblings: (
+      pre,
+      Reassociate.join_run(~is_probed=Zipper.has_manual(z), suf),
+    ),
+  };
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
   let ancestor: Ancestor.t = {
@@ -684,6 +688,23 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
           }
         | p => p,
       content,
+    );
+  /* Recut only after separating the ids. A closing delimiter can join
+     the next symbol, but the form it belonged to still owns its id. */
+  let content =
+    snd(
+      read_on(
+        {
+          ...z,
+          relatives: {
+            siblings: ([], content),
+            ancestors: [],
+          },
+        },
+        ~root,
+      ).
+        relatives.
+        siblings,
     );
   {
     ...z,

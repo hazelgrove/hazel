@@ -2318,8 +2318,12 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   mk_duo(sort, seg);
 };
 
-/* On entry the next operator is unknown. Keep the invocation's pair
-   on a compound argument and pin the group itself. */
+let argument_group_id = Id.derive(~salt="invocation-argument");
+
+/* The brackets of an invocation hold its argument together. The next operator is
+   not known yet, so keep them on a compound argument and pin the group itself.
+   With `loading`, the group's id says where it is from: ProbeTerms.open_groups
+   takes away those that the finished text does not need. */
 let probe_argument = (~loading, seg: t) => {
   let tree = skel(seg);
   let (lo, hi) = Skel.range(tree);
@@ -2335,13 +2339,14 @@ let probe_argument = (~loading, seg: t) => {
     | Secondary(_)
     | Projector(_) => false
     };
-  /* On disk, the invocation is only a decoration. Any pair in the
-     program has already been printed inside it. */
-  if (loading || lo == hi || single) {
+  if (lo == hi || single) {
     (Piece.id(root), seg);
   } else {
-    let group = mk_duo(sort_of(tree, seg), seg);
-    (Piece.id(group), [group]);
+    let id = loading ? argument_group_id(Piece.id(root)) : Id.mk();
+    (
+      id,
+      [Piece.mk_tile(~id, Form.parens_form(sort_of(tree, seg)), [seg])],
+    );
   };
 };
 

@@ -114,12 +114,11 @@ let try_segment_paste =
   };
 };
 
-/* The next characters to type at once, and those after them: one, but inside a
-   string, a comment or a quoted label all that only make it longer. The rest of
-   a program after an odd quote is such a token, and typed key by key, each key
-   would go over the whole of it. */
+/* Read a run of characters together when it can only lengthen a token.
+   In a string, comment or quoted label this also avoids walking the
+   whole rest of the program for each key after an odd quote. */
 let next_keys = (z: Zipper.t, cs: list(string)) => {
-  let is_text =
+  let continues =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
     | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) =>
       /* A grapheme cluster can hold the closing delimiter with combining marks
@@ -135,9 +134,26 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
       (
         c => !String.contains(c, delim) && !String.is_prefix(c, ~prefix="\r")
       );
-    | _ => (_ => false)
+    /* Before existing code, a prefix of a pasted name must not claim a
+       delimiter to its right (`forall2` before `->`). Where a character
+       can join the right token, insertion must still place the caret
+       inside it one character at a time. */
+    | (Outer, [], Some(right))
+        when
+          !Token.is_potential_operand(right)
+          && !String.is_prefix(right, ~prefix=".") => Token.is_potential_operand
+    | (Outer | Inner(_), _, _) => (_ => false)
     };
-  switch (List.split_while(cs, ~f=is_text), cs) {
+  switch (List.split_while(cs, ~f=continues), cs) {
+  /* A delimiter the surrounding form awaits has to fill the hole at
+     the caret on its first key, before the form closes. */
+  | (([_, _, ..._] as keys, _), [c, ...rest])
+      when
+        z.caret == Outer
+        && Option.is_some(Zipper.find_missing_shard(String.concat(keys), z)) => (
+      [c],
+      rest,
+    )
   | (([_, ..._], _) as run, _) => run
   | (([], _), [c, ...cs]) => ([c], cs)
   | (([], _), []) => ([], [])
@@ -168,6 +184,24 @@ let type_keys =
   Option.map(z, ~f=z => (z, keys, rest));
 };
 
+/* The brackets that loading put around the arguments of probes, taken away where
+   the finished text does not need them */
+let open_groups = (~root, z: Zipper.t): Zipper.t => {
+  let (seg, manuals) =
+    ProbeTerms.open_groups(
+      ~root,
+      Zipper.unselect_and_zip(~erase_buffer=true, z),
+      z.refractors.manuals,
+    );
+  {
+    ...Zipper.unzip(seg),
+    refractors: {
+      ...z.refractors,
+      manuals,
+    },
+  };
+};
+
 /* Insert characters one-by-one into a zipper. Used for paste and
    other operations that start from an existing zipper state. `was` is the
    settled code before, if some of it is gone from `zipper_init`. */
@@ -190,12 +224,14 @@ let to_zipper =
       | Some((z, _, cs)) => go(z, cs)
       }
     };
-  go(
-    Option.value_map(was, ~default=zipper_init, ~f=was =>
-      Settle.step(~was, zipper_init, ~root)
-    ),
-    Token.to_list(str),
-  );
+  let+ z =
+    go(
+      Option.value_map(was, ~default=zipper_init, ~f=was =>
+        Settle.step(~was, zipper_init, ~root)
+      ),
+      Token.to_list(str),
+    );
+  loading ? open_groups(~root, z) : z;
 };
 
 /* What has to hold at a cut. Reading goes on after a cut with the same zipper,
@@ -418,7 +454,8 @@ let join_pieces = (pieces: list(Segment.t)): Segment.t =>
 let read_segment = (~min_segment_size=?, ~loading=false, str, ~root) => {
   let+ (pieces, { manuals, _ }) =
     read_in_pieces(~min_segment_size?, ~loading, str, ~root);
-  (join_pieces(pieces), manuals);
+  let seg = join_pieces(pieces);
+  loading ? ProbeTerms.open_groups(~root, seg, manuals) : (seg, manuals);
 };
 
 let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
