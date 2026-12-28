@@ -658,7 +658,32 @@ let memo = seg => {
   check(bool, "a token to edit", true, found);
   let b1 = S.built^;
   let after = all(edited);
-  check(int, "the top level and one module's members", 2, S.built^ - b1);
+  check(
+    int,
+    "same-id same-mold token edit reuses Mod Written levels",
+    0,
+    S.built^ - b1,
+  );
+  List.iter(after, ~f=((lv, _)) =>
+    check(
+      bool,
+      "reused level matches rebuild",
+      true,
+      Poly.equal(lv, S.rebuild(lv)),
+    )
+  );
+  let (replaced, found2) =
+    CorpusUtil.edit_token(
+      ~at=`First,
+      ~keep_id=false,
+      ~needle="180",
+      ~repl="181",
+      seg,
+    );
+  check(bool, "a token to replace", true, found2);
+  let b2 = S.built^;
+  let after_replace = all(replaced);
+  check(int, "only that module's members", 1, S.built^ - b2);
   let levels = l =>
     List.dedup_and_sort(
       ~compare=Poly.compare,
@@ -669,6 +694,12 @@ let memo = seg => {
     "same levels",
     List.length(levels(before)),
     List.length(levels(after)),
+  );
+  check(
+    int,
+    "same levels after replace",
+    List.length(levels(before)),
+    List.length(levels(after_replace)),
   );
 };
 

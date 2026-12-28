@@ -425,12 +425,8 @@ let calculate =
           ? Some(old.refractor_rows) : None,
     )
   | None =>
-    let (relatives, selection, segment) = old.zipped;
     let old =
       old.old
-      || !phys_equal(relatives, z.relatives)
-      || !phys_equal(selection, z.selection)
-      || !phys_equal(segment, old.segment)
         ? {
           ...old,
           old: false,

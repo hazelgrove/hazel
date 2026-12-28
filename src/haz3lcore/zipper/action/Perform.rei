@@ -16,6 +16,7 @@ let go:
     ~settings: Language.CoreSettings.t,
     ~statics: CachedStatics.t,
     ~syntax: CachedSyntax.t,
+    ~missing_shards: list(Tile.t)=?,
     ~root: Sort.t,
     Action.t,
     state

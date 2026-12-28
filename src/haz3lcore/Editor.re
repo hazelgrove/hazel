@@ -198,6 +198,7 @@ module Update = {
         ~settings,
         ~statics=old_statics,
         ~syntax,
+        ~missing_shards=?syntax.old ? None : Some(syntax.missing_shards),
         a,
         state,
         ~root,

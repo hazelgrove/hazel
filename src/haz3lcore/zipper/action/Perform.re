@@ -862,6 +862,7 @@ let reformat =
       ~root,
       ~settings: Language.CoreSettings.t,
       ~syntax: CachedSyntax.t,
+      ~missing_shards: option(list(Tile.t))=?,
       a: Action.t,
       z: Zipper.t,
     )
@@ -876,7 +877,11 @@ let reformat =
       ~before=
         LocalReformat.snapshot(
           ~enabled=settings.auto_reindent,
-          ~missing_shards=?CachedSyntax.missing_shards_for(z, syntax),
+          ~missing_shards=?
+            Option.first_some(
+              missing_shards,
+              CachedSyntax.missing_shards_for(z, syntax),
+            ),
           z,
         ),
     );
@@ -1014,10 +1019,20 @@ let settle =
 };
 
 let go =
-    (~check_rename=?, ~settings, ~statics, ~syntax, ~root, a: Action.t, state)
+    (
+      ~check_rename=?,
+      ~settings,
+      ~statics,
+      ~syntax,
+      ~missing_shards=?,
+      ~root,
+      a: Action.t,
+      state,
+    )
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, a, state.zipper);
-  let reformat = reformat(~root, ~settings, ~syntax, a, z);
+  let missing_shards = phys_equal(z, state.zipper) ? missing_shards : None;
+  let reformat = reformat(~root, ~settings, ~syntax, ~missing_shards?, a, z);
   Destruct.with_id_transfer(() =>
     act(
       ~check_rename?,
