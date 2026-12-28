@@ -82,7 +82,14 @@ let hole_markers = (~protect, ~added=?, ()) => {
 };
 
 let has_manual = (z: t, id) =>
-  List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal);
+  List.Assoc.mem(
+    z.refractors.manuals,
+    id,
+    ~equal=(a, b) => {
+      TypingWork.add(1);
+      Id.equal(a, b);
+    },
+  );
 
 /* The i in "let x = ^^probe() in x" briefly occupies the same operand
    position as the hole. Leave a missing operator between them until the
@@ -416,7 +423,9 @@ let place = (z: t, ~root): Form.Expansion.place => {
 
 /* Typed tokens and the parts of tokens left by a selection have the
    same expansions. Rescan assigns their missing partners at the seam. */
-let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t =>
+let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t => {
+  /* Extending a single name or number reads the growing token again. */
+  TypingWork.add(String.length(t));
   if (Token.is_secondary(t)) {
     Piece.mk_secondary(id, t);
   } else {
@@ -427,6 +436,7 @@ let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t =>
       |> (Direction.equal(delim_d, Right) ? List.last_exn : List.hd_exn);
     Tile(shard);
   };
+};
 
 let destroy_selection = (z: t): t =>
   unselect({

@@ -20,6 +20,7 @@ let tiles_remolded: ref(int);
 let pieces_searched: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_deep: (t, Sort.t) => t;
+let last_unclosed: t => option((t, Tile.t, t));
 let remold_after: (t, t, Sort.t) => t;
 let is_unmolded: Tile.t => bool;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
@@ -68,6 +69,7 @@ let presplit_orphans: t => t;
 let after_tile: (~skip_labels: bool, Tile.t) => option(Sort.t);
 let after_unmolded: Sort.t => Sort.t;
 let next_sort: (Sort.t, Tile.t) => Sort.t;
+/* Returns its input unchanged (physically) if no shard changed. */
 let rescan: t => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;

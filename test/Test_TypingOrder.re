@@ -455,6 +455,29 @@ let show_case = (case: case): string => {
   );
 };
 
+/* An independent reference: both parser entry points set settled pieces
+   aside. Keep the whole program at the caret for every key here. */
+let typed_zipper =
+    (~loading=false, ~was=?, ~zipper_init=Zipper.init(), text, ~root) => {
+  let go_on_from = z =>
+    Option.value_map(was, ~default=z, ~f=was => Settle.step(~was, z, ~root));
+  let type_key = ((last, z), key) =>
+    Settle.type_text(
+      ~loading,
+      ~auto_indent=false,
+      ~apart=Parser.ended(~last, z),
+      [key],
+      z,
+      ~root,
+    )
+    |> Option.map(~f=z => (key, z));
+  Token.to_list(Util.StringUtil.unix_linebreaks(text))
+  |> Util.OptUtil.fold_left_opt(type_key, _, ("", go_on_from(zipper_init)))
+  |> Option.map(~f=((_, z)) =>
+       Option.value_map(was, ~default=z, ~f=was => Settle.go(~was, z, ~root))
+     );
+};
+
 let read_whole = text =>
   Option.value_exn(Parser.to_segment(text, ~root=Exp));
 
@@ -3936,9 +3959,7 @@ let read_at_once = text =>
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let keys = Token.to_list(Util.StringUtil.unix_linebreaks(text));
-      let z =
-        Settle.type_text(~auto_indent=false, keys, Zipper.init(), ~root=Exp);
+      let z = typed_zipper(text, ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
         text,
         holes_first(

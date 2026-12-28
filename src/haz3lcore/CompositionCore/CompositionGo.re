@@ -656,15 +656,9 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Text-to-segment parsing simulates typing (Insert.go per char with a
-       full remold/regrout each), so cost is quadratic in chunk size:
-       ~0.3s at 500 chars, ~0.8s at 1000, ~8s at 3700 (measured on the
-       graph-livelit module). It runs on the UI thread, so an oversized
-       chunk reads as a hung editor. Only the typing path is capped
-       (even a successful parse can give other forms), trading a multi-second
-       stall against refusing the edit outright; 3000 chars is a ~5s
-       worst case. */
-    let max_chunk_chars = 3000;
+    /* Bound the input to Parser.recover as well as the work it
+       does. The 1,000-line function can exceed 25,000 bytes. */
+    let max_chunk_chars = 30000;
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;
        attach it to rejections. */
@@ -829,7 +823,7 @@ module Local = {
          `;\n` ++ m / m ++ `;\n`); the wrap parse cannot take a bare
          separator, so it is split off here and spliced back as a tile
          (molded at splice time like everything else) — else every
-         member insert fell to the quadratic parser */
+         member insert fell to the slower typing parser */
       let (lead_sep, core, trail_sep) =
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
@@ -910,7 +904,7 @@ module Local = {
       | None =>
         if (fast) {
           /* console-visible fallback telemetry (dev): which construct
-             pushed us onto the quadratic path, and roughly how bad */
+             pushed us onto the slower path, and roughly how bad */
           print_endline(
             "FastParse fallback ("
             ++ string_of_int(String.length(code))
@@ -929,7 +923,7 @@ module Local = {
           Action.Failure.Composition_action_failure(
             "Code chunk too large for error recovery ("
             ++ string_of_int(String.length(code))
-            ++ " chars; limit "
+            ++ " bytes, limit "
             ++ string_of_int(max_chunk_chars)
             ++ "). Recovering chunks this size can stall the editor."
             ++ parse_hint()
@@ -937,8 +931,8 @@ module Local = {
           ),
         );
       } else {
-        switch (Parser.read_segment(~loading=true, code, ~root)) {
-        | Some((segment, _))
+        switch (Parser.recover(code, ~root)) {
+        | Ok((segment, _))
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -946,7 +940,7 @@ module Local = {
               ++ reserved_word_note(code),
             ),
           )
-        | Some((segment, manuals)) =>
+        | Ok((segment, manuals)) =>
           Ok(
             splice(
               ~d=Left,
@@ -957,7 +951,15 @@ module Local = {
               segment,
             ),
           )
-        | None =>
+        | Error(Budget_exceeded) =>
+          Error(
+            Action.Failure.Composition_action_failure(
+              "This edit exceeds the recovery budget. Please split it into smaller edits."
+              ++ reserved_word_note(code)
+              ++ parse_hint(),
+            ),
+          )
+        | Error(Typing_failed) =>
           Error(
             Action.Failure.Composition_action_failure(
               "Inserted code failed to parse."

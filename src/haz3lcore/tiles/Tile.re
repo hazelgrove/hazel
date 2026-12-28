@@ -10,7 +10,10 @@ exception Empty_tile;
 type t = tile;
 
 let label = (t: t): FormLabel.t => Form.label_of(t.form);
-let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
+let mold = (t: t): Mold.t => {
+  TypingWork.add(1);
+  Form.mold_of(t.form, t.sort);
+};
 let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;
 let arity = (t: t): int => List.length(label(t));
 let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
