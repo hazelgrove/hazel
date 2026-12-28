@@ -939,12 +939,22 @@ let rec is_cut_short = (typ: Typ.t): bool =>
   | _ => false
   };
 
+/* Whether the `=` of a `type` item, its only other delimiter, is missing */
+let lacks_equals = (item: IdTagged.t(_)): bool =>
+  !List.is_empty(item.annotation.incomplete);
+
 /* The type of a `type` item. No delimiter ends it, so `{ type t = (a  b) }`
-   and `{ type t = (:: a.b) }` keep their parens. */
+   and `{ type t = (:: a.b) }` keep their parens. [lacks_equals]: the `=` of a
+   `type` item is still to be typed. After the binder alone, as in
+   `{ type t x:Bool`, parens would read as its parameters. */
 let paren_item_typ =
-    (~parenthesization: Settings.parenthesization, typ: Typ.t) =>
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~lacks_equals: bool,
+      typ: Typ.t,
+    ) =>
   switch (parenthesization) {
-  | Defensive when ends_in_items(typ) || is_cut_short(typ) =>
+  | Defensive when ends_in_items(typ) || !lacks_equals && is_cut_short(typ) =>
     Typ.fresh(Parens(typ))
   | Defensive => paren_last_piece(typ)
   | Structural => typ
@@ -1735,7 +1745,14 @@ and parenthesize_mod_item =
           ~show_ascriptions,
           t,
         )
-        |> (in_hole ? Fn.id : paren_item_typ(~parenthesization)),
+        |> (
+          in_hole
+            ? Fn.id
+            : paren_item_typ(
+                ~parenthesization,
+                ~lacks_equals=lacks_equals(item),
+              )
+        ),
       )
     | MultiHole(xs) =>
       MultiHole(
@@ -1893,7 +1910,10 @@ and parenthesize_pat =
         Precedence.asc,
         t,
       )
-      |> (in_signature ? paren_item_typ(~parenthesization) : Fn.id),
+      |> (
+        in_signature
+          ? paren_item_typ(~parenthesization, ~lacks_equals=false) : Fn.id
+      ),
     )
     |> rewrap;
   | Asc(p, _) => parenthesize_pat(~already_paren, p) // skip ascription if not showing
@@ -2253,7 +2273,7 @@ and parenthesize_sig_item =
   | SigType(tp, t) =>
     let t =
       parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
-      |> paren_item_typ(~parenthesization);
+      |> paren_item_typ(~parenthesization, ~lacks_equals=lacks_equals(item));
     {
       ...item,
       term: (

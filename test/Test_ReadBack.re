@@ -700,43 +700,33 @@ let invalid_input_tests = (
         },
       )
     ),
-    /* The case has_split_piece excuses in print_reads_back. The stray
-       `w` leaves `SInt` outside the ascription's type; the hole joining the
-       item and `SInt` is split so that `x` still binds, and `SInt`, a type,
-       is an item of its own, which the print writes after a `;`, where it
-       reads as the constructor.
-       TODO: read the split-out type back as a type. */
+    /* The stray `w` leaves `SInt` outside the ascription's type; the hole
+       joining the item and `SInt` is split so that `x` still binds, and `SInt`,
+       a type, is an item of its own. The print writes no `;` between two items
+       of one line, so it is split alike when it is read. */
     test_case(
-      "A type split out of a module item reads back as an expression",
+      "A type split out of a module item reads back as that type",
       `Slow,
       () => {
-        /* Both checks require exactly the two module items shown below.
-           Any other term or item list fails the check. */
-        let items = (text: string): list(Mod.term) =>
+        let split = (text: string): bool =>
           switch (Option.value_exn(Typed.read(text)).term) {
-          | Module(items) => List.map(items, ~f=(item: Mod.t) => item.term)
-          | _ => []
+          | Module([
+              { term: ModLet(_), _ },
+              { term: ModExp({ term: MultiHole([Typ(_)]), _ }), _ },
+            ]) =>
+            true
+          | _ => false
           };
         let typed = "{ let x = 9 : w SInt }";
-        check(
-          bool,
-          "the type is an item of its own",
-          true,
-          switch (items(typed)) {
-          | [ModLet(_), ModExp({ term: MultiHole([Typ(_)]), _ })] => true
-          | _ => false
-          },
-        );
         let printed = Option.value_exn(reprint(typed));
-        check(string, "its print", "{ let x = 9:w; SInt }", printed);
+        check(bool, "the type is an item of its own", true, split(typed));
+        check(string, "its print", "{ let x = 9:w  SInt }", printed);
+        check(bool, "the print reads back alike", true, split(printed));
         check(
-          bool,
-          "the print reads back with the type as an expression",
-          true,
-          switch (items(printed)) {
-          | [ModLet(_), ModExp({ term: Constructor("SInt", _), _ })] => true
-          | _ => false
-          },
+          option(string),
+          "the print prints itself",
+          Some(printed),
+          reprint(printed),
         );
       },
     ),
@@ -760,8 +750,8 @@ let invalid_input_tests = (
     ),
     /* Among a module's or a signature's items too, and in a module's name:
        a hole made of an operator is one item, where one of juxtaposed
-       pieces is split into items (`{ let w x }` in a signature), which
-       read back as the pieces. */
+       pieces is split into items (`{ let w x }` in a signature). They print
+       with no `;` that nobody typed, and are split alike when read. */
     test_case(
       "An unknown operator among signature items keeps its token", `Slow, () =>
       List.iter(
@@ -770,7 +760,7 @@ let invalid_input_tests = (
           ("1 : { let a; === b }", "=== b"),
           ("1 : { a; b === c; d }", "a; b === c; d"),
           ("1 : { truetype\n? =\nFloat; let x }", "? = Float"),
-          ("1 : { let w x }", "let w; x"),
+          ("1 : { let w x }", "let w  x"),
         ],
         ~f=check_kept,
       )
@@ -837,8 +827,8 @@ let invalid_input_tests = (
       "A stray hole or invalid token becomes a separate item", `Slow, () =>
       List.iter(
         [
-          ("{ module B = w ? }", "module B = w; ?"),
-          ("{ let x = 1 ^w^ }", "let x = 1; ^w^"),
+          ("{ module B = w ? }", "module B = w  ?"),
+          ("{ let x = 1 ^w^ }", "let x = 1  ^w^"),
         ],
         ~f=check_kept,
       )
@@ -906,12 +896,26 @@ let invalid_input_tests = (
         );
       },
     ),
-    test_case("A list in a type hole reprints as a list of a tuple", `Slow, () =>
-      check(
-        option(string),
-        "reprint",
-        Some("x:(b || [(1, 2)])"),
-        reprint("x:(b || [1, 2])"),
+    test_case("A list in a type hole reprints as it was written", `Slow, () =>
+      List.iter(
+        ["x:(b || [1, 2])", "x:(b || [(1, 2)])"],
+        ~f=text => {
+          check(option(string), "reprint", Some(text), reprint(text));
+          check(
+            bool,
+            "reads back",
+            true,
+            same_print(prints(Option.value_exn(Typed.read(text)))),
+          );
+        },
+      )
+    ),
+    /* Parentheses after a type's name are its parameters. */
+    test_case("A type without its = gets no parentheses", `Quick, () =>
+      List.iter(
+        ["{ type t  x:Bool", "{ type t  1:Bool", "1:{ type t  x:Bool"],
+        ~f=text =>
+        check(option(string), "reprint", Some(text), reprint(text))
       )
     ),
     test_case(
