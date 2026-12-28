@@ -599,6 +599,7 @@ module View = {
           : None
       );
     let steps_inject = a => inject(ResultAction(a));
+    let report = (key, n) => inject(DrawerRows(key, n));
     let syntax = model.editor.editor.syntax;
     let drawer = id =>
       switch (syntax.drawers.steps, model.result.probe_steps) {
@@ -640,7 +641,8 @@ module View = {
         Some(
           Drawer.view(
             ~globals,
-            ~report=n => inject(DrawerRows(Steps(span), n)),
+            ~content=Steps(span),
+            ~report,
             ~cls="steps-drawer",
             node,
           ),
@@ -674,7 +676,8 @@ module View = {
                  id,
                  Drawer.view(
                    ~globals,
-                   ~report=n => inject(DrawerRows(Proofs(group), n)),
+                   ~content=Proofs(group),
+                   ~report,
                    ~cls="proof-drawer",
                    Virtual_dom.Vdom.Node.div(views),
                  ),
