@@ -11,56 +11,40 @@ let ctx = Builtins.ctx_init(Some(Int));
 let whole_check = (~probe_ids, term) =>
   Statics.mk_uncached(~ana=Statics.syn, ~probe_ids, ctx, term);
 
-/* Enter through the text loader. Building the AST directly would
-   miss stack overflows in conversion, completion and item assembly. */
-let long = members => {
-  let lines =
-    List.init(4000, ~f=i => "let x" ++ Int.to_string(i) ++ " = true");
-  let src =
-    members
-      ? "module M = {\n"
-        ++ String.concat(~sep=";\n", lines)
-        ++ "\n} in M.x3999"
-      : String.concat(~sep=" in\n", lines) ++ " in\nx3999";
-  let seg = Option.value_exn(FastParse.of_text(~root=Exp, src));
-  let z =
-    Zipper.unzip(~direction=Left, seg)
-    |> Zipper.remold_regrout(Left, ~root=Exp);
-  let st =
-    CachedStatics.init(
-      ~previous=CachedStatics.empty,
-      ~settings,
-      ~root=Exp,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      z,
-    );
-  let (whole, _) = whole_check(~probe_ids=Id.Map.empty, st.term);
-  check(int, "no errors", 0, List.length(st.error_ids));
-  check(int, "all infos", Id.Map.length(whole), Id.Map.length(st.info_map));
-  check(bool, "all bindings", true, Id.Map.length(st.info_map) >= 12001);
-  let info =
-    Option.value_exn(
-      Statics.Map.lookup_exp(Exp.rep_id(st.term), st.info_map),
-    );
-  check(
-    bool,
-    "body type",
-    true,
-    Typ.fast_equal(info.syn_ty, Typ.temp(Atom(Bool))),
+/* Structural equality on the Node test runner, visiting shared tails
+   only once. Each let has an info containing the whole remaining chain
+   and all its parents. Comparing those independently is quadratic.
+   Compare every slot of each js_of_ocaml block, including its tag, and
+   require exact identity for anything other than a block. */
+let structural_equality =
+  Js_of_ocaml.Js.Unsafe.eval_string(
+    {|((left, right) => {
+          const paired = new WeakMap(), todo = [left, right];
+          while (todo.length) {
+            const b = todo.pop(), a = todo.pop();
+            if (Object.is(a, b)) continue;
+            if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+              return 0;
+            if (paired.get(a) === b) continue;
+            paired.set(a, b);
+            for (let i = 0; i < a.length; ++i) todo.push(a[i], b[i]);
+          }
+          return 1;
+        })|},
+  );
+let same_graph = (a: 'a, b: 'a): bool => {
+  Js_of_ocaml.(
+    Js.Unsafe.fun_call(
+      structural_equality,
+      [|Js.Unsafe.inject(a), Js.Unsafe.inject(b)|],
+    )
   );
 };
 
-/* Polymorphic comparison loses the sign of zero. Test the bits of
-   the input and of the elaboration, which may resolve numeric literals. */
-let signed_zero = term =>
-  FloatLitBits.has_signed_zero(
-    FloatLitBits.of_key(~ana=Statics.syn, ~ctx=Ctx.empty, term),
-  );
-
-let exact_term = (a, b) =>
-  IncrementalCheck.same(a, b)
-  && (!signed_zero(a) || Exp.sexp_of_t(a) == Exp.sexp_of_t(b));
+let exact_term = (a: Exp.t, b: Exp.t) =>
+  same_graph(a, b)
+  || IncrementalCheck.same(a, b)
+  && Exp.sexp_of_t(a) == Exp.sexp_of_t(b);
 
 /* The last semantic parse must still read the pieces under this selection. */
 let reads_current_source = (~root, z, st: CachedStatics.t) => {
@@ -203,7 +187,8 @@ let different_literals = (a, b, ()) => {
     bool,
     "two distinct literal values never compare equal",
     true,
-    !exact_term(e, other)
+    !same_graph(e, other)
+    && !exact_term(e, other)
     && Option.is_some(difference(pair(), pair(), Exp.sexp_of_t, e, other)),
   );
 };
@@ -281,13 +266,15 @@ let compare_walk =
   if (Id.Map.length(whole) != Id.Map.length(current.info_map)) {
     fail("different numbers of infos");
   };
-  /* Only bypass serialization if the complete answer already agrees
-     and there is no signed zero. Pairing a subset loses links between
-     otherwise equal and unequal records. */
-  if (signed_zero(current.term)
-      || signed_zero(elab)
-      || !IncrementalCheck.same(elab, current.elaborated)
-      || !Id.Map.equal(IncrementalCheck.same, whole, current.info_map)) {
+  /* Only bypass serialization if the complete answer already agrees.
+     Pairing a subset loses links between otherwise equal and unequal
+     records. Map insertion order may differ. */
+  let values = (e, infos) => (e, Id.Map.to_alist(infos));
+  if (!
+        same_graph(
+          values(elab, whole),
+          values(current.elaborated, current.info_map),
+        )) {
     compare_contents(~previous, whole, elab, current);
   };
 };
@@ -366,6 +353,68 @@ let analysis = (id, m) =>
 
 let reused = (before: CachedStatics.t, after: CachedStatics.t, id) =>
   phys_equal(analysis(id, before.info_map), analysis(id, after.info_map));
+
+/* Both versions must check all 4,000 bindings and the final use. */
+let many_bindings = (previous, seg) => {
+  let z =
+    Zipper.unzip(~direction=Left, seg)
+    |> Zipper.remold_regrout(Left, ~root=Exp);
+  let st = step(~root=Exp, previous, z);
+  check(int, "no errors", 0, List.length(st.error_ids));
+  check(bool, "all bindings", true, Id.Map.length(st.info_map) >= 12001);
+  let info =
+    Option.value_exn(
+      Statics.Map.lookup_exp(Exp.rep_id(st.term), st.info_map),
+    );
+  check(
+    bool,
+    "body type",
+    true,
+    Typ.fast_equal(info.syn_ty, Typ.temp(Atom(Bool))),
+  );
+  st;
+};
+
+/* Enter through the text loader. Building the AST directly would
+   miss stack overflows in conversion, completion and item assembly. */
+let long = members => {
+  let lines =
+    List.init(4000, ~f=i => "let x" ++ Int.to_string(i) ++ " = true");
+  let src =
+    members
+      ? "module M = {\n"
+        ++ String.concat(~sep=";\n", lines)
+        ++ "\n} in M.x3999"
+      : String.concat(~sep=" in\n", lines) ++ " in\nx3999";
+  let seg = Option.value_exn(FastParse.of_text(~root=Exp, src));
+  let (new_seg, changed) =
+    CorpusUtil.edit_token(
+      ~at=`First,
+      ~keep_id=true,
+      ~needle="true",
+      ~repl="false",
+      seg,
+    );
+  check(bool, "edited", true, changed);
+  let before = many_bindings(CachedStatics.empty, seg);
+  let after = many_bindings(before, new_seg);
+  let (kept, rechecked) =
+    Id.Map.fold(after.info_map, ~init=(0, 0), ~f=(~key, ~data, (k, r)) =>
+      switch ((data: Info.t)) {
+      | InfoExp({ user_term: { term: Atom(Bool(value)), _ }, _ }) =>
+        let same = reused(before, after, key);
+        if (value && same) {
+          (k + 1, r);
+        } else if (!value && !same) {
+          (k, r + 1);
+        } else {
+          fail("expected only the changed binding to be rechecked");
+        };
+      | _ => (k, r)
+      }
+    );
+  check(pair(int, int), "kept, rechecked", (3999, 1), (kept, rechecked));
+};
 
 /* The changed x is checked. Only a type change invalidates f. Neither
    edit invalidates y, whose new context still has to mention both. */
