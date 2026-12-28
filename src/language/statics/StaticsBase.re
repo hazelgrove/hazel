@@ -829,6 +829,23 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
     ) => ty
   };
 
+/* Whether a type is written anywhere in `p`. */
+let has_written_type = (p: Pat.t): bool => {
+  let found = ref(false);
+  let _ =
+    Pat.map_term(
+      ~f_pat=
+        (continue, p) => {
+          if (Pat.equal_cls(Pat.cls_of_term(p.term), Asc)) {
+            found := true;
+          };
+          continue(p);
+        },
+      p,
+    );
+  found^;
+};
+
 /* What a fix's body is checked against and ascribed with: `ana`, refined by
    the outermost types written on the binder, which win where they conflict with it, but
    not where they only say less: that is binder_typ, above.
@@ -870,21 +887,6 @@ let rec refined_by_binder =
       )
     | Unlabeled(_) => false
     };
-  let has_written_type = p => {
-    let found = ref(false);
-    let _ =
-      Pat.map_term(
-        ~f_pat=
-          (continue, p) => {
-            if (Pat.equal_cls(Pat.cls_of_term(p.term), Asc)) {
-              found := true;
-            };
-            continue(p);
-          },
-        p,
-      );
-    found^;
-  };
   /* `ty`, an entry of a tuple type, refined by the binder's entry there. Only
      a name that is not marked says what the label is: any other label is left
      out, though ty may be open and so would take it. Where it is only a guess
@@ -1037,72 +1039,6 @@ let rec refined_by_binder =
     | None => ana
     }
   };
-};
-
-/* The whole already accounts for the outermost written types. Add the
-   types inside them, following the parts Pat.without_types strips when a
-   recursive call takes its value from the fixpoint. A ? can hide a conflict
-   with a type further out, so the inner type wins even if unmarked. */
-let names_typ =
-    (ctx: Ctx.t, m: Map.t, whole: Typ.t, p: Pat.t): (Pat.t, Typ.t) => {
-  let rec go = (~inside, ty: Typ.t, p: Pat.t) => {
-    let (term, rewrap) = Pat.unwrap(p);
-    let under = (wrap: Pat.t => Pat.term, (inner, ty)) => (
-      rewrap(wrap(inner)),
-      ty,
-    );
-    switch (term) {
-    | Parens(inner) => under(p => Parens(p), go(~inside, ty, inner))
-    | Projector(data, inner) =>
-      under(p => Projector(data, p), go(~inside, ty, inner))
-    | Asc(inner, written) =>
-      under(
-        p => Asc(p, written),
-        switch (Map.lookup_pat(Pat.rep_id(p), m)) {
-        | None => go(~inside, ty, inner)
-        | Some({ syn_ty, _ }) =>
-          let ty = inside ? refined_where_consistent(ctx, ty, syn_ty) : ty;
-          go(~inside=true, ty, inner);
-        },
-      )
-    | Tuple(ps) =>
-      let head = MatchedTyp.head(ctx, ty);
-      switch (head.term) {
-      /* Let the binder supply the missing tuple shape, including its labels
-         and outermost entry types. Only types inside those remain to add. */
-      | Unknown(_) when inside =>
-        go(~inside=false, refined_by_binder(ctx, m, ty, p), p)
-      | Prod(tys) when List.length(tys) == List.length(ps) =>
-        /* Behind a ?, the binder can still be in its written order. Put
-           the unpacking pattern in the same order as the body too: a
-           partly labeled value cannot be reordered by name at run time. */
-        let (ps, entries) =
-          refine_entries(
-            ~entry=TupleEntry.term_claim,
-            tys,
-            ps,
-            ~f=(entry, p) => {
-              let (inner, ty) =
-                go(~inside, TupleEntry.value(entry), TupleEntry.value(p));
-              (
-                TupleEntry.map(_ => inner, p),
-                TupleEntry.map(_ => ty, entry),
-              );
-            },
-          )
-          |> List.unzip;
-        let refined = Prod(entries) |> Typ.temp;
-        (rewrap(Tuple(ps)), Typ.fast_equal(head, refined) ? ty : refined);
-      /* A type of another form or size than the tuple has no place for what is
-         written inside. The binder is marked for it. */
-      | _ => (p, ty)
-      };
-    /* Pat.without_types strips no type inside any other form: one that is
-       written there stays on the binder. */
-    | _ => (p, ty)
-    };
-  };
-  go(~inside=false, whole, p);
 };
 
 /* An expression's elab syn type refined by what its parent expects. */
@@ -1427,24 +1363,28 @@ let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
 let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
   casts_to(ctx, p, ty) ? p : ascribe_pat(ctx, p, ty);
 
-/* A fixpoint types itself from its binder. Cast its body to the same type
-   so unrolling preserves it. A let then casts to the whole by its pattern,
-   and a fix uses the returned type to cast back to the whole. Return the
-   aligned pattern for the let before adding the fixpoint's own cast. */
-let fixpoint =
-    (
-      ctx: Ctx.t,
-      m: Map.t,
-      ~whole: Typ.t,
-      p: Pat.t,
-      def: Exp.t,
-      def_ty: Typ.t,
-      env,
+/* `p` for a value of type `ty`: without the types on it, or on the entries of
+   its tuples, that the value has already. A cast to them would do nothing, but
+   be done at every recursive call. */
+let rec without_idle_types = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): Pat.t => {
+  let go = without_idle_types(ctx);
+  let (term, rewrap) = Pat.unwrap(p);
+  switch (term, MatchedTyp.head(ctx, ty).term) {
+  | (Asc(p, written), _) =>
+    let p = go(written, p);
+    is_same_typ(ctx, written, ty) ? p : Asc(p, written) |> rewrap;
+  | (Parens(p), _) => Parens(go(ty, p)) |> rewrap
+  | (Projector(data, p), _) => Projector(data, go(ty, p)) |> rewrap
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    Tuple(
+      List.map2_exn(ps, tys, ~f=(p, ty) =>
+        TupleEntry.map(go(TupleEntry.value(ty)), p)
+      ),
     )
-    : (Pat.t, Exp.term, Typ.t) => {
-  let (p, ty) = names_typ(ctx, m, whole, p);
-  let body = ascribe(ctx, Some(ty), def, def_ty);
-  (p, FixF(cast_param(ctx, p, ty), body, env), ty);
+    |> rewrap
+  /* A type on a part of anything else stays there. */
+  | _ => p
+  };
 };
 
 /* The element type of a list as its term has it, or None where the user wrote
@@ -1483,6 +1423,112 @@ let add_cast =
   let after = ascribe(before);
   phys_equal(after, before) ? casts : [after, ...casts];
 };
+
+/* `fix (p : whole) -> def`, for a recursive `let` and for a `fix`. The names in
+   p are what a `let` of p gives them where the fixpoint is what it binds: their
+   types are those that p writes, and `whole` is only the type of the whole. */
+let fixpoint =
+    (ctx: Ctx.t, ~whole: Typ.t, p: Pat.t, def: Exp.t, def_ty: Typ.t, env)
+    : (Pat.t, Exp.term) => {
+  let p =
+    switch (Pat.unwrap(p)) {
+    | (Asc(inner, written), rewrap) when is_same_typ(ctx, written, whole) =>
+      Asc(without_idle_types(ctx, written, inner), written) |> rewrap
+    | _ =>
+      Typ.is_syn_switch(whole) && !has_written_type(p)
+        ? p : ascribe_pat(ctx, without_idle_types(ctx, whole, p), whole)
+    };
+  (p, FixF(p, ascribe(ctx, Some(whole), def, def_ty), env));
+};
+
+/* The types that `p` casts a value of type `ty` to, on its way to the names, one
+   after the other. A tuple's entries take each step together, and one that has
+   no more types stays at its last. */
+let rec casts_of = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): list(Typ.t) =>
+  switch (p.term) {
+  | Asc(p, written) => [written, ...casts_of(ctx, written, p)]
+  | Parens(p)
+  | Projector(_, p) => casts_of(ctx, ty, p)
+  | Tuple(ps) =>
+    let steps = tys => {
+      let each =
+        List.map2_exn(ps, tys, ~f=(p, ty) =>
+          [ty, ...casts_of(ctx, ty, TupleEntry.value(p))]
+        );
+      let most =
+        List.fold(each, ~init=1, ~f=(n, tys) => max(n, List.length(tys)));
+      List.init(most - 1, ~f=i =>
+        Prod(
+          TupleEntry.with_values(
+            ps,
+            List.map(each, ~f=tys =>
+              List.nth_exn(tys, min(i + 1, List.length(tys) - 1))
+            ),
+          ),
+        )
+        |> Typ.temp
+      );
+    };
+    switch (MatchedTyp.head(ctx, ty).term) {
+    | Prod(tys) when List.length(tys) == List.length(ps) =>
+      steps(List.map(tys, ~f=TupleEntry.value))
+    | Unknown(_) => steps(List.map(ps, ~f=_ => ty))
+    /* It does not match, whatever is written in it. */
+    | _ => []
+    };
+  /* A type on a part of anything else is not one of the whole's. */
+  | _ => []
+  };
+
+/* Whether two types of a tuple have the same labels in the same places, as far
+   as both say how many entries there are. */
+let rec have_same_labels = (ctx: Ctx.t, ty1: Typ.t, ty2: Typ.t): bool =>
+  switch (MatchedTyp.head(ctx, ty1).term, MatchedTyp.head(ctx, ty2).term) {
+  | (Prod(tys1), Prod(tys2)) =>
+    List.equal(
+      (ty1, ty2) =>
+        Option.equal(
+          String.equal,
+          TupleEntry.known_label_name(ty1),
+          TupleEntry.known_label_name(ty2),
+        )
+        && have_same_labels(
+             ctx,
+             TupleEntry.value(ty1),
+             TupleEntry.value(ty2),
+           ),
+      tys1,
+      tys2,
+    )
+  /* Only the tuples that a binder takes apart count. Labels inside any other
+     type are left to the casts, as in a `let`. */
+  | _ => true
+  };
+
+/* The casts around a `fix`, for what is outside of it: as the names in it, its
+   value has all the types that its binder `p`, from `fixpoint`, writes. So it
+   goes through them, and back to that of the whole. A tuple would not come back
+   from a type with other labels, so then it only has that of the whole. */
+let casts_around_fix = (ctx: Ctx.t, p: Pat.t, fix: Exp.t): list(Exp.t) =>
+  switch (p.term) {
+  | Asc(p, whole) =>
+    let tys = casts_of(ctx, whole, p);
+    let all = [whole, ...tys];
+    let come_back =
+      List.for_all(all, ~f=ty1 =>
+        List.for_all(all, ~f=have_same_labels(ctx, ty1))
+      );
+    if (List.is_empty(tys) || !come_back) {
+      [];
+    } else {
+      List.fold(tys @ [whole], ~init=([], whole), ~f=((casts, from), ty) =>
+        (add_cast(cast_unless_equal(ctx, ty, _, from), fix, casts), ty)
+      )
+      |> fst;
+    };
+  /* It has no types. */
+  | _ => []
+  };
 
 /* Whether an ascription with id `id`, of a term with id `inner`, was inserted
    by elaboration. */

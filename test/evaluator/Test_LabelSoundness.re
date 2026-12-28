@@ -1996,12 +1996,33 @@ let errors_beside_labels = (map: Statics.Map.t): list(string) => {
   let is_tuple = ty =>
     switch (Typ.strip_wrappers(ty).term) {
     | Prod(_) => true
-    | _ => false
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_, _)
+    | Sum(_)
+    | Deferral
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => false
     };
   let is_beside_labels =
     fun
     | Mark.ExpectationMismatch({ ana, syn, _ }) =>
       !(is_tuple(ana) && is_tuple(syn))
+    /* Every other error is meant, also one of a kind that is still to come: a
+       repeated label must bring no error but those left out here. */
     | _ => true;
   Id.Map.data(map)
   |> List.concat_map(~f=(info: Info.t) =>

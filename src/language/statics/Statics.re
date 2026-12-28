@@ -2493,6 +2493,7 @@ and uexp_to_info_map_core =
           l,
           m,
         );
+      let as_written = args;
       /* The arguments with their labels elaborated */
       let ((label_co_ctxs, m), args) =
         List.fold_map(taken, ~init=([], m), ~f=((co_ctxs, m), arg) =>
@@ -2539,6 +2540,7 @@ and uexp_to_info_map_core =
                let add = add;
              }),
             m,
+            ~as_written,
             args,
           )
         | None =>
@@ -3209,7 +3211,7 @@ and uexp_to_info_map_core =
             in_program(Exp.add_name(Pat.is_var(p)), def_elab, m);
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
-          let (p_elab, fixf) = {
+          let fixf = {
             let def_elab =
               def_elab
               |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.is_var(p)));
@@ -3224,17 +3226,16 @@ and uexp_to_info_map_core =
             let fun_id = Exp.rep_id(def_elab);
             let def_elab =
               IdTagged.fresh_deterministic(fun_id, def_elab.term);
-            let (p_elab, fixf, _) =
+            let (_, fixf) =
               fixpoint(
                 ctx,
-                m,
                 ~whole=binder_typ(ctx, m, ty_p_ana, p_elab),
                 p_elab,
                 def_elab,
                 def.elab_syn_ty,
                 None,
               );
-            (p_elab, IdTagged.mk_internal([fun_id], fixf));
+            IdTagged.mk_internal([fun_id], fixf);
           };
           /* The fixpoint binds the names that the function uses recursively. A
              probe at this id samples where they are not bound yet. So they go
@@ -3388,25 +3389,11 @@ and uexp_to_info_map_core =
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      /* As in a recursive let, whose pattern then casts the fixpoint to the
-         outermost types. Here the whole is cast to what the body was checked
-         against, if another type inside that says something else. Where that
-         does not fit ana, the binder is marked for it, and the fix only
-         settles on ana. */
-      let (_, fixf, fix_ty) =
-        fixpoint(
-          ctx,
-          m_pat,
-          ~whole=body_ana,
-          p_elab,
-          e_elab,
-          e'.elab_syn_ty,
-          env,
-        );
+      let (p_fix, fixf) =
+        fixpoint(ctx, ~whole=body_ana, p_elab, e_elab, e'.elab_syn_ty, env);
       add(
         ~elab_term=fixf |> rewrap,
-        ~casts=
-          d => add_cast(ascribe(ctx, Some(body_ana), _, fix_ty), d, []),
+        ~casts=casts_around_fix(ctx, p_fix),
         ~elab_syn_ty=body_ana,
         ~syn_ty=p'.syn_ty,
         ~mark_mismatch=false,
