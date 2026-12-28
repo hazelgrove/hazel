@@ -1643,6 +1643,11 @@ let needed_parentheses =
           )
         ),
     [
+      /* A literal that would read as a term after the operator. */
+      "1 : !: (^lit)",
+      ": Bool === (\"s\")",
+      "{ type T = A === (1) }",
+      "x : A === (false)",
       /* A `;` would start another item. */
       "{ type t = (poly t -> a ; b) ; x }",
       "{ let x = 1 : (a -> poly t -> b ; c) ; x }",
@@ -1842,7 +1847,6 @@ let known_to_fail =
         "no type in a type, a module's item",
         ": { let x = 1 ; module M = (c ; d) ; x }",
       ),
-      ("no type in a type, a stray operator", "1 : !: (^lit)"),
       (
         "no type in a type, an unfinished program",
         "use Float | ( + A( a = poly u -> a ) + a ) @ ( a = rec u -> Nat in 2 ( a =",

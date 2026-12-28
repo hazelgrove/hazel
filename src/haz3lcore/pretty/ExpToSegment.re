@@ -1193,7 +1193,16 @@ let paren_juxtaposed =
   let operand = (i, piece: Any.t) => {
     let edges = sides(piece);
     let open_at = edges.open_at;
+    /* In a type hole, an operand such as the 1 of `A === (1)`
+       would be a term if the parentheses came off. */
+    let loses_sort =
+      switch (piece) {
+      | Typ({ term: Unknown(Hole(Invalid(token))), _ }) =>
+        Sort.equal(sort, Typ) && after_operator(i) && token_ends_type(token)
+      | _ => false
+      };
     !(Sort.equal(sort, Exp) && ends_at_plus(piece))
+    && !loses_sort
     && (!after_operator(i) || reads_bare(Right, open_at(Left)))
     && (i == last || reads_bare(Left, open_at(Right)))
       ? (piece, edges) : (enclose(piece), closed);
