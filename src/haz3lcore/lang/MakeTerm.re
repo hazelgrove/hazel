@@ -3693,14 +3693,33 @@ module Incr = {
   /* Each level matches by anchor and contributes only the bindings
      of changed or vanished parts to the program maps. */
   let changes = (~prev, ~map, ~discard, ~reuse, ~read) => {
-    let prev_tbl = Stdlib.Hashtbl.create(List.length(prev) + 1);
-    List.iter(prev, ~f=((k, e)) => Stdlib.Hashtbl.replace(prev_tbl, k, e));
+    /* A key edit usually leaves the anchors in order. On the
+       first insertion or reorder index just the unmatched tail.
+       An unmatched entry still has to be discarded on deletion. */
+    let tail = ref(prev);
+    let remaining =
+      lazy({
+        let tbl = Stdlib.Hashtbl.create(List.length(tail^) + 1);
+        List.iter(tail^, ~f=((k, e)) => Stdlib.Hashtbl.replace(tbl, k, e));
+        tail := [];
+        tbl;
+      });
+    let take = key =>
+      switch (tail^) {
+      | [(k, e), ...tl] when Id.equal(k, key) =>
+        tail := tl;
+        Some(e);
+      | _ =>
+        let tbl = Lazy.force(remaining);
+        let e = Stdlib.Hashtbl.find_opt(tbl, key);
+        Stdlib.Hashtbl.remove(tbl, key);
+        e;
+      };
     let gone = ref([]);
     let come = ref([]);
     let entries =
       map((k, (key, ps)) => {
-        let p = Stdlib.Hashtbl.find_opt(prev_tbl, key);
-        Stdlib.Hashtbl.remove(prev_tbl, key);
+        let p = take(key);
         switch (p) {
         | Some(e) when reuse(k, key, e, ps) => (key, e)
         | Some(_)
@@ -3712,7 +3731,11 @@ module Incr = {
         };
       });
     let vanished =
-      Stdlib.Hashtbl.fold((_, e, gone) => discard(e) @ gone, prev_tbl, []);
+      Stdlib.Hashtbl.fold(
+        (_, e, gone) => discard(e) @ gone,
+        Lazy.force(remaining),
+        [],
+      );
     (
       entries,
       {
@@ -4135,12 +4158,32 @@ module Incr = {
     let member = Sort.equal(root, Sort.Mod);
     let skel = reskel(~sort=root, ~prev=prev_skel, seg);
     let (entries, d) = parse_level(~skel, ~member, ~masks, ~prev, lv);
-    /* When one definition owns most of a map, add the other bindings
-       to its tree. On the next edit the two trees still share most of
-       their branches. The difference skips those and keeps just the
-       other bindings. Values play no role in removal. */
-    let drop = (m, keys) =>
-      if (Id.Map.length(keys) * 2 > Id.Map.length(m)) {
+    /* Combine incoming bindings first so keys overwritten by `come`
+       (e.g. a rebuilt enclosing frame) are not removed from `m` only to
+       be re-inserted immediately. When one definition owns most of a map,
+       keep the symmetric-diff tree-sharing fast path. */
+    let add = (m, kvs) =>
+      Id.Map.merge_skewed(m, kvs, ~combine=(~key as _, _, data) => data);
+    let (come_map, come_td, come_proj) =
+      List.fold_left(
+        ~f=
+          ((m_map, m_td, m_proj), e) => {
+            terms_added := terms_added^ + Id.Map.length(e.f_map);
+            (
+              add(m_map, e.f_map),
+              add(m_td, e.f_td),
+              add(m_proj, e.f_proj),
+            );
+          },
+        ~init=(Id.Map.empty, Id.Map.empty, Id.Map.empty),
+        /* Entries precede their descendants in the delta. Install the
+           frame last so grafted terms replace the stand-ins under a fun. */
+        List.rev(d.come),
+      );
+    let drop_except = (m, keys, come) =>
+      if (Id.Map.is_empty(keys) || Id.Map.is_empty(m)) {
+        m;
+      } else if (Id.Map.length(keys) * 2 > Id.Map.length(m)) {
         Id.Map.fold_symmetric_diff(
           m,
           keys,
@@ -4154,41 +4197,46 @@ module Incr = {
               | `Unequal(_) => rest
               },
         );
-      } else {
+      } else if (Id.Map.is_empty(come)) {
         Id.Map.fold(keys, ~init=m, ~f=(~key as id, ~data as _, m) =>
           Id.Map.remove(m, id)
         );
+      } else if (Id.Map.length(keys) * 4 < Id.Map.length(come)) {
+        Id.Map.fold(keys, ~init=m, ~f=(~key as id, ~data as _, m) =>
+          Id.Map.mem(come, id) ? m : Id.Map.remove(m, id)
+        );
+      } else {
+        Id.Map.fold_symmetric_diff(
+          keys,
+          come,
+          ~data_equal=(_, _) => true,
+          ~init=m,
+          ~f=
+            (m, (key, diff)) =>
+              switch (diff) {
+              | `Left(_) => Id.Map.remove(m, key)
+              | `Right(_)
+              | `Unequal(_) => m
+              },
+        );
       };
-    let add = (m, kvs) =>
-      Id.Map.merge_skewed(m, kvs, ~combine=(~key as _, _, data) => data);
     let (m_map, m_td, m_proj) =
       List.fold_left(
         ~f=
           ((m_map, m_td, m_proj), e) =>
             (
-              drop(m_map, e.f_map),
-              drop(m_td, e.f_td),
-              drop(m_proj, e.f_proj),
+              drop_except(m_map, e.f_map, come_map),
+              drop_except(m_td, e.f_td, come_td),
+              drop_except(m_proj, e.f_proj, come_proj),
             ),
         ~init=(m_map0, m_td0, m_proj0),
         d.gone,
       );
-    let (m_map, m_td, m_proj) =
-      List.fold_left(
-        ~f=
-          ((m_map, m_td, m_proj), e) => {
-            terms_added := terms_added^ + Id.Map.length(e.f_map);
-            (
-              add(m_map, e.f_map),
-              add(m_td, e.f_td),
-              add(m_proj, e.f_proj),
-            );
-          },
-        ~init=(m_map, m_td, m_proj),
-        /* Entries precede their descendants in the delta. Install the
-           frame last so grafted terms replace the stand-ins under a fun. */
-        List.rev(d.come),
-      );
+    let (m_map, m_td, m_proj) = (
+      add(m_map, come_map),
+      add(m_td, come_td),
+      add(m_proj, come_proj),
+    );
     let next = {
       root,
       entries,
