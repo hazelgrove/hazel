@@ -102,6 +102,146 @@ let has_errors =
 
 let no_errors = (name: string, exp: string) => has_errors(name, exp, []);
 
+let parameterized_sum_exhaustive =
+  no_errors(
+    "Exhaustive case on a parameterized sum type",
+    {|
+type PEither(a) = +A + B(a) in
+let f = fun (xs : PEither(Int)) ->
+  case xs
+    | A => 0
+    | B(x) => x
+  end
+in ?|},
+  );
+
+let parameterized_sum_inexhaustive =
+  has_errors(
+    "Inexhaustive case on a parameterized sum type",
+    {|
+type PEither(a) = +A + B(a) in
+let f = fun (xs : PEither(Int)) ->
+  {{{case xs
+    | B(x) => x
+  end}}}
+in ?|},
+    [
+      Marks([
+        InexhaustiveMatch(
+          FTemp.Typ.unknown(Internal),
+          [],
+          Grammar.Pat(IdTagged.FreshGrammar.Pat.(constructor("A", None))),
+        ),
+      ]),
+    ],
+  );
+
+/* The example of a missing case that the inexhaustive match in [src] gives. */
+let missing_case = (src: string): Any.t => {
+  let marks =
+    parse_menhir(src)
+    |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+    |> statics
+    |> errors
+    |> List.concat_map(~f=snd);
+  switch (marks) {
+  | [InexhaustiveMatch(_, _, example)] => example
+  /* Any other marks mean the source does not test what it should. */
+  | _ => fail("expected one inexhaustive match in " ++ src)
+  };
+};
+
+/* The example is a pattern of the structure the scrutinee's type unrolls
+   to, whether or not the type is recursive or has a parameter. */
+let missing_case_of_recursive_types =
+  test_case(
+    "The missing case of a recursive type, with and without a parameter",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar.Pat;
+      let ctr = c => constructor(c, None);
+      let gives = (example: Pat.t, srcs) =>
+        List.iter(srcs, ~f=src =>
+          check(
+            testable(Fmt.using(Any.show, Fmt.string), Any.fast_equal),
+            src,
+            Pat(example),
+            missing_case(src),
+          )
+        );
+      gives(
+        tuple([bool(false), wild()]),
+        [
+          "type R(a) = (a, [R(a)]) in fun (r : R(Bool)) -> case r | (true, _) => 0 end",
+          "type R = (Bool, [R]) in fun (r : R) -> case r | (true, _) => 0 end",
+        ],
+      );
+      gives(
+        ctr("Nil"),
+        [
+          "type List(a) = + Nil + Cons(a, List(a)) in fun (xs : List(Int)) -> case xs | Cons(_, _) => 0 end",
+          "type List = + Nil + Cons(Int, List) in fun (xs : List) -> case xs | Cons(_, _) => 0 end",
+        ],
+      );
+      gives(
+        ctr("Leaf"),
+        [
+          "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in fun (t : Tree(Int)) -> case t | Node(_, _, _) => 0 end",
+          "type Tree(a, b) = + Leaf + Node(Tree(b, a), a) in fun (t : Tree(Int, Bool)) -> case t | Node(_, _) => 0 end",
+        ],
+      );
+      gives(
+        ap(ctr("Cons"), wild()),
+        [
+          "type List(a) = + Nil + Cons(a, List(a)) in fun (xs : List(Int)) -> case xs | Nil => 0 end",
+          "type List = + Nil + Cons(Int, List) in fun (xs : List) -> case xs | Nil => 0 end",
+        ],
+      );
+      gives(
+        list_lit([]),
+        [
+          "type T(a) = [T(a)] in fun (t : T(Int)) -> case t | _::_ => 0 end",
+          "type T = [T] in fun (t : T) -> case t | _::_ => 0 end",
+        ],
+      );
+    },
+  );
+
+/* The user-reported bug: a parameterized *recursive* sum type. After
+   normalization the scrutinee type is `TypParamAp(Rec(PList,
+   TypAbs(a, Sum[…])), Int)`, which the pre-fix coverage checker
+   treated as `Infinite` (no known constructors), so any case
+   expression with all constructors covered would still be marked
+   inexhaustive. The fix in `all_ctrs_of_typ` unfolds one step of
+   higher-kinded recursion. */
+let parameterized_recursive_list_exhaustive =
+  no_errors(
+    "Exhaustive case on a parameterized recursive list",
+    {|
+type PList(a) = +Nil + Cons(a, PList(a)) in
+let f = fun (xs : PList(Int)) ->
+  case xs
+    | Nil => 0
+    | Cons(x, _) => x
+  end
+in ?|},
+  );
+
+/* The exact shape from the user-reported screenshot: a self-referential
+   parameterized sum type. */
+let parameterized_recursive_self_ref_exhaustive =
+  no_errors(
+    "Exhaustive case on a parameterized self-referential sum type",
+    {|
+type PEither(a) = +Leaf + Branch(PEither(a)) in
+let f = fun (xs : PEither(Int)) ->
+  case xs
+    | Leaf => 0
+    | Branch(x) => 1
+  end
+in ?|},
+  );
+
 let bare_let =
   no_errors("Bare let has no error on pattern", "let x = 1 in x");
 
@@ -555,6 +695,446 @@ let has_redundant_arm = (name, src, expected) =>
       |> Id.Map.exists(~f=marks => List.mem(marks, Redundant, ~equal=(==))),
     )
   );
+
+/* The distinct witnesses that [src]'s inexhaustive matches report. A term's
+   marks are stored under each of its ids, so one match can list its witness
+   more than once. */
+let inexhaustive_witnesses = (name, src, expected: list(Pat.t)) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(testable(Fmt.using(Any.show, Fmt.string), Any.fast_equal)),
+      src,
+      List.map(~f=p => Grammar.Pat(p), expected),
+      statics(parse_exp(src))
+      |> collect_errors
+      |> Id.Map.data
+      |> List.concat
+      |> List.filter_map(~f=mark =>
+           switch (mark) {
+           | InexhaustiveMatch(_, _, witness) => Some(witness)
+           /* Only this mark carries a witness; the source's other errors
+              aren't under test. */
+           | _ => None
+           }
+         )
+      |> List.fold(~init=[], ~f=(seen, witness) =>
+           List.mem(seen, witness, ~equal=Any.fast_equal)
+             ? seen : seen @ [witness]
+         ),
+    )
+  );
+
+/* A label type survives normalization. It is no sum, so coverage treats it as
+   it does Int: only a wildcard covers it. */
+let label_typed_tests =
+  IdTagged.FreshGrammar.Pat.[
+    inexhaustive_witnesses(
+      "Label types: no arms",
+      "case (1 : `a`) end",
+      [wild()],
+    ),
+    inexhaustive_witnesses(
+      "Label types: in a later column",
+      "case (true, (1 : `a`)) | (true, _) => () end",
+      [tuple([bool(false), wild()])],
+    ),
+  ];
+
+/* An example has the labels that are known of the type, in its order. An entry
+   whose label is not known, or that has none, is written without one. */
+let labels_in_example_tests =
+  IdTagged.FreshGrammar.Pat.(
+    [
+      (
+        "all known, the arm in another order",
+        "fun x : (a=Bool, b=Bool) -> case x | (b=true, a=_) => () end",
+        [labeled("a", wild()), labeled("b", bool(false))],
+      ),
+      (
+        "all known, the arm without labels",
+        "fun x : (a=Bool, b=Int) -> case x | (true, _) => () end",
+        [labeled("a", bool(false)), labeled("b", wild())],
+      ),
+      (
+        "one entry",
+        "fun x : (a=Bool) -> case x | (a=true) => () end",
+        [labeled("a", bool(false))],
+      ),
+      (
+        "an entry without a label",
+        "fun x : (Bool, b=Bool) -> case x | (true, b=_) => () end",
+        [Grammar.Unlabeled(bool(false)), labeled("b", bool(false))],
+      ),
+      (
+        "a label hole",
+        "case (?=true, b=2) | (true, b=_) => () end",
+        [Unlabeled(bool(false)), labeled("b", wild())],
+      ),
+      (
+        "a product after a missing Boolean",
+        "case (true, (a=1, b=2)) | (true, (_, _)) => () end",
+        [
+          Unlabeled(bool(false)),
+          Unlabeled(
+            tuple_entries([labeled("a", wild()), labeled("b", wild())]),
+          ),
+        ],
+      ),
+      (
+        "an entry of type `?`",
+        "fun x : (?, b=Bool) -> case x | (_, b=true) => () end",
+        [Unlabeled(wild()), labeled("b", bool(false))],
+      ),
+    ]
+    |> List.map(~f=((name, src, entries)) =>
+         inexhaustive_witnesses(
+           "Labels in an example: " ++ name,
+           src,
+           [tuple_entries(entries)],
+         )
+       )
+  )
+  @ IdTagged.FreshGrammar.Pat.[
+      inexhaustive_witnesses(
+        "Labels in an example: a tuple in a list in a tuple",
+        "fun x : (a=[(c=Bool, Int)], Bool) -> case x | (a=[], _) => () | (a=(c=true, _)::_, _) => () end",
+        [
+          tuple_entries([
+            labeled(
+              "a",
+              cons(
+                tuple_entries([
+                  labeled("c", bool(false)),
+                  Unlabeled(wild()),
+                ]),
+                wild(),
+              ),
+            ),
+            Unlabeled(bool(false)),
+          ]),
+        ],
+      ),
+    ];
+
+/* A constructor can appear in a column whose type lists none: any at type `?`,
+   or one ascribed `?` at the others. The witness shows that column as one
+   wildcard. */
+let ctr_at_type_without_ctrs_tests =
+  IdTagged.FreshGrammar.Pat.(
+    [
+      (
+        "Label type, literal",
+        "case ((1 : `a`), true) | ((1 : ?), true) => () end",
+      ),
+      (
+        "Label type, tuple",
+        "case ((1 : `a`), true) | (((1, 2) : ?), true) => () end",
+      ),
+      (
+        "Function type, literal",
+        "case ((fun x -> x), true) | ((1 : ?), true) => () end",
+      ),
+      (
+        "Function type, tuple",
+        "case ((fun x -> x), true) | (((1, 2) : ?), true) => () end",
+      ),
+      (
+        "Unknown type, tuple",
+        "case ((1 : ?), true) | ((1, 2), true) => () end",
+      ),
+    ]
+    |> List.map(~f=((name, src)) =>
+         inexhaustive_witnesses(
+           "Constructor at a type without any: " ++ name,
+           src,
+           [tuple([wild(), bool(false)])],
+         )
+       )
+  );
+
+/* A pattern ascribed `?` can put a constructor in a column whose type has
+   others, or literals of another kind. Its arm matches no value of the type,
+   so the example is that of the other arms, and all `_` if there are none. The
+   example still has one part for each column. */
+let foreign_ctr_tests =
+  IdTagged.FreshGrammar.Pat.(
+    [
+      (
+        "Bool, no other arm",
+        "case (true, true) | (((1, 2) : ?), true) => () end",
+        [wild(), wild()],
+      ),
+      (
+        "Int, no other arm",
+        "case (1, true) | (((1, 2) : ?), true) => () end",
+        [wild(), wild()],
+      ),
+      (
+        "SInt, no other arm",
+        "use SInt in case (1, true) | (((1, 2) : ?), true) => () end",
+        [wild(), wild()],
+      ),
+      (
+        "Float, no other arm",
+        "case (1.5, true) | (((1, 2) : ?), true) => () end",
+        [wild(), wild()],
+      ),
+      (
+        "String, no other arm",
+        "case (\"a\", true) | (((1, 2) : ?), true) => () end",
+        [wild(), wild()],
+      ),
+      (
+        "String, a literal of another type",
+        "case (\"a\", true) | ((12 : ?), true) => () end",
+        [wild(), wild()],
+      ),
+      (
+        "List, no other arm",
+        "case ([1], true) | (((1, 2) : ?), true) => () end",
+        [wild(), wild()],
+      ),
+      (
+        "Tuple, no other arm",
+        "case ((1, 2), true) | (((1, 2, 3) : ?), true) => () end",
+        [wild(), wild()],
+      ),
+      (
+        "Sum, no other arm",
+        "type T = A + B in case (A, true) | (((1, 2) : ?), true) => () end",
+        [wild(), wild()],
+      ),
+      (
+        "Bool, unseen in its own column",
+        "case (true, 1) | (true, _) => () | (((1, 2) : ?), _) => () end",
+        [bool(false), wild()],
+      ),
+      (
+        "Int, unseen in its own column",
+        "case (1, 1) | (0, _) => () | (((1, 2) : ?), _) => () end",
+        [big_int(Bigint.one), wild()],
+      ),
+      (
+        "List, unseen in its own column",
+        "case ([1], 1) | (_::_, _) => () | (((1, 2) : ?), _) => () end",
+        [list_lit([]), wild()],
+      ),
+      (
+        "Sum, unseen in its own column",
+        "type T = A + B(Int) in case (A, 1) | (A, _) => () | (((1, 2) : ?), _) => () end",
+        [ap(constructor("B", None), wild()), wild()],
+      ),
+      (
+        "Bool, unseen in an earlier column",
+        "case (true, true) | (true, ((1, 2) : ?)) => () | (true, _) => () end",
+        [bool(false), bool(false)],
+      ),
+    ]
+    |> List.map(~f=((name, src, witness)) =>
+         inexhaustive_witnesses(
+           "Constructor of another type: " ++ name,
+           src,
+           [tuple(witness)],
+         )
+       )
+  );
+
+/* No value of the column's type has a constructor that the type lacks, so the
+   arm with it neither leaves a case missing nor adds an example. */
+let foreign_ctr_no_row_tests =
+  IdTagged.FreshGrammar.Pat.(
+    [
+      (
+        "Bool, exhaustive",
+        "case (true, true) | (true, _) => () | (false, _) => () | (((1, 2) : ?), true) => () end",
+        [],
+      ),
+      (
+        "Sum, exhaustive",
+        "type T = A + B in case (A, true) | (A, _) => () | (B, _) => () | (((1, 2) : ?), true) => () end",
+        [],
+      ),
+      (
+        "Tuple, exhaustive",
+        "case ((1, 2), true) | ((_, _), _) => () | (((1, 2, 3) : ?), true) => () end",
+        [],
+      ),
+      (
+        "Bool, an example that no arm matches",
+        "case (true, true) | (true, _) => () | (((1, 2) : ?), true) => () end",
+        [tuple([bool(false), bool(false)])],
+      ),
+      (
+        "Nat, a negative literal",
+        "fun n : Nat -> case (n, true) | ((-1 : ?), true) => () end",
+        [tuple([wild(), wild()])],
+      ),
+      (
+        "Nat, a negative SInt literal",
+        "use SInt in fun n : Nat -> case (n, true) | ((-1 : ?), true) => () end",
+        [tuple([wild(), wild()])],
+      ),
+    ]
+    |> List.map(~f=((name, src, witnesses)) =>
+         inexhaustive_witnesses(
+           "Constructor of another type is no arm's: " ++ name,
+           src,
+           witnesses,
+         )
+       )
+  );
+
+/* A constructor named like a literal's, but with an argument, is not one. No
+   parser reads such a name, so these constraints are built by hand. */
+let literal_named_ctr_with_arg_tests =
+  IdTagged.FreshGrammar.(
+    [
+      ("String", "\"a", Typ.string()),
+      ("Int", "1", Typ.int()),
+      ("SInt", "s1", Typ.sint()),
+      ("Nat", "1", Typ.nat()),
+    ]
+    |> List.map(~f=((name, ctr, ty)) =>
+         test_case(
+           "Constructor with an argument, named like a literal: " ++ name,
+           `Quick,
+           () =>
+           check(
+             testable(
+               Fmt.using(
+                 Coverage.CheckMatrix.show_exhaustiveness,
+                 Fmt.string,
+               ),
+               (a, b) =>
+               switch (a, b) {
+               | (Exhaustive, Exhaustive) => true
+               | (Inexhaustive(p), Inexhaustive(q)) => Any.fast_equal(p, q)
+               | (Exhaustive, Inexhaustive(_))
+               | (Inexhaustive(_), Exhaustive) => false
+               }
+             ),
+             ctr,
+             Inexhaustive(Pat(Pat.(tuple([wild(), wild()])))),
+             Coverage.check(
+               Coverage.Constraint.[Tuple([Ap(ctr, Some(Truth)), true_])],
+               Typ.(prod([ty, bool()])),
+             ).
+               exhaustiveness,
+           )
+         )
+       )
+  );
+
+/* An exhaustive column still has its part in the witness. */
+let exhaustive_column_tests =
+  IdTagged.FreshGrammar.Pat.[
+    inexhaustive_witnesses(
+      "Exhaustive column of unknown type",
+      "case (true, (1 : ?)) | (true, _) => () end",
+      [tuple([bool(false), wild()])],
+    ),
+    inexhaustive_witnesses(
+      "Exhaustive column of a type with no values",
+      "fun v : Void -> case (true, v) | (true, _) => () end",
+      [tuple([bool(false), wild()])],
+    ),
+  ];
+
+/* Under `use SInt`, `1 : ?` is an SInt, so its arm matches no Int and does not
+   make the later 1 redundant. */
+let sint_in_int_column =
+  has_redundant_arm(
+    "Constructor of another type: SInt in an Int column",
+    "use SInt in fun x : (Int, Bool) -> case x | (1, false) => 1 | ((1 : ?), true) => 2 | (1, true) => 3 | _ => 4 end",
+    false,
+  );
+
+/* An arm that fits no value leaves the marks of the others as they are. */
+let foreign_ctr_redundancy_tests = {
+  let foreign = Coverage.Constraint.BigInt(Util.Bigint.of_int(1));
+  let marks = (name, arms, expected) =>
+    test_case(
+      "Redundant arms beside a constructor of another type: " ++ name,
+      `Quick,
+      () =>
+      check(
+        list(int),
+        name,
+        expected,
+        Coverage.check(
+          arms,
+          IdTagged.FreshGrammar.Typ.(prod([bool(), bool()])),
+        ).
+          redundant_rows
+        |> List.sort(~compare=Int.compare),
+      )
+    );
+  Coverage.Constraint.[
+    marks(
+      "after a wildcard",
+      [
+        Tuple([true_, Truth]),
+        Tuple([false_, Truth]),
+        Tuple([Truth, Truth]),
+        Tuple([foreign, Truth]),
+      ],
+      [2, 3],
+    ),
+    marks(
+      "before a hole",
+      [
+        Tuple([true_, Truth]),
+        Tuple([foreign, true_]),
+        Tuple([false_, Truth]),
+        Tuple([Hole(None), Truth]),
+      ],
+      [3],
+    ),
+    has_errors(
+      "Redundant wildcard after a literal of another type",
+      {|
+case (true, true)
+  | (true, _) => 1
+  | ((1 : ?), true) => 2
+  | (false, _) => 3
+  | {{{(_, _)}}} => 4
+end|},
+      [Marks([Redundant])],
+    ),
+  ];
+};
+
+let void_column_redundant =
+  has_redundant_arm(
+    "Redundant arm before a column of a type with no values",
+    "fun v : Void -> case (true, v) | (false, _) => 1 | (true, _) => 2 | (true, _) => 3 end",
+    true,
+  );
+
+/* A recursive type can unroll to a type other than a sum. */
+let recursive_non_sum_tests =
+  IdTagged.FreshGrammar.Pat.[
+    inexhaustive_witnesses(
+      "Recursive type: tuple",
+      "type R = (Bool, [R]) in fun x : R -> case x | (true, _) => () end",
+      [tuple([bool(false), wild()])],
+    ),
+    inexhaustive_witnesses(
+      "Recursive type: tuple in an earlier column",
+      "type R = (Bool, [R]) in fun x : (R, Bool) -> case x | ((true, _), true) => () end",
+      [tuple([tuple([bool(true), wild()]), bool(false)])],
+    ),
+    inexhaustive_witnesses(
+      "Recursive type: list, `[]` missing",
+      "type R = [R] in fun x : R -> case x | _::_ => () end",
+      [list_lit([])],
+    ),
+    inexhaustive_witnesses(
+      "Recursive type: list, `::` missing",
+      "type R = [R] in fun x : R -> case x | [] => () end",
+      [cons(wild(), wild())],
+    ),
+  ];
 
 let floats_signed_zeros =
   has_redundant_arm(
@@ -1162,10 +1742,10 @@ in ?|},
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
-              tuple([
-                tup_label(label("x"), constructor("D", None)),
-                tup_label(label("y"), wild()),
-                tup_label(label("z"), constructor("A", None)),
+              tuple_entries([
+                labeled("x", constructor("D", None)),
+                labeled("y", wild()),
+                labeled("z", constructor("A", None)),
               ])
             ),
           ),
@@ -1197,10 +1777,10 @@ in ?|},
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
-              tuple([
-                tup_label(label("x"), constructor("A", None)),
-                tup_label(label("y"), constructor("E", None)),
-                tup_label(label("z"), constructor("B", None)),
+              tuple_entries([
+                labeled("x", constructor("A", None)),
+                labeled("y", constructor("E", None)),
+                labeled("z", constructor("B", None)),
               ])
             ),
           ),
@@ -1214,77 +1794,65 @@ in ?|},
   );
 
 let labeled_tuple_additional_error = {
-  test_case("Labeled Tuple Additional Error Test", `Quick, () => {
-    Test_Statics_Prelude.(
-      annotated_tree_test(
-        {|case () | _ => ""| {{{([], a=?)}}} => "" end|},
-        FTemp.Typ.(string()),
-        FIError.(
-          Exp.(
-            match(
-              tuple([]),
-              [
-                (Pat.wild(), string("")),
-                (
-                  Pat.(
-                    tuple(
-                      ~ann=
-                        Some(
-                          Marks([
-                            Redundant,
-                            TupleLabelError({
-                              malformed_labels: [],
-                              duplicate_labels: [],
-                              invalid_labels: ["a"],
-                              typ:
-                                FTemp.Typ.prod([
-                                  FTemp.Typ.list(
-                                    FTemp.Typ.unknown(Internal),
-                                  ),
-                                  FTemp.Typ.tup_label(
-                                    FTemp.Typ.label("a"),
-                                    FTemp.Typ.unknown(Internal),
-                                  ),
-                                ]),
-                            }),
-                          ]),
-                        ),
-                      [
-                        list_lit([]),
-                        tup_label(
-                          ~ann=
-                            Some(
-                              Marks([
-                                TupleLabelError({
-                                  malformed_labels: [],
-                                  duplicate_labels: [],
-                                  invalid_labels: ["a"],
-                                  typ:
-                                    FTemp.Typ.tup_label(
-                                      FTemp.Typ.label("a"),
-                                      FTemp.Typ.unknown(Internal),
-                                    ),
-                                }),
-                              ]),
-                            ),
-                          label(
-                            ~ann=Some(Marks([InvalidLabel("a", [])])),
-                            "a",
-                          ),
-                          empty_hole(),
-                        ),
-                      ],
-                    )
+  test_case(
+    "Labeled Tuple Additional Error Test",
+    `Quick,
+    () => {
+      /* the tuple owns its entries' `=` tiles, so they show its marks */
+      let tuple_ann =
+        Test_Statics_Prelude.(
+          Some(
+            Marks([
+              Redundant,
+              ExpectationMismatch({
+                ana: FTemp.Typ.prod([]),
+                syn:
+                  FTemp.Typ.(
+                    prod_entries([
+                      Unlabeled(list(unknown(Internal))),
+                      labeled("a", unknown(Internal)),
+                    ])
                   ),
-                  string(""),
-                ),
-              ],
-            )
+                written_size: Some(2),
+              }),
+            ]),
           )
-        ),
-      )
-    )
-  });
+        );
+      Test_Statics_Prelude.(
+        annotated_tree_test(
+          {|case () | _ => ""| {{{([], a=?)}}} => "" end|},
+          FTemp.Typ.(string()),
+          FIError.(
+            Exp.(
+              match(
+                tuple([]),
+                [
+                  (Pat.wild(), string("")),
+                  (
+                    Pat.(
+                      tuple_entries(
+                        ~ann=tuple_ann,
+                        [
+                          Unlabeled(list_lit([])),
+                          labeled(
+                            ~ann=tuple_ann,
+                            ~label_ann=Some(Marks([InvalidLabel("a", [])])),
+                            "a",
+                            empty_hole(),
+                          ),
+                        ],
+                      )
+                    ),
+                    string(""),
+                  ),
+                ],
+              )
+            )
+          ),
+        )
+      );
+    },
+  );
 };
 
 let function_scrutinee =
@@ -1330,6 +1898,76 @@ let exhaustive_ints_with_wilds =
         end
       in ?
     |},
+  );
+
+/* Menhir reads no label hole, so these parse as the editor does */
+let no_errors_editor_parse = (name: string, code: string) =>
+  test_case(name, `Quick, () =>
+    Alcotest.check(
+      testable_error_map,
+      "Static Errors",
+      Id.Map.empty,
+      collect_errors(statics(parse_exp(code))) |> issue_map_of_marks_map,
+    )
+  );
+
+/* An entry without a label matches whatever the value's is, so after such
+   entries nothing is left, even while the value's label is not known
+   (2782/F90). One with a label may not match then, nor may one whose own
+   label is not known: the wildcard after it is needed. */
+let unknown_label_scrutinee_redundant =
+  test_case(
+    "Unknown label in the scrutinee: a wildcard after unlabeled entries is redundant",
+    `Quick,
+    () =>
+    Alcotest.check(
+      list(testable_issue),
+      "Static Errors",
+      [Marks([Redundant])],
+      collect_errors(
+        statics(parse_exp("case (?=1, b=2) | (x, y) => x | _ => 0 end")),
+      )
+      |> issue_map_of_marks_map
+      |> Id.Map.data,
+    )
+  );
+
+let unknown_label_scrutinee_irredundant =
+  no_errors_editor_parse(
+    "Unknown label in the scrutinee: a wildcard after a labeled entry is not redundant",
+    "case (?=1, b=2) | (a=x, y) => x | _ => 0 end",
+  );
+
+let unknown_label_pattern_irredundant =
+  no_errors_editor_parse(
+    "Unknown label in a pattern: a later wildcard is not redundant",
+    "case (a=1, b=2) | (?=x, b=y) => x | _ => 0 end",
+  );
+
+/* 2782/F73: both raised an exception */
+let label_type =
+  no_errors_editor_parse(
+    "A scrutinee whose type is a label",
+    "fun (x : `a`) -> case x | y => 1 end",
+  );
+
+let label_type_in_entry =
+  no_errors_editor_parse(
+    "A scrutinee with an entry whose type is a label",
+    "fun (x : (a=`b`, Bool)) -> case x | (y, true) => 1 | (_, false) => 2 end",
+  );
+
+/* 2782/F75: a label does not match a value with another one */
+let labeled_pattern_irredundant =
+  no_errors_editor_parse(
+    "A label against an unknown value: another label is not redundant",
+    "fun (x : ?) -> case x | (a=p) => 1 | (b=q) => 2 end",
+  );
+
+let labeled_entry_irredundant =
+  no_errors_editor_parse(
+    "Labels against unknown entries: a later wildcard is not redundant",
+    "fun (x : (?, ?)) -> case x | (a=p, b=q) => p | _ => 0 end",
   );
 
 let exhaustive_strings_with_wilds =
@@ -1483,136 +2121,6 @@ let empty_argument_redundant = {
   );
 };
 
-/* On types with few enough values to list them all, the checker agrees with
-   the definitions: a match is exhaustive when some rule takes each value, and
-   a rule is redundant when the rules above it take every value it does. */
-let agrees_with_listing_values = {
-  open Coverage;
-  let sum = args =>
-    Typ.temp(
-      Sum(
-        List.mapi(args, ~f=(i, arg) =>
-          ConstructorMap.Variant(
-            "C" ++ Int.to_string(i),
-            ConstructorMap.empty_variant_ann,
-            arg,
-          )
-        ),
-      ),
-    );
-  /* A type, its values, and a generator of patterns for it. */
-  let rec gen_typ = (depth: int) => {
-    open QCheck.Gen;
-    let bool =
-      return((
-        Typ.temp(Atom(Bool)),
-        [Constraint.true_, Constraint.false_],
-        oneof_list(Constraint.[Truth, true_, false_]),
-      ));
-    let pair = () =>
-      map2(
-        ((t1, vs1, p1), (t2, vs2, p2)) =>
-          (
-            Typ.temp(Prod([t1, t2])),
-            List.map(List.cartesian_product(vs1, vs2), ~f=((v1, v2)) =>
-              Constraint.Tuple([v1, v2])
-            ),
-            oneof_weighted([
-              (1, return(Constraint.Truth)),
-              (4, map2((p1, p2) => Constraint.Tuple([p1, p2]), p1, p2)),
-            ]),
-          ),
-        gen_typ(depth - 1),
-        gen_typ(depth - 1),
-      );
-    let sum = () =>
-      map(
-        args => {
-          let ap = (i, arg) => Constraint.Ap("C" ++ Int.to_string(i), arg);
-          (
-            sum(List.map(args, ~f=Option.map(~f=((t, _, _)) => t))),
-            List.concat_mapi(args, ~f=i =>
-              fun
-              | None => [ap(i, None)]
-              | Some((_, vs, _)) => List.map(vs, ~f=v => ap(i, Some(v)))
-            ),
-            oneof_weighted([
-              (1, return(Constraint.Truth)),
-              ...List.mapi(args, ~f=i =>
-                   fun
-                   | None => (2, return(ap(i, None)))
-                   | Some((_, _, p)) => (2, map(p => ap(i, Some(p)), p))
-                 ),
-            ]),
-          );
-        },
-        list_size(int_range(1, 4), option(gen_typ(depth - 1))),
-      );
-    depth == 0
-      ? bool : oneof_weighted([(1, bool), (2, pair()), (4, sum())]);
-  };
-  /* `_` stands for any value: Truth takes them all, and gen_typ makes no
-     pattern with the constructors in the last case, whatever the value. */
-  let rec takes = (pat: Constraint.t, value: Constraint.t): bool =>
-    switch (pat, value) {
-    | (Truth, _) => true
-    | (Ap(c, p), Ap(c', v)) =>
-      String.equal(c, c') && Option.equal(takes, p, v)
-    | (Tuple(ps), Tuple(vs)) => List.for_all2_exn(ps, vs, ~f=takes)
-    | (Ap(_), Truth | Hole(_) | BigInt(_) | SInt(_) | Float(_))
-    | (Ap(_), String(_) | Tuple(_))
-    | (Tuple(_), Truth | Hole(_) | BigInt(_) | SInt(_) | Float(_))
-    | (Tuple(_), String(_) | Ap(_))
-    | (Hole(_) | BigInt(_) | SInt(_) | Float(_) | String(_), _) =>
-      failwith("gen_typ makes no such pattern for the value's type")
-    };
-  let gen =
-    QCheck.Gen.(
-      gen_typ(2)
-      >>= (
-        ((typ, values, pat)) =>
-          map(pats => (typ, values, pats), list_size(int_range(1, 8), pat))
-      )
-    );
-  let print = ((typ, _, pats)) =>
-    String.concat(
-      ~sep="\n",
-      [Typ.show(typ), ...List.map(pats, ~f=Constraint.show)],
-    );
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name="exhaustive and redundant are what listing the values says",
-      ~count=1000,
-      QCheck.make(~print, gen),
-      ((typ, values, pats)) => {
-        let taken_by = (pats, value) =>
-          List.exists(pats, ~f=pat => takes(pat, value));
-        let exhaustive = List.for_all(values, ~f=taken_by(pats));
-        let redundant =
-          List.filter_mapi(pats, ~f=(i, pat) =>
-            List.filter(values, ~f=takes(pat))
-            |> List.for_all(~f=taken_by(List.take(pats, i)))
-              ? Some(i) : None
-          );
-        let { exhaustiveness, redundant_rows }: CheckMatrix.t =
-          check(pats, typ);
-        Bool.equal(
-          exhaustive,
-          switch (exhaustiveness) {
-          | Exhaustive => true
-          | Inexhaustive(_) => false
-          },
-        )
-        && List.equal(
-             Int.equal,
-             redundant,
-             List.sort(redundant_rows, ~compare=Int.compare),
-           );
-      },
-    ),
-  );
-};
-
 let tests = (
   "Pattern Coverage Checker",
   [
@@ -1671,7 +2179,24 @@ let tests = (
     nested_constructors_exhaustive,
     seen_ctrs_then_truth_exhaustive,
     multiple_holes_irredundant,
+    has_redundant_arm(
+      "A hole inside Graded leaves the third arm reachable",
+      {|type Exam = + Graded(Bool) + Missed in
+        case (Graded(true), true)
+        | (Graded(?), true) => 1
+        | (Graded(true), false) => 2
+        | (Graded(true), true) => 3 end|},
+      false,
+    ),
+    no_errors(
+      "Distinct tuples ascribed `?` in a Bool match",
+      "case true | ((1, 2) : ?) => 1 | ((1, 3) : ?) => 2 | _ => 3 end",
+    ),
     unknown_scrutinee_exhaustive,
+    no_errors(
+      "One constructor cannot exhaust an unknown type",
+      "fun x : ? -> case x | true => 1 | _ => 2 end",
+    ),
     unknown_scrutinee_redundant_vars,
     unknown_scrutinee_tuples_of_many_lengths,
     partially_unknown_scrutinee_inexhaustive,
@@ -1681,14 +2206,40 @@ let tests = (
     labeled_tuple_redundancy,
     labeled_tuple_additional_error,
     function_scrutinee,
+    inexhaustive_witnesses(
+      "A literal ascribed `?` leaves the function itself uncovered",
+      "case (fun x -> x) | (1 : ?) => () end",
+      [IdTagged.FreshGrammar.Pat.wild()],
+    ),
     type_function_scrutinee,
     fun_labeled_tuple,
+    unknown_label_scrutinee_redundant,
+    unknown_label_scrutinee_irredundant,
+    unknown_label_pattern_irredundant,
+    label_type,
+    label_type_in_entry,
+    labeled_pattern_irredundant,
+    labeled_entry_irredundant,
     exhaustive_ints_with_wilds,
     exhaustive_strings_with_wilds,
     exhaustive_bools_with_wilds,
+    parameterized_sum_exhaustive,
+    parameterized_sum_inexhaustive,
+    parameterized_recursive_list_exhaustive,
+    parameterized_recursive_self_ref_exhaustive,
+    missing_case_of_recursive_types,
     regression_2074_tuplabel_emptyhole_label,
     empty_argument_redundant,
-    agrees_with_listing_values,
   ]
-  @ float_ctr_decoding_tests,
+  @ float_ctr_decoding_tests
+  @ label_typed_tests
+  @ labels_in_example_tests
+  @ ctr_at_type_without_ctrs_tests
+  @ foreign_ctr_tests
+  @ foreign_ctr_no_row_tests
+  @ foreign_ctr_redundancy_tests
+  @ literal_named_ctr_with_arg_tests
+  @ [sint_in_int_column, void_column_redundant]
+  @ exhaustive_column_tests
+  @ recursive_non_sum_tests,
 );

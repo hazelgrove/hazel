@@ -9,6 +9,9 @@ type t;
    everything: the variable is unset or empty, or N is 1. */
 let of_env: option(string) => result(option(t), string);
 
+/* Whether the case of this index is the shard's. With no shard all are. */
+let has: (option(t), int) => bool;
+
 /* Shard i keeps the cases whose index over all suites is i modulo N, so a slow
    suite is spread over every shard. Suites left empty are dropped. Each case
    comes with its index in its own full suite: Alcotest numbers what it is

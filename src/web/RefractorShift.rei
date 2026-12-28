@@ -1,17 +1,50 @@
+/* Keeps the caret, or the probe that owns the keyboard, where it stands on
+   screen when probe drawers above it change height. */
+
+/* What is measured on screen: the focused probe, or the caret's code. */
+type anchor =
+  | Probe
+  | Code;
+
+/* How many rows further down the caret stands in the code than it would with
+   the previous drawers' rows. */
 let above_locus_delta_rows:
   (
-    ~prev: Haz3lcore.Id.Map.t(int),
-    ~curr: Haz3lcore.Id.Map.t(int),
-    ~measured: Haz3lcore.Measured.t,
-    ~caret_row: int
+    ~prev_rows: Haz3lcore.Id.Map.t(int),
+    ~syntax: Haz3lcore.CachedSyntax.t,
+    Haz3lcore.Zipper.t
   ) =>
   int;
+
+/* How far down to scroll #main, when the anchor has moved down the screen by
+   `moved` px and drawers above the caret grew by `delta_rows`. */
+let shift:
+  (
+    ~anchor: anchor,
+    ~moved: float,
+    ~delta_rows: unit => int,
+    ~row_height: float
+  ) =>
+  float;
+
+/* Call before each render, with the drawer rows about to be drawn, those of
+   the selected cell (`own`) and of all cells on the page: measures, if any
+   changed, where the locus stands. */
+let before_render:
+  (
+    ~editor_key: string,
+    ~own: Haz3lcore.Id.Map.t(int),
+    ~cells: list(Haz3lcore.Id.Map.t(int))
+  ) =>
+  unit;
+
+/* Call after each render, ahead of anything else that scrolls #main. */
 let update:
   (
     ~editor_key: string,
     ~font_metrics: FontMetrics.t,
-    ~refractor_rows: Haz3lcore.Id.Map.t(int),
-    ~measured: Haz3lcore.Measured.t,
+    ~syntax: Haz3lcore.CachedSyntax.t,
+    ~cells: list(Haz3lcore.Id.Map.t(int)),
     Haz3lcore.Zipper.t
   ) =>
   unit;
