@@ -719,48 +719,57 @@ let is_owned: Token.t => bool = {
 /* A delimiter without a form, as a lone `in`. A word that is no keyword everywhere,
    as `with` or `val`, is a name where it is an operand by itself. No word is an
    operator: the `t` of `a t b` may become a `then`. */
-let is_alone = (t: Tile.t): bool => {
+let is_alone = (place: Form.Expansion.place, t: Tile.t): bool => {
+  let parent = place.parent;
   let is_name = token =>
     Form.Expansion.is_leading(token)
     || Token.is_var(token)
     && !Token.is_keyword(token);
+  let hidden = token =>
+    !Sort.equal(parent, t.sort) && Form.hides_opener(place, token);
   switch (t.form) {
-  | Compound(_) => false
-  | Tok(token) => is_owned(token) && !is_name(token)
+  /* A misplaced compound has sort Any. A synthesis arrow there
+     cannot stand in for a missing rule. */
+  | Compound(_) =>
+    (Sort.equal(t.sort, Any) || !Sort.equal(parent, t.sort))
+    && Option.exists(Tile.single_token(t), ~f=token =>
+         hidden(token) || Sort.equal(t.sort, Any) && is_owned(token)
+       )
+  | Tok(token) => hidden(token) || is_owned(token) && !is_name(token)
   | TokInfix(token) =>
     Token.is_wordish(token)
+    || hidden(token)
     || is_owned(token)
     && !Form.Expansion.is_leading(token)
   };
 };
 
-/* Whether every delimiter is of a finished form */
-let rec is_finished = (seg: Segment.t): bool =>
-  List.for_all(
-    Segment.tiles(seg),
-    ~f=t => {
-      incr(Segment.pieces_searched);
-      Tile.is_complete(t)
-      && !is_alone(t)
-      && List.for_all(t.children, ~f=is_finished);
-    },
-  );
-
-/* Whether two operands are side by side with no operator between them, as in
-   `fu x -> x` */
-let rec lacks_an_operator = (seg: Segment.t): bool =>
-  List.exists(
-    seg,
-    ~f=
-      fun
-      | Piece.Grout({ shape: Concave, _ }) => true
-      | Tile(t) => List.exists(t.children, ~f=lacks_an_operator)
-      | Grout({ shape: Convex, _ })
-      | Secondary(_)
-      | Projector(_) => false,
-  );
-
-let is_program = seg => is_finished(seg) && !lacks_an_operator(seg);
+/* Only settled code tells whether every delimiter belongs to a form
+   and every pair of adjacent operands has an operator between them. */
+let is_program = (~root, seg) => {
+  let rec finished = (place, seg: Segment.t) =>
+    List.for_all(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => {
+            incr(Segment.pieces_searched);
+            Tile.is_complete(t)
+            && !is_alone(place, t)
+            && List.for_alli(t.children, ~f=(i, child) =>
+                 finished(
+                   Segment.place_inside(~in_case=place.in_case, t, i),
+                   child,
+                 )
+               );
+          }
+        | Grout({ shape: Concave, _ }) => false
+        | Grout({ shape: Convex, _ })
+        | Secondary(_)
+        | Projector(_) => true,
+    );
+  finished(Form.Expansion.at_root(root), seg);
+};
 
 /* The tokens of the program, its forms taken apart */
 let taken_apart = (seg: Segment.t): Segment.t => {
@@ -819,132 +828,148 @@ let joins: (Token.t, Token.t) => bool = {
   };
 };
 
-/* What join_touching makes */
+/* What cut_runs makes */
 type joined = {
   tokens: Segment.t,
   caret: place,
   is_changed: bool,
 };
 
-/* The tokens, joined and cut where they touch as they are when they are typed
-   from left to right (Form.tokens_of_run): `typ` and `fun` that have met are a
-   `typfun`, and a `(` and `)` with nothing between them a `()`. `caret` is moved
-   along. What is probed stays apart, as a hole that stands for spaces keeps apart
-   what is around it. A form that has several of its delimiters here is no token. */
-let join_touching =
-    (~is_probed: Id.t => bool, ~caret: place, tokens: Segment.t): joined => {
-  let is_token = (t: Tile.t) =>
-    List.length(t.shards) == 1
-    && !(Tile.has_end(Left, t) && is_probed(t.id));
-  /* The token that these, last one first, end in, with the holes after it */
-  let rec last = (holes, before: Segment.t) =>
-    switch (before) {
-    | [Tile(t), ...before] when is_token(t) => Some((t, holes, before))
-    | [Grout(g), ...before]
-        when !is_probed(g.id) && List.is_empty(Grout.owed_spaces(g)) =>
-      last(holes + 1, before)
-    | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._]
-    | [] => None
+/* The place `into` characters into these tokens, of which the first is the
+   `index`-th */
+let rec place_in = (index, into, words) =>
+  switch (words) {
+  | [word, ...words] when into >= Token.length(word) =>
+    place_in(index + 1, into - Token.length(word), words)
+  | [_, ..._]
+  | [] => {
+      index,
+      into,
+    }
+  };
+
+/* A run is bounded by whitespace, a quoted token, a projector or a probe.
+   In a whole reading the forms have been taken apart. In unfinished code
+   a form still together is also a boundary. */
+let runs_cut = ref(0);
+let cut = {
+  let known = Hashtbl.create((module String));
+  text => {
+    incr(runs_cut);
+    switch (Hashtbl.find(known, text)) {
+    | Some(words) => words
+    | None => Form.remember(known, text, Form.tokens_of_run(text))
     };
-  /* The place `into` characters into these tokens, of which the first is the
-     `index`-th */
-  let rec place_in = (index, into, words) =>
-    switch (words) {
-    | [word, ...words] when into >= Token.length(word) =>
-      place_in(index + 1, into - Token.length(word), words)
+  };
+};
+
+/* The tile starting at the same character in the original run. A
+   waiting delimiter can cut a word again: in `=>|` the bar must
+   recover its id even though it was briefly part of the arrow. */
+let original_at = (tiles: list(Tile.t)) => {
+  let word = t => Tile.token(t, Tile.l_shard(t));
+  let rec skip = ((n, tiles)) =>
+    switch (tiles) {
+    | [t, ...tl] when n > 0 => skip((n - String.length(word(t)), tl))
     | [_, ..._]
-    | [] => {
-        index,
-        into,
-      }
+    | [] => (n, tiles)
     };
-  let word = (t: Tile.t) => Tile.token(t, Tile.l_shard(t));
-  /* `length` is that of `before`, which has the last one first. */
-  let rec go = (acc, length, before: Segment.t, tokens: Segment.t) =>
-    switch (tokens) {
-    | [] => {
-        ...acc,
-        tokens: List.rev(before),
-      }
-    | [p, ...tl] =>
-      let touching =
-        switch (p) {
-        | Tile(t) when is_token(t) =>
-          Option.bind(last(0, before), ~f=((l, holes, before)) =>
-            joins(word(l), word(t)) ? Some((l, holes, before, t)) : None
-          )
-        | Tile(_)
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => None
-        };
-      let joined =
-        Option.bind(
-          touching,
-          ~f=((l, holes, before, t)) => {
-            let olds = [word(l), word(t)];
-            let news = Form.tokens_of_run(String.concat(olds));
-            List.equal(String.equal, olds, news)
-              ? None : Some((l, holes, before, t, news));
-          },
-        );
-      switch (joined) {
-      | None => go(acc, length + 1, [p, ...before], tl)
-      | Some((l, holes, before, t, news)) =>
-        let start = length - holes - 1;
-        let caret =
-          if (acc.caret.index < start) {
-            acc.caret;
-          } else if (acc.caret.index > length) {
-            {
-              ...acc.caret,
-              index: acc.caret.index - length - 1 + start + List.length(news),
-            };
-          } else {
-            let is_in_the_first = acc.caret.index == start;
-            place_in(
-              start,
-              acc.caret.into + (is_in_the_first ? 0 : Token.length(word(l))),
-              news,
-            );
-          };
-        let pieces =
-          List.mapi(
-            news,
-            ~f=(i, token) => {
-              let (form, sort) = Form.classify_label(l.sort, [token]);
-              Piece.Tile({
-                id: i == 0 ? own_id(l) : i == 1 ? own_id(t) : Id.mk(),
-                form,
-                sort,
-                shards: [0],
-                children: [],
-              });
-            },
-          );
-        go(
-          {
-            tokens: [],
-            caret,
-            is_changed: true,
-          },
-          start + List.length(news),
-          List.rev_append(pieces, before),
-          tl,
-        );
-      };
-    };
-  go(
-    {
-      tokens: [],
-      caret,
-      is_changed: false,
-    },
-    0,
-    [],
-    tokens,
+  let cursor = ref((0, tiles));
+  s => {
+    let (n, tiles) = skip(cursor^);
+    cursor := (n + String.length(s), tiles);
+    n == 0 ? List.hd(tiles) : None;
+  };
+};
+
+let recut = (tiles: list(Tile.t), words) => {
+  let original = original_at(tiles);
+  let sort = List.hd_exn(tiles).sort;
+  List.map(words, ~f=s =>
+    switch (original(s)) {
+    | Some(t) when String.equal(Tile.token(t, Tile.l_shard(t)), s) =>
+      Piece.Tile(t)
+    | old =>
+      let id =
+        Option.value_or_thunk(Option.map(old, ~f=own_id), ~default=Id.mk);
+      let (form, sort) = Form.classify_label(sort, [s]);
+      Piece.Tile({
+        id,
+        form,
+        sort,
+        shards: [0],
+        children: [],
+      });
+    }
   );
 };
+
+let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
+  let free =
+    fun
+    | Piece.Tile({ shards: [i], _ } as t) =>
+      !Token.is_string_or_comment(Tile.token(t, i))
+      && !(Tile.has_end(Left, t) && is_probed(t.id))
+    | Grout(g) => g.spaces == 0 && !is_probed(g.id)
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => false;
+  let word = t => Tile.token(t, Tile.l_shard(t));
+  let rec go = (start, before, caret: place, changed, rest: Segment.t) =>
+    switch (rest) {
+    | [] => {
+        tokens: changed ? List.rev(before) : tokens,
+        caret,
+        is_changed: changed,
+      }
+    | [Tile(_) as p, q, ..._] when free(p) && free(q) =>
+      let (run, rest) = List.split_while(rest, ~f=free);
+      let tiles = Segment.tiles(run);
+      let olds = List.map(tiles, ~f=word);
+      let news = cut(String.concat(olds));
+      let stop = start + List.length(run);
+      if (List.equal(String.equal, olds, news)) {
+        go(stop, List.rev_append(run, before), caret, changed, rest);
+      } else {
+        let after = start + List.length(news);
+        let caret =
+          if (caret.index < start) {
+            caret;
+          } else if (caret.index >= stop) {
+            {
+              ...caret,
+              index: caret.index - stop + after,
+            };
+          } else {
+            let left = Segment.tiles(List.take(run, caret.index - start));
+            let into =
+              List.sum((module Int), left, ~f=t => Token.length(word(t)));
+            place_in(start, into + caret.into, news);
+          };
+        go(
+          after,
+          List.rev_append(recut(tiles, news), before),
+          caret,
+          true,
+          rest,
+        );
+      };
+    | [p, ...rest] => go(start + 1, [p, ...before], caret, changed, rest)
+    };
+  go(0, [], caret, false, tokens);
+};
+
+/* Join the loose tokens in a segment away from the caret. */
+let join_run = (~is_probed, suffix) =>
+  cut_runs(
+    ~is_probed,
+    ~caret={
+      index: 0,
+      into: 0,
+    },
+    suffix,
+  ).
+    tokens;
 
 /* A token used only to ask about sorts never acquires an editor id. */
 let token_tile = (sort, token): Tile.t => {
@@ -961,8 +986,15 @@ let token_tile = (sort, token): Tile.t => {
 /* The place where `token` is read: after a type that it ends, that around it */
 let past_a_type =
     (place: Form.Expansion.place, token: Token.t): Form.Expansion.place => {
-  let ends_it = (~in_exp) =>
-    Segment.ends_a_type(~in_exp, token_tile(Typ, token));
+  let ends_it = (~in_exp) => {
+    let t = token_tile(Typ, token);
+    /* As in Segment.remold_typ_uni, a token with molds but none for
+       a type belongs to the enclosing sort. In `1:a:[{let x : }]`
+       the second colon therefore starts another type. */
+    Segment.ends_a_type(~in_exp, t)
+    || Sort.equal(t.sort, Any)
+    && !Segment.is_unmolded(t);
+  };
   let local: Sort.t =
     switch (place.local, place.parent) {
     | (Typ, Exp | Mod | Rul) => ends_it(~in_exp=true) ? Exp : Typ
@@ -980,8 +1012,22 @@ let past_a_type =
 /* The code that typing these tokens from left to right makes, or None if that
    leaves something unfinished. Each opens what it opens in its place, or is a
    delimiter of the form that takes it, by the rule of typing (Expansion.is_taken).
-   The sorts are only as right as the molds are; settling sees to the rest. */
-let read_finished = (~root, tokens: Segment.t): option(Segment.t) => {
+   Before settling, even a type arrow can have sort Any, as after `: ()`.
+   Only ask whether a delimiter is loose once the whole reading has settled. */
+let read_finished =
+    (
+      ~root,
+      ~source=[],
+      ~is_probed=_ => false,
+      ~caret=ref({
+               index: 0,
+               into: 0,
+             }),
+      tokens: Segment.t,
+    )
+    : option(Segment.t) => {
+  let original = original_at(Segment.tiles(source));
+  let index = ref(-1);
   let after = (place: Form.Expansion.place, t: Tile.t) => {
     ...place,
     local: Segment.next_sort(place.local, t),
@@ -1024,10 +1070,80 @@ let read_finished = (~root, tokens: Segment.t): option(Segment.t) => {
     switch (seg) {
     | [] => List.is_empty(waiting) ? Some(finish(acc)) : None
     | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
-      go(waiting, place, member, [p, ...acc], tl)
+      incr(index);
+      go(waiting, place, member, [p, ...acc], tl);
     | [Tile(t), ...tl] =>
+      incr(index);
       incr(Segment.pieces_searched);
       let token = Tile.token(t, Tile.l_shard(t));
+      /* A pasted operator or one left behind by a deletion can already
+         include the last delimiter. Typing it would close the form first,
+         even when the edit that restored the opener was far away. */
+      let (token, tl) =
+        switch (waiting) {
+        | [([last], _, _), ..._] when String.length(token) > 1 =>
+          let close = Tile.token(last, Tile.l_shard(last));
+          if (Token.operator_extends(~delimiter=close, token)) {
+            let more =
+              Form.tokens_of_run(
+                String.drop_prefix(token, String.length(close)),
+              );
+            if (caret^.index == index^) {
+              caret := place_in(index^, caret^.into, [close, ...more]);
+            } else if (caret^.index > index^) {
+              caret :=
+                {
+                  into: caret^.into,
+                  index: caret^.index + List.length(more),
+                };
+            };
+            /* The rest starts a new run: in `=>|-`, the bar belongs
+               with the minus. Move the caret along with that run alone. */
+            let (run, rest) =
+              List.split_while(tl, ~f=p =>
+                Piece.is_gap(p)
+                || Option.exists(
+                     Piece.token_of(p),
+                     ~f=Token.is_potential_operator,
+                   )
+              );
+            let start = index^ + 1;
+            let pieces =
+              List.map(more, ~f=s =>
+                Piece.mk_tile(Form.classify_label(place.local, [s]), [])
+              );
+            let cut =
+              cut_runs(
+                ~is_probed,
+                ~caret={
+                  index: caret^.index - start,
+                  into: caret^.into,
+                },
+                pieces @ run,
+              );
+            caret :=
+              {
+                index: start + cut.caret.index,
+                into: cut.caret.into,
+              };
+            (close, cut.tokens @ rest);
+          } else {
+            (token, tl);
+          };
+        | []
+        | [_, ..._] => (token, tl)
+        };
+      let t =
+        List.is_empty(source)
+          ? t
+          : (
+            switch (original(token)) {
+            | Some(old)
+                when String.equal(Tile.token(old, Tile.l_shard(old)), token) => old
+            | Some(_)
+            | None => t
+            }
+          );
       let is_it = shard =>
         String.equal(Tile.token(shard, Tile.l_shard(shard)), token);
       let taken =
@@ -1059,7 +1175,9 @@ let read_finished = (~root, tokens: Segment.t): option(Segment.t) => {
                 sort,
                 [token],
               )
-            | (_, _, Right) => (place.local, [token])
+            /* Without a member opener the item starts an expression, as in
+               remold_mod. Thus the colon of `{x : {let y}}` opens a type. */
+            | (_, _, Right) => (Segment.in_item(place.local), [token])
             };
           /* A label can have several forms of one sort: then what was there is the
              better guess. In another place it is another form, as a module's `{`
@@ -1079,7 +1197,7 @@ let read_finished = (~root, tokens: Segment.t): option(Segment.t) => {
                 children: [],
               };
             };
-          is_alone(t) ? None : Some((t, place, waiting, member));
+          Some((t, place, waiting, member));
         };
       /* Not a function that calls `go`: that would take a frame for each token. */
       switch (taken) {
@@ -1113,26 +1231,32 @@ let read_finished = (~root, tokens: Segment.t): option(Segment.t) => {
         };
       };
     };
-  let place: Form.Expansion.place = {
-    local: root,
-    parent: root,
-    in_case: lazy(false),
-  };
-  go([], place, None, [], tokens);
+  go([], Form.Expansion.at_root(root), None, [], tokens);
 };
 
-let read = (~root, code: Segment.t): option(Segment.t) =>
-  join_touching(
-    ~is_probed=_ => false,
-    ~caret={
-      index: 0,
-      into: 0,
-    },
-    taken_apart(code),
-  ).
-    tokens
-  |> read_finished(~root)
-  |> Option.map(~f=Segment.reassemble);
+let as_program = (~root, z) =>
+  is_program(~root, Zipper.zip(z)) ? Some(z) : None;
+
+let read = (~root, code: Segment.t): option(Segment.t) => {
+  let apart = taken_apart(code);
+  let { tokens, is_changed, _ } =
+    cut_runs(
+      ~is_probed=_ => false,
+      ~caret={
+        index: 0,
+        into: 0,
+      },
+      apart,
+    );
+  read_finished(~root, ~source=is_changed ? apart : [], tokens)
+  |> Option.bind(~f=read =>
+       Segment.reassemble(read)
+       |> Zipper.unzip
+       |> Zipper.settle(~was=[], ~root, ~d=Right)
+       |> as_program(~root)
+     )
+  |> Option.map(~f=Zipper.zip);
+};
 
 /* Whether these are the same tokens of the same forms, both taken apart */
 let same_forms: (Segment.t, Segment.t) => bool =
@@ -1174,15 +1298,17 @@ let place_of = (~index, z: t): place => {
    unfinished as long as a form lacks a delimiter, or two operands an operator: the
    `->` of `fu x -> x` waits for the `n`, and the `let` of `xlet y = 1` for a space.
    `join` is whether tokens that touch become one. */
-let finish = (~join: bool, ~root, z: t): option(t) => {
+let finish = (~join: bool, ~root, z: t) => {
   let code = Zipper.zip(z);
   let apart = taken_apart(code);
-  let { tokens, caret, _ } =
-    join_touching(
-      ~is_probed=id => !join || Zipper.has_manual(z, id),
+  let is_probed = id => !join || Zipper.has_manual(z, id);
+  let { tokens, caret, is_changed } =
+    cut_runs(
+      ~is_probed,
       ~caret=place_of(~index=Relatives.tokens_before(z.relatives), z),
       apart,
     );
+  let caret = ref(caret);
   let settled = read =>
     Zipper.settle(
       ~was=code,
@@ -1190,37 +1316,74 @@ let finish = (~join: bool, ~root, z: t): option(t) => {
       ~d=Right,
       {
         ...z,
-        caret: caret_at(caret),
+        caret: caret_at(caret^),
         relatives:
           Relatives.reassemble({
             siblings:
-              Segment.split_tokens(caret.index, Segment.reassemble(read)),
+              Segment.split_tokens(caret^.index, Segment.reassemble(read)),
             ancestors: [],
           }),
       },
     );
-  read_finished(~root, tokens)
-  |> Option.bind(~f=read =>
-       if (same_forms(read, apart)) {
-         lacks_an_operator(code) ? None : Some(z);
-       } else {
-         Some(settled(read))
-         |> Option.filter(~f=z => is_program(Zipper.zip(z)));
-       }
-     );
+  /* The original is already settled. The edit may also need it as a
+     fallback, so check it at most once. */
+  let original = lazy(as_program(~root, z));
+  /* Cutting a run elides its empty gaps. If a waiting delimiter
+     restores all the original boundaries, keep the caret on its
+     side of the gap too, as when deleting the 1 in `fun x->1.2`. */
+  let pieces = seg =>
+    is_changed ? List.filter(seg, ~f=p => !Piece.is_gap(p)) : seg;
+  let finished =
+    read_finished(
+      ~root,
+      ~source=is_changed ? apart : [],
+      ~is_probed,
+      ~caret,
+      tokens,
+    )
+    |> Option.bind(~f=read =>
+         same_forms(pieces(read), pieces(apart))
+           ? Lazy.force(original) : as_program(~root, settled(read))
+       );
+  (finished, is_changed, original);
 };
 
 /* Tokens on the level of the caret that an edit let touch, as where a paste ends,
    are one in an unfinished program too, but a form keeps its delimiters. */
-let join_beside_caret = (~root, z: t): t => {
+let join_loose = (~root, ~deep, z: t): t => {
   let (pre, suf) = z.relatives.siblings;
+  let whole = pre @ suf;
   let { tokens, caret, is_changed, _ } =
-    join_touching(
+    cut_runs(
       ~is_probed=Zipper.has_manual(z),
       ~caret=place_of(~index=List.length(pre), z),
-      pre @ suf,
+      whole,
     );
-  is_changed
+  /* Taking away `case` can free a rule's arrow inside parentheses.
+     Look inside only if the whole reading found a join. Intact forms
+     here still keep their delimiters. */
+  let joined =
+    deep
+      ? ListUtil.map_keep(
+          (p: Piece.t) =>
+            switch (p) {
+            | Tile(t) =>
+              let t2 =
+                Tile.map_children(
+                  Segment.map_deep(
+                    join_run(~is_probed=Zipper.has_manual(z)),
+                  ),
+                  t,
+                );
+              phys_equal(t, t2) ? p : Piece.Tile(t2);
+            | Secondary(_)
+            | Grout(_)
+            | Projector(_) => p
+            },
+          tokens,
+        )
+      : tokens;
+  is_changed || !phys_equal(tokens, joined)
     ? Zipper.settle(
         ~was=Zipper.zip(z),
         ~root,
@@ -1230,7 +1393,7 @@ let join_beside_caret = (~root, z: t): t => {
           caret: caret_at(caret),
           relatives: {
             ...z.relatives,
-            siblings: ListUtil.split_n(caret.index, tokens),
+            siblings: ListUtil.split_n(caret.index, joined),
           },
         },
       )
@@ -1287,6 +1450,9 @@ type edit =
      a comment that keeps no such two apart; or, in a program, an operand or operator
      that keeps the place. So the text has the same forms. */
   | Of_no_form
+  /* Only the text between delimiters changed. Read the whole text, but if it
+     is unfinished there is no new delimiter to match. */
+  | Of_no_delimiter
   | Of_one_token
   | Of_several;
 
@@ -1299,14 +1465,18 @@ let keeps_the_place = (~root, ~is_typed: bool, z: t, token: Token.t): bool => {
     switch (pre) {
     | [Grout(_) | Secondary(_), ...pre] => before(pre)
     | [Tile(t), ...pre]
-        when Option.exists(Tile.single_token(t), ~f=String.equal(token)) => pre
+        when Option.exists(Tile.single_token(t), ~f=String.equal(token)) => (
+        true,
+        pre,
+      )
     | [Tile(_) | Projector(_), ..._]
-    | [] => pre
+    | [] => (false, pre)
     };
   let (pre, suf) = z.relatives.siblings;
+  let (standalone, prior) = before(List.rev(pre));
   let relatives = {
     ...z.relatives,
-    siblings: (List.rev(before(List.rev(pre))), suf),
+    siblings: (List.rev(prior), suf),
   };
   let place =
     Zipper.place(
@@ -1322,7 +1492,10 @@ let keeps_the_place = (~root, ~is_typed: bool, z: t, token: Token.t): bool => {
     let t = token_tile(sort, token);
     (
       !is_owned(token)
+      /* A token which closed a form is no longer a sibling. It can
+         have freed the closing delimiter anywhere to its right. */
       || is_typed
+      && standalone
       && Form.is_compound([token], t.sort)
       && !
            List.exists(z.relatives.ancestors, ~f=((a, _)) =>
@@ -1335,10 +1508,11 @@ let keeps_the_place = (~root, ~is_typed: bool, z: t, token: Token.t): bool => {
 };
 
 let edit_of = (~root, ~was: Segment.t, z: t): edit => {
-  let is_word = token =>
+  let standalone = token =>
     !is_owned(token)
-    && !Token.is_potential_operator(token)
     && !List.mem(["()", "[]", "{}"], token, ~equal=String.equal);
+  let is_word = token =>
+    standalone(token) && !Token.is_potential_operator(token);
   let token_at = (d: Direction.t, item) =>
     switch (item) {
     | Some(Token(token)) => Some(token)
@@ -1423,8 +1597,16 @@ let edit_of = (~root, ~was: Segment.t, z: t): edit => {
                ~f=keeps_the_place(~root, ~is_typed, z),
              )
            )
-        && is_program(was) =>
+        && is_program(~root, was) =>
     Of_no_form
+  | (_, (a, b), _)
+      when
+        List.for_all(a @ b, ~f=item =>
+          is_gap(item)
+          || is_folded(Some(item))
+          || Option.exists(token_at(Left, Some(item)), ~f=standalone)
+        ) =>
+    Of_no_delimiter
   | (_, ([] | [_], [] | [_]), _) => Of_one_token
   | _ => Of_several
   };
@@ -1436,28 +1618,34 @@ let edit_of = (~root, ~was: Segment.t, z: t): edit => {
    `{x let y = 1}`, or over the end of a string, whose text becomes code. While the
    text is unfinished, delimiters that lost their partners look for others. */
 let go = (~was: Segment.t, ~join: bool, ~root, z: t): t => {
-  let read_or_repair = (~needs_repair) =>
+  let repair = (needs_repair, ()) => {
+    let repaired = go_request(~root, z);
+    phys_equal(repaired, z) && needs_repair()
+      ? flatten_and_repair(~root, z) : repaired;
+  };
+  let read_or_repair = repair =>
     switch (finish(~join, ~root, z)) {
-    | Some(z) => z
-    /* Pasted, `_...x` is a program, as in a file, though it is none if typed. */
-    | None when is_program(Zipper.zip(z)) => z
-    | None =>
-      let repaired = go_request(~root, z);
+    | (Some(z), _, _) => z
+    | (None, deep, original) =>
+      /* The old boundaries can themselves make an unfinished text look
+         finished, as when `_...` is held as two tokens. */
       let repaired =
-        phys_equal(repaired, z) && needs_repair()
-          ? flatten_and_repair(~root, z) : repaired;
-      join ? join_beside_caret(~root, repaired) : repaired;
+        Option.value_or_thunk(Lazy.force(original), ~default=repair);
+      join ? join_loose(~root, ~deep, repaired) : repaired;
     };
   switch (edit_of(~root, ~was, z)) {
   | Of_no_form => z
+  | Of_no_delimiter => read_or_repair(() => z)
   | Of_one_token =>
-    read_or_repair(~needs_repair=() =>
-      siblings_have_orphaned_trailing_shard(z.relatives.siblings)
+    read_or_repair(
+      repair(() =>
+        siblings_have_orphaned_trailing_shard(z.relatives.siblings)
+      ),
     )
   /* These can leave unfinished forms anywhere. */
   | Of_several =>
-    read_or_repair(~needs_repair=() =>
-      has_incomplete_multi_deep(Relatives.zip(z.relatives))
+    read_or_repair(
+      repair(() => has_incomplete_multi_deep(Relatives.zip(z.relatives))),
     )
   };
 };
