@@ -33,6 +33,14 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
     true,
     Segment.equiv_mod_grout(whole.completed_seg, items.completed_seg),
   );
+  if (complete(~sort, seg)) {
+    check(
+      bool,
+      name ++ ": a complete program keeps every piece",
+      true,
+      Segment.ptr_eq(seg, items.completed_seg),
+    );
+  };
   let grout_count = sg =>
     List.length(
       List.filter(
