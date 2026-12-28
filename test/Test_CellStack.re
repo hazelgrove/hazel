@@ -224,6 +224,49 @@ let leave_offer = jump =>
     },
   );
 
+/* The arrows cross indentation in one step. The Delete and Backspace
+   keys still remove just one space, at opposite ends of the same gap. */
+let space_at_cut = () => {
+  let run = (tail, col, keys) =>
+    with_slide(
+      ~typed=true,
+      "let x = 1 in" ++ tail,
+      (step, m, rows) => {
+        let x = List.hd_exn(rows).id;
+        let first =
+          step(step(m, act(Open(x))), act(In(x, point(0, 12))));
+        let expect = (m, key, text, col) => {
+          let next = press(step, m, key);
+          let (actual, p, _) = site(next);
+          check(string, key, "let x = 1 in" ++ text, actual);
+          check(int, key, 0, p.row);
+          check(int, key, col, p.col);
+          next;
+        };
+        let added = press(step, first, " ");
+        let home = expect(added, "Home", " " ++ tail, col);
+        check(
+          bool,
+          "active result",
+          true,
+          CellStack.active(stack(home), List.last_exn(rows).id),
+        );
+        keys(expect, home);
+      },
+    );
+  run(
+    " 0",
+    14,
+    (expect, right) => {
+      let left = expect(right, "ArrowLeft", "  0", 12);
+      ignore(expect(left, "ArrowRight", "  0", 14));
+      ignore(expect(left, "Delete", " 0", 12));
+      ignore(expect(right, "Backspace", " 0", 13));
+    },
+  );
+  run("\n0", 13, (expect, home) => ignore(expect(home, "End", " \n0", 13)));
+};
+
 /* Insert after in. The new cell begins halfway along the line.
    Up and Down keep the column shown in the editor. */
 let shared_line = () =>
@@ -704,6 +747,41 @@ let reversal =
       true;
     },
   );
+/* On a split line, spaces at the start of the second pane count as
+   indentation. Left and Right cross it in one step. Home and End
+   straddle the content, or meet at the end of a blank line. */
+let shared_indent = (m, key) => {
+  open Util.OptUtil.Syntax;
+  let* id = List.hd(stack(m).ids);
+  let local =
+    List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal).editor;
+  let z = local.state.zipper;
+  let from = Zipper.Caret.point(local.syntax.measured, z);
+  let (_, start, _) = site(m);
+  let offset = start.col - from.col;
+  let* { content_start, content_end, max_col } =
+    Measured.row_shape(0, local.syntax.measured);
+  /* The whole editor can also cross the preceding newline on Left.
+     The first line of a pane stops at its own beginning. */
+  let leading = offset > 0 || key == 0 && start.row > 0;
+  if (!leading
+      || from.row != 0
+      || content_start == 0
+      || !Selection.is_empty(z.selection)) {
+    None;
+  } else {
+    let+ col =
+      switch (key) {
+      | 0 when from.col > 0 && from.col <= content_start => Some(0)
+      | 1 when from.col < content_start => Some(content_start)
+      | 4 => Some(content_start)
+      | 5 when content_end == 0 => Some(max_col)
+      | _ => None
+      };
+    (Util.Point.mk(~row=start.row, ~col=offset + col), None);
+  };
+};
+
 /* Within a pane the vertical target is a displayed column. When
    either line begins part way through a program line, place that
    target in the program to get its absolute position. */
@@ -725,7 +803,12 @@ let shared_column = (m, key) =>
       None;
     } else {
       let col = Option.value(local.state.col_target, ~default=from.col);
-      let goal = Util.Point.mk(~row, ~col);
+      let target =
+        switch (Measured.row_shape(row, measured)) {
+        | Some({ content_start, _ }) => Int.max(col, content_start)
+        | None => col
+        };
+      let goal = Util.Point.mk(~row, ~col=target);
       let dest = Option.value_exn(Move.to_point(~measured, ~goal, z));
       let w = editor(m).editor;
       let p =
@@ -756,8 +839,9 @@ let key_law = {
   let navigation = QuickAndSlow.aim("handoffs with different destinations");
   let rejected = QuickAndSlow.aim("paired refusals");
   let local = QuickAndSlow.aim("vertical moves on shared lines");
+  let indent = QuickAndSlow.aim("indentation on shared lines");
   QuickAndSlow.law(
-    ~aims=[compared, typed, crossed, navigation, rejected, local],
+    ~aims=[compared, typed, crossed, navigation, rejected, local, indent],
     ~quick=1,
     ~count=80,
     "keys in the current copy edit the same site, even across a cut",
@@ -778,6 +862,13 @@ let key_law = {
         switch (n mod 8) {
         | 0 => (src, 3, [3, 8, 3, ...keys])
         | 4 => ("let x = 1 in\n12345", 12, [14, 3, 2, ...keys])
+        | 6 when n mod 32 == 22 => (
+            "let x = 1 in 0",
+            12,
+            [10, 4, 0, 11, 4, 0, ...keys],
+          )
+        | 6 when n mod 16 == 6 => ("let x = 1 in 0", 12, [10, 4, 0, ...keys])
+        | 6 => ("let x = 1 in\n0", 12, [10, 4, 5, ...keys])
         | _ => (src, col, keys)
         };
       with_slide(
@@ -838,7 +929,10 @@ let key_law = {
               let id = List.hd(stack(m).ids);
               let key = Option.value(id, ~default=Id.invalid);
               let before = owner(w, key);
-              let goal = shared_column(m, k);
+              let vertical = k == 2 || k == 3;
+              let goal =
+                vertical
+                  ? shared_column(m, k) : k < 6 ? shared_indent(m, k) : None;
               let position = m => {
                 let (_, p, goal) = site(m);
                 Printf.sprintf(
@@ -910,7 +1004,7 @@ let key_law = {
                   ++ " from "
                   ++ start,
                 );
-                QuickAndSlow.reach(local);
+                QuickAndSlow.reach(vertical ? local : indent);
                 walk(m, step(m, act(Join)), ks);
               | None when edge && k < 6 =>
                 /* A handoff visits the next open pane. Resume the whole
@@ -3016,6 +3110,7 @@ let tests = (
     test_case("duplicate reveals the continuation", `Quick, () =>
       visible_after_row(true)
     ),
+    test_case("indentation of a shared line", `Quick, space_at_cut),
     test_case("move reveals the continuation", `Quick, () =>
       visible_after_row(false)
     ),
