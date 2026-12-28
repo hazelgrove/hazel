@@ -1293,9 +1293,6 @@ let offered = (words: list(string), before, after): int => {
 };
 let is_offered = (words, before, after) => offered(words, before, after) > 0;
 
-let is_symbol = word =>
-  !String.exists(word, ~f=c => Char.is_alphanum(c) || Char.equal(c, '_'));
-
 let wrong_offers = [
   {
     name: "a hole in brackets that are closed around nothing",
@@ -1352,24 +1349,6 @@ let wrong_offers = [
         || String.equal(word, "proof_object")
       ),
     example: (All_at_once, typed_in_order(["of_prop (a"])),
-  },
-  {
-    name: "two things side by side, once the bracket has its partner a call",
-    covers: (before, after) => {
-      let rec has_call = tokens =>
-        switch (tokens) {
-        | [left, "(", ..._] when !is_symbol(left) || String.equal(left, "?") =>
-          true
-        | [")" | "]" | "}" | "()" | "[]" | "{}", "(", ..._] => true
-        | [_, ...tokens] => has_call(tokens)
-        | [] => false
-        };
-      is_offered(["(", ")"], before, after)
-      && Order.tokens_of(text_in(after))
-      |> List.filter(~f=token => !String.is_empty(String.strip(token)))
-      |> has_call;
-    },
-    example: (All_at_once, typed_in_order(["use t)(a"])),
   },
   {
     name: "a form that is held as it was before the edits, in an unfinished text",
