@@ -968,11 +968,12 @@ let beside = (d, word: string, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t => {
   Option.value_exn(Move.jump_to_side_of_id(d, z, id));
 };
 
-/* A key in the middle of 900 definitions, a line each. Inside a name or a number
-   nothing is looked for. After any other key the whole text is read, for what is
-   finished to be exactly its program (Reassociate.go): three looks at each of its
-   10,000 tokens, or one if it is unfinished. That is about a tenth of what such a
-   key takes anyway, for the terms and the statics. */
+/* A key in the middle of 900 definitions, a line each. In a name or a number, and
+   for a blank, nothing is looked for. For an operator the program is looked at once,
+   to know that it is finished. After any other key the whole text is read, for what
+   is finished to be exactly its program (Reassociate.go): one look at each of its
+   10,000 tokens. Each has its budget in a program, and in one with an unfinished form
+   far away: there it can be asked again, after the reading, whether it is finished. */
 let middle_key_test = () => {
   let lines = n =>
     parts(~sep="\n", n, i => "let x" ++ i ++ " = f(1, (2 + 3)) in") ++ "\n";
@@ -988,19 +989,27 @@ let middle_key_test = () => {
   let delete: Haz3lcore.Action.t = Destruct(Local(Right, ByChar));
   List.iter(
     [
-      ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
-      ("a digit", 0, Right, "6", [], typed("5")),
-      ("an operator", 30610, Right, "6", [], typed("+")),
-      ("a delimiter deleted", 11000, Right, "8", [], [delete]),
+      ("a letter", (0, 0), Util.Direction.Right, "abc", [], typed("d")),
+      ("a digit", (0, 0), Right, "6", [], typed("5")),
+      ("a space", (0, 0), Right, "6", [], typed(" ")),
+      ("an operator", (9910, 33700), Right, "6", [], typed("+")),
+      ("a delimiter deleted", (11900, 11900), Right, "8", [], [delete]),
       (
         "a delimiter typed, that finishes the item",
-        30610,
+        (13900, 23800),
         Right,
         "8",
         [delete],
         typed(")"),
       ),
-      ("a delimiter typed, that does not", 11000, Left, "6", [], typed("(")),
+      (
+        "a delimiter typed, that does not",
+        (11900, 11900),
+        Left,
+        "6",
+        [],
+        typed("("),
+      ),
     ],
     ~f=((name, budget, d, word, before, keys)) => {
       let count = z =>
@@ -1009,14 +1018,13 @@ let middle_key_test = () => {
           List.fold(before, ~init=beside(d, word, z), ~f=perform),
           keys,
         );
-      let there = count(finished);
-      let far = count(unfinished);
-      within_budget(name, ~what=Searched, ~budget, there);
-      check(
-        bool,
-        name ++ ", with an unfinished form far away: as much",
-        true,
-        far <= there + 2,
+      let (budget, far) = budget;
+      within_budget(name, ~what=Searched, ~budget, count(finished));
+      within_budget(
+        name ++ ", with an unfinished form far away",
+        ~what=Searched,
+        ~budget=far,
+        count(unfinished),
       );
     },
   );
