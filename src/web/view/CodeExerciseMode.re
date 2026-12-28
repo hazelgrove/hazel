@@ -39,6 +39,7 @@ module Model = {
           2. The editors need to be `stitched` together before any cell calculations can be done */
     editors: CodeExercise.p(Editor.t),
     cells: CodeExercise.stitched(CellEditor.Model.t),
+    clear_replay: bool,
     editing_flags,
   };
 
@@ -60,6 +61,7 @@ module Model = {
       spec,
       editors,
       cells,
+      clear_replay: false,
       editing_flags: editing_flags_false,
     };
   };
@@ -83,9 +85,42 @@ module Model = {
       spec,
       editors,
       cells,
+      clear_replay: false,
       editing_flags: editing_flags_false,
     };
   };
+
+  /* Test Validation runs student tests against the reference solution.
+     Keep the grading data, but hide both sources of probe samples and any
+     replay already open when the instructor switches to student mode. */
+  let validation_cell = (~instructor_mode, cell: CellEditor.Model.t) =>
+    if (instructor_mode) {
+      cell;
+    } else {
+      let result = {
+        ...cell.result,
+        dynamics:
+          Calc.map_saved(
+            Option.map(~f=(d: Language.Dynamics.t) =>
+              {
+                ...d,
+                probe_map: Language.Sample.Map.empty,
+              }
+            ),
+            cell.result.dynamics,
+          ),
+        settled: None,
+        probe_steps: None,
+      };
+      CellEditor.Model.with_stitched_editor(
+        ~clear_replay=true,
+        cell.editor.editor,
+        {
+          ...cell,
+          result,
+        },
+      );
+    };
 
   /* Editors whose problems appear in the Problems sidebar.
      `test_validation` precedes `user_tests` so first-wins dedup in
@@ -329,6 +364,23 @@ module Update = {
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
     switch (action) {
+    | Editor(
+        YourTestsValidation,
+        MainEditor(Perform(Probe(ShowSteps(_)))) |
+        ResultAction(ProbeStepperAction(_) | ProbeStepperFocus(_)),
+      )
+        when !instructor_mode =>
+      Updated.return_quiet(model)
+    | Editor(
+        pos,
+        MainEditor(Perform(Probe(ShowSteps(_) | HideSteps))) as action,
+      ) =>
+      let cell = CodeExercise.get_stitched(pos, model.cells);
+      let* cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: CodeExercise.put_stitched(pos, model.cells, cell),
+      };
     | Editor(pos, MainEditor(action))
         when CodeExercise.is_editable(pos, ~instructor_mode) =>
       // Redirect to editors
@@ -339,15 +391,11 @@ module Update = {
         | cell_editor => cell_editor
         | exception (Failure(_)) => CellEditor.Model.mk(editor)
         };
-      let* new_code_editor =
-        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
-        |> CodeEditable.Update.update(~settings, action);
+      let* (new_code_editor, clear_replay) =
+        CellEditor.Update.update_source(~settings, action, editor, cell);
       {
         ...model,
+        clear_replay,
         editors:
           CodeExercise.put_main_editor(
             ~selection=pos,
@@ -360,7 +408,11 @@ module Update = {
             model.cells,
             {
               ...cell,
-              editor: new_code_editor,
+              /* The source lives in editors. Keep the cell’s selection until stitching. */
+              editor: {
+                ...new_code_editor,
+                editor: cell.editor.editor,
+              },
             },
           ),
       };
@@ -405,6 +457,7 @@ module Update = {
       let new_editor = Editor.Model.mk(spec, ~root=Exp);
       {
         ...model,
+        clear_replay: true,
         editors:
           CodeExercise.put_main_editor(
             ~selection=pos,
@@ -421,6 +474,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode,
+        ~measured_drawers=Id.Map.empty,
         ~is_edited,
         ~schedule_action,
         model: Model.t,
@@ -444,18 +498,15 @@ module Update = {
           { term, editor }: CodeExercise.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          CellEditor.Model.with_stitched_editor(
+            ~clear_replay=model.clear_replay,
+            editor,
+            cell,
+          )
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
+               ~measured_drawers,
                ~is_edited,
                ~statics_mode,
                ~queue_worker=Some(queue_worker(pos)),
@@ -497,6 +548,7 @@ module Update = {
         Editor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~test_drawers=true,
           statics,
           dynamics,
           ~is_edited,
@@ -571,6 +623,7 @@ module Update = {
       spec: model.spec,
       editors,
       cells,
+      clear_replay: false,
       editing_flags: model.editing_flags,
     };
   };
@@ -820,16 +873,6 @@ module View = {
       ]);
     };
 
-    let rm_probe_data = (editor: CellEditor.Model.t): CellEditor.Model.t => {
-      editor: {
-        editor: editor.editor.editor,
-        statics: editor.editor.statics,
-        dynamics: Language.Dynamics.Map.empty,
-        context_menu: editor.editor.context_menu,
-      },
-      result: editor.result,
-    };
-
     let your_tests_view = {
       let subcaption =
         globals.settings.instructor_mode
@@ -837,8 +880,10 @@ module View = {
           : ": Your Tests vs. Correct Implementation";
       editor_view(
         YourTestsValidation,
-        // Remove probe data from this cell to prevent data leaks from correct implementation
-        rm_probe_data(test_validation),
+        Model.validation_cell(
+          ~instructor_mode=globals.settings.instructor_mode,
+          test_validation,
+        ),
         ~caption="Test Validation",
         ~subcaption,
         ~result_kind=() =>

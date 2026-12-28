@@ -52,6 +52,9 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: AutoProbe.t,
+      ~tail_probe: bool=?,
+      ~test_drawers: bool=?,
+      ~proofs: AutoProbePerform.proofs=?,
       ~is_edited: bool,
       CachedStatics.t,
       Language.Dynamics.Map.t,

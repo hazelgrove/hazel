@@ -120,6 +120,8 @@ module rec StepKind: {
 }
 
 and Stepper: {
+  let this_step_shown:
+    (~settings: Language.CoreSettings.t, step_model) => bool;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = step_model;
   [@deriving (show({ with_path: false }), sexp, yojson)]

@@ -19,7 +19,9 @@ type t =
   | Table
   | Csv
   | Keybinding
-  | Color;
+  | Color
+  /* a theorem's proof in a drawer below it (placed, never invoked) */
+  | Proof;
 
 let livelit_projectors: list(t) = [
   Csv, /* Competes with Card for empty list */
@@ -46,6 +48,7 @@ let is_refractor = (kind: t) => List.mem(refractors, kind, ~equal);
 let shows_samples_per_call = (kind: t): bool =>
   switch (kind) {
   | Probe => true
+  | Proof
   | Statics
   | Fold
   | Checkbox
@@ -78,6 +81,7 @@ let name = (p: t): string =>
   | Csv => "csv"
   | Keybinding => "keybinding"
   | Color => "color"
+  | Proof => "proof"
   };
 
 /* Inverse of `name`, derived from it and the enumerated `all` (built once)

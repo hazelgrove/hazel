@@ -6,6 +6,19 @@ module Model: {
       )
     | Stepper(StepperView.Model.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type settled = {
+    failed: option(Language.ProgramResult.error),
+    value: option(Language.Exp.t),
+    probes: Language.Sample.Map.t,
+  };
+  let settle:
+    (
+      option(settled),
+      Language.ProgramResult.t(Language.Exp.t),
+      Language.Sample.Map.t
+    ) =>
+    option(settled);
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_settings: Util.Calc.saved(Language.CoreSettings.t),
     elab: Util.Calc.saved(Language.Exp.t),
@@ -20,8 +33,10 @@ module Model: {
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: Language.EvalWorklist.t,
+    settled: option(settled),
     display,
     theorems: Theorems.Model.t,
+    probe_steps: option(ProbeSteps.t),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
@@ -33,7 +48,11 @@ module Model: {
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
-  let dynamics: t => Language.Dynamics.Map.t;
+  type stop =
+    | Stuck(Language.Exp.t)
+    | Failed(Language.ProgramResult.error);
+  let stopped: (~tail: option(Util.Id.t), t) => option(stop);
+  let dynamics: (~tail: option(Util.Id.t)=?, t) => Language.Dynamics.Map.t;
   type shown =
     | Nothing
     | Message(Language.ProgramResult.error)
@@ -55,6 +74,8 @@ module Update: {
   type t =
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
+    | ProbeStepperAction(StepperView.Update.t)
+    | ProbeStepperFocus(option(StepperView.Focus.t))
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
     | StartStreamingEval
@@ -67,6 +88,7 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~queue_worker: option(WorkerServer.Request.value => unit),
       ~is_edited: bool,
+      ~stepping: option(Language.Sample.span_ref)=?,
       Haz3lcore.CachedStatics.t,
       Model.t
     ) =>
@@ -83,6 +105,16 @@ module Selection: {
     Cursor.cursor(Update.t);
 };
 module View: {
+  let stopped_view:
+    (~globals: Globals.t, Model.stop) => Virtual_dom.Vdom.Node.t;
+  let dynamics:
+    (
+      ~tail: bool=?,
+      ~toggle_tail: Ui_effect.t(unit)=?,
+      ~stopped: bool=?,
+      Model.t
+    ) =>
+    Virtual_dom.Vdom.Node.t;
   type event =
     | MakeActive(Selection.t)
     | JumpTo(Language.Id.t);
@@ -111,6 +143,7 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
       ~locked: bool,
+      ~status: bool=?,
       Model.t
     ) =>
     list(Virtual_dom.Vdom.Node.t);
@@ -143,6 +176,7 @@ module View: {
           | `NoTheorems
           | `TestResults
           | `TestSigilsOnly
+          | `StatusLine
         ]
           =?,
       ~locked: bool,

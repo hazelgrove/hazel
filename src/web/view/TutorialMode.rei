@@ -4,6 +4,7 @@ module Model: {
     spec: Tutorial.spec,
     editors: Tutorial.p(Haz3lcore.Editor.t),
     cells: Tutorial.stitched(CellEditor.Model.t),
+    clear_replay: bool,
   };
   let of_spec:
     (~settings: 'a, ~instructor_mode: bool, Tutorial.p(Haz3lcore.Zipper.t)) =>
@@ -39,6 +40,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
+      ~measured_drawers: Util.Id.Map.t(int)=?,
       ~is_edited: bool,
       ~schedule_action: t => unit,
       Model.t

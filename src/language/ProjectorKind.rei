@@ -12,7 +12,8 @@ type t =
   | Table
   | Csv
   | Keybinding
-  | Color;
+  | Color
+  | Proof;
 let livelit_projectors: list(t);
 let is_refractor: t => bool;
 let shows_samples_per_call: t => bool;

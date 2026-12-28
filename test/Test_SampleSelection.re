@@ -1637,6 +1637,10 @@ let many_samples_tests = {
           })
         : None,
     elaborated: None,
+    stepping: None,
+    test_drawer: false,
+    program_value: false,
+    drawer_rows: Util.Id.Map.empty,
     utility: Haz3lcore.ProjectorInfo.utility_shown,
   };
   let many = {

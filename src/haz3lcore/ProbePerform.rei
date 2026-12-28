@@ -64,3 +64,16 @@ let go:
   Zipper.t;
 let refractor_kind: (Language.Id.t, Zipper.t) => option(ProjectorCore.Kind.t);
 let can_probe: (Language.Id.t, Language.Statics.Map.t) => bool;
+
+let settle_stepping: (Action.t, Zipper.t) => Zipper.t;
+let settle_selection: (~source_edit: bool, Zipper.t) => Zipper.t;
+
+let update_test_drawers:
+  (
+    ~dynamics: Language.Dynamics.Map.t,
+    ~info_map: Language.Statics.Map.t,
+    Zipper.t
+  ) =>
+  Zipper.t;
+
+let promote_to_manual: (Id.t, Zipper.t) => Zipper.t;

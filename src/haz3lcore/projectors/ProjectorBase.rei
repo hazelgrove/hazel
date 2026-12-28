@@ -50,10 +50,21 @@ type info = {
   statics: option(Language.Statics.Info.t),
   dynamics: option(Language.Dynamics.Info.t),
   elaborated: option(Language.Exp.t),
+  stepping: option(Language.Sample.span_ref),
+  test_drawer: bool,
+  program_value: bool,
+  drawer_rows: Util.Id.Map.t(int),
   utility,
 };
 type error = {message: string};
 module View: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type drawers = {
+    steps: Util.Id.t => option(Virtual_dom.Vdom.Node.t),
+    stopped: Util.Id.t => option(Virtual_dom.Vdom.Node.t),
+    proof: Util.Id.t => option(Virtual_dom.Vdom.Node.t),
+  };
+  let no_drawers: drawers;
   type t = {
     inline: Virtual_dom.Vdom.Node.t,
     overlay: option(Virtual_dom.Vdom.Node.t),
@@ -93,6 +104,7 @@ module View: {
     local: 'action => Ui_effect.t(unit),
     parent: external_action => Ui_effect.t(unit),
     view_seg: seg,
+    drawers,
     status,
     core_settings: Language.CoreSettings.t,
   };

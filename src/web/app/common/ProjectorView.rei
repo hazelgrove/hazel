@@ -4,6 +4,8 @@ module ViewCache: {
     statics_map: Language.Statics.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
+    stepping: option(Language.Sample.span_ref),
+    program_value: bool,
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
@@ -19,6 +21,8 @@ module ViewCache: {
       ~statics_map: Language.Statics.Map.t,
       ~dynamics_map: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
+      ~stepping: option(Language.Sample.span_ref),
+      ~program_value: bool,
       ~elaborated: option(Language.Exp.t),
       ~core_settings: Language.CoreSettings.t,
       ~status: Haz3lcore.ProjectorBase.View.status,
@@ -31,6 +35,8 @@ module ViewCache: {
       ~statics_map: Language.Statics.Map.t,
       ~dynamics_map: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
+      ~stepping: option(Language.Sample.span_ref),
+      ~program_value: bool,
       ~elaborated: option(Language.Exp.t),
       ~core_settings: Language.CoreSettings.t,
       ~status: Haz3lcore.ProjectorBase.View.status,
@@ -107,6 +113,7 @@ let mk_view:
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
+    ~drawers: Haz3lcore.ProjectorBase.View.drawers=?,
     Model.projector_data,
     list(Util.Id.t)
   ) =>
@@ -117,6 +124,7 @@ let split_views:
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
+    ~drawers: Haz3lcore.ProjectorBase.View.drawers=?,
     ~skip_inline: bool,
     Model.projector_data,
     list(Util.Id.t)

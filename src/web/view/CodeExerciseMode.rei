@@ -15,6 +15,7 @@ module Model: {
     spec: CodeExercise.spec,
     editors: CodeExercise.p(Haz3lcore.Editor.t),
     cells: CodeExercise.stitched(CellEditor.Model.t),
+    clear_replay: bool,
     editing_flags,
   };
   let of_spec:
@@ -28,6 +29,8 @@ module Model: {
   type persistent = CodeExercise.persistent_state;
   let persist: t => CodeExercise.persistent_state;
   let unpersist: (CodeExercise.spec, CodeExercise.persistent_state) => t;
+  let validation_cell:
+    (~instructor_mode: bool, CellEditor.Model.t) => CellEditor.Model.t;
   let get_problem_editors:
     (~instructor_mode: bool, t) =>
     list((option(string), list(CodeEditable.Model.t)));
@@ -66,6 +69,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
+      ~measured_drawers: Util.Id.Map.t(int)=?,
       ~is_edited: bool,
       ~schedule_action: t => unit,
       Model.t

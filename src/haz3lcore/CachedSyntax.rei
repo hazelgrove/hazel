@@ -11,6 +11,11 @@ type t = {
   refractor_rows: Id.Map.t(int),
   cached_manuals: Refractors.RefractorList.t,
   cached_ephemerals: Refractors.Map.t,
+  cached_tail: option(Id.t),
+  cached_stepping: option(Language.Sample.span_ref),
+  cached_drawer_rows: Id.Map.t(int),
+  cached_drawer_width: int,
+  cached_proofs: Refractors.Map.t,
   projector_errors: Id.Map.t(ProjectorBase.error),
   missing_shards: list(Tile.t),
   shape_info_map: Language.Statics.Map.t,
@@ -48,3 +53,6 @@ let calculate:
     t
   ) =>
   t;
+
+let rows_key: (Id.t, TermData.t) => Id.t;
+let refractor_entries: Refractors.t => Refractors.Map.t;

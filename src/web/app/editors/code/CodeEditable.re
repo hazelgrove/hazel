@@ -800,6 +800,8 @@ module View = {
         ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
         ~show_active_eval: bool=false,
         ~expand_selection=?,
+        /* what the web layer renders into this editor's drawers */
+        ~drawers=?,
         ~shown,
         model: Model.t,
       ) => {
@@ -955,18 +957,14 @@ module View = {
     let visible = cull ? globals.live.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
-        ~refractors=
-          Id.Map.merge_skewed(
-            zipper.refractors.manuals |> Id.Map.of_list,
-            zipper.refractors.multis.ephemerals,
-            ~combine=(~key as _, _, b) =>
-            b
-          ),
+        ~refractors=CachedSyntax.refractor_entries(zipper.refractors),
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
         ~statics=model.statics.info_map,
         ~dynamics,
         ~sample_focus=zipper.refractors.sample_focus,
+        ~stepping=zipper.refractors.stepping,
+        ~tail=zipper.refractors.tail_target,
         ~editor_active=selected,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
@@ -980,12 +978,15 @@ module View = {
         ~core_settings=globals.settings.core,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
+        ~term_data=model.editor.syntax.term_data,
+        ~drawers?,
         refractor_data,
         List.map(~f=fst, zipper.refractors.manuals)
         @ List.map(
             ~f=fst,
             Id.Map.to_alist(zipper.refractors.multis.ephemerals),
-          ),
+          )
+        @ List.map(~f=fst, Id.Map.to_alist(zipper.refractors.proofs)),
       );
     let projectors =
       ProjectorView.all(
@@ -1237,11 +1238,25 @@ module View = {
         /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
         Attr.empty;
       } else {
+        /* a key the editor takes ends a selection made in its drawers,
+           but for Cmd+C, which copies it (below) */
+        let keeps_selection = (key: Key.t) =>
+          switch (key) {
+          | { key: U(_), _ }
+          | { key: D("Shift" | "Alt" | "Meta" | "Control" | "CapsLock"), _ }
+          | { key: D("c" | "C"), meta: Down, _ }
+          | { key: D("c" | "C"), ctrl: Down, _ } => true
+          | _ => false
+          };
         /* Key.listener (not Key.handler): handler adds its own tabindex(0),
            duplicating this div's tabindex — vdom warns every render */
-        Key.listener(~f=key =>
+        Key.listener(~f=key => {
+          if (!keeps_selection(key) && JsUtil.selection_in_focus()) {
+            JsUtil.clear_page_selection();
+          };
           switch (dispatch_key(model, key)) {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
+          | Copy when JsUtil.selection_in_focus() => Effect.Stop_propagation
           | Copy =>
             Effect.Many([
               copy_selection(),
@@ -1268,8 +1283,8 @@ module View = {
               inject(action),
             ])
           | Ignore => Effect.Ignore
-          }
-        );
+          };
+        });
       };
     Node.div(
       ~attrs=[

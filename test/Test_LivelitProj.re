@@ -128,6 +128,7 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       };
       Ui_effect.Ignore;
     },
+    drawers: Haz3lcore.ProjectorBase.View.no_drawers,
     view_seg:
       (
         ~background as _=?,

@@ -76,7 +76,10 @@ let targets_of_zipper =
           | None => []
           }
         };
-      let spec: Sample.capture_spec = { refs: refs };
+      let spec: Sample.capture_spec = {
+        refs,
+        full: false,
+      };
       Id.Map.set(acc, ~key=id, ~data=spec);
     },
   );
@@ -124,6 +127,7 @@ let eval_info_with_probes =
       ~term,
       ~info_map,
       ~probe_ids=probe_ids(probes),
+      (),
     );
   EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
 };

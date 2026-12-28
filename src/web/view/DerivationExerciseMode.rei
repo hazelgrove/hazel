@@ -11,6 +11,7 @@ module Model: {
     spec: DerivationExercise.spec,
     editors: DerivationExercise.p(Haz3lcore.Editor.t),
     cells: DerivationExercise.stitched(CellEditor.Model.t),
+    clear_replay: bool,
     verified_tree: DrvGrading.VerifiedTree.t,
     pos: DerivationExercise.pos,
     editing_flags,

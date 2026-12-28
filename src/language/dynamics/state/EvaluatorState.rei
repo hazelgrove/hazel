@@ -11,7 +11,13 @@ type t = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 and incr_eval = IncrEval.t(t);
 type effect =
-  | RecordTest(TestMap.instance_report)
+  | RecordTest({
+      exp: DHExp.t,
+      predicate: DHExp.t,
+      result: DHExp.t,
+      status: TestStatus.t,
+      hint: option(string),
+    })
   | RecordStackFrame(option(string), option(DHExp.t), option(Util.Id.t))
   | RecordPatMatch({
       pat: Pat.t,

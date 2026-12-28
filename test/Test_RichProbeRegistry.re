@@ -216,6 +216,10 @@ let registry_tests = [
         statics: None,
         dynamics: None,
         elaborated: None,
+        stepping: None,
+        test_drawer: false,
+        program_value: false,
+        drawer_rows: Util.Id.Map.empty,
         utility: ProjectorInfo.utility_shown,
       };
       let after_closing = (rid: string): option(string) => {

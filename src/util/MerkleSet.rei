@@ -15,3 +15,5 @@ let empty: t('a);
 let singleton: 'a => t('a);
 let union: (t('a), t('a)) => t('a);
 let equal: (t('a), t('a)) => bool;
+
+let mem: ('a, t('a)) => bool;

@@ -18,7 +18,9 @@ let compute_targets:
     ~settings: Language.CoreSettings.t,
     ~term: Language.Exp.t,
     ~info_map: Language.Statics.Map.t,
-    ~probe_ids: Language.Id.Map.t(unit)
+    ~probe_ids: Language.Id.Map.t(unit),
+    ~full_ids: Language.Id.Map.t(unit)=?,
+    unit
   ) =>
   Language.Sample.targets;
 let probe_ids_of_zipper: Zipper.t => Language.Id.Map.t(unit);
@@ -55,3 +57,5 @@ let init:
     Zipper.t
   ) =>
   t;
+
+let is_placeholder: Language.Exp.t => bool;

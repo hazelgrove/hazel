@@ -79,3 +79,6 @@ let start_row_width: (measurement, t) => int;
 /* Internal comment newlines reset the column, unlike Point.add. Deferred
    projector rows belong at the first newline and are included in m.last. */
 let point_in_token: (measurement, string, int) => Point.t;
+
+let num_rows: t => int;
+let find_shards_by_id: (Util.Id.t, t) => option(Shards.t);

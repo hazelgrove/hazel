@@ -30,3 +30,10 @@ let add_self =
         MerkleSet.union(MerkleSet.singleton((id, captures())), t.probe_ids),
     }
     : t;
+
+/* a full-capture probe inside: the witness differs from the plain one,
+   so the evaluator retakes the samples instead of reusing them */
+let mark_full = (t: t): t => {
+  probe_ids:
+    MerkleSet.union(t.probe_ids, MerkleSet.singleton((Id.invalid, []))),
+};

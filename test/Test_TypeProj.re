@@ -40,10 +40,15 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
           statics: Some(info),
           dynamics: None,
           elaborated: None,
+          stepping: None,
+          test_drawer: false,
+          program_value: false,
+          drawer_rows: Util.Id.Map.empty,
           utility,
         },
         local: _ => Effect.Ignore,
         parent: _ => Effect.Ignore,
+        drawers: Haz3lcore.ProjectorBase.View.no_drawers,
         view_seg:
           (
             ~background as _=?,

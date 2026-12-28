@@ -48,6 +48,7 @@ let refractor_model_of_opt =
   | Table
   | Csv
   | Keybinding
+  | Proof
   | Color => None
   };
 
@@ -66,6 +67,7 @@ let refractor_opt_of_model =
   | Table
   | Csv
   | Keybinding
+  | Proof
   | Color => None
   };
 
@@ -212,6 +214,7 @@ let refractor_to_invoke_text =
   | Table
   | Csv
   | Keybinding
+  | Proof
   | Color => refractor_to_invoke(kind, seg)
   };
 
@@ -293,6 +296,7 @@ let destruct = (z: t): option(t) =>
       | (Table, _)
       | (Csv, _)
       | (Keybinding, _)
+      | (Proof, _)
       | (Color, _) => Piece.unparenthesize(syntax)
       };
     Some(Zipper.update_siblings(((_, r)) => (l @ last, r), z));

@@ -13,6 +13,7 @@ type entry = {
 type t = {
   statics: Util.Id.Map.t(entry),
   targets: Sample.targets,
+  failed_test_targets: Sample.targets,
 };
 let empty: t;
 let find_opt: (Util.Id.t, t) => option(entry);

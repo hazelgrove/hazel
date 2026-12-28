@@ -275,6 +275,10 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: Some(exp),
+          stepping: None,
+          test_drawer: false,
+          program_value: false,
+          drawer_rows: Util.Id.Map.empty,
           utility: ProjectorInfo.utility_shown,
         };
         let table =
@@ -283,6 +287,7 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
+            drawers: Haz3lcore.ProjectorBase.View.no_drawers,
             view_seg:
               (
                 ~background as _=?,
@@ -331,6 +336,10 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: Some(exp),
+          stepping: None,
+          test_drawer: false,
+          program_value: false,
+          drawer_rows: Util.Id.Map.empty,
           utility: ProjectorInfo.utility_shown,
         };
         let model = TableProj.M.init(Exp(exp)) |> Option.value_exn;
@@ -342,6 +351,7 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
+            drawers: Haz3lcore.ProjectorBase.View.no_drawers,
             view_seg:
               (
                 ~background as _=?,

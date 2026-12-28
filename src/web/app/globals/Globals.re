@@ -127,6 +127,10 @@ module Action = {
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
     | UpdateVisibleRows(option(VisibleRows.t))
+    /* the editor's visible width in columns, which drawers print at */
+    | UpdateDrawerWidth(int)
+    /* the rows drawers take as rendered: lay the editors out again */
+    | SetDrawerRows(Id.Map.t(int))
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException
@@ -141,6 +145,7 @@ module Model = {
     settings: Settings.t,
     // State:
     live: Live.t,
+    drawer_rows: Id.Map.t(int),
     // Calculated:
     color_highlights: option(ColorSteps.colorMap),
     // Other:
@@ -156,6 +161,7 @@ module Model = {
   let init = (~settings=Settings.Model.init, ()) => {
     settings,
     live: Live.init,
+    drawer_rows: Id.Map.empty,
     color_highlights: None,
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),

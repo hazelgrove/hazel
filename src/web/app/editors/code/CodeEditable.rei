@@ -17,6 +17,9 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
+      ~tail_probe: bool=?,
+      ~test_drawers: bool=?,
+      ~proofs: Haz3lcore.AutoProbePerform.proofs=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~ctx: Language.Ctx.t=?,
@@ -161,6 +164,7 @@ module View: {
       ~pending_eval_ids: Language.EvalWorklist.t=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
+      ~drawers: Haz3lcore.ProjectorBase.View.drawers=?,
       /* The code is a result, not a program: see CutTypes. */
       ~shown: bool,
       Model.t

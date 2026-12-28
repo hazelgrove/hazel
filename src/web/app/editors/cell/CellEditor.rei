@@ -14,6 +14,7 @@ module Model: {
   let unpersist: (~settings: 'a=?, persistent) => t;
   let from_persistent_zipper:
     (~root: Language.Sort.t, Haz3lcore.PersistentZipper.t) => persistent;
+  let with_stitched_editor: (~clear_replay: bool, Haz3lcore.Editor.t, t) => t;
   let to_string: t => string;
 };
 module Update: {
@@ -21,11 +22,23 @@ module Update: {
   type t =
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
+  let update_source:
+    (
+      ~settings: Settings.t,
+      CodeEditable.Update.t,
+      Haz3lcore.Editor.t,
+      Model.t
+    ) =>
+    Updated.t((CodeEditable.Model.t, bool));
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
+      ~tail_probe: bool=?,
+      ~test_drawers: bool=?,
+      ~proofs: Haz3lcore.AutoProbePerform.proofs=?,
+      ~measured_drawers: Util.Id.Map.t(int)=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~queue_worker: option(WorkerServer.Request.value => unit),
@@ -64,6 +77,7 @@ module View: {
           | `NoTheorems
           | `TestResults
           | `TestSigilsOnly
+          | `StatusLine
         ]
           =?,
       ~locked: bool=?,

@@ -10,6 +10,10 @@ let pinned_interval:
   option((int, int));
 let mk_info:
   (
+    ~test_drawer: bool=?,
+    ~stepping: option(Language.Sample.span_ref)=?,
+    ~tail: option(Util.Id.t)=?,
+    ~drawer_rows: Util.Id.Map.t(int)=?,
     ~show_implicit_quantifiers: bool,
     Piece.projector,
     ~sample_focus: Language.Sample.Focus.t,
@@ -43,3 +47,6 @@ module ShapeMapSemantics: {
       Language.Id.Map.t(ProjectorBase.error),
     );
 };
+
+let is_program_value:
+  (~tail: option(Util.Id.t), Util.Id.t, ProjectorCore.Kind.t, string) => bool;

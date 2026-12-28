@@ -256,6 +256,7 @@ let mk_translation_doc =
                     |> Editor.Model.mk(~root=Exp)
                     |> CellEditor.Model.mk
                     |> CellEditor.Update.calculate(
+                         ~test_drawers=false,
                          ~settings,
                          ~is_edited=true,
                          ~stitch=Fn.id,
@@ -475,6 +476,7 @@ let example_view =
                       |> Editor.Model.mk(~root=Exp)
                       |> CellEditor.Model.mk
                       |> CellEditor.Update.calculate(
+                           ~test_drawers=false,
                            ~settings=globals.settings.core,
                            ~is_edited=true,
                            ~stitch=Fn.id,

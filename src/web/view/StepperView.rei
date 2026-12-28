@@ -14,6 +14,7 @@ module Model: {
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = StepperBase.step_action;
+  let undo: Model.t => option(t);
   let update:
     (~settings: Settings.t, StepperBase.Stepper.action, Model.t) =>
     Updated.t(Model.t);
@@ -21,6 +22,7 @@ module Update: {
     (
       ~settings: Util.Calc.t(Language.CoreSettings.t),
       ~ctx: Util.Calc.t(Language.SemanticCtx.t),
+      ~substitutions: Language.Environment.t(Language.Exp.t)=?,
       Util.Calc.t(Language.Exp.t),
       ~ana: Util.Calc.t(Language.Typ.t)=?,
       Model.t

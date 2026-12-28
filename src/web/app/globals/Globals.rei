@@ -55,6 +55,8 @@ module Action: {
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
     | UpdateVisibleRows(option(VisibleRows.t))
+    | UpdateDrawerWidth(int)
+    | SetDrawerRows(Util.Id.Map.t(int))
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException
@@ -66,6 +68,7 @@ module Model: {
   type t = {
     settings: Settings.t,
     live: Live.t,
+    drawer_rows: Util.Id.Map.t(int),
     color_highlights: option(ColorSteps.colorMap),
     inject_global: Action.t => Ui_effect.t(unit),
     get_log_count: (int => unit) => unit,

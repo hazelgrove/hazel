@@ -48,6 +48,7 @@ module Model = {
     spec: DerivationExercise.spec,
     editors: DerivationExercise.p(Editor.t),
     cells: DerivationExercise.stitched(CellEditor.Model.t),
+    clear_replay: bool,
     verified_tree: DrvGrading.VerifiedTree.t,
     pos: DerivationExercise.pos,
     editing_flags,
@@ -72,6 +73,7 @@ module Model = {
       spec,
       editors,
       cells,
+      clear_replay: false,
       verified_tree,
       editing_flags: editing_flags_false,
     };
@@ -326,6 +328,12 @@ module Update = {
             ~trees=model.editors.trees,
           );
         switch (cell_action) {
+        | MainEditor(Perform(Probe(ShowSteps(_) | HideSteps))) as action =>
+          let* cell = CellEditor.Update.update(~settings, action, cell);
+          {
+            ...model,
+            cells: DerivationExercise.put_stitched(pos, model.cells, cell),
+          };
         | MainEditor(action) when editable =>
           let editor =
             DerivationExercise.main_editor_of_state(
@@ -335,15 +343,11 @@ module Update = {
           /* Update the cell's own model, not a fresh one: statics, dynamics
              and the context menu live there, and actions like completion,
              go-to-definition and the context menu read and write them. */
-          let* new_code_editor =
-            // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-            {
-              ...cell.editor,
-              editor,
-            }
-            |> CodeEditable.Update.update(~settings, action);
+          let* (new_code_editor, clear_replay) =
+            CellEditor.Update.update_source(~settings, action, editor, cell);
           {
             ...model,
+            clear_replay,
             pos,
             editors:
               DerivationExercise.put_main_editor(
@@ -357,7 +361,10 @@ module Update = {
                 model.cells,
                 {
                   ...cell,
-                  editor: new_code_editor,
+                  editor: {
+                    ...new_code_editor,
+                    editor: cell.editor.editor,
+                  },
                 },
               ),
           };
@@ -453,15 +460,12 @@ module Update = {
         (pos, { term, editor }: DerivationExercise.TermItem.t) => {
           (
             switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
-            | Some(cell) => {
-                editor: {
-                  editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
-                },
-                result: cell.result,
-              }
+            | Some(cell) =>
+              CellEditor.Model.with_stitched_editor(
+                ~clear_replay=model.clear_replay,
+                editor,
+                cell,
+              )
             | None =>
               let root = DerivationExercise.root_of_pos(pos);
               ""
@@ -510,7 +514,12 @@ module Update = {
        statics to take */
     let editors: DerivationExercise.eds = {
       let calculate =
-        Editor.Update.calculate(~settings, ~autoprobe_mode, ~is_edited);
+        Editor.Update.calculate(
+          ~settings,
+          ~autoprobe_mode,
+          ~test_drawers=true,
+          ~is_edited,
+        );
       {
         ...model.editors,
         prelude:
@@ -575,6 +584,7 @@ module Update = {
       ...model,
       editors,
       cells,
+      clear_replay: false,
       verified_tree,
     };
   };

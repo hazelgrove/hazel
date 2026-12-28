@@ -82,6 +82,21 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
   };
 };
 
+/* the ⇓ toggle's probe: the probe on [tail] (Refractors.tail_target)
+   while it keeps the bare model, as it does when a pin or step-into makes
+   it manual. its drawer is drawn after the program's last line and
+   reserves no rows */
+let is_program_value =
+    (
+      ~tail: option(Id.t),
+      id: Id.t,
+      kind: ProjectorCore.Kind.t,
+      model: string,
+    )
+    : bool =>
+  Poly.equal(tail, Some(id))
+  && Poly.equal(kind, Probe)
+  && ProbeProj.is_bare(model);
 /* built once each: mk_info runs for every projector on every frame */
 let utility_shown = mk_utility(~show_implicit_quantifiers=true);
 let utility_hidden = mk_utility(~show_implicit_quantifiers=false);
@@ -100,6 +115,10 @@ let pinned_interval =
 
 let mk_info =
     (
+      ~test_drawer=false,
+      ~stepping: option(Sample.span_ref)=None,
+      ~tail: option(Id.t)=None,
+      ~drawer_rows: Id.Map.t(int)=Id.Map.empty,
       ~show_implicit_quantifiers: bool,
       p: Piece.projector,
       ~sample_focus: Sample.Focus.t,
@@ -114,11 +133,17 @@ let mk_info =
   dynamics:
     switch (Dynamics.Map.lookup(p.id, dynamics)) {
     | Some(samples) =>
+      /* A manual probe or "probe all" can also observe this predicate.
+         Give each drawer its own stream, so a failure appears once. */
+      let samples =
+        List.filter(samples, ~f=(s: Sample.t) =>
+          Bool.equal(test_drawer, Sample.equal_origin(s.origin, FailedTest))
+        );
       Some({
         samples,
         sample_focus,
         pinned_interval: pinned_interval(~sample_focus, dynamics),
-      })
+      });
     | None => None
     },
   elaborated: {
@@ -136,6 +161,14 @@ let mk_info =
       None;
     };
   },
+  stepping:
+    switch (stepping) {
+    | Some(span: Sample.span_ref) when Id.equal(span.probe_id, p.id) => stepping
+    | _ => None
+    },
+  test_drawer,
+  program_value: is_program_value(~tail, p.id, p.kind, p.model),
+  drawer_rows,
   utility: show_implicit_quantifiers ? utility_shown : utility_hidden,
 };
 

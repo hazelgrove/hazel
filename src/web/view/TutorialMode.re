@@ -3,7 +3,7 @@ open Virtual_dom.Vdom;
 open Node;
 open Poly;
 // open ExplainThisUpdate;
-// open Util;
+open Util;
 /* The exercises mode interface for a single exercise. Composed of multiple editors and results. */
 /* This file follows conventions in [docs/ui-architecture.md] */
 module Model = {
@@ -16,6 +16,7 @@ module Model = {
          2. The editors need to be `stitched` together before any cell calculations can be done */
     editors: Tutorial.p(Editor.t),
     cells: Tutorial.stitched(CellEditor.Model.t),
+    clear_replay: bool,
   };
   let of_spec = (~settings as _, ~instructor_mode as _: bool, spec) => {
     let editors =
@@ -34,6 +35,7 @@ module Model = {
       spec,
       editors,
       cells,
+      clear_replay: false,
     };
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -126,6 +128,16 @@ module Update = {
           show_report: model.editors.show_report,
         },
       })
+    | Editor(
+        pos,
+        MainEditor(Perform(Probe(ShowSteps(_) | HideSteps))) as action,
+      ) =>
+      let cell = Tutorial.get_stitched(pos, model.cells);
+      let* cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: Tutorial.put_stitched(pos, model.cells, cell),
+      };
     | Editor(pos, MainEditor(action))
         when Tutorial.is_editable(pos, ~instructor_mode) =>
       // Redirect to editors
@@ -136,15 +148,11 @@ module Update = {
         | cell_editor => cell_editor
         | exception (Failure(_)) => CellEditor.Model.mk(editor)
         };
-      let* new_code_editor =
-        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
-        |> CodeEditable.Update.update(~settings, action);
+      let* (new_code_editor, clear_replay) =
+        CellEditor.Update.update_source(~settings, action, editor, cell);
       {
         ...model,
+        clear_replay,
         editors:
           Tutorial.put_main_editor(
             ~selection=pos,
@@ -157,7 +165,11 @@ module Update = {
             model.cells,
             {
               ...cell,
-              editor: new_code_editor,
+              /* The source lives in editors. Keep the cell’s selection until stitching. */
+              editor: {
+                ...new_code_editor,
+                editor: cell.editor.editor,
+              },
             },
           ),
       };
@@ -201,6 +213,7 @@ module Update = {
       let new_editor = Editor.Model.mk(spec, ~root=Exp);
       {
         ...model,
+        clear_replay: true,
         editors:
           Tutorial.put_main_editor(~selection=pos, model.editors, new_editor),
       }
@@ -214,6 +227,7 @@ module Update = {
         );
       {
         ...model,
+        clear_replay: true,
         editors: new_editors,
       }
       |> Updated.return;
@@ -232,6 +246,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode,
+        ~measured_drawers=Id.Map.empty,
         ~is_edited,
         ~schedule_action,
         model: Model.t,
@@ -255,18 +270,15 @@ module Update = {
           { term, editor }: Tutorial.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          CellEditor.Model.with_stitched_editor(
+            ~clear_replay=model.clear_replay,
+            editor,
+            cell,
+          )
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
+               ~measured_drawers,
                ~is_edited,
                ~statics_mode,
                ~queue_worker=Some(queue_worker(pos)),
@@ -303,7 +315,12 @@ module Update = {
        statics to take */
     let editors: Tutorial.p('a) = {
       let calculate =
-        Editor.Update.calculate(~settings, ~autoprobe_mode, ~is_edited);
+        Editor.Update.calculate(
+          ~settings,
+          ~autoprobe_mode,
+          ~test_drawers=true,
+          ~is_edited,
+        );
       {
         id: model.editors.id,
         title: model.editors.title,
@@ -337,6 +354,7 @@ module Update = {
       spec: model.spec,
       editors,
       cells,
+      clear_replay: false,
     };
   };
 };

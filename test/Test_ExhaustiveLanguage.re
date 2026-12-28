@@ -476,6 +476,8 @@ let reuse_effects = () => {
     "test",
     [
       RecordTest({
+        predicate: rhs,
+        result: rhs,
         exp: rhs,
         status: TestStatus.Pass,
         hint: None,
@@ -522,6 +524,8 @@ let reuse_effects = () => {
             RecordPrint(rhs),
             pat_match,
             RecordTest({
+              predicate: rhs,
+              result: rhs,
               exp: rhs,
               status: Fail,
               hint: None,

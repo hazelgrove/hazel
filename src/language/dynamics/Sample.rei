@@ -1,5 +1,8 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type capture_spec = {refs: Binding.s};
+type capture_spec = {
+  refs: Binding.s,
+  full: bool,
+};
 let empty_capture_spec: capture_spec;
 type targets = Util.Id.Map.t(capture_spec);
 let no_targets: targets;
@@ -21,14 +24,21 @@ module Env: {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = list(entry);
   let empty: list('a);
-  let elide: (Environment.t(Exp.t), DHExp.t) => elided_value;
-  let mk_entry: (Environment.t(Exp.t), Binding.t) => option(entry);
-  let filter: (Environment.t(Exp.t), Binding.s) => list(entry);
+  let elide:
+    (~full: bool=?, ~failed_test: bool=?, Environment.t(Exp.t), DHExp.t) =>
+    elided_value;
+  let mk_entry:
+    (~full: bool=?, ~failed_test: bool=?, Environment.t(Exp.t), Binding.t) =>
+    option(entry);
+  let filter:
+    (~full: bool=?, ~failed_test: bool=?, Environment.t(Exp.t), Binding.s) =>
+    list(entry);
   let remove_opaques: list(entry) => list(entry);
 };
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type origin =
   | Probe
+  | FailedTest
   | Print;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
@@ -68,6 +78,9 @@ module Map: {
   let lookup: (Util.Id.Key.t, Util.Id.Map.t(list('a))) => option(list('a));
   let fold: ((Util.Id.Key.t, list(sample), 'a) => 'a, t, 'a) => 'a;
   let extend: (Util.Id.Key.t, sample, t) => Util.Id.Map.t(list(sample));
+  let cap_failed_runs: list(sample) => list(sample);
+  let max_failed_runs: int;
+  let max_early_failed_runs: int;
   let finalize: t => t;
   let dominated: (sample, t) => bool;
 };

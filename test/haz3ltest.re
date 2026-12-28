@@ -50,6 +50,10 @@ let suites =
       Test_LongSegments.tests,
       Test_Memo.tests,
       Test_Menhir.tests,
+      Test_ResultLine.tests,
+      Test_ProbeSteps.tests,
+      Test_TailProbe.tests,
+      Test_ProofDrawers.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
@@ -105,6 +109,7 @@ let suites =
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
     @ Test_ProblemCollection.tests
+    @ [Test_FailedTestReplay.tests]
     @ Test_LabelMarks.tests
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]

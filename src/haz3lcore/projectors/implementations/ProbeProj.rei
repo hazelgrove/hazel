@@ -4,6 +4,7 @@ type probe_model = {
   drawer_mode: bool,
   auto_rich: bool,
   rich_off: bool,
+  bare: bool,
 };
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
@@ -58,6 +59,8 @@ module Settings: {
   let version: ref(int);
   let sticky: ref(bool);
   let on_sticky_toggle: ref(unit => Virtual_dom.Vdom.Effect.t(unit));
+  let redraw: unit => unit;
+  let set_drawer_width: int => unit;
   let set_sticky: bool => unit;
   let reset_mode: unit => unit;
   let go: set_action => unit;
@@ -167,3 +170,15 @@ let many_samples:
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 module M: ProjectorBase.Projector;
+
+let is_bare: string => bool;
+let tail_model: string;
+let failed_test_view:
+  (
+    ~parent: ProjectorBase.external_action => Ui_effect.t(unit),
+    ~drawers: ProjectorBase.View.drawers,
+    ProjectorBase.info
+  ) =>
+  ProjectorBase.View.t;
+
+let keep_clicks: list(Virtual_dom.Vdom.Attr.t);

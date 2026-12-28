@@ -2,7 +2,8 @@
 type scroll =
   | Never
   | Always
-  | IfCaretVisible;
+  | IfCaretVisible
+  | NewStep;
 let merge_scroll: (scroll, scroll) => scroll;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = {

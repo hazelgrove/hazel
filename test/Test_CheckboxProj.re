@@ -18,6 +18,10 @@ let info = (b: bool): ProjectorBase.info => {
   statics: None,
   dynamics: None,
   elaborated: None,
+  stepping: None,
+  test_drawer: false,
+  program_value: false,
+  drawer_rows: Util.Id.Map.empty,
   utility: ProjectorInfo.utility_shown,
 };
 
@@ -42,6 +46,7 @@ let checkbox_view = (~parent=_ => Ui_effect.Ignore, b: bool): Node.t => {
     info: info(b),
     local: _ => Ui_effect.Ignore,
     parent,
+    drawers: Haz3lcore.ProjectorBase.View.no_drawers,
     view_seg:
       (
         ~background as _=?,

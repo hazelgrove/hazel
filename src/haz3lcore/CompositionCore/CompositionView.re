@@ -135,6 +135,7 @@ module Local = {
     | Table
     | Csv
     | Keybinding
+    | Proof
     | Color => Triggers.projector_to_invoke(pr)
     };
 

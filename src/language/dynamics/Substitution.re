@@ -31,9 +31,10 @@
  * lists: the ones free in the expression. */
 type avoid = list(Var.t);
 
-let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
+let unlimited = () => ();
+let rec in_exp = (~visit=unlimited, env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
-  go(free, prepare(env, free), exp);
+  go(~visit, free, prepare(~visit, env, free), exp);
 }
 
 /* `env` ready for `go` on an expression whose free names are `free`: each
@@ -45,12 +46,13 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
  * a name a binder in the expression shadows, so normalising it would be
  * wasted, and exponential again when such values shadow names in turn.
  * (`Exp.free_vars` can list a bound name as free, which only costs time.) */
-and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
+and prepare =
+    (~visit=unlimited, env: Environment.t(Exp.t), free: list(Var.t)) => {
   let inserted =
     List.filter_map(free, ~f=y =>
       switch (Environment.lookup(env, y)) {
       | Some({ term: Var(x), _ }) when String.equal(x, y) => None
-      | Some(v) => Some((y, in_exp(Environment.empty, v)))
+      | Some(v) => Some((y, in_exp(~visit, Environment.empty, v)))
       | None => None
       }
     );
@@ -62,11 +64,13 @@ and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
      );
 }
 
-and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
+and go =
+    (~visit=unlimited, avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
   Exp.map_term(
-    ~f_typ=_ => in_typ(avoid, env),
+    ~f_typ=_ => in_typ(~visit, avoid, env),
     ~f_exp=
       (cont, e) => {
+        visit();
         let (term, rewrap) = Exp.unwrap(e);
         switch (term) {
         // Variables: lookup if bound. `prepare` (or `in_pat`, for a
@@ -74,19 +78,35 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          | Some(e) => Exp.replace_all_ids(e)
+          | Some(e) =>
+            /* Prepared values are copied at each use. Charge those copies
+               to the same budget as the captured closure. */
+            if (!phys_equal(visit, unlimited)) {
+              ignore(
+                Exp.map_term(
+                  ~f_exp=
+                    (cont, e) => {
+                      visit();
+                      cont(e);
+                    },
+                  e,
+                ),
+              );
+            };
+            Exp.replace_all_ids(e);
           | None => e
           }
 
         | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
 
         // Forms with environments: look up in new environment
-        | Closure(env, e) => in_exp(env, e)
-        | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
+        | Closure(env, e) => in_exp(~visit, env, e)
+        | FixF(p, e, Some(env)) =>
+          in_exp(~visit, env, FixF(p, e, None) |> rewrap)
         | Fun(p, e, t, n) =>
-          let t' = Option.map(~f=in_typ(avoid, env), t);
-          let (env', p') = in_pat(avoid, env, env, p);
-          Fun(p', go(avoid, env', e), t', n) |> rewrap;
+          let t' = Option.map(~f=in_typ(~visit, avoid, env), t);
+          let (env', p') = in_pat(~visit, avoid, env, env, p);
+          Fun(p', go(~visit, avoid, env', e), t', n) |> rewrap;
 
         // Cases with binders: remove binder from env
         /* The binder scopes over the body only, so the definition is
@@ -98,27 +118,33 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
            FixF, which binds the name itself. */
         | Let(p, e1, e2) =>
           let (p, e1) = SugaredLet.desugar(p, e1);
-          let (env', p') = in_pat(avoid, env, env, p);
-          Let(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
+          let (env', p') = in_pat(~visit, avoid, env, env, p);
+          Let(p', go(~visit, avoid, env, e1), go(~visit, avoid, env', e2))
+          |> rewrap;
         | Match(e, cases) =>
           Match(
-            go(avoid, env, e),
+            go(~visit, avoid, env, e),
             cases
             |> List.map(~f=((p, e)) => {
-                 let (env', p') = in_pat(avoid, env, env, p);
-                 (p', go(avoid, env', e));
+                 let (env', p') = in_pat(~visit, avoid, env, env, p);
+                 (p', go(~visit, avoid, env', e));
                }),
           )
           |> rewrap
         | FixF(p, e, None) =>
-          let (env', p') = in_pat(avoid, env, env, p);
-          FixF(p', go(avoid, env', e), None) |> rewrap;
+          let (env', p') = in_pat(~visit, avoid, env, env, p);
+          FixF(p', go(~visit, avoid, env', e), None) |> rewrap;
         | Theorem(p, e1, e2) =>
-          let (env', p') = in_pat(avoid, env, env, p);
-          Theorem(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
+          let (env', p') = in_pat(~visit, avoid, env, env, p);
+          Theorem(
+            p',
+            go(~visit, avoid, env, e1),
+            go(~visit, avoid, env', e2),
+          )
+          |> rewrap;
         | Forall(pat, e) =>
-          let (env', pat') = in_pat(avoid, env, env, pat);
-          Forall(pat', go(avoid, env', e)) |> rewrap;
+          let (env', pat') = in_pat(~visit, avoid, env, env, pat);
+          Forall(pat', go(~visit, avoid, env', e)) |> rewrap;
 
         // Other cases: recurse
         | Invalid(_)
@@ -201,12 +227,14 @@ and in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t => {
 // Updates a pattern to avoid variable capture
 and in_pat =
     (
+      ~visit=unlimited,
       avoid: avoid,
       env_outer: Environment.t(Exp.t), // The environment outside the binding form, used in ProofOfs
       env_acc: Environment.t(Exp.t), // The environment being built up to avoid capture
       p: Pat.t,
     )
     : (Environment.t(Exp.t), Pat.t) => {
+  visit();
   switch (p |> Pat.term_of) {
   // Variables: special case
   | Var(x) =>
@@ -237,10 +265,10 @@ and in_pat =
 
   // Containers: recurse one at a time
   | Parens(p1) =>
-    let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
+    let (env', p1') = in_pat(~visit, avoid, env_outer, env_acc, p1);
     (env', Parens(p1') |> Pat.fresh);
   | Projector(data, p1) =>
-    let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
+    let (env', p1') = in_pat(~visit, avoid, env_outer, env_acc, p1);
     (env', Projector(data, p1') |> Pat.fresh);
   | Tuple(l) =>
     let (env', l') =
@@ -249,36 +277,60 @@ and in_pat =
         ~init=env_acc,
         ~f=(env_acc, entry) => {
           let (env_new, p_new) =
-            in_pat(avoid, env_outer, env_acc, TupleEntry.value(entry));
+            in_pat(
+              ~visit,
+              avoid,
+              env_outer,
+              env_acc,
+              TupleEntry.value(entry),
+            );
           (env_new, TupleEntry.map(_ => p_new, entry));
         },
       );
     (env', Tuple(l') |> Pat.fresh);
   | ListLit(l) =>
     let (env', l') =
-      List.fold_map(l, ~init=env_acc, ~f=in_pat(avoid, env_outer));
+      List.fold_map(l, ~init=env_acc, ~f=in_pat(~visit, avoid, env_outer));
     (env', ListLit(l') |> Pat.fresh);
   | Cons(p1, p2) =>
-    let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
-    let (env'', p2') = in_pat(avoid, env_outer, env', p2);
+    let (env', p1') = in_pat(~visit, avoid, env_outer, env_acc, p1);
+    let (env'', p2') = in_pat(~visit, avoid, env_outer, env', p2);
     (env'', Cons(p1', p2') |> Pat.fresh);
   | Ap(p1, p2) =>
-    let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
-    let (env'', p2') = in_pat(avoid, env_outer, env', p2);
+    let (env', p1') = in_pat(~visit, avoid, env_outer, env_acc, p1);
+    let (env'', p2') = in_pat(~visit, avoid, env_outer, env', p2);
     (env'', Ap(p1', p2') |> Pat.fresh);
   | Asc(p1, t) =>
-    let t' = in_typ(avoid, env_outer, t);
-    let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
+    let t' = in_typ(~visit, avoid, env_outer, t);
+    let (env', p1') = in_pat(~visit, avoid, env_outer, env_acc, p1);
     (env', Asc(p1', t') |> Pat.fresh);
   };
 }
 
 /* Only an expression in the type has anything to substitute for. */
-and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
+and in_typ =
+    (~visit=unlimited, avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(
-    ~f_exp=_ => go(avoid, env),
+    ~f_exp=_ => go(~visit, avoid, env),
     ~f_pat=
       (_, _) =>
         failwith("patterns should be handled separately in substitution"),
     typ,
   );
+
+exception Expansion_limit;
+
+let in_exp_bounded = (~max_nodes, env, exp) => {
+  let remaining = ref(max_nodes);
+  let visit = () => {
+    if (remaining^ <= 0) {
+      raise(Expansion_limit);
+    };
+    remaining := remaining^ - 1;
+  };
+  try(Some(in_exp(~visit, env, exp))) {
+  | Expansion_limit => None
+  };
+};
+
+let in_exp = in_exp(~visit=unlimited);
