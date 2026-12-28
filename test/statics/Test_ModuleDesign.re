@@ -642,6 +642,11 @@ let second_names_shown =
       Errors(["y: Expecting type Bool but got inconsistent type M.T"]),
     ),
     (
+      "a module lifted into a labeled field",
+      "module A = { type T = Bool; let x : T = true } in let z = (let (a=b) = A in b.x) in let y : Int = z in y",
+      Errors(["z: Expecting type Int but got inconsistent type A.T"]),
+    ),
+    (
       "a part of a tuple",
       m ++ "let (n, k) = (M, 1) in\nlet y = n.x in\nlet n = k in\n(y : Bool)",
       Errors(["y: Expecting type Bool but got inconsistent type M.T"]),
