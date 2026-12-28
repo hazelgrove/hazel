@@ -1500,7 +1500,8 @@ let rec have_same_labels = (ctx: Ctx.t, ty1: Typ.t, ty2: Typ.t): bool =>
       tys1,
       tys2,
     )
-  /* Nothing else has labels. */
+  /* Only the tuples that a binder takes apart count. Labels inside any other
+     type are left to the casts, as in a `let`. */
   | _ => true
   };
 
