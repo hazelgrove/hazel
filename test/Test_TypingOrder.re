@@ -5643,7 +5643,34 @@ let tests = [
     @ put_down_text
     @ action_sequences
     @ rules_outlive_their_case
-    @ [wrapped_blank]
+    @ [
+      Alcotest.test_case(
+        "an item takes its equals sign from the start of a longer operator",
+        `Quick,
+        () => {
+          let edit = (text, col, actions) => {
+            let at = Action.Move(Point(Util.Point.mk(~row=0, ~col), None));
+            ignore(action_sequence((Mod, text, [at, ...actions])));
+          };
+          edit(
+            {|let ^x::"b" = {} / []|},
+            6,
+            [Select(Resize(Local(Right, ByChar))), Insert("=")],
+          );
+          edit(
+            "module M : ((a = {}, `a-b` = _)).a = {f()}",
+            32,
+            [Insert("|"), Move(Local(Left, ByChar)), Insert("=")],
+          );
+          edit(
+            "module M={module M={let ?::[]=1<=.true}}",
+            25,
+            [Insert("x"), Insert("=")],
+          );
+        },
+      ),
+      wrapped_blank,
+    ]
     @ digit_edits,
   ),
   (

@@ -766,25 +766,6 @@ type place = {
   into: int,
 };
 
-/* Whether two tokens that touch are read as others: the first goes on into the
-   second, unless one is closed in itself, as a string is. */
-let joins = (left: Token.t, right: Token.t): bool => {
-  let is_closed = token =>
-    Token.is_string_or_comment(token) || Token.is_quoted_label(token);
-  !is_closed(left) && !is_closed(right) && SpaceNormalize.joins(left, right);
-};
-/* A text has few pairs of tokens that touch, each many times. */
-let joins: (Token.t, Token.t) => bool = {
-  let known = Hashtbl.create((module String));
-  (left, right) => {
-    let pair = left ++ "\n" ++ right;
-    switch (Hashtbl.find(known, pair)) {
-    | Some(answer) => answer
-    | None => Form.remember(known, pair, joins(left, right))
-    };
-  };
-};
-
 /* What cut_runs makes */
 type joined = {
   tokens: Segment.t,
@@ -1402,10 +1383,7 @@ let differences = (a: Segment.t, b: Segment.t) => {
 };
 
 type edit =
-  /* All that changed is inside one name, number or string, which is no delimiter,
-     was none, and does not touch what it would be one word with; or it is a blank or
-     a comment that keeps no such two apart; or, in a program, an operand or operator
-     that keeps the place. So the text has the same forms. */
+  /* Only an isolated name or number changed, by a letter or digit. */
   | Of_no_form
   /* Only the text between delimiters changed. Read the whole text, but if it
      is unfinished there is no new delimiter to match. */
@@ -1413,155 +1391,59 @@ type edit =
   | Of_one_token
   | Of_several;
 
-/* Whether `token`, typed into a program at the caret of `z` or deleted there, is a
-   form by itself after which the place is as before it: the `+` of `1 + 2`, not
-   that of `x : A + B`. Then the text after it is read as it was. A `,` that is typed
-   can also be a delimiter, but in a program only a form around it can wait for one. */
-let keeps_the_place = (~root, ~is_typed: bool, z: t, token: Token.t): bool => {
-  let rec before = (pre: Segment.t) =>
-    switch (pre) {
-    | [Grout(_) | Secondary(_), ...pre] => before(pre)
-    | [Tile(t), ...pre]
-        when Option.exists(Tile.single_token(t), ~f=String.equal(token)) => (
-        true,
-        pre,
-      )
-    | [Tile(_) | Projector(_), ..._]
-    | [] => (false, pre)
-    };
-  let (pre, suf) = z.relatives.siblings;
-  let (standalone, prior) = before(List.rev(pre));
-  let relatives = {
-    ...z.relatives,
-    siblings: (List.rev(prior), suf),
-  };
-  let place =
-    Zipper.place(
-      ~root,
-      {
-        ...z,
-        relatives,
-      },
-    );
-  let local = Relatives.sort(~root, ~skip_labels=true, relatives);
-  switch (Form.Expansion.typed(past_a_type(place, token), token)) {
-  | (sort, [_], Right) =>
-    let t = token_tile(sort, token);
-    (
-      !is_owned(token)
-      /* A token which closed a form is no longer a sibling. It can
-         have freed the closing delimiter anywhere to its right. */
-      || is_typed
-      && standalone
-      && Form.is_compound([token], t.sort)
-      && !
-           List.exists(z.relatives.ancestors, ~f=((a, _)) =>
-             List.mem(Form.label_of(a.form), token, ~equal=String.equal)
-           )
-    )
-    && Sort.equal(Segment.next_sort(local, t), local);
-  | (_, _, Left | Right) => false
-  };
-};
-
-let edit_of = (~root, ~was: Segment.t, z: t): edit => {
+let edit_of = (~was: Segment.t, z: t): edit => {
   let standalone = token =>
     !is_owned(token)
     && !List.mem(["()", "[]", "{}"], token, ~equal=String.equal);
-  let is_word = token =>
-    standalone(token) && !Token.is_potential_operator(token);
-  let token_at = (d: Direction.t, item) =>
-    switch (item) {
-    | Some(Token(token)) => Some(token)
-    | Some(Whole(Tile(t))) =>
-      Some(
-        Tile.token(
-          t,
-          Direction.equal(d, Left) ? Tile.l_shard(t) : Tile.r_shard(t),
-        ),
-      )
-    | Some(Whole(Grout(_) | Secondary(_) | Projector(_)))
-    | None => None
-    };
-  /* What is folded is still code, but shows no token here. */
-  let is_folded = item =>
-    switch (item) {
-    | Some(Whole(Projector(_))) => true
-    | Some(Whole(Tile(_) | Grout(_) | Secondary(_)) | Token(_))
-    | None => false
-    };
-  let is_blank =
+  /* Even a single operator can give its prefix to an earlier form,
+     as in `let x=:y = z`. An isolated name or number has no such
+     effect if it stays the same kind of atom, with the same molds
+     (a prefix of a delimiter can have an extra infix mold). */
+  let separate =
     fun
-    | Whole(Secondary(_)) => true
-    | Whole(Tile(_) | Grout(_) | Projector(_))
-    | Token(_) => false;
-  let is_gap = item =>
-    is_blank(item)
-    || (
-      switch (item) {
-      | Whole(Grout(_)) => true
-      | Whole(Tile(_) | Secondary(_) | Projector(_))
-      | Token(_) => false
-      }
-    );
-  let is_one_token =
-    fun
-    | []
-    | [Token(_)] => true
-    | [Whole(_)]
-    | [_, _, ..._] => false;
-  let is_apart = (left, right) =>
-    !Option.exists(left, ~f=left => Option.exists(right, ~f=joins(left)));
+    | None
+    | Some(Whole(Secondary(_))) => true
+    | Some(Whole(Tile(_) | Grout(_) | Projector(_)) | Token(_)) => false;
+  let same_word = (a, b) => {
+    let (short, long) =
+      String.length(a) < String.length(b) ? (a, b) : (b, a);
+    String.length(long) == String.length(short)
+    + 1
+    && {
+      let i = String.length(String.common_prefix2(short, long));
+      (Char.is_alpha(long.[i]) || Char.is_digit(long.[i]))
+      && String.equal(
+           String.drop_prefix(short, i),
+           String.drop_prefix(long, i + 1),
+         );
+    }
+    && !is_owned(a)
+    && !is_owned(b)
+    && List.exists(
+         [
+           Token.is_unqualified_var,
+           Token.is_ctr,
+           Token.is_int,
+           Token.is_float,
+         ],
+         ~f=is =>
+         is(a) && is(b)
+       )
+    && List.equal(Mold.equal, Form.base_molds([a]), Form.base_molds([b]));
+  };
   switch (differences(was, Zipper.zip(z))) {
   | (before, ([Token(a)], [Token(b)]), after)
-      when
-        is_word(a)
-        && is_word(b)
-        && is_apart(token_at(Right, before), Some(b))
-        && is_apart(Some(b), token_at(Left, after)) =>
-    Of_no_form
-  | (before, (a, b), after)
-      when
-        List.for_all(a @ b, ~f=is_gap)
-        && List.exists(a @ b, ~f=is_blank)
-        && (
-          List.exists(a, ~f=is_blank)
-          && List.exists(b, ~f=is_blank)
-          || !is_folded(before)
-          && !is_folded(after)
-          && is_apart(token_at(Right, before), token_at(Left, after))
-        ) =>
-    Of_no_form
-  | (before, (a, b), after)
-      when
-        is_one_token(a)
-        && is_one_token(b)
-        && !is_folded(before)
-        && !is_folded(after)
-        && {
-          let (left, right) = (
-            token_at(Right, before),
-            token_at(Left, after),
-          );
-          let now = token_at(Left, List.hd(b));
-          Option.is_some(now)
-            ? is_apart(left, now) && is_apart(now, right)
-            : is_apart(left, right);
-        }
-        && List.for_all([(a, false), (b, true)], ~f=((items, is_typed)) =>
-             Option.for_all(
-               token_at(Left, List.hd(items)),
-               ~f=keeps_the_place(~root, ~is_typed, z),
-             )
-           )
-        && is_program(~root, was) =>
+      when separate(before) && separate(after) && same_word(a, b) =>
     Of_no_form
   | (_, (a, b), _)
       when
-        List.for_all(a @ b, ~f=item =>
-          is_gap(item)
-          || is_folded(Some(item))
-          || Option.exists(token_at(Left, Some(item)), ~f=standalone)
+        List.for_all(
+          a @ b,
+          ~f=
+            fun
+            | Token(t) => standalone(t)
+            | Whole(Secondary(_) | Grout(_) | Projector(_)) => true
+            | Whole(Tile(t)) => standalone(Tile.token(t, Tile.l_shard(t))),
         ) =>
     Of_no_delimiter
   | (_, ([] | [_], [] | [_]), _) => Of_one_token
@@ -1570,8 +1452,8 @@ let edit_of = (~root, ~was: Segment.t, z: t): edit => {
 };
 
 /* `was` is the program before the edit, and `join` whether tokens that touch become
-   one. After every edit but one that changes no form the whole text is read, as the edit
-   can change which delimiters belong together: Backspace over the `x` of
+   one. Apart from a letter or digit in an isolated word, read the whole text.
+   An edit can change which delimiters belong together: Backspace over the `x` of
    `{x let y = 1}`, or over the end of a string, whose text becomes code. While the
    text is unfinished, delimiters that lost their partners look for others. */
 let go = (~was: Segment.t, ~join: bool, ~root, z: t): t => {
@@ -1590,7 +1472,7 @@ let go = (~was: Segment.t, ~join: bool, ~root, z: t): t => {
         Option.value_or_thunk(Lazy.force(original), ~default=repair);
       join ? join_loose(~root, ~deep, repaired) : repaired;
     };
-  switch (edit_of(~root, ~was, z)) {
+  switch (edit_of(~was, z)) {
   | Of_no_form => z
   | Of_no_delimiter => read_or_repair(() => z)
   | Of_one_token =>
