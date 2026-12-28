@@ -808,6 +808,30 @@ let point_or_vector = "Point.T and Vector.T";
 let age_or_size = "Age and Size";
 
 let together_tests = [
+  test(
+    "paths with one root disagree in label order regardless of interning", () =>
+    List.iter(
+      ["1", "2", "3", "4"],
+      ~f=i => {
+        let p = "P" ++ i;
+        let q = "Q" ++ i;
+        ignore(TypHash.of_string(q));
+        let src =
+          sprintf(
+            "module M = { type %s = Int; type %s = Int; let a : %s = 1; let b : %s = 2 } in let it = [M.a, M.b] in it",
+            p,
+            q,
+            p,
+            q,
+          );
+        Alcotest.(check(pair(string, string)))(
+          src,
+          ("[Int]", "M." ++ p ++ " and M." ++ q),
+          named_as(src),
+        );
+      },
+    )
+  ),
   together(
     "Two names give the structure",
     ~said=point_or_vector,

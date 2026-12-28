@@ -9272,9 +9272,16 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
       |> Option.to_list
     | Disagree(names) => names
     };
+  /* Compare paths as written. A hash depends on which labels were
+     interned first, and two paths need not even have one. Only equally
+     spelled paths need their binding sites to tell them apart. */
   let key = path => (
-    Option.map(long_path_root(path), ~f=TyVar.written),
-    TypHash.hash(path),
+    print_written(path),
+    long_path_root(path),
+    switch (term_of(path)) {
+    | TypeMember(r) => Some(r)
+    | _ => None
+    },
   );
   let compare = (x, y) => Poly.compare(key(x), key(y));
   let names: IdTagged.IdTag.names =
