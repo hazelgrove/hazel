@@ -351,6 +351,17 @@ let tests = (
           in g(2)|},
       )
     ),
+    test_case("A function beside a `_` is recursive", `Quick, () =>
+      List.iter(["2", "fun m -> m"], ~f=ignored =>
+        parse_and_evaluate_test(
+          "2",
+          Printf.sprintf(
+            "let (f, _) = (fun n -> if n < 1 then 0 else 1 + f(n - 1), %s) in f(2)",
+            ignored,
+          ),
+        )
+      )
+    ),
     test_case("The arrow follows its label past a plain value", `Quick, () =>
       parse_and_evaluate_test(
         "2",

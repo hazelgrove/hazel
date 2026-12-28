@@ -176,11 +176,12 @@ let rec is_tuple_of_vars = (pat: t) =>
       List.for_all(pats, ~f=entry =>
         is_tuple_of_vars(TupleEntry.value(entry))
       )
+    /* It stands for an entry as a name does, and binds nothing. */
+    | Wild => true
     | LabelLit(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
-    | Wild
     | Atom(_)
     | ListLit(_)
     | Cons(_, _)
