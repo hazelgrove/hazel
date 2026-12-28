@@ -583,19 +583,9 @@ let sig_let_field: Pat.t => option((Var.t, option(t)));
    name, so bound occurrences don't re-expand through the outer context. */
 let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
 
-/* Equality up to alias expansion, WITHOUT deep normalization: the decision
-   procedure for `fast_equal(normalize(ctx, a), normalize(ctx, b))` that
-   expands alias heads lazily, only where the comparison actually reaches
-   them (the OCaml/GHC discipline: peel one layer on demand; a compact
-   alias meeting itself or its own expansion never unrolls the body).
-   Heads are resolved with weak_head_normalize; Rec/Poly binders shadow
-   their name via a dummy tvar exactly as normalize does.
-   Two conservative divergences from the normalize-then-compare original,
-   both returning false where it might have said true (callers use the
-   result to decide ascription-wrapping/marks, where a false negative is
-   safe): differently named binders with missing or repeated names are
-   not renamed, and comparisons deeper than the recursion cap report
-   unequal rather than failing. */
+/* Type equality, including through aliases, projections, renamed binders
+   and recursive unfolding. Each must be as precise as the other.
+   A projection blocked on a parameter is not a hole. */
 let equal_up_to_aliases: (Ctx.t, t, t) => bool;
 
 /* The type function `abs a, b -> body` that the head parameters of a type

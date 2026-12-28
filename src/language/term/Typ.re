@@ -4063,6 +4063,7 @@ let rec weak_head_normalize =
     /* Only these two are looked at here. */
     | _ => ty
     };
+  | Sig(_) => go(desugar_sig(ctx, ty))
   | Prod(ts) =>
     let (_, rewrap) = unwrap(ty);
     let kept = TupleEntry.without_repeated_labels(ts);
@@ -4083,8 +4084,7 @@ let rec weak_head_normalize =
   | Label(_)
   | Poly(_)
   | TypTuple(_)
-  | ProofOf(_)
-  | Sig(_) => ty
+  | ProofOf(_) => ty
   };
 }
 /* The entries of [ty], reduced with its entries [Kept], for an extension of it: a
@@ -4747,6 +4747,11 @@ and normalize_term =
   };
 };
 
+/* At an abstract parameter the head cannot be found. The same
+   projection from that parameter will agree at every argument. */
+let with_entries_kept = (ctx, ty) =>
+  weak_head_normalize(~entries=Kept, ctx, ty);
+
 let weak_head_normalize =
     (
       ~rec_counter=?,
@@ -5195,152 +5200,6 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
 
 let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 
-let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
-  /* [equal_to]: what each object was found to be equal to. Each pair is compared
-     once, as names can stand for types that are huge written out. An answer
-     holds where the names in the two types mean the same: under a binder, only
-     for types without its name (TypWalk.under), which can be an alias
-     outside. */
-  let rec go =
-          (
-            ~depth,
-            ~equal_to: TypWalk.visits(list(t)),
-            ctx: Ctx.t,
-            a: t,
-            b: t,
-          )
-          : bool =>
-    if (depth > 256) {
-      false;
-    } else if (phys_equal(a, b)) {
-      true;
-    } else if (TypWalk.is_long(equal_to)) {
-      let table = TypWalk.table_for([a, b], equal_to);
-      let equal_to_a = Option.value(ObjectTable.find(table, a), ~default=[]);
-      List.exists(equal_to_a, ~f=phys_equal(b))
-      || compare(~depth, ~equal_to, ctx, a, b)
-      && {
-        ObjectTable.set(table, a, [b, ...equal_to_a]);
-        true;
-      };
-    } else {
-      compare(~depth, ~equal_to, ctx, a, b);
-    }
-  and compare = (~depth, ~equal_to, ctx, a, b) =>
-    if (fast_equal(a, b)) {
-      true;
-    } else {
-      let go_under = names =>
-        go(~depth=depth + 1, ~equal_to=TypWalk.under(names, equal_to));
-      let go = go(~depth=depth + 1, ~equal_to);
-      /* What a type variable blocks is compared as it is written. */
-      let head = ty => {
-        let blocked = ref(false);
-        let reduct =
-          weak_head_normalize(~on_variable=_ => blocked := true, ctx, ty);
-        switch (term_of(reduct)) {
-        | _ when blocked^ => ty
-        | Sig(_) => desugar_sig(ctx, reduct)
-        | _ => reduct
-        };
-      };
-      let a = head(a);
-      let b = head(b);
-      switch (term_of(a), term_of(b)) {
-      | (Var(n1), Var(n2)) => TyVar.equal(n1, n2) /* both unresolvable in ctx */
-      | (List(x), List(y)) => go(ctx, x, y)
-      | (Arrow(x1, y1), Arrow(x2, y2)) =>
-        go(ctx, x1, x2) && go(ctx, y1, y2)
-      | (Prod(xs), Prod(ys)) =>
-        List.length(xs) == List.length(ys)
-        && List.for_all2_exn(xs, ys, ~f=(x, y)
-             /* labels compare as fast_equal compares them */
-             =>
-               TupleEntry.both_or_neither_open(x, y)
-               && (
-                 switch (x, y) {
-                 | (
-                     Labeled(_, { term: ExplicitNonlabel, _ }, x),
-                     Unlabeled(y),
-                   )
-                 | (
-                     Unlabeled(x),
-                     Labeled(_, { term: ExplicitNonlabel, _ }, y),
-                   )
-                 | (Unlabeled(x), Unlabeled(y)) => go(ctx, x, y)
-                 | (Labeled(_, l1, x), Labeled(_, l2, y)) =>
-                   Equality.semantic.any(Label(l1), Label(l2))
-                   && go(ctx, x, y)
-                 | (
-                     Labeled(
-                       _,
-                       {
-                         term:
-                           Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
-                         _,
-                       },
-                       _,
-                     ),
-                     Unlabeled(_),
-                   )
-                 | (
-                     Unlabeled(_),
-                     Labeled(
-                       _,
-                       {
-                         term:
-                           Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
-                         _,
-                       },
-                       _,
-                     ),
-                   ) =>
-                   false
-                 }
-               )
-             )
-      | (Sum(xs), Sum(ys)) => ConstructorMap.equal(go(ctx), xs, ys)
-      | (Rec(tp1, x), Rec(tp2, y))
-      | (Poly(tp1, x), Poly(tp2, y))
-      | (TypAbs(tp1, x), TypAbs(tp2, y)) =>
-        let ns1 = TPat.tyvars_of(tp1);
-        let ns2 = TPat.tyvars_of(tp2);
-        /* Normalizing under a binder may have named it apart. Compare
-           under a shared name when every slot names a distinct variable. */
-        let named = (tp, names) => {
-          let bs = TPat.binders_of(tp);
-          List.length(names) == List.length(bs)
-          && List.is_empty(TPat.duplicate_binders(bs));
-        };
-        if (List.equal(TyVar.equal, ns1, ns2)
-            || named(tp1, ns1)
-            && named(tp2, ns2)) {
-          switch (shared_binders(ctx, tp1, x, tp2, y)) {
-          | Some((tp, x, y)) =>
-            go_under(TPat.tyvars_of(tp), bind_apart(ctx, tp), x, y)
-          | None => fast_equal(a, b)
-          };
-        } else {
-          fast_equal(a, b);
-        };
-      | (TypParamAp(f1, a1), TypParamAp(f2, a2)) =>
-        go(ctx, f1, f2) && go(ctx, a1, a2)
-      | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
-        Equality.semantic.any(Label(l1), Label(l2)) && go(ctx, t1, t2)
-      | (ProdExtension(l1, r1), ProdExtension(l2, r2)) =>
-        go(ctx, l1, l2) && go(ctx, r1, r2)
-      | (TypTuple(xs), TypTuple(ys)) =>
-        List.length(xs) == List.length(ys)
-        && List.for_all2_exn(xs, ys, ~f=go(ctx))
-      /* Atoms, Unknowns, Labels, and anything alias-free: compared as
-         they are, now that their heads are alias-resolved (an alias of
-         Int is Int only once resolved, so fast_equal above missed it). */
-      | _ => fast_equal(a, b)
-      };
-    };
-  go(~depth=0, ~equal_to=TypWalk.visits(), ctx, a, b);
-};
-
 /* What a type uses: [vars], those of the variables bound around it that matter
    in it, and, if it is a type function, whether each of its parameters does.
    [rest] answers for the parameters past those listed. */
@@ -5734,6 +5593,9 @@ let is_first = (ty: t): met => {
   on: on_nothing,
   blocked: false,
 };
+
+let is_both = ({ is1, is2, blocked, _ }: met) =>
+  !blocked && Lazy.force(is1) && Lazy.force(is2);
 
 /* The head [ty] reduces to, and whether that rests on a projection from a type
    variable, which is taken for `?`. */
@@ -6621,12 +6483,21 @@ and meet_terms =
           note(met);
           met.ty;
         };
-        let slots1 = TypDeferral.slots(arg1);
+        let slots = (a, b) => (TypDeferral.slots(a), TypDeferral.slots(b));
+        let (slots1, slots2) = slots(arg1, arg2);
+        /* An alias in a raw context can stand for the whole group. */
+        let (slots1, slots2) =
+          List.length(slots1) == List.length(slots2)
+            ? (slots1, slots2)
+            : slots(
+                weak_head_normalize(ctx, arg1),
+                weak_head_normalize(ctx, arg2),
+              );
         let* slots =
           ListUtil.map2_opt(
             ((j, slot1), slot2) => slot(i + j, slot1, slot2),
             List.mapi(slots1, ~f=(j, slot) => (j, slot)),
-            TypDeferral.slots(arg2),
+            slots2,
           );
         let* slots = Option.all(slots);
         let+ args = go(i + List.length(slots), args1, args2);
@@ -6641,24 +6512,18 @@ and meet_terms =
      an alias, `N(I(a), P([a]))` for `N(a, P([a]))`, and an argument given in a
      deferred slot, `T(b, _)([a])` for `T(b, [a])`. If the definitions only
      meet, for a `?` in one, so do the types where [by_definitions] says. */
+  let definitions = (call1: recursive_spine, call2: recursive_spine) =>
+    same(call1.head, call2.head)
+      ? Some(is_first(call1.head))
+      : !known.by_definitions
+          ? None
+          : settle(
+              hashes => By_definitions(hashes),
+              (call1.head, call2.head),
+              () => by_definitions(call1.head, call2.head),
+            );
   let of_calls = (call1: recursive_spine, call2: recursive_spine) => {
-    let fn =
-      same(call1.head, call2.head)
-        ? {
-          let+ met = first;
-          {
-            ...met,
-            ty: call1.head,
-          };
-        }
-        : !known.by_definitions
-            ? None
-            : settle(
-                hashes => By_definitions(hashes),
-                (call1.head, call2.head),
-                () => by_definitions(call1.head, call2.head),
-              );
-    switch (fn) {
+    switch (definitions(call1, call2)) {
     | Some({ blocked: false, _ } as fn) =>
       let args = part_of_args(call1.head, call2.head, call1.args, call2.args);
       switch (args) {
@@ -6682,10 +6547,7 @@ and meet_terms =
   let of_entries = (call1: recursive_spine, call2: recursive_spine) => {
     let is_one =
       List.equal(String.equal, key_of(call1.path), key_of(call2.path))
-      && (
-        same(call1.head, call2.head)
-        || equal_up_to_aliases(ctx, call1.head, call2.head)
-      );
+      && Option.exists(definitions(call1, call2), ~f=is_both);
     switch (
       is_one
         ? part_of_args(call1.head, call2.head, call1.args, call2.args) : None
@@ -6711,6 +6573,7 @@ and meet_terms =
     | Var(_)
     | Parens(_)
     | Projector(_)
+    | Sig(_)
     | ProdExtension(_) => reduce_head(ctx, ty)
     | Unknown(_)
     | Atom(_)
@@ -6726,8 +6589,7 @@ and meet_terms =
     | Poly(_)
     | TypAbs(_)
     | TypTuple(_)
-    | ProofOf(_)
-    | Sig(_) => (ty, false)
+    | ProofOf(_) => (ty, false)
     };
   /* [ty] without what only wraps a type. */
   let rec unwrapped = ty =>
@@ -6755,6 +6617,13 @@ and meet_terms =
     let is_hole = (head, blocked) => !blocked && is_unknown(head);
     if (phys_equal(head1, ty1) && phys_equal(head2, ty2)) {
       None;
+    } else if (blocked1
+               && blocked2
+               && fast_equal(
+                    with_entries_kept(ctx, ty1),
+                    with_entries_kept(ctx, ty2),
+                  )) {
+      Some(first);
     } else {
       switch (is_hole(head1, blocked1), is_hole(head2, blocked2)) {
       | (true, false) =>
@@ -7019,6 +6888,12 @@ let found_meet =
   | (met, _) => met
   };
 };
+/* Equality asks that the meet be both types. In particular this follows
+   exactly the same recursive calls, projections and uses of arguments as
+   precision. Identical syntax up to binder names needs no reduction. */
+let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
+  fast_equal(a, b) || Option.exists(found_meet(ctx, a, b), ~f=is_both);
+
 let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   Option.map(found_meet(~labels_known?, ctx, ty1, ty2), ~f=({ ty, _ }: met) =>
     ty

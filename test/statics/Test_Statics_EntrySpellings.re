@@ -1,0 +1,257 @@
+open Language;
+open Test_Statics_Kinds;
+module E = Entries;
+
+/* One graph of fields, one field to use. The same application is written
+   folded, unfolded once at its actual argument, with both binders renamed,
+   and under other types. Only the generator constructs these equalities. */
+type sample = {
+  graph: E.t,
+  index: int,
+  extra: (list(item), ty),
+  outer: ty,
+  bad: bool,
+};
+
+let draw = (~most, rs) => {
+  open QCheck.Gen;
+  let graph = E.gen(~circles=Gen.one_in(4, rs), ~most, rs);
+  let index = int_bound(List.length(graph.entries) - 1, rs);
+  let record = E.at(graph, Var("A"), Int);
+  let form =
+    oneof_list(
+      Gen.[AliasName, Application, Member, Field, Extension, RecursiveEntry],
+      rs,
+    );
+  {
+    graph,
+    index,
+    extra: Gen.spell(form, 0, Entry(record, E.label(index)), rs),
+    outer: Gen.recursive_entry(record, rs),
+    bad: bool(rs),
+  };
+};
+
+/* A witness, also a pattern that it matches, by following the generator's
+   edges. Going to a sibling in a family grows its argument by one list.
+   Any list, including one whose elements lead back here, admits []. */
+let witness = ({ graph: { entries, family, _ }, index, _ }) => {
+  let rec go = (i, arg) =>
+    switch (List.nth_exn(entries, i)) {
+    | Given => arg
+    | Same(j) => go(j, family ? "[]" : arg)
+    | Lists(js) =>
+      List.map(js, ~f=_ => "[]")
+      |> List.reduce_exn(~f=(a, b) => "(" ++ a ++ ", " ++ b ++ ")")
+    };
+  go(index, "42");
+};
+
+let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
+  let folded = E.at(graph, Var("A"), Int);
+  let unrolled = E.body(graph, Var("A"), Int);
+  let body = E.body(graph, Var("R"), graph.family ? Var("u") : Int);
+  let renamed =
+    E.at(graph, Rec("R", graph.family ? Abs(["u"], body) : body), Int);
+  let field = t => Entry(t, E.label(index));
+  let def = E.definition(graph);
+  let alias =
+    Alias({
+      name: "Alias",
+      params: [],
+      def: folded,
+      kind: Type,
+    });
+  let circles = E.circles(graph);
+  let use = (decls, box, typ) => {
+    let prefix = String.concat(~sep=" ", List.map(decls, ~f=Print.item));
+    let annotation = box ++ "(" ++ Print.typ(typ) ++ ")";
+    let test =
+      if (List.is_empty(circles)) {
+        let v = witness(sample);
+        "let x : "
+        ++ annotation
+        ++ " = Put("
+        ++ (bad ? "false" : v)
+        ++ ") in case x | Put(y) => case y | "
+        ++ v
+        ++ " => 1 | _ => 2 end end";
+      } else {
+        "fun (x : " ++ annotation ++ ") -> x";
+      };
+    "type Box(a) = + Put(a) in type B = Box in " ++ prefix ++ " " ++ test;
+  };
+  [
+    use([def], "B", field(folded)),
+    use([def], "Box", field(unrolled)),
+    use([], "B", field(renamed)),
+    use([def, alias], "Box", field(Var("Alias"))),
+    use([def], "B", field(outer)),
+    use([def, ...ds], "Box", extra),
+  ];
+};
+
+let cases = most =>
+  QCheck.make(
+    draw(~most),
+    ~shrink=
+      sample =>
+        QCheck.Iter.map(
+          graph =>
+            {
+              ...sample,
+              graph,
+            },
+          E.shrink(sample.graph),
+        ),
+    ~print=sample => String.concat(~sep="\n", programs(sample)),
+  );
+
+let marks = Test_Statics_AlphaRenaming.errors_in;
+let accepted = QuickAndSlow.aim(~minimum=1, "evaluated");
+let rejected = QuickAndSlow.aim(~minimum=1, "wrong payload");
+let circular = QuickAndSlow.aim(~minimum=1, "circular");
+let growing = QuickAndSlow.aim(~minimum=1, "growing arguments");
+let self = QuickAndSlow.aim(~minimum=1, "self references");
+let mutual = QuickAndSlow.aim(~minimum=1, "mutual references");
+
+/* Count direct edges in both directions, even below a list. */
+let references = (graph: E.t, i) =>
+  switch (List.nth_exn(graph.entries, i)) {
+  | Given => []
+  | Same(j) => [j]
+  | Lists(js) => js
+  };
+
+/* Check both constructor uses. The pattern obtains its argument from
+   the scrutinee and the expression from the expected type. */
+let payloads = (src, m) =>
+  Id.Map.fold(m, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+    switch (info) {
+    | InfoExp({
+        user_term: { term: Constructor("Put", _), _ },
+        syn_ty,
+        ctx,
+        _,
+      })
+    | InfoPat({
+        user_term: { term: Constructor("Put", _), _ },
+        syn_ty,
+        ctx,
+        _,
+      })
+        when Id.equal(id, Info.id_of(info)) =>
+      switch (MatchedTyp.arrow(ctx, syn_ty)) {
+      | Some((payload, _)) =>
+        let typ = Typ.normalize(ctx, payload);
+        if (Typ.has_unknown(typ)
+            || Typ.has_unknown(Typ.weak_head_normalize(ctx, payload))) {
+          QCheck.Test.fail_reportf(
+            "unknown payload at %s\n%s",
+            Typ.pretty_print(payload),
+            src,
+          );
+        };
+        [typ, ...acc];
+      | None => QCheck.Test.fail_reportf("Put has no argument\n%s", src)
+      }
+    /* Only the expression and pattern using Put are observations. */
+    | _ => acc
+    }
+  );
+
+let same_entry = ({ graph, index, bad, _ } as sample) => {
+  let circles = E.circles(graph);
+  let sound = List.is_empty(circles);
+  QuickAndSlow.reach(sound ? bad ? rejected : accepted : circular);
+  let points_back = j =>
+    List.mem(references(graph, j), index, ~equal=Int.equal);
+  if (sound && points_back(index)) {
+    QuickAndSlow.reach(self);
+  };
+  if (sound
+      && List.exists(references(graph, index), ~f=j =>
+           j != index && points_back(j)
+         )) {
+    QuickAndSlow.reach(mutual);
+  };
+  if (graph.family
+      && List.exists(
+           graph.entries,
+           ~f=
+             fun
+             | Same(_) => true
+             | Given
+             | Lists(_) => false,
+         )) {
+    QuickAndSlow.reach(growing);
+  };
+  let inspect = src => {
+    let e = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+    let (m, elab) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+    let errors = marks(m);
+    let fail = what =>
+      QCheck.Test.fail_reportf(
+        "%s\n%s\n%s",
+        what,
+        src,
+        String.concat(~sep=", ", errors),
+      );
+    if (!sound) {
+      if (!one_mark_per_circle(graph, m)) {
+        fail("expected one error on each circle");
+      };
+      (errors, []);
+    } else {
+      let expected = bad ? ["Boolean literal: ExpectationMismatch"] : [];
+      if (!List.equal(String.equal, expected, errors)) {
+        fail(bad ? "expected a wrong payload" : "expected no errors");
+      };
+      let payloads = payloads(src, m);
+      if (List.length(payloads) != 2) {
+        fail("expected two uses of Put");
+      };
+      if (!bad) {
+        let result =
+          Test_Evaluator_Prelude.evaluate(elab) |> QCheck_Util.show_core_exp;
+        if (!String.equal(result, "1")) {
+          fail("expected 1, got " ++ result);
+        };
+      };
+      (errors, payloads);
+    };
+  };
+  let results = List.map(programs(sample), ~f=inspect);
+  let (errors, _) = List.hd_exn(results);
+  List.for_all(results, ~f=((other, _)) =>
+    List.equal(String.equal, errors, other)
+  )
+  && (
+    switch (List.concat_map(results, ~f=snd)) {
+    | [] => !sound
+    | [t, ...rest] =>
+      List.for_all(rest, ~f=other =>
+        Typ.equal_up_to_aliases(Ctx.empty, t, other)
+        || QCheck.Test.fail_reportf(
+             "different payloads\n%s\n%s",
+             Typ.pretty_print(t),
+             Typ.pretty_print(other),
+           )
+      )
+    }
+  );
+};
+
+let tests = (
+  "Statics.EntrySpellings",
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=250,
+    ~aims=[accepted, rejected, circular, growing, self, mutual],
+    "spelling_an_entry_preserves_its_type_errors_and_result",
+    cases(3),
+    ~slow_cases=cases(7),
+    same_entry,
+  ),
+);

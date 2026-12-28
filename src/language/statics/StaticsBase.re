@@ -1173,12 +1173,6 @@ let embedded_typ = (ctx, ty) =>
 
 let elab_ascription_salt = "elab-ascription";
 
-/* Whether a value of the one type needs no cast to the other. Settles the common
-   case before resolving anything: comparing normalized forms expands every alias
-   on both sides first. */
-let is_same_typ = (ctx: Ctx.t, t1: Typ.t, t2: Typ.t): bool =>
-  Typ.fast_equal(t1, t2) || Typ.equal_up_to_aliases(ctx, t1, t2);
-
 /* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
    aliases. The cast's id derives from `d`'s, so that results are reused after an
    edit.
@@ -1189,7 +1183,7 @@ let is_same_typ = (ctx: Ctx.t, t1: Typ.t, t2: Typ.t): bool =>
 let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
   let expanded = lazy(embedded_typ(ctx, ty) |> Typ.all_ids_temp);
   (d, t) =>
-    if (is_same_typ(ctx, ty, t)) {
+    if (Typ.equal_up_to_aliases(ctx, ty, t)) {
       d;
     } else {
       IdTagged.derived(
@@ -1287,7 +1281,7 @@ let ascribe_argument = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
    only what is of that very type fits, as a list says of its elements what they
    are, and a constructor of its argument. */
 let ascribe_element = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
-  ascribe_parts(~fits=is_same_typ(ctx), ctx);
+  ascribe_parts(~fits=Typ.equal_up_to_aliases(ctx), ctx);
 
 /* For the argument of the elaborated `fn`, which takes a `ty`. A constructor
    keeps it, and is taken at its word for what it is of (Grammar's Constructor);
@@ -1328,7 +1322,7 @@ let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
 let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
   switch (p.term, Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
   | (_, Unknown(_)) => true
-  | (Asc(_, t), _) => is_same_typ(ctx, t, ty)
+  | (Asc(_, t), _) => Typ.equal_up_to_aliases(ctx, t, ty)
   | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)
   | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
     List.for_all2_exn(ps, tys, ~f=(p, ty) =>
@@ -1359,7 +1353,8 @@ let rec without_idle_types = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): Pat.t => {
   switch (term, MatchedTyp.head(ctx, ty).term) {
   | (Asc(p, written), _) =>
     let p = go(written, p);
-    is_same_typ(ctx, written, ty) ? p : Asc(p, written) |> rewrap;
+    Typ.equal_up_to_aliases(ctx, written, ty)
+      ? p : Asc(p, written) |> rewrap;
   | (Parens(p), _) => Parens(go(ty, p)) |> rewrap
   | (Projector(data, p), _) => Projector(data, go(ty, p)) |> rewrap
   | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
@@ -1420,7 +1415,8 @@ let fixpoint =
     : Exp.term => {
   let p =
     switch (Pat.unwrap(p)) {
-    | (Asc(inner, written), rewrap) when is_same_typ(ctx, written, whole) =>
+    | (Asc(inner, written), rewrap)
+        when Typ.equal_up_to_aliases(ctx, written, whole) =>
       Asc(without_idle_types(ctx, written, inner), written) |> rewrap
     /* Whatever else the pattern is, `whole` is not on it, so it is put there.
        Only where there is no type at all is none needed. */

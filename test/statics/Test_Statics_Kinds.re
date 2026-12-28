@@ -490,6 +490,53 @@ module Gen = {
     entries: [],
   };
 
+  /* Name a definition locally or take it out of a module. */
+  let named = (d, m, from_module) =>
+    from_module
+      ? (Module(m, [d]), Entry(Var(m), d.name))
+      : (Alias(d), Var(d.name));
+
+  /* Each choice preserves the given closed type, so a client can compare
+     programs without asking normalization what their types mean. */
+  type spelling =
+    | AliasName
+    | Application
+    | Member
+    | Field
+    | Extension
+    | RecursiveEntry;
+
+  let spell = (form, index, t, rs) => {
+    let suffix = string_of_int(index);
+    let name = "T" ++ suffix;
+    let bind = (def, in_module) => {
+      let (item, ref_) =
+        named(
+          {
+            name,
+            params: [],
+            def,
+            kind: Type,
+          },
+          "M" ++ suffix,
+          in_module,
+        );
+      ([item], ref_);
+    };
+    switch (form) {
+    | AliasName => bind(t, false)
+    | Member => bind(t, true)
+    | Application => ([], Ap(Abs(["u"], Var("u")), [Some(t)]))
+    | Field =>
+      let (items, a) = bind(Record([("a", t)]), false);
+      (items, Entry(a, "a"));
+    | Extension =>
+      let extended = Extend(Record([("a", Int)]), Record([("b", t)]));
+      ([], Entry(extended, "b"));
+    | RecursiveEntry => ([], recursive_entry(t, rs))
+    };
+  };
+
   /* Draw a recursive operand and an entry of it. A guarded reference can
      return to that very entry. Exercise both written and named binders. */
   let entry_program = rs => {
@@ -518,10 +565,7 @@ module Gen = {
         def,
         kind,
       };
-      let (decl, operand) =
-        bool(rs)
-          ? (Alias(d), Var("A"))
-          : (Module("M", [d]), Entry(Var("M"), "A"));
+      let (decl, operand) = named(d, "M", !bool(rs));
       let t = apply(operand, terminal);
       [decl, Annotation(Entry(t, "x")), Annotation(Entry(t, "y"))];
     };
@@ -697,37 +741,44 @@ module Entries = {
   };
 
   let label = i => "x" ++ Int.to_string(i);
-  /* A, and a use of each entry. */
-  let program = ({ entries, family, extends }): list(item) => {
-    let at = arg => family ? Ap(Var("A"), [Some(arg)]) : Var("A");
+  let at = ({ family, _ }, self, arg) =>
+    family ? Ap(self, [Some(arg)]) : self;
+
+  /* Give the definition a name and parameter, or their replacements for
+     writing out an unrolling. */
+  let body = ({ entries, extends, _ } as t, self, arg) => {
     let ty =
       fun
-      | Given => family ? Var("t") : Int
-      | Same(j) => Entry(at(List(Var("t"))), label(j))
+      | Given => arg
+      | Same(j) => Entry(at(t, self, List(arg)), label(j))
       | Lists(js) =>
-        List.map(js, ~f=j => List(Entry(at(Var("t")), label(j))))
+        List.map(js, ~f=j => List(Entry(at(t, self, arg), label(j))))
         |> List.reduce_exn(~f=(t1, t2) => Tuple(t1, t2));
     let fields =
       List.mapi(entries, ~f=(i, entry) => (label(i), ty(entry)));
-    let def =
-      switch (extends, fields) {
-      | (true, [first, ...[_, ..._] as rest]) =>
-        Extend(Record([first]), Record(rest))
-      | (true, [] | [_])
-      | (false, _) => Record(fields)
-      };
-    [
-      Alias({
-        name: "A",
-        params: family ? ["t"] : [],
-        def,
-        kind: family ? TypKind.arrows([Type], Type) : Type,
-      }),
-      ...List.mapi(entries, ~f=(i, _) =>
-           Annotation(Entry(at(Int), label(i)))
-         ),
-    ];
+    switch (extends, fields) {
+    | (true, [first, ...[_, ..._] as rest]) =>
+      Extend(Record([first]), Record(rest))
+    | (true, [] | [_])
+    | (false, _) => Record(fields)
+    };
   };
+
+  let definition = ({ family, _ } as t) =>
+    Alias({
+      name: "A",
+      params: family ? ["t"] : [],
+      def: body(t, Var("A"), family ? Var("t") : Int),
+      kind: family ? TypKind.arrows([Type], Type) : Type,
+    });
+
+  /* A, and a use of each entry. */
+  let program = ({ entries, _ } as t): list(item) => [
+    definition(t),
+    ...List.mapi(entries, ~f=(i, _) =>
+         Annotation(Entry(at(t, Var("A"), Int), label(i)))
+       ),
+  ];
 
   /* The entries that finding the head of entry [i] comes to after it. */
   let on_the_way = ({ entries, _ }, i): list(int) => {
@@ -896,7 +947,8 @@ let entry_is_entry_of_unrolling = ((ctx, recursive, label)) => {
   let entry = t =>
     Typ.weak_head_normalize(ctx, Typ.temp(ProdProjection(t, label)));
   let (a, b) = (entry(recursive), entry(body));
-  Typ.is_more_precise(ctx, a, b)
+  Typ.equal_up_to_aliases(ctx, a, b)
+  && Typ.is_more_precise(ctx, a, b)
   && Typ.is_more_precise(ctx, b, a)
   || QCheck.Test.fail_reportf(
        "entry_is_entry_of_unrolling: %s versus %s",
@@ -1003,8 +1055,7 @@ let alias_needs_itself = {
 
 /* The entries whose projections are marked as depending on themselves. There is
    no other error. */
-let marked_entries = (entries: Entries.t): list(int) => {
-  let m = statics(parse(Entries.program(entries)));
+let marked_entries = (entries: Entries.t, m): list(int) => {
   /* A use can name the same label. Count only a dot defining a field,
      and count the field it defines, not the one it selects. */
   let field = (info: Info.typ) => {
@@ -1045,14 +1096,17 @@ let marked_entries = (entries: Entries.t): list(int) => {
 
 /* An entry has the error if and only if finding its head comes back to it: each
    circle of entries has one mark, on a projection that is part of the circle. */
-let entry_has_error_iff_head_needs_itself = (entries: Entries.t) => {
-  let marked = marked_entries(entries);
+let one_mark_per_circle = (entries: Entries.t, m) => {
+  let marked = marked_entries(entries, m);
   let circles = Entries.circles(entries);
   List.length(marked) == List.length(circles)
   && List.for_all(circles, ~f=circle =>
        List.exists(marked, ~f=List.mem(circle, ~equal=Int.equal))
      );
 };
+
+let entry_has_error_iff_head_needs_itself = entries =>
+  one_mark_per_circle(entries, statics(parse(Entries.program(entries))));
 
 let circles =
   QuickAndSlow.law(

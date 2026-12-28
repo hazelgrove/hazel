@@ -1512,6 +1512,7 @@ let names_in_two_scopes =
           tuple(List.map(filler, ~f=Typ.all_ids_temp) @ rs),
         );
       };
+      check(bool, "a name and an unrolling", true, apart);
       check(bool, "in this order", apart, together(pairs));
       check(bool, "and in the other", apart, together(List.rev(pairs)));
       /* The two are one type, which the meet knows. */

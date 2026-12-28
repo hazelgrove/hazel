@@ -32,9 +32,9 @@
      DHExp.ty_subst and embedded_ty_vars, ExpToSegment.collect_shard_masks.
      A walk by it: Exp.each_tag.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
-     has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
-     and Typ.equal_up_to_aliases (what was found equal), Typ.match_synswitch
-     (what each pair became), the types of a program in Statics
+     has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors,
+     Equality and Typ.match_synswitch (what each pair became),
+     the types of a program in Statics
      (resolved_utyp_to_info_map), and by a table of
      theirs Typ.reduce_within and size_up_to.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
