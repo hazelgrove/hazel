@@ -615,6 +615,8 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(Drv(Typ)),
         op(Label),
         op(MPat),
+        op(Mod),
+        op(Sig),
       ],
     )
   | ImplicitHoleMarker => (
@@ -627,6 +629,8 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(Drv(Typ)),
         op(Label),
         op(MPat),
+        op(Mod),
+        op(Sig),
       ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin

@@ -953,6 +953,24 @@ and remold_exp = (acc: t, shape, seg: t): t =>
       }
     }
   }
+/* A hole on its own is an item. Next to another operand or operator
+   it is part of the expression, like the missing operand in `{ + 1 }`.
+   As for a label, only the next tile matters. */
+and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
+  switch (t.form) {
+  | Tok(token)
+      when
+        Token.is_explicit_hole(token) || Token.is_implicit_hole_marker(token) =>
+    let rec ends = (
+      fun
+      | [Piece.Grout(_) | Piece.Secondary(_), ...tl] => ends(tl)
+      | [Tile(t), ..._] => Tile.is_semi(t)
+      | [Projector(_), ..._] => false
+      | [] => true
+    );
+    shape == Convex || !ends(tl) ? None : remold_tile(sort, shape, t);
+  | _ => remold_tile(sort, shape, t)
+  }
 and remold_mod = (acc: t, shape, seg: t): t =>
   switch (seg) {
   | [] => acc
@@ -963,7 +981,7 @@ and remold_mod = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_mod([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_tile(Mod, shape, t)) {
+      switch (remold_item(Mod, shape, t, tl)) {
       | None =>
         /* No Mod form: an expression is an item too, and reads as it does
            anywhere else, from this tile on (the `x` of `{ fun x -> x }` is a
@@ -1013,7 +1031,7 @@ and remold_sig = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_sig([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_tile(Sig, shape, t)) {
+      switch (remold_item(Sig, shape, t, tl)) {
       | None =>
         /* Only a signature needs this: an expression in one (`{ f(x) }`),
            which has no place there but should not gain a hole. */

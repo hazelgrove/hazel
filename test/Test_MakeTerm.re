@@ -568,6 +568,10 @@ let tests =
             parse_exp("1 : { let x; ? === let y }"),
             "1 : { let x; === let y }",
           );
+          exp_check(parse_exp("{ ? === 1 }"), "{ === 1 }");
+          exp_check(parse_exp("1 : { ? === 1 }"), "1 : { === 1 }");
+          exp_check(parse_exp("{ ? + 1 }"), "{ + 1 }");
+          exp_check(parse_exp("1 : { ? + 1 }"), "1 : { + 1 }");
         },
       ),
       /* The fuzz's few quick cases rarely leave a hole inside a child: these
