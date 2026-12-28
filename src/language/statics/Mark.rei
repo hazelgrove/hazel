@@ -62,8 +62,7 @@ type t =
   | ExpectationMismatch({
       ana: Typ.t,
       syn: Typ.t,
-      /* How many entries the marked tuple is written with, if it is one:
-         syn leaves out those that repeat a label. */
+      /* How many entries the marked tuple is written with, if it is one */
       written_size: option(int),
     })
   | BadToken(string)

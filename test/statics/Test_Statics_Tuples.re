@@ -1545,7 +1545,7 @@ let tests = (
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|(a="hello", a=3)|},
-          prod_entries([labeled("a", unknown(Internal))]),
+          prod([string(), int()]),
           FIError.(
             Exp.(
               parens(
@@ -1798,7 +1798,7 @@ let tests = (
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|((a=1,a=2), 3)|},
-          prod([prod_entries([labeled("a", unknown(Internal))]), int()]),
+          prod([prod([int(), int()]), int()]),
           FIError.(
             Exp.(
               tuple([
@@ -1820,14 +1820,14 @@ let tests = (
       },
     ),
     test_case(
-      "Duplicate labels in patterns collapse duplicates",
+      "Duplicate labels in patterns count as none",
       `Quick,
       () => {
         let duplicate_a_label_pat_ann: option(issue) =
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|fun (a=a, a=b) -> 1|},
-          arrow(prod_entries([labeled("a", unknown(Internal))]), int()),
+          arrow(prod([unknown(Internal), unknown(Internal)]), int()),
           FIError.(
             Exp.(
               fn(
