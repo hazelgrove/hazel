@@ -1844,6 +1844,10 @@ let no_extra_slices = ((moves, interval)) => {
                 ),
               ),
             );
+            let position = () => {
+              let e = cell(page).editor.editor;
+              Haz3lcore.Zipper.Caret.point(e.syntax.measured, e.state.zipper);
+            };
             let progress = () =>
               EvalResult.Model.pending_eval_ids(
                 ~statics=
@@ -1865,17 +1869,44 @@ let no_extra_slices = ((moves, interval)) => {
               if (i == 1 && Util.Id.Map.is_empty(progress())) {
                 fail("missing progress after the check");
               };
+              let before = position();
+              let request = cell(page).editor.statics.requested;
               act(
                 page,
                 i mod 2 == 1
                   ? Globals(ActiveEditor(Move(Local(Left, ByChar))))
                   : move_right,
               );
+              let after = position();
+              check(
+                int,
+                "one character",
+                before.col + (i mod 2 == 1 ? (-1) : 1),
+                after.col,
+              );
+              check(
+                bool,
+                "a new question",
+                true,
+                cell(page).editor.statics.requested > request,
+              );
               hidden();
             };
             slices := slices^ + Loop.drain();
             page.receive();
             settle(page);
+            check(
+              bool,
+              "answered the last question",
+              false,
+              Haz3lcore.CachedStatics.outdated(cell(page).editor.statics),
+            );
+            check(
+              bool,
+              "completed the run",
+              true,
+              Option.is_some(EvalResult.Model.get_value(cell(page).result)),
+            );
           }),
     );
     slices^;
