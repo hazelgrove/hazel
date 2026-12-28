@@ -107,20 +107,6 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
   ++ " | head: "
   ++ HazelString.escaped(StringUtil.abbreviate(60, text));
 
-/* As in a paste, nothing is read otherwise than typed. Not asked of a file with
-   probes, as a probe keeps apart what it is between: the `1` and the `in` of
-   `^^probe(1)in`. */
-let is_as_typed = (~root, { segment, refractors }: FastParse.parsed) =>
-  !List.is_empty(refractors)
-  || {
-    let place: Form.Expansion.place = {
-      local: root,
-      parent: root,
-      in_case: lazy(false),
-    };
-    Option.is_some(FastParse.as_typed(~place, segment));
-  };
-
 /* The segment before and the zipper after load-time molding. */
 let fast_load = (~root, text) =>
   FastParse.parsed_of_text(
@@ -130,10 +116,6 @@ let fast_load = (~root, text) =>
     ~root,
     text,
   )
-  |> Result.bind(~f=parsed =>
-       is_as_typed(~root, parsed)
-         ? Ok(parsed) : Error("typed, it has other tokens")
-     )
   |> Result.bind(~f=({ segment, refractors }: FastParse.parsed) => {
        /* Caret starts at the top: unzip's default direction (Right) leaves
           the caret after the whole program, and the editor scrolls the caret
@@ -155,9 +137,8 @@ let fast_load = (~root, text) =>
 
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
-   marker-aware recovering parser. Persisted programs are complete, so the
-   linear zip usually takes it — the simulated-typing parser is much
-   slower, and quadratic in a long expression without blanks. Returns
+   marker-aware recovering parser, which reads in settled pieces: much slower,
+   and quadratic in a long expression without blanks. Returns
    None only when both parsers fail; the failure policy lives at the call
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other
