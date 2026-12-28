@@ -67,20 +67,22 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
       "item",
     );
   /* Passing an edge through a parameter and taking it back preserves the
-     edge, including when it leads back to the entry being defined. */
-  let through_argument = {
+     edge, including when it leads back to the entry being defined.
+     Return it directly or via another recursive type that captures it. */
+  let through_argument = give => {
     let pass = (name, i, t) =>
       Entry(Ap(Var(name), [Some(t)]), E.label(i));
     if (graph.family) {
-      let via = pass("A", List.length(graph.entries));
+      let i = List.length(graph.entries);
+      let via = pass("A", i);
+      let body = E.body(~via, graph, Var("A"), Var("t"));
       [
-        E.definition(
-          ~via,
-          {
-            ...graph,
-            entries: graph.entries @ [Given],
-          },
-        ),
+        Alias({
+          name: "A",
+          params: ["t"],
+          def: Extend(body, Record([(E.label(i), give(Var("t")))])),
+          kind: TypKind.arrows([Type], Type),
+        }),
       ];
     } else {
       let relay =
@@ -89,7 +91,7 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
           params: ["u"],
           def:
             Record([
-              (E.label(0), Var("u")),
+              (E.label(0), give(Var("u"))),
               ("tail", List(Ap(Var("Relay"), [Some(Var("u"))]))),
             ]),
           kind: TypKind.arrows([Type], Type),
@@ -136,7 +138,8 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
       field(folded),
     ),
     use([E.definition(~via=through, graph)], "B", field(folded)),
-    use(through_argument, "Box", field(folded)),
+    use(through_argument(Fn.id), "Box", field(folded)),
+    use(through_argument(through), "B", field(folded)),
   ];
 };
 
