@@ -143,6 +143,7 @@ type t = {
    traversal when packing and unpacking. */
 let map_members =
     (
+      ~share=false,
       ~definitions,
       ~declarations,
       ~elements,
@@ -200,7 +201,13 @@ let map_members =
   | InfoExp({ user_term: { term: Module(_) | ListLit(_), _ }, _ } as i) =>
     let user_term = exp(i.user_term);
     let elab_term = exp(i.elab_term);
-    let program_term = exp(i.program.program_term);
+    let program_term =
+      if (share && phys_equal(i.program.program_term, i.elab_term)) {
+        ignore(exp(i.program.program_term));
+        elab_term;
+      } else {
+        exp(i.program.program_term);
+      };
     Info.InfoExp({
       ...i,
       user_term,
@@ -212,10 +219,24 @@ let map_members =
     });
   | InfoTyp({ user_term: { term: Sig(_), _ }, _ } as i) =>
     let user_term = typ(i.user_term);
-    let ty = typ(i.ty);
+    let ty =
+      if (share && phys_equal(i.ty, i.user_term)) {
+        ignore(typ(i.ty));
+        user_term;
+      } else {
+        typ(i.ty);
+      };
     let message =
       switch (i.message) {
-      | Some(TypOk(Type(t))) => Some(Message.TypOk(Type(typ(t))))
+      | Some(TypOk(Type(t))) =>
+        let t' =
+          if (share && phys_equal(t, i.ty)) {
+            ignore(typ(t));
+            ty;
+          } else {
+            typ(t);
+          };
+        Some(Message.TypOk(Type(t')));
       | message => message
       };
     InfoTyp({
@@ -287,43 +308,56 @@ let pack = infos => {
   let defs = index(PhysMemo.create(), _ => false, item => Definition(item));
   let decls =
     index(PhysMemo.create(), _ => false, item => Declaration(item));
+  /* Multiple ids of one multi-shard term (e.g. a list and its comma
+     separator) point to the same Info.t. Memoizing by physical identity
+     keeps their packed details shared so Marshal sends the record once. */
+  let packed = PhysMemo.create();
   let details =
     List.map(
       Id.Map.to_alist(infos),
       ~f=((id, info)) => {
-        let refs = ref([]);
-        let save = (c: Ctx.t) => {
-          refs := [scope(c.entries), ...refs^];
-          Some(Ctx.set_use_mode(Ctx.empty, c.use_mode));
-        };
-        let parents = ids => {
-          refs := [path(ids), ...refs^];
-          Some([]);
-        };
-        /* Derivations carry their own opaque ancestry. */
-        let short =
-          switch (info) {
-          | Info.InfoDrv(_) => info
-          | _ => Option.value_exn(Info.map_ctx(~parents, save, info))
+        let (refs, short) =
+          switch (PhysMemo.find(packed, info)) {
+          | Some(pair) => pair
+          | None =>
+            let refs = ref([]);
+            let save = (c: Ctx.t) => {
+              refs := [scope(c.entries), ...refs^];
+              Some(Ctx.set_use_mode(Ctx.empty, c.use_mode));
+            };
+            let parents = ids => {
+              refs := [path(ids), ...refs^];
+              Some([]);
+            };
+            /* Derivations carry their own opaque ancestry. */
+            let short =
+              switch (info) {
+              | Info.InfoDrv(_) => info
+              | _ => Option.value_exn(Info.map_ctx(~parents, save, info))
+              };
+            let save_list = (index, items) => {
+              refs := [index(items), ...refs^];
+              [];
+            };
+            let trivia = runs => {
+              refs := [notes([runs]), ...refs^];
+              IdTagged.IdTag.empty_secondary;
+            };
+            let short =
+              map_members(
+                ~share=true,
+                ~trivia,
+                ~delimiters=save_list(path),
+                ~elements=save_list(elems),
+                ~definitions=save_list(defs),
+                ~declarations=save_list(decls),
+                short,
+              );
+            let pair = (List.rev(refs^), short);
+            PhysMemo.set(packed, info, pair);
+            pair;
           };
-        let save_list = (index, items) => {
-          refs := [index(items), ...refs^];
-          [];
-        };
-        let trivia = runs => {
-          refs := [notes([runs]), ...refs^];
-          IdTagged.IdTag.empty_secondary;
-        };
-        let short =
-          map_members(
-            ~trivia,
-            ~delimiters=save_list(path),
-            ~elements=save_list(elems),
-            ~definitions=save_list(defs),
-            ~declarations=save_list(decls),
-            short,
-          );
-        (id, List.rev(refs^), short);
+        (id, refs, short);
       },
     );
   (links^, details);
