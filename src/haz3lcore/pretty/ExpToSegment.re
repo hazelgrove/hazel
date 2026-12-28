@@ -4409,11 +4409,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   /* Both T() and + A() keep the single tile that supplied the unit. */
   let application = (id, arg: Typ.t) =>
-    switch (arg.term) {
-    | Prod([]) when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
-      mk_form(ApEmpty, id, [])
-    | _ => mk_form(Ap, id, [go(arg)])
-    };
+    Typ.is_implicit_unit_arg(arg)
+      ? mk_form(ApEmpty, id, []) : mk_form(Ap, id, [go(arg)]);
   /* Wrap a segment with secondary from a variant annotation */
   let wrap_variant_secondary =
       (ann: ConstructorMap.variant_ann, seg: Segment.t): Segment.t =>

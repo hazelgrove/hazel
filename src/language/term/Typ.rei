@@ -43,6 +43,10 @@ let unwrap: t => (term, term => t);
 
 let rep_id: t => Id.t;
 
+/* The unit supplied by the single () tile of T() or + A(). */
+let implicit_unit_arg: unit => t;
+let is_implicit_unit_arg: t => bool;
+
 let fresh: term => t;
 
 let fresh_atom: Atom.cls => t;
@@ -61,7 +65,8 @@ let replace_temp: t => t;
 
 /* ty with each type, type pattern, label and `=` tile's ids its own: an id
    an earlier node holds is replaced by a fresh one, save that a singleton
-   product's `=` keeps holding its product's ids. With it, the id each fresh id
+   product's `=` keeps holding its product's ids and the shared nullary
+   application marker stays a marker. With it, the id each fresh id
    replaces. A type built from source repeats ids: statics puts one alias
    body in every position that mentions the alias, and instantiating a
    polymorphic type copies its nodes. */

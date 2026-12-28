@@ -23,7 +23,6 @@ let entry_of = (label, ty): TupleEntry.t(Typ.t) =>
   Labeled(IdTagged.IdTag.fresh(), label_of(label), ty);
 let tuple = tys => t(Prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty))));
 let record = (l, ty) => t(Prod([entry_of(Label(l), ty)]));
-let unit_arg = () => QCheck_Util.short_unit(tuple([]));
 let pair = () => t(TypTuple([int_(), bool_()]));
 let exp = (term: Exp.term): Exp.t => IdTagged.fresh(term);
 let sig_item = (term: Sig.term): Sig.t => IdTagged.fresh(term);
@@ -48,12 +47,12 @@ let forms = (): list((string, Typ.t)) => [
   ("arrow", arrow(int_(), bool_())),
   ("abs", t(TypAbs(tvar("a"), var("a")))),
   ("apply", t(TypParamAp(var("F"), int_()))),
-  ("apply unit", t(TypParamAp(var("F"), unit_arg()))),
+  ("apply unit", t(TypParamAp(var("F"), Typ.implicit_unit_arg()))),
   ("apply many", t(TypParamAp(var("F"), pair()))),
   ("deferred", t(TypParamAp(var("F"), deferred()))),
   ("group", pair()),
   ("sum", t(Sum([variant("A", None), variant("B", Some(int_()))]))),
-  ("unit payload", t(Sum([variant("A", Some(unit_arg()))]))),
+  ("unit payload", t(Sum([variant("A", Some(Typ.implicit_unit_arg()))]))),
   ("bad sum", t(Sum([ConstructorMap.BadEntry(int_())]))),
   ("void", t(Sum([]))),
   ("tuple", tuple([int_(), bool_()])),

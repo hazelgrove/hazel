@@ -33,10 +33,7 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
    A parenthesized argument still exercises the long spelling. */
 let short_unit = (arg: Typ.t) =>
   switch (arg.term) {
-  | Prod([]) => {
-      ...arg,
-      annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
-    }
+  | Prod([]) => Typ.implicit_unit_arg()
   | _ => arg
   };
 
