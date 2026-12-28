@@ -96,7 +96,17 @@ let try_segment_paste =
       || String.is_empty(text)
       || !List.is_empty(Zipper.local_missing_shards(z))
       || !String.equal(trim(cached), text)
-      || boundary_merges(text, z)) {
+      || boundary_merges(text, z)
+      /* A cached operator can close the surrounding form on its first
+         key. Let the ordinary paste read it in that context. */
+      || Option.exists(Zipper.next_delimiter(z), ~f=delimiter =>
+           List.exists(seg, ~f=p =>
+             Option.exists(
+               Piece.token_of(p),
+               ~f=Token.operator_extends(~delimiter),
+             )
+           )
+         )) {
     None;
   } else {
     /* A signature's let can open a different form here. */

@@ -1417,8 +1417,22 @@ let edit_obeys_its_text = (~before, edit, text, z): Reading.verdict => {
   | Otherwise(_) as verdict => verdict
   | Hysteresis =>
     let got = reading(Zipper.unselect_and_zip(~erase_buffer=true, z));
+    let at =
+      switch (edit) {
+      | Type(i, _)
+      | Wrap(i, _, _)
+      | Cut(i, _)
+      | Key(i, Right)
+      | Over(_, i, _, _)
+      | Copied(_, _, i)
+      | Suggested(i, _) => i
+      | Key(i, Left) => Int.max(0, i - 1)
+      | Folded(_)
+      | Complete(_)
+      | Complete_all(_) => String.length(text)
+      };
     let what =
-      Reading.leaves_owners(~before, ~fresh=reading(read), ~got)
+      Reading.leaves_owners(~at, ~before, ~fresh=reading(read), ~got)
         ? Some("no delimiter was edited, but a form kept its partners")
         : unfinished_has_its_tokens(text, z);
     Option.value_map(what, ~default=Reading.Hysteresis, ~f=what =>
@@ -1719,7 +1733,7 @@ let tokens_of = (text): list(string) =>
    them missing; then a form opened in it, or a part of it, whole tokens or not,
    wrapped, deleted, typed or pasted over, copied, or folded, with something done
    to the projector; or a completion or a suggestion accepted. */
-let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
+let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
   open QCheck.Gen;
   let is_delimiter = t => String.length(t) > 1 || !is_word(t.[0]);
   let break_ = (tokens): t(list(string)) => {
@@ -1882,6 +1896,30 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
           },
         ),
       ]);
+};
+
+/* An unrelated annotation must not prevent a later edit from
+   changing which forms the rest of the program belongs to. */
+let annotated = "let f : () -> Int = fun () -> 1 in\n";
+let gen_edit = (~size) => {
+  open QCheck.Gen;
+  let after_annotation = {
+    let* line =
+      oneof_list([
+        annotated,
+        "module N : () -> Int = {} in\n",
+        "let g = 1 : Int : Int -> Int in\n",
+      ]);
+    let* body = oneof([return("1"), gen_tree(E, size) >|= text_of]);
+    let+ side = oneof_list(Util.Direction.[Left, Right]);
+    let before = line ++ "module M = {";
+    let at = String.length(before);
+    (
+      before ++ "x let y = " ++ body ++ "} in M.y",
+      Key(Util.Direction.equal(side, Left) ? at + 1 : at, side),
+    );
+  };
+  oneof_weighted([(24, gen_local_edit(~size)), (1, after_annotation)]);
 };
 
 /* A later edit can change a tile before the caret. Start some runs
@@ -2379,7 +2417,6 @@ let tokens_read_as_typed = (text): bool => {
   | None =>
     !is_finished || QCheck.Test.fail_reportf("nothing is read in %S", text)
   | Some(read) =>
-    let read = Segment.settle(~was=[], read, Exp);
     let what =
       is_finished
         ? difference(text, typed, Zipper.unzip(read))
@@ -2875,6 +2912,14 @@ let kept_partners_case = ((example, (word, at))) => {
 /* Edits of a finished program, one after another, of which the last leaves a
    finished program too: it is the program of its text. */
 let finished_by = [
+  (
+    annotated ++ "module M = {x let y = 1} in M.y",
+    [Key(String.length(annotated) + 12, Right)],
+  ),
+  (
+    annotated ++ "let x : (a = b) = 1 in x",
+    List.map([14, 8], ~f=i => Key(String.length(annotated) + i, Right)),
+  ),
   ("module M={let x=1}in 1", [Cut(0, 10), Type(0, "module M={")]),
   (
     "module M={let x=1}in 1",
@@ -6108,6 +6153,28 @@ let tests = [
     "Typing Order: Edits",
     [
       Alcotest.test_case(
+        "reading an operator waits for its settled sort", `Quick, () =>
+        List.iter(
+          [
+            "x : () -> Int",
+            "{type T(a) = () -> a}",
+            "module N : () -> Int = {} in 1",
+            "1 : Int : Int -> Int",
+            "of_alfa_exp [] |- _ / 1 |- true end",
+            "1:a:[{let x : }]",
+            "of_jdmt 1/val 1 end end",
+          ],
+          ~f=text => {
+            Alcotest.(check(bool))(
+              text,
+              true,
+              Reading.is_finished(reading(read_whole(text))),
+            );
+            ignore(tokens_read_as_typed(text));
+          },
+        )
+      ),
+      Alcotest.test_case(
         "a synthesis arrow is a standalone operator only in a derivation",
         `Quick,
         () =>
@@ -6149,6 +6216,21 @@ let tests = [
         ~speed=`Quick,
         "case c|??=>_|x=>b end",
         Over(Pasted, 9, 12, "="),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "?=1 >=. [] <=. 1@<a>)",
+        Copied(3, 10, 18),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "case 1.2 | _ end _ | x => true =>",
+        Copied(1, 6, 1),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "A@<_>**undefinedfix ->.{}",
+        Wrap(4, 16, "["),
       ),
       no_fault_case(~speed=`Quick, ". 1forall2 -> b", Copied(3, 11, 11)),
       no_fault_case(

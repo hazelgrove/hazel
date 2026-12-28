@@ -148,10 +148,16 @@ let same_owner = (a: token, b: token) =>
 /* Whether the change of the one text into the other leaves every delimiter its
    form: neither reading has a delimiter in the part that changed, and in a
    fresh one no token outside of it changes its owner. */
-let leaves_owners = (~before: t, ~fresh as after: t, ~got: t): bool => {
+let leaves_owners = (~at, ~before: t, ~fresh as after: t, ~got: t): bool => {
   let shorter =
     Int.min(String.length(before.text), String.length(after.text));
-  let left = String.length(String.common_prefix2(before.text, after.text));
+  /* A paste can repeat the rest of a keyword, as when inserting
+     `ase 1` after the c of `case 1`. The keyword was edited. */
+  let left =
+    Int.min(
+      at,
+      String.length(String.common_prefix2(before.text, after.text)),
+    );
   let right =
     Int.min(
       shorter - left,

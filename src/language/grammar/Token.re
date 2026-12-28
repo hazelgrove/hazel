@@ -365,6 +365,13 @@ let is_potential_operator =
   /* Multiline operators not supported */
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ "]+$"));
 
+/* When typed, the delimiter closes its form before the rest of the
+   operator is entered, as with `>=.` inside a type application. */
+let operator_extends = (~delimiter, token) =>
+  String.length(delimiter) < String.length(token)
+  && String.is_prefix(token, ~prefix=delimiter)
+  && is_potential_operator(token);
+
 /* `^` leads the livelit and projector-invocation prefixes, so a token
  * starting with it wants the same spacing an operator gets. */
 let begins_with_potential_operator =
