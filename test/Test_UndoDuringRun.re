@@ -1075,6 +1075,60 @@ let marks_come_back = () => {
   );
 };
 
+let with_slide_worker = f => {
+  let saved = WorkerClient.slide_mode^;
+  WorkerClient.slide_mode := Slides;
+  Exn.protect(
+    ~finally=
+      () => {
+        SlideCheck.reset();
+        WorkerClient.slide_mode := saved;
+      },
+    ~f,
+  );
+};
+
+/* A delivered result cannot cancel recovery of its missing type check. */
+let lost_check = () =>
+  with_slide_worker(() =>
+    Test_WorkerServer.Loop.with_timers(advance => {
+      let lost = ref(None);
+      let received = ref(false);
+      let order = messages =>
+        List.filter(messages, ~f=(message: WorkerServer.ServerMessage.t) =>
+          switch (message) {
+          | Checked({ request_id, reply: Some(_), _ })
+              when Option.is_none(lost^) =>
+            lost := Some(request_id);
+            false;
+          | Result({ request_id, _ })
+              when Option.equal(Int.equal, lost^, Some(request_id)) =>
+            received := true;
+            true;
+          | _ => true
+          }
+        );
+      with_page(
+        ~order,
+        (page, ~run as _, ~finish) => {
+          act(page, insert("1"));
+          finish_all(finish);
+          check(
+            bool,
+            "received the result without its check",
+            true,
+            received^,
+          );
+          advance(61000.);
+          settle(page);
+          finish_all(finish);
+          check(string, "typed one", "1", text_of(history(page)));
+          check_cells(page, ~seen=ref([]), ~settled=true);
+        },
+      );
+    })
+  );
+
 /* Never acknowledge the edit. A deadline must release everything after
    the command, even when it still cannot answer that command. */
 let no_answer = () => {
@@ -2500,6 +2554,9 @@ let tests = (
         check_shown("restored", ("1", "1"), page);
       })
     ),
+  ]
+  @ [
+    test_case("recover a missing check after the result", `Slow, lost_check),
   ]
   @ history_posts
   @ cells_that_go
