@@ -29,15 +29,28 @@ let inner_caret = (z: Zipper.t): option(int) =>
   | Inner(n) => Some(n)
   };
 
-let caret_fault = (z: Zipper.t): option(string) =>
-  switch (inner_caret(z), Zipper.caret_token(z)) {
-  | (None, _) => None
-  | (Some(n), Some(token)) when n >= 0 && n + 1 < Token.length(token) =>
-    None
-  | (Some(n), Some(token)) =>
-    Some(Printf.sprintf("caret after character %d of `%s`", n + 1, token))
-  | (Some(_), None) => Some("caret inside a token that is not there")
+/* Both ends must address their own token, including when the anchor
+   is rounded for display and can reappear on the next Shift key. */
+let caret_fault = (z: Zipper.t): option(string) => {
+  let at = (name, caret: CaretBase.t, token) =>
+    switch (caret, token) {
+    | (Outer, _) => None
+    | (Inner(n), Some(t)) when n >= 0 && n + 1 < Token.length(t) => None
+    | (Inner(n), Some(t)) =>
+      Some(Printf.sprintf("%s after character %d of `%s`", name, n + 1, t))
+    | (Inner(_), None) => Some(name ++ " inside a token that is not there")
+    };
+  switch (at("caret", z.caret, Zipper.caret_token(z))) {
+  | Some(_) as problem => problem
+  | None =>
+    let piece = Selection.anchor_piece(z.selection);
+    at(
+      "anchor",
+      z.selection.anchor_caret,
+      Option.bind(piece, ~f=Piece.token_of),
+    );
   };
+};
 
 /* Without holes: the side of a space that a new one is on differs by the
    direction. */

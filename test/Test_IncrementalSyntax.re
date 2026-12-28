@@ -404,13 +404,16 @@ let source = () => {
     ...z,
     selection: Selection.mk_buffer(Unparsed, hint),
   };
-  let check_source = (z, s) => {
-    let actual =
-      Option.value_or_thunk(CachedSyntax.semantic_source(z, s), ~default=() =>
-        MakeTerm.semantic_source(z)
-      );
-    require("source", same(MakeTerm.semantic_source(z), actual));
-  };
+  let cached = CachedSyntax.semantic_source(z, syntax);
+  require(
+    "own zipper reuses exactly its segment",
+    Option.exists(cached, ~f=phys_equal(syntax.segment)),
+  );
+  let check_source = (z, s) =>
+    require(
+      "stale or provisional segment must not be reused",
+      Option.is_none(CachedSyntax.semantic_source(z, s)),
+    );
   check_source(other, syntax);
   check_source(with_buffer, CachedSyntax.init(~root=Exp, with_buffer));
   check_source(

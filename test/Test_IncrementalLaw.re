@@ -5,19 +5,11 @@ module Fuzz = Test_RoundtripFuzz;
 /* From a warm editor, compare every read used in a patch to a whole
    read on the pieces the zipper now contains. In particular, none of
    the IDs (including those in nested term maps) are normalized away. */
-let check =
+let check_and_draw =
     (~root, ~settings=?, ~info_map=?, z: Zipper.t, syntax: CachedSyntax.t) => {
-  /* The next delete in either direction must have a character there. */
-  switch (z.caret, z.selection.content) {
-  | (Inner(i), []) =>
-    require(
-      "caret is inside its token",
-      Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-        i >= 0 && i + 1 < Token.length(t)
-      ),
-    )
-  | _ => ()
-  };
+  Option.iter(Test_SelectionEdits.caret_fault(z), ~f=why =>
+    Alcotest.fail(why)
+  );
   let segment = Zipper.unselect_and_zip(z);
   require("segment", same(segment, syntax.segment));
   require(
@@ -42,9 +34,18 @@ let check =
      its newly allocated grout IDs. The choice of where to complete is
      tested independently by Test_CompletionLaw. */
   let source = MakeTerm.semantic_source(z);
-  Option.iter(CachedSyntax.semantic_source(z, syntax), ~f=s =>
-    require("cached source", same(source, s))
-  );
+  /* Only the matching zipper may use the fast path. An unparsed hint
+     belongs to display alone. In all cases check completion below. */
+  let (relatives, selection, _) = syntax.zipped;
+  let current =
+    phys_equal(relatives, z.relatives) && phys_equal(selection, z.selection);
+  switch (CachedSyntax.semantic_source(z, syntax), z.selection.mode) {
+  | (Some(_), Buffer(Unparsed)) =>
+    Alcotest.fail("semantic source includes an unparsed hint")
+  | (Some(s), _) => require("cached source", same(source, s))
+  | (None, Buffer(Unparsed)) => ()
+  | (None, _) => require("cache missed its own zipper", !current)
+  };
   {
     let (semantic, snapshot) =
       MakeTerm.from_zip_for_sem_with_completion(z, ~root);
@@ -59,28 +60,42 @@ let check =
 
   let buffer_ids =
     Selection.is_buffer(z.selection) ? syntax.selection_ids : [];
-  ignore(
-    check_drawn(
-      ~settings?,
-      ~info_map?,
-      ~shapes=syntax.shape_map,
-      ~rows=syntax.refractor_rows,
-      ~term_data=syntax.term_data,
-      ~buffer_ids,
-      "editor",
-      segment,
-      syntax.measured,
-    ),
+  check_drawn(
+    ~settings?,
+    ~info_map?,
+    ~shapes=syntax.shape_map,
+    ~rows=syntax.refractor_rows,
+    ~term_data=syntax.term_data,
+    ~buffer_ids,
+    "editor",
+    segment,
+    syntax.measured,
   );
 };
 
+let check = (~root, ~settings=?, ~info_map=?, z, syntax) =>
+  ignore(check_and_draw(~root, ~settings?, ~info_map?, z, syntax));
+
 let load = Fuzz.load;
+
+/* An unavailable command is a legitimate draw in a random history.
+   A scripted edit must actually reach the requested state. */
+let required_action = (~root, z, a) =>
+  switch (Test_Editing.perform_one(~root, ~settings=Fuzz.settings, a, z)) {
+  | Ok(next) => next
+  | Error(err) =>
+    Alcotest.failf(
+      "%s failed: %s",
+      Action.show(a),
+      Action.Failure.show(err),
+    )
+  };
 
 /* Compare local remolding and regrouting to the old entire pass on
    the same state, including the caret and all old IDs. During this
    second read regrout can allocate new grouts and give back the spaces
    a grout owed, each with its own fresh ID. Compare their positions
-   and shapes. This narrower exception is
+   and shapes, and require a distinct id for every new piece. This is
    unnecessary in the editor comparison above, which uses one edit. */
 let check_normalization = (~root, direction, z: Zipper.t) => {
   let z =
@@ -92,24 +107,36 @@ let check_normalization = (~root, direction, z: Zipper.t) => {
       ~init=Id.Set.empty,
       ~f=Id.Set.add,
     );
-  let without_fresh_ids =
+  let marker = Id.mk();
+  let without_fresh_ids = z => {
+    let used = ref(Id.Set.empty);
+    let rename = id => {
+      require(
+        "distinct fresh grout and space ids",
+        !Id.equal(id, Id.invalid) && !Id.Set.mem(used^, id),
+      );
+      used := Id.Set.add(used^, id);
+      marker;
+    };
     Zipper.MapPiece.go(
       fun
       | Grout(g) when !Id.Set.mem(original, g.id) => [
           Grout({
             ...g,
-            id: Id.invalid,
+            id: rename(g.id),
           }),
         ]
       | Secondary(w)
           when Secondary.is_space(w) && !Id.Set.mem(original, w.id) => [
           Secondary({
             ...w,
-            id: Id.invalid,
+            id: rename(w.id),
           }),
         ]
       | p => [p],
+      z,
     );
+  };
   let local = Zipper.remold_regrout(direction, z, ~root);
 
   let global = Zipper.remold(z, ~root) |> Zipper.regrout(direction);
@@ -196,12 +223,12 @@ let after_edits = (~root) => {
           case,
         ),
       );
-      Option.iter(first^, ~f=((seg, measured)) =>
-        layout_agrees(
-          "earlier snapshot",
-          M.of_segment(seg, Id.Map.empty, Id.Map.empty),
-          measured,
-        )
+      let (seg, measured) =
+        Option.value_exn(first^, ~message="no initial layout");
+      layout_agrees(
+        "earlier snapshot",
+        M.of_segment(seg, Id.Map.empty, Id.Map.empty),
+        measured,
       );
       true;
     },
@@ -431,22 +458,46 @@ let settled_cases = {
   ];
 };
 
+/* A delimiter can change the highlighting of an earlier member.
+   Only nodes whose visible output changes need to be replaced. */
+let only_changed_lines = (source, nodes, next) => {
+  require("at least one line", !List.is_empty(nodes));
+  List.iter2_exn(nodes, next, ~f=(old, now) =>
+    if (!phys_equal(old, now)) {
+      let before = Nodes.unsafe_convert_exn(old);
+      if (same(before, Nodes.unsafe_convert_exn(now))) {
+        QCheck.Test.fail_reportf(
+          "%s\nunchanged line drawn again: %s",
+          source,
+          Nodes.to_string_html(before),
+        );
+      };
+    }
+  );
+};
+
 /* A stray closer takes the preceding members into its operand. Neither
    this edit nor the next digit needs to read those members again. */
 let stray_closer = (~root) => {
   let expected = Sort.equal(root, Mod) ? 1 : 2;
   let exercise = (case, closer) => {
     let (source, move, keys) = Fuzz.stray_closer(~root, ~closer, case);
-    let z = Fuzz.apply_at(~root, load(~root, source), move);
-    let step = ((z, old), a) => {
+    let z = required_action(~root, load(~root, source), move);
+    let step = ((z, old: CachedSyntax.t, nodes), a) => {
       let fallback = MakeTerm.Incr.fell_back^;
-      let before = z;
-      let z = Fuzz.apply_at(~root, z, a);
-      require("the edit took effect", !phys_equal(before, z));
+      let z = required_action(~root, z, a);
+      require(
+        "the edit took effect",
+        !same(old.segment, Zipper.unselect_and_zip(z)),
+      );
       let count = MakeTerm.Incr.full_analyzed^;
+      let built = M.Incr.built^;
       let syntax = recalculate(~root, z, old);
       let analyzed = MakeTerm.Incr.full_analyzed^ - count;
-      check(~root, z, syntax);
+      let measured = M.Incr.built^ - built;
+      let next = check_and_draw(~root, z, syntax);
+      only_changed_lines(source, nodes, next);
+      require("only one chunk measured", measured == 1);
       let extra = MakeTerm.Incr.fell_back^ - fallback;
       if (extra > 0 || !Int.equal(analyzed, expected)) {
         QCheck.Test.fail_reportf(
@@ -457,20 +508,37 @@ let stray_closer = (~root) => {
           analyzed,
         );
       };
-      (z, syntax);
+      (z, syntax, next);
     };
-    ignore(
-      List.fold(keys, ~init=(z, CachedSyntax.init(~root, z)), ~f=step),
-    );
+    let first = CachedSyntax.init(~root, z);
+    let nodes = check_and_draw(~root, z, first);
+    ignore(List.fold(keys, ~init=(z, first, nodes), ~f=step));
   };
+  let closers = [")", "]", "}"];
+  /* One short edit sequence in quick runs. Try all three delimiters
+     in each full case, including edits before and between members. */
+  let quick =
+    QCheck.Gen.(
+      map(
+        n => ((0, 0, n, false), [List.nth_exn(closers, n mod 3)]),
+        int_bound(8),
+      )
+    );
   QuickAndSlow.law(
     ~quick=1,
     ~count=30,
+    ~slow_cases=
+      QCheck.(
+        pair(
+          quad(int_bound(3), int_bound(3), int_bound(8), bool),
+          always(closers),
+        )
+      ),
     "a stray closer rereads just the member and its enclosing level at "
     ++ Sort.show(root),
-    QCheck.(quad(int_bound(3), int_bound(3), int_bound(8), bool)),
-    case => {
-      List.iter([")", "]", "}"], ~f=exercise(case));
+    QCheck.make(quick),
+    ((case, delimiters)) => {
+      List.iter(delimiters, ~f=exercise(case));
       true;
     },
   );

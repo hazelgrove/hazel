@@ -10,8 +10,14 @@ open Haz3lcore;
 open Language;
 module F = IdTagged.FreshGrammar;
 
+/* Reuse the bindings and their ids when changing just the last literal. */
+let bindings = n =>
+  List.init(n, ~f=_ =>
+    (IdTagged.IdTag.fresh(), F.Pat.var("x"), F.Exp.int(1))
+  );
+
 /* let x = 1 in ... let x = 1 in LAST, and what the evaluator is told of it */
-let chain = (n: int, last: Exp.t): (Exp.t, EvalInfo.t) => {
+let chain = (bindings, last: Exp.t): (Exp.t, EvalInfo.t) => {
   let statics = ref(Id.Map.empty);
   let noted = (e: Exp.t) => {
     let entry: EvalInfo.entry = {
@@ -28,11 +34,8 @@ let chain = (n: int, last: Exp.t): (Exp.t, EvalInfo.t) => {
     e;
   };
   let program =
-    Fn.apply_n_times(
-      ~n,
-      body =>
-        noted(F.Exp.let_(F.Pat.var("x"), noted(F.Exp.int(1)), body)),
-      noted(last),
+    List.fold(bindings, ~init=noted(last), ~f=(body, (ann, pat, rhs)) =>
+      noted(F.Exp.let_(~ann, pat, noted(rhs), body))
     );
   (
     program,
@@ -50,17 +53,38 @@ let sent = (request: 'a): 'a =>
 
 let evaluate = (~prev=IncrEval.empty, (program, eval_info)) => {
   let (prev, program, eval_info) = sent((prev, program, eval_info));
-  let (_, state) =
+  let (value, state) =
     Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, program);
-  state.incr_eval;
+  (value, state.incr_eval);
 };
 
 let count = Id.Map.length;
 
-let reuse = () => {
-  let n = 1000;
-  let (program, _) as request = chain(n, F.Exp.int(0));
-  let first = evaluate(request);
+/* Check multiplicity as well as identity. A reused parent stands for
+   every expression under it, even after the worker copies its entries. */
+let check_frozen = (label, ids, cache) => {
+  let sorted = List.sort(~compare=Id.compare);
+  let actual = IncrEval.frozen_ids(cache);
+  check(int, label, List.length(ids), List.length(actual));
+  check(
+    bool,
+    label,
+    true,
+    List.equal(Id.equal, sorted(ids), sorted(actual)),
+  );
+};
+
+let reuse = (n, ()) => {
+  let bindings = bindings(n);
+  let last = F.Exp.int(0);
+  let (program, info) as request = chain(bindings, last);
+  let (value, first) = evaluate(request);
+  check(
+    bool,
+    "evaluates to zero",
+    true,
+    Equality.syntactic.exp(last, value),
+  );
   check(
     int,
     "each expression has an entry",
@@ -68,7 +92,8 @@ let reuse = () => {
     count(first.entries),
   );
 
-  let again = evaluate(~prev=first, request);
+  let (value, again) = evaluate(~prev=first, request);
+  check(bool, "still zero", true, Equality.syntactic.exp(last, value));
   check(
     bool,
     "the program is reused as a whole",
@@ -76,17 +101,36 @@ let reuse = () => {
     Id.Map.mem(again.reused, Exp.rep_id(program)),
   );
   check(int, "with every entry in it", 2 * n + 1, count(again.entries));
-  check(
-    int,
+  check_frozen(
     "and all of it shows as reused",
-    2 * n + 1,
-    List.length(IncrEval.frozen_ids(again)),
+    Id.Map.keys(info.statics),
+    again,
   );
+  let next = F.Exp.int(~ann=last.annotation, 2);
+  let (value, after) = evaluate(~prev=again, chain(bindings, next));
+  check(
+    bool,
+    "only the last digit changed",
+    true,
+    Equality.syntactic.exp(next, value),
+  );
+  check(
+    bool,
+    "old whole program invalid",
+    false,
+    Id.Map.mem(after.reused, Exp.rep_id(program)),
+  );
+  check_frozen(
+    "keeps exactly the unchanged right hand sides",
+    List.map(bindings, ~f=((_, _, rhs)) => Exp.rep_id(rhs)),
+    after,
+  );
+  check(int, "still every entry", 2 * n + 1, count(after.entries));
 };
 
-let flat_list = () => {
+let flat_list = (n, ()) => {
   let text =
-    "[" ++ String.concat(~sep=", ", List.init(4000, ~f=Int.to_string)) ++ "]";
+    "[" ++ String.concat(~sep=", ", List.init(n, ~f=Int.to_string)) ++ "]";
   switch (FastParse.parsed_of_text(~root=Exp, text)) {
   | Error(why) => fail("the fast parser gave up: " ++ why)
   | Ok({ segment, _ }) =>
@@ -196,15 +240,15 @@ let comparisons = {
   );
 };
 
+/* Keep a short edit and paste in Quick. The full run uses the entire
+   programs that overflowed in the worker. */
 let tests = (
   "Small stack",
   [
-    test_case(
-      "A chain of 1,000 lets is evaluated from the results before",
-      `Quick,
-      reuse,
-    ),
-    test_case("A list of 4,000 numbers is pasted", `Quick, flat_list),
+    test_case("reuse and edit 160 lets", `Quick, reuse(160)),
+    test_case("paste a list of 1,200 numbers", `Quick, flat_list(1200)),
+    test_case("reuse and edit 1,000 lets", `Slow, reuse(1000)),
+    test_case("paste a list of 4,000 numbers", `Slow, flat_list(4000)),
   ]
   @ comparisons,
 );

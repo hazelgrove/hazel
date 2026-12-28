@@ -39,6 +39,46 @@ let records_agree = (name: string, a: MakeTerm.t, b: MakeTerm.t): unit => {
   );
 };
 
+/* The owner of an id must cover its row in a whole reading. A tile
+   split between two chunks belongs to its last delimiter. */
+let owner_agrees = (name, expected, measured: M.t, id, anchor) => {
+  let covers = (anchor, row) => {
+    let ch =
+      switch (M.IdTbl.find_opt(measured.anchor_index, anchor)) {
+      | Some(n) => measured.chunks[n]
+      | None => fail(name ++ " missing chunk of " ++ Id.to_string(id))
+      };
+    if (!Id.equal(anchor, ch.c_anchor)
+        || row < ch.c_start
+        || row >= ch.c_start
+        + ch.c_height) {
+      failf(
+        "%s: owner of %s covers %d rows from %d, expected row %d",
+        name,
+        Id.to_string(id),
+        ch.c_height,
+        ch.c_start,
+        row,
+      );
+    };
+  };
+  switch (Id.Map.find(measured.split, id)) {
+  | None =>
+    let pos =
+      Option.value_exn(M.find_opt_by_id(id, expected), ~message=name);
+    covers(anchor, pos.origin.row);
+  | Some((head, foot)) =>
+    let parts =
+      Option.value_exn(M.find_shards_by_id(id, expected), ~message=name);
+    covers(head, snd(List.hd_exn(parts)).origin.row);
+    covers(foot, snd(List.last_exn(parts)).origin.row);
+    require(
+      name ++ " split tile belongs to its foot",
+      Id.equal(anchor, foot),
+    );
+  };
+};
+
 /* Exercise the absolute lookups, not just the cached sizes. */
 let layout_agrees = (name, expected: M.t, measured: M.t) => {
   require(
@@ -59,18 +99,22 @@ let layout_agrees = (name, expected: M.t, measured: M.t) => {
   );
   require(
     name ++ " measured ids",
-    Id.Map.equal(
-      (_, _) => true,
-      Lazy.force(expected.chunk_of_id),
-      Lazy.force(measured.chunk_of_id),
+    List.equal(
+      Id.equal,
+      Id.Map.keys(Lazy.force(expected.chunk_of_id)),
+      Id.Map.keys(Lazy.force(measured.chunk_of_id)),
     ),
   );
-  Id.Map.iteri(Lazy.force(expected.chunk_of_id), ~f=(~key as id, ~data as _) =>
-    if (M.find_opt_by_id(id, expected) != M.find_opt_by_id(id, measured)
-        || M.find_shards_by_id(id, expected)
-        != M.find_shards_by_id(id, measured)) {
-      fail(name ++ " position of " ++ Id.to_string(id));
-    }
+  Id.Map.iteri(
+    Lazy.force(measured.chunk_of_id),
+    ~f=(~key as id, ~data as anchor) => {
+      owner_agrees(name, expected, measured, id, anchor);
+      if (M.find_opt_by_id(id, expected) != M.find_opt_by_id(id, measured)
+          || M.find_shards_by_id(id, expected)
+          != M.find_shards_by_id(id, measured)) {
+        fail(name ++ " position of " ++ Id.to_string(id));
+      };
+    },
   );
   for (row in 0 to M.total_rows(expected) - 1) {
     if (M.row_shape(row, expected) != M.row_shape(row, measured)) {
@@ -147,14 +191,24 @@ let check_html =
   );
   /* Compare text, tags, classes, properties and styles. Strip exactly
      the chunk wrappers, keeping whitespace and line breaks verbatim. */
+  let bare =
+    Virtual_dom.Vdom.(Node.span(~attrs=[Attr.class_("code-chunk")], []))
+    |> Nodes.unsafe_convert_exn;
   let actual =
     List.concat_map(chunks, ~f=node =>
       switch (Nodes.unsafe_convert_exn(node)) {
-      | Element(e) as wrapper
-          when
-            Nodes.is_tag(~tag="span", wrapper)
-            && Nodes.has_class(~cls="code-chunk", wrapper) =>
-        e.children
+      | Element(e) =>
+        require(
+          name ++ ": only the chunk class on the wrapper",
+          same(
+            Nodes.Element({
+              ...e,
+              children: [],
+            }),
+            bare,
+          ),
+        );
+        e.children;
       | _ => fail(name ++ ": a chunk is not one span.code-chunk")
       }
     );

@@ -2680,8 +2680,9 @@ let qcheck_equality_with_annotations_agrees = {
       };
     };
   };
+  /* Each draw checks at least four real edits, in both directions. */
   QuickAndSlow.law(
-    ~quick=25,
+    ~quick=12,
     ~count=2000,
     "Comparing annotations at each term, or remembering, does not change an answer",
     /* Small, so that there can be many: the rarer sorts of term need that, and
