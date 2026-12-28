@@ -81,6 +81,7 @@ let suites =
     @ Test_ExpToSegment.all
     @ [Test_TyVar.tests]
     @ Test_ReadBack.tests
+    @ Test_ShownReadsBack.tests
     @ Test_Typ.tests
     @ Test_TypForms.tests
     @ Test_Statics.tests
