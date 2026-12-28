@@ -433,6 +433,25 @@ let has_char_selection = (z: t): bool =>
     }
   );
 
+/* An inner boundary is in the first or last token, even when selection
+   has put its form back together. Expose just the ends that are cut. */
+let selected_pieces = (z: t) => {
+  let (left, right) = char_selection_offsets(z);
+  let content =
+    switch (left, z.selection.content) {
+    | (Some(_), [p, ...rest]) => Piece.disassemble(p) @ rest
+    | (None, content)
+    | (Some(_), [] as content) => content
+    };
+  let content =
+    switch (right, ListUtil.split_last_opt(content)) {
+    | (Some(_), Some((rest, p))) => rest @ Piece.disassemble(p)
+    | (None, _)
+    | (Some(_), None) => content
+    };
+  (left, content, right);
+};
+
 /* Splitting a string/comment literal would strand its delimiters, so those
  * boundary tokens are kept whole; everything else splits on the offset. */
 let splittable_token = (p: Piece.t): option(Token.t) =>
@@ -449,8 +468,7 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
   if (!has_char_selection(z)) {
     ([], z.selection.content, []);
   } else {
-    let content = z.selection.content;
-    let (left_offset, right_offset) = char_selection_offsets(z);
+    let (left_offset, content, right_offset) = selected_pieces(z);
     /* What a token leaves can be several: the `..a` of `1...a` is `..` and `a`.
        A label in quotes that is cut stays as it is. */
     let seg = (tok: Token.t): Segment.t =>
@@ -505,42 +523,18 @@ let normalize_char_selection = (z: t, ~root): t =>
   if (!has_char_selection(z)) {
     z;
   } else {
-    let content = z.selection.content;
-    let (left_offset, right_offset) = char_selection_offsets(z);
+    let (left_offset, content, right_offset) = selected_pieces(z);
 
-    /* Compute left remainder (exterior chars before left boundary) */
-    let left_remainder =
-      switch (left_offset) {
-      | None => None
-      | Some(n) =>
-        switch (content) {
-        | [] => None
-        | [p, ..._] =>
-          switch (Piece.token_of(p)) {
-          | Some(tok) =>
-            let (rest, _) = Token.split_nth(tok, n + 1);
-            String.equal(rest, "") ? None : Some(rest);
-          | None => None
-          }
-        }
+    let outside = (edge, offset, keep) =>
+      switch (Option.bind(edge, ~f=Piece.token_of), offset) {
+      | (Some(tok), Some(n)) =>
+        let rest = keep(Token.split_nth(tok, n + 1));
+        String.is_empty(rest) ? None : Some(rest);
+      | (None, _)
+      | (Some(_), None) => None
       };
-
-    /* Compute right remainder (exterior chars after right boundary) */
-    let right_remainder =
-      switch (right_offset) {
-      | None => None
-      | Some(n) =>
-        switch (List.last(content)) {
-        | None => None
-        | Some(p) =>
-          switch (Piece.token_of(p)) {
-          | Some(tok) =>
-            let (_, rest) = Token.split_nth(tok, n + 1);
-            String.equal(rest, "") ? None : Some(rest);
-          | None => None
-          }
-        }
-      };
+    let left_remainder = outside(List.hd(content), left_offset, fst);
+    let right_remainder = outside(List.last(content), right_offset, snd);
 
     /* A string or comment cut by a selection boundary must stay closed:
      * add back each of its delimiters that falls inside the selection.
@@ -1249,16 +1243,10 @@ let selection_trim_offsets =
   let content = z.selection.content;
   let printed = Option.value(printed, ~default=content);
   let boundary = (side: Direction.t, seg: Segment.t): option(Token.t) => {
-    let p =
-      switch (side) {
-      | Left => List.hd_exn(seg)
-      | Right => List.last_exn(seg)
-      };
-    let shards = Piece.disassemble(p);
     Piece.token_of(
       switch (side) {
-      | Left => List.hd_exn(shards)
-      | Right => List.last_exn(shards)
+      | Left => Piece.l_shard_of(List.hd_exn(seg))
+      | Right => Piece.r_shard_of(List.last_exn(seg))
       },
     );
   };

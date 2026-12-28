@@ -77,6 +77,7 @@ let settle_reading:
   (~was: t, ~settled: t=?, ~keep_tokens: bool=?, t, Sort.t) => (t, bool);
 let presplit_orphans: t => t;
 let ends_a_type: (~in_exp: bool, Tile.t) => bool;
+let in_item: Sort.t => Sort.t;
 let next_sort: (Sort.t, Tile.t) => Sort.t;
 let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 /* Returns its input unchanged (physically) if no shard changed. */
