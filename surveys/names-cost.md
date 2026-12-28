@@ -99,3 +99,30 @@ With IDs aligned, dev goes from 178246 to 173883 and names from 189115
 to 182798 (6317 saved). The gap falls by 1954, to 8915. I left the
 maps alone. Their paths vary with the workload and a second index would
 have to preserve the same shadowing and both type name keys.
+
+## Checks
+
+The context must still contribute its literal after a walk that already
+saw its type in the expected type. The nearby ctx_signed_zero test
+(test/statics/Test_Statics_MemoKey.re on dev, line 69) constructs a new
+list on each run. It cannot exercise reuse of the same list with a
+different incoming sharing state. I reused its proof_of fixture for this
+two-call check. This is an object-sharing condition across calls.
+Generating more source programs would not control that identity.
+
+On dev there is no reuse to invalidate. As a negative control I compared
+only the bits lists instead of the accumulators. Statics.MemoKey case 11
+then got an empty list instead of the bits of -0.0 on the second walk.
+All 14 cases pass with the repair. The case is deterministic (default
+seed 42), and JUnit recorded 0 seconds added. make fmt, make ci-check,
+the quick suite (9889 passed, 20 skipped) and make ci-test-perf passed.
+
+For the full comparison I used a scratch copy of bench/perf-compare.sh
+against an archive of the merge base with fresh output paths, omitting
+cleanup commands and running the two count processes side by side.
+No block count rose. Besides rich, let100 and let500 each saved 3394
+cold statics blocks and saved 3796 and 5396 edit statics blocks
+respectively. Evaluator work and incremental counts were unchanged.
+I did not run the slow suite. I repeated the three original rich runs
+with Node 26.15.1. Every count matched Node 24. I could reproduce the
+completion delta but could not establish why the quoted endpoints differ.

@@ -66,6 +66,37 @@ let ana_signed_zero = (~from, ~to_) =>
     },
   );
 
+/* A context must still contribute its literal after a walk where the
+   expected type already supplied that same object. */
+let ctx_after_shared_type =
+  test_case(
+    "context keeps its signed zero after sharing with the expected type",
+    `Quick,
+    () => {
+      let ty = proof_of(-0.0);
+      let ctx =
+        Ctx.extend(
+          Ctx.empty,
+          VarEntry({
+            name: "y",
+            id: Id.mk(),
+            typ: ty,
+            custom_statics: None,
+          }),
+        );
+      let e = IdTagged.FreshGrammar.Exp.empty_hole();
+      let walk = ana => FloatLitBits.of_key(~ana, ~ctx, e).bits;
+      let expected = [Util.FloatUtil.bits(-0.0)];
+      check(list(bits_testable), "shared", expected, walk(ty));
+      check(
+        list(bits_testable),
+        "context alone",
+        expected,
+        walk(IdTagged.FreshGrammar.Typ.unknown(Internal)),
+      );
+    },
+  );
+
 let ctx_signed_zero = (~from, ~to_) =>
   test_case(
     Printf.sprintf("ctx binding y : ProofOf(%h) -> ProofOf(%h)", from, to_),
@@ -405,6 +436,7 @@ let tests = (
     reuse_index_through_mk,
     ana_signed_zero(~from=0.0, ~to_=-0.0),
     ana_signed_zero(~from=-0.0, ~to_=0.0),
+    ctx_after_shared_type,
     ctx_signed_zero(~from=0.0, ~to_=-0.0),
     ctx_signed_zero(~from=-0.0, ~to_=0.0),
   ],
