@@ -646,12 +646,17 @@ let word_backspace = () => {
     );
     let after = Test_Editing.perform(before, [back]);
     Alcotest.(
+      check(option(string), marked ++ " caret", None, caret_fault(after))
+    );
+    Alcotest.(
       check(option(string), marked, None, deletion_fault(expected, after))
     );
   };
   check_key("x+a¦b", ("x", "ab"));
   check_key("^^fold(t)&¦&", ("t&", "&"));
   check_key("q+^^fold(t)&¦&u", ("q+t&", "&u"));
+  check_key("let x = ^^fold(3)i¦n x", ("let x = 3i", "n x"));
+  check_key("let x = ^^fold(34)i¦n x", ("let x = 34i", "n x"));
   let z = Test_Editing.parse_with_caret("^^fold(t)&¦&");
   List.iter([Action.ByChar, BySmart], ~f=chunk =>
     List.iter(
