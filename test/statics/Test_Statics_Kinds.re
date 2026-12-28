@@ -1877,6 +1877,17 @@ let tests = (
     through_a_type_function,
     from_an_unknown_type,
     recursive_entries,
+    check_type_errors(
+      "An alias leaving scope is substituted even at a recursive entry",
+      [
+        ("type A = (x=[A.x]) in fun (z : A.x) -> z", []),
+        ("type A = (x=[A.x]) in { let f = fun (z : A.x) -> z }", []),
+        (
+          "let f = (type A = (x=[A.x]) in fun (z : A.x) -> z) in f(1)",
+          ["Number literal: ExpectationMismatch"],
+        ),
+      ],
+    ),
     recursive_applications,
     recursive_arguments,
     deferred_entry,
