@@ -771,6 +771,13 @@ let invalid_input_tests = (
       "Incomplete and split module items print stably",
       `Quick,
       () => {
+        let theorem = "{ let x = 1; theorem p }";
+        check_reprint((theorem, theorem));
+        check_reprint(("{ let x = 1\ntheorem p }", theorem));
+        check_reprint((
+          "type S = { let x : Int\ntheorem p } in 1",
+          "type S = { let x:Int; theorem p } in 1",
+        ));
         let binding = "{ type t = Int === let b = 2 }";
         check_reprint((binding, binding));
         check_reprint((

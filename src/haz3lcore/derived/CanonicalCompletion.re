@@ -1929,10 +1929,10 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
-        let (label, _) = Form.Expansion.get(sort, Tile.token(t, 0));
-        /* A signature's let or module is one token. Never discard an
-           equals sign that was already typed along with the opener. */
-        if (Tile.r_shard(t) < List.length(label)) {
+        /* A theorem has no item form. A signature's let or module has
+           only one token, so it cannot take an already typed equals sign. */
+        switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
+        | Some((label, _)) when Tile.r_shard(t) < List.length(label) =>
           let (form, sort) = Form.classify_label(sort, label);
           (
             (false, true),
@@ -1942,9 +1942,9 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
               sort,
             }),
           );
-        } else {
-          ((false, changed), p);
-        };
+        | Some(_)
+        | None => ((false, changed), p)
+        }
       | Tile(_)
       | Projector(_) => ((false, changed), p)
       }
