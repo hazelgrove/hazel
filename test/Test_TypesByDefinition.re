@@ -225,6 +225,23 @@ let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
   );
 };
 
+/* Editing a use below an unchanged type declaration keeps its analysis. */
+let kept_declaration = (before: CachedStatics.t, after: CachedStatics.t) => {
+  let id =
+    switch (before.term.term) {
+    | TyAlias(_, ty, _) => Typ.rep_id(ty)
+    | _ => fail("expected a type declaration")
+    };
+  let info = (st: CachedStatics.t) =>
+    Option.value_exn(Statics.Map.lookup_typ(id, st.info_map));
+  check(
+    bool,
+    "unchanged type declaration keeps its analysis",
+    true,
+    phys_equal(info(before), info(after)),
+  );
+};
+
 /* The context that completion reads, before any cursor action. */
 let renamed = (before: CachedStatics.t, after: CachedStatics.t) => {
   let hole = (st: CachedStatics.t) =>
@@ -763,6 +780,16 @@ let tests = (
     test_case("walks retained after type changes", `Slow, retained),
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
+    test_case(
+      "a kept type declaration",
+      `Quick,
+      example(
+        "type T = Int in let x : T = 1 in x",
+        "1",
+        "true",
+        kept_declaration,
+      ),
+    ),
   ]
   @ List.map(replacements, ~f=((name, _, _, _, _) as r) =>
       test_case(
