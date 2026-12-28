@@ -457,8 +457,20 @@ let probes = () => {
         3,
         reads(),
       );
+      Js.Unsafe.set(container, "ends", Js.string("5,16"));
+      Js.Unsafe.set(el, "height", 40);
+      update_probes();
+      layout(~resized, ());
+      check(int, "first visible frame measures the display", 4, reads());
+      check(
+        string,
+        "first visible frame clears the long line",
+        "180.0px",
+        left(),
+      );
       Js.Unsafe.set(el, "isConnected", Js._false);
       update_probes();
+      check(int, "visible subscription released", 0, count());
     },
   );
 };
@@ -515,6 +527,25 @@ let overlapping = () => {
         ["150.0px", "150.0px", "90.0px"],
         positions(),
       );
+      /* Allow up to a fifth of a row for the edge of a card. Exactly
+         four pixels in a twenty-pixel row still belongs to the row above. */
+      let boundary = (h, expected) => {
+        Js.Unsafe.set(top, "height", h);
+        layout(~resized=[top], ());
+        check(
+          list(string),
+          Printf.sprintf("top display at %.2fpx", h),
+          expected,
+          positions(),
+        );
+      };
+      let two = ["90.0px", "150.0px", "90.0px"];
+      let three = ["150.0px", "150.0px", "90.0px"];
+      boundary(43.99, two);
+      boundary(44., two);
+      boundary(44.01, three);
+      boundary(24., ["90.0px", "90.0px", "90.0px"]);
+      boundary(24.01, two);
       live := false;
       List.iter(els, ~f=el => Js.Unsafe.set(el, "isConnected", Js._false));
       update_probes();
@@ -737,6 +768,26 @@ let sample_step = () => {
   update_probes();
 };
 
+/* Heights known to occupy n rows, including both sides of the edge
+   allowance. A frame resizes an existing box, even after hiding it. */
+let display_size = (el, first, targeted, h, width) => {
+  let was =
+    if (first) {
+      (-1);
+    } else {
+      Js.Unsafe.get(el, "w");
+    };
+  let rows = targeted && h == 0 && was == 0 ? 1 : h;
+  let width = rows == 0 ? 0 : width + 1;
+  let width = targeted && width == was ? width + 1 : width;
+  let height =
+    rows == 0
+      ? 0.
+      : float_of_int(20 * rows)
+        +. [|(-15.99), (-8.5), 0., 3.99, 4.|][width mod 5];
+  (rows, width, height);
+};
+
 /* Change line ends, origins and display sizes across frames. Compare
    every mounted display to a fresh twin. Also check the geometry itself,
    so an error shared by both solves cannot hide behind cache parity. */
@@ -792,7 +843,8 @@ let display_law =
       let frames_ok = () =>
         List.for_all(
           frames,
-          ~f=((changed, height, width, ends)) => {
+          ~f=((choice, height, width, ends)) => {
+            let changed = choice mod List.length(kept);
             let next = create();
             let fresh = elements(next);
             containers := [mounted, next];
@@ -806,20 +858,26 @@ let display_law =
               List.mapi(
                 displays,
                 ~f=(i, (row, origin, initial_width, h)) => {
-                  let n = i == changed ? height : h;
-                  let origin = i == changed ? 0 : origin;
-                  let w =
-                    n == 0 ? 0 : 1 + (i == changed ? width : initial_width);
-                  /* Draw a range of heights that clearly reach row n. Stay
-                     away from the small tolerance for borders and shadows. */
-                  let height_px = n * 20 - w mod 14;
                   let a = List.nth_exn(kept, i);
                   let b = List.nth_exn(fresh, i);
                   let reads: int = Js.Unsafe.get(a, "reads");
+                  let target = i == changed;
+                  let origin = target ? 0 : origin;
+                  let (n, w, height_px) =
+                    display_size(
+                      a,
+                      reads == 0,
+                      target,
+                      target ? height : h,
+                      target ? width : initial_width,
+                    );
                   let changed =
                     reads == 0
-                    || !Int.equal(Js.Unsafe.get(a, "h"), height_px)
+                    || !Float.equal(Js.Unsafe.get(a, "h"), height_px)
                     || !Int.equal(Js.Unsafe.get(a, "w"), w);
+                  if (target && !changed) {
+                    QCheck.Test.fail_report("no resize in this frame");
+                  };
                   if (changed && (n > 0 || reads > 0)) {
                     reports := [a, ...reports^];
                   };

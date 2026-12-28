@@ -1234,15 +1234,17 @@ let middle_insertions = (incomplete: list(Tile.t)): list(insertion) =>
  * Layout alone never ends a finished member, as it never ends a finished
  * definition at an expression level: `let f = ⏎ fun x -> x;` is one
  * member. The `;` is fully synthetic (no original shards: printing drops
- * it), its id derived from the member's first content. A grout can't
+ * it), its id derived from the piece on its left. A grout can't
  * separate here: the regrout deletes a hole between an open slot and a
  * convex head, their shapes fit. Finished members already apart by grout
  * (a missing `;`) read apart as they are, and are left alone. */
 
-/* the member `;` synthesized for the member starting at [member] */
-let member_semi = (~sort: Sort.t, member: Id.t): Piece.t =>
+/* An unfinished line can still contain several members. A separator
+   belongs to the piece it ends. That piece is inside the item and
+   stays distinct even if we discover an earlier separator later. */
+let member_semi = (~sort: Sort.t, after: Piece.t): Piece.t =>
   Tile({
-    id: Id.derive(~salt="member-semi", member),
+    id: Id.derive(~salt="member-semi", Piece.id(after)),
     form: Form.Compound(CellJoin),
     sort,
     shards: [0],
@@ -1253,18 +1255,20 @@ let member_semi = (~sort: Sort.t, member: Id.t): Piece.t =>
    trailing trivia), unless a `;` ends it already, or an open `in` that
    [next] fills */
 let seal =
-    (~sort: Sort.t, ~member: Id.t, ~next: follows, seg: Segment.t)
-    : option(Segment.t) => {
+    (~sort: Sort.t, ~next: follows, seg: Segment.t): (Segment.t, list(Id.t)) => {
   let rec go = (rev: Segment.t, after: Segment.t) =>
     switch (rev) {
-    | [] => None
+    | [] => (seg, [])
     | [(Piece.Secondary(_) | Grout({ shape: Concave, _ })) as p, ...rev] =>
       go(rev, [p, ...after])
-    | [p, ..._] when Piece.is_semi(p) => None
-    | [p, ..._] when Segment.is_in_tile(p) && !is_member_head(next.head) =>
-      None
+    | [p, ..._] when Piece.is_semi(p) => (seg, [])
+    | [p, ..._] when Segment.is_in_tile(p) && !is_member_head(next.head) => (
+        seg,
+        [],
+      )
     | [p, ...rev] =>
-      Some(List.rev_append(rev, [p, member_semi(~sort, member), ...after]))
+      let semi = member_semi(~sort, p);
+      (List.rev_append(rev, [p, semi, ...after]), [Piece.id(semi)]);
     };
   go(List.rev(seg), []);
 };
@@ -1279,12 +1283,10 @@ let bounds = (~follows: option(follows)): (Nib.Shape.t, Nib.Shape.t) => (
   },
 );
 
-/* the open right slots of [seg] that a member head follows
-   (meets_member_head) */
-let open_slots = (~follows: option(follows)=None, seg: Segment.t): list(int) => {
+/* An open right slot before a member head. */
+let has_open_slot = (~follows, seg: Segment.t) => {
   let arr = Array.of_list(seg);
-  List.init(Array.length(arr), ~f=j => j)
-  |> List.filter(~f=meets_member_head(~follows, arr));
+  List.existsi(seg, ~f=(j, _) => meets_member_head(~follows, arr, j));
 };
 
 /* rules outside any `case`, at an expression level (the other sorts have no
@@ -1306,7 +1308,7 @@ let has_bare_rule = (~sort: Sort.t, seg: Segment.t): bool =>
 let rec has_open_end =
         (~sort: Sort.t, ~follows: option(follows)=None, seg: Segment.t): bool =>
   at_members(sort)
-  && !List.is_empty(open_slots(~follows, seg))
+  && has_open_slot(~follows, seg)
   || has_bare_rule(~sort, seg)
   || List.exists(
        ~f=
@@ -1329,34 +1331,19 @@ let rec has_open_end =
 let seal_open_slots =
     (~sort: Sort.t, ~follows: option(follows), seg: Segment.t)
     : (Segment.t, list(Id.t)) =>
-  switch (at_members(sort) ? open_slots(~follows, seg) : []) {
-  | [] => (seg, [])
-  | slots =>
+  if (!at_members(sort)) {
+    (seg, []);
+  } else {
     let arr = Array.of_list(seg);
-    let semis =
-      List.map(
-        ~f=
-          j =>
-            (
-              j,
-              member_semi(~sort, Piece.id(arr[fst(member_at(arr, j))])),
-            ),
-        slots,
-      );
-    (
-      List.concat(
-        List.mapi(
-          ~f=
-            (j, p) =>
-              switch (List.Assoc.find(semis, j, ~equal=Int.equal)) {
-              | Some(semi) => [p, semi]
-              | None => [p]
-              },
-          Array.to_list(arr),
-        ),
-      ),
-      List.map(~f=((_, semi)) => Piece.id(semi), semis),
-    );
+    let rec insert = (j, ps, rev, ids) =>
+      switch (ps) {
+      | [] => (List.is_empty(ids) ? seg : List.rev(rev), List.rev(ids))
+      | [p, ...ps] when meets_member_head(~follows, arr, j) =>
+        let semi = member_semi(~sort, p);
+        insert(j + 1, ps, [semi, p, ...rev], [Piece.id(semi), ...ids]);
+      | [p, ...ps] => insert(j + 1, ps, [p, ...rev], ids)
+      };
+    insert(0, seg, [], []);
   };
 
 /* === Orphaned rule chains ===
@@ -2337,14 +2324,7 @@ let rec complete_segment =
               separator inside the member and again after it. */
            let (subseg, semis) =
              switch (chosen, incomplete, List.nth_exn(ends, pi)) {
-             | ([_], [_], (Some(next), Some(member))) =>
-               switch (seal(~sort, ~member, ~next, subseg)) {
-               | Some(sealed) => (
-                   sealed,
-                   [Piece.id(member_semi(~sort, member))],
-                 )
-               | None => (subseg, [])
-               }
+             | ([_], [_], Some(next)) => seal(~sort, ~next, subseg)
              | _ => (subseg, [])
              };
            (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen, semis);
@@ -3212,21 +3192,16 @@ let ends_open = (seg: Segment.t): bool =>
   | None => false
   };
 
-/* An unfinished member is read from the beginning of its let chain.
-   Earlier parts decide where its delimiter goes and which binder owns
-   the separator at a missing operand. Only complete chains can split. */
+/* An unfinished form can depend on the indentation and gaps in
+   earlier links of a let chain. An open slot alone only needs the
+   piece on its left and the next head. */
 let joined = (items: list(Segment.t)): list(Segment.t) =>
   List.group(items, ~break=(part, _) => !ends_open(part))
-  |> List.concat_map(
-       ~f=
-         fun
-         | [_, _, ..._] as parts => {
-             let chain = List.concat(parts);
-             !List.is_empty(Segment.incomplete_tiles(chain))
-             || !List.is_empty(open_slots(chain))
-               ? [chain] : parts;
-           }
-         | parts => parts,
+  |> List.concat_map(~f=parts =>
+       List.exists(parts, ~f=part =>
+         !List.is_empty(Segment.incomplete_tiles(part))
+       )
+         ? [List.concat(parts)] : parts
      );
 
 /* does [seg] start with the grout that parts it from what is before? */
@@ -3289,9 +3264,9 @@ let units_of =
       List.fold_map(
         List.zip_exn(parts, member_ends),
         ~init=0,
-        ~f=(lo, ((seg, _), (next, ends))) => {
+        ~f=(lo, ((seg, _), next)) => {
           let hi = lo + List.length(seg);
-          (hi, (seg, lo, hi, Option.is_some(ends) ? next : None));
+          (hi, (seg, lo, hi, next));
         },
       );
     /* an item cut where a member ends in it */

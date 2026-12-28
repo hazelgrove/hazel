@@ -386,9 +386,14 @@ let projector_after_open_form = () =>
           )
           @ [Paste("^^slider(42)")],
           ~init=Zipper.init(),
-          ~f=Fuzz.apply_at(~root),
+          ~f=required_action(~root),
         );
-      check(~root, z, CachedSyntax.init(~root, z));
+      let syntax = CachedSyntax.init(~root, z);
+      require(
+        "a projector was pasted",
+        !List.is_empty(syntax.projector_list),
+      );
+      check(~root, z, syntax);
     },
   );
 
@@ -555,6 +560,14 @@ let stray_closer = (~root) => {
       (z, syntax, next);
     };
     let first = CachedSyntax.init(~root, z);
+    switch (move) {
+    | Move(Point(target, _)) =>
+      require(
+        "at the chosen member",
+        same(target, Zipper.Caret.point(first.measured, z)),
+      )
+    | _ => Alcotest.fail("expected a move to the member")
+    };
     let nodes = check_and_draw(~root, z, first);
     ignore(List.fold(keys, ~init=(z, first, nodes), ~f=step));
   };
@@ -1530,12 +1543,17 @@ let drawn =
 let deleted_equals = () => {
   let root = Sort.Mod;
   let z =
-    Fuzz.position(
-      load(~root, "module M : { let x : Int } = { let x = 1 }; M.x"),
-      18,
+    Test_Editing.caret_at(
+      ~root,
+      "module M : { let x : Int } ¦= { let x = 1 }; M.x",
     );
   let old = CachedSyntax.init(~root, z);
-  let z = Fuzz.apply_at(~root, z, Destruct(Local(Right, ByChar)));
+  let z = required_action(~root, z, Destruct(Local(Right, ByChar)));
+  Alcotest.(check(string))(
+    "deleted equals",
+    "module M : { let x : Int }  { let x = 1 }; M.x",
+    Test_SelectionEdits.source_text(MakeTerm.semantic_source(z)),
+  );
   let syntax = recalculate(~root, z, old);
   check(~root, z, syntax);
 };
@@ -1553,7 +1571,36 @@ let after_token = (z, needle) => {
   Move.jump_to_side_of_id(Right, z, tile.id) |> Option.value_exn;
 };
 
-let draw_edits = (~previous=?, z, actions) => {
+/* Every point selection here copies the exact text to be replaced,
+   keeps its endpoints and leaves the source as it was. */
+let selected_range =
+    (
+      expected,
+      old: CachedSyntax.t,
+      z: Zipper.t,
+      syntax: CachedSyntax.t,
+      anchor,
+      focus,
+    ) => {
+  let text = Test_SelectionEdits.source_text;
+  let copied = Zipper.trim_selected_text(z, text(z.selection.content));
+  Alcotest.(check(string))(
+    "selected body",
+    Option.value_exn(expected),
+    copied,
+  );
+  require(
+    "anchor",
+    same(Some(anchor), Zipper.selection_anchor_point(syntax.measured, z)),
+  );
+  require("focus", same(focus, Zipper.Caret.point(syntax.measured, z)));
+  require(
+    "selection keeps the source",
+    String.equal(text(old.segment), text(syntax.segment)),
+  );
+};
+
+let draw_edits = (~previous=?, ~selected=?, z, actions) => {
   let root = Sort.Exp;
   let before =
     Option.value_or_thunk(previous, ~default=() =>
@@ -1567,7 +1614,8 @@ let draw_edits = (~previous=?, z, actions) => {
       let z = EditorWork.perform(z, [action]);
       let syntax = recalculate(~root, z, old);
       switch ((action: Action.t)) {
-      | Select(_) => ()
+      | Select(PointToPoint((anchor, focus))) =>
+        selected_range(selected, old, z, syntax, anchor, focus)
       /* All other actions drawn here must change the program. */
       | _ =>
         require(
@@ -1605,11 +1653,26 @@ let inside = (shape, n, slow, (index, digit)) => {
   true;
 };
 
+/* Every long definition gets an edit at each edge and one in its
+   interior. Keep the short examples to one random position. */
+let at_sites = (~edges, n, holds) => {
+  let index = edges ? QCheck.int_range(1, n - 2) : QCheck.int_bound(n - 1);
+  let edits = QCheck.pair(index, QCheck.int_bound(9));
+  (
+    edits,
+    ((i, digit)) =>
+      List.for_all(edges ? [0, i, n - 1] : [i], ~f=j => holds((j, digit))),
+  );
+};
+
 let definitions =
   List.concat_map(
     EditorWork.definitions,
     ~f=shape => {
-      let law = (speed_level, n, count) =>
+      let law = (speed_level, n, count) => {
+        let slow = Poly.equal(speed_level, `Slow);
+        let (sites, property) =
+          at_sites(~edges=slow, n, inside(shape, n, slow));
         QCheck_alcotest.to_alcotest(
           ~speed_level,
           QCheck.Test.make(
@@ -1620,10 +1683,11 @@ let definitions =
                 EditorWork.name(shape),
                 n,
               ),
-            QCheck.(pair(int_bound(n - 1), int_bound(9))),
-            inside(shape, n, Poly.equal(speed_level, `Slow)),
+            sites,
+            property,
           ),
         );
+      };
       [law(`Quick, 3, 1), law(`Slow, 160, 1)];
     },
   );
@@ -1703,13 +1767,36 @@ let local_edits = (edit, n, (index, digit)) => {
           },
         )),
       );
-    let (single, previous) =
-      draw_edits(z, [select(n + 3, 3), Insert(digit)]);
-    require("removed all locals", !contains(single, number));
     let body = EditorWork.local_body(n);
+    let (single, previous) =
+      draw_edits(~selected=body, z, [select(n + 3, 3), Insert(digit)]);
+    let assert_source = (name, expected, z) =>
+      Alcotest.(check(string))(
+        name,
+        expected,
+        Test_SelectionEdits.source_text(MakeTerm.semantic_source(z)),
+      );
+    assert_source(
+      "removed just the locals",
+      String.substr_replace_first(source, ~pattern=body, ~with_=digit),
+      single,
+    );
     let (again, _) =
-      draw_edits(~previous, single, [select(3, 3), Paste(body)]);
-    require("restored the local bindings", contains(again, number));
+      draw_edits(
+        ~previous,
+        ~selected=digit,
+        single,
+        [select(3, 3), Paste(body)],
+      );
+    /* Only new lines are reindented by Paste. Here they are inside
+       two modules and a function, for six spaces on each such line. */
+    let pasted =
+      String.substr_replace_all(body, ~pattern="\n  ", ~with_="\n      ");
+    assert_source(
+      "restored the entire chain",
+      String.substr_replace_first(source, ~pattern=body, ~with_=pasted),
+      again,
+    );
   };
   true;
 };
@@ -1724,7 +1811,19 @@ let nested_edits =
       (ClosingComment, "comment on the closing line"),
     ],
     ~f=((edit, description)) => {
-      let law = (speed_level, n) =>
+      let law = (speed_level, n) => {
+        let edges =
+          Poly.equal(speed_level, `Slow)
+          && (
+            switch (edit) {
+            | Head
+            | Unfinished => true
+            | Replace
+            | Broken
+            | ClosingComment => false
+            }
+          );
+        let (sites, property) = at_sites(~edges, n, local_edits(edit, n));
         QCheck_alcotest.to_alcotest(
           ~speed_level,
           QCheck.Test.make(
@@ -1735,10 +1834,11 @@ let nested_edits =
                 description,
                 n,
               ),
-            QCheck.(pair(int_bound(n - 1), int_bound(9))),
-            local_edits(edit, n),
+            sites,
+            property,
           ),
         );
+      };
       [law(`Quick, 3), law(`Slow, 160)];
     },
   );

@@ -633,48 +633,72 @@ let step_into = () =>
     );
   });
 
-/* Open a pair of definitions. Repeatedly invalidate and finish the
-   first head. Navigation must reach the editor that disappeared. */
+/* Delete n from either side of the cut. A suggestion can still
+   display n there, so read the text that is actually written. */
+let repair_head = (step, both, rows: Outline.t, left, tail, key, offset) => {
+  let first = List.hd_exn(rows).id;
+  let second = List.nth_exn(rows, 1).id;
+  let start =
+    step(both, act(In(first, point(0, String.length(left) - offset))));
+  let erased = press(step, start, key);
+  let written =
+    Printer.of_zipper(~holes="", ~concave_holes="", zipper(erased));
+  if (!String.equal(String.drop_suffix(left, 1) ++ tail, written)) {
+    QCheck.Test.fail_reportf("%s left [%s] at %s", key, written, left);
+  };
+  let restored = press(step, erased, "n");
+  if (!String.equal(left ++ tail, U.text_of(restored))
+      || Selection.is_buffer(zipper(restored).selection)
+      || !
+           List.equal(
+             Id.equal,
+             List.map(rows, ~f=row => row.id),
+             ids(restored),
+           )) {
+    QCheck.Test.fail_reportf(
+      "retyping n after %s lost text or a visible editor in %s",
+      key,
+      left,
+    );
+  };
+  let next = press(step, restored, "ArrowRight");
+  let back = press(step, next, "ArrowLeft");
+  if (!CellStack.active(stack(next), second)
+      || !CellStack.active(stack(back), first)
+      || !Poly.equal(site(back), site(restored))) {
+    QCheck.Test.fail_reportf("wrong handoff after %s in %s", key, left);
+  };
+};
+
+/* Replacing the end of an in restores the open editors and both
+   directions of the handoff, including the visible continuation. */
 let reversal =
   QuickAndSlow.law(
     ~quick=1,
     ~count=30,
     "repairing an in restores the open editors and their arrow handoff",
-    QCheck.(pair(int_bound(9), int_bound(9))),
-    ((a, b)) => {
-      let line = (x, i) => "let " ++ x ++ " = " ++ Int.to_string(i) ++ " in";
-      let left = line("x", a);
+    QCheck.(triple(int_bound(9), int_bound(9), int_bound(4))),
+    ((a, b, form)) => {
+      let x = Int.to_string(a);
+      let left =
+        switch (form) {
+        | 0 => "module M = {let x = " ++ x ++ "} in"
+        | 1 => "let f(x) = x + " ++ x ++ " in"
+        | 2 => "type T = + A + B in"
+        | 3 => "let (x,z) = (" ++ x ++ ",0) in"
+        | _ => "let x = " ++ x ++ " in"
+        };
+      let tail = "\nlet y = " ++ Int.to_string(b) ++ " in\ny";
       with_slide(
-        left ++ "\n" ++ line("y", b) ++ "\ny",
+        left ++ tail,
         (step, m, rows) => {
-          let x = List.hd_exn(rows).id;
-          let y = List.nth_exn(rows, 1).id;
-          let start =
+          let both =
             step(
-              step(step(m, act(Open(y))), act(Open(x))),
-              act(In(x, point(0, String.length(left)))),
+              step(m, act(Open(List.nth_exn(rows, 1).id))),
+              act(Open(List.hd_exn(rows).id)),
             );
-          let restored = press(step, press(step, start, "Backspace"), "n");
-          if (!String.equal(U.text_of(start), U.text_of(restored))
-              || !
-                   List.equal(
-                     Id.equal,
-                     [x, y, List.last_exn(rows).id],
-                     ids(restored),
-                   )) {
-            QCheck.Test.fail_report(
-              "retyping n lost text or a visible editor",
-            );
-          };
-          if (!
-                CellStack.active(
-                  stack(press(step, restored, "ArrowRight")),
-                  y,
-                )) {
-            QCheck.Test.fail_report(
-              "right arrow did not enter the restored editor",
-            );
-          };
+          repair_head(step, both, rows, left, tail, "Backspace", 0);
+          repair_head(step, both, rows, left, tail, "Delete", 1);
         },
       );
       true;
@@ -2375,6 +2399,37 @@ let rename_row = (step, m, id, name) => {
   };
 };
 
+/* A new statement at the start of a module can change what an
+   incremental read expects of the last member, even across a zoom. */
+let last_member = () =>
+  with_slide(
+    "let a = 1 in module A = {let x=1;let y=2} in 0", (step, m, rows) => {
+    let a = List.hd_exn(rows).id;
+    let md = List.nth_exn(rows, 1);
+    let x = List.hd_exn(md.children).id;
+    let m = step(m, main(Perform(Move(Start))));
+    let m = step(m, act(Zoom(Option.value_exn(md.body))));
+    let m = step(m, act(Open(x)));
+    let m = step(m, edit_rows([a], Duplicate));
+    let (m, why) = rename_row(step, m, a, "fresh4");
+    check(option(string), "renamed", None, why);
+    let m = step(m, act(In(x, Perform(Insert("x")))));
+    check(
+      string,
+      "written program",
+      "let fresh4 = 1 in let a = 1 in module A = {x let x=1;let y=2} in 0",
+      U.text_of(m),
+    );
+    let outline =
+      Outline.build(Outline.create(), editor(m).editor.syntax.segment);
+    check(
+      string,
+      "both definitions remain",
+      "let fresh4, let a, module A [statement, let x, let y], result",
+      OutlineHarness.show(outline),
+    );
+  });
+
 /* The control has no cells. Address rows by source order because a
    duplicate mints different ids on each slide. Send character edits at
    the same absolute point, regardless of which view chose the point. */
@@ -2456,9 +2511,9 @@ let mixed = {
         ~typed=n mod 2 == 1,
         src,
         (step, initial, _) => {
-          let rows = m =>
-            Outline.build(Outline.create(), editor(m).editor.syntax.segment)
-            |> OutlineHarness.flatten;
+          let outline = m =>
+            Outline.build(Outline.create(), editor(m).editor.syntax.segment);
+          let rows = m => OutlineHarness.flatten(outline(m));
           let paired_step = (m, here, w, there) => {
             let attempt = (m, key) =>
               try((step(m, key), None)) {
@@ -2486,7 +2541,19 @@ let mixed = {
             };
             (m, w);
           };
-          let rec walk = (m, w, k, ops) =>
+          let rec walk = (m, w, k, ops) => {
+            let (here, there) = (outline(m), outline(w));
+            let left = OutlineHarness.show(here);
+            let right = OutlineHarness.show(there);
+            if (!String.equal(left, right)) {
+              QCheck.Test.fail_reportf(
+                "different outlines after step %d in %s\ncell %s\nwhole %s",
+                k - 1,
+                U.text_of(m),
+                left,
+                right,
+              );
+            };
             switch (ops) {
             | [] => ()
             | [draw, ...rest] =>
@@ -2505,8 +2572,9 @@ let mixed = {
                   U.text_of(m),
                   U.text_of(w),
                 );
-              let before = rows(m);
-              let paired = List.zip_exn(before, rows(w));
+              let before = OutlineHarness.flatten(here);
+              let paired =
+                List.zip_exn(before, OutlineHarness.flatten(there));
               let pick = (xs, seed) =>
                 List.nth_exn(xs, seed mod List.length(xs));
               let choice = op / 16;
@@ -2705,6 +2773,7 @@ let mixed = {
               };
               walk(changed, control, k + 1, rest);
             };
+          };
           let ops = prefix @ List.map(ops, ~f=i => `Draw(i));
           /* Mount both editors before a first rename asks for binding info. */
           let initial = step(initial, main(Perform(Move(Start))));
@@ -2939,6 +3008,11 @@ let tests = (
       edge_offer(Cut)
     ),
     test_case("a cell starts halfway along the line", `Quick, shared_line),
+    test_case(
+      "inserting a statement keeps later members",
+      `Quick,
+      last_member,
+    ),
     test_case("duplicate reveals the continuation", `Quick, () =>
       visible_after_row(true)
     ),
