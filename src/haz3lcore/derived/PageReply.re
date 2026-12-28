@@ -245,6 +245,16 @@ let pack = infos => {
   let paths = PhysMemo.create();
   let numbers = Hashtbl.Poly.create();
   let links = ref(IntMap.empty);
+  let intern = (parent, binding) =>
+    Hashtbl.find_or_add(
+      numbers,
+      (parent, binding),
+      ~default=() => {
+        let n = Hashtbl.length(numbers) + 1;
+        links := IntMap.add(n, (parent, binding), links^);
+        n;
+      },
+    );
   /* A single question at the end of a long program can be the first
      to name any of its links. Walk to the shared tail without using
      a stack frame per binding, then number the parents first. */
@@ -267,17 +277,7 @@ let pack = infos => {
       missing,
       ~init=parent,
       ~f=(parent, entries) => {
-        let binding = wrap(List.hd_exn(entries));
-        let index =
-          Hashtbl.find_or_add(
-            numbers,
-            (parent, binding),
-            ~default=() => {
-              let n = Hashtbl.length(numbers) + 1;
-              links := IntMap.add(n, (parent, binding), links^);
-              n;
-            },
-          );
+        let index = intern(parent, wrap(List.hd_exn(entries)));
         PhysMemo.set(tails, entries, index);
         index;
       },
@@ -290,7 +290,6 @@ let pack = infos => {
       b => Binding(Ctx.extend(Ctx.empty, b)),
     );
   let path = index(paths, _ => false, id => Parent(id));
-  let notes = index(PhysMemo.create(), _ => false, run => Trivia(run));
   let elems = index(PhysMemo.create(), _ => false, item => Element(item));
   let defs = index(PhysMemo.create(), _ => false, item => Definition(item));
   let decls =
@@ -319,7 +318,7 @@ let pack = infos => {
           [];
         };
         let trivia = runs => {
-          refs := [notes([runs]), ...refs^];
+          refs := [intern(0, Trivia(runs)), ...refs^];
           IdTagged.IdTag.empty_secondary;
         };
         let short =
@@ -820,7 +819,12 @@ let overlay = (before, changes, kept) =>
             IntMap.add(n + i, (i == 0 ? parent : n + i - 1, item), expanded^);
         };
         expanded^;
-      | _ => IntMap.add(n, link, acc)
+      | Binding(_)
+      | Parent(_)
+      | Definition(_)
+      | Declaration(_)
+      | Element(_)
+      | Trivia(_) => IntMap.add(n, link, acc)
       },
     changes,
     kept,

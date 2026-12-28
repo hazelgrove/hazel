@@ -551,23 +551,29 @@ let rec evaluate_next_batch_item =
             ? None : Some(Request.from_check(req_value, walk));
         (next, Some(reply), input);
       };
-    let prepared =
-      try(Ok(prepare())) {
-      | exn => Error(exn)
-      };
-    let (model, reply) =
-      switch (prepared) {
-      | Ok((next, reply, _)) => (next, reply)
-      | Error(_) => (model, None)
-      };
-    post_message(
-      Checked({
-        key,
+    let checked = reply =>
+      post_message(
+        Checked({
+          key,
+          request_id,
+          reply,
+        }),
+      );
+    let finish = (model, response) =>
+      evaluate_next_batch_item(
+        model,
         request_id,
-        reply,
-      }),
-    );
-    if (Option.is_some(reply) && Request.checks_only(req_value.input)) {
+        unposted,
+        [(key, response), ...completed],
+        remaining,
+      );
+    switch (prepare()) {
+    | exception exn =>
+      /* A preparation failure belongs to this cell. Keep its siblings running. */
+      checked(None);
+      finish(model, error_response(exn));
+    | (model, reply, None) =>
+      checked(reply);
       evaluate_next_batch_item(
         model,
         request_id,
@@ -575,31 +581,10 @@ let rec evaluate_next_batch_item =
         completed,
         remaining,
       );
-    } else {
-      switch (
-        switch (prepared) {
-        | Error(exn) => raise(exn)
-        | Ok((_, _, Some(value))) => start_prepared(value)
-        | Ok((_, _, None)) => assert(false)
-        }
-      ) {
-      | exception exn =>
-        /* A preparation failure belongs to this cell. Keep its siblings running. */
-        evaluate_next_batch_item(
-          model,
-          request_id,
-          unposted,
-          [(key, error_response(exn)), ...completed],
-          remaining,
-        )
-      | CompletedImmediately(response) =>
-        evaluate_next_batch_item(
-          model,
-          request_id,
-          unposted,
-          [(key, response), ...completed],
-          remaining,
-        )
+    | (model, reply, Some(value)) =>
+      checked(reply);
+      switch (start_prepared(value)) {
+      | CompletedImmediately(response) => finish(model, response)
       | Yielding(evaluation) =>
         /* Count from the first evaluation. A long type check before it
            must not cause another page render for a short evaluation. */
@@ -610,7 +595,7 @@ let rec evaluate_next_batch_item =
               due: JsUtil.precise_timestamp() +. first_stream_ms,
             }
             : unposted;
-        let model = {
+        {
           ...model,
           runtime:
             Running({
@@ -622,7 +607,6 @@ let rec evaluate_next_batch_item =
               unposted,
             }),
         };
-        model;
       };
     };
   }

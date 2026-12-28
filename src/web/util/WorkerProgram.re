@@ -221,7 +221,8 @@ let select = (caches, key, base) => {
   caches := Map.set(caches^, ~key, ~data=Option.to_list(found));
   switch (base, found) {
   | (Some(Resume(_)), Some((_, old))) => old.incr
-  | _ => IncrEval.empty
+  | (None | Some(Samples(_)), _)
+  | (Some(Resume(_)), None) => IncrEval.empty
   };
 };
 
@@ -346,7 +347,8 @@ let restore_capture = (was: CallStack.elided_value, value, change) =>
       annotation,
       term: ListLit((apply_splice(before, elements), t)),
     });
-  | (Elements(_), _) => invalid_arg("capture base is not a list")
+  | (Elements(_), Val(_) | Opaque) =>
+    invalid_arg("capture base is not a list")
   };
 
 /* Only compare like slots in the same sample. One traversal pairs
