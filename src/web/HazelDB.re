@@ -185,7 +185,7 @@ let enqueue = (~writing=KV.empty, queue, changes) =>
     other
     @ [
       List.fold_right(same, ~init=changes, ~f=(old, next) =>
-        KV.add_all(old, next, ~combine=overlay)
+        KV.merge_skewed(old, next, ~combine=overlay)
       ),
     ];
   };

@@ -106,5 +106,6 @@ module View = {
     CodeEditable.View.view(
       ~edit_mode=wrap_edit_mode(edit_mode),
       ~takes=Update.takes_command,
+      ~shown=true,
     );
 };

@@ -754,27 +754,6 @@ module Edits = {
    beside the last number on the line, then type one character as usual. */
 module Work = {
   let name = "Large";
-  let make = (lines, row) => {
-    let z = EditorWork.(let_chain(lines - 1) |> zipper_of);
-    let items = Segment.top_items(Zipper.zip(z));
-    let (before, rest) = List.split_n(items, row + 1);
-    let z: Zipper.t = {
-      ...z,
-      relatives: {
-        siblings: (List.concat(before), List.concat(rest)),
-        ancestors: [],
-      },
-    };
-    let z =
-      row == lines - 1
-        ? z
-        : EditorWork.perform(
-            z,
-            [Move(Local(Left, ByToken)), Move(Local(Left, ByToken))],
-          );
-    let editor = CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
-    Slide.mk_code(~name, ~editor, ());
-  };
   let act = (a, slide: Slide.t): Slide.t =>
     switch (slide.kind) {
     | Code({ editor, agent }) =>
@@ -789,6 +768,25 @@ module Work = {
       Slide.mk_code(~name, ~editor, ~agent, ());
     | Drv(_) => assert(false)
     };
+  let make = (lines, row) => {
+    let z = EditorWork.(let_chain(lines - 1) |> zipper_of);
+    let items = Segment.top_items(Zipper.zip(z));
+    let (before, rest) = List.split_n(items, row + 1);
+    let z: Zipper.t = {
+      ...z,
+      relatives: {
+        siblings: (List.concat(before), List.concat(rest)),
+        ancestors: [],
+      },
+    };
+    let editor = CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
+    let slide = Slide.mk_code(~name, ~editor, ());
+    row == lines - 1
+      ? slide
+      : slide
+        |> act(Move(Local(Left, ByToken)))
+        |> act(Move(Local(Left, ByToken)));
+  };
   let type_key = act(Insert("2"));
   let save = (slide: Slide.t) =>
     SlideStore.save_current(

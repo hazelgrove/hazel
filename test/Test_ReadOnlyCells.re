@@ -480,6 +480,7 @@ module Probes = {
       ~selected=selected ? Some(MainEditor) : None,
       ~mode,
       ~locked,
+      ~lines=true,
       cell,
     )
     |> H.unsafe_convert_exn;

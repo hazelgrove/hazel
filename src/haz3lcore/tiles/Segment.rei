@@ -14,7 +14,14 @@ let global_missing_shards: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
 let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
+let tiles_remolded: ref(int);
+/* How many pieces `rescan` has looked at, other than each once, to find what a
+   form waits for: also for the tests. */
+let pieces_searched: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
+let remold_deep: (t, Sort.t) => t;
+let remold_after: (t, t, Sort.t) => t;
+let is_unmolded: Tile.t => bool;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
@@ -36,18 +43,40 @@ module Trim: {
   let ws: t => seg;
   let strip_grout: t => t;
   let merge: t => t;
-  let add_grout: (Nib.Shape.t, t) => t;
+  let add_grout: (~id: Util.Id.t=?, Nib.Shape.t, t) => t;
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };
+/* The first segment if the second has the same pieces, in memory. */
+let shared: (t, t) => t;
 let regrout: ((Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
 let regrout_affix:
   (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
-let reassemble: Tile.segment => t;
+let reassemble: t => t;
+let is_open_case: Piece.t => bool;
+let place_inside:
+  (~in_case: Lazy.t(bool), Tile.t, int) => Form.Expansion.place;
+let opens_as_typed: (Form.Expansion.place, Tile.t) => bool;
+let can_take_in: Tile.t => bool;
+let member_as_expression: Tile.t => Tile.t;
+let member_in: Tile.t => Tile.t;
+let take_in: t => option((Tile.t, t));
+let count_tokens: t => int;
+let split_tokens: (int, t) => (t, t);
+let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
+/* Also whether tokens open other forms than before, so that the pieces inside of
+   some form are others. */
+let settle_reading: (~was: t, ~settled: t=?, t, Sort.t) => (t, bool);
 let presplit_orphans: t => t;
+let ends_a_type: (~in_exp: bool, Tile.t) => bool;
+let in_item: Sort.t => Sort.t;
+let next_sort: (Sort.t, Tile.t) => Sort.t;
+let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 let rescan: t => t;
+let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
+let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
@@ -56,6 +85,7 @@ let first_string: list(Piece.piece) => Token.t;
 let last_string: list(Piece.piece) => Language.Token.t;
 let sort_of: (Skel.t, t) => Sort.t;
 let root_id: (Skel.t, t) => Util.Id.t;
+let tiles: t => list(Tile.t);
 let deep_tile_complete: Piece.segment => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let unparenthesize: t => t;
@@ -66,6 +96,7 @@ let is_in_tile: Piece.t => bool;
 /* the segment's items: slices ending at its top-level `in`s and `;`s */
 let top_items: t => list(t);
 let map_deep: (t => t, Piece.segment) => t;
+let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
 let skip_secondary: Piece.t => bool;
@@ -74,8 +105,9 @@ let next_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let prev_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let is_padded: t => bool;
 module IDs: {
-  let replace: Piece.segment => t;
-  let replace_piece: (~id: Util.Id.t=?, Base.piece) => Piece.t;
+  let replace:
+    (~make: unit => Util.Id.t=?, Piece.segment) =>
+    (t, Util.Id.Map.t(Util.Id.t));
   let all: Piece.segment => list(Util.Id.t);
   let all_piece: Base.piece => list(Util.Id.t);
 };
@@ -91,9 +123,20 @@ let to_string:
     Base.segment
   ) =>
   Language.Token.t;
+let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Util.Id.Map.t(secondary_runs);
-  let collect: t => secondary_map;
+  /* A segment as collection read it: its pieces as an array, and its
+     skeleton at sort Exp unless it is nonconvex. */
+  type level = {
+    seg: t,
+    pieces: array(Piece.t),
+    skel: option(Skel.t),
+  };
+  /* By the id of a segment's first piece. */
+  type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
+  /* Adds every segment it reads to [levels]. */
+  let collect: (~levels: levels, t) => secondary_map;
 };
 let ptr_eq: (t, t) => bool;

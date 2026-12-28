@@ -86,7 +86,9 @@ let tests = (
       "incomplete tiles, holes and nested caret",
       `Quick,
       () => {
-        round_trip(Test_RoundtripFuzz.type_string("let y = (3 + "));
+        round_trip(
+          Test_RoundtripFuzz.type_string("incomplete", "let y = (3 + "),
+        );
         round_trip(parse("let x = 1 ⧖ 2 in\nx + ¿"));
         let z = Test_Editing.parse_zipper("let a = (1 + (2 * 3¦4)) in a");
         check(

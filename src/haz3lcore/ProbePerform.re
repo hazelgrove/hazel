@@ -785,13 +785,8 @@ let go =
        }
      );
 
-let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
-  Option.first_some(
-    List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal),
-    Id.Map.find(z.refractors.multis.ephemerals, id),
-  )
-  |> Option.map(~f=(entry: Refractors.entry) => entry.kind);
-};
+let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) =>
+  Refractors.kind_at(id, z.refractors);
 
 let can_probe = (id: Id.t, info_map: Statics.Map.t): bool =>
   !List.is_empty(target_subterm_ids(id, info_map));

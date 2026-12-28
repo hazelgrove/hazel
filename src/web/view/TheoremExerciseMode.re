@@ -518,6 +518,7 @@ module View = {
           ),
         ~result_kind=`NoResults,
         ~caption=CellCommon.caption("Prelude (Read-Only)"),
+        ~lines=true,
         model.cells.prelude,
       );
 
@@ -536,6 +537,7 @@ module View = {
         ~mode=Editable,
         ~result_kind=`NoTheorems,
         ~caption=CellCommon.caption("Lemmas / Scratch Space"),
+        ~lines=true,
         model.cells.lemmas,
       );
 
@@ -557,6 +559,7 @@ module View = {
           ),
         ~result_kind=`JustTheorems,
         ~caption=CellCommon.caption("Theorem (Prove-Only)"),
+        ~lines=true,
         model.cells.theorem,
       );
 

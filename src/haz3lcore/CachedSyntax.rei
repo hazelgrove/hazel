@@ -15,6 +15,7 @@ type t = {
   sources,
   projector_errors: Id.Map.t(ProjectorBase.error),
   missing_shards: list(Tile.t),
+  shape_show_implicit_quantifiers: bool,
 };
 let sexp_of_t: t => Sexplib.Sexp.t;
 let t_of_sexp: Sexplib.Sexp.t => t;
@@ -25,6 +26,7 @@ let t_of_yojson: Yojson.Safe.t => t;
 let refractor_syntax_piece: (Id.t, TermData.t) => Base.piece;
 let mk:
   (
+    ~show_implicit_quantifiers: bool,
     ~info_map: Language.Statics.Map.t,
     ~dyn_map: Language.Dynamics.Map.t,
     ~elaborated: option(Language.Exp.t)=?,
@@ -37,6 +39,7 @@ let elaborated_phys_eq:
   (option(Language.Exp.t), option(Language.Exp.t)) => bool;
 let calculate:
   (
+    ~show_implicit_quantifiers: bool,
     Zipper.t,
     Language.Statics.Map.t,
     Language.Dynamics.Map.t,

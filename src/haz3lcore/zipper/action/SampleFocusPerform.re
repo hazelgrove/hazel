@@ -32,17 +32,10 @@ let auto_focus = (z: Zipper.t): bool =>
 
 /* Those that take samples: a type (Statics) in the margin does not. */
 let probes = (z: Zipper.t): list(Id.t) =>
-  List.filter_map(z.refractors.manuals, ~f=((id, entry: Refractors.entry)) =>
-    ProjectorCore.Kind.equal(entry.kind, Probe) ? Some(id) : None
-  )
-  @ Id.Map.keys(z.refractors.multis.ephemerals);
+  Refractors.focus_probe_ids(z.refractors);
 
 let has_probe = (id: Id.t, z: Zipper.t): bool =>
-  Id.Map.mem(z.refractors.multis.ephemerals, id)
-  || List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
-  |> Option.exists(~f=(entry: Refractors.entry) =>
-       ProjectorCore.Kind.equal(entry.kind, Probe)
-     );
+  Refractors.chooses_focus(id, z.refractors);
 
 /* See THE LIFE OF A REQUEST in ProbeFocus.re. An automatic request (Fill_gap)
  * never replaces a pending explicit one, which would make that request

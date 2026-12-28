@@ -32,6 +32,7 @@ let model_of = (id, t): ProbeProj.probe_model =>
 let info_of = (id, t): ProjectorBase.info => {
   let ed = Live.editor(t);
   ProjectorInfo.mk_info(
+    ~show_implicit_quantifiers=false,
     Refractors.to_projector(
       CachedSyntax.refractor_syntax_piece(id, ed.syntax.term_data),
       id,
@@ -345,7 +346,7 @@ in
 (p, f((3, 4)))|},
           );
         let drawn = row => {
-          let u = ProjectorInfo.utility;
+          let u = ProjectorInfo.utility_hidden;
           let { value, _ }: Sample.t = Live.sample(row, 0, t);
           ValueOutline.(summary(u, tree(u, value), 80));
         };

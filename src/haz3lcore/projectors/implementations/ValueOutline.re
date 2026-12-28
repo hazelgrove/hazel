@@ -184,7 +184,7 @@ let rec build_printed =
           ),
     );
   switch (Exp.term_of(e)) {
-  | ListLit(es) => group(List, unlabeled(es))
+  | ListLit((es, _)) => group(List, unlabeled(es))
   | Parens(inner) =>
     switch (Exp.term_of(inner)) {
     | Tuple([_, ..._] as es) => group(Tuple, es)
@@ -1119,7 +1119,7 @@ let fingerprint = (exp: Exp.t): int => {
     | LivelitName(s)
     | Var(s)
     | Invalid(s) => name(s)
-    | ListLit(es) => sequence(3, es)
+    | ListLit((es, _)) => sequence(3, es)
     | Tuple(es) => entries(4, es)
     | DeferredAp(f, es) =>
       go(f);
@@ -1137,8 +1137,8 @@ let fingerprint = (exp: Exp.t): int => {
     | MultiHole(_) => add(14)
     | DrvQuote(_) => add(15)
     | Module(_) => add(16)
-    | Cons(a, b) => form(17, [a, b])
-    | ListConcat(a, b) => form(18, [a, b])
+    | Cons(a, b, _) => form(17, [a, b])
+    | ListConcat(a, b, _) => form(18, [a, b])
     | TupleExtension(a, b) => form(19, [a, b])
     | BinOp(op, a, b) =>
       add(Hashtbl.hash(op));

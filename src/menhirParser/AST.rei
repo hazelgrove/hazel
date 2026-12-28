@@ -210,7 +210,8 @@ and mpat =
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
   | SigItemLet(pat)
-  | SigItemType(tpat, typ);
+  | SigItemType(tpat, typ)
+  | SigItemModule(mpat);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
 let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
@@ -242,8 +243,12 @@ let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
 let ppx_size_budget: ref(int);
 /* Generators over every constructor, to a fixed depth. `size` is how many
    list-like elements the term may have. Once they are used up, a form that
-   needs an element, such as a sum type or a `case`, still gets it. */
-let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ);
-let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp);
-let arb_typ_full: (~size: int=?, unit) => QCheck.arbitrary(typ);
-let arb_exp_full: (~size: int=?, unit) => QCheck.arbitrary(exp);
+   needs an element, such as a sum type or a `case`, still gets it. `fuel`
+   halves at each level: with 2 there are two, and the first draw does not take
+   a second. */
+let gen_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
+let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+let gen_item_exp_full:
+  (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+let arb_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(typ);
+let arb_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(exp);

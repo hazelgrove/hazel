@@ -229,6 +229,8 @@ let qcheck_menhir_serialized_equivalent_test =
             show_unknown_as_hole: true,
             use_literal_lexemes: true,
             hole_tiles: false,
+            show_implicit_quantifiers: true,
+            cut_types: false,
             project_tables: false,
           },
           core_exp,
@@ -508,6 +510,15 @@ let tests =
   Fresh.(
     "MenhirParser",
     Exp.[
+      /* An ascription binds tighter than `-`. */
+      menhir_maketerm_equivalent_test(
+        "Subtract from ascription",
+        "1 : Int - 2",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Subtract from ascription, in a module",
+        "{ let x = 1 : Int - 2; x }",
+      ),
       /* Grammar gap fills 2026-08-06: multi-param fun, fun-level type
          ascription (arrow types need parens), single-caret livelits.
          Equivalence against MakeTerm is the contract that matters. */
@@ -721,7 +732,23 @@ let tests =
         deferred_ap(var("x"), [deferral(InAp)]),
         "x(_)",
       ),
-      full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
+      full_parser_test(
+        "Deferral inside and outside of an application's arguments",
+        deferred_ap(
+          var("x"),
+          [deferral(InAp), tuple([deferral(OutsideAp), int(1)])],
+        ),
+        "x(_, (_, 1))",
+      ),
+      full_parser_test(
+        "Cons",
+        cons(
+          ~ty=Language.Typ.unsettled,
+          int(1),
+          list_lit(~ty=Language.Typ.unsettled, []),
+        ),
+        "1 :: []",
+      ),
       full_parser_test(
         "Unary minus binds tighter than ascription",
         asc(un_op(Int(Minus), var("x")), Typ.int()),
@@ -729,7 +756,7 @@ let tests =
       ),
       full_parser_test(
         "ListLit",
-        list_lit([int(1), int(2), int(3)]),
+        list_lit(~ty=Language.Typ.unsettled, [int(1), int(2), int(3)]),
         "[1, 2, 3]",
       ),
       menhir_only_test("Unit", tuple([]), "()"),
@@ -875,8 +902,9 @@ let tests =
       full_parser_test(
         "List Concat",
         list_concat(
-          list_lit([int(1), int(2)]),
-          list_lit([int(3), int(4)]),
+          ~ty=Language.Typ.unsettled,
+          list_lit(~ty=Language.Typ.unsettled, [int(1), int(2)]),
+          list_lit(~ty=Language.Typ.unsettled, [int(3), int(4)]),
         ),
         "[1, 2] @ [3, 4]",
       ),
@@ -1381,6 +1409,14 @@ let ex5 = list_of_mylist(x) in
       menhir_maketerm_equivalent_test(
         "Sig with type member",
         {|type S = { type T = Int; let x : Int } in 1|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Sig with module members",
+        {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Sig with an unannotated module member",
+        {|type S = { module N; let y : Int } in 1|},
       ),
       menhir_maketerm_equivalent_test(
         "Sig type unannotated member",
@@ -2253,6 +2289,13 @@ let shrink_and_convert_group = {
             "module binder",
             shrink_exp,
             [mp => Module([ModItemModule(mp, Undefined)])],
+            AscMPat(VarMPat("M"), VoidType),
+            VarMPat("M"),
+          );
+          check_inside(
+            "module binder of a signature",
+            shrink_typ,
+            [mp => Sig([SigItemModule(mp)])],
             AscMPat(VarMPat("M"), VoidType),
             VarMPat("M"),
           );

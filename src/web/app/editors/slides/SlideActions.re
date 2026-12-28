@@ -14,8 +14,10 @@ let add_shared =
       model: SlideDeck.t,
     )
     : SlideDeck.t => {
+  /* Share carries editor text. Supply the writer's newline that the
+     backup reader removes, even when the editor ends in a newline. */
   let editor =
-    PersistentZipper.of_text(text)
+    PersistentZipper.of_text(text ++ "\n")
     |> CellEditor.Model.from_persistent_zipper(~root=Exp)
     |> CellEditor.Model.unpersist(~settings);
   let shared = CellEditor.Model.to_string(editor);
@@ -67,7 +69,14 @@ let integrate_share =
     let name =
       JsUtil.QueryParams.get_param("name")
       |> Option.value(~default="Unknown Share");
-    add_shared(~settings, ~name, ~text=StringUtil.decompress(data), model);
+    switch (StringUtil.decompress(data)) {
+    | text => add_shared(~settings, ~name, ~text, model)
+    /* Exceptions are an open type, and whichever one decoding raises, the
+       link has no text to open. */
+    | exception _ =>
+      prerr_endline("Ignoring share link with invalid URL encoding.");
+      model;
+    };
   };
 
 open Updated;

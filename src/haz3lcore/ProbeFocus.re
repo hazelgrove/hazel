@@ -162,8 +162,22 @@
  * a request still waiting are those of that state. */
 open Language;
 
+/* Only probes that show samples per call take part in sample focus; a type
+ * probe (Statics) collects samples for dynamic type inference, not focus.
+ * Keep [dynamics] physically unchanged when none is present, for Shown.of_run's
+ * memoization. */
+let focus_dynamics = (~dynamics: Dynamics.Map.t, z: Zipper.t): Dynamics.Map.t =>
+  List.fold(
+    z.refractors.manuals,
+    ~init=dynamics,
+    ~f=(acc, (id, entry: Refractors.entry)) =>
+    !ProjectorCore.Kind.shows_samples_per_call(entry.kind)
+    && Id.Map.mem(acc, id)
+      ? Id.Map.remove(acc, id) : acc
+  );
+
 let shown_of = (~dynamics: Dynamics.Map.t, z: Zipper.t): Shown.t =>
-  Shown.of_run(z.refractors.sample_focus, dynamics);
+  Shown.of_run(z.refractors.sample_focus, focus_dynamics(~dynamics, z));
 
 let is_set = (z: Zipper.t): bool =>
   Sample.Focus.is_set(z.refractors.sample_focus);

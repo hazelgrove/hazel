@@ -145,6 +145,7 @@ module View = {
             },
           ~mode=Editable,
           ~locked=false,
+          ~lines=true,
           editor,
         ),
       ]

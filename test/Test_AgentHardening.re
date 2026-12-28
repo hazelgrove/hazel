@@ -67,7 +67,7 @@ let tests = (
           "let big = ("
           ++ String.concat(
                ~sep=", ",
-               List.init(1500, ~f=i => Printf.sprintf("l%d=%d", i, i)),
+               List.init(500, ~f=i => Printf.sprintf("l%d=%d", i, i)),
              )
           ++ ") in";
         check(

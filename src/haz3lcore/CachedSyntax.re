@@ -58,6 +58,10 @@ type t = {
   /* Errors reported by projectors (e.g. "can't render as table") */
   projector_errors: Id.Map.t(ProjectorBase.error),
   missing_shards: list(Tile.t),
+  /* the "Implicit quantifiers" setting the shapes were computed with:
+   * probe values are elaborated terms, shown with or without the
+   * quantifiers implicit quantification inserts */
+  shape_show_implicit_quantifiers: bool,
 };
 
 // should not be serializing
@@ -86,6 +90,7 @@ let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
 
 let mk_refractor_rows =
     (
+      ~show_implicit_quantifiers: bool,
       z: Zipper.t,
       term_data: TermData.t,
       info_map,
@@ -107,6 +112,7 @@ let mk_refractor_rows =
       let p = Refractors.to_projector(syntax_piece, id, entry);
       let info =
         ProjectorInfo.mk_info(
+          ~show_implicit_quantifiers,
           p,
           ~sample_focus=z.refractors.sample_focus,
           ~statics=info_map,
@@ -126,12 +132,22 @@ let mk_refractor_rows =
   );
 };
 
-let mk_with = (~info_map, ~dyn_map, ~elaborated=None, ~refractor_rows=?, z): t => {
+let mk_with =
+    (
+      ~show_implicit_quantifiers,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated=None,
+      ~refractor_rows=?,
+      z,
+    )
+    : t => {
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
+      ~show_implicit_quantifiers,
       projectors,
       z.refractors,
       info_map,
@@ -141,7 +157,15 @@ let mk_with = (~info_map, ~dyn_map, ~elaborated=None, ~refractor_rows=?, z): t =
   let refractor_rows =
     switch (refractor_rows) {
     | Some(rows) => rows
-    | None => mk_refractor_rows(z, term_data, info_map, dyn_map, ~elaborated)
+    | None =>
+      mk_refractor_rows(
+        ~show_implicit_quantifiers,
+        z,
+        term_data,
+        info_map,
+        dyn_map,
+        ~elaborated,
+      )
     };
   let measured =
     Measured.of_program_segment(segment, projector_shapes, refractor_rows);
@@ -159,14 +183,22 @@ let mk_with = (~info_map, ~dyn_map, ~elaborated=None, ~refractor_rows=?, z): t =
     sources: sources_of(z, info_map, dyn_map, ~elaborated),
     projector_errors,
     missing_shards: Segment.global_missing_shards(segment),
+    shape_show_implicit_quantifiers: show_implicit_quantifiers,
   };
 };
 
-let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t =>
-  mk_with(~info_map, ~dyn_map, ~elaborated, z);
+let mk =
+    (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t =>
+  mk_with(~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated, z);
 
+/* (no dynamics, so no probe values to show) */
 let init = (z: Zipper.t) =>
-  mk(z, ~info_map=Id.Map.empty, ~dyn_map=Id.Map.empty);
+  mk(
+    z,
+    ~show_implicit_quantifiers=false,
+    ~info_map=Id.Map.empty,
+    ~dyn_map=Id.Map.empty,
+  );
 
 let mark_old: t => t = old => {
   ...old,
@@ -182,9 +214,17 @@ let selection_ids = (z: Zipper.t, old: t): list(Id.t) => {
 /* The sources changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
-    (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) => {
+    (
+      ~show_implicit_quantifiers,
+      z: Zipper.t,
+      info_map,
+      dyn_map,
+      ~elaborated=None,
+      old: t,
+    ) => {
   let (shape_map, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
+      ~show_implicit_quantifiers,
       old.projectors,
       z.refractors,
       info_map,
@@ -192,7 +232,14 @@ let refresh_shapes =
       ~elaborated,
     );
   let refractor_rows =
-    mk_refractor_rows(z, old.term_data, info_map, dyn_map, ~elaborated);
+    mk_refractor_rows(
+      ~show_implicit_quantifiers,
+      z,
+      old.term_data,
+      info_map,
+      dyn_map,
+      ~elaborated,
+    );
   let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
@@ -210,6 +257,7 @@ let refresh_shapes =
     projector_errors,
     measured,
     sources: sources_of(z, info_map, dyn_map, ~elaborated),
+    shape_show_implicit_quantifiers: show_implicit_quantifiers,
   };
 };
 
@@ -223,27 +271,44 @@ let elaborated_phys_eq =
   | _ => false
   };
 
-let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) => {
+let calculate =
+    (
+      ~show_implicit_quantifiers,
+      z: Zipper.t,
+      info_map,
+      dyn_map,
+      ~elaborated=None,
+      old: t,
+    ) => {
   let same =
-    ProbeProj.same_sources(
-      ~same_models,
-      ~any_open=!Id.Map.is_empty(old.refractor_rows),
-      sources_of(z, info_map, dyn_map, ~elaborated),
-      old.sources,
-    );
+    Bool.equal(show_implicit_quantifiers, old.shape_show_implicit_quantifiers)
+    && ProbeProj.same_sources(
+         ~same_models,
+         ~any_open=!Id.Map.is_empty(old.refractor_rows),
+         sources_of(z, info_map, dyn_map, ~elaborated),
+         old.sources,
+       );
   if (old.old) {
     /* Neither ProbeProj.M.placeholder nor TypeProj.M.placeholder reads
      * syntax/term_data, so refractor_rows is unchanged when sources match
      * (e.g. during debounced typing). */
     mk_with(
       z,
+      ~show_implicit_quantifiers,
       ~info_map,
       ~dyn_map,
       ~elaborated,
       ~refractor_rows=?same ? Some(old.refractor_rows) : None,
     );
   } else if (!same) {
-    refresh_shapes(z, info_map, dyn_map, ~elaborated, old);
+    refresh_shapes(
+      ~show_implicit_quantifiers,
+      z,
+      info_map,
+      dyn_map,
+      ~elaborated,
+      old,
+    );
   } else {
     let selection_ids = selection_ids(z, old);
     phys_equal(selection_ids, old.selection_ids)

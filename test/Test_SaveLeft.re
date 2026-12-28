@@ -726,6 +726,26 @@ let undo_of_a_rename_after_a_mode_switch =
     check("and of the rename", "Scratchpad 1", run(back, undo));
   });
 
+/* Slide `i` under another name, with no check of it */
+let named = (m: History.Model.t, i: int, name: string): History.Model.t => {
+  let d: SlideDeck.t = deck(m);
+  let { SlideDeck.slides, current } = d;
+  let renamed = {
+    ...List.nth_exn(slides, i),
+    name,
+  };
+  {
+    ...m,
+    current: {
+      ...m.current,
+      editors:
+        Scratch({
+          current,
+          slides: Util.ListUtil.put_nth(i, renamed, slides),
+        }),
+    },
+  };
+};
 /* A new name must not only differ from the others: the slide list, and each
    conversation, is stored under a key that a slide could be called. */
 let slide_names_keep_the_keys_apart =
@@ -734,9 +754,13 @@ let slide_names_keep_the_keys_apart =
     let add: Page.Update.t = Editors(Scratch(AddSlide));
     let m = run_all(open_in(Scratch), [add]);
     let m =
-      answering(["_meta", "Scratchpad 1:agent", "Mine"], () =>
+      answering(
+        ["_meta", "Scratchpad 1", "Scratchpad 1:agent", "Else:agent", "Mine"],
+        () =>
         run(m, rename)
       );
+    /* The name the prompt offers is accepted. */
+    let m = answering(["Mine"], () => run(m, rename));
     Page.Store.save(m.current);
     check(
       list(string),
@@ -744,8 +768,9 @@ let slide_names_keep_the_keys_apart =
       ["Scratchpad 1", "Mine"],
       SlideDeck.names(deck(History.Model.load())),
     );
-    /* A name given by number is new in the same way. */
-    let m = answering(["Scratchpad 2:agent"], () => run(m, rename));
+    /* A name given by number is new in the same way. A slide can have such a
+       name from before it was refused. */
+    let m = named(m, 1, "Scratchpad 2:agent");
     check(
       list(string),
       "the number whose conversation has a slide's key is passed over",
@@ -753,6 +778,56 @@ let slide_names_keep_the_keys_apart =
       SlideDeck.names(deck(run(m, add))),
     );
   });
+
+/* Whether the conversation on screen, after a save and a reload, has the mark */
+let conversation_after_reload = (m: History.Model.t) => {
+  Page.Store.save(m.current);
+  conversation(History.Model.load())
+  |> Agent.Persistent.persist
+  |> Agent.Persistent.sexp_of_t
+  |> Sexplib.Sexp.to_string
+  |> marked;
+};
+
+/* A slide called "<name>:agent" would have its text stored under the key of
+   the conversation of "<name>", which is not written again after an undo, as
+   it has not changed. The second name is for when the first is refused. */
+let renamed_and_undone = (~renames: list(string), ()) => {
+  let name = "Scratchpad 1";
+  let m = say(open_in(Scratch));
+  Page.Store.save(m.current);
+  let rename = (m, to_) => {
+    let m =
+      answering([to_, "Other"], () =>
+        run(m, Editors(Scratch(RenameSlide)))
+      );
+    Page.Store.save(m.current);
+    m;
+  };
+  let m = List.fold(renames, ~init=m, ~f=rename);
+  let m =
+    List.fold(
+      renames,
+      ~init=m,
+      ~f=(m, _) => {
+        let m = run(m, undo);
+        Page.Store.save(m.current);
+        m;
+      },
+    );
+  check(
+    list(string),
+    "the name is back",
+    [name],
+    SlideDeck.names(deck(m)),
+  );
+  check(
+    bool,
+    "the conversation is there",
+    true,
+    conversation_after_reload(m),
+  );
+};
 
 /* As while the model speaks. */
 let busy = (m: History.Model.t): History.Model.t => {
@@ -1351,7 +1426,138 @@ module Law = {
     QuickAndSlow.law(
       ~quick=10,
       ~count=200,
+      ~parts=16,
       "the page and the store hold what was last seen",
+      steps,
+      holds,
+    );
+};
+
+/* The law for conversations, which renaming can lose: after a save, the store
+   has all of each one that the page holds. */
+module ConversationLaw = {
+  [@deriving show({ with_path: false })]
+  type step =
+    | Say
+    | Rename(string)
+    | Add
+    | GoTo(int)
+    | Undo
+    | Redo;
+
+  /* Mostly renaming and undo, among a few names. */
+  let steps = {
+    open QCheck.Gen;
+    let step =
+      oneof_weighted([
+        (
+          6,
+          map(
+            name => Rename(name),
+            oneof_list(["Mine", "Scratchpad 1:agent"]),
+          ),
+        ),
+        (6, return(Undo)),
+        (1, return(Redo)),
+        (1, return(Say)),
+        (1, return(Add)),
+        (1, map(i => GoTo(i), int_bound(1))),
+      ]);
+    QCheck.make(
+      ~print=QCheck.Print.list(show_step),
+      ~shrink=QCheck.Shrink.list,
+      list_size(int_range(1, 10), step),
+    );
+  };
+
+  /* Types `answer` into the prompt, and cancels if asked again. */
+  let renaming = (m, answer) => {
+    let asked = ref(false);
+    let prompt = (_, _) =>
+      if (asked^) {
+        Js_of_ocaml.Js.null;
+      } else {
+        asked := true;
+        Js_of_ocaml.Js.some(Js_of_ocaml.Js.string(answer));
+      };
+    FakePage.with_props(
+      FakePage.window,
+      [
+        (
+          "prompt",
+          Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(prompt)),
+        ),
+      ],
+      () =>
+      run(m, Editors(Scratch(RenameSlide)))
+    );
+  };
+
+  let take = (m: History.Model.t, step) =>
+    switch (step) {
+    | Say => say(m)
+    | Rename(name) => renaming(m, name)
+    | Add => run(m, Editors(Scratch(AddSlide)))
+    | GoTo(i) => run(m, slide(i % List.length(deck(m).slides)))
+    | Undo => List.is_empty(m.undo_stack) ? m : run(m, undo)
+    | Redo => List.is_empty(m.redo_stack) ? m : run(m, redo)
+    };
+
+  let said = (agent: Agent.Persistent.t) =>
+    agent
+    |> Agent.Persistent.sexp_of_t
+    |> Sexplib.Sexp.to_string
+    |> String.substr_index_all(~pattern=mark, ~may_overlap=false)
+    |> List.length;
+
+  let check = (m: History.Model.t) =>
+    List.iter(deck(m).slides, ~f=sp =>
+      switch (sp.kind) {
+      | Code({ agent, _ }) when !sp.dormant =>
+        let held = said(Agent.Persistent.persist(agent));
+        let stored =
+          SlideStore.load_agent(Scratch, sp.name)
+          |> Option.value_map(~f=said, ~default=0);
+        if (held != stored) {
+          QCheck.Test.fail_reportf(
+            "%s: %d messages in the page, %d in the store",
+            sp.name,
+            held,
+            stored,
+          );
+        };
+      | Code(_)
+      | Drv(_) => ()
+      }
+    );
+
+  let save = (m: History.Model.t) => {
+    Page.Store.save(m.current);
+    m;
+  };
+
+  let holds = steps => {
+    HazelDB.kv_clear();
+    /* There is a conversation from the start. */
+    let _: History.Model.t =
+      List.fold(
+        steps,
+        ~init=save(say(open_in(Scratch))),
+        ~f=(m, step) => {
+          let m = save(take(m, step));
+          check(m);
+          m;
+        },
+      );
+    HazelDB.kv_clear();
+    true;
+  };
+
+  let tests =
+    QuickAndSlow.law(
+      ~quick=20,
+      ~count=300,
+      "every conversation is stored",
       steps,
       holds,
     );
@@ -1452,6 +1658,16 @@ let tests = (
     quick("an edit alone does not save", editing_does_not_save),
     quick("an export saves the page first", export_saves_the_page),
     quick(
+      "a slide renamed to its conversation's key, and back",
+      with_clean_store(renamed_and_undone(~renames=["Scratchpad 1:agent"])),
+    ),
+    quick(
+      "the same by way of another name",
+      with_clean_store(
+        renamed_and_undone(~renames=["Mine", "Scratchpad 1:agent"]),
+      ),
+    ),
+    quick(
       "a hidden tab leaves the conversation unsaved",
       hidden_tab_then_export,
     ),
@@ -1487,5 +1703,6 @@ let tests = (
     quick("leaving a busy conversation", leaving_a_busy_conversation),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ]
-  @ Law.tests,
+  @ Law.tests
+  @ ConversationLaw.tests,
 );

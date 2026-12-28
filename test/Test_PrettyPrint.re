@@ -14,6 +14,8 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: true,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: false,
   project_tables: false,
 };
 
@@ -1273,6 +1275,78 @@ let test_respace = (~name, ~input, ~expected, ()): test_case(_) =>
   );
 
 let respace_tests = [
+  test_case(
+    "Formatting a displayed type leaves no space after its hole",
+    `Quick,
+    () => {
+      let source = "fun x -> if x then (if false then Some(true) else None) else x";
+      let (_, program) =
+        Language.StandaloneProgram.statics_and_elab(AtOnce.exp(source));
+      let text =
+        segmentize(program)
+        |> PrettySegment.prettify(~width=56)
+        |> Printer.of_segment(~holes="?");
+      check(
+        bool,
+        text,
+        true,
+        String.is_substring(text, ~substring="Some(?)"),
+      );
+      check(bool, text, false, String.is_substring(text, ~substring="(? )"));
+    },
+  ),
+  test_case(
+    "Formatting keeps tokens apart across holes and before a dot", `Quick, () =>
+    List.iter(
+      ["( )", "f( )", "[ ]", "{ }", "_ . ()", "1 . x", "r . x"],
+      ~f=text => {
+        let code = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+        List.iter(
+          [
+            seg => PrettySegment.prettify(seg),
+            SpaceNormalize.go(~canonicalize=true),
+          ],
+          ~f=format => {
+            let formatted = Printer.of_segment(~holes="", format(code));
+            let typed =
+              Option.value_exn(Parser.to_segment(formatted, ~root=Exp));
+            Alcotest.check(
+              EditingPrelude.segment,
+              text,
+              Test_Editing.without_secondary(code),
+              Test_Editing.without_secondary(typed),
+            );
+          },
+        );
+      },
+    )
+  ),
+  test_case(
+    "SpaceNormalize repair separates fusing tight junctions",
+    `Quick,
+    () => {
+      let tok = s => Piece.mk_tile(Form.classify_label(Exp, [s]), []);
+      List.iter(
+        [
+          ([tok("1"), tok("."), tok("x")], "1 .x"),
+          ([tok("+"), tok("."), tok("1")], "+ .1"),
+          ([tok("."), tok(".")], ". ."),
+          ([tok("-"), tok(">")], "- >"),
+          ([tok("x"), tok("."), tok("y")], "x.y"),
+        ],
+        ~f=((seg, expected)) =>
+        check(
+          string,
+          expected,
+          expected,
+          Printer.of_segment(
+            ~holes="",
+            SpaceNormalize.go(~canonicalize=false, seg),
+          ),
+        )
+      );
+    },
+  ),
   test_respace(
     ~name="run collapses to one space",
     ~input="1  +   2",

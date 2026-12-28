@@ -53,15 +53,19 @@ let write_times = file => {
   );
 };
 
-/* How to rerun each case that failed in this shard, latest first. */
+/* How to rerun each case that failed, latest first. */
 let reruns = ref([]);
 
 let note_failure = (title, (index, (name, speed, run))) => (
   name,
   speed,
-  () =>
+  () => {
+    QuickAndSlow.here := (title, index);
     try(run()) {
     | Alcotest_engine.V1.Core.Skip as exn => raise(exn)
+    | QuickAndSlow.Missed_aim(command, message) =>
+      reruns := [command, ...reruns^];
+      Alcotest.fail(message);
     /* Any other exception is a failure, whatever its type: note how to rerun
        the case and re-raise it unchanged for Alcotest to report. */
     | exn =>
@@ -71,21 +75,22 @@ let note_failure = (title, (index, (name, speed, run))) => (
             ~getenv=Stdlib.Sys.getenv_opt,
             ~title,
             ~index,
-          ),
+          )
+          ++ (QuickAndSlow.is_quick_run ? " -q" : ""),
           ...reruns^,
         ];
       raise(exn);
-    },
+    };
+  },
 );
 
 let keep_shard = suites =>
   switch (shard) {
-  | None => suites
-  | Some(shard) =>
-    SuiteShard.select(shard, suites)
-    |> List.map(~f=((title, cases)) =>
-         (title, List.map(cases, ~f=note_failure(title)))
-       )
+  | None =>
+    List.map(suites, ~f=((title, cases)) =>
+      (title, List.mapi(cases, ~f=(i, case) => (i, case)))
+    )
+  | Some(shard) => SuiteShard.select(shard, suites)
   };
 
 let name = "HazelTests";
@@ -95,7 +100,12 @@ type t = list((string, list(Alcotest.test_case(unit))));
 let prepare = suites =>
   keep_shard(suites)
   |> List.map(~f=((title, cases)) =>
-       (title, List.map(cases, ~f=note_run(title)))
+       (
+         title,
+         List.map(cases, ~f=case =>
+           note_run(title, note_failure(title, case))
+         ),
+       )
      );
 
 let run = suites => {
@@ -112,11 +122,15 @@ let run = suites => {
       | Some("") => "junit_tests.xml"
       | Some(path) => path
       };
+    /* A complete shard report includes its law counts. */
+    QuickAndSlow.print_reports(QuickAndSlow.reports^);
     Junit.to_file(Junit.make([suite]), report);
     write_times(Stdlib.Filename.remove_extension(report) ++ ".times");
     if (!List.is_empty(reruns^)) {
       Stdlib.print_endline(
-        "\nThe numbers above count this shard's cases only. To rerun a failure:",
+        Option.is_some(shard)
+          ? "\nThe numbers above count this shard's cases only. To rerun a failure:"
+          : "\nTo rerun a failure:",
       );
       List.iter(List.rev(reruns^), ~f=command =>
         Stdlib.print_endline("  " ++ command)

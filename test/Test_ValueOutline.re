@@ -2,7 +2,7 @@ open Alcotest;
 open Haz3lcore;
 open ValueOutline;
 
-let u = ProjectorInfo.utility;
+let u = ProjectorInfo.utility_hidden;
 
 let matches = (re: string, s: string): bool =>
   Str.string_match(Str.regexp(re), s, 0);
@@ -271,7 +271,13 @@ let test_chunk_of_mixed_list = () => {
         shown: [],
       },
       G.tuple_entries([
-        G.labeled("xs", G.list_lit(items)),
+        G.labeled(
+          "xs",
+          G.list_lit(
+            ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+            items,
+          ),
+        ),
         G.labeled("y", G.int(1)),
       ]),
     )
@@ -1012,15 +1018,30 @@ let test_fingerprints = () => {
   let families = () => [
     (
       "lists of units",
-      many(n => E.list_lit(List.init(n, ~f=_ => E.tuple([])))),
+      many(n =>
+        E.list_lit(
+          ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+          List.init(n, ~f=_ => E.tuple([])),
+        )
+      ),
     ),
     (
       "lists of holes",
-      many(n => E.list_lit(List.init(n, ~f=_ => E.empty_hole()))),
+      many(n =>
+        E.list_lit(
+          ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+          List.init(n, ~f=_ => E.empty_hole()),
+        )
+      ),
     ),
     (
       "lists of functions",
-      many(n => E.list_lit(List.init(9, ~f=i => fn(i == 8 ? n : i)))),
+      many(n =>
+        E.list_lit(
+          ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+          List.init(9, ~f=i => fn(i == 8 ? n : i)),
+        )
+      ),
     ),
     (
       "records",
@@ -1033,12 +1054,16 @@ let test_fingerprints = () => {
     ),
     (
       "nested lists",
-      many(n =>
-        E.list_lit([
-          E.list_lit(List.init(n, ~f=E.int)),
-          E.list_lit(List.init(300 - n, ~f=E.int)),
-        ])
-      ),
+      many(n => {
+        let ty = Language.IdTagged.FreshGrammar.Typ.unknown(Internal);
+        E.list_lit(
+          ~ty,
+          [
+            E.list_lit(~ty, List.init(n, ~f=E.int)),
+            E.list_lit(~ty, List.init(300 - n, ~f=E.int)),
+          ],
+        );
+      }),
     ),
   ];
   let prints = () =>
@@ -1205,7 +1230,10 @@ let rec to_exp = (v: value): Language.Exp.t => {
   switch (v) {
   | Leaf(e) => e
   | Group(`List, items) =>
-    list_lit(List.map(items, ~f=((_, v)) => to_exp(v)))
+    list_lit(
+      ~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal),
+      List.map(items, ~f=((_, v)) => to_exp(v)),
+    )
   | Group(`Tuple, items) => tuple_entries(List.map(items, ~f=item))
   | Group(`Ctor(name), items) =>
     ap(
@@ -1493,7 +1521,7 @@ let fits_drawer =
 let test_name_wider_than_drawer = () => {
   let v =
     value(
-      {|type T = + Node(Int, Int) in ^^probe((`two words` = Node(38654, 88110), `two words` = 79332, f1 = 76082))|},
+      {|type T = + Node(Int, Int) in ^^probe((`two words` = Node(38654, 88110), `two more.` = 79332, f1 = 76082))|},
     );
   let o = layout(u, v, ~width=20, ~rows=26, ~folds=no_folds);
   check_lines(
@@ -1504,7 +1532,7 @@ let test_name_wider_than_drawer = () => {
       "    38654,",
       "    88110",
       "  ),",
-      "  `two words` = …,",
+      "  `two more.` = …,",
       "  f1 = 76082",
       ")",
     ],
@@ -2399,7 +2427,10 @@ let gen_any: QCheck.Gen.t(Language.Exp.t) = {
     let parts = (least, part) => list_size(least -- 5, part);
     let apply = (f, arg) => E.ap(Forward, f, arg);
     oneof([
-      map(E.list_lit, parts(0, part)),
+      map(
+        E.list_lit(~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal)),
+        parts(0, part),
+      ),
       map(E.tuple_entries, parts(0, entry(part))),
       map2(apply, callee, part),
       map2(apply, callee, map(E.tuple_entries, parts(0, entry(part)))),
@@ -2583,7 +2614,13 @@ let gen_noted: QCheck.Gen.t(Language.Exp.t) = {
       map2(t => E.ty_alias(TP.var("T"), t), sum, part),
     ]);
   let one = oneof([part, no_argument, in_environment, multi, with_sum]);
-  oneof([one, map(E.list_lit, list_size(1 -- 3, one))]);
+  oneof([
+    one,
+    map(
+      E.list_lit(~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal)),
+      list_size(1 -- 3, one),
+    ),
+  ]);
 };
 
 /* [e] afresh, with ids and notes on its n-th node that notes(n) picks. */

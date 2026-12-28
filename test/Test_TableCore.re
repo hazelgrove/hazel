@@ -275,7 +275,7 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: Some(exp),
-          utility: ProjectorInfo.utility,
+          utility: ProjectorInfo.utility_shown,
         };
         let table =
           TableProj.M.view({
@@ -283,15 +283,8 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
-            view_seg:
-              (
-                ~background as _=?,
-                ~classes as _=?,
-                ~text_only as _=?,
-                ~bare as _=?,
-                _,
-                _,
-              ) => Virtual_dom.Vdom.Node.none,
+            view_typ: ProjectorStubs.view_typ,
+            view_seg: ProjectorStubs.view_seg,
             status: {
               kind: Table,
               sort: Exp,
@@ -332,7 +325,7 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: Some(exp),
-          utility: ProjectorInfo.utility,
+          utility: ProjectorInfo.utility_shown,
         };
         let model = TableProj.M.init(Exp(exp)) |> Option.value_exn;
         /* what is drawn as a label */
@@ -343,6 +336,7 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
+            view_typ: ProjectorStubs.view_typ,
             view_seg:
               (
                 ~background as _=?,
@@ -353,7 +347,8 @@ let tests = (
                 seg,
               ) => {
               if (Language.Sort.equal(sort, Label)) {
-                drawn := drawn^ @ [ProjectorInfo.utility.seg_to_string(seg)];
+                drawn :=
+                  drawn^ @ [ProjectorInfo.utility_shown.seg_to_string(seg)];
               };
               Virtual_dom.Vdom.Node.none;
             },
@@ -412,7 +407,7 @@ let tests = (
         let bare = [G.int(12345), G.tuple([G.int(1), G.int(2)])];
         let parsed = column =>
           switch (parse_exp(column).term) {
-          | ListLit(cells) => (column, cells)
+          | ListLit((cells, _)) => (column, cells)
           | _ => fail("not a list: " ++ column)
           };
         List.iter(
@@ -420,7 +415,7 @@ let tests = (
           ~f=((column, cells)) => {
             let printed =
               List.map(cells, ~f=e =>
-                ProjectorInfo.utility
+                ProjectorInfo.utility_shown
                 |> ProbeUtil.abbreviated_seg_of(
                      _,
                      TableCore.max_column_length,
@@ -430,7 +425,7 @@ let tests = (
               );
             let widths = order =>
               TableCore.column_widths(
-                ProjectorInfo.utility,
+                ProjectorInfo.utility_shown,
                 List.map(order(cells), ~f=e => [e]),
               );
             let widest = [List.fold(printed, ~init=0, ~f=max)];
@@ -456,11 +451,12 @@ let tests = (
             G.tuple_entries([G.labeled(label, G.int(n))]),
             T.prod_entries([T.labeled(label, T.int())]),
           );
+        let unknown_ty = T.unknown(Internal);
         let non_row_first =
-          G.list_lit([
-            G.int(1),
-            ...List.init(200, ~f=n => ascribed_row("x", n)),
-          ]);
+          G.list_lit(
+            ~ty=unknown_ty,
+            [G.int(1), ...List.init(200, ~f=n => ascribed_row("x", n))],
+          );
         let before = Language.IdTagged.built^;
         check(
           bool,
@@ -475,11 +471,14 @@ let tests = (
           Language.IdTagged.built^ - before,
         );
         let mismatched = tail_len =>
-          G.list_lit([
-            ascribed_row("x", 0),
-            ascribed_row("y", 1),
-            ...List.init(tail_len, ~f=n => ascribed_row("x", n + 2)),
-          ]);
+          G.list_lit(
+            ~ty=unknown_ty,
+            [
+              ascribed_row("x", 0),
+              ascribed_row("y", 1),
+              ...List.init(tail_len, ~f=n => ascribed_row("x", n + 2)),
+            ],
+          );
         let built_for = exp => {
           let before = Language.IdTagged.built^;
           check(

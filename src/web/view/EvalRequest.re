@@ -52,13 +52,8 @@ let send = (t, ~pos_of_key, ~dispatch) =>
           answer(key, UpdateResult(ResultFail(Timeout)))
         ),
       ~on_ack=
-        List.iter(~f=((key, stream)) =>
-          answer(
-            key,
-            UpdateStreamingEval(
-              Language.IncrEval.outbox_of_completed(stream),
-            ),
-          )
+        List.iter(~f=((key, _)) =>
+          answer(key, EvalResult.Update.StartStreamingEval)
         ),
       ~on_stream=(key, stream) =>
       answer(key, MergeStreamingEval(stream))
