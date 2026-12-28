@@ -13,14 +13,18 @@ let mk_zipper = (code: string): Zipper.t => {
   };
 };
 
-let mk_statics = (z: Zipper.t): StaticsBase.Map.t =>
-  fst(
+let analyse = (z: Zipper.t) => {
+  let exp = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (map, elab) =
     Statics.mk(
       CoreSettings.on,
       Builtins.ctx_init(Some(Operators.default_mode)),
-      MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
-    ),
-  );
+      exp,
+    );
+  (map, (exp, elab));
+};
+
+let mk_statics = (z: Zipper.t): StaticsBase.Map.t => fst(analyse(z));
 
 let render_zipper = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", z);
@@ -6069,16 +6073,20 @@ let module_member_tests = (
    THE LAW OF RENAMING
    ============================================================ */
 
-/* What a program means: its value, unless it takes too long, its type and its
-   errors. */
-let meaning = (z: Zipper.t): (option(Exp.t), string, list(string)) => {
-  let exp = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  let (info_map, elab) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Operators.default_mode)),
-      exp,
-    );
+/* A pattern replacement refreshes binder ids. Identify an error by
+   the ordinal of its written piece, including syntax inside folds. */
+let error_sites = (z, map) =>
+  Segment.IDs.all(Zipper.zip(z))
+  |> List.filter_mapi(~f=(i, id) =>
+       Statics.Map.lookup(id, map)
+       |> Option.filter(~f=Info.is_error)
+       |> Option.map(~f=info =>
+            (i, List.map(Info.marks_of(info), ~f=Mark.Variants.to_name))
+          )
+     );
+
+/* Evaluate once and record the type and the errors at their written sites. */
+let meaning = (z, (info_map, (exp, elab))) => {
   let value =
     switch (
       Evaluator.evaluate_and_limit(
@@ -6099,47 +6107,52 @@ let meaning = (z: Zipper.t): (option(Exp.t), string, list(string)) => {
     value,
     ty,
     ErrorPrint.all(info_map) |> List.sort(~compare=String.compare),
+    error_sites(z, info_map),
   );
 };
 
 /* The bindings that the assistant can address: each with its id, its path and
    its pattern. The members of a module with an annotation are left out: statics
    gives their patterns another one around them, which cannot be selected. */
-let addressable = (z: Zipper.t) => {
-  let map = mk_statics(z);
-  switch (HighLevelNodeMap.build(z, map)) {
-  | None => []
-  | Some(nodes) =>
-    let syntax = CachedSyntax.init(~root=Exp, z);
-    Id.Map.to_alist(nodes)
-    |> List.filter_map(~f=((id, node: HighLevelNodeMap.node)) => {
-         let path =
-           List.map(~f=HighLevelNodeMap.id_to_name(nodes), node.path)
-           |> String.concat(~sep="/");
-         let rec numbered = k => {
-           let path = path ++ "#" ++ Int.to_string(k);
-           switch (HighLevelNodeMap.path_to_id_opt(nodes, path)) {
-           | Some(id') when Id.equal(id, id') => path
-           | Some(_) => numbered(k + 1)
-           | None => Alcotest.fail("no path to " ++ path)
+let addressable = (z: Zipper.t, map) => {
+  (
+    switch (HighLevelNodeMap.build(z, map)) {
+    | None => []
+    | Some(nodes) =>
+      let syntax = CachedSyntax.init(~root=Exp, z);
+      Id.Map.to_alist(nodes)
+      |> List.filter_map(~f=((id, node: HighLevelNodeMap.node)) => {
+           let path =
+             List.map(~f=HighLevelNodeMap.id_to_name(nodes), node.path)
+             |> String.concat(~sep="/");
+           let rec numbered = k => {
+             let path = path ++ "#" ++ Int.to_string(k);
+             switch (HighLevelNodeMap.path_to_id_opt(nodes, path)) {
+             | Some(id') when Id.equal(id, id') => path
+             | Some(_) => numbered(k + 1)
+             | None => Alcotest.fail("no path to " ++ path)
+             };
            };
-         };
-         let pat = CompositionGo.Local.Utils.get_inner_term_id(Pat, node);
-         CompositionGo.Local.segment_of_term(z, Some(pat), syntax)
-         |> Option.map(~f=segment =>
-              (
-                id,
-                numbered(1),
-                Printer.of_segment(~holes="?", segment),
-                Statics.Map.lookup(pat, map)
-                |> Option.value_map(
-                     ~default=[],
-                     ~f=GeneralTreeUtils.binders_of(~params=true),
-                   ),
-              )
-            );
-       });
-  };
+           let pat = CompositionGo.Local.Utils.get_inner_term_id(Pat, node);
+           CompositionGo.Local.segment_of_term(z, Some(pat), syntax)
+           |> Option.map(~f=segment =>
+                (
+                  id,
+                  numbered(1),
+                  Printer.of_segment(~holes="?", segment),
+                  Statics.Map.lookup(pat, map)
+                  |> Option.value_map(
+                       ~default=[],
+                       ~f=GeneralTreeUtils.binders_of(~params=true),
+                     ),
+                )
+              );
+         });
+    }
+  )
+  |> List.sort(~compare=((_, a, _, _), (_, b, _, _)) =>
+       String.compare(a, b)
+     );
 };
 
 let replace_word = (~old: string, ~by: string): (string => string) =>
@@ -6231,27 +6244,181 @@ let names_bound = (pattern: string): list(string) =>
     };
   };
 
-/* A name that the program does not have is refused only for a module's member,
-   if the module has two of its name or the name is a label, for a pattern that
-   takes a label by its name, and for a module with an annotation. */
-let is_expected_refusal = (~pattern: string, message: string): bool =>
-  List.exists(
-    [
-      "a label on a value of unknown type",
-      "the module has another member",
-      "a parameter would match a different label",
-      ...String.mem(pattern, '{')
-           ? [
-             "types of this module are used",
-             /* The first module of a program cannot be given a signature. */
-             "Cant_derive_local_AST_information",
-           ]
-           : [],
-    ],
-    ~f=contains_str(~needle=_, message),
+/* Reconstruct the proposed spelling independently of whether it was
+   accepted. Use the pre-edit binding links even for a name already used
+   elsewhere. Test_Rename supplies a separate lexical oracle for the links. */
+let proposed = (~before, ~site, ~old, ~by, z) => {
+  let ids = Statics.Map.ids_referencing_binding(before, site);
+  GeneralTreeUtils.map_tiles(
+    t =>
+      Id.Set.mem(ids, t.id) && Tile.has_label(t, [old])
+        ? Some({
+            ...t,
+            form: Tok(by),
+          })
+        : None,
+    z,
+  );
+};
+
+/* Look for the actual written module member. A local function
+   parameter must never count as one. */
+let in_module = (before, site, check) => {
+  let ids = Statics.Map.ids_referencing_binding(before, site);
+  let members = (item: Mod.t) =>
+    switch (item.term) {
+    | ModType(tp, _) =>
+      TPat.alias_head(tp)
+      |> Option.value_map(~default=[], ~f=((x, head, _)) =>
+           [(true, TPat.rep_id(head), TyVar.written(x))]
+         )
+    | _ =>
+      Option.value_map(Mod.binder(item), ~default=[], ~f=p =>
+        Pat.bindings(p)
+        |> List.map(~f=(b: Binding.t) => (false, b.id, b.name))
+      )
+    };
+  Id.Map.exists(before, ~f=(info: Info.t) =>
+    switch (info) {
+    | InfoExp({ user_term: { term: Module(items), _ }, _ }) =>
+      let body = List.concat_map(items, ~f=members);
+      let (own, others) =
+        List.partition_tf(body, ~f=((_, id, _)) => Id.Set.mem(ids, id));
+      List.exists(own, ~f=((sort, _, _)) => check(sort, others));
+    | _ => false
+    }
+  );
+};
+
+/* A sibling has to be both a different declaration and in the same
+   namespace. */
+let sibling = (before, site, name) =>
+  in_module(before, site, (sort, others) =>
+    List.exists(others, ~f=((other, _, x)) =>
+      Bool.equal(sort, other) && String.equal(x, name)
+    )
   );
 
-let arb_rename =
+/* A possible indirect read in this generator is a dot or a pattern
+   checked against an unknown carrier. A known tuple label is no witness. */
+let hidden_label = (before, old, by) => {
+  let matches = x => String.equal(x, old) || String.equal(x, by);
+  Id.Map.exists(before, ~f=(info: Info.t) =>
+    switch (info) {
+    | InfoLabel({ user_term: { term: Label(x), _ }, _ })
+        when
+          matches(x)
+          && Option.is_none(Statics.Map.binding_site_of(before, info)) =>
+      List.exists(Info.ancestors_of(info), ~f=id =>
+        switch (Statics.Map.lookup(id, before)) {
+        | Some(InfoExp({ user_term: { term: Dot(e, label), _ }, _ }))
+            when Id.equal(Label.rep_id(label), Info.id_of(info)) =>
+          Option.exists(Statics.Map.lookup_exp(Exp.rep_id(e), before), ~f=i =>
+            Typ.is_unknown(Typ.weak_head_normalize(i.typ_ctx, i.syn_ty))
+          )
+        | Some(InfoPat({ user_term: { term: Tuple(_), _ }, ana, ctx, _ })) =>
+          Typ.is_unknown(Typ.weak_head_normalize(ctx, ana))
+        | _ => false
+        }
+      )
+    | _ => false
+    }
+  );
+};
+
+/* Count a capture only when applying the requested spelling really
+   sends a surviving written use to a different binding. */
+let changed_uses = (~written, before, after, site) => {
+  let original = Statics.Map.ids_referencing_binding(before, site);
+  let later = Statics.Map.ids_referencing_binding(after, site);
+  List.filter_map(written, ~f=id =>
+    Id.Set.mem(original, id) && !Id.Set.mem(later, id)
+      ? Id.Map.find(after, id)
+        |> Option.map(~f=Statics.Map.binding_site_of(after))
+      : None
+  );
+};
+
+let new_error = (~mark=_ => true, before, after) =>
+  Id.Map.existsi(after, ~f=(~key, ~data) =>
+    Info.is_error(data)
+    && !Option.exists(Id.Map.find(before, key), ~f=Info.is_error)
+    && List.exists(Info.marks_of(data), ~f=mark)
+  );
+
+/* Check the cause as well as the words. Internal failures never
+   explain a refused rename. */
+let justified =
+    (~command, ~before, ~site, ~old, ~by, proposal, error: Action.Failure.t) => {
+  let after = lazy(mk_statics(proposal));
+  let written = Segment.IDs.all(Zipper.zip(proposal));
+  let lost = lazy(changed_uses(~written, before, Lazy.force(after), site));
+  let captured = () => List.exists(Lazy.force(lost), ~f=Option.is_some);
+  let missing = () => List.exists(Lazy.force(lost), ~f=Option.is_none);
+  let gained =
+    lazy(
+      !
+        List.is_empty(
+          changed_uses(~written, Lazy.force(after), before, site),
+        )
+    );
+  let cause = msg => {
+    let says = why =>
+      String.equal(
+        msg,
+        Printf.sprintf("Not renaming \"%s\" to \"%s\": %s", old, by, why),
+      );
+    let other = name =>
+      says(Printf.sprintf("the module has another member \"%s\".", name))
+      && sibling(before, site, name);
+    other(old)
+    || other(by)
+    || says(Printf.sprintf("the module would gain a member \"%s\".", by))
+    && sibling(before, site, old)
+    || says("a label on a value of unknown type may refer to this member.")
+    && in_module(before, site, (is_type, _) => !is_type)
+    && hidden_label(before, old, by)
+    || says(Printf.sprintf("a use would refer to another \"%s\".", by))
+    && captured()
+    || says("a use of it would no longer be in its scope.")
+    && missing()
+    && !captured()
+    || says(
+         Printf.sprintf(
+           "a use of \"%s\" would refer to this definition instead.",
+           by,
+         ),
+       )
+    && Lazy.force(gained);
+  };
+  switch (error) {
+  | CantRename(msg) when command =>
+    cause(msg)
+    || String.equal(msg, "Renaming this definition would cause an error.")
+    && List.is_empty(Lazy.force(lost))
+    && !Lazy.force(gained)
+    && new_error(before, Lazy.force(after))
+  | Composition_action_failure(msg) when !command =>
+    cause(msg)
+    || String.is_prefix(
+         msg,
+         ~prefix=
+           "Not applying the action you requested as it would have the following static error(s):",
+       )
+    && String.is_substring(msg, ~substring="Duplicate variable")
+    && new_error(
+         ~mark=
+           fun
+           | Mark.DuplicateVar(x, _) => String.equal(x, by)
+           | _ => false,
+         before,
+         Lazy.force(after),
+       )
+  | _ => false
+  };
+};
+
+let arb_rename = (~quick) =>
   QCheck.make(
     ~print=
       ((code, (binder, name))) =>
@@ -6265,7 +6432,7 @@ let arb_rename =
         ),
     QCheck.Gen.(
       pair(
-        QCheck_Util.gen_shadowing,
+        QCheck_Util.gen_shadowing(~quick),
         pair(
           int_range(0, 1000),
           option(
@@ -6280,12 +6447,8 @@ let arb_rename =
     ),
   );
 
-/* Renaming a binding to a fresh name gives it that name and keeps what the
-   program means, up to the name, and renaming it back gives the program again.
-   Renaming it to a name that may be taken keeps the meaning too, or is refused;
-   it is not refused without a reason if the program does not have the name. */
-/* Compare the actual zipper pieces in order. Ancestors of a changed
-   piece have new children; every unchanged tile must stay physically shared. */
+/* Ancestors of a changed piece have new children. Every unchanged
+   tile must stay physically shared. */
 let same_tiles = (z, z') => {
   let tiles = z => {
     let seen = ref([]);
@@ -6309,8 +6472,7 @@ let same_tiles = (z, z') => {
 
 /* Written declarations in syntax order, including signature declarations,
    constructors and binders with no assistant path. */
-let command_binders = z => {
-  let map = mk_statics(z);
+let command_binders = (z, map) => {
   let found = ref([]);
   let _ =
     GeneralTreeUtils.map_tiles(
@@ -6332,167 +6494,230 @@ let command_binders = z => {
   found^;
 };
 
-let rename_keeps_meaning = command =>
+/* A command can address any declaration. The assistant needs a
+   writable path and a name in the pattern at that path. */
+let targets = (~command, z, map) =>
+  command
+    ? command_binders(z, map)
+    : List.concat_map(
+        addressable(z, map), ~f=((id, path, pattern, bindings)) =>
+        List.filter_map(names_bound(pattern), ~f=x =>
+          List.find(bindings, ~f=(b: Binding.t) => String.equal(b.name, x))
+          |> Option.map(~f=(b: Binding.t) => (id, path, pattern, x, b.id))
+        )
+      );
+
+let destination = (code, old, name) => {
+  let fresh =
+    is_capital(old)
+      ? "Fresh" : String.is_prefix(old, ~prefix="$") ? "$fresh" : "fresh";
+  let by =
+    switch (name) {
+    /* A type is not named like a module: the statics of modules takes
+       `M.T` for the type M's if there is one outside. */
+    | Some((_, typ, _)) when List.mem(["T", "U"], old, ~equal=String.equal) => typ
+    | Some((_, _, m)) when is_capital(old) => m
+    | Some((name, _, _)) when String.equal(fresh, "fresh") => name
+    | Some(_)
+    | None => fresh
+    };
+
+  (by, String.equal(code, replace_word(~old=by, ~by=fresh ++ "'", code)));
+};
+
+/* The new text spells the original binding links. F2 also keeps
+   each tile id and physically shares unchanged tiles. */
+let exact_edit = (~command, ~fail, z, proposal, after) => {
+  let expected = render_zipper(proposal);
+  let actual = render_zipper(after);
+  (String.equal(expected, actual) || fail("spelling", expected, actual))
+  && (
+    !command
+    || same_tiles(z, after)
+    && Segment.same_pieces(Zipper.zip(proposal), Zipper.zip(after))
+    || fail("identity", render_zipper(z), actual)
+  );
+};
+
+/* An accepted pattern edit changes the chosen name and just that name. */
+let exact_pattern = (~fail, ~old, ~by, pattern, result) =>
+  List.equal(
+    String.equal,
+    List.map(names_bound(pattern), ~f=x => String.equal(x, old) ? by : x),
+    names_bound(result),
+  )
+  || fail("binding", pattern, result);
+
+/* Compare the two evaluations, accounting for a member name that
+   appears in a value. Running out of steps on both sides is a failure. */
+let same_value = (~fail, ~old, ~by, ~fresh, value, next) =>
+  switch (value, next) {
+  | (Some(value), Some(next)) =>
+    let value = fresh ? value : rename_in_value(~old, ~by, value);
+    let next =
+      fresh
+        ? rename_in_value(~old=by, ~by=old, next)
+        : rename_in_value(~old, ~by, next);
+    Equality.semantic.exp(value, next)
+    || fail(
+         "value",
+         QCheck_Util.show_core_exp(value),
+         QCheck_Util.show_core_exp(next),
+       );
+  | (None, None) => fail("value", "step limit", "step limit")
+  | (None, Some(_)) => fail("value", "step limit", "ended")
+  | (Some(_), None) => fail("value", "ended", "step limit")
+  };
+
+/* Compare the types and every diagnostic site and kind. A fresh
+   spelling must also preserve each message. Reusing a spelling can
+   hide an alias, so a message can then display Int instead of M.T. */
+let same_meaning = (~fail, ~old, ~by, ~fresh, initial, result) => {
+  let (value, ty, errors, sites) = initial;
+  let (next, ty', errors', sites') = result;
+  let back = replace_word(~old=by, ~by=old);
+  let forward = replace_word(~old, ~by);
+  let lines = String.concat(~sep="\n");
+  same_value(~fail, ~old, ~by, ~fresh, value, next)
+  && (
+    String.equal(
+      fresh ? ty : forward(ty),
+      fresh ? back(ty') : forward(ty'),
+    )
+    || fail("type", ty, ty')
+  )
+  && (
+    List.length(errors) == List.length(errors')
+    && Poly.equal(sites, sites')
+    || fail("error sites", lines(errors), lines(errors'))
+  )
+  && (
+    !fresh
+    || List.equal(
+         String.equal,
+         errors,
+         List.map(errors', ~f=back) |> List.sort(~compare=String.compare),
+       )
+    || fail("diagnostic text", lines(errors), lines(errors'))
+  );
+};
+
+let new_pattern = (~command, id, z, map) =>
+  if (command) {
+    let (_, _, x, _, _) =
+      List.find_exn(command_binders(z, map), ~f=((i, _, _, _, _)) =>
+        Id.equal(i, id)
+      );
+    (x, x);
+  } else {
+    let (_, path, pattern, _) =
+      List.find_exn(addressable(z, map), ~f=((i, _, _, _)) =>
+        Id.equal(id, i)
+      );
+    (path, pattern);
+  };
+
+/* Taking any accepted edit back must be allowed and restore the
+   program, even if the first new name was already used elsewhere. */
+let reversible = (~fail, ~edit, ~old, z, after, path, pattern) =>
+  switch (edit(after, path, old, pattern)) {
+  | Ok(back) =>
+    String.equal(render_zipper(z), render_zipper(back))
+    || fail("inverse", render_zipper(z), render_zipper(back))
+  | Error(e) =>
+    fail("back refused", render_zipper(after), Action.Failure.show(e))
+  };
+
+let rename_keeps_meaning = command => {
+  let changed = QuickAndSlow.aim(~minimum=1, "changed names");
+  let same_name = QuickAndSlow.aim("same name");
+  let refused = QuickAndSlow.aim("refusals with evidence");
+  let inverse = QuickAndSlow.aim(~minimum=1, "inverses checked");
+  let unused = QuickAndSlow.aim(~minimum=1, "unused names accepted");
+
+  let check = ((code, (binder, name))) => {
+    let z = Zipper.unzip(AgentToolResult.segment_of_text(code));
+    let original = analyse(z);
+    let before = fst(original);
+    let choices = targets(~command, z, before);
+    if (List.is_empty(choices)) {
+      QCheck.Test.fail_report("no addressable binder in " ++ code);
+    };
+    let (id, path, pattern, old, site) =
+      List.nth_exn(choices, binder mod List.length(choices));
+    let (by, fresh) = destination(code, old, name);
+    let fail = (what, before, after) =>
+      QCheck.Test.fail_reportf(
+        "%s to %s at %s: %s\nbefore: %s\nafter:  %s",
+        old,
+        by,
+        path,
+        what,
+        before,
+        after,
+      );
+
+    let edit = (z, path, by, pattern) =>
+      command
+        ? Test_Editing.perform_one(Rename(Some(site), by), z)
+        : run_agent_action_on(z, Update(Pattern, path, pattern));
+    let proposal = proposed(~before, ~site, ~old, ~by, z);
+    switch (edit(z, path, by, replace_word(~old, ~by, pattern))) {
+    | Error(e) =>
+      if (!justified(~command, ~before, ~site, ~old, ~by, proposal, e)) {
+        fail(
+          "unjustified refusal",
+          render_zipper(z),
+          Action.Failure.show(e),
+        );
+      };
+      QuickAndSlow.reach(refused);
+      true;
+    | Ok(after) =>
+      let final = analyse(after);
+      let (path', pattern') = new_pattern(~command, id, after, fst(final));
+      let holds =
+        exact_edit(~command, ~fail, z, proposal, after)
+        && exact_pattern(~fail, ~old, ~by, pattern, pattern')
+        && same_meaning(
+             ~fail,
+             ~old,
+             ~by,
+             ~fresh,
+             meaning(z, original),
+             meaning(after, final),
+           )
+        && (
+          !fresh
+          || String.equal(
+               render_zipper(z),
+               replace_word(~old=by, ~by=old, render_zipper(after)),
+             )
+          || fail("fresh spelling", render_zipper(z), render_zipper(after))
+        )
+        && reversible(~fail, ~edit, ~old, z, after, path', pattern);
+      QuickAndSlow.reach(String.equal(old, by) ? same_name : changed);
+      if (fresh) {
+        QuickAndSlow.reach(unused);
+      };
+      QuickAndSlow.reach(inverse);
+      holds;
+    };
+  };
+
+  /* Each proposed rename must be justified by the old and proposed
+     programs or preserve spelling, meaning and the inverse edit. */
   QuickAndSlow.law(
+    ~aims=[changed, same_name, refused, inverse, unused],
     ~quick=1,
     ~count=100,
+    ~slow_cases=arb_rename(~quick=false),
     (command ? "Rename definition" : "update_pattern")
     ++ " preserves value, type and errors",
-    arb_rename,
-    ((code, (binder, name))) => {
-      let z = Zipper.unzip(AgentToolResult.segment_of_text(code));
-      let candidates =
-        command
-          ? command_binders(z)
-          : List.concat_map(
-              addressable(z), ~f=((id, path, pattern, bindings)) =>
-              List.filter_map(names_bound(pattern), ~f=x =>
-                List.find(bindings, ~f=(b: Binding.t) =>
-                  String.equal(b.name, x)
-                )
-                |> Option.map(~f=(b: Binding.t) =>
-                     (id, path, pattern, x, b.id)
-                   )
-              )
-            );
-      switch (candidates) {
-      | [] => QCheck.assume_fail()
-      | candidates =>
-        let (id, path, pattern, old, site) =
-          List.nth_exn(candidates, binder mod List.length(candidates));
-        let fresh =
-          is_capital(old)
-            ? "Fresh"
-            : String.is_prefix(old, ~prefix="$") ? "$fresh" : "fresh";
-        let by =
-          switch (name) {
-          /* A type is not named like a module: the statics of modules takes
-             `M.T` for the type M's if there is one outside. */
-          | Some((_, typ, _))
-              when List.mem(["T", "U"], old, ~equal=String.equal) => typ
-          | Some((_, _, m)) when is_capital(old) => m
-          | Some((name, _, _)) when String.equal(fresh, "fresh") => name
-          | Some(_)
-          | None => fresh
-          };
-        let is_unused =
-          String.equal(code, replace_word(~old=by, ~by=fresh ++ "'", code));
-        let is_fresh = String.equal(by, fresh);
-        let up_to_name = is_fresh ? replace_word(~old=fresh, ~by=old) : Fn.id;
-        let fail = (what, before, after) =>
-          QCheck.Test.fail_reportf(
-            "%s to %s at %s: %s\nbefore: %s\nafter:  %s",
-            old,
-            by,
-            path,
-            what,
-            before,
-            after,
-          );
-        let lines = String.concat(~sep="\n");
-        let same = (what, before, after) =>
-          String.equal(before, up_to_name(after))
-          || fail(what, before, after);
-        let edit = (z, path, by, pattern) =>
-          command
-            ? Test_Editing.perform_one(Rename(Some(site), by), z)
-            : run_agent_action_on(z, Update(Pattern, path, pattern));
-        switch (edit(z, path, by, replace_word(~old, ~by, pattern))) {
-        | Error(e) =>
-          let e = Action.Failure.show(e);
-          !is_unused
-          || is_expected_refusal(~pattern, e)
-          || fail("refused", render_zipper(z), e);
-        | Ok(z') =>
-          let (value, ty, errors) = meaning(z);
-          let (value', ty', errors') = meaning(z');
-          let text = render_zipper(z');
-          /* It is this binding that was renamed, and not nothing. */
-          let (_, path', pattern', _) =
-            command
-              ? {
-                let (_, _, x, _, _) =
-                  List.find_exn(command_binders(z'), ~f=((i, _, _, _, _)) =>
-                    Id.equal(id, i)
-                  );
-                (id, x, x, []);
-              }
-              : List.find_exn(addressable(z'), ~f=((id', _, _, _)) =>
-                  Id.equal(id, id')
-                );
-          (
-            !command
-            || same_tiles(z, z')
-            || fail("identity", render_zipper(z), text)
-          )
-          && (
-            List.equal(
-              String.equal,
-              List.map(names_bound(pattern), ~f=x =>
-                String.equal(x, old) ? by : x
-              ),
-              names_bound(pattern'),
-            )
-            || fail("name", pattern, pattern')
-          )
-          && (
-            switch (value, value') {
-            | (Some(value), Some(value')) =>
-              /* The value shows the names of a module's members. If others
-                 have the new name, both names are taken for one. */
-              let value' =
-                is_fresh
-                  ? rename_in_value(~old=fresh, ~by=old, value')
-                  : rename_in_value(~old, ~by, value');
-              let value =
-                is_fresh ? value : rename_in_value(~old, ~by, value);
-              Equality.semantic.exp(value, value')
-              || fail(
-                   "value",
-                   QCheck_Util.show_core_exp(value),
-                   QCheck_Util.show_core_exp(value'),
-                 );
-            | (None, None) => true
-            | (Some(_), None)
-            | (None, Some(_)) => fail("value", "", "only one ends in time")
-            }
-          )
-          && same(
-               "type",
-               is_fresh ? ty : replace_word(~old, ~by, ty),
-               is_fresh ? ty' : replace_word(~old, ~by, ty'),
-             )
-          /* An error may name the variable, which a name that others have
-             too does not allow to undo. */
-          && (
-            is_fresh
-              ? same(
-                  "errors",
-                  lines(errors),
-                  List.map(errors', ~f=up_to_name)
-                  |> List.sort(~compare=String.compare)
-                  |> lines,
-                )
-              : List.length(errors) == List.length(errors')
-                || fail("errors", lines(errors), lines(errors'))
-          )
-          && (
-            !is_fresh
-            || same("text", render_zipper(z), text)
-            && (
-              switch (edit(z', path', old, pattern)) {
-              | Ok(back) =>
-                String.equal(render_zipper(z), render_zipper(back))
-                || fail("back", render_zipper(z), render_zipper(back))
-              | Error(e) =>
-                fail("back refused", text, Action.Failure.show(e))
-              }
-            )
-          );
-        };
-      };
-    },
+    arb_rename(~quick=true),
+    check,
   );
+};
 
 let rename_law_tests = (
   "AgentTools.RenameLaw",

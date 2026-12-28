@@ -699,6 +699,23 @@ let typ_is_constructor_expected = t =>
     false
   };
 
+let rec pre_labeled_info = (info: t): t =>
+  switch (info) {
+  | InfoExp({
+      label_inference:
+        Some(SingletonLabelInference({ pre_labeled_info: pli, _ })),
+      _,
+    }) =>
+    pre_labeled_info(InfoExp(pli))
+  | InfoPat({
+      label_inference:
+        Some(SingletonLabelInference({ pre_labeled_info: pli, _ })),
+      _,
+    }) =>
+    pre_labeled_info(InfoPat(pli))
+  | _ => info
+  };
+
 /* If the info represents some kind of name binding which
    exists in the context, return the id where the binding occurs.
 
@@ -723,7 +740,9 @@ let get_binding_site = (info: t): option(Id.t) => {
         Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
       }
     };
-  switch (info) {
+  /* A name lifted into a tuple is resolved at the field type.
+     The inferred tuple has no name of its own. */
+  switch (pre_labeled_info(info)) {
   /* Filter metavariables are not lexical uses. */
   | InfoExp({
       user_term: { term: Var(("$e" | "$v") as name), _ },
@@ -789,20 +808,3 @@ let get_binding_site = (info: t): option(Id.t) => {
   | Secondary(_) => None
   };
 };
-
-let rec pre_labeled_info = (info: t): t =>
-  switch (info) {
-  | InfoExp({
-      label_inference:
-        Some(SingletonLabelInference({ pre_labeled_info: pli, _ })),
-      _,
-    }) =>
-    pre_labeled_info(InfoExp(pli))
-  | InfoPat({
-      label_inference:
-        Some(SingletonLabelInference({ pre_labeled_info: pli, _ })),
-      _,
-    }) =>
-    pre_labeled_info(InfoPat(pli))
-  | _ => info
-  };

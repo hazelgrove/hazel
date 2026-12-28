@@ -73,7 +73,7 @@ let selection_ends = () => {
 
 /* Construct uses before and after the second binder. Local binders,
    labels and member names stay literal while we vary the two names. */
-let scoped_text = (~inner, ~at_use, ~outer_read, contexts, x, y) => {
+let scoped_text = (~inner, ~at_use, ~outer_read, ~unfinished, contexts, x, y) => {
   let mark = (here, name) => here ? "¦" ++ name : name;
   let context =
     fun
@@ -85,10 +85,11 @@ let scoped_text = (~inner, ~at_use, ~outer_read, contexts, x, y) => {
     | _ => "(let y = 0 in y)";
 
   Printf.sprintf(
-    "let %s = 1 in let k = %s in let %s = 2 in %s",
+    "let %s = 1 in let k = %s in let %s = 2 in %s%s",
     mark(!inner && !at_use, x),
     mark(!inner && at_use, x),
     mark(inner && !at_use, y),
+    unfinished ? "(" : "",
     String.concat(
       ~sep=" + ",
       [mark(inner && at_use, y)]
@@ -102,21 +103,24 @@ let scoped_text = (~inner, ~at_use, ~outer_read, contexts, x, y) => {
    same name is safe exactly when the later body never reads the first. */
 let scoped_rename = {
   let allowed = QuickAndSlow.aim(~minimum=1, "required renames");
+  let missing = QuickAndSlow.aim(~minimum=1, "missing closers");
   let blocked = QuickAndSlow.aim(~minimum=1, "required capture refusals");
   QuickAndSlow.law(
     ~quick=1,
     ~count=160,
-    ~aims=[allowed, blocked],
+    ~aims=[allowed, blocked, missing],
     "only a use across the second binder prevents shadowing",
     QCheck.(
-      pair(int_bound(15), list_size(Gen.int_range(0, 4), int_bound(5)))
+      pair(int_bound(31), list_size(Gen.int_range(0, 4), int_bound(5)))
     ),
     ((bits, contexts)) => {
       let inner = bits land 1 == 0;
       let outer_read = bits land 2 != 0;
       let at_use = bits land 4 != 0;
       let fresh = bits land 8 != 0;
-      let code = scoped_text(~inner, ~at_use, ~outer_read, contexts);
+      let unfinished = bits land 16 != 0;
+      let code =
+        scoped_text(~inner, ~at_use, ~outer_read, ~unfinished, contexts);
       let src = code("x", "y");
       let by = fresh ? "z" : inner ? "x" : "y";
       let expected =
@@ -133,7 +137,24 @@ let scoped_rename = {
           QuickAndSlow.reach(allowed);
           Ok(inner ? code("x", by) : code(by, "y"));
         };
-      check(result, src, expected, rename(src, by));
+      let z = Test_Editing.parse_with_caret(src);
+      check(string, "source", src, Test_Editing.printer(z));
+      if (unfinished) {
+        check(
+          bool,
+          "missing closer",
+          false,
+          List.is_empty(Segment.incomplete_tiles_incr(Zipper.zip(z))),
+        );
+        QuickAndSlow.reach(missing);
+      };
+      check(
+        result,
+        src,
+        expected,
+        Test_Editing.perform_one(Rename(None, by), z)
+        |> Result.map(~f=Test_Editing.printer),
+      );
       true;
     },
   );
@@ -646,6 +667,25 @@ let tests = (
       "type T = +N in module N = {} in (¦N : (a=Int))",
       "M",
       "type T = +N in module M = {} in (¦M : (a=Int))",
+    ),
+    renames(
+      ~name="nested singletons preserve a capitalized variable",
+      "type T = +N in module ¦N = {} in let (a=(a=q)) = N in q",
+      "M",
+      "type T = +N in module ¦M = {} in let (a=(a=q)) = M in q",
+    ),
+    renames(
+      ~name=
+        "two inferred labels still select the older constructor required by T",
+      "type T = +¦N in type S = +N in (N : (a=(b=T)))",
+      "M",
+      "type T = +¦M in type S = +N in (M : (a=(b=T)))",
+    ),
+    renames(
+      ~name="a newer constructor does not own the inherited type T",
+      "type T = +N in type S = +¦N in (N : (a=(b=T)))",
+      "M",
+      "type T = +N in type S = +¦M in (N : (a=(b=T)))",
     ),
   ]
   @ scoped_rename,

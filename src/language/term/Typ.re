@@ -3794,11 +3794,15 @@ let recursive_def = (tpat: TPat.t, def: t): alias_def =>
    start, and other types after some [steps], as most are small, and gone
    through in less than it takes to keep anything.
 
-   Two applications of one name are two objects, though what they are applied to
-   is written alike: `type P2(a) = (P1(a), P1(a))`. So what one gives is found
-   again by the normal form of its function, which is one object, and by how
-   that of its argument is written ([applied]). Else each name in such a chain
-   would write the one before it out twice.
+   In a type function body such as `type P2(a) = (P1(a), P1(a))`,
+   both applications will receive the same argument for the parameter.
+   Share their expansion by how the argument is written ([applied]).
+   Otherwise each name in such a chain doubles the previous one.
+
+   Outside these applications, distinct arguments have their own source
+   ids. In `T(Int) -> T(Int)`, where T is the identity, each Int must
+   keep its own id. Whether to share cannot depend on how many [steps]
+   happened to precede this type.
 
    VALID in one ctx, for one [expand]. A binder on the way adds an abstract
    variable to ctx, which changes nothing for a type without its name. Where it
@@ -3813,6 +3817,7 @@ type normal_forms = {
   steps: ref(int),
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
+  parameters: list(TyVar.t),
   applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list(applied))),
   /* A normal form with each list of names it was given, so that this is one
      object too.
@@ -3838,6 +3843,7 @@ let new_normal_forms = (~all_names=true, ()): normal_forms => {
   steps: ref(0),
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
+  parameters: [],
   applied: ObjectTable.create(),
   named: ObjectTable.create(),
   cuts: ref(0),
@@ -4592,12 +4598,22 @@ and normalize_term =
   let normalize = normalize_with(~apply);
   let shared = forms.all_names ? Some(forms) : None;
   /* The body of a binder [tp]. */
-  let under = (ctx, tp, body) => {
+  let under = (~function_body=false, ctx, tp, body) => {
     let (ctx', tp', body) = under_binder(ctx, tp, body);
+    let names = TPat.tyvars_of(tp');
+    /* The same object outside the function can mention a name
+       that is a parameter only here. Give it its own table here. */
     let forms =
-      switch (List.filter(TPat.tyvars_of(tp'), ~f=is_bound(ctx))) {
-      | [] => forms
-      | names => under_names(names, forms)
+      if (function_body) {
+        {
+          ...under_names(names, forms),
+          parameters: names @ forms.parameters,
+        };
+      } else {
+        switch (List.filter(names, ~f=is_bound(ctx))) {
+        | [] => forms
+        | shadowed => under_names(shadowed, forms)
+        };
       };
     (tp', normalize_naming(~forms, ~apply, ctx', body));
   };
@@ -4665,10 +4681,14 @@ and normalize_term =
     let given =
       if (!apply) {
         None;
-      } else if (forms.steps^ < steps_to_keep) {
-        give();
-      } else {
+      } else if (!List.is_empty(forms.parameters)
+                 && List.exists(
+                      mentioned_vars(t2),
+                      ~f=List.mem(forms.parameters, ~equal=TyVar.equal),
+                    )) {
         applied_once(~forms, t1, t2, give);
+      } else {
+        give();
       };
     switch (given) {
     | Some(normal) => named(normal)
@@ -4724,7 +4744,7 @@ and normalize_term =
     let (tpat, ty) = under(ctx, tpat, ty);
     Poly(tpat, ty) |> rewrap;
   | TypAbs(tpat, ty) =>
-    let (tpat, ty) = under(ctx, tpat, ty);
+    let (tpat, ty) = under(~function_body=true, ctx, tpat, ty);
     TypAbs(tpat, ty) |> rewrap;
   | ProofOf(_) => ty // Todo: should we normalize this?
   | Sig(s) =>
