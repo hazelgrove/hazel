@@ -21,6 +21,7 @@ type entry = {
   children: list(entry),
   /* The brace of the module literal, when this row has one. */
   body: option(Id.t),
+  fixed: bool,
   owned: list(Id.t),
 };
 type t = list(entry);
@@ -306,6 +307,7 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
         label,
         cls,
         body,
+        fixed: Poly.equal(kind, Result),
         children: inside.rows,
         owned: inside.outside,
       };
@@ -431,9 +433,23 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
       let destination = p =>
         !Segment.skip_secondary_and_grout(p)
         && List.mem(block.outside, Piece.id(p), ~equal=Id.equal);
-      let wrap = d =>
+      let wrap = ((kind, _, _) as d) =>
         switch (List.find(pieces, ~f=destination)) {
         | Some(p) => row(Piece.id(p), d, block)
+        | None when Poly.equal(kind, Result) =>
+          switch (block.rows) {
+          | [only] => {
+              ...block,
+              rows: [
+                {
+                  ...only,
+                  fixed: true,
+                },
+              ],
+            }
+          | []
+          | [_, _, ..._] => block
+          }
         | None => block
         };
       Option.value_map(ending, ~default=block, ~f=wrap);

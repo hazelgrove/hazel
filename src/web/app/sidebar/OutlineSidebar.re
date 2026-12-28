@@ -121,7 +121,7 @@ let row =
       current ? OutlineFollow.reveal : Attr.empty,
       Option.is_some(entry.body)
         ? Attr.create("data-module", "true") : Attr.empty,
-      Poly.equal(entry.kind, Result)
+      entry.fixed
         ? Attr.create("data-result", "true")
         : Attr.create("draggable", "true"),
       OutlineEdit.click(actions, id, ~jump),
@@ -144,8 +144,7 @@ let row =
       action(Cell, "Open " ++ entry.label ++ " as cell", {js|⊞|js}, () =>
         open_cell(id)
       ),
-      Poly.equal(entry.kind, Result)
-        ? Node.none : OutlineEdit.button(actions, id),
+      entry.fixed ? Node.none : OutlineEdit.button(actions, id),
     ],
   );
 };
@@ -202,6 +201,7 @@ let same_title = (a: entry, b: entry) =>
   && Poly.equal(a.kind, b.kind)
   && Option.equal(Language.Cls.equal, a.cls, b.cls)
   && Option.equal(Id.equal, a.body, b.body)
+  && Bool.equal(a.fixed, b.fixed)
   && String.equal(a.label, b.label);
 let rec same_rows = (xs, ys) =>
   phys_equal(xs, ys)

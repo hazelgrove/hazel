@@ -1673,10 +1673,76 @@ let seq_in_tuple = () => {
   check(bool, "Mod", true, check_errors(~root=Mod, e));
 };
 
+let tail_test = () => {
+  /* A bare test in result position keeps its Test kind, but behaves as
+     the fixed result row for commands, selection and sidebar drag/menu. */
+  let rows = of_text("let x = 1 in test true end");
+  let paths = EntryPath.update(EntryPath.empty, rows);
+  let x = List.nth_exn(rows, 0);
+  let t = List.nth_exn(rows, 1);
+  let block = Cmd.block(~entries=rows, ~paths, x.id);
+  check(
+    bool,
+    "test keeps Test kind",
+    true,
+    Poly.equal(t.kind, Outline.Test),
+  );
+  check(
+    bool,
+    "j on x reports already at the bottom",
+    true,
+    Poly.equal(
+      Cmd.resolve(block, [x.id], Cmd.Down),
+      Error("Already at the bottom"),
+    ),
+  );
+  check(
+    list(string),
+    "tail test cannot be selected",
+    [],
+    Cmd.choose(~range=false, ~anchor=None, ~selected=[], block, t.id)
+    |> List.map(~f=Id.to_string),
+  );
+  let node =
+    Web.OutlineSidebar.view(
+      ~jump=_ => Ui_effect.Ignore,
+      ~toggle=_ => Ui_effect.Ignore,
+      ~marks=Tree.empty,
+      ~path=[],
+      Web.OutlineSidebar.create(),
+      rows,
+    )
+    |> H.unsafe_convert_exn;
+  switch (
+    H.select_first_exn(node, ~selector="#" ++ Web.OutlineFollow.row_id(t.id))
+  ) {
+  | Element({ attributes, _ }) =>
+    check(
+      bool,
+      "tail test has data-result",
+      true,
+      List.Assoc.mem(attributes, "data-result", ~equal=String.equal),
+    );
+    check(
+      bool,
+      "tail test is not draggable",
+      false,
+      List.Assoc.mem(attributes, "draggable", ~equal=String.equal),
+    );
+  | Text(_)
+  | Widget => fail("expected a row")
+  };
+};
+
 let tests = (
   "EntryPath",
   [
     test_case("closing brace changes the cached buttons", `Quick, zoom_button),
+    test_case(
+      "bare test in result position behaves as fixed result row",
+      `Quick,
+      tail_test,
+    ),
     test_case(
       "sequence inside a tuple attributes later tuple errors to parent",
       `Quick,

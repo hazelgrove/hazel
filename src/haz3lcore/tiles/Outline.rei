@@ -21,6 +21,8 @@ type entry = {
   children: list(entry),
   /* The brace of the module literal, when this row has one. */
   body: option(Id.t),
+  /* Whether this row is the fixed final result (cannot be moved or deleted). */
+  fixed: bool,
   /* The pieces in this item outside any of its children's items. */
   owned: list(Id.t),
 };
