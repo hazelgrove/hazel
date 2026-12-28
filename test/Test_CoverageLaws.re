@@ -800,6 +800,27 @@ let coverage_depends_on_what_the_type_is = (ty, a, b) =>
   a.redundant == b.redundant
   && Option.equal(same_examples(ty), a.missing, b.missing);
 
+/* Whole-program coverage agrees with the local matcher on exhaustiveness,
+   missing-case witnesses, and redundant arms, including on incomplete
+   matches. */
+let verdict_matches_oracle = (ty, arms, v) => {
+  let exhaustiveness_ok =
+    switch (v.missing) {
+    | None => List.for_all(values(ty), ~f=covered(~holes=true, arms))
+    | Some(example) =>
+      has_shape_of(ty, example)
+      && List.exists(instances(Some(ty), of_example(example)), ~f=x =>
+           !covered(~holes=true, arms, x)
+         )
+    };
+  let redundant_ok =
+    List.for_alli(arms, ~f=(idx, arm) =>
+      List.mem(v.redundant, idx, ~equal=Int.equal)
+      == surely_covered(arms, idx, instances(Some(ty), arm))
+    );
+  exhaustiveness_ok && redundant_ok;
+};
+
 let program_law =
   QuickAndSlow.law(
     ~quick=9,
@@ -819,7 +840,8 @@ let program_law =
       List.iter(p.forms, ~f=QuickAndSlow.reach);
       let a = inspect(p.plain, p.arms);
       let b = inspect(p.written, p.arms);
-      coverage_depends_on_what_the_type_is(p.ty, a, b);
+      coverage_depends_on_what_the_type_is(p.ty, a, b)
+      && verdict_matches_oracle(p.ty, p.arms, a);
     },
   );
 
@@ -878,11 +900,10 @@ let evaluator_law = {
       let plain = inspect(p.plain, p.arms);
       let v = inspect(p.written, p.arms);
       coverage_depends_on_what_the_type_is(p.ty, plain, v)
+      && verdict_matches_oracle(p.ty, p.arms, v)
       && (
         switch (v.missing) {
-        | Some(_) =>
-          /* A spurious mark would skip evaluation even with a wildcard. */
-          List.exists(values(p.ty), ~f=x => !covered(~holes=true, p.arms, x))
+        | Some(_) => true
         | None =>
           QuickAndSlow.reach(accepted);
           if (!List.is_empty(v.redundant)) {
