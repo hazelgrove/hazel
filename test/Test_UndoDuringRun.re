@@ -3401,8 +3401,11 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=500,
+      /* A mode switch can open a whole exercise. Keep two short histories
+         in quick, and all programs and mode changes in the full law. */
+      ~slow_cases=sessions(),
       "However runs are overtaken and undone, a cell gets its own result",
-      sessions(),
+      sessions(~short=true, ()),
       ends_with_its_own_result,
     )
   @ [
