@@ -2096,6 +2096,64 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "A cycle within a submodule goes through the same entry as a path from outside",
+      [
+        (
+          "type R = { module N : { type T = R.N.T } } in (1 : R.N.T)",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { module N : { type T = R.N.T; let x : T } } in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { type N = { type T = R.N.T }; let x : N.T } in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type P = (m = { type T = P.m.T }) in (1 : P.m.T)",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type P = (m = { type T = P.m.T; let x : T }) in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type S = {module P : {type T=S.P.T}} in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type S = {module P : {type T=S.P.U; type U=S.P.T}} in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type S = {module P : {type T=S.P.U; type U=Int}} in let y : S.P.T = true in y",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type S = {type A = {module P : {module Q : {type T=S.A.P.Q.U; type U=Int}}}} in let y : S.A.P.Q.T = true in y",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        ("type R = { module N : { type T = [R.N.T]; let x : T } } in 1", []),
+        (
+          "type S = {module P : { module Q : {type T=S.P.Q.T}}} in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { module P : { module Self : R }; type T = R.P.Self.T } in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { module P : { module Self : R }; type T = Int; let y : R.P.Self.T } in fun (r:R) -> (true:r.P.Self.T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R = { module P : { type X = (a=Int); type T=R.P.X.a } } in (true:R.P.T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
