@@ -368,3 +368,225 @@ in the original. An arrow in a result column separates before from after.
 | 944D! | `(true, 1:Bool) → (1:Bool:Int, true:Int:Bool)` | `(1:Bool, true:Int:Bool)` | `case (fix ((((f, g) : (x=(Int -> Int), z=?)) : (?, x=?)) : ?) -> (z=(fun n -> 1), x=(fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool:Int, 1) → (1, 1:Bool)` | `(true:Int, 1)` |
 
 </details>
+
+## Every unmarked change
+
+There are 17 losses of a successful value and one change to a different
+successful value. Here are the actual programs, including both forms when
+both changed. “Unmarked” means zero static error marks, with holes allowed.
+I also list the 18 unmarked programs that used to wait. A failed runtime
+cast does not imply that the checker reported an error.
+
+### 33
+
+The body gets y on the second entry. The inner pattern needs it first.
+
+L went from `(true, true)` to `waits`. P gives `waits`.
+
+```
+let (((y=(f : (? -> Bool)), ((g : ?) : (Int -> ?))) : ?) : ((Int -> Bool), y=(Int -> Bool))) = ((fun n -> if n < 1 then true else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1))) in (f(1), g(1))
+```
+
+D went from `(true, true)` to `waits`. P gives `waits`.
+
+```
+case (fix (((y=(f : (? -> Bool)), ((g : ?) : (Int -> ?))) : ?) : ((Int -> Bool), y=(Int -> Bool))) -> ((fun n -> if n < 1 then true else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1)))) | (f, g) => (f(1), g(1)) end
+```
+
+### 72
+
+The type moves y to the front and supplies x. The inner pattern needs y second.
+
+L went from `(true, true)` to `waits`. P gives `waits`.
+
+```
+let (((f, y=g) : ?) : (y=(Int -> Bool), x=(Int -> Bool))) = ((fun n -> if n < 1 then true else f(n - 1)), y=(fun n -> if n < 1 then true else g(n - 1))) in (f(1), g(1))
+```
+
+D went from `(true, true)` to `waits`. P gives `waits`.
+
+```
+case (fix (((f, y=g) : ?) : (y=(Int -> Bool), x=(Int -> Bool))) -> ((fun n -> if n < 1 then true else f(n - 1)), y=(fun n -> if n < 1 then true else g(n - 1)))) | (f, g) => (f(1), g(1)) end
+```
+
+### 410
+
+The outer type puts z last. The pattern still starts with z.
+
+L went from `(true, true, true)` to `waits`. P gives `waits`.
+
+```
+let (((z=f, (g : ?), x=h) : ?) : (?, (Int -> ?), z=(Int -> ?))) = (z=(fun n -> if n < 1 then true else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1)), x=(fun n -> if n < 1 then true else h(n - 1))) in (f(1), g(1), h(1))
+```
+
+D went from `(true, true, true)` to `waits`. P gives `waits`.
+
+```
+case (fix (((z=f, (g : ?), x=h) : ?) : (?, (Int -> ?), z=(Int -> ?))) -> (z=(fun n -> if n < 1 then true else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1)), x=(fun n -> if n < 1 then true else h(n - 1)))) | (f, g, h) => (f(1), g(1), h(1)) end
+```
+
+### 516
+
+The middle x agrees. The outside moves z from first to last.
+
+L went from `(true, true, true)` to `waits`. P gives `waits`.
+
+```
+let (((z=f, x=((g : (Int -> Bool)) : ?), h) : ?) : (?, x=(Int -> Bool), z=?)) = (z=(fun n -> if n < 1 then true else f(n - 1)), x=(fun n -> if n < 1 then true else g(n - 1)), (fun n -> if n < 1 then true else h(n - 1))) in (f(1), g(1), h(1))
+```
+
+D went from `(true, true, true)` to `waits`. P gives `waits`.
+
+```
+case (fix (((z=f, x=((g : (Int -> Bool)) : ?), h) : ?) : (?, x=(Int -> Bool), z=?)) -> (z=(fun n -> if n < 1 then true else f(n - 1)), x=(fun n -> if n < 1 then true else g(n - 1)), (fun n -> if n < 1 then true else h(n - 1)))) | (f, g, h) => (f(1), g(1), h(1)) end
+```
+
+### 524
+
+The order x,y belongs to the inner type. The positional caller now sees y,x as written, even at argument 0.
+
+D went from `(true, 1)` to `(1, true)`. P gives `(1, true)`.
+
+```
+case (fix ((((y=f, x=((g : (Int -> Bool)) : (Int -> Bool))) : (x=(? -> Bool), y=?)) : ?) : (?, ?)) -> (y=(fun n -> if n < 1 then 1 else f(n - 1)), x=(fun n -> if n < 1 then true else g(n - 1)))) | (f, g) => (f(1), g(1)) end
+```
+
+### 693
+
+The inner open slots place z second, the whole places it first. The old L and D already disagree on which result comes first.
+
+L went from `(1, true, true)` to `waits`. P gives `waits`.
+
+```
+let ((((f : ?), (g : (Int -> Bool)), z=(h : (Int -> Bool))) : (?, ?, (? -> Bool))) : (z=?, (Int -> ?), (Int -> ?))) = ((fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1)), z=(fun n -> if n < 1 then true else h(n - 1))) in (f(1), g(1), h(1))
+```
+
+D went from `(true, 1, true)` to `waits`. P gives `waits`.
+
+```
+case (fix ((((f : ?), (g : (Int -> Bool)), z=(h : (Int -> Bool))) : (?, ?, (? -> Bool))) : (z=?, (Int -> ?), (Int -> ?))) -> ((fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1)), z=(fun n -> if n < 1 then true else h(n - 1)))) | (f, g, h) => (f(1), g(1), h(1)) end
+```
+
+### 757
+
+The two Bool annotations agree. Between them and the definition an Int return is required across a hole. At 0 the outside cast alone also fails.
+
+D went from `true` to `true:Int:Bool`. P gives `true:Int:Bool`.
+
+```
+(fix (((((f : (Int -> Bool)) : (Int -> Bool)) : ?) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)
+```
+
+### 766
+
+The inner pair leaves x first and the outer types put it second. Again the old positional and named results differ.
+
+L went from `(1, true)` to `waits`. P gives `waits`.
+
+```
+let ((((x=((f : (? -> Int)) : ?), g) : (?, ?)) : ((Int -> Bool), x=(? -> Int))) : ((Int -> Bool), x=?)) = (x=(fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1))) in (f(1), g(1))
+```
+
+D went from `(true, 1)` to `waits`. P gives `waits`.
+
+```
+case (fix ((((x=((f : (? -> Int)) : ?), g) : (?, ?)) : ((Int -> Bool), x=(? -> Int))) : ((Int -> Bool), x=?)) -> (x=(fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1)))) | (f, g) => (f(1), g(1)) end
+```
+
+### 852
+
+In the elaboration g comes first and z=f second. The first component must return Bool on its way to g, which ultimately requires Int. P calls g second.
+
+D went from `(1, 1)` to `(1:Bool:Int, 1)`. P gives `(1, 1:Bool:Int)`.
+
+```
+case (fix ((((z=((f : ?) : (Int -> Int)), ((g : (Int -> Int)) : (Int -> ?))) : ((Int -> Bool), ?)) : ((Int -> ?), z=(Int -> Int))) : ((? -> Int), ?)) -> (z=(fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> if n < 1 then 1 else g(n - 1)))) | (f, g) => (f(1), g(1)) end
+```
+
+### 867
+
+The outer type puts x first, while the inner pattern still wants it second.
+
+L went from `(true, true)` to `waits`. P gives `waits`.
+
+```
+let (((((f : ?) : (Int -> ?)), x=g) : ?) : (x=(? -> Bool), (? -> Bool))) = ((fun n -> if n < 1 then true else f(n - 1)), x=(fun n -> if n < 1 then true else g(n - 1))) in (f(1), g(1))
+```
+
+D went from `(true, true)` to `waits`. P gives `waits`.
+
+```
+case (fix (((((f : ?) : (Int -> ?)), x=g) : ?) : (x=(? -> Bool), (? -> Bool))) -> ((fun n -> if n < 1 then true else f(n - 1)), x=(fun n -> if n < 1 then true else g(n - 1)))) | (f, g) => (f(1), g(1)) end
+```
+
+### 895
+
+The elaboration has g first and y=f second. The second component must return Bool on its way to f, then Int across the hole. P calls f first.
+
+D went from `(1, 1)` to `(1, 1:Bool:Int)`. P gives `(1:Bool:Int, 1)`.
+
+```
+case (fix (((y=((f : (? -> Int)) : ?), ((g : (? -> Int)) : (Int -> Int))) : ((Int -> Int), y=(Int -> Bool))) : ((? -> Int), ?)) -> (y=(fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> if n < 1 then 1 else g(n - 1)))) | (f, g) => (f(1), g(1)) end
+```
+
+### Previously waiting
+
+These six draws each changed in all three forms. Here R and B expand
+exactly as above with calls in f, g, h order at 1. Each cell gives the new
+result of one program. P agrees with L. In 405 the recursive g is checked
+at Int and the branch around the call adds Bool in D. All three expose a
+failed cast. The other 15 finish successfully.
+
+**143**
+
+    B = ((((y=((f : (Int -> ?)) : ?), g, h) : ?) : (?, (Int -> ?), (Int -> Bool))) : ?)
+    R = (y=(fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1)), (fun n -> if n < 1 then true else h(n - 1)))
+
+| L | F | D |
+|---|---|---|
+| `(1, true, true)` | `(1, true, true)` | `(1, true, true)` |
+
+**284**
+
+    B = ((((f : ?), y=((g : ?) : (? -> Bool))) : ((? -> Int), ?)) : ?)
+    R = ((fun n -> if n < 1 then 1 else f(n - 1)), y=(fun n -> if n < 1 then true else g(n - 1)))
+
+| L | F | D |
+|---|---|---|
+| `(1, true)` | `(1, true)` | `(1, true)` |
+
+**405**
+
+    B = ((x=((f : (? -> Bool)) : ?), ((g : (Int -> ?)) : (Int -> Int)), ((h : ?) : ?)) : (?, (Int -> ?), (Int -> ?)))
+    R = (x=(fun n -> if n < 1 then true else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1)), (fun n -> if n < 1 then 1 else h(n - 1)))
+
+| L | F | D |
+|---|---|---|
+| `(true, true:Int, 1)` | `(true, true:Int, 1)` | `(true, true:Int:Bool, 1)` |
+
+**817**
+
+    B = ((z=(f : ?), ((g : (Int -> Bool)) : (? -> Bool)), x=(h : (Int -> ?))) : (?, ?, (Int -> ?)))
+    R = (z=(fun n -> if n < 1 then true else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1)), x=(fun n -> if n < 1 then true else h(n - 1)))
+
+| L | F | D |
+|---|---|---|
+| `(true, true, true)` | `(true, true, true)` | `(true, true, true)` |
+
+**907**
+
+    B = ((y=((f : (? -> Int)) : (Int -> Int)), g, x=h) : (?, (Int -> Int), ?))
+    R = (y=(fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> if n < 1 then 1 else g(n - 1)), x=(fun n -> if n < 1 then true else h(n - 1)))
+
+| L | F | D |
+|---|---|---|
+| `(1, 1, true)` | `(1, 1, true)` | `(1, 1, true)` |
+
+**972**
+
+    B = ((((z=((f : (Int -> Bool)) : (Int -> Bool)), ((g : ?) : (Int -> Int)), x=((h : ?) : (? -> Bool))) : (?, (Int -> ?), ?)) : ?) : ?)
+    R = (z=(fun n -> if n < 1 then true else f(n - 1)), (fun n -> if n < 1 then 1 else g(n - 1)), x=(fun n -> if n < 1 then true else h(n - 1)))
+
+| L | F | D |
+|---|---|---|
+| `(true, 1, true)` | `(true, 1, true)` | `(true, 1, true)` |
