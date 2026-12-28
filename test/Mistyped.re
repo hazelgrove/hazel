@@ -40,7 +40,7 @@ let change = (~loose=false, seed, render): list(FastParse.tok) => {
         text: printed,
       },
     ]
-  | Some((tokens, trailing)) =>
+  | Some({ toks: tokens, trailing_gap: trailing, _ }) =>
     let tokens =
       List.map(tokens, ~f=(t: FastParse.tok) =>
         String.equal(t.gap, " ") && int(4) == 0

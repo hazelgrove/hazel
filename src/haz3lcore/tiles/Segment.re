@@ -1148,7 +1148,11 @@ module Trim = {
     List.map(secondaries(trim), ~f=Piece.secondary);
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
-  let strip_grout = (trim: t): t => Aba.mk([secondaries(trim)], []);
+  let strip_grout = (trim: t): t =>
+    switch (trim) {
+    | (_, []) => trim
+    | _ => Aba.mk([secondaries(trim)], [])
+    };
 
   // postcond: result is either <ws> or <ws,g,ws'>
   let merge = ((wss, gs) as trim: t): t => {
@@ -1190,19 +1194,26 @@ module Trim = {
       };
     };
 
+  /* Between most pairs of tiles there is no grout. The trim is already
+     one run of secondary, with no spaces to redeem or runs to join. */
   let to_seg = (trim: t) =>
-    trim
-    |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
-    |> List.concat;
+    switch (trim) {
+    | ([ws], []) => List.map(ws, ~f=Piece.secondary)
+    | _ =>
+      trim
+      |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
+      |> List.concat
+    };
 };
 
-let rec regrout = ((l, r), seg) => {
-  let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
+let rec regrout = (~deep=true, (l, r), seg) => {
+  let (trim, r, tl) = regrout_affix(~deep, Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
   Trim.to_seg(trim) @ tl;
 }
 and regrout_affix =
-    (d: Direction.t, affix: t, r: Nib.Shape.t): (Trim.t, Nib.Shape.t, t) => {
+    (~deep=true, d: Direction.t, affix: t, r: Nib.Shape.t)
+    : (Trim.t, Nib.Shape.t, t) => {
   let (trim, s, affix) =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
@@ -1215,15 +1226,19 @@ and regrout_affix =
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let children =
-            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
-            );
           let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+            if (deep && !List.is_empty(t.children)) {
+              let children =
+                List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
+                  [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
+                );
+              Piece.Tile({
+                ...t,
+                children,
+              });
+            } else {
+              p;
+            };
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -1772,14 +1787,31 @@ let sort_of = (skel: Skel.t, seg: t): Sort.t =>
 let root_id = (skel: Skel.t, seg: t): Id.t =>
   skel |> Skel.root |> Util.Aba.first_a |> List.nth_exn(seg) |> Piece.id;
 
-let rec deep_tile_complete = (seg: t): bool =>
-  List.for_all(
-    ~f=
-      t =>
-        Tile.is_complete(t)
-        && List.for_all(~f=deep_tile_complete, t.children),
-    tiles(seg),
-  );
+/* Whether `f` holds of a piece, in the tiles' children too. */
+let exists_deep = (~f: Piece.t => bool) => {
+  let rec search = (pieces: t) =>
+    switch (pieces) {
+    | [] => false
+    | [p, ...rest] =>
+      f(p)
+      || (
+        switch (p) {
+        | Tile({ children: [child], _ }) => search(child)
+        | Tile(t) => List.exists(t.children, ~f=search)
+        | Grout(_)
+        | Projector(_)
+        | Secondary(_) => false
+        }
+      )
+      || search(rest)
+    };
+  search;
+};
+
+let deep_tile_complete = {
+  let has_incomplete = exists_deep(~f=p => !Piece.is_complete(p));
+  seg => !has_incomplete(seg);
+};
 
 let mk_duo = (sort: Sort.t, seg: t): Piece.t =>
   Piece.mk_tile(Form.parens_form(sort), [seg]);

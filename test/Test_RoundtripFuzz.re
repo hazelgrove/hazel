@@ -171,15 +171,15 @@ let edits_of = (programs: array(string)) =>
       list_size(Gen.int_range(1, 8), int_bound(1000000)),
     )
   );
-let edited =
-    (programs, ~edit: int => list(Action.t), (start, left, ns))
-    : (list(Action.t), Zipper.t) => {
+let edit_program = (source, ~left, edits): (list(Action.t), Zipper.t) => {
   let actions =
-    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-    @ List.concat_map(ns, ~f=edit);
-  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
+    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken))) @ edits;
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, source));
   (actions, List.fold_left(~f=apply, ~init=z, actions));
 };
+
+let edited = (programs, ~edit, (start, left, ns)) =>
+  edit_program(programs[start], ~left, List.concat_map(ns, ~f=edit));
 
 /* A term cannot return spaces held by holes. Compare the remaining text. */
 let print_g = (seg: Segment.t): string =>

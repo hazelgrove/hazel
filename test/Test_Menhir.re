@@ -4237,11 +4237,40 @@ let found_read_back = [
   ),
 ];
 
+/* FastParse gives Menhir the tokens that it has lexed already. The tree, or the
+   error with its place, is that of the text. */
+let lexed_once =
+  test_case("Tokens parse as their text does", `Quick, () =>
+    List.iter(
+      [
+        "let x = -1 in\n# a\nb # [x, 007, 1.50]",
+        "{ let x = 1; let y = (x; 2) }",
+        "",
+        "let x = 1 in",
+        "[1,\n 2,\n # c # +]\n",
+        "(1, 2",
+        "x : A ⧖ y",
+        "(x : A ⧖ y)",
+        "(1=1)",
+      ],
+      ~f=text => {
+      switch (Haz3lcore.FastParse.lex_with_gaps(text)) {
+      | None => fail("cannot lex " ++ text)
+      | Some({ for_menhir, _ }) =>
+        Test_ParserAgreement.check_lexed(
+          text,
+          Test_ParserAgreement.parse(() => Interface.parse_program(text)),
+          for_menhir,
+        )
+      }
+    })
+  );
+
 let tests = [
   ("MenhirParser.Singleton", singleton_tests),
   /* Menhir reads the text as the term given (for full_parser_test, MakeTerm
      too), and its lexer and Conversion on their own. */
-  ("MenhirParser", parse_cases @ found_parse),
+  ("MenhirParser", parse_cases @ found_parse @ [lexed_once]),
   /* Menhir and MakeTerm read the same text as the same term, or a known
      disagreement, pinned. */
   (

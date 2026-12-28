@@ -166,16 +166,15 @@ let shard_pieces = (tile: Tile.t): list(Piece.t) =>
     tile.shards,
   );
 
-let rec has_incomplete_multi_deep = (seg: Segment.t): bool =>
-  List.exists(
+let has_incomplete_multi_deep: Segment.t => bool =
+  Segment.exists_deep(
     ~f=
       fun
       | Piece.Tile(tile) =>
-        !Tile.is_complete(tile)
-        && Tile.is_multidelimiter(tile)
-        || List.exists(~f=has_incomplete_multi_deep, tile.children)
-      | _ => false,
-    seg,
+        !Tile.is_complete(tile) && Tile.is_multidelimiter(tile)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
   );
 
 let rec flatten_tiles_with_incomplete = (seg: Segment.t): Segment.t =>
@@ -538,17 +537,17 @@ let siblings_have_incomplete = ((pre, suf): Siblings.t): bool =>
    for an ordinary unclosed opener (e.g. `(` awaiting its `)`), whose missing
    shard is on the right — keeping the common mid-typing state off the
    spine-flattening path. */
-let rec has_orphaned_trailing_shard = (seg: Segment.t): bool =>
-  List.exists(
+let has_orphaned_trailing_shard: Segment.t => bool =
+  Segment.exists_deep(
     ~f=
       fun
       | Piece.Tile(tile) =>
         !Tile.is_complete(tile)
         && Tile.is_multidelimiter(tile)
         && !List.is_empty(Tile.left_missing_shards(tile))
-        || List.exists(~f=has_orphaned_trailing_shard, tile.children)
-      | _ => false,
-    seg,
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
   );
 
 let siblings_have_orphaned_trailing_shard = ((pre, suf): Siblings.t): bool =>

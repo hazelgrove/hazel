@@ -17,15 +17,39 @@ let editor_segment = (text: string): option(Segment.t) =>
 
 let read = (seg: Segment.t): Exp.t => MakeTerm.go(seg).term;
 
-let menhir_term = (text: string): option(Exp.t) =>
-  switch (Interface.parse_program(text)) {
-  | ast =>
+/* FastParse may give up after parsing, but handing Menhir the tokens
+   already lexed must give exactly the same tree or error position. */
+let parse = run =>
+  switch (run()) {
+  | ast => Ok(ast)
+  | exception (Failure(why)) => Error(why)
+  };
+
+let check_lexed = (text, expected, tokens) => {
+  let actual = parse(() => Interface.parse_lexed_program(tokens));
+  if (!Result.equal(AST.equal_exp, String.equal, expected, actual)) {
+    Alcotest.(check(result(testable(AST.pp_exp, AST.equal_exp), string)))(
+      text,
+      expected,
+      actual,
+    );
+  };
+};
+
+let menhir_term = (text: string): option(Exp.t) => {
+  let parsed = parse(() => Interface.parse_program(text));
+  Option.iter(FastParse.lex_with_gaps(text), ~f=lexed =>
+    check_lexed(text, parsed, lexed.for_menhir)
+  );
+  switch (parsed) {
+  | Ok(ast) =>
     Some(
       Conversion.Exp.of_menhir_ast(ast)
       |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh()),
     )
-  | exception (Failure(_)) => None
+  | Error(_) => None
   };
+};
 
 /* Parentheses count; projectors do not, as Menhir drops their triggers. */
 let same_term: (Exp.t, Exp.t) => bool =
@@ -101,16 +125,13 @@ let verdict = (text: string): verdict =>
    has, so that forms meet at every precedence, then changed at a few tokens,
    and with gaps left out or added. Each token carries the gap before it. */
 let print_loose = (e: AST.exp): string =>
-  Conversion.Exp.of_menhir_ast(e)
-  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-  |> Exp.map_term(~f_exp=Test_ParserPieces.strip_error_hole)
-  |> ExpToSegment.exp_to_segment(
-       ~settings={
-         ...ExpToSegment.Settings.editable(~inline=true),
-         parenthesization: Structural,
-       },
-     )
-  |> Printer.of_segment(~holes="?", ~refractors=[]);
+  QCheck_Util.print_generated(
+    ~settings={
+      ...ExpToSegment.Settings.editable(~inline=true),
+      parenthesization: Structural,
+    },
+    e,
+  );
 
 let gen_changed_term = (~fuel=?, ()) => {
   open QCheck.Gen;

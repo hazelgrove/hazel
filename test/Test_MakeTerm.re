@@ -135,31 +135,72 @@ let programs =
       "of_ctx [A] end",
     |],
   );
+/* Completion leaves every hole in place, at every depth: regrouting all that it
+   gives changes nothing. */
+let completion_faults = seg => {
+  open Haz3lcore;
+  let concave = Nib.Shape.concave();
+  let regrouted = Segment.regrout((concave, concave), seg);
+  if (Segment.equal(seg, regrouted)) {
+    [];
+  } else {
+    let show =
+      Printer.of_segment(~holes="?", ~concave_holes="⧖", ~refractors=[]);
+    [
+      "completion left a hole out of place: "
+      ++ show(seg)
+      ++ " regrouts to "
+      ++ show(regrouted),
+    ];
+  };
+};
+
+/* `Segment.exists_deep` finds every tile, in whichever child of whichever tile
+   it stands. Gives the tiles of [seg] that it misses. */
+let tiles_missed = (seg: Haz3lcore.Segment.t): list(string) => {
+  open Haz3lcore;
+  /* a walk of all levels that is not `exists_deep` */
+  let tiles = ref([]);
+  let _: Segment.t =
+    Segment.map_deep(
+      level => {
+        tiles :=
+          List.filter_map(
+            level,
+            ~f=
+              fun
+              | Piece.Tile(t) => Some(t)
+              | _ => None,
+          )
+          @ tiles^;
+        level;
+      },
+      seg,
+    );
+  List.filter_map(tiles^, ~f=(t: Tile.t) =>
+    Segment.exists_deep(~f=p => Id.equal(Piece.id(p), t.id), seg)
+      ? None : Some(String.concat(~sep=" ", Tile.label(t)))
+  );
+};
+
 let fuzz_parse =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=5,
     ~count=800,
-    "editor-action fuzz: a parse repeats itself, and reuses the right skeletons",
+    "editor-action fuzz: completion is regrouted and parsing reuses the right skeletons",
     Test_RoundtripFuzz.edits_of(programs),
     ((start, _, _) as case) => {
       let (actions, z) =
         Test_RoundtripFuzz.(edited(programs, ~edit=label_edit, case));
       let (masks, seg) =
-        switch (
-          Test_RoundtripFuzz.complete(
-            Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, z),
-          )
-        ) {
-        | completed => completed
-        /* KNOWN OPEN: completing raises where a tile's first delimiter alone
-           was wrapped, as in `{let} x = 1 in 2` */
-        | exception (Assert_failure(_)) => QCheck.assume_fail()
-        };
-      switch (parse_faults(~masks, seg)) {
+        Test_RoundtripFuzz.complete(
+          Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, z),
+        );
+      switch (completion_faults(seg) @ parse_faults(~masks, seg)) {
       | [] => true
       | faults =>
         QCheck.Test.fail_reportf(
-          "%s, after %s: `%s` has another %s",
+          "%s, after %s: `%s` failed checks: %s",
           programs[start],
           Test_RoundtripFuzz.show_actions(actions),
           EditingPrelude.print_seg(seg),
@@ -504,6 +545,59 @@ let tests =
             "1 : { let x; !!! let y }",
           );
         },
+      ),
+      /* The fuzz's few quick cases rarely leave a hole inside a child: these
+         do, a signature closed late and operators missing inside a list and a
+         definition. */
+      test_case(
+        "Completion leaves every hole in place",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let check_completed = (name, z) => {
+            let (_, seg) =
+              Test_RoundtripFuzz.complete(
+                Zipper.unselect_and_zip(~erase_buffer=true, z),
+              );
+            Alcotest.(
+              check(list(string), name, [], completion_faults(seg))
+            );
+          };
+          let source = "let t : { let a : (b=Int); type T = (c=Int) } = ? in t";
+          let (_, z) =
+            Test_RoundtripFuzz.edit_program(source, ~left=9, [Insert("}")]);
+          check_completed(source, z);
+          List.iter(
+            ["[f ^^probe(1 + 2), ", "let y = f ^^probe(1 + 2) in let "],
+            ~f=text => {
+              /* after every key */
+              let _: Zipper.t =
+                String.fold(
+                  text,
+                  ~init=Zipper.init(),
+                  ~f=(z, c) => {
+                    let z =
+                      Test_RoundtripFuzz.apply(
+                        z,
+                        Insert(String.make(1, c)),
+                      );
+                    check_completed(text, z);
+                    z;
+                  },
+                );
+              ();
+            },
+          );
+        },
+      ),
+      test_case("A search of all levels misses no tile", `Quick, () =>
+        List.iter(Array.to_list(programs), ~f=text =>
+          switch (Haz3lcore.Parser.to_segment(~root=Exp, text)) {
+          | Some(seg) =>
+            Alcotest.(check(list(string), text, [], tiles_missed(seg)))
+          | None => Alcotest.fail("Failed to parse: " ++ text)
+          }
+        )
       ),
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
       /* Text over 100 characters is parsed in pieces split at whitespace; a

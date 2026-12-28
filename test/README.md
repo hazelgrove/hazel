@@ -270,6 +270,12 @@ without `probe_all`: work at every key that nothing needs.
 The editor budgets also bound tiles remolded per key independently of
 surrounding code size and pieces searched linearly in unfinished forms.
 
+The budgets use `EditorWork.function_calls` to count the editor's calls in
+MakeTerm and in the syntax pass after statics on fresh 100-binding programs,
+and when pasting a 64-item list. These budgets catch extra passes that leave
+the number of remolded tiles unchanged. They allow some variation in hash
+table work with fresh ids.
+
 Each budget is a ratchet, and the failure message says which way it tripped:
 
 - **Over budget** means a performance regression. Find it, or, if the extra

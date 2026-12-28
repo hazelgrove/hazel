@@ -48,9 +48,12 @@ module Trim: {
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };
-let regrout: ((Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
+/* ~deep=false when each child has already been regrouted. */
+let regrout:
+  (~deep: bool=?, (Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
 let regrout_affix:
-  (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
+  (~deep: bool=?, Util.Direction.t, t, Nib.Shape.t) =>
+  (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: t => t;
@@ -82,6 +85,7 @@ let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
+let exists_deep: (~f: Piece.t => bool, t) => bool;
 let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
