@@ -203,6 +203,24 @@ and judge_form = (scope, ctx, ty) => {
       List.map(TypDeferral.slots(arg), ~f=slot =>
         (slot, TypDeferral.is_deferral(slot) ? None : Some(part(slot)))
       );
+    /* A hole absorbs a deferral. A loop like rec R -> R has no result
+       kind to offer but still abstracts over the indicated slots. */
+    let at_slots =
+      lazy({
+        let k = Lazy.force(fn.kind);
+        if (TypKind.equal(k, Unknown) && TypDeferral.has_deferral(arg)) {
+          switch (Typ.unfold_recursive(ctx, Lazy.force(fn.typ))) {
+          | None =>
+            let params = List.map(slots, ~f=_ => TypKind.Type);
+            (TypKind.arrows(params, Unknown), false);
+          | Some({ term: Unknown(Hole(_)), _ }) => (k, true)
+          /* A blocked or circular projection is no hole. */
+          | Some(_) => (k, false)
+          };
+        } else {
+          (k, false);
+        };
+      });
     {
       /* Result kind depends only on which slots are deferred. Asking for
          an argument's kind here can demand the result itself, as in
@@ -212,7 +230,7 @@ and judge_form = (scope, ctx, ty) => {
       kind:
         kind(() =>
           TypKind.apply_slots_kind(
-            Lazy.force(fn.kind),
+            fst(Lazy.force(at_slots)),
             List.map(slots, ~f=snd),
           )
         ),
@@ -236,9 +254,10 @@ and judge_form = (scope, ctx, ty) => {
                 term: TypTuple(slots),
               }
             };
+          let (fn_kind, hole) = Lazy.force(at_slots);
           let callee = Lazy.force(fn.typ);
           Option.iter(scope.recursion, ~f=({ missing, _ }) =>
-            if (TypKind.equal(Lazy.force(fn.kind), Unknown)
+            if (TypKind.equal(fn_kind, Unknown)
                 && List.exists(
                      Typ.free_vars(callee),
                      ~f=List.mem(scope.own, ~equal=TyVar.equal),
@@ -246,10 +265,10 @@ and judge_form = (scope, ctx, ty) => {
               missing := true;
             }
           );
-          let ap = rewrap(TypParamAp(callee, arg));
-          Option.is_some(
-            TypKind.apply_slots(Lazy.force(fn.kind), slot_kinds),
-          )
+          /* Retain the name of a hole instead of moving a recovered
+             error from a definition to a use of it. */
+          let ap = hole ? callee : rewrap(TypParamAp(callee, arg));
+          Option.is_some(TypKind.apply_slots(fn_kind, slot_kinds))
             ? ap : at_unknown_args(scope, ctx, ap);
         }),
     };
