@@ -207,7 +207,7 @@ let reads_what_is_written =
     "what is read at once is the text, each written hole too",
     Test_MenhirFuzz.arb_fuzzed,
     ((text, choices)) => {
-      let text = Test_MenhirFuzz.fuzz_whitespace(choices, text);
+      let text = QCheck_Util.fuzz_whitespace(choices, text);
       switch (FastParse.of_text(~root=Exp, text)) {
       | Some(seg) =>
         String.equal(text, print_seg(seg))

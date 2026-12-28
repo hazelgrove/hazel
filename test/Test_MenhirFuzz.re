@@ -7,68 +7,6 @@ open Language;
    run (outside string literals) with a random alternative, and require the
    two parsers to still agree. */
 
-let print_core = (exp: Exp.t): string =>
-  exp
-  |> ExpToSegment.exp_to_segment(
-       ~settings=ExpToSegment.Settings.editable(~inline=true),
-       _,
-     )
-  |> Printer.of_segment(~holes="?", ~refractors=[]);
-
-/* Replace the i-th whitespace run according to choices[i mod len]:
-   0 → single space, 1 → double space, 2 → newline, 3 → newline+indent,
-   4 → space, newline, space. String literals are left untouched
-   (double-quote tracking with backslash escapes). */
-let fuzz_whitespace = (choices: array(int), s: string): string => {
-  let buf = Core.Buffer.create(String.length(s) + 32);
-  let n = String.length(s);
-  let n_choices = Array.length(choices);
-  let rec go = (i: int, run_idx: int, in_string: bool) =>
-    if (i >= n) {
-      ();
-    } else {
-      let c = s.[i];
-      if (in_string) {
-        Core.Buffer.add_char(buf, c);
-        switch (c) {
-        | '\\' when i + 1 < n =>
-          Core.Buffer.add_char(buf, s.[i + 1]);
-          go(i + 2, run_idx, true);
-        | '"' => go(i + 1, run_idx, false)
-        | _ => go(i + 1, run_idx, true)
-        };
-      } else if (Char.equal(c, ' ')
-                 || Char.equal(c, '\n')
-                 || Char.equal(c, '\t')) {
-        /* consume the whole run */
-        let j = ref(i);
-        while (j^ < n
-               && (
-                 Char.equal(s.[j^], ' ')
-                 || Char.equal(s.[j^], '\n')
-                 || Char.equal(s.[j^], '\t')
-               )) {
-          incr(j);
-        };
-        let replacement =
-          switch (n_choices == 0 ? 0 : choices[run_idx mod n_choices]) {
-          | 0 => " "
-          | 1 => "  "
-          | 2 => "\n"
-          | 3 => "\n  "
-          | _ => " \n "
-          };
-        Core.Buffer.add_string(buf, replacement);
-        go(j^, run_idx + 1, false);
-      } else {
-        Core.Buffer.add_char(buf, c);
-        go(i + 1, run_idx, Char.equal(c, '"'));
-      };
-    };
-  go(0, 0, false);
-  Core.Buffer.contents(buf);
-};
-
 let make_term_parse = (s: string): option(Exp.t) =>
   Parser.to_zipper(s, ~root=Exp)
   |> Option.map(~f=z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
@@ -100,10 +38,23 @@ let arb_fuzzed = {
   let gen = {
     open Gen;
     let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 6).gen;
-    let+ choices = array_size(int_bound(24), int_bound(4));
-    (print_core(core_exp), choices);
+    let+ choices = array_size(int_bound(24), int_bound(5));
+    (QCheck_Util.show_core_exp(core_exp), choices);
   };
   make(~print=((txt, _)) => txt, gen);
+};
+
+/* Spaced anyhow, a printed program is read by the editor, and Menhir reads it
+   as the same program. */
+let readers_agree_however_spaced = ((txt, choices)) => {
+  let fuzzed = QCheck_Util.fuzz_whitespace(choices, txt);
+  let fail = what => QCheck.Test.fail_reportf("%s:\n%s", what, fuzzed);
+  switch (make_term_parse(fuzzed), menhir_parse(fuzzed)) {
+  | (Some(mk), Some(mh)) =>
+    equal_terms(mk, mh) || fail("The two read different programs")
+  | (Some(_), None) => fail("Menhir doesn't read what the editor reads")
+  | (None, _) => fail("The editor doesn't read")
+  };
 };
 
 let qcheck_fuzz_test =
@@ -111,14 +62,7 @@ let qcheck_fuzz_test =
     ~name="Menhir and MakeTerm agree on whitespace-fuzzed text",
     ~count=300,
     arb_fuzzed,
-    ((txt, choices)) => {
-      let fuzzed = fuzz_whitespace(choices, txt);
-      switch (make_term_parse(fuzzed), menhir_parse(fuzzed)) {
-      | (Some(mk), Some(mh)) => equal_terms(mk, mh)
-      | (Some(_), None) => false /* menhir must accept what the editor accepts here */
-      | (None, _) => QCheck.assume_fail() /* printer artifact; not this test's business */
-      };
-    },
+    readers_agree_however_spaced,
   );
 
 let tests = ("MenhirFuzz", [QCheck_alcotest.to_alcotest(qcheck_fuzz_test)]);

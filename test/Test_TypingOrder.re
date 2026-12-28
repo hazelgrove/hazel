@@ -3123,8 +3123,8 @@ let paste_whole = {
           "paste reads as a file: file %s, pasted as %s; terms %s / %s",
           Test_Editing.printer(file),
           Test_Editing.printer(paste),
-          Test_MenhirFuzz.print_core(term(file)),
-          Test_MenhirFuzz.print_core(term(paste)),
+          QCheck_Util.show_core_exp(term(file)),
+          QCheck_Util.show_core_exp(term(paste)),
         );
       };
     }
