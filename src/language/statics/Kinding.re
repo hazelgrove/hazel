@@ -36,9 +36,9 @@ type scope = {
   judged: bool,
 };
 
-let new_scope = (~known=_ => None, ()): scope => {
+let new_scope = (~known=_ => None, ~forms=Typ.new_normal_forms(), ()): scope => {
   found: TypWalk.visits(),
-  forms: Typ.new_normal_forms(),
+  forms,
   own: [],
   recursion: None,
   known,
@@ -421,7 +421,7 @@ and at_unknown_args = (scope, ctx: Ctx.t, ty: Typ.t): Typ.t => {
 };
 
 let kind_of_typ = (~known=?, ctx: Ctx.t, ty: Typ.t): TypKind.t =>
-  Lazy.force(judge(new_scope(~known?, ()), ctx, ty).kind);
+  Lazy.force(judge(new_scope(~known?, ~forms=Typ.normal_forms_in(ctx), ()), ctx, ty).kind);
 
 /* Only the outer judgement reports the entry. A projection in its
    operand or in the type it selects has an inspector of its own. */
@@ -430,7 +430,7 @@ let kind_and_projection = (~known, ctx, ty) => {
   let j =
     judge_form(
       ~on_projection=p => entry := Some(p),
-      new_scope(~known, ()),
+      new_scope(~known, ~forms=Typ.normal_forms_in(ctx), ()),
       ctx,
       ty,
     );

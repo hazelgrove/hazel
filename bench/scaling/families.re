@@ -350,6 +350,28 @@ let mutual_entries = (n: int): string => {
   );
 };
 
+/* A dot at each definition and each use. Finding a head goes around
+   the circle or stops at the list, with a growing argument. */
+let entry_circle = (~family, n: int): string => {
+  let def = family ? "A(t)" : "A";
+  let next = family ? "A([t])" : "A";
+  let use = family ? "A(Int)" : "A";
+  let field = i =>
+    Printf.sprintf(
+      "x%d=%s",
+      i,
+      family && i == n - 1
+        ? "[A(t).x0]" : Printf.sprintf("%s.x%d", next, (i + 1) mod n),
+    );
+  "type "
+  ++ def
+  ++ " = ("
+  ++ String.concat(", ", List.init(n, field))
+  ++ ") in "
+  ++ repeat(n, i => Printf.sprintf("let x : %s.x%d = ? in ", use, i))
+  ++ "1";
+};
+
 /* rec T0 -> (x=Int, bad=T0.x(Int), next=rec T1 -> (x=T0.x, bad=T1.x(Int), ...)):
    the entry `bad` applies what is no type function, which shows only once the
    type around it is known. */
@@ -612,6 +634,20 @@ let all: list(t) = [
     text: mutual_entries,
     edit_after: _ => "in 1",
     largest: 16,
+    probed: false,
+  },
+  {
+    name: "circle of entries",
+    text: entry_circle(~family=false),
+    edit_after: _ => "in 1",
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "circle with growing arguments",
+    text: entry_circle(~family=true),
+    edit_after: _ => "in 1",
+    largest: 32,
     probed: false,
   },
   {

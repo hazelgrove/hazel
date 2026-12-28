@@ -521,6 +521,8 @@ let remove_duplicate_labels:
    names, [under_names] are those to pass. */
 type normal_forms;
 let new_normal_forms: unit => normal_forms;
+/* Shared by kind checking and elaboration for one Ctx.type_scope. */
+let normal_forms_in: Ctx.t => normal_forms;
 let under_names: (list(TyVar.t), normal_forms) => normal_forms;
 
 /* With [apply] false, only names and projections are followed to the head:

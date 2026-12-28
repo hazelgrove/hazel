@@ -3239,7 +3239,7 @@ type normal_forms = {
   within: list(opened),
   opened: TypWalk.visits(list(opened)),
   /* Whether every name is expanded, as where an entry is taken
-     (pick_entries), which then keeps what it finds here too. */
+     (find_entry), which then keeps what it finds here too. */
   all_names: bool,
   steps: ref(int),
   reduced: TypWalk.visits(t),
@@ -4573,6 +4573,21 @@ let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
     ty,
   );
 let new_normal_forms = () => new_normal_forms();
+
+/* Finding the kinds of all the labels offered at a dot, and embedding
+   types in elaborated terms, can ask for the same entries many times.
+   VALID by the type names in scope. Both the scope and the recursive
+   types in it are weak keys. */
+let normal_forms_in: Ctx.t => normal_forms = {
+  let of_scope = ObjectTable.create();
+  let of_empty_scope = new_normal_forms();
+  ctx =>
+    switch (Ctx.type_scope(ctx)) {
+    | [] => of_empty_scope
+    | [_, ..._] as scope =>
+      ObjectTable.find_or_add(of_scope, scope, new_normal_forms)
+    };
+};
 
 /* Bound on nested unfoldings of recursive families, whose arguments may
    grow without end, so that no two unfoldings need be equal. */

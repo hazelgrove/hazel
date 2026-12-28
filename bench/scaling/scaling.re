@@ -187,10 +187,12 @@ let known: list(exception_) = {
         "doubled entries, of a variable",
       ],
     ),
-    /* Quadratic in the text, which is n^2 long: Statics asks for the kind of
-       each `T.x` that is written, and each time the type is opened. One path at
-       a time was n! and more. */
+    /* Quadratic in the text, which is n^2 long: Statics offers all the
+       fields for each of the n^2 dots. One path at a time was n! and more. */
     hold(4., Statics, ["mutual entries"]),
+    /* Each dot offers all n fields. The kinds at those dots used to
+       open the recursive type again for every field. */
+    hold(2., Statics, ["circle of entries", "circle with growing arguments"]),
     /* Statics judges the type at each level (Kinding.recursive_body), and there
        the head of `T.x` goes through every level around it. */
     hold(3., Statics, ["nested mistakes"]),
@@ -208,6 +210,8 @@ let statics_only = [
   "doubled entries, of a hole",
   "doubled entries, of a variable",
   "mutual entries",
+  "circle of entries",
+  "circle with growing arguments",
   "nested mistakes",
 ];
 
