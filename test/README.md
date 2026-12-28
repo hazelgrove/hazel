@@ -101,6 +101,11 @@ the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
 `--show-skips`, the `[SKIP]` lines of passing shards are printed too, with each
 shard's own numbering.
 
+`QuickAndSlow.law` divides a slow law's draws among numbered test cases.
+Each part has a seed derived from `QCHECK_SEED`, independent of the number
+of processes. Aims are summed and checked once per law. The rerun command
+selects one part for a counterexample or all parts for a missed aim.
+
 A shard that crashes before its JUnit report is complete fails the run. The
 merged report then has a failing entry for it, `every shard leaves a complete
 report`, with its exit code and where its log is. The printed totals count only
