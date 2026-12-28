@@ -97,6 +97,45 @@ type sig_item_scope = {
   ctx: Ctx.t,
 };
 
+/* The pattern as written can have several annotations. Statics checks
+   each, but only the outermost declares the member. Keep that declaration
+   in the closed type so it has no other, unscoped types in the pattern. */
+let declaration = (item: Sig.t): Sig.t => {
+  let rec bare = (mp: MPat.t): MPat.t =>
+    switch (mp.term) {
+    | Asc(inner, _) => bare(inner)
+    | _ => mp
+    };
+  switch (item.term) {
+  | SigLet(p) =>
+    let pat = Pat.strip_wrappers(p);
+    switch (pat.term) {
+    | Asc(inner, ty) =>
+      switch (Pat.strip_wrappers(inner).term) {
+      | Asc(_) => {
+          ...item,
+          term:
+            SigLet({
+              ...pat,
+              term: Asc(Pat.unannotated(inner), ty),
+            }),
+        }
+      | _ => item
+      }
+    | _ => item
+    };
+  | SigModule({ term: Asc({ term: Asc(_), _ } as inner, ty), _ } as mp) => {
+      ...item,
+      term:
+        SigModule({
+          ...mp,
+          term: Asc(bare(inner), ty),
+        }),
+    }
+  | _ => item
+  };
+};
+
 let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
   scopes
   |> List.filter_map(~f=(scope: sig_item_scope) =>
@@ -285,7 +324,7 @@ and sig_item_scopes_in =
               close_in(~own, ~known?, ctx, ty)
               |> Kinding.erase_kind_errors(~own, ~known?, ctx)
               |> Typ.unbound_to_unknown(ctx),
-            written,
+            declaration(written),
           );
         let closed =
           switch (Sig.read_item(read), declares) {

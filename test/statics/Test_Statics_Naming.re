@@ -307,6 +307,23 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  test(
+    "the closed signature carries only the declared type of an annotated member",
+    () => {
+    List.iter(
+      ["let x : a : Int", "let (x : a) : Int", "module M : a : Int"],
+      ~f=item => {
+        let src =
+          "let g = fun (m : (abs a -> { "
+          ++ item
+          ++ " })(Bool)) -> (m : String) in g";
+        error_says(src, "Expecting type Int but got inconsistent type a");
+        let name =
+          String.is_prefix(item, ~prefix="let") ? "let x" : "module M";
+        error_says(src, "got inconsistent type { " ++ name ++ ":Int }");
+      },
+    )
+  }),
   test("a synthesized capitalized member is declared with module", () => {
     error_says(
       "let f = fun (a : { let x : Int; ? }) -> fun (b : { module P : Int; ? }) -> let c = if true then b else a in (c : Int) in f",
