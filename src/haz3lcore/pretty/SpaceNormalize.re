@@ -208,21 +208,28 @@ and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
     let pad = (~left, shard, child) => {
       let (run, rest) =
         canonicalize ? Segment.split_space_run(child) : ([], child);
+      /* A hole has no text: look past edge holes to the token that
+         touches the shard. */
+      let (holes, after) = List.split_while(rest, ~f=Piece.is_gap);
       let token = left ? first_token : last_token;
-      switch (List.nth(shards, shard), rest) {
-      | (Some(s), [Piece.Tile(hd) as p, ..._]) =>
-        switch (token(p)) {
-        | None => child
-        | Some(b) =>
-          let (prev, next, a, b) =
-            left ? (t.sort, hd.sort, s, b) : (hd.sort, t.sort, b, s);
-          !List.is_empty(run)
-          && !tight_junction(a, b)
-          || needs_space(~sort_prev=prev, ~sort_next=next, a, b)
-            ? [space(), ...rest] : rest;
-        }
-      | (None, _)
-      | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) => child
+      if (!List.is_empty(holes) && !List.is_empty(run)) {
+        child;
+      } else {
+        switch (List.nth(shards, shard), after) {
+        | (Some(s), [Piece.Tile(hd) as p, ..._]) =>
+          switch (token(p)) {
+          | None => child
+          | Some(b) =>
+            let (prev, next, a, b) =
+              left ? (t.sort, hd.sort, s, b) : (hd.sort, t.sort, b, s);
+            !List.is_empty(run)
+            && !tight_junction(a, b)
+            || needs_space(~sort_prev=prev, ~sort_next=next, a, b)
+              ? [space(), ...rest] : rest;
+          }
+        | (None, _)
+        | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) => child
+        };
       };
     };
     let children =

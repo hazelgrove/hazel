@@ -15,35 +15,152 @@ let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
    `in` after `end` gives end|in). Insert the space the lexer would
    have forced, on both sides of the drop. */
 let space_put_down_boundary = (z: Zipper.t): Zipper.t => {
-  let needs = (l: Piece.t, r: Piece.t) =>
-    switch (SpaceNormalize.last_token(l), SpaceNormalize.first_token(r)) {
-    | (Some(a), Some(b)) => SpaceNormalize.needs_space(a, b)
-    | _ => false
+  let needs_tok = (~sort_prev, ~sort_next, a, b) =>
+    SpaceNormalize.needs_space(~sort_prev, ~sort_next, a, b);
+  let last_tok = (p: Piece.t) =>
+    switch (p) {
+    | Piece.Tile(t) =>
+      Option.map(SpaceNormalize.last_token(p), ~f=tok => (t.sort, tok))
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
+    };
+  let first_tok = (p: Piece.t) =>
+    switch (p) {
+    | Piece.Tile(t) =>
+      Option.map(SpaceNormalize.first_token(p), ~f=tok => (t.sort, tok))
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
+    };
+  let pad_seg_right = (~sort_next, tok, seg: Segment.t): Segment.t =>
+    switch (List.drop_while(List.rev(seg), ~f=Piece.is_gap)) {
+    | [p, ..._] =>
+      switch (last_tok(p)) {
+      | Some((sort_prev, prev))
+          when needs_tok(~sort_prev, ~sort_next, prev, tok) =>
+        seg @ [SpaceNormalize.space()]
+      | _ => seg
+      }
+    | [] => seg
+    };
+  let rec next_token_right =
+          (suf: Segment.t, ancestors: Ancestors.t)
+          : option((Sort.t, Token.t)) =>
+    switch (List.drop_while(suf, ~f=Piece.is_gap)) {
+    | [Piece.Tile(_) as p, ..._] => first_tok(p)
+    | [Piece.Grout(_) | Piece.Secondary(_) | Piece.Projector(_), ..._] => None
+    | [] =>
+      switch (ancestors) {
+      | [] => None
+      | [(a, (_, a_suf)), ...outer] =>
+        switch (snd(a.shards)) {
+        | [s, ..._] => Some((a.sort, List.nth_exn(Ancestor.label(a), s)))
+        | [] => next_token_right(a_suf, outer)
+        }
+      }
     };
   let (pre, suf) = z.relatives.siblings;
-  /* The drop may have REASSEMBLED into its tile, making the junction
-     interior (def-child `end` vs the tile's own `in` shard) —
-     normalize_piece fixes child<->shard junctions; grout/holes have
-     no token so hole-adjacent layouts are untouched. */
-  let pre =
+  let ancestors = z.relatives.ancestors;
+  /* The drop may have reassembled into a tile in `pre` (making its
+     child<->shard junction interior, repaired by normalize_piece), or
+     been absorbed into the innermost ancestor (making `pre` empty and
+     moving preceding siblings into the ancestor's last left child, or
+     its left siblings when the drop opened that ancestor). */
+  let (pre, ancestors, dropped_right) =
     switch (List.rev(pre)) {
     | [last, ...rest] =>
       let last = SpaceNormalize.normalize_piece(last);
-      switch (rest) {
-      | [prev, ...rest'] when needs(prev, last) =>
-        List.rev([last, SpaceNormalize.space(), prev, ...rest'])
-      | _ => List.rev([last, ...rest])
-      };
-    | [] => pre
+      let pre =
+        switch (first_tok(last), List.drop_while(rest, ~f=Piece.is_gap)) {
+        | (Some((sort_next, tok)), [prev, ..._]) =>
+          switch (last_tok(prev)) {
+          | Some((sort_prev, prev_tok))
+              when needs_tok(~sort_prev, ~sort_next, prev_tok, tok) =>
+            List.rev([last, SpaceNormalize.space(), ...rest])
+          | _ => List.rev([last, ...rest])
+          }
+        | _ => List.rev([last, ...rest])
+        };
+      (pre, ancestors, last_tok(last));
+    | [] =>
+      switch (ancestors) {
+      | [(a, (a_pre, a_suf)), ...outer] =>
+        switch (ListUtil.split_last_opt(fst(a.shards))) {
+        | None => (pre, ancestors, None)
+        | Some((init_shards, dropped_idx)) =>
+          let dropped_tok = List.nth_exn(Ancestor.label(a), dropped_idx);
+          let (a, a_pre) =
+            switch (ListUtil.split_last_opt(fst(a.children))) {
+            | Some((init_kids, last_child)) =>
+              let last_child =
+                if (List.for_all(last_child, ~f=Piece.is_gap)) {
+                  switch (List.last(init_shards)) {
+                  | Some(prev_idx)
+                      when
+                        needs_tok(
+                          ~sort_prev=a.sort,
+                          ~sort_next=a.sort,
+                          List.nth_exn(Ancestor.label(a), prev_idx),
+                          dropped_tok,
+                        ) =>
+                    last_child @ [SpaceNormalize.space()]
+                  | _ => last_child
+                  };
+                } else {
+                  pad_seg_right(~sort_next=a.sort, dropped_tok, last_child);
+                };
+              (
+                {
+                  ...a,
+                  children: (init_kids @ [last_child], snd(a.children)),
+                },
+                a_pre,
+              );
+            | None =>
+              /* The dropped shard opened `a`, so its left neighbor is at
+                 the end of `a_pre`, or the enclosing ancestor's left shard
+                 when `a_pre` has only gaps. */
+              let a_pre =
+                if (List.for_all(a_pre, ~f=Piece.is_gap)) {
+                  switch (outer) {
+                  | [(parent, _), ..._] =>
+                    switch (List.last(fst(parent.shards))) {
+                    | Some(parent_idx)
+                        when
+                          needs_tok(
+                            ~sort_prev=parent.sort,
+                            ~sort_next=a.sort,
+                            List.nth_exn(Ancestor.label(parent), parent_idx),
+                            dropped_tok,
+                          ) =>
+                      a_pre @ [SpaceNormalize.space()]
+                    | _ => a_pre
+                    }
+                  | [] => a_pre
+                  };
+                } else {
+                  pad_seg_right(~sort_next=a.sort, dropped_tok, a_pre);
+                };
+              (a, a_pre);
+            };
+          (
+            pre,
+            [(a, (a_pre, a_suf)), ...outer],
+            Some((a.sort, dropped_tok)),
+          );
+        }
+      | [] => (pre, ancestors, None)
+      }
     };
-  /* right junction: the dropped shard abutting following material
-     (dropping `then` before `false` gave then|false, which re-lexes
-     as one token). The space lands at the head of the suffix, so the
-     caret stays against the dropped shard. */
+  /* Right junction: the dropped shard abutting following material,
+     skipping empty holes and reaching the enclosing ancestor's closing
+     delimiter when the suffix has no token. The space lands at the head
+     of the suffix, so the caret stays against the dropped shard. */
   let suf =
-    switch (List.rev(pre), suf) {
-    | ([last, ..._], [first, ..._])
-        when needs(SpaceNormalize.normalize_piece(last), first) => [
+    switch (dropped_right, next_token_right(suf, ancestors)) {
+    | (Some((sort_prev, a)), Some((sort_next, b)))
+        when needs_tok(~sort_prev, ~sort_next, a, b) => [
         SpaceNormalize.space(),
         ...suf,
       ]
@@ -52,7 +169,7 @@ let space_put_down_boundary = (z: Zipper.t): Zipper.t => {
   {
     ...z,
     relatives: {
-      ...z.relatives,
+      ancestors,
       siblings: (pre, suf),
     },
   };
