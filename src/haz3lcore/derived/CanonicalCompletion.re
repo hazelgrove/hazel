@@ -660,7 +660,12 @@ let opener_schedule =
     };
     let at_of = (idx: int) =>
       switch (Segment.skel(subseg)) {
-      | exception _ => 0
+      | exception Skel.Nonconvex_segment =>
+        /* A cut after a semicolon can leave its operand outside this
+           segment. Start at the first piece the opener can enclose,
+           as the leftmost operand of a complete skeleton would. */
+        Segment.next_content(~skip=Segment.skip_secondary, subseg, 0)
+        |> Option.value_map(~default=idx, ~f=fst)
       | skel => opener_insertion_index(skel, idx) |> Option.value(~default=0)
       };
     /* A synthesized opener must not cross an unmatched opener (whose

@@ -1550,6 +1550,32 @@ let new_members = () =>
     },
   );
 
+/* A closer below a completed binder belongs on its own line, even
+   when another item follows the closer. */
+let opener_line = () => {
+  let source = typed(~root=Exp, "let=in\n);\n");
+  let whole = CanonicalCompletion.complete_segment_deep(~sort=Exp, source);
+  let items = CanonicalCompletion.complete_items(~sort=Exp, source);
+  let show = Printer.of_segment(~holes="?", ~concave_holes="~");
+  let want = "let?=?in\n(?);\n?";
+  Test_CompletionItems.check_parity("unaffected binder", source);
+  check(string, "whole opener line", want, show(whole.completed_seg));
+  check(string, "item opener line", want, show(items.completed_seg));
+  check(
+    bool,
+    "opener chip points to that line",
+    true,
+    Poly.equal(
+      items.insertions,
+      CanonicalCompletion.derive_insertions(
+        ~original=source,
+        ~records=whole.shard_records,
+        whole.completed_seg,
+      ),
+    ),
+  );
+};
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1589,5 +1615,10 @@ let tests = (
     test_case("indentation changes before the item", `Quick, changed_indent),
     test_case("another member follows the item", `Quick, changed_neighbor),
     test_case("members of a just-closed module", `Quick, new_members),
+    test_case(
+      "opener after a line break and before a cut",
+      `Quick,
+      opener_line,
+    ),
   ],
 );
