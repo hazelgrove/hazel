@@ -56,6 +56,7 @@ let mk:
   t;
 let init: (~root: Sort.t, Zipper.t) => t;
 let semantic_source: (Zipper.t, t) => option(Segment.t);
+let missing_shards_for: (Zipper.t, t) => option(list(Tile.t));
 let mark_old: t => t;
 let calculate:
   (
