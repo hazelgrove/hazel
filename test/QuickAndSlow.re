@@ -40,6 +40,7 @@ let reach = aim => aim.reached = aim.reached + 1;
 type totals = {
   title: string,
   name: string,
+  case_name: string,
   rerun: string,
   count: int,
   parts: int,
@@ -54,7 +55,7 @@ type totals = {
 let here = ref(("", 0));
 exception Missed_aim(string, string);
 
-let start = (~name, ~count, ~parts, ~aims, i) => {
+let start = (~name, ~case_name, ~count, ~parts, ~aims, i) => {
   let (title, index) = here^;
   let first = index - i;
   let command =
@@ -66,6 +67,7 @@ let start = (~name, ~count, ~parts, ~aims, i) => {
   {
     title,
     name,
+    case_name,
     rerun:
       parts == 1
         ? command : command ++ "-" ++ Int.to_string(first + parts - 1),
@@ -182,7 +184,7 @@ let law =
       switch (total^) {
       | Some(r) => r
       | None =>
-        let r = start(~name, ~count, ~parts, ~aims, i);
+        let r = start(~name, ~case_name=full, ~count, ~parts, ~aims, i);
         total := Some(r);
         reports := [r, ...reports^];
         r;

@@ -143,7 +143,7 @@ function reportLaws(parts) {
   const failures = [];
   const byName = (a, b) => a.name.localeCompare(b.name);
   for (const law of [...laws.values()].sort(byName)) {
-    const { name, title, rerun, aims, tried, count } = law;
+    const { name, case_name, title, rerun, aims, tried, count } = law;
     console.log([`Law: ${name}: ${tried} tried`,
       ...aims.map(({ reached, what }) => `${reached} ${what}`)].join(', '));
     // A counterexample takes precedence. A partial run has no minimum.
@@ -152,8 +152,8 @@ function reportLaws(parts) {
     if (!missed) continue;
     const message = `${missed.reached} of ${tried} ${missed.what}, ` +
       `expected at least ${missed.minimum} in ${count}`;
-    console.error(`FAILED ${title}: ${name}: ${message}\n  ${rerun}`);
-    failures.push(failingEntry(message, rerun, name, 'HazelTests.' + title, 'missed aim'));
+    console.error(`FAILED ${title}: ${case_name}: ${message}\n  ${rerun}`);
+    failures.push(failingEntry(message, rerun, case_name, 'HazelTests.' + title, 'missed aim'));
   }
   return failures;
 }

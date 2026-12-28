@@ -608,6 +608,9 @@ test('a missed minimum fails the whole law and names its range', runner, () => {
     assert.match(stdout + stderr, /run_tests test '\^Laws\$' 1-3/);
     const { failures, errors } = parse(xml).counts;
     assert.equal(failures + errors, 1);
+    if (shards > 1) {
+      assert.match(xml, /<testcase name="a law, more" classname="HazelTests\.Laws"[^>]*><failure\b/);
+    }
   }
   const replay = runLaw(1, '5', ['test', '^Laws$', '1-3']);
   assert.equal(replay.status, 1);
