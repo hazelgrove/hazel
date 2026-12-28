@@ -1817,3 +1817,32 @@ and StepperFilterKind: {
     );
   };
 };
+
+/* Keep binder scopes open down the program and close each one after
+   mapping its line. map_term knows the children of every form and sort.
+   At the root of a line it handles the node as usual. For each child it
+   asks the fold, which already has the result for the next line. */
+let map_program =
+    (
+      ~enter=_ => Fn.id,
+      ~f_exp=continue,
+      ~f_typ=continue,
+      ~f_tpat=continue,
+      any,
+    ) => {
+  let visit = (_, e) =>
+    Grammar.fold_program(
+      ~body_of=Grammar.program_body,
+      ~enter=e => (e, enter(e)),
+      ~finish=
+        ((root, leave), visit) => {
+          let node = (descend, e) =>
+            phys_equal(e, root) ? f_exp(descend, e) : visit(e);
+          let result = Exp.map_term(~f_exp=node, ~f_typ, ~f_tpat, root);
+          leave();
+          result;
+        },
+      e,
+    );
+  Any.map_term(~f_exp=visit, ~f_typ, ~f_tpat, any);
+};

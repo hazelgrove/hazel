@@ -316,3 +316,15 @@ and StepperFilterKind: {
     t;
   let map: (Exp.t => Exp.t, t) => t;
 };
+
+/* For displaying a term. Enter each expression before visiting its parts
+   and run the returned function on leaving it. */
+let map_program:
+  (
+    ~enter: (exp_t, unit) => unit=?,
+    ~f_exp: (exp_t => exp_t, exp_t) => exp_t=?,
+    ~f_typ: (typ_t => typ_t, typ_t) => typ_t=?,
+    ~f_tpat: (tpat_t => tpat_t, tpat_t) => tpat_t=?,
+    any_t
+  ) =>
+  any_t;

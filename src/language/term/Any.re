@@ -161,12 +161,12 @@ let value_at_eq = (id: Id.t, any: t): option(t) =>
   };
 
 let with_types_cut = (any: t): t =>
-  map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any);
+  TermBase.map_program(~f_typ=(_, ty) => Typ.cut_to_show(ty), any);
 
 /* The term with the type variables in its types printed apart (see
    Typ.written_apart_by). */
 let written_apart =
   Typ.written_apart_by(
-    ~exp_binder=Exp.tpat_binder, (~f_exp, ~f_typ, ~f_tpat, any) =>
-    map_term(~f_exp, ~f_typ, ~f_tpat, any)
+    ~exp_binder=Exp.tpat_binder, (~enter, ~f_typ, ~f_tpat, any) =>
+    TermBase.map_program(~enter, ~f_typ, ~f_tpat, any)
   );
