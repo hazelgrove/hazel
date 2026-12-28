@@ -834,6 +834,8 @@ let after_a_cut =
       "{ let = = = 1 in x + $A } ",
       "{ let a = b = c = 1 in x; 2 in",
       "{ let a = 1 + 2 + 3 in x }",
+      "{let=,)= in",
+      "{ let y = a, x) = 1 in 2}",
     ],
     ~f=text =>
     Alcotest.test_case("a cut is taken back, " ++ text, `Quick, () =>
@@ -954,6 +956,13 @@ let tests = (
   "Parser: pieces read as the whole",
   after_a_cut
   @ [
+    /* The `;` ends no item of the module, as the type arguments are open. */
+    same(
+      "a let after a semicolon in open type arguments",
+      ~root=Mod,
+      ~min_segment_size=1,
+      "@< ; - (a) let ",
+    ),
     same(
       "a later probe can reach across multiplication",
       ~min_segment_size=1,
@@ -1257,15 +1266,15 @@ let tests = (
       recovery_corpus,
     ),
     Alcotest.test_case(
-      "a cut keeps the written pair of a probed tuple", `Quick, () => {
-      /* Entry keeps the pair. Recovery reads files, where the pair
-         is just decoration. Both paths cut at the first blank. */
+      "a cut keeps the probe of a tuple whose pair goes", `Quick, () => {
+      /* The pair is the command's, so the tuple joins the one around it. Both
+         ways of reading cut at the first blank. */
       List.iter(
         [
-          ("1, ^^probe(a, b)", "1, (a, b)"),
-          ("f(1, ^^probe(a, b))", "f(1, (a, b))"),
-          ("[1, ^^probe(2, 3)]", "[1, (2, 3)]"),
-          ("(x = ^^probe(1, 2))", "(x = (1, 2))"),
+          ("1, ^^probe(a, b)", "1, a, b"),
+          ("f(1, ^^probe(a, b))", "f(1, a, b)"),
+          ("[1, ^^probe(2, 3)]", "[1, 2, 3]"),
+          ("(x = ^^probe(1, 2))", "(x = 1, 2)"),
         ],
         ~f=((text, expected)) =>
         switch (Recovery.to_zipper(text, ~root=Exp)) {
