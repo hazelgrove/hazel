@@ -1650,6 +1650,29 @@ let chain_separator = () =>
     },
   );
 
+/* A bare blank line closes the case between the two line breaks,
+   even if the preceding binder ended an item. */
+let end_between_lines = () =>
+  List.iter(
+    ["let", "type"],
+    ~f=head => {
+      let src = "case 1\n|1=>" ++ head ++ "=in\n\n1";
+      let source = typed(~root=Exp, src);
+      let items = CanonicalCompletion.complete_items(~sort=Exp, source);
+      check(list(string), src, [], completion(~root=Exp, source));
+      check(
+        string,
+        "end on its own line",
+        "case 1\n|1=>" ++ head ++ "?=?in?\nend~\n1",
+        Printer.of_segment(
+          ~holes="?",
+          ~concave_holes="~",
+          items.completed_seg,
+        ),
+      );
+    },
+  );
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1695,5 +1718,6 @@ let tests = (
       opener_line,
     ),
     test_case("separator belongs to the chain", `Quick, chain_separator),
+    test_case("end between line breaks", `Quick, end_between_lines),
   ],
 );
