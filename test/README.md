@@ -71,8 +71,8 @@ and the operands of an error. None calls the evaluator to decide finality.
 
 Both streams include incomplete programs, modules and builtins. Each
 draws 80 programs with one edit each. Most programs show one result.
-About one draw in twenty uses the full generator, showing all the
-results together. More seeds or `QCHECK_LONG=1 QCHECK_LONG_FACTOR=10`
+About one draw in twenty shows every result together. A fifth of those
+use the largest size. More seeds or `QCHECK_LONG=1 QCHECK_LONG_FACTOR=10`
 increase the number of independent programs and edits.
 
 In a full run the stepper follows one path for up to 512 steps while the

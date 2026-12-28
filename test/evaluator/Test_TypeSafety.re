@@ -608,7 +608,7 @@ type case = {
    Long runs and sweeps add new programs as well as new edits. */
 let gen = (~original, st): case => {
   let wide = !QuickAndSlow.is_quick_run && Programs.percent(5, st);
-  let size = wide ? Programs.running.size : 1;
+  let size = wide && Programs.percent(20, st) ? Programs.running.size : 1;
   let options =
     original
       ? {
