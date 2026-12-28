@@ -5041,7 +5041,6 @@ let incomplete_layout_tests = (
       "if 1 then 2\n3",
       "if 1 then let x = 2 in x",
       "let y = if 1 then 2",
-      "{ type u = (a\nx }",
       "fun x",
       "fun x -> if 1 then 2",
       "type T",
@@ -5130,6 +5129,28 @@ let incomplete_layout_tests = (
       )
     )
   @ [
+    /* The missing close ends at the line break. The next module item
+       gets its semicolon back, just as after an unfinished let. */
+    test_case(
+      "A module item after an unfinished type gets its semicolon",
+      `Quick,
+      () => {
+        let typed = "{ type u = (a\nx }";
+        let printed = UnfinishedPrints.(print(~inline=true, read(typed)));
+        check(
+          string,
+          "separate items",
+          "{ type u = (a\n\n; x }",
+          UnfinishedPrints.text(~hole="", printed),
+        );
+        check(
+          option(pair(string, string)),
+          "no property broken",
+          None,
+          UnfinishedPrints.broken(typed),
+        );
+      },
+    ),
     /* ProjectorInfo prints unknown types as `?` tiles. */
     test_case(
       "A `?` is printed where it was typed only",

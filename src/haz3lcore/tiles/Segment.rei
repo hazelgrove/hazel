@@ -26,6 +26,7 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
 let label_fits_after: Nib.Shape.t => bool;
+let is_item_gap: (array(Piece.t), int) => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;

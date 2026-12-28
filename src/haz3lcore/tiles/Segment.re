@@ -1138,6 +1138,20 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
   List.drop(remolded, List.length(from));
 };
 
+/* A missing semicolon can sit on either side of the line break, with
+   spaces and comments between them. Look only at this gap's secondary. */
+let is_item_gap = (pieces: array(Piece.t), gap) => {
+  let rec scan = (i, step) =>
+    i >= 0
+    && i < Array.length(pieces)
+    && Piece.is_secondary(pieces[i])
+    && (Piece.is_linebreak(pieces[i]) || scan(i + step, step));
+  switch (pieces[gap]) {
+  | Grout({ shape: Concave, _ }) => scan(gap - 1, -1) || scan(gap + 1, 1)
+  | _ => false
+  };
+};
+
 /* Note: This was previously memoized via Core.Memo.general(~cache_size_bound=10000, ...).
    The ~sort parameter (added for Mod/Sig grout precedence) broke the single-arg cache.
    Memoization is likely not a net win here anyway: the cache key is a full segment list

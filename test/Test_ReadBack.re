@@ -682,37 +682,38 @@ let invalid_input_tests = (
       },
     ),
     test_case(
-      "A missing semicolon leaves a gap and both values",
+      "A missing semicolon leaves a gap and preserves projections",
       `Quick,
       () => {
-        let src = "module M = { let x = 10\nlet y = 3 } in (M.x, M.y)";
-        let z =
-          PersistentZipper.parse_text(~source="test", ~root=Exp, src)
-          |> Option.value_exn;
-        let (parsed, snapshot) =
-          MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
-        check(
-          bool,
-          "missing separator",
-          true,
-          switch (Segment.holes(snapshot.completed)) {
-          | [{ shape: Concave, _ }] => true
-          | _ => false
-          },
-        );
-        let (info, elab) = StandaloneProgram.statics_and_elab(parsed.term);
-        let (result, _) =
-          Evaluator.evaluate(
-            ~env=Builtins.env_init,
-            ~eval_info=StandaloneProgram.eval_info(info),
-            elab,
+        let check_result = (src, expected) => {
+          let z =
+            PersistentZipper.parse_text(~source="test", ~root=Exp, src)
+            |> Option.value_exn;
+          let (parsed, snapshot) =
+            MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
+          check(
+            bool,
+            "missing separator",
+            true,
+            switch (Segment.holes(snapshot.completed)) {
+            | [{ shape: Concave, _ }] => true
+            | _ => false
+            },
           );
-        check(
-          string,
-          "both projections",
+          let (info, elab) = StandaloneProgram.statics_and_elab(parsed.term);
+          let (result, _) =
+            Evaluator.evaluate(
+              ~env=Builtins.env_init,
+              ~eval_info=StandaloneProgram.eval_info(info),
+              elab,
+            );
+          check(string, src, expected, defensive_print(result));
+        };
+        check_result(
+          "module M = { let x = 10\nlet y = 3 } in (M.x, M.y)",
           "(10, 3)",
-          defensive_print(result),
         );
+        check_result("module M = { let x = 1\ntest x == 1 end } in M.x", "1");
       },
     ),
     test_case("An unknown operator in a module stays in its item", `Slow, () =>
@@ -1199,64 +1200,106 @@ let invalid_input_tests = (
   ],
 );
 
-/* Delete one separator, leaving the text of every definition untouched.
-   Compare the whole items, including type aliases and nested modules whose
-   contents a projection from the outer module would not observe. */
-let missing_semicolon = {
-  let cases = {
-    open QCheck.Gen;
-    let* n = int_range(2, 5);
-    let* cut = int_range(1, n - 1);
-    let* items = list_size(return(n), pair(int_bound(7), int_bound(99)));
-    let+ gap = oneof_list([" ", "\n  "]);
-    let items =
-      List.mapi(
-        items,
-        ~f=(i, (kind, value)) => {
-          let name = Int.to_string(i);
-          let rhs = Int.to_string(value);
-          switch (kind) {
-          | 0 => "type t" ++ name ++ " = Int"
-          | 1 => "module N" ++ name ++ " = { let x = " ++ rhs ++ " }"
-          | 2 => "let x" ++ name ++ " = " ++ rhs ++ " + 1"
-          | 3 => "let x" ++ name ++ " = " ++ rhs ++ " 2"
-          | 4 => "let x" ++ name ++ " = fun y -> y + " ++ rhs
-          | 5 => "let (x" ++ name ++ ", z" ++ name ++ ") = (1, " ++ rhs ++ ")"
-          | 6 => "let x" ++ name ++ " = let y = " ++ rhs ++ " in y"
-          | _ => "let x" ++ name ++ " = " ++ rhs
-          };
-        },
-      );
-    let (left, right) = List.split_n(items, cut);
-    let body = separator =>
-      "{ "
-      ++ String.concat(~sep="; ", left)
-      ++ separator
-      ++ gap
-      ++ String.concat(~sep="; ", right)
-      ++ " }";
-    (body(";"), body(""));
+/* Jump to the separator itself. A character walk can stop early at a
+   missing operator inside another item. */
+let delete_separator = (left, right) => {
+  let z = Test_Editing.parse_text(left ++ ";" ++ right);
+  let semis = z => EditingPrelude.find_tiles(Tile.is_semi, Zipper.zip(z));
+  let before = semis(z);
+  let separator =
+    List.nth_exn(before, String.count(left, ~f=c => Char.equal(c, ';')));
+  let at_cut =
+    Option.value_exn(Move.jump_to_side_of_id(Right, z, separator.id));
+  let edited =
+    Test_Editing.perform(at_cut, [Destruct(Local(Left, ByChar))]);
+  check(
+    int,
+    "one semicolon deleted",
+    List.length(before) - 1,
+    List.length(semis(edited)),
+  );
+  (z, edited);
+};
+
+/* Deleting the semicolon preserves every item, both in the editor and
+   when the edited text is read afresh. Compare even the unprojected items. */
+let same_items = ((left, right)) => {
+  let (z, edited) = delete_separator(left, right);
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let expected = term(z);
+  let same = (how, actual) =>
+    Printed.equal.exp(expected, actual)
+    || QCheck.Test.fail_reportf(
+         "%s: expected %s, got %s",
+         how,
+         defensive_print(expected),
+         defensive_print(actual),
+       );
+  same("backspace", term(edited))
+  && same("reread", Option.value_exn(Typed.read(left ++ right)));
+};
+
+let module_definition = (i, (kind, value)) => {
+  let name = Int.to_string(i);
+  let rhs = Int.to_string(value);
+  switch (kind) {
+  | 0 => "type t" ++ name ++ " = Int"
+  | 1 => "module N" ++ name ++ " = { let x = " ++ rhs ++ " }"
+  | 2 => "let x" ++ name ++ " = " ++ rhs ++ " + 1"
+  | 3 => "let x" ++ name ++ " = " ++ rhs ++ " 2"
+  | 4 => "let x" ++ name ++ " = fun y -> y + " ++ rhs
+  | 5 => "let (x" ++ name ++ ", z" ++ name ++ ") = (1, " ++ rhs ++ ")"
+  | 6 => "let x" ++ name ++ " = let y = " ++ rhs ++ " in y"
+  | _ => "let x" ++ name ++ " = " ++ rhs
   };
+};
+
+/* On one line only declarations have an unambiguous boundary. Across lines
+   draw all kinds of items. A leading parenthesis can instead become the
+   previous expression's argument, leaving no gap to recover. */
+let semicolon_cases = {
+  open QCheck.Gen;
+  let expressions = ["test true end", "f(1)", "2", "use Int in 1"];
+  let* n = int_range(2, 5);
+  let* cut = int_range(1, n - 1);
+  let* gap = oneof_list(["\n", "\n  ", " #before#\n ", "\n#after# ", "\n\n"]);
+  let* definitions =
+    list_size(return(n), pair(int_bound(7), int_bound(99)));
+  let definitions = List.mapi(definitions, ~f=module_definition);
+  let rows = (prefix, choices) => {
+    let* left = list_size(return(cut), oneof_list(choices));
+    let* first =
+      oneof_list(
+        List.filter(choices, ~f=m => !String.is_prefix(m, ~prefix="(")),
+      );
+    let+ rest = list_size(return(n - cut - 1), oneof_list(choices));
+    (prefix, gap, left @ [first, ...rest]);
+  };
+  let+ (prefix, gap, items) =
+    oneof([
+      return(("", " ", definitions)),
+      rows("1 : ", Test_ModulePrinting.signature_items),
+      rows(
+        "",
+        expressions @ Test_ModulePrinting.module_members @ definitions,
+      ),
+      rows("", expressions @ definitions),
+    ]);
+  let (left, right) = List.split_n(items, cut);
+  (
+    prefix ++ "{ " ++ String.concat(~sep="; ", left),
+    gap ++ String.concat(~sep="; ", right) ++ " }",
+  );
+};
+
+let missing_semicolon =
   QuickAndSlow.law(
     ~quick=4,
     ~count=150,
-    "deleting a semicolon preserves every module definition",
-    QCheck.make(~print=snd, cases),
-    ((whole, edited)) => {
-      let read = text => Option.value_exn(Typed.read(text));
-      let expected = read(whole);
-      let actual = read(edited);
-      if (!Printed.equal.exp(expected, actual)) {
-        QCheck.Test.fail_reportf(
-          "Expected %s, got %s",
-          defensive_print(expected),
-          defensive_print(actual),
-        );
-      };
-      true;
-    },
+    "deleting a semicolon preserves module and signature items",
+    QCheck.make(~print=((l, r)) => l ++ ";¦" ++ r, semicolon_cases),
+    same_items,
   );
-};
 
 /* Where an operator is missing between two operands of an item of a module or a
    signature, both stay in that item when the print is read. A labeled entry of
@@ -1309,7 +1352,7 @@ let tests = [
       item_gap_reads_back,
     ),
   ),
-  ("ReadBack: module definitions", missing_semicolon),
+  ("ReadBack: module and signature items", missing_semicolon),
   valid_input_tests,
   invalid_input_tests,
 ];
