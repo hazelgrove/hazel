@@ -680,13 +680,16 @@ on the parameters that matter. A difference in one that matters shows at a
 finite depth: follow the calls that pass it on to the place that uses it. A
 difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type
 for `type Ph(a) = + A + B(Ph(a))`, and so are `T(Int)` and `T(Bool)` for
-`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. An
-entry `a.x` of a parameter, or of a variable of a `poly`, is an error and is `?`
-(`Kinding`), as it cannot be known where it is written. A parameter used only in
-part, as in `P(a).x` inside `P`, counts as a whole: two types can then be told
-apart that are the same, never the other way round. Of two arguments
-that do not matter, the meet keeps one if they are the same or the other is `?`,
-and has `?` if not.
+`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. Of two
+arguments that do not matter, the meet keeps one if they are the same or
+the other is `?`, and has `?` otherwise.
+
+The same rule applies to each entry separately. For
+`type R(a) = (x=[R([a]).x], y=a)`, the argument matters to `R(a)` and
+`R(a).y`. It never appears in the unrolling of `R(a).x`. So `R(Int).x`
+and `R(Bool).x` are the same type. A projection from a parameter itself,
+such as `a.x`, gets an error from `Kinding` because the type of the
+entry cannot be known there.
 
 Any other pair with a recursive type in it is unrolled on both sides, with or
 without parameters, and assumed to meet while that goes on (Amadio and
