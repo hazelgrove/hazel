@@ -68,6 +68,12 @@ In `((a))`, select `(a` and paste or type `(`: `(())`, and the outer brackets, t
 another id. So when what is replaced or wrapped has one half of a form (3 in 7,000 edited programs). Other forms
 that are the same before and after an edit kept their id in all.
 
+## Budgets
+
+`make ci-test-perf` fails on 8f0af62508, whose sources this branch leaves as they are: "a delimiter deleted: 6325
+pieces searched, over its budget of 929" (a key in the middle of 900 lines) and "a string broken by a linebreak,
+20 lines: 86 tiles remolded, over its budget of 56". The second also fails with the sources of 14be59b671.
+
 ## 8. What the parsers disagree on by themselves
 
 21,000 texts of random programs, not edited: 11,539 the same, 106 not, 8,097 refused by the file parser though typed
