@@ -3,6 +3,12 @@ open Util;
 open OptUtil.Syntax;
 open Poly;
 
+/* An id that Destruct.capture kept for a grout is good for the edit that
+   deleted its piece. Left over, it could name two pieces: undo may bring that
+   piece back, and completion makes grout without an edit. */
+let with_id_transfer = f =>
+  Exn.protect(~finally=() => Grout.cache_id(None), ~f);
+
 /* Captures the UUID of a single grout or tile about to be deleted
  * so as to transfer that id to its replacement if possible. See
  * also Insert.preserve_grout_id */

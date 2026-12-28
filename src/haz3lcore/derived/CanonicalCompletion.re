@@ -189,6 +189,11 @@ type completion_result = {
   insertions: list(insertion) /* For visualization: where and what to insert */
 };
 
+/* Anything but space, comments and holes: a projector stands for the term it
+   folds away, so it is content as a tile is. */
+let has_content: Segment.t => bool =
+  List.exists(~f=p => !Segment.skip_secondary_and_grout(p));
+
 /* One record per (anchor, side): sequential passes emit separate
    insertion records that would render as stacked markers — merge
    them, delimiters kept in trace order */
@@ -440,13 +445,6 @@ let middle_split_plan =
     | None => None
     | Some(child) =>
       let (l_nib, r_nib) = Mold.nibs(~index=m, Tile.mold(t));
-      let has_content =
-        List.exists(
-          ~f=
-            fun
-            | Piece.Tile(_) => true
-            | _ => false,
-        );
       let legal = (j: int): option((Segment.t, Segment.t)) => {
         let (left, rest) = ListUtil.split_n(j, child);
         let right = List.tl_exn(rest);
@@ -859,13 +857,6 @@ let opener_schedule =
         | Concave(_) =>
           let slice = (a, b) =>
             ListUtil.split_n(b, subseg) |> fst |> ListUtil.split_n(a) |> snd;
-          let has_content =
-            List.exists(
-              ~f=
-                fun
-                | Piece.Tile(_) => true
-                | _ => false,
-            );
           let candidates =
             List.init(max(idx - at, 0), ~f=k => at + k)
             |> List.filter(~f=j =>
@@ -1520,13 +1511,6 @@ let find_trailing_site =
     };
   let slice = (a, b, sg) =>
     ListUtil.split_n(b, sg) |> fst |> ListUtil.split_n(a) |> snd;
-  let has_content =
-    List.exists(
-      ~f=
-        fun
-        | Piece.Tile(_) => true
-        | _ => false,
-    );
   let shard_text = Tile.token(t, i);
   /* region includes the frontier piece: an eligible symbolic token
      fires the frontier at its own position */
@@ -2052,15 +2036,6 @@ let verify_holes =
      );
 };
 
-let has_tile =
-  List.exists(
-    ~f=
-      fun
-      | Piece.Tile(_)
-      | Projector(_) => true
-      | Grout(_)
-      | Secondary(_) => false,
-  );
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),
    weak ties innermost-first — then recurse on the result. The
@@ -2249,7 +2224,7 @@ let rec complete_segment =
            let content_follows =
              Option.is_some(follows)
              || List.filteri(~f=(qi, _) => qi > pi, partitioned)
-             |> List.exists(~f=((sg, _, _)) => has_tile(sg));
+             |> List.exists(~f=((sg, _, _)) => has_content(sg));
            let chosen =
              switch (only_tile) {
              | Some(id) =>
@@ -3011,12 +2986,14 @@ let strip_edge_grout =
 
 /* An open tile molds what follows into its slot. Once the slot
    ends, read those tiles again at the root sort and with the new
-   boundaries. An unchanged tile, or a projector, can still need different
-   grout (for example f(1 followed by a new member). */
+   boundaries. An unchanged tile can still need different grout
+   (for example f(1 followed by a new member). */
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
     : option(Segment.t) =>
-  if (has_tile(item)) {
+  /* Closing a preceding member with a semicolon can leave a redundant
+     junction in front of a projector too. */
+  if (has_content(item)) {
     Some(
       Segment.regrout(
         bounds(~follows),
@@ -3309,7 +3286,7 @@ let units_of =
        level's last `;`? */
     let reached = (hi, j) => {
       let start = ends[j] - List.length(us[j]);
-      !has_tile(us[j])
+      !has_content(us[j])
       || List.existsi(us[j], ~f=(k, p) => start + k < hi && is_content(p));
     };
     /* can [seg], here after an open form, go on with what is before it once
