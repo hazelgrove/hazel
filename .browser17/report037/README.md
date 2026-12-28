@@ -18,7 +18,7 @@ From this directory with the linked archive downloaded, use a fresh destination.
 echo '30e53a911acdb8afd11830e5c457985639898da08f99f1b1c9b0f960c481838c  experiments-037.tar.gz' | sha256sum -c -
 tar xzf experiments-037.tar.gz
 (cd experiments-037 && python3 reproduce.py verify && python3 reproduce.py setup)
-cp -r cross first breadth next experiments-037/
+cp -r first breadth next experiments-037/
 (cd experiments-037 && REPORT_PORTABLE=1 bash next/replay.sh)
 ```
 
@@ -31,3 +31,5 @@ git -C native apply ../native.patch
 (cd native && dune build src/adapton.cmxa)
 bash next/root.sh native | diff -u next/root.csv -
 ```
+
+The replay uses the kit's portable copy of the matched driver. The two files in `cross/` preserve the exact host settings used for measurement. They differ only in power checks and interpreter and browser paths. Leave the portable copies in place for replay on other machines.
