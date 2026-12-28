@@ -46,3 +46,22 @@ I checked the fetched PR heads by reading the rules and assertions. Test referen
 |---|---|---|
 | 2896/F10 | Printed.form now passes an MPat callback that restores MultiHole postfixes with with_postfixes (`d173585986`). | Test_Printed’s “a postfix in a module binder stays attached” covers the distinction. |
 | 2896/F13 | Dot now uses paren_assoc_at for its left operand (`a10614e68e`). | Test_ExpToSegment expects `typfun a.b.c + d -> 1` unchanged. |
+
+### #2897 · A6.4 `97451250e8` on A6.3 `25ebc2ab93`
+
+Commit `6457ca77b7` addressed all six. The rows describe the rules on the joined head.
+
+| Finding | What changed | Evidence |
+|---|---|---|
+| 2897/F17 | MakeTerm.flatten_sig visits each nested boundary in order. split_sig collects the corresponding IDs for adoption. | Test_ExpToSegment checks that the second printed semicolon in `1 : { let x y; let z }` carries the original ID. |
+| 2897/F18 | TypToSegment.prepare retains the type before grouping and to_segment passes it as written to finish. | “Standalone type printing keeps a product element open” expects `[a, (b]` from `1:[a, (b]`. |
+| 2897/F19 | hole_infix keeps the host fallback mold for a stranded delimiter. The two type operands cannot turn that arrow into a type operator. | Test_RoundtripFuzz.re:904 draws `1:a -> 1(z)` with a variable argument name. |
+| 2897/F20 | Signature patterns pass in_signature through to Asc. paren_item_typ handles the boundary on the type side of the colon. | Test_RoundtripFuzz.re:905–919 draws `1 : { let x : fun y -> y : z }` with varying names. |
+| 2897/F21 | operator_ends_type consults hole_infix for these pieces. An expression plus ends the type and bypasses close_types. | Test_RoundtripFuzz.re:920–921 draws both the recursive binder with a stray operator before plus and `fun x : 1 + z -> 1`. |
+| 2897/F23 | paren_typ_beside restricts holds_other_sort to Defensive mode. Structural skips the suffix scan. | Test_ExpToSegment’s “Structural printing skips binder body searches” asserts zero type searches for two nested poly binders. |
+
+### #2898 · A6.5 `9a7d527e22` on A6.4 `97451250e8`
+
+| Finding | What changed | Evidence |
+|---|---|---|
+| 2898/F4 | module_binder recognizes MPat.names_module on a Var. The module mark survives fresh IDs (`97b30650b8`, `9c1c49de43`). | Test_ExpToSegment elaborates `module m = fun (x:a) -> x in m` and requires ModuleExp with binder m after printing and reading. The assertion checks binding form directly. |
