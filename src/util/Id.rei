@@ -70,6 +70,9 @@ module Set: {
 module Map: {
   include (module type of MapUtil.Make(Key));
 
+  /* A map of all the table's bindings, built in linear time. */
+  let of_table: Hashtbl.t(Key.t, 'a) => t('a);
+
   /* Prints only the empty map; raises on any other. */
   let pp: ('a, Format.formatter, t('b)) => unit;
 };

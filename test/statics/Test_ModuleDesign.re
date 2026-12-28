@@ -197,16 +197,12 @@ let programs = [
 /* What is said today of a signature with `type T`. */
 let unread_signature = (~selects: bool) =>
   Unread(
-    ["Broken expression", "Can't shadow type Int"]
+    ["Broken expression"]
     @ (selects ? ["Label not found"] : [])
     @ [
-      "Parse failure",
       "Unexpected label next; no labels were expected",
       "Unexpected label read; no labels were expected",
       "Unexpected label start; no labels were expected",
-      "Variable next is not bound",
-      "Variable read is not bound",
-      "Variable start is not bound",
     ],
   );
 
@@ -280,7 +276,6 @@ let hidden_member =
     Unread([
       "Broken expression",
       "Unexpected label y; no labels were expected",
-      "Variable y is not bound",
     ]),
   );
 
@@ -647,19 +642,30 @@ let at_signatures = [
     ],
   },
   {
-    /* A name twice: the error is in the signature, at the second. */
+    /* A name twice: the errors are in the signature (both_are_marked), and
+       its type has neither. */
 
     signature: "{ let x : Int; let x : Bool }",
     shown: "(x=Int, x=Bool)",
     takes: ".x",
     modules: [
-      (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+      (
+        None,
+        "a module",
+        "{ let x = true }",
+        Errors([
+          "x: Duplicate label",
+          "x: Label not found",
+          "x: Unexpected label x; no labels were expected",
+        ]),
+      ),
       (
         None,
         "nothing",
         "{}",
         Errors([
           "x: Duplicate label",
+          "x: Label not found",
           "{}: Expecting type S but got inconsistent type ()",
         ]),
       ),
@@ -670,13 +676,23 @@ let at_signatures = [
     shown: "(x=Int, x=(a=Bool))",
     takes: ".x",
     modules: [
-      (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+      (
+        None,
+        "a module",
+        "{ let x = true }",
+        Errors([
+          "x: Duplicate label",
+          "x: Label not found",
+          "x: Unexpected label x; no labels were expected",
+        ]),
+      ),
       (
         None,
         "nothing",
         "{}",
         Errors([
           "x: Duplicate label",
+          "x: Label not found",
           "{}: Expecting type S but got inconsistent type ()",
         ]),
       ),
@@ -691,7 +707,10 @@ let at_signatures = [
         None,
         "a module",
         "{ let y = 1; let x = true }",
-        Errors(["x: Duplicate label"]),
+        Errors([
+          "x: Duplicate label",
+          "x: Unexpected label x; expecting label y",
+        ]),
       ),
       (
         None,
@@ -713,7 +732,11 @@ let at_signatures = [
         None,
         "a module",
         "{ module x = { let a = true } }",
-        Errors(["x: Duplicate label"]),
+        Errors([
+          "x: Duplicate label",
+          "x: Label not found",
+          "x: Unexpected label x; no labels were expected",
+        ]),
       ),
       (
         None,
@@ -721,6 +744,7 @@ let at_signatures = [
         "{}",
         Errors([
           "x: Duplicate label",
+          "x: Label not found",
           "{}: Expecting type S but got inconsistent type ()",
         ]),
       ),
@@ -786,13 +810,13 @@ let at_signatures = [
 ];
 
 /* The design shows only the name, which both have: the sort tells them apart. */
-let second_is_marked =
+let both_are_marked =
   Alcotest.test_case(
-    "A name twice in a signature has its error at the second", `Quick, () =>
+    "A name twice in a signature has an error at both", `Quick, () =>
     List.iter(
       [
-        ("{ let x : Int; module x : Bool }", ["MPat"]),
-        ("{ module x : Bool; let x : Int }", ["Pat"]),
+        ("{ let x : Int; module x : Bool }", ["MPat", "Pat"]),
+        ("{ module x : Bool; let x : Int }", ["MPat", "Pat"]),
       ],
       ~f=((signature, expected)) =>
       Alcotest.(check(list(string)))(
@@ -806,7 +830,8 @@ let second_is_marked =
           ~f=(~key as _, ~data as info: Info.t, acc) =>
           List.is_empty(Info.marks_of(info))
             ? acc : [Sort.show(Info.sort_of(info)), ...acc]
-        ),
+        )
+        |> List.sort(~compare=String.compare),
       )
     )
   );
@@ -1061,28 +1086,31 @@ let rec ty_text =
   | Named(name) => name
   | Implicit => "a -> a";
 
+/* With a space inside the braces the editor reads a hole. */
+let braced = items =>
+  switch (List.filter_opt(items)) {
+  | [] => "{}"
+  | items => "{ " ++ String.concat(~sep="; ", items) ++ " }"
+  };
+
 let rec signature_text = (members: list(member)): string => {
   let line = ({ keyword, name, typed }, ty) =>
     Some(keyword ++ " " ++ name ++ (typed ? " : " ++ ty : ""));
-  "{ "
-  ++ String.concat(
-       ~sep="; ",
-       List.filter_map(
-         members,
-         ~f=
-           fun
-           | Value(_, _, Too_many)
-           | Module(_, _, Too_many) => None
-           /* A `module` line quantifies nothing. */
-           | Value({ keyword: "module", _ } as l, Implicit, _) =>
-             line(l, "poly a -> " ++ ty_text(Implicit))
-           | Value(l, ty, _) => line(l, ty_text(ty))
-           | Type(name, ty, _) =>
-             Some("type " ++ name ++ " = " ++ ty_text(ty))
-           | Module(l, members, _) => line(l, signature_text(members)),
-       ),
-     )
-  ++ " }";
+  braced(
+    List.map(
+      members,
+      ~f=
+        fun
+        | Value(_, _, Too_many)
+        | Module(_, _, Too_many) => None
+        /* A `module` line quantifies nothing. */
+        | Value({ keyword: "module", _ } as l, Implicit, _) =>
+          line(l, "poly a -> " ++ ty_text(Implicit))
+        | Value(l, ty, _) => line(l, ty_text(ty))
+        | Type(name, ty, _) => Some("type " ++ name ++ " = " ++ ty_text(ty))
+        | Module(l, members, _) => line(l, signature_text(members)),
+    ),
+  );
 };
 
 /* The items in another order, drawn by the numbers: but the types stay in
@@ -1164,7 +1192,7 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
       }
     );
   let items = reorder(order, List.zip_exn(members, items));
-  "{ " ++ String.concat(~sep="; ", List.filter_opt(items)) ++ " }";
+  braced(items);
 };
 
 let gen_members: QCheck.Gen.t(list(member)) = {
@@ -1625,7 +1653,7 @@ let tests = (
   "Statics.ModuleDesign",
   design
   @ wide
-  @ [hidden_member, second_is_marked]
+  @ [hidden_member, both_are_marked]
   @ checked_at
   @ one_value
   @ module_for_a_value

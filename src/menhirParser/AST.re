@@ -630,7 +630,9 @@ and mpat =
   /* NB: the parser reads only `_` as an InvalidMPat, so one drawn from
      gen_invalid_token (e.g. `^o^`) is a Menhir grammar gap until A1 adds the
      INVALID token. */
-  | InvalidMPat([@gen gen_invalid_token] string)
+  | InvalidMPat(
+      [@gen QCheck.Gen.(oneof([return("_"), gen_invalid_token]))] string,
+    )
   | EmptyHoleMPat
   | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
   | AscMPat(mpat, typ)
@@ -656,6 +658,21 @@ let gen_full =
 };
 let gen_typ_full = gen_full(gen_typ_sized);
 let gen_exp_full = gen_full(gen_exp_sized);
+
+/* Draw an item directly. Otherwise a signature member is three draws
+   below an expression, too rare for laws about declarations. */
+let gen_item_exp_full =
+  gen_full(fuel =>
+    QCheck.Gen.(
+      oneof([
+        map(item => Module([item]), gen_mod_item_sized(fuel)),
+        map(
+          item => TyAlias(VarTPat("S"), Sig([item]), TupleExp([])),
+          gen_sig_item_sized(fuel),
+        ),
+      ])
+    )
+  );
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
  * QCheck's size and so run out of memory on the first draw, and

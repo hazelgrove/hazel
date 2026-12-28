@@ -162,7 +162,7 @@ let places: list((string, (family, int) => string)) = [
     (family, n) => {
       let { ana, ctx, _ }: Info.exp = hole(family, n);
       let (segment, ids) =
-        TypToSegment.typ_to_segment_with_diff_ids(
+        Test_TypToSegment.shown_diff(
           ~settings=inline,
           ~ctx,
           ~against=ana,
@@ -485,12 +485,7 @@ let cuts = [
     () => {
       let differing = (~ctx=?, against, ty) => {
         let (segment, ids) =
-          TypToSegment.typ_to_segment_with_diff_ids(
-            ~settings=inline,
-            ~ctx?,
-            ~against,
-            ty,
-          );
+          Test_TypToSegment.shown_diff(~settings=inline, ~ctx?, ~against, ty);
         Test_TypToSegment.segment_fragments(
           id => Id.Set.mem(ids, id) ? ["differs"] : [],
           segment,
@@ -588,6 +583,7 @@ let cuts = [
             name: Typ.cut_mark,
             in_term: Typ.cut_mark,
             id: Id.mk(),
+            written_at: None,
             kind: Abstract,
             typ_kind: TypKind.Type,
           },
@@ -634,6 +630,7 @@ let cuts = [
             name: TyVar.of_written("A"),
             in_term: TyVar.of_written("A"),
             id: Id.mk(),
+            written_at: None,
             kind: Abstract,
             typ_kind: TypKind.Type,
           },
@@ -741,7 +738,7 @@ let cut_law =
         held || QCheck.Test.fail_report("not " ++ what);
       /* Only of what is known to be short. */
       let differing = () =>
-        TypToSegment.typ_to_segment_with_diff_ids(
+        Test_TypToSegment.shown_diff(
           ~settings=inline,
           ~against=QCheck_Util.shared_typ(steps),
           ty,
