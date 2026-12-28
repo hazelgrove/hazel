@@ -33,22 +33,20 @@ let opening = label => {
 let space = () => Piece.Secondary(Secondary.mk_space(Id.mk()));
 let linebreak = () => Piece.mk_secondary(Id.mk(), Token.linebreak);
 
-let repeat = (mk: unit => Segment.t): Segment.t =>
-  List.concat(List.init(n / 2, ~f=_ => mk()));
+let repeat = (~count=n / 2, mk: unit => Segment.t): Segment.t =>
+  List.concat(List.init(count, ~f=_ => mk()));
 /* Built by the first test that needs them: a run of other suites must not
    pay for hundreds of thousands of pieces. */
-let words = lazy(repeat(() => [tile(["a"]), space()]));
+let names = count => repeat(~count, () => [tile(["a"]), space()]);
+let words = lazy(names(n / 2));
 let lines = lazy(repeat(() => [linebreak(), space()]));
 let definition = lazy([opening(["let", "=", "in"]), ...Lazy.force(words)]);
 /* Definitions with neither `=` nor `in`, one on each line */
-let unfinished =
-  lazy(
-    List.concat(
-      List.init(n, ~f=_ =>
-        [opening(["let", "=", "in"]), space(), tile(["a"]), linebreak()]
-      ),
-    )
+let open_definitions = count =>
+  repeat(~count, () =>
+    [opening(["let", "=", "in"]), space(), tile(["a"]), linebreak()]
   );
+let unfinished = lazy(open_definitions(n));
 
 let safe = (~speed=`Quick, name, f) =>
   Alcotest.test_case(name, speed, () =>
@@ -72,7 +70,6 @@ let remold_tests =
   );
 
 let read_after_an_edit = n => {
-  let repeat = (n, mk) => List.concat(List.init(n, ~f=_ => mk()));
   let a_let = () => [
     Piece.mk_tile(
       Form.classify_label(Exp, ["let", "=", "in"]),
@@ -83,18 +80,13 @@ let read_after_an_edit = n => {
     ),
     space(),
   ];
-  let an_open_let = () => [
-    opening(["let", "=", "in"]),
-    space(),
-    tile(["a"]),
-    linebreak(),
-  ];
+  let count = n / 2;
   List.iter(
     [
-      repeat(n / 2, () => [tile(["a"]), space()]),
-      [tile(["-"]), ...repeat(n / 2, () => [tile([","]), tile(["-"])])],
-      repeat(n / 2, a_let) @ [tile(["a"])],
-      repeat(n, an_open_let),
+      names(count),
+      [tile(["-"]), ...repeat(~count, () => [tile([","]), tile(["-"])])],
+      repeat(~count, a_let) @ [tile(["a"])],
+      open_definitions(n),
     ],
     ~f=seg => {
       ignore(Reassociate.read(~root=Exp, seg));
