@@ -89,3 +89,11 @@ No loss from e1949bccf4 in the unfinished-print repairs, examples or three laws.
 The separate 40-walk law is narrower than the round's copy. Test_RoundtripFuzz.re:306–342 skips any colon, even `x : Int`, and multiline inputs with open brackets. Both 497ffdaf95 and 436622e369 already do this. The round never changed that law. No new exclusion or restored deletion appeared here.
 
 At 42 all 103 quick IncompleteLayout, Printed Programs and edit replay tests passed. At 12899 all three new laws passed. They compared 394/400, 24/24 and 399/400 accepted inputs.
+
+## #2901 on #2900 · row-middle 49af364e8f
+
+No lost draw established. The shared whitespace generator protects quoted labels, but the previous minimal label generator drew only x and y (AST.re:145–154,835). It adds comments to MenhirFuzz, which now fails on editor refusal.
+
+All changes of 3adb6eda02 are present. No competing rule or restored deletion found. Both closing-angle laws include every binary operator. The allowance for `x ... (m @< Int >)` is unchanged from the round. Both 50-case checks still compare text, tile ids, pieces and annotated terms. Type laws retain 300/300/300/500 full draws and add quick runs.
+
+At 42 the 57 Property and operator-hole tests passed, including both full operator tables. At 12901 MenhirFuzz passed 300 draws.
