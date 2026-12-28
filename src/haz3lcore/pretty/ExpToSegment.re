@@ -1015,13 +1015,16 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | MultiHole([first, ..._]) => starts_in_type(first)
     | Tuple([]) => true
     | ListLit([{ term: MultiHole([Typ(_)]), _ }]) => true
+    | Atom(Bool(_)) => true
+    | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | String(_)) =>
+      external_precedence(Pat(p)) == Precedence.max
+    /* `undefined` and a livelit's name, which only an expression has */
+    | Invalid(t) => Token.is_undefined(t) || Token.is_livelit(t)
     | MultiHole([])
     | ListLit(_)
     | Tuple(_)
-    | Invalid(_)
     | EmptyHole
     | Wild
-    | Atom(_)
     | Var(_)
     | Constructor(_)
     | LabelLit(_)

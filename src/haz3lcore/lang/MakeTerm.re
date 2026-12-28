@@ -172,6 +172,24 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) => {
   };
 };
 
+/* An expression beside a gap in a signature, or a bare labeled entry there, which
+   is read as a signature's (operand_sort). */
+let is_no_item = (kid: TermBase.Any.t): bool =>
+  switch (kid) {
+  | Exp(_)
+  | Sig({ term: MultiHole([Label(_), Exp(_)]), _ }) => true
+  | Sig(_)
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | MPat(_)
+  | Label(_)
+  | Any(_) => false
+  };
+
 /* Flatten a signature term into a list of signature items.
    Signature sequences (from semicolons) are stored as MultiHole([Sig(s1), Sig(s2)])
    during parsing and need to be flattened into a proper list for Sig(items).
@@ -183,8 +201,7 @@ let rec flatten_sig = (~separator, s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   | MultiHole(_) when Option.is_some(s.annotation.lexeme) => [s]
   /* A gap between expressions in a signature is a hole in one item.
      There is no declaration to recover by splitting it (as in as_mod_exp). */
-  | MultiHole([_, _, ..._] as kids)
-      when List.for_all(kids, ~f=kid => Option.is_some(Any.is_exp(kid))) => [
+  | MultiHole([_, _, ..._] as kids) when List.for_all(kids, ~f=is_no_item) => [
       s,
     ]
   | MultiHole(kids) =>
@@ -2582,7 +2599,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
           Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
           && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
       Drv(Exp)
-    | _ => s
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => s
     };
 
   // maintaining this alternating ordered structure

@@ -588,6 +588,32 @@ let caret_work = n => {
   snd(count(() => make(moved, seg)));
 };
 
+/* Reading n definitions of which none has its `=` or its `in` anymore, as after an
+   edit (Reassociate). None of the families is unfinished, for they are run. Each
+   form that waits was once looked at for every token after it. */
+let read_work = n => {
+  let (form, sort) = Form.classify_label(Exp, ["let", "=", "in"]);
+  let token = (sort, token) =>
+    Piece.mk_tile(Form.classify_label(sort, [token]), []);
+  let space = () =>
+    Piece.Secondary(Haz3lcore.Secondary.mk_space(Util.Id.mk()));
+  let definition = _ => [
+    Piece.Tile({
+      id: Util.Id.mk(),
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    }),
+    space(),
+    token(Pat, "a"),
+    space(),
+  ];
+  let text = List.concat(List.init(n, definition));
+  skip_uncounted();
+  snd(count(() => Reassociate.read(~root=Exp, text)));
+};
+
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
    its rule were wrong. */
@@ -700,6 +726,14 @@ let () =
         "Caret move: MakeTerm grew from %.0f blocks (50 items) to %.0f (500)\n",
         small,
         large,
+      );
+      exit(1);
+    };
+    let read = exponent(List.map(read_work, [512, 1024, 2048]));
+    if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, read)) {
+      Printf.eprintf(
+        "Reading unfinished definitions: work grows like %s\n",
+        show_exponent(read),
       );
       exit(1);
     };

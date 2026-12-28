@@ -323,7 +323,9 @@ let reopen_pair = (z: t): Relatives.t => {
     let matches = (
       fun
       | Piece.Tile(t) => Tile.effective_label(t) == [tok]
-      | _ => false
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
     );
     let (l, r) = rs.siblings;
     switch (
@@ -1003,21 +1005,17 @@ let missing_shards_hd = (z: t): option(Tile.t) =>
   z |> local_missing_shards |> List.hd;
 
 let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
-  /* These tokens can also start a form or stand alone: the `test` of
-     `hint … test … end`, the `->` of several forms. As a later delimiter of a
-     form they complete only the one on top of the stack, and otherwise start
-     their own.
-
-     That holds for a later delimiter only. A new opener starts where it
-     stands, whatever is unfinished before it. But a closer that waits for its
-     opener belongs to the last one open, so a retyped opener takes it back
-     past whatever else is missing. */
-  let can_start =
-    Form.is_ambiguous_polymorph(tok) || Form.Expansion.is_leading(tok);
+  /* Which later delimiter it is, Expansion.is_taken says. A new opener starts
+     where it stands, whatever is unfinished before it. But a closer that waits for
+     its opener belongs to the last one open, so a retyped opener takes it back past
+     whatever else is missing. */
   local_missing_shards(z)
   |> List.findi(~f=(depth, t) =>
        Tile.effective_label(t) == [tok]
-       && (depth == 0 || Tile.l_shard(t) == 0 || !can_start)
+       && (
+         Tile.l_shard(t) == 0
+         || Form.Expansion.is_taken(~is_next=depth == 0, tok)
+       )
      )
   |> Option.map(~f=snd);
 };
