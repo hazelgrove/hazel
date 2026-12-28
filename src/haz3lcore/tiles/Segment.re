@@ -953,9 +953,9 @@ and remold_exp = (acc: t, shape, seg: t): t =>
       }
     }
   }
-/* A hole on its own is an item. Next to another operand or operator
-   it is part of the expression, like the missing operand in `{ + 1 }`.
-   As for a label, only the next tile matters. */
+/* A hole is a whole item only between item boundaries. After
+   a stray operator such as `->` it is still that operator's operand,
+   just as it is before one. */
 and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
   switch (t.form) {
   /* On the way out of a module, an unfinished definition in a
@@ -977,7 +977,12 @@ and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
       | [Projector(_), ..._] => false
       | [] => true
     );
-    shape == Convex || !ends(tl) ? None : remold_tile(sort, shape, t);
+    switch (shape) {
+    | Concave(p) when p == Precedence.min || p == Precedence.mod_seq =>
+      ends(tl) ? remold_tile(sort, shape, t) : None
+    | Convex
+    | Concave(_) => None
+    };
   | _ => remold_tile(sort, shape, t)
   }
 and remold_mod = (acc: t, shape, seg: t): t =>

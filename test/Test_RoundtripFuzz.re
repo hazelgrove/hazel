@@ -1748,6 +1748,14 @@ let kept_promises =
       "{ let x = 1 y }",
       "{ let ( x = test 1 end x.a",
       "{ let x : (  ) ; type t = (  ) ; x }",
+      /* A hole belongs to an operator on either side of it. */
+      "{ -> ? }",
+      "{ ? -> ? }",
+      "{ let x = (a -> ?) }",
+      "{ let x = (-> ?); type T = Int }",
+      "{ module M = (a => ?) }",
+      "1 : { let x; -> ? }",
+      "{ ?; ? }",
       /* The pieces of an item's hole group as those of any other. */
       "{ type t = 1 = ( Int a.b ) ; x }",
       "{ type u = a |> rec u -> a; let x = 1 }",
