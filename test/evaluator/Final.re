@@ -306,7 +306,10 @@ let cast = (~require_mark, e, v: Exp.t, t, reason) => {
        has its shape, even when a field has stopped for another reason. */
     switch (reason, v.term) {
     | (None, _)
-    | (_, Tuple(_)) => require_mark(v, Failed_ascription)
+    | (_, Tuple(_)) =>
+      /* The operand can itself be a function under casts. The mark
+         must be on the value that is shown when those are hidden. */
+      require_mark(List.last_exn(Exp.value_path(v)), Failed_ascription)
     | (Some(_), _) => ()
     };
     Option.first_some(reason, failed);

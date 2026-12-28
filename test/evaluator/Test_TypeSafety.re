@@ -1346,22 +1346,20 @@ let observations = () => {
   );
 };
 
-/* Source statics can infer a label on a written tuple. The value
-   substituted for t has no such label and its cast is hidden. */
-let tuple_cast_mark = () => {
-  let exp =
-    Test_Evaluator_Prelude.parse_exp(
-      "let t : (?, ?) = (1, 2) in let (a=_, _) = t in 1",
-    );
+/* Check the actual glyph the editor marks, including a value that
+   appears only as a fold or under other hidden casts. */
+let cast_mark = (~expected, ~actual, src) => {
+  let exp = Test_Evaluator_Prelude.parse_exp(src);
   let (info, elab) = StandaloneProgram.statics_and_elab(exp);
   ignore(check_example(info, exp, elab));
   let result = Test_Evaluator_Prelude.evaluate(elab);
-  let tuple =
-    switch (result.term) {
-    | Let(_, { term: Asc(v, _), _ }, _) => v
-    | _ => Alcotest.fail("expected a let waiting on a cast")
+  let rec operand = (e: Exp.t) =>
+    switch (e.term) {
+    | Let(_, v, _)
+    | Asc(v, _) => operand(v)
+    | _ => e
     };
-  let id = Exp.rep_id(tuple);
+  let id = Exp.rep_id(operand(result));
   let editor = result_editor(result);
   let drawn =
     Haz3lcore.ErrorSites.drawn(
@@ -1370,23 +1368,23 @@ let tuple_cast_mark = () => {
       editor.statics.error_ids,
     );
   Alcotest.(check(bool))(
-    "the tuple itself is marked",
+    "the value itself is marked",
     true,
     List.mem(drawn, id, ~equal=Id.equal),
   );
   switch (Statics.Map.lookup_exp(id, displayed_errors(editor))) {
   | Some({ marks: [ExpectationMismatch({ ana, syn, _ })], _ }) =>
     Alcotest.(check(string))(
-      "the demanded label",
-      "(a=?, ?)",
+      "the demanded type",
+      expected,
       Typ.pretty_print(ana),
     );
     Alcotest.(check(string))(
-      "the fields it has",
-      "(Int, Int)",
+      "the type of the displayed value",
+      actual,
       Typ.pretty_print(syn),
     );
-  | _ => Alcotest.fail("expected the tuple's type mismatch")
+  | _ => Alcotest.fail("expected the value's type mismatch")
   };
   switch (Final.classify(Final.observe(info, result))) {
   | Unexplained(v) when Id.equal(id, Exp.rep_id(v)) => ()
@@ -1403,9 +1401,37 @@ let tests = (
       "let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)",
     ),
     Alcotest.test_case(
-      "a failed label cast marks the displayed tuple",
+      "a failed label cast marks the displayed tuple", `Quick, () =>
+      cast_mark(
+        ~expected="(a=?, ?)",
+        ~actual="(Int, Int)",
+        "let t : (?, ?) = (1, 2) in let (a=_, _) = t in 1",
+      )
+    ),
+    Alcotest.test_case(
+      "a failed cast marks the folded function",
       `Quick,
-      tuple_cast_mark,
+      () => {
+        cast_mark(
+          ~expected="[Int]",
+          ~actual="? -> ?",
+          "let x : ? = fun y -> y in (x : [Int])",
+        );
+        cast_mark(
+          ~expected="poly a -> a -> a",
+          ~actual="? -> ?",
+          "let x : ? = fun y -> y in (x : poly a -> a -> a)",
+        );
+        cast_mark(
+          ~expected="[Int]",
+          ~actual="Int -> +A(Int)",
+          "type S = + A(Int) in let x : ? = A in (x : [Int])",
+        );
+      },
+    ),
+    holds_of(
+      ~speed=`Quick,
+      "let f1 : a -> a -> a = (fun x -> fun x4 -> x4)(5) in 7",
     ),
     holds_of(~speed=`Quick, "let t : ? = (1,a=2) in (t : (a=Int,Int))"),
     holds_of(~speed=`Quick, "let t : ? = (b=1,2) in (t : (Int,Int))"),

@@ -70,9 +70,12 @@ any reported rejected value against the scrutinee.
 A failed cast must also have a visible mark on its operand or the
 offending label. In `let t : (?, ?) = (1, 2) in let (a=_, _) = t in 1`
 the value of `t` has no field `a`. The result marks `(1, 2)` even with
-casts hidden. The judge checks where the result editor can draw each
-required mark using the default settings. A visible hole or an undefined
-operation such as `1 / 0` needs no extra type error.
+casts hidden. A failed cast on a folded function marks the fold. The
+result uses the type of the value itself, since checking against the
+demand again can supply missing labels or an implicit type abstraction.
+The judge checks where the result editor can draw each required mark
+using the default settings. A visible hole or an undefined operation
+such as `1 / 0` needs no extra type error.
 
 [FinalOps.re](evaluator/FinalOps.re) checks the data required by a primitive
 and the operands of an error. None calls the evaluator to decide finality.

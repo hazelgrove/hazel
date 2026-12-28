@@ -137,56 +137,64 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
     ()
   );
 
-/* A tuple written in the source may acquire labels from the expected
-   type. A tuple in a running program already has its labels. Where
-   inferring or rearranging them hid a failed cast, mark the visible
-   tuple with its actual fields, in their actual order. */
-let mark_tuple_cast = (m, tuple, es) =>
-  switch (Statics.Map.lookup_exp(Exp.rep_id(tuple), m)) {
-  | Some({
-      marks: [],
-      ctx,
-      ana,
-      label_inference:
-        Some(MultiLabelInference({ reordered, introduced_labels })),
-      _,
-    })
-      when reordered || !List.is_empty(introduced_labels) =>
-    let type_of = e =>
-      Option.value_map(
-        Statics.Map.lookup_exp(Exp.rep_id(e), m), ~default=Statics.syn, ~f=i =>
-        i.syn_ty
-      );
-    let actual =
-      List.map(es, ~f=e => Typ.closed_if(true, TupleEntry.map(type_of, e)));
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, ana))) {
-    | Entries(expected)
-        when
-          !Typ.may_line_up_all(actual, expected)
-          && Option.is_none(
-               TupleEntry.in_order_of_names(
-                 ~place=Typ.label_claim,
-                 ~entry=TupleEntry.value_claim,
-                 expected,
-                 es,
-               ),
-             ) =>
-      let syn = Typ.temp(Prod(actual));
-      Statics.set_marks_exp(
-        m,
-        tuple,
-        [
-          ExpectationMismatch({
-            ana,
-            syn,
-            written_size: Some(List.length(es)),
-          }),
-        ],
-      );
-    | _ => m
+/* Checking source against an expected type can supply labels, rearrange
+   fields or insert a type abstraction. A value in the result has already
+   been elaborated. If a cast failed but that inference hid the error,
+   show the value's own type, synthesized without the expectation. */
+let mark_cast = (m, cast, v: Exp.t, ana) => {
+  /* A tuple already has its shape even when a field is unfinished.
+     A cast waiting for a label hole has not failed. */
+  let ready = () =>
+    switch (v.term, Ascriptions.unroll(ana)) {
+    | (Tuple(es), Some({ term: Prod(ts), _ })) =>
+      switch (
+        TupleEntry.line_up_all(
+          List.map(es, ~f=TupleEntry.value_claim),
+          List.map(ts, ~f=Typ.label_claim),
+        )
+      ) {
+      | MayFit(_) => false
+      | Fit(_)
+      | Misfit => true
+      }
+    | (Tuple(_), _) => true
+    | _ => Ascriptions.is_finished(v)
     };
+  /* A callable can itself retain a cast. Only its value is visible. */
+  let site = List.last_exn(Exp.value_path(v));
+  switch (Statics.Map.lookup_exp(Exp.rep_id(site), m)) {
+  | Some({ marks: [], ctx, _ })
+      when
+        !Ascriptions.is_finished(cast)
+        && ready()
+        && Option.is_none(Ascriptions.transition(cast)) =>
+    let (own, _, _) =
+      Statics.uexp_to_info_map(
+        ~ctx,
+        ~ancestors=[],
+        ~only_type=true,
+        v,
+        Statics.Map.empty,
+      );
+    let written_size =
+      switch (v.term) {
+      | Tuple(es) => Some(List.length(es))
+      | _ => None
+      };
+    Statics.set_marks_exp(
+      m,
+      site,
+      [
+        ExpectationMismatch({
+          ana,
+          syn: own.syn_ty,
+          written_size,
+        }),
+      ],
+    );
   | _ => m
   };
+};
 
 /* Only inspect strict positions of the displayed term. */
 let mark_dynamic_errors = (term, info_map) => {
@@ -195,8 +203,7 @@ let mark_dynamic_errors = (term, info_map) => {
     | Match(v, rules) => check(m, e, List.map(rules, ~f=fst), v)
     | Let(p, v, _) => check(m, e, [p], v)
     | Ap(_, { term: Fun(p, _, _, _), _ } as fn, v) => check(m, fn, [p], v)
-    | Asc({ term: Tuple(es), _ } as v, _) =>
-      mark_tuple_cast(fields(m, es), v, es)
+    | Asc(v, t) => mark_cast(visit(m, v), e, v, t)
     | If(v, _, _)
     | Seq(v, _)
     | Test(v)
@@ -205,7 +212,6 @@ let mark_dynamic_errors = (term, info_map) => {
     | Dot(v, _)
     | UnOp(_, v)
     | Filter(_, v)
-    | Asc(v, _)
     | BinOp(Bool(And | Or), v, _) => visit(m, v)
     | BinOp(_, a, b)
     | Cons(a, b, _)
