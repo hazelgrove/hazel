@@ -1711,6 +1711,13 @@ let kept_promises =
       "{ type t = ( SInt * ( + A( poly u -> () )",
       "type : ( ) = in",
       "f @< rec (t -> poly t -> a >",
+      /* A blank line can move a rule outside the enclosing form. */
+      "if a case b | x",
+      "test if a case b | x",
+      "test if a case b\n| x",
+      "test if a case b\n\n| x",
+      "module M = if a case b | x",
+      "module M = if a case b\n\n| x",
       "type T = + A((Int)",
       "{ type T = + A((Int)",
       "f @< Int ( + A( ( + A( ? ) + a )",

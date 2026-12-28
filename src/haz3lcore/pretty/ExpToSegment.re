@@ -5391,7 +5391,7 @@ let collect_shard_masks =
 let written_layout = (any: Any.t) => {
   let holes = ref(Id.Set.empty);
   let starts = ref(Id.Set.empty);
-  let ends = ref(Id.Set.empty);
+  let ends = ref(Id.Map.empty);
   iter_annotations(
     ann => {
       if (Option.is_some(hole_lexeme(ann))) {
@@ -5400,8 +5400,11 @@ let written_layout = (any: Any.t) => {
       if (List.exists(fst(ann.secondary), ~f=is_linebreak)) {
         List.iter(ann.ids, ~f=id => starts := Id.Set.add(starts^, id));
       };
-      if (List.exists(snd(ann.secondary), ~f=is_linebreak)) {
-        List.iter(ann.ids, ~f=id => ends := Id.Set.add(ends^, id));
+      let breaks = List.count(snd(ann.secondary), ~f=is_linebreak);
+      if (breaks > 0) {
+        List.iter(ann.ids, ~f=id =>
+          ends := Id.Map.set(ends^, ~key=id, ~data=breaks)
+        );
       };
     },
     any,
@@ -5618,7 +5621,7 @@ let rec strip_synthesized_shards =
           ~written: option(Id.Set.t),
           ~written_holes: Id.Set.t,
           ~line_starts: Id.Set.t,
-          ~line_ends: Id.Set.t,
+          ~line_ends: Id.Map.t(int),
           masks: Id.Map.t(IdTagged.IdTag.incomplete_mask),
           seg: Segment.t,
         )
@@ -5846,6 +5849,14 @@ let rec strip_synthesized_shards =
       newlines(~blank, ()) @ acc,
       next,
     );
+    /* A rule continues even across a newline. A blank line before
+       it ends the enclosing form; keep one only where it was written.
+       In `test if a case b | x`, it would move the match outside
+       the test. */
+    let blank_after = id =>
+      Option.exists(Id.Map.find(line_ends, id), ~f=n => n > 1);
+    let begins_rule = (t: Tile.t) =>
+      Tile.is_case_rule(t) && Tile.has_end(Left, t);
     switch (next) {
     | [p, ...rest] when takes_operand && is_implied_hole(p) =>
       is_exact
@@ -5853,6 +5864,11 @@ let rec strip_synthesized_shards =
         : (
           switch (List.split_while(rest, ~f=Piece.is_secondary)) {
           | (space, []) => (acc, space)
+          | (_, [Tile(t), ..._] as next) when begins_rule(t) =>
+            on_next_line(
+              ~blank=blank_after(Piece.id(p)) || blank_after(form.id),
+              next,
+            )
           | (_, rest) when goes_on(rest) => on_next_line(~blank=true, rest)
           | (_, [Grout({ shape: Concave, _ }) as g, ...rest]) =>
             hole_ends_line(acc, g, rest)
@@ -5867,6 +5883,8 @@ let rec strip_synthesized_shards =
         )
     /* the user's own whitespace, or that after a delimiter's prefix */
     | _ when is_exact || has_prefix => (acc, rest)
+    | [Tile(t), ..._] when begins_rule(t) =>
+      blank_after(form.id) ? on_next_line(~blank=true, next) : (acc, rest)
     /* the space before the next delimiter around the form: `debug (x in 1` */
     | [] => (acc, rest)
     /* The reader can end a pattern or type at a change of sort. Keep an
@@ -5883,7 +5901,7 @@ let rec strip_synthesized_shards =
             + 2 == Tile.arity(form)
           )
           && !starts_line(next)
-          && !Id.Set.mem(line_ends, form.id)
+          && !Id.Map.mem(line_ends, form.id)
           && List.exists(next, ~f=lacks_end(~is_item=false)) => (
         acc,
         without_line_break(rest),
