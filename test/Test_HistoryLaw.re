@@ -126,10 +126,43 @@ let restores =
     },
   );
 
+let restored_offer =
+  Alcotest.test_case(
+    "Undo and redo restore the suggestion that Tab would take",
+    `Quick,
+    () => {
+      let word = type_keys("th");
+      let dismissed = word @ [left, Edit(Move(Local(Right, ByChar)))];
+      let play = (keys, expected) => {
+        let observe = start();
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, clipboard, after) => {
+              observe(before, key, clipboard, after);
+              if (Poly.equal(key, Tab)) {
+                let z = Zipper.clear_buffer(zipper(after));
+                Alcotest.(check(string))(
+                  "text after Tab",
+                  expected,
+                  Printer.of_zipper(~holes="", ~concave_holes="", z),
+                );
+              };
+            },
+          keys,
+        );
+      };
+      play(word @ [Tab, Undo, Tab], "theorem ");
+      play(dismissed @ [Edit(Insert("x")), Undo, Tab], "th");
+      play(dismissed @ [Undo, Redo, Tab], "th");
+    },
+  );
+
 let tests = (
   "History Law",
   [
     restores,
+    restored_offer,
     ...law(
          ~start,
          ~kinds=["history"],
