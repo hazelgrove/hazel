@@ -840,7 +840,7 @@ let tests = (
           },
         [
           "type a === b = Int in 1",
-          "{ module M === N = 1 }",
+          "{ module M !=== N = 1 }",
           "1 : { a === b; let x }",
         ],
       )
