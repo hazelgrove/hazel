@@ -31,9 +31,10 @@ let (&&&) = (first, second) =>
   | Fails(_) => first
   };
 
-/* The type that a term has by what is in it, and what is wrong with its parts,
-   with nothing from statics: a function names its parameter's type, a list that
-   of its elements, a constructor its own, and a module is a tuple with labels */
+/* Read a term's type from what it carries. A function names its
+   parameter's type, a list that of its elements, a constructor its
+   own. A module is a tuple with labels. At elaboration only, use the
+   marks and inferred names to check the casts. */
 type said = {
   typ: option(Typ.t),
   /* the first part that its own types do not allow */
@@ -44,9 +45,42 @@ let variables = (a, b) =>
     Typ.free_vars(a) @ Typ.free_vars(b), ~init=Ctx.empty, ~f=(ctx, x) =>
     Typ.bind_apart(ctx, Var(x) |> TPat.temp)
   );
+
+/* A tuple with a label hole records its inferred labels on the
+   tuple until the cast can supply them. Read just those names and
+   check the types of the actual fields, even beneath inserted casts
+   and implicit type functions. */
+let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
+  switch (e.term, from.term) {
+  | (Asc(v, _), Prod(ts)) when List.exists(ts, ~f=TupleEntry.label_unknown) =>
+    let v = Exp.strip_wrappers(v);
+    switch (v.term, Statics.Map.lookup_exp(Exp.rep_id(v), info)) {
+    | (
+        Tuple(_),
+        Some({
+          label_inference:
+            Some(MultiLabelInference({ introduced_labels, _ })),
+          elab_syn_ty: { term: Prod(recorded), _ },
+          _,
+        }),
+      )
+        when List.length(ts) == List.length(recorded) =>
+      let field = (t, label) =>
+        switch (t, TupleEntry.known_label_name(label)) {
+        | (Grammar.Unlabeled(ty), Some(name))
+            when List.mem(introduced_labels, name, ~equal=String.equal) =>
+          TupleEntry.labeled(name, ty)
+        | _ => t
+        };
+      Typ.temp(Prod(List.map2_exn(ts, recorded, ~f=field)));
+    | _ => from
+    };
+  | _ => from
+  };
+
 let read = (~source=?, ~complete=false, e: Exp.t): said => {
   let unmarked =
-    Option.exists(source, ~f=info =>
+    Option.filter(source, ~f=info =>
       List.is_empty(Statics.Map.error_ids(info))
     );
   let misfit = ref(None);
@@ -69,7 +103,14 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
     | Cast(from, to_) =>
       /* Only recovery from an error can introduce an inconsistent
          cast. Consistency already allows an unknown label. */
-      if (unmarked && !Typ.is_consistent(variables(from, to_), from, to_)) {
+      if (Option.exists(unmarked, ~f=info =>
+            !
+              Typ.is_consistent(
+                variables(from, to_),
+                with_inferred_labels(info, e, from),
+                to_,
+              )
+          )) {
         note(() =>
           Printf.sprintf(
             "unmarked cast from %s to %s in %s",
@@ -1305,6 +1346,11 @@ let tests = (
     holds_of("group_by_label()"),
     holds_of("group_by_label((1:?),_)(`a`)"),
     holds_of({|let t : ? = [(a="x",b=2)] in group_by_label(t,`a`)|}),
+    holds_of("let t : (a=Int,b=Bool) = (1, ?=true) in t"),
+    holds_of("((1,?=true) : (a=poly t -> Int,b=Bool))"),
+    holds_of("type U=+C(Int) in ((C,?=true) : (a=Int -> U,b=Bool))"),
+    holds_of("(fun x : (b=Int,a=Bool) -> x)((?=1, true))"),
+    holds_of("type T=+C((_=Int,a=Bool)) in C((?=1,true))"),
     holds_of("case ((2 : ?), 1) | (3, _) => 0 end"),
     holds_of("(fun 3 : ? -> 3)(2)"),
     holds_of("let f = fun 3 : ? -> 3 in (f(2), f(4))"),
