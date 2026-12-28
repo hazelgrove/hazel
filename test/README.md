@@ -238,7 +238,8 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   - A finished text is one program, whatever edits led there: its tokens, forms,
     sorts, holes and term are those of the text. This has no exceptions. A text is
     finished if every form has its delimiters, every delimiter its form, and any
-    two operands an operator between them.
+    two operands an operator between them, which a word is not: `a t b` is
+    unfinished.
   - An unfinished program has *hysteresis*: what it is can depend on how it was
     typed, as complete forms keep their delimiters until the text is finished. So
     in `cas x | a => b end` the `=>` stays with its `|`, for the `e` to come back.

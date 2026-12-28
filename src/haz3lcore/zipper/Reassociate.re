@@ -718,7 +718,8 @@ let is_owned: Token.t => bool = {
 };
 
 /* A delimiter without a form, as a lone `in`. A word that is no keyword everywhere,
-   as `with` or `val`, is a name where it is an operand by itself. */
+   as `with` or `val`, is a name where it is an operand by itself. No word is an
+   operator: the `t` of `a t b` may become a `then`. */
 let is_alone = (t: Tile.t): bool => {
   let is_name = token =>
     Form.Expansion.is_leading(token)
@@ -728,7 +729,10 @@ let is_alone = (t: Tile.t): bool => {
   switch (t.form) {
   | Compound(_) => false
   | Tok(_) => is_owned(token) && !is_name(token)
-  | TokInfix(_) => is_owned(token) && !Form.Expansion.is_leading(token)
+  | TokInfix(_) =>
+    Token.is_wordish(token)
+    || is_owned(token)
+    && !Form.Expansion.is_leading(token)
   };
 };
 
@@ -807,12 +811,16 @@ let joins = (left: Token.t, right: Token.t): bool => {
   !is_closed(left) && !is_closed(right) && SpaceNormalize.joins(left, right);
 };
 
+/* Whether a file reads a word across the two as well: `fun1.2` begins with `fun1` */
+let joins_in_a_word = (left: Token.t, right: Token.t): bool =>
+  Token.is_var(Token.append(left, fst(Token.split_nth(right, 1))));
+
 /* What join_touching makes */
 type joined = {
   tokens: Segment.t,
   caret: place,
   is_changed: bool,
-  /* Whether a keyword became a part of another word */
+  /* Whether a keyword became a part of what is no word in a file */
   keyword_is_lost: bool,
 };
 
@@ -873,12 +881,14 @@ let join_touching =
           ~f=((l, holes, before, t)) => {
             let olds = [word(l), word(t)];
             let news = Form.tokens_of_run(String.concat(olds));
+            let is_a_word = joins_in_a_word(word(l), word(t));
             let is_lost =
-              List.exists(olds, ~f=old =>
-                is_owned(old)
-                && Token.is_wordish(old)
-                && !List.mem(news, old, ~equal=String.equal)
-              );
+              !is_a_word
+              && List.exists(olds, ~f=old =>
+                   is_owned(old)
+                   && Token.is_wordish(old)
+                   && !List.mem(news, old, ~equal=String.equal)
+                 );
             List.equal(String.equal, olds, news)
               ? None : Some((l, holes, before, t, news, is_lost));
           },
@@ -954,6 +964,17 @@ let read_tokens = (~root, tokens: Segment.t): option(Segment.t) => {
     ...place,
     local: Segment.next_sort(place.local, t),
   };
+  /* The type in `1 : Int` ends at a `,` or `+`, by the rule of
+     Segment.remold_typ_uni. */
+  let past_a_type = (place: Form.Expansion.place, token) => {
+    ...place,
+    local:
+      switch (place.local, place.parent, token) {
+      | (Typ, Exp | Mod | Rul, "," | "+") => Exp
+      | (Typ, Pat, ",") => Pat
+      | (local, _, _) => local
+      },
+  };
   /* `waiting` are the missing delimiters of the forms before, the innermost
      form first, each with its place. */
   let rec go =
@@ -986,6 +1007,7 @@ let read_tokens = (~root, tokens: Segment.t): option(Segment.t) => {
                  ) =>
           None
         | _ =>
+          let place = past_a_type(place, token);
           let (sort, label) =
             switch (Form.Expansion.typed(place, token)) {
             | (sort, label, Left) => (sort, label)
@@ -1098,12 +1120,10 @@ let finish = (~join: bool, ~root, z: t): option(t) => {
       ~caret=place_of(~index=Relatives.tokens_before(z.relatives), z),
       taken_apart(code),
     );
+  /* A file, or a paste of all of it, can have a keyword touch a word, as in
+     `typfun?`, which is one word if it is typed. */
   if (keyword_is_lost && is_program(code)) {
-    /* A file, or a paste of all of it, can have a keyword touch a word, as in
-       `typfun?`, which is one word if it is typed. */
-    Some(
-      z,
-    );
+    Some(z);
   } else {
     read_tokens(~root, tokens)
     |> Option.filter(~f=is_finished)

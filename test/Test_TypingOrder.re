@@ -2332,6 +2332,21 @@ let tokens_as_typed =
     tokens_read_as_typed,
   );
 
+let word_for_an_operator =
+  Alcotest.test_case(
+    "a word between two operands leaves a text unfinished", `Quick, () =>
+    List.iter(["1 : + abs t->_", "a t b"], ~f=text =>
+      Alcotest.(check(pair(bool, bool)))(
+        text,
+        (true, false),
+        (
+          tokens_read_as_typed(text),
+          Reading.is_finished(reading(read_whole(text))),
+        ),
+      )
+    )
+  );
+
 /* A finished program with other line breaks and indentation is the same program. */
 let layout_is_no_matter = ((text, text')): bool => {
   let read = read_whole(text);
@@ -2450,15 +2465,7 @@ let lost_keyword_frees_its_delimiters = z =>
     QCheck.Test.fail_reportf("lost_keyword_frees_its_delimiters: `%s`", token)
   };
 
-/* Changing back restores the original code and term. */
-let changed_back_reads_whole = (text, z) =>
-  switch (difference(text, read_whole(text), z)) {
-  | None => true
-  | Some(what) =>
-    QCheck.Test.fail_reportf("changed_back_reads_whole: %s", what)
-  };
-
-/* While a word is changed the program reads whole, and so when it is back. */
+/* While a word is changed the program obeys its text, and so when it is back. */
 let change_and_restore =
     (~tally, { text, at, word, into, side } as change: change) => {
   let z =
@@ -2474,7 +2481,12 @@ let change_and_restore =
     !(is_word(word.[0]) && Form.Expansion.is_leading(word))
     || lost_keyword_frees_its_delimiters(z)
   )
-  && changed_back_reads_whole(text, back);
+  && obeys_its_text(
+       ~tally,
+       ~property="changed_back_obeys_its_text",
+       text,
+       back,
+     );
 };
 
 let changed_case = (~side=Util.Direction.Left, speed, (text, word, into)) => {
@@ -2739,6 +2751,7 @@ let finished_by = [
   ),
   ("let (x=y)=1 in ()", [Wrap(16, 17, "("), Cut(8, 9), Cut(4, 5)]),
   ("module M={let a=1}in 1", [Cut(0, 6), Type(0, "module")]),
+  ("fun 1.2->[]", [Key(4, Left)]),
 ];
 
 let finished_by_case = (~is_finished=true, (text, edits)) =>
@@ -2993,6 +3006,8 @@ let edits_out_of_order = [
   ("case 1|b(x|x=>1 end", Complete_all(5)),
   /* The selection ends between the two brackets of an empty pair. */
   ("?? @< }{ >", Wrap(0, 7, "{")),
+  ("1...a", Wrap(2, 5, "(")),
+  ("pause 1...a in [] ++ ?", Wrap(8, 20, "{")),
   /* All delimiters are there, once read from left to right: no form is kept
      that was there before. */
   ("(a, c)", Wrap(0, 2, "(")),
@@ -5822,6 +5837,7 @@ let tests = [
     @ space_after_case
     @ single_edits
     @ tokens_as_typed
+    @ [word_for_an_operator]
     @ other_layouts
     @ action_sequences
     @ rules_outlive_their_case
@@ -5832,6 +5848,10 @@ let tests = [
     "Typing Order: Changed Words",
     [
       changed_case(~side=Right, `Quick, ("let x = 1 in x", "let", "le")),
+      changed_case(
+        `Quick,
+        ("A == 1...use `a-b` in true", "1...use", "letter"),
+      ),
       ...List.map(changed_words, ~f=changed_case(`Slow, _)),
     ]
     @ changed_word
