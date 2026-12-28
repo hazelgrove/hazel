@@ -137,6 +137,72 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
     ()
   );
 
+/* A case that coverage could not refute can miss the value actually
+   shown. For instance C(2) still has type + C(?) in the result of
+   matching it against C(1). Report the same missing-case error here,
+   with the value that failed. This does not change the source program
+   or its coverage. Only inspect strict positions of the displayed term. */
+let mark_unmatched_values = (term, info_map) => {
+  let rec visit = (m, e: Exp.t) => {
+    switch (e.term) {
+    | Match(v, rules) => check(m, e, List.map(rules, ~f=fst), v)
+    | Let(p, v, _) => check(m, e, [p], v)
+    | Ap(_, { term: Fun(p, _, _, _), _ } as fn, v) => check(m, fn, [p], v)
+    | If(v, _, _)
+    | Seq(v, _)
+    | Test(v)
+    | HintedTest(v, _)
+    | TypAp(v, _)
+    | Dot(v, _)
+    | UnOp(_, v)
+    | Filter(_, v)
+    | Asc(v, _)
+    | BinOp(Bool(And | Or), v, _) => visit(m, v)
+    | BinOp(_, a, b)
+    | Cons(a, b, _)
+    | ListConcat(a, b, _)
+    | TupleExtension(a, b)
+    | Ap(_, a, b) => visit(visit(m, a), b)
+    | DeferredAp(f, es) => fields(visit(m, f), es)
+    | Tuple(es) => fields(m, es)
+    | ListLit((vs, _)) => List.fold(vs, ~init=m, ~f=visit)
+    /* No match is attempted inside a function or other suspended term. */
+    | _ => m
+    };
+  }
+  and fields = (m, es) =>
+    List.fold(es, ~init=m, ~f=(m, e) => visit(m, TupleEntry.value(e)))
+  and check = (m, site: Exp.t, patterns, value) => {
+    /* A partial application can be a value and have a supplied argument
+       that needs a mark of its own. */
+    let m = visit(m, value);
+    let misses = p =>
+      switch (PatternMatch.matches(Sample.no_targets, p, value).matches) {
+      | DoesNotMatch => true
+      | Matches(_)
+      | IndetMatch => false
+      };
+    if (!Ascriptions.is_finished(value) || !List.for_all(patterns, ~f=misses)) {
+      m;
+    } else {
+      switch (Statics.Map.lookup_exp(Exp.rep_id(site), m)) {
+      | Some({ marks: [InexhaustiveMatch(_), ..._], _ })
+      | None => m
+      /* A call can still take a step that supplies a required label. */
+      | Some(_)
+          when Option.is_some(Ascriptions.cast_to_labels(~fn=site, value)) => m
+      | Some({ elab_syn_ty, marks, _ }) =>
+        Statics.set_marks_exp(
+          m,
+          site,
+          [InexhaustiveMatch(elab_syn_ty, marks, Exp(value))],
+        )
+      };
+    };
+  };
+  visit(info_map, term);
+};
+
 let init_from_term =
     (
       ~settings,
@@ -154,6 +220,9 @@ let init_from_term =
     );
   let (info_map, elaborated) =
     Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+  let info_map =
+    is_dynamic_term && settings.statics
+      ? mark_unmatched_values(term, info_map) : info_map;
   let error_ids = Statics.Map.error_ids(info_map);
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =

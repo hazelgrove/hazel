@@ -62,7 +62,10 @@ have the declared type. In a complete call the types must agree too.
 [Final.re](evaluator/Final.re) looks for a hole, a failed cast or unboxing,
 a static error at the operation, an unbound name or an undefined operation.
 It checks all strict operands. [FinalPattern.re](evaluator/FinalPattern.re)
-checks which fields, tags and literals a pattern can observe.
+checks which fields, tags and literals a pattern can observe. If every
+alternative definitely rejects a value, the displayed result must show
+a missing case at that very match, binding or function. The judge checks
+any reported rejected value against the scrutinee.
 [FinalOps.re](evaluator/FinalOps.re) checks the data required by a primitive
 and the operands of an error. None calls the evaluator to decide finality.
 

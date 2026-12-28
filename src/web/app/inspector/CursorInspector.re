@@ -998,7 +998,13 @@ let exp_mark_err_view =
     ])
   | Free(name) => div_err([code(name), text("not found")])
   | InexhaustiveMatch(_, inner_marks, example) =>
-    let cls_str = Cls.show(cls);
+    let message =
+      switch (example) {
+      | Exp(_) => "No pattern matches the value "
+      | _ =>
+        Cls.show(cls)
+        ++ " is inexhaustive. An example of a missing pattern is "
+      };
     let additional =
       switch (Mark.highest(inner_marks)) {
       | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
@@ -1050,15 +1056,8 @@ let exp_mark_err_view =
       | None => None
       };
     switch (additional) {
-    | None =>
-      div_err([
-        text(
-          cls_str ++ " is inexhaustive. An example of a missing pattern is ",
-        ),
-        view_any(example),
-      ])
+    | None => div_err([text(message), view_any(example)])
     | Some(tys) =>
-      let cls_str = String.uncapitalize(cls_str);
       div_err([
         div_err([
           text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
@@ -1069,13 +1068,9 @@ let exp_mark_err_view =
              @ hidden_label_view(~globals, ~ctx, tys),
         ])
         |> code_box_container,
-        text(
-          "; "
-          ++ cls_str
-          ++ " is inexhaustive. An example of a missing pattern is ",
-        ),
+        text(". " ++ message),
         view_any(example),
-      ]);
+      ])
     };
   | IsDeferral(InAp | InApNth(_)) =>
     div_err([

@@ -240,6 +240,32 @@ let rec probes = (state, e: Exp.t) =>
   | (None, _) => []
   };
 
+/* Ask the result editor for the evidence only after the independent
+   judge has determined which matches, if any, must have a mark. */
+let classify = (~probe=false, info, e) => {
+  let observed = Final.observe(~probe, info, e);
+  switch (observed.unmatched) {
+  | [] => observed.status
+  | [_, ..._] =>
+    /* A probe, unlike a displayed result, can share a function between
+       several calls. Give each occurrence its own id as the editor does. */
+    let (e, observed) =
+      if (probe) {
+        let e = Exp.replace_all_ids(e);
+        (e, Final.observe(~probe, info, e));
+      } else {
+        (e, observed);
+      };
+    let display =
+      Haz3lcore.CachedStatics.init_from_term(
+        ~settings=CoreSettings.on,
+        ~is_dynamic_term=true,
+        e,
+      );
+    Final.classify(~shown=display.info_map, observed);
+  };
+};
+
 /* A test steps to (), so check each report against the return from that call. */
 let test_results = (~complete, info, state) => {
   let agrees = (sample, report: TestMap.instance_report) => {
@@ -251,7 +277,7 @@ let test_results = (~complete, info, state) => {
     | (_, Pass | Fail) => false
     | (_, Indet) =>
       /* Any non-Bool value fails the test's unboxing demand. */
-      switch (Final.classify(~probe=true, info, e)) {
+      switch (classify(~probe=true, info, e)) {
       | Indeterminate(Undefined_operation) => true
       | Value
       | Indeterminate(_) => !complete
@@ -368,7 +394,7 @@ let progress_for_complete_programs = (e, status) =>
   );
 
 let final = (~complete, ~probe=false, info, e) => {
-  let status = Final.classify(~probe, info, e);
+  let status = classify(~probe, info, e);
   progress(status)
   &&& (complete ? progress_for_complete_programs(e, status) : Holds);
 };
@@ -800,7 +826,7 @@ let expect_stop = (msg, expected, e) =>
   Alcotest.(check(bool))(
     msg,
     expected,
-    switch (Final.classify(Statics.Map.empty, e)) {
+    switch (Final.classify(Final.observe(Statics.Map.empty, e))) {
     | Value
     | Indeterminate(_) => true
     | Unexplained(_) => false
@@ -938,6 +964,32 @@ let observations = () => {
     false,
     bind(lit, Exp.temp(Atom(Int(Bigint.zero)))),
   );
+  /* Being marked is evidence about just this mismatch. It cannot
+     turn a possible step into a final result. */
+  let zero = Exp.fresh(Atom(Int(Bigint.zero)));
+  let missed = Exp.fresh(Let(lit, zero, one));
+  let fits = Exp.fresh(Let(lit, one, zero));
+  let mark = (site, value) => {
+    let (m, _) = StandaloneProgram.statics_and_elab(site);
+    Statics.set_marks_exp(
+      m,
+      site,
+      [InexhaustiveMatch(Types.unknown, [], Exp(value))],
+    );
+  };
+  let check = (msg, expected, shown, e) =>
+    Alcotest.(check(bool))(
+      msg,
+      expected,
+      switch (Final.classify(~shown, Final.observe(Statics.Map.empty, e))) {
+      | Indeterminate(Marked) => true
+      | _ => false
+      },
+    );
+  check("the rejected value", true, mark(missed, zero), missed);
+  check("a different value", false, mark(missed, one), missed);
+  check("a different site", false, mark(fits, zero), missed);
+  check("a match still steps", false, mark(fits, one), fits);
   expect_stop("a tuple can be matched by name", false, bind(ba, ab));
   expect_stop("a successful cast", false, cast(one, Atom(Int)));
   expect_stop("a failed cast", true, cast(one, Atom(Bool)));
@@ -1003,7 +1055,7 @@ let tests = (
           Alcotest.bool,
           "the reason for stopping at the dot",
           true,
-          Poly.equal(Final.check(info, result), Some(Marked)),
+          Poly.equal(classify(info, result), Final.Indeterminate(Marked)),
         );
       },
     ),
@@ -1213,6 +1265,20 @@ let tests = (
     holds_of("group_by_label()"),
     holds_of("group_by_label((1:?),_)(`a`)"),
     holds_of({|let t : ? = [(a="x",b=2)] in group_by_label(t,`a`)|}),
+    holds_of("case ((2 : ?), 1) | (3, _) => 0 end"),
+    holds_of("(fun 3 : ? -> 3)(2)"),
+    holds_of("let f = fun 3 : ? -> 3 in (f(2), f(4))"),
+    holds_of(
+      "let f = fun 3 : ? -> 3 in let g = fun (x,y) -> x in (fun 0 : ? -> 1)(g(_,f(2)))",
+    ),
+    holds_of("(fun (x,a=y) : ? -> x)(1,2)"),
+    holds_of("type T = + C(?) in case C(2) | C(1) => 0 end"),
+    holds_of("type T = + C(?) in let C(1) = C(2) in 3"),
+    holds_of("type T = + C(?) in (fun C(1) -> 0)(C(2))"),
+    holds_of("type T = + C(?) in (case C(2) | C(1) => 0 end, ?)"),
+    holds_of("type T = + C(?) in let _ = (case C(2) | C(1) => 0 end) in 3"),
+    holds_of("type T = + C(?) in test case C(2) | C(1) => true end end"),
+    holds_of("case ((a=1):?) | (b=x) => x | (a=y) => y end"),
     ...List.append(law(~original=true), law(~original=false)),
   ],
 );

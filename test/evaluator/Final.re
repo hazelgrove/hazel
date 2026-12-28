@@ -35,38 +35,22 @@ let has_mark = (info, f) =>
     List.exists(Info.marks_of(Id.Map.find_exn(info, id)), ~f)
   );
 
-/* Substitution freshens ids and changes the bodies. Match a coverage
-   error by the sequence of patterns, and a pattern error by its enclosing
-   pattern (an erroneous label can have a mark of its own). */
-let marked = (info: Statics.Map.t, ps) =>
-  List.exists(
-    Statics.Map.error_ids(info),
-    ~f=id => {
-      let same = List.equal(Equality.ignoring_ascriptions.pat, ps);
-      let item = Id.Map.find_exn(info, id);
-      let on_pattern = id =>
-        Option.exists(Statics.Map.lookup_pat(id, info), ~f=pat =>
-          List.mem(
-            ps,
-            pat.elab_term,
-            ~equal=Equality.ignoring_ascriptions.pat,
-          )
-        );
-      switch (Statics.Map.lookup_exp(id, info)) {
-      | Some({ elab_term, _ }) =>
-        List.exists(Info.marks_of(item), ~f=mark =>
-          switch (mark, elab_term.term) {
-          | (InexhaustiveMatch(_), Let(p, _, _) | Fun(p, _, _, _))
-          | (BadTheorem(_), Theorem(p, _, _)) => same([p])
-          | (InexhaustiveMatch(_), Match(_, rs)) =>
-            same(List.map(rs, ~f=fst))
-          /* An unrelated error on the same expression cannot explain a stop. */
-          | _ => false
-          }
-        )
-      | None => List.exists([id, ...Info.ancestors_of(item)], ~f=on_pattern)
-      };
-    },
+/* The body of a theorem can change on substitution. An error on its
+   binder still has to identify this pattern. */
+let marked_theorem = (info, p) =>
+  List.exists(Statics.Map.error_ids(info), ~f=id =>
+    switch (Statics.Map.lookup_exp(id, info)) {
+    | Some({ elab_term: { term: Theorem(q, _, _), _ }, marks, _ }) =>
+      Equality.ignoring_ascriptions.pat(p, q)
+      && List.exists(
+           marks,
+           ~f=
+             fun
+             | BadTheorem(_) => true
+             | _ => false,
+         )
+    | _ => false
+    }
   );
 
 let marked_projection = (info, name) =>
@@ -245,13 +229,9 @@ let may_hide = (here, there) =>
     }
   );
 
-let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
-  let go = check(~probe=false, info);
+let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) => {
+  let go = check(~require_mark, info);
   let stuck = () => raise(Not_final(e));
-  let needs =
-    fun
-    | None => stuck()
-    | Some(_) as reason => reason;
   let all = List.fold(~init=None, ~f=(why, x) => both(why, go(x)));
   let fields = (~vacancies, entries) => {
     let values = List.map(entries, ~f=TupleEntry.value);
@@ -261,7 +241,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
       );
     List.exists(entries, ~f=TupleEntry.label_unknown) ? Some(Hole) : why;
   };
-  let patterns = (ps, v, why) =>
+  let patterns = (~site=e, ps, v, why) =>
     switch (
       List.find_map(ps, ~f=p =>
         switch (FinalPattern.observe(p, v)) {
@@ -275,7 +255,15 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
     /* An observation the scrutinee cannot supply, including through a
        cast demanded by the pattern. */
     | Some(false) => Option.first_some(why, failed)
-    | None => marked(info, ps) ? Some(Marked) : needs(why)
+    | None =>
+      switch (why) {
+      | Some(_) => why
+      | None =>
+        /* Every alternative was positively ruled out on a value.
+           The displayed result must identify this very failure. */
+        require_mark(site, v);
+        Some(Marked);
+      }
     };
   let operation = (why, demand: FinalOps.demand) =>
     switch (why, demand) {
@@ -372,7 +360,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
     let why = both(go(f), go(v));
     switch (f.term) {
     | Constructor(_) => callable(f) ? why : Option.first_some(why, failed)
-    | Fun(p, _, _, _) => patterns([p], v, why)
+    | Fun(p, _, _, _) => patterns(~site=f, [p], v, why)
     | BuiltinFun(name) =>
       if (!FinalOps.builtin(name, v)) {
         Option.first_some(why, failed);
@@ -457,7 +445,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
     };
   /* A theorem can be blocked by a marked binder. Every remaining
      form must step or have disappeared during elaboration. */
-  | Theorem(p, _, _) => marked(info, [p]) ? Some(Marked) : stuck()
+  | Theorem(p, _, _) => marked_theorem(info, p) ? Some(Marked) : stuck()
   | Parens(_)
   | Projector(_)
   | Closure(_)
@@ -479,12 +467,47 @@ type status =
   | Indeterminate(reason)
   | Unexplained(Exp.t);
 
-let classify = (~probe=false, info, e) =>
-  try(
-    switch (check(~probe, info, e)) {
-    | None => Value
-    | Some(why) => Indeterminate(why)
-    }
-  ) {
-  | Not_final(stuck) => Unexplained(stuck)
+/* First decide from the term alone which matches definitely failed.
+   Even a mark on the exact node cannot justify a missed step. */
+type observation = {
+  status,
+  unmatched: list((Exp.t, Exp.t)),
+};
+
+let observe = (~probe=false, info, e): observation => {
+  let unmatched = ref([]);
+  let require_mark = (site, v) => unmatched := [(site, v), ...unmatched^];
+  let status =
+    try(
+      switch (check(~probe, ~require_mark, info, e)) {
+      | None => Value
+      | Some(why) => Indeterminate(why)
+      }
+    ) {
+    | Not_final(stuck) => Unexplained(stuck)
+    };
+  {
+    status,
+    unmatched: unmatched^,
   };
+};
+
+/* Next look at the actual marks. A static missing-pattern example
+   and a dynamic report of the rejected value are both evidence. */
+let classify = (~shown=Statics.Map.empty, { status, unmatched }) => {
+  let covered = ((site, v)) =>
+    Option.exists(Statics.Map.lookup_exp(Exp.rep_id(site), shown), ~f=info =>
+      List.exists(
+        info.marks,
+        ~f=
+          fun
+          | InexhaustiveMatch(_, _, Exp(w)) => Exp.fast_equal(v, w)
+          | InexhaustiveMatch(_, _, Pat(_)) => true
+          | _ => false,
+      )
+    );
+  switch (List.find(unmatched, ~f=x => !covered(x))) {
+  | Some((site, _)) => Unexplained(site)
+  | None => status
+  };
+};
