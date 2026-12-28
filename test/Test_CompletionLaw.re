@@ -1885,6 +1885,81 @@ let end_between_lines = () =>
     },
   );
 
+/* A multiline open form ended by a blank line at Mod root keeps its first
+   linebreak when completed per item, agreeing with whole completion. */
+let multiline_blank_line_mod = () =>
+  List.iter(
+    [
+      "case x\n| 1 => 2 \n\nennd | y => ?",
+      "module M = {\n  type T = Int \n\nlet x : M.T = 1;\nx + x",
+    ],
+    ~f=src => {
+      let source = typed(~root=Mod, src);
+      check(list(string), src, [], completion(~root=Mod, source));
+    },
+  );
+
+/* Closing a tile can remold a 1-shard token (such as a signature's `let`)
+   into a multi-shard incomplete tile without decreasing the incomplete count.
+   Completion must still continue until a second pass has nothing left to do. */
+let remold_exposes_incomplete = () => {
+  let z =
+    Test_RoundtripFuzz.load(
+      ~root=Exp,
+      "module M : { let x : Int } = { let x = 1 } in M.x",
+    );
+  let z =
+    Test_RoundtripFuzz.position(z, 21)
+    |> (
+      z =>
+        List.fold(
+          [
+            Action.Destruct(Local(Right, ByToken)),
+            Insert("\n"),
+            Paste("let y = 2 in\ny"),
+          ],
+          ~init=z,
+          ~f=Test_RoundtripFuzz.apply_at(~root=Exp),
+        )
+    );
+  let source = MakeTerm.semantic_source(z);
+  check(
+    list(string),
+    "settled in one call",
+    [],
+    completion(~root=Exp, source),
+  );
+  let z2 =
+    Test_RoundtripFuzz.load(
+      ~root=Exp,
+      "module M : { type T = Int; let x : T } = { type T = Bool; let x = true; let y = x } in M.x",
+    );
+  let z2 =
+    Test_RoundtripFuzz.position(z2, 15)
+    |> (
+      z =>
+        List.fold(
+          [
+            Action.Move(Local(Right, ByChar)),
+            Cut,
+            Put_down,
+            Destruct(Local(Left, ByChar)),
+            Put_down,
+            Select(Resize(Local(Right, ByChar))),
+            Destruct(Local(Left, ByChar)),
+          ],
+          ~init=z,
+          ~f=Test_RoundtripFuzz.apply_at(~root=Exp),
+        )
+    );
+  check(
+    list(string),
+    "orphan = remolding earlier let settles in one call",
+    [],
+    completion(~root=Exp, MakeTerm.semantic_source(z2)),
+  );
+};
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1932,6 +2007,16 @@ let tests = (
     test_case("only Tab redeems a reserved space", `Quick, reserved_space),
     test_case("separator belongs to the chain", `Quick, chain_separator),
     test_case("end between line breaks", `Quick, end_between_lines),
+    test_case(
+      "multiline closer at Mod blank line",
+      `Quick,
+      multiline_blank_line_mod,
+    ),
+    test_case(
+      "remolding after closing a tile settles in one pass",
+      `Quick,
+      remold_exposes_incomplete,
+    ),
     test_case("end a member once", `Quick, unfinished_beside),
     test_case("several missing separators", `Quick, two_boundaries),
     test_case("a type molds the member below", `Quick, molded_below),

@@ -2059,6 +2059,7 @@ let rec complete_segment =
           ~follows: option(follows)=None,
           ~line: option(int)=None,
           ~cut=false,
+          ~completed_ids: Id.Set.t=Id.Set.empty,
           sort: Sort.t,
           seg: Segment.t,
         )
@@ -2074,7 +2075,13 @@ let rec complete_segment =
         && !has_bare_rule(~sort, seg)) {
       ([], []);
     } else {
-      let parts = partition_segment(~use_indent_heuristic, ~line, seg);
+      let parts =
+        partition_segment(
+          ~use_indent_heuristic,
+          ~keep_trailing_linebreak=Option.is_some(follows),
+          ~line,
+          seg,
+        );
       (parts, member_ends(~line, ~sort, ~follows, seg, parts));
     };
   let bounds = bounds(~follows);
@@ -2438,21 +2445,37 @@ let rec complete_segment =
       !List.is_empty(all_incomplete)
       && List.is_empty(remaining)
       && has_open_end(~sort, ~follows, completed_seg);
+    /* Remolding after closing a tile can turn a 1-shard token (such as a
+       signature `let` or variable `let`) into a multi-shard incomplete tile,
+       leaving the total incomplete count unchanged even though this pass
+       completed a tile. Track completed tile ids so each such pass makes
+       strict progress and still terminates. */
+    let closed_new =
+      List.exists(chosen_all, ~f=(t: Tile.t) =>
+        !Id.Set.mem(completed_ids, t.id)
+        && !List.exists(remaining, ~f=(r: Tile.t) => Id.equal(r.id, t.id))
+      );
     if (Option.is_none(only_tile)
         && (
           !List.is_empty(remaining)
           && (
             List.length(remaining) < List.length(Lazy.force(was_incomplete))
             || !List.is_empty(wrap_records)
+            || closed_new
           )
           || exposed
         )) {
+      let completed_ids =
+        List.fold(chosen_all, ~init=completed_ids, ~f=(ids, t: Tile.t) =>
+          Id.Set.add(ids, t.id)
+        );
       let rest =
-        complete_segment_deep(
+        complete_segment_deep_with(
           ~use_indent_heuristic,
           ~follows,
           ~line,
           ~cut,
+          ~completed_ids,
           ~sort,
           completed_seg,
         );
@@ -2587,13 +2610,14 @@ let rec complete_segment =
 /* Complete a segment recursively (descends into tile children).
  * Collects insertions from all levels for visualization. [line]: the
  * level of [seg]'s first line, when it starts mid-line */
-and complete_segment_deep =
+and complete_segment_deep_with =
     (
       ~use_indent_heuristic=true,
       ~only_tile: option(Id.t)=None,
       ~follows: option(follows)=None,
       ~line: option(int)=None,
       ~cut=false,
+      ~completed_ids: Id.Set.t=Id.Set.empty,
       ~sort,
       seg: Segment.t,
     )
@@ -2605,10 +2629,11 @@ and complete_segment_deep =
   let complete_children = (~level, t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
-         complete_segment_deep(
+         complete_segment_deep_with(
            ~use_indent_heuristic,
            ~only_tile,
            ~line=Some(MemberLines.child_level(sort, level)),
+           ~completed_ids,
            ~sort,
            child,
          )
@@ -2655,6 +2680,7 @@ and complete_segment_deep =
       ~follows,
       ~line,
       ~cut,
+      ~completed_ids,
       sort,
       seg_with_completed_children,
     );
@@ -2669,6 +2695,26 @@ and complete_segment_deep =
       @ top_result.shard_records,
   };
 };
+
+let complete_segment_deep =
+    (
+      ~use_indent_heuristic=?,
+      ~only_tile=?,
+      ~follows=?,
+      ~line=?,
+      ~cut=?,
+      ~sort,
+      seg,
+    ) =>
+  complete_segment_deep_with(
+    ~use_indent_heuristic?,
+    ~only_tile?,
+    ~follows?,
+    ~line?,
+    ~cut?,
+    ~sort,
+    seg,
+  );
 
 /* Materialization: the virtual reading, committed. ALL = the joint
    result verbatim; ONE = a single pass pinned to the given tile.

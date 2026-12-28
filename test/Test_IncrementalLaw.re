@@ -519,6 +519,17 @@ let settled_cases = {
       typed("t"),
       "module M : { module N : { type T=?; let x : T  let? } }=?in?",
     ),
+    /* When an open member head has an unclosed `if` before `;`, typing a
+       fresh-line prefix (`t` of `then`) on a later line still sees the
+       owed `then` from before the restart. */
+    case(
+      "a fresh-line keyword prefix after an open if before a semicolon",
+      Mod,
+      "let if ;let x = 1 in x\n ",
+      (1, 1),
+      typed("t"),
+      "let?= if ?;let x = 1 in x \n tthen?else?",
+    ),
   ];
 };
 

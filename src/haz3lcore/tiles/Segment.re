@@ -1425,8 +1425,10 @@ let remold_after = (~owed, pre: t, seg: t, s: Sort.t): t => {
     };
   let (before, from) = List.split_n(pre, restart(0, 0, pre));
   let shape = shape_affix(Left, before, shape);
-  /* Before the restart every tile in this run is closed. Only the
-     indentation at its end still matters to a fresh-line prefix. */
+  /* When last_ended_name kept an open member head in `pre`, `before` can
+     still hold unclosed forms (e.g. `let if ?;`) whose owed keywords govern
+     fresh-line prefixes after the restart. */
+  let owed = owed_after(~owed, before);
   let rec line_start = ps =>
     switch (ps) {
     | [] => false
