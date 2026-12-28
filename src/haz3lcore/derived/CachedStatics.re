@@ -185,6 +185,11 @@ type query =
   | Definition
   | Projection
   | Sort;
+/* A projected expression may already be part of a selected detail. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type projection =
+  | InDetail(Util.Id.t)
+  | Expression(Language.Exp.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type relations = {
   /* Positive answers already name their sites. Keep the explicit negatives
@@ -202,7 +207,7 @@ type relations = {
   sites: Util.Id.Map.t(list(Util.Id.t)),
   bindings: Util.Id.Map.t(Util.Id.t),
   definitions_of: Util.Id.Map.t(Util.Id.t),
-  projections: Util.Id.Map.t(Language.Exp.t),
+  projections: Util.Id.Map.t(projection),
   sorts: Util.Id.Map.t(Language.Sort.t),
 };
 

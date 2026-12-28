@@ -229,6 +229,14 @@ let map_members =
 };
 
 let builtins = Builtins.ctx_init(Some(Int));
+let elaborated_projectors =
+  List.filter(
+    ProjectorCore.Kind.all,
+    ~f=kind => {
+      let (module P) = ProjectorInit.to_module(kind);
+      P.elaborate_syntax;
+    },
+  );
 /* Share physical tails before interning equal extensions. A rename in
    the outermost scope changes one entry, even for thousands of errors.
    Info.map_ctx visits nested label inferences in the same order both ways. */
@@ -442,10 +450,38 @@ let answer =
       | Label => sorts
       }
     );
-  let projections =
-    select(CachedStatics.Projection, q.projections, id =>
-      Q.optional(Q.projection(source, id))
-    );
+  /* A command can add a projector at the caret, or switch the one
+     there. Use the checker's recorded term to rule out an inapplicable
+     projector before looking through the whole elaboration. Still ask
+     the whole program: a broken binder can have Info for an expression
+     that did not get into the program. */
+  let at_caret = {
+    open OptUtil.Syntax;
+    let* site = q.indicated;
+    let* info = Q.optional(Q.lookup_exp(site, source));
+    let raw =
+      switch (info.user_term.term) {
+      | Projector(_, inner) => inner
+      | _ => info.user_term
+      };
+    let id = Exp.rep_id(raw);
+    let recorded = info.program.program_term;
+    let* term =
+      Id.equal(Exp.rep_id(recorded), id)
+        ? Some(recorded)
+        : List.find(Exp.value_path(recorded), ~f=e =>
+            Id.equal(Exp.rep_id(e), id)
+          );
+    List.exists(
+      elaborated_projectors,
+      ~f=kind => {
+        let (module P) = ProjectorInit.to_module(kind);
+        Option.is_some(P.init(Exp(term)))
+        && Option.is_none(P.init(Exp(raw)));
+      },
+    )
+      ? Some((id, site, term)) : None;
+  };
   let implied = {
     open OptUtil.Syntax;
     let* gap = q.gap;
@@ -664,6 +700,30 @@ let answer =
       )
     | _ => infos
     };
+  /* Reference an already requested term only if the lookup in the
+     entire program found that very expression. In particular an edit
+     outside a table must not send all its rows a second time. */
+  let projection_ids =
+    switch (at_caret) {
+    | Some((id, _, _)) when !List.mem(q.projections, id, ~equal=Id.equal) => [
+        id,
+        ...q.projections,
+      ]
+    | Some(_)
+    | None => q.projections
+    };
+  let projections =
+    select(CachedStatics.Projection, projection_ids, id =>
+      Option.map(Q.optional(Q.projection(source, id)), ~f=term =>
+        switch (at_caret, Statics.Map.lookup_exp(id, infos)) {
+        | (Some((_, site, recorded)), _) when phys_equal(term, recorded) =>
+          CachedStatics.InDetail(site)
+        | (_, Some(info)) when phys_equal(term, info.program.program_term) =>
+          InDetail(id)
+        | _ => Expression(term)
+        }
+      )
+    );
   let (links, details) = pack(infos);
   {
     waiting_for_value: !q.check_only,

@@ -241,7 +241,15 @@ let projected = (s, id) =>
   related(
     s,
     () => Exp.find_by_id(id, s.elaborated),
-    r => Id.Map.find(r.projections, id),
+    r =>
+      switch (Id.Map.find(r.projections, id)) {
+      | Some(Expression(e)) => Some(e)
+      | Some(InDetail(site)) =>
+        let info =
+          Option.value_exn(Statics.Map.lookup_exp(site, s.info_map));
+        Exp.find_by_id(id, info.program.program_term);
+      | None => None
+      },
   );
 let display_projection = (s, id) =>
   display(Layout, s, id) ? projected(s, id) : None;

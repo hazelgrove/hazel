@@ -323,12 +323,23 @@ let delayed = (~root, previous, z) => {
   now.statics;
 };
 
+let page_programs = (~root) => {
+  let table = rows =>
+    "let r : [(a=Int, b=Int)] = "
+    ++ rows
+    ++ (Sort.equal(root, Mod) ? "; r" : " in r");
+  Array.append(
+    Fuzz.item_programs(~root),
+    [|table("[(1, 2)]"), table("^^fold([(1, 2)])")|],
+  );
+};
+
 let cases =
   Fuzz.edits(
     ~steps=QuickAndSlow.is_quick_run ? 1 : 5,
     QCheck.int_bound(
       QuickAndSlow.is_quick_run
-        ? 6 : Array.length(Fuzz.item_programs(~root=Exp)) - 1,
+        ? 6 : Array.length(page_programs(~root=Exp)) - 1,
     ),
   );
 /* A wide edit can type a whole definition. Exercise one key per draw
@@ -341,7 +352,7 @@ let through_edits = (check, (start, left, actions)) => {
     [Sort.Exp, Mod],
     ~f=root => {
       let observe = check(~root);
-      let programs = Fuzz.item_programs(~root);
+      let programs = page_programs(~root);
       ignore(
         Fuzz.edited(
           ~root,
@@ -1260,16 +1271,17 @@ let colours = (~z, ~source, ~request_id, local, remote) => {
   );
 };
 
-/* Selections and projectors are independent sources of requests. */
+let menu = (z, info_map) =>
+  Web.ContextMenu.get_all_items(
+    ~takes=Web.CellEditor.Update.takes(Editable),
+    ~info_map,
+    z,
+  );
+
+/* A menu or a keyboard command can project either the selection or
+   the indicated expression, including the one inside a projector. */
 let projection_answers = (~z, ~request_id, now: Code.Model.t, local, remote) => {
-  /* A worker answer enables exactly the same menu commands as a local check. */
-  let menu = info_map =>
-    Web.ContextMenu.get_all_items(
-      ~takes=Web.CellEditor.Update.takes(Editable),
-      ~info_map,
-      z,
-    );
-  require("context menu", Poly.equal(menu(local), menu(remote)));
+  require("context menu", Poly.equal(menu(z, local), menu(z, remote)));
   /* The keyboard can also ask at a member without a menu row. */
   Option.iter(Indicated.index(z), ~f=id =>
     require(
@@ -1283,7 +1295,7 @@ let projection_answers = (~z, ~request_id, now: Code.Model.t, local, remote) => 
   /* Both the selection menu and existing projectors read projections. */
   let same_projection = id =>
     require(
-      "projected expression for selection or projector",
+      "projected expression",
       Option.equal(
         Exp.fast_equal_with_annotations,
         current(now.statics.revision, Q.projection(local, id)),
@@ -1296,6 +1308,25 @@ let projection_answers = (~z, ~request_id, now: Code.Model.t, local, remote) => 
       ~f=same_projection,
     );
   };
+  Option.iter(Indicated.site(z), ~f=id =>
+    Option.iter(
+      Q.optional(Q.lookup_exp(id, local)),
+      ~f=info => {
+        let raw =
+          switch (info.user_term.term) {
+          | Projector(_, inner) => inner
+          | _ => info.user_term
+          };
+        /* A selection is not required. If the command can only start
+           with elaboration, it must get the actual elaborated expression. */
+        let table = elaborated =>
+          ProjectorPerform.init_model(Table, Exp(raw), ~elaborated);
+        if (Option.is_none(table(Q.empty)) && Option.is_some(table(local))) {
+          same_projection(Exp.rep_id(raw));
+        };
+      },
+    )
+  );
   Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
     Option.iter(ProjectorInfo.projection_id(p), ~f=same_projection)
   );
@@ -1327,6 +1358,7 @@ let delivered =
     (
       ~purpose,
       ~send: WorkerProgram.t => unit,
+      ~on_patch,
       ~take_posted,
       ~root,
       ~base,
@@ -1405,6 +1437,7 @@ let delivered =
   let reply = check_replies(~purpose, ~request_id, take_posted());
   exact_difference(base^, question, now.statics);
   if (Option.is_some(base^)) {
+    on_patch(request_id, reply);
     require("missing base", Option.is_none(PageReply.expand(None, reply)));
     require(
       "wrong base",
@@ -1445,7 +1478,7 @@ let delivered =
 
 /* Send real source changes after the first question. Both sender and
    receiver must move on to the edit before answering its readers. */
-let with_questions = (purpose, f) =>
+let with_questions = (~on_patch=(_, _) => (), purpose, f) =>
   Test_WorkerServer.Loop.with_wire(
     ~step_limit=5000,
     (~send, ~take_posted) => {
@@ -1458,6 +1491,7 @@ let with_questions = (purpose, f) =>
       f((~root) =>
         delivered(
           ~purpose,
+          ~on_patch,
           ~send=post,
           ~take_posted,
           ~root,
@@ -1530,6 +1564,97 @@ let member_probe = () => {
     key(Test_Editing.caret_at(~root, "let¦ y = 1"), Paste("^^slider(42)"));
   offered_at(key(slider, Insert("=")));
   offered_at(Test_Editing.caret_at(~root, "let x =¦ 1"));
+};
+
+/* Table needs the column names supplied by the type, both when it
+   replaces a fold and when nothing is projected yet. */
+let installed_table = (z, elaborated) => {
+  let syntax = Editor.Model.mk(~root=Exp, z).syntax;
+  let result =
+    ProjectorPerform.go(
+      syntax.term_data,
+      SetIndicated(Specific(Table)),
+      z,
+      syntax.projector_list,
+      ProjectorPerform.refractor_list(z),
+      ~elaborated,
+      ~root=Exp,
+    );
+  switch (result) {
+  | Ok(after) =>
+    switch (
+      Id.Map.to_alist(Editor.Model.mk(~root=Exp, after).syntax.projectors)
+    ) {
+    | [(_, { kind: Table, syntax, model, _ })] => (
+        Piece.unparenthesize(syntax),
+        model,
+      )
+    | _ => Alcotest.fail("expected one Table")
+    }
+  | Error(_) => Alcotest.fail("could not project Table")
+  };
+};
+let indicated_table_projector = () => {
+  let key = Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty);
+  let check = z => {
+    let (local, remote) = answered(z);
+    require("Table menu", Poly.equal(menu(z, local), menu(z, remote)));
+    require(
+      "same table and original syntax",
+      Poly.equal(installed_table(z, local), installed_table(z, remote)),
+    );
+  };
+  check(
+    Test_Editing.parse_zipper("let r : [(a=Int, b=Int)] = ¦[(1, 2)] in r"),
+  );
+  let folded =
+    key(
+      Test_Editing.caret_at(~root=Exp, "let r : [(a=Int, b=Int)] = ¦ in r"),
+      Paste("^^fold([(1, 2)])"),
+    );
+  check(folded);
+  check(key(folded, Select(Term(Current))));
+};
+
+/* A repeated question must give the same table as a new check,
+   without resending its unchanged rows. */
+let table_reply = () => {
+  let z =
+    Test_Editing.caret_at(
+      ~root=Exp,
+      "let r : [(a=Int, b=Int)] = ¦["
+      ++ String.concat(~sep=",", List.init(8, ~f=_ => "(1,2)"))
+      ++ "] in r",
+    );
+  let size = ref(None);
+  let on_patch = (request_id, reply) => {
+    let message =
+      WorkerServer.Active.encode_response(
+        Checked({
+          key: "",
+          request_id,
+          reply: Some(reply),
+        }),
+      );
+    size :=
+      Some(
+        WorkerServer.Active.size_response(message) |> Byte_units.bytes_int_exn,
+      );
+  };
+  with_questions(
+    ~on_patch,
+    Probing,
+    check => {
+      let ask = check(~root=Exp);
+      ask(z);
+      ask(z);
+    },
+  );
+  let bytes = Option.value_exn(size^);
+  require(
+    Printf.sprintf("unchanged table sent %d bytes", bytes),
+    bytes <= 1200,
+  );
 };
 
 let coverage = () => {
@@ -1775,5 +1900,11 @@ let tests = (
       unfinished_binder,
     ),
     Alcotest.test_case("type probe on a module member", `Quick, member_probe),
+    Alcotest.test_case(
+      "table projector at the caret without a selection",
+      `Quick,
+      indicated_table_projector,
+    ),
+    Alcotest.test_case("unchanged table rows", `Quick, table_reply),
   ],
 );
