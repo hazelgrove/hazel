@@ -5565,6 +5565,24 @@ let tests = (
     test_dot_on_non_module_mark,
     test_dot_awaiting_label_on_unknown,
     test_dot_on_unknown_alias,
+    has_mark_test(
+      "A sibling closes the label of a tuple entry even without a module name",
+      {|(? : { type T = ?; let v : (T, Int) }).v.a|},
+      fun
+      | Language.Mark.LabelNotFound("a", []) => true
+      | _ => false,
+    ),
+    has_mark_test(
+      "A nested signature also keeps its enclosing member's label closed",
+      {|(? : { type T = ?; module N : { let v : (T, Int) } }).N.v.a|},
+      fun
+      | Language.Mark.LabelNotFound("a", []) => true
+      | _ => false,
+    ),
+    no_marks_test(
+      "A bare hole in the member's type leaves its tuple label open",
+      {|(? : { type T = ?; let v : (?, Int) }).v.a|},
+    ),
     test_type_member_not_found_mark,
     test_no_type_members_mark,
     test_member_label_is_the_member,

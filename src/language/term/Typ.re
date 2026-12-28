@@ -839,6 +839,11 @@ let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t): (t => t) => {
                     let inside = at_depth(~up=up + 1);
                     Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
                     |> rewrap;
+                  /* A sibling's name closes a tuple entry even when its
+                     definition is a hole. As in substitution, keep it
+                     closed when replacing the reference by the definition. */
+                  | Prod(entries) =>
+                    Prod(map_entries(go, entries)) |> rewrap
                   | ProofOf(_) => ty
                   | Sig(Open(_))
                   | Unknown(_)
@@ -852,7 +857,6 @@ let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t): (t => t) => {
                   | List(_)
                   | Arrow(_)
                   | Sum(_)
-                  | Prod(_)
                   | Rec(_)
                   | Poly(_)
                   | TypAbs(_)

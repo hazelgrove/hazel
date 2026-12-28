@@ -290,6 +290,11 @@ let shows_hidden = (name, source, expected) =>
 
 let shown_tests = [
   shows(
+    "Expanding a family before or after reading its argument as a sibling",
+    "type G(a) = (a, a) in type U = { type T = ?; let v : G(T) } in let it : U = ? in it",
+    "U",
+  ),
+  shows(
     "A name under an implicit `poly`",
     "type Age = Int in let it : a -> Age = fun x -> 1 in it",
     "a -> Age",
