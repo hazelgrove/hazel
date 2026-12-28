@@ -126,7 +126,6 @@ let known: list(exception_) = {
     "nested labeled result",
     "nested labeled parameter",
     "nested annotated functions",
-    "nested signatures",
     "nested derivations",
   ];
   List.concat([
@@ -145,19 +144,14 @@ let known: list(exception_) = {
        all of them are gone through (Typ.weak_head_normalize). */
     hold(2., Statics, ["module type chain"]),
     hold(2., Edit, nested),
-    hold(2., Statics, nested),
+    /* The edit of nested signatures no longer doubles back through the
+       signatures. Statics still repairs every inner context. */
+    hold(2., Statics, ["nested signatures", ...nested]),
     /* The fast parser (menhirParser) has no derivations, so these are typed in a
        character at a time. */
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* CoCtx.union looks up each name in the growing association list
-       of a module's members (VarMap.contains). */
-    hold(2., Statics, ["typed module"]),
-    /* IncrEval.restrict_to_co_ctx projects the growing set of module
-       dependencies at each binding until the separate cache change lands. */
-    hold(2., Eval, ["typed module"]),
-    hold(2., Reeval, ["typed module"]),
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
