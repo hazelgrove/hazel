@@ -170,21 +170,19 @@ let rec evaluate =
       },
     );
   /* What the program has here, if this is one of its expressions, evaluated in
-   * its place (EvalInfo.find_opt). */
-  let program =
+   * its place (EvalInfo.find_opt). Keep the last projection through
+   * administrative steps; project checks the actual change of scope before
+   * extending it. */
+  let (program, parent) =
     if (in_place) {
-      Option.map(EvalInfo.find_opt(expr_id, eval_info), ~f=program =>
-        (program, IncrEval.project(~parent, reuse_map, program.co_ctx))
-      );
+      switch (EvalInfo.find_opt(expr_id, eval_info)) {
+      | Some(program) =>
+        let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
+        (Some((program, projected)), Some(projected));
+      | None => (None, parent)
+      };
     } else {
-      None;
-    };
-  /* Keep the last projection through administrative steps. project
-     checks the actual change of scope before extending it. */
-  let parent =
-    switch (program) {
-    | Some((_, projected)) => Some(projected)
-    | None => in_place ? parent : None
+      (None, None);
     };
   /* Outbox publication keys only on proper program nodes.
    * Administrative/stepped intermediates never publish: doing so either
