@@ -34,7 +34,8 @@
  (preprocess
   (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
 
-; perf_budgets runs Test_PerfBudgets and Test_WorkerAnswers, which haz3ltest does not
+; perf_budgets runs Test_PerfBudgets and all of Test_WorkerAnswers. Only the
+; two-element capture regression also runs with the ordinary quick suite
 ; (docs/performance.md). runner_standin is for test_run_node.js.
 
 (executables

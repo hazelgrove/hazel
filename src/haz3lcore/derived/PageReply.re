@@ -103,6 +103,7 @@ type link =
   | Parent(Id.t)
   | Definition(Mod.t)
   | Declaration(Sig.t)
+  | Element(Exp.t)
   | Trivia(IdTagged.IdTag.secondary_runs);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type patch = {
@@ -129,11 +130,20 @@ type t = {
   relations: CachedStatics.relations,
 };
 
-/* A separator indicates the whole module or signature. Its inspector
-   needs the type, but a change of whitespace in one member should only
-   transmit that member. Factor the lists out in the same order when
-   packing and unpacking, keeping the enclosing annotations intact. */
-let map_members = (~definitions, ~declarations, ~trivia, info: Info.t): Info.t => {
+/* A detail can include a whole module, signature or list. Factor out
+   the entries, and keep the list separator ids as an ordinary id
+   path. Editing one entry should not resend the rest. Use the same
+   traversal when packing and unpacking. */
+let map_members =
+    (
+      ~definitions,
+      ~declarations,
+      ~elements,
+      ~delimiters,
+      ~trivia,
+      info: Info.t,
+    )
+    : Info.t => {
   let tag = (t: IdTagged.IdTag.t): IdTagged.IdTag.t => {
     ...t,
     secondary: trivia(t.secondary),
@@ -145,6 +155,16 @@ let map_members = (~definitions, ~declarations, ~trivia, info: Info.t): Info.t =
       {
         annotation,
         term: Module(definitions(items)),
+      };
+    | ListLit((items, t)) =>
+      let ids = delimiters(e.annotation.ids);
+      let annotation = {
+        ...e.annotation,
+        ids,
+      };
+      {
+        annotation,
+        term: ListLit((elements(items), t)),
       };
     | _ => e
     };
@@ -170,7 +190,7 @@ let map_members = (~definitions, ~declarations, ~trivia, info: Info.t): Info.t =
     | _ => t
     };
   switch (info) {
-  | InfoExp({ user_term: { term: Module(_), _ }, _ } as i) =>
+  | InfoExp({ user_term: { term: Module(_) | ListLit(_), _ }, _ } as i) =>
     let user_term = exp(i.user_term);
     let elab_term = exp(i.elab_term);
     let program_term = exp(i.program.program_term);
@@ -256,6 +276,7 @@ let pack = infos => {
     );
   let path = index(paths, _ => false, id => Parent(id));
   let notes = index(PhysMemo.create(), _ => false, run => Trivia(run));
+  let elems = index(PhysMemo.create(), _ => false, item => Element(item));
   let defs = index(PhysMemo.create(), _ => false, item => Definition(item));
   let decls =
     index(PhysMemo.create(), _ => false, item => Declaration(item));
@@ -289,6 +310,8 @@ let pack = infos => {
         let short =
           map_members(
             ~trivia,
+            ~delimiters=save_list(path),
+            ~elements=save_list(elems),
             ~definitions=save_list(defs),
             ~declarations=save_list(decls),
             short,
@@ -303,6 +326,7 @@ let unpack = reply => {
   let links = Array.create(~len, Ctx.empty);
   let paths = Array.create(~len, []);
   let notes = Array.create(~len, IdTagged.IdTag.empty_secondary);
+  let elems = Array.create(~len, []);
   let defs = Array.create(~len, []);
   let decls = Array.create(~len, []);
   let get = n => n == (-1) ? builtins : links[n];
@@ -314,6 +338,7 @@ let unpack = reply => {
     | Binding(c) =>
       links[n] = Ctx.extend(get(parent), List.hd_exn(c.Ctx.entries))
     | Trivia(run) => notes[n] = run
+    | Element(e) => elems[n] = [e, ...elems[parent]]
     | Definition(item) => defs[n] = [item, ...defs[parent]]
     | Declaration(item) => decls[n] = [item, ...decls[parent]]
     | Parent(id) => paths[n] = [id, ...paths[parent]]
@@ -342,6 +367,8 @@ let unpack = reply => {
       let info =
         map_members(
           ~trivia=_ => notes[next()],
+          ~delimiters=_ => paths[next()],
+          ~elements=_ => elems[next()],
           ~definitions=_ => defs[next()],
           ~declarations=_ => decls[next()],
           info,
