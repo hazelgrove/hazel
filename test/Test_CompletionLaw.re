@@ -940,52 +940,99 @@ let members_law =
     "a module keeps every name and its body, unfinished or not",
   );
 
-/* a program typed key by key, and the same text loaded, are the same program */
-let loads_otherwise = (~root: Sort.t, seed: int): option(string) => {
+/* Each entry method must preserve the reading and the completed program.
+   IDs are allocated separately. Typing can hold a space in a hole until
+   the next key, so compare that space where it would be printed. */
+let entry_difference = (~root, ~typed, (how, z)) => {
+  let source = MakeTerm.semantic_source(z);
+  let completed = CanonicalCompletion.complete_items(~sort=root);
+  let left = completed(typed);
+  let right = completed(source);
+  let same = (a, b) =>
+    Segment.same_pieces(
+      Test_TypingOrder.(canonical_ids(holes_first(a))),
+      Test_TypingOrder.(canonical_ids(holes_first(b))),
+    );
+  let why =
+    if (!
+          Language.Equality.(syntactic.exp)(
+            term(~root, left),
+            term(~root, right),
+          )) {
+      Some("terms");
+    } else if (!same(typed, source)) {
+      Some("written pieces");
+    } else if (!same(left.completed_seg, right.completed_seg)) {
+      Some("completed pieces");
+    } else {
+      None;
+    };
+  Option.map(
+    why,
+    ~f=field => {
+      let show = Printer.of_segment(~holes="?", ~concave_holes="~");
+      "typed and "
+      ++ how
+      ++ " differ in "
+      ++ field
+      ++ "\ntyped:\n"
+      ++ show(typed)
+      ++ "\n"
+      ++ show(left.completed_seg)
+      ++ "\n"
+      ++ how
+      ++ ":\n"
+      ++ show(source)
+      ++ "\n"
+      ++ show(right.completed_seg);
+    },
+  );
+};
+
+/* Loading and typing give the same program. Keep the entire prefix at
+   the caret in the reference, independently of both parsers' cuts. */
+let entered_alike = (~root, src) => {
+  let loaded = CorpusUtil.load_at_end(~root, ~source="load law", src);
+  let typed = Test_TypingOrder.typed_zipper(~root, src);
+  switch (typed, loaded) {
+  | (None, _) => Some("could not type " ++ src)
+  | (_, None) => Some("could not load " ++ src)
+  | (Some(z), Some(loaded)) =>
+    entry_difference(
+      ~root,
+      ~typed=MakeTerm.semantic_source(z),
+      ("loaded", loaded),
+    )
+    |> Option.map(~f=why => src ++ "\n" ++ why)
+  };
+};
+
+let unfinished_loads = QuickAndSlow.aim("damaged texts typed and loaded");
+let loads_otherwise = (~short, ~root: Sort.t, seed: int): option(string) => {
   let src =
     Broken.text(
-      Broken.program(~loads=true, Stdlib.Random.State.make([|seed|]), ~root),
+      Broken.program(
+        ~loads=true,
+        ~short,
+        Stdlib.Random.State.make([|seed|]),
+        ~root,
+      ),
     );
-  let completed = CanonicalCompletion.complete_items(~sort=root);
-  switch (CorpusUtil.parse(~root, src)) {
-  /* loaded by the parser that reads it key by key */
-  | None => None
-  | Some(loaded) =>
-    let typed =
-      MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src));
-    let (typed, loaded) = (completed(typed), completed(loaded));
-    let (term_typed, term_loaded) = (
-      term(~root, typed),
-      term(~root, loaded),
-    );
-    if (Language.Equality.(syntactic.exp)(term_typed, term_loaded)) {
-      None;
-    } else {
-      let show = (how, r: CanonicalCompletion.completion_result, term) =>
-        "\n"
-        ++ how
-        ++ ", completed:\n"
-        ++ Printer.of_segment(
-             ~holes="?",
-             ~concave_holes="~",
-             r.completed_seg,
-           )
-        ++ "\nread as:\n"
-        ++ Language.Exp.show(term);
-      Some(
-        src
-        ++ show("typed", typed, term_typed)
-        ++ show("loaded", loaded, term_loaded),
-      );
-    };
+  switch (entered_alike(~root, src)) {
+  | Some(_) as why => why
+  | None =>
+    let (tokens, gone) = Broken.source(~short, ~root, seed);
+    QuickAndSlow.reach(unfinished_loads);
+    entered_alike(~root, Broken.text(~without=gone, tokens));
   };
 };
 let loaded_law =
-  holds(
-    ~quick=3,
+  sized(
+    ~aims=[unfinished_loads],
+    ~quick=1,
     ~count=1500,
     ~differs=loads_otherwise,
-    "a program typed, and the same text loaded, are the same program",
+    "loading gives the same program as uncut typing",
   );
 
 /* ---- Format reads a missing `;` as a `;` ---- */
