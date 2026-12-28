@@ -40,11 +40,6 @@ type said = {
   /* the first part that its own types do not allow */
   misfit: option(string),
 };
-let variables = (a, b) =>
-  List.fold(
-    Typ.free_vars(a) @ Typ.free_vars(b), ~init=Ctx.empty, ~f=(ctx, x) =>
-    Typ.bind_apart(ctx, Var(x) |> TPat.temp)
-  );
 
 /* A tuple with a label hole records its inferred labels on the
    tuple until the cast can supply them. Read just those names and
@@ -106,7 +101,7 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
       if (Option.exists(unmarked, ~f=info =>
             !
               Typ.is_consistent(
-                variables(from, to_),
+                Final.variables(from, to_),
                 with_inferred_labels(info, e, from),
                 to_,
               )
@@ -1178,7 +1173,7 @@ let check_cast = (~steps, e) => {
   let judge =
     switch (Final.observe(Statics.Map.empty, e).status) {
     | Unexplained(site) when phys_equal(site, e) => true
-    | Indeterminate(Failed_cast) => false
+    | Indeterminate(Failed_cast | Hole) => false
     | _ => Alcotest.fail("unexpected reason for " ++ Types.text(e))
     };
   Alcotest.(check(bool))("judge on " ++ Types.text(e), steps, judge);
@@ -1205,6 +1200,26 @@ let recursive_labels = () => {
     ~steps=false,
     cast(Typ.temp(TypParamAp(growing, typ("Int")))),
   );
+};
+
+let nested_casts = () => {
+  let one = Exp.fresh(Atom(Int(Bigint.one)));
+  let hole = Exp.fresh(EmptyHole);
+  let cast = (v, t) =>
+    Exp.fresh(Asc(v, Test_Statics_Prelude.parse_typ(t)));
+  let twice = (v, a, b) => cast(cast(v, a), b);
+  check_cast(~steps=false, cast(one, "Bool"));
+  check_cast(~steps=true, twice(one, "Bool", "Bool"));
+  check_cast(~steps=false, twice(one, "Bool", "Int"));
+  check_cast(~steps=true, twice(one, "(Int, ?)", "(?, Bool)"));
+  check_cast(~steps=true, twice(one, "[Int]", "[?]"));
+  check_cast(~steps=false, twice(hole, "[Int]", "[?]"));
+  check_cast(~steps=true, twice(hole, "[?]", "[Int]"));
+  check_cast(~steps=true, twice(hole, "[Int] -> Int", "[?] -> Int"));
+  check_cast(~steps=false, twice(hole, "[?] -> Int", "[Int] -> Int"));
+  check_cast(~steps=false, twice(hole, "(a=Int)", "(?=Int)"));
+  check_cast(~steps=true, cast(twice(one, "Bool", "Int"), "Bool"));
+  check_cast(~steps=false, cast(twice(hole, "Bool", "Int"), "Bool"));
 };
 
 let observations = () => {
@@ -1655,6 +1670,7 @@ let tests = (
       `Quick,
       recursive_labels,
     ),
+    Alcotest.test_case("adjacent casts", `Quick, nested_casts),
     Alcotest.test_case(
       "observations through patterns and casts",
       `Quick,

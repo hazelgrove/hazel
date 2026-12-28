@@ -204,6 +204,98 @@ let pattern = {
   FinalPattern.observe(~tuple_fields);
 };
 
+/* Free type variables must stand for themselves when deciding whether
+   one cast can do the work of two. */
+let variables = (a, b) =>
+  List.fold(
+    Typ.free_vars(a) @ Typ.free_vars(b), ~init=Ctx.empty, ~f=(ctx, x) =>
+    Typ.bind_apart(ctx, Var(x) |> TPat.temp)
+  );
+
+/* A list remembers the last element type it was given. Combining casts
+   is sound only if that type still says all the first one did. Check
+   inputs in reverse order, since a function takes its argument through
+   the outer cast first. A sum retains its combined constructor type. */
+let keeps_lists = (ctx, first, last) => {
+  let lists =
+    Typ.somewhere(
+      fun
+      | { term: List(_), _ } => true
+      | _ => false,
+    );
+  let rec keeps = (a: Typ.t, b: Typ.t) =>
+    Typ.fast_equal(a, b)
+    || !(lists(a) || lists(b))
+    || (
+      switch (a.term, b.term) {
+      | (Unknown(_), _)
+      | (_, Unknown(_)) => true
+      | (List(x), List(y)) => Typ.is_more_precise(ctx, y, x) && keeps(x, y)
+      | (Arrow(x, u), Arrow(y, v)) => keeps(y, x) && keeps(u, v)
+      | (Prod(xs), Prod(ys)) =>
+        List.for_all2_exn(xs, ys, ~f=(x, y) =>
+          !TupleEntry.label_unknown(x)
+          && !TupleEntry.label_unknown(y)
+          && keeps(TupleEntry.value(x), TupleEntry.value(y))
+        )
+      | (Poly(_, x), Poly(_, y)) => keeps(x, y)
+      /* Do not chase two different recursive families through their lists. */
+      | _ =>
+        switch (Types.head(a), Types.head(b)) {
+        | (Sum(_), Sum(_)) => true
+        | _ => false
+        }
+      }
+    );
+  keeps(first, last);
+};
+
+/* Once a cast is known to have failed there will be no list to store
+   an element type. A hole or a suspended check can still receive one. */
+let rec settled = (v: Exp.t) => {
+  let known = t =>
+    !
+      Typ.somewhere(
+        fun
+        | { term: Prod(es), _ } =>
+          List.exists(es, ~f=TupleEntry.label_unknown)
+        | _ => false,
+        t,
+      );
+  switch (v.term) {
+  | Asc(x, t) => known(t) && settled(x)
+  | Tuple(es) => !List.exists(es, ~f=TupleEntry.label_unknown)
+  | Atom(_)
+  | LabelLit(_)
+  | ListLit(_)
+  | Cons(_)
+  | ListConcat(_)
+  | Fun(_)
+  | TypFun(_) => true
+  | Constructor(_, Some(Some(t))) =>
+    known(t) && !arrow(t) && Option.is_none(parameters(v))
+  | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => known(t)
+  | _ => false
+  };
+};
+
+let composes = (v, first, last) => {
+  let ctx = variables(first, last);
+  let rec earlier = (e: Exp.t) =>
+    switch (e.term) {
+    | Asc(x, t) => Typ.fast_equal(t, last) || earlier(x)
+    | _ => false
+    };
+  Option.is_some(Typ.unfold_recursive(ctx, last))
+  && (
+    switch (Typ.meet(~labels_known=true, ctx, last, first)) {
+    | Some(_) => settled(v) || keeps_lists(ctx, first, last)
+    /* A return to an earlier failed demand drops the intervening casts. */
+    | None => settled(v) && earlier(v)
+    }
+  );
+};
+
 /* A cast on a primitive, a partial application or a constructor can
    wait for the argument. On data of the requested shape it must step,
    including when it has work to do inside the fields of a tuple. */
@@ -220,6 +312,7 @@ let cast = (~require_mark, e, v: Exp.t, t, reason) => {
     Option.first_some(reason, failed);
   };
   switch (v.term, Types.head(t)) {
+  | (Asc(_, first), _) when composes(v, first, t) => steps()
   | (If(_) | Match(_) | Let(_), _) => steps()
   | (_, Prod(ts)) =>
     switch (
