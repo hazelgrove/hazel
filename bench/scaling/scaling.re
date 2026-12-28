@@ -579,15 +579,25 @@ let caret_work = n => {
   snd(count(() => make(moved, seg)));
 };
 
-/* Reading n definitions of which none has its `=` or its `in` anymore, as after an
-   edit (Reassociate). None of the families is unfinished, for they are run. Each
-   form that waits was once looked at for every token after it. */
-let read_work = n => {
+let tile = (sort, label, children) =>
+  Piece.mk_tile(Form.classify_label(sort, label), children);
+let token = (sort, token) => tile(sort, [token], []);
+let space = () =>
+  Piece.Secondary(Haz3lcore.Secondary.mk_space(Util.Id.mk()));
+
+let read_work = text => {
+  skip_uncounted();
+  let (result, work) = count(() => Reassociate.read(~root=Exp, text));
+  if (Option.is_some(result)) {
+    failwith("Expected unfinished code");
+  };
+  work;
+};
+
+/* The families all run, so none is unfinished. Here every form waiting for
+   its `=` or `in` used to be inspected for each subsequent token. */
+let open_definitions = n => {
   let (form, sort) = Form.classify_label(Exp, ["let", "=", "in"]);
-  let token = (sort, token) =>
-    Piece.mk_tile(Form.classify_label(sort, [token]), []);
-  let space = () =>
-    Piece.Secondary(Haz3lcore.Secondary.mk_space(Util.Id.mk()));
   let definition = _ => [
     Piece.Tile({
       id: Util.Id.mk(),
@@ -600,9 +610,49 @@ let read_work = n => {
     token(Pat, "a"),
     space(),
   ];
-  let text = List.concat(List.init(n, definition));
-  skip_uncounted();
-  snd(count(() => Reassociate.read(~root=Exp, text)));
+  List.concat(List.init(n, definition));
+};
+
+/* A trailing open bracket measures the read without reassembly. Looking
+   backwards for the definition at every `in` would revisit each inner module. */
+let nested_members = n => {
+  let rec nest = (n, body) =>
+    if (n == 0) {
+      body;
+    } else {
+      let binding =
+        tile(
+          Exp,
+          ["let", "=", "in"],
+          [[space(), token(Pat, "x"), space()], [space(), body, space()]],
+        );
+      nest(
+        n - 1,
+        tile(Exp, ["{", "}"], [[binding, space(), token(Exp, "x")]]),
+      );
+    };
+  let (form, sort) = Form.classify_label(Exp, ["(", ")"]);
+  let bracket =
+    Piece.Tile({
+      id: Util.Id.mk(),
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    });
+  [nest(n, token(Exp, "1")), space(), token(Exp, "+"), space(), bracket];
+};
+
+let check_read = (name, make, sizes) => {
+  let read = exponent(List.map(n => read_work(make(n)), sizes));
+  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, read)) {
+    Printf.eprintf(
+      "Reading %s: work grows like %s\n",
+      name,
+      show_exponent(read),
+    );
+    exit(1);
+  };
 };
 
 /* Checks the check: if V8 stopped counting loops, say, every stage would
@@ -720,14 +770,12 @@ let () =
       );
       exit(1);
     };
-    let read = exponent(List.map(read_work, [512, 1024, 2048]));
-    if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, read)) {
-      Printf.eprintf(
-        "Reading unfinished definitions: work grows like %s\n",
-        show_exponent(read),
-      );
-      exit(1);
-    };
+    check_read(
+      "unfinished definitions",
+      open_definitions,
+      [512, 1024, 2048],
+    );
+    check_read("nested module expressions", nested_members, [128, 256, 512]);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
