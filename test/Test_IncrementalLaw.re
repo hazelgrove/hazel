@@ -1531,6 +1531,13 @@ let wrapped_lets =
     )
   );
 
+/* On joining a member, every adopted id must point into the whole term. */
+let inline_collections = () =>
+  Array.iter(Fuzz.inline_collections, ~f=src => {
+    let root = Sort.Mod;
+    ignore(check_program(~root, src, CorpusUtil.seg_of(~root, src)));
+  });
+
 let tests = (
   "IncrementalLaw",
   [Alcotest.test_case("deleted module equals", `Quick, deleted_equals)]
@@ -1564,5 +1571,6 @@ let tests = (
   @ definitions
   @ nested_edits
   @ wrapped_lets
+  @ [Alcotest.test_case("adopted ids in a member", `Quick, inline_collections)]
   @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)],
 );

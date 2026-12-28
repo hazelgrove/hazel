@@ -374,6 +374,14 @@ let option_program = (~root) => {
    and references that cross the gap. */
 let member_boundaries = [|"; ", "\n", " ", "\n    "|];
 
+/* A local chain that ends in a collection can give the member itself
+   the ids of commas, rules or semicolons. */
+let inline_collections = [|
+  "let f = let x = 1 in [x,2]; f",
+  "let f = let x = 1 in case x | 1 => 2 end; f",
+  "let f = let x = 1 in {let y = 1; let z = 2}; f",
+|];
+
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
 let item_programs = (~root): array(string) => {
@@ -564,7 +572,7 @@ let item_programs = (~root): array(string) => {
       ),
     );
   } else {
-    programs;
+    Array.append(programs, inline_collections);
   };
 };
 
