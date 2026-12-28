@@ -208,3 +208,5 @@ I used the existing helpers throughout. No new shipped function or generator exc
 ### Checks on the handover
 
 For the quick budget I used SuiteRunner's process CPU count at seed 42 in the focused run. The one added case took 0.0142 seconds. The revised quick random case took 0.3225 seconds. All 29 quick cases in this group together took 1.9607 seconds. Existing tests also do more checking. I did not measure their net change against an uninstrumented baseline. No draws were added to the shared generator.
+
+Tried the final quick suite once after removing all switches, in two shards. 12,597 passed, 7 skipped, 0 failed. The earlier quick run was the survival test above. `dune build @check`, `make fmt`, `make ci-check` and `make ci-test-perf` passed. The performance run covered 64 budget tests and 42 scaling families. The final rerun after spacing the loaded fixture repeated the scaling check with the other results cached. I verified that the joined tree differs only in this report, two tests and two scaling files.
