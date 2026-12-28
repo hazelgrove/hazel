@@ -512,9 +512,9 @@ let names_for_showing =
       Errors(["y: Expecting type Bool but got inconsistent type P.Q.R.T"]),
     ),
     (
-      "the same type four modules deep, which is not looked for",
+      "the same type four modules deep",
       "module A = { type T = Int; let x : T = 1 } in\nmodule P = { module Q = { module R = { module S = { type T = A.T } } } } in\nlet y = A.x in\nmodule A = { type T = Bool } in\n(y : Bool)",
-      Errors(["y: Expecting type Bool but got inconsistent type Int"]),
+      Errors(["y: Expecting type Bool but got inconsistent type P.Q.R.S.T"]),
     ),
     (
       "a family of a module",

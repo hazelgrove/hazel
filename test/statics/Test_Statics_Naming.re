@@ -345,6 +345,52 @@ let shown_tests = [
     "P.T",
   ),
   shows(
+    "A path still visible four modules down",
+    "module A = { type T = Int; let x : T = 1 } in module P = { module Q = { module R = { module S = { type U = A.T } } } } in let it = A.x in module A = { type T = Int } in it",
+    "P.Q.R.S.U",
+  ),
+  shows(
+    "Deep paths through ordinary value members",
+    "type T = Int in let v : { let a : { let b : { let c : { type U = T } } } } = ? in let it : T = 1 in type T = Bool in it",
+    "v.a.b.c.U",
+  ),
+  {
+    /* Sixteen definitions give the same type 32768 paths. */
+    let names = List.init(15, ~f=i => "S" ++ Int.to_string(i));
+    let declarations =
+      List.mapi(names, ~f=(i, name) =>
+        "type S"
+        ++ Int.to_string(i + 1)
+        ++ " = { module L : "
+        ++ name
+        ++ "; module R : "
+        ++ name
+        ++ " } in "
+      );
+    shows(
+      "Shared signatures need only one path from the same root",
+      "type T = Int in type S0 = { type U = T } in "
+      ++ String.concat(declarations)
+      ++ "module P : S15 = ? in let it : T = 1 in type T = Bool in it",
+      "P" ++ String.concat(List.map(names, ~f=_ => ".L")) ++ ".U",
+    );
+  },
+  shows(
+    "A recursive module has a finite path to its own type member",
+    "type T = Int in type S = { module N : S; type U = T } in module Root : S = ? in let it : T = 1 in type T = Bool in it",
+    "Root.U",
+  ),
+  shows(
+    "A recursive family can change its arguments at every step",
+    "type T = Int in type S(a) = { module N : S([a]) } in module Root : S(Int) = ? in let it : T = 1 in type T = Bool in it",
+    "Int",
+  ),
+  shows(
+    "A hidden root does not hide a sibling with the same signature",
+    "type T = Int in type S = { type U = T } in module Root : S = ? in module Other : S = ? in let it : T = 1 in type T = Bool in module Other = {} in it",
+    "Root.U",
+  ),
+  shows(
     "Not by the path of another module of that name",
     "module Stack = { type T = [Int] } in let it : Stack.T = ? in module Stack = { type T = [Int] } in it",
     "[Int]",

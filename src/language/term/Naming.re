@@ -52,9 +52,6 @@ let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
   go(~args=[], ty);
 };
 
-/* How many modules deep a type member is looked for. */
-let depth_of_members = 3;
-
 /* The names in ctx that are defined as another name, or as one applied to
    arguments, each with that, a path as Typ.canonical_path has it: aliases, and
    type members of modules. Not those of
@@ -65,25 +62,37 @@ let depth_of_members = 3;
 let definitions_in =
     (~within: list(Typ.t), ctx: Ctx.t)
     : list((Typ.t, IdTagged.IdTag.called)) => {
-  let rec members_of = (~depth, path: Typ.t, typ: Typ.t) =>
-    if (depth == 0) {
-      [];
-    } else {
-      switch (Typ.as_sig(ctx, typ)) {
+  /* Look through every level of a module, stopping at a recursive
+     signature already on this path. A recursive family can change its
+     arguments on each visit, so compare its heads. Two values sharing
+     a signature below the same root introduce the same definitions.
+     Their paths are readable in the same scopes, so keep the first. */
+  let members_of = (path, typ) => {
+    let seen = ObjectTable.create();
+    let rec go = (~parents, path: Typ.t, typ: Typ.t) =>
+      switch (Typ.head_sig(ctx, typ)) {
       | None => []
+      | Some(s) when Option.is_some(ObjectTable.find(seen, s)) => []
       | Some(_) when List.exists(within, ~f=same_type(ctx, typ)) => []
-      | Some(items) =>
-        Typ.sig_members(~self=path, Closed(items))
-        |> List.concat_map(~f=(member: Sig.member) => {
-             let at = label => Typ.project(path, [label]);
-             switch (member) {
-             | TypeManifest(label, def) => [(at(label), def)]
-             | Val(label, typ) =>
-               members_of(~depth=depth - 1, at(label), typ)
-             };
-           })
+      | Some(s) =>
+        ObjectTable.set(seen, s, ());
+        let head = Typ.recursive_head(Typ.weak_head_normalize(ctx, typ));
+        switch (head) {
+        | Some(h) when List.exists(parents, ~f=Typ.fast_equal(h)) => []
+        | _ =>
+          let parents = Option.to_list(head) @ parents;
+          Typ.sig_members(s)
+          |> List.concat_map(~f=(member: Sig.member) => {
+               let at = label => Typ.project(path, [label]);
+               switch (member) {
+               | TypeManifest(label, def) => [(at(label), def)]
+               | Val(label, typ) => go(~parents, at(label), typ)
+               };
+             });
+        };
       };
-    };
+    go(~parents=[], path, typ);
+  };
   /* The search is shared by this suffix. Do not inspect the types of
      newer values which cannot introduce a name. */
   List.concat_map(
@@ -93,8 +102,7 @@ let definitions_in =
       | Ctx.TVarEntry({ name, kind: Singleton(def), _ }) => [
           (Var(name) |> Typ.temp, def),
         ]
-      | VarEntry({ name, typ, _ }) =>
-        members_of(~depth=depth_of_members, Var(name) |> Typ.temp, typ)
+      | VarEntry({ name, typ, _ }) => members_of(Var(name) |> Typ.temp, typ)
       | TVarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => [],
