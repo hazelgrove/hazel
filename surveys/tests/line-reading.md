@@ -2,7 +2,10 @@
 
 ## What the maintainer would otherwise miss
 
-* **#3547 affected by #3559** The assertion that unchanged top-level pieces are kept ran **zero times in 96 comparisons**. Even both definitions of `let a = 1 in let b = 2 in a+b` are excused. Test the unchanged items directly.
+* **#3547** Both cache mistakes survived 1,500 five-edit sessions at seed 42. At Mod, read `(1`, then add a new line with `1`. Forgetting the next member loses the missing semicolon. Indenting just the first line of `1; (1\n  1` can leave the closer on the wrong line when the cache ignores indentation. Give the same pieces different surroundings.
+* **#3607** Drop the information connecting a comma back to the list in `let f = let x = 1 in [x,2]; f`. All tested random walks and large shapes missed it at 42, 1 and 7. The new case catches the wrong term data immediately.
+
+* **#3547 affected by #3559** The assertion that unchanged top-level pieces are kept ran **zero times in 96 comparisons**. Even both definitions of `let a = 1 in let b = 2 in a+b` are excused. The revived test fails. In `(1\n1; 1` the last space and digit are rebuilt despite unchanged values and IDs.
 * **#3547** A green comparison after a key can leave Tab pointing at the wrong tile. In `let a = (1; let b = (2` both missing characters are `)`. Comparing their text and side cannot tell which one goes where. Check the actual chip records against the whole pass. The exemption for supplied semicolon records hid no mismatches in 1,451 affected comparisons. Remove it. The test accepted 23 differences in completed text.
 * **#3548** “Loaded” bypasses the slide loader and “typed” already cuts the text into pieces. **All 3 quick cases and 541 of 1,500 full cases passed without comparing anything.** Make a real load compete with settling all the text at every key, also for `let a =\nlet b = 2`. A separate test counts names but would accept `let a = 2; let b = 1` instead of `let a = 1; let b = 2`.
 * **#3607** A long table gets one random row per shape. An edit in a local definition that also contains a list, missing separator or projector needs its own coverage. A second normalization of both results cannot show that the edit itself was settled. Even the direct check forgets the identity of old holes.
@@ -130,6 +133,56 @@ Other IncrementalLaw checks reached their body on all 90 operator draws, 25 spli
 
 Conditioning on cuts is justified for a separate exercise of the optimization. It is too wide as the only comparison for these texts. Five generated long cases cannot cover the threshold on both sides for each form. Count the internal restore path as well as cuts surviving to the end. A movement of the caret after paste and application of refractors by the slide loader need separate checks.
 
-## What remains to try
+## Ten temporary faults
 
-I fixed the following ten choices before the first run. Drop the starting line and the following head from the completion cache independently. Lose combined chips or forget supplied semicolon records. Remove member retyping at `in` or forget the root when indenting. Reuse a changed child by ID, omit inline projectors or omit adopted IDs. Restore parser pieces in reverse order. The next revision will record the results. These include removals of repairs within the ten-change limit. I am not undoing every historical commit in the four stacks.
+**Tried.** I chose these before the first test run, pushed the counts first and switched one change on per process in one compiled program. The filters below are Alcotest groups and zero-based indices. I report the first failure. I used `-e` as suggested for the first batch. This version shows errors and continues within the filter, so it ran additional tests after the first failure. I added `--bail` for follow-ups. A dash means the first failure ended the experiment with that change. I did not revert every historical fix in these stacks. Removing the individual guards and repairs below used the ten-change allowance.
+
+| PR | Change | Seed 42, original tests | Further runs |
+|---|---|---|---|
+| #3547 | Ignore starting indentation on both item cache hit paths | Survived CompletionLaw 57–58 | Pending |
+| #3547 | Ignore what follows on both hit paths | Survived CompletionLaw 57–58 | Pending |
+| #3547 | Drop chip lists when concatenating the slices | CompletionItems 0, same insertions after adding an unfinished let to two definitions | — |
+| #3547 | Leave the semicolon in the completed segment, lose its record in `seal_slots` | Survived 155 quick cases in CompletionItems, ModuleCompletion and ReadBack module definitions | Targeted passes at 1 and 7 |
+| #3548 | Do not retype a member head when `in` arrives | ModuleCompletion 72. The only member `let b = 2 in b` changes when typed | — |
+| #3548 | Reindent Mod as Exp | CompletionLaw 64, full Format, shrank to Mod 46. A function between a module and a type declaration gets different indentation with semicolons | — |
+| #3607 | Reuse a row or rule by ID alone | IncrementalLaw 2, Exp whole read, terms map. Cut the comma in the row `(3, (4, 5))` | — |
+| #3607 | Lose projector order from an inline body | IncrementalLaw 2, projector list. The initial read already fails on a local `let a = ^^slider(4) in` inside two modules | — |
+| #3607 | Omit adopted IDs from that same join | Survived IncrementalLaw 1–4 and 41–74, including both 250-case walks | Targeted passes at 1 and 7 |
+| #3585 | Reverse the settled pieces on restoring the zipper | Parser pieces 4, an unfinished quoted string above `; let y = 2` at Mod | — |
+
+I also compared chips with a whole projection of the same landed pieces and with the whole completion, and compared actual loading with uncut typing. In a separate probe on both roots I used 16 short examples and seeds 0 through 59 of Broken and unfinished members. I also projected the deleted states of Broken. No differences there. This does not settle the 23 print differences above.
+
+### Why the surviving mistakes matter
+
+**#3547, cache, tried.** The five-edit generator seldom preserves exactly the item while changing its context. I held the actual pieces fixed, read once, changed their surroundings and compared the warm reading to `kept`'s cold one. Removing the line guard misplaces the closing parenthesis here when three spaces are added before the first digit.
+
+```hazel
+1; (1
+  1
+```
+
+Warm left the closer at the end. Cold put it after the first line. Removing the look-ahead guard and adding a second line to `(1` at Mod lost the semicolon.
+
+```hazel
+(1
+1
+```
+
+Warm produced `(1)` then `1`, cold `(1);` then `1`. CompletionLaw 65 and 66 now catch each independently at 42. In an exploratory grid of 1,008 texts, two roots, six prefixes, twelve heads and seven tails, three comparisons each (indent, add and drop the next line), the two separate switches changed 92 and 298 results including records or insertions. Some first-line-only states were made by slicing the segment directly. These are probes of the cache contract, not claims that each state was reached by a key. The committed tests use the two small cases above.
+
+**#3547, provenance, tried.** When both completion paths forget a supplied semicolon, even equality of all their records is insufficient. `supplied_semis_marked` checks the result against the IDs of the input. It catches the missing record at CompletionLaw 27, a member's let deleted into an in slot. I used `EditingPrelude.find_tiles` (test/EditingPrelude.re:32) and `Segment.ids`, already used to distinguish new pieces in IncrementalLaw. `chips_agree` asks for the same projection of the final material as CompletionItems (test/Test_CompletionItems.re:63). It caught the missing chips at CompletionLaw 0 on `1;\n2)`. It checks a multiset including anchors and holes. It still does not verify the projection algorithm itself, order or that following a chip performs the intended edit.
+
+**#3607, adopted IDs, tried.** Inline a local let into a module member whose result is a list, a case or another module. A comma, a rule or a separator still needs to refer to its enclosing term. The old long shapes exercise lists inside functions, yet missed this join. With the mistake, `let f = let x = 1 in [x,2]; f` fails `term_data`. Five of eleven hand probes distinguished this mistake. All eleven passed with the switch off. The new IncrementalLaw 87 calls the existing `check_program` (test/IncrementalCheck.re:221) on three such programs and the same three now enter the shared Mod starts. The shorter test failed at the first list with the switch on and passed with it off. The general action law also draws every deletion mode now. Enumerating the 32 consecutive indices before the bulk filter gave four or zero occurrences per choice before, three for every choice after.
+
+### What went on the branch
+
+I changed tests only. I used the existing `kept` comparison, `CorpusUtil.load_at_end` (test/CorpusUtil.re:72) and `Test_TypingOrder.typed_zipper` (test/Test_TypingOrder.re:458), and extended the existing starts rather than introducing another program generator or term walk. No new helper is over 30 lines. The new quick cases for context and adopted IDs took about 0.09 CPU seconds together from the test runner's per-case counts. That excludes the extra assertions in existing cases.
+
+**#3547, actual failure, tried.** On the joined tree the first complete-program check passes on `seq semis`, then after typing `let z = 0` below the first definition the revived partial-program check fails at item 3. The smallest input I reproduced separately was
+
+```hazel
+(1
+1; 1
+```
+
+The two pieces of the last ` 1` remain equal including their IDs, yet neither is the original object. The first opener closes above this item. This is a sharing defect, with no change of meaning seen. It matters because the next incremental layer can reuse an unchanged object. In `CanonicalCompletion.complete_slices`, once a preceding item is open, `opened` stays true. `complete_opened` then asks `remolded_item` for the later complete item. On a first miss it takes newly remolded objects even if equal. It only restores identity against an old cache result. Try keeping the input when equal, using the existing identity restoration for partial changes. The general partial-program test is deliberately separate and red in `d6c4cc2daf`. Its check of remolding in isolation is conservative for slices with a following operand.
