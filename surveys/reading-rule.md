@@ -82,3 +82,19 @@ There are three separate comparisons. `Settle.merging` can change the tokens. `R
 Replacing only the pair leaves **`let (x=y)=1 in (b)`**. The actual whole pass and fresh typing give **`let x=(y=1) in (b)`**. I observed the second `=` still on Let at entry to finish on this last key, the first on return, and the caret at offset 14 in both. The same happens on completing an `else` inside `(if a then b)` after the two earlier deletions.
 
 A local stopping rule would additionally need to know that no unresolved earlier edit is being held elsewhere. Even for the local read, a waiting stack matters. Paste `test c end ` just before the `test` in `hint a test b end`. Alone it is Test. In the whole, the same `test` and `end` complete HintedTest, and the original `test b end` becomes a separate Test. Matching the last delimiter alone does not certify ownership.
+
+## Which older repairs still change an unfinished program
+
+I replayed the same keys with individual branches disabled in a temporary build. The unmatched `[` below is deliberate. It makes the whole candidate fail even when the interesting part has all its delimiters.
+
+* **Acceptance matters.** Type `(a)`, insert `(` before `a`. Normally the first opener keeps the only closer and the second waits. Accepting every constructed candidate gives the closer to the second opener and leaves the first waiting. Both have one complete group. Counting complete forms alone misses this. This is the intent of the nested-parens case at Test_Reassociate.re:315. Also, `should_accept_repair` (Reassociate.re:472) checks preserved ids only on a tie, and ids do not identify the old partners.
+* **Request matters even with fallback enabled.** Type `[let a = 1 in a`, insert `let b = ` before `1`, then append ` in c`. With go_request the first `in` closes the inner Let and the second closes the outer. Without it the first closes the outer, the inner waits and the last `in` is a singleton. The normal fallback looks for a multi-token tile missing a left shard. A bare `in` fails that test. Removing just the initial `[` lets the whole pass do this job.
+* **The paste fallback has an independent effect.** Type the two lines below. Insert `let b = ` before `1`, go to the end, toggle the comment off, then paste `x ` at the very start.
+
+      [let a = 1 in a
+      # in c#
+
+  Immediately after uncomment, the first `in` still closes the outer Let and the second is loose. After paste the caret is before both. No left-facing request is visible on the right. I observed go_request return its input, flatten_and_repair accept, and finish do nothing. The two Lets now own their respective delimiters as in the previous example. With the ordinary guard substituted for thorough they stay wrong. Removing both repairs produced that same wrong result. This distinguishes the extra guard from the unconditional whole attempt.
+* **A literal reading of hysteresis fails.** Type `[(a)`, insert `(` before `a`, then type `)` at the end. The old outer id survives but changes partner to the **last** closer, and the new inner opener gets the old closer. The program is still unfinished. With only finish the first opener keeps the first closer and the second opener and closer are loose. The request repair accepted the gain from one to two complete groups. Decide whether hysteresis means retaining the exact partners until the *document* finishes or allowing such locally completed nests. The current score implements the latter in this example.
+
+These are reasons to preserve the effects if preserving current behavior on unfinished input. They do not justify a second interpretation of a finished program. A direct successful whole reading can bypass the older search if it starts on the correct tokens, with its ids and caret retained. A failed or skipped reading cannot justify that shortcut.
