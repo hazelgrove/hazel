@@ -3768,16 +3768,21 @@ and uexp_to_info_map_core =
          on the binder: a label marked on the binder does not change it. Where a
          written type conflicts with ana, it is marked there, and the body
          need not be marked again for it. */
-      let body_ana = refined_by_binder(ctx, m_pat, ana, p_elab);
+      let body_ana = refined_by_binder(p'.ctx, m_pat, ana, p_elab);
       let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
+      /* A later binder can mention an earlier module. Both the type
+         embedded on the fixpoint and the one exported to the enclosing
+         expression must be readable outside the binder. */
+      let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
+      let whole = leave(body_ana);
       let fixf =
-        fixpoint(ctx, ~whole=body_ana, p_elab, e_elab, e'.elab_syn_ty, env);
+        fixpoint(ctx, ~whole, p_elab, e_elab, leave(e'.elab_syn_ty), env);
       add(
         ~elab_term=fixf |> rewrap,
-        ~elab_syn_ty=body_ana,
-        ~syn_ty=Typ.leave_scope(~inner=p'.ctx, ~outer=ctx, p'.syn_ty),
+        ~elab_syn_ty=whole,
+        ~syn_ty=leave(p'.syn_ty),
         ~mark_mismatch=false,
         ~marks=[],
         ~co_ctx=

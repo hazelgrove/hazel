@@ -5960,6 +5960,23 @@ let tests = (
     test_meet_refining_submodule_does_not_tighten_sibling_path,
     test_misfit_ascription_with_open_signature_does_not_crash,
     test_dependent_tuple_pattern_path_does_not_escape,
+    has_mark_test(
+      "The type of a fixpoint leaves the scope of its tuple binder",
+      {|let (_, y) = fix (m : { type T = Int }, x : m.T) -> ({ type T = Int }, 1) in let z : String = y in z|},
+      fun
+      | Language.Mark.ExpectationMismatch({
+          ana: { term: Atom(String), _ },
+          syn: { term: Atom(Int), _ },
+          _,
+        }) =>
+        true
+      | _ => false,
+    ),
+    fully_consistent_typecheck(
+      "A path in a fixpoint pattern refers to the module beside it",
+      {|module m = { type T = Bool } in let (_, y) = fix (m : { type T = Int }, x : m.T) -> ({ type T = Int }, 1) in y+1|},
+      Some(int()),
+    ),
     test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
     test_type_hole_head_stands_for_missing_members,
