@@ -64,6 +64,9 @@ is the one of the same text typed from left to right.
 | `let (x = y) = 1 in 2` | `let x = y = 1 in 2` | `let (x = y) = 1 in 2` | `let x = (y = 1) in 2` | the editor's |
 | `let x : (a = b) = 1 in x` | `let x : a = b = 1 in x` | `let (x : a = b) = 1 in x` | `let x : a = (b = 1) in x` | the editor's |
 
+(Of these the two with `let` are finished programs; the `fun` and `fix` texts, and the next, are not, though the
+editor held every form complete.)
+
 And `hint (test a end) test b end`, either bracket first: `hint test a end test b end` keeps `test a end` as the
 hint. Typed, the `hint` takes the first `test`.
 

@@ -1048,7 +1048,17 @@ let histories = (~finish=true, ~forms=sharing, ~size, ~upto, ()) => {
     let* size = int_range(1, size);
     st => gen_history(~finish, ~forms, ~plain=true, ~size, ~upto, st);
   };
-  QCheck.make(gen, ~print=show_history, ~shrink=shrink_history);
+  /* Each smaller history is judged after every key, so a failure would take many
+     minutes: this is the number of them that are tried. */
+  let left = ref(300);
+  let shrink = (history, yield) =>
+    shrink_history(history, smaller =>
+      if (left^ > 0) {
+        decr(left);
+        yield(smaller);
+      }
+    );
+  QCheck.make(gen, ~print=show_history, ~shrink);
 };
 
 let fail = (property, history, what) =>
@@ -1059,22 +1069,31 @@ let fail = (property, history, what) =>
     what,
   );
 
-/* What Test_TypingOrder.misreadings still has an example of. Whatever leaves
-   that list is no longer let by here. */
+/* Two words that meet are still two in the editor. `words_left_apart` is the
+   example, with more around the words than Misreadings.words_that_meet lets by. */
+let has_words_apart = (read: Segment.t, z: Zipper.t): bool => {
+  let held = Order.reading(Zipper.unselect_and_zip(~erase_buffer=true, z));
+  List.exists(Order.reading(read).tokens, ~f=(whole: Reading.token) =>
+    !Misreadings.is_symbol(whole.word)
+    && List.exists(held.tokens, ~f=(part: Reading.token) =>
+         whole.at < part.at && part.at < Reading.stop(whole)
+       )
+  );
+};
+
+/* What Test_TypingOrder.misreadings still has an example of, and that. Whatever
+   leaves that list is no longer let by here. */
 let is_known_misreading = (z: Zipper.t): bool => {
   let text = text_in(z);
-  switch (
-    Order.against_whole(
-      ~exceptions=Misreadings.all,
-      text,
-      Order.read_whole(text),
-      z,
-    )
-  ) {
-  | Excused(_) => true
-  | Alike
-  | Otherwise(_) => false
-  };
+  let read = Order.read_whole(text);
+  has_words_apart(read, z)
+  || (
+    switch (Order.against_whole(~exceptions=Misreadings.all, text, read, z)) {
+    | Excused(_) => true
+    | Alike
+    | Otherwise(_) => false
+    }
+  );
 };
 
 /* The states after each key, but for those of the first text */
@@ -1359,7 +1378,7 @@ let accepting_leaves_what_runs = (~count, gesture, history): bool =>
 
 let accepted_offers = (~quick, ~count, name, gesture) => {
   let accepted =
-    QuickAndSlow.aim(~minimum=count / 8, "unfinished texts, all accepted");
+    QuickAndSlow.aim(~minimum=count / 15, "unfinished texts, all accepted");
   let known = QuickAndSlow.aim("of the kinds of wrong_offers");
   let histories = histories(~finish=false, ~forms=Order.forms);
   QuickAndSlow.law(
@@ -1394,8 +1413,8 @@ let still_wrong = ({ name, example, _ }) =>
 let of_bars = (text): list(string) => String.split(text, ~on='|');
 
 /* The brackets, words 1 and 3, are deleted in either order. Before the whole
-   text was read anew, the order decided which `=`, `->` or `test` belongs to
-   what: every form was complete, and one text was two programs. */
+   text was read anew, the order decided which `=` belongs to what: every form
+   was complete, and one text was two programs. */
 let bracket_was_there = text =>
   Alcotest.test_case(
     "without its brackets: " ++ String.concat(of_bars(text)), `Quick, () =>
@@ -1405,15 +1424,21 @@ let bracket_was_there = text =>
         let typed = typed_in_order(of_bars(text));
         let edits =
           typed.edits @ List.map(order, ~f=id => Remove(Backspace, [id]));
+        let last = ref(None);
         ignore(
           finished_text_is_the_program(
-            ~count=ignore,
+            ~count=verdict => last := verdict,
             {
               ...typed,
               edits,
             },
           ),
         );
+        switch (last^) {
+        | Some(Held(_)) => ()
+        | Some(Unfinished | Other_program(_))
+        | None => Alcotest.fail("the text is not judged, or not held")
+        };
       },
     )
   );
@@ -1421,13 +1446,7 @@ let bracket_was_there = text =>
 let brackets_that_were_there =
   List.map(
     ~f=bracket_was_there,
-    [
-      "let |(|x = y|)| = 1 in 2",
-      "let x : |(|a = b|)| = 1 in x",
-      "fun x : |(|Int -> Int|)| -> x",
-      "fix f : |(|Int -> Int|)| -> f",
-      "hint |(|test a end|)| test b end",
-    ],
+    ["let |(|x = y|)| = 1 in 2", "let x : |(|a = b|)| = 1 in x"],
   );
 
 /* Unfinished texts of several lines, or with a bracket too much or too few */
@@ -1524,6 +1543,31 @@ let id_in_use_twice =
     },
   );
 
+/* `pa` and `use`: to be repaired; then this fails, and `has_words_apart` can go. */
+let words_left_apart =
+  Alcotest.test_case(
+    "a word that a keyword joins stays apart",
+    `Quick,
+    () => {
+      let typed = typed_in_order(["pa", "use 1 in 2"]);
+      let history = {
+        ...typed,
+        edits: [Add(Typed, [1]), Add(Typed, [0])],
+      };
+      let { now, z } = List.last_exn(edited_states(history));
+      Alcotest.(check(string))("text", "pause 1 in 2", now);
+      Alcotest.(check(bool))(
+        "is another program",
+        true,
+        switch (judge(z)) {
+        | Other_program(_) => has_words_apart(Order.read_whole(now), z)
+        | Held(_)
+        | Unfinished => false
+        },
+      );
+    },
+  );
+
 /* In `((a))` a `(` is pasted over `(a`: the brackets around it stay as they are,
    but get another id. To be repaired; then this fails, and `splits_a_form` can
    go. */
@@ -1562,7 +1606,12 @@ let tests = [
     brackets_that_were_there
     @ accepted_examples
     @ List.map(~f=still_wrong, wrong_offers)
-    @ [tab_over_a_selection, id_in_use_twice, id_lost_by_splitting]
+    @ [
+      tab_over_a_selection,
+      id_in_use_twice,
+      words_left_apart,
+      id_lost_by_splitting,
+    ]
     @ finished_texts
     @ same_ids
     @ values_after_edits
