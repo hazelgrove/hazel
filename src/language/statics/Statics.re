@@ -894,13 +894,14 @@ and uexp_to_info_map_core =
       };
     /* Its other members are not why a module that is written out does not
        fit. */
-    let found =
+    let reported = ty =>
       switch (met, leaves_out) {
       | (None, If_written_out({ has_hole })) =>
-        ModuleHelpers.narrowed(~has_hole, ctx, ~ana, elab_syn_ty)
+        ModuleHelpers.narrowed(~has_hole, ctx, ~ana, ty)
       | (None, At_signature | Nothing)
-      | (Some(_), _) => elab_syn_ty
+      | (Some(_), _) => ty
       };
+    let found = reported(elab_syn_ty);
     let mismatch =
       expectation_mismatch_mark(~written_size?, ~met, ana, found);
     let marks =
@@ -916,6 +917,8 @@ and uexp_to_info_map_core =
         Typ.is_syn_switch(ana)
           ? Message.Exp(Default)
           : {
+            let syn_ty =
+              phys_equal(syn_ty, elab_syn_ty) ? found : reported(syn_ty);
             let met =
               phys_equal(syn_ty, elab_syn_ty)
                 ? met : Typ.meet(ctx, ana, syn_ty);

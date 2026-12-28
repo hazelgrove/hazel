@@ -2263,31 +2263,6 @@ let kind_as_root =
     Abstract;
   };
 
-/* While reading a recursive definition, its shape can already tell us
-   that the binder has entries. An older module of the same name must
-   not capture them. Keep the binder abstract for kind checking. */
-let recursive_root = (~params, ctx: Ctx.t, name: TyVar.t, body: t) =>
-  switch (params, term_of(strip_wrappers(body))) {
-  | ([], Prod(_) | ProdExtension(_) | Sig(_)) =>
-    switch (Ctx.lookup_tvar_entry(ctx, name)) {
-    | Some(entry) =>
-      Ctx.extend_tvar(
-        ctx,
-        {
-          ...entry,
-          kind: kind_as_root(ctx, ~params, body),
-        },
-      )
-    | _ => ctx
-    }
-  | _ => ctx
-  };
-
-let recursive_binder = (~params=[], ctx, tp, body) =>
-  Option.value_map(TPat.tyvar_of_utpat(tp), ~default=ctx, ~f=x =>
-    recursive_root(~params, ctx, x, body)
-  );
-
 /* A value binder can be the root of a path, so even an ordinary
    parameter can change type scope. An expression in a proof or type hole
    that uses and binds no type names needs no resolution in any scope.
@@ -2341,10 +2316,52 @@ let resolved_exps:
   ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
 
-let rec resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
+/* While resolving a recursive definition its name is still abstract.
+   When an older value could take its place, ask for the head with
+   that name provisionally in scope. A definition needing its very
+   own entries does not establish a root (type T = T.a). */
+let rec recursive_root =
+        (~reduce, ~params, ctx: Ctx.t, name: TyVar.t, body: t) =>
+  switch (params, Ctx.lookup_tvar_entry(ctx, name)) {
+  | ([], Some(entry)) =>
+    let with_kind = kind =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          ...entry,
+          kind,
+        },
+      );
+    let rec shape = (body: t) =>
+      switch (term_of(strip_wrappers(body))) {
+      | Rec(_, body) => shape(body)
+      | Prod(_)
+      | ProdExtension(_)
+      | Sig(_) => body
+      | TypParamAp(_)
+      | ProdProjection(_)
+          when Option.is_some(Ctx.lookup_var(ctx, TyVar.written(name))) =>
+        let provisional = with_kind(Singleton(Unknown(Internal) |> temp));
+        resolve_vars(~reduce, provisional, body) |> reduce(provisional);
+      | _ => body
+      };
+    let body = shape(body);
+    switch (term_of(strip_wrappers(body))) {
+    | Prod(_)
+    | ProdExtension(_)
+    | Sig(_) => with_kind(kind_as_root(ctx, ~params, body))
+    | _ => ctx
+    };
+  | _ => ctx
+  }
+and with_recursive_root = (~reduce, ~params=[], ctx, tp, body) =>
+  Option.value_map(TPat.tyvar_of_utpat(tp), ~default=ctx, ~f=x =>
+    recursive_root(~reduce, ~params, ctx, x, body)
+  )
+and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   let under = (~recursive=false, tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
-    let ctx = recursive ? recursive_binder(ctx, tp, body) : ctx;
+    let ctx = recursive ? with_recursive_root(~reduce, ctx, tp, body) : ctx;
     (tp, resolve_vars(~reduce, ~on_line, ctx, body));
   };
   map_term(
@@ -2437,7 +2454,7 @@ and resolve_vars_in_decl =
     List.fold_map(params, ~init=bound_as(Abstract), ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
     );
-  let ctx_read = recursive_binder(~params, def_ctx, head, def);
+  let ctx_read = with_recursive_root(~reduce, ~params, def_ctx, head, def);
   let def = resolve_vars(~reduce, ~on_line, ctx_read, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
@@ -2480,7 +2497,7 @@ and resolve_vars_in_items =
          let (_, params) = head_and_params(tp');
          let ctx_read =
            Option.value_map(declares, ~default=ctx_def, ~f=((_, name)) =>
-             recursive_root(~params, ctx_def, name, def)
+             recursive_root(~reduce, ~params, ctx_def, name, def)
            );
          let def = resolve_vars(~reduce, ~on_line, ctx_read, def);
          let item: Sig.t = {
@@ -2711,7 +2728,7 @@ let bind_alias =
     bind_binders(ctx, heads @ List.concat_map(params, ~f=TPat.binders_of));
   let kind = kind_as_root(~reduce, ctx_def, ~params, def);
   (
-    recursive_binder(~params, ctx_def, tp, def),
+    with_recursive_root(~reduce, ~params, ctx_def, tp, def),
     bind_binders(~kind, ctx, heads),
   );
 };
@@ -2840,7 +2857,7 @@ let occurrences_among =
     | Poly(tp, body) =>
       quantified(tp, binders(tp) @ occurrences(bind(ctx, tp), body))
     | Rec(tp, body) =>
-      let ctx = recursive_binder(bind(ctx, tp), tp, body);
+      let ctx = with_recursive_root(~reduce, bind(ctx, tp), tp, body);
       binders(tp) @ occurrences(ctx, body);
     | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
     | Parens(ty)
@@ -6306,6 +6323,7 @@ let root_head = (ctx, ty) => {
   has_open_sig(ty) || List.exists(free_vars(ty), ~f=unresolved)
     ? ty : head_type(ctx, ty);
 };
+let recursive_root = recursive_root(~reduce=root_head);
 let is_path_root = is_path_root(~reduce=root_head);
 let resolve_vars = resolve_vars(~reduce=root_head);
 let read_in = read_in(~reduce=root_head);

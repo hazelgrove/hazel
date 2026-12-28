@@ -735,16 +735,9 @@ let equality_with =
              ),
          );
     };
-    switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
-    | _ when differs(m1, m2) => None
-    | (EmptyHole, EmptyHole) => binds_nothing(true)
-    | (EmptyHole, _) => None
-    | (Invalid(s1), Invalid(s2)) => binds_nothing(String.equal(s1, s2))
-    | (Invalid(_), _) => None
-    | (MultiHole(xs1), MultiHole(xs2)) =>
-      binds_nothing(List.equal(any', xs1, xs2))
-    | (MultiHole(_), _) => None
-    | (ModLet(p1, e1), ModLet(p2, e2)) =>
+    /* Compare the binder of a written item with the name of an evaluated
+       one by the same pattern rules as two written binders. */
+    let binds_literal = (p1, p2, e1, e2) =>
       binds(
         pat_with(
           ~exp_alpha=false,
@@ -756,13 +749,23 @@ let equality_with =
         ),
         e1,
         e2,
-      )
-    /* An evaluated binding equals the literal binding `let x = e`, and, as it
-       prints so if its name is capitalized, `module X = e` (ExpToSegment). */
-    | (ModVal(x1, e1), ModLet({ term: Var(x2), _ }, e2))
-    | (ModLet({ term: Var(x1), _ }, e1), ModVal(x2, e2))
-    | (ModVal(x1, e1), ModuleMod({ term: Var(x2), _ }, e2))
-    | (ModuleMod({ term: Var(x1), _ }, e1), ModVal(x2, e2))
+      );
+    switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
+    | _ when differs(m1, m2) => None
+    | (EmptyHole, EmptyHole) => binds_nothing(true)
+    | (EmptyHole, _) => None
+    | (Invalid(s1), Invalid(s2)) => binds_nothing(String.equal(s1, s2))
+    | (Invalid(_), _) => None
+    | (MultiHole(xs1), MultiHole(xs2)) =>
+      binds_nothing(List.equal(any', xs1, xs2))
+    | (MultiHole(_), _) => None
+    | (ModLet(p1, e1), ModLet(p2, e2)) => binds_literal(p1, p2, e1, e2)
+    | (ModVal(x, e1), ModLet(p, e2))
+    | (ModLet(p, e1), ModVal(x, e2)) =>
+      binds_literal(TempGrammar.Pat.var(x), p, e1, e2)
+    | (ModVal(x, e1), ModuleMod(mp, e2))
+    | (ModuleMod(mp, e1), ModVal(x, e2)) =>
+      binds_literal(TempGrammar.Pat.var(x), MPat.to_pat(mp), e1, e2)
     | (ModVal(x1, e1), ModVal(x2, e2)) =>
       String.equal(x1, x2)
         ? binds(Some(Alphas.singleton(x1, x1)), e1, e2) : None

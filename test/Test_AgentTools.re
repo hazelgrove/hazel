@@ -5537,6 +5537,56 @@ let module_member_tests = (
         );
       },
     ),
+    test_case(
+      "member rename checks the rest of the module for capture",
+      `Quick,
+      () => {
+        let code = "module M = { let x = 1; let y = 2; let z = x + y } in M.z";
+        List.iter(
+          [
+            (code, "M/x", "y"),
+            (code, "M/y", "x"),
+            ("let x = 100 in { let y = 2; let z = x + y }", "y", "x"),
+            ("let x = 100 in { let y = 2; x }", "y", "x"),
+            (
+              "let x = { type T = Int } in { let y = { type T = Int }; let z : x.T = 1 }",
+              "y",
+              "x",
+            ),
+            (
+              "module A = { let x = 1 } in { module B = { let x = 2 }; let z = A.x }",
+              "B",
+              "A",
+            ),
+            ("module M = { let x = 1; let y = 2 } in M.x", "M/y", "x"),
+            (
+              "{ let f(a) = a; module N = { let g = 2; let y = f(g) } }",
+              "f",
+              "g(a)",
+            ),
+          ],
+          ~f=((code, path, pattern)) =>
+          expect_failure_mentioning(
+            code,
+            Update(Pattern, path, pattern),
+            ["already occurs"],
+            code,
+          )
+        );
+      },
+    ),
+    test_case(
+      "locals in earlier member definitions cannot capture a rename",
+      `Quick,
+      () => {
+        let code = "{ let f(a) = a; let x = 1; let z = f(x) }";
+        check_rendered(
+          "earlier parameter",
+          "{ let f(a) = a; let a = 1; let z = f(a) }",
+          apply_and_render(code, Update(Pattern, "x", "a")),
+        );
+      },
+    ),
     test_case("update_body on a member errors clearly", `Quick, () => {
       switch (
         run_agent_action(
