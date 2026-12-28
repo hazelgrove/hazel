@@ -1260,17 +1260,9 @@ and regrout_affix =
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let children =
-            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
-            );
-          let p =
-            List.equal(phys_equal, t.children, children)
-              ? p
-              : Piece.Tile({
-                  ...t,
-                  children,
-                });
+          let made =
+            Tile.map_children(regrout(Nib.Shape.(concave(), concave())), t);
+          let p = phys_equal(t, made) ? p : Piece.Tile(made);
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -1548,23 +1540,30 @@ let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
   && Form.is_compound(Tile.label(t), place.local);
 };
 
+/* A module definition can still acquire an `in` after its right hand side. */
+let can_take_in = (t: Tile.t) =>
+  Sort.equal(t.sort, Mod) && Tile.is_multidelimiter(t);
+
+let member_as_expression = (t: Tile.t): Tile.t => {
+  let (form, sort) = Form.classify_label(Exp, Tile.label(t) @ ["in"]);
+  {
+    ...t,
+    form,
+    sort,
+  };
+};
+
+let member_in = t => Tile.shard_of(member_as_expression(t), 2);
+
 /* In a module an `in` that no form waits for makes the definition before it an
    expression: `let a = 1 in 2`. Of the pieces before it, the last one first, with
    their forms put together or not: that `in`, and the pieces with the expression.
    None if a `;` ended the definition, or a form in it is open. */
 let take_in = (before: t): option((Tile.t, t)) => {
-  let as_expression = (t: Tile.t): Tile.t => {
-    let (form, sort) = Form.classify_label(Exp, Tile.label(t) @ ["in"]);
-    {
-      ...t,
-      form,
-      sort,
-    };
-  };
   let rec convert = (id, passed, before) =>
     switch (before) {
     | [Piece.Tile(t), ...before] when Id.equal(t.id, id) =>
-      let passed = [Piece.Tile(as_expression(t)), ...passed];
+      let passed = [Piece.Tile(member_as_expression(t)), ...passed];
       Tile.has_end(Left, t)
         ? List.rev_append(passed, before) : convert(id, passed, before);
     | [p, ...before] => convert(id, [p, ...passed], before)
@@ -1579,14 +1578,11 @@ let take_in = (before: t): option((Tile.t, t)) => {
     | ([Tile(t), ..._], None)
         when !Tile.has_end(Right, t) || Tile.label(t) == [";"] =>
       None
-    | ([Tile(t), ..._], None)
-        when Sort.equal(t.sort, Mod) && Tile.is_multidelimiter(t) =>
-      let in_: Tile.t = {
-        ...as_expression(t),
-        shards: [2],
-        children: [],
-      };
-      Some((in_, List.rev_append(passed, convert(t.id, [], before))));
+    | ([Tile(t), ..._], None) when can_take_in(t) =>
+      Some((
+        member_in(t),
+        List.rev_append(passed, convert(t.id, [], before)),
+      ))
     | ([Tile(t) as p, ...before], None) =>
       let inside = Tile.has_end(Left, t) ? None : Some(t.id);
       go(~inside, [p, ...passed], before);
@@ -2042,6 +2038,8 @@ let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => 
         | ([p, ...seg], _) when is_gap(p) => same_end(n + 1, seg, was)
         | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
           same_end(n + 1, seg, was)
+        /* Stopping early for any other piece only sends more of the
+           segment through the ordinary traversal, which handles every kind. */
         | _ => n
         };
       let n_same = same_end(0, List.rev(seg), List.rev(before));
