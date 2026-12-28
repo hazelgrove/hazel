@@ -207,6 +207,10 @@ jobs:
     strategy:
       # Keep every counterexample and every surviving report.
       fail-fast: false
+      # All of the organization's repositories share 20 machines on the
+      # free plan. Nobody waits for the run on dev, so it takes two at a
+      # time. This line can go once the limit is higher.
+      max-parallel: ${{ github.ref == 'refs/heads/dev' && 2 || 4 }}
       matrix:
         part: [0, 1, 2, 3]
     env:
