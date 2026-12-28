@@ -402,12 +402,16 @@ let tests = (
       "unlabeled historic actions keep the fallback label through undo",
       `Quick,
       () => {
-        let edited = mk_model() |> apply(_, insert("1")) |> apply(_, pin);
-        check(bool, "sample pin was applied", true, pinned(edited));
+        let edited = apply(mk_model(), paste("1"));
+        let entry = List.hd_exn(edited.undo_stack);
+        let edited = {
+          ...edited,
+          undo_stack: [{...entry, history_label: None}],
+        };
         check(
           row_list,
-          "unlabeled pin is shown as Change",
-          [("Change", 1), ("Typed \"1\"", 2)],
+          "unlabeled entry is shown as Change",
+          [("Change", 1)],
           rows(~undo=true, edited.undo_stack),
         );
         let undone = apply(edited, undo);
@@ -776,6 +780,12 @@ let tests = (
         let m3 = apply(m2, focus_action(Reset));
         check(bool, "unpinned", false, pinned(m3));
         check(int, "unpinning pushed an entry", 3, undo_len(m3));
+        check(
+          list(option(string)),
+          "pin changes name the action",
+          [Some("Unpin sample"), Some("Pin sample")],
+          labels(List.take(m3.undo_stack, 2)),
+        );
         let m4 = apply(m3, undo);
         check(
           bool,

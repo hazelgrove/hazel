@@ -862,7 +862,10 @@ module Update = {
     | AddDrvSlide =>
       WorkerClient.cancel();
       Updated.return(
-        ~history_label="Add derivation scratchpad",
+        ~history_label=
+          is_documentation
+            ? "Add documentation derivation slide"
+            : "Add derivation scratchpad",
         add_new_slide(
           ~kind=NewDrv,
           ~settings=settings.core,

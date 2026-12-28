@@ -120,13 +120,15 @@ module Update = {
           move(remaining - 1, entry.model.focus, next, rest, dest);
         };
       };
-    if (steps <= 0) {
+    let (source, dest) =
+      undo
+        ? (model.undo_stack, model.redo_stack)
+        : (model.redo_stack, model.undo_stack);
+    /* Restoring a snapshot can save a slide. Reject invalid jumps first. */
+    if (steps <= 0 || Stdlib.List.compare_length_with(source, steps) < 0) {
       raise(InvalidAction);
     };
-    let initial = Updated.return_quiet(model.current);
-    undo
-      ? move(steps, focus, initial, model.undo_stack, model.redo_stack)
-      : move(steps, focus, initial, model.redo_stack, model.undo_stack);
+    move(steps, focus, Updated.return_quiet(model.current), source, dest);
   };
 
   [@deriving (show({with_path: false}), sexp, yojson)]

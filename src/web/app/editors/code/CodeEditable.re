@@ -88,6 +88,13 @@ module Update = {
     {
       ...u,
       historic: u.historic || changed,
+      history_label:
+        switch (u.history_label, changed) {
+        | (None, true) =>
+          Option.is_some(stack_a) || Option.is_some(span_a)
+            ? Some("Pin sample") : Some("Unpin sample")
+        | (label, _) => label
+        },
     };
   };
 
