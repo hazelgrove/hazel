@@ -320,7 +320,8 @@ let with_caret_at =
 
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
-let measure = (~warmup=false, family: Families.t, n: int): list((stage, int)) => {
+let measure =
+    (~warmup=false, family: Families.t, n: int): list((stage, int)) => {
   let settings = {
     ...EditorWork.settings,
     probe_all: family.probed,
