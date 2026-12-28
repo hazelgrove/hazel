@@ -642,7 +642,9 @@ let pair_tests =
    `destroyed` = the edit merged tokens; not a completion miss. */
 let pins = [
   ("let-chain", "6/0/6", "4/0/4"),
-  ("fun-ap", "6/2/9", "4/0/4"),
+  /* 6 before a finished text was read by itself: without its `fun`, `x -> x * 2`
+     is one, with an operator that is none here. */
+  ("fun-ap", "5/2/9", "4/0/4"),
   ("if-else-inline", "6/0/6", "5/0/5"),
   ("if-else-multiline", "6/0/6", "5/0/5"),
   ("case-multiline", "9/0/9", "6/0/6"),

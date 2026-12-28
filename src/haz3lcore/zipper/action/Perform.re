@@ -904,6 +904,8 @@ let settle =
           | Cut => true
           | _ => false
           },
+        /* The hole that is introduced, as in `B(?)`, is to be filled. */
+        ~merge_tokens=a != Introduce,
         z,
         ~root,
       );
