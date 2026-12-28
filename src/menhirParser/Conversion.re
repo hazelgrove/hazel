@@ -310,6 +310,27 @@ module rec Exp: {
 } = {
   open IndicatedG.Exp;
   let rec of_menhir_ast = (exp: AST.exp): IndicatedG.exp => {
+    /* A prefix and its continuation are siblings in the editor, even
+       though Menhir gives us the latter as the former's last operand. */
+    let body_of = (e: AST.exp) =>
+      switch (e) {
+      | Let(_, _, body)
+      | Theorem(_, _, body)
+      | TyAlias(_, _, body)
+      | Use(_, body)
+      | ModuleExp(_, _, body)
+      | Filter(_, _, body)
+      | Seq(_, body) => Some(body)
+      | _ => None
+      };
+    Language.Grammar.fold_program(
+      ~body_of,
+      ~enter=Fn.id,
+      ~finish=of_node,
+      exp,
+    );
+  }
+  and of_node = (exp: AST.exp, visit): IndicatedG.exp => {
     switch (exp) {
     | InvalidExp(s) => invalid(s)
     | Atom(c) => basic(c)
@@ -340,23 +361,19 @@ module rec Exp: {
     | ExplicitNonlabel => deferral(OutsideAp)
     | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
     | Dot(e1, e2) => dot(of_menhir_ast(e1), label_of_menhir_ast(e2))
-    | Let(p, e1, e2) =>
-      let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
-    | Theorem(p, e1, e2) =>
-      theorem(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
+    | Let(p, e1, rest) =>
+      let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), visit(rest))
+    | Theorem(p, e1, rest) =>
+      theorem(Pat.of_menhir_ast(p), of_menhir_ast(e1), visit(rest))
     | ProofObject(t) => proof_object(Exp.of_menhir_ast(t))
     | ForallExp(p, e) => forall(Pat.of_menhir_ast(p), of_menhir_ast(e))
     | FixF(p, e) => fix_f(Pat.of_menhir_ast(p), of_menhir_ast(e), None)
     | TypFun(t, e) =>
       typ_fun(TPat.of_menhir_ast(t), of_menhir_ast(e), None)
     | Undefined => undefined()
-    | TyAlias(tp, ty, e) =>
-      ty_alias(
-        TPat.of_menhir_ast(tp),
-        Typ.of_menhir_ast(ty),
-        of_menhir_ast(e),
-      )
-    | Use(t, e) => use(Typ.of_menhir_ast(t), of_menhir_ast(e))
+    | TyAlias(tp, ty, rest) =>
+      ty_alias(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(ty), visit(rest))
+    | Use(t, rest) => use(Typ.of_menhir_ast(t), visit(rest))
     | BuiltinFun(s) => builtin_fun(s)
     | Fun(p, e, name_opt) =>
       switch (name_opt) {
@@ -504,7 +521,7 @@ module rec Exp: {
     | Asc(e, t) => asc(of_menhir_ast(e), Typ.of_menhir_ast(t))
     | EmptyHole => empty_hole()
     | BinHole(_) => bin_hole_items(exp) |> multi_hole
-    | Seq(e1, e2) => seq(of_menhir_ast(e1), of_menhir_ast(e2))
+    | Seq(e1, rest) => seq(of_menhir_ast(e1), visit(rest))
     | Test(e) => test(of_menhir_ast(e))
     | HintedTest(e, hint) =>
       hinted_test(of_menhir_ast(e), of_menhir_ast(hint))
@@ -520,9 +537,9 @@ module rec Exp: {
         of_menhir_ast(e1),
         of_menhir_ast(e2),
       )
-    | Filter(a, cond, body) =>
+    | Filter(a, cond, rest) =>
       let dcond = of_menhir_ast(cond);
-      let dbody = of_menhir_ast(body);
+      let dbody = visit(rest);
       let act = FilterAction.of_menhir_ast(a);
       filter(
         Filter({
@@ -544,12 +561,8 @@ module rec Exp: {
         term: of_menhir_ast(e).term,
       }
     | Module(items) => module_(List.map(~f=ModItem.of_menhir_ast, items))
-    | ModuleExp(mp, e1, e2) =>
-      module_exp(
-        MPat.of_menhir_ast(mp),
-        of_menhir_ast(e1),
-        of_menhir_ast(e2),
-      )
+    | ModuleExp(mp, e1, rest) =>
+      module_exp(MPat.of_menhir_ast(mp), of_menhir_ast(e1), visit(rest))
     };
   }
   and entry_of_menhir_ast =
@@ -677,6 +690,14 @@ module rec Exp: {
     };
 
   let rec of_core = (exp: IndicatedG.exp): AST.exp => {
+    Language.Grammar.fold_program(
+      ~body_of=Language.Grammar.program_body,
+      ~enter=Fn.id,
+      ~finish=to_node,
+      exp,
+    );
+  }
+  and to_node = (exp: IndicatedG.exp, visit): AST.exp => {
     switch (exp.term) {
     | Invalid(_) => InvalidExp("Invalid")
     | Atom(c) => Atom(c)
@@ -686,17 +707,17 @@ module rec Exp: {
     | ListLit((l, _)) => ListExp(List.map(~f=of_core, l))
     | Tuple(l) => TupleExp(List.map(~f=entry_of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
-    | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
-    | Theorem(p, e1, e2) =>
-      Theorem(Pat.of_core(p), of_core(e1), of_core(e2))
+    | Let(p, e1, rest) => Let(Pat.of_core(p), of_core(e1), visit(rest))
+    | Theorem(p, e1, rest) =>
+      Theorem(Pat.of_core(p), of_core(e1), visit(rest))
     | ProofObject(t) => ProofObject(Exp.of_core(t))
     | Forall(p, e) => ForallExp(Pat.of_core(p), Exp.of_core(e))
     | FixF(p, e, _) => FixF(Pat.of_core(p), of_core(e))
     | TypFun(tp, e, _) => TypFun(TPat.of_core(tp), of_core(e))
     | Undefined => Undefined
-    | TyAlias(tp, ty, e) =>
-      TyAlias(TPat.of_core(tp), Typ.of_core(ty), of_core(e))
-    | Use(ty, e) => Use(Typ.of_core(ty), of_core(e))
+    | TyAlias(tp, ty, rest) =>
+      TyAlias(TPat.of_core(tp), Typ.of_core(ty), visit(rest))
+    | Use(ty, rest) => Use(Typ.of_core(ty), visit(rest))
     | BuiltinFun(s) => BuiltinFun(s)
     | Ap(Forward, e1, e2) => ApExp(of_core(e1), of_core(e2))
     | BinOp(op, e1, e2) =>
@@ -709,13 +730,13 @@ module rec Exp: {
       )
     | Asc(e, t) => Asc(of_core(e), Typ.of_core(t))
     | EmptyHole => EmptyHole
-    | Seq(e1, e2) => Seq(of_core(e1), of_core(e2))
+    | Seq(e1, rest) => Seq(of_core(e1), visit(rest))
     | Test(e) => Test(of_core(e))
     | HintedTest(e, hint) => HintedTest(of_core(e), of_core(hint))
     | Cons(e1, e2, _) => Cons(of_core(e1), of_core(e2))
     | ListConcat(e1, e2, _) => ListConcat(of_core(e1), of_core(e2))
-    | Filter(Filter({ pat, act }), body) =>
-      Filter(FilterAction.of_core(act), of_core(pat), of_core(body))
+    | Filter(Filter({ pat, act }), rest) =>
+      Filter(FilterAction.of_core(act), of_core(pat), visit(rest))
     | TypAp(e, ty) => TypAp(of_core(e), Typ.of_core(ty))
     | UnOp(op, e) => UnOp(Operators.of_core_op_un(op), of_core(e))
     | DynamicErrorHole(e, s) =>
@@ -750,8 +771,8 @@ module rec Exp: {
     | DrvQuote(_) => raise(Failure("DrvQuote not supported"))
     | Projector(_, e) => of_core(e)
     | Module(items) => Module(List.map(~f=ModItem.of_core, items))
-    | ModuleExp(mp, def, body) =>
-      ModuleExp(MPat.of_core(mp), of_core(def), of_core(body))
+    | ModuleExp(mp, def, rest) =>
+      ModuleExp(MPat.of_core(mp), of_core(def), visit(rest))
     };
   }
   and entry_of_core =

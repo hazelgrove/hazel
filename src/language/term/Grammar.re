@@ -234,10 +234,59 @@ and filter('a) = {
   act: FilterAction.t,
 };
 
+/* What follows a definition is another expression on the same line of
+   descent. Leave the work for each definition on a list while visiting its
+   body. [enter] runs outside in (e.g. to allocate ids), [finish] inside out.
+   The other children of a definition start their own walks. */
+let program_body = (e: exp_t('a)) =>
+  switch (e.term) {
+  | Let(_, _, body)
+  | Theorem(_, _, body)
+  | TyAlias(_, _, body)
+  | Use(_, body)
+  | ModuleExp(_, _, body)
+  | Filter(_, body)
+  | Seq(_, body) => Some(body)
+  | _ => None
+  };
+
+let fold_program = (~body_of, ~find=_ => None, ~enter, ~finish, root) => {
+  let rec visit = root => {
+    /* The same node can have other children (e.g. the right-hand side).
+       Only the body has already been visited when the line is finished. */
+    let complete = (frames, result) =>
+      List.fold(frames, ~init=result, ~f=(answer, (frame, body)) =>
+        finish(frame, child =>
+          phys_equal(child, body) ? answer : visit(child)
+        )
+      );
+    let rec go = (pending, e) =>
+      switch (find(e)) {
+      | Some(answer) => complete(pending, answer)
+      | None =>
+        let frame = enter(e);
+        switch (body_of(e)) {
+        | Some(body) => go([(frame, body), ...pending], body)
+        | None => complete(pending, finish(frame, visit))
+        };
+      };
+    go([], root);
+  };
+  visit(root);
+};
+
 let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
-        (f, e): exp_t(b) => {
-  let (term, annotation) = (e.term, e.annotation);
-  let new_annotation: b = f(annotation);
+        (f, e) =>
+  fold_program(
+    ~body_of=program_body,
+    ~enter=e => (e.term, f(e.annotation)),
+    ~finish=map_exp_node(f),
+    e,
+  )
+and map_exp_node
+    : type a b.
+        (a => b, (exp_term(a), b), exp_t(a) => exp_t(b)) => exp_t(b) =
+    (f, (term, new_annotation), visit) => {
   let term: exp_term(b) =
     switch (term) {
     | Invalid(s) => Invalid(s)
@@ -278,30 +327,26 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | Dot(e, l) =>
       Dot(map_exp_annotation(f, e), map_label_annotation(f, l))
     | Var(v) => Var(v)
-    | Let(p, e1, e2) =>
-      Let(
-        map_pat_annotation(f, p),
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
-      )
-    | Theorem(p, e1, e2) =>
+    | Let(p, e1, rest) =>
+      Let(map_pat_annotation(f, p), map_exp_annotation(f, e1), visit(rest))
+    | Theorem(p, e1, rest) =>
       Theorem(
         map_pat_annotation(f, p),
         map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
+        visit(rest),
       )
     | ProofObject(t) => ProofObject(map_exp_annotation(f, t))
     | Forall(p, e) =>
       Forall(map_pat_annotation(f, p), map_exp_annotation(f, e))
     | FixF(p, e, _) =>
       FixF(map_pat_annotation(f, p), map_exp_annotation(f, e), None)
-    | TyAlias(p, t, e) =>
+    | TyAlias(p, t, rest) =>
       TyAlias(
         map_tpat_annotation(f, p),
         map_typ_annotation(f, t),
-        map_exp_annotation(f, e),
+        visit(rest),
       )
-    | Use(t, e) => Use(map_typ_annotation(f, t), map_exp_annotation(f, e))
+    | Use(t, rest) => Use(map_typ_annotation(f, t), visit(rest))
     | Ap(d, e1, e2) =>
       Ap(d, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
     | TypAp(e, t) =>
@@ -317,16 +362,12 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
         map_exp_annotation(f, e2),
         map_exp_annotation(f, e3),
       )
-    | Seq(e1, e2) =>
-      Seq(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
+    | Seq(e1, rest) => Seq(map_exp_annotation(f, e1), visit(rest))
     | Test(e) => Test(map_exp_annotation(f, e))
     | HintedTest(e1, h) =>
       HintedTest(map_exp_annotation(f, e1), map_exp_annotation(f, h))
-    | Filter(k, e) =>
-      Filter(
-        map_stepper_filter_kind_annotation(f, k),
-        map_exp_annotation(f, e),
-      )
+    | Filter(k, rest) =>
+      Filter(map_stepper_filter_kind_annotation(f, k), visit(rest))
     | Closure(env, e) =>
       Closure(
         Environment.map(map_exp_annotation(f), env),
@@ -364,11 +405,11 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
       TupleExtension(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
     | Asc(e, t) => Asc(map_exp_annotation(f, e), map_typ_annotation(f, t))
     | Module(items) => Module(List.map(~f=map_mod_annotation(f), items))
-    | ModuleExp(mp, def, body) =>
+    | ModuleExp(mp, def, rest) =>
       ModuleExp(
         map_mpat_annotation(f, mp),
         map_exp_annotation(f, def),
-        map_exp_annotation(f, body),
+        visit(rest),
       )
     };
   {
