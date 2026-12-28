@@ -1678,6 +1678,10 @@ let kept_promises =
       "fun (if 1 then 2 else use x in 3) -> 1",
       /* A list read in a type has one type in it, no tuple. */
       ": ? [ a = , b = ] **",
+      /* An exact print gives a tuple in a type no parentheses that were not
+         typed. */
+      ": rec  -> - [ a =  , b =  ]",
+      ": debug  in ,",
       /* The operand that a `-` lacks in a type is a type. */
       ": rec t -> A(Int) -",
       ": rec t -> A(Int) - x",
