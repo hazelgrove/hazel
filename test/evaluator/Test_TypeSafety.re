@@ -1121,6 +1121,14 @@ let tests = (
       `Quick,
       arguments,
     ),
+    holds_of(
+      ~require_complete=true,
+      {|(string_match("[","a"), string_replace("[","a","b"), string_search("[","a",0))|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      {|(string_unescaped("\q"), string_unescaped("\x"), string_unescaped("\256"), string_unescaped("\123"))|},
+    ),
     Alcotest.test_case(
       "evidence for a partial operation",
       `Quick,

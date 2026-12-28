@@ -19,8 +19,47 @@ let arithmetic =
   | _ => None
   };
 
+/* A pattern has to be ill-formed in both Unicode and ordinary mode.
+   Ask the host grammar, without running a search on the user's string. */
+let bad_pattern = src => {
+  open Js_of_ocaml.Js;
+  let rejected = flags =>
+    try(
+      {
+        ignore(
+          Unsafe.new_obj(
+            regExp_withFlags,
+            [|Unsafe.inject(string(src)), Unsafe.inject(string(flags))|],
+          ): t(regExp),
+        );
+        false;
+      }
+    ) {
+    | Js_error.Exn(e) when String.equal(Js_error.name(e), "SyntaxError") =>
+      true
+    };
+  rejected("u") && rejected("");
+};
+
 let outside_domain = (name, arg: Exp.t) =>
   switch (name, arg.term) {
+  | ("string_unescaped", Atom(String(s))) =>
+    /* The whole input must be readable as the contents of a string. */
+    Option.is_none(Scanf.sscanf_opt("\"" ++ s ++ "\"", "%S%!", _ => ()))
+  | (
+      "string_match" | "string_replace",
+      Tuple([Unlabeled({ term: Atom(String(re)), _ }), ..._]),
+    ) =>
+    bad_pattern(re)
+  | (
+      "string_search",
+      Tuple([
+        Unlabeled({ term: Atom(String(re)), _ }),
+        _,
+        Unlabeled({ term: Atom(Int(i)), _ }),
+      ]),
+    ) =>
+    Option.is_some(Bigint.to_int(i)) && bad_pattern(re)
   | ("int_of_string" | "nat_of_string", Atom(String(s))) =>
     switch (Bigint.of_string_opt(s)) {
     | None => true
