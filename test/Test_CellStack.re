@@ -2399,6 +2399,37 @@ let rename_row = (step, m, id, name) => {
   };
 };
 
+/* A new statement at the start of a module can change what an
+   incremental read expects of the last member, even across a zoom. */
+let last_member = () =>
+  with_slide(
+    "let a = 1 in module A = {let x=1;let y=2} in 0", (step, m, rows) => {
+    let a = List.hd_exn(rows).id;
+    let md = List.nth_exn(rows, 1);
+    let x = List.hd_exn(md.children).id;
+    let m = step(m, main(Perform(Move(Start))));
+    let m = step(m, act(Zoom(Option.value_exn(md.body))));
+    let m = step(m, act(Open(x)));
+    let m = step(m, edit_rows([a], Duplicate));
+    let (m, why) = rename_row(step, m, a, "fresh4");
+    check(option(string), "renamed", None, why);
+    let m = step(m, act(In(x, Perform(Insert("x")))));
+    check(
+      string,
+      "written program",
+      "let fresh4 = 1 in let a = 1 in module A = {x let x=1;let y=2} in 0",
+      U.text_of(m),
+    );
+    let outline =
+      Outline.build(Outline.create(), editor(m).editor.syntax.segment);
+    check(
+      string,
+      "both definitions remain",
+      "let fresh4, let a, module A [statement, let x, let y], result",
+      OutlineHarness.show(outline),
+    );
+  });
+
 /* The control has no cells. Address rows by source order because a
    duplicate mints different ids on each slide. Send character edits at
    the same absolute point, regardless of which view chose the point. */
@@ -2480,9 +2511,9 @@ let mixed = {
         ~typed=n mod 2 == 1,
         src,
         (step, initial, _) => {
-          let rows = m =>
-            Outline.build(Outline.create(), editor(m).editor.syntax.segment)
-            |> OutlineHarness.flatten;
+          let outline = m =>
+            Outline.build(Outline.create(), editor(m).editor.syntax.segment);
+          let rows = m => OutlineHarness.flatten(outline(m));
           let paired_step = (m, here, w, there) => {
             let attempt = (m, key) =>
               try((step(m, key), None)) {
@@ -2510,7 +2541,19 @@ let mixed = {
             };
             (m, w);
           };
-          let rec walk = (m, w, k, ops) =>
+          let rec walk = (m, w, k, ops) => {
+            let (here, there) = (outline(m), outline(w));
+            let left = OutlineHarness.show(here);
+            let right = OutlineHarness.show(there);
+            if (!String.equal(left, right)) {
+              QCheck.Test.fail_reportf(
+                "different outlines after step %d in %s\ncell %s\nwhole %s",
+                k - 1,
+                U.text_of(m),
+                left,
+                right,
+              );
+            };
             switch (ops) {
             | [] => ()
             | [draw, ...rest] =>
@@ -2529,8 +2572,9 @@ let mixed = {
                   U.text_of(m),
                   U.text_of(w),
                 );
-              let before = rows(m);
-              let paired = List.zip_exn(before, rows(w));
+              let before = OutlineHarness.flatten(here);
+              let paired =
+                List.zip_exn(before, OutlineHarness.flatten(there));
               let pick = (xs, seed) =>
                 List.nth_exn(xs, seed mod List.length(xs));
               let choice = op / 16;
@@ -2729,6 +2773,7 @@ let mixed = {
               };
               walk(changed, control, k + 1, rest);
             };
+          };
           let ops = prefix @ List.map(ops, ~f=i => `Draw(i));
           /* Mount both editors before a first rename asks for binding info. */
           let initial = step(initial, main(Perform(Move(Start))));
@@ -2963,6 +3008,11 @@ let tests = (
       edge_offer(Cut)
     ),
     test_case("a cell starts halfway along the line", `Quick, shared_line),
+    test_case(
+      "inserting a statement keeps later members",
+      `Quick,
+      last_member,
+    ),
     test_case("duplicate reveals the continuation", `Quick, () =>
       visible_after_row(true)
     ),
