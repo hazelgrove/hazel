@@ -370,6 +370,28 @@ let structure_tests = [
 
 let error_tests = [
   test_case(
+    "A number in a malformed pattern of a derivation is a part of it",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "of_alfa_exp fun x - 1 -> x end",
+        "of_alfa_exp fun 1 - x -> x end",
+        "of_alfa_exp fun x - y - 1 -> x end",
+        "of_alfa_typ rec a - 1 -> Num end",
+      ],
+      ~f=code => {
+        let is_number = (info: Info.t) =>
+          switch (info) {
+          | InfoDrv({ term: Exp({ term: NumLit(_), _ }), _ }) => true
+          /* Intentional: only the number is of interest. */
+          | _ => false
+          };
+        check(int, code, 1, List.count(infos(code), ~f=is_number));
+      },
+    )
+  ),
+  test_case(
     "A free variable is an error with a Free mark",
     `Quick,
     () => {
@@ -490,10 +512,20 @@ let error_tests = [
             "let $e = of_alfa_exp 1 end in of_alfa_exp fun $e + $e -> x end",
             ["malformed"],
           ),
+          /* What follows a `->` is still in the pattern of the rule, where the
+             second `$e` is read as a pattern. */
           (
             "let $e = of_alfa_exp 1 end in of_alfa_exp case $e | L(x) -> $e end end",
-            ["malformed", "malformed", "malformed"],
+            ["malformed", "malformed", "malformed", "no Pat"],
           ),
+          /* So are type patterns in a binder, but not beside an operator that
+             only expressions have. */
+          (
+            "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
+            ["malformed"],
+          ),
+          ("of_alfa_typ rec a + b -> Num end", ["malformed"]),
+          ("of_alfa_exp fun (x + y) -> x end", ["malformed"]),
           ("of_alfa_exp fun case 1 end -> 2 end", ["malformed"]),
         ],
         ~f=((code, expected)) =>

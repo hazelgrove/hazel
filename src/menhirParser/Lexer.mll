@@ -24,6 +24,26 @@ let advance_line lexbuf =
   } in
   lexbuf.lex_curr_p <- pos'
 
+(* The lexer consumes a comment or a string at once. Keep diagnostics for the
+   following token on the correct line (including CRLF input). *)
+let advance_lines lexbuf text =
+  let n = String.length text in
+  let rec lines i count bol =
+    if i >= n then (count, bol) else
+    match text.[i] with
+    | '\r' when i + 1 < n && Char.equal text.[i + 1] '\n' ->
+        lines (i + 2) (count + 1) (i + 2)
+    | '\r' | '\n' -> lines (i + 1) (count + 1) (i + 1)
+    | _ -> lines (i + 1) count bol
+  in
+  let count, bol = lines 0 0 0 in
+  if count > 0 then begin
+    let pos = lexbuf.lex_curr_p in
+    lexbuf.lex_curr_p <- { pos with
+      pos_lnum = pos.pos_lnum + count;
+      pos_bol = pos.pos_cnum - n + bol }
+  end
+
 let parse_float_string s = 
   try
     let f = float_of_string s in
@@ -38,8 +58,9 @@ let float = ['0'-'9']+ '.' ['0'-'9']*
 (* negative ints are done through unop *)
 let int = ['0'-'9'] ['0'-'9']*
 
-let string = '"' ([^ '"' '\\'] | '\\' _)* '"'
-let quoted_label = '`' ([^ '`' '\\'] | '\\' [''' '\\'])* '`'
+(* As Token.is_string and Token.is_quoted_label: a backslash is a character like any other. *)
+let string = '"' [^ '"']* '"'
+let quoted_label = '`' [^ '`']* '`'
 
 let newline = '\r' | '\n' | "\r\n"
 
@@ -110,32 +131,12 @@ rule token =
     parse 
     | "undefined" { UNDEF }
     | whitespace {token lexbuf }
-    | comment as text {
-        (* The lexer consumes the whole block at once. Keep diagnostics for
-           the following token on the correct line (including CRLF input). *)
-        let n = String.length text in
-        let rec lines i count bol =
-          if i >= n then (count, bol) else
-          match text.[i] with
-          | '\r' when i + 1 < n && Char.equal text.[i + 1] '\n' ->
-              lines (i + 2) (count + 1) (i + 2)
-          | '\r' | '\n' -> lines (i + 1) (count + 1) (i + 1)
-          | _ -> lines (i + 1) count bol
-        in
-        let count, bol = lines 0 0 0 in
-        if count > 0 then begin
-          let pos = lexbuf.lex_curr_p in
-          lexbuf.lex_curr_p <- { pos with
-            pos_lnum = pos.pos_lnum + count;
-            pos_bol = pos.pos_cnum - n + bol }
-        end;
-        token lexbuf
-      }
+    | comment as text { advance_lines lexbuf text; token lexbuf }
     | newline { advance_line lexbuf; token lexbuf}
     | ints as i { INT (Bigint.of_string i) }
     | float as f { FLOAT (parse_float_string f )}
-    | string as s { STRING (String.sub s ~pos:1 ~len:(String.length s - 2)) }
-    | quoted_label as l { QUOTED_LABEL (String.sub l ~pos:1 ~len:(String.length l - 2)) }
+    | string as s { advance_lines lexbuf s; STRING (String.sub s ~pos:1 ~len:(String.length s - 2)) }
+    | quoted_label as l { advance_lines lexbuf l; QUOTED_LABEL (String.sub l ~pos:1 ~len:(String.length l - 2)) }
     | projector_invoke as p { PROJECTOR_INVOKE p }
     | livelit_ident as l { LIVELIT_IDENT l }
     | "true" { TRUE }
