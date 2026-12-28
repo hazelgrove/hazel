@@ -66,6 +66,37 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
       ),
       "item",
     );
+  /* Passing an edge through a parameter and taking it back preserves the
+     edge, including when it leads back to the entry being defined. */
+  let through_argument = {
+    let pass = (name, i, t) =>
+      Entry(Ap(Var(name), [Some(t)]), E.label(i));
+    if (graph.family) {
+      let via = pass("A", List.length(graph.entries));
+      [
+        E.definition(
+          ~via,
+          {
+            ...graph,
+            entries: graph.entries @ [Given],
+          },
+        ),
+      ];
+    } else {
+      let relay =
+        Alias({
+          name: "Relay",
+          params: ["u"],
+          def:
+            Record([
+              (E.label(0), Var("u")),
+              ("tail", List(Ap(Var("Relay"), [Some(Var("u"))]))),
+            ]),
+          kind: TypKind.arrows([Type], Type),
+        });
+      [relay, E.definition(~via=pass("Relay", 0), graph)];
+    };
+  };
   let alias =
     Alias({
       name: "Alias",
@@ -105,6 +136,7 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
       field(folded),
     ),
     use([E.definition(~via=through, graph)], "B", field(folded)),
+    use(through_argument, "Box", field(folded)),
   ];
 };
 
@@ -327,6 +359,78 @@ let uses_argument = ((graph: E.t, index) as case) => {
   };
 };
 
+/* The anonymous field of an extension has no label to project. A mismatch
+   there should print just what it would after writing the tuple out. */
+let extended = ((graph: E.t, index, first)) => {
+  let at = E.at(graph, Var("A"));
+  let body = arg =>
+    Extend(
+      Tuple(Entry(at(arg), E.label(index)), Int),
+      E.body(graph, Var("A"), arg),
+    );
+  let decl =
+    Print.decl({
+      name: "A",
+      params: graph.family ? ["t"] : [],
+      def: body(graph.family ? Var("t") : Int),
+      kind: graph.family ? TypKind.arrows([Type], Type) : Type,
+    });
+  let markers = List.map(graph.entries, ~f=_ => "?");
+  let program = t => {
+    let extra = Record([("extra", Int)]);
+    let (typ, values) =
+      first
+        ? (Extend(t, extra), ["true", "1", ...markers] @ ["0"])
+        : (Extend(extra, t), ["0", "true", "1", ...markers]);
+    decl
+    ++ " in let x : "
+    ++ Print.typ(typ)
+    ++ " = ("
+    ++ Print.commas(values)
+    ++ ") in x";
+  };
+  (program(at(Int)), program(body(Int)));
+};
+
+let extensions = most => {
+  let gen = rs => {
+    let graph = E.gen(~circles=false, ~most, rs);
+    (
+      graph,
+      QCheck.Gen.int_bound(List.length(graph.entries) - 1, rs),
+      QCheck.Gen.bool(rs),
+    );
+  };
+  QCheck.make(
+    gen,
+    ~print=
+      sample => {
+        let (one, other) = extended(sample);
+        one ++ "\n" ++ other;
+      },
+    ~shrink=
+      ((graph, i, first)) =>
+        QCheck.Iter.map(g => (g, i, first), E.shrink(graph)),
+  );
+};
+
+let same_message = sample => {
+  let message = src => {
+    let m =
+      Test_Statics_Prelude.statics(
+        Test_Statics_ParameterizedTypes.parse_menhir_exp(src),
+      );
+    switch (marks(m), Haz3lcore.ErrorPrint.all(m)) {
+    | (["Boolean literal: ExpectationMismatch"], [message]) => message
+    /* Only the Boolean in the anonymous field is wrong. */
+    | _ => QCheck.Test.fail_reportf("expected one wrong Boolean in %s", src)
+    };
+  };
+  let (one, other) = extended(sample);
+  let (a, b) = (message(one), message(other));
+  String.equal(a, b) || QCheck.Test.fail_reportf("%s\n%s", a, b);
+};
+
 let tests = (
   "Statics.EntrySpellings",
   QuickAndSlow.law(
@@ -346,5 +450,13 @@ let tests = (
       arguments(3),
       ~slow_cases=arguments(7),
       uses_argument,
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=150,
+      "an_unlabeled_field_in_an_extension_keeps_its_diagnostic",
+      extensions(3),
+      ~slow_cases=extensions(7),
+      same_message,
     ),
 );
