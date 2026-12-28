@@ -5726,27 +5726,28 @@ let without_idle_arguments = (~idle: int => bool, name: TyVar.t, ty: t): t => {
     /* A call is an application. */
     | _ => TypWalk.map_parts(go, ty)
     }
-  /* Applied to arguments, and how many of the variable's own they are; None for
-     another function. */
-  and call = (ty: t): (t, option(int)) =>
-    switch (unwrap(ty)) {
-    | (Var(x), _) when TyVar.equal(x, name) => (ty, Some(0))
+  /* Which positions are idle in the next group of arguments. A deferred
+     slot keeps its place ahead of the parameters of any later groups. */
+  and call = (ty: t): (t, int => bool) =>
+    switch (unwrap(strip_wrappers(ty))) {
+    | (Var(x), _) when TyVar.equal(x, name) => (ty, idle)
     | (TypParamAp(fn, arg), rewrap) =>
       let (fn, before) = call(fn);
       let slots = TypDeferral.slots(arg);
+      let pending =
+        List.filter_mapi(slots, ~f=(i, slot) =>
+          TypDeferral.is_deferral(slot) ? Some(i) : None
+        );
+      let filled = List.length(slots) - List.length(pending);
+      let after = i =>
+        before(Option.value(List.nth(pending, i), ~default=filled + i));
       let slots' =
         List.mapi(slots, ~f=(i, slot) =>
-          Option.exists(before, ~f=n => idle(n + i))
-          && !TypDeferral.is_deferral(slot)
+          before(i) && !TypDeferral.is_deferral(slot)
             ? Unknown(Internal) |> temp : go(slot)
         );
-      (
-        TypParamAp(fn, argument_group(slots')) |> rewrap,
-        /* What a deferred slot takes comes after the others. */
-        TypDeferral.has_deferral(arg)
-          ? None : Option.map(before, ~f=n => n + List.length(slots)),
-      );
-    | _ => (go(ty), None)
+      (TypParamAp(fn, argument_group(slots')) |> rewrap, after);
+    | _ => (go(ty), (_ => false))
     };
   go(ty);
 };

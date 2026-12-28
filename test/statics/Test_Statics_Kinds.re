@@ -979,6 +979,33 @@ let normalization_preserves_type = (info: Info.typ) => {
   || says(info, "changes type under normalization");
 };
 
+let deferred_calls =
+  Alcotest.test_case(
+    "Filling a slot later preserves its place in a recursive call", `Quick, () =>
+    List.iter(
+      [
+        "type N5(a, b) = (poly c -> N5(Int, _)(Int)) in 0",
+        "type F(a, b) = (a, [F(_, _)(Int, _)(Int)]) in 0",
+        "type F(a, b) = (b, [(F(_, Int))(Int)]) in 0",
+        "type F(a) = abs b -> (a, [F(_)(Int)(Int)]) in 0",
+      ],
+      ~f=src => {
+        let m =
+          statics(Test_Statics_ParameterizedTypes.parse_menhir_exp(src));
+        Alcotest.(check(list(string)))(
+          src,
+          [],
+          Test_Statics_AlphaRenaming.errors_in(m),
+        );
+        Alcotest.(check(bool))(
+          src,
+          true,
+          List.for_all(types_in(m), ~f=normalization_preserves_type),
+        );
+      },
+    )
+  );
+
 /* Taking an entry commutes with unrolling its recursive operand once. */
 let entry_is_entry_of_unrolling = ((ctx, recursive, label)) => {
   let body = Option.value_exn(Typ.unroll(ctx, recursive));
@@ -1742,6 +1769,7 @@ let tests = (
     from_an_unknown_type,
     recursive_entries,
     recursive_applications,
+    deferred_calls,
     check_type_errors(
       "A type application demands its callee, even inside a recursive field",
       [
