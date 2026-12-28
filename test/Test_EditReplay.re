@@ -215,6 +215,43 @@ let separated = () => {
   );
 };
 
+/* A deletion by the assistant can give an id to its own replacement
+   only. Restoring the previous editor must make that id unavailable. */
+let assistant = () => {
+  let z = Test_Editing.caret_at(~root=Exp, "x y¦");
+  let before = MakeTerm.semantic_source(z);
+  let y = List.hd_exn(Test_Editing.find_tiles_by_label(["y"], before));
+  let syntax = Editor.Model.mk(~root=Exp, z).syntax;
+  let deleted =
+    switch (
+      CompositionGo.Local.PerformUtils.destruct(
+        ~defs_exclude_bodies=false,
+        z,
+        y.id,
+        syntax,
+      )
+    ) {
+    | Ok(z) => MakeTerm.semantic_source(z)
+    | Error(e) => fail(Action.Failure.show(e))
+    };
+  check(
+    bool,
+    "removed y",
+    false,
+    List.mem(Segment.ids(deleted), y.id, ~equal=Id.equal),
+  );
+  let branched = MakeTerm.semantic_source(act(z, Insert("+")));
+  check(
+    bool,
+    "a fresh hole beside the restored y",
+    false,
+    List.contains_dup(Segment.ids(branched), ~compare=Id.compare),
+  );
+  ignore(replay(before, deleted));
+  ignore(replay(deleted, before));
+  ignore(replay(before, branched));
+};
+
 /* Every deletion direction and granularity occurs in the edit alphabet. */
 let deletion_coverage = () => {
   let actions = List.concat_map(List.range(0, 160), ~f=wide_edit);
@@ -232,6 +269,11 @@ let tests = (
   "Edit replay",
   law
   @ [
+    test_case(
+      "the assistant's deletion id expires before a new branch",
+      `Quick,
+      assistant,
+    ),
     test_case("all deletion keys are reachable", `Quick, deletion_coverage),
     test_case("a rename across 40 lines", `Slow, far_rename),
     test_case("separated insertions and deletions", `Quick, separated),
