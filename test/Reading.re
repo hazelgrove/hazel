@@ -199,10 +199,21 @@ let is_loose = (t: token) =>
     }
   );
 
+/* A word between two operands is no operator: the `t` of `a t b` */
+let is_word_for_operator = (t: token): bool =>
+  switch (t.form) {
+  | TokInfix(_) => Token.is_wordish(t.word)
+  | Tok(_)
+  | Compound(_) => false
+  };
+
 /* A finished program: every form has its delimiters, every delimiter its form, and
    there is an operator between any two operands. */
 let is_finished = (reading: t): bool =>
-  !List.exists(reading.tokens, ~f=is_loose)
+  !
+    List.exists(reading.tokens, ~f=t =>
+      is_loose(t) || is_word_for_operator(t)
+    )
   && !List.exists(reading.holes, ~f=h => Poly.equal(h.shape, Grout.Concave));
 
 let disputes = (fresh: t, got: t): list(dispute) => {

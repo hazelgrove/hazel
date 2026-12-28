@@ -37,6 +37,8 @@ The specialized generators keep inputs or relationships that these laws need.
   `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
 - `Test_Statics_ElabTypes` reads the type from the elaborated term for an
   exact comparison. The general elaboration law checks consistency.
+- `Test_Statics_Binders` draws one binder with several types, and compares the
+  plain `let`, the recursive one and the `fix` that it makes.
 
 ## How to Run Tests
 
@@ -234,12 +236,20 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   `ProgramEntries.check_in_full_run` does.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 - `Test_TypingOrder.re` compares edits, changed words and out-of-order entry with
-  reading the same text whole: text, forms, sorts, holes and which delimiters
-  belong together. Where the two readings differ, `Reading.disputes` finds the
-  smallest groups of tokens that explain it. Each exception in `Misreadings.re`
-  excuses one such group; the rest of the program is still compared, and the full
-  run prints how often each exception was used. An example of each, in
-  `misreadings`, fails when the exception stops applying: strike it then.
+  reading the same text whole, from left to right. There are two laws:
+  - A finished text is one program, whatever edits led there: its tokens, forms,
+    sorts, holes and term are those of the text. This has no exceptions. A text is
+    finished if every form has its delimiters, every delimiter its form, and any
+    two operands an operator between them, which a word is not: `a t b` is
+    unfinished.
+  - An unfinished program has *hysteresis*: what it is can depend on how it was
+    typed, as complete forms keep their delimiters until the text is finished. So
+    in `cas x | a => b end` the `=>` stays with its `|`, for the `e` to come back.
+    The other tokens are those of the text, and any edit that finishes the text
+    gives the program of the first law. The full run prints how often a form kept
+    its delimiters; `kept_partners` has examples.
+
+  What is folded counts as one operand, whose text joins nothing beside it.
 - `Test_TypingJudge.re` edits random programs in several steps (also cuts, wraps,
   replaced selections and undo) and compares each finished text with what Menhir
   reads. It also checks ids, values, and that accepting what completion offers

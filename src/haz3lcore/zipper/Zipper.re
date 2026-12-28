@@ -503,8 +503,11 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
   } else {
     let content = z.selection.content;
     let (left_offset, right_offset) = char_selection_offsets(z);
+    /* What a token leaves can be several: the `..a` of `1...a` is `..` and `a`.
+       A label in quotes that is cut stays as it is. */
     let seg = (tok: Token.t): Segment.t =>
-      tok == "" ? [] : [typed_piece(~id=Id.mk(), tok, z, ~root)];
+      (String.contains(tok, '`') ? [tok] : Form.tokens_of_run(tok))
+      |> List.map(~f=tok => typed_piece(~id=Id.mk(), tok, z, ~root));
     /* Offsets are token positions of the caret, one past the char they name */
     let cut = (tok: Token.t, n: int) =>
       Token.split_nth(tok, max(0, min(n, Token.length(tok))));
