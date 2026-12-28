@@ -355,6 +355,19 @@ let has_a_kept_word = (got: list(token), whole: token): bool =>
     && List.length(t.shards) > 1
   );
 
+/* Reading from the left can close a form partway through a longer
+   operator, as at the = of => when a module definition is open. */
+let closes_inside = (read: list(token), whole: token) =>
+  Token.is_potential_operator(whole.word)
+  && List.exists(read, ~f=t =>
+       t.at == whole.at
+       && stop(t) < stop(whole)
+       && t.shard > 0
+       && t.shard
+       + 1 == List.length(t.shards)
+       && List.length(t.shards) == List.length(Form.label_of(t.form))
+     );
+
 /* The same word as a delimiter of another form that has several: in one reading the
    `let` of a module, which has the `=` after it, in the other that of a signature,
    which has none. */
@@ -380,6 +393,7 @@ let a_form_kept_its_partners = ({ fresh, got } as dispute: dispute): bool => {
     is_member(delimiters, t.word) && Sort.equal(t.sort, Any);
   List.exists(fresh @ got, ~f=t => is_loose(t) || is_misplaced(t))
   || List.exists(fresh, ~f=has_a_kept_word(got))
+  || List.exists(got, ~f=closes_inside(fresh))
   || is_of_two_forms(dispute);
 };
 

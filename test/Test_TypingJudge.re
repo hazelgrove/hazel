@@ -1355,21 +1355,6 @@ let wrong_offers = [
       );
     },
   },
-  {
-    name: "a token that what Tab types goes on",
-    covers: (before, after) => {
-      let there = Order.tokens_in(Zipper.unselect_and_zip(after));
-      List.exists(Order.tokens_in(Zipper.unselect_and_zip(before)), ~f=part =>
-        offered([part], before, after) < 1
-        && List.exists(there, ~f=whole =>
-             !String.equal(whole, part)
-             && String.is_prefix(whole, ~prefix=part)
-             && is_offered([whole], before, after)
-           )
-      );
-    },
-    example: (Tab, typed_in_order(["@<rec-"])),
-  },
 ];
 
 /* While a text is unfinished, what runs is the text with all filled in that
@@ -1514,6 +1499,23 @@ let accepted_examples =
     ],
   );
 
+/* The closing bracket offered after the arrow belongs to the type
+   application. It cannot extend the arrow of the recursive type. */
+let tab_after_arrow =
+  Alcotest.test_case(
+    "Tab closes the type application after the recursive type",
+    `Slow,
+    () => {
+      let z = Order.enter(Typed, Zipper.init(), "@<rec-");
+      switch (accepted_is_running(~accept=accept(Tab), z)) {
+      | Same => ()
+      | Not_finished =>
+        Alcotest.fail("unfinished: " ++ text_in(accept(Tab, z)))
+      | Another(what) => Alcotest.fail(what)
+      };
+    },
+  );
+
 /* After a wrap what was wrapped stays selected, and Tab types what is offered
    over it: `if a` in brackets becomes `(then )`. To be repaired; then this
    fails, and `accept` need not unselect. */
@@ -1631,7 +1633,7 @@ let tests = [
     brackets_that_were_there
     @ accepted_examples
     @ List.map(~f=still_wrong, wrong_offers)
-    @ [typed_or_pasted("1.2...1.2")]
+    @ [tab_after_arrow, typed_or_pasted("1.2...1.2")]
     @ [tab_over_a_selection, id_in_use_twice, id_lost_by_splitting]
     @ finished_texts
     @ same_ids
