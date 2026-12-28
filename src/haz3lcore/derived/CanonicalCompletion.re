@@ -1949,7 +1949,16 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
       | Projector(_) => ((false, changed), p)
       }
     );
-  after_gap || changed ? Segment.remold(items, sort) : seg;
+  if (after_gap) {
+    /* A line read in the preceding item's type can open forms of
+       its own. Read it as after a semicolon: in `type T = w` with
+       `rec x -> a` below, the second line no longer starts a type. */
+    fst(
+      Segment.settle_reading(~was=[], ~keep_forms=_ => false, items, sort),
+    );
+  } else {
+    changed ? Segment.remold(items, sort) : seg;
+  };
 };
 
 /* After a missing semicolon, a type or pattern can have taken the
@@ -1979,8 +1988,8 @@ let item_lines = (~only_tile, sort, seg: Segment.t) => {
    pass — strongest evidence first (witness > junction > fallback),
    weak ties innermost-first — then recurse on the result. The
    suggestion set is the trace, so joint application reproduces the
-   computed result by construction. Each pass strictly reduces the
-   incomplete-tile count, or finds a form that opens only at the new sort of
+   computed result by construction. Each pass reduces the incomplete-tile
+   count, wraps a stray rule, or finds a form that opens only at the new sort of
    its place, as the `let` of `type t = ? { let x : a }`, and that once for
    each: recursion continues exactly while it does.
    `completed` are the tiles in `seg` that have added delimiters already. */

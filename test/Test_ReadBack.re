@@ -1521,13 +1521,47 @@ let semicolon_cases = {
 };
 
 let missing_semicolon =
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=150,
-    "deleting a semicolon preserves module and signature items",
-    QCheck.make(~print=((l, r)) => l ++ ";¦" ++ r, semicolon_cases),
-    same_items,
-  );
+  [
+    test_case(
+      "A fresh line has the same forms as after a semicolon", `Quick, () =>
+      List.iter(
+        [
+          "rec u -> Int",
+          "poly u -> u",
+          "abs u -> u",
+          "rec ^o^ -> Void",
+          "{ let x : Int }",
+        ],
+        ~f=rhs =>
+        List.iter(
+          [
+            "1 : { type T = w",
+            "1 : { let x : w",
+            "1 : { module M : w",
+            "{ type T = w",
+          ],
+          ~f=left => {
+            let right = "\n" ++ rhs ++ " }";
+            check(bool, left ++ right, true, same_items((left, right)));
+            let term = Option.value_exn(Typed.read(left ++ right));
+            check(
+              bool,
+              "prints as the same items",
+              true,
+              print_reads_back(term),
+            );
+          },
+        )
+      )
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=150,
+      "deleting a semicolon preserves module and signature items",
+      QCheck.make(~print=((l, r)) => l ++ ";¦" ++ r, semicolon_cases),
+      same_items,
+    );
 
 /* Where an operator is missing between two operands of an item of a module or a
    signature, both stay in that item when the print is read. A labeled entry of

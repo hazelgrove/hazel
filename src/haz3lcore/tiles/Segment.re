@@ -1987,6 +1987,7 @@ let settle_reading =
       ~settled: t=[],
       ~keep_tokens: t => bool=_ => false,
       ~joined=(_, _) => (),
+      ~keep_forms=_ => true,
       seg: t,
       s: Sort.t,
     )
@@ -2349,7 +2350,7 @@ let settle_reading =
   let seg =
     settle_from(
       ~keep=completing,
-      ~keep_forms=_ => true,
+      ~keep_forms,
       ~in_case=lazy(false),
       [],
       List.filter(was, ~f=p => !is_gap(p)),

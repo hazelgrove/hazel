@@ -90,6 +90,7 @@ let settle_reading:
     ~settled: t=?,
     ~keep_tokens: t => bool=?,
     ~joined: (Tile.t, Tile.t) => unit=?,
+    ~keep_forms: Tile.t => bool=?,
     t,
     Sort.t
   ) =>
