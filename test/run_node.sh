@@ -176,6 +176,7 @@ for ((i = 0; i < SHARDS; i++)); do
   count=()
   [ "$HAZEL_TEST_COUNT_INSTRUCTIONS" != 1 ] ||
     count=(perf stat -x, -e instructions:u -o "$SHARD_DIR/$i.perf" --)
+  HAZEL_LAW_REPORT="$SHARD_DIR/$i.laws" \
   HAZEL_TEST_SHARD="$i/$SHARDS" HAZEL_JUNIT_PATH="$SHARD_DIR/$i.xml" \
     "${count[@]}" "${TEST_CMD[@]}" "$@" >"$SHARD_DIR/$i.log" 2>&1 &
   pids[i]=$!
@@ -200,9 +201,6 @@ for ((i = 0; i < SHARDS; i++)); do
     echo "shard $i/$SHARDS: FAILED (exit $code), log below"
   fi
 done
-
-# What the laws of the slow run say of their cases (QuickAndSlow.re)
-grep -h '^Law: ' "$SHARD_DIR"/*.log | sort
 
 for i in "${failed[@]}"; do
   echo

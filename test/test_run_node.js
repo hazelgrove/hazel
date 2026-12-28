@@ -538,6 +538,70 @@ const built = (js) =>
   ({ skip: !(js && REAL_IDB_STUB) && 'run through dune for this' });
 const real = built(REAL_TEST_JS);
 const runner = built(RUNNER_STANDIN_JS);
+// Uneven parts and rejected draws. The same law runs in one process, on
+// fewer shards than parts, or with a part to itself.
+function runLaw(shards, mode = '0', args = [], env = {}) {
+  return run({
+    TEST_JS: path.resolve(RUNNER_STANDIN_JS),
+    IDB_STUB: path.resolve(REAL_IDB_STUB),
+    STANDIN_LAW: mode,
+    HAZEL_TEST_SHARDS: String(shards),
+    QCHECK_SEED: '2468',
+    QCHECK_LONG: '0',
+    QCHECK_LONG_FACTOR: '1',
+    ...env,
+  }, args);
+}
+
+test('a law counts attempts and hits once across all its parts', runner, () => {
+  // At this seed one part has only 2 even in 6 tries. The full 7 of
+  // 15 meets the minimum of 4 in 10.
+  for (const [env, minimum, accepted] of [
+    [{}, '4', 10],
+    [{ QCHECK_LONG: '1', QCHECK_LONG_FACTOR: '3' }, '2', 30],
+  ]) {
+    const one = runLaw(1, minimum, [], env);
+    assert.equal(one.status, 0, one.stdout);
+    const lines = one.stdout.match(/^Law: .+$/gm);
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0].includes(`, ${accepted} accepted, `));
+    for (const shards of [2, 3]) {
+      const { stdout, status, xml } = runLaw(shards, minimum, [], env);
+      assert.equal(status, 0, stdout);
+      assert.deepEqual(stdout.match(/^Law: .+$/gm), lines);
+      assert.equal(parse(xml).counts.tests, 4);
+    }
+  }
+});
+
+test('a missed minimum fails the whole law and names its range', runner, () => {
+  for (const shards of [1, 2]) {
+    const { status, stdout, stderr, xml } = runLaw(shards, '5');
+    assert.equal(status, 1);
+    assert.match(stdout + stderr, /7 of 15 even, expected at least 5 in 10/);
+    assert.match(stdout + stderr, /run_tests test '\^Laws\$' 1-3/);
+    const { failures, errors } = parse(xml).counts;
+    assert.equal(failures + errors, 1);
+  }
+  const replay = runLaw(1, '5', ['test', '^Laws$', '1-3']);
+  assert.equal(replay.status, 1);
+  assert.match(replay.stdout, /7 of 15 even, expected at least 5 in 10/);
+  assert.equal(runLaw(1, '5', ['test', '^Laws$', '3']).status, 0);
+});
+
+test('a failed part runs again alone at the original suite index', runner, () => {
+  const failed = runLaw(1, 'break', [], { HAZEL_TEST_SHARD: '3/4' });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /QCHECK_SEED='2468'.*run_tests test '\^Laws\$' 3/);
+  const replay = runLaw(1, 'break', ['test', '^Laws$', '3']);
+  assert.equal(replay.status, 1);
+  const counterexample = result => result.xml.match(/cases: (\d+)/)[1];
+  assert.equal(counterexample(failed), counterexample(replay));
+  const anotherPart = runLaw(1, 'break', ['test', '^Laws$', '2']);
+  assert.notEqual(counterexample(failed), counterexample(anotherPart));
+  const anotherSeed = runLaw(1, 'break', ['test', '^Laws$', '3'], { QCHECK_SEED: '2469' });
+  assert.notEqual(counterexample(failed), counterexample(anotherSeed));
+});
 
 function runProgram(js, args, env = {}) {
   // Four directories down, so no test finds the repository's files from here.
@@ -664,7 +728,6 @@ test('a failing test fails haz3ltest, run as a shard', real, () => {
   const { stdout, xml } = expectStatus(
     1, ['test', '^BrowserCheck$'], { HAZEL_TEST_SHARD: '0/2' }, REAL_TEST_JS);
   assert.equal(stdout.match(/\btests? run\./g).length, 1, stdout);
-  // Only a shard says how to rerun its failures.
   assert.match(stdout, /run_tests test '\^BrowserCheck\$'/);
   const { failures, errors } = parse(xml).counts;
   assert.ok(failures + errors > 0, 'no BrowserCheck test failed');
