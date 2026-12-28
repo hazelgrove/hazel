@@ -17,12 +17,28 @@ type t = {inject: DHExp.t => Ui_effect.t(unit)};
 
 /* A value's parts, read with Unboxing. An indet part (a hole, say) is no
    more drawable than a part of the wrong form. */
-let unbox = (request: Unboxing.unbox_request('a), d: DHExp.t): option('a) =>
-  switch (Unboxing.unbox(request, DHExp.strip_value_wrappers(d))) {
+/* A failed cast is evidence that the enclosed data cannot be used here.
+   Do not erase it just because a constructor has a familiar spelling. */
+let rec readable = (d: DHExp.t) =>
+  switch (d.term) {
+  | Parens(inner)
+  | Projector(_, inner)
+  | Closure(_, inner)
+  | Filter(_, inner) => readable(inner)
+  | Asc(_, _) when Ascriptions.is_finished(d) =>
+    Some(DHExp.strip_value_wrappers(d))
+  | Asc(_, _) => None
+  | _ => Some(d)
+  };
+
+let unbox = (request: Unboxing.unbox_request('a), d: DHExp.t): option('a) => {
+  let* data = readable(d);
+  switch (Unboxing.unbox(request, data)) {
   | Matches(x) => Some(x)
   | IndetMatch
   | DoesNotMatch => None
   };
+};
 
 let str = d => unbox(Atom(String), d);
 /* A list literal's items; its type is not drawn. */
@@ -46,19 +62,22 @@ let each = (read, d) => {
 /* Which constructor a value is, and its argument. Unboxing can only be
    asked whether a value is a constructor already named; drawing has to
    learn the name, to look it up in the tables below. */
-let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) =>
-  switch (DHExp.strip_value_wrappers(d).term) {
+let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) => {
+  let* value = readable(d);
+  switch (value.term) {
   | Constructor(name, _) => Some((name, None))
   | Ap(_, fn, arg) =>
-    switch (DHExp.strip_value_wrappers(fn).term) {
+    let* fn = readable(fn);
+    switch (fn.term) {
     | Constructor(name, _) => Some((name, Some(arg)))
     /* Any other function applied is not a constructor value. */
     | _ => None
-    }
+    };
   /* Only a constructor, alone or applied, is a constructor value; every
      other form of term, including any added later, is not one. */
   | _ => None
   };
+};
 
 /* A handler runs inside the browser's event, so past this it is dropped. */
 let handler_step_limit = 100000;
@@ -78,7 +97,9 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
         Exp.ap(Forward, handler, payload),
       )
     ) {
-    | LimitedCompleted((msg, _)) when ValueChecker.is_value(msg) => Ok(msg)
+    | LimitedCompleted((msg, _))
+        when ValueChecker.is_value(msg) && Ascriptions.is_finished(msg) =>
+      Ok(msg)
     | LimitedCompleted(_) =>
       Error("its result is not a value: a hole or an error is in it")
     | StepLimitExceeded =>
@@ -108,7 +129,7 @@ let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
 /* A payload-less handler is itself the msg, sent only when it is a value:
    a hole or an error hole there is no msg any update can read. */
 let on_msg = (dom: t, h: DHExp.t) =>
-  if (ValueChecker.is_value(h)) {
+  if (ValueChecker.is_value(h) && Ascriptions.is_finished(h)) {
     dispatch(dom, h);
   } else {
     prerr_endline(
@@ -774,7 +795,15 @@ let rec read_elem =
          made as HTML, a formula loses its layout, so it is a marked hole. */
       let* _ = String.equal(tag, "math") ? None : Some();
       let ns = namespace_of(~parent, tag);
-      let* attrs = attrs_of(~input=String.Caseless.equal(tag, "input"), a);
+      let select =
+        Poly.equal(ns, Html) && String.Caseless.equal(tag, "select");
+      let chosen = select ? Option.map(value_in(a), ~f=first_match) : chosen;
+      let* attrs =
+        attrs_of(
+          ~without_value=select && Option.is_some(chosen),
+          ~input=String.Caseless.equal(tag, "input"),
+          a,
+        );
       let kids = kids_of(~parent=kids_namespace(ns, tag), ~chosen);
       switch (ns, chosen) {
       | (Html, Some(_)) when String.Caseless.equal(tag, "option") =>

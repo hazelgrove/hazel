@@ -84,6 +84,8 @@ let typing_table: list((string, bool)) = [
   ({|Text(1) : Html(())|}, false),
   ({|Div([], [Class("x")]) : Html(())|}, false),
   ({|Input([Text("x")]) : Html(())|}, false),
+  ({|Node("div", [], [Button([OnClick("x")], [])]) : Html(Int)|}, false),
+  ({|Input([OnChange(fun s -> s)]) : Html(Int)|}, false),
   ({|Img : Html(())|}, false),
 ];
 
@@ -247,6 +249,14 @@ let render_table: list((string, string)) = [
   (
     {|Node("input", [Value("x"), Create("type", "file")], [])|},
     "input[type=file]",
+  ),
+  (
+    {|Node("select", [Value("b")], [Option([], "a"), Option([], "b")])|},
+    "select(option{selected=false}('a') option{selected=true}('b'))",
+  ),
+  (
+    {|type Foo = + Text(String) in let x : Foo = Text("else") in let y : ? = x in Div([], [y, Text("ok")]) : Html(Int)|},
+    "div(span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?') 'ok')",
   ),
   /* A Select's Value picks its option by the option's own property, and is
      not set on the select, where it would come before the options are drawn.
@@ -442,6 +452,10 @@ let drawn_namespace_table: list((string, string)) = [
   (
     {|Node("svg", [], [Node("foreignObject", [], [Div([], [Node("svg", [], [])])])])|},
     "svg:SVG(foreignobject:SVG(div:HTML(svg:SVG)))",
+  ),
+  (
+    {|Node("svg", [], [Node("foreignObject", [], [Node("div", [], [])])])|},
+    "svg:SVG(foreignobject:SVG(div:HTML))",
   ),
   ({|Div([], [Node("x-widget", [], [])])|}, "div:HTML(x-widget:HTML)"),
   ({|Div([], [Node("a", [], [])])|}, "div:HTML(a:HTML)"),
@@ -641,6 +655,106 @@ let event_table: list((string, string, string)) = [
     {|("KeyA", true, true, false)|},
   ),
 ];
+
+let boundary_tests = {
+  let evaluate = Test_Evaluator_Prelude.parse_and_evaluate;
+  let messages = (src, event_name, fields) =>
+    fst(
+      fire(evaluate(src), (node, extra) =>
+        H.trigger(node, ~event_name, ~extra_fields=extra @ fields)
+      ),
+    );
+  let check_msgs = check(list(Test_Evaluator_Prelude.dhexp_typ));
+  [
+    test_case(
+      "neither a cast action nor a cast inside one can be sent", `Quick, () =>
+      List.iter(
+        [
+          {|let a = OnClick("bad") in Button([a], []) : Html(Int)|},
+          {|let a = OnClick(("bad", 1)) in Button([a], []) : Html((Int, Int))|},
+        ],
+        ~f=src =>
+        check_msgs(src, [], messages(src, "onclick", event_fields))
+      )
+    ),
+    test_case(
+      "a key handler whose result fails its cast sends nothing", `Quick, () =>
+      check_msgs(
+        "no action",
+        [],
+        messages(
+          {|let a = OnKeyDown(fun e -> e.key) in Button([a], []) : Html(Int)|},
+          "onkeydown",
+          event_fields,
+        ),
+      )
+    ),
+    test_case(
+      "a failed attribute cast leaves the other listener intact", `Quick, () =>
+      check_msgs(
+        "only the real action",
+        [evaluate("7")],
+        messages(
+          {|type Foo = + OnClick(String) in let x : Foo = OnClick("x") in let y : ? = x in Button([y, OnClick(7)], []) : Html(Int)|},
+          "onclick",
+          event_fields,
+        ),
+      )
+    ),
+    test_case("a key handler keeps the surrounding binding", `Quick, () =>
+      check_msgs(
+        "captured",
+        [evaluate("42")],
+        messages(
+          {|let n = 41 in Button([OnKeyDown(fun e -> n + 1)], []) : Html(Int)|},
+          "onkeydown",
+          event_fields,
+        ),
+      )
+    ),
+  ]
+  @ List.map(["ctrlKey", "altKey", "metaKey", "shiftKey"], ~f=active =>
+      test_case(
+        "only " ++ active ++ " is down",
+        `Quick,
+        () => {
+          let is_down = key => String.equal(key, active);
+          let fields =
+            List.map(event_fields, ~f=((key, v)) =>
+              (
+                key,
+                String.is_suffix(key, ~suffix="Key")
+                  ? Js.Unsafe.inject(Js.bool(is_down(key))) : v,
+              )
+            );
+          let expected =
+            "("
+            ++ String.concat(
+                 ~sep=", ",
+                 List.map(["ctrlKey", "altKey", "metaKey", "shiftKey"], ~f=k =>
+                   string_of_bool(is_down(k))
+                 ),
+               )
+            ++ ")";
+          List.iter(
+            [("OnKeyDown", "onkeydown"), ("OnMouseDown", "onmousedown")],
+            ~f=((ctor, evt)) =>
+            check_msgs(
+              ctor,
+              [evaluate(expected)],
+              messages(
+                "Div(["
+                ++ ctor
+                ++ "(fun e -> (e.ctrl,e.alt,e.meta,e.shift))], [])",
+                evt,
+                fields,
+              ),
+            )
+          );
+        },
+      )
+    );
+};
 
 let event_tests =
   List.map(event_table, ~f=((attr, event_name, expected)) =>
@@ -1243,6 +1357,7 @@ let tests = (
   @ drawn_namespace_tests
   @ dispatch_tests
   @ makes_msg_tests
+  @ boundary_tests
   @ event_tests
   @ offset_tests
   @ redraw_tests
@@ -1297,8 +1412,8 @@ let rec gen_value =
         ),
       ),
     )
-  /* A handler, and a msg: drawing looks into neither. */
-  | Arrow(_) => pure(Exp.fn(Pat.var("x"), Exp.var("x"), None, None))
+  /* Every event produces the same action type, regardless of its payload. */
+  | Arrow(_) => pure(Exp.fn(Pat.var("x"), Exp.int(1), None, None))
   | Sum(variants) =>
     let* (name, arg) =
       oneof_list(
@@ -1331,6 +1446,27 @@ let arb_value = (~shortest: int, ty: Typ.t): QCheck.arbitrary(DHExp.t) =>
 let drawn = (html: DHExp.t): H.t =>
   HazelDOM.render(ignore_msgs, html) |> H.unsafe_convert_exn;
 
+/* Each generated action is 1 and every generated callback returns 1.
+   Exercise the installed handler, including its conversion of the payload. */
+let check_generated_handler = (element, event_name) => {
+  let (sent, _) =
+    fire(element, (node, extra) =>
+      switch (event_name) {
+      | "oninput" =>
+        H.User_actions.input_text(node, ~text="x", ~extra_event_fields=extra)
+      | "onchange" =>
+        H.User_actions.change(node, ~value="y", ~extra_event_fields=extra)
+      | _ => H.trigger(node, ~event_name, ~extra_fields=extra @ event_fields)
+      }
+    );
+  check(
+    list(Test_Evaluator_Prelude.dhexp_typ),
+    event_name,
+    [int_exp(1)],
+    sent,
+  );
+};
+
 /* Whether an attribute put anything on a span: one that is not read is left
    off. */
 let leaves_a_trace = (attr: DHExp.t): bool => {
@@ -1353,6 +1489,20 @@ let leaves_a_trace = (attr: DHExp.t): bool => {
       hooks,
       _,
     }) =>
+    List.iter(
+      handlers,
+      ~f=((event_name, _)) => {
+        /* virtual_dom reads target.value only from a form control. */
+        let element =
+          switch (event_name) {
+          | "oninput"
+          | "onchange" =>
+            ap(Forward, constructor("Input", None), list_lit([attr]))
+          | _ => span
+          };
+        check_generated_handler(element, event_name);
+      },
+    );
     !(
       List.is_empty(attributes)
       && List.is_empty(string_properties)
@@ -1360,7 +1510,7 @@ let leaves_a_trace = (attr: DHExp.t): bool => {
       && List.is_empty(styles)
       && List.is_empty(handlers)
       && List.is_empty(hooks)
-    )
+    );
   | Text(_)
   | Widget => false
   };
@@ -1368,6 +1518,16 @@ let leaves_a_trace = (attr: DHExp.t): bool => {
 
 /* The types and the renderer agree on what each constructor takes, where
    allowed_tests compares only the names. */
+let well_typed = (name, term) => {
+  let expected = Test_Statics_Prelude.parse_typ(name ++ "(Int)");
+  let annotated = IdTagged.FreshGrammar.Exp.asc(term, expected);
+  List.is_empty(
+    Test_Statics_Prelude.errors(
+      Test_Statics_Prelude.statics_unchecked(annotated),
+    ),
+  );
+};
+
 let type_laws =
   QuickAndSlow.law(
     ~quick=100,
@@ -1375,7 +1535,8 @@ let type_laws =
     "every value of type Html(m) is drawn without a marked hole",
     arb_value(~shortest=0, BuiltinsADT.HTML.t),
     html =>
-    List.is_empty(H.select(drawn(html), ~selector=".hazel-dom-error"))
+    well_typed("Html", html)
+    && List.is_empty(H.select(drawn(html), ~selector=".hazel-dom-error"))
   )
   @ QuickAndSlow.law(
       ~quick=100,
@@ -1383,7 +1544,8 @@ let type_laws =
       "every value of type Attr(m) is read",
       /* No list is empty: Classes([]) rightly draws nothing. */
       arb_value(~shortest=1, BuiltinsADT.HTML.attr),
-      leaves_a_trace,
+      attr =>
+      well_typed("Attr", attr) && leaves_a_trace(attr)
     );
 
 let tests = (fst(tests), snd(tests) @ type_laws);
