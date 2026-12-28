@@ -1303,12 +1303,107 @@ let advances = (~key, ~order, ~selected, ~actual) => {
   || QCheck.Test.fail_report(key ++ " moved the wrong rows");
 };
 
+/* Choosing individual rows in reverse click order must give the
+   same group in source order, even when there are gaps. */
+let choose_rows = (block, wanted) => {
+  let chosen =
+    List.fold(List.rev(wanted), ~init=[], ~f=(selected, id) =>
+      Cmd.choose(~range=false, ~anchor=None, ~selected, block, id)
+    );
+  if (!List.equal(Id.equal, wanted, chosen)) {
+    QCheck.Test.fail_report("toggle lost or reordered a row");
+  };
+  chosen;
+};
+
+/* A key, the menu command and a drop must propose the same move.
+   Preview and application must focus the first chosen row. */
+let move_group = (~key, ~cmd, ~fraction, seg, entries, ids, parent) => {
+  let paths = EntryPath.update(EntryPath.empty, entries);
+  let first = List.hd_exn(ids);
+  let block = Cmd.block(~entries, ~paths, first);
+  let (_, place) =
+    Cmd.landing(~module_=true, ~result=false, ~fraction, parent);
+  let op = EntryEdit.Move(place);
+  if (!Poly.equal(Cmd.of_key(key), Some(cmd))
+      || !Poly.equal(Cmd.resolve(block, ids, cmd), Ok(Cmd.Edit(op)))) {
+    QCheck.Test.fail_report(key ++ " and drop disagree");
+  };
+  switch (Cmd.check(~root=Exp, ~program=seg, block, ids, op)) {
+  | Ok(Some(id)) when Id.equal(id, first) => ()
+  | Ok(_) => QCheck.Test.fail_report(key ++ " preview lost the first row")
+  | Error(msg) => QCheck.Test.fail_report(key ++ " preview: " ++ msg)
+  };
+  switch (EntryEdit.apply(~root=Exp, seg, ids, op)) {
+  | Ok({ program, focus: Some(id) }) when Id.equal(id, first) => (
+      program,
+      Outline.build(Outline.create(), program),
+    )
+  | Ok(_) => QCheck.Test.fail_report(key ++ " lost the first row")
+  | Error(why) => QCheck.Test.fail_report(EntryEdit.describe(why))
+  };
+};
+
+/* Select a backward range below a folded module. L appends the
+   group to its members. H puts it back, leaving both orders intact. */
+let into_and_out = (seg, entries, ids, idx, bits) => {
+  let rows = List.map(~f=(e: Outline.entry) => e.id);
+  let module_at = es => List.nth_exn(es, idx);
+  let md: Outline.entry = module_at(entries);
+  let (prefix, rest) = List.split_n(ids, idx + 1);
+  let (group, suffix) =
+    List.split_n(rest, 1 + bits / 16 mod (List.length(rest) - 1));
+  let paths = EntryPath.update(EntryPath.empty, entries);
+  let first = List.hd_exn(group);
+  let block = Cmd.block(~entries, ~paths, first);
+  let chosen =
+    Cmd.choose(
+      ~range=true,
+      ~anchor=List.last(group),
+      ~selected=[],
+      block,
+      first,
+    );
+  let require = (label, a, b) =>
+    if (!List.equal(Id.equal, a, b)) {
+      QCheck.Test.fail_report(label);
+    };
+  require("Shift range", group, chosen);
+  let (inside, nested) =
+    move_group(~key="l", ~cmd=In, ~fraction=0.5, seg, entries, chosen, md.id);
+  require("L kept other rows", prefix @ suffix, rows(nested));
+  require(
+    "L appended",
+    rows(md.children) @ group,
+    rows(module_at(nested).children),
+  );
+  let (_, back) =
+    move_group(
+      ~key="h",
+      ~cmd=Out,
+      ~fraction=0.9,
+      inside,
+      nested,
+      chosen,
+      md.id,
+    );
+  require("H restored siblings", ids, rows(back));
+  require(
+    "H restored members",
+    rows(md.children),
+    rows(module_at(back).children),
+  );
+};
+
+/* There are four moves and two previews per draw. In the quick draw
+   choose at least two rows so a key using the wrong end fails. */
 let move_siblings =
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=1,
     ~count=150,
-    "K and J gather chosen siblings one place past their leading row",
-    QCheck.(pair(int_bound(9), int_bound(4095))),
+    ~slow_cases=QCheck.(pair(int_bound(9), int_bound(4095))),
+    "K and J gather siblings, L and H move a range into a module and back",
+    QCheck.(pair(int_bound(2), map(n => n lor 6, int_bound(15)))),
     ((extra, bits)) => {
       let count = 3 + extra;
       let idx = 1 + bits mod (count - 2);
@@ -1372,6 +1467,7 @@ let move_siblings =
           List.is_empty(chosen) ? [List.nth_exn(order, 1)] : chosen;
         let targets = orient(selected);
         let block = Cmd.block(~entries, ~paths, List.hd_exn(targets));
+        let targets = choose_rows(block, targets);
         let cmd = Option.value_exn(Cmd.of_key(key));
         switch (Cmd.resolve(block, targets, cmd)) {
         | Ok(Edit(op)) =>
@@ -1390,6 +1486,7 @@ let move_siblings =
         | Error(_) => QCheck.Test.fail_report(key ++ " did not give an edit")
         };
       };
+      into_and_out(seg, entries, ids, idx, bits);
       move("k", Fn.id) && move("j", List.rev);
     },
   );

@@ -687,6 +687,36 @@ let tests = (
       "M",
       "type T = +N in type S = +¦M in (N : (a=(b=T)))",
     ),
+    renames(
+      ~name="a constructor pattern under an inferred label",
+      "module N = {} in type T = +¦N in case (? : (a=T)) | N => 1 end",
+      "M",
+      "module N = {} in type T = +¦M in case (? : (a=T)) | M => 1 end",
+    ),
+    renames(
+      ~name="an inferred label preserves the binding of a pattern use",
+      "module N = {} in type T = +N in case (? : (a=T)) | ¦N => 1 end",
+      "M",
+      "module N = {} in type T = +M in case (? : (a=T)) | ¦M => 1 end",
+    ),
+    renames(
+      ~name="nested pattern labels choose the older constructor required by T",
+      "type T = +N in type S = +N in case (? : (a=(b=T))) | ¦N => 1 end",
+      "M",
+      "type T = +M in type S = +N in case (? : (a=(b=T))) | ¦M => 1 end",
+    ),
+    renames(
+      ~name="the pattern and its scrutinee share the same constructor",
+      "type T = +¦N in case (a=N) | N => 1 end",
+      "M",
+      "type T = +¦M in case (a=M) | M => 1 end",
+    ),
+    renames(
+      ~name="the pattern points to the same constructor as its scrutinee",
+      "type T = +N in case (a=N) | ¦N => 1 end",
+      "M",
+      "type T = +M in case (a=M) | ¦M => 1 end",
+    ),
   ]
   @ scoped_rename,
 );

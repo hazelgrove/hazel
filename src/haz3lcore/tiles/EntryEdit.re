@@ -655,8 +655,14 @@ let compute = (~root, program, ids, op) =>
     let selected = Id.Set.of_list(ids);
     let chose = (i: item) => Id.Set.mem(selected, i.id);
     let (taken, rest) = List.partition_tf(b.items, ~f=chose);
+    /* The outline can name a declaration in the middle of an
+       unfinished expression. Its containing block has no item at that
+       id. This can happen even with a selection of one. */
     if (List.length(taken) != List.length(ids)) {
-      refuse(NotSiblings);
+      refuse(
+        List.exists(taken, ~f=i => Id.equal(i.id, id))
+          ? NotSiblings : Incomplete,
+      );
     };
     List.iter(taken, ~f=i =>
       if (Poly.equal(i.kind, Tail)) {
