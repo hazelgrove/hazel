@@ -845,7 +845,7 @@ let program_law =
     },
   );
 
-let taken = (ty, plain, written, v) => {
+let taken = (ty, arms, plain, written, v) => {
   let input = AtOnce.exp("(" ++ source(v) ++ " : " ++ ty ++ ")");
   let (map, arg) = StandaloneProgram.statics_and_elab(input);
   if (!Id.Map.is_empty(Test_Statics_Prelude.collect_errors(map))) {
@@ -870,7 +870,22 @@ let taken = (ty, plain, written, v) => {
       b,
     );
   };
-  a;
+  switch (List.findi(arms, ~f=(_, arm) => matches(~holes=false, arm, v))) {
+  | Some((expected, _)) when a == expected => a
+  | Some((expected, _)) =>
+    QCheck.Test.fail_reportf(
+      "on %s the case took arm %d, expected arm %d",
+      source(v),
+      a,
+      expected,
+    )
+  | None =>
+    QCheck.Test.fail_reportf(
+      "on %s no arm matched, but arm %d ran",
+      source(v),
+      a,
+    )
+  };
 };
 
 /* Every listed input of an exhaustive match takes an arm. */
@@ -912,7 +927,7 @@ let evaluator_law = {
           let indices =
             List.map(
               values(p.ty),
-              ~f=taken(p.annotation, plain.elab, v.elab),
+              ~f=taken(p.annotation, p.arms, plain.elab, v.elab),
             );
           an_accepted_match_takes_an_arm(p.arms, indices)
           && (
