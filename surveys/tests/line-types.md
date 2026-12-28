@@ -1,10 +1,11 @@
-# Where the tests can give the wrong answer
+# Where the original tests can give the wrong answer
 
-1. **#3609 can check the wrong program twice.** Select across the two delimiters of `let x = 1 in x`, or turn off the probe on `1`. If incremental completion kept an old term or the editor passed on the old probes, the judge would get those too. It sees neither the pieces nor the user's choices. Require agreement with a new read and with the requested probes before comparing types. These are possible mistakes, not observed editor failures.
-2. **#3609 does not require reuse in the random law.** Recheck every `type T = Int` after every digit in `type T = Int in let x : T = 1 in x`. The answers still agree. Even the exact work checks count only value bindings. Ask for evidence of reuse separately for a type, a value and an expression after an independent edit.
-3. **#3609 loses identities.** A warning pointing to yesterday's generated node instead of today's can have the same printed number under two separate renamings. A source tag on a bound type variable can disappear altogether. Allow a consistent change of invented names. Do not allow the links to change. In `type T(a) = (a,a)` the two uses of `a` still have different places to point to.
-4. **#3609 counts the same module twice.** Both scaling jobs called “typed module” type the text key by key. The job meant to load the text at once never runs. Give it its own name and reject duplicate names.
-5. **#3609 undo in the law never lets go of the walk.** It runs yesterday's zipper through today's cache. Real undo discards the walk. Also check the first edit after going back and taking a different path. Check the answers then, beyond the existence of a new cache.
+1. **#3609 can recheck every type declaration and pass.** I made it do that. All three seeds and the whole quick suite passed. In `type T = Int in let x : T = 1 in x`, changing 1 to true must keep the analysis of Int. The digit benchmarks count only value bindings. The new test caught the mistake. In the original random quick draw at 42, no changed term got a single reuse hit. In the slow law 114 of 500 histories never combined a forward term change with a hit.
+2. **#3609 actually gives different ids inside copied types.** In `type T(a) = T(a) in let x : T = ? in x`, insert `let h : a -> T = ? in` before x. The copied right-hand a keeps its source id on one path. A whole check and dev give it a temporary id. The same binder still owns it. The draft promises more than the implementation notes do. Allow a fresh name and a temporary id on this substituted copy if that is the intended rule. Erasing ids on every bound variable also hides wrong links. I found no changed editor location here.
+3. **#3609 can check the wrong input twice.** Select across the delimiters of `let x = 1 in x` or turn off the probe on 1. The judge accepts the returned term and probe choices as its inputs. A stale parse or dropped request could pass. Check them against the zipper. Comparing generated entries as an unordered bag can also hide a broken link between an error and its location.
+4. **#3609 does not exercise the editor's undo rule in the random test.** It rechecks old zippers with a live cache. The editor drops it. Type 1, then 2, undo, then type 3. Check the answer on that new path too. The separate history example checks only that a new walk exists at that point. The collection test cannot see old results retained separately from their wrapper.
+5. **#3609 never draws token Backspace or smart Delete.** A preceding branch takes their two positions. The single-seed run also gives only three starts with an abstract type, hidden member and second name together, and three with a quoted judgment. Only one judgment history combines a changed term with any hit.
+6. **#3609 silently skips a module benchmark.** Both jobs called “typed module” select the first program. Loading the text all at once is never tried. Give it a separate name, reject duplicates and exempt only actual warmup calls.
 
 ## #3609 — types checked definition by definition
 
@@ -90,7 +91,7 @@ Also tried both Unused Variable Warnings laws, 109 tests passing in the two grou
 
 Read scaling.re:409–435,842–860. Only the digit insertion has a precise binding count, for let chain and probed let chain (one), typed module and module members (two). The opening parenthesis is a different measurement. Warmup n=2 is exempt because of other typing, also the first measured point for largest=32. The duplicate module name shadows the loader path. Live names and module type chain measure growth without an exact dependency count. These are work checks, not comparisons of answers.
 
-Before running tests I chose removal of old probes, changed uses, retirement, moved parents, second names, pattern constructors, operator mode, signed zero in scope sharing, history retention and declaration reuse as ten places to try a mistake. This first push precedes planting.
+Before running tests I chose removal of old probes, changed uses, retirement, moved parents, second names, pattern constructors, operator mode, signed zero in scope sharing, history retention and declaration reuse as ten places to try a mistake. The first report push preceded planting.
 
 ### Which mistakes the original tests noticed
 
@@ -110,3 +111,26 @@ Tried ten, chosen before the first test. One local build selected a single chang
 | 10 Always recompute type declarations | All 29 selected cases pass, including all 500 slow draws at 42 |
 
 These are individual reversals of decisions, including the probe change, use comparison, scope bit check and history release. I did not revert entire refactors or independently undo every repair. In particular no forced lazy chain leak, signature trial reuse, stack recursion, auto-probe target change, or co-context merge reversal. The separated-delimiter fix e3d993ea7e is in the side history, not in #3609's first-parent diff. I did not test the neighbouring subjects.
+
+### The survivor and the cases I tried next
+
+Tried #10 again with the same 29 tests at 7 and 1. All 500 slow draws passed each time. The whole quick suite with #10 at 42 reported 12,596 passed and 7 skipped. An unchanged type stayed untested for reuse even in the presence of 2,028 type hits at baseline. The 4,000-member cases have no type declarations. The new “a kept type declaration” test changes 1 to true in `type T = Int in let x : T = 1 in x`. It compares both answers and requires the info at Int to be the same object, a witness that would also fail if we gratuitously copied that record. It failed with #10 and passed without at seed 42. I extended example (Test_TypesByDefinition.re:190) following shared (:214). The map lookup fails if absent, so two missing entries cannot agree.
+
+Tried keeping bound variable annotations at case 10, still comparing the variable by binder position. It failed in the elaboration. Here is the smallest of 60 variants I tried.
+
+```hazel
+type T(a) = T(a) in let x : T = ? in x
+```
+
+Insert `let h : a -> T = ? in` before the let. In two copies of T's recursive type the use of a in the right-hand T(a) was Written a with its source id on the incremental side. A whole check gave Renamed(a,1) with the temporary id. The pattern itself kept its id. I also ran Statics.mk in a separate origin/dev 1914ec3d7c build. It gave the original id before the insertion and the temporary id after, with one then two errors. Dev has no DefinitionWalk. Of 60 combinations of five bodies, three h types, two h definitions and two x types, 16 showed a difference in elaboration tags. All 16 combined recursion with h of type a -> T. Even `+ A(a) + B(T(a))` does it. This is a difference from the draft's identity promise. I have not seen a wrong source lookup, mark or type from this example.
+
+Read the cause. The implicit a around h can make the normal form rename the inner a on first use. Typ.normalize_term calls under_binder (Typ.re:4592,1574–1611). When a name would be captured it substitutes a temporary Var, while TPat.rename retains the binder annotation. Checking x first can supply the unrenamed copy. docs/types-by-definition.md expressly allows bound ids to differ. The draft's “up to the names” goes less far. Tolerable for copies with the same binding structure. Wrong for a written occurrence or a different binder. To close the gap, preserve occurrence provenance when doing capture-avoiding renaming and check that separately from synthesized types. The comparison must not erase the tag of every bound variable.
+
+### Scaling exceptions in the affected families
+
+Tried a duplicate-name check before renaming. The original list failed with “duplicate family name”. With separate typed and loaded names, all seven named families passed, five sizes each. Both let chains cost one binding per digit at 4, 8, 16, 32, 64. Both module paths cost two at 2, 4, 8, 16, 32. Module members cost two at 4 through 64. Module type chain took 1,181,954 and 2,160,220 counted blocks per edit at 16 and 32. The following limits concern fits to work counts. They do not excuse wrong types.
+
+* #3609 `n > 2` skips the first measurement of each small module family as well as the extra warmups. Two measured points skipped after disambiguation, both actually two calls. Too wide. I made warmup explicit and tried both module paths again. All ten measured points were checked and gave two calls.
+* #3609 `statics_only` includes “live names”. Five cold checks, no edit or evaluation. Justified for isolating the co-context merge from evaluation. Too little to show how many finishes a single new use invalidates. Add an edit stage without evaluation.
+* Read existing holds used by #3609 (scaling.re:166–180). With the usual 0.45 margin, `hold(2., Statics, ["module members"])` admits one fitted row (1.84) above 1.45. So does Statics for “module type chain” (1.69). Tolerable as explicit cold-check debt. Index member checks and share resolution of paths to try to remove them. They cover any other quadratic pass on the same row too. Edit on “module members” (1.35) and Eval there (1.25) used zero exceptions in this build. Try lowering these two after checking instrumented builds. No new claim about other families.
+* The shared edit generator now numbers the non-bulk choices consecutively. Tried its first 320 inputs. Left character/token/smart appeared 15/6/6 times and right 7/6/6. This changes seeded histories for other users too. It adds no draws.
