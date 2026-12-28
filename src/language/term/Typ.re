@@ -6186,12 +6186,18 @@ let leave_scope =
   } else {
     /* Looked up, as there can be many bindings between the two, and this is
        asked for each member of a module. */
-    /* A type alias, even as the root of a projection, is substituted by
-       the caller. Expanding its entries here would chase a recursive entry
-       back into itself. Only a value needs to leave by its signature. */
     let bound_in = (ctx: Ctx.t, root: TyVar.t): option(Id.t) =>
-      Ctx.lookup_var_named(ctx, root)
-      |> Option.map(~f=(entry: Ctx.var_entry) => entry.id);
+      switch (Ctx.newest_tvar_or_var(ctx, root)) {
+      | Some(`Var({ id, _ })) => Some(id)
+      /* A recursive alias is substituted as a whole by the caller.
+         Walking its definition here could chase an entry back into
+         itself. Other aliases can be read at once, e.g. P.a as Int. */
+      | Some(`TVar({ id, kind: Singleton(ty), _ }))
+          when Option.is_none(recursive_head(ty)) =>
+        Some(id)
+      | Some(`TVar(_))
+      | None => None
+      };
     let escapes = path =>
       Option.exists(
         long_path_root(path),
