@@ -485,8 +485,8 @@ let project_labels_statics =
 };
 
 /* A repeated label gives select_labels a tuple with that label twice, which is
-   marked as a written one is, each time it is there, and typed as a type with it
-   twice is, unknown there (Typ.remove_duplicate_labels) */
+   marked as a written one is, each time it is there, and counts as none, as in a
+   written one (LabelOperations) */
 let mark_duplicate_labels =
     (labs: list(Exp.t), labels: list(option(string)), m: Map.t): Map.t => {
   let is_repeated =

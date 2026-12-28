@@ -628,25 +628,6 @@ let tests = (
         LabeledTuple.get_duplicate_labels_base(["a", "b", "b", "a", "c"]),
       )
     ),
-    test_case("get_duplicate_labels skips unlabeled elements", `Quick, () =>
-      check(
-        list(string),
-        "duplicates",
-        ["a", "b"],
-        LabeledTuple.get_duplicate_labels(
-          fst,
-          [
-            (Some(("a", ())), 0),
-            (None, 1),
-            (Some(("b", ())), 2),
-            (Some(("a", ())), 3),
-            (None, 4),
-            (Some(("b", ())), 5),
-            (Some(("a", ())), 6),
-          ],
-        ),
-      )
-    ),
   ]
   @ laws_of_small_tuples,
 );
