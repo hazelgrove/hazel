@@ -165,7 +165,6 @@ The rename is rejected (with an explanatory error) if:
 - a use of the old name is in the scope of another binding of the new name, or a use of the new name in this binding's scope refers to another binding (either use would then refer to the wrong one), or
 - the binding is a module member and the module has another member of the old or the new name, or
 - a definition is a tuple or module with one label, and its pattern has or would get that name (it then stands for what has the label), or
-- the binding is a module with an annotation whose types are used (`M.T`), or
 - the number of bound names changes (e.g. tuple pattern (x, y) → (a, b, c)), since old→new use-site mapping would be ambiguous, or
 - rewriting the use sites would introduce new static errors.
 

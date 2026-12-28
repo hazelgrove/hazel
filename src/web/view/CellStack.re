@@ -642,20 +642,6 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
         | TAB
         | DebugConsole(_) => None
         };
-      /* Here has resolved the active pane, including any previous keys
-         since the last draw. */
-      let handoff =
-        switch (a) {
-        | Perform(Move(move)) =>
-          CodeEditable.View.move_handoff(
-            ~takes=CellEditor.Update.takes(Editable),
-            local,
-            move,
-          )
-        /* Only a caret move can hand a key to a neighbour or projector.
-           The exhaustive match below handles every other action directly. */
-        | _ => None
-        };
       let run_whole = target => {
         let* whole =
           CellEditor.Update.update(
@@ -673,39 +659,59 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
           whole,
         );
       };
-      switch (protected, handoff) {
-      | (Some((`Block(recalculate), w)), _) =>
+      switch (protected) {
+      | Some((`Block(recalculate), w)) =>
         return_quiet(~recalculate, (s, w))
-      | (Some((`Edit, w)), _) => run_whole(w)
-      | (None, Some(`Escape(d))) => leave(id, d, None, stay)
-      | (None, Some(`Action(action))) =>
-        dispatch(~settings, In(id, action), s, whole)
-      | (None, None) =>
+      | Some((`Edit, w)) => run_whole(w)
+      | None =>
         switch (a) {
-        | Perform(Move(Vertical(v, ByChar)))
-            when Selection.is_empty(local.editor.state.zipper.selection) =>
-          let measured = local.editor.syntax.measured;
-          let { row, col }: Point.t =
-            Zipper.Caret.point(measured, local.editor.state.zipper);
-          let col = Option.value(local.editor.state.col_target, ~default=col);
-          switch (v) {
-          | Up when row == 0 => leave(id, Left, Some(col), navigate)
-          | Down when row == measured.total_rows - 1 =>
-            leave(id, Right, Some(col), navigate)
-          | Up
-          | Down => navigate()
-          };
-        /* The end hole is not drawn, and is taken off again after the move:
-           stepping over it would leave the caret where it is. */
-        | Perform(Move(Local(Right, ByChar | ByToken)))
-            when
-              Selection.is_empty(local.editor.state.zipper.selection)
-              && Program.before_padding(id, local.editor.state.zipper) =>
-          leave(id, Right, None, stay)
+        /* Here has resolved the active pane, including any previous keys
+           since the last draw. */
+        | Perform(Move(move)) =>
+          switch (
+            CodeEditable.View.move_handoff(
+              ~takes=CellEditor.Update.takes(Editable),
+              local,
+              move,
+            )
+          ) {
+          | Some(`Escape(d)) => leave(id, d, None, stay)
+          | Some(`Action(action)) =>
+            dispatch(~settings, In(id, action), s, whole)
+          | None =>
+            switch (move) {
+            | Vertical(v, ByChar)
+                when Selection.is_empty(local.editor.state.zipper.selection) =>
+              let measured = local.editor.syntax.measured;
+              let { row, col }: Point.t =
+                Zipper.Caret.point(measured, local.editor.state.zipper);
+              let col =
+                Option.value(local.editor.state.col_target, ~default=col);
+              switch (v) {
+              | Up when row == 0 => leave(id, Left, Some(col), navigate)
+              | Down when row == measured.total_rows - 1 =>
+                leave(id, Right, Some(col), navigate)
+              | Up
+              | Down => navigate()
+              };
+            /* The end hole is not drawn, and is taken off again after the move:
+               stepping over it would leave the caret where it is. */
+            | Local(Right, ByChar | ByToken)
+                when
+                  Selection.is_empty(local.editor.state.zipper.selection)
+                  && Program.before_padding(id, local.editor.state.zipper) =>
+              leave(id, Right, None, stay)
+            | Start
+            | End
+            | Line(_)
+            | Vertical(_)
+            | Local(_)
+            | Point(_) => navigate()
+            | Goal(_) => run_whole(was_active ? whole : put(id, local))
+            }
+          }
         | Perform(
-            Move(Start | End | Line(_) | Vertical(_) | Local(_) | Point(_)) |
-            Select(_) |
-            Unselect |
+            Select(_) | Unselect |
             Project(
               SetModel(_) | ResetModel(_) | SetSyntax(_) | Escape(_) |
               EscapeToLineEnd(_) |
@@ -717,8 +723,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
         | ContextMenu(_) => navigate()
         /* Edits, probes and non-local navigation see the whole document. */
         | Perform(
-            Move(Goal(_)) | Reparse | Buffer(_) | Paste(_) | Copy | Cut |
-            Destruct(_) |
+            Reparse | Buffer(_) | Paste(_) | Copy | Cut | Destruct(_) |
             Insert(_) |
             Put_down |
             ApplyCompletion(_) |
@@ -767,18 +772,22 @@ let follow = (~before=?, ~rows=false, s, after: Editor.t) =>
     let keep = id =>
       Id.Set.mem(shown, id)
       || Option.exists(old, ~f=ids => !Id.Set.mem(ids, id));
-    let (_, root, z, _) = scope(s, after);
-    let (cells, _, _) = divide(s, root, z);
-    let open_ = Id.Set.of_list(s.ids);
-    let added =
-      List.filter_map(cells, ~f=(c: Program.cell) =>
-        !Id.Set.mem(open_, c.id)
-        && List.exists(Segment.ids(Zipper.zip(c.zipper)), ~f=keep)
-          ? Some(c.id) : None
-      );
-    {
-      ...s,
-      ids: s.ids @ added,
+    let (s', root, z, _) = scope(s, after);
+    if (List.is_empty(s'.ids)) {
+      s';
+    } else {
+      let (cells, _, _) = divide(s', root, z);
+      let open_ = Id.Set.of_list(s'.ids);
+      let added =
+        List.filter_map(cells, ~f=(c: Program.cell) =>
+          !Id.Set.mem(open_, c.id)
+          && List.exists(Segment.ids(Zipper.zip(c.zipper)), ~f=keep)
+            ? Some(c.id) : None
+        );
+      {
+        ...s',
+        ids: s'.ids @ added,
+      };
     };
   };
 

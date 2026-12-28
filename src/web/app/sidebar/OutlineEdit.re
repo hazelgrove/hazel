@@ -112,12 +112,16 @@ let check = (t, ids, op) =>
 let prepare = (t, ids, cmd) =>
   switch (t.context, ids) {
   | (Some(ctx), [i, ..._]) =>
-    switch (Cmd.resolve(block(ctx, i), ids, cmd)) {
+    let b = block(ctx, i);
+    switch (Cmd.resolve(b, ids, cmd)) {
     | Ok(Edit(op) as a) =>
-      Result.map(check(t, ids, op), ~f=target => (a, target))
+      Result.map(
+        Cmd.check(~root=ctx.root, ~program=ctx.program, b, ids, op), ~f=target =>
+        (a, target)
+      )
     | Ok(a) => Ok((a, None))
     | Error(why) => Error(why)
-    }
+    };
   | (None, _)
   | (_, []) => Error(describe(Missing))
   };

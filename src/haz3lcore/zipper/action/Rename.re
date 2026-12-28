@@ -134,6 +134,7 @@ let fix_caret = (ids: Id.Set.t, name, z: Zipper.t): Zipper.t => {
     | (Inner(n), Some(Tile(t))) when Id.Set.mem(ids, t.id) =>
       let last = Token.length(name) - 2;
       last < 0 || ending && n > last ? CaretBase.Outer : Inner(min(n, last));
+    /* Outer caret or non-renamed piece keeps its offset unchanged. */
     | _ => caret
     };
   let sel = z.selection;

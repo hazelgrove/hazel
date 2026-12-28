@@ -533,12 +533,11 @@ let into = (b, k, i: item, taken) => {
     | Some(last) => insert(inner, List.length(inner.items), last.col, taken)
     | None =>
       let col = i.col + MemberLines.indent_step;
-      let gap = [newline(), ...spaces(col)];
       let rows =
-        List.mapi(taken, ~f=(j, x) =>
+        List.map(taken, ~f=x =>
           {
             ...arrive(Mod, col, x),
-            gap: Some(j == 0 ? gap : [newline(), ...spaces(col)]),
+            gap: Some([newline(), ...spaces(col)]),
           }
         );
       render(

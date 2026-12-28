@@ -130,7 +130,7 @@ let in_kind = (t: Tile.t): kind =>
 let def_head = (~sort: Sort.t, t: Tile.t): bool =>
   switch (sort, t.form) {
   | (Mod, Compound(ModLet | ModType | ModuleMod)) => true
-  | (Mod, _) => false
+  | (Mod, Compound(_) | Tok(_) | TokInfix(_)) => false
   | (
       Exp,
       Compound(
@@ -1326,8 +1326,6 @@ let keyed = (~key=(_, sp) => sp.anchor, lv: level): list((Id.t, Segment.t)) =>
     )
   };
 
-let slices = (lv: level): list(Segment.t) => List.map(~f=snd, keyed(lv));
-
 /* a lone module literal item, for a layer that redoes its members: its
    member slices, the item with a new member list in their place (the
    brace and the spine above it rebuilt, its other pieces its own), and the
@@ -1366,7 +1364,7 @@ let module_item =
               ListUtil.put_nth(i, p, item);
             };
             (
-              slices(members),
+              List.map(~f=snd, keyed(members)),
               put,
               Some(members_line(~line, lv.pieces, s, m)),
             );

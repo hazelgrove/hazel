@@ -1043,6 +1043,7 @@ module Update = {
           | ResultAction(Answer(id, inner))
               when SlideCheck.accepts(id, code.editor.editor.view_id) =>
             CellEditor.Update.ResultAction(inner)
+          /* Other actions do not wrap a worker answer for a view id. */
           | _ => a
           };
         let* editor =

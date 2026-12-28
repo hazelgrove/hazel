@@ -713,6 +713,7 @@ let rec pre_labeled_info = (info: t): t =>
       _,
     }) =>
     pre_labeled_info(InfoPat(pli))
+  /* Other terms have no inferred singleton label to unwrap. */
   | _ => info
   };
 
