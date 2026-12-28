@@ -2778,18 +2778,45 @@ let adopt = (td: TermData.t, id, rep, own: option(TermData.data)) =>
     Id.Map.set(td, ~key=id, ~data);
   };
 
-let consolidate_adopted = (): unit =>
+let consolidate_adopted = (): unit => {
+  let last_rep = ref(None);
   List.iter(adopted_ids^, ~f=id =>
-    Option.iter(Id.Map.find(map^, id), ~f=term =>
-      term_data :=
-        adopt(
-          term_data^,
-          id,
-          Language.Any.rep_id(term),
-          Id.Map.find(term_data^, id),
-        )
+    Option.iter(
+      Id.Map.find(map^, id),
+      ~f=term => {
+        let rep = Language.Any.rep_id(term);
+        let rep_data =
+          switch (last_rep^) {
+          | Some((r, d)) when Id.equal(r, rep) => d
+          | Some(_)
+          | None =>
+            let d = Id.Map.find(term_data^, rep);
+            last_rep := Some((rep, d));
+            d;
+          };
+        Option.iter(
+          rep_data,
+          ~f=data => {
+            let data =
+              switch (Id.Map.find(term_data^, id)) {
+              | Some(o) =>
+                TermData.{
+                  ...data,
+                  root_piece: o.root_piece,
+                  sort: o.sort,
+                }
+              | None => data
+              };
+            term_data := Id.Map.set(term_data^, ~key=id, ~data);
+            if (Id.equal(id, rep)) {
+              last_rep := Some((rep, Some(data)));
+            };
+          },
+        );
+      },
     )
   );
+};
 
 /* Every parse leaves these empty, even if it raises: the next must not see
  * them, and they would keep the parsed syntax alive. */
@@ -2974,7 +3001,6 @@ let for_projection =
 /* Each item parses alone. A trailing operand that belongs to the next
    item gets a temporary hole, replaced when the items are composed. */
 module Incr = {
-  let same_item = Segment.same_pieces;
   /* Count both whole-program reads and module bodies that could not
      be composed. A broken edit is routine, so neither logs to the page. */
   let fell_back = ref(0);
@@ -3374,9 +3400,14 @@ module Incr = {
           },
         )
       );
+    let has_groups = !Id.Map.is_empty(groups);
     let ids = ref([]);
     let td = ref(td0);
     let level = frame_level(~skel, lv);
+    let record_group = (p: Piece.t) =>
+      Option.iter(Id.Map.find(groups, Piece.id(p)), ~f=g =>
+        ids := List.rev_append(g, ids^)
+      );
     /* The right operand of a semicolon can span the rest of the file.
        Keep the postponed left operands off the worker's call stack. */
     let rec visit = (s: Sort.t, skel: Skel.t, rest): unit => {
@@ -3392,29 +3423,81 @@ module Incr = {
         | sort => sort
         };
       let skel = Sort.equal(s, Sort.Mod) ? module_body(skel, level) : skel;
-      record_term_data(td, s, level, skel);
-      let root = Skel.root(skel) |> Aba.map_a(i => lv.pieces[i]);
-      Aba.aba_triples(root)
-      |> List.iter(~f=((l, kid, r)) => visit(between(l, r), kid, []));
-      if (!Id.Map.is_empty(groups)) {
-        List.iter(Aba.get_as(root), ~f=p =>
-          Option.iter(Id.Map.find(groups, Piece.id(p)), ~f=g =>
-            ids := List.rev_append(g, ids^)
-          )
-        );
-      };
-      let (left, right) = sides(root);
       switch (skel) {
-      | Op(_) =>
+      | Op(([i], [])) =>
+        let p = lv.pieces[i];
+        td :=
+          Id.Map.set(
+            td^,
+            ~key=Piece.id(p),
+            ~data=TermData.mk(p, s, skel, level.seg),
+          );
+        if (has_groups) {
+          record_group(p);
+        };
         switch (rest) {
         | [] => ()
         | [(sort, next), ...rest] => visit(sort, next, rest)
-        }
-      | Pre(_, r) => visit(right, r, rest)
-      | Post(l, _) => visit(left, l, rest)
-      | Bin(l, _, r) =>
-        let ((sort, first), second) = binary_operands(left, l, right, r);
-        visit(sort, first, [second, ...rest]);
+        };
+      | Pre(([i], []), r) =>
+        let p = lv.pieces[i];
+        td :=
+          Id.Map.set(
+            td^,
+            ~key=Piece.id(p),
+            ~data=TermData.mk(p, s, skel, level.seg),
+          );
+        if (has_groups) {
+          record_group(p);
+        };
+        visit(snd(Piece.nib_sorts(p)), r, rest);
+      | Post(l, ([i], [])) =>
+        let p = lv.pieces[i];
+        td :=
+          Id.Map.set(
+            td^,
+            ~key=Piece.id(p),
+            ~data=TermData.mk(p, s, skel, level.seg),
+          );
+        if (has_groups) {
+          record_group(p);
+        };
+        visit(fst(Piece.nib_sorts(p)), l, rest);
+      | Op(_)
+      | Pre(_)
+      | Post(_)
+      | Bin(_) =>
+        record_term_data(td, s, level, skel);
+        let (ops, mids) = Skel.root(skel);
+        let rec visit_mids = (ops, mids) =>
+          switch (ops, mids) {
+          | ([i, j, ...ops_tl], [kid, ...mids_tl]) =>
+            visit(between(lv.pieces[i], lv.pieces[j]), kid, []);
+            visit_mids([j, ...ops_tl], mids_tl);
+          | _ => ()
+          };
+        visit_mids(ops, mids);
+        if (has_groups) {
+          List.iter(ops, ~f=i => record_group(lv.pieces[i]));
+        };
+        switch (skel) {
+        | Op(_) =>
+          switch (rest) {
+          | [] => ()
+          | [(sort, next), ...rest] => visit(sort, next, rest)
+          }
+        | Pre(_, r) =>
+          let right = snd(Piece.nib_sorts(lv.pieces[List.last_exn(ops)]));
+          visit(right, r, rest);
+        | Post(l, _) =>
+          let left = fst(Piece.nib_sorts(lv.pieces[List.hd_exn(ops)]));
+          visit(left, l, rest);
+        | Bin(l, _, r) =>
+          let left = fst(Piece.nib_sorts(lv.pieces[List.hd_exn(ops)]));
+          let right = snd(Piece.nib_sorts(lv.pieces[List.last_exn(ops)]));
+          let ((sort, first), second) = binary_operands(left, l, right, r);
+          visit(sort, first, [second, ...rest]);
+        };
       };
     };
     visit(lv.sort, skel, []);
@@ -3662,14 +3745,47 @@ module Incr = {
     };
   };
 
+  /* Compare a cached item's pieces against lv.pieces[lo..hi) without
+     allocating a slice list. */
+  let same_slice =
+      (pieces: array(Piece.t), lo: int, hi: int, ps: Segment.t): bool => {
+    let rec go = (i, ps) =>
+      switch (ps) {
+      | [] => i == hi
+      | [p, ...tl] => i < hi && phys_equal(pieces[i], p) && go(i + 1, tl)
+      };
+    go(lo, ps);
+  };
+
+  let slice_pieces = (pieces: array(Piece.t), lo: int, hi: int): Segment.t => {
+    let rec go = (i, acc) => i < lo ? acc : go(i - 1, [pieces[i], ...acc]);
+    go(hi - 1, []);
+  };
+
   /* A written cut may fall within a left operand. For example, in
      [1; x = 2] the left of [=] is [1; x]. Grafting the next item into
      [1; _] would instead put the equality in that hole. A continuation
      must start a right subtree extending all the way to the end of the
-     level. Walk those subtrees once and join across any other cuts. */
-  let map_items = (~skel: Skel.t, ~f, lv: ItemSpans.level, keyed) =>
-    if (!Sort.equal(lv.sort, Exp)) {
-      List.mapi(keyed, ~f);
+     level. Walk those subtrees once and join across any other cuts.
+     Passes contiguous index ranges (lo, hi) so unchanged items need not
+     be sliced into lists. */
+  let map_items = (~skel: Skel.t, ~f, lv: ItemSpans.level) => {
+    let n = Array.length(lv.spans);
+    if (n == 0) {
+      switch (lv.seg) {
+      | [] => []
+      | [p, ..._] => [f(0, (Piece.id(p), (0, Array.length(lv.pieces))))]
+      };
+    } else if (!Sort.equal(lv.sort, Exp)) {
+      let rec loop = (k, acc) =>
+        if (k >= n) {
+          List.rev(acc);
+        } else {
+          let sp = lv.spans[k];
+          let entry = f(k, (sp.anchor, (sp.lo, sp.hi)));
+          loop(k + 1, [entry, ...acc]);
+        };
+      loop(0, []);
     } else {
       let tail = ref(skel);
       let rec allows = stop =>
@@ -3691,35 +3807,55 @@ module Incr = {
         | Post(_)
         | Op(_) => false
         };
-      let rec loop = (k, items, acc) =>
-        switch (items) {
-        | [] => List.rev(acc)
-        | [(key, ps), ...rest] =>
-          let rec join = (i, held, ps, rest) =>
-            switch (rest) {
-            | [(_, next), ...tl] when !allows(lv.spans[i].hi) =>
-              join(i + 1, List.rev_append(ps, held), next, tl)
-            | []
-            | [_, ..._] => (i + 1, rest, List.rev_append(held, ps))
-            };
-          let (next, rest, joined) = join(k, [], ps, rest);
-          let entry = f(k, (key, joined));
-          loop(next, rest, [entry, ...acc]);
+      let rec loop = (k, acc) =>
+        if (k >= n) {
+          List.rev(acc);
+        } else {
+          let rec join = i =>
+            i + 1 < n && !allows(lv.spans[i].hi) ? join(i + 1) : i;
+          let last = join(k);
+          let sp = lv.spans[k];
+          let entry = f(k, (sp.anchor, (sp.lo, lv.spans[last].hi)));
+          loop(last + 1, [entry, ...acc]);
         };
-      loop(0, keyed, []);
+      loop(0, []);
     };
+  };
 
   /* Each level matches by anchor and contributes only the bindings
-     of changed or vanished parts to the program maps. */
+     of changed or vanished parts to the program maps. Walk prev in lockstep
+     while anchors line up (the common edit) and only hash the unmatched
+     tail when an item is inserted, deleted, or reordered. */
   let changes = (~prev, ~map, ~discard, ~reuse, ~read) => {
-    let prev_tbl = Stdlib.Hashtbl.create(List.length(prev) + 1);
-    List.iter(prev, ~f=((k, e)) => Stdlib.Hashtbl.replace(prev_tbl, k, e));
+    let cursor = ref(prev);
+    let tbl = ref(None);
     let gone = ref([]);
     let come = ref([]);
     let entries =
       map((k, (key, ps)) => {
-        let p = Stdlib.Hashtbl.find_opt(prev_tbl, key);
-        Stdlib.Hashtbl.remove(prev_tbl, key);
+        let p =
+          switch (tbl^) {
+          | Some(prev_tbl) =>
+            let found = Stdlib.Hashtbl.find_opt(prev_tbl, key);
+            Stdlib.Hashtbl.remove(prev_tbl, key);
+            found;
+          | None =>
+            switch (cursor^) {
+            | [(pk, pe), ...tl] when Id.equal(pk, key) =>
+              cursor := tl;
+              Some(pe);
+            | rest =>
+              let prev_tbl = Stdlib.Hashtbl.create(List.length(rest) + 1);
+              List.iter(rest, ~f=((pk, pe)) =>
+                Stdlib.Hashtbl.replace(prev_tbl, pk, pe)
+              );
+              cursor := [];
+              tbl := Some(prev_tbl);
+              let found = Stdlib.Hashtbl.find_opt(prev_tbl, key);
+              Stdlib.Hashtbl.remove(prev_tbl, key);
+              found;
+            }
+          };
         switch (p) {
         | Some(e) when reuse(k, key, e, ps) => (key, e)
         | Some(_)
@@ -3731,7 +3867,14 @@ module Incr = {
         };
       });
     let vanished =
-      Stdlib.Hashtbl.fold((_, e, gone) => discard(e) @ gone, prev_tbl, []);
+      switch (tbl^) {
+      | Some(prev_tbl) =>
+        Stdlib.Hashtbl.fold((_, e, gone) => discard(e) @ gone, prev_tbl, [])
+      | None =>
+        List.fold_left(cursor^, ~init=[], ~f=(gone, (_, e)) =>
+          discard(e) @ gone
+        )
+      };
     (
       entries,
       {
@@ -3913,18 +4056,29 @@ module Incr = {
       };
     changes(
       ~prev,
-      ~map=f => map_items(~skel, lv, ~f, ItemSpans.keyed(lv)),
+      ~map=f => map_items(~skel, lv, ~f),
       ~discard=subtree,
       ~reuse=
-        (k, key, e, ps) =>
+        (k, key, e, (lo, hi)) =>
           (!member || Bool.equal(k == 0, was_first(key)))
-          && same_item(e.f_pieces, ps)
+          && same_slice(lv.pieces, lo, hi, e.f_pieces)
           && (
             Id.Map.is_empty(masks)
-            || !List.exists(Segment.ids(ps), ~f=id => Id.Map.mem(masks, id))
+            || !
+                 List.exists(Segment.ids(e.f_pieces), ~f=id =>
+                   Id.Map.mem(masks, id)
+                 )
           ),
       ~read=
-        (k, p, ps) => parse_item_full(~member, ~masks, ~prev=p, lv, k, ps),
+        (k, p, (lo, hi)) =>
+          parse_item_full(
+            ~member,
+            ~masks,
+            ~prev=p,
+            lv,
+            k,
+            slice_pieces(lv.pieces, lo, hi),
+          ),
     );
   }
 
@@ -4154,12 +4308,32 @@ module Incr = {
     let member = Sort.equal(root, Sort.Mod);
     let skel = reskel(~sort=root, ~prev=prev_skel, seg);
     let (entries, d) = parse_level(~skel, ~member, ~masks, ~prev, lv);
-    /* When one definition owns most of a map, add the other bindings
-       to its tree. On the next edit the two trees still share most of
-       their branches. The difference skips those and keeps just the
-       other bindings. Values play no role in removal. */
-    let drop = (m, keys) =>
-      if (Id.Map.length(keys) * 2 > Id.Map.length(m)) {
+    /* Combine incoming bindings first so keys overwritten by `come`
+       (e.g. a rebuilt enclosing frame) are not removed from `m` only to
+       be re-inserted immediately. When one definition owns most of a map,
+       keep the symmetric-diff tree-sharing fast path. */
+    let add = (m, kvs) =>
+      Id.Map.merge_skewed(m, kvs, ~combine=(~key as _, _, data) => data);
+    let (come_map, come_td, come_proj) =
+      List.fold_left(
+        ~f=
+          ((m_map, m_td, m_proj), e) => {
+            terms_added := terms_added^ + Id.Map.length(e.f_map);
+            (
+              add(m_map, e.f_map),
+              add(m_td, e.f_td),
+              add(m_proj, e.f_proj),
+            );
+          },
+        ~init=(Id.Map.empty, Id.Map.empty, Id.Map.empty),
+        /* Entries precede their descendants in the delta. Install the
+           frame last so grafted terms replace the stand-ins under a fun. */
+        List.rev(d.come),
+      );
+    let drop_except = (m, keys, come) =>
+      if (Id.Map.is_empty(keys) || Id.Map.is_empty(m)) {
+        m;
+      } else if (Id.Map.length(keys) * 2 > Id.Map.length(m)) {
         Id.Map.fold_symmetric_diff(
           m,
           keys,
@@ -4173,41 +4347,46 @@ module Incr = {
               | `Unequal(_) => rest
               },
         );
-      } else {
+      } else if (Id.Map.is_empty(come)) {
         Id.Map.fold(keys, ~init=m, ~f=(~key as id, ~data as _, m) =>
           Id.Map.remove(m, id)
         );
+      } else if (Id.Map.length(keys) * 4 < Id.Map.length(come)) {
+        Id.Map.fold(keys, ~init=m, ~f=(~key as id, ~data as _, m) =>
+          Id.Map.mem(come, id) ? m : Id.Map.remove(m, id)
+        );
+      } else {
+        Id.Map.fold_symmetric_diff(
+          keys,
+          come,
+          ~data_equal=(_, _) => true,
+          ~init=m,
+          ~f=
+            (m, (key, diff)) =>
+              switch (diff) {
+              | `Left(_) => Id.Map.remove(m, key)
+              | `Right(_)
+              | `Unequal(_) => m
+              },
+        );
       };
-    let add = (m, kvs) =>
-      Id.Map.merge_skewed(m, kvs, ~combine=(~key as _, _, data) => data);
     let (m_map, m_td, m_proj) =
       List.fold_left(
         ~f=
           ((m_map, m_td, m_proj), e) =>
             (
-              drop(m_map, e.f_map),
-              drop(m_td, e.f_td),
-              drop(m_proj, e.f_proj),
+              drop_except(m_map, e.f_map, come_map),
+              drop_except(m_td, e.f_td, come_td),
+              drop_except(m_proj, e.f_proj, come_proj),
             ),
         ~init=(m_map0, m_td0, m_proj0),
         d.gone,
       );
-    let (m_map, m_td, m_proj) =
-      List.fold_left(
-        ~f=
-          ((m_map, m_td, m_proj), e) => {
-            terms_added := terms_added^ + Id.Map.length(e.f_map);
-            (
-              add(m_map, e.f_map),
-              add(m_td, e.f_td),
-              add(m_proj, e.f_proj),
-            );
-          },
-        ~init=(m_map, m_td, m_proj),
-        /* Entries precede their descendants in the delta. Install the
-           frame last so grafted terms replace the stand-ins under a fun. */
-        List.rev(d.come),
-      );
+    let (m_map, m_td, m_proj) = (
+      add(m_map, come_map),
+      add(m_td, come_td),
+      add(m_proj, come_proj),
+    );
     let next = {
       root,
       entries,
