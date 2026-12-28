@@ -160,7 +160,11 @@ module Page = {
 
   /* How far the page has scrolled at the first paint after the render. */
   let scrolled_by =
-      (~short=false, { probe, own_cell, grown, anchored, connected }: t)
+      (
+        ~short=false,
+        ~twice=false,
+        { probe, own_cell, grown, anchored, connected }: t,
+      )
       : float => {
     let page = Js.Unsafe.fun_call(make, [||]);
     if (short) {
@@ -174,7 +178,7 @@ module Page = {
     /* a fresh editor, so that nothing carries over from another case */
     let editor_key = Id.to_string(Id.mk());
     /* a drawer on the row above the caret's */
-    let zipper = parse(program) |> caret_on(1);
+    let zipper = parse(twice ? "x+\ny" : program) |> caret_on(1);
     let drawer = rows =>
       Id.Map.singleton(
         tiles(Zipper.unselect_and_zip(zipper)) |> List.hd_exn |> snd,
@@ -219,6 +223,9 @@ module Page = {
       ],
       () => {
         render(drawer(10), ());
+        if (twice) {
+          render(drawer(11), ());
+        };
         let after_render = render(drawer(10 + grown));
         let px = float_of_int(grown) *. row_height;
         own_cell ? set("probe", 100. +. px) : set("cell", 700. +. px);
@@ -239,6 +246,24 @@ module Page = {
     );
   };
 };
+
+/* Two renders before the next layout must keep the caret at its last painted position. */
+let twice_before_layout = () =>
+  check(
+    float(0.),
+    "compensate for both rows",
+    2. *. Page.row_height,
+    Page.scrolled_by(
+      ~twice=true,
+      {
+        probe: false,
+        own_cell: true,
+        grown: 2,
+        anchored: 0.,
+        connected: true,
+      },
+    ),
+  );
 
 let tests = (
   "RefractorShift",
@@ -264,6 +289,7 @@ let tests = (
         )
       )
     ),
+    test_case("two renders before one layout", `Quick, twice_before_layout),
     test_case("a drawer opening above the locus counts its rows", `Quick, () =>
       check(int, "delta", 3, delta(~locus_row=3, [], [("a", 3)]))
     ),
