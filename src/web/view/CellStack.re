@@ -602,13 +602,19 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
    surviving pieces of the open panes and anything the edit added.
    History follows survivors only: ids of temporarily absent items
    already stay in s.ids, and a restored row may have been closed. */
-let follow = (~before=?, s, after: Editor.t) =>
+let follow = (~before=?, ~rows=false, s, after: Editor.t) =>
   if (List.is_empty(s.panes)) {
     s;
   } else {
     let shown =
-      List.concat_map(s.panes, ~f=((_, p)) =>
-        Segment.ids(p.editor.syntax.segment)
+      List.concat_map(
+        s.panes,
+        ~f=((_, p)) => {
+          /* A move reuses the gap at a place, even when its first
+             space is now in front of a closed row. */
+          let seg = p.editor.syntax.segment;
+          Segment.ids(rows ? List.drop_while(seg, ~f=Piece.is_space) : seg);
+        },
       )
       |> Id.Set.of_list;
     let old = Option.map(before, ~f=seg => Id.Set.of_list(Segment.ids(seg)));
@@ -629,6 +635,14 @@ let follow = (~before=?, s, after: Editor.t) =>
       ids: s.ids @ added,
     };
   };
+
+/* Undo, an outline command and an assistant edit can all separate a
+   continuation from an unfinished binding. Keep the old view of the
+   surviving pieces. Only typing in a pane also opens inserted pieces. */
+let keep_view = (~rows=false, s, whole) => {
+  let whole = keep_zoom(s, whole);
+  (follow(~rows, s, whole.editor.editor), whole);
+};
 
 let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   let result = dispatch(~settings, action, s, whole);
