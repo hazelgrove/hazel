@@ -2270,9 +2270,9 @@ let roundtrip_projector_tests = (
    (explicit-hole tiles print back as grout — audit class A4, hole
    flavor not yet in terms). */
 let arb_segment_fixpoint =
-  QCheck.Test.make(
-    ~name="ExpToSegment: PreserveExact segment fixpoint on generated exps",
+  QuickAndSlow.law(
     ~count=50,
+    "ExpToSegment: PreserveExact segment fixpoint on generated exps",
     QCheck_Util.arb_exp(~minimal_idents=true, 5),
     exp => {
       let text =
@@ -2335,10 +2335,9 @@ let perturb_spaces = (seed: int, text: string): string => {
 };
 
 let arb_perturbed_fixpoint =
-  QCheck.Test.make(
-    ~name=
-      "ExpToSegment: secondary-perturbed segment fixpoint on generated exps",
+  QuickAndSlow.law(
     ~count=50,
+    "ExpToSegment: secondary-perturbed segment fixpoint on generated exps",
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 5),
       QCheck.nat_small,
@@ -2371,10 +2370,7 @@ let arb_perturbed_fixpoint =
 
 let property_tests = (
   "Round-Trip: Property",
-  [
-    QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_segment_fixpoint),
-    QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_perturbed_fixpoint),
-  ],
+  arb_segment_fixpoint @ arb_perturbed_fixpoint,
 );
 
 /* pad_ids: padding/replacement ids must be derived, not minted —
@@ -3327,42 +3323,40 @@ let float_text_tests = (
         check(string, "the same float", "0.00", printed(0.0, "0.00"));
       },
     ),
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name="a float in an expression prints as text that evaluates to it",
-        ~count=1000,
-        QCheck.make(
-          ~print=
-            (((name, context), f, g)) =>
-              Printf.sprintf(
-                "%s, f = %h, g = %h: %s",
-                name,
-                f,
-                g,
-                as_result(fst(context(f, g))),
-              ),
-          QCheck.Gen.(
-            triple(oneof_list(float_contexts), gen_float, gen_float)
-          ),
-        ),
-        (((_, context), f, g)) => {
-          let (term, float) = context(f, g);
-          /* the equality of float atoms is `FloatUtil.same` */
-          let is_it = term =>
-            Exp.fast_equal(
-              value_of(term),
-              IdTagged.FreshGrammar.Exp.float(float),
-            );
-          is_it(term)
-          && (
-            switch (Parser.to_term(as_result(term), ~root=Exp)) {
-            | Some(read) => is_it(read)
-            | None => false
-            }
-          );
-        },
-      ),
-    ),
+    ...QuickAndSlow.law(
+         ~count=1000,
+         "a float in an expression prints as text that evaluates to it",
+         QCheck.make(
+           ~print=
+             (((name, context), f, g)) =>
+               Printf.sprintf(
+                 "%s, f = %h, g = %h: %s",
+                 name,
+                 f,
+                 g,
+                 as_result(fst(context(f, g))),
+               ),
+           QCheck.Gen.(
+             triple(oneof_list(float_contexts), gen_float, gen_float)
+           ),
+         ),
+         (((_, context), f, g)) => {
+           let (term, float) = context(f, g);
+           /* the equality of float atoms is `FloatUtil.same` */
+           let is_it = term =>
+             Exp.fast_equal(
+               value_of(term),
+               IdTagged.FreshGrammar.Exp.float(float),
+             );
+           is_it(term)
+           && (
+             switch (Parser.to_term(as_result(term), ~root=Exp)) {
+             | Some(read) => is_it(read)
+             | None => false
+             }
+           );
+         },
+       ),
   ],
 );
 
