@@ -1114,47 +1114,174 @@ let unique_after_history =
     },
   );
 
+/* A replay with a live cache cannot test what History actually saves. */
+module Definitions = {
+  let editor = (m: History.Model.t) => Page.Update.get_editor(m.current);
+  let verified = (from, m: History.Model.t) => {
+    let e = editor(m);
+    Test_TypesByDefinition.check_editor(
+      ~settings=m.current.globals.settings.core,
+      ~root=e.editor.root,
+      ~previous=editor(from).statics,
+      e.editor.state.zipper,
+      e.statics,
+    );
+    m;
+  };
+  let input_text = m => CorpusUtil.text_of(source_of(m));
+  let edit = (~step, m, key) => {
+    let next = step(m, key);
+    IncrementalCheck.require(
+      "a new check after an edit",
+      Option.is_some(editor(next).statics.definitions),
+    );
+    /* Deleting e from true may immediately offer it as a completion.
+       Compare what the checker reads, even when the display is unchanged. */
+    IncrementalCheck.require(
+      "the edit changed the source",
+      !String.equal(input_text(m), input_text(next)),
+    );
+    verified(m, next);
+  };
+
+  /* The snapshot, before any new calculation, must retain precisely
+     the old answers and no walk. */
+  let snapshot = (~expected, m, key) => {
+    let next = apply(m, key);
+    let st = editor(next).statics;
+    IncrementalCheck.require(
+      "a restored page has no walk",
+      Option.is_none(st.definitions),
+    );
+    IncrementalCheck.require(
+      "the answers are restored by identity",
+      phys_equal(st.info_map, editor(expected).statics.info_map),
+    );
+    next;
+  };
+
+  /* A forced calculation after navigation can already build a new
+     walk. Both before and after calculation, judge the restored ids,
+     probes, types and warnings against the restored program. */
+  let branch = (~step, ~navigate, first, second) => {
+    let restore = (expected, m, key) => {
+      let next = navigate(~expected, m, key);
+      IncrementalCheck.require(
+        "the original text and its ids were restored",
+        IncrementalCheck.same(source_of(next), source_of(expected)),
+      );
+      verified(m, next);
+    };
+    let back = restore(first, second, undo);
+    let again = restore(second, back, redo);
+    let back = restore(first, again, undo);
+    let fork = edit(~step, back, insert("3"));
+    IncrementalCheck.require(
+      "editing drops the old redo",
+      redo_len(fork) == 0,
+    );
+    IncrementalCheck.require(
+      "the fork differs from the discarded future",
+      !String.equal(input_text(second), input_text(fork)),
+    );
+    fork;
+  };
+
+  let digits = () =>
+    with_stub_worker((~step, ~reply as _) => {
+      let first = edit(~step, mk_model(), insert("1"));
+      let fork =
+        branch(
+          ~step,
+          ~navigate=snapshot,
+          first,
+          edit(~step, first, insert("2")),
+        );
+      check(string, "fork from 1", "13", text_of(fork));
+    });
+
+  let deletes = QuickAndSlow.aim("Delete");
+  let backspaces = QuickAndSlow.aim("Backspace");
+  /* Delete or Backspace at the last operand, undo, redo and fork. */
+  let history = (~after, (right, text)) => {
+    with_stub_worker((~step, ~reply as _) => {
+      let first =
+        edit(~step, mk_model(), Globals(ActiveEditor(Paste(text))));
+      let left: Page.Update.t =
+        Globals(ActiveEditor(Move(Local(Left, ByChar))));
+      let at = right ? verified(first, step(first, left)) : first;
+      let second = edit(~step, at, delete(right ? Right : Left));
+      after(second);
+      ignore(
+        branch(
+          ~step,
+          ~navigate=(~expected as _, m, key) => step(m, key),
+          at,
+          second,
+        ),
+      );
+    });
+    QuickAndSlow.reach(right ? deletes : backspaces);
+    true;
+  };
+};
+
+/* Give every program a final operand whose last character can be
+   removed from either side, independently of the code under test. */
+let history_program = {
+  module L = Test_LabeledLiteral;
+  module M = Test_UnusedWarnings.Mentions;
+  open QCheck.Gen;
+  let body =
+    oneof([
+      map(EditorWork.let_chain, int_range(2, 8)),
+      map(L.print, L.literal),
+      map((m: M.program) => m.text, M.program),
+    ]);
+  map2(
+    (text, last) => "let v = (" ++ text ++ ") in " ++ last,
+    body,
+    oneof_list(["10", "1", "true", "v"]),
+  );
+};
+
+let type_history = (
+  "TypesByDefinition.History",
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=60,
+    ~aims=[Definitions.deletes, Definitions.backspaces],
+    ~slow_cases=QCheck.(pair(bool, make(~print=s => s, history_program))),
+    "fresh checking agrees through deletion, undo, redo and a new branch",
+    QCheck.(pair(bool, always(EditorWork.let_chain(2)))),
+    Definitions.history(~after=ignore),
+  )
+  @ [
+    test_case("deleting the end of true", `Quick, () =>
+      ignore(
+        Definitions.history(
+          ~after=
+            m =>
+              check(
+                string,
+                "checked source",
+                "tru",
+                Definitions.input_text(m),
+              ),
+          (false, "true"),
+        ),
+      )
+    ),
+  ],
+);
+
 let tests = (
   "Undo",
   [
     test_case(
       "undo and redo keep the answers but release the definition walk",
       `Quick,
-      () => {
-        let statics = (m: History.Model.t) =>
-          Page.Update.get_editor(m.current).statics;
-        let edit = (m, s) => {
-          CodeWithStatics.StaticsDebounce.force_on_next := true;
-          calculate_with_scheduled(~is_edited=true, apply(m, insert(s)));
-        };
-        let restored = (original, m) => {
-          let st = statics(m);
-          check(
-            bool,
-            "live walk",
-            true,
-            Option.is_some(statics(original).definitions),
-          );
-          check(bool, "released walk", true, Option.is_none(st.definitions));
-          check(
-            bool,
-            "kept answers",
-            true,
-            phys_equal(st.info_map, statics(original).info_map),
-          );
-        };
-        let first = edit(mk_model(), "1");
-        let second = edit(first, "2");
-        let back = apply(second, undo);
-        restored(first, back);
-        restored(second, apply(back, redo));
-        check(
-          bool,
-          "new walk",
-          true,
-          Option.is_some(statics(edit(back, "3")).definitions),
-        );
-      },
+      Definitions.digits,
     ),
     test_case(
       "undo keeps a deleted tile's id out of the next hole",
