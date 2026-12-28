@@ -2366,54 +2366,9 @@ let go_impl =
 
 /* An entry holds a program and its parse, and every edit makes a new program,
    so only a few large ones are kept. Many small ones are asked for at once:
-   the code blocks of a lesson at every draw, an exercise's cells at every key.
-   The three tables of parses are made here, so all obey the same bounds.
-   [is_large] is asked of a new entry's key and value, never on a hit.
-   [hash], as cheap as the default and equal for equal keys, is for keys of
-   which the default sees too little. */
-let memo_by_size =
-    (
-      ~hash: 'a => int=Stdlib.Hashtbl.hash,
-      ~is_large: ('a, 'b) => bool,
-      f: 'a => 'b,
-    )
-    : ('a => 'b) => {
-  open Core.Hash_queue;
-  /* Far more buckets than entries, so that unrelated programs practically
-     never share one (with 16, the default, every 16th pair does, as ids are
-     random). A bucket is a search tree, and each key passed on the way to the
-     one looked up is compared with it. That is long between two versions
-     of a program, and they do share a bucket of the tables of segments: the
-     default hash reads just the first few ids. Of two versions alone in a
-     bucket the later is the root; an unrelated program, or a third version,
-     can put an old one before it. */
-  let table = () =>
-    create(
-      ~size=16384,
-      {
-        ...Core.Hashtbl.Hashable.poly,
-        hash,
-      },
-    );
-  let (small, large) = (table(), table());
-  key =>
-    switch (lookup_and_move_to_back(small, key)) {
-    | Some(value) => value
-    | None =>
-      switch (lookup_and_move_to_back(large, key)) {
-      | Some(value) => value
-      | None =>
-        let value = f(key);
-        let (table, bound) =
-          is_large(key, value) ? (large, 8) : (small, 64);
-        if (length(table) >= bound) {
-          ignore(dequeue_front(table));
-        };
-        ignore(enqueue_back(table, key, value));
-        value;
-      }
-    };
-};
+   the code blocks of a lesson at every draw, an exercise's cells at every key. */
+let memo_by_size = (~hash=?, ~is_large, f) =>
+  BoundedMemo.by_size(~hash?, ~small=64, ~large=8, ~is_large, f);
 
 let is_large_seg = Segment.has_more_pieces(~than=1000);
 
