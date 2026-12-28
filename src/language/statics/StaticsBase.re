@@ -1424,12 +1424,12 @@ let add_cast =
   phys_equal(after, before) ? casts : [after, ...casts];
 };
 
-/* `fix (p : whole) -> def`, for a recursive `let` and for a `fix`. The names in
-   p are what a `let` of p gives them where the fixpoint is what it binds: their
-   types are those that p writes, and `whole` is only the type of the whole. */
+/* `fix (p : whole) -> def`, for a recursive `let` and for a `fix`. The names get
+   the types that p writes, as in a `let` of p that binds the fixpoint, and the
+   whole is of type `whole`. */
 let fixpoint =
     (ctx: Ctx.t, ~whole: Typ.t, p: Pat.t, def: Exp.t, def_ty: Typ.t, env)
-    : (Pat.t, Exp.term) => {
+    : Exp.term => {
   let p =
     switch (Pat.unwrap(p)) {
     | (Asc(inner, written), rewrap) when is_same_typ(ctx, written, whole) =>
@@ -1438,183 +1438,8 @@ let fixpoint =
       Typ.is_syn_switch(whole) && !has_written_type(p)
         ? p : ascribe_pat(ctx, without_idle_types(ctx, whole, p), whole)
     };
-  (p, FixF(p, ascribe(ctx, Some(whole), def, def_ty), env));
+  FixF(p, ascribe(ctx, Some(whole), def, def_ty), env);
 };
-
-/* Whether a tuple with entries is in a normalized type */
-let has_tuple = (ty: Typ.t): bool => {
-  let found = ref(false);
-  let _ =
-    Typ.map_term(
-      ~f_typ=
-        (continue, ty: Typ.t) => {
-          switch (ty.term) {
-          | Prod([_, ..._]) => found := true
-          /* only a tuple is looked for */
-          | _ => ()
-          };
-          continue(ty);
-        },
-      ty,
-    );
-  found^;
-};
-
-/* Whether a value whose entries are of `tys` keeps them where they are, each by
-   itself, as one of the type or the pattern that makes these claims */
-let keeps_places =
-    (tys: list(TupleEntry.t(Typ.t)), claims: list(TupleEntry.claim)): bool =>
-  List.length(tys) == List.length(claims)
-  && List.for_all2_exn(tys, claims, ~f=(ty, claim) =>
-       switch (Typ.label_claim(ty), claim) {
-       | (_, TupleEntry.Open) => true
-       /* It may have any label. */
-       | (Open, Closed | Written(_)) => false
-       | ((Closed | Written(_)) as value, Closed | Written(_)) =>
-         switch (TupleEntry.line_up(value, claim)) {
-         | Agree(_) => true
-         | Differ
-         | NotKnownYet(_) => false
-         }
-       }
-     );
-
-/* What a cast from `value` to `ty` can say without reordering or regrouping a
-   tuple, and what is known of the value then. The cast is to `ty`, with `?` for
-   each tuple in it that is not in `value` too, with its entries in the same
-   places. What it says of anything else, as of a function, stays. The entries
-   of the value that a cast to all of `ty` could move are no longer known.
-
-   `ty` is normalized, and gone through as it is: the unrollings of a recursive
-   type have no end. */
-let rec cast_in_place =
-        (ctx: Ctx.t, ~value: Typ.t, ty: Typ.t): (Typ.t, Typ.t) => {
-  let unknown = Unknown(Internal) |> Typ.temp;
-  let go = (~value, ty) => fst(cast_in_place(ctx, ~value, ty));
-  if (is_same_typ(ctx, ty, value) || !has_tuple(ty)) {
-    (ty, value);
-  } else {
-    switch (Typ.strip_wrappers(ty).term, MatchedTyp.head(ctx, value).term) {
-    | (Prod(tys), Prod(values))
-        when keeps_places(values, List.map(tys, ~f=Typ.label_claim)) =>
-      let (tys, values) =
-        List.map2_exn(
-          tys,
-          values,
-          ~f=(entry, value) => {
-            let (ty, known) =
-              cast_in_place(
-                ctx,
-                ~value=TupleEntry.value(value),
-                TupleEntry.value(entry),
-              );
-            (
-              Typ.map_entry(_ => ty, entry),
-              Typ.map_entry(_ => known, value),
-            );
-          },
-        )
-        |> List.unzip;
-      (Prod(tys) |> Typ.temp, Prod(values) |> Typ.temp);
-    | (Prod(_), _) => (unknown, unknown)
-    | (Arrow(arg, result), known) =>
-      let (known_arg, known_result) =
-        switch (known) {
-        | Arrow(arg, result) => (arg, result)
-        /* Nothing is known of what it takes and gives. */
-        | _ => (unknown, unknown)
-        };
-      (
-        Arrow(go(~value=known_arg, arg), go(~value=known_result, result))
-        |> Typ.temp,
-        value,
-      );
-    | (List(elem), known) =>
-      let known_elem =
-        switch (known) {
-        | List(elem) => elem
-        /* Nothing is known of its elements. */
-        | _ => unknown
-        };
-      (List(go(~value=known_elem, elem)) |> Typ.temp, value);
-    /* A tuple that is anywhere else in a type is not looked for in `value`. */
-    | _ => (unknown, value)
-    };
-  };
-};
-
-/* The types that `p` casts a value of type `value` to, on its way to the names,
-   one after the other, as cast_in_place says. A tuple's entries take each step
-   together, and one that has no more types stays at its last. Where a name's
-   entry is not known, its types are left out. */
-let rec casts_of = (ctx: Ctx.t, ~value: Typ.t, p: Pat.t): list(Typ.t) =>
-  switch (p.term) {
-  | Asc(p, written) =>
-    let normalized = Typ.normalize(ctx, written);
-    let (ty, value) = cast_in_place(ctx, ~value, normalized);
-    /* as it is written, if it can be */
-    let ty = phys_equal(ty, normalized) ? written : ty;
-    let within = casts_of(ctx, ~value, p);
-    Typ.is_unknown(ty) ? within : [ty, ...within];
-  | Parens(p)
-  | Projector(_, p) => casts_of(ctx, ~value, p)
-  | Tuple(ps) =>
-    switch (MatchedTyp.head(ctx, value).term) {
-    | Prod(values)
-        when keeps_places(values, List.map(ps, ~f=TupleEntry.term_claim)) =>
-      let steps =
-        List.map2_exn(values, ps, ~f=(value, p) =>
-          Typ.is_open_entry(value)
-            ? []
-            : casts_of(
-                ctx,
-                ~value=TupleEntry.value(value),
-                TupleEntry.value(p),
-              )
-        );
-      let most =
-        List.fold(steps, ~init=0, ~f=(n, tys) => max(n, List.length(tys)));
-      List.init(most, ~f=i =>
-        Prod(
-          List.map2_exn(values, steps, ~f=(value, tys) =>
-            Typ.map_entry(
-              _ =>
-                List.nth(tys, min(i, List.length(tys) - 1))
-                |> Option.value(~default=Unknown(Internal) |> Typ.temp),
-              value,
-            )
-          ),
-        )
-        |> Typ.temp
-      );
-    /* It does not match, or it is not known which entry is whose. */
-    | _ => []
-    }
-  /* A type on a part of anything else is not one of the whole's. */
-  | _ => []
-  };
-
-/* The casts around a `fix`, for what is outside of it. The names in it have the
-   types that its binder `p`, from `fixpoint`, writes, and a function must not
-   give anything else to whoever calls it from outside. So the value goes through
-   these types, and back to that of the whole. But the binder says only where
-   the names find their entries: whoever looks at the whole sees them as its body,
-   of type `def_ty`, has them, so no cast here moves one. */
-let casts_around_fix =
-    (ctx: Ctx.t, p: Pat.t, ~def_ty: Typ.t, fix: Exp.t): list(Exp.t) =>
-  switch (p.term) {
-  | Asc(p, whole) =>
-    switch (casts_of(ctx, ~value=fixed_typ(ctx, whole, def_ty), p)) {
-    | [] => []
-    | tys =>
-      List.fold(tys @ [whole], ~init=([], whole), ~f=((casts, from), ty) =>
-        (add_cast(cast_unless_equal(ctx, ty, _, from), fix, casts), ty)
-      )
-      |> fst
-    }
-  /* It has no types. */
-  | _ => []
-  };
 
 /* Whether an ascription with id `id`, of a term with id `inner`, was inserted
    by elaboration. */

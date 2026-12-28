@@ -118,8 +118,7 @@ let fixpoint:
     Typ.t,
     option(Environment.t(Exp.t))
   ) =>
-  (Pat.t, Exp.term);
-let casts_around_fix: (Ctx.t, Pat.t, ~def_ty: Typ.t, Exp.t) => list(Exp.t);
+  Exp.term;
 let settled_elem_typ: (Ctx.t, Typ.t) => option(Typ.t);
 let carried_elem_typ: (Ctx.t, Typ.t, list(Typ.t)) => option(Typ.t);
 let without_inserted_casts: Pat.t => Pat.t;

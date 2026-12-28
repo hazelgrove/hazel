@@ -3226,7 +3226,7 @@ and uexp_to_info_map_core =
             let fun_id = Exp.rep_id(def_elab);
             let def_elab =
               IdTagged.fresh_deterministic(fun_id, def_elab.term);
-            let (_, fixf) =
+            let fixf =
               fixpoint(
                 ctx,
                 ~whole=binder_typ(ctx, m, ty_p_ana, p_elab),
@@ -3389,11 +3389,10 @@ and uexp_to_info_map_core =
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
-      let (p_fix, fixf) =
+      let fixf =
         fixpoint(ctx, ~whole=body_ana, p_elab, e_elab, e'.elab_syn_ty, env);
       add(
         ~elab_term=fixf |> rewrap,
-        ~casts=casts_around_fix(ctx, p_fix, ~def_ty=e'.elab_syn_ty),
         ~elab_syn_ty=body_ana,
         ~syn_ty=p'.syn_ty,
         ~mark_mismatch=false,

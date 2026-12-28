@@ -10,9 +10,8 @@ type seen = {
   ty: Typ.t,
   errors: list(string),
   result: string,
-  /* the result without the casts that failed; none if it stops before it is one,
-     with a function in it */
-  value: option(string),
+  /* whether it stops before it is one, with a function in it */
+  stops: bool,
 };
 
 /* A binder of functions, their definition, with the names in it used or not,
@@ -88,8 +87,8 @@ let unused_fix_is_its_body = (see, { binder, unused, calls, _ }: case): bool => 
   );
 };
 
-/* What a program shows of a function or a tuple of them to whoever has it: what
-   each gives, taken by position and by each label. */
+/* What a function, or each of a tuple of them, gives, taken by position and by
+   label */
 let looks_at = (labels: list(string), value: string): list(string) =>
   switch (labels) {
   | []
@@ -109,18 +108,19 @@ let looks_at = (labels: list(string), value: string): list(string) =>
     ];
   };
 
-/* From outside, a `fix` whose body does not use its names looks as its body of the
-   type of the whole does, by position and by label: only that type says where the
-   entries are. The other types on the binder may only make a check fail. */
-let unused_fix_looks_as_its_body =
-    (see, { binder, whole, labels, unused, _ }: case): bool => {
-  let body = Printf.sprintf("(%s : %s)", unused, whole);
+/* The whole is of the outermost type on the binder: a `fix` whose body does not use
+   its names gives what its body of that type does, by position and by label. Where
+   neither gives a value, the casts on its functions may differ. */
+let whole_is_of_the_outer_type =
+    (see, { binder, whole, labels, unused, _ }: case): bool =>
   List.for_all2_exn(
     looks_at(labels, fix(binder, unused)),
-    looks_at(labels, body),
+    looks_at(labels, Printf.sprintf("(%s : %s)", unused, whole)),
     ~f=(of_fix, of_body) => {
       let (fixed, plain) = (see(of_fix), see(of_body));
-      Option.equal(String.equal, fixed.value, plain.value)
+      same_result(fixed, plain)
+      || fixed.stops
+      && plain.stops
       || QCheck.Test.fail_reportf(
            "`%s` gives %s, but\n`%s` gives %s",
            of_fix,
@@ -130,7 +130,6 @@ let unused_fix_looks_as_its_body =
          );
     },
   );
-};
 
 /* A recursive `let` whose names are never looked at is the `let` without them. */
 let idle_recursion_is_a_let =
@@ -201,23 +200,11 @@ let see = (src: string): seen => {
     );
     found^;
   };
-  let rec without_cast = (e: Exp.t): Exp.t =>
-    switch (e.term) {
-    | Asc(e, _) => without_cast(e)
-    /* no cast */
-    | _ => e
-    };
-  let value =
-    Exp.map_term(
-      ~f_exp=(continue, e) => continue(without_cast(e)),
-      result,
-    );
-  let text = Test_Statics_ElabTypes.text;
   {
     ty,
     errors,
-    result: has(Exp.Let) ? "waits" : text(result),
-    value: has(Exp.Fun) || has(Exp.Let) ? None : Some(text(value)),
+    result: has(Exp.Let) ? "waits" : Test_Statics_ElabTypes.text(result),
+    stops: has(Exp.Fun),
   };
 };
 
@@ -368,8 +355,8 @@ let tests = (
       unused_fix_is_its_body(see),
     ),
     law(
-      "a binder's types: a fix that does not use its names looks as its body",
-      unused_fix_looks_as_its_body(see),
+      "a binder's types: a fix is of the outermost",
+      whole_is_of_the_outer_type(see),
     ),
     law(
       "a binder's types: a let whose recursion is idle is one without",
