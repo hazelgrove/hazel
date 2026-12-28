@@ -771,6 +771,8 @@ module Transition = (EV: EV_MODE) => {
           _,
           switch (Pat.strip_wrappers(unpack).term) {
           | Var(v) => [(v, d)]
+          /* Only a variable is the whole itself. Whatever else a pattern is, a
+             `let` of it says what its names are, if it has any. */
           | _ =>
             List.map(Pat.bindings(unpack), ~f=(Binding.{ name: v, id: _ }) =>
               (v, let_(unpack, d, var(v)))

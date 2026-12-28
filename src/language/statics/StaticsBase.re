@@ -1382,7 +1382,8 @@ let rec without_idle_types = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): Pat.t => {
       ),
     )
     |> rewrap
-  /* A type on a part of anything else stays there. */
+  /* A type on a part of anything else stays there. It is always right to leave
+     one: its cast does nothing, and only costs time. */
   | _ => p
   };
 };
@@ -1434,6 +1435,8 @@ let fixpoint =
     switch (Pat.unwrap(p)) {
     | (Asc(inner, written), rewrap) when is_same_typ(ctx, written, whole) =>
       Asc(without_idle_types(ctx, written, inner), written) |> rewrap
+    /* Whatever else the pattern is, `whole` is not on it, so it is put there.
+       Only where there is no type at all is none needed. */
     | _ =>
       Typ.is_syn_switch(whole) && !has_written_type(p)
         ? p : ascribe_pat(ctx, without_idle_types(ctx, whole, p), whole)

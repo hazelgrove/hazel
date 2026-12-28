@@ -172,7 +172,15 @@ let see = (src: string): seen => {
           switch (info) {
           | InfoExp(_) => "an expression"
           /* a part of the binder */
-          | _ => term_string_of(info)
+          | InfoPat(_)
+          | InfoTyp(_)
+          | InfoTPat(_)
+          | InfoLabel(_)
+          | InfoMod(_)
+          | InfoSig(_)
+          | InfoMPat(_)
+          | InfoDrv(_)
+          | Secondary(_) => term_string_of(info)
           };
         [string_of_marks(info, marks) ++ " in " ++ on, ...errors];
       }
@@ -244,11 +252,7 @@ let case = (rs): case => {
     | [part] => part
     | _ => "(" ++ String.concat(~sep=", ", parts) ++ ")"
     };
-  let labeled = (label, part) =>
-    switch (label) {
-    | Unwritten => part
-    | label => print_label(label) ++ part
-    };
+  let labeled = (label, part) => print_label(label) ++ part;
   let whole = () =>
     switch (results) {
     | [result] => fn(result)
@@ -287,6 +291,7 @@ let case = (rs): case => {
         let base =
           switch (result) {
           | Bool => i == 1 ? "false" : "true"
+          /* Int: `results` are drawn from these two alone. */
           | _ => Int.to_string(i + 1)
           };
         labeled(
@@ -305,7 +310,9 @@ let case = (rs): case => {
         ~f=
           fun
           | Name(label) => label
-          | _ => "",
+          | Unwritten
+          | Explicit_none
+          | Label_hole => "",
       ),
     calling:
       define((name, base) =>
