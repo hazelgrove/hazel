@@ -1977,6 +1977,15 @@ let indent_after_gap = () => {
   edit(Destruct(Local(Right, ByChar)));
 };
 
+/* An in at the end of an unfinished member still supplies the
+   context for the next line, unless it starts a new member. */
+let trailing_in = () => {
+  let check = exact_preview(~root=Mod);
+  check("let:(a b in\ny=", "let?:(a) =b in\ny=?");
+  check("let x:(a b in\ny=1", "let x:(a) =b in\ny=1");
+  check("let x:(a b in\nlet y=1", "let x:(a) =b in?;\nlet y=1");
+};
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -2038,6 +2047,11 @@ let tests = (
       "a missing operator has no indentation",
       `Quick,
       indent_after_gap,
+    ),
+    test_case(
+      "a written in takes the following expression",
+      `Quick,
+      trailing_in,
     ),
   ],
 );

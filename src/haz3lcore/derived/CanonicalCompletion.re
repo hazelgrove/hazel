@@ -1251,6 +1251,28 @@ let member_semi = (~sort: Sort.t, after: Piece.t): Piece.t =>
     children: [],
   });
 
+/* does [seg] end in an `in` without its body? */
+let ends_open = (seg: Segment.t): bool =>
+  switch (
+    List.find(List.rev(seg), ~f=p =>
+      !Piece.is_secondary(p) && !Piece.is_grout(p)
+    )
+  ) {
+  | Some(p) => Segment.is_in_tile(p)
+  | None => false
+  };
+
+/* Where seal would leave an in without a semicolon, its body
+   must be read with it, whether the in is written or still owed. */
+let takes_in_body = (~next: follows, seg, incomplete) =>
+  !is_member_head(next.head)
+  && (
+    ends_open(seg)
+    || List.exists(incomplete, ~f=(t: Tile.t) =>
+         Tile.ends_with_in(t) && !Tile.has_end(Right, t)
+       )
+  );
+
 /* [seg] ended with its member's `;`, after its last content (before
    trailing trivia), unless a `;` ends it already, or an open `in` that
    [next] fills */
@@ -3218,17 +3240,6 @@ let opener_reach = (~sort, above: list(Segment.t), seg: Segment.t): int => {
   };
 };
 
-/* does [seg] end in an `in` without its body? */
-let ends_open = (seg: Segment.t): bool =>
-  switch (
-    List.find(List.rev(seg), ~f=p =>
-      !Piece.is_secondary(p) && !Piece.is_grout(p)
-    )
-  ) {
-  | Some(p) => Segment.is_in_tile(p)
-  | None => false
-  };
-
 /* An unfinished form can depend on the indentation and gaps in
    earlier links of a let chain. An open slot alone only needs the
    piece on its left and the next head. */
@@ -3437,8 +3448,6 @@ let units_of =
             && needs_completion
             && (
               switch (next) {
-              /* an `in` added at a member's end takes the next line as its
-                 body, unless that starts a member (seal) */
               | Some(next) =>
                 let open_tiles = Segment.incomplete_tiles(seg);
                 /* Only one tile closes in each part on a pass. While
@@ -3446,10 +3455,7 @@ let units_of =
                    the next unfinished member, even across the new ;. */
                 List.length(open_tiles) > 1
                 && damaged(us[j + 1])
-                || !is_member_head(next.head)
-                && List.exists(open_tiles, ~f=t =>
-                     Tile.ends_with_in(t) && !Tile.has_end(Right, t)
-                   );
+                || takes_in_body(~next, seg, open_tiles);
               | None => goes_on(us[j + 1])
               }
             )) {
