@@ -163,6 +163,60 @@ let projector_shows_what_the_inspector_shows =
   |> Test_CursorInspector.infos_in
   |> List.for_all(~f=readings_match);
 
+/* Compare against the message itself. After applying Flip the bodies
+   read alike, so the order of the binders is the only visible difference. */
+let compared_readings =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=30,
+    "the two readings keep the inspector's binder order",
+    QCheck.make(
+      ~print=Fn.id,
+      QCheck.Gen.map(
+        n => {
+          let vars = List.init(n + 2, ~f=i => "t" ++ Int.to_string(i));
+          let tuple = names => "(" ++ String.concat(names, ~sep=", ") ++ ")";
+          let args = tuple(vars);
+          let flipped = tuple(List.rev(vars));
+          Printf.sprintf(
+            "let f = (type Flip%s = %s in let g : Flip%s -> %s = ? in g) in let h : %s -> %s = f in h",
+            args,
+            flipped,
+            args,
+            args,
+            flipped,
+            args,
+          );
+        },
+        QCheck.Gen.int_bound(5),
+      ),
+    ),
+    code => {
+      let exp =
+        Test_ImplicitQuantificationDisplay.(
+          find_exp_info(code, ~f=is_var("f"))
+        );
+      let inspector =
+        Test_ImplicitQuantificationDisplay.inspect_exp(
+          ~show_implicit_quantifiers=false,
+          exp,
+        );
+      let inspected =
+        H.select(inspector, ~selector=".implicit-poly")
+        |> List.map(~f=Test_CursorInspector.text_content);
+      let projected =
+        List.map(["Self", "Expected"], ~f=model =>
+          snd(reading(InfoExp(exp), model))
+        );
+      List.equal(String.equal, inspected, projected)
+      || QCheck.Test.fail_reportf(
+           "inspector: %s, projector: %s",
+           String.concat(inspected, ~sep=" vs "),
+           String.concat(projected, ~sep=" vs "),
+         );
+    },
+  );
+
 let linked = (~hidden, code) =>
   test_case(
     code,
@@ -279,6 +333,7 @@ let tests = (
     linked(~hidden=true, "let f = fun (x : a) -> type a = Bool in x in f"),
     linked(~hidden=false, "let f = fun (x : a) -> x in f"),
   ]
+  @ compared_readings
   @ Test_ImplicitQuantificationLaws.law(
       ~quick=1,
       "projector_shows_what_the_inspector_shows",
