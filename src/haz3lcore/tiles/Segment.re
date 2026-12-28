@@ -1238,17 +1238,9 @@ and regrout_affix =
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let children =
-            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
-            );
-          let p =
-            List.equal(phys_equal, t.children, children)
-              ? p
-              : Piece.Tile({
-                  ...t,
-                  children,
-                });
+          let made =
+            Tile.map_children(regrout(Nib.Shape.(concave(), concave())), t);
+          let p = phys_equal(t, made) ? p : Piece.Tile(made);
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -2024,6 +2016,8 @@ let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => 
         | ([p, ...seg], _) when is_gap(p) => same_end(n + 1, seg, was)
         | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
           same_end(n + 1, seg, was)
+        /* Stopping early for any other piece only sends more of the
+           segment through the ordinary traversal, which handles every kind. */
         | _ => n
         };
       let n_same = same_end(0, List.rev(seg), List.rev(before));

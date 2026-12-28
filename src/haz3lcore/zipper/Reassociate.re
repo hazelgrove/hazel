@@ -194,16 +194,8 @@ let rec flatten_tiles_with_incomplete = (seg: Segment.t): Segment.t =>
         |> Aba.join(piece => [piece], Fn.id)
         |> List.concat
       | Piece.Tile(tile) as p => {
-          let children =
-            List.map(~f=flatten_tiles_with_incomplete, tile.children);
-          [
-            List.equal(phys_equal, tile.children, children)
-              ? p
-              : Piece.Tile({
-                  ...tile,
-                  children,
-                }),
-          ];
+          let made = Tile.map_children(flatten_tiles_with_incomplete, tile);
+          [phys_equal(tile, made) ? p : Piece.Tile(made)];
         }
       | piece => [piece],
     seg,
@@ -954,27 +946,30 @@ let join_touching =
   );
 };
 
+/* A token used only to ask about sorts never acquires an editor id. */
+let token_tile = (sort, token): Tile.t => {
+  let (form, sort) = Form.classify_label(sort, [token]);
+  {
+    id: Id.invalid,
+    form,
+    sort,
+    shards: [0],
+    children: [],
+  };
+};
+
 /* The place where `token` is read: after a type that it ends, that around it */
 let past_a_type =
     (place: Form.Expansion.place, token: Token.t): Form.Expansion.place => {
-  let ends_it = (~in_exp) => {
-    let (form, sort) = Form.classify_label(Typ, [token]);
-    Segment.ends_a_type(
-      ~in_exp,
-      {
-        id: Id.invalid,
-        form,
-        sort,
-        shards: [0],
-        children: [],
-      },
-    );
-  };
+  let ends_it = (~in_exp) =>
+    Segment.ends_a_type(~in_exp, token_tile(Typ, token));
   let local: Sort.t =
     switch (place.local, place.parent) {
-    | (Typ, Exp | Mod | Rul) when ends_it(~in_exp=true) => Exp
-    | (Typ, Pat) when ends_it(~in_exp=false) => Pat
-    | (local, _) => local
+    | (Typ, Exp | Mod | Rul) => ends_it(~in_exp=true) ? Exp : Typ
+    | (Typ, Pat) => ends_it(~in_exp=false) ? Pat : Typ
+    | (Typ, Typ | TPat | MPat | Sig | Label | Drv(_) | Any) => Typ
+    | (Exp | Mod | Rul | Pat | TPat | MPat | Sig | Label | Drv(_) | Any, _) =>
+      place.local
     };
   {
     ...place,
@@ -1324,18 +1319,11 @@ let keeps_the_place = (~root, ~is_typed: bool, z: t, token: Token.t): bool => {
   let local = Relatives.sort(~root, ~skip_labels=true, relatives);
   switch (Form.Expansion.typed(past_a_type(place, token), token)) {
   | (sort, [_], Right) =>
-    let (form, sort) = Form.classify_label(sort, [token]);
-    let t: Tile.t = {
-      id: Id.invalid,
-      form,
-      sort,
-      shards: [0],
-      children: [],
-    };
+    let t = token_tile(sort, token);
     (
       !is_owned(token)
       || is_typed
-      && Form.is_compound([token], sort)
+      && Form.is_compound([token], t.sort)
       && !
            List.exists(z.relatives.ancestors, ~f=((a, _)) =>
              List.mem(Form.label_of(a.form), token, ~equal=String.equal)

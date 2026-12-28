@@ -3720,13 +3720,10 @@ let every_operator_after_a_type =
     () => {
       let operators =
         List.filter_map(Form.forms, ~f=((_, { label, mold, _ }: Form.def)) =>
-          switch (label, mold.nibs) {
-          | (
-              [token],
-              ({ shape: Concave(_), _ }, { shape: Concave(_), _ }),
-            ) =>
-            Some(token)
-          | _ => None
+          switch (label) {
+          | [token] => Mold.is_infix_op(mold) ? Some(token) : None
+          | []
+          | [_, _, ..._] => None
           }
         )
         |> List.dedup_and_sort(~compare=String.compare);
