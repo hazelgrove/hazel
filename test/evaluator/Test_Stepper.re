@@ -1292,6 +1292,14 @@ m.two@<Int>(4)|},
               "case (if true then of_alfa_exp 2 end else of_alfa_exp 3 end) | $x => of_alfa_exp $x + 1 end end",
               "of_alfa_exp 2 + 1 end",
             ),
+            (
+              "{ let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end; let y = of_alfa_exp $x + 1 end }",
+              "{ let $x = of_alfa_exp 2 end; let y = of_alfa_exp 2 + 1 end }",
+            ),
+            (
+              "{ let n = 2; let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end; module M = { let y = of_alfa_exp $x + 1 end } }.M.y",
+              "of_alfa_exp 2 + 1 end",
+            ),
             /* What does not quote it can be bound before. */
             ("let $x = of_alfa_exp 2 end in 1 + 1", "2"),
           ],
@@ -1352,6 +1360,17 @@ m.two@<Int>(4)|},
         List.iter(
           [
             (Transition.LetBind("$x"), "let $x = 1 + 1 in 2", true),
+            (ModuleBind("$x"), "{ let $x = 1 + 1; let y = 2 }", true),
+            (
+              ModuleBind("$x"),
+              "{ let $x = 1 + 1; let y = of_alfa_exp $x end }",
+              false,
+            ),
+            (
+              ModuleBind("$x"),
+              "{ let $x = 1 + 1; let $x = of_alfa_exp 2 end; let y = of_alfa_exp $x end }",
+              true,
+            ),
             (LetBind("$x"), "let $x = 1 + 1 in of_alfa_exp $x end", false),
             (CaseApply, "case 1 + 1 | $x => 2 end", true),
             (CaseApply, "case 1 + 1 | $x => of_alfa_exp $x end end", false),

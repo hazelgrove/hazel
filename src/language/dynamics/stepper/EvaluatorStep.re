@@ -282,6 +282,20 @@ let binds_quoted = (d: DHExp.t): bool => {
     };
   switch (DHExp.term_of(d)) {
   | Let(p, _, body) => quotes(p, body)
+  | Module(items) =>
+    /* As in the module step, the pending binding scopes over the
+       remaining items. An earlier value is already substituted. */
+    Option.exists(snd(Mod.split_pending(items)), ~f=((item, rest)) =>
+      Option.exists(Mod.binder(item), ~f=p =>
+        quotes(
+          p,
+          {
+            ...d,
+            term: Module(rest),
+          },
+        )
+      )
+    )
   | Match(_, rules) =>
     List.exists(rules, ~f=((p, body)) => quotes(p, body))
   | Ap(_, f, _) => is_quoting_function(f)
