@@ -647,6 +647,25 @@ let tests = (
       "M",
       "type T = +N in module M = {} in (¦M : (a=Int))",
     ),
+    renames(
+      ~name="nested singletons preserve a capitalized variable",
+      "type T = +N in module ¦N = {} in let (a=(a=q)) = N in q",
+      "M",
+      "type T = +N in module ¦M = {} in let (a=(a=q)) = M in q",
+    ),
+    renames(
+      ~name=
+        "two inferred labels still select the older constructor required by T",
+      "type T = +¦N in type S = +N in (N : (a=(b=T)))",
+      "M",
+      "type T = +¦M in type S = +N in (M : (a=(b=T)))",
+    ),
+    renames(
+      ~name="a newer constructor does not own the inherited type T",
+      "type T = +N in type S = +¦N in (N : (a=(b=T)))",
+      "M",
+      "type T = +N in type S = +¦M in (N : (a=(b=T)))",
+    ),
   ]
   @ scoped_rename,
 );
