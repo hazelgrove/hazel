@@ -1210,10 +1210,43 @@ module Promise = {
       (~print: Language.Exp.t => Segment.t, printed: Segment.t): bool =>
     String.equal(print_g(printed), print_g(print(program_of(printed))));
 
+  /* A definition that waits for its `in` becomes an item where completion finds
+     that it stands in a module, as the `type` of `{ let x : a ; type t = b }`
+     does. So each is taken for an item here, on both sides. */
+  let rec as_items = (seg: Segment.t): Segment.t =>
+    List.map(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        let t = {
+          ...t,
+          children: List.map(t.children, ~f=as_items),
+        };
+        let waits = Tile.has_end(Left, t) && !Tile.has_end(Right, t);
+        switch (Form.Expansion.try_get(Mod, Tile.token(t, 0))) {
+        | Some((label, _)) when waits && Tile.is_definition_form(t) =>
+          let (form, sort) = Form.classify_label(Mod, label);
+          Piece.Tile({
+            ...t,
+            form,
+            sort,
+          });
+        | Some(_)
+        | None => Tile(t)
+        };
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => p
+      }
+    );
+
   /* An exact print is the text itself, and has the pieces that it had. */
   let exact_print_is_the_text = (seg: Segment.t, exact: Segment.t): bool =>
     String.equal(print_g(seg), print_g(exact))
-    && Segment.equiv_mod_grout(~mold_sorts=false, seg, exact);
+    && Segment.equiv_mod_grout(
+         ~mold_sorts=false,
+         as_items(seg),
+         as_items(exact),
+       );
 };
 
 /* What the laws below do not ask, and how often. Each is known to fail: see
@@ -1460,6 +1493,18 @@ let needed_parentheses =
     ],
   );
 
+let labels_in_a_signature =
+  Alcotest.test_case(
+    "a labeled entry among a signature's comes back from its term", `Quick, () =>
+    List.iter([":{s=ls[", ":{s=l x"], ~f=text =>
+      Alcotest.(check(option(string)))(
+        text,
+        None,
+        lost_in_walk(typed(text)),
+      )
+    )
+  );
+
 /* Programs whose prints broke a promise once. */
 let kept_promises =
   List.map(
@@ -1485,6 +1530,7 @@ let kept_promises =
       "? ? : ? f @< Int",
       "type t = ? { let x : a }",
       "{ let x = 1 y }",
+      "{ let x : (  ) ; type t = (  ) ; x }",
       /* What completes it adds no word. */
       "1 : (a > (rec",
     ],
@@ -1845,7 +1891,7 @@ let tests = [
   (
     "Round-Trip: Printed Programs",
     [stray_operators, ...needed_parentheses @ kept_promises]
-    @ known_to_fail
+    @ [labels_in_a_signature, ...known_to_fail]
     @ Unfinished.tests
     @ printed_programs
     @ unfinished_programs,

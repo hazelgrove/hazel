@@ -525,6 +525,19 @@ let still_open = (z: Zipper.t, cut) =>
     }
   };
 
+/* Whether the `)` just typed completed a `^^probe(...)` or a `^^fold(...)`. Its
+   invocation is gone then, and the whole program is read again (Settle.trigger):
+   what is on the two sides of a cut would join. */
+let expanded = (~before: Zipper.t, z: Zipper.t): bool =>
+  !phys_equal(before.refractors.manuals, z.refractors.manuals)
+  || (
+    switch (List.last(fst(z.relatives.siblings))) {
+    | Some(Projector(_)) => true
+    | Some(Tile(_) | Grout(_) | Secondary(_))
+    | None => false
+    }
+  );
+
 type read_error =
   | Budget_exceeded
   | Typing_failed;
@@ -555,8 +568,15 @@ let read =
       | None => Error(Typing_failed)
       | Some(next) =>
         /* Let the ordinary insertion decide which delimiter this is. If
-           it took in a cut, settle that key with its full contents. */
-        switch (List.split_while(cuts, ~f=c => !still_open(next, c))) {
+           it took in a cut, or the whole is read again, settle that key with
+           its full contents. */
+        let closed =
+          !loading
+          && String.equal(List.last_exn(keys), ")")
+          && expanded(~before=z, next)
+            ? (cuts, [])
+            : List.split_while(cuts, ~f=c => !still_open(next, c));
+        switch (closed) {
         | ([_, ..._] as closed, cuts) =>
           go(~last, settled, cuts, chars, put_back(z, closed), cs)
         | ([], _) =>
@@ -569,7 +589,7 @@ let read =
           | None => go(~last, settled, cuts, chars, next, rest)
           | Some((settled, cuts, z)) => go(~last, settled, cuts, 0, z, rest)
           };
-        }
+        };
       };
     };
   go(~last="", [], [], 0, z, keys_of(str));

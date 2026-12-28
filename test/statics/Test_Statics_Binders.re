@@ -43,13 +43,6 @@ let same_errors = (a: seen, b: seen): bool =>
 let same_result = (a: seen, b: seen): bool =>
   String.equal(a.result, b.result);
 
-/* A program has an error as one of its tuples or types has a label twice. */
-let repeats_a_label = (program: seen): bool =>
-  List.exists(
-    program.errors,
-    ~f=String.is_substring(~substring="Duplicate label"),
-  );
-
 /* The names of a `let` are bound in its definition: it is a recursive one. Where
    the size of the definition is not that of the binder's type, it is not. */
 let binds_its_names = (program: seen): bool =>
@@ -67,24 +60,13 @@ let elaboration_keeps_types = ({ binder, calling, calls, _ }: case): bool =>
     && holds(let_(binder, fix(binder, calling), calls))
   );
 
-let without_repeated =
-  QuickAndSlow.aim(~minimum=500, "without a repeated label");
-
-/* A `fix` whose body does not use its names is its body. Where a label is
-   repeated, which is an error, that is said of the type alone: several entries
-   count as one then, of which the `fix` and its body need not know the same. */
+/* A `fix` whose body does not use its names is its body. */
 let unused_fix_is_its_body = (see, { binder, unused, calls, _ }: case): bool => {
   let fixed = see(let_(binder, fix(binder, unused), calls));
   let plain = see(let_(binder, unused, calls));
-  if (!repeats_a_label(plain)) {
-    QuickAndSlow.reach(without_repeated);
-  };
   same_type(fixed, plain)
-  && (
-    repeats_a_label(plain)
-    || same_errors(fixed, plain)
-    && same_result(fixed, plain)
-  );
+  && same_errors(fixed, plain)
+  && same_result(fixed, plain);
 };
 
 /* What a function, or each of a tuple of them, gives, taken by position and by
@@ -339,9 +321,8 @@ let shown = ({ binder, calling, unused, _ }: case) =>
     unused,
   );
 
-let law = (~aims=[], name, holds) =>
+let law = (name, holds) =>
   QuickAndSlow.law(
-    ~aims,
     ~quick=10,
     ~count=1000,
     name,
@@ -357,7 +338,6 @@ let tests = (
       elaboration_keeps_types,
     ),
     law(
-      ~aims=[without_repeated],
       "a binder's types: a fix that does not use its names is its body",
       unused_fix_is_its_body(see),
     ),

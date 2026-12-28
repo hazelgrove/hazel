@@ -180,7 +180,7 @@ let m : { let x : Int } = { let x = 1; let y = 2 }
 
 Similarly, a singleton module doesn't match an empty signature, and a singleton signature doesn't match a multi-member module, even though width subtyping would allow this in a full module system.
 
-A signature names each `let` or `module` once: if two have the same name, each is an error there.
+A signature names each `let` or `module` once: if two have the same name, each is an error there, and the module has neither by that name.
 
 ### Capitalized names require `module` keyword
 
