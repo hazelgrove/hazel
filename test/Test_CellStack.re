@@ -45,6 +45,7 @@ let with_slide = (~root=Sort.Exp, ~typed=false, src, run) =>
   );
 
 let editor = m => U.scratchpad_of(m).editor.editor;
+let zipper = m => editor(m).editor.state.zipper;
 let site = m => {
   let e = editor(m).editor;
   (
@@ -151,6 +152,78 @@ let column = () =>
     check_point("the column again in the next editor", (0, 12), m, y);
   });
 
+/* After dismissing a suggestion the rest of the line must move back
+   by the same number of columns in the whole editor and in the pane. */
+let dismiss = () =>
+  with_slide(
+    ~typed=true,
+    "let x = 1 in\nlet y = 2 in 0",
+    (step, m, rows) => {
+      let x = List.hd_exn(rows).id;
+      let at = step(step(m, act(Open(x))), act(In(x, point(0, 12))));
+      let offered = press(step, press(step, at, "Delete"), "Backspace");
+      check(
+        string,
+        "suggested",
+        "n",
+        Printer.of_segment(zipper(offered).selection.content),
+      );
+      let after = press(step, offered, "ArrowRight");
+      let (_, p, _) = site(after);
+      check(
+        string,
+        "no suggestion",
+        "let x = 1 ilet y = 2 in 0",
+        U.text_of(after),
+      );
+      check(int, "one step past i", 12, p.col);
+    },
+  );
+
+/* Moving to another pane or zooming leaves the suggestion out of
+   the program, just like moving in the whole editor. */
+let leave_offer = jump =>
+  with_slide(
+    ~typed=true,
+    "module A = {} in\nlet y = 2 in 0",
+    (step, m, rows) => {
+      let md = List.hd_exn(rows);
+      let y = List.nth_exn(rows, 1).id;
+      let both = step(step(m, act(Open(md.id))), act(Open(y)));
+      let at = step(both, act(In(y, point(0, 12))));
+      let offered = press(step, at, "Backspace");
+      check(
+        string,
+        "suggested",
+        "n",
+        Printer.of_segment(zipper(offered).selection.content),
+      );
+      let after =
+        step(
+          offered,
+          act(
+            jump
+              ? Zoom(Option.value_exn(md.body)) : In(md.id, point(0, 2)),
+          ),
+        );
+      check(
+        string,
+        "changing views never accepts a suggestion",
+        "module A = {} in\nlet y = 2 i 0",
+        U.text_of(after),
+      );
+      check(
+        bool,
+        "current syntax",
+        true,
+        Segment.same_pieces(
+          Zipper.unselect_and_zip(zipper(after)),
+          editor(after).editor.syntax.segment,
+        ),
+      );
+    },
+  );
+
 /* Insert after in. The new cell begins halfway along the line.
    Up and Down keep the column shown in the editor. */
 let shared_line = () =>
@@ -253,6 +326,12 @@ let deferred_queries = () =>
       true,
       PageStatics.pending(PageStatics.of_cache(pane_of(s).statics)),
     );
+    check(
+      bool,
+      "waiting for the offer",
+      true,
+      whole.editor.editor.awaiting_offer,
+    );
     /* 0. Ordinary navigation and closing a menu leave statics deferred. */
     let (_, whole_move) =
       CellStack.update(
@@ -267,6 +346,12 @@ let deferred_queries = () =>
       "move leaves statics deferred",
       true,
       CachedStatics.outdated(whole_move.editor.statics),
+    );
+    check(
+      bool,
+      "old offer cancelled",
+      false,
+      whole_move.editor.editor.awaiting_offer,
     );
     /* 1. Context menu catches up statics so statics-driven items appear. */
     let (s_menu, whole_menu) =
@@ -760,6 +845,13 @@ let key_law = {
                 };
               QuickAndSlow.reach(compared);
               check(
+                Poly.equal(
+                  zipper(m).selection.mode,
+                  zipper(w).selection.mode,
+                ),
+                "different selection or suggestion",
+              );
+              check(
                 String.equal(U.text_of(m), U.text_of(w)),
                 "different text",
               );
@@ -1107,7 +1199,6 @@ let closer =
       true;
     },
   );
-let zipper = m => editor(m).editor.state.zipper;
 let inside = (body, m) => Option.exists(stack(m).zoom, ~f=Id.equal(body));
 let selected = (step, m, a) =>
   step(m, act(In(List.hd_exn(stack(m).ids), Perform(a))));
@@ -2593,6 +2684,17 @@ let tests = (
   ]
   @ closer
   @ [
+    test_case(
+      "Right dismisses a completion in the whole editor",
+      `Quick,
+      dismiss,
+    ),
+    test_case("click leaves an unfinished suffix alone", `Quick, () =>
+      leave_offer(false)
+    ),
+    test_case("zoom leaves an unfinished suffix alone", `Quick, () =>
+      leave_offer(true)
+    ),
     test_case("a cell starts halfway along the line", `Quick, shared_line),
     test_case("duplicate reveals the continuation", `Quick, () =>
       visible_after_row(true)
