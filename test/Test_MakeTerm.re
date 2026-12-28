@@ -341,7 +341,7 @@ let semantic_parses_share_bound = () => {
       },
     ),
   );
-  /* Large zippers (>1000 pieces): "(0 + 1 + ... + 339)" has >1300 pieces,
+  /* Large zippers (>1000 pieces): "(0 + 1 + ... + 399)" has >1500 pieces,
      parsed once via FastParse and varied by replacing the leading token inside
      the parens (non-empty ancestors). */
   let base_zip = {
@@ -349,7 +349,7 @@ let semantic_parses_share_bound = () => {
       Haz3lcore.FastParse.of_text(
         ~root=Exp,
         "("
-        ++ String.concat(~sep=" + ", List.init(340, ~f=Int.to_string))
+        ++ String.concat(~sep=" + ", List.init(400, ~f=Int.to_string))
         ++ ")",
       )
       |> Option.value_exn;
