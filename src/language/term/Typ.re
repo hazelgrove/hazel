@@ -1252,7 +1252,7 @@ let resolved_items =
           ((members, acc), item: Sig.t) => {
             let item =
               Sig.map_typ(
-                map_member_refs(~f=(member, _) =>
+                map_member_refs(~f=(member, source) =>
                   switch (self) {
                   | Some(self) when !hidden_in_path(all, member) =>
                     let { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref = member;
@@ -1260,8 +1260,18 @@ let resolved_items =
                   /* A path to nothing is unknown, as any is. */
                   | Some(_)
                   | None =>
-                    member_of(members, member)
-                    |> Option.value(~default=Unknown(Internal) |> temp)
+                    let resolved =
+                      member_of(members, member)
+                      |> Option.value(~default=Unknown(Internal) |> temp);
+                    /* A reference through a recursive submodule becomes
+                       a projection. Its dot can be on a cycle. */
+                    switch (resolved.term) {
+                    | ProdProjection(_) when IdTagged.is_temp(resolved) => {
+                        ...resolved,
+                        annotation: source.annotation,
+                      }
+                    | _ => resolved
+                    };
                   }
                 ),
                 item,
@@ -4820,13 +4830,38 @@ let rec weak_head_normalize =
       if (!apply && rests_on_application(tuple)) {
         ty;
       } else {
-        switch (operand_of(tuple), Label.name(label)) {
-        | (Tuple(tys), _) =>
+        /* In R.Self.T the step Self can be a value of type R.
+           Return to R before looking up T, so a demand for R.T is
+           recognized even on the way through another module. */
+        let source = (operand_of(tuple), Label.name(label));
+        let submodule =
+          switch (source) {
+          | (Recursive | Own(_), Some(name)) when within_path =>
+            let* found = Result.ok(find_entry(forms, ctx, tuple));
+            if (is_sig(found.head)) {
+              let members = members_of(go(defined(found)));
+              let* value = Sig.find_value(members, name);
+              let value = go(value);
+              switch (operand_of(value)) {
+              | Own(_)
+              | Recursive =>
+                let* sub = Result.ok(find_entry(forms, ctx, value));
+                is_sig(sub.head) ? Some(value) : None;
+              | _ => is_sig(value) ? Some(value) : None
+              };
+            } else {
+              None;
+            };
+          | _ => None
+          };
+        switch (submodule, source) {
+        | (Some(value), _) => value
+        | (None, (Tuple(tys), _)) =>
           switch (take_entry(tys, (ty.annotation, label))) {
           | Some(entry) => go(entry)
           | None => unknown()
           }
-        | (NoEntries, Some(name)) when is_sig(tuple) =>
+        | (None, (NoEntries, Some(name))) when is_sig(tuple) =>
           /* In the middle of M.N.T, N can itself be a module.
              Only a type member can end the path. */
           let members = members_of(tuple);
@@ -4846,17 +4881,17 @@ let rec weak_head_normalize =
             | _ => head
             };
           };
-        | (NoEntries, _) => unknown()
-        | (Variable(_), _) when is_kept => kept()
+        | (None, (NoEntries, _)) => unknown()
+        | (None, (Variable(_), _)) when is_kept => kept()
         /* A label that is missing selects nothing, but the operand still needs
            entries. */
-        | (Variable(_), _)
-        | (Recursive | Own(_), None) =>
+        | (None, (Variable(_), _))
+        | (None, (Recursive | Own(_), None)) =>
           report(written);
           unknown();
-        | (Own(_), Some(_)) when !callee => kept()
-        | (Recursive, Some(_)) when is_kept && !callee => kept()
-        | (Recursive | Own(_), Some(_)) =>
+        | (None, (Own(_), Some(_))) when !callee => kept()
+        | (None, (Recursive, Some(_))) when is_kept && !callee => kept()
+        | (None, (Recursive | Own(_), Some(_))) =>
           switch (find_entry(forms, ctx, kept())) {
           | Error(sites) =>
             on_cycle(sites);
@@ -5384,7 +5419,12 @@ and module_head = (~rec_counter, ctx, typ) =>
     | ProdProjection(_) when Option.is_some(recursive_spine(head)) =>
       switch (find_entry(in_scope(ctx), ctx, head)) {
       | Ok(found) =>
-        let ty = defined(found);
+        let ty =
+          weak_head_normalize(
+            ~rec_counter=rec_counter + 1,
+            ctx,
+            defined(found),
+          );
         is_sig(ty) ? Some(ty) : None;
       | Error(_) => None
       }
@@ -5675,8 +5715,10 @@ and normalize_term =
         ctx,
         ty,
       );
-    /* A member defined by a sibling can still be called by that path.
-       Keep the definition shared in every other case. */
+    /* A sibling's path is a name for the definition. Following the
+       path itself can keep lengthening it in a recursive signature:
+       Self.T, Self.Self.T, ... . Resolve in the signature first, so
+       recursive entries go through find_entry like other projections. */
     let member =
       switch (term) {
       | ProdProjection(tuple, { term: Label(name), _ }) =>
@@ -5690,18 +5732,19 @@ and normalize_term =
           );
         switch (operand.term) {
         | Sig(s) =>
+          let* definition = Sig.find_type_def(members_of(operand), name);
           let written = Sig.find_type_def(sig_members(~self=tuple, s), name);
-          Option.exists(written, ~f=ty => Option.is_some(name_of(ty)))
-            ? written : Sig.find_type_def(members_of(operand), name);
+          let names =
+            Option.bind(written, ~f=name_of)
+            |> Option.value_map(~default=[], ~f=called_by(ctx));
+          Some((definition, names));
         | _ => None
         };
       | _ => None
       };
     switch (member) {
-    /* The member itself can be a path, e.g. N.T = M.I.T. Follow it
-       as a type. Its root is a value, not a type to normalize alone. */
-    | Some(definition) =>
-      normalize(ctx, definition) |> named(~by=by_itself())
+    | Some((definition, names)) =>
+      normalize(ctx, definition) |> named(~by=by_itself() @ names)
     | None =>
       let reduct = head(Defined);
       /* Preserve the blocked path, including all of its labels, but
