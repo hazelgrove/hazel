@@ -869,6 +869,12 @@ let tests = [
   (
     "ErrorPrint module in a signature",
     [
+      test_case("a wildcard declares no field", `Quick, () =>
+        check_has(
+          "type S = { let _ : Int } in 1",
+          "Expected a variable name in a signature",
+        )
+      ),
       module_in_signature(
         "a definition of another type",
         "module M : { % n : { let x : Int; let z : Bool }; let y : Int } = { % n = { let x = true; let z = true }; let y = 1 } in M",

@@ -634,6 +634,8 @@ module Submatrices = {
     /* by the others: no value has them, so they neither leave a case missing
        nor give an example, and only tell which rows repeat earlier ones */
     foreign_ctrs: Ctr.Map.t(Matrix.t),
+    /* Rows headed by a wildcard or hole, copied into every submatrix. */
+    copied: list(int),
     first_col_exhaustive: bool,
     first_col_redundant_rows: redundant_rows,
     seen_data: Seen.t,
@@ -834,6 +836,7 @@ module Submatrices = {
       Ctr.Set.of_list(List.map(~f=to_ctr, elts));
     };
 
+    let copied = ref([]);
     let ctrs = {
       open Matrix;
 
@@ -863,6 +866,7 @@ module Submatrices = {
             };
           update_ctrs(ctr, row.idx, cols', ctrs);
         | [Truth | Hole(_), ...cols] =>
+          copied := [row.idx, ...copied^];
           // holes act like truth for the purposes of exhaustiveness checking
           // update all submatrices for seen ctrs
           let update_ctrs_with_truth = (seen_ctrs, ctrs) =>
@@ -929,6 +933,7 @@ module Submatrices = {
     {
       ctrs,
       foreign_ctrs,
+      copied: copied^,
       first_col_exhaustive,
       first_col_redundant_rows,
       seen_data,
@@ -1069,6 +1074,7 @@ module CheckMatrix: CheckMatrix = {
         let Submatrices.{
           ctrs,
           foreign_ctrs,
+          copied,
           first_col_exhaustive,
           first_col_redundant_rows,
           seen_data,
@@ -1146,6 +1152,9 @@ module CheckMatrix: CheckMatrix = {
             }
           });
 
+        /* Wildcards and holes are copied into every branch. Keep them in
+           the recursive check so a wildcard can hide a later foreign arm.
+           Only rows headed by that constructor need to be redundant there. */
         let redundant_rows =
           Ctr.Map.fold(
             foreign_ctrs,
@@ -1156,7 +1165,7 @@ module CheckMatrix: CheckMatrix = {
             | [_, ..._] as col_tys =>
               still_redundant(
                 submatrix,
-                check_matrix(submatrix, col_tys).redundant_rows,
+                copied @ check_matrix(submatrix, col_tys).redundant_rows,
                 redundant_rows,
               )
             }

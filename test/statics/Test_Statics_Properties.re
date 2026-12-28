@@ -100,16 +100,16 @@ let elaboration_law = (~quick, ~count, name, programs) => {
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
-      if (check_elaboration_preserves_type(exp)) {
-        let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
-        if (Test_ImplicitQuantificationLaws.inserts(elab)) {
-          QuickAndSlow.reach(left_out);
-        };
-      } else {
-        Alcotest.fail(
-          "missing root information for the program or its elaboration",
-        );
-      };
+      check_elaboration_preserves_type(exp)
+        ? {
+          let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+          if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+            QuickAndSlow.reach(left_out);
+          };
+        }
+        : Alcotest.fail(
+            "missing root information for the program or its elaboration",
+          );
       true;
     },
   );
@@ -544,6 +544,17 @@ f|},
         );
       },
     ),
+    /* Fails once the exception is not needed. */
+    Alcotest.test_case(
+      "Elaboration preserves type: a label written twice", `Quick, () =>
+      Alcotest.(check(bool))(
+        "holds",
+        true,
+        check_elaboration_preserves_type(
+          parse_exp("fix (y=false, y=_, 0, ?) -> ()"),
+        ),
+      )
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     qcheck_subexp_synthesis_agrees_disabled,
@@ -551,14 +562,21 @@ f|},
     ...elaboration_laws,
   ]
   @ [
-    /* Repaired in #3651. At seed 101 of qcheck_types_resolved,
-       status_with_entries replaces TypFreeTypeVariable with TypWantProduct
-       in `? : y.x`. The unbound y then looks like the inner alias. */
-    Test_Evaluator_Prelude.known_fault(
-      "the product check loses the unbound name in a proof type",
+    /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
+       not bound, it looks like the inner alias. */
+    Alcotest.test_case(
+      "The product check keeps the unbound name in a proof type",
+      `Quick,
       () => {
         let exp = parse_exp("(type y = ? in ?) : proof_of ? : y.x end");
-        List.is_empty(unresolved_types(statics_unchecked(exp)));
+        Alcotest.(
+          check(
+            list(string),
+            "unresolved",
+            [],
+            unresolved_types(statics_unchecked(exp)),
+          )
+        );
       },
     ),
   ],

@@ -1049,6 +1049,61 @@ let sint_in_int_column =
     false,
   );
 
+/* An arm that fits no value leaves the marks of the others as they are. */
+let foreign_ctr_redundancy_tests = {
+  let foreign = Coverage.Constraint.BigInt(Util.Bigint.of_int(1));
+  let marks = (name, arms, expected) =>
+    test_case(
+      "Redundant arms beside a constructor of another type: " ++ name,
+      `Quick,
+      () =>
+      check(
+        list(int),
+        name,
+        expected,
+        Coverage.check(
+          arms,
+          IdTagged.FreshGrammar.Typ.(prod([bool(), bool()])),
+        ).
+          redundant_rows
+        |> List.sort(~compare=Int.compare),
+      )
+    );
+  Coverage.Constraint.[
+    marks(
+      "after a wildcard",
+      [
+        Tuple([true_, Truth]),
+        Tuple([false_, Truth]),
+        Tuple([Truth, Truth]),
+        Tuple([foreign, Truth]),
+      ],
+      [2, 3],
+    ),
+    marks(
+      "before a hole",
+      [
+        Tuple([true_, Truth]),
+        Tuple([foreign, true_]),
+        Tuple([false_, Truth]),
+        Tuple([Hole(None), Truth]),
+      ],
+      [3],
+    ),
+    has_errors(
+      "Redundant wildcard after a literal of another type",
+      {|
+case (true, true)
+  | (true, _) => 1
+  | ((1 : ?), true) => 2
+  | (false, _) => 3
+  | {{{(_, _)}}} => 4
+end|},
+      [Marks([Redundant])],
+    ),
+  ];
+};
+
 let void_column_redundant =
   has_redundant_arm(
     "Redundant arm before a column of a type with no values",
@@ -2153,6 +2208,7 @@ let tests = (
   @ ctr_at_type_without_ctrs_tests
   @ foreign_ctr_tests
   @ foreign_ctr_no_row_tests
+  @ foreign_ctr_redundancy_tests
   @ literal_named_ctr_with_arg_tests
   @ [sint_in_int_column, void_column_redundant]
   @ exhaustive_column_tests

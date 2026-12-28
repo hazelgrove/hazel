@@ -484,17 +484,16 @@ module PlainTests = {
     );
   };
 
-  let does_not_crash = (~name: string, ~count, exps: QCheck.arbitrary(Exp.t)) =>
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name,
-        ~count,
-        exps,
-        exp => {
-          let _ = dhexp_of_uexp(exp);
-          true;
-        },
-      ),
+  let does_not_crash = (~name, ~count, ~parts=?, exps) =>
+    QuickAndSlow.law(
+      ~count,
+      ~parts?,
+      name,
+      exps,
+      exp => {
+        let _ = dhexp_of_uexp(exp);
+        true;
+      },
     );
 
   /* Elaborates without raising. */
@@ -502,7 +501,7 @@ module PlainTests = {
     test_case(message, `Quick, () =>
       ignore(dhexp_of_uexp(parse_exp(expression)))
     );
-  let tests = [
+  let examples = [
     test_case(
       "Let alignment preserves written unknown labels",
       `Quick,
@@ -738,21 +737,17 @@ module PlainTests = {
         );
       },
     ),
-    /* The definition has one entry, and the type as written two. */
     test_case(
-      "A recursive definition at a type that repeats a label", `Quick, () =>
-      List.iter(
-        [
-          "let x : (y=?, y=?) = typfun ? -> x in x",
-          "let f : (y=Int -> Int, y=Int) = fun n -> f(n) in f",
-        ],
-        ~f=source =>
+      "Recursive definitions at a type that repeats a label",
+      `Quick,
+      () => {
+        let source = "let (f, g) : (y=Int -> Int, y=Int -> Int) = (fun n -> g(n), fun n -> f(n)) in f";
         switch (dhexp_of_uexp(parse_exp(source)).term) {
         | Let(_, { term: FixF(_), _ }, _) => ()
         /* a recursive let elaborates to this: any other term is a failure */
         | _ => fail("expected a let of a fixpoint: " ++ source)
-        }
-      )
+        };
+      },
     ),
     /* A hole may be filled with anything, also with the labeled tuple. */
     test_case(
@@ -1216,18 +1211,6 @@ in 1|},
       "A type application in a sum's argument (#1625)",
       "type x = + B((poly x -> ?)(?)) in case a | B => 0| B => 0 end",
     ),
-    /* Both generators: the full one has every form, and arb_exp makes much
-       larger terms, with labels that meet the variables and one another. */
-    does_not_crash(
-      ~name="Elaboration does not crash",
-      ~count=10000,
-      QCheck_Util.arb_exp(~minimal_idents=true, 50),
-    ),
-    does_not_crash(
-      ~name="Elaboration does not crash on any form",
-      ~count=1000,
-      QCheck_Util.arb_exp_full(),
-    ),
     /* `true` makes the pattern refutable: coverage, which must accept the
        `Label` type beside it, skips an irrefutable one. */
     elaborates(
@@ -1235,6 +1218,23 @@ in 1|},
       "let (`a`, true) = (x, x) in x",
     ),
   ];
+
+  /* Both generators: the full one has every form, and arb_exp makes much
+     larger terms, with labels that meet the variables and one another. */
+  let tests =
+    examples
+    @ does_not_crash(
+        ~name="Elaboration does not crash",
+        ~count=10000,
+        QCheck_Util.arb_exp(~minimal_idents=true, 50),
+      )
+    @ does_not_crash(
+        ~name="Elaboration does not crash on any form",
+        ~count=1000,
+        /* Building this generator takes longer than drawing the cases. */
+        ~parts=1,
+        QCheck_Util.arb_exp_full(),
+      );
 };
 module MenhirElaborationTests = {
   //dhexp = expected
