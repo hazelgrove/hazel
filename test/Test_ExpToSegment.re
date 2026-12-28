@@ -228,10 +228,10 @@ let tests = (
           Typ.temp(Prod(fields));
         };
         let (seg, changed) =
-          TypToSegment.typ_to_segment_with_diff_ids(
+          Test_TypToSegment.shown_diff(
             ~settings=exp_to_segment_settings,
             ~against=mk(["a", "b"]),
-            Typ.replace_temp(mk(["a", "c"])),
+            mk(["a", "c"]),
           );
         let rec marked = seg =>
           List.concat_map(

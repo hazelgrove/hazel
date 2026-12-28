@@ -274,6 +274,68 @@ let tests = (
         },
       )
     ),
+    Alcotest.test_case(
+      "A blocked path does not expand its own prefix", `Quick, () =>
+      List.iter(
+        ["A.x.y", "A.x.y(_)(Int)"],
+        ~f=body => {
+          let src = "type A = (x=(y=" ++ body ++ ")) in let a : A.x = ? in 0";
+          let (ctx, typ) = annotation(src);
+          let normal = Typ.normalize(ctx, typ);
+          let products = ref(0);
+          TypWalk.each(
+            ty =>
+              switch (ty.term) {
+              | Prod(_) => incr(products)
+              /* Count the products only. */
+              | _ => ()
+              },
+            normal,
+          );
+          /* One for x, and at most the two in A at the start of the
+             blocked projection. */
+          Alcotest.check(Alcotest.bool, src, true, products^ <= 3);
+        },
+      )
+    ),
+    Alcotest.test_case(
+      "A blocked field never needs a discarded sibling", `Quick, () =>
+      List.iter(
+        ["(x=A.b,y=A.a).x", "((x=A.b) ... (y=A.a)).x"],
+        ~f=body => {
+          let src =
+            "type A = (a=[" ++ body ++ "], b=A.b) in let x : A.a = ? in 0";
+          let normal = src => {
+            let (ctx, typ) = annotation(src);
+            Typ.normalize(ctx, typ);
+          };
+          let expected =
+            normal("type A = (a=[A.b], b=A.b) in let x : A.a = ? in 0");
+          let actual = normal(src);
+          Alcotest.check(
+            Alcotest.bool,
+            Typ.pretty_print(actual),
+            true,
+            Typ.fast_equal(expected, actual),
+          );
+        },
+      )
+    ),
+    Alcotest.test_case(
+      "A reference through an argument to a bad callee stays finite",
+      `Quick,
+      () => {
+        let src = "type A = (f=rec R -> Int(Int)(R), x=(rec S -> (y=A.f(A.x))).y) in let x : A.x = ? in 0";
+        let (ctx, typ) = annotation(src);
+        let normal = Typ.normalize(ctx, typ);
+        Alcotest.check(
+          Alcotest.bool,
+          src,
+          true,
+          Typ.fast_equal(normal, Typ.normalize(ctx, normal)),
+        );
+      },
+    ),
     /* Deciding each family twice would double the work at every one. */
     Test_TypWalk.at_once(
       ~count=TypWalk.work,

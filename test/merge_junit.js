@@ -3,6 +3,7 @@
 // the report steps in .github/workflows/ expect.
 //
 //   node merge_junit.js OUT DIR EXIT_CODE...
+//   node merge_junit.js OUT DIR --ci SHARD_COUNT
 //   node merge_junit.js OUT DIR --stopped
 //
 // Shard i ended with the i-th exit code and left DIR/i.log, DIR/i.xml and
@@ -11,6 +12,9 @@
 // Prints the totals and the name of each failed test. If no shard crashed but
 // no test ran, the exit code is 1 too and there is no OUT: one left by an
 // earlier run is removed.
+//
+// --ci expects every shard of the matrix, including its exit code in DIR/i.exit.
+// A missing machine must fail the check even if all surviving shards passed.
 //
 // --stopped is for a run that was killed before it could merge: the shards are
 // those with a log in DIR, and one failing entry stands for all that had not
@@ -127,7 +131,7 @@ function failingEntry(message, details, name = 'every shard leaves a complete re
 
 // QuickAndSlow writes one subtotal per law per shard. Its rerun command
 // identifies the whole range, even when two suites use the same law name.
-function reportLaws(parts) {
+function reportLaws(parts, expectComplete) {
   const laws = new Map();
   for (const part of parts) {
     const sum = laws.get(part.rerun);
@@ -146,20 +150,34 @@ function reportLaws(parts) {
     const { name, case_name, title, rerun, aims, tried, count } = law;
     console.log([`Law: ${name}: ${tried} tried`,
       ...aims.map(({ reached, what }) => `${reached} ${what}`)].join(', '));
-    // A counterexample takes precedence. A partial run has no minimum.
-    if (law.failed || law.ran !== law.parts) continue;
+    // A counterexample takes precedence. A filtered run can legitimately
+    // have only part of a law. A complete CI matrix must account for it all.
+    const incomplete = law.ran !== law.parts;
+    if (law.failed || (incomplete && !expectComplete)) continue;
     const missed = aims.find(a => a.reached * count < a.minimum * tried);
-    if (!missed) continue;
-    const message = `${missed.reached} of ${tried} ${missed.what}, ` +
-      `expected at least ${missed.minimum} in ${count}`;
+    if (!incomplete && !missed) continue;
+    const message = incomplete
+      ? `received totals for ${law.ran} of ${law.parts} parts`
+      : `${missed.reached} of ${tried} ${missed.what}, expected at least ${missed.minimum} in ${count}`;
     console.error(`FAILED ${title}: ${case_name}: ${message}\n  ${rerun}`);
-    failures.push(failingEntry(message, rerun, case_name, 'HazelTests.' + title, 'missed aim'));
+    failures.push(failingEntry(message, rerun, case_name, 'HazelTests.' + title,
+      incomplete ? 'incomplete law' : 'missed aim'));
   }
   return failures;
 }
 
 function main([out, dir, ...codes]) {
-  const stopped = codes[0] === '--stopped';
+  const ci = codes[0] === '--ci';
+  if (ci) {
+    if (codes.length !== 2 || !/^[1-9][0-9]*$/.test(codes[1])) {
+      throw new Error('--ci needs the total number of shards');
+    }
+    codes = Array.from({ length: Number(codes[1]) }, (_, i) => {
+      const file = path.join(dir, `${i}.exit`);
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : 'missing';
+    });
+  }
+  const stopped = !ci && codes[0] === '--stopped';
   if (stopped) {
     codes = fs.readdirSync(dir).filter((file) => /^\d+\.log$/.test(file));
   }
@@ -170,10 +188,19 @@ function main([out, dir, ...codes]) {
   codes.forEach((code, i) => {
     const input = path.join(dir, `${i}.xml`);
     try {
+      if (ci && !/^\d+$/.test(code)) throw new Error('missing or invalid exit status');
       const report = parse(fs.readFileSync(input, 'utf8'));
       const laws = path.join(dir, `${i}.laws`);
       parts.push(...JSON.parse(fs.readFileSync(laws, 'utf8')));
       reports.push(report);
+      if (ci && code !== '0' && !report.counts.failures && !report.counts.errors) {
+        const message =
+          `shard ${i}/${codes.length} exited with code ${code} after writing a passing report`;
+        console.error(`FAILED run_node.sh: ${message}`);
+        reports.push(failingEntry(
+          message, `Its log: ${path.join(dir, `${i}.log`)}`,
+          'every shard exits cleanly', 'run_node.sh', 'shard failure'));
+      }
     } catch (error) {
       console.error(`merge_junit: leaving out ${input}: ${error.message}`);
       missing.push(stopped ? i : missingReport(
@@ -186,10 +213,12 @@ function main([out, dir, ...codes]) {
     console.error(`merge_junit: no tests ran, so ${out} is not written`);
     return 1;
   }
-  const failures = reportLaws(parts);
+  const failures = reportLaws(parts, ci && missing.length === 0);
   reports.push(...failures);
   fs.writeFileSync(out, merge([...reports, ...entries]).xml);
-  return summarize(reports, missing, codes) || Number(failures.length > 0);
+  const failed = ci && (codes.some(code => code !== '0') ||
+    reports.some(({ counts }) => counts.failures || counts.errors));
+  return summarize(reports, missing, codes) || Number(failed || failures.length > 0);
 }
 
 function summarize(reports, missing, codes) {
