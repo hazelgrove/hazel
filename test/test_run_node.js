@@ -627,7 +627,7 @@ test('gathering requires every machine, its exit codes and both reports', () => 
 });
 
 test('a matrix needs a valid index and an equal share on each worker', () => {
-  for (const part of ['1', '0/0', '4/4', '0/3', '-1/4', '1/8']) {
+  for (const part of ['1', '0/0', '0/1', '4/4', '0/3', '-1/4', '1/8']) {
     const result = run({ HAZEL_TEST_SHARDS: '4' }, ['--ci-part', part, 'parts']);
     assert.equal(result.status, 2, part);
   }
@@ -648,15 +648,18 @@ test('a law meets or misses its minimum over all four machines together', runner
 
 test('valid files with missing or duplicate subtotals cannot hide a missed aim', runner, () => {
   const { dir, gather } = matrix((n, args) => runLaw(n, '5', args), 4);
-  const file = path.join(dir, '1.laws');
-  const entry = JSON.parse(fs.readFileSync(file, 'utf8'))[0];
-  for (const entries of [[], [entry, entry]]) {
-    fs.writeFileSync(file, JSON.stringify(entries));
+  // Baseline is 7/15 even (1.laws: 2/4, 2.laws: 2/6, 3.laws: 3/5). Dropping
+  // 2.laws leaves 5/9 and duplicating 3.laws gives 10/20, both meeting 5/10.
+  for (const [name, mutate] of [['2.laws', () => []], ['3.laws', (entry) => [entry, entry]]]) {
+    const file = path.join(dir, name);
+    const saved = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, JSON.stringify(mutate(JSON.parse(saved)[0])));
     const { status, xml, stderr } = gather();
     assert.equal(status, 1);
     assert.equal(parse(xml).counts.failures, 1);
     assert.match(stderr, /received totals for [24] of 3 parts/);
     assert.match(stderr, /run_tests test '\^Laws\$' 1-3/);
+    fs.writeFileSync(file, saved);
   }
 });
 
