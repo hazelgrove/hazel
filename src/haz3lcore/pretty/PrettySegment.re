@@ -59,6 +59,7 @@ type doc =
   | HardBreak /* always a newline */
   | Cat(doc, doc) /* concatenation */
   | Nest(int, doc) /* increase indent by N for nested breaks */
+  | Deferred(Lazy.t(doc))
   | Group(doc); /* try flat first; if doesn't fit, use breaks */
 
 /* Indent unit (chars per nest level). Matches canonical-completion's
@@ -128,6 +129,8 @@ let rec fits = (remaining: int, cmds: list((mode, doc))): bool =>
     switch (cmds) {
     | [] => true
     | [(_, Empty), ...rest] => fits(remaining, rest)
+    | [(m, Deferred(d)), ...rest] =>
+      fits(remaining, [(m, Lazy.force(d)), ...rest])
     | [(_, Piece(_, w)), ...rest] => fits(remaining - w, rest)
     | [(_, Space), ...rest] => fits(remaining - 1, rest)
     | [(m, Cat(x, y)), ...rest] =>
@@ -165,6 +168,8 @@ let layout =
     switch (cmds) {
     | [] => List.rev(acc)
     | [(_, _, Empty), ...rest] => go(acc, col, rest)
+    | [(i, m, Deferred(d)), ...rest] =>
+      go(acc, col, [(i, m, Lazy.force(d)), ...rest])
     | [(_, _, Piece(p, w)), ...rest] =>
       go([OPiece(p), ...acc], col + w, rest)
     | [(_, _, Space), ...rest] => go([OSpace, ...acc], col + 1, rest)
@@ -1143,11 +1148,14 @@ and split_at_semi_multi =
    and tail-call, so segment length (e.g. the long comma chains of large
    list/tuple values) doesn't grow the call stack under js_of_ocaml.
    seg_finish folds the accumulator back into the right-nested Cat spine
-   the naive recursion would have built. Branches that wrap the remainder
-   in Group (waterfall layout) still recurse, but their depth is bounded
-   by term nesting rather than segment length. */
+   the naive recursion would have built. A binding wraps the whole rest
+   of the program in a Group. Let fits and layout request that doc from
+   their command loops, sharing the result between them. */
 and segment_to_doc = (s: settings, pieces: list(Piece.t)): doc =>
-  seg_loop(s, [], pieces)
+  switch (pieces) {
+  | [] => Empty
+  | _ => Deferred(lazy(seg_loop(s, [], pieces)))
+  }
 
 /* Wrap accumulated prefix docs (reversed) around the terminal doc */
 and seg_finish = (acc_rev: list(doc), last: doc): doc =>
