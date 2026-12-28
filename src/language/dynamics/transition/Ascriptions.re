@@ -392,17 +392,45 @@ let rec is_finished = (d: DHExp.t): bool =>
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
   };
 
-let through_unknown = (d: DHExp.t): option(list(Mod.t)) =>
+/* A guard is `{ ? }`, with the names that the last signature declared
+   if a later hole could hide them. SynSwitch leaves their values alone,
+   as in ModuleHelpers.leave_out. The items stay in their original order:
+   another cast to `?` forgets even those names. */
+let is_guard = (s: TermBase.signature) => {
+  let items = Sig.items(s);
+  Sig.has_hole_item(items)
+  && List.for_all(items, ~f=item =>
+       Sig.is_hole(item)
+       || Option.exists(Sig.typ_of_item(item), ~f=Typ.is_syn_switch)
+     );
+};
+
+let guarded = (d: DHExp.t) =>
   switch (DHExp.term_of(d)) {
   | Asc(
-      { term: Module(items) | Closure(_, { term: Module(items), _ }), _ },
-      ty,
+      { term: Module(items) | Closure(_, { term: Module(items), _ }), _ } as e,
+      { term: Sig(s), _ },
     )
-      when Mod.has_hole_item(items) && Typ.is_any_module(ty) =>
-    Some(items)
-  /* No other cast is kept for that. */
+      when Mod.has_hole_item(items) && is_guard(s) =>
+    Some((e, items, Sig.members(Sig.items(s))))
   | _ => None
   };
+
+/* A selection sees a declared value as if it came after all the holes. */
+let through_unknown = (d: DHExp.t): option(list(Mod.t)) => {
+  let+ (_, items, known) = guarded(d);
+  if (List.is_empty(known)) {
+    items;
+  } else {
+    let (declared, others) =
+      List.partition_tf(items, ~f=item =>
+        List.exists(Mod.labels(item), ~f=x =>
+          Option.is_some(Sig.find_value(known, x))
+        )
+      );
+    others @ declared;
+  };
+};
 
 /* The module of [items], which is [e], at the signature [s].
 
@@ -425,12 +453,12 @@ let through_unknown = (d: DHExp.t): option(list(Mod.t)) =>
 
    None too as long as some filling of a hole would give another result. Where the
    module did not go through `?`, statics has said what its members are. If it did
-   ([through_unknown]), a hole item can be an item of any name and type, so a
-   member is known only if an item after all the hole items defines it. */
+   ([guarded]), only a member already declared or one defined after all
+   the holes is known. */
 let seal =
     (
       ~recur: DHExp.t => DHExp.t,
-      ~through_unknown: bool,
+      ~known: option(list(Sig.member)),
       e: DHExp.t,
       items: list(Mod.t),
       s: TermBase.signature,
@@ -482,24 +510,9 @@ let seal =
       );
   let is_declared = x =>
     List.exists(members, ~f=((y, _)) => String.equal(x, y));
-  /* A member that the signature does not declare but keeps, and that a hole
-     item after it may bind again. The module then stays in a cast to `{ ? }`,
-     where such a member is not taken to be known, and the declared ones before
-     the last hole go after it, as those are. */
-  let has_undecided =
-    sig_has_hole
-    && List.existsi(items, ~f=(i, item) =>
-         i < last_hole
-         && (
-           switch (type_name(item)) {
-           | Some(name) => is_last_of_name(i, name) && !is_type_member(name)
-           | None => List.exists(Mod.labels(item), ~f=x => !is_declared(x))
-           }
-         )
-       );
+  let keeps_holes = sig_has_hole && has_hole;
   let kept_type = (i, name) =>
-    is_last_of_name(i, name)
-    && (is_type_member(name) ? !has_undecided : sig_has_hole);
+    is_last_of_name(i, name) && (is_type_member(name) || sig_has_hole);
   let substituted = () =>
     List.foldi(
       items,
@@ -594,32 +607,30 @@ let seal =
     | Some((_, own)) => meet_for_good(own, ty)
     | None => has_hole ? Some(ty) : None
     };
-  /* The last item of a name is the member. */
+  let after_holes =
+    lazy(
+      List.drop(items, last_hole + 1)
+      |> List.concat_map(~f=Mod.labels)
+      |> String.Set.of_list
+    );
+  let after = (m: Sig.member) =>
+    switch (m) {
+    | Val(x, _) => Set.mem(Lazy.force(after_holes), x)
+    | TypeManifest(name, _) =>
+      Option.exists(Map.find(own_types, name), ~f=((i, _)) => i > last_hole)
+    };
   let fits = bindings => {
     let names = String.Set.of_list(List.map(bindings, ~f=fst));
-    let after_holes =
-      lazy(
-        List.drop(items, last_hole + 1)
-        |> List.concat_map(~f=Mod.labels)
-        |> String.Set.of_list
-      );
-    let is_known = in_items =>
-      through_unknown && has_hole ? Lazy.force(in_items) : true;
     List.for_all(Typ.sig_members(s), ~f=(m: Sig.member) =>
-      switch (m) {
-      | Val(x, _) =>
-        (has_hole || Set.mem(names, x))
-        && is_known(lazy(Set.mem(Lazy.force(after_holes), x)))
-      | TypeManifest(name, ty) =>
-        Option.is_some(type_member(name, ty))
-        && is_known(
-             lazy(
-               Option.exists(Map.find(own_types, name), ~f=((i, _)) =>
-                 i > last_hole
-               )
-             ),
-           )
-      }
+      Option.for_all(known, ~f=known =>
+        after(m) || List.exists(known, ~f=Sig.same_kind(m))
+      )
+      && (
+        switch (m) {
+        | Val(x, _) => has_hole || Set.mem(names, x)
+        | TypeManifest(name, ty) => Option.is_some(type_member(name, ty))
+        }
+      )
     );
   };
   /* Substitution keeps each item's kind, so whether the module is a
@@ -677,11 +688,7 @@ let seal =
                | None => false
                }
              );
-           /* Where the signature has all that there can be, a hole can
-              be no more of it. */
-           let holes =
-             sig_has_hole ? List.filter(items, ~f=Mod.is_hole_item) : [];
-           if (sig_has_hole && has_hole) {
+           if (keeps_holes) {
              /* Each stays at its place, before a hole item or after it. */
              let member = (item: Mod.t): option((bool, string)) =>
                switch (type_name(item)) {
@@ -693,15 +700,6 @@ let seal =
              let same = (item, other) =>
                Option.equal(Poly.equal, member(item), member(other));
              let cast = type_members @ extra_types @ declared @ undeclared;
-             let is_moved = item =>
-               has_undecided
-               && (
-                 switch (member(item)) {
-                 | Some((true, name)) => is_type_member(name)
-                 | Some((false, label)) => is_declared(label)
-                 | None => false
-                 }
-               );
              let place = (i, item) =>
                if (Mod.is_hole_item(item)) {
                  Some(item);
@@ -713,19 +711,12 @@ let seal =
                } else {
                  List.find(cast, ~f=same(item));
                };
-             let (until_last_hole, after) =
-               List.split_n(List.mapi(items, ~f=place), last_hole + 1);
-             let (moved, until_last_hole) =
-               List.partition_tf(
-                 List.filter_opt(until_last_hole),
-                 ~f=is_moved,
-               );
-             let placed = until_last_hole @ moved @ List.filter_opt(after);
+             let placed = List.filter_mapi(items, ~f=place);
              let is_missing = item =>
                !List.exists(placed, ~f=other => phys_equal(other, item));
              placed @ List.filter(cast, ~f=is_missing);
            } else {
-             type_members @ extra_types @ declared @ undeclared @ holes;
+             type_members @ extra_types @ declared @ undeclared;
            };
          });
     };
@@ -734,7 +725,23 @@ let seal =
     ~f=items => {
       let sealed =
         IdTagged.fast_copy(DHExp.rep_id(e), Module(items) |> DHExp.fresh);
-      has_undecided ? Asc(sealed, Typ.any_module) |> DHExp.fresh : sealed;
+      if (keeps_holes) {
+        let known =
+          Typ.sig_members(s)
+          |> List.filter(~f=m => !after(m))
+          |> List.map(~f=m =>
+               Sig.map_typ(
+                 _ => Unknown(SynSwitch) |> Typ.temp,
+                 Sig.item_of_member(m),
+               )
+             );
+        let guard =
+          Sig(Closed(ClosedSig.of_items(known @ [Sig.temp(EmptyHole)])))
+          |> Typ.temp;
+        Asc(sealed, guard) |> DHExp.fresh;
+      } else {
+        sealed;
+      };
     },
   );
 };
@@ -1109,12 +1116,16 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
         |> DHExp.fresh,
       )
-    | (Asc(_), _) when Option.is_some(through_unknown(e)) =>
-      let* items = through_unknown(e);
+    | (Asc(_), _) when Option.is_some(guarded(e)) =>
+      let* (raw, items, known) = guarded(e);
+      let forget = () =>
+        Some(
+          List.is_empty(known) ? e : Asc(raw, Typ.any_module) |> DHExp.fresh,
+        );
       switch (Typ.term_of(t_unrolled)) {
-      | Unknown(_) => Some(e)
-      | Sig(_) when Typ.is_any_module(t_unrolled) => Some(e)
-      | Sig(s) => seal(~recur, ~through_unknown=true, e, items, s)
+      | Unknown(_) => forget()
+      | Sig(_) when Typ.is_any_module(t_unrolled) => forget()
+      | Sig(s) => seal(~recur, ~known=Some(known), e, items, s)
       | Parens(t) => transition(~recursive, Asc(e, t) |> DHExp.fresh)
       /* A module has no other type. */
       | _ => None
@@ -1195,10 +1206,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (BuiltinFun(_) | DeferredAp(_), Arrow(t1, t2))
         when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
       Some(e)
-    | (Module(items), Sig(_)) when Typ.is_any_module(t_unrolled) =>
+    | (Module(items), Sig(s)) when is_guard(s) =>
       Mod.has_hole_item(items) ? None : Some(e)
-    | (Module(items), Sig(s)) =>
-      seal(~recur, ~through_unknown=false, e, items, s)
+    | (Module(items), Sig(s)) => seal(~recur, ~known=None, e, items, s)
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       /* Labels that do not fit leave the ascription stuck, as a size mismatch
          does. So does a label not known yet: filling it in could make them
