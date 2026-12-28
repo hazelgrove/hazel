@@ -1296,6 +1296,43 @@ let arb_probed = {
   QCheck.make(~print=show_probed, ~shrink, gen);
 };
 
+/* A type probe and a value probe cannot both own one automatic sample. */
+let shadowed_auto_probe = () => {
+  open Haz3lcore;
+  let ed = load("1");
+  let id = probe_on_row(ed, 0);
+  let choose = (z: Zipper.t) =>
+    List.length(Refractors.focus_probe_ids(z.refractors));
+  check(int, "one auto probe", 1, choose(ed.z));
+  check(
+    int,
+    "replaced with a type",
+    0,
+    choose(Zipper.add_manual(id, Statics, ed.z)),
+  );
+  check(
+    int,
+    "replaced with a value",
+    1,
+    choose(Zipper.add_manual(id, Probe, ed.z)),
+  );
+};
+
+/* Replacing an auto probe with a type probe must not let the next
+   click on that type choose another call. */
+let switched_type = () => {
+  let code = "let f(x) =\nx + 1 in\nlet g(y) =\nf(y) * 2 in\ng(1);\ng(f(3))";
+  only_value_probes_select(
+    snd(loaded(code)),
+    {
+      code,
+      kinds: [(0, Statics), (3, Statics), (4, Probe), (5, Probe)],
+      auto: true,
+      steps: [Click(1), Switch(1), Click(1)],
+    },
+  );
+};
+
 let only_value_probes_select_law =
   QuickAndSlow.law(
     ~quick=40,
@@ -5363,5 +5400,13 @@ run(early, [30, 40, 50])|},
     ),
   ]
   @ only_value_probes_select_law
+  @ [
+    test_case(
+      "a probe replacing an automatic one",
+      `Quick,
+      shadowed_auto_probe,
+    ),
+  ]
+  @ [test_case("a switched auto probe", `Quick, switched_type)]
   @ [test_case("pin in a short recursion", `Quick, check_pin_work(4))],
 );
