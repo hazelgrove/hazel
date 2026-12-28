@@ -283,10 +283,14 @@ let scratch_pages = () => {
   let waits =
     switch (idle.editors) {
     | Scratch({ scratchpads: [{ kind: Code({ editor, _ }), _ }, _], _ }) =>
+      /* A first request has no previously reused definitions. Its visible
+         waiting list and its full worklist therefore contain the same id. */
+      let pending_eval_ids = Id.Map.singleton(Id.mk(), ());
       page({
         ...editor.result,
-        pending_eval_ids: Id.Map.singleton(Id.mk(), ()),
-      })
+        pending_eval_ids,
+        awaiting_pending_ids: pending_eval_ids,
+      });
     /* it is the page made above */
     | _ => fail("another page")
     };
