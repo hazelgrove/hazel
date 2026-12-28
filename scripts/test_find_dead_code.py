@@ -187,6 +187,19 @@ class Suppressions(unittest.TestCase):
             "Debug.str": ["kept-on-purpose"], "Debug.Inner.str": [],
         })
 
+    def test_kept_on_purpose_does_not_suppress_test_only_binding(self):
+        path = "src/util/Aba.re"
+        test_path = "test/Test_Aba.re"
+        occ = {
+            dead.Occurrence(path, 1, 4, 1, 8, "cons"),
+            dead.Occurrence(test_path, 1, 8, 1, 16, "Aba.cons"),
+        }
+        analyzer = dead.Analyzer({"Aba.1": occ}, {"Aba": [path]})
+        analyzer._src = {path: ["let cons = 1;"], path + "i": None, test_path: ["let y = Aba.cons;"]}
+        analyzer._contracted = set()
+        rows, _ = analyzer.run()
+        self.assertEqual([(r["kind"], r["sup"]) for r in rows], [("TEST-ONLY", [])])
+
     def test_check_rejects_used_and_missing_entries_even_with_baseline(self):
         path = "src/A.re"
         for client in (None, "test/B.re", "src/B.re", "missing"):
