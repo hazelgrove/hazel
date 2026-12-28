@@ -131,6 +131,12 @@ If you are working with an anonymous type, e.g. a tuple or list type, you can lo
 [%derive.show: [Exp.t]]([e1, e2, e3])
 ```
 
+### Developer Sidebar
+To turn it on, open Settings (the gear) and switch on "Debug sidebar" under Developer, or run "Toggle Debug Sidebar" from the command palette, then pick the Debug Info tab on the sidebar's rail. It shows what is known about the term and syntax at the cursor, and below that some metrics. A click on a title opens a metrics section: Worker Messaging, Evaluation, Statics, Editor & Memory, Frame Timing and Loading (the phases of this page's load, their times, and how much was downloaded). All but Loading record only while their section is open.
+
+### Inspecting Elements
+A right click on code opens Hazel's own menu. Hold Ctrl to get the browser's menu instead, with "Inspect" in it: Ctrl + right click, or on a Mac also Ctrl + click. In Chrome, Ctrl + Shift + C (on a Mac, Cmd + Option + C) also lets you pick an element to inspect.
+
 ### Source Maps
 Source maps for `js_of_ocaml` are generated when making locally with the dev profile (`make`). This is configured using the env stanzas present in the `dune` files for each top-level directory.
 
@@ -160,6 +166,19 @@ QCheck properties run in `Full tests` (the merge queue) and the nightly Extended
 4. **`dev` fails too:** file an issue (seed, counterexample, property), keep the regression test as a known bug, skip the property with a case naming the issue, and requeue.
 
 Extended Tests files one issue per failing property itself; close it once the property is fixed.
+
+## Finding unused definitions
+
+Run `make dead-code` with the instructor or student settings you want to
+check. It builds the dev indexes and lists unused values in `src/` separately
+from values referenced only by `test/`. A declaration in a `.rei` or `.mli`
+doesn't count as a use. Calls from executables and benchmarks do.
+
+After that build, run `python3 scripts/find_dead_code.py --no-build
+--include-tests --show-suppressed` to see unused test helpers and excluded
+candidates. Check for functor arguments, generated code and names in emitted
+source before deleting a binding. Build both settings and rerun the search
+after deletions. See the script for the limits of the check.
 
 ## Continuous Integration
 

@@ -82,37 +82,30 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
   );
 };
 
-/* Quick, as they are light, and the first is the one test that takes every
-   form of term through `form`. */
-let normal_form_tests = [
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="the form of a term is a normal form",
-      ~count=300,
-      QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
-      ((e, seed)) =>
-      is_normal_form(Exp(e))
-      && is_normal_form(Exp(with_shadowing(e, seed)))
-    ),
-  ),
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="the form of a type with shadowing is a normal form",
+/* The first is the one test meant to take every form of term through `form`.
+   Its 300 deep terms, in the full run, reach nearly all; the 300 shallow ones of
+   the quick run miss some more, mostly arithmetic operators, and which ones
+   depends on the seed. */
+let normal_form_tests =
+  QuickAndSlow.law(
+    ~quick=300,
+    ~count=300,
+    ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    "the form of a term is a normal form",
+    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ()), QCheck.int),
+    ((e, seed)) =>
+    is_normal_form(Exp(e)) && is_normal_form(Exp(with_shadowing(e, seed)))
+  )
+  @ QuickAndSlow.law(
+      ~quick=300,
       ~count=1000,
+      "the form of a type with shadowing is a normal form",
       QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
       ty =>
       is_normal_form(Typ(ty))
-    ),
-  ),
-];
+    );
 
-let read = (text: string): Language.Exp.t =>
-  switch (Haz3lcore.Parser.to_term(text, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("parse failed: " ++ text)
-  };
+let read = AtOnce.exp;
 
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
@@ -245,9 +238,35 @@ module Law = {
       read(show(e)),
     );
 
+  /* Each sum written as a chain of sums of one entry. `Equality` matches the
+     entries of two sums by constructor, so it overlooks their order and every
+     entry after the first of a constructor, all of which print. */
+  let entries_in_order = (e: Language.Exp.t): Language.Exp.t =>
+    Language.Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          let t = continue(t);
+          let typ = (term: Language.Typ.term): Language.Typ.t => {
+            ...t,
+            term,
+          };
+          switch (t.term) {
+          | Sum(entries) =>
+            List.fold_right(entries, ~init=typ(Sum([])), ~f=(entry, rest) =>
+              typ(Arrow(typ(Sum([entry])), rest))
+            )
+          /* Any other form, a new one too, is for `Equality` to compare. If it
+             overlooks something there that prints, `Printed.equal` does not,
+             and the law fails. */
+          | _ => t
+          };
+        },
+      e,
+    );
+
   /* Syntactically equal, but for the parentheses, and with the same holes. */
   let same_reading = (a, b) =>
-    overlooking_parens.exp(a, b)
+    overlooking_parens.exp(entries_in_order(a), entries_in_order(b))
     && List.equal(
          Option.equal(String.equal),
          hole_tokens(a),
@@ -473,7 +492,16 @@ module Law = {
         },
       ~f_typ=
         (continue, t) => {
-          let t = continue(t);
+          /* What is in a malformed type does not always read back as it would
+             elsewhere: a function with the type of its argument does not.
+             Evaluation can put one there, as it substitutes in the expressions
+             in a type, so the law does not cover all that it makes. */
+          let t =
+            switch (t.term) {
+            | Unknown(Hole(MultiHole(_))) => t
+            /* Any other form, a new one too, can hold types to disguise. */
+            | _ => continue(t)
+            };
           switch (t.term) {
           | _ when !coin() => t
           | Unknown(Hole(EmptyHole)) => Typ.unknown(Internal)
@@ -587,7 +615,7 @@ module Law = {
     );
   };
 
-  let gen =
+  let gen = (~sizes) =>
     map3(
       (tokens, changes, seeds) =>
         {
@@ -595,13 +623,14 @@ module Law = {
           changes,
           seeds,
         },
-      oneof_list([1, 2, 3, 4, 4, 8]) >>= exp,
+      oneof_list(sizes) >>= exp,
       list_size(oneof_list([0, 1, 1, 2]), change),
       pair(int_bound(1000), int_bound(1000)),
     );
 
-  /* Reading a malformed program takes long, so the quick tests have few. */
-  let test = (speed_level, count) =>
+  /* Reading a malformed program takes long, and the more so the longer it is,
+     so the quick tests have few and short ones. */
+  let test = (speed_level, ~sizes, count) =>
     QCheck_alcotest.to_alcotest(
       ~speed_level,
       QCheck.Test.make(
@@ -611,7 +640,7 @@ module Law = {
             count,
           ),
         ~count,
-        QCheck.make(~print, ~shrink, gen),
+        QCheck.make(~print, ~shrink, gen(~sizes)),
         case => {
           let (a, b) = programs(case);
           /* A program and its own print read back are such a pair too. */
@@ -628,9 +657,50 @@ module Law = {
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 
+/* `Equality` alone finds the two types of each pair equal. */
+let law_tells_sums_apart =
+  test_case("the law compares every entry of a sum", `Quick, () =>
+    List.iter(
+      [
+        ("1 : (A + A(Int))", "1 : (A + A(Bool))"),
+        ("1 : (+ A)", "1 : (A + A)"),
+        ("1 : (A + B)", "1 : (B + A)"),
+      ],
+      ~f=((a, b)) =>
+      check(
+        bool,
+        a ++ " and " ++ b,
+        false,
+        Law.same_reading(read(a), read(b)),
+      )
+    )
+  );
+
+/* In a malformed type, `?:(Int)` does not read as a pattern with its type, so
+   the law leaves such types out (see `Law.disguise`). */
+let law_disguises_no_malformed_type =
+  test_case(
+    "the law disguises nothing in a malformed type",
+    `Quick,
+    () => {
+      let program = Law.program(": rec + fun");
+      for (seed in 1 to 20) {
+        let e = Law.disguise(seed, program);
+        check(
+          bool,
+          Printf.sprintf("seed %d: %s", seed, Law.show(e)),
+          true,
+          Printed.equal.exp(e, Law.read_back(e)),
+        );
+      };
+    },
+  );
+
 let tests = (
   "Printed",
   [
+    law_tells_sums_apart,
+    law_disguises_no_malformed_type,
     test_case(
       "Nat, SInt and Int literals and operators are equal",
       `Quick,
@@ -1335,8 +1405,8 @@ let tests = (
       },
     ),
     print_reads_back_test,
-    Law.test(`Quick, 40),
-    Law.test(`Slow, 500),
+    Law.test(`Quick, ~sizes=[1, 2, 3], 10),
+    Law.test(`Slow, ~sizes=[1, 2, 3, 4, 4, 8], 500),
     ...normal_form_tests,
   ],
 );

@@ -86,8 +86,11 @@ let refractor_of_invoke_token =
 
 let exp_to_seg =
   ExpToSegment.exp_to_segment(
-    ~settings=
-      ExpToSegment.Settings.of_core(~inline=true, Language.CoreSettings.on),
+    ~settings={
+      ...
+        ExpToSegment.Settings.of_core(~inline=true, Language.CoreSettings.on),
+      cut_types: false,
+    },
   );
 
 let invoked_projector = (name: string, syntax: Segment.t): option(Piece.t) => {
@@ -446,16 +449,20 @@ let refractor_seg_to_seg_with =
 };
 
 /* Standard version using ^^probe(...) syntax */
-let refractor_seg_to_seg =
-    (refractors: Refractor.RefractorList.t, seg: Segment.t)
+let refractor_seg_to_seg_recording =
+    (~on_entry, refractors: Refractor.RefractorList.t, seg: Segment.t)
     : (Refractor.RefractorList.t, Segment.t) =>
   refractor_seg_to_seg_with(
     ~wrapper=
-      (entry: Refractor.entry, seg) =>
-        refractor_to_invoke(~model=entry.model, entry.kind, seg),
+      (entry: Refractor.entry, seg) => {
+        on_entry(entry);
+        refractor_to_invoke(~model=entry.model, entry.kind, seg);
+      },
     refractors,
     seg,
   );
+
+let refractor_seg_to_seg = refractor_seg_to_seg_recording(~on_entry=_ => ());
 
 /* Text-only version using Unicode brackets for CLI output */
 let refractor_seg_to_seg_text =

@@ -10,12 +10,32 @@ type label_inference('a) =
       reordered: bool,
       introduced_labels: list(LabeledTuple.label),
     });
+
+/* That of a value lifted into a tuple of each of these labels, one in the other,
+   outermost first. [entry] gives the info of the value for another inference
+   than its own, which is [within]. */
+let singleton_label_inferences:
+  (
+    list(LabeledTuple.label),
+    ~within: option(label_inference('a)),
+    ~entry: option(label_inference('a)) => 'a
+  ) =>
+  option(label_inference('a));
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type program = {
+  program_term: Exp.t,
+  inserted: list(Exp.t),
+  co_ctx: CoCtx.t,
+  probe_targets: SubexpProbeTargets.t,
+};
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t,
   elab_term: Exp.t,
+  program,
   ancestors,
   ctx: Ctx.t,
+  typ_ctx: Ctx.t,
   ana: Typ.t,
   elab_syn_ty: Typ.t,
   syn_ty: Typ.t,
@@ -86,6 +106,7 @@ type sig_ = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {
@@ -95,6 +116,7 @@ type mpat = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label = {
@@ -138,9 +160,19 @@ let is_type_parameter: tpat => bool;
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
+/* The context that the types of the term are read in, to show them. It differs
+   from [ctx_of] in a definition with an implicit `typfun`: its type is that of
+   the `typfun`, which does not bind the names yet. */
+let typ_ctx_of: t => Ctx.t;
+/* The context that the types of one of the term's marks are read in. */
+let ctx_of_mark: (exp, Mark.t) => Ctx.t;
 let map_exp_ctx: (Ctx.t => option(Ctx.t), exp) => option(exp);
 let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
+/* The terms this one is in, innermost first. With [all_ancestors_of], also
+   those that statics put around it, such as the `typfun` of a definition whose
+   type variables are quantified implicitly: they have no syntax to go to. */
 let ancestors_of: t => ancestors;
+let all_ancestors_of: t => ancestors;
 let parent_id_of: t => option(Util.Id.t);
 let id_of: t => Util.Id.t;
 let marks_of: t => list(Mark.t);

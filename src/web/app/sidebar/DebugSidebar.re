@@ -23,6 +23,8 @@ let code_settings: Haz3lcore.ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: false,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: true,
   project_tables: false,
 };
 
@@ -37,11 +39,13 @@ let code_settings_ml: Haz3lcore.ExpToSegment.Settings.t = {
 
 /* Pretty-print a type to the text the rendered view displays, with empty
    (convex) holes shown explicitly as `?`. Used by the ctx/co_ctx copy text,
-   which has no single pasteable segment to round-trip. */
+   which has no single pasteable segment to round-trip, so a cut type has `?`
+   too (CutTypes). */
 let typ_to_text = (~settings, typ: Typ.t): string =>
   Haz3lcore.Printer.of_segment(
     ~holes="?",
-    Haz3lcore.TypToSegment.typ_to_segment(~settings, typ),
+    Haz3lcore.TypToSegment.typ_to_segment(~settings, typ)
+    |> Haz3lcore.CutTypes.to_copy,
   );
 
 /* Copy a rendered term/type the way the editor does: the printed text shows
@@ -49,6 +53,7 @@ let typ_to_text = (~settings, typ: Typ.t): string =>
    text so pasting back into Hazel restores the real (implicit) holes, while
    pasting into a plain text editor yields the `?` text. */
 let copy_segment = (segment: Haz3lcore.Segment.t): Effect.t(unit) => {
+  let segment = Haz3lcore.CutTypes.to_copy(segment);
   let str = Haz3lcore.Printer.of_segment(~holes="?", segment);
   Effect.Many([
     Effect.of_sync_fun(
@@ -171,7 +176,7 @@ let field_collapsible =
 
 let field_typ = (~globals, ~raw, label: string, typ: Typ.t): Node.t =>
   if (raw) {
-    field_str(label, Typ.show(typ));
+    field_str(label, Typ.show(Typ.cut_to_show(typ)));
   } else {
     let seg =
       Haz3lcore.TypToSegment.typ_to_segment(~settings=code_settings_ml, typ);
@@ -245,6 +250,11 @@ let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
     )
   | TVarEntry({ name, kind: Abstract, _ }) =>
     ctx_row(text("type " ++ TyVar.show(name)), None)
+  | TVarEntry({ name, kind: Called(called), _ }) =>
+    ctx_row(
+      text("type " ++ TyVar.show(name) ++ ", called " ++ called),
+      None,
+    )
   | LivelitEntry(_) => ctx_row(text("livelit"), None)
   };
 
@@ -300,6 +310,8 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
     ++ " = "
     ++ typ_to_text(~settings=code_settings, ty)
   | TVarEntry({ name, kind: Abstract, _ }) => "type " ++ TyVar.show(name)
+  | TVarEntry({ name, kind: Called(called), _ }) =>
+    "type " ++ TyVar.show(name) ++ ", called " ++ called
   | LivelitEntry(_) => "livelit"
   };
 
@@ -520,6 +532,7 @@ let sig_view = (~globals, ~raw, s: Info.sig_): list(Node.t) =>
     [
       field_str("id", id_str(s.id)),
       field_str("cls", Cls.show(s.cls)),
+      field_str("marks", marks_str(s.marks)),
       field_str("sort", Sort.show(s.sort)),
       field_str("ancestors", ancestors_str(s.ancestors)),
       field_ctx(~globals, ~raw, "ctx", s.ctx),
@@ -531,6 +544,7 @@ let mpat_view = (~globals, ~raw, m: Info.mpat): list(Node.t) =>
     [
       field_str("id", id_str(m.id)),
       field_str("cls", Cls.show(m.cls)),
+      field_str("marks", marks_str(m.marks)),
       field_str("sort", Sort.show(m.sort)),
       field_str("ancestors", ancestors_str(m.ancestors)),
       field_ctx(~globals, ~raw, "ctx", m.ctx),
@@ -781,7 +795,8 @@ let view = (~globals: Globals.t, ~cursor: Cursor.cursor(_)): Node.t => {
           @ render_section((module EvaluationSection), ~globals)
           @ render_section((module StaticsSection), ~globals)
           @ render_section((module EditorSection), ~globals)
-          @ render_section((module FrameSection), ~globals);
+          @ render_section((module FrameSection), ~globals)
+          @ render_section((module LoadingSection), ~globals);
         },
       ),
     ],

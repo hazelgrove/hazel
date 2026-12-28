@@ -47,18 +47,60 @@ type label_inference('a) =
       introduced_labels: list(LabeledTuple.label),
     });
 
+/* That of a value lifted into a tuple of each of [labels], one in the other,
+   outermost first: the inspector reads all the labels from it. [entry] is the
+   info of the value, whose own is [within], with another one. */
+let singleton_label_inferences =
+    (
+      labels: list(LabeledTuple.label),
+      ~within: option(label_inference('a)),
+      ~entry: option(label_inference('a)) => 'a,
+    )
+    : option(label_inference('a)) =>
+  List.fold_right(labels, ~init=within, ~f=(label, label_inference) =>
+    Some(
+      SingletonLabelInference({
+        label,
+        pre_labeled_info: entry(label_inference),
+      }),
+    )
+  );
+
+/* What the elaborated program has at the id of an expression. Where no rule
+   above it changed that, it is the same as in the expression's own Info. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type program = {
+  program_term: Exp.t, /* The expression with this id there */
+  /* The casts and the fixpoint that statics put around it, outermost first.
+     Each has an id of its own that is in no syntax. So it has no Info, which
+     the lists of errors and the cursor would come upon, but is kept here. */
+  inserted: list(Exp.t),
+  co_ctx: CoCtx.t, /* At least the names that program_term depends on */
+  probe_targets: SubexpProbeTargets.t /* At least the probes inside it */
+};
+
+/* user_term, elab_term, co_ctx and probe_targets are of the expression as it
+   is written, on its own: the inspector, the rules for what is around it,
+   renaming and warnings read those. `program` is for what starts from the
+   program that runs: EvalInfo gives it to the evaluator, whose cache compares
+   it. Statics.in_program keeps it true. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t, /* The term under consideration */
   elab_term: Exp.t,
+  program,
   ancestors, /* Ascending list of containing term ids */
   ctx: Ctx.t, /* Typing context for the term */
+  /* Where [ana] and the types of the term are read: [ctx], but for a term that
+     has an implicit `typfun` around it (ImplicitQuantification), whose types
+     are the `typfun`'s, the context around that. */
+  typ_ctx: Ctx.t,
   ana: Typ.t, /* Parental type expectations  */
   elab_syn_ty: Typ.t, /* Synthesized type of the elaborated expression */
   syn_ty: Typ.t, /* Synthesized type of the user's expression, errors included */
   marks: list(Mark.t), /* Error marks from statics */
   co_ctx: CoCtx.t, /* Locally free variables */
-  probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
+  probe_targets: SubexpProbeTargets.t, /* The probes inside, and what they capture */
   cls: Cls.t, /* DERIVED: Syntax class (i.e. form name) */
   message: Message.t, /* DERIVED: non-error inspector payload (Exp only) */
   warnings: list(Warning.list_item),
@@ -128,6 +170,7 @@ type sig_ = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -138,6 +181,7 @@ type mpat = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -258,7 +302,7 @@ let is_type_variable = ({ ctx, ancestors, _ }: typ, name: TyVar.t): bool =>
   | Some(Abstract) => true
   | Some(Singleton({ term: Rec(_), _ } as def)) =>
     List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
-  | Some(Singleton(_))
+  | Some(Singleton(_) | Called(_))
   | None => false
   };
 
@@ -329,9 +373,34 @@ let ctx_of: t => Ctx.t =
   | InfoLabel({ ctx, _ })
   | Secondary({ ctx, _ }) => ctx;
 
+/* Statics puts the marks of a term on the term, and with them those of the
+   implicit `typfun` around it, which has nothing but a mismatch with [ana]. */
+let ctx_of_mark = ({ ctx, typ_ctx, ana, _ }: exp, m: Mark.t): Ctx.t =>
+  switch (m) {
+  | ExpectationMismatch({ ana: expected, _ })
+      when !phys_equal(ctx, typ_ctx) && Typ.fast_equal(expected, ana) => typ_ctx
+  /* The implicit `typfun` is a node of its own that only its type is checked of:
+     whatever else is marked, now or later, is marked on what is written. */
+  | _ => ctx
+  };
+
+let typ_ctx_of = (info: t): Ctx.t =>
+  switch (info) {
+  | InfoExp({ typ_ctx, _ }) => typ_ctx
+  | InfoDrv(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => ctx_of(info)
+  };
+
 /* Replace every ctx an info holds, including those of the pre-labeled
    infos kept for label inference. None from F means the info cannot be
-   mapped, and so neither can the whole. InfoDrv holds no ctx. */
+   mapped, and so neither can the whole. */
 let map_label_inference_ctx =
     (go: 'a => option('a), li: option(label_inference('a)))
     : option(option(label_inference('a))) =>
@@ -350,11 +419,13 @@ let map_label_inference_ctx =
 
 let rec map_exp_ctx = (f: Ctx.t => option(Ctx.t), i: exp): option(exp) => {
   let* ctx = f(i.ctx);
+  let* typ_ctx = phys_equal(i.typ_ctx, i.ctx) ? Some(ctx) : f(i.typ_ctx);
   let+ label_inference =
     map_label_inference_ctx(map_exp_ctx(f), i.label_inference);
   {
     ...i,
     ctx,
+    typ_ctx,
     label_inference,
   };
 };
@@ -374,7 +445,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
   let exp = map_exp_ctx(f);
   let pat = map_pat_ctx(f);
   switch (info) {
-  | InfoDrv(_) => Some(info)
+  | InfoDrv(i) =>
+    let+ ctx = f(i.ctx);
+    InfoDrv({
+      ...i,
+      ctx,
+    });
   | InfoExp(i) =>
     let+ i = exp(i);
     InfoExp(i);
@@ -426,7 +502,7 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
   };
 };
 
-let ancestors_of: t => ancestors =
+let all_ancestors_of: t => ancestors =
   fun
   | InfoDrv(drv) => DrvInfo.ancestors_of(drv)
   | InfoExp({ ancestors, _ })
@@ -438,6 +514,9 @@ let ancestors_of: t => ancestors =
   | InfoMPat({ ancestors, _ })
   | InfoLabel({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
+
+let ancestors_of = (info: t): ancestors =>
+  List.filter(all_ancestors_of(info), ~f=id => !Id.is_implicit(id));
 
 let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
 
@@ -460,11 +539,11 @@ let marks_of: t => list(Mark.t) =
   | InfoPat({ marks, _ }) => marks
   | InfoTyp({ marks, _ })
   | InfoTPat({ marks, _ })
+  | InfoSig({ marks, _ })
+  | InfoMPat({ marks, _ })
   | InfoLabel({ marks, _ }) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
   | InfoMod(_)
-  | InfoSig(_)
-  | InfoMPat(_)
   | Secondary(_) => [];
 
 /* Determines whether any term is in an error hole. Drv info uses its own
@@ -603,9 +682,7 @@ let get_binding_site = (info: t): option(Id.t) => {
       }
     };
   switch (info) {
-  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* entry = Ctx.lookup_var(ctx, name);
-    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ })
   /* A capitalized name that statics found to be a variable, a module: its
      class says so, whatever constructors share the name. */
   | InfoExp({
@@ -614,8 +691,12 @@ let get_binding_site = (info: t): option(Id.t) => {
       ctx,
       _,
     }) =>
-    let* entry = Ctx.lookup_var(ctx, name);
-    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+    switch (Ctx.lookup_value(ctx, name)) {
+    | Some(Variable({ id, _ })) =>
+      Id.equal(id, Id.invalid) ? None : Some(id)
+    | Some(Constructor(_))
+    | None => None
+    }
   | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
     ctr_binding_id(~ctx, ~ana, name)
   | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>

@@ -59,9 +59,10 @@ let tests = (
       stream
       ++ "let u : ? = (h=(1, [(h=(2, []))])) in let s : S(Int) = u in let v : S(?) = s in let w : S(Int) = v in w.h",
     ),
-    one_error(
-      "into which no value is lifted",
-      stream ++ "let s : S(Int) = (1, []) in 0",
+    evaluates_to(
+      "into which a value is lifted",
+      "(1, [(h=(2, []))])",
+      stream ++ "let s : S(Int) = (1, [(2, [])]) in s.h",
     ),
     one_error(
       "a tuple with another label is not lifted into a family of one label",

@@ -1,10 +1,6 @@
-/* Util.ValueHash: a Merkle hash of an immutable value by its structure,
-   ids included, remembered per object, and answers remembered per pair.
-   Equality's ~hash_shortcut uses both, to recognize identical subterms
-   without walking them and to answer a repeated comparison from memory,
-   which made the eval worker's reuse check cheap (IncrEval.reuse_check).
-   So the hash must never call two different values the same, and the
-   hashed comparison must agree with the plain one, asked once or again. */
+/* ValueHash remembers structural hashes per immutable object. The
+   incremental comparator uses its existing per-comparison memory for
+   fallback walks. Check that the shortcut agrees with plain equality. */
 open Alcotest;
 open Haz3lcore;
 open Language;
@@ -22,21 +18,8 @@ let elab = text =>
 let copy = (e: Exp.t): Exp.t =>
   Marshal.from_string(Marshal.to_string(e, []), 0);
 
-/* Exp.fast_equal with Equality's hash shortcut but not annotations: the
-   structural half of the reuse check's comparison, which a hash collision
-   or a wrong memo answer would show up in. */
-let fast_equal_hashed =
-  Equality.(
-    equality(
-      ~hash_shortcut=true,
-      {
-        ...syntactic_settings,
-        ignore_parens: true,
-        ignore_projectors: true,
-      },
-    )
-  ).
-    exp;
+let fast_equal_hashed = (a, b) =>
+  Util.ValueHash.same(a, b) || Exp.fast_equal(a, b);
 
 /* Each Atom(Int(from)) changed to to_, every id kept: an edit as the
    editor makes it. */
@@ -185,12 +168,13 @@ let census = () => {
    (IncrEval.reuse_check now) and the trace check it replaced. The hashed
    one may be stricter (a reuse lost) but never laxer: wherever it says
    reuse, the old check says so too. No corner is exempt. Since 2673/F6 a
-   wrapper on one side only, (e) against e, is unequal under ~annotations
+   wrapper on one side only, (e) against e, is unequal with annotations
    in both checks, and a pair that fast_equal accepts but whose
    annotations differ must not be reused by either. */
 let decisions = () => {
   let old_check = (a, b) => Exp.fast_equal_with_annotations(a, b);
-  let new_check = (a, b) => Exp.fast_equal_hashed_with_annotations(a, b);
+  let new_check = (a, b) =>
+    Equality.syntactic_with_annotations_remembering().exp(a, b);
   let laxer = ref([]);
   let stricter = ref(0);
   let pairs = ref(0);
@@ -506,14 +490,15 @@ let tests = (
             ~f_exp=
               (continue, t: Exp.t) =>
                 switch (t.term) {
-                | ListLit(_) => {
+                | ListLit((_, element_type)) => {
                     ...t,
                     term:
-                      ListLit(
+                      ListLit((
                         List.init(200_000, ~f=i =>
                           Exp.fresh(Atom(Int(Bigint.of_int(i))))
                         ),
-                      ),
+                        element_type,
+                      )),
                   }
                 | _ => continue(t)
                 },
@@ -526,7 +511,7 @@ let tests = (
           bool,
           "the reuse check's comparison",
           true,
-          Exp.fast_equal_hashed_with_annotations(e, c),
+          Equality.syntactic_with_annotations_remembering().exp(e, c),
         );
       },
     ),
@@ -556,13 +541,11 @@ let tests = (
       "the reuse check's memo: one left term, a different right term later",
       `Quick,
       () => {
-        /* The memo lives as long as the program, so a cached elaboration
-           meets a different new one in each request; an answer remembered
-           for one must not be given for the next. */
+        /* One left term may meet several different right terms. */
         let e = elab(program);
         let c = copy(e);
         let d = relit(~from=3, ~to_=4, copy(e));
-        let same = Exp.fast_equal_hashed_with_annotations;
+        let same = Equality.syntactic_with_annotations_remembering().exp;
         check(bool, "a copy", true, same(e, c));
         check(bool, "then an edit, ids kept", false, same(e, d));
         check(bool, "then the copy again", true, same(e, c));
@@ -610,57 +593,6 @@ let tests = (
           "and so does the whole",
           true,
           Option.is_some(Util.ValueHash.hash_of(v)),
-        );
-      },
-    ),
-    test_case(
-      "pairs: an answer is remembered for exactly that pair",
-      `Quick,
-      () => {
-        let m = Util.ValueHash.Pairs.create();
-        let a = List.init(2, ~f=i => i + 1);
-        let b = List.init(2, ~f=i => i + 1);
-        let c = List.init(2, ~f=i => i + 1);
-        check(
-          option(bool),
-          "unknown",
-          None,
-          Util.ValueHash.Pairs.find(m, a, b),
-        );
-        Util.ValueHash.Pairs.add(m, a, b, true);
-        check(
-          option(bool),
-          "a, b",
-          Some(true),
-          Util.ValueHash.Pairs.find(m, a, b),
-        );
-        check(
-          option(bool),
-          "a, c",
-          None,
-          Util.ValueHash.Pairs.find(m, a, c),
-        );
-        check(
-          option(bool),
-          "b, a",
-          None,
-          Util.ValueHash.Pairs.find(m, b, a),
-        );
-        Util.ValueHash.Pairs.add(m, a, c, false);
-        check(
-          option(bool),
-          "a, c now",
-          Some(false),
-          Util.ValueHash.Pairs.find(m, a, c),
-        );
-        check(
-          option(bool),
-          "not an object",
-          None,
-          {
-            Util.ValueHash.Pairs.add(m, 3, 3, true);
-            Util.ValueHash.Pairs.find(m, 3, 3);
-          },
         );
       },
     ),

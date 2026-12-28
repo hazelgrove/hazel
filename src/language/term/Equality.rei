@@ -35,6 +35,8 @@ type settings = {
   ignore_dynamic_errors: bool,
   ignore_function_types: bool,
   ignore_constructor_types: bool,
+  ignore_list_types: bool,
+  sums_as_maps: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
   /* Compare a type application with deferred slots (`T(String, _)`) as
@@ -43,6 +45,7 @@ type settings = {
   expand_deferred_type_args: bool,
   closures_by_id: bool,
   ignore_filters: bool,
+  compare_annotations: bool,
   ignore_unknown_provenance: bool,
   use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool),
   ignore_fixpoints: bool,
@@ -50,14 +53,17 @@ type settings = {
   env1: option(Environment.t(Exp.t)),
   env2: option(Environment.t(Exp.t)),
 };
-let equality:
-  (~hash_shortcut: bool=?, ~annotations: bool=?, settings) => equality;
+let equality: settings => equality;
 let syntactic_settings: settings;
 let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
 let ignoring_ascriptions: equality;
-let annotation_trace: Any.t => list(IdTagged.annotation_entry);
+let annotation_trace: Any.t => IdTagged.annotation_trace;
 let with_annotations: equality => equality;
 let syntactic_with_annotations: equality;
+/* The same, but each two expressions or types are compared only once, also as
+   parts of others. Make one for each batch of comparisons that overlap: it
+   holds on to its answers. */
+let syntactic_with_annotations_remembering: unit => equality;
 let semantic_with_annotations: equality;

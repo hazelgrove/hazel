@@ -187,6 +187,69 @@ let provenance_of_kind: step_kind => provenance =
   | Ascription
   | AscriptionAp => Administrative({ may_delegate: true });
 
+/* Whether what a step goes on with is evaluated in its place: as it stands
+   in the program, in the environment that the binders above it make. The
+   incremental cache works only there (see IncrEval.reuse_check): an entry
+   is kept under a program id and checked against the program, so it must
+   not depend on anything else.
+
+   The body of a function depends on the argument. The body of a type
+   function depends on the type argument, which is substituted into it, and
+   on the environment its closure carries, which is not the one at the
+   application. The same goes for a value already computed, when a step
+   builds an expression around it that evaluates it once more: its closures
+   are the program's functions, but their environments come from wherever
+   it was computed. An application through an ascribed function, or of an
+   ascribed constructor to a type, a projection from a list of labeled tuples
+   and the lookup of a fixpoint do that. For the steps that end in a value the
+   answer is not used. */
+let stays_in_place: step_kind => bool =
+  fun
+  | FunAp
+  | DeferredAp
+  | BuiltinAp(_)
+  | TypFunAp
+  | AscriptionAp
+  | Dot
+  | VarLookup => false
+  | InvalidStep
+  | Seq
+  | LetBind(_)
+  | TheoremBind
+  | RecordTheorem
+  | WrapClosure
+  | FixUnwrap
+  | FixClosure
+  | UpdateTest
+  | BuiltinWrap
+  | UnOp(_)
+  | BinOp(_)
+  | MarkIncomparable
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CaseApply
+  | CompleteClosure
+  | CompleteFilter
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
+
+/* The type of the ascription that a step of `d` pushes into the expression
+   under it. What the step goes on with has that expression's id, but not
+   only its content (see Ascriptions). */
+let pushed_ascription = (kind: step_kind, d: DHExp.t): option(Typ.t) =>
+  switch (kind, DHExp.term_of(d)) {
+  | (Ascription, Asc(_, t)) => Some(t)
+  /* This is about one rule of the transitions, the one for an ascription.
+     Any other pair, of a new kind or form too, is not that rule. */
+  | _ => None
+  };
+
 type rule =
   | Step({
       expr: DHExp.t,
@@ -314,18 +377,71 @@ module Transition = (EV: EV_MODE) => {
     | _ => Exp.get_fn_name(d)
     };
 
-  /* Extract the definition-site ID from a function expression (including closures).
-     Used to enable jump-to-definition from the closure cursor bar even when the
-     app_id comes from built-in internal code (not in user's info_map). */
-  let rec get_fn_def_id_from_expr = (d: DHExp.t): option(Id.t) =>
+  /* The id of what a called function is defined as, for jumping there from the
+     closure cursor bar, also when the app_id comes from built-in code, which is
+     not in the program. Nor is an implicit `typfun`: what it is around is, under
+     the casts that statics and evaluation (Ascriptions) put on that. */
+  let rec get_fn_def_id_from_expr = (d: DHExp.t): option(Id.t) => {
+    let rec without_casts = (d: DHExp.t): DHExp.t =>
+      switch (d.term) {
+      | Asc(d, _) => without_casts(d)
+      /* Only an ascription is a cast. */
+      | _ => d
+      };
+    let rec written = (d: DHExp.t): DHExp.t =>
+      switch (ImplicitQuantification.split_implicit_typfun(d)) {
+      | Some(body) => written(without_casts(body))
+      | None => d
+      };
     switch (d.term) {
-    | Closure(_, e) => get_fn_def_id_from_expr(e)
     | Fun(_)
-    | TypFun(_) => Some(DHExp.rep_id(d))
-    | DeferredAp(d3, _) => get_fn_def_id_from_expr(d3)
-    | BuiltinFun(_) => None
-    | _ => Exp.get_fn_def_id(d)
+    | TypFun(_) => Some(DHExp.rep_id(written(d)))
+    | Closure(_, e)
+    | FixF(_, e, _)
+    | Parens(e)
+    | DeferredAp(e, _) => get_fn_def_id_from_expr(e)
+    /* Nothing else is a function that is written somewhere. */
+    | BuiltinFun(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Projector(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
+  };
 
   /* Transition for derivation terms is much narrower than for Hazel
      expressions: it is limited to (1) resolving variable references and
@@ -338,15 +454,7 @@ module Transition = (EV: EV_MODE) => {
         switch (term) {
         | Hole(s) => Hole(s)
         | Var(x) => Var(x)
-        | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
-          | Some(d) =>
-            switch (DHExp.term_of(d)) {
-            | DrvQuote(Exp({ term, _ }), _) => term
-            | _ => Hole(AbbrNotDrvTerm)
-            }
-          | None => Hole(AbbrNotFound)
-          }
+        | Quote(_) => Hole(AbbrNotFound)
         | Parens(e) => Drv.Exp.term_of(go_exp(e))
         | Val(e) => Val(go_exp(e))
         | Eval(e1, e2) => Eval(go_exp(e1), go_exp(e2))
@@ -409,15 +517,7 @@ module Transition = (EV: EV_MODE) => {
       let term: Drv.Typ.term =
         switch (term) {
         | Hole(s) => Hole(s)
-        | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
-          | Some(d) =>
-            switch (DHExp.term_of(d)) {
-            | DrvQuote(Typ({ term, _ }), _) => term
-            | _ => Hole(AbbrNotDrvTerm)
-            }
-          | None => Hole(AbbrNotFound)
-          }
+        | Quote(_) => Hole(AbbrNotFound)
         | Num => Num
         | Bool => Bool
         | Arrow(t1, t2) => Arrow(go_typ(t1), go_typ(t2))
@@ -436,15 +536,7 @@ module Transition = (EV: EV_MODE) => {
       let term: Drv.Pat.term =
         switch (term) {
         | Hole(s) => Hole(s)
-        | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
-          | Some(d) =>
-            switch (DHExp.term_of(d)) {
-            | DrvQuote(Pat({ term, _ }), _) => term
-            | _ => Hole(AbbrNotDrvTerm)
-            }
-          | None => Hole(AbbrNotFound)
-          }
+        | Quote(_) => Hole(AbbrNotFound)
         | Var(x) => Var(x)
         | Cast(p, t) => Cast(go_pat(p), go_typ(t))
         | InjL(p) => InjL(go_pat(p))
@@ -459,15 +551,7 @@ module Transition = (EV: EV_MODE) => {
       let term: Drv.TPat.term =
         switch (term) {
         | Hole(s) => Hole(s)
-        | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
-          | Some(d) =>
-            switch (DHExp.term_of(d)) {
-            | DrvQuote(TPat({ term, _ }), _) => term
-            | _ => Hole(AbbrNotDrvTerm)
-            }
-          | None => Hole(AbbrNotFound)
-          }
+        | Quote(_) => Hole(AbbrNotFound)
         | Var(x) => Var(x)
         };
       term |> rewrap;
@@ -476,7 +560,9 @@ module Transition = (EV: EV_MODE) => {
     let term: term =
       switch (term) {
       | DrvQuote(drv, s) =>
-        switch (drv) {
+        /* As the stepper does when it comes to the definition. What is still
+           quoted after it has no definition. */
+        switch (Substitution.in_drv(env, drv)) {
         | Exp(e) => DrvQuote(Exp(go_exp(e)), s)
         | Typ(t) => DrvQuote(Typ(go_typ(t)), s)
         | Pat(p) => DrvQuote(Pat(go_pat(p)), s)
@@ -672,16 +758,24 @@ module Transition = (EV: EV_MODE) => {
       });
     | FixF(dp, d1, fix_env) =>
       let. _ = otherwise(env, d);
+      /* `fix (p : T) -> d1` is of type T, so its names are what a `let` of p
+         gives them: each is `let p = d in` that name. */
+      let unpack =
+        switch (dp.term) {
+        | Asc(p, _) => p
+        /* Any other binder has no type for the whole on it. */
+        | _ => dp
+        };
       let bind_self =
         Environment.add_bindings(
           _,
-          switch (Pat.is_var(dp)) {
-          | Some(v) => [(v, d)]
-          | None =>
-            // If the pattern is not a single variable, we need to unpack the results of inner evaulations
-            List.map(
-              ~f=(Binding.{ name: v, id: _ }) => (v, let_(dp, d, var(v))),
-              Pat.bindings(dp),
+          switch (Pat.strip_wrappers(unpack).term) {
+          | Var(v) => [(v, d)]
+          /* Only a variable is the whole itself. Whatever else a pattern is, a
+             `let` of it says what its names are, if it has any. */
+          | _ =>
+            List.map(Pat.bindings(unpack), ~f=(Binding.{ name: v, id: _ }) =>
+              (v, let_(unpack, d, var(v)))
             )
           },
         );
@@ -756,9 +850,9 @@ module Transition = (EV: EV_MODE) => {
         kind: UpdateTest,
         is_value: true,
       });
-    | TypAp(d, tau) =>
+    | TypAp(inner, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
-      and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, d);
+      and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, inner);
       let instantiate = (tpat, body) => {
         let (binders, args) = DHExp.type_args(tpat, tau);
         DHExp.ty_subst_many(args, binders, body);
@@ -796,7 +890,8 @@ module Transition = (EV: EV_MODE) => {
       | (_, Constructor(name, Some(Some({ term: Poly(tpat, body), _ })))) =>
         /* A polymorphic constructor is specialized in place, keeping the
            enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
-           constructors preserve their identity through specialization. */
+           constructors (both implicit `None` and explicit `None@<Int>`)
+           preserve their identity through specialization. */
         let (binders, args) = DHExp.type_args(tpat, tau);
         Step({
           expr:
@@ -825,7 +920,11 @@ module Transition = (EV: EV_MODE) => {
                   name,
                 ),
               ),
-            side_effects: [],
+            /* Like a value call, the body depends on this invocation.
+               Its source ids alone cannot key the specialized values. */
+            side_effects: [
+              RecordStackFrame(name, None, get_fn_def_id_from_expr(d')),
+            ],
             kind: TypFunAp,
             is_value: false,
           })
@@ -1235,7 +1334,7 @@ module Transition = (EV: EV_MODE) => {
             })
           | _ => Indet
           };
-        | Matches(Elements(ds)) =>
+        | Matches(Elements(ds, row)) =>
           /* Each projection gets its own copy of the label, made as
              generated makes the projection: no two terms share an id */
           let copy_label = () =>
@@ -1245,7 +1344,16 @@ module Transition = (EV: EV_MODE) => {
             );
           let mapped =
             List.map(~f=d => generated(Dot(d, copy_label())), ds);
-          let ls = generated(ListLit(mapped));
+          let ty =
+            (
+              switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+              | Entries(entries) => TupleEntry.find(name, entries)
+              | MayBeTuple
+              | NoTuple => None
+              }
+            )
+            |> Option.value(~default=Unknown(Internal) |> Typ.temp);
+          let ls = generated(ListLit((mapped, ty)));
           Step({
             expr: ls,
             side_effects: [],
@@ -1323,14 +1431,22 @@ module Transition = (EV: EV_MODE) => {
           is_value: true,
         });
       };
-    | Cons(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => Cons(d1, d2) |> rewrap)
-      and. d1' = req_final(req(env), d1 => Cons1(d1, d2) |> wrap_ctx, d1)
-      and. d2' = req_final(req(env), d2 => Cons2(d1, d2) |> wrap_ctx, d2);
+    | Cons(d1, d2, ty) =>
+      let. _ = otherwise(env, (d1, d2) => Cons(d1, d2, ty) |> rewrap)
+      and. d1' =
+        req_final(req(env), d1 => Cons1(d1, d2, ty) |> wrap_ctx, d1)
+      and. d2' =
+        req_final(req(env), d2 => Cons2(d1, d2, ty) |> wrap_ctx, d2);
       switch (Unboxing.unbox(ListLit, d2')) {
-      | Matches(ds) =>
+      /* The new list has the type statics gives it. The other list may carry
+         one that says more, which the head need not have. */
+      | Matches((ds, from)) =>
         Step({
-          expr: list_lit([d1', ...ds]),
+          expr:
+            list_lit(
+              ~ty,
+              [d1', ...Ascriptions.cast_elements(ds, ~from, ty)],
+            ),
           side_effects: [],
           kind: ListCons,
           is_value: true,
@@ -1338,26 +1454,31 @@ module Transition = (EV: EV_MODE) => {
       | DoesNotMatch => Indet
       | IndetMatch => Constructor // Treat list cons with indet tail as constructors
       };
-    | ListConcat(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => ListConcat(d1, d2) |> rewrap)
+    | ListConcat(d1, d2, ty) =>
+      let. _ = otherwise(env, (d1, d2) => ListConcat(d1, d2, ty) |> rewrap)
       and. d1' =
-        req_final(req(env), d1 => ListConcat1(d1, d2) |> wrap_ctx, d1)
+        req_final(req(env), d1 => ListConcat1(d1, d2, ty) |> wrap_ctx, d1)
       and. d2' =
-        req_final(req(env), d2 => ListConcat2(d1, d2) |> wrap_ctx, d2);
-      let-unbox ds1 = (ListLit, d1');
-      let-unbox ds2 = (ListLit, d2');
+        req_final(req(env), d2 => ListConcat2(d1, d2, ty) |> wrap_ctx, d2);
+      let-unbox (ds1, ty1) = (ListLit, d1');
+      let-unbox (ds2, ty2) = (ListLit, d2');
       Step({
-        expr: list_lit(ds1 @ ds2),
+        expr:
+          list_lit(
+            ~ty,
+            Ascriptions.cast_elements(ds1, ~from=ty1, ty)
+            @ Ascriptions.cast_elements(ds2, ~from=ty2, ty),
+          ),
         side_effects: [],
         kind: ListConcat,
         is_value: true,
       });
-    | ListLit(ds) =>
-      let. _ = otherwise(env, ds => ListLit(ds) |> rewrap)
+    | ListLit((ds, ty)) =>
+      let. _ = otherwise(env, ds => ListLit((ds, ty)) |> rewrap)
       and. _ =
         req_all_final(
           req(env),
-          (d1, ds) => ListLit(d1, ds) |> wrap_ctx,
+          (d1, ds) => ListLit(d1, ds, ty) |> wrap_ctx,
           ds,
         );
       Constructor;
@@ -1449,8 +1570,12 @@ module Transition = (EV: EV_MODE) => {
       | None =>
         let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
         and. d' = req_final(req(env), d => Asc(d, t) |> wrap_ctx, d');
-        switch (Ascriptions.transition(Asc(d', t) |> rewrap)) {
-        | Some(_) =>
+        /* ~recursive, since the operand is evaluated: a cast in it is stuck
+           for good. */
+        switch (
+          Ascriptions.transition(~recursive=true, Asc(d', t) |> rewrap)
+        ) {
+        | Some(d'') =>
           /* Use transition_multiple to fully resolve all Asc layers in one
            * step, and is_value: true to prevent re-evaluation. This is critical
            * because d' was already fully evaluated by req_final above — probes
@@ -1459,7 +1584,7 @@ module Transition = (EV: EV_MODE) => {
            * probe targets a second time with a different (shorter) call_stack,
            * producing duplicate samples that bypass dedup. */
           Step({
-            expr: Ascriptions.transition_multiple(Asc(d', t) |> rewrap),
+            expr: Ascriptions.transition_multiple(d''),
             side_effects: [],
             kind: Ascription,
             is_value: true,

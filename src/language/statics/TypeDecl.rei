@@ -2,8 +2,8 @@
    (Statics' TyAlias) and among the items of a module that exports it
    (ModuleHelpers.collect_type_exports) alike. */
 type t = {
-  /* The alias as written, and as bound: renamed apart from the names in
-     scope where it is declared (Typ.bind_tvar). */
+  /* The alias as written, and as bound: named by its site
+     (Typ.bind_tvar). */
   written: TyVar.t,
   name: TyVar.t,
   binder: TPat.t,
@@ -16,6 +16,9 @@ type t = {
      alias. Ill-kinded parts of [def], which are marked where they are
      written, are the unknown type. */
   meaning: Typ.alias_def,
+  /* The reduced and written operands that need the alias's own entries to determine its head,
+     as A in type A = (a=A.b).a. */
+  needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   /* [meaning] as a type, with every unbound name in it unknown. */
   typ: Typ.t,
 };
@@ -24,9 +27,16 @@ type t = {
    [tpat] names no alias. */
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
 
+/* The name is abstract in ctx while its definition is checked. */
+let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list((Typ.t, Typ.t));
+
 /* [ctx] extended with the alias, standing for [typ] or, by default, for its
    own meaning. */
 let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
+
+/* [ctx] extended with what the declaration's own definition may mention:
+   the alias, abstract unless it is recursive, and the parameters. */
+let bind_in_def: (Ctx.t, t) => Ctx.t;
 
 /* [ctx], where the alias is bound, extended with the constructors the
    declaration brings into scope: those of the sum its definition leads to
@@ -38,5 +48,6 @@ let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
    give it. */
 let bind_constructors: (Ctx.t, t) => Ctx.t;
 
-/* [ctx] extended with the parameters of a declaration, each abstract. */
-let bind_params: (Ctx.t, list(TPat.t)) => Ctx.t;
+/* [ctx] extended with the type member a signature's item declares, if any:
+   it is in scope in the items after it. */
+let bind_sig_item: (Ctx.t, Sig.t) => Ctx.t;

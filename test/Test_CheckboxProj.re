@@ -14,11 +14,11 @@ let literal = (b: bool) => Exp.fresh(Atom(Bool(b)));
 
 let info = (b: bool): ProjectorBase.info => {
   id: Id.invalid,
-  syntax: ProjectorInfo.utility.exp_to_seg(~inline=true, literal(b)),
+  syntax: ProjectorInfo.utility_shown.exp_to_seg(~inline=true, literal(b)),
   statics: None,
   dynamics: None,
   elaborated: None,
-  utility: ProjectorInfo.utility,
+  utility: ProjectorInfo.utility_shown,
 };
 
 let status: ProjectorBase.View.status = {

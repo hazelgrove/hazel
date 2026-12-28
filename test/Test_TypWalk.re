@@ -219,16 +219,18 @@ let of_one: list((string, Typ.t => unit)) = [
   ),
   ("names not bound", ty => ignore(Typ.unbound_to_unknown(ctx, ty))),
   ("tokens", ty => ignore(Typ.forget_tokens(ty))),
+  ("the form it is displayed in", ty => ignore(Typ.as_displayed(ty))),
   ("a type as shown", ty => ignore(Typ.as_shown(ty))),
-  (
-    "type functions that are applied",
-    ty => ignore(Typ.apply_written_abs(ty)),
-  ),
   ("a normal form", ty => ignore(Typ.normalize(bound, ty))),
   ("signatures", ty => ignore(Typ.desugar_sig(ctx, ty))),
   ("whether there is a function", ty => ignore(Typ.has_fun(ty))),
   ("a loop", ty => ignore(Typ.non_contractive(bound, ty))),
   ("a short text", ty => ignore(Typ.pretty_print_short(ty))),
+  ("a text", ty => ignore(Typ.pretty_print(ty))),
+  (
+    "the floats in it",
+    ty => ignore(FloatLitBits.of_key(~ana=ty, ~ctx, Exp.fresh(EmptyHole))),
+  ),
   ("kinds", ty => ignore(Kinding.erase_kind_errors(bound, ty))),
   /* Statics makes the types with a `?` to match, `? -> ?` and `[?]`. */
   (
@@ -328,6 +330,10 @@ let of_one: list((string, Typ.t => unit)) = [
       ),
   ),
   /* In expressions. */
+  (
+    "an expression's tags",
+    ty => Exp.each_tag(ignore, Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh),
+  ),
   (
     "an expression's new ids",
     ty =>
@@ -545,6 +551,15 @@ let programs = [
     ++ chain(~between="; ", n, applied)
     ++ Printf.sprintf("let v = 1 } in let x : M.R%d = ? in 1", n)
   ),
+  /* Its item is checked against the line, in which each name of the signature
+     is replaced by what it stands for. */
+  program("a program with a signature of types that double", n =>
+    "module M : { type R0 = Int; "
+    ++ chain(~between="; ", n, (i, before) =>
+         Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+       )
+    ++ Printf.sprintf("let v : R%d } = { let v = ? } in M.v", n)
+  ),
   program("a program that compares", n =>
     pairs(n) ++ Printf.sprintf("let x : R%d = ? in let y = x == x in 1", n)
   ),
@@ -621,10 +636,309 @@ let programs = [
   ),
 ];
 
+/* Names each defined by the one before, `N3 = (N2, N2)` and
+   `F3(x) = (F2(x), F2(x))`: with F, N3 is F3(Int). */
+let chained = (~functions, n: int): (Ctx.t, int => Typ.t) => {
+  let name = (c, i) => TyVar.of_written(c ++ Int.to_string(i));
+  let named = i =>
+    functions
+      ? t(TypParamAp(t(Var(name("F", i))), int_ty()))
+      : t(Var(name("N", i)));
+  let twice = ty => t(Prod([Unlabeled(ty), Unlabeled(ty)]));
+  let def = i =>
+    switch (functions, i) {
+    | (false, 0) => int_ty()
+    | (false, i) => twice(named(i - 1))
+    | (true, 0) => t(TypAbs(binder, var()))
+    | (true, i) =>
+      t(
+        TypAbs(
+          binder,
+          twice(t(TypParamAp(t(Var(name("F", i - 1))), var()))),
+        ),
+      )
+    };
+  let ctx =
+    List.fold(List.init(n + 1, ~f=Fn.id), ~init=ctx, ~f=(ctx, i) =>
+      Typ.extend_alias(
+        ctx,
+        name(functions ? "F" : "N", i),
+        Id.invalid,
+        def(i),
+      )
+    );
+  (ctx, named);
+};
+let lists = (depth, ty) =>
+  List.fold(List.init(depth, ~f=Fn.id), ~init=ty, ~f=(ty, _) =>
+    t(List(ty))
+  );
+
+/* Types nested past the limit of [normalize], which cuts them off at 1000 */
+let cut_off =
+  List.concat_map(
+    [(false, "names"), (true, "type functions")],
+    ~f=((functions, name)) => {
+      let at_once = (what, make) =>
+        at_once(
+          ~count=TypWalk.work,
+          ~n=8,
+          /* A type function's normal form is gone through again for each that uses
+             it. Doubling would be by 256. */
+          ~growth=functions ? 10 : 5,
+          what ++ ", of " ++ name,
+          n => {
+            let (ctx, named) = chained(~functions, n);
+            ignore(Typ.normalize(ctx, make(n, named(n))));
+          },
+        );
+      [
+        /* Else the work is twice as much for each name past the limit. */
+        at_once("a type with the limit inside", (n, ty) =>
+          lists(1000 - n, ty)
+        ),
+        at_once("a type beside one past the limit", (_, ty) =>
+          t(Prod([Unlabeled(lists(1002, int_ty())), Unlabeled(ty)]))
+        ),
+        test_case(
+          "what is cut off is not kept for later, of " ++ name,
+          `Quick,
+          () => {
+            let n = 7;
+            let (ctx, named) = chained(~functions, n);
+            let types = List.init(n + 1, ~f=named);
+            let normal = List.map(types, ~f=Typ.normalize(ctx));
+            List.iter(
+              List.range(980, 1003),
+              ~f=depth => {
+                let forms = Typ.new_normal_forms();
+                /* Each beside the deep one too, where it can take over what was
+                   found there. */
+                let all =
+                  t(
+                    Prod(
+                      List.map([lists(depth, named(n)), ...types], ~f=ty =>
+                        Grammar.Unlabeled(ty)
+                      ),
+                    ),
+                  );
+                ignore(Typ.normal_form(~forms, ctx, all));
+                List.iteri(
+                  List.zip_exn(types, normal), ~f=(i, (ty, normal)) =>
+                  check(
+                    bool,
+                    Printf.sprintf("%d, after one %d deep", i, depth),
+                    true,
+                    Typ.fast_equal(Typ.normal_form(~forms, ctx, ty), normal),
+                  )
+                );
+              },
+            );
+          },
+        ),
+      ];
+    },
+  )
+  @ [
+    /* `(abs f -> [[[[[f(Int)]]]]])(abs x -> (x, x))`: the function is known in full
+       from before, and only what it gives is cut off. */
+    test_case(
+      "an application that is cut off is not kept for later",
+      `Quick,
+      () => {
+        let f = TyVar.of_written("f");
+        let fn =
+          t(
+            TypAbs(
+              Var(f) |> TPat.temp,
+              lists(5, t(TypParamAp(t(Var(f)), int_ty()))),
+            ),
+          );
+        let arg =
+          t(
+            TypAbs(binder, t(Prod([Unlabeled(var()), Unlabeled(var())]))),
+          );
+        let applied = () => t(TypParamAp(fn, arg));
+        let normal = Typ.normalize(ctx, applied());
+        List.iter(
+          List.range(980, 1003),
+          ~f=depth => {
+            let forms = Typ.new_normal_forms();
+            /* So many steps that applications are kept */
+            let many =
+              t(
+                Prod(
+                  List.init(60, ~f=_ => Grammar.Unlabeled(t(Prod([])))),
+                ),
+              );
+            ignore(Typ.normal_form(~forms, ctx, many));
+            ignore(Typ.normal_form(~forms, ctx, fn));
+            let later = applied();
+            let both =
+              t(
+                Prod([
+                  Unlabeled(lists(depth, applied())),
+                  Unlabeled(later),
+                ]),
+              );
+            ignore(Typ.normal_form(~forms, ctx, both));
+            check(
+              bool,
+              Printf.sprintf("after one %d deep", depth),
+              true,
+              Typ.fast_equal(Typ.normal_form(~forms, ctx, later), normal),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "a part that is not cut off is kept",
+      `Quick,
+      () => {
+        let (ctx, named) = chained(~functions=false, 8);
+        let forms = Typ.new_normal_forms();
+        let both =
+          t(
+            Prod([Unlabeled(lists(1002, int_ty())), Unlabeled(named(8))]),
+          );
+        switch (Typ.term_of(Typ.normal_form(~forms, ctx, both))) {
+        | Prod([_, Unlabeled(part)]) =>
+          check(
+            bool,
+            "the same object",
+            true,
+            phys_equal(part, Typ.normal_form(~forms, ctx, named(8))),
+          )
+        /* The normal form of a pair is one. */
+        | _ => fail("no pair")
+        };
+      },
+    ),
+  ];
+
+/* [n] types shown together, each with a variable of ctx whose name means another
+   one there, so that it has primes: [a'] in each. Each type is gone through as
+   often as it is shown and once more for the names in all, and not once for each
+   of the others. */
+let shown_together = {
+  let a = TyVar.of_written("a");
+  let outer = TyVar.fresh(~taken=TyVar.equal(a), a);
+  let ctx =
+    List.fold([outer, a], ~init=Ctx.empty, ~f=(ctx, name) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          name,
+          in_term: a,
+          id: Id.invalid,
+          written_at: None,
+          kind: Abstract,
+          typ_kind: TypKind.Type,
+        },
+      )
+    );
+  let type_ = (): Typ.t => t(Arrow(t(Var(outer)), int_ty()));
+  let types = n => List.init(n, ~f=_ => type_());
+  let info =
+    lazy(
+      {
+        open Test_Statics_Prelude;
+        let e = AtOnce.exp("1");
+        Id.Map.find_exn(statics(e), Exp.rep_id(e))
+        |> Info.map_ctx(_ => Some(ctx))
+        |> Option.value_exn;
+      }
+    );
+  let has_primes = (n, text) =>
+    check(
+      int,
+      "variables with primes",
+      n,
+      List.length(
+        String.substr_index_all(text, ~may_overlap=false, ~pattern="'"),
+      ),
+    );
+  let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+  [
+    at_once(
+      ~count=looks, ~n=20, ~growth=3, "a message on inconsistent types", n =>
+      Haz3lcore.ErrorPrint.string_of_marks(
+        Lazy.force(info),
+        [
+          NoMeet(
+            List,
+            Typ.add_source(List.init(n, ~f=_ => Id.mk()), types(n)),
+          ),
+        ],
+      )
+      |> has_primes(n)
+    ),
+    /* Whether two of them read the same is asked of each once, and not of each
+       two: they are all alike but the last. */
+    at_once(
+      ~count=TypWalk.work,
+      ~n=40,
+      ~growth=3,
+      "a message on types that a poly is left out of",
+      n => {
+        let x = TyVar.of_written("x");
+        let binder = {
+          ...(Var(x): TPat.term) |> TPat.fresh,
+          annotation: {
+            ...TPat.fresh(EmptyHole).annotation,
+            ids: [Id.mk_implicit()],
+          },
+        };
+        let types =
+          List.init(n, ~f=_ =>
+            t(Poly(binder, t(Arrow(t(Var(x)), int_ty()))))
+          )
+          @ [int_ty()];
+        let message =
+          Haz3lcore.ErrorPrint.string_of_marks(
+            Lazy.force(info),
+            [
+              NoMeet(
+                List,
+                Typ.add_source(List.init(n + 1, ~f=_ => Id.mk()), types),
+              ),
+            ],
+          );
+        check(
+          bool,
+          "no poly",
+          false,
+          String.is_substring(message, ~substring="poly"),
+        );
+      },
+    ),
+    at_once(~count=looks, ~n=20, ~growth=3, "the rows of the context panel", n =>
+      List.foldi(types(n), ~init=ctx, ~f=(i, ctx, typ) =>
+        Ctx.extend(
+          ctx,
+          VarEntry({
+            name: "x" ++ Int.to_string(i),
+            id: Id.mk(),
+            typ,
+            custom_statics: None,
+          }),
+        )
+      )
+      |> Web.ContextInspector.ctx_view(~globals)
+      |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+      |> Virtual_dom_test_helpers.Node_helpers.inner_text
+      |> has_primes(n)
+    ),
+  ];
+};
+
 let tests = (
   "TypWalk",
   programs
+  @ shown_together
   @ resolved
+  @ cut_off
   @ List.concat_map(shapes, ~f=((shape, make)) =>
       List.map(of_one, ~f=((name, f)) =>
         at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
