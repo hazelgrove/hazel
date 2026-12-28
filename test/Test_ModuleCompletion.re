@@ -1390,6 +1390,9 @@ let entered_alike = (~expected=?, (name, root, src), ()) => {
     expected,
     ~f=source => {
       let written = CorpusUtil.seg_of(~root, source);
+      let outline = seg =>
+        OutlineHarness.show(Outline.build(~root, Outline.create(), seg));
+      check(string, "outline", outline(written), outline(loaded));
       check(
         bool,
         "same members as " ++ source,

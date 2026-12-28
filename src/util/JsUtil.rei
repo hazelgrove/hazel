@@ -62,6 +62,9 @@ module CodeScroll: {
   let scroll_by:
     (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
 };
+/** Reveal the element in each vertical scroll container without moving horizontally. */
+let scroll_vertically_into_view_ancestors:
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
 /** How far to scroll on either axis to place an element inside a
     viewport with a 10% margin at each end. */
 let reveal_delta:

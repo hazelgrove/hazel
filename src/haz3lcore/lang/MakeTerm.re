@@ -3917,7 +3917,10 @@ module Incr = {
               add(m_proj, e.f_proj),
             ),
         ~init=(m_map, m_td, m_proj),
-        d.come,
+        /* Entries precede their descendants. Install the frame last:
+           a gap can turn its child expression hole into a member hole,
+           using the same id as the expression. */
+        List.rev(d.come),
       );
     let next = {
       root,
@@ -4126,6 +4129,9 @@ let of_semantic_source =
       );
     },
   );
+
+let from_segment_for_sem = (source, ~root) =>
+  snd(of_semantic_source((source, Segment.root_sort(root))));
 
 /* Keyed on the zipper and the sort. Memoizing the curried function on the
    zipper alone cached only its partial application, so every call reran

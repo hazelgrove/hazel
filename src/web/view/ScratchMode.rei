@@ -3,6 +3,8 @@ module Scratchpad: {
   type code = {
     editor: CellEditor.Model.t,
     agent: Agent.Model.t,
+    outline:
+      [@opaque] [@sexp.opaque] [@yojson.opaque] Lazy.t(OutlineControl.t),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type kind =
@@ -108,6 +110,7 @@ module Update: {
     | AgentAction(Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)
     | SwitchSlide(int)
+    | FoldOutline(Util.Id.t)
     | ResetCurrent
     | InitImportScratchpad(Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
     | FinishImportScratchpad(option(string))
