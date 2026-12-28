@@ -95,7 +95,8 @@ let is_in_place = (e: Exp.t): bool => {
 };
 
 /* Where the print of a program, on one line or on several, is not the same
-   program, or does not print the same again */
+   program, is not finished although the program is, or does not print the same
+   again */
 let refuted = (e: Exp.t): option(string) => {
   let print = (~inline, e) =>
     ExpToSegment.exp_to_segment(
@@ -111,6 +112,8 @@ let refuted = (e: Exp.t): option(string) => {
       | None => Some("cannot be read: " ++ printed)
       | Some(read) when !Printed.equal.exp(e, read) =>
         Some("reads back as another program: " ++ printed)
+      | Some(read) when is_in_place(e) && !is_in_place(read) =>
+        Some("reads back with a piece missing or out of place: " ++ printed)
       | Some(read) =>
         let again = print(~inline, read);
         String.equal(printed, again)
