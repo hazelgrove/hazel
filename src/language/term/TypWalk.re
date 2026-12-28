@@ -65,12 +65,17 @@ let map_parts = (f: t => t, ty: t): t => {
   changed^ ? term |> rewrap : ty;
 };
 
-/* The arguments of the names that [ty] was written by. */
-let args_of_names = (ty: t): list(t) =>
-  List.concat_map(IdTagged.called(ty), ~f=({ args, _ }) => args);
+/* Paths and arguments can both mention a sibling of a signature.
+   Even a disagreement names two paths whose scope can change. */
+let in_names_of = (ty: t): list(t) =>
+  switch (IdTagged.names(ty)) {
+  | Names(names) =>
+    List.concat_map(names, ~f=({ name, args }) => [name, ...args])
+  | Disagree(paths) => paths
+  };
 
 /* Whether [holds] of [ty] or of a type in it, found once for each type object;
-   with [in_names], or in the arguments of the names a type was written by. */
+   with [in_names], or in the names and arguments a type was written by. */
 let somewhere = (~in_names=false, holds: t => bool): (t => bool) => {
   /* VALID for good: [holds] is asked of the type alone. */
   let table = ObjectTable.create();
@@ -79,7 +84,7 @@ let somewhere = (~in_names=false, holds: t => bool): (t => bool) => {
       holds(ty)
       || List.exists(parts(ty), ~f=go)
       || in_names
-      && List.exists(args_of_names(ty), ~f=go)
+      && List.exists(in_names_of(ty), ~f=go)
     );
   go;
 };
@@ -144,7 +149,7 @@ let types_in = (ty: t): list(t) =>
   | TypeMember(_) => parts(ty)
   };
 
-/* Free variables, each once. [in_names] includes the arguments of names,
+/* Free variables, each once. [in_names] includes names and their arguments,
    [types_only] follows types_in. Keep the
    result for each form that can hold a type twice. */
 let free_vars_by =
@@ -168,10 +173,11 @@ let free_vars_by =
   and of_types = (tys: list(t)): list('x) =>
     List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
   and free = (ty: t): list('x) =>
-    switch (IdTagged.called(ty)) {
-    | [_, ..._] when in_names =>
+    switch (IdTagged.names(ty)) {
+    | Names([_, ..._])
+    | Disagree(_) when in_names =>
       ObjectTable.find_or_add(named, ty, () =>
-        args_of_names(ty)
+        in_names_of(ty)
         |> List.fold(~init=free_in_term(ty), ~f=(xs, arg) =>
              union(xs, free(arg))
            )

@@ -617,21 +617,41 @@ let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
   | (Disagree(_), _) => []
   };
 
-/* [ty] with [f] of the arguments of the names it was written by. */
-let map_names = (~f: t => t, ty: t): t =>
-  switch (IdTagged.called(ty)) {
-  | [] => ty
-  | [_, ..._] as names =>
+/* A substitution visits arguments, not the spelling of an alias. When
+   crossing a signature boundary also rebase the paths themselves. A
+   reference resolved to its definition may no longer be a path. */
+let map_names = (~paths=false, ~f: t => t, ty: t): t => {
+  let path = name =>
+    if (!paths) {
+      Some(name);
+    } else {
+      let mapped = f(name);
+      switch (term_of(mapped)) {
+      | Var(_)
+      | TypeMember(_)
+      | ProdProjection(_) => Some(mapped)
+      | _ => None
+      };
+    };
+  switch (IdTagged.names(ty)) {
+  | Names([]) => ty
+  | Names(names) =>
     IdTagged.with_called(
-      List.map(names, ~f=({ args, _ } as called) =>
-        {
-          ...called,
-          args: List.map(args, ~f),
-        }
+      List.filter_map(names, ~f=({ name, args }) =>
+        Option.map(path(name), ~f=(name): IdTagged.IdTag.called =>
+          {
+            name,
+            args: List.map(args, ~f),
+          }
+        )
       ),
       ty,
     )
+  | Disagree(names) when paths =>
+    IdTagged.with_names(Disagree(List.filter_map(names, ~f=path)), ty)
+  | Disagree(_) => ty
   };
+};
 
 let is_nameless = (ty: t): bool =>
   switch (IdTagged.names(ty)) {
@@ -825,7 +845,7 @@ let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t): (t => t) => {
                 visits,
                 ty,
                 () => {
-                  let ty = map_names(~f=go, ty);
+                  let ty = map_names(~paths=true, ~f=go, ty);
                   let (term, rewrap) = unwrap(ty);
                   switch (term) {
                   | TypeMember(member) =>
@@ -1120,7 +1140,7 @@ let to_member_refs =
               visits,
               ty,
               () => {
-                let ty = map_names(~f=go, ty);
+                let ty = map_names(~paths=true, ~f=go, ty);
                 let (term, rewrap) = unwrap(ty);
                 switch (term) {
                 | Var(_)

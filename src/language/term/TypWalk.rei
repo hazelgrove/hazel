@@ -70,7 +70,7 @@ let parts: t => list(t);
 let map_parts: (t => t, t) => t;
 
 /* Whether [holds] of [ty] or of a type in it; with [in_names], or in the
-   arguments of the names that these were written by (IdTagged.called). Kept for
+   names and arguments these were written by (IdTagged.names). Kept for
    good: apply it to [holds] once, and not at each use. */
 let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
@@ -85,8 +85,8 @@ let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
 
-/* The variables free in [ty], or in the arguments of a name that it or a part
-   of it was written by (IdTagged.IdTag.called): what a substitution or a
+/* The variables free in [ty], or in the paths and arguments of its
+   names and those of its parts (IdTagged.names): what a substitution or a
    renaming has to look at, as it goes into such arguments too, where a variable
    can be that the type itself has not, as in `Tag(c)` where
    `type Tag(a) = Int`. */

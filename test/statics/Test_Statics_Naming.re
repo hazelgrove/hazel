@@ -307,6 +307,35 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  test("names stored by a join are relative to the signature", () => {
+    error_says(
+      "let m = { type T = Int; let x : T = 1; let y = if true then x else 1 } in (m : Int)",
+      "let y:T",
+    );
+    error_says(
+      "module B = { module I = { type T = Int; let x : T = 1 }; module J = I; let y = if true then I.x else J.x } in (B.y : String)",
+      "got inconsistent type B.I.T",
+    );
+    error_says(
+      "module B = { module I = { type T = Int; type F(a) = (a, a) }; module J = I; let y = if true then ((1, 1) : I.F(I.T)) else ((1, 1) : J.F(J.T)) } in (B.y : String)",
+      "got inconsistent type B.I.F(B.I.T)",
+    );
+  }),
+  shows(
+    "a sibling name survives joining a list",
+    "module M = { type T = Int; let x : T = 1; let y = [x, 1] } in let it = M.y in it",
+    "[M.T]",
+  ),
+  shows(
+    "a sibling name survives matching",
+    "module M = { type T = Int; let x : T = 1; let y = case true | true => x | false => 1 end } in let it = M.y in it",
+    "M.T",
+  ),
+  shows(
+    "a path rooted at a sibling of a value module",
+    "let m = { module P = { type T = Int; let v : T = 1 }; let y = if true then P.v else 1 } in let it = m.y in it",
+    "m.P.T",
+  ),
   test(
     "an error chooses names where it occurred, even when a builtin is shadowed",
     () => {
@@ -809,6 +838,13 @@ let age_or_size = "Age and Size";
 
 let nested = "module P = { module N = { type T = Int; let x : T = 1 } } in module Q = { module K = { type T = Int; let x : T = 2 } } in";
 let together_tests = [
+  together(
+    "the paths in a disagreement are relative to the signature",
+    ~said="M.A and M.B",
+    "module M = { type A = Int; type B = Int; let a : A = 1; let b : B = 2; let x = if true then a else b } in",
+    ["M.x"],
+    "Int",
+  ),
   together(
     "neither of two nested paths wins by being last",
     ~said="P.N.T and Q.K.T",
