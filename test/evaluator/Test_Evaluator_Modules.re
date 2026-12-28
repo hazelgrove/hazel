@@ -713,6 +713,35 @@ let test_casts_through_unknown =
           "{ type T = { let x:Int; ? } }:{ type T = { let x:Int; let y:Bool } }",
           {|let m : ? = { type T = { let x : Int; ? } } in (m : { type T = { let x : Int; let y : Bool } })|},
         ),
+        /* A sibling blocks applications and extensions until the signature is read. */
+        (
+          "true:(abs a -> (x=a))(Int).x",
+          {|(({type F(a) = (x=a); let y = true} : ?) : {type F(a) = (x=a); let y : F(Int).x}).y|},
+        ),
+        (
+          "true:(abs a -> { type T = a })(Int).T",
+          {|(({type F(a) = {type T = a}; let y = true} : ?) : {type F(a) = {type T = a}; let y : F(Int).T}).y|},
+        ),
+        (
+          "true:((x=Int) ... ()).x",
+          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (T ... ()).x}).y|},
+        ),
+        (
+          "true:(() ... (x=Int)).x",
+          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (() ... T).x}).y|},
+        ),
+        (
+          "1",
+          {|(({type F(a) = (x=a); let y = 1} : ?) : {type F(a) = (x=a); let y : F(Int).x}).y|},
+        ),
+        (
+          "({ type F = abs a -> { type T = a }; type A = Bool; let y = 1 }:{ type F = abs a -> { type T = a }; type A = F(Int).T; let y:Int }).y",
+          {|(({type F(a) = {type T = a}; type A = Bool;let y=1} : ?) : {type F(a) = {type T = a}; type A = F(Int).T;let y:Int}).y|},
+        ),
+        (
+          "(true:(abs a -> (x=a))(Int).x, 1)",
+          {|(({type F(a) = (x=a); let y = (true, 1)} : ?) : {type F(a) = (x=a); let y : (F(Int).x, Int)}).y|},
+        ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
       ],

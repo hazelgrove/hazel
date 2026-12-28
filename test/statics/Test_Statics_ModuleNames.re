@@ -91,6 +91,14 @@ let note_tests = [
     "let (b, (i, n)) = (A, (A.Inner, 1)) in",
     [("b", a), ("i", inner), ("n", None)],
   ),
+  notes_test("A lifted module", "let (a=b) = A in", [("b", a)]),
+  notes_test("A lifted path", "let (a=b) = (A.Inner) in", [("b", inner)]),
+  notes_test("Nested lifts", "let (a=(c=b)) = A in", [("b", a)]),
+  notes_test(
+    "A lifted tuple",
+    "let (a=(b, c)) = (A, A.Inner) in",
+    [("b", a), ("c", inner)],
+  ),
   notes_test(
     "The labeled parts of a tuple",
     "let (y=b, x=i) = (x=A.Inner, y=A) in",

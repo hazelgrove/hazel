@@ -234,10 +234,12 @@ let presented =
     : option(Language.Statics.Info.t) =>
   switch (ci) {
   /* A duplicate member is marked once, on its declaration. Show that
-     same error at the declared name, through any written ascriptions. */
+     same error at the name, through wrappers and the head of a type
+     declaration. Its parameters are separate binders. */
   | Some(
       (
         InfoMPat({ user_term: { term: Var(_), _ }, _ }) |
+        InfoTPat({ user_term: { term: Var(_), _ }, _ }) |
         InfoPat({ user_term: { term: Var(_), _ }, _ })
       ) as name,
     ) as ci =>
@@ -246,9 +248,18 @@ let presented =
       | Some(
           (
             InfoMPat({ user_term: { term: Asc(_), _ }, _ }) |
-            InfoPat({ user_term: { term: Asc(_), _ }, _ })
+            InfoTPat({ user_term: { term: Parens(_), _ }, _ }) |
+            InfoPat({
+              user_term: { term: Asc(_) | Parens(_) | Projector(_), _ },
+              _,
+            })
           ) as parent,
         ) =>
+        declaration(Language.Info.id_of(parent))
+      | Some(
+          InfoTPat({ user_term: { term: Param(head, _), _ }, _ }) as parent,
+        )
+          when Id.equal(id, Language.TPat.rep_id(head)) =>
         declaration(Language.Info.id_of(parent))
       | Some(InfoSig({ marks: [SigDuplicateMember(_), ..._], _ })) as item => item
       /* No other parent declares this name. */

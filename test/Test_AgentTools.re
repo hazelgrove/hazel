@@ -1508,6 +1508,47 @@ let high_level_node_map_tests = (
   "HighLevelNodeMap",
   [
     test_case(
+      "a module literal has an outline at its braces and in its items",
+      `Quick,
+      () => {
+        let z = Test_Editing.parse_zipper("{ let x = 1; let y = x ¦+ 1 }");
+        let info_map = mk_statics(z);
+        let start_point = Indicated.ci_of(z, info_map) |> Option.value_exn;
+        check(
+          bool,
+          "the sum has a top-level term",
+          true,
+          Option.is_some(
+            HighLevelNodeMap.Utils.top_level_term_of(~start_point, ~info_map),
+          ),
+        );
+        List.iter(
+          [Move.to_start(z), z, Move.to_end(z)],
+          ~f=z => {
+            let nodes =
+              HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+            let x = HighLevelNodeMap.path_to_node(nodes, "x");
+            check(
+              list(string),
+              "sibling bindings",
+              ["x", "y"],
+              name_list(HighLevelNodeMap.siblings_of(nodes, x)),
+            );
+          },
+        );
+        let nodes =
+          build_node_map("{ type T = Int; module M = { let f(x) = x } }");
+        List.iter(["T", "M", "M.f"], ~f=path =>
+          check(
+            bool,
+            path,
+            true,
+            Option.is_some(HighLevelNodeMap.path_to_id_opt(nodes, path)),
+          )
+        );
+      },
+    ),
+    test_case(
       "top-level nodes from let chain",
       `Quick,
       () => {
@@ -1813,20 +1854,20 @@ let high_level_node_map_tests = (
         );
       },
     ),
-    test_case(
-      "build returns None for non-binding program",
-      `Quick,
-      () => {
-        let z = mk_zipper("1 + 2");
-        let info_map = mk_statics(z);
-        check(
-          bool,
-          "no bindings => None",
-          true,
-          HighLevelNodeMap.build(z, info_map) == None,
-        );
-      },
-    ),
+    test_case("build returns None for non-binding program", `Quick, () => {
+      List.iter(
+        ["1 + 2", "{}", "{ 1 + 2 }"],
+        ~f=code => {
+          let z = mk_zipper(code);
+          check(
+            bool,
+            code,
+            true,
+            Option.is_none(HighLevelNodeMap.build(z, mk_statics(z))),
+          );
+        },
+      )
+    }),
     test_case(
       "deeply nested path resolution (3 levels)",
       `Quick,
