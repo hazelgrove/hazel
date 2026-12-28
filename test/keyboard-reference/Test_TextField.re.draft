@@ -1,0 +1,186 @@
+open Util;
+open Poly;
+
+/* A field is just text and two offsets. All generated text is ASCII,
+   so these are also the offsets read back from a textarea. */
+type distance =
+  | Character
+  | Row
+  | Line
+  | Paragraph
+  | Document
+  | Word;
+
+type edit =
+  | Travel(distance, bool)
+  | Erase(distance, bool)
+  | Write(string)
+  | All;
+
+let marked = (s, a, f) => {
+  let at = (s, i, mark) =>
+    String.prefix(s, i) ++ mark ++ String.drop_prefix(s, i);
+  a == f
+    ? at(s, f, "¦")
+    : a < f ? at(at(s, f, "¦"), a, "§") : at(at(s, a, "§"), f, "¦");
+};
+
+let field = (~mac, ~shift, edit, text, anchor, focus) => {
+  let len = String.length(text);
+  let l = min(anchor, focus);
+  let r = max(anchor, focus);
+  let rec bol = i => i > 0 && text.[i - 1] != '\n' ? bol(i - 1) : i;
+  let rec eol = i => i < len && text.[i] != '\n' ? eol(i + 1) : i;
+  let step = (left, i) => left ? max(0, i - 1) : min(len, i + 1);
+  let edge = (dist, left, i) =>
+    switch (dist) {
+    | Character => step(left, i)
+    | Word
+    | Document => left ? 0 : len
+    | Line => left ? bol(i) : eol(i)
+    | Paragraph => left ? bol(step(true, i)) : eol(step(false, i))
+    | Row =>
+      let start = bol(i);
+      let stop = eol(i);
+      let col = i - start;
+      if (left) {
+        start == 0 ? 0 : min(start - 1, bol(start - 1) + col);
+      } else {
+        stop == len ? len : min(eol(stop + 1), stop + 1 + col);
+      };
+    };
+  let replace = (first, last, insert) => {
+    let s =
+      String.prefix(text, first) ++ insert ++ String.drop_prefix(text, last);
+    marked(s, first + String.length(insert), first + String.length(insert));
+  };
+  switch (edit) {
+  | All => marked(text, 0, len)
+  | Write(s) => replace(l, r, s)
+  | Erase(_, _) when l != r => replace(l, r, "")
+  | Erase(dist, left) =>
+    let target = edge(dist, left, focus);
+    let target =
+      dist == Line && !left && focus == target ? step(false, focus) : target;
+    replace(min(focus, target), max(focus, target), "");
+  | Travel(dist, left) =>
+    let side = left ? l : r;
+    let start = !shift && (mac || dist == Row) ? side : focus;
+    let target =
+      dist == Character && !shift && l != r ? side : edge(dist, left, start);
+    /* In AppKit, moving past the anchor by a word, line or document
+       includes the original selection. Landing on it collapses. */
+    let crossed = (target - anchor) * (focus - anchor) < 0;
+    let anchor = mac && dist != Row && crossed ? focus : anchor;
+    marked(text, shift ? anchor : target, target);
+  };
+};
+
+let bindings = (~mac, ~shift, ~word) => {
+  let sys: Key.sys = mac ? Mac : PC;
+  let arrow = (~ctrl=false, ~cmd=false, ~alt=false, k, distance, left) => (
+    Test_Keyboard.key(~shift, ~ctrl, ~cmd, ~alt, sys, k),
+    Travel(distance, left),
+  );
+  let key = name => Test_Keyboard.key(~ctrl=!mac, ~cmd=mac, sys, name);
+  let common = [
+    arrow("ArrowLeft", Character, true),
+    arrow("ArrowRight", Character, false),
+    arrow("ArrowUp", Row, true),
+    arrow("ArrowDown", Row, false),
+    (Test_Keyboard.key(sys, "Backspace"), Erase(Character, true)),
+    (Test_Keyboard.key(sys, "Delete"), Erase(Character, false)),
+    (key("a"), All),
+    (key("v"), Write("xyz")),
+    (Test_Keyboard.key(sys, "q"), Write("q")),
+  ];
+  let moves =
+    mac
+      ? [
+        arrow(~cmd=true, "ArrowLeft", Line, true),
+        arrow(~cmd=true, "ArrowRight", Line, false),
+        arrow(~cmd=true, "ArrowUp", Document, true),
+        arrow(~cmd=true, "ArrowDown", Document, false),
+        arrow(~ctrl=true, "a", Line, true),
+        arrow(~ctrl=true, "e", Line, false),
+        arrow(~ctrl=true, "b", Character, true),
+        arrow(~ctrl=true, "f", Character, false),
+        arrow(~ctrl=true, "p", Row, true),
+        arrow(~ctrl=true, "n", Row, false),
+        (Test_Keyboard.key(~cmd=true, sys, "Backspace"), Erase(Line, true)),
+        (Test_Keyboard.key(~ctrl=true, sys, "k"), Erase(Line, false)),
+      ]
+      : [
+        arrow("Home", Line, true),
+        arrow("End", Line, false),
+        arrow(~ctrl=true, "Home", Document, true),
+        arrow(~ctrl=true, "End", Document, false),
+      ];
+  let words =
+    word
+      ? [
+        arrow(~ctrl=!mac, ~alt=mac, "ArrowLeft", Word, true),
+        arrow(~ctrl=!mac, ~alt=mac, "ArrowRight", Word, false),
+        (
+          Test_Keyboard.key(~ctrl=!mac, ~alt=mac, sys, "Backspace"),
+          Erase(Word, true),
+        ),
+        (
+          Test_Keyboard.key(~ctrl=!mac, ~alt=mac, sys, "Delete"),
+          Erase(Word, false),
+        ),
+      ]
+      : [];
+  common @ moves @ words;
+};
+
+/* Generate identifiers and numbers separated by infix symbols, spaces
+   and line breaks. No auto-indentation or paired constructs. A word in
+   a one-word field reaches both document boundaries. */
+let sample = ((i, j, n, k)) => {
+  let mac = n mod 2 == 0;
+  let shift = n / 2 mod 2 == 0;
+  let words = [|"a", "abc", "wxyz", "12345", "foo_bar", "abcdefghi"|];
+  let separators = [|"", "+", " + ", "   +   ", "+\n", "+\n\n"|];
+  let word = m => words[m mod Array.length(words)];
+  let sep = separators[n / 4 mod Array.length(separators)];
+  let text =
+    sep == "" ? word(i) : word(i) ++ sep ++ word(j) ++ sep ++ word(n / 24);
+  let focus = i / 6 mod (String.length(text) + 1);
+  let anchor = n mod 7 < 3 ? focus : j / 6 mod (String.length(text) + 1);
+  let choices = bindings(~mac, ~shift, ~word=sep == "");
+  let (key, edit) = List.nth_exn(choices, k mod List.length(choices));
+  let expected =
+    field(~mac, ~shift=key.shift == Down, edit, text, anchor, focus);
+  (marked(text, anchor, focus), key, expected);
+};
+
+let law =
+  QuickAndSlow.law(
+    ~quick=100,
+    ~count=1500,
+    "one key matches the text, anchor and focus of a plain text field",
+    {
+      let n = QCheck.int_bound(1_000_000);
+      QCheck.quad(n, n, n, n);
+    },
+    x => {
+      let (input, key, expected) = sample(x);
+      let z = Test_Editing.parse_zipper(input);
+      let before = Test_Keyboard.shown(z);
+      let actual = Test_Keyboard.shown(Test_Keyboard.after(z, [key]));
+      if (before != input || actual != expected) {
+        QCheck.Test.fail_reportf(
+          "%s in %S (started at %S), expected %S, got %S",
+          Key.show(key),
+          input,
+          before,
+          expected,
+          actual,
+        );
+      };
+      true;
+    },
+  );
+
+let tests = ("Editing.TextField", law);
