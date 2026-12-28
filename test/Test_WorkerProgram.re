@@ -1358,6 +1358,169 @@ let same_deadline = () => {
     })
   );
 };
+/* Read every selected detail back against a cold check. The required
+   cursor detail must be present, not just equal when both are absent. */
+let checked_against_fresh = (~request_id, page: CachedStatics.t, z, reply) => {
+  let actual =
+    PageReply.receive(
+      ~request_id,
+      reply,
+      {
+        ...CachedStatics.empty,
+        requested: request_id,
+      },
+    );
+  let remote = PageStatics.of_cache(actual);
+  let local = PageStatics.of_cache(page);
+  check(
+    bool,
+    "fresh problem ids",
+    true,
+    Poly.equal(PageStatics.marks(local), PageStatics.marks(remote)),
+  );
+  check(
+    bool,
+    "fresh waiting ids",
+    true,
+    Id.Map.equal(
+      Unit.equal,
+      EvalWorklist.pending_ids(page.info_map),
+      PageStatics.pending_eval_ids(remote),
+    ),
+  );
+  Option.iter(Indicated.site(z), ~f=id =>
+    check(
+      bool,
+      "current cursor detail",
+      true,
+      switch (PageStatics.lookup(id, remote)) {
+      | Current(n, Some(_)) => n == request_id
+      | _ => false
+      },
+    )
+  );
+  /* Compare all fields, shortening only the fixed builtin tail as
+     in Test_TypesByDefinition. Check sizes too as the sexp omits them. */
+  let shorten =
+    Ctx.retail(~from=Builtins.ctx_init(Some(Int)), ~onto=Ctx.empty);
+  let detail = info => {
+    let trim = (ctx: Ctx.t) => {
+      if (ctx.size != List.length(ctx.entries)) {
+        fail("context size");
+      };
+      shorten(ctx);
+    };
+    Info.sexp_of_t(Option.value_exn(Info.map_ctx(trim, info)));
+  };
+  Id.Map.iteri(
+    actual.info_map,
+    ~f=(~key, ~data) => {
+      /* A space has the inspector's borrowed context, not the term
+         stored under the neighbour's id in the complete map. */
+      let expected =
+        switch (data) {
+        | Info.Secondary(_) => Indicated.ci_of(z, local)
+        | _ => Id.Map.find(page.info_map, key)
+        };
+      check(
+        bool,
+        "fresh " ++ Cls.show(Info.cls_of(data)),
+        true,
+        Option.exists(expected, ~f=info =>
+          Poly.equal(detail(info), detail(data))
+        ),
+      );
+    },
+  );
+};
+
+/* A crash after Checked must not give a replacement worker the right
+   to patch the answer still on the page, even under the same id. */
+let restart_after_checked = (start, edit) => {
+  module Client = Web.WorkerClient;
+  let key = Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty);
+  let changed = key(start, edit);
+  let moved = key(changed, Test_Editing.move_point(~col=0, ()));
+  Loop.with_client((~receive) => {
+    let base = ref(None);
+    let ask = (~restart=false, ~full, z) => {
+      let (page, v) = stage(z);
+      let request_id = Client.new_request_id();
+      let q = {
+        ...PageReply.question(Editor.Model.mk(~root=Exp, z)),
+        previous: Option.map(base^, ~f=fst),
+      };
+      let checks = ref(0);
+      let results = ref(0);
+      let on_checked = (_, reply) => {
+        incr(checks);
+        let patch = Option.value_exn(reply);
+        let expanded = Option.value_exn(PageReply.expand(base^, patch));
+        checked_against_fresh(~request_id, page, z, expanded);
+        check(
+          bool,
+          "full only when no answer is shared",
+          full,
+          Option.is_some(PageReply.expand(None, patch)),
+        );
+        base := Some((request_id, expanded));
+      };
+      Client.request(
+        ~request_id,
+        ~on_checked,
+        ~on_result=
+          (~value_answer as _, response) => {
+            incr(results);
+            switch (
+              WorkerServer.evaluate_sync(WorkerProgram.prepare(v)),
+              response,
+            ) {
+            | (Ok((expected, _)), [("", Ok((actual, _)))]) =>
+              check(
+                bool,
+                "cold result",
+                true,
+                Exp.fast_equal(expected, actual),
+              )
+            | _ => fail("missing result")
+            };
+          },
+        ~on_ack=_ => (),
+        ~on_stream=(_, _) => (),
+        ~on_timeout=_ => fail("timeout"),
+        [
+          (
+            "",
+            {
+              ...v,
+              input: {
+                ...v.input,
+                question: Some(q),
+              },
+            },
+          ),
+        ],
+      );
+      receive();
+      Loop.run_slice();
+      receive();
+      if (restart) {
+        check(int, "check delivered before crash", 1, checks^);
+        check(int, "value still running", 0, results^);
+        Loop.restart();
+      };
+      ignore(Loop.drain());
+      receive();
+      check(int, "one check", 1, checks^);
+      check(int, "one result", 1, results^);
+    };
+    ask(~full=true, start);
+    ask(~restart=true, ~full=false, changed);
+    ask(~full=true, moved);
+    ask(~full=false, start);
+  });
+};
+
 let tests = (
   "WorkerProgram",
   edit_law
@@ -1439,6 +1602,15 @@ let tests = (
     test_case(
       "a new key can precede the notice of an ongoing check", `Quick, () =>
       checking(~overtake=true, ())
+    ),
+    test_case("restart after a list check", `Quick, () =>
+      restart_after_checked(
+        Test_Editing.parse_zipper("let a = 1 in [\n1,\n2¦\n]"),
+        Insert(" "),
+      )
+    ),
+    test_case("restart after a digit", `Quick, () =>
+      restart_after_checked(Test_Editing.parse_zipper("1¦"), Insert("2"))
     ),
   ]
   @ QuickAndSlow.law(

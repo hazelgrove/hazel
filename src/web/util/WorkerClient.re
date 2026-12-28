@@ -168,6 +168,10 @@ let worker_ref:
   ref(None);
 
 let copies = ref(Request.empty);
+/* Only an answer delivered by this worker can be a shared diff base.
+   Retrying for a missing value may check the same request a second
+   time. That check does not replace the first answer on the page. */
+let shared_check = ref(None);
 
 /* Both directions cross postMessage in the Active encoding, not as live
  * values, to dodge the structured-clone overflow on deep results (#2368;
@@ -177,7 +181,12 @@ let copies = ref(Request.empty);
  * the send here so its latency clock starts as close to the post as it can. */
 let post_evaluate = (worker, request: Request.t) => {
   unchecked := List.map(request.batch, ~f=fst);
-  let (next, posted) = Request.post(copies^, request);
+  let (next, posted) =
+    Request.post(
+      ~has_answer=id => Option.exists(shared_check^, ~f=Int.equal(id)),
+      copies^,
+      request,
+    );
   let message = ClientMessage.Evaluate(posted);
   WorkerMetrics.record_request(request.request_id, message);
   let encoded = Active.encode_request(message);
@@ -210,6 +219,7 @@ let cancel = (~keep=false, ()): unit => {
      run now. Release both copies only when we leave the cells. */
   if (running || !keep && !phys_equal(copies^, Request.empty)) {
     if (!keep) {
+      shared_check := None;
       copies := Request.empty;
     };
     Option.iter(worker_ref^, ~f=worker =>
@@ -305,6 +315,7 @@ let rec setup_worker_message_handler = worker => {
                 latest_request := None;
               };
               outstanding := ResultOnly;
+              shared_check := Option.map(reply, ~f=_ => request_id);
               Option.iter(reply, ~f=Haz3lcore.PageReply.install_forms);
               latest.callbacks.on_checked(key, reply);
             };
@@ -384,6 +395,7 @@ and get_worker = () =>
 
 and retire_worker = (): unit => {
   stop_check();
+  shared_check := None;
   checked_through := 0;
   copies := Request.empty;
   EvalMetrics.incr_restarts();

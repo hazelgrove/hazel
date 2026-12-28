@@ -456,7 +456,7 @@ let restore = (copies, reuse: reuse, key, probes) =>
     );
   };
 
-let post = (copies, { request_id, batch }: t) => {
+let post = (~has_answer=_ => true, copies, { request_id, batch }: t) => {
   if (List.length(batch) > 1
       && List.exists(batch, ~f=((_, v: value)) =>
            Option.is_some(v.input.question)
@@ -469,6 +469,15 @@ let post = (copies, { request_id, batch }: t) => {
     List.map(
       batch,
       ~f=((key, { input, prev, _ }: value)) => {
+        let question =
+          switch (input.question) {
+          | Some({ previous: Some(id), _ } as q) when !has_answer(id) =>
+            Some({
+              ...q,
+              previous: None,
+            })
+          | other => other
+          };
         let cache = choose(Map.find_multi(caches^, key), prev);
         ignore(select(caches, key, cache));
         let program =
@@ -491,6 +500,7 @@ let post = (copies, { request_id, batch }: t) => {
           (
             {
               ...input,
+              question,
               program,
             },
             cache,

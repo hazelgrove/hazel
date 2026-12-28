@@ -93,8 +93,9 @@ let of_statics:
 type copies;
 let empty: copies;
 /* The page's step: each source as an edit of the last one posted, or whole if
-   there is none. */
-let post: (copies, t) => (copies, posted);
+   there is none. After a restart, has_answer also rules out an
+   answer already delivered by a previous worker. */
+let post: (~has_answer: int => bool=?, copies, t) => (copies, posted);
 /* The worker's step. None if an edit was made against a source that this side
    does not have: nothing is taken then, and the page is to post in full. */
 let receive: (copies, posted) => option((copies, t));

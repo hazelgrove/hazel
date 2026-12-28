@@ -1639,16 +1639,8 @@ let indicated_table_projector = () => {
   check(key(folded, Select(Term(Current))));
 };
 
-/* A repeated question must give the same table as a new check,
-   without resending its unchanged rows. */
-let table_reply = () => {
-  let z =
-    Test_Editing.caret_at(
-      ~root=Exp,
-      "let r : [(a=Int, b=Int)] = ¦["
-      ++ String.concat(~sep=",", List.init(8, ~f=_ => "(1,2)"))
-      ++ "] in r",
-    );
+/* Check the returned patch on the real wire against a cold check. */
+let small_followup = (name, before, after) => {
   let size = ref(None);
   let on_patch = (request_id, reply) => {
     let message =
@@ -1669,15 +1661,49 @@ let table_reply = () => {
     Probing,
     check => {
       let ask = check(~root=Exp);
-      ask(z);
-      ask(z);
+      ask(before);
+      ask(after);
     },
   );
   let bytes = Option.value_exn(size^);
+  require(Printf.sprintf("%s sent %d bytes", name, bytes), bytes <= 1200);
+};
+
+/* A repeated question must give the same table as a new check,
+   without resending its unchanged rows. */
+let table_reply = () => {
+  let z =
+    Test_Editing.caret_at(
+      ~root=Exp,
+      "let r : [(a=Int, b=Int)] = ¦["
+      ++ String.concat(~sep=",", List.init(8, ~f=_ => "(1,2)"))
+      ++ "] in r",
+    );
+  small_followup("unchanged table", z, z);
+};
+
+/* Entering a gap inside a list never requested by the page should
+   not send all its rows. Reusing them after a space is a separate case. */
+let list_gap = () => {
+  let n = 16;
+  let text =
+    "(¦7, [\n"
+    ++ String.concat(~sep=",\n", List.init(n, ~f=_ => "1"))
+    ++ " \n])";
+  let key = Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty);
+  let before = Test_Editing.caret_at(~root=Exp, text);
+  let after = key(before, Test_Editing.move_point(~row=n, ~col=2, ()));
+  let q = PageReply.question(Editor.Model.mk(~root=Exp, after));
+  let (local, _) = answered(after);
+  let id = Option.value_exn(q.ancestor);
   require(
-    Printf.sprintf("unchanged table sent %d bytes", bytes),
-    bytes <= 1200,
+    "inside the list",
+    switch (Q.optional(Q.lookup_exp(id, local))) {
+    | Some({ user_term: { term: ListLit(_), _ }, _ }) => true
+    | _ => false
+    },
   );
+  small_followup("new list gap", before, after);
 };
 
 /* Extend twice over let headers. Both directions of the same
@@ -1964,5 +1990,6 @@ let tests = (
       `Quick,
       probe_nonconvex_selection,
     ),
+    Alcotest.test_case("jump to a gap inside a list", `Quick, list_gap),
   ],
 );
