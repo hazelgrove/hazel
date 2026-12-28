@@ -708,6 +708,8 @@ let inspect = (src, arms) => {
              fun
              | Mark.Redundant
              | InexhaustiveMatch(_, [], Pat(_)) => ()
+             /* The generator supplies well-typed arms. Any other
+                diagnostic invalidates the comparison. */
              | mark => failwith(show_issue(Marks([mark]))),
          ),
      );
