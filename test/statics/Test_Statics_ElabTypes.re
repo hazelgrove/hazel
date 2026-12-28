@@ -383,26 +383,32 @@ let rec type_of =
     switch (Option.all(tys)) {
     | None
     | Some([]) => None
-    | Some([ty, ...tys]) =>
-      if (List.for_all(tys, ~f=t => gradual ? at_least(t, ty) : agree(t, ty))) {
-        Some(ty);
-      } else if (gradual && branches) {
-        /* A branch which is a substituted value can say more than
-           its siblings. Try the other branches as the common type. */
-        switch (
-          List.find(tys, ~f=t =>
-            List.for_all([ty, ...tys], ~f=actual => at_least(actual, t))
-          )
-        ) {
-        | Some(_) as common => common
-        | None =>
-          at(e, Types([ty, ...tys]));
+    | Some([ty, ...tys] as all) =>
+      let common =
+        if (List.for_all(tys, ~f=t =>
+              gradual ? at_least(t, ty) : agree(t, ty)
+            )) {
+          Some(ty);
+        } else if (gradual && branches) {
+          /* Keep a branch type that every branch still has. Substitution
+             can also refine different parts of the original type in
+             different branches, e.g. (Int, ?) and (?, Bool). Only a
+             residual may need to combine such information. */
+          switch (
+            List.find(tys, ~f=t =>
+              List.for_all(all, ~f=actual => at_least(actual, t))
+            )
+          ) {
+          | None when residual => Typ.meet_all(~empty=ty, Ctx.empty, tys)
+          | found => found
+          };
+        } else {
           None;
         };
-      } else {
-        at(e, Types([ty, ...tys]));
-        None;
-      }
+      if (Option.is_none(common)) {
+        at(e, Types(all));
+      };
+      common;
     };
   let ty: found =
     switch (e.term) {

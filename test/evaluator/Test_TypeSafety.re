@@ -1031,6 +1031,49 @@ let arguments = () => {
   );
 };
 
+let branches = () => {
+  let residual = src => read(Test_Evaluator_Prelude.parse_exp(src));
+  let pair =
+    Typ.temp(
+      Prod([
+        Unlabeled(Typ.temp(Atom(Int))),
+        Unlabeled(Typ.temp(Atom(Bool))),
+      ]),
+    );
+  let together = src => {
+    let { typ, misfit } = residual(src);
+    Alcotest.(check(bool))(
+      src,
+      true,
+      Option.is_none(misfit) && Option.exists(typ, ~f=Types.agree(pair)),
+    );
+  };
+  together("if ? then (1, ?) else (?, true)");
+  together("case ? | true => (?, true) | false => (1, ?) end");
+  Alcotest.(check(bool))(
+    "Int and Bool still conflict",
+    true,
+    Option.is_some(residual("if ? then 1 else true").misfit),
+  );
+};
+
+let branch_examples = [
+  Alcotest.test_case("complementary branch refinements", `Quick, branches),
+  holds_of(
+    ~speed=`Quick,
+    "let a : ? = 1 in let b : ? = true in if ? then (a, ?) else (?, b)",
+  ),
+  /* Binding the holes too leaves the tuples without outer casts. */
+  holds_of(
+    ~speed=`Quick,
+    "let a : ? = 1 in let b : ? = true in let c : ? = ? in if ? then (a, c) else (c, b)",
+  ),
+  holds_of(
+    ~speed=`Quick,
+    "let a : ? = 1 in let b : ? = true in case ? | true => (x=a,y=?) | false => (x=?,y=b) end",
+  ),
+];
+
 let operations = () => {
   let n = i => Exp.temp(Atom(Int(Bigint.of_int(i))));
   let div = b => Exp.temp(BinOp(Int(Divide), n(8), n(b)));
@@ -1537,6 +1580,7 @@ let tests = (
          law(~original=true),
          law(~original=false),
          near_a_literal,
+         branch_examples,
        ]),
   ],
 );
