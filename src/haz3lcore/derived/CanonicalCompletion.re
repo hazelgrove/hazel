@@ -1575,6 +1575,7 @@ let place_trailing_shards =
       ~sort: Sort.t,
       ~aggregate_anchor: option(Piece.t),
       ~content_follows: bool=false,
+      ~ends_member,
       ~line: option(int),
       seg: Segment.t,
       incomplete,
@@ -1621,6 +1622,16 @@ let place_trailing_shards =
     switch (p) {
     | Tile(t) => Tile.is_case_rule(t)
     | _ => false
+    };
+  /* A separator at the end of a member is outside every still open
+     form. It can be the separator that the previous pass just put
+     there to keep a new line from turning into a continuation. */
+  let member_wall = (seg, cursor) =>
+    if (ends_member) {
+      let j = back_over_boundary(seg, List.length(seg), cursor) - 1;
+      j >= cursor && Piece.is_semi(List.nth_exn(seg, j)) ? Some(j) : None;
+    } else {
+      None;
     };
   let wall_position = (seg: Segment.t, ~from: int, ~member): option(int) =>
     /* As for find_trailing_site, a member's missing = cannot take a
@@ -1735,11 +1746,13 @@ let place_trailing_shards =
                             ~member=
                               at_members(sort) && is_member_head(Tile(t)),
                           );
-                switch (sort_clip, wall) {
-                | (Some(a), Some(b)) => Some(min(a, b))
-                | (Some(a), None) => Some(a)
-                | (None, w) => w
-                };
+                let earlier = (left, right) =>
+                  switch (left, right) {
+                  | (Some(a), Some(b)) => Some(min(a, b))
+                  | (Some(_) as s, None)
+                  | (None, s) => s
+                  };
+                earlier(earlier(sort_clip, wall), member_wall(seg, cursor));
               };
               switch (find_trailing_site(~sort, seg, ~cursor, t, i)) {
               | Some(found) =>
@@ -2309,22 +2322,21 @@ let rec complete_segment =
              Option.is_none(chosen_id)
                ? (subseg, [])
                : insert_openers(~sort, ~only=chosen_id, subseg, incomplete);
+           let ending = List.nth_exn(ends, pi);
            let (subseg, trail_ins, abs) =
              place_trailing_shards(
                ~sort,
+               ~ends_member=Option.is_some(ending),
                ~aggregate_anchor,
                ~content_follows,
                ~line,
                subseg,
                chosen,
              );
-           /* Supply the member separator with the last delimiter.
-              An inner closer can still be in the right side of a
-              missing `in` or `=`. Sealing it now would put the same
-              separator inside the member and again after it. */
+           /* Keep this line separate while the two sides finish. */
            let (subseg, semis) =
-             switch (chosen, incomplete, List.nth_exn(ends, pi)) {
-             | ([_], [_], Some(next)) => seal(~sort, ~next, subseg)
+             switch (chosen, ending) {
+             | ([_], Some(next)) => seal(~sort, ~next, subseg)
              | _ => (subseg, [])
              };
            (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen, semis);

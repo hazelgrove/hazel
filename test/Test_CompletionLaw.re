@@ -1691,8 +1691,8 @@ let chain_separator = () =>
     },
   );
 
-/* A second unfinished member must end after its missing equals,
-   even when the member before it takes two passes to finish. */
+/* A member boundary survives another pass. Otherwise the next line
+   can turn into an application or get swallowed by a missing equals. */
 let unfinished_beside = () => {
   let check_member = (src, expected) => {
     let source = typed(~root=Mod, src);
@@ -1712,6 +1712,8 @@ let unfinished_beside = () => {
   };
   check_member("[(\nmodule[\nlet=", "[(?)];\nmodule[?]=?;\nlet?=?");
   check_member("([\nmodule[;\nlet=", "([?]);\nmodule[?]=?;\nlet?=?");
+  check_member("((\n(\n1", "((?));\n(?);\n1");
+  check_member("[[\n(\nlet=", "[[?]];\n(?);\nlet?=?");
 };
 
 /* A single unfinished line can need two separators. Their IDs
