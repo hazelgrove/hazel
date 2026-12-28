@@ -2161,6 +2161,25 @@ else f|});
     ~goal={|let x = 1 in (x, ¦12345§, ?)|},
   ),
   /* --- Double-click (Smart(2)) and triple-click (Smart(3)) tests --- */
+  test_case("Double-click inside a token selects it from the edge", `Quick, () =>
+    List.iter(
+      [
+        ("a¦bc", "§abc¦"),
+        ("true &¦& false", "true §&&¦ false"),
+        ("if true th¦en a else b", "if true §then¦ a else b"),
+        ("type t = I¦nt in 1", "type t = §Int¦ in 1"),
+        ("#a¦bc#1", "§#abc#¦1"),
+      ],
+      ~f=((input, expected)) =>
+      List.iter(
+        Direction.[Left, Right],
+        ~f=side => {
+          let z = perform(mk_zipper(input), [Select(Smart(2, side))]);
+          check(string, input, expected, printer(z));
+        },
+      )
+    )
+  ),
   test(
     ~name="Double-click on multi-char infix: select &&",
     ~acts=mk({|true ¦&& false|}) @ [Action.Select(Smart(2, Right))],

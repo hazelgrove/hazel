@@ -111,6 +111,15 @@ module Field = {
     };
   };
 
+  /* The first click places the caret at the nearer edge of the
+     character under the pointer. Double-click takes its whole word. */
+  let clicked_word = (f, side) => {
+    let s = f.text;
+    let l = side == Direction.Left ? chars(s, Left, f.focus) : f.focus;
+    let r = side == Right ? chars(s, Right, f.focus) : f.focus;
+    range(s, word(s, Left, r), word(s, Right, l));
+  };
+
   let delete = (f, a: Action.destruct) => {
     let s = f.text;
     let i = f.focus;
@@ -170,6 +179,14 @@ module Field = {
       | Edit(Select(Resize(m))) => current := move(f, true, m)
       | Edit(Select(PointToPoint((p, q)))) =>
         current := range(f.text, point(f.text, p), point(f.text, q))
+      | Edit(Select(Smart(2, side))) => current := clicked_word(f, side)
+      | Edit(Select(Smart(3, _))) =>
+        current :=
+          range(
+            f.text,
+            edge(f.text, Left, f.focus),
+            edge(f.text, Right, f.focus),
+          )
       | Edit(Select(All)) =>
         current := range(f.text, 0, String.length(f.text))
       | Edit(Unselect) => current := at(f.text, f.focus)
@@ -429,6 +446,30 @@ let gestures = {
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
 };
 
+/* Triple-click selects the enclosing term. On these lines a single
+   binary expression fills the row, so the field can find it by scanning
+   to the line breaks, without asking the editor for a term. */
+let clicks = {
+  open QCheck.Gen;
+  let word = oneof_list(["abc", "numbers", "xy", "x", "42", "123"]);
+  let* l = word;
+  let* op = oneof_list(["+", "*"]);
+  let* r = word;
+  let line = l ++ op ++ r;
+  let* row = int_bound(1);
+  let* i = int_bound(String.length(line) - 1);
+  let* side = oneof_list(Direction.[Left, Right]);
+  let+ triple = bool;
+  let col = side == Left ? i + 1 : i;
+  [
+    Edit(Paste((row == 0 ? "" : "x;\n") ++ line)),
+    click(Point.mk(~row, ~col)),
+    Edit(Select(Smart(2, side))),
+  ]
+  @ (triple ? [Edit(Select(Smart(3, side)))] : [])
+  @ [backspace, Undo, Redo];
+};
+
 let lines = {
   open QCheck.Gen;
   let* a = oneof_list(["word;", "x;", "123;"]);
@@ -469,6 +510,7 @@ let cases =
   QCheck.Gen.oneof_weighted([
     (5, plain),
     (4, gestures),
+    (2, clicks),
     (1, lines),
     (2, complete_condition),
   ]);

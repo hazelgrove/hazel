@@ -3,7 +3,7 @@ open OptUtil.Syntax;
 open Zipper;
 open Poly;
 
-/* Starting inside a token, the first step always takes that token into
+/* Starting a range inside a token, the first step takes that token into
    the selection and keeps the starting offset. The unit of movement
    determines how far the focus goes, never where the anchor was. */
 let start_inside = (d, z: t) => {
@@ -514,6 +514,10 @@ let piece_matches_shard = (piece: Piece.t, shard: Piece.t): bool =>
     }
   );
 
+/* A click or term lookup identifies a piece. Its selection starts at
+   the edge even when the caret that identified it was inside. */
+let whole_piece = z => Zipper.select(Right, Zipper.Caret.set(Outer, z));
+
 /* Select the (inclusive) range between two shards */
 let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   let pl = neighbors =>
@@ -529,7 +533,7 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   let* z =
     pl(Zipper.generalized_neighbors(z))
       ? Some(z) : Zipper.do_until(Move.local(ByToken, Left), pl, z);
-  Zipper.do_until(local(Right), pr, z);
+  Zipper.do_until(whole_piece, pr, z);
 };
 
 /* Select a term by its id using term_data extremes, without
@@ -640,7 +644,7 @@ let containing_secondary_run = (z: t): option(t) => {
     | (Some(piece), _) => not_comment_or_space(piece)
     | (None, _) => true;
   let grow_right_until_not_comment_or_space =
-    Zipper.do_until(local(Right), not_comment_or_space_to_right);
+    Zipper.do_until(whole_piece, not_comment_or_space_to_right);
   let move_left_until_not_comment_or_space = z =>
     not_comment_or_space_to_left(Zipper.generalized_neighbors(z))
       ? Some(z)
@@ -675,8 +679,8 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
     /* If we're on the far right side of a non-secondary piece, we
      * still prefer to select it over secondary to the right */
     let* z = Move.local(ByToken, Left, z);
-    local(Right, z);
-  | (Some(_), _) => local(Right, z)
+    whole_piece(z);
+  | (Some(_), _) => whole_piece(z)
   | (None, _) => None
   };
 };
