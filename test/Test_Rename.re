@@ -635,6 +635,18 @@ let tests = (
       "module M : { let x : Int } = { let x = 1; let ¦z = 2 } in M.x",
       "x",
     ),
+    renames(
+      ~name="a lifted module shadows the constructor in a pattern binding",
+      "type T = +N in module ¦N = {} in let (y=z) = N in z",
+      "M",
+      "type T = +N in module ¦M = {} in let (y=z) = M in z",
+    ),
+    renames(
+      ~name="a module use under a singleton annotation names its module",
+      "type T = +N in module N = {} in (¦N : (a=Int))",
+      "M",
+      "type T = +N in module M = {} in (¦M : (a=Int))",
+    ),
   ]
   @ scoped_rename,
 );
