@@ -883,7 +883,10 @@ let qcheck_recorded =
                 List.exists(marked, ~f=(info: Info.typ) =>
                   Id.equal(Typ.rep_id(part), Typ.rep_id(info.user_term))
                 ),
-              ty,
+              /* Closing a signature already erases ill-kinded parts.
+                 Their original ids, and hence their marks, are on
+                 the written type. */
+              info.user_term,
             );
           if (whole && has_hole(erased) && !within(marked)) {
             says(info, "is erased to " ++ show(erased) ++ ", with no mark");
