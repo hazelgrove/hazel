@@ -894,6 +894,29 @@ let cut_and_paste = (z: Zipper.t): Zipper.t => {
 };
 
 let reassociate_regression_tests = [
+  Alcotest.test_case(
+    "paste into a broken module keyword",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Zipper.init(),
+          [
+            Paste("module M = {}"),
+            Test_Editing.move_point(~col=1, ()),
+            Insert(">"),
+            Paste("let y = 2 in\ny"),
+          ],
+        );
+      let got = Printer.of_segment(~holes="", Zipper.unselect_and_zip(z));
+      Alcotest.(check(bool))(
+        "keeps both sides",
+        true,
+        String.is_prefix(got, ~prefix="m>let y = 2 in\n")
+        && String.is_suffix(got, ~suffix="M = {}"),
+      );
+    },
+  ),
   /* Typing `(Foo(5` then inserting a closing `)` before the existing one
    * should reassociate so the new `)` closes the inner application paren and
    * the existing `)` closes the outer paren, yielding `(Foo(5))` with two

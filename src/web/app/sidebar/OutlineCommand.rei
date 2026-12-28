@@ -7,10 +7,15 @@ type t =
   | Copy
   | Remove
   | Choose
+  | Rename
+  | Cell
+  | Zoom
   | Menu;
 let commands: list(t);
-let label: t => (string, string);
-let of_key: string => option(t);
+let label:
+  (~overrides: list((string, option(string)))=?, t) => (string, string);
+let of_key:
+  (~overrides: list((string, option(string)))=?, string) => option(t);
 type block = {
   parent: option(Id.t),
   siblings: Outline.t,
@@ -28,6 +33,9 @@ let choose:
 type action =
   | Select
   | Show
+  | RenameAt(Id.t)
+  | OpenCell(Id.t)
+  | ZoomInto(Id.t)
   | Edit(EntryEdit.op);
 let resolve: (block, list(Id.t), t) => Core.result(action, string);
 let landing:
@@ -35,4 +43,4 @@ let landing:
   (string, EntryEdit.place);
 let check:
   (~root: Sort.t, ~program: Segment.t, block, list(Id.t), EntryEdit.op) =>
-  Core.result(action, string);
+  Core.result(option(Id.t), string);

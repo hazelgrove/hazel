@@ -10,10 +10,13 @@ type t =
   | Copy
   | Remove
   | Choose
+  | Rename
+  | Cell
+  | Zoom
   | Menu;
-let commands = [Up, Down, In, Out, Copy, Remove, Choose];
-let label =
-  fun
+let commands = [Up, Down, In, Out, Copy, Remove, Choose, Rename, Cell, Zoom];
+let label = (~overrides=[], cmd) =>
+  switch (cmd) {
   | Up => ("k", "Move up")
   | Down => ("j", "Move down")
   | In => ("l", "Into module above")
@@ -21,17 +24,29 @@ let label =
   | Copy => ("d", "Duplicate")
   | Remove => ("Delete", "Delete")
   | Choose => ("x", "Toggle selection")
-  | Menu => ("m", "Row actions");
+  | Menu => ("m", "Row actions")
+  | Cell => ("", "Open as cell")
+  | Zoom => ("", "Zoom into module")
+  | Rename => (
+      Option.value(
+        ShortcutAction.hotkey(~overrides, RenameSymbol),
+        ~default="",
+      ),
+      ShortcutAction.label(RenameSymbol),
+    )
+  };
 
-let of_key = key => {
+let of_key = (~overrides=[], key) => {
   /* A Mac's delete key reports Backspace, and Caps Lock gives capitals. */
   let key =
     switch (key) {
     | "Backspace" => "Delete"
-    | _ when String.length(key) == 1 => String.lowercase(key)
-    | _ => key /* named browser keys */
+    | _ => key
     };
-  List.find([Menu, ...commands], ~f=c => String.equal(fst(label(c)), key));
+  List.find([Menu, ...commands], ~f=c =>
+    !String.is_empty(key)
+    && String.Caseless.equal(fst(label(~overrides, c)), key)
+  );
 };
 
 type block = {
@@ -77,6 +92,9 @@ let choose = (~range, ~anchor, ~selected, { siblings, _ }, id) => {
 type action =
   | Select
   | Show
+  | RenameAt(Id.t)
+  | OpenCell(Id.t)
+  | ZoomInto(Id.t)
   | Edit(E.op);
 let resolve = ({ siblings, parent }, ids, cmd) => {
   /* Scan from the outer edge, even for choices with gaps. Children
@@ -92,6 +110,12 @@ let resolve = ({ siblings, parent }, ids, cmd) => {
       };
     go(None, rows);
   };
+  let single = action =>
+    switch (ids) {
+    | [id] => action(id)
+    | []
+    | [_, _, ..._] => Error("Choose a single row")
+    };
   let move = place => Ok(Edit(E.Move(place)));
   switch (cmd) {
   | Up =>
@@ -119,6 +143,15 @@ let resolve = ({ siblings, parent }, ids, cmd) => {
   | Remove => Ok(Edit(Delete))
   | Choose => Ok(Select)
   | Menu => Ok(Show)
+  | Rename => single(id => Ok(RenameAt(id)))
+  | Cell => single(id => Ok(OpenCell(id)))
+  | Zoom =>
+    single(id =>
+      switch (List.find(siblings, ~f=r => Id.equal(id, r.id))) {
+      | Some({ body: Some(body), _ }) => Ok(ZoomInto(body))
+      | _ => Error("Choose a module with a body")
+      }
+    )
   };
 };
 
@@ -142,8 +175,8 @@ let check = (~root, ~program, { siblings, parent }, ids, op: E.op) => {
   | (Move(Into(d)), Some(p)) when Id.equal(d, p) && last() =>
     Error(E.describe(AlreadyThere))
   | (Move(_) | Duplicate | Delete, _) =>
-    switch (E.apply(~root, program, ids, op)) {
-    | Ok(_) => Ok(Edit(op))
+    switch (E.preview(~root, program, ids, op)) {
+    | Ok(change) => Ok(change.focus)
     | Error(why) => Error(E.describe(why))
     }
   };

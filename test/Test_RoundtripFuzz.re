@@ -346,6 +346,20 @@ let programs_with_tests = (~root) => {
   |];
 };
 
+/* Two independently editable member lists with a common free name. */
+let two_modules = (~root) => {
+  let sep = Sort.equal(root, Mod) ? "; " : " in ";
+  String.concat(
+    ~sep,
+    [
+      "let a = 1",
+      "module A = {let x = a; let y = x}",
+      "module B = {let z = a}",
+      "A.y + B.z",
+    ],
+  );
+};
+
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
 let member_boundaries = [|"; ", "\n", " ", "\n    "|];
@@ -375,6 +389,7 @@ let item_programs = (~root): array(string) => {
         "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
         "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
         outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
+        two_modules(~root),
         "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
         outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
         outer("  let a = 1;\n  let b = ", "M.a"),

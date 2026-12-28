@@ -66,7 +66,7 @@ let assert_ids = (label, expected, actual) =>
   );
 
 /* What a key does in the current editor, as its key listener dispatches it. */
-let dispatch = (local, name) => {
+let dispatch = (~handoff=true, local, name) => {
   let key: Util.Key.t = {
     key: D(name),
     code: name,
@@ -76,12 +76,12 @@ let dispatch = (local, name) => {
     ctrl: Up,
     alt: Up,
   };
-  CodeEditable.View.dispatch_key(~takes=_ => true, local, key);
+  CodeEditable.View.dispatch_key(~takes=_ => true, ~handoff, local, key);
 };
 let press = (step, m, name) => {
   let id = List.hd_exn(stack(m).ids);
   let local = List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal);
-  switch (dispatch(local, name)) {
+  switch (dispatch(~handoff=false, local, name)) {
   | Escape(d) => step(m, act(Leave(id, d)))
   | Action(a) => step(m, act(In(id, a)))
   | Copy
@@ -316,7 +316,11 @@ let swallowed = () =>
     let edit = (m, a) => step(m, act(In(x, Perform(a))));
     let cut = edit(at_end, Destruct(Local(Left, ByChar)));
     assert_ids("y is in x without its in", [x], ids(cut));
-    assert_ids("both again", [x, y], ids(edit(cut, Insert("n"))));
+    assert_ids(
+      "all three were visible in the unfinished cell",
+      [x, y, List.last_exn(rows).id],
+      ids(edit(cut, Insert("n"))),
+    );
     let closed = step(cut, act(Close(x)));
     assert_ids("the last one shown closes", [], ids(closed));
   });
@@ -535,9 +539,14 @@ let reversal =
             );
           let restored = press(step, press(step, start, "Backspace"), "n");
           if (!String.equal(U.text_of(start), U.text_of(restored))
-              || !List.equal(Id.equal, ids(start), ids(restored))) {
+              || !
+                   List.equal(
+                     Id.equal,
+                     [x, y, List.last_exn(rows).id],
+                     ids(restored),
+                   )) {
             QCheck.Test.fail_report(
-              "the open editors or text changed after retyping n",
+              "retyping n lost text or a visible editor",
             );
           };
           if (!
@@ -1254,75 +1263,855 @@ let within_law =
     },
   );
 
-/* The node receiving a key immediately after a click still has its
-   pre-click listeners. Trigger that node without a second render. */
-let first_key = () =>
-  with_slide("let x = 1 in\nlet y = x in\ny", (step, m, rows) => {
-    module H = Virtual_dom_test_helpers.Node_helpers;
-    open Js_of_ocaml;
-    let x = List.hd_exn(rows).id;
-    let y = List.nth_exn(rows, 1).id;
-    let m = step(step(m, act(Open(x))), act(Open(y)));
-    let scratch =
+/* The page as last drawn. Its listeners stay as they are while [m] goes
+   on, as between two frames: [press] a key on one of them. */
+let frame = (step, m) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  open Js_of_ocaml;
+  let sent = ref([]);
+  let tree =
+    ScratchMode.View.view(
+      ~globals=m.History.Model.current.globals,
+      ~signal=_ => Ui_effect.Ignore,
+      ~inject=Ui_effect.of_sync_fun(a => sent := [a, ...sent^]),
+      ~inject_explainthis=_ => Ui_effect.Ignore,
+      ~selected=
+        switch (m.current.selection) {
+        | Scratch(s) => Some(s)
+        | _ => fail("no scratchpad")
+        },
       switch (m.current.editors) {
       | Scratch(s) => s
-      /* with_slide always installs a scratchpad. */
       | _ => fail("no scratchpad")
-      };
-    let sent = ref([]);
-    let node =
-      ScratchMode.View.view(
-        ~globals=m.current.globals,
-        ~signal=_ => Ui_effect.Ignore,
-        ~inject=
-          a => {
-            sent := [a, ...sent^];
-            Ui_effect.Ignore;
-          },
-        ~inject_explainthis=_ => Ui_effect.Ignore,
-        ~selected=Some(Cell(MainEditor)),
-        scratch,
-      )
-      |> Virtual_dom.Vdom.Node.div
-      |> H.unsafe_convert_exn
-      |> H.select_first_exn(
-           ~selector=".program-cell:not(.current) .code-editor",
-         );
-    let js = Js.Unsafe.inject;
-    let ignore = js(Js.wrap_callback(() => ()));
+      },
+    )
+    |> Virtual_dom.Vdom.Node.div
+    |> H.unsafe_convert_exn;
+  let js = Js.Unsafe.inject;
+  let ignore = js(Js.wrap_callback(() => ()));
+  (~on=".current", ~ctrl=false, m, key) => {
+    sent := [];
     H.trigger(
-      node,
+      H.select_first_exn(
+        tree,
+        ~selector=".program-cell" ++ on ++ " .code-editor",
+      ),
       ~event_name="onkeydown",
       ~extra_fields=[
-        ("key", js(Js.string("7"))),
-        ("code", js(Js.string("Digit7"))),
+        ("key", js(Js.string(key))),
+        ("code", js(Js.string(key))),
         ("shiftKey", js(Js._false)),
-        ("ctrlKey", js(Js._false)),
+        ("ctrlKey", js(Js.bool(ctrl))),
         ("altKey", js(Js._false)),
         ("metaKey", js(Js._false)),
         ("preventDefault", ignore),
         ("stopPropagation", ignore),
       ],
     );
+    List.fold(List.rev(sent^), ~init=m, ~f=(m, a) =>
+      step(m, Page.Update.Editors(Scratch(a)))
+    );
+  };
+};
+
+let first_key = () =>
+  with_slide("let x = 1 in\n0", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let result = List.last_exn(rows).id;
+    let m = step(step(m, act(Open(x))), act(In(x, point(0, 9))));
+    let m = selected(step, step(m, act(Open(result))), Select(All));
+    let press = frame(step, m);
+    let same = (label, expected, m) =>
+      check(string, label, expected, U.text_of(m));
+    let sibling = press(~on=":not(.current)", m, "7");
+    same("the sibling just clicked", "let x = 17 in\n0", sibling);
+    let two = press(press(m, "2"), "3");
+    same("two digits", "let x = 1 in\n23", two);
+    same("and back", "let x = 1 in\n2", press(two, "Backspace"));
+    same(
+      "and left",
+      "let x = 1 in\n243",
+      press(press(two, "ArrowLeft"), "4"),
+    );
+    let all = press(~ctrl=true, two, "a");
+    same("select all", "let x = 1 in\n9", press(all, "9"));
+    /* Down goes into the result. The next key belongs to it. */
+    let m =
+      step(
+        step(m, act(In(x, point(0, 12)))),
+        act(In(result, point(0, 1))),
+      );
+    let m = step(m, act(Leave(result, Left)));
+    let press = frame(step, m);
+    let down = press(m, "ArrowDown");
+    check(bool, "down", true, CellStack.active(stack(down), result));
+    same("backspace below", "let x = 1 in\n?", press(down, "Backspace"));
+    /* The menu of the current cell closes as its own keys do. */
+    let is_open = m =>
+      List.exists(stack(m).panes, ~f=((_, local)) =>
+        CodeEditable.Model.context_menu_is_open(local)
+      );
+    let menu = step(m, act(In(x, ContextMenu(Open))));
+    check(bool, "menu", true, is_open(menu));
     check(
       bool,
-      "the still inactive x received the key",
-      true,
-      List.exists(
-        sent^,
-        ~f=
-          fun
-          | ScratchMode.Update.Stack(In(id, Perform(Insert("7")))) =>
-            Id.equal(id, x)
-          /* Other page actions do not insert this key. */
-          | _ => false,
-      ),
+      "typing closes it",
+      false,
+      is_open(frame(step, menu, menu, "2")),
     );
+  });
+
+/* Keys before the next frame do what they do one frame at a time. */
+let one_frame =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=200,
+    "keys in one frame are keys one by one",
+    QCheck.(
+      triple(
+        int_bound(2),
+        int_bound(14),
+        list_size(Gen.int_range(2, 5), int_bound(10)),
+      )
+    ),
+    ((cell, col, keys)) => {
+      with_slide("let x = 1 in\nlet y = 22 in\n0", (step, m, rows) => {
+        let step = (m, a) =>
+          try(step(m, a)) {
+          | Action.Failure.Exception(_) => m /* nothing to delete */
+          };
+        let all = List.map(rows, ~f=(e: Outline.entry) => e.id);
+        let m =
+          List.fold(all, ~init=m, ~f=(m, id) => step(m, act(Open(id))));
+        let m = step(m, act(In(List.nth_exn(all, cell), point(0, col))));
+        /* Replacing a whole cell gives it another id. */
+        let m = col mod 4 == 3 ? m : selected(step, m, Select(All));
+        /* Reach or leave an edge before another arrow, even on short runs. */
+        let keys =
+          switch (col mod 5) {
+          | 0 => [9, 5, ...keys]
+          | 1 => [10, 6, ...keys]
+          | 2 => [8, 7, ...keys]
+          | _ => keys
+          };
+        let tap = (press, m, k) =>
+          switch (k) {
+          | 0 => press(true, m, "a")
+          | 1 => press(false, m, "Backspace")
+          | 2 => press(false, m, " ")
+          | 5 => press(false, m, "ArrowLeft")
+          | 6 => press(false, m, "ArrowRight")
+          | 7 => press(false, m, "ArrowUp")
+          | 8 => press(false, m, "ArrowDown")
+          | 9 => press(false, m, "Home")
+          | 10 => press(false, m, "End")
+          | k => press(false, m, Int.to_string(k))
+          };
+        let frame = m => {
+          let press = frame(step, m);
+          (ctrl, m, key) => press(~ctrl, m, key);
+        };
+        let drawn = frame(m);
+        let at_once = List.fold(keys, ~init=m, ~f=tap(drawn));
+        let by_one =
+          List.fold(keys, ~init=m, ~f=(m, k) => tap(frame(m), m, k));
+        let position = m => (
+          site(m),
+          List.findi(ids(m), ~f=(_, id) => CellStack.active(stack(m), id))
+          |> Option.map(~f=fst),
+        );
+        if (!Poly.equal(position(at_once), position(by_one))) {
+          let describe = m => {
+            let ((text, p, _), cell) = position(m);
+            Printf.sprintf(
+              "%S cell %d at (%d,%d)",
+              text,
+              Option.value(cell, ~default=-1),
+              p.row,
+              p.col,
+            );
+          };
+          QCheck.Test.fail_reportf(
+            "%s in one frame, %s one by one",
+            describe(at_once),
+            describe(by_one),
+          );
+        };
+      });
+      true;
+    },
+  );
+
+let main = a => Page.Update.Editors(Scratch(CellAction(MainEditor(a))));
+let edit_rows = (ids, op) => main(Perform(EditEntries(ids, op)));
+
+let crossing = () =>
+  with_slide(
+    "module M = {let x = 1; let y = 2} in let a = 3 in let b = 4 in 0",
+    (step, m, rows) => {
+    let md = List.hd_exn(rows);
+    let body = Option.value_exn(md.body);
+    let x = List.hd_exn(md.children).id;
+    let y = List.last_exn(md.children).id;
+    let a = List.nth_exn(rows, 1).id;
+    let b = List.nth_exn(rows, 2).id;
+    let opened = step(step(m, act(Open(b))), act(Open(a)));
+    let moved = step(opened, edit_rows([a], Move(Before(md.id))));
+    assert_ids("open in source order", [a, b], ids(moved));
+    let into = step(opened, edit_rows([a, b], Move(Into(md.id))));
+    assert_ids("moved under the module", [md.id], ids(into));
+    let back = step(into, Globals(Undo));
+    check(string, "undo group", U.text_of(m), U.text_of(back));
+    List.iter([a, b], ~f=i =>
+      check(
+        bool,
+        "open again",
+        true,
+        List.mem(ids(back), i, ~equal=Id.equal),
+      )
+    );
+    let zoom = step(m, act(Zoom(body)));
+    let only_y = step(zoom, act(Open(y)));
+    let elsewhere = step(only_y, edit_rows([a], Move(After(b))));
+    assert_ids("unrelated move", [y], ids(elsewhere));
+    assert_ids(
+      "undo unrelated move",
+      [y],
+      ids(step(elsewhere, Globals(Undo))),
+    );
+    let members = step(only_y, act(Open(x)));
+    assert_ids(
+      "open outside zoom",
+      [a],
+      ids(step(members, act(Open(a)))),
+    );
+    let keeps = (m, chosen, op) => {
+      let changed = step(m, edit_rows(chosen, op));
+      check(
+        bool,
+        "program changed",
+        false,
+        String.equal(U.text_of(m), U.text_of(changed)),
+      );
+      check(bool, "still zoomed", true, inside(body, changed));
+      check(
+        bool,
+        "neighbour stays open",
+        true,
+        List.mem(ids(changed), y, ~equal=Id.equal),
+      );
+      let restored = step(changed, Globals(Undo));
+      check(string, "undo", U.text_of(m), U.text_of(restored));
+      check(bool, "undo in zoom", true, inside(body, restored));
+      assert_ids("visible again", [x, y], ids(restored));
+      changed;
+    };
+    ignore(keeps(members, [x], Move(After(y))));
+    ignore(keeps(members, [x], Duplicate));
+    ignore(keeps(members, [x], Delete));
+    ignore(keeps(members, [a], Move(After(b))));
+    ignore(keeps(members, [md.id], Move(After(b))));
+    ignore(keeps(members, [md.id], Duplicate));
+    let out = keeps(members, [x], Move(After(md.id)));
+    assert_ids("no stale copy", [y], ids(out));
+    let emptied = step(out, edit_rows([y], Delete));
+    check(bool, "empty zoom", true, inside(body, emptied));
+    let restored = step(emptied, Globals(Undo));
+    assert_ids("last member restored", [y], ids(restored));
+    let gone = step(members, edit_rows([md.id], Delete));
+    check(bool, "deleted zoom", false, inside(body, gone));
+    let back = step(gone, Globals(Undo));
+    check(string, "module restored", U.text_of(members), U.text_of(back));
+    check(bool, "undo keeps current view", false, inside(body, back));
+  });
+
+/* The caret of a row edit and of its undo is outside the zoom. */
+let edit_outside = () =>
+  with_slide(
+    "module M = {let x = 1; let y = 2} in let a = 3 in 0", (step, m, rows) => {
+    let md = List.hd_exn(rows);
+    let x = List.hd_exn(md.children).id;
+    let y = List.last_exn(md.children).id;
+    let a = List.nth_exn(rows, 1).id;
+    let zoom = step(m, act(Zoom(Option.value_exn(md.body))));
+    let only_y = step(zoom, act(Open(y)));
+    let moved = step(only_y, edit_rows([a], Move(Before(md.id))));
+    assert_ids("the active member stays", [y], ids(moved));
+    assert_ids("also on undo", [y], ids(step(moved, Globals(Undo))));
+    let both = step(only_y, act(Open(x)));
+    assert_ids(
+      "all that are open",
+      [x, y],
+      ids(step(both, edit_rows([a], Move(Before(md.id))))),
+    );
+    /* This undo has its caret at the end of the program. */
+    let typed =
+      step(
+        step(m, main(Perform(Move(End)))),
+        main(Perform(Insert("7"))),
+      );
+    let later =
+      step(
+        step(typed, act(Zoom(Option.value_exn(md.body)))),
+        act(Open(y)),
+      );
+    let undone = step(later, Globals(Undo));
+    check(string, "undone", U.text_of(m), U.text_of(undone));
+    assert_ids("undo of an edit before the zoom", [y], ids(undone));
+    let cleared = step(only_y, edit_rows([x, y], Delete));
+    assert_ids(
+      "the same member after emptying",
+      [y],
+      ids(step(cleared, Globals(Undo))),
+    );
+    assert_ids(
+      "Open leaves the zoom",
+      [a],
+      ids(step(only_y, act(Open(a)))),
+    );
+  });
+
+/* An edit of the program from outside its cells: the assistant's tools
+   and its restored versions leave the caret elsewhere. */
+let assistant = () =>
+  with_slide("let a = 1 in module M = {let x = a} in 0", (step, m, rows) => {
+    let body = Option.value_exn(List.nth_exn(rows, 1).body);
+    let zoom = step(m, act(Zoom(body)));
+    let (seg, _) =
+      CorpusUtil.edit_token(
+        ~keep_id=true,
+        ~needle="1",
+        ~repl="2",
+        editor(m).editor.syntax.segment,
+      );
+    let load = AgentUpdate.Action.LoadSegmentIntoEditor(seg);
+    let edited = step(zoom, Editors(Scratch(AgentAction(load))));
+    check(
+      string,
+      "edited",
+      "let a = 2 in module M = {let x = a} in 0",
+      U.text_of(edited),
+    );
+    check(bool, "still zoomed", true, inside(body, edited));
+  });
+
+let rename_use = () =>
+  with_slide(
+    "let a = 1 in module M = {let x = a; let y = a} in a", (step, m, rows) => {
+    let md = List.nth_exn(rows, 1);
+    let body = Option.value_exn(md.body);
+    let x = List.hd_exn(md.children).id;
+    let m = step(step(m, act(Zoom(body))), act(Open(x)));
+    let m = step(m, act(In(x, point(0, 8))));
+    let field = a => act(In(x, RenameField(a)));
+    let opened = step(m, field(Open(None)));
+    let draft = Option.value_exn(editor(opened).rename);
+    check(string, "outer binding", "a", draft.name);
+    let changed = step(opened, field(Submit(draft, "n")));
+    check(
+      string,
+      "also closed uses",
+      "let n = 1 in module M = {let x = n; let y = n} in n",
+      U.text_of(changed),
+    );
+    assert_ids("no new cells", [x], ids(changed));
+    check(bool, "same module", true, inside(body, changed));
+    let (_, before, _) = site(m);
+    let (_, after, _) = site(changed);
+    check(bool, "same position", true, Poly.equal(before, after));
+    check(
+      string,
+      "one undo",
+      U.text_of(m),
+      U.text_of(step(changed, Globals(Undo))),
+    );
+  });
+
+/* The control has no cells. Address rows by source order because a
+   duplicate mints different ids on each slide. Send character edits at
+   the same absolute point, regardless of which view chose the point. */
+/* A hidden line break belongs to the border between panes. */
+let visible = m => {
+  let s = stack(m);
+  let z = zipper(m);
+  let (root, z) =
+    switch (s.zoom) {
+    | None => (Sort.Exp, z)
+    | Some(id) => (Sort.Mod, fst(Option.value_exn(Program.within(id, z))))
+    };
+  (
+    if (List.is_empty(s.panes)
+        || Option.exists(s.zoom, ~f=CellStack.active(s))) {
+      Segment.ids(Zipper.zip(z));
+    } else {
+      Program.divide(~root, ~prefer=?List.hd(s.ids), Program.whole(z))
+      |> Program.cells
+      |> List.concat_map(~f=(c: Program.cell) =>
+           List.mem(ids(m), c.id, ~equal=Id.equal)
+             ? Segment.ids(Zipper.zip(c.zipper)) : []
+         );
+    }
+  )
+  |> Id.Set.of_list;
+};
+
+let mixed = {
+  let programs = F.item_programs(~root=Exp);
+  let draw = F.edits_of(programs);
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=120,
+    "mixed edits agree with the slide and every visible cell is live",
+    draw,
+    ((i, n, ops)) => {
+      let (src, prefix) =
+        switch (n mod 4) {
+        | 0 => (
+            F.two_modules(~root=Exp),
+            List.map([6, 7 + 16 * 2, 14 + 16 * 9, 0], ~f=i => `Draw(i)),
+          )
+        | 1 => (
+            "let a = \nlet b = 4 in\na + b",
+            [
+              `Draw(7),
+              `At(point(0, 8)),
+              `Edit(Action.Insert("1")),
+              `Edit(Insert(" ")),
+              `Edit(Insert("i")),
+              `Edit(Insert("n")),
+              `Draw(0),
+              `Redo,
+            ],
+          )
+        | 2 when n mod 8 == 6 => (
+            "let a = 3 in\nlet b = 4 in\na + b",
+            [
+              `Draw(7),
+              `At(point(0, 12)),
+              `Edit(Destruct(Local(Left, ByChar))),
+              `Draw(0),
+              `Redo,
+            ],
+          )
+        | 2 => (
+            "let a = 3 in\nlet b = 4 in\na + b",
+            [
+              `Draw(7 + 16 * 2),
+              `Draw(7 + 16),
+              `At(Perform(Move(End))),
+              `Edit(Insert("\n")),
+              `Edit(Paste("let q = 7 in")),
+              `Draw(0),
+              `Redo,
+            ],
+          )
+        | _ => (programs[i], [])
+        };
+      /* The corpus includes unfinished programs which need the typing
+         parser. Also draw compact brace pairs as pasted. */
+      with_slide(
+        ~typed=n mod 2 == 1,
+        src,
+        (step, initial, _) => {
+          let rows = m =>
+            Outline.build(Outline.create(), editor(m).editor.syntax.segment)
+            |> OutlineHarness.flatten;
+          let attempt = (m, a) =>
+            try(step(m, a)) {
+            | Action.Failure.Exception(_) => m
+            };
+          let rec walk = (m, w, k, ops) =>
+            switch (ops) {
+            | [] => ()
+            | [draw, ...rest] =>
+              let op =
+                switch (draw) {
+                | `Draw(i) => i
+                | _ => (-1)
+                };
+              let fail = reason =>
+                QCheck.Test.fail_reportf(
+                  "%s at step %d (draw %d) of %s\ncells %s\nslide %s",
+                  reason,
+                  k,
+                  op,
+                  src,
+                  U.text_of(m),
+                  U.text_of(w),
+                );
+              let before = rows(m);
+              let paired = List.zip_exn(before, rows(w));
+              let pick = (xs, seed) =>
+                List.nth_exn(xs, seed mod List.length(xs));
+              let choice = op / 16;
+              let each = f => (f(m, fst), f(w, snd));
+              let view = action => (attempt(m, act(action)), w);
+              let type_at = (a: Action.t) => {
+                let (_, p, _) = site(m);
+                let control = step(w, main(point(p.row, p.col)));
+                let a = CodeEditable.Update.Perform(a);
+                let here =
+                  switch (List.hd(stack(m).ids)) {
+                  | None => main(a)
+                  | Some(id) => act(In(id, a))
+                  };
+                (attempt(m, here), attempt(control, main(a)));
+              };
+              let (changed, control) =
+                try(
+                  switch (op mod 16, paired) {
+                  | ((-1), _) =>
+                    switch (draw) {
+                    | `At(a) => view(Here(a))
+                    | `Edit(a) => type_at(a)
+                    | `Redo => (
+                        step(m, Globals(Redo)),
+                        step(w, Globals(Redo)),
+                      )
+                    | `Draw(_) => assert(false)
+                    }
+                  | (0, _) when !List.is_empty(m.undo_stack) => (
+                      step(m, Globals(Undo)),
+                      step(w, Globals(Undo)),
+                    )
+                  | (0, _) => (m, w)
+                  | (1, _) => view(ZoomOut)
+                  | (2, _) when !List.is_empty(ids(m)) =>
+                    view(Close(pick(ids(m), choice)))
+                  | (2 | 3 | 4 | 5, _)
+                  | (_, []) =>
+                    type_at(Insert(choice mod 2 == 0 ? "7" : "x"))
+                  | (6, _) =>
+                    let bodies = List.filter_map(before, ~f=e => e.body);
+                    List.is_empty(bodies)
+                      ? (m, w) : view(Zoom(pick(bodies, choice)));
+                  | (7 | 8, _) =>
+                    /* A jump can accept a pending completion. */
+                    let (a, b) = pick(paired, choice);
+                    (
+                      attempt(m, act(Open(a.id))),
+                      attempt(
+                        w,
+                        main(Perform(Move(Goal(TileId(b.id))))),
+                      ),
+                    );
+                  | (9 | 10, _) =>
+                    let target = pick(paired, choice);
+                    each((m, get) => {
+                      let id = get(target).id;
+                      let opened =
+                        step(m, main(RenameField(Open(Some(id)))));
+                      let draft = Option.value_exn(editor(opened).rename);
+                      let edited =
+                        step(
+                          opened,
+                          main(
+                            RenameField(
+                              Submit(draft, "fresh" ++ Int.to_string(k)),
+                            ),
+                          ),
+                        );
+                      Option.is_none(editor(edited).rename)
+                        ? edited : step(edited, main(RenameField(Cancel)));
+                    });
+                  | (tag, _) =>
+                    let target = pick(paired, choice);
+                    let dest = pick(paired, choice / List.length(paired));
+                    each((m, get) => {
+                      let d = get(dest).id;
+                      let op: EntryEdit.op =
+                        switch (tag) {
+                        | 11 => Delete
+                        | 12 => Duplicate
+                        | 13 => Move(Into(d))
+                        | 14 => Move(After(d))
+                        | _ => Move(Before(d))
+                        };
+                      let ids =
+                        if (choice mod 3 == 1 && List.length(paired) > 1) {
+                          [
+                            /* Adjacent choices, including refused cuts across levels. */
+                            get(target).id,
+                            get(pick(paired, choice + 1)).id,
+                          ];
+                        } else {
+                          [get(target).id];
+                        };
+                      attempt(m, edit_rows(ids, op));
+                    });
+                  }
+                ) {
+                | exn => fail(Exn.to_string(exn))
+                };
+              if (!String.equal(U.text_of(changed), U.text_of(control))) {
+                QCheck.Test.fail_reportf(
+                  "step %d, draw %d in %s gives %s instead of %s",
+                  k,
+                  op,
+                  src,
+                  U.text_of(changed),
+                  U.text_of(control),
+                );
+              };
+              let source = editor(changed).editor.syntax.segment;
+              if (!List.is_empty(ids(m))
+                  && (
+                    op < 0
+                    || List.mem([0, 3, 4, 5], op mod 16, ~equal=Int.equal)
+                  )) {
+                let was = visible(m);
+                let now = visible(changed);
+                let old =
+                  Id.Set.of_list(
+                    Segment.ids(editor(m).editor.syntax.segment),
+                  );
+                List.iter(Segment.ids(source), ~f=id =>
+                  if ((
+                        Id.Set.mem(was, id)
+                        || op
+                        mod 16 != 0
+                        && !Id.Set.mem(old, id)
+                      )
+                      && !Id.Set.mem(now, id)) {
+                    fail(
+                      "hid a visible or inserted piece in "
+                      ++ U.text_of(changed),
+                    );
+                  }
+                );
+              };
+              List.iter(
+                stack(changed).panes,
+                ~f=((id, local)) => {
+                  /* Check the entire visible slice at its own ids against
+                     the source, independently of how Program divided it. */
+                  let shown = local.editor.syntax.segment;
+                  let shown =
+                    Program.has_padding(id, shown)
+                      ? List.drop_last_exn(shown) : shown;
+                  switch (Segment.find_ctx(source, id)) {
+                  | None => fail("missing cell")
+                  | Some((_, _, Tile(t))) when inside(id, changed) =>
+                    if (!Segment.same_pieces(List.concat(t.children), shown)) {
+                      fail("stale module");
+                    }
+                  | Some((seg, pos, _)) =>
+                    let at =
+                      List.findi_exn(shown, ~f=(_, p) =>
+                        Id.equal(Piece.id(p), id)
+                      )
+                      |> fst;
+                    if (pos < at
+                        || !
+                             Segment.same_pieces(
+                               List.take(
+                                 List.drop(seg, pos - at),
+                                 List.length(shown),
+                               ),
+                               shown,
+                             )) {
+                      fail("stale cell");
+                    };
+                  };
+                },
+              );
+              if (!List.mem([1, 6, 7, 8], op mod 16, ~equal=Int.equal)) {
+                Option.iter(stack(m).zoom, ~f=id =>
+                  if (List.exists(rows(changed), ~f=e =>
+                        Option.exists(e.body, ~f=Id.equal(id))
+                      )
+                      && !inside(id, changed)) {
+                    fail("lost live zoom");
+                  }
+                );
+                /* What was open and is still an item of this level is
+                   visible, if perhaps in the cell of an unfinished form
+                   before it. Draw 2 closes a cell itself. */
+                let level =
+                  switch (stack(changed).zoom) {
+                  | None =>
+                    Outline.build(
+                      Outline.create(),
+                      editor(changed).editor.syntax.segment,
+                    )
+                  | Some(body) =>
+                    List.find(rows(changed), ~f=e =>
+                      Option.exists(e.body, ~f=Id.equal(body))
+                    )
+                    |> Option.value_map(~default=[], ~f=(e: Outline.entry) =>
+                         e.children
+                       )
+                  };
+                if (op
+                    mod 16 != 2
+                    && Option.equal(
+                         Id.equal,
+                         stack(m).zoom,
+                         stack(changed).zoom,
+                       )) {
+                  List.iter(ids(m), ~f=id =>
+                    if (List.exists(level, ~f=e => Id.equal(e.id, id))
+                        && !
+                             List.exists(
+                               stack(changed).panes, ~f=((_, local)) =>
+                               Option.is_some(
+                                 Segment.find_ctx(
+                                   local.editor.syntax.segment,
+                                   id,
+                                 ),
+                               )
+                             )) {
+                      fail("closed a live cell");
+                    }
+                  );
+                };
+              };
+              walk(changed, control, k + 1, rest);
+            };
+          let ops = prefix @ List.map(ops, ~f=i => `Draw(i));
+          /* Mount both editors before a first rename asks for binding info. */
+          let initial = step(initial, main(Perform(Move(Start))));
+          walk(initial, initial, 1, ops);
+        },
+      );
+      true;
+    },
+  );
+};
+
+let clipboard = () =>
+  with_slide("123", (step, m, rows) => {
+    open Js_of_ocaml;
+    let writes = ref([]);
+    let write =
+      Js.wrap_callback(text => writes := [Js.to_string(text), ...writes^]);
+    let clipboard =
+      Js.Unsafe.obj([|("writeText", Js.Unsafe.inject(write))|]);
+    let m = step(m, act(Open(List.last_exn(rows).id)));
+    let press = frame(step, m);
+    FakePage.with_props(
+      Js.Unsafe.get(Js.Unsafe.global, "navigator"),
+      [("clipboard", Js.Unsafe.inject(clipboard))],
+      () => {
+        let all = press(~ctrl=true, m, "a");
+        let copy = press(~ctrl=true, all, "c");
+        check(list(string), "copy", ["123"], writes^);
+        check(string, "unchanged", U.text_of(m), U.text_of(copy));
+        let cut = press(~ctrl=true, copy, "x");
+        check(list(string), "cut", ["123", "123"], writes^);
+        check(string, "removed", "?", U.text_of(cut));
+      },
+    );
+  });
+
+let replace = () =>
+  with_slide("module M = {let x = 1; let y = x} in M.y", (step, m, rows) => {
+    let md = List.hd_exn(rows);
+    let opened = step(m, act(Open(md.id)));
+    let zoomed =
+      step(
+        step(m, act(Zoom(Option.value_exn(md.body)))),
+        act(Open(List.hd_exn(md.children).id)),
+      );
+    let data =
+      U.scratchpad_of(m).editor
+      |> CellEditor.Model.persist
+      |> CellEditor.Model.sexp_of_persistent
+      |> Sexplib.Sexp.to_string;
+    let whole = m => {
+      assert_ids("no saved cells", [], stack(m).ids);
+      assert_ids("no panes", [], ids(m));
+      check(bool, "no zoom", true, Option.is_none(stack(m).zoom));
+    };
+    List.iter([opened, zoomed], ~f=before => {
+      List.iter(
+        [
+          ScratchMode.Update.ResetCurrent,
+          FinishImportScratchpad(Some(data)),
+        ],
+        ~f=a => {
+          let after = step(before, Editors(Scratch(a)));
+          whole(after);
+          let restored = step(after, Globals(Undo));
+          check(
+            string,
+            "previous program",
+            U.text_of(before),
+            U.text_of(restored),
+          );
+          whole(restored);
+        },
+      )
+    });
+  });
+
+let activate = () =>
+  with_slide("module M = {let x = 1} in M.x", (step, m, _) => {
+    module H = Virtual_dom_test_helpers.Node_helpers;
+    open Js_of_ocaml;
+    Editors.Store.save(~autosave=false, m.current.editors);
+    let m = step(m, Editors(SwitchMode(Config)));
+    let m = step(m, MakeActive(Configuration(Cell(MainEditor))));
+    let m = step(m, Editors(SwitchMode(Scratch)));
+    let m = step(m, Globals(Set(ShowOutline(true))));
+    let active = (m: History.Model.t) =>
+      switch (m.current.selection) {
+      | Scratch(Cell(MainEditor)) => true
+      | _ => false
+      };
+    check(bool, "back from Configuration", false, active(m));
+    let after = ref(m);
+    let page =
+      Page.View.main_view(
+        ~get_log_and=_ => (),
+        ~log_model={
+          messages: [],
+          is_playing: false,
+          current_step: 0,
+          total_steps: 0,
+          show_details: false,
+        },
+        ~cursor=Cursor.empty,
+        ~inject=Ui_effect.of_sync_fun(a => after := step(after^, a)),
+        m.current,
+      )
+      |> Virtual_dom.Vdom.Node.div
+      |> H.unsafe_convert_exn;
+    let click = (label, zoom) => {
+      after := m;
+      H.select_first_exn(page, ~selector="[aria-label='" ++ label ++ "']")
+      |> H.trigger(
+           ~event_name="onclick",
+           ~extra_fields=[
+             (
+               "stopPropagation",
+               Js.Unsafe.inject(Js.wrap_callback(() => ())),
+             ),
+           ],
+         );
+      check(bool, label, true, active(after^));
+      check(bool, "opened", true, !List.is_empty(ids(after^)));
+      check(bool, "zoom", zoom, Option.is_some(stack(after^).zoom));
+    };
+    click("Open M as cell", false);
+    click("Zoom into M", true);
   });
 
 let tests = (
   "Cell stack",
   [
+    test_case(
+      "outline edits and undo keep the current scope",
+      `Slow,
+      crossing,
+    ),
+    test_case("the assistant's edits keep the zoom", `Quick, assistant),
+    test_case("an edit outside the zoom", `Quick, edit_outside),
+    test_case(
+      "rename at a member use edits closed definitions",
+      `Quick,
+      rename_use,
+    ),
     test_case("an unfinished brace offers no zoom", `Quick, unfinished),
     test_case(
       "backspace and delete stop before hidden braces",
@@ -1336,6 +2125,8 @@ let tests = (
     ),
     test_case("listener before the first selected frame", `Quick, first_key),
   ]
+  @ one_frame
+  @ mixed
   @ within_law
   @ zoom_law
   @ reversal
@@ -1372,6 +2163,13 @@ let tests = (
     test_case("an import opens whole programs", `Quick, import),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
+    test_case("select all and copy or cut in one frame", `Quick, clipboard),
+    test_case("reset and import forget cells and zoom", `Quick, replace),
+    test_case(
+      "outline activates the program after Configuration",
+      `Slow,
+      activate,
+    ),
   ]
   @ closer,
 );

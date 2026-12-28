@@ -163,8 +163,8 @@ module Failure: {
     | CantFormat
     | CantAccept
     | CantIntroduce
-    | CantRename(string)
     | Entry_edit_failure(EntryEdit.refusal)
+    | CantRename(string)
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
   let message: t => string;

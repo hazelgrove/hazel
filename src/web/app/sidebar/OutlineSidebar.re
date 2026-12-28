@@ -86,11 +86,11 @@ let row =
     | 1 => title ++ " (1 error)"
     | n => title ++ " (" ++ Int.to_string(n) ++ " errors)"
     };
-  let action = (title, label, icon, on_click) =>
+  let action = (cmd, label, icon, on_click) =>
     button(
       ~attrs=[
         Attr.class_("open-cell"),
-        Attr.title(title),
+        Attr.title(snd(OutlineCommand.label(cmd))),
         Attr.create("aria-label", label),
         Attr.on_click_js_of_ocaml(evt => {
           Js_of_ocaml.Dom_html.stopPropagation(evt);
@@ -139,12 +139,9 @@ let row =
       switch (entry.body) {
       | None => Node.none
       | Some(body) =>
-        action("Zoom into module", "Zoom into " ++ entry.label, {js|↗|js}, () =>
-          zoom(body)
-        )
+        action(Zoom, "Zoom into " ++ entry.label, {js|↗|js}, () => zoom(body))
       },
-      action(
-        "Open as cell", "Open " ++ entry.label ++ " as cell", {js|⊞|js}, () =>
+      action(Cell, "Open " ++ entry.label ++ " as cell", {js|⊞|js}, () =>
         open_cell(id)
       ),
       Poly.equal(entry.kind, Result)
@@ -166,6 +163,7 @@ type branch = {
 };
 type cache = {
   actions: OutlineEdit.t,
+  mutable overrides: list((string, option(string))),
   mutable folded: Id.Map.t(unit),
   nodes: Swept.t(Id.t, branch),
   mutable revision: int,
@@ -174,6 +172,7 @@ type cache = {
 };
 let create = (~folded=[], ()) => {
   actions: OutlineEdit.create(),
+  overrides: [],
   folded: Id.Map.of_list(List.map(folded, ~f=id => (id, ()))),
   nodes: Swept.mk(),
   last: None,
@@ -202,6 +201,7 @@ let same_title = (a: entry, b: entry) =>
   Id.equal(a.id, b.id)
   && Poly.equal(a.kind, b.kind)
   && Option.equal(Language.Cls.equal, a.cls, b.cls)
+  && Option.equal(Id.equal, a.body, b.body)
   && String.equal(a.label, b.label);
 let rec same_rows = (xs, ys) =>
   phys_equal(xs, ys)
@@ -218,6 +218,8 @@ let view =
     (
       ~zoom=_ => Effect.Ignore,
       ~open_cell=_ => Effect.Ignore,
+      ~rename=_ => Effect.Ignore,
+      ~overrides=[],
       ~context=?,
       ~edit=(_, _) => Effect.Ignore,
       ~jump: Id.t => Effect.t(unit),
@@ -228,6 +230,17 @@ let view =
       entries,
     ) => {
   OutlineEdit.update(cache.actions, context);
+  if (!Poly.equal(cache.overrides, overrides)) {
+    cache.overrides = overrides;
+    cache.last = None;
+  };
+  let handlers: OutlineEdit.handlers = {
+    rename,
+    zoom,
+    open_cell,
+    edit,
+    overrides,
+  };
   let rec visible = (path: t): option(Id.t) =>
     switch (path) {
     | [] => None
@@ -343,10 +356,10 @@ let view =
             Attr.class_("outline-body"),
             Attr.create("role", "tree"),
             Attr.create("aria-label", "Outline"),
-            ...OutlineEdit.attrs(cache.actions, ~edit),
+            ...OutlineEdit.attrs(cache.actions, handlers),
           ],
           [
-            OutlineEdit.menu(cache.actions, ~edit),
+            OutlineEdit.menu(cache.actions, handlers),
             ...rows(None, 0, entries),
           ],
         )

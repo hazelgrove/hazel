@@ -6,6 +6,7 @@ module Update: {
     | Select(Haz3lcore.Action.select)
     | Unselect
     | Copy
+    | CopySelection(bool)
     | ContextMenu(ContextMenu.Model.action);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let convert_action: CodeEditable.Update.t => option(t);

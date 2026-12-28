@@ -18,6 +18,7 @@ module Update = {
     | Perform(Action.t)
     | RenameField(RenameField.action)
     | TAB
+    | CopySelection(bool)
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
 
@@ -167,6 +168,7 @@ module Update = {
     | ContextMenu(action) => opens_context_menu(action, model)
     | TAB => reads_term_info(tab_action(model))
     | RenameField(Cancel)
+    | CopySelection(_)
     | DebugConsole(_) => false
     };
 
@@ -179,6 +181,22 @@ module Update = {
   let update =
       (~check_rename=?, ~settings: Settings.t, action: t, model: Model.t)
       : Updated.t(Model.t) => {
+    let selection_has_refractors =
+        (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
+      if (List.is_empty(refractors.manuals)) {
+        false;
+      } else {
+        let ids = Haz3lcore.Segment.ids(selection);
+        List.exists(
+          ~f=
+            id =>
+              List.exists(
+                ~f=((id2, _)) => Id.equal(id, id2),
+                refractors.manuals,
+              ),
+          ids,
+        );
+      };
     let perform = (action: Action.t, model: Model.t) => {
       let model =
         reads_term_info(action) ? with_current_statics(model) : model;
@@ -271,6 +289,17 @@ module Update = {
         ? Animation.request([Animation.Actions.move("caret")]) : ();
 
       perform(action, model);
+    /* Read the live selection, including any keys since the last draw.
+       Keep clipboard writes out of the log and hence out of replay. */
+    | CopySelection(shown) =>
+      let z = model.editor.state.zipper;
+      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
+      /* A trimmed sub-token must re-parse on paste. */
+      if (is_whole && !selection_has_refractors(z.refractors, segment)) {
+        Haz3lcore.Parser.set_segment_cache(Some(segment), text);
+      };
+      JsUtil.copy_text(text);
+      Updated.return_quiet(model);
     | RenameField(Open(row)) =>
       let model = with_current_statics(model);
       let rename = RenameField.start(row, model.editor, model.statics);
@@ -743,65 +772,40 @@ module View = {
     && Option.is_none(neighbor);
   };
 
-  /* Navigation keys that hand focus out of the editor (escaping to a
-   * neighboring cell, bouncing from end-of-line into a probe on the row,
-   * or entering an adjacent keyboard-focusable projector) apply only from
-   * a bare caret. While anything is selected, they fall through to normal
-   * editor handling so they collapse (or resize) the selection instead. */
-  let bare_caret_handoff =
-      (~takes: ContextMenu.command => bool, model: Model.t, key: Key.t)
-      : option(key_dispatch) => {
+  /* Keyboard has decoded the move. Decide handoffs where the live caret
+     is known: in the listener for a single editor, in Here for a stack. */
+  let move_handoff =
+      (~takes: ContextMenu.command => bool, model: Model.t, move: Action.move) => {
     let z = model.editor.state.zipper;
     if (!Haz3lcore.Selection.is_empty(z.selection)) {
       None;
     } else {
-      switch (key) {
-      | {
-          key: D("ArrowLeft" | "ArrowUp"),
-          shift: Up,
-          meta: Up,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-          when at_edge(Left, z) =>
-        Some(Escape(Left))
-      | {
-          key: D("ArrowRight" | "ArrowDown"),
-          shift: Up,
-          meta: Up,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-          when at_edge(Right, z) =>
-        Some(Escape(Right))
-      /* Cmd+Right (Mac) / End (PC) at end of line: bounce into probe */
-      | {
-          key: D("ArrowRight"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
+      switch (move) {
+      | Local(d, ByChar) when at_edge(d, z) => Some(`Escape(d))
+      | Vertical(Up, ByChar) when at_edge(Left, z) => Some(`Escape(Left))
+      | Vertical(Down, ByChar) when at_edge(Right, z) =>
+        Some(`Escape(Right))
+      | Line(Right)
           when Zipper.linebreak_on(Right, Zipper.generalized_neighbors(z)) =>
         Selection.focus_probe_on_row(~takes, model)
-        |> Option.map(~f=action => Action(action))
-      /* Key.t carries open DOM key name strings, not a closed variant; any
-       * other key checks adjacent-projector handoff, then falls through. */
-      | _ =>
+        |> Option.map(~f=a => `Action(a))
+      | Local(d, ByChar) =>
         ProjectorView.key_handoff(
           model.editor,
-          key,
+          d,
           model.editor.syntax.projector_list,
         )
         |> Option.filter(~f=action =>
              takes(ContextMenu.Perform(Project(action)))
            )
-        |> Option.map(~f=action => Action(Update.Perform(Project(action))))
+        |> Option.map(~f=action => `Action(Update.Perform(Project(action))))
+      | Local(_)
+      | Vertical(_)
+      | Line(_)
+      | Point(_)
+      | Goal(_)
+      | Start
+      | End => None
       };
     };
   };
@@ -818,81 +822,76 @@ module View = {
         key: Key.t,
       )
       : key_dispatch =>
-    /* 1. Check bare-caret navigation handoffs FIRST.
-     *    Keyboard.handle_key_event always returns Some for arrows and End,
-     *    so handoffs must be checked before delegation. */
-    switch (handoff ? bare_caret_handoff(~takes, model, key) : None) {
-    | Some(result) => result
-    | None =>
-      /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
-      switch (key) {
-      | {
-          key: D("c" | "C"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
+    switch (key) {
+    | {
+        key: D("c" | "C"),
+        sys: Mac,
+        shift: Up,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("c" | "C"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Copy
+    | {
+        key: D("x" | "X"),
+        sys: Mac,
+        shift: Up,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("x" | "X"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Cut
+    | {
+        key: D("v" | "V"),
+        sys: Mac,
+        shift: Up,
+        meta: Down,
+        ctrl: Up,
+        alt: Up,
+        _,
+      }
+    | {
+        key: D("v" | "V"),
+        sys: PC,
+        shift: Up,
+        meta: Up,
+        ctrl: Down,
+        alt: Up,
+        _,
+      } =>
+      Paste
+    /* DOM key names are open-ended. Only clipboard shortcuts need a
+       separate dispatch here. Let the editor decode every other key. */
+    | _ =>
+      switch (Selection.handle_key_event(~selection=(), ~takes, model, key)) {
+      | Some(Perform(Move(move)) as action) when handoff && key.ctrl == Up =>
+        switch (move_handoff(~takes, model, move)) {
+        | Some(`Escape(d)) => Escape(d)
+        | Some(`Action(a)) => Action(a)
+        | None => Action(action)
         }
-      | {
-          key: D("c" | "C"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        Copy
-      | {
-          key: D("x" | "X"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | {
-          key: D("x" | "X"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        Cut
-      | {
-          key: D("v" | "V"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | {
-          key: D("v" | "V"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        Paste
-      /* Key.t carries open DOM key name strings, not a closed variant; any
-       * key other than bare-caret handoffs and clipboard shortcuts goes to
-       * normal editor handling. */
-      | _ =>
-        /* 3. Normal editor key handling:
-         *    context menu (capture listener) → Selection → Keyboard */
-        switch (Selection.handle_key_event(~selection=(), ~takes, model, key)) {
-        | Some(action) => Action(action)
-        | None => Ignore
-        }
+      | Some(action) => Action(action)
+      | None => Ignore
       }
     };
 
@@ -939,37 +938,7 @@ module View = {
        clipboard events to a focused non-editable element (the editor
        div has tabindex(0) but is not contenteditable). Shared by the
        keyboard shortcuts and the context menu. */
-    let selection_has_refractors =
-        (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
-      if (List.is_empty(refractors.manuals)) {
-        false;
-      } else {
-        let ids = Haz3lcore.Segment.ids(selection);
-        List.exists(
-          ~f=
-            id =>
-              List.exists(
-                ~f=((id2, _)) => Id.equal(id, id2),
-                refractors.manuals,
-              ),
-          ids,
-        );
-      };
-    let copy_selection = () => {
-      let z = model.editor.state.zipper;
-      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
-      /* Cache for paste reuse only when nothing was trimmed: a trimmed
-         sub-token string must re-parse on paste, not round-trip to the
-         full segment. */
-      let cache_for_paste =
-        is_whole && !selection_has_refractors(z.refractors, segment)
-          ? Effect.of_sync_fun(
-              () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
-              (),
-            )
-          : Effect.Ignore;
-      Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
-    };
+    let copy_selection = () => inject(CopySelection(shown));
     let paste_from_clipboard = () =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
         switch (paste_of_clipboard(model.editor.state.zipper, text)) {
@@ -977,12 +946,8 @@ module View = {
         | None => Effect.Ignore
         }
       );
-    /* Inject for context-menu rows. Clipboard rows need view-layer side
-       effects the core can't perform: Copy/Cut write the system clipboard
-       before dispatch, and PasteFromClipboard starts an async read whose
-       result is dispatched as the real Paste, closing the menu
-       immediately. Both are Effects, so the clipboard is touched when the
-       row fires rather than when its Effect is built. */
+    /* Copy before the command changes the selection. Paste starts an
+       async read and closes the menu immediately. */
     let perform_from_menu = (c: ContextMenu.command): Ui_effect.t(unit) =>
       switch (c) {
       | Perform(Copy) =>
@@ -1386,7 +1351,14 @@ module View = {
           | _ =>
             /* Before the selection arrives, this model's caret is still where
                it was before the click, so it cannot decide a handoff. */
-            switch (dispatch_key(~takes, ~handoff=selected, model, key)) {
+            switch (
+              dispatch_key(
+                ~takes,
+                ~handoff=selected && !keys_on_focus,
+                model,
+                key,
+              )
+            ) {
             | Escape(dir) =>
               Effect.Many([Effect.Prevent_default, escape(dir)])
             | Copy =>

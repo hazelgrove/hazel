@@ -35,9 +35,61 @@ let scope = (s, e: Editor.t) => {
     }
   };
 };
+let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
+  let w = whole.editor.editor;
+  /* Returning to a zoom after an unrelated edit should not open
+     the first member when another one was active. */
+  let member =
+    prefer
+    |> Option.filter(~f=id => !Id.equal(body, id))
+    |> Option.bind(~f=Move.jump_to_tile(w.state.zipper, _))
+    |> Option.filter(~f=z => Option.is_some(Program.within(body, z)));
+  (
+    switch (member) {
+    | Some(_) => member
+    | None =>
+      Move.jump_to_side_of_id(Left, w.state.zipper, body)
+      |> Option.bind(~f=Move.by_char(Right))
+    }
+  )
+  |> Option.map(~f=zipper =>
+       CellEditor.Model.with_editor(
+         {
+           ...w,
+           state: {
+             zipper,
+             col_target: None,
+           },
+         },
+         whole,
+       )
+     );
+};
+
+/* A row command can land outside the visible module, as can the old
+   caret restored by undo. Only explicit navigation should leave a live
+   zoom. If the brace itself is gone, scope will fall back to the slide. */
+let keep_zoom = (s, whole: CellEditor.Model.t) =>
+  switch (s.zoom) {
+  | Some(body)
+      when
+        Option.is_none(
+          Program.within(body, whole.editor.editor.state.zipper),
+        ) =>
+    Option.value(
+      enter(~prefer=?List.hd(s.ids), body, whole),
+      ~default=whole,
+    )
+  | Some(_)
+  | None => whole
+  };
 let divide = (s, root, z) =>
   switch (s.zoom) {
-  | Some(id) when active(s, id) || List.is_empty(Zipper.zip(z)) =>
+  | Some(id)
+      /* A temporarily empty member list also displays the body. Only
+         an explicit whole-module view has no member ids to restore. */
+      when
+        List.equal(Id.equal, s.ids, [id]) || List.is_empty(Zipper.zip(z)) =>
     let current: Program.cell = {
       root,
       id,
@@ -194,9 +246,58 @@ type action =
   | Join
   | Close(Id.t)
   | Leave(Id.t, Direction.t)
-  | In(Id.t, CodeEditable.Update.t);
+  | In(Id.t, CodeEditable.Update.t)
+  | Here(CodeEditable.Update.t);
 
-let update = (~settings, action, s, whole: CellEditor.Model.t) => {
+/* What means a place in the pane it was made on: a point of its layout,
+   or a projector by its index. The rest is done at the caret or names
+   what it is about by id. */
+let on_pane: CodeEditable.Update.t => bool =
+  fun
+  | Perform(
+      Move(Point(_)) | Select(PointToPoint(_) | Resize(Point(_))) |
+      Project(
+        SetModel(_) | ResetModel(_) | SetSyntax(_) | Focus(_) | Escape(_) |
+        EscapeToLineEnd(_) |
+        JoinTextLines(_),
+      ),
+    ) =>
+    true
+  | Perform(
+      Move(Start | End | Line(_) | Vertical(_) | Local(_) | Goal(_)) |
+      Select(
+        All | Smart(_) | Tile(_) | Term(_) | ToggleFocus | SetFocus(_) |
+        Resize(Start | End | Line(_) | Vertical(_) | Local(_) | Goal(_)),
+      ) |
+      Project(
+        SampleFocus(_) | SetIndicated(_) | RemoveIndicated | NewlineInString,
+      ) |
+      Reparse |
+      Buffer(_) |
+      Paste(_) |
+      Copy |
+      Cut |
+      Unselect |
+      Destruct(_) |
+      Insert(_) |
+      Put_down |
+      ApplyCompletion(_) |
+      Introduce |
+      Rename(_) |
+      Probe(_) |
+      Format(_) |
+      AdjustIndent(_) |
+      ToggleLineComment |
+      EditEntries(_) |
+      Structural(_),
+    )
+  | RenameField(_)
+  | ContextMenu(_)
+  | TAB
+  | CopySelection(_)
+  | DebugConsole(_) => false;
+
+let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
   open Updated;
   let stay = () => return_quiet((s, whole));
   let focus = (s, whole) => {
@@ -217,7 +318,10 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
         MainEditor(Perform(Move(Goal(TileId(id))))),
         whole,
       );
-    focus(select(s, id), result.model);
+    /* Opening a row outside a zoom is explicit navigation. Select
+       the requested cell in the new scope, before refresh. */
+    let (scope, _, _, _) = scope(s, result.model.editor.editor);
+    focus(select(scope, id), result.model);
   };
   let put = (~whole=whole, id, local: CodeEditable.Model.t) => {
     let w = whole.editor.editor;
@@ -293,27 +397,10 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   switch (action) {
   | ZoomOut => focus(empty, whole)
   | Zoom(body) =>
-    let w = whole.editor.editor;
-    switch (
-      Option.bind(
-        Move.jump_to_side_of_id(Left, w.state.zipper, body),
-        ~f=Move.by_char(Right),
-      )
-    ) {
+    switch (enter(body, whole)) {
     | None => stay()
-    | Some(zipper) =>
-      let editor = {
-        ...w,
-        state: {
-          zipper,
-          col_target: None,
-        },
-      };
-      focus(
-        restore(~zoom=body, [body]),
-        CellEditor.Model.with_editor(editor, whole),
-      );
-    };
+    | Some(editor) => focus(restore(~zoom=body, [body]), editor)
+    }
   | Join => join()
   | Open(id) => move(id)
   | Close(id) =>
@@ -335,9 +422,22 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
       };
     };
   | Leave(id, d) => leave(id, d, None, stay)
+  | Here(a) =>
+    switch (List.find(s.ids, ~f=id => Option.is_some(pane(s, id)))) {
+    | Some(id) => dispatch(~settings, In(id, a), s, whole)
+    | None =>
+      let* whole =
+        CellEditor.Update.update(
+          ~settings,
+          ~mode=Editable,
+          MainEditor(a),
+          whole,
+        );
+      (s, whole);
+    }
   | In(id, a) =>
     switch (pane(s, id)) {
-    | None => stay()
+    | None => on_pane(a) ? stay() : dispatch(~settings, Here(a), s, whole)
     | Some(local) =>
       let was_active = active(s, id);
       let s = select(s, id);
@@ -398,83 +498,154 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
             );
           },
         );
-      switch (a) {
-      | Perform(Destruct(Local(d, _))) when at_brace(d) => stay()
-      /* Cut with an empty selection is also Backspace. */
-      | Perform(Cut) when at_brace(Left) => stay()
-
-      | Perform(Move(Vertical(v, ByChar)))
-          when Selection.is_empty(local.editor.state.zipper.selection) =>
-        let measured = local.editor.syntax.measured;
-        let { row, col }: Point.t =
-          Zipper.Caret.point(measured, local.editor.state.zipper);
-        let col = Option.value(local.editor.state.col_target, ~default=col);
-        switch (v) {
-        | Up when row == 0 => leave(id, Left, Some(col), navigate)
-        | Down when row == measured.total_rows - 1 =>
-          leave(id, Right, Some(col), navigate)
-        | Up
-        | Down => navigate()
+      /* Here has resolved the active pane, including any previous keys
+         since the last draw. */
+      let handoff =
+        switch (a) {
+        | Perform(Move(move)) =>
+          CodeEditable.View.move_handoff(
+            ~takes=CellEditor.Update.takes(Editable),
+            local,
+            move,
+          )
+        /* Only a caret move can hand a key to a neighbour or projector.
+           The exhaustive match below handles every other action directly. */
+        | _ => None
         };
-      /* The end hole is not drawn, and is taken off again after the move:
-         stepping over it would leave the caret where it is. */
-      | Perform(Move(Local(Right, ByChar)))
-          when
-            Selection.is_empty(local.editor.state.zipper.selection)
-            && Program.before_padding(id, local.editor.state.zipper) =>
-        leave(id, Right, None, stay)
-      | Perform(
-          Move(Start | End | Line(_) | Vertical(_) | Local(_) | Point(_)) |
-          Select(_) |
-          Unselect |
-          Project(
-            SetModel(_) | ResetModel(_) | SetSyntax(_) | Escape(_) |
-            EscapeToLineEnd(_) |
-            Focus(_) |
-            JoinTextLines(_),
-          ),
-        )
-      | ContextMenu(_) => navigate()
-      /* Edits, probes and non-local navigation see the whole document. */
-      | Perform(
-          Move(Goal(_)) | Reparse | Buffer(_) | Paste(_) | Copy | Cut |
-          Destruct(_) |
-          Insert(_) |
-          Put_down |
-          ApplyCompletion(_) |
-          Introduce |
-          Probe(_) |
-          Format(_) |
-          AdjustIndent(_) |
-          ToggleLineComment |
-          EditEntries(_) |
-          Rename(_) |
-          Structural(_) |
-          Project(
-            SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
-            NewlineInString,
-          ),
-        )
-      | RenameField(_)
-      | TAB
-      | DebugConsole(_) =>
-        let* whole =
-          CellEditor.Update.update(
-            ~settings,
-            ~mode=Editable,
-            MainEditor(a),
-            was_active ? whole : put(id, local),
+      switch (handoff) {
+      | Some(`Escape(d)) => leave(id, d, None, stay)
+      | Some(`Action(action)) =>
+        dispatch(~settings, In(id, action), s, whole)
+      | None =>
+        switch (a) {
+        | Perform(Destruct(Local(d, _))) when at_brace(d) => stay()
+        /* Cut with an empty selection is also Backspace. */
+        | Perform(Cut) when at_brace(Left) => stay()
+
+        | Perform(Move(Vertical(v, ByChar)))
+            when Selection.is_empty(local.editor.state.zipper.selection) =>
+          let measured = local.editor.syntax.measured;
+          let { row, col }: Point.t =
+            Zipper.Caret.point(measured, local.editor.state.zipper);
+          let col = Option.value(local.editor.state.col_target, ~default=col);
+          switch (v) {
+          | Up when row == 0 => leave(id, Left, Some(col), navigate)
+          | Down when row == measured.total_rows - 1 =>
+            leave(id, Right, Some(col), navigate)
+          | Up
+          | Down => navigate()
+          };
+        /* The end hole is not drawn, and is taken off again after the move:
+           stepping over it would leave the caret where it is. */
+        | Perform(Move(Local(Right, ByChar)))
+            when
+              Selection.is_empty(local.editor.state.zipper.selection)
+              && Program.before_padding(id, local.editor.state.zipper) =>
+          leave(id, Right, None, stay)
+        | Perform(
+            Move(Start | End | Line(_) | Vertical(_) | Local(_) | Point(_)) |
+            Select(_) |
+            Unselect |
+            Project(
+              SetModel(_) | ResetModel(_) | SetSyntax(_) | Escape(_) |
+              EscapeToLineEnd(_) |
+              Focus(_) |
+              JoinTextLines(_),
+            ),
+          )
+        | CopySelection(_)
+        | ContextMenu(_) => navigate()
+        /* Edits, probes and non-local navigation see the whole document. */
+        | Perform(
+            Move(Goal(_)) | Reparse | Buffer(_) | Paste(_) | Copy | Cut |
+            Destruct(_) |
+            Insert(_) |
+            Put_down |
+            ApplyCompletion(_) |
+            Introduce |
+            Probe(_) |
+            Format(_) |
+            AdjustIndent(_) |
+            ToggleLineComment |
+            EditEntries(_) |
+            Rename(_) |
+            Structural(_) |
+            Project(
+              SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
+              NewlineInString,
+            ),
+          )
+        | RenameField(_)
+        | TAB
+        | DebugConsole(_) =>
+          let* whole =
+            CellEditor.Update.update(
+              ~settings,
+              ~mode=Editable,
+              MainEditor(a),
+              was_active ? whole : put(id, local),
+            );
+          /* The action closes a menu, and the menu is the copy's. */
+          (
+            with_pane({
+              ...local,
+              context_menu: None,
+            }),
+            whole,
           );
-        /* The action closes a menu, and the menu is the copy's. */
-        (
-          with_pane({
-            ...local,
-            context_menu: None,
-          }),
-          whole,
-        );
+        }
       };
     }
+  };
+};
+
+/* A cell edit can split an item, or insert an entire new one. Follow
+   surviving pieces of the open panes and anything the edit added.
+   History follows survivors only: ids of temporarily absent items
+   already stay in s.ids, and a restored row may have been closed. */
+let follow = (~before=?, s, after: Editor.t) =>
+  if (List.is_empty(s.panes)) {
+    s;
+  } else {
+    let shown =
+      List.concat_map(s.panes, ~f=((_, p)) =>
+        Segment.ids(p.editor.syntax.segment)
+      )
+      |> Id.Set.of_list;
+    let old = Option.map(before, ~f=seg => Id.Set.of_list(Segment.ids(seg)));
+    let keep = id =>
+      Id.Set.mem(shown, id)
+      || Option.exists(old, ~f=ids => !Id.Set.mem(ids, id));
+    let (_, root, z, _) = scope(s, after);
+    let (cells, _, _) = divide(s, root, z);
+    let open_ = Id.Set.of_list(s.ids);
+    let added =
+      List.filter_map(cells, ~f=(c: Program.cell) =>
+        !Id.Set.mem(open_, c.id)
+        && List.exists(Segment.ids(Zipper.zip(c.zipper)), ~f=keep)
+          ? Some(c.id) : None
+      );
+    {
+      ...s,
+      ids: s.ids @ added,
+    };
+  };
+
+let update = (~settings, action, s, whole: CellEditor.Model.t) => {
+  let result = dispatch(~settings, action, s, whole);
+  if (result.is_edit) {
+    open Updated;
+    let* (s, editor) = result;
+    (
+      follow(
+        ~before=whole.editor.editor.syntax.segment,
+        s,
+        editor.editor.editor,
+      ),
+      editor,
+    );
+  } else {
+    result;
   };
 };
 
@@ -575,8 +746,13 @@ module View = {
                    draw(
                      ~inject=
                        fun
+                       /* Until the next frame these listeners get keys for
+                          what an earlier key has made the current cell: the
+                          neighbour, or this one with a new id. */
                        | CellEditor.Update.MainEditor(a) =>
-                         stack_action(In(id, a))
+                         stack_action(
+                           active && !on_pane(a) ? Here(a) : In(id, a),
+                         )
                        | (ResultAction(_) | DrawerRows(_)) as a => inject(a),
                      ~escape=Some(d => stack_action(Leave(id, d))),
                      ~selected=active ? selected : None,
