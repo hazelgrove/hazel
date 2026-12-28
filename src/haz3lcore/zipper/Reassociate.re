@@ -758,6 +758,8 @@ let rec lacks_an_operator = (seg: Segment.t): bool =>
       | Projector(_) => false,
   );
 
+let is_program = seg => is_finished(seg) && !lacks_an_operator(seg);
+
 /* The tokens of the program, its forms taken apart. A form's first token keeps
    its id, so a form that is put together again is the same. */
 let rec taken_apart = (seg: Segment.t): Segment.t =>
@@ -1086,7 +1088,6 @@ let place_of = (~index, z: t): place => {
    `join` is whether tokens that touch become one. */
 let finish = (~join: bool, ~root, z: t): option(t) => {
   let code = Zipper.zip(z);
-  let is_program = seg => is_finished(seg) && !lacks_an_operator(seg);
   let { tokens, caret, keyword_is_lost, _ } =
     join_touching(
       ~is_probed=id => !join || Zipper.has_manual(z, id),
@@ -1246,6 +1247,8 @@ let go = (~was: Segment.t, ~join: bool, ~root, z: t): t => {
   let read_or_repair = (~needs_repair) =>
     switch (finish(~join, ~root, z)) {
     | Some(z) => z
+    /* Pasted, `_...x` is a program, as in a file, though it is none if typed. */
+    | None when is_program(Zipper.zip(z)) => z
     | None =>
       let repaired = go_request(~root, z);
       let repaired =

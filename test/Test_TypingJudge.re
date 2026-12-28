@@ -1355,6 +1355,21 @@ let wrong_offers = [
       );
     },
   },
+  {
+    name: "a token that what Tab types goes on",
+    covers: (before, after) => {
+      let there = Order.tokens_in(Zipper.unselect_and_zip(after));
+      List.exists(Order.tokens_in(Zipper.unselect_and_zip(before)), ~f=part =>
+        offered([part], before, after) < 1
+        && List.exists(there, ~f=whole =>
+             !String.equal(whole, part)
+             && String.is_prefix(whole, ~prefix=part)
+             && is_offered([whole], before, after)
+           )
+      );
+    },
+    example: (Tab, typed_in_order(["@<rec-"])),
+  },
 ];
 
 /* While a text is unfinished, what runs is the text with all filled in that

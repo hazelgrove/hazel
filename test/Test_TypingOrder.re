@@ -3678,7 +3678,8 @@ let keeps_text = (text, z) =>
        print(Zipper.zip(z)),
      );
 
-/* Entered so, complete compact code is the program that it is in a file. */
+/* Entered so, complete compact code is the program that it is in a file. Where
+   typing the text gives another finished program, as of `1.2...1.2`, it is that. */
 let reads_as_in_a_file = (enter, text) => {
   let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let file =
@@ -3687,7 +3688,14 @@ let reads_as_in_a_file = (enter, text) => {
   let entered = enter(text);
   keeps_text(text, file)
   && keeps_text(text, entered)
-  && Test_MenhirFuzz.equal_terms(term(file), term(entered))
+  && (
+    Test_MenhirFuzz.equal_terms(term(file), term(entered))
+    || Reading.is_finished(reading(read_whole(text)))
+    && Test_MenhirFuzz.equal_terms(
+         term(Zipper.unzip(read_whole(text))),
+         term(entered),
+       )
+  )
   || QCheck.Test.fail_reportf(
        "reads_as_in_a_file: file %s, entered as %s; terms %s / %s",
        Test_Editing.printer(file),
