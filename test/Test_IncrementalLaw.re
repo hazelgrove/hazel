@@ -1040,6 +1040,46 @@ module Drawn = {
     |> Option.map(~f=Language.Sample.ref_of_sample);
   let show = (~mode=?, span, ce) =>
     act(~mode?, Probe(ShowSteps(span)), ce);
+  let repeated_sample = z => {
+    let sites = Fuzz.drawer_sites(z);
+    let (_, probes) = Test_TailProbe.evaluate(Fuzz.probes(z, sites));
+    List.find_map(sites, ~f=id =>
+      switch (Id.Map.find(probes, id)) {
+      | Some([a, b, ..._]) => Some((id, a, b))
+      | _ => None
+      }
+    )
+    |> Option.value_exn(~message="no probe with two calls");
+  };
+
+  /* A delayed measurement belongs only to the call whose steps were measured. */
+  let delayed_resize = src => {
+    let z = Test_TailProbe.zipper(src);
+    let (id, a, b) = repeated_sample(z);
+    let first = Language.Sample.ref_of_sample(a);
+    let second = Language.Sample.ref_of_sample(b);
+    let open_ = start(Fuzz.probes(z, [id])) |> show(first);
+    let next = show(second, open_);
+    let height = (ce: C.Model.t, span) => {
+      let d = Option.value_exn(ce.editor.editor.syntax.drawers.steps);
+      require(
+        "steps of the selected call",
+        Language.Sample.equal_span_ref(d.content, span),
+      );
+      d.measured_rows;
+    };
+    let report: C.Update.t = DrawerRows(Steps(first), 17);
+    require(
+      "the first call accepts its height",
+      height(update(report, open_), first) == 17,
+    );
+    require(
+      "two different calls",
+      !Language.Sample.equal_span_ref(first, second),
+    );
+    height(update(report, next), second) == height(next, second);
+  };
+
   let random = ((src, mask, k)) => {
     let z = Test_TailProbe.zipper(src);
     let ids =
@@ -1564,5 +1604,12 @@ let tests = (
   @ definitions
   @ nested_edits
   @ wrapped_lets
-  @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)],
+  @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=20,
+      "steps ignore a delayed height from a different call of the same probe",
+      QCheck.make(~print=Fn.id, Fuzz.drawer_calls),
+      Drawn.delayed_resize,
+    ),
 );
