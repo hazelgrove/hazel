@@ -863,6 +863,34 @@ let operations = () => {
     false,
     Exp.temp(BinOp(Poly(Equals), n(1), n(2))),
   );
+  let variant = c =>
+    ConstructorMap.Variant(
+      c,
+      ConstructorMap.empty_variant_ann,
+      Some(Types.unknown),
+    );
+  let sum = Typ.temp(Sum([variant("A"), variant("B")]));
+  let tag = c =>
+    Exp.temp(
+      Constructor(c, Some(Some(Typ.temp(Arrow(Types.unknown, sum))))),
+    );
+  let wrap = (c, v) => Exp.temp(Ap(Forward, tag(c), v));
+  let eq = (x, y) => Exp.temp(BinOp(Poly(Equals), x, y));
+  let left = wrap("A", n(0));
+  let right = wrap("A", Exp.temp(Atom(Bool(true))));
+  let pair = (k, v) => Exp.temp(Tuple([Unlabeled(n(k)), Unlabeled(v)]));
+  expect_stop("the hidden data disagree", true, eq(left, right));
+  expect_stop(
+    "two different tags",
+    false,
+    eq(left, wrap("B", Exp.temp(Atom(Bool(true))))),
+  );
+  expect_stop(
+    "an earlier difference",
+    false,
+    eq(pair(1, left), pair(2, right)),
+  );
+  expect_stop("the same prefix", true, eq(pair(1, left), pair(1, right)));
   expect_stop(
     "a strict sibling",
     false,
@@ -1137,6 +1165,10 @@ let tests = (
       ~require_complete=true,
       "use Nat in (1 ** (2 ** 31), nat_power(1, 2 ** 31))",
     ),
+    holds_of("type T = + B(?) in B(1) == B(true)"),
+    holds_of("type T = + B(?) in B(fun x -> x) == B(fun x -> x)"),
+    holds_of("type T = + B(?) in [B(true)] != [B(3)]"),
+    holds_of("type T = + B(?) in B((1,true)) == B((1,3))"),
     Alcotest.test_case(
       "evidence for a partial operation",
       `Quick,

@@ -199,9 +199,59 @@ let rec data = (v: Exp.t): option(Typ.t) => {
   };
 };
 
+/* A constructor's declared payload can be ?. Only the data actually
+   compared have to support equality there. For example, B(1) and B(true)
+   give no answer, whereas B(1) and C(true) have different tags. A prior
+   difference, including two different list lengths, also settles it. */
+let same_data =
+  Equality.equality({
+    ...Equality.semantic_settings,
+    ignore_constructor_types: true,
+    ignore_ascriptions: true,
+  });
+
+let rec observable = (a: Exp.t, b: Exp.t) => {
+  let rec prefix = (xs, ys) =>
+    switch (xs, ys) {
+    | ([x, ...xs], [y, ...ys]) =>
+      observable(x, y) && (!same_data.exp(x, y) || prefix(xs, ys))
+    /* The lists have the same length. */
+    | ([], _)
+    | (_, []) => true
+    };
+  switch (a.term, b.term) {
+  | (Atom(x), Atom(y)) =>
+    Atom.equal_cls(Atom.cls_of_t(x), Atom.cls_of_t(y))
+  | (LabelLit(x), LabelLit(y)) => String.equal(x, y)
+  | (DrvQuote(_), DrvQuote(_)) => true
+  | (ListLit((xs, _)), ListLit((ys, _))) =>
+    List.length(xs) != List.length(ys) || prefix(xs, ys)
+  | (Tuple(xs), Tuple(ys)) =>
+    List.equal(
+      (x, y) =>
+        Poly.equal(TupleEntry.label_status(x), TupleEntry.label_status(y)),
+      xs,
+      ys,
+    )
+    && prefix(
+         List.map(xs, ~f=TupleEntry.value),
+         List.map(ys, ~f=TupleEntry.value),
+       )
+  | (
+      Ap(_, { term: Constructor(c, _), _ }, x),
+      Ap(_, { term: Constructor(d, _), _ }, y),
+    ) =>
+    !String.equal(c, d) || observable(x, y)
+  | (Constructor(_), Constructor(_) | Ap(_, { term: Constructor(_), _ }, _))
+  | (Ap(_, { term: Constructor(_), _ }, _), Constructor(_)) => true
+  /* The data disagree in shape, or one of them is a function. */
+  | _ => false
+  };
+};
+
 let comparable = (a, b) =>
   switch (data(a), data(b)) {
-  | (Some(t), Some(u)) => Option.is_some(merge(t, u))
+  | (Some(t), Some(u)) => Option.is_some(merge(t, u)) && observable(a, b)
   | _ => false
   };
 
