@@ -498,37 +498,123 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
       /* A suggestion is cleared before deletion and therefore does
          not protect a hidden brace. Check the actual module, since a
          member edge may be well inside it. */
-      let at_brace = d =>
+      let with_zoom = f =>
         Option.bind(
           s.zoom,
           ~f=body => {
             let w = was_active ? whole : put(id, local);
             let state = w.editor.editor.state;
-            let zipper = Buffer.buffer_clear(state.zipper);
-            let blocked =
-              Option.exists(Program.within(body, zipper), ~f=((z, _)) =>
-                Selection.is_empty(z.selection)
-                && Option.is_none(Move.by_char(d, z))
-              );
-            blocked
-              ? Some(
+            let cleared = Buffer.buffer_clear(state.zipper);
+            let had_buffer = Selection.is_buffer(state.zipper.selection);
+            Option.bind(Program.within(body, cleared), ~f=((z, put_body)) =>
+              f(~body, ~w, ~state, ~cleared, ~had_buffer, z, put_body)
+            );
+          },
+        );
+      let block = (~w, ~state, ~cleared, ~had_buffer) =>
+        Some((
+          `Block(had_buffer),
+          moved(
+            w,
+            {
+              ...state,
+              zipper: cleared,
+            },
+          ),
+        ));
+      let at_brace = (~escape_inner=false, d) =>
+        with_zoom((~body as _, ~w, ~state, ~cleared, ~had_buffer, z, _) => {
+          let probe = escape_inner ? Zipper.Caret.set(Outer, z) : z;
+          Selection.is_empty(z.selection)
+          && Option.is_none(Move.by_char(d, probe))
+            ? block(~w, ~state, ~cleared, ~had_buffer) : None;
+        });
+      let on_brace_line = () =>
+        with_zoom((~body, ~w, ~state, ~cleared, ~had_buffer, _, _) => {
+          let measured = w.editor.editor.syntax.measured;
+          switch (Measured.find_by_id(body, measured)) {
+          | None => None
+          | Some(span) =>
+            let focus = Zipper.Caret.point(measured, cleared);
+            let anchor =
+              Zipper.selection_anchor_point(measured, cleared)
+              |> Option.value(~default=focus);
+            let first = min(focus.row, anchor.row);
+            let last = max(focus.row, anchor.row);
+            first == span.origin.row || last == span.last.row
+              ? block(~w, ~state, ~cleared, ~had_buffer) : None;
+          };
+        });
+      let line_left = () =>
+        with_zoom((~body, ~w, ~state, ~cleared, ~had_buffer, z, put_body) =>
+          if (!Selection.is_empty(z.selection)) {
+            None;
+          } else if (Option.is_none(Move.by_char(Left, z))) {
+            block(~w, ~state, ~cleared, ~had_buffer);
+          } else {
+            let measured = w.editor.editor.syntax.measured;
+            switch (Measured.find_by_id(body, measured)) {
+            | Some(span)
+                when
+                  Zipper.Caret.point(measured, cleared).row == span.origin.row =>
+              /* On the same line as the hidden opening brace, bound
+                 line deletion to the body so it stops at the brace. */
+              switch (Select.to_linebreak(Left, z)) {
+              | Some(sel) when !Selection.is_empty(sel.selection) =>
+                Some((
+                  `Edit,
                   moved(
                     w,
                     {
                       ...state,
-                      zipper,
+                      zipper: put_body(sel),
                     },
                   ),
-                )
-              : None;
-          },
+                ))
+              | Some(_)
+              | None => block(~w, ~state, ~cleared, ~had_buffer)
+              }
+            | Some(_)
+            | None => None
+            };
+          }
         );
       let protected =
         switch (a) {
-        | Perform(Destruct(Local(d, _))) => at_brace(d)
+        | Perform(Destruct(Local(d, ByChar | BySmart))) => at_brace(d)
+        /* ByToken escapes Inner(_) to Outer before deleting to the left. */
+        | Perform(Destruct(Local(d, ByToken))) =>
+          at_brace(~escape_inner=Direction.equal(d, Left), d)
+        | Perform(Destruct(Line(Left))) => line_left()
+        /* Shift+Backspace outside leading spaces falls through to Backspace. */
+        | Perform(AdjustIndent(_, AtBoundary)) => at_brace(Left)
         /* Cut with an empty selection is also Backspace. */
         | Perform(Cut) => at_brace(Left)
-        | _ => None
+        | Perform(ToggleLineComment) => on_brace_line()
+        | Perform(
+            Destruct(Line(Right)) | AdjustIndent(_, Always) | Move(_) |
+            Select(_) |
+            Unselect |
+            Reparse |
+            Buffer(_) |
+            Paste(_) |
+            Copy |
+            Insert(_) |
+            Put_down |
+            ApplyCompletion(_) |
+            Introduce |
+            Probe(_) |
+            Format(_) |
+            EditEntries(_) |
+            Rename(_) |
+            Structural(_) |
+            Project(_),
+          )
+        | CopySelection(_)
+        | ContextMenu(_)
+        | RenameField(_)
+        | TAB
+        | DebugConsole(_) => None
         };
       /* Here has resolved the active pane, including any previous keys
          since the last draw. */
@@ -544,8 +630,27 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
            The exhaustive match below handles every other action directly. */
         | _ => None
         };
+      let run_whole = target => {
+        let* whole =
+          CellEditor.Update.update(
+            ~settings,
+            ~mode=Editable,
+            MainEditor(a),
+            target,
+          );
+        /* The action closes a menu, and the menu is the copy's. */
+        (
+          with_pane({
+            ...local,
+            context_menu: None,
+          }),
+          whole,
+        );
+      };
       switch (protected, handoff) {
-      | (Some(w), _) => return_quiet((s, w))
+      | (Some((`Block(recalculate), w)), _) =>
+        return_quiet(~recalculate, (s, w))
+      | (Some((`Edit, w)), _) => run_whole(w)
       | (None, Some(`Escape(d))) => leave(id, d, None, stay)
       | (None, Some(`Action(action))) =>
         dispatch(~settings, In(id, action), s, whole)
@@ -606,22 +711,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
           )
         | RenameField(_)
         | TAB
-        | DebugConsole(_) =>
-          let* whole =
-            CellEditor.Update.update(
-              ~settings,
-              ~mode=Editable,
-              MainEditor(a),
-              was_active ? whole : put(id, local),
-            );
-          /* The action closes a menu, and the menu is the copy's. */
-          (
-            with_pane({
-              ...local,
-              context_menu: None,
-            }),
-            whole,
-          );
+        | DebugConsole(_) => run_whole(was_active ? whole : put(id, local))
         }
       };
     }

@@ -1293,6 +1293,59 @@ let edges = () =>
     test(step(zoom, act(Open(List.hd_exn(entry.children).id))));
   });
 
+/* Line deletion, token deletion, Shift+Backspace and line comments must
+   never cross or destroy hidden zoom braces. */
+let brace_edits = () => {
+  with_slide("module M = {let x = 1} in M.x", (step, m, rows) => {
+    let entry = List.hd_exn(rows);
+    let body = Option.value_exn(entry.body);
+    let zoom = step(m, act(Zoom(body)));
+    let check_blocked = (label, a, at) => {
+      let after = selected(step, at, a);
+      check(
+        string,
+        label ++ " preserves text",
+        U.text_of(at),
+        U.text_of(after),
+      );
+      check(bool, label ++ " stays inside", true, inside(body, after));
+    };
+    check_blocked(
+      "Shift+Backspace at {",
+      AdjustIndent(Left, AtBoundary),
+      zoom,
+    );
+    let inner_let = selected(step, zoom, Move(Local(Right, ByChar)));
+    check_blocked(
+      "Option+Backspace inside first token",
+      Destruct(Local(Left, ByToken)),
+      inner_let,
+    );
+    check_blocked(
+      "Cmd+/ on single-line module",
+      ToggleLineComment,
+      inner_let,
+    );
+  });
+  with_slide("module M = { let x = 1 } in M.x", (step, m, rows) => {
+    let entry = List.hd_exn(rows);
+    let body = Option.value_exn(entry.body);
+    let zoom = step(m, act(Zoom(body)));
+    let after_let =
+      List.fold([1, 2, 3, 4, 5], ~init=zoom, ~f=(m, _) =>
+        selected(step, m, Move(Local(Right, ByChar)))
+      );
+    let after = selected(step, after_let, Destruct(Line(Left)));
+    check(
+      string,
+      "Cmd+Backspace stops at hidden {",
+      "module M = {x = 1 } in M.x",
+      U.text_of(after),
+    );
+    check(bool, "Cmd+Backspace stays inside", true, inside(body, after));
+  });
+};
+
 /* Dismissing an assistant offer does not select a hidden brace. */
 let edge_offer = action =>
   with_slide("module M = {1} in 0", (step, m, rows) => {
@@ -1324,7 +1377,10 @@ let edge_offer = action =>
         "offer dismissed at the same site",
         true,
         Poly.equal(site(at), site(result))
-        && !Selection.is_buffer(zipper(result).selection),
+        && !Selection.is_buffer(zipper(result).selection)
+        && List.for_all(stack(result).panes, ~f=((_, p)) =>
+             !Selection.is_buffer(p.editor.state.zipper.selection)
+           ),
       );
       check(bool, "kept zoom", true, inside(body, result));
     };
@@ -1570,15 +1626,35 @@ let selected_body = (body, before, after) => {
   };
 };
 
-/* A bare deletion stops if its first character would cross a brace. */
+/* A bare deletion or line comment stops if it would cross a hidden brace. */
 let hidden_edge = (body, m, a: Action.t) => {
   let z = zipper(m);
-  let edge = d =>
+  let edge = (~escape_inner=false, d) => {
+    let probe = escape_inner ? Zipper.Caret.set(Outer, z) : z;
     Selection.is_empty(z.selection)
-    && !Option.exists(Move.by_char(d, z), ~f=encloses(body, m));
+    && !Option.exists(Move.by_char(d, probe), ~f=encloses(body, m));
+  };
+  let on_brace_line = () => {
+    let measured = editor(m).editor.syntax.measured;
+    switch (Measured.find_by_id(body, measured)) {
+    | None => false
+    | Some(span) =>
+      let focus = Zipper.Caret.point(measured, z);
+      let anchor =
+        Zipper.selection_anchor_point(measured, z)
+        |> Option.value(~default=focus);
+      min(focus.row, anchor.row) == span.origin.row
+      || max(focus.row, anchor.row) == span.last.row;
+    };
+  };
   switch (a) {
-  | Destruct(Local(d, _)) => edge(d)
+  | Destruct(Local(d, ByToken)) =>
+    edge(~escape_inner=Util.Direction.equal(d, Left), d)
+  | Destruct(Local(d, ByChar | BySmart)) => edge(d)
+  | Destruct(Line(Left)) => edge(Left)
+  | AdjustIndent(_, AtBoundary)
   | Cut => edge(Left)
+  | ToggleLineComment => on_brace_line()
   | _ => false
   };
 };
@@ -3023,6 +3099,11 @@ let tests = (
       "backspace and delete stop before hidden braces",
       `Quick,
       edges,
+    ),
+    test_case(
+      "line/token delete, Shift+Backspace and comment protect hidden braces",
+      `Quick,
+      brace_edits,
     ),
     test_case(
       "clear and refill, including a one-member cell",
