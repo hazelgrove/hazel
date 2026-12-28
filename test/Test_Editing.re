@@ -44,18 +44,26 @@ let statics_of =
   );
 
 let perform_one =
-    (~root=Sort.Exp, ~settings=default_settings, a: Action.t, z: Zipper.t) =>
-  Perform.go(
-    ~settings,
-    ~statics=statics_of(~root, ~settings, z),
-    ~syntax=CachedSyntax.init(~root, z),
-    a,
-    {
-      zipper: z,
-      col_target: None,
-    },
-    ~root,
-  );
+    (~root=Sort.Exp, ~settings=default_settings, a: Action.t, z: Zipper.t) => {
+  let statics = statics_of(~root, ~settings, z);
+  /* Suggestions use the selection field. Dismiss them exactly as the
+     editor does before the next key sees the selection. */
+  let (state, syntax) =
+    Editor.Update.clear_buffer(
+      ~settings,
+      ~root,
+      ~old_zipper=z,
+      ~old_statics=statics,
+      ~old_dynamics=Id.Map.empty,
+      ~a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+      CachedSyntax.init(~root, z),
+    );
+  Perform.go(~settings, ~statics, ~syntax, a, state, ~root);
+};
 
 let perform =
     (~settings=default_settings, zip: Zipper.t, actions: list(Action.t))

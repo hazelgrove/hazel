@@ -605,6 +605,22 @@ let word_backspace = () => {
   );
 };
 
+/* A suggestion is outside the program. Extending the selection must leave
+   exactly the same editable range as if the suggestion had been dismissed. */
+let select_over_hint = () => {
+  let perform = Test_Editing.perform(~settings=Test_RoundtripFuzz.settings);
+  let z = Test_Editing.parse_with_caret("ab¦");
+  let offered = perform(z, [Buffer(Set(TyDi))]);
+  Alcotest.(check(bool))(
+    "TyDi offered a completion",
+    true,
+    !Selection.is_empty(offered.selection),
+  );
+  let mark: Action.t = Select(Resize(Local(Left, ByChar)));
+  let edited = perform(offered, [mark, Insert("s")]);
+  Alcotest.(check(string))("replace b", "as", text(edited));
+};
+
 let tests = (
   "Editing.Selections",
   [
@@ -637,6 +653,9 @@ let tests = (
   ]
   @ law
   @ select_all_law
+  @ [
+    Alcotest.test_case("select with a completion", `Quick, select_over_hint),
+  ]
   @ [
     Alcotest.test_case(
       "word Backspace targets just the preceding piece",
