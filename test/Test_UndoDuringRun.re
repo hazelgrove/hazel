@@ -945,6 +945,19 @@ let probe_positions = (z, probes) => {
   |> String.concat(~sep=",");
 };
 
+let split_checks = messages =>
+  List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+    switch (m) {
+    | Checked(_) => true
+    | NeedFull(_)
+    | Ack(_)
+    | Checking(_)
+    | Stream(_)
+    | Result(_)
+    | Coverage(_) => false
+    }
+  );
+
 /* A browser can run a slice before taking the next posted request,
    or process another input between two replies from the same slice. */
 type cut =
@@ -1004,18 +1017,7 @@ let ordered = ((which, keys, deliveries)) => {
       List.split_while(messages, ~f=before_cut(split^));
     later := rest;
     split := Together;
-    let (checks, others) =
-      List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
-        switch (m) {
-        | Checked(_) => true
-        | NeedFull(_)
-        | Ack(_)
-        | Checking(_)
-        | Stream(_)
-        | Result(_)
-        | Coverage(_) => false
-        }
-      );
+    let (checks, others) = split_checks(messages);
     Int.bit_and(deliveries, 128) != 0 ? others @ checks @ checks : messages;
   };
   let run = remote => {
@@ -1394,6 +1396,55 @@ let with_slide_worker = f => {
     ~f,
   );
 };
+
+/* A check can add an automatic probe. A result that did not know
+   about it must not settle the request for the initial focus. */
+let automatic_focus = (~result_first, source) =>
+  with_slide_worker(() => {
+    let paired = ref(false);
+    let order = messages => {
+      let (checks, others) = split_checks(messages);
+      List.iter(checks, ~f=check =>
+        switch (check) {
+        | WorkerServer.ServerMessage.Checked({
+            request_id,
+            reply: Some(_),
+            _,
+          }) =>
+          if (List.exists(others, ~f=(m: WorkerServer.ServerMessage.t) =>
+                switch (m) {
+                | Result(r) => r.request_id == request_id
+                | _ => false
+                }
+              )) {
+            paired := true;
+          }
+        | _ => ()
+        }
+      );
+      result_first ? others @ checks : messages;
+    };
+    with_page(
+      ~order,
+      (page, ~run as _, ~finish) => {
+        act(page, Globals(Set(SetAutoprobe(All))));
+        finish_all(finish);
+        paired := false;
+        act(page, Globals(ActiveEditor(Paste(source))));
+        finish_all(finish);
+        check(bool, "check and value for the paste", true, paired^);
+        let editor = cell(page).editor.editor;
+        let shown = Haz3lcore.Editor.Model.shown(editor);
+        let chosen = Option.value_exn(shown.chosen);
+        check(
+          string,
+          "automatic focus on the first line",
+          "1",
+          QCheck_Util.show_core_exp(chosen.value),
+        );
+      },
+    );
+  });
 
 /* Resending an accepted edit must preserve the base of its samples. */
 let duplicate_edit = () =>
@@ -3040,5 +3091,19 @@ let tests = (
       "However runs are overtaken and undone, a cell gets its own result",
       sessions(),
       ends_with_its_own_result,
+    )
+  @ [
+    test_case("A partial result cannot decide the automatic focus", `Quick, () =>
+      automatic_focus(~result_first=true, "1;\n2")
     ),
+    test_case("The automatic focus is independent of reply order", `Slow, () =>
+      List.iter(
+        ["1;\n2", "[1,\n2]", "let x = 1 in\nx + "],
+        ~f=source => {
+          automatic_focus(~result_first=false, source);
+          automatic_focus(~result_first=true, source);
+        },
+      )
+    ),
+  ],
 );

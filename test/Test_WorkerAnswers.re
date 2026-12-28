@@ -337,7 +337,7 @@ let budget = (~at=1, ~edits=digits, name, kind, n) => {
                   string,
                   "edited the selected list element",
                   Int.to_string(at) ++ suffix ++ (at == n ? "" : ","),
-                  String.strip(line),
+                  String.lstrip(line),
                 );
                 fresh_samples(page, previous);
               } else {
@@ -561,6 +561,18 @@ let add_element = (~at=1, n, speed) =>
       n,
     )
   );
+/* Moving onto the whitespace before the closing bracket and back
+   keeps the list in view. Neither answer should send it again. */
+let space_at_end = (n, speed) =>
+  test_case("space and undo after item " ++ Int.to_string(n), speed, () =>
+    budget(
+      ~at=n,
+      ~edits=[(Test_Undo.insert(" "), " ", 0), (Test_Undo.undo, "", 0)],
+      "space",
+      `Changed,
+      n,
+    )
+  );
 let quick = (
   "Worker reply",
   [
@@ -568,6 +580,7 @@ let quick = (
     undo_change(2, `Quick),
     add_element(2, `Quick),
     undo_twice(4, `Quick),
+    space_at_end(3, `Quick),
   ],
 );
 let tests = (
@@ -601,5 +614,6 @@ let tests = (
         budget("signature member", `SignatureMember, n)
       )
     )
-  @ [undo_twice(4, `Quick), undo_twice(512, `Slow)],
+  @ [undo_twice(4, `Quick), undo_twice(512, `Slow)]
+  @ [space_at_end(3, `Quick), space_at_end(512, `Slow)],
 );
