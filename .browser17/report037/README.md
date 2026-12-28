@@ -15,7 +15,7 @@ This experimental overlay runs against the pinned browser bundle in the [Report 
 From this directory with the linked archive downloaded, use a fresh destination. Linux, Python 3.12, Playwright 1.55.0 and Chromium 140.0.7339.16 were used. Keep ports 8386 through 8391 free. Record host and power state separately.
 
 ```sh
-echo '30e53a911acdb8afd11830e5c457985639898da08f99f1b1c9b0f960c481838c  experiments-037.tar.gz' | sha256sum -c -
+echo '0a8d9a8fd1e8028d3196aa8d6e290ba9ed4ede957a60421b06dddfd055b1dd2c  experiments-037.tar.gz' | sha256sum -c -
 tar xzf experiments-037.tar.gz
 (cd experiments-037 && python3 reproduce.py verify && python3 reproduce.py setup)
 cp -r first breadth next experiments-037/
