@@ -1088,6 +1088,37 @@ let with_slide_worker = f => {
   );
 };
 
+/* Resending an accepted edit must preserve the base of its samples. */
+let duplicate_edit = () =>
+  with_slide_worker(() => {
+    let double = ref(false);
+    let posts = ref(0);
+    let transmit = (send, r: WorkerProgram.posted) => {
+      send(r);
+      if (double^) {
+        incr(posts);
+        if (posts^ == 1) {
+          send(r);
+        };
+      };
+    };
+    with_page(
+      ~transmit,
+      (page, ~run as _, ~finish) => {
+        act(page, Globals(ActiveEditor(Paste("let x = 1 in x + 1"))));
+        finish_all(finish);
+        act(page, Globals(ActiveEditor(Move(End))));
+        finish_all(finish);
+        double := true;
+        act(page, insert("1"));
+        finish_all(finish);
+        check(int, "the accepted edit needs no new base", 1, posts^);
+        check_shown("latest value", ("let x = 1 in x + 11", "12"), page);
+        check_cells(page, ~seen=ref([]), ~settled=true);
+      },
+    );
+  });
+
 /* A delivered result cannot cancel recovery of its missing type check. */
 let lost_check = () =>
   with_slide_worker(() =>
@@ -2559,6 +2590,11 @@ let tests = (
   ]
   @ [
     test_case("recover a missing check after the result", `Quick, lost_check),
+    test_case(
+      "duplicate an accepted edit of a capture",
+      `Quick,
+      duplicate_edit,
+    ),
   ]
   @ history_posts
   @ cells_that_go

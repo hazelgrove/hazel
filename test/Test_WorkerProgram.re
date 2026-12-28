@@ -251,8 +251,8 @@ let delivery = () => {
     ignore(Loop.drain());
     check(
       list(string),
-      "duplicate and overtaken",
-      ["ack 1", "ack 2", "resync", "ack 3", "result 3: 3"],
+      "ack the duplicate without discarding the accepted base",
+      ["ack 1", "ack 2", "ack 2", "ack 3", "result 3: 3"],
       List.filter_map(take_posted(), ~f=shown),
     );
   });
