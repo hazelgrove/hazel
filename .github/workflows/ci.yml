@@ -71,7 +71,9 @@ jobs:
   # A push to a PR branch stops the pre-land runs of its older commits. Not
   # by a shared concurrency group: that also stopped the run which had been
   # dispatched for the pushed commit itself. A re-run of an old CI workflow
-  # must stop nothing. No check waits for this job or needs it to pass.
+  # must stop nothing. No check waits for this job or needs it to pass. It
+  # waits for a machine itself, so with all of them busy an old run goes on
+  # for some minutes. That is better than ever stopping the wrong one.
   cancel-superseded:
     name: Cancel full tests of older commits
     if: ${{ github.event_name == 'push' && github.ref != 'refs/heads/dev' && github.run_attempt == 1 }}
