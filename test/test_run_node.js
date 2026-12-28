@@ -132,6 +132,7 @@ test('only failing shards print their logs', () => {
   const logs = [...stdout.matchAll(/^args .* shard (\d+) 8$/gm)].map((m) => m[1]);
   assert.deepEqual(logs, ['3', '4']);
   assert.match(stdout, /23 tests: 2 failed, 1 skipped/);
+  assert.match(stdout, /^FAILED S: c3\nFAILED S: c4$/m);
   assert.match(stdout, /2 of 8 shards failed: 3 4/);
 });
 
