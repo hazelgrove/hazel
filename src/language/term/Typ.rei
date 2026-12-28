@@ -694,7 +694,9 @@ let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 let of_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 
 /* A reference to a sibling member as it reads in the signature: `T`, `I.T`. */
-let member_as_written: Grammar.member_ref => t;
+let member_as_written: (~id: Id.t=?, Grammar.member_ref) => t;
+/* Open signatures for display, giving each printed path a node per token. */
+let members_as_written: t => t;
 
 /* The signature items a module path denotes, if any, each read on its own. A
    type alias whose expansion is a signature also counts, so `S.T` resolves on

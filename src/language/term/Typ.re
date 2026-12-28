@@ -1038,12 +1038,42 @@ let project = (ty: t, path: list(string)): t =>
     ProdProjection(ty, Label.temp(Label(label))) |> temp
   );
 
+/* A sibling path is stored on one node. Give its printed parts stable
+   identities before matching a displayed type against another one. */
+let member_path = (id: Id.t, x: TyVar.t, path: list(string)): t => {
+  let root: t = IdTagged.derived(~salt="member-root", id, Var(x): term);
+  List.fold(
+    path,
+    ~init=root,
+    ~f=(ty, name) => {
+      let base = rep_id(ty);
+      let label: Label.t =
+        IdTagged.derived(
+          ~salt="member-label",
+          base,
+          Label(name): Label.term,
+        );
+      IdTagged.derived(
+        ~salt="member-dot",
+        base,
+        ProdProjection(ty, label): term,
+      );
+    },
+  );
+};
+
 let member_as_written =
     (
+      ~id: option(Id.t)=?,
       { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref,
     )
-    : t =>
-  project(Var(TyVar.of_written(name)) |> temp, path);
+    : t => {
+  let x = TyVar.of_written(name);
+  switch (id) {
+  | None => project(Var(x) |> temp, path)
+  | Some(id) => IdTagged.fast_copy(id, member_path(id, x, path))
+  };
+};
 
 /* [ty], the type of an item of a signature, with each mention of a member in
    [siblings], given as the name it is bound as and what it is called, made a
@@ -2489,10 +2519,10 @@ let members_as_vars =
                                root,
                              ),
                          )
-                      |> Option.map(~f=x => project(Var(x) |> temp, path));
+                      |> Option.map(~f=x => member_path(rep_id(ty), x, path));
                     term_of(
                       Option.value_or_thunk(mention, ~default=() =>
-                        member_as_written(member)
+                        member_as_written(~id=rep_id(ty), member)
                       ),
                     )
                     |> rewrap;
@@ -2562,6 +2592,8 @@ let members_as_vars =
   };
   in_scopes(scopes, ty);
 };
+
+let members_as_written = (ty: t) => members_as_vars(ty);
 
 let read_in = (~as_root: bool, ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
   as_root

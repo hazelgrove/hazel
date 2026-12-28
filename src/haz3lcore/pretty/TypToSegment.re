@@ -30,7 +30,8 @@ let prepare =
   let typ =
     (as_shown ? Typ.as_shown(shown) : shown)
     |> Typ.cut_to_show
-    |> Typ.forget_tokens;
+    |> Typ.forget_tokens
+    |> Typ.members_as_written;
   /* [finish] knows the parentheses added for grouping by their ids, which
      [written] lacks. So ids are made distinct before any are added. */
   let (written, _) =

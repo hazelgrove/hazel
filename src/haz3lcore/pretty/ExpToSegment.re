@@ -4820,13 +4820,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Var(v) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
   /* A sibling member reads as its path in the signature. */
-  | TypeMember(r) =>
-    go(
-      IdTagged.fast_copy(
-        Typ.rep_id(typ),
-        Typ.member_as_written(r) |> Typ.replace_temp,
-      ),
-    )
+  | TypeMember(r) => go(Typ.member_as_written(~id=Typ.rep_id(typ), r))
   | Atom(a) =>
     wrap(
       typ,

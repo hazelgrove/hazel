@@ -466,6 +466,40 @@ let type_arguments_test =
   );
 
 let region_tests = [
+  test_case(
+    "a sibling path has the same tokens on each print, all marked against ?",
+    `Quick,
+    () => {
+      let src = "let f = fun (m : { module I : { type T = Int }; let x : I.T }) -> m in let it = f in it";
+      let (ctx, ty) = Test_Statics_Naming.last(src);
+      let ty =
+        switch (ty.term) {
+        | Arrow(arg, _) => arg
+        | _ => fail("expected a function")
+        };
+      let print = () =>
+        TypToSegment.typ_to_segment(~settings, ~ctx, ty) |> tile_ids;
+      check(
+        bool,
+        "stable tokens",
+        true,
+        List.equal(Id.equal, print(), print()),
+      );
+      let (segment, dynamic) =
+        TypToSegment.typ_to_segment_with_diff_ids(
+          ~settings,
+          ~ctx,
+          ~against=typ("?"),
+          ty,
+        );
+      check(
+        bool,
+        "all tokens dynamic",
+        true,
+        List.for_all(tile_ids(segment), ~f=Id.Set.mem(dynamic)),
+      );
+    },
+  ),
   tuple_argument_test,
   type_arguments_test,
   sum_partial_diff_test,
