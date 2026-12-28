@@ -1092,6 +1092,12 @@ let skel = (~sort=Sort.Exp, seg) => {
   |> Skel.mk(~sort);
 };
 
+/* Each keypress regrouts all siblings. A tile's child always has two
+   concave boundaries, so it only needs grouting once. Remember the
+   resulting segments by identity. Two uses of the same input may
+   need holes with different fresh ids. */
+let grouted: Language.ObjectTable.t(t, unit) = Language.ObjectTable.create();
+
 module Trim = {
   type seg = t;
   type t = Aba.t(list(Secondary.t), Grout.t);
@@ -1171,15 +1177,8 @@ and regrout_affix =
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let children =
-            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
-              [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
-            );
-          let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+          let made = Tile.map_children(regrout_child, t);
+          let p = phys_equal(t, made) ? p : Piece.Tile(made);
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -1189,7 +1188,16 @@ and regrout_affix =
       (Aba.mk([[]], []), r, empty),
     );
   d == Left ? (Trim.rev(trim), s, rev(affix)) : (trim, s, affix);
-};
+}
+and regrout_child = seg =>
+  switch (Language.ObjectTable.find(grouted, seg)) {
+  | Some () => seg
+  | None =>
+    let child = regrout(Nib.Shape.(concave(), concave()), seg);
+    /* Even an empty input now holds a hole. */
+    Language.ObjectTable.set(grouted, child, ());
+    child;
+  };
 
 let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
   Aba.split(
@@ -1199,7 +1207,7 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
   );
 
 let inner_regrout = (children: list(t)): list(t) =>
-  List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
+  List.map(~f=regrout_child, children);
 
 let rec reassemble = (seg: t): t => {
   /* [done_]: the segments before [seg], last one first */

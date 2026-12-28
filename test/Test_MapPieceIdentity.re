@@ -713,6 +713,39 @@ let tests = (
   [
     law,
     test_case(
+      "only a regrouted child can be reused",
+      `Quick,
+      () => {
+        let inside = child =>
+          switch (
+            Segment.regrout(
+              Nib.Shape.(concave(), concave()),
+              [Piece.mk_tile(Form.parens_form(Exp), [child])],
+            )
+          ) {
+          | [Tile({ children: [child], _ })] => child
+          | _ => fail("expected parentheses")
+          };
+        let hole = child => List.hd_exn(Segment.convex_grout(child)).id;
+        let blank = [Piece.mk_secondary(Id.mk(), Token.space)];
+        let child = inside(blank);
+        check(bool, "same child", true, phys_equal(child, inside(child)));
+        check(
+          bool,
+          "fresh hole",
+          false,
+          Id.equal(hole(child), hole(inside(blank))),
+        );
+        let filled = segment_of("1") @ child;
+        check(
+          int,
+          "hole filled",
+          0,
+          List.length(Segment.convex_grout(inside(filled))),
+        );
+      },
+    ),
+    test_case(
       "one tile changed: only the piece holding it changes",
       `Quick,
       () => {
