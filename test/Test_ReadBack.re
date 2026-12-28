@@ -773,7 +773,10 @@ let invalid_input_tests = (
           ("1 : { let a; === b }", "=== b"),
           ("1 : { a; b === c; d }", "a; b === c; d"),
           ("1 : { truetype\n? =\nFloat; let x }", "? = Float"),
-          ("1 : { let w x }", "let w; x"),
+          /* The gap is itself written on one line. Only a line
+             break prints as a semicolon. */
+          ("1 : { let w x }", "let w  x"),
+          ("1 : { let w\nx }", "let w; x"),
         ],
         ~f=check_kept,
       )
@@ -839,8 +842,10 @@ let invalid_input_tests = (
       "A stray hole or invalid token becomes a separate item", `Slow, () =>
       List.iter(
         [
-          ("{ module B = w ? }", "module B = w; ?"),
-          ("{ let x = 1 ^w^ }", "let x = 1; ^w^"),
+          ("{ module B = w ? }", "module B = w  ?"),
+          ("{ module B = w\n? }", "module B = w; ?"),
+          ("{ let x = 1 ^w^ }", "let x = 1  ^w^"),
+          ("{ let x = 1\n^w^ }", "let x = 1; ^w^"),
         ],
         ~f=check_kept,
       )
