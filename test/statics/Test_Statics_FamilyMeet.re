@@ -192,6 +192,38 @@ let tests = (
       },
     ),
     test_case(
+      "a binder inside a repeated argument can change its name",
+      `Quick,
+      () => {
+        let (ctx, left, right) =
+          Test_Statics_TypeEquality.pair_of(
+            "type A = (A, ?) in type B(a) = (B(B(Int)), a) in let x : (A, B(Int)) = ? in 0",
+          );
+        let forms = t => [t, Typ.normalize(ctx, t)];
+        List.iter(forms(left), ~f=a =>
+          List.iter(
+            forms(right),
+            ~f=b => {
+              check(bool, "meet", true, Typ.is_consistent(ctx, a, b));
+              check(bool, "swapped", true, Typ.is_consistent(ctx, b, a));
+              check(
+                bool,
+                "B refines A",
+                true,
+                Typ.is_more_precise(ctx, b, a),
+              );
+              check(
+                bool,
+                "a hole in A",
+                false,
+                Typ.equal_up_to_aliases(ctx, a, b),
+              );
+            },
+          )
+        );
+      },
+    ),
+    test_case(
       "constructors are compared before any payload",
       `Quick,
       () => {

@@ -5884,6 +5884,11 @@ let same = (ty1: t, ty2: t): bool =>
     }
   );
 
+/* A binder inside a call can have been renamed on the way down.
+   [anonymous] accounts for the variables around the pair, [fast_equal]
+   for the names bound in it. A hash alone would miss the recurrence. */
+let same_call = (a, b) => same(a, b) || fast_equal(a, b);
+
 /* Whether two entries say the same of their labels, as types: `_` is no label,
    and a label hole is one whatever was written there. And whether they say it in
    the same writing, but for the ids. */
@@ -6287,7 +6292,8 @@ and meet_terms =
       anonymous([side(fst(calls), ty1), side(snd(calls), ty2)]);
     let met_before = (i, h) =>
       switch (h) {
-      | Instance(pair) when List.for_all2_exn(pair.sides, sides, ~f=same) =>
+      | Instance(pair)
+          when List.for_all2_exn(pair.sides, sides, ~f=same_call) =>
         Some((i, pair))
       | Instance(_)
       | Family(_) => None
@@ -6314,7 +6320,7 @@ and meet_terms =
       let again = (call, before) =>
         switch (call, before) {
         | (Some(call), Some(before)) =>
-          call.with_args && same(call.fn, before.fn)
+          call.with_args && same_call(call.fn, before.fn)
         | (Some(_) | None, Some(_) | None) => false
         };
       let grows =
@@ -6665,8 +6671,8 @@ and meet_terms =
       switch (h) {
       | Family(l, r, args) =>
         List.equal(Int.equal, arities, args)
-        && fast_equal(fn1, l)
-        && fast_equal(fn2, r)
+        && same_call(fn1, l)
+        && same_call(fn2, r)
       | Instance(_) => false
       };
     let both = on => {
