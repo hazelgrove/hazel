@@ -4443,8 +4443,9 @@ type operand =
   | Recursive
   /* The same, inside its own definition. */
   | Own(opened)
-  /* A type variable, or an entry of one. */
-  | Variable(TyVar.t)
+  /* A type variable, or a member outside its signature (no variable
+     in scope). Either can provide entries when substituted. */
+  | Variable(option(TyVar.t))
   | NoEntries;
 
 let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
@@ -4457,8 +4458,9 @@ let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
     switch (List.find(within, ~f=({ own, _ }) => TyVar.equal(own, x))) {
     | Some(opened) => Own(opened)
     /* The one name that is left is that of a recursive type. */
-    | None => Ctx.is_alias(ctx, x) ? Recursive : Variable(x)
+    | None => Ctx.is_alias(ctx, x) ? Recursive : Variable(Some(x))
     }
+  | TypeMember(_) => Variable(None)
   /* It has not been reduced, as one of the two is a variable's. */
   | ProdExtension(left, right) =>
     switch (operand_of(within, ctx, left), operand_of(within, ctx, right)) {
@@ -4482,7 +4484,6 @@ let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
   | TypParamAp(_)
   | TypTuple(_)
   | ProofOf(_)
-  | TypeMember(_)
   | Sig(_) => NoEntries
   };
 };
@@ -4758,7 +4759,8 @@ let rec weak_head_normalize =
             ty,
           );
         switch (operand_of(ty)) {
-        | Variable(x) => on_variable((x, ty, written))
+        | Variable(Some(x)) => on_variable((x, ty, written))
+        | Variable(None) => ()
         | Recursive
         | Own(_) =>
           switch (entries_of(ty)) {
@@ -4775,8 +4777,8 @@ let rec weak_head_normalize =
     | ProdExtension(left, right) =>
       let (_, rewrap) = unwrap(ty);
       let (t1, t2) = (operand(left), operand(right));
-      let blocked = (t1, t2) =>
-        if (is_kept) {
+      let blocked = (~keep=is_kept, t1, t2) =>
+        if (keep) {
           phys_equal(t1, left) && phys_equal(t2, right)
             ? ty : ProdExtension(t1, t2) |> rewrap;
         } else {
@@ -4790,6 +4792,8 @@ let rec weak_head_normalize =
            variable can be hidden in another recursive type's entry.
            A later projection must still see what is blocking it. */
         switch (entries_of(t1), entries_of(t2)) {
+        | ((Variable(None), a), _) => blocked(~keep=true, a, t2)
+        | (_, (Variable(None), b)) => blocked(~keep=true, t1, b)
         | ((Variable(_), a), (Variable(_), b)) => blocked(a, b)
         | ((Variable(_), a), _) => blocked(a, t2)
         | (_, (Variable(_), b)) => blocked(t1, b)
@@ -4882,6 +4886,9 @@ let rec weak_head_normalize =
             };
           };
         | (None, (NoEntries, _)) => unknown()
+        /* A closed signature retains sibling references. F(Int).x
+           cannot reduce until F is read from that signature. */
+        | (None, (Variable(None), _)) => kept()
         | (None, (Variable(_), _)) when is_kept => kept()
         /* A label that is missing selects nothing, but the operand still needs
            entries. */
