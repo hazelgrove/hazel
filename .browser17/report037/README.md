@@ -37,3 +37,5 @@ The replay uses the kit's portable copy of the matched driver. The two files in 
 ## Visible wrapper regression check
 
 Run `python3 next/folds.py` after generating the scale drivers. The two `wrapper` cases in next/replay.sh use port 8394 and count callback invocations in a separate audit. Each sparse edit submitted one input and ran three graph steps. Each of the two diagnostic folds still visited 1,601 entries at 400 definitions and 6,401 at 1,600. Neither probe callback ran on this trace. The assertions in next/analyze.py document the present failure of bounded work. Replace them with upper bounds once the adapter returns persistent diagnostic summaries.
+
+The [cached diagnostic root follow-up](demand/README.md) includes the replacement, the same-site DefStatics control and the dense list-copy counterexample.

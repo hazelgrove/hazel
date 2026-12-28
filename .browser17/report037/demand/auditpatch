@@ -1,0 +1,14 @@
+patch('var actual=diag37(m),expected=diag37(ref37);','''var actual=diag37(m),expected=diag37(ref37);
+    var sorted37=ds=>ds.map(v=>JSON.stringify(v)).sort();
+    var sameSet37=compare37(sorted37(actual),sorted37(expected)).ok,clean37=null;
+    if(lane37===1&&globalThis.__root37){
+      var before=globalThis.__diag37;
+      clean37={built:0,shared:0,emit:0,cons:0};
+      globalThis.__diag37=clean37;
+      try {
+        var check37=diagnosticRoot37(m[3]);
+        if(check37[0]!==m[4]||check37[1]!==m[5]||
+           !XD(aS4(m[3]),m[4])||!XD(bbV(m[3]),m[5]))throw Error("diagnostic root disagreement");
+      } finally {globalThis.__diag37=before}
+    }''')
+patch('return {withoutPayload:base37','return {sameSet37,clean37,withoutPayload:base37')
