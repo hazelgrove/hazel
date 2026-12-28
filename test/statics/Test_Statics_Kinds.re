@@ -1388,24 +1388,37 @@ let check_recorded = (m, info: Info.typ) => {
 
 let deferred_entry =
   Alcotest.test_case(
-    "A deferred call can expose a type function at another field", `Quick, () =>
-    List.iter(
-      [
-        "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self.x)).y = ? in 0",
-        "type D = rec R -> R in let x : (rec S -> (y=[S.x], x=D(_))).y = ? in 0",
-        "let x : (rec S -> (x=(rec R -> R)(_), y=S.x, z=S.y)).z = ? in 0",
-      ],
-      ~f=src => {
+    "Deferred calls distinguish a loop from an unknown after an error",
+    `Quick,
+    () => {
+      let check = (mark, src) => {
         let m =
           statics(Test_Statics_ParameterizedTypes.parse_menhir_exp(src));
         Alcotest.(check(list(string)))(
           src,
-          ["Type parameter application: TypKindMismatch"],
+          [mark],
           Test_Statics_AlphaRenaming.errors_in(m),
         );
         List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));
-      },
-    )
+      };
+      List.iter(
+        [
+          "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self.x)).y = ? in 0",
+          "type D = rec R -> R in let x : (rec S -> (y=[S.x], x=D(_))).y = ? in 0",
+          "let x : (rec S -> (x=(rec R -> R)(_), y=S.x, z=S.y)).z = ? in 0",
+        ],
+        ~f=check("Type parameter application: TypKindMismatch"),
+      );
+      List.iter(
+        [
+          "type A = (a=A.a) in type D = rec R -> A.a in let x : D(_) = 1 in 0",
+          "type A = (a=A.a) in type D = rec R -> A.a in let x : (rec S -> (a=D(_), b=S.a)).b = 1 in 0",
+          "type A = (a=A.a) in type D = rec R -> A.a in let x : (rec S -> (a=D(_, _), b=S.a, c=[S.b])).c = [1] in 0",
+          "type A(t) = (a=A(t).b(_), b=A(t).a) in 0",
+        ],
+        ~f=check("Tuple projection: TypEntryDependsOnItself"),
+      );
+    },
   );
 
 let qcheck_recorded =
