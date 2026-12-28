@@ -119,6 +119,7 @@ let suites =
     @ Test_RoundtripFuzz.tests
     @ Test_TypingOrder.tests
     @ Test_TypingJudge.tests
+    @ Test_ProbeTerms.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
     @ [Test_ProofHacks.tests]
