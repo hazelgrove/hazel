@@ -1325,6 +1325,39 @@ let compared = (name, defs, left, right, expected) =>
     },
   );
 
+/* The argument reaches a constructor just when its field survives the
+   projection or extension. T passes it on at increasing depth. */
+let used_in_entry =
+  test_case(
+    "an argument used only in a field",
+    `Quick,
+    () => {
+      let check_field = (defs, position, equal) => {
+        let src =
+          Printf.sprintf(
+            "%s type T(a) = + Z(%s) + N(T([a])) in let x : (T(Int), T(Bool)) = ? in 0",
+            defs,
+            position,
+          );
+        let (ctx, l, r) = pair_of(src);
+        check(bool, src, equal, Typ.equal_up_to_aliases(ctx, l, r));
+        check(bool, src, equal, Typ.is_consistent(ctx, l, r));
+      };
+      List.iter(
+        [
+          "type P(b) = (x=Int, y=b) in",
+          "type P(b) = (x=Int, y=b, z=[P(Int)]) in",
+        ],
+        ~f=defs => {
+          check_field(defs, "P(a).x", true);
+          check_field(defs, "P(a).y", false);
+          check_field(defs, "P(a) ... (y=Bool)", true);
+          check_field(defs, "P(a) ... (x=Bool)", false);
+        },
+      );
+    },
+  );
+
 /* Large types: a program with the two, and the time to check it is that of a
    small one, or it would not end. */
 let fields = (name, ty) =>
@@ -1529,6 +1562,7 @@ let tests = (
   "Statics.TypeEquality",
   [
     names_in_two_scopes,
+    used_in_entry,
     /* 2254/F171. */
     compared(
       "an argument that is never used",

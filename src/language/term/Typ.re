@@ -5200,6 +5200,14 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
 
 let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 
+/* The head [ty] reduces to, and whether that rests on a projection from a type
+   variable, which is taken for `?`. */
+let reduce_head = (ctx: Ctx.t, ty: t): (t, bool) => {
+  let blocked = ref(false);
+  let ty = weak_head_normalize(~on_variable=_ => blocked := true, ctx, ty);
+  (ty, blocked^);
+};
+
 /* What a type uses: [vars], those of the variables bound around it that matter
    in it, and, if it is a type function, whether each of its parameters does.
    [rest] answers for the parameters past those listed. */
@@ -5228,8 +5236,8 @@ type usage = {
    arguments that differ in another entry only are then told apart, and types
    that differ are never taken for the same. So the rule above holds one way
    only there, and such a type can equal a third that both of the two equal,
-   without their being equal. An entry that another takes the place of is not
-   used, as far as the tuples are written out: `x` of `(x=a) ... (x=Int)`. */
+   without their being equal. In an extension only the entries that survive
+   count, and in a projection only the selected entry. */
 let usage = (ctx: Ctx.t, fn: t): usage => {
   let none = {
     vars: [],
@@ -5238,42 +5246,33 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
   };
   let mem = (xs, x) => List.mem(xs, x, ~equal=TyVar.equal);
   let without = (xs, ys) => List.filter(xs, ~f=x => !mem(ys, x));
-  /* The entries of a tuple type written out, as they are once it is reduced. */
-  let rec written_entries = (tuple: t): option(list(TupleEntry.t(t))) =>
-    switch (term_of(strip_wrappers(tuple))) {
-    | Prod(tys) => Some(TupleEntry.without_repeated_labels(tys))
-    | ProdExtension(t1, t2) =>
-      let* tys1 = written_entries(t1);
-      let* tys2 = written_entries(t2);
-      /* None also where an entry of one may take the place of one of the
-         other. That is `?`, and uses nothing, but like any other part that is
-         not written out, it counts whole. */
-      let* extended = product_extension(tys1, tys2);
-      written_entries(extended);
-    /* A tuple type of any other form has to be reduced to one. */
-    | _ => None
-    };
-  let written_entry = (tuple, label) =>
-    Option.bind(written_entries(tuple), ~f=project_type(_, label));
-  /* An alias mentions no variable bound here, and is looked at once. VALID for
-     this ctx, which does not change on the way: what is bound on the way is in
-     [bound], and is looked for there first. */
+  /* An alias has no variables bound on the way. Read it once in the
+     original context. Under binders [scope] keeps those names abstract
+     when reducing a projection, just as they are when inspecting a variable. */
   let aliases: Hashtbl.t(TyVar.t, usage) = Hashtbl.create((module TyVar));
   /* [bound]: the parameters and other variables bound on the way, innermost
      first; [calls]: the recursive functions around [ty], as far as their
      usage is known; [visits]: what each type was found to use, as far. */
   let rec go =
-          (~bound, ~calls: list((TyVar.t, usage)), ~visits, ty: t): usage =>
-    TypWalk.visit(visits, ty, () => within(~bound, ~calls, ~visits, ty))
-  and within = (~bound, ~calls, ~visits, ty) => {
-    let here = go(~bound, ~calls, ~visits);
+          (~scope, ~bound, ~calls: list((TyVar.t, usage)), ~visits, ty: t)
+          : usage =>
+    TypWalk.visit(visits, ty, () =>
+      within(~scope, ~bound, ~calls, ~visits, ty)
+    )
+  and within = (~scope, ~bound, ~calls, ~visits, ty) => {
+    let here = go(~scope, ~bound, ~calls, ~visits);
     let under = (tp, ty) => {
+      let (scope, tp, ty) = under_binder(scope, tp, ty);
       let names = TPat.tyvars_of(tp);
-      go(
-        ~bound=names @ bound,
-        ~calls=List.filter(calls, ~f=((x, _)) => !mem(names, x)),
-        ~visits=TypWalk.under(names, visits),
-        ty,
+      (
+        tp,
+        go(
+          ~scope,
+          ~bound=names @ bound,
+          ~calls=List.filter(calls, ~f=((x, _)) => !mem(names, x)),
+          ~visits=TypWalk.under(names, visits),
+          ty,
+        ),
       );
     };
     /* A part with none of the variables in it needs no look. */
@@ -5303,12 +5302,12 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
           Option.value_map(
             Ctx.lookup_alias(ctx, x),
             ~default=none,
-            ~f=go(~bound=[], ~calls=[], ~visits=TypWalk.visits()),
+            ~f=go(~scope=ctx, ~bound=[], ~calls=[], ~visits=TypWalk.visits()),
           )
         )
       }
     | TypAbs(tp, body) =>
-      let body = under(tp, body);
+      let (tp, body) = under(tp, body);
       {
         ...body,
         vars: without(body.vars, TPat.tyvars_of(tp)),
@@ -5366,12 +5365,14 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
        reached, so nothing it is given shows. It is told by the second round
        listing more than the first. */
     | Rec(tp, body) =>
+      let (scope, tp, body) = under_binder(scope, tp, body);
       switch (TPat.tyvar_of_utpat(tp)) {
-      | None => under(tp, body)
+      | None => here(body)
       | Some(name) =>
         let round = (call: usage) => {
           let found =
             go(
+              ~scope,
               ~bound=[name, ...bound],
               ~calls=[(name, call), ...calls],
               ~visits=TypWalk.under([name], visits),
@@ -5396,62 +5397,28 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
           };
         };
         last(round(none));
-      }
+      };
     | Poly(tp, body) =>
-      let { vars, _ } = under(tp, body);
+      let (tp, { vars, _ }) = under(tp, body);
       {
         ...none,
         vars: without(vars, TPat.tyvars_of(tp)),
       };
     | Parens(ty)
     | Projector(_, ty) => here(ty)
-    /* The entry named of a tuple written out is all that is used of it. */
-    | ProdProjection(tuple, { term: Label(label), _ })
-        when Option.is_some(written_entry(tuple, label)) =>
-      written_entry(tuple, label) |> Option.value_map(~default=none, ~f=here)
-    | ProdExtension(_) when Option.is_some(written_entries(ty)) =>
-      written_entries(ty) |> Option.value_map(~default=none, ~f=all_entries)
     | ProdProjection(_)
-    | ProdExtension(_) =>
-      let { vars, _ } as used = whole();
-      if (List.is_empty(vars)
-          && !
-               List.exists(
-                 free_vars(ty),
-                 ~f=List.Assoc.mem(calls, ~equal=TyVar.equal),
-               )) {
-        /* Nothing bound here is in it, so ctx is all it takes to reduce. */
-        let reduct = weak_head_normalize(ctx, ty);
-        switch (term_of(reduct)) {
-        | ProdProjection(_)
-        | ProdExtension(_) => used
-        | Unknown(_)
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | Var(_)
-        | List(_)
-        | Arrow(_)
-        | Sum(_)
-        | Prod(_)
-        | Deferral
-        | Label(_)
-        | Parens(_)
-        | Projector(_)
-        | Rec(_)
-        | Poly(_)
-        | TypAbs(_)
-        | TypParamAp(_)
-        | TypTuple(_)
-        | ProofOf(_)
-        | Sig(_) => here(reduct)
-        };
-      } else {
-        used;
-      };
+    | ProdExtension(_)
+    | Sig(_) =>
+      /* The same entry is used however its operand is written. If a
+         parameter blocks reduction, it can still supply any entry. */
+      switch (reduce_head(scope, ty)) {
+      | (_, true)
+      | ({ term: ProdProjection(_) | ProdExtension(_), _ }, false) => whole()
+      | (head, false) => here(head)
+      }
     | List(ty) => all([ty])
     | Arrow(t1, t2) => all([t1, t2])
-    | Prod(_) =>
-      written_entries(ty) |> Option.value_map(~default=none, ~f=all_entries)
+    | Prod(tys) => all_entries(TupleEntry.without_repeated_labels(tys))
     | TypTuple(tys) => all(tys)
     | Sum(sm) =>
       all(
@@ -5463,7 +5430,6 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
             | BadEntry(ty) => Some(ty),
         ),
       )
-    | Sig(_) => whole()
     /* Substitution leaves a proof's expression alone. */
     | ProofOf(_)
     | Unknown(_)
@@ -5473,7 +5439,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
     | Label(_) => none
     };
   };
-  go(~bound=[], ~calls=[], ~visits=TypWalk.visits(), fn);
+  go(~scope=ctx, ~bound=[], ~calls=[], ~visits=TypWalk.visits(), fn);
 };
 
 let is_unknown = (ty: t): bool =>
@@ -5596,14 +5562,6 @@ let is_first = (ty: t): met => {
 
 let is_both = ({ is1, is2, blocked, _ }: met) =>
   !blocked && Lazy.force(is1) && Lazy.force(is2);
-
-/* The head [ty] reduces to, and whether that rests on a projection from a type
-   variable, which is taken for `?`. */
-let reduce_head = (ctx: Ctx.t, ty: t): (t, bool) => {
-  let blocked = ref(false);
-  let ty = weak_head_normalize(~on_variable=_ => blocked := true, ctx, ty);
-  (ty, blocked^);
-};
 
 /* Whether [ty] is `?`, however it is written. */
 let is_hole = (ctx: Ctx.t, ty: t): bool =>
