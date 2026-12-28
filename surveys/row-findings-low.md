@@ -2,6 +2,18 @@
 
 I checked the fetched PR heads by reading the rules and assertions. Test references describe coverage by inspection. I did not run suites, plant faults or measure timings. Each section names its head and immediate base. The dev reference is `1914ec3d7c`.
 
+## Holds, older
+
+| Finding | Program and result on head, base and dev | Scope and recommendation |
+|---|---|---|
+| 2896/F7 | Structural PreserveExact loses the interior comment in `type T = + A #hi# (Int) in 1` on A6.3 `25ebc2ab93`, A6.2 `80cc566527` and dev. All three emit the variant as `A(Int)`. | MakeTerm.parse_sum_term retains only inner_before and outer_after. ConstructorMap.variant_ann has one pair of runs. Track a separate shared representation change to carry the interior run through parsing, traversals, serialization and printing. |
+
+## Superseded measurement
+
+| Finding | Why the old figure no longer applies |
+|---|---|
+| 2896/F9 | The 46.9% figure measures the patch at `ad9ac47`. The [same comment](https://github.com/hazelgrove/hazel/pull/2896#issuecomment-7422914627) now compares `ba583a5` with `e3ac38c`, also stale. Commits `c18ad5d0bb` and `4b1d0790a9` added examples and removed unneeded paths. GitHub listed no coverage result for `25ebc2ab93` and direct Codecov access returned 403. The old line inventory is obsolete. Whether this new patch meets 80% remains unverified and needs a fresh report. |
+
 ## Repaired
 
 ### #2884 · A1 `c93473dc0e` on A4 `d87d9ad7d1`
@@ -20,3 +32,17 @@ I checked the fetched PR heads by reading the rules and assertions. Test referen
 | 2884/F42 | The of_core test converts back and compares the entire term. | “Conversion.Exp.of_core round trip keeps f(_) and a ... b” supplies distinct ordered variables a and b. |
 | 2884/F43 | The test extracts the field from Dot or ProdProjection and compares its IDs to the indicated IDs. | “A projection keeps the marks of its field” catches a mark moved to the parent. |
 | 2884/F44 | The invalid token round trip now includes a type pattern. | “Conversion of_core keeps an invalid token's text” includes `TyAlias(InvalidTPat("o^o"), IntType, Var("x"))`. |
+
+### #2895 · A6.2 `80cc566527` on A6.1 `2ff5c0e5e1`
+
+| Finding | What changed | Evidence |
+|---|---|---|
+| 2895/F10 | TypToSegment.prepare maps hide_matching_fixpoint over embedded expressions before grouping when hide_fixpoints is set. | Test_ExpToSegment.hidden_fixpoint_tests checks the recursive let inside a proposition with both ascription settings. |
+| 2895/F11 | ErrorPrint.Print.term enables filters, disables fixpoint hiding and uses NoFold with Structural parentheses. | Test_ErrorPrint checks the quoted pause, explicit fixpoint and function hints. |
+
+### #2896 · A6.3 `25ebc2ab93` on A6.2 `80cc566527`
+
+| Finding | What changed | Evidence |
+|---|---|---|
+| 2896/F10 | Printed.form now passes an MPat callback that restores MultiHole postfixes with with_postfixes (`d173585986`). | Test_Printed’s “a postfix in a module binder stays attached” covers the distinction. |
+| 2896/F13 | Dot now uses paren_assoc_at for its left operand (`a10614e68e`). | Test_ExpToSegment expects `typfun a.b.c + d -> 1` unchanged. |
