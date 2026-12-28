@@ -751,6 +751,38 @@ let type_tests = (
         "module Mod : { type T = Int } = { type T = Int; type MyType = Int } in let x : Mod.My¦",
       ~expect=None,
     ),
+    tydi_accept_test(
+      ~name="A type path through a submodule takes its next dot",
+      ~code=
+        "module M = { module Inner = { type Letter = Int } } in let x : M.In¦",
+      ~expect=
+        Some(
+          "module M = { module Inner = { type Letter = Int } } in let x : M.Inner.¦?",
+        ),
+    ),
+    tydi_test(
+      ~name="A module bound by let is also a type path prefix",
+      ~code="let m = { let inner = { type Letter = Int } } in let x : m.inn¦",
+      ~expect=Some("er."),
+    ),
+    tydi_test(
+      ~name="No second dot when editing a path that continues",
+      ~code=
+        "module M = { module Inner = { type Letter = Int } } in let x : M.In¦.Letter",
+      ~expect=Some("ner"),
+    ),
+    tydi_test(
+      ~name="A type and a submodule share a name, prefer the type",
+      ~code=
+        "module M = { type Inner = Int; module Inner = {} } in let x : M.In¦",
+      ~expect=Some("ner"),
+    ),
+    tydi_test(
+      ~name="An omitted submodule cannot continue the path",
+      ~code=
+        "module M : { type T = Int } = { type T = Int; module Inner = {} } in let x : M.In¦",
+      ~expect=None,
+    ),
     tydi_test(
       ~name="Qualified type: one of a sub-module",
       ~code=

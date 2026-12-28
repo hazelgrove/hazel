@@ -325,6 +325,30 @@ let entry_value =
   Id.Map.find(info_map, Language.Any.rep_id(value));
 };
 
+/* While typing the last label of a type path one can still extend it. Offer
+   `Inner.` after `M.` as well as the types that end the path. Keep this out
+   of the list of legal final names used by the inspector and diagnostics. */
+let complete_type_path = (info_map, id, label: Language.Info.label) => {
+  open Language;
+  let paths =
+    switch (Statics.Map.parent_ci_of(info_map, id)) {
+    | Some(InfoTyp({ ty: { term: ProdProjection(carrier, _), _ }, _ })) =>
+      Option.value_map(
+        Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
+        Typ.sig_module_member_names(
+          label.ctx,
+          Typ.resolved_items(Closed(items)),
+        )
+      )
+    | _ => []
+    };
+  let more = List.map(paths, ~f=name => name ++ ".");
+  Info.InfoLabel({
+    ...label,
+    dot_labels: label.dot_labels @ more,
+  });
+};
+
 /* For type-directed completion (TyDi): returns the ci of the
  * left neighbor tile, which is the token being completed.
  * Falls back to ci_of when no suitable left neighbor exists. */
@@ -334,6 +358,8 @@ let ci_for_completion =
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
     switch (Id.Map.find(info_map, Piece.id(p))) {
+    | Some(InfoLabel({ cls: Typ(ModuleMember), _ } as label)) =>
+      Some(complete_type_path(info_map, Piece.id(p), label))
     | Some(_) as ci => ci
     /* completion may have consumed the neighbor token (witness
        prefix), leaving no info at its id — fall back to indication */
