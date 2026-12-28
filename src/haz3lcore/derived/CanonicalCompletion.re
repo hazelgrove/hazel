@@ -3433,6 +3433,9 @@ let rec complete_item_uncached =
         );
       {
         ...result,
+        /* An open unit can also hold untouched items such as the hole
+           after its last semicolon. Recover their original objects. */
+        completed_seg: EditIdentity.restore(item, result.completed_seg),
         insertions:
           derive_insertions(
             ~original=item,
@@ -3456,18 +3459,18 @@ and complete_item =
           Segment.ptr_eq(ps, item)
           && same_follows(f, follows)
           && Option.equal(Int.equal, l, line) => r
-    /* an untouched item comes back as itself, not as the entry's pieces */
+    /* A copy loaded under the same IDs owns its pieces, including the
+       untouched members inside a module with an unfinished sibling. */
     | Some((ps, f, l, r))
         when
           same_pieces(ps, item)
           && same_follows(f, follows)
-          && Option.equal(Int.equal, l, line) =>
-      phys_equal(r.completed_seg, ps)
-        ? {
-          ...r,
-          completed_seg: item,
-        }
-        : r
+          && Option.equal(Int.equal, l, line) => {
+        ...r,
+        completed_seg:
+          phys_equal(r.completed_seg, ps)
+            ? item : EditIdentity.restore(item, r.completed_seg),
+      }
     | _ =>
       let r = complete_item_uncached(~line, ~sort, ~follows, item);
       Swept.replace(item_cache, key, (item, follows, line, r));
