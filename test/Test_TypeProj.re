@@ -170,12 +170,10 @@ let linked = (~hidden, code) =>
     () => {
       open Test_CursorInspector;
       let info =
-        find(
-          infos(code),
-          ~f=
-            fun
-            | InfoExp({ user_term: { term: Var("x"), _ }, _ }) => true
-            | _ => false,
+        Info.InfoExp(
+          Test_ImplicitQuantificationDisplay.(
+            find_exp_info(code, ~f=is_var("x"))
+          ),
         );
       let project = (~inject_global, info) =>
         offside(
