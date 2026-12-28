@@ -625,6 +625,13 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
     ...stops_at_the_cast
        @ whole_has_the_outer_type
        @ waits_where_the_label_is_hidden
-       @ shows_the_order_of_its_body,
+       @ shows_the_order_of_its_body
+       @ [
+         runs(
+           "a type that is nothing but its own unrolling",
+           "[]",
+           "type T = [T] in (fix ((f : Int -> T) : ?) -> fun n -> [])(0)",
+         ),
+       ],
   ],
 );

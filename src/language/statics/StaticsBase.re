@@ -1441,9 +1441,8 @@ let fixpoint =
   (p, FixF(p, ascribe(ctx, Some(whole), def, def_ty), env));
 };
 
-/* Whether a tuple with entries is in a type, also in what its aliases stand
-   for */
-let has_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
+/* Whether a tuple with entries is in a normalized type */
+let has_tuple = (ty: Typ.t): bool => {
   let found = ref(false);
   let _ =
     Typ.map_term(
@@ -1456,7 +1455,7 @@ let has_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
           };
           continue(ty);
         },
-      Typ.normalize(ctx, ty),
+      ty,
     );
   found^;
 };
@@ -1480,75 +1479,82 @@ let keeps_places =
        }
      );
 
-/* `ty`, with `?` for each tuple in it that a cast from `value` to it could
-   reorder or regroup: one that is not in `value` too, with its entries in the
-   same places. What it says of anything else, as of a function, stays. */
-let rec without_places = (ctx: Ctx.t, ~value: Typ.t, ty: Typ.t): Typ.t => {
+/* What a cast from `value` to `ty` can say without reordering or regrouping a
+   tuple, and what is known of the value then. The cast is to `ty`, with `?` for
+   each tuple in it that is not in `value` too, with its entries in the same
+   places. What it says of anything else, as of a function, stays. The entries
+   of the value that a cast to all of `ty` could move are no longer known.
+
+   `ty` is normalized, and gone through as it is: the unrollings of a recursive
+   type have no end. */
+let rec cast_in_place =
+        (ctx: Ctx.t, ~value: Typ.t, ty: Typ.t): (Typ.t, Typ.t) => {
   let unknown = Unknown(Internal) |> Typ.temp;
-  let go = without_places(ctx);
-  switch (MatchedTyp.head(ctx, ty).term, MatchedTyp.head(ctx, value).term) {
-  | (Prod([]), _) => ty
-  | (Prod(tys), Prod(values))
-      when keeps_places(values, List.map(tys, ~f=Typ.label_claim)) =>
-    Prod(
-      List.map2_exn(tys, values, ~f=(ty, value) =>
-        Typ.map_entry(go(~value=TupleEntry.value(value)), ty)
-      ),
-    )
-    |> Typ.temp
-  | (Prod(_), _) => unknown
-  | (Arrow(arg, result), value) =>
-    let (value_arg, value_result) =
-      switch (value) {
-      | Arrow(arg, result) => (arg, result)
-      /* Nothing is known of what it takes and gives. */
-      | _ => (unknown, unknown)
-      };
-    Arrow(go(~value=value_arg, arg), go(~value=value_result, result))
-    |> Typ.temp;
-  | (List(elem), value) =>
-    let value_elem =
-      switch (value) {
-      | List(elem) => elem
-      /* Nothing is known of its elements. */
-      | _ => unknown
-      };
-    List(go(~value=value_elem, elem)) |> Typ.temp;
-  /* A tuple that is anywhere else in a type is not looked for in `value`: the
-     type stays only if it is that of the value, or has none. */
-  | _ => is_same_typ(ctx, ty, value) || !has_tuple(ctx, ty) ? ty : unknown
+  let go = (~value, ty) => fst(cast_in_place(ctx, ~value, ty));
+  if (is_same_typ(ctx, ty, value) || !has_tuple(ty)) {
+    (ty, value);
+  } else {
+    switch (Typ.strip_wrappers(ty).term, MatchedTyp.head(ctx, value).term) {
+    | (Prod(tys), Prod(values))
+        when keeps_places(values, List.map(tys, ~f=Typ.label_claim)) =>
+      let (tys, values) =
+        List.map2_exn(
+          tys,
+          values,
+          ~f=(entry, value) => {
+            let (ty, known) =
+              cast_in_place(
+                ctx,
+                ~value=TupleEntry.value(value),
+                TupleEntry.value(entry),
+              );
+            (
+              Typ.map_entry(_ => ty, entry),
+              Typ.map_entry(_ => known, value),
+            );
+          },
+        )
+        |> List.unzip;
+      (Prod(tys) |> Typ.temp, Prod(values) |> Typ.temp);
+    | (Prod(_), _) => (unknown, unknown)
+    | (Arrow(arg, result), known) =>
+      let (known_arg, known_result) =
+        switch (known) {
+        | Arrow(arg, result) => (arg, result)
+        /* Nothing is known of what it takes and gives. */
+        | _ => (unknown, unknown)
+        };
+      (
+        Arrow(go(~value=known_arg, arg), go(~value=known_result, result))
+        |> Typ.temp,
+        value,
+      );
+    | (List(elem), known) =>
+      let known_elem =
+        switch (known) {
+        | List(elem) => elem
+        /* Nothing is known of its elements. */
+        | _ => unknown
+        };
+      (List(go(~value=known_elem, elem)) |> Typ.temp, value);
+    /* A tuple that is anywhere else in a type is not looked for in `value`. */
+    | _ => (unknown, value)
+    };
   };
 };
 
-/* What is known of a value of type `value` once it is cast to `ty`: its entries
-   are where they were, or else nothing is */
-let rec known_after = (ctx: Ctx.t, ~value: Typ.t, ty: Typ.t): Typ.t =>
-  switch (MatchedTyp.head(ctx, ty).term, MatchedTyp.head(ctx, value).term) {
-  | (Prod(tys), Prod(values))
-      when keeps_places(values, List.map(tys, ~f=Typ.label_claim)) =>
-    Prod(
-      List.map2_exn(values, tys, ~f=(value, ty) =>
-        Typ.map_entry(
-          known_after(ctx, ~value=_, TupleEntry.value(ty)),
-          value,
-        )
-      ),
-    )
-    |> Typ.temp
-  | (Prod(_), _) => Unknown(Internal) |> Typ.temp
-  /* No entry of the value moves. */
-  | _ => value
-  };
-
 /* The types that `p` casts a value of type `value` to, on its way to the names,
-   one after the other, without_places. A tuple's entries take each step together,
-   and one that has no more types stays at its last. Where a name's entry is not
-   known, its types are left out. */
+   one after the other, as cast_in_place says. A tuple's entries take each step
+   together, and one that has no more types stays at its last. Where a name's
+   entry is not known, its types are left out. */
 let rec casts_of = (ctx: Ctx.t, ~value: Typ.t, p: Pat.t): list(Typ.t) =>
   switch (p.term) {
   | Asc(p, written) =>
-    let ty = without_places(ctx, ~value, written);
-    let within = casts_of(ctx, ~value=known_after(ctx, ~value, written), p);
+    let normalized = Typ.normalize(ctx, written);
+    let (ty, value) = cast_in_place(ctx, ~value, normalized);
+    /* as it is written, if it can be */
+    let ty = phys_equal(ty, normalized) ? written : ty;
+    let within = casts_of(ctx, ~value, p);
     Typ.is_unknown(ty) ? within : [ty, ...within];
   | Parens(p)
   | Projector(_, p) => casts_of(ctx, ~value, p)
