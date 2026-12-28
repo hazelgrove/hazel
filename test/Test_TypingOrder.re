@@ -5678,6 +5678,58 @@ let tests = [
     @ rules_outlive_their_case
     @ [
       Alcotest.test_case(
+        "a comment cut apart by a selection closes again around the caret",
+        `Quick,
+        () => {
+          let back = Action.Destruct(Local(Left, ByChar));
+          let check = (root, text, edits, left, right) => {
+            /* Quoting the last # leaves two loose hashes around the code. */
+            let actions =
+              Test_Editing.string_to_ltr_actions(text)
+              @ [
+                Action.ToggleLineComment,
+                Select(Resize(Local(Left, ByChar))),
+                Insert("\""),
+              ]
+              @ edits;
+            let z =
+              List.fold(actions, ~init=Zipper.init(), ~f=(z, a) =>
+                perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
+              );
+            Alcotest.(check(string))(
+              text,
+              left ++ right,
+              print(Zipper.zip(z)),
+            );
+            Alcotest.(check(int))("caret", String.length(left), offset(z));
+            Alcotest.(check(bool))(
+              "only comments and layout remain",
+              true,
+              List.is_empty(Segment.tiles(Zipper.zip(z))),
+            );
+          };
+          check(
+            Exp,
+            "f()",
+            [
+              Select(Resize(Line(Left))),
+              Select(Resize(Local(Right, ByToken))),
+              Insert("["),
+              back,
+            ],
+            "#[",
+            "]#",
+          );
+          check(
+            Mod,
+            "(??=of_alfa_typ (? -> 1) end)",
+            [Move(Local(Left, ByChar)), back, Insert("\n")],
+            "#(??=of_alfa_typ (? -> 1) end)#\n",
+            "##",
+          );
+        },
+      ),
+      Alcotest.test_case(
         "an item takes its equals sign from the start of a longer operator",
         `Quick,
         () => {

@@ -842,6 +842,36 @@ let recut = (tiles: list(Tile.t), words) => {
   );
 };
 
+/* A hole contributes just the spaces it stands for. A projector has
+   no text that can join the surrounding tokens. */
+let run_text = (p: Piece.t) =>
+  switch (p) {
+  | Grout(g) => Some(String.make(g.spaces, ' '))
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => Piece.token_of(p)
+  };
+
+/* Keep the caret on the same character when a run changes its cut. */
+let recut_caret = (caret: place, start, stop, run, news) =>
+  if (caret.index < start) {
+    caret;
+  } else if (caret.index >= stop) {
+    {
+      ...caret,
+      index: caret.index - (stop - start) + List.length(news),
+    };
+  } else {
+    let width = p =>
+      Option.value_map(run_text(p), ~default=0, ~f=Token.length);
+    let left = List.take(run, caret.index - start);
+    place_in(
+      start,
+      List.sum((module Int), left, ~f=width) + caret.into,
+      news,
+    );
+  };
+
 let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
   let free =
     fun
@@ -869,25 +899,10 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
       if (List.equal(String.equal, olds, news)) {
         go(stop, List.rev_append(run, before), caret, changed, rest);
       } else {
-        let after = start + List.length(news);
-        let caret =
-          if (caret.index < start) {
-            caret;
-          } else if (caret.index >= stop) {
-            {
-              ...caret,
-              index: caret.index - stop + after,
-            };
-          } else {
-            let left = Segment.tiles(List.take(run, caret.index - start));
-            let into =
-              List.sum((module Int), left, ~f=t => Token.length(word(t)));
-            place_in(start, into + caret.into, news);
-          };
         go(
-          after,
+          start + List.length(news),
           List.rev_append(recut(tiles, news), before),
-          caret,
+          recut_caret(caret, start, stop, run, news),
           true,
           rest,
         );
@@ -947,6 +962,37 @@ let past_a_type =
   };
 };
 
+let loose_hash: Piece.t => bool =
+  fun
+  | Tile({ form: Tok("#") | TokInfix("#"), _ }) => true
+  | Tile(_)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false;
+
+/* A cut through a comment can leave a # at either end of ordinary
+   code. Read from one loose # to the next, across spaces and holes.
+   An empty pair closes one comment and opens the next, as in #x###.
+   Never open a quoted token to expose its contents as code. */
+let comments = (~is_probed, tl) => {
+  let close = body => "#" ++ String.concat(List.rev(body)) ++ "#";
+  let rec scan = (acc, body, n, seg: Segment.t) =>
+    switch (seg) {
+    | [] => None
+    | [p, ..._] when is_probed(Piece.id(p)) => None
+    | [p, ...rest] =>
+      switch (run_text(p)) {
+      | Some("#") => Some((List.rev([close(body), ...acc]), n + 1, rest))
+      | Some("##") => scan([close(body), ...acc], [], n + 1, rest)
+      | Some(s) when !String.contains(s, '#') =>
+        scan(acc, [s, ...body], n + 1, rest)
+      | Some(_)
+      | None => None
+      }
+    };
+  scan([], [], 1, tl);
+};
+
 /* The code that typing these tokens from left to right makes, or None if that
    leaves something unfinished. Each opens what it opens in its place, or is a
    delimiter of the form that takes it, by the rule of typing (Expansion.is_taken).
@@ -995,6 +1041,26 @@ let read_finished =
           | Projector(_) => p
           }
         );
+  let next = (seg: Segment.t) =>
+    switch (seg) {
+    | [p, ...tl] when loose_hash(p) && !is_probed(Piece.id(p)) =>
+      switch (comments(~is_probed, tl)) {
+      | None => seg
+      | Some((news, n, rest)) =>
+        let start = index^ + 1;
+        caret := recut_caret(caret^, start, start + n, seg, news);
+        /* The original tiles swallowed by a comment cannot supply ids
+           for the code after it. */
+        if (!List.is_empty(source)) {
+          List.iter(Segment.tiles(List.take(seg, n)), ~f=t =>
+            ignore(original(Tile.token(t, Tile.l_shard(t))))
+          );
+        };
+        List.map(news, ~f=s => Piece.mk_secondary(Id.mk(), s)) @ rest;
+      }
+    | []
+    | [_, ..._] => seg
+    };
   /* `waiting` holds the missing delimiters of the forms before, innermost first. */
   let rec go =
           (
@@ -1005,7 +1071,7 @@ let read_finished =
             acc: Segment.t,
             seg: Segment.t,
           ) =>
-    switch (seg) {
+    switch (next(seg)) {
     | [] => List.is_empty(waiting) ? Some(finish(acc)) : None
     | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
       incr(index);
@@ -1345,6 +1411,8 @@ let differences = (a: Segment.t, b: Segment.t) => {
     switch (a, b) {
     | ([Whole(Grout(_)), ...a], b)
     | (a, [Whole(Grout(_)), ...b]) => skip_common(~last, d, a, b)
+    /* The same loose # on both sides may now delimit a comment. */
+    | ([Whole(p), ..._], _) when loose_hash(p) => (last, a, b)
     | ([Whole(p) as item, ...a], [Whole(p'), ...b]) when phys_equal(p, p') =>
       skip_common(~last=Some(item), d, a, b)
     | ([Whole(Secondary(s)) as item, ...a], [Whole(Secondary(s')), ...b])
