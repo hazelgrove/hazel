@@ -870,6 +870,57 @@ let check_example = (info, exp, elab) =>
   | Safe(_) => Alcotest.fail("the example exceeded a stepper limit")
   | Breaks(why) => Alcotest.fail(why)
   };
+
+/* Programs normally picks exhaustive cases and safe divisors and
+   exponents. Call the same function just below, at and above a
+   literal. Each call tests both a pattern whose payload type is open
+   and an operation whose right operand crosses zero. */
+let near_a_literal = {
+  let gen = st => {
+    let n = QCheck.Gen.int_range(1, 100, st);
+    let p = Printf.sprintf("C(%d)", n);
+    let branch =
+      Programs.pick(
+        [
+          "case C(x) | " ++ p ++ " => true end",
+          "let " ++ p ++ " = C(x) in true",
+          "(fun " ++ p ++ " -> true)(C(x))",
+        ],
+        st,
+      );
+    let use =
+      Programs.pick(
+        [
+          "(" ++ branch ++ ")",
+          "test " ++ branch ++ " end",
+          "(let _ = (" ++ branch ++ ") in ())",
+        ],
+        st,
+      );
+    Printf.sprintf(
+      "type T = + C(?) in let f = fun x : Int -> (%s, x %s (x - %d)) in (f(%d), f(%d), f(%d))",
+      use,
+      Programs.pick(["/", "**"], st),
+      n,
+      n - 1,
+      n,
+      n + 1,
+    );
+  };
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=18,
+    "Progress and preservation on either side of a literal",
+    QCheck.make(~print=Fn.id, gen),
+    src => {
+      let exp = Programs.parse(src);
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      ignore(check_example(info, exp, elab));
+      true;
+    },
+  );
+};
+
 let holds_of = (~speed=`Slow, ~require_complete=false, src) =>
   Alcotest.test_case(
     src,
@@ -1436,6 +1487,10 @@ let tests = (
     holds_of("type T = + C(?) in let _ = (case C(2) | C(1) => 0 end) in 3"),
     holds_of("type T = + C(?) in test case C(2) | C(1) => true end end"),
     holds_of("case ((a=1):?) | (b=x) => x | (a=y) => y end"),
-    ...List.append(law(~original=true), law(~original=false)),
+    ...List.concat([
+         law(~original=true),
+         law(~original=false),
+         near_a_literal,
+       ]),
   ],
 );

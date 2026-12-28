@@ -69,11 +69,17 @@ any reported rejected value against the scrutinee.
 [FinalOps.re](evaluator/FinalOps.re) checks the data required by a primitive
 and the operands of an error. None calls the evaluator to decide finality.
 
-Both streams include incomplete programs, modules and builtins. Each
+Both edit streams include incomplete programs, modules and builtins. Each
 draws 80 programs with one edit each. Most programs show one result.
 About one draw in twenty shows every result together. A fifth of those
 use the largest size. More seeds or `QCHECK_LONG=1 QCHECK_LONG_FACTOR=10`
 increase the number of independent programs and edits.
+
+Another 18 draws call a function just below, at and above a literal.
+The function matches a constructor with an unknown payload type and
+uses the signed difference from the literal as a divisor or exponent. This
+checks accepted and rejected values alongside defined and undefined
+operations. These short programs must finish within both limits.
 
 In a full run the stepper follows one path for up to 512 steps while the
 term fits in 3,000 expressions. About a quarter of draws choose at random
