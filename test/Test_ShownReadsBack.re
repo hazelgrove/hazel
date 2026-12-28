@@ -501,8 +501,20 @@ let examples = [
       );
     },
   ),
-  /* Elaboration flattens signatures to products. Exercise the display
-     before that happens, while the signature still has a pattern. */
+  test_case(
+    "A printed hole separates the delimiters around it",
+    `Quick,
+    () => {
+      let display = shown_with(~casts=true, ());
+      let program = result_of("{ type ? = (Float) }");
+      check(string, "a single item", "{?}", shown_text(display, program));
+      ignore(reads_back(~well_typed=false, display, program));
+      ignore(
+        reads_back(~well_typed=false, display, result_of("[] @ (x <=. q)")),
+      );
+    },
+  ),
+  /* The type belongs to the declaration even with casts hidden. */
   test_case(
     "A signature keeps its field type when casts are hidden", `Quick, () =>
     ignore(

@@ -465,7 +465,13 @@ let shown_text = (display: ExpToSegment.Settings.t, program: Exp.t): string => {
     display.fold_case_clauses || Poly.equal(display.fold_fn_bodies, `Fold);
   ExpToSegment.exp_to_segment(
     ~ctx=ExpToSegment.in_scope_everywhere,
-    ~settings=display,
+    /* This text spells each operand hole as `?`. Tell layout before it
+       decides which tokens need separating. With an invisible hole the
+       space in `[ ]` is significant, whereas `[?]` needs none. */
+    ~settings={
+      ...display,
+      hole_tiles: true,
+    },
     folds ? without_projectors(program) : program,
   )
   |> (seg => display.inline ? seg : PrettySegment.prettify(seg))
