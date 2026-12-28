@@ -330,7 +330,11 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
               ana,
               syn:
                 Typ.strip_wrappers(part)
-                |> TypeDecl.read(~any_kind=true, ~known=Map.kind_of(m), ctx),
+                |> TypeDecl.annotation(
+                     ~any_kind=true,
+                     ~known=Map.kind_of(m),
+                     ctx,
+                   ),
               written_size:
                 switch (Typ.strip_wrappers(part).term) {
                 | Prod(entries) => Some(List.length(entries))

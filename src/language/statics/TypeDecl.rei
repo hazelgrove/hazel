@@ -91,6 +91,13 @@ let closed_of_scopes: list(sig_item_scope) => ClosedSig.t(Sig.t);
    Ill-kinded parts of the items are unknown, as in any type statics holds. */
 let close: (~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) => Typ.t;
 
+/* At the annotation itself a diagnostic can still say which names
+   were written free. Before taking the type elsewhere use [read], so
+   that a later binding cannot capture them. */
+let annotation:
+  (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
+  Typ.t;
+
 /* The type that [ty], a type as written with its names resolved, stands for:
    closed, without projectors, and with ill-kinded parts (Kinding) and unbound
    names unknown. With [any_kind] it may be a type function. [known] gives the

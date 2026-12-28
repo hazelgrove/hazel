@@ -333,11 +333,13 @@ and sig_item_scopes =
   );
 };
 
-let read = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+let annotation = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   close(~known?, ctx, ty)
   |> Typ.forget_projectors
-  |> Kinding.erase_kind_errors(~any_kind, ~known?, ctx)
-  |> Typ.unbound_to_unknown(ctx);
+  |> Kinding.erase_kind_errors(~any_kind, ~known?, ctx);
+
+let read = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  annotation(~any_kind?, ~known?, ctx, ty) |> Typ.unbound_to_unknown(ctx);
 
 /* The constructors, each with its argument type, and the groups of
    parameters that quantify them. Every binder on the way is abstract in ctx,
