@@ -719,30 +719,48 @@ let is_owned: Token.t => bool = {
 /* A delimiter without a form, as a lone `in`. A word that is no keyword everywhere,
    as `with` or `val`, is a name where it is an operand by itself. No word is an
    operator: the `t` of `a t b` may become a `then`. */
-let is_alone = (t: Tile.t): bool => {
+let is_alone = (place: Form.Expansion.place, t: Tile.t): bool => {
+  let parent = place.parent;
   let is_name = token =>
     Form.Expansion.is_leading(token)
     || Token.is_var(token)
     && !Token.is_keyword(token);
+  let hidden = token =>
+    !Sort.equal(parent, t.sort) && Form.hides_opener(place, token);
   switch (t.form) {
-  | Compound(_) => false
-  | Tok(token) => is_owned(token) && !is_name(token)
+  /* A misplaced compound has sort Any. A synthesis arrow there
+     cannot stand in for a missing rule. */
+  | Compound(_) =>
+    (Sort.equal(t.sort, Any) || !Sort.equal(parent, t.sort))
+    && Option.exists(Tile.single_token(t), ~f=token =>
+         hidden(token)
+         || Sort.equal(t.sort, Any)
+         && is_owned(token)
+         && !Form.is_compound([token], parent)
+       )
+  | Tok(token) => hidden(token) || is_owned(token) && !is_name(token)
   | TokInfix(token) =>
     Token.is_wordish(token)
+    || hidden(token)
     || is_owned(token)
     && !Form.Expansion.is_leading(token)
   };
 };
 
 /* Whether every delimiter is of a finished form */
-let rec is_finished = (seg: Segment.t): bool =>
+let rec is_finished = (place, seg: Segment.t): bool =>
   List.for_all(
     Segment.tiles(seg),
     ~f=t => {
       incr(Segment.pieces_searched);
       Tile.is_complete(t)
-      && !is_alone(t)
-      && List.for_all(t.children, ~f=is_finished);
+      && !is_alone(place, t)
+      && List.for_alli(t.children, ~f=(i, child) =>
+           is_finished(
+             Segment.place_inside(~in_case=place.in_case, t, i),
+             child,
+           )
+         );
     },
   );
 
@@ -760,7 +778,8 @@ let rec lacks_an_operator = (seg: Segment.t): bool =>
       | Projector(_) => false,
   );
 
-let is_program = seg => is_finished(seg) && !lacks_an_operator(seg);
+let is_program = (~root, seg) =>
+  is_finished(Form.Expansion.at_root(root), seg) && !lacks_an_operator(seg);
 
 /* The tokens of the program, its forms taken apart */
 let taken_apart = (seg: Segment.t): Segment.t => {
@@ -861,9 +880,9 @@ let join_touching =
       |> List.map(~f=(t: Tile.t) => t.id)
       |> Hash_set.of_list((module Id.Key))
     );
-  let edge = (t: Tile.t) =>
+  let edge = (side, t: Tile.t) =>
     Tile.is_multidelimiter(t)
-    && Tile.has_end(Right, t)
+    && Tile.has_end(side, t)
     && Token.is_potential_operator(Tile.token(t, Tile.l_shard(t)))
     && !Hash_set.mem(Lazy.force(incomplete), t.id);
 
@@ -919,7 +938,8 @@ let join_touching =
         | Tile(t) when free(t) =>
           Option.bind(last(0, before), ~f=((l, holes, before)) =>
             joins(word(l), word(t))
-            && !edge(l)
+            && !edge(Right, l)
+            && !edge(Left, t)
             && (single(t) || new_opener(t, acc.caret.index, length, holes))
               ? Some((l, holes, before, t)) : None
           )
@@ -1216,7 +1236,7 @@ let read_finished =
                 children: [],
               };
             };
-          is_alone(t) ? None : Some((t, place, waiting, member));
+          is_alone(place, t) ? None : Some((t, place, waiting, member));
         };
       /* Not a function that calls `go`: that would take a frame for each token. */
       switch (taken) {
@@ -1250,12 +1270,7 @@ let read_finished =
         };
       };
     };
-  let place: Form.Expansion.place = {
-    local: root,
-    parent: root,
-    in_case: lazy(false),
-  };
-  go([], place, None, [], tokens);
+  go([], Form.Expansion.at_root(root), None, [], tokens);
 };
 
 let read = (~root, code: Segment.t): option(Segment.t) =>
@@ -1347,7 +1362,7 @@ let finish = (~join: bool, ~root, z: t) => {
            lacks_an_operator(code) ? None : Some(z);
          } else {
            Some(settled(read))
-           |> Option.filter(~f=z => is_program(Zipper.zip(z)));
+           |> Option.filter(~f=z => is_program(~root, Zipper.zip(z)));
          }
        );
   (finished, is_changed);
@@ -1597,7 +1612,7 @@ let edit_of = (~root, ~was: Segment.t, z: t): edit => {
                ~f=keeps_the_place(~root, ~is_typed, z),
              )
            )
-        && is_program(was) =>
+        && is_program(~root, was) =>
     Of_no_form
   | (_, (a, b), _)
       when
@@ -1627,7 +1642,7 @@ let go = (~was: Segment.t, ~join: bool, ~root, z: t): t => {
     switch (finish(~join, ~root, z)) {
     | (Some(z), _) => z
     /* Pasted, `_...x` is a program, as in a file, though it is none if typed. */
-    | (None, _) when is_program(Zipper.zip(z)) => z
+    | (None, _) when is_program(~root, Zipper.zip(z)) => z
     | (None, deep) =>
       let repaired = repair();
       join ? join_beside_caret(~root, ~was, ~deep, repaired) : repaired;

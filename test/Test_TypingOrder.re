@@ -1512,7 +1512,8 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
     | _ => false
     };
   let before = Zipper.unselect_and_zip(start);
-  let now = reading(Zipper.unselect_and_zip(~erase_buffer=true, z));
+  let code = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  let now = reading(code);
   let now_at =
     List.filter_map(forms(now), ~f=form =>
       Option.map(places(~moved=i => Some(i), form), ~f=at =>
@@ -1520,12 +1521,13 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
       )
     );
   let finished = Reading.is_finished(reading(read_whole(after)));
-  let at_edge = (form: list(Reading.token)) =>
+  let at_edge = (~operator=false, form: list(Reading.token)) =>
     switch (edit) {
     | Type(i, s) when Token.is_potential_operator(s) =>
       List.exists(form, ~f=t =>
         List.length(t.shards) == List.length(Form.label_of(t.form))
         && Token.is_potential_operator(t.word)
+        && (!operator || Form.is_compound([s], t.place.parent))
         && (
           t.shard == 0
           && i == t.at
@@ -1566,6 +1568,19 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
                 "the form of `%s` has another id",
                 List.hd_exn(form).word,
               ),
+            ),
+          )
+        /* With an operator of the right sort beside the form, the
+           token reader itself must still be able to read it. Otherwise
+           its refusal can hide a bad join by leaving the edit alone. */
+        | Some(_)
+            when
+              at_edge(~operator=true, form)
+              && Reading.is_finished(now)
+              && Option.is_none(Reassociate.read(~root=Exp, code)) =>
+          Some(
+            Read_otherwise(
+              "reading the tokens lost a complete form at the edit",
             ),
           )
         | Some(_)
@@ -1772,8 +1787,8 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
   let* i = by_char ? anywhere : stop;
   let* j = by_char ? anywhere : stop;
   let (from, until) = (Int.min(i, j), Int.max(i, j));
-  /* Leave the outer parenthesis open so a symbol typed beside a
-     complete form has to leave that form its delimiters. */
+  /* Also edit a closed case. An open parenthesis alone would make
+     the text unfinished even if the rule lost its first delimiter. */
   let edge = (left, symbol, right) => (
     left ++ right,
     Type(String.length(left), symbol),
@@ -1784,7 +1799,9 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
       @ [
         edge("(id", "+", "@<Int>"),
         edge("(id@<Int>", "=", ""),
-        edge("(case a ", "/", "| x => x end"),
+        by_char
+          ? edge("case 1 ", "+", "| x => x + 1 end")
+          : edge("of_alfa_exp case 1 ", "+", "| x => x + 1 end end"),
         edge("(case a | x =>", ">", " x end"),
         edge("(fun x ->", ".", " x"),
         edge("({let x =", "=", " 1}"),
@@ -2817,6 +2834,9 @@ let reversed = (left, right) =>
 let kept_partners: list((example, (string, int))) = [
   /* The `=>` stays the rule's for the `|` to come back. */
   (Edited("case x | a => b | c => d end", Key(17, Left)), ("=>", 19)),
+  /* In `fun1.2->[]` the arrow has no expression form. Until the
+     text is finished the function keeps both its delimiters. */
+  (Edited("fun 1.2->[]", Key(4, Left)), ("->", 6)),
   /* The `->` waits for the `n`. */
   (Edited("fun q -> q", Key(3, Left)), ("->", 5)),
 ];
@@ -2890,7 +2910,8 @@ let finished_by = [
   ),
   ("let (x=y)=1 in ()", [Wrap(16, 17, "("), Cut(8, 9), Cut(4, 5)]),
   ("module M={let a=1}in 1", [Cut(0, 6), Type(0, "module")]),
-  ("fun 1.2->[]", [Key(4, Left)]),
+  /* Replace the arrow with an expression operator and the name must join. */
+  ("fun 1.2->[]", [Key(4, Left), Over(Typed, 6, 8, "+")]),
   ("{let a = 1 2}", [Type(11, "in ")]),
   ("{let a = 1; let b = 2 b}", [Type(22, "in ")]),
   ("{type t = Int 1}", [Type(14, "in ")]),
@@ -5963,6 +5984,49 @@ let tests = [
   (
     "Typing Order: Edits",
     [
+      Alcotest.test_case(
+        "a synthesis arrow is a standalone operator only in a derivation",
+        `Quick,
+        () =>
+        List.iter(
+          [("x => x", false), ("of_alfa_exp x => Int end", true)],
+          ~f=((text, finished)) => {
+            let code = read_whole(text);
+            Alcotest.(check(bool))(
+              text,
+              finished,
+              Reading.is_finished(reading(code)),
+            );
+            Alcotest.(check(bool))(
+              text,
+              finished,
+              Option.is_some(Reassociate.read(~root=Exp, code)),
+            );
+          },
+        )
+      ),
+      Alcotest.test_case(
+        "typing a symbol before a rule keeps its bar, arrow and id",
+        `Quick,
+        () => {
+          let check = text =>
+            String.iteri(text, ~f=(i, c) =>
+              if (Char.equal(c, '|')) {
+                String.iter("+-*/=<|&@!:.%", ~f=c =>
+                  check_no_fault(text, Type(i, String.of_char(c)))
+                );
+              }
+            );
+          check("case 1 | x => x + 1 end");
+          check("case 1 | 0 => 1 | x => x end");
+          check("of_alfa_exp case 1 | x => x + 1 end end");
+        },
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "case c|??=>_|x=>b end",
+        Over(Pasted, 9, 12, "="),
+      ),
       no_fault_case(~speed=`Quick, ". 1forall2 -> b", Copied(3, 11, 11)),
       no_fault_case(
         ~speed=`Quick,
