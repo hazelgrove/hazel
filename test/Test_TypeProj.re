@@ -10,8 +10,11 @@ open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* Render a type projector on one term without editing the program to put it there. */
-let offside = (~globals: Web.Globals.t, ~model, statics) => {
-  let info = Test_TypeProjToggle.probe_info(statics);
+let offside = (~globals: Web.Globals.t, ~model, ~dynamics=?, statics) => {
+  let info = {
+    ...Test_TypeProjToggle.probe_info(statics),
+    dynamics,
+  };
   let id = info.id;
   let data: Web.ProjectorView.Model.projector_data = {
     p: {
@@ -363,6 +366,36 @@ let tests = (
           snd(reading(info, model)) |> Test_CursorInspector.squeeze;
         check(string, "expected", "(a',?)", text("Expected"));
         check(string, "self", "(a'',Int)", text("Self"));
+      },
+    ),
+    test_case(
+      "only the second tuple component comes from runtime",
+      `Quick,
+      () => {
+        let (probes, statics) =
+          Test_DynamicTypInfer.evaluate_probes(
+            "let f = fun x -> ^^probe((1, x)) in f(true)",
+          );
+        let (id, samples) = Id.Map.to_alist(probes) |> List.hd_exn;
+        let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
+        let view =
+          offside(
+            ~globals,
+            ~model="Dynamic",
+            ~dynamics={
+              samples,
+              sample_focus: Sample.Focus.init,
+              pinned_interval: None,
+            },
+            info,
+          );
+        check(
+          list(string),
+          "runtime tokens",
+          ["Bool"],
+          H.select(view, ~selector=".dynamic > .token")
+          |> List.map(~f=H.inner_text),
+        );
       },
     ),
     linked(~hidden=true, "let f = fun (x : a) -> type a = Bool in x in f"),
