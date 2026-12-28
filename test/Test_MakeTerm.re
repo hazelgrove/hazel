@@ -1481,6 +1481,21 @@ x",
           )
         )
       ),
+      test_case(
+        "Typing the closing brace preserves members after type T;", `Quick, () =>
+        List.iter(
+          [
+            "1 : { type T; let x : T",
+            "1 : { type T; module M : T",
+            "1 : { type T; type U = T",
+            "{ type T; let x = 1",
+            "{ type T; module M = {}",
+            "{ type T; type U = T",
+          ],
+          ~f=text =>
+          exp_check(parse_exp(text ++ " }"), text)
+        )
+      ),
       test_case("A local binding can be a whole module item", `Quick, () =>
         List.iter(
           ["let x = 1 in x", "type T = Int in 1", "module N = {} in N"],

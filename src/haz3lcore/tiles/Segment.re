@@ -1182,7 +1182,16 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
     switch (last_unclosed(pre)) {
     | Some((_, t, inside)) =>
       let { shape, sort }: Nib.t = snd(Tile.nibs(t));
-      (inside, shape, sort);
+      switch (t.sort, sort) {
+      /* A `;` can still end a type member. Start at its keyword so
+         remold_tpat knows which sort to return to. */
+      | (Mod | Sig, TPat) => (
+          [Piece.Tile(t), ...inside],
+          Nib.Shape.concave(),
+          t.sort,
+        )
+      | _ => (inside, shape, sort)
+      };
     | None => (pre, Nib.Shape.concave(), s)
     };
   let rec restart = (i, found, ps: t) =>
