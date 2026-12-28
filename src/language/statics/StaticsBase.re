@@ -226,13 +226,16 @@ module Map = {
     | _ => None
     };
 
-  let kind_of = (m: t, ty: Typ.t): option(TypKind.t) =>
-    switch (lookup_typ(Typ.rep_id(ty), m)) {
+  let kind_found =
+      (lookup: Id.t => option(Info.typ), ty: Typ.t): option(TypKind.t) =>
+    switch (lookup(Typ.rep_id(ty))) {
     | Some({ user_term, typ_kind, _ }) when phys_equal(user_term, ty) =>
       Some(typ_kind)
     | Some(_)
     | None => None
     };
+
+  let kind_of = (m: t, ty) => kind_found(id => lookup_typ(id, m), ty);
 
   let ty_of = (id: Id.t, m: t): option(Typ.t) =>
     switch (lookup(id, m)) {

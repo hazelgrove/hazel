@@ -8,16 +8,51 @@
 
 open Util;
 
+/* During a traversal of a large type there is one map in use. Accumulate
+   its new infos in a table and build the search tree once. Otherwise a
+   record with n² projections takes n² log n work to index its tiles.
+   Publish before going into a different sort or marking an earlier info. */
+module Written = {
+  type t = ref(option(Hashtbl.t(Id.t, Info.t)));
+  let start = pending =>
+    if (Option.is_none(pending^)) {
+      pending := Some(Hashtbl.create((module Id)));
+    };
+  let put = (pending, ids, info, m) =>
+    switch (pending^) {
+    | None => StaticsBase.Map.add_info(ids, info, m)
+    | Some(table) =>
+      List.iter(ids, ~f=key => Hashtbl.set(table, ~key, ~data=info));
+      m;
+    };
+  let lookup_typ = (pending, m, id) =>
+    switch (Option.bind(pending^, ~f=table => Hashtbl.find(table, id))) {
+    | Some(Info.InfoTyp(info)) => Some(info)
+    | Some(_) => None
+    | None => StaticsBase.Map.lookup_typ(id, m)
+    };
+  let publish = (pending, m) =>
+    switch (pending^) {
+    | None => m
+    | Some(table) =>
+      pending := None;
+      let added = Id.Map.of_table(table);
+      Id.Map.merge_skewed(m, added, ~combine=(~key as _, _, info) => info);
+    };
+};
+
 /* The infos of the types gone through in one written type: of each object, by
    whether a type is expected (or one of any kind). See
    resolved_utyp_to_info_map. */
 type typ_infos = {
   infos: TypWalk.visits(list((bool, Info.typ))),
   forms: Typ.normal_forms,
+  pending: Written.t,
 };
 let new_typ_infos = ctx => {
   infos: TypWalk.visits(),
   forms: Typ.normal_forms_in(ctx),
+  pending: ref(None),
 };
 
 /* A binder changes only the entries that depend on it. An outer record T
@@ -27,6 +62,7 @@ let under_type_binder = (tp, seen: typ_infos) => {
   {
     infos: TypWalk.under(names, seen.infos),
     forms: Typ.under_names(names, seen.forms),
+    pending: seen.pending,
   };
 };
 include StaticsBase;
@@ -5060,11 +5096,18 @@ and mark_own_entries = (m, def, operands) =>
    type does not have. Those are for the cursor and the editor, which ask about a
    program, where each place is an object of its own. */
 and resolved_utyp_to_info_map =
+    (~only_type, ~ctx, ~expects, ~ancestors, utyp: Typ.t, m: Map.t) => {
+  let seen = new_typ_infos(ctx);
+  let (info, m) =
+    record_type(~only_type, ~ctx, ~expects, ~ancestors, ~seen, utyp, m);
+  (info, Written.publish(seen.pending, m));
+}
+and record_type =
     (
       ~only_type,
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
-      ~seen: typ_infos=new_typ_infos(ctx),
+      ~seen: typ_infos,
       ~ancestors,
       utyp: Typ.t,
       m: Map.t,
@@ -5082,6 +5125,7 @@ and resolved_utyp_to_info_map =
   switch (expects) {
   | TypeExpected
   | AnyKindExpected when TypWalk.is_long(seen.infos) =>
+    Written.start(seen.pending);
     let table = TypWalk.table_for([utyp], seen.infos);
     let place = TypExpectation.equal(expects, TypeExpected);
     let found = Option.value(ObjectTable.find(table, utyp), ~default=[]);
@@ -5111,6 +5155,10 @@ and resolved_utyp_to_info_map_once =
     )
     : (Info.typ, Map.t) => {
   open TypExpectation;
+  let pending = seen.pending;
+  let add_info = Written.put(pending);
+  let publish = Written.publish(pending);
+  let known = m => Map.kind_found(Written.lookup_typ(pending, m));
   incr(TypWalk.work);
   /* When called with `AnyKindExpected`, skip the strict-Type check —
      the surrounding context (an alias body) is happy with any kind. */
@@ -5134,16 +5182,11 @@ and resolved_utyp_to_info_map_once =
   };
   /* What a part of the type as written is, for a message about it. */
   let judged = (m, ty) =>
-    Kinding.erase_kind_errors(
-      ~known=Map.kind_of(m),
-      ~forms=seen.forms,
-      ctx,
-      ty,
-    );
+    Kinding.erase_kind_errors(~known=known(m), ~forms=seen.forms, ctx, ty);
   let shape = (m, ty) => product(seen, ctx, judged(m, ty)).head;
   /* The kind of this type, from those recorded in [m] of its parts. */
   let kind = m =>
-    Kinding.kind_of_typ(~known=Map.kind_of(m), ~forms=seen.forms, ctx, utyp);
+    Kinding.kind_of_typ(~known=known(m), ~forms=seen.forms, ctx, utyp);
   let ids = Typ.info_ids(utyp);
   let term = IdTagged.term_of(utyp);
   let status_for_node =
@@ -5446,7 +5489,7 @@ and resolved_utyp_to_info_map_once =
   let _ = ancestors;
   let go =
       (~ctx=ctx, ~expects=TypExpectation.TypeExpected, t: Typ.t, m: Map.t) =>
-    resolved_utyp_to_info_map(
+    record_type(
       ~only_type,
       ~ctx,
       ~ancestors=ancestors_inclusive,
@@ -5503,7 +5546,7 @@ and resolved_utyp_to_info_map_once =
             let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
             let seen =
               List.exists(sites, ~f=id =>
-                Option.is_some(Map.lookup_typ(id, m))
+                Option.is_some(Written.lookup_typ(pending, m, id))
               );
             here && !seen
               ? ([Mark.TypEntryDependsOnItself(utyp)], None)
@@ -5550,6 +5593,7 @@ and resolved_utyp_to_info_map_once =
           | VariantExpected(_) => []
           };
         label_to_info_map(
+          ~pending,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -5573,7 +5617,13 @@ and resolved_utyp_to_info_map_once =
   | _ when only_type => add(m)
   | Unknown(Hole(MultiHole(tms))) =>
     let (_, _, m) =
-      multi(~only_type, ~ctx, ~ancestors=ancestors_inclusive, m, tms);
+      multi(
+        ~only_type,
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        publish(m),
+        tms,
+      );
     add(m);
   | Unknown(_) => add(m)
   | DrvQuoteTy(_)
@@ -5633,9 +5683,7 @@ and resolved_utyp_to_info_map_once =
       List.map(TypDeferral.slots(t2), ~f=slot =>
         TypDeferral.is_deferral(slot)
           ? None
-          : Some(
-              Option.value(Map.kind_of(m, slot), ~default=TypKind.Unknown),
-            )
+          : Some(Option.value(known(m, slot), ~default=TypKind.Unknown))
       );
     /* Even when ill-kinded, the application has the kind its callee and
        arity give it, or an unknown kind: it or its argument carries the
@@ -5658,6 +5706,7 @@ and resolved_utyp_to_info_map_once =
             switch (entry) {
             | Labeled(_, l, _) =>
               entry_label_to_info_map(
+                ~pending,
                 ~only_type,
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
@@ -5706,6 +5755,7 @@ and resolved_utyp_to_info_map_once =
        it as written; the body's context binds each resolved name. */
     let m =
       utpat_to_info_map(
+        ~pending,
         ~only_type,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -5715,7 +5765,7 @@ and resolved_utyp_to_info_map_once =
       |> snd;
     let body_ctx = Typ.bind_binders(ctx, TPat.binders_of(utpat));
     let m =
-      resolved_utyp_to_info_map(
+      record_type(
         ~only_type,
         tbody,
         ~ctx=body_ctx,
@@ -5729,6 +5779,7 @@ and resolved_utyp_to_info_map_once =
   | TypAbs(utpat, tbody) =>
     let m =
       utpat_to_info_map(
+        ~pending,
         ~only_type,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -5738,7 +5789,7 @@ and resolved_utyp_to_info_map_once =
       |> snd;
     let body_ctx = Typ.bind_binders(ctx, TPat.binders_of(utpat));
     let m =
-      resolved_utyp_to_info_map(
+      record_type(
         ~only_type,
         tbody,
         ~ctx=body_ctx,
@@ -5761,7 +5812,7 @@ and resolved_utyp_to_info_map_once =
         ~ancestors=ancestors_inclusive,
         ~ana=Atom(Bool) |> Typ.temp,
         e,
-        m,
+        publish(m),
       );
     add(m);
   | Rec(utpat, tbody) =>
@@ -5773,6 +5824,7 @@ and resolved_utyp_to_info_map_once =
     | Some(name) =>
       let m =
         utpat_to_info_map(
+          ~pending,
           ~only_type,
           ~alias_kind=typ_kind,
           ~ctx,
@@ -5805,7 +5857,7 @@ and resolved_utyp_to_info_map_once =
           }),
         );
       let m =
-        resolved_utyp_to_info_map(
+        record_type(
           ~only_type,
           tbody,
           ~ctx=body_ctx,
@@ -5816,15 +5868,14 @@ and resolved_utyp_to_info_map_once =
         )
         |> snd;
       let m =
-        mark_own_entries(
-          m,
-          tbody,
-          TypeDecl.needs_entries_of_itself(abstract, name, body),
-        );
+        switch (TypeDecl.needs_entries_of_itself(abstract, name, body)) {
+        | [] => m
+        | operands => mark_own_entries(publish(m), tbody, operands)
+        };
       add(~typ_kind, ~warnings=Warning.rec_type(ctx, utpat, utyp), m);
     | None =>
       let m =
-        resolved_utyp_to_info_map(
+        record_type(
           ~only_type,
           tbody,
           ~ctx,
@@ -5836,6 +5887,7 @@ and resolved_utyp_to_info_map_once =
         |> snd;
       let m =
         utpat_to_info_map(
+          ~pending,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -5859,7 +5911,7 @@ and resolved_utyp_to_info_map_once =
     let (_, m) =
       List.fold(
         List.zip_exn(items, labels),
-        ~init=(ctx, m),
+        ~init=(ctx, publish(m)),
         ~f=((ctx, m), (item, label)) => {
           let (_, _, m) =
             sig_to_info_map(
@@ -5887,6 +5939,7 @@ and resolved_utyp_to_info_map_once =
 and utpat_to_info_map =
     (
       ~only_type,
+      ~pending: Written.t=ref(None),
       ~at_alias_head=false,
       ~alias_kind: option(TypKind.t)=?,
       ~ctx,
@@ -6007,7 +6060,7 @@ and utpat_to_info_map =
       ctx,
       user_term: utpat,
     };
-    (info, add_info(ids, InfoTPat(info), m));
+    (info, Written.put(pending, ids, InfoTPat(info), m));
   };
   let ancestors_inclusive = [TPat.rep_id(utpat)] @ ancestors;
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
@@ -6018,7 +6071,13 @@ and utpat_to_info_map =
   | _ when only_type => add(m)
   | MultiHole(tms) =>
     let (_, _, m) =
-      multi(~only_type, ~ctx, ~ancestors=ancestors_inclusive, m, tms);
+      multi(
+        ~only_type,
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        Written.publish(pending, m),
+        tms,
+      );
     add(m);
   | Invalid(_)
   | EmptyHole
@@ -6045,6 +6104,7 @@ and utpat_to_info_map =
       };
     let m =
       utpat_to_info_map(
+        ~pending,
         ~only_type,
         ~at_alias_head=at_alias_head && head_is_name,
         ~alias_kind=head_kind,
@@ -6082,6 +6142,7 @@ and utpat_to_info_map =
         ~f=
           (m, param) =>
             utpat_to_info_map(
+              ~pending,
               ~only_type,
               ~ctx=param_ctx,
               ~ancestors=ancestors_inclusive,
@@ -6127,6 +6188,7 @@ and utpat_to_info_map =
         ~f=
           (m, tp) =>
             utpat_to_info_map(
+              ~pending,
               ~only_type,
               ~ctx=elt_ctx,
               ~ancestors=ancestors_inclusive,
@@ -6145,6 +6207,7 @@ and utpat_to_info_map =
        head with the right kind. */
     let m =
       utpat_to_info_map(
+        ~pending,
         ~only_type,
         ~at_alias_head,
         ~alias_kind?,
@@ -6170,7 +6233,7 @@ and variant_to_info_map =
     ) => {
   open TypExpectation;
   let go = expects =>
-    resolved_utyp_to_info_map(~only_type, ~ctx, ~ancestors, ~expects, ~seen);
+    record_type(~only_type, ~ctx, ~ancestors, ~expects, ~seen);
   switch (uty) {
   | BadEntry(uty) =>
     let m = go(VariantExpected(Unique, ty_sum), uty, m) |> snd;
@@ -6500,6 +6563,7 @@ and mpat_to_info_map =
 and entry_label_to_info_map =
     (
       ~only_type,
+      ~pending: Written.t=ref(None),
       ~ctx,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
@@ -6510,6 +6574,7 @@ and entry_label_to_info_map =
     )
     : (CoCtx.t, Label.t, Map.t) =>
   label_to_info_map(
+    ~pending,
     ~only_type,
     ~ctx,
     ~ancestors,
@@ -6528,6 +6593,7 @@ and entry_label_to_info_map =
 and label_to_info_map =
     (
       ~only_type,
+      ~pending: Written.t=ref(None),
       ~ctx,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
@@ -6553,7 +6619,7 @@ and label_to_info_map =
           ~ctx,
           ~ancestors=[Label.rep_id(l), ...ancestors],
           ~probe_ids,
-          m,
+          Written.publish(pending, m),
           tms,
         );
       /* A term where a label belongs, e.g. `x + y` left of `=`, is marked
@@ -6593,7 +6659,11 @@ and label_to_info_map =
   | Label(_)
   | ExplicitNonlabel
   | EmptyHole
-  | Invalid(_) => (co_ctx, l_elab, add_info(IdTagged.ids(l), info, m))
+  | Invalid(_) => (
+      co_ctx,
+      l_elab,
+      Written.put(pending, IdTagged.ids(l), info, m),
+    )
   };
 };
 
@@ -6619,6 +6689,7 @@ let upat_to_info_map =
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
 let utpat_to_info_map =
   utpat_to_info_map(
+    ~pending=?None,
     ~only_type=false,
     ~at_alias_head=false,
     ~alias_kind=?None,
