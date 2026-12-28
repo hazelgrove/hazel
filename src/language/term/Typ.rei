@@ -64,6 +64,10 @@ let path_root: t => option(path_root);
 /* Whether a path of types can go on from what the entry binds. */
 let is_path_root: (Ctx.t, Ctx.entry) => bool;
 
+/* For resolving names only, let a recursive type root paths in its
+   own definition where it has entries. */
+let recursive_root: (~params: list(TPat.t), Ctx.t, TyVar.t, t) => Ctx.t;
+
 let rep_id: t => Id.t;
 
 let fresh: term => t;

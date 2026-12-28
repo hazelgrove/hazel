@@ -2246,6 +2246,31 @@ let kind_as_root = (ctx_def: Ctx.t, ~params: list(TPat.t), def: t): Ctx.kind =>
     Abstract;
   };
 
+/* While reading a recursive definition, its shape can already tell us
+   that the binder has entries. An older module of the same name must
+   not capture them. Keep the binder abstract for kind checking. */
+let recursive_root = (~params, ctx: Ctx.t, name: TyVar.t, body: t) =>
+  switch (params, term_of(strip_wrappers(body))) {
+  | ([], Prod(_) | ProdExtension(_) | Sig(_)) =>
+    switch (Ctx.lookup_tvar_entry(ctx, name)) {
+    | Some(entry) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          ...entry,
+          kind: kind_as_root(ctx, ~params, body),
+        },
+      )
+    | _ => ctx
+    }
+  | _ => ctx
+  };
+
+let recursive_binder = (~params=[], ctx, tp, body) =>
+  Option.value_map(TPat.tyvar_of_utpat(tp), ~default=ctx, ~f=x =>
+    recursive_root(~params, ctx, x, body)
+  );
+
 /* A value binder can be the root of a path, so even an ordinary
    parameter can change type scope. An expression in a proof or type hole
    that uses and binds no type names needs no resolution in any scope.
@@ -2300,8 +2325,9 @@ let resolved_exps:
   ObjectTable.create();
 
 let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
-  let under = (tp, body) => {
+  let under = (~recursive=false, tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
+    let ctx = recursive ? recursive_binder(ctx, tp, body) : ctx;
     (tp, resolve_vars(~on_line, ctx, body));
   };
   map_term(
@@ -2333,7 +2359,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           let (tp, body) = under(tp, body);
           TypAbs(tp, body) |> rewrap;
         | Rec(tp, body) =>
-          let (tp, body) = under(tp, body);
+          let (tp, body) = under(~recursive=true, tp, body);
           Rec(tp, body) |> rewrap;
         | Sig(Open(items)) =>
           Sig(Open(resolve_vars_in_items(~on_line, ctx, items))) |> rewrap
@@ -2388,7 +2414,8 @@ and resolve_vars_in_decl =
     List.fold_map(params, ~init=bound_as(Abstract), ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
     );
-  let def = resolve_vars(~on_line, def_ctx, def);
+  let ctx_read = recursive_binder(~params, def_ctx, head, def);
+  let def = resolve_vars(~on_line, ctx_read, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
     | Parens(inner) => {
@@ -2423,12 +2450,16 @@ and resolve_vars_in_items =
            | None => ctx
            };
          let (ctx_def, tp') = bind_member_params(bound_as(Abstract), tp);
-         let def = resolve_vars(~on_line, ctx_def, def);
+         let (_, params) = head_and_params(tp);
+         let ctx_read =
+           Option.value_map(declares, ~default=ctx_def, ~f=((_, name)) =>
+             recursive_root(~params, ctx_def, name, def)
+           );
+         let def = resolve_vars(~on_line, ctx_read, def);
          let item: Sig.t = {
            ...item,
            term: SigType(tp', def),
          };
-         let (_, params) = head_and_params(tp);
          (bound_as(kind_as_root(ctx_def, ~params, def)), item);
        | SigLet(_)
        | SigModule(_)
@@ -2640,7 +2671,10 @@ let bind_alias =
   let ctx_def =
     bind_binders(ctx, heads @ List.concat_map(params, ~f=TPat.binders_of));
   let kind = kind_as_root(ctx_def, ~params, def);
-  (ctx_def, bind_binders(~kind, ctx, heads));
+  (
+    recursive_binder(~params, ctx_def, tp, def),
+    bind_binders(~kind, ctx, heads),
+  );
 };
 
 /* The type variables of a type that is shown together with [tys] where [ctx] is
@@ -2766,7 +2800,9 @@ let occurrences_among =
     | ProofOf(e) => occurrences_in_exp(ctx, e)
     | Poly(tp, body) =>
       quantified(tp, binders(tp) @ occurrences(bind(ctx, tp), body))
-    | Rec(tp, body)
+    | Rec(tp, body) =>
+      let ctx = recursive_binder(bind(ctx, tp), tp, body);
+      binders(tp) @ occurrences(ctx, body);
     | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
     | Parens(ty)
     | Projector(_, ty) => occurrences(~as_root, ctx, ty)

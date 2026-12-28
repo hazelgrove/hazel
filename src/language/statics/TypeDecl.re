@@ -177,7 +177,8 @@ let rec resolve_in = (~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            },
          );
        let params = List.rev(rev_params);
-       let def = ImplicitQuantification.resolve_written(ctx_def, def);
+       let ctx_read = Typ.recursive_root(~params, ctx_def, name, def);
+       let def = ImplicitQuantification.resolve_written(ctx_read, def);
        /* What a line of a signature quantifies is that line's own binder by now,
           and no name that closing could mean by another. */
        let close_def = close_in(~own=[name, ...own]);
