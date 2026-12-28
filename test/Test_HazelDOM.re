@@ -282,6 +282,16 @@ let render_table: list((string, string)) = [
     {|Select([Value("ab")], [Option([], "a"), Node("option", [], [Text("a"), Node("script", [], [Text("0")]), Text("b")])])|},
     "select(option{selected=false}('a') option{selected=true}('a' script('0') 'b'))",
   ),
+  /* A custom select must pick b when it first draws, before any redraw. */
+  (
+    {|Node("select", [Value("b")], [Option([], "a"), Option([], "b")])|},
+    "select(option{selected=false}('a') option{selected=true}('b'))",
+  ),
+  /* An option label excludes SVG script text as well as HTML script text. */
+  (
+    {|Select([Value("ab")], [Option([], "x"), Node("option", [], [Text("a"), Node("svg", [], [Node("script", [], [Text("0")])]), Text("b")])])|},
+    "select(option{selected=false}('x') option{selected=true}('a' svg(script('0')) 'b'))",
+  ),
   /* In an optgroup too. */
   (
     {|Select([Value("b")], [Option([], "a"), Node("optgroup", [Create("label", "g")], [Option([], "b")])])|},
