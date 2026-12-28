@@ -376,6 +376,11 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
   );
 };
 
+/* The result of a case identifies the first arm taken, starting at zero. */
+let numbered_arms = arms =>
+  List.mapi(arms, ~f=(i, p) => Printf.sprintf("| %s => %d", p, i))
+  |> String.concat(~sep=" ");
+
 /* Statics without the check for unresolved types, which is worth its time once
    for a program: for laws that draw from the programs of another, and for tests
    of the time that statics takes. */

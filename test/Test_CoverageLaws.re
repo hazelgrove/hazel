@@ -632,16 +632,9 @@ type programs = {
 
 let programs = (ty, arms, rs) => {
   let (a, b, items, forms) = annotations(ty, rs);
-  let cases =
-    List.mapi(arms, ~f=(i, p) =>
-      " | " ++ source(p) ++ " => " ++ string_of_int(i)
-    );
+  let cases = Test_Statics_Prelude.numbered_arms(List.map(arms, ~f=source));
   let program = t =>
-    "fun (x : "
-    ++ K.Print.typ(t)
-    ++ ") -> case x"
-    ++ String.concat(cases)
-    ++ " end";
+    "fun (x : " ++ K.Print.typ(t) ++ ") -> case x " ++ cases ++ " end";
   let prefix = String.concat(~sep=" ", List.map(items, ~f=K.Print.item));
   {
     annotation: K.Print.typ(a),
