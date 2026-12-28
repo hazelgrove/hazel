@@ -320,7 +320,7 @@ let with_caret_at =
 
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
-let measure = (family: Families.t, n: int): list((stage, int)) => {
+let measure = (~warmup=false, family: Families.t, n: int): list((stage, int)) => {
   let settings = {
     ...EditorWork.settings,
     probe_all: family.probed,
@@ -423,7 +423,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         | Some(expected) =>
           let calls: int =
             Js_of_ocaml.Js.Unsafe.js_expr("globalThis.bindingCalls");
-          if (n > 2 && calls != expected) {
+          if (!warmup && calls != expected) {
             failwith(
               Printf.sprintf(
                 "expected %d let_binding calls per key, saw %d",
@@ -858,7 +858,7 @@ let check = (~verbose: bool, name: string) => {
         };
       /* What the pipeline sets up on first use (the builtins' context, say)
          should not count towards the smallest size. */
-      ignore(measure(family, 2));
+      ignore(measure(~warmup=true, family, 2));
       climb(family, smallest(family), []);
     };
   if (verbose) {
@@ -903,7 +903,7 @@ let definition_counts = (n, name) => {
     probed: false,
     largest: 4,
   };
-  ignore(measure(warmup, 4));
+  ignore(measure(~warmup=true, warmup, 4));
   let text = EditorWork.definition(shape, n);
   let settings = EditorWork.settings;
   let z =
