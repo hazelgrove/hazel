@@ -45,18 +45,6 @@ let shown_with_diff_ids:
   ) =>
   (Base.segment, Id.Map.t(Typ.shown_var), Id.Set.t);
 
-/* Print [typ], and report which of its tokens [against] does not account
-   for. The segment is the one printing those ids describe: preparing mints
-   fresh paren ids, so printing again would not answer to them. */
-let typ_to_segment_with_diff_ids:
-  (
-    ~settings: ExpToSegment.Settings.t,
-    ~ctx: Ctx.t=?,
-    ~against: Typ.t,
-    Typ.t
-  ) =>
-  (Base.segment, Id.Set.t);
-
 /* Whether preparing [typ] gives every node the ids printing it consumes, so
    the printer never mints one. Preparing guarantees this. */
 let ids_sufficient: (~settings: ExpToSegment.Settings.t, Typ.t) => bool;

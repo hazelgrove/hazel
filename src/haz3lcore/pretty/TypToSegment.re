@@ -45,8 +45,8 @@ let to_segment = ({ typ, settings }) =>
   |> ExpToSegment.strip_if_incomplete(Typ(typ))
   |> ExpToSegment.uniquify_repeated_tiles;
 
-let diff_ids = (~ctx=?, ~against: t, t: t) =>
-  Typ.diff(~ctx?, against.typ, t.typ) |> Id.Set.of_list;
+let diff_ids = (~ctx, ~against: t, t: t) =>
+  Typ.diff(~ctx, against.typ, t.typ) |> Id.Set.of_list;
 
 let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let { typ, _ } = prepare(~settings, typ);
@@ -104,17 +104,4 @@ let typ_to_segment_shown = (~settings, ~show, typ) => {
   let (segment, shown, _) =
     shown_with_diff_ids(~against=None, ~settings, ~show, typ);
   (segment, shown);
-};
-
-let typ_to_segment_with_diff_ids =
-    (
-      ~settings: ExpToSegment.Settings.t,
-      ~ctx: option(Ctx.t)=?,
-      ~against: Typ.t,
-      typ: Typ.t,
-    )
-    : (Base.segment, Id.Set.t) => {
-  let prepared = prepare(~as_shown=true, ~settings, ~ctx?, typ);
-  let against = prepare(~as_shown=true, ~settings, ~ctx?, against);
-  (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
 };

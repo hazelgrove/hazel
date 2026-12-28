@@ -208,7 +208,7 @@ in [f(true), f(false)]|},
 /* When statics knew nothing, the whole type came from runtime, so every tile
    of the printed segment must be green.
 
-   Driven through shown_with_diff_ids with Typ.show_vars_in, the
+   Driven through shown_diff with Typ.show_vars_in, the
    composition the projector runs, because the ids that reach the printer
    come from statics -- which stamps every node with the same Id.invalid.
    QCheck_Util.arb_typ mints a distinct id per node, so a generator cannot
@@ -224,11 +224,11 @@ let uncoloured_tiles_test = (name: string, code: string) =>
         | None => failf("no dynamic type inferred from: %s", code)
         | Some(typ) => typ
         };
-      let (seg, _, dynamic_ids) =
-        TypToSegment.shown_with_diff_ids(
+      let (seg, dynamic_ids) =
+        Test_TypToSegment.shown_diff(
           ~settings=Web.CodeViewable.code_view_settings,
-          ~show=Typ.show_vars_in(~ctx, [dynamic_typ]),
-          ~against=Some((ctx, Typ.fresh(Unknown(Internal)))),
+          ~ctx,
+          ~against=Typ.fresh(Unknown(Internal)),
           dynamic_typ,
         );
       check(
