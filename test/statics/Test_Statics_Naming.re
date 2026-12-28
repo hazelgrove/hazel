@@ -293,7 +293,7 @@ let error_says = (source, phrase) => {
     Statics.mk(
       CoreSettings.on,
       Builtins.ctx_init(Some(Int)),
-      parse_exp(source),
+      AtOnce.exp(source),
     );
   let msgs = Haz3lcore.ErrorPrint.all(infos) |> List.map(~f=one_line);
   if (!List.exists(msgs, ~f=String.is_substring(_, ~substring=phrase))) {
@@ -307,6 +307,25 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  test("a synthesized capitalized member is declared with module", () => {
+    error_says(
+      "let f = fun (a : { let x : Int; ? }) -> fun (b : { module P : Int; ? }) -> let c = if true then b else a in (c : Int) in f",
+      "module P:Int",
+    );
+    error_says(
+      "let f = fun (a : { let x : Int; ? }) -> fun (b : { module P : Int; ? }) -> let c = if true then a else b in (c : Int) in f",
+      "module P:Int",
+    );
+    let item = Sig.item_of_member(Val("P", Typ.fresh_atom(Int)));
+    Alcotest.(check(bool))(
+      "the member of a module value",
+      true,
+      switch (item.term) {
+      | SigModule(_) => true
+      | _ => false
+      },
+    );
+  }),
   test("names stored by a join are relative to the signature", () => {
     error_says(
       "let m = { type T = Int; let x : T = 1; let y = if true then x else 1 } in (m : Int)",

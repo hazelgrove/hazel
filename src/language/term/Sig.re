@@ -171,12 +171,6 @@ let closed = (s: TermBase.signature): ClosedSig.t(t) =>
   | Closed(items) => items
   };
 
-let item_of_member = (m: member): t =>
-  switch (m) {
-  | Val(x, ty) => Build.Sig.sig_let(Build.Pat.asc(Build.Pat.var(x), ty))
-  | TypeManifest(name, ty) => Build.Sig.sig_type(Build.TPat.var(name), ty)
-  };
-
 let named_by = (id: Id.t, name: Annotated.t('a, IdTagged.IdTag.t)) => {
   ...name,
   annotation: {
@@ -197,6 +191,14 @@ let module_item = (~id: Id.t=Id.invalid, name: Var.t, ty: TermBase.Typ.t): t =>
   Build.Sig.sig_module(
     Build.MPat.asc(named_by(id, Build.MPat.var(name)), ty),
   );
+
+/* A capitalized value reads as a constructor in a let pattern. Use the
+   module form, just as when printing the corresponding ModVal. */
+let item_of_member = (m: member): t =>
+  switch (m) {
+  | Val(x, ty) => Token.is_ctr(x) ? module_item(x, ty) : val_item(x, ty)
+  | TypeManifest(name, ty) => Build.Sig.sig_type(Build.TPat.var(name), ty)
+  };
 
 /* The value that an item declares, and the id of the pattern that names it: a
    program's module keeps that in its signature, and not the item's. */
