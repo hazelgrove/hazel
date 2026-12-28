@@ -65,3 +65,11 @@ At 42 all 74 quick HoleOperators and Printed Programs tests passed. I separately
 No loss or regression found against 172e73cf25. Indentation, caret restoration, spacing and comments survive. Indent and Spacing use the same completion and second-pass check as Pretty, now on the final result. The lower dot guard still keeps `-1 .x` separate. The complete corpus fixture matches byte for byte. The examples and three laws keep their cases and thresholds. The generator adds a padded opener and a deeper continuation. The old list-closer failure now checks every caret for success.
 
 At 42 all 163 Format reading and PrettyPrint tests passed, including the corpus. At 13605 the 34 Format reading tests passed, with 394 of 400 layouts accepted, 400 caret and 200 spacing cases.
+
+## #3587 on #3585 · row-upper 11d94a8390
+
+**Less in quick runs, as in the round.** Try `(if true then 1 else 2).abc` at width 3. Test_TypForms.re:940–961,1331–1345,1547–1585 samples every sixteenth width instead of every third for types, omits the four operand contexts in quick runs and takes five shapes for projections and module items in place of the whole sweep. Test_Abbreviate.re:170–176,394–408 moves sweeps over sources longer than 40 characters to Slow, including the 20-number list. Lines 1680–1691 sample eight color widths instead of 44. The full runs retain the cases and enforce exact width limits.
+
+I found no dropped repair, duplicated rule or further weakening against aeebfd224a. The new search tries the first item without a count before omitting it. At nine columns 10,000 integers now show `[0, …]`. The all-omitted check still runs on 10,000 records. The string law adds 100 draws. The lower TypingWork interface already matches.
+
+At 42 all 308 Abbreviate, AbbreviateCuts and TypForms tests passed, as did PerfBudgets 0 separately. At 13587 the value-width law passed 4,000 full draws, including 2,312 partial cuts.
