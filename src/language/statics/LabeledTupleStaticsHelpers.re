@@ -3,44 +3,11 @@
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
 
-/* The first label a tuple has of each name. A later one of the name repeats it.
-   Which of them is first only says which are marked: none has the label's place
-   in the tuple (TupleEntry.take_repeated_labels). */
-type first_labels = String.Map.t(Label.t);
-let no_labels: first_labels = String.Map.empty;
-let first_of_labels = (labels: list(Label.t)): first_labels =>
-  List.fold(labels, ~init=no_labels, ~f=(first, l) =>
-    switch (Label.name(l)) {
-    | Some(name) when !Core.Map.mem(first, name) =>
-      Core.Map.set(first, ~key=name, ~data=l)
-    | Some(_)
-    | None => first
-    }
-  );
-let first_labels = (entries: list(TupleEntry.t('e))): first_labels =>
-  entries
-  |> List.filter_map(~f=entry =>
-       switch (entry) {
-       | Grammar.Labeled(_, l, _) => Some(l)
-       | Unlabeled(_) => None
-       }
-     )
-  |> first_of_labels;
-/* Told by the label itself, as the labels of a type may have no ids of their
-   own */
-let is_repeated = (first: first_labels, l: Label.t): bool =>
-  Label.name(l)
-  |> Option.bind(~f=Core.Map.find(first))
-  |> Option.exists(~f=l' => !phys_equal(l, l'));
-/* How many of the entries repeat no label */
 let count_distinct = (entries: list(TupleEntry.t('e))): int => {
-  let first = first_labels(entries);
-  List.count(entries, ~f=entry =>
-    switch (entry) {
-    | Labeled(_, l, _) => !is_repeated(first, l)
-    | Unlabeled(_) => true
-    }
-  );
+  let names = List.filter_map(entries, ~f=TupleEntry.known_label_name);
+  List.length(entries)
+  - List.length(names)
+  + Set.length(String.Set.of_list(names));
 };
 
 /* The labels a tuple may have, in the order of its type, and as a set, as each
@@ -55,12 +22,12 @@ let expected_labels = (names: list(string)): expected_labels => {
 };
 
 /* The errors on a tuple entry's label, one at most: that the analyzed type
-   lacks it, or else that it repeats one of the tuple's `first_labels`. The
-   tuple's own marks say what that does to its shape. */
+   lacks it, or else that the tuple has it more than once. The tuple's own marks
+   say what that does to its shape. */
 let check_label =
     (
       ~expected_labels: option(expected_labels),
-      ~first_labels: first_labels,
+      ~is_repeated: bool,
       l: Label.t,
     )
     : list(Mark.t) =>
@@ -72,8 +39,7 @@ let check_label =
       ]
     | Some(_)
     | None =>
-      is_repeated(first_labels, l)
-        ? [DuplicateLabel(name, Label(name) |> Typ.temp)] : []
+      is_repeated ? [DuplicateLabel(name, Label(name) |> Typ.temp)] : []
     }
   | ExplicitNonlabel
   | EmptyHole
@@ -420,7 +386,7 @@ let has_own_labels = (entries: list(TupleEntry.t('e))): bool =>
   List.exists(entries, ~f=entry =>
     Option.is_some(TupleEntry.known_label_name(entry))
   )
-  && count_distinct(entries) == List.length(entries);
+  && !List.exists(entries, ~f=TupleEntry.has_repeated_label(entries));
 let labeled_literal = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   literal_entries(Exp.strip_wrappers(e)) |> Option.filter(~f=has_own_labels);
 
@@ -835,9 +801,9 @@ let hidden_label_message =
 
 /* Whether the labels a tuple repeats say all there is to say about why it
    does not fit `ana`: ana is a tuple type of a size the tuple has, counting
-   all of its entries, as many as are `written`, or only some or none of those
-   that repeat a label, which leaves out all but the `distinct` ones. A tuple of
-   any other size is the wrong size whatever its labels are. */
+   all of its entries, as many as are `written`, or fewer of those with a repeated
+   label, down to one for each label, which leaves the `distinct` ones. A tuple
+   of any other size is the wrong size whatever its labels are. */
 let repeats_explain_misfit =
     (ctx: Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int): bool =>
   distinct < written
@@ -1019,10 +985,7 @@ let match_entries =
   let unexpected = (entry: TupleEntry.t('e)) =>
     switch (entry) {
     | Labeled(_, l, _) =>
-      !
-        List.is_empty(
-          check_label(~expected_labels, ~first_labels=no_labels, l),
-        )
+      !List.is_empty(check_label(~expected_labels, ~is_repeated=false, l))
     | Unlabeled(_) => false
     };
   let nothing_expected = Grammar.Unlabeled(Unknown(Internal) |> Typ.temp);
