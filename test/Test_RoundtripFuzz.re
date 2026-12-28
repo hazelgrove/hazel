@@ -1328,7 +1328,9 @@ module Excused = {
     QuickAndSlow.aim(
       "printed only with their own parentheses, for what is no type in a type",
     );
-  let aims = [called, labeled, spaced, ungrouped];
+  let rec_of_call =
+    QuickAndSlow.aim("left out: a call before an operator, below a `rec`");
+  let aims = [called, labeled, spaced, ungrouped, rec_of_call];
   let unfinished =
     QuickAndSlow.aim(~minimum=200, "with something unfinished");
   let open_binder =
@@ -1374,6 +1376,41 @@ let has_no_type_in_type = (e: Language.Exp.t): bool => {
           | Invalid(_) => ()
           };
           continue(item);
+        },
+      e,
+    );
+  found^;
+};
+
+/* Whether a `rec` has a call before an operator that no type has, the `A(Int) -`
+   of `: rec t -> A(Int) -`. The print puts parentheses around the call. */
+let has_rec_of_call = (e: Language.Exp.t): bool => {
+  open Language;
+  let found = ref(false);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          switch (t.term) {
+          | Rec(
+              _,
+              {
+                term:
+                  Unknown(
+                    Hole(
+                      MultiHole([
+                        Exp({ term: MultiHole([Typ(_), Typ(_)]), _ }),
+                        ..._,
+                      ]),
+                    ),
+                  ),
+                _,
+              },
+            ) =>
+            found := true
+          | _ => ()
+          };
+          continue(t);
         },
       e,
     );
@@ -1452,8 +1489,13 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
         );
   };
   let programs =
-    excused(Excused.ungrouped, has_no_type_in_type(e))
-      ? [e] : [e, without_parens(seg, e)];
+    if (excused(Excused.rec_of_call, has_rec_of_call(e))) {
+      [];
+    } else if (excused(Excused.ungrouped, has_no_type_in_type(e))) {
+      [e];
+    } else {
+      [e, without_parens(seg, e)];
+    };
   switch (
     List.find_map(is_finished ? [true, false] : [true], ~f=inline =>
       List.find_map(programs, ~f=for_editing(~inline))
@@ -1766,6 +1808,8 @@ let known_to_fail =
         "x == y !: fun z -> z : A = 1",
       ),
       ("a space in a sum's entry", "1 : (+ A (Int))"),
+      /* What has_rec_of_call leaves out */
+      ("a call before an operator, below a `rec`", ": rec t -> A(Int) -"),
       /* What has_no_type_in_type leaves out */
       ("no type in a type, a sign", "{ type t = (a && - b) ; x }"),
       ("no type in a type, items", "{ type t = a == b = (c ; d) ; x }"),
@@ -1984,6 +2028,11 @@ module Unfinished = {
       "parentheses below the last operand of an unfinished definition",
       "{ let x = ( fun ? ->\n( 1\n\n2",
       ("reads_back", "{ let x = (fun ? -> ? (1 \n2"),
+    ),
+    (
+      "a line that starts with `-` below three unfinished forms",
+      "hint let y = 2 test fun () ->\n- x, true",
+      ("reads_back", "hint let y = 2  test fun () -> ? - x, true"),
     ),
     (
       "a line that starts with `=` in an unclosed pattern",

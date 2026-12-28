@@ -1017,14 +1017,6 @@ let can_put_down = z =>
   | _ => z.caret == Outer
   };
 
-let put_down = (z: t): option(t) =>
-  z.caret == Outer
-    ? {
-      let+ target = missing_shards_hd(z);
-      put_down_seg(Left, [Tile(target)], z);
-    }
-    : None;
-
 let delete = (d: Direction.t, z: t): option(t) =>
   z |> select(d) |> Option.map(~f=destroy_selection);
 
