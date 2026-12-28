@@ -341,6 +341,16 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    name: "typed open function",
+    text: n =>
+      "let f = fun x -> ("
+      ++ repeat(n, i => Printf.sprintf("let x = %s in\n", lit(i))),
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: true,
+    probed: false,
+  },
+  {
     name: "typed module",
     text: n =>
       "let change=-5 in\nmodule M = {\n"

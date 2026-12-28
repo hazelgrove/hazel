@@ -113,8 +113,8 @@ type reading = {
    expressions. */
 let surroundings: list(list(string) => reading) = {
   let joined = (sep, f, lines) => String.concat(~sep, List.map(lines, ~f));
-  let lets = lines =>
-    joined("", e => "let x = " ++ e ++ " in\n", lines) ++ "x";
+  let bindings = joined("", e => "let x = " ++ e ++ " in\n");
+  let lets = lines => bindings(lines) ++ "x";
   let members = joined(";\n", e => "let x = " ++ e);
   let calls = joined("", e => "f(" ++ e ++ ");\n");
   let read = (~root=Sort.Exp, ~child_of=?, text, lines) => {
@@ -125,6 +125,7 @@ let surroundings: list(list(string) => reading) = {
   let after = (opening, body) => read(lines => opening ++ body(lines));
   [
     read(lets),
+    after("let f = fun x -> (", bindings),
     read(lines => "module M = {\n" ++ members(lines) ++ "\n} in M.x"),
     read(lines => "let f = fun x -> (\n" ++ lets(lines) ++ ") in f(1)"),
     read(lines =>
@@ -178,7 +179,15 @@ let in_child = ((source, depth)) => {
 };
 
 let gen_line =
-  QCheck.Gen.map(Test_TypingOrder.text_of, Test_TypingOrder.gen_tree(E, 1));
+  QCheck.Gen.(
+    map(
+      Test_TypingOrder.text_of,
+      oneof([
+        Test_TypingOrder.gen_tree(E, 0),
+        Test_TypingOrder.gen_tree(E, 1),
+      ]),
+    )
+  );
 
 /* Many short lines put many cuts in one program without a deep tree. Half of the
    texts have a token changed anywhere, also across a line's end. Shrinks by
@@ -628,7 +637,7 @@ let place_law = {
       triple(make(gen_place), arb_tokens, bool)
       |> set_print((((program, steps, selected), tokens, loading)) =>
            Printf.sprintf(
-             "%S read %d steps into %S, over %d pieces, loading: %b",
+             "%S read %d steps into %S, selecting up to %d pieces at an outer caret, loading: %b",
              tokens_text(tokens),
              steps,
              program,
@@ -668,30 +677,39 @@ let place_law = {
 let visits_to_read = ({ text, root, child_of }) => {
   let zipper_init = Option.map(child_of, ~f=in_child);
   let before = TypingWork.total^;
-  ignore(Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root));
-  TypingWork.total^ - before;
+  let checks = TypingWork.cut_checks^;
+  Haz3lcore.Parser.to_zipper(~zipper_init?, text, ~root)
+  |> Option.value_exn
+  |> ignore;
+  (TypingWork.total^ - before, TypingWork.cut_checks^ - checks);
 };
 
 /* Each further line costs about as much to read as the one before: the last 16
    of 32 lines take less than three times the visits of the 8 before them. Work
    in step with the length takes twice as much there, and quadratic work four
-   times. */
-let grows_in_step = (~eight, ~sixteen, ~thirty_two) =>
-  thirty_two - sixteen < 3 * (sixteen - eight);
-
-let each_line_costs_the_same = (program: int => reading) => {
-  let visits = n => visits_to_read(program(n));
-  let (eight, sixteen, thirty_two) = (visits(8), visits(16), visits(32));
-  grows_in_step(~eight, ~sixteen, ~thirty_two)
+   times. Some surroundings need no further cut checks. */
+let grows_in_step = (name, eight, sixteen, thirty_two) =>
+  thirty_two - sixteen < 3 * (sixteen - eight)
     ? Ok()
     : Error(
         Printf.sprintf(
-          "each_line_costs_the_same fails: %d, %d and %d visits for 8, 16 and 32 lines",
+          "each_line_costs_the_same fails: %d, %d and %d %s for 8, 16 and 32 lines",
           eight,
           sixteen,
           thirty_two,
+          name,
         ),
       );
+
+/* Both total visits and checks of saved cuts grow at most linearly. */
+let each_line_costs_the_same = (program: int => reading) => {
+  open Util.Result.Syntax;
+  let visits = n => visits_to_read(program(n));
+  let (v8, c8) = visits(8);
+  let (v16, c16) = visits(16);
+  let (v32, c32) = visits(32);
+  let* () = grows_in_step("visits", v8, v16, v32);
+  c8 == c16 && c16 == c32 ? Ok() : grows_in_step("cut checks", c8, c16, c32);
 };
 
 let growth_law =
@@ -1149,6 +1167,26 @@ let tests = (
   ]
   @ [
     Alcotest.test_case(
+      "a space splits in from inx and closes over a cut in a module",
+      `Quick,
+      () => {
+        let was = with_caret("typfun T(?) -> ^x * A", 16);
+        Alcotest.(check(bool))(
+          "between ^ and x",
+          true,
+          Poly.(
+            was.caret == Inner(0) && Zipper.caret_token(was) == Some("^x")
+          ),
+        );
+        let text = "{ let y = , let x = 1 in + in + a = ";
+        Alcotest.(check(bool))(
+          "same zipper",
+          true,
+          reads_as_typed(~was, ~zipper_init=was, text, ~root=Exp),
+        );
+      },
+    ),
+    Alcotest.test_case(
       "the missing = of a parent let takes in the cut pattern",
       `Quick,
       () => {
@@ -1318,7 +1356,8 @@ let tests = (
       ~count=300,
       ~min_segment_size=1,
       ~root=Drv(Exp),
-      arb_tokens,
+      /* Give the reader places to cut at the derivation sort. */
+      arb_tokens_with(~often=["|-", "==>", "/\\", "\\/", "+", ","]),
       tokens_text,
     )
   @ law(

@@ -368,14 +368,25 @@ type opener =
 
 type cut = {
   opener,
+  /* A cut after an operator also depends on that operator staying
+     immediately before the cut. */
+  operator: option(Tile.t),
   offset: int,
   piece: Segment.t,
-  /* Whether an `in` after the piece would be that of a definition in a module,
-     which it makes an expression with all that is after its `=`. */
+  /* Whether an `in` could turn a module definition into an expression
+     in this cut or any older one. Popping a cut restores the old answer. */
   in_member: bool,
 };
 
-let inside = (~root, ancestors, l) => {
+let in_member = cuts =>
+  switch (cuts) {
+  | [] => false
+  | [cut, ..._] =>
+    TypingWork.check_cut();
+    cut.in_member;
+  };
+
+let inside = (~root, ancestors, cuts, l) => {
   let (opener, root, prefix, child) =
     switch (Segment.last_unclosed(l)) {
     | Some((before_rev, t, child)) =>
@@ -393,15 +404,17 @@ let inside = (~root, ancestors, l) => {
         l,
       )
     };
-  let cut = (prefix, (piece, rest)) => {
+  let cut = (~operator=?, prefix, (piece, rest)) => {
     let offset = List.length(prefix);
     let in_member =
-      Option.is_some(
-        Segment.take_in(List.rev_append(piece, List.rev(prefix))),
-      );
+      in_member(cuts)
+      || Option.is_some(
+           Segment.take_in(List.rev_append(piece, List.rev(prefix))),
+         );
     (
       {
         opener,
+        operator,
         offset,
         piece,
         in_member,
@@ -424,7 +437,7 @@ let inside = (~root, ancestors, l) => {
         when Tile.is_complete(t) && is_infix_or_prefix(t) =>
       cut_after(t, rest)
       |> Option.filter(~f=saves_work)
-      |> Option.map(~f=cut(prefix @ pre @ [p]))
+      |> Option.map(~f=cut(~operator=t, prefix @ pre @ [p]))
     | (_, [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._] | []) =>
       None
     };
@@ -496,18 +509,21 @@ let put_back = (z, cuts) =>
 
 /* A piece settled at the top takes with it the cuts made in it. */
 let split = (~root, settled, cuts, z) => {
-  let in_piece = (piece, cut) =>
+  let in_piece = (piece, cut) => {
+    TypingWork.check_cut();
     switch (cut.opener) {
     | Parent(None) => cut.offset <= List.length(piece)
     | Parent(Some(_))
     | Sibling(_) => false
     };
+  };
   switch (split_settled(~root, z)) {
   | Some((piece, rest)) when List.for_all(cuts, ~f=in_piece(piece)) =>
     Some(([put_back_left(piece, cuts), ...settled], [], rest))
   | Some(_)
   | None =>
-    let+ (cut, z) = split_left(z, inside(~root, z.relatives.ancestors));
+    let+ (cut, z) =
+      split_left(z, inside(~root, z.relatives.ancestors, cuts));
     (settled, [cut, ...cuts], z);
   };
 };
@@ -515,23 +531,31 @@ let split = (~root, settled, cuts, z) => {
 /* Keys inside a child remold from after its opener. A delimiter can
    keep the same id while gaining a shard, even a missing middle shard
    of a parent (the '=' of a 'let ... in'). */
-let still_open = (z: Zipper.t, cut) =>
-  switch (cut.opener) {
-  | Parent(a) =>
-    Option.equal(
-      (a: Ancestor.t, b: Ancestor.t) =>
-        Util.Id.equal(a.id, b.id) && a.shards == b.shards,
-      a,
-      Ancestors.parent(z.relatives.ancestors),
-    )
-  | Sibling(index, opener) =>
+let still_open = (z: Zipper.t, cut) => {
+  TypingWork.check_cut();
+  let unchanged = (index, opener: Tile.t) =>
     switch (List.nth(fst(z.relatives.siblings), index)) {
     | Some(Tile(t)) =>
       Util.Id.equal(t.id, opener.id) && t.shards == opener.shards
     | Some(Grout(_) | Secondary(_) | Projector(_))
     | None => false
+    };
+  /* Splitting a word can put down an `in` and then a space in one key.
+     The module stays open, but the operator is now inside the definition. */
+  Option.for_all(cut.operator, ~f=unchanged(cut.offset - 1))
+  && (
+    switch (cut.opener) {
+    | Parent(a) =>
+      Option.equal(
+        (a: Ancestor.t, b: Ancestor.t) =>
+          Util.Id.equal(a.id, b.id) && a.shards == b.shards,
+        a,
+        Ancestors.parent(z.relatives.ancestors),
+      )
+    | Sibling(index, opener) => unchanged(index, opener)
     }
-  };
+  );
+};
 
 /* Whether the `)` just typed completed a `^^probe(...)` or a `^^fold(...)`. Its
    invocation is gone then, and the whole program is read again (Settle.trigger):
@@ -582,7 +606,7 @@ let read =
           !loading
           && String.equal(List.last_exn(keys), ")")
           && expanded(~before=z, next)
-          || List.exists(cuts, ~f=cut => cut.in_member)
+          || in_member(cuts)
           && Option.exists(
                Zipper.neighbor_token(Left, next),
                ~f=String.equal("in"),
