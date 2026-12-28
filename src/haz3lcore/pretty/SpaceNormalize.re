@@ -120,9 +120,8 @@ let needs_space =
       next: Token.t,
     )
     : bool =>
-  if (List.mem(tight_after, prev, ~equal=String.equal)
-      || List.mem(tight_before, next, ~equal=String.equal)) {
-    false;
+  if (tight_junction(prev, next)) {
+    !List.mem(self_delim, prev, ~equal=String.equal) && joins(prev, next);
   } else if (spaced(~sort=sort_prev, prev) || spaced(~sort=sort_next, next)) {
     true;
   } else if (Token.is_wordish(prev) && Token.is_wordish(next)) {
