@@ -79,6 +79,7 @@ module Utils = {
         | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
         | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
         | ModuleExp(_) => Some(start_point) // if it is a module binding, then this term is a nominee
+        | Module(_) => Some(start_point)
         | _ => None
         }
       | _ => None
@@ -127,6 +128,9 @@ module Utils = {
               } else {
                 nominee;
               };
+            /* A literal holds the items that build_children puts in the
+               outline. The caret may also be on the braces themselves. */
+            | Module(_) => Some(candidate)
             | ModuleExp(mp, def, body) =>
               let mp_id = MPat.rep_id(mp);
               let def_id = Exp.rep_id(def);
@@ -934,7 +938,7 @@ let build = (zipper: Zipper.t, info_map: Id.Map.t(Info.t)): option(t) => {
     let node_map = build_siblings_and_trim(node_map);
     // Remove the dummy root from the node map
     let node_map = Id.Map.remove(node_map, dummy_root);
-    Some(node_map);
+    Id.Map.is_empty(node_map) ? None : Some(node_map);
   };
 };
 

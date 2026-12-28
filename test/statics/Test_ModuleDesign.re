@@ -487,6 +487,20 @@ let names_for_showing =
       Errors(["y: Expecting type M.T but got inconsistent type Int"]),
     ),
     (
+      "the type of a member bound beside its module",
+      "module Outer = { let (m : { type T = Int }, x : m.T) = ({ type T = Int }, 1) } in let y : String = Outer.x in y",
+      Errors([
+        "Outer.x: Expecting type String but got inconsistent type Outer.m.T",
+      ]),
+    ),
+    (
+      "the type of a member whose sibling was shadowed",
+      "module Outer = { let (m : { type T = Int }, x : m.T) = ({ type T = Int }, 1); let m = { type T = Bool } } in let y : String = Outer.x in y",
+      Errors([
+        "Outer.x: Expecting type String but got inconsistent type Int",
+      ]),
+    ),
+    (
       "the same type in a module that is left",
       "module A = { type T = Int; let x : T = 1 } in\nmodule P = { type T = A.T } in\nlet y = A.x in\nmodule A = { type T = Bool } in\n(y : Bool)",
       Errors(["y: Expecting type Bool but got inconsistent type P.T"]),
@@ -626,6 +640,11 @@ let second_names_shown =
       "out of a case",
       m ++ "let y = (case (M, 1) | (n, _) => n.x end) in\n(y : Bool)",
       Errors(["y: Expecting type Bool but got inconsistent type M.T"]),
+    ),
+    (
+      "a module lifted into a labeled field",
+      "module A = { type T = Bool; let x : T = true } in let z = (let (a=b) = A in b.x) in let y : Int = z in y",
+      Errors(["z: Expecting type Int but got inconsistent type A.T"]),
     ),
     (
       "a part of a tuple",

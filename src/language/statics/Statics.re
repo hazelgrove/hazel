@@ -949,16 +949,19 @@ and uexp_to_info_map_core =
             casts,
           ),
         )
-      | None =>
-        switch (
-          at_unknown(ctx, ~ana, with_casts(program_term, casts), elab_syn_ty)
-        ) {
-        | Some((ty, casted)) => (
-            ty,
-            add_cast(_ => casted, program_term, casts),
-          )
-        | None => (elab_syn_ty, casts)
-        }
+      | None => (elab_syn_ty, casts)
+      };
+    /* Even a constructor refined by ana can say more than ana about
+       modules in its result. */
+    let (elab_syn_ty, casts) =
+      switch (
+        at_unknown(ctx, ~ana, with_casts(program_term, casts), elab_syn_ty)
+      ) {
+      | Some((ty, casted)) => (
+          ty,
+          add_cast(_ => casted, program_term, casts),
+        )
+      | None => (elab_syn_ty, casts)
       };
     let elab_term = with_casts(program_term, casts);
     let self_id = Exp.rep_id(user_term);
@@ -4352,7 +4355,9 @@ and uexp_to_info_map_core =
                  member(
                    ~label,
                    entry,
-                   export(~siblings, b.ctx_scope, entry.typ),
+                   /* A later part of one pattern can use an earlier module
+                      of that same pattern, just as a later item can. */
+                   export(~siblings=with_these, b.ctx_scope, entry.typ),
                  )
                )
           );
@@ -4970,7 +4975,6 @@ and upat_to_info_map =
         ~ctx=ctx,
         ~co_ctx=co_ctx,
         ~ana=ana,
-        ~ancestors=ancestors_inclusive,
         /* The type this pattern's rule gives it, built from its
            children's settled types (their ty). */
         ~rule_ty: Typ.t,

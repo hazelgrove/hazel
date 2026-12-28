@@ -650,6 +650,18 @@ let log_projector = (pr: Base.projector): unit => {
 let to_variant_secondary =
     (sec: IdTagged.IdTag.secondary_runs): ConstructorMap.secondary_runs => sec;
 
+/* A constructor's payload whose `)` is still to be typed carries the parens'
+   mask, so that the application prints without one: a variant has no place for
+   it. */
+let closed_later =
+    (payload: Typ.t, incomplete: IdTagged.IdTag.incomplete_tiles): Typ.t => {
+  ...payload,
+  annotation: {
+    ...payload.annotation,
+    incomplete: payload.annotation.incomplete @ incomplete,
+  },
+};
+
 let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   fun
   | { term: Var(ctr), annotation: { ids, secondary, _ } } =>
@@ -670,7 +682,8 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
           },
           u,
         ),
-      annotation: { ids: ids_ap, secondary: (_, outer_after), _ },
+      annotation:
+        { ids: ids_ap, secondary: (_, outer_after), incomplete, _ },
     } => {
       /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
          a tuple payload, not a type-level multi-argument application. The
@@ -719,7 +732,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
           ids: ids_ctr @ ids_ap,
           secondary: (inner_before, outer_after),
         },
-        Some(payload),
+        Some(closed_later(payload, incomplete)),
       );
     }
   /* Constructor applications in sum type definitions are implemented as having type sort;
@@ -737,7 +750,10 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
                 annotation:
                   { ids: ids_ctr, secondary: (inner_before, _), _ },
               }),
-              Typ({ term: Parens(u), annotation: parens }),
+              Typ({
+                term: Parens(u),
+                annotation: { incomplete, _ } as parens,
+              }),
             ]),
           ),
         ),
@@ -754,7 +770,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         ids: ids_ctr @ [ap_id],
         secondary: (inner_before, outer_after),
       },
-      Some(u),
+      Some(closed_later(u, incomplete)),
     )
   /* Only a name or its application declares a constructor. Keep any
      other entry intact for the diagnostic and for printing. */
@@ -2152,11 +2168,6 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
-    /* An unfinished module can be the body of a stray type binder.
-       Preserve the form with its braces, just as for other expressions
-       hosted by a type hole. The outer hole owns its whitespace. */
-    | ([(_, (F(Compound(ModBody)), [Mod(_)]))], []) =>
-      ret(Typ.hole([Exp(hosted(~keep_whitespace=false, exp(tm)))]))
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
       switch (body.term) {
       | MultiHole(_) =>
@@ -2169,6 +2180,18 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | Invalid(_)
       | EmptyHole => ret(Sig(Open([body])))
       }
+    | ([(_id, (F(Compound(ModBody)), [Mod(body)]))], []) =>
+      /* A module's braces where a type goes (`type t = Int ; rec {`): each item
+         is one of the signature, as a hole, as exp_term has it for a
+         signature's braces where an expression goes. */
+      let (items, ids) = split_items(flatten_mod, body);
+      adopted_ids := ids @ adopted_ids^;
+      (
+        Sig(
+          Open(List.map(items, ~f=m => cross_sort_hole(Sig.hole, Mod(m)))),
+        ),
+        ids,
+      );
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
        * table-driven via BaseAtom (see Language.BaseAtom.table) */
@@ -2208,11 +2231,10 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     switch (tiles) {
     /* `T(a)` / `T(a, b)`: type-level application. In a sum,
        `parse_sum_term` reads a constructor-headed application back as
-       a variant with a payload. */
-    | ([(id, (F(Compound(Parens | Ap)), [Typ(arg)]))], [])
-        when
-          List.is_empty(get_incomplete([id]))
-          && Option.is_some(Any.is_typ(l)) =>
+       a variant with a payload. One whose `)` is still to be typed is the
+       application that it will be, as in an expression. */
+    | ([(_id, (F(Compound(Parens | Ap)), [Typ(arg)]))], [])
+        when Option.is_some(Any.is_typ(l)) =>
       switch (l) {
       | Typ(t) => ret(TypParamAp(t, typ_param_args(arg)))
       /* The guard admits only a type as the callee, so anything else is not a
@@ -2220,10 +2242,9 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     | ([(id, (F(Compound(Parens | Ap)), [kid]))], []) =>
-      /* An application still to be closed, or one of or to a stranded
-         term. Keep the parens tile as a juxtaposed kid so it reprints (hole()
-         would drop it, and `A(y)` would print as `A y`). parse_sum_term reads
-         an unclosed `A(Int` in a sum from this shape. */
+      /* An application of or to a stranded term. Keep the parens tile as a
+         juxtaposed kid so it reprints (hole() would drop it, and `A(y)` would
+         print as `A y`). */
       let t = typ_kid(l);
       let arg = typ_kid(kid);
       ret(
