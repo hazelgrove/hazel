@@ -556,7 +556,7 @@ let rec render = (~note, ~wrap, rs, top, ty: ty): (K.ty, K.ty) => {
         Record([(l, a), (r, b)]),
         Extend(Record([(l, x)]), Record([(r, y)])),
       );
-    | Tuple([(_, a), (_, b)]) =>
+    | Tuple([(NoLabel, a), (NoLabel, b)]) =>
       let (a, x) = sub(a);
       let (b, y) = sub(b);
       (Tuple(a, b), Tuple(x, y));
