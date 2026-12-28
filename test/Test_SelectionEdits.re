@@ -7,14 +7,14 @@ open Haz3lcore;
    - only backspace right after a projector takes it away.
 
    Known faults that this leaves out:
-   - Deleting the middle of `end`, `then` or `else` leaves the caret in a token
-     that is gone: no program here has `case` or `if`.
    - Backspace by word inside the token after a projector takes the projector:
      see keeps_projector. */
 
 let programs = [|
   "let abx = 1 in 22 + abx",
   "1 + 23 + 4",
+  "case x end",
+  "if x then y else z",
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
@@ -333,6 +333,41 @@ let format_word = () =>
     },
   );
 
+/* Both deletion keys leave the caret between the surviving letters. */
+let delete_in_keyword = () =>
+  List.iter(
+    [
+      ("case x e¦nd", "ed"),
+      ("if x t¦hen y else z", "ten"),
+      ("if x then y e¦lse z", "ese"),
+    ],
+    ~f=((src, rest)) => {
+      let z = Test_Editing.parse_with_caret(src);
+      let z =
+        Test_Editing.perform(z, [Select(Resize(Local(Right, ByChar)))]);
+      Alcotest.(check(bool, src, true, !Selection.is_empty(z.selection)));
+      List.iter(
+        [
+          Action.Destruct(Local(Left, ByChar)),
+          Destruct(Local(Right, ByChar)),
+        ],
+        ~f=action => {
+          let after = Test_Editing.perform(z, [action]);
+          let name = src ++ " " ++ Action.show(action);
+          Alcotest.(
+            check(
+              option(string),
+              name,
+              Some(rest),
+              Zipper.caret_token(after),
+            )
+          );
+          Alcotest.(check(option(int), name, Some(0), inner_caret(after)));
+        },
+      );
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -362,6 +397,14 @@ let tests = (
       `Quick,
       extend_inside_comment,
     ),
-    ...law @ select_all_law,
+    ...law
+       @ select_all_law
+       @ [
+         Alcotest.test_case(
+           "delete a selected letter of a keyword",
+           `Quick,
+           delete_in_keyword,
+         ),
+       ],
   ],
 );
