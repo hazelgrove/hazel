@@ -323,14 +323,14 @@ let close_empty_pairs = (z: Zipper.t): Zipper.t =>
     z,
   );
 
-let go =
+let settle =
     (
+      ~is_step: bool,
       ~was: Zipper.t,
       ~settled: Segment.t=[],
       ~d: Direction.t=Right,
       ~merge_tokens=true,
       ~deleted=false,
-      ~reassociate: Zipper.t => Zipper.t=Fn.id,
       z: Zipper.t,
       ~root: Sort.t,
     )
@@ -359,6 +359,8 @@ let go =
       );
     let deleted = deleted || !List.is_empty(selected_code(was));
     let was = program(was);
+    let reassociate = z =>
+      is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, z);
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
     | [] =>
@@ -373,13 +375,8 @@ let go =
              ~settled,
              ~d,
              ~root,
-           );
-      let reassociated = reassociate(z);
-      let z =
-        phys_equal(reassociated, z)
-          ? z
-          : close_empty_pairs(reassociated)
-            |> Zipper.settle(~was=Zipper.zip(reassociated), ~root, ~d=Right);
+           )
+        |> reassociate;
       {
         ...z,
         selection,
@@ -387,12 +384,16 @@ let go =
     };
   };
 
+let go = settle(~is_step=false);
+let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
+
 let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
     let expanded = Triggers.insert(~loading, ~ci, z);
-    let after = go(~was=z, expanded, ~root);
+    let after =
+      loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
     /* If removing the parentheses gives the root to an outer form
        (fun x ^^probe(-> 2)), leave the invocation visible. */
     switch (expanded.refractors.manuals) {
@@ -414,11 +415,19 @@ let type_text =
       z: Zipper.t,
       ~root,
     )
-    : option(Zipper.t) =>
-  OptUtil.fold_left_opt(
-    (z, c) =>
-      Insert.go(~auto_indent, ~apart, c, z, ~root)
-      |> Option.map(~f=z' => trigger(~loading, go(~was=z, z', ~root), ~root)),
-    cs,
-    Option.value_map(was, ~default=z, ~f=was => go(~was, z, ~root)),
-  );
+    : option(Zipper.t) => {
+  let typed =
+    OptUtil.fold_left_opt(
+      (z, c) =>
+        Insert.go(~auto_indent, ~apart, c, z, ~root)
+        |> Option.map(~f=z' =>
+             trigger(~loading, step(~was=z, z', ~root), ~root)
+           ),
+      cs,
+      Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),
+    );
+  switch (was) {
+  | None => typed
+  | Some(was) => Option.map(typed, ~f=z => go(~was, z, ~root))
+  };
+};

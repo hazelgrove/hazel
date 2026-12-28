@@ -90,8 +90,9 @@ when you need to filter tests by group or number:
 ### 3. Running in Parallel
 
 The full and quick suites are split between Node.js processes, each running
-every Nth test case. Only a summary and the logs of failing shards are printed;
-each run keeps all its logs in a directory under `_build/haz3ltest-shards/`.
+every Nth test case. Only a summary, the logs of failing shards and the names of
+all failed tests are printed; each run keeps all its logs in a directory under
+`_build/haz3ltest-shards/`.
 Alcotest numbers the cases of each shard separately, so to rerun a failure use
 the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
 `QCHECK_LONG`, `QCHECK_LONG_FACTOR` and `QCHECK_COUNT` in effect. With
@@ -239,6 +240,11 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   excuses one such group; the rest of the program is still compared, and the full
   run prints how often each exception was used. An example of each, in
   `misreadings`, fails when the exception stops applying: strike it then.
+- `Test_TypingJudge.re` edits random programs in several steps (also cuts, wraps,
+  replaced selections and undo) and compares each finished text with what Menhir
+  reads. It also checks ids, values, and that accepting what completion offers
+  leaves the program that ran. `wrong_offers` and the examples beside it name the
+  faults it still lets by: strike one when its example fails.
 - A walk that loses text in `Test_RoundtripFuzz.re` must be one of its
   `known_losses`, which have examples too.
 - Full tests use one fixed seed. `extended-tests.yml` runs the suite every night

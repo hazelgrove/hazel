@@ -91,43 +91,25 @@ let check_elaboration_preserves_type =
   };
 };
 
-/* Known exception: a label written twice, an error, whose second entry loses it
-   and moves only when the types are compared. The two then stand in another
-   order: in `label_twice` it is `(Bool, ?, Int, ?)` and `(Int, Bool, ?, ?)`. */
-let writes_label_twice = (exp: Language.Exp.t): bool =>
-  Id.Map.exists(statics(exp), ~f=info =>
-    List.exists(Info.marks_of(info), ~f=(mark: Mark.t) =>
-      switch (mark) {
-      | DuplicateLabel(_) => true
-      /* the one mark that says so */
-      | _ => false
-      }
-    )
-  );
-let label_twice = "fix (y=false, y=_, 0, ?) -> ()";
-
 let elaboration_law = (~quick, ~count, name, programs) => {
-  let twice = QuickAndSlow.aim("excused, as a label is written twice");
   let left_out = QuickAndSlow.aim("compared with a quantifier left out");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[left_out, twice],
+    ~aims=[left_out],
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
-      switch (check_elaboration_preserves_type(exp)) {
-      | exception _ when writes_label_twice(exp) => QuickAndSlow.reach(twice)
-      | true =>
-        let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
-        if (Test_ImplicitQuantificationLaws.inserts(elab)) {
-          QuickAndSlow.reach(left_out);
-        };
-      | false =>
-        Alcotest.fail(
-          "missing root information for the program or its elaboration",
-        )
-      };
+      check_elaboration_preserves_type(exp)
+        ? {
+          let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+          if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+            QuickAndSlow.reach(left_out);
+          };
+        }
+        : Alcotest.fail(
+            "missing root information for the program or its elaboration",
+          );
       true;
     },
   );
@@ -564,21 +546,14 @@ f|},
     ),
     /* Fails once the exception is not needed. */
     Alcotest.test_case(
-      "Known exception: an elaboration with a label written twice",
-      `Quick,
-      () => {
-        let exp = parse_exp(label_twice);
-        let holds =
-          switch (check_elaboration_preserves_type(exp)) {
-          | exception _ => false
-          | holds => holds
-          };
-        Alcotest.(check(pair(bool, bool)))(
-          label_twice,
-          (true, false),
-          (writes_label_twice(exp), holds),
-        );
-      },
+      "Elaboration preserves type: a label written twice", `Quick, () =>
+      Alcotest.(check(bool))(
+        "holds",
+        true,
+        check_elaboration_preserves_type(
+          parse_exp("fix (y=false, y=_, 0, ?) -> ()"),
+        ),
+      )
     ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
