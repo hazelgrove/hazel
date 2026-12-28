@@ -1711,6 +1711,9 @@ let kept_promises =
       "{ type t = ( SInt * ( + A( poly u -> () )",
       "type : ( ) = in",
       "f @< rec (t -> poly t -> a >",
+      "type T = + A((Int)",
+      "{ type T = + A((Int)",
+      "f @< Int ( + A( ( + A( ? ) + a )",
       /* A `+` would end the type. */
       ": u t(A+a)",
       ": u t(()+)",

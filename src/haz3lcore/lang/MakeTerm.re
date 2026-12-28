@@ -539,10 +539,10 @@ let take_lexeme = (): option(string) => {
  * surface lexeme). Callers take_lexeme() BEFORE calling, never inside:
  * exp's Drv-reparse branch relies on the top-of-exp take to discard a
  * lexeme set by a discarded unknown-op parse. */
-let return = (wrap, ~lexeme=None, ids, term) => {
+let return = (wrap, ~lexeme=None, ids, ~mask_ids=ids, term) => {
   let tm =
     IdTagged.mk(
-      ~incomplete=get_incomplete(ids),
+      ~incomplete=get_incomplete(mask_ids),
       ~lexeme,
       ids,
       get_secondary(ids),
@@ -737,10 +737,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
                 annotation:
                   { ids: ids_ctr, secondary: (inner_before, _), _ },
               }),
-              Typ({
-                term: Parens(u),
-                annotation: { incomplete, _ } as parens,
-              }),
+              Typ({ term: Parens(u), annotation: parens }),
             ]),
           ),
         ),
@@ -750,22 +747,14 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
          belong to the right operand and the operator must survive. */
       when IdTagged.IdTag.is_hole_parens(parens) =>
     /* For constructor applications, use the inner before (constructor's leading space)
-       and outer after (trailing space on the whole application) for round-tripping.
-       An argument whose `)` is still to be typed carries the parens' mask, so
-       the application prints without one. */
+       and outer after (trailing space on the whole application) for round-tripping. */
     Variant(
       TyVar.written(ctr),
       {
         ids: ids_ctr @ [ap_id],
         secondary: (inner_before, outer_after),
       },
-      Some({
-        ...u,
-        annotation: {
-          ...u.annotation,
-          incomplete: u.annotation.incomplete @ incomplete,
-        },
-      }),
+      Some(u),
     )
   /* Only a name or its application declares a constructor. Keep any
      other entry intact for the diagnostic and for printing. */
@@ -2074,7 +2063,22 @@ and typ = unsorted => {
   let (term, inner_ids) = typ_term(unsorted);
   let lexeme = take_lexeme();
   let ids = ids(unsorted) @ inner_ids;
-  let t = return(ty => Typ(ty), ~lexeme, ids, term);
+  /* The delimiters of a constructor application belong to the sum.
+     Its entry has ids but no place to keep masks. Putting them on the
+     payload instead would lose the missing `)` of `+ A((Int)` when
+     removing the inner grouping. */
+  let mask_ids =
+    switch (term) {
+    | Sum(entries) when !Id.Map.is_empty(shard_masks^) =>
+      List.fold(entries, ~init=ids, ~f=(ids, entry) =>
+        switch (entry) {
+        | Variant(_, ann, _) => ann.ids @ ids
+        | BadEntry(_) => ids
+        }
+      )
+    | _ => ids
+    };
+  let t = return(ty => Typ(ty), ~lexeme, ids, ~mask_ids, term);
   switch (term) {
   | Prod(entries) => own_eq_tiles(entries, Typ(t))
   | _ => ()
