@@ -101,6 +101,101 @@ let flat_list = () => {
   };
 };
 
+/* Each comparison must reach the final literal without using the stack
+   once per definition. The two chains share neither syntax nor ids. */
+let compare_last = (~erased, name, wrap) => {
+  let chain = last => Fn.apply_n_times(~n=1000, wrap, F.Exp.int(last));
+  let original = chain(0);
+  let copy = chain(0);
+  let changed = chain(1);
+  let check_last = (how, same) => {
+    check(bool, name ++ how ++ " equal", true, same(original, copy));
+    check(bool, name ++ how ++ " changed", false, same(original, changed));
+  };
+  check_last(" syntax", Equality.syntactic.exp);
+  check_last(" meaning", Equality.semantic.exp);
+  let erase =
+    Equality.equality({
+      ...Equality.semantic_settings,
+      ignore_dynamic_errors: true,
+      ignore_ascriptions: true,
+    });
+  check_last(" ignoring wrappers", erase.exp);
+  let bare = F.Exp.int(0);
+  check(
+    bool,
+    name ++ " syntax keeps the form",
+    false,
+    Equality.syntactic.exp(original, bare),
+  );
+  check(bool, name ++ " on the left", erased, erase.exp(original, bare));
+  check(bool, name ++ " on the right", erased, erase.exp(bare, original));
+};
+
+/* All forms that bind or sequence what follows, including erased filters. */
+let comparisons = {
+  let through = (~erased, (name, wrap)) =>
+    test_case("compare through 1,000 " ++ name ++ " forms", `Quick, () =>
+      compare_last(~erased, name, wrap)
+    );
+  F.(
+    List.map(
+      ~f=through(~erased=false),
+      [
+        ("let", body => Exp.let_(Pat.var("x"), Exp.int(1), body)),
+        (
+          "theorem",
+          body => Exp.theorem(Pat.var("t"), Exp.bool(true), body),
+        ),
+        ("type", body => Exp.ty_alias(TPat.var("A"), Typ.int(), body)),
+        ("use", body => Exp.use(Typ.int(), body)),
+        (
+          "module",
+          body => Exp.module_exp(MPat.var("M"), Exp.module_([]), body),
+        ),
+        ("semicolon", body => Exp.seq(Exp.int(1), body)),
+      ],
+    )
+    @ List.map(
+        ~f=through(~erased=true),
+        [
+          (
+            "filter",
+            body =>
+              Exp.filter(
+                Filter({
+                  pat: Exp.int(3),
+                  act: (Eval, All),
+                }),
+                body,
+              ),
+          ),
+          (
+            "residue",
+            body => Exp.filter(StepperFilter.residue(0, (Step, One)), body),
+          ),
+          ("parentheses", body => Exp.parens(body)),
+          (
+            "fold",
+            body =>
+              Exp.projector(
+                {
+                  kind: Fold,
+                  model: "",
+                },
+                body,
+              ),
+          ),
+          ("ascription", body => Exp.asc(body, Typ.int())),
+          (
+            "dynamic error",
+            body => Exp.dynamic_error_hole(body, DivideByZero),
+          ),
+        ],
+      )
+  );
+};
+
 let tests = (
   "Small stack",
   [
@@ -110,5 +205,6 @@ let tests = (
       reuse,
     ),
     test_case("A list of 4,000 numbers is pasted", `Quick, flat_list),
-  ],
+  ]
+  @ comparisons,
 );
