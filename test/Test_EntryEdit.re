@@ -962,6 +962,26 @@ let comment_position = () => {
   check(string, "trailing comment position", text(seg), text(returned));
 };
 
+/* A space at the end of a line must survive when the line below
+   moves out of the block. */
+let trailing_space = () => {
+  let seg =
+    Test_CompletionLaw.typed(
+      ~root=Exp,
+      "module M = {\n  let a = 1; \n  let b = 2;\n  let c = 3\n} in\n0",
+    );
+  let (m, b, c) = (id(seg, 0), id(seg, 2), id(seg, 3));
+  let out = edit(seg, [b], Move(After(m))).program;
+  check(
+    string,
+    "untouched line",
+    "  let a = 1; ",
+    List.nth_exn(String.split_lines(text(out)), 1),
+  );
+  let returned = edit(out, [b], Move(Before(c))).program;
+  check(string, "return between siblings", text(seg), text(returned));
+};
+
 let tests = (
   "EntryEdit",
   [
@@ -977,6 +997,7 @@ let tests = (
   @ laws(Exp)
   @ laws(Mod)
   @ [
+    test_case("space after the preceding semicolon", `Quick, trailing_space),
     test_case("bare rule", `Quick, bare_rule),
     test_case(
       "copy and delete keep a written empty gap",

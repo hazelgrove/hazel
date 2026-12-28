@@ -160,6 +160,10 @@ let block = (lv: S.level, finish) => {
         let end_ = Option.is_some(sp.sep) ? b : trim(b);
         let stop = Option.value_map(sp.sep, ~default=end_, ~f=i => i + 1);
         let (next, last) = sp.attached;
+        /* Horizontal space belongs to a gap on one line. Before a
+           line break it belongs to the preceding line. */
+        let eol = skip(Piece.is_space, last, n);
+        let last = eol < n && Piece.is_linebreak(arr[eol]) ? eol : last;
         /* The missing operator can follow the next line's indent.
            The separator belongs to this slot, the indent to the next. */
         let gap = indent^ @ slice(lv, start^, next);
