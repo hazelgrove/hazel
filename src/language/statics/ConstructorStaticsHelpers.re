@@ -10,46 +10,8 @@ let syn_marks_match =
   | Some(ty) => (ty, [])
   };
 
-let ctr_ana_typ =
-    (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
-  Util.OptUtil.Syntax.(
-    /* Normalize the head so an alias for an arrow (or a parenthesized
-       arrow) is recognized as one. */
-    switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty_ana))) {
-    | Arrow(_, ty_out) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
-      let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      let+ ty_in = ty_entry;
-      Arrow(ty_in, ty_out) |> Typ.temp;
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Sum(_)
-    | Prod(_)
-    | Deferral
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Sig(_) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
-      let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      switch (ty_entry) {
-      | None => ty_ana
-      | Some(ty_in) => Arrow(ty_in, ty_ana) |> Typ.temp
-      };
-    }
-  );
-};
+let ctr_ana_typ = (ctx, ana, ctr) =>
+  snd(MatchedTyp.constructor(ctx, ctr, ana));
 
 /* The constructor entry named [name] that the expected type [ana]
    selects. When [ana] denotes a sum that declares [name], return only

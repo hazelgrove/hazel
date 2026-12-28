@@ -1991,6 +1991,23 @@ let xs : List(Int) = Cons((1, Nil)) in xs
       },
     ),
     test_case(
+      "A constructor sees the result of an arrow through recursion",
+      `Quick,
+      () => {
+        let accepts = src =>
+          check(int, src, 0, List.length(static_errors(src)));
+        accepts("let f : rec R -> R -> (+ Wrap(R)) = Wrap in 1");
+        accepts(
+          "type Box(t) = + Wrap(t) in type X = + Wrap(Bool) in let f : rec R -> Int -> Box(Int) = Wrap in 1",
+        );
+        accepts(
+          "type A = (f=rec R -> R -> (+ Wrap(R)), rest=[A]) in let f : A.f = Wrap in 1",
+        );
+        let loop = "type Box(t) = + Wrap(t) in let f : rec R -> Int -> R = Wrap in 1";
+        check(int, loop, 1, List.length(static_errors(loop)));
+      },
+    ),
+    test_case(
       "a recursive type's nested constructors get its arguments",
       `Quick,
       () => {
