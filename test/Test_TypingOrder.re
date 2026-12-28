@@ -1101,7 +1101,15 @@ let steps_from = (z, text, edit): list((string, Zipper.t)) => {
             let plain = Zipper.unselect_and_zip(perform(target, Paste(s)));
             Option.iter(difference(print(plain), plain, pasted), ~f=why =>
               failwith(
-                "pasting a copy differs from pasting its text: " ++ why,
+                Printf.sprintf(
+                  "copy %S from [%d, %d) to %d in %S differs from pasting its text: %s",
+                  s,
+                  from,
+                  until,
+                  i,
+                  text,
+                  why,
+                ),
               )
             );
           };
@@ -5022,6 +5030,55 @@ let tests = [
   (
     "Typing Order: Edits",
     [
+      /* Inserting the first rec leaves an unfinished one in its binder.
+         Pasting the arrow can temporarily end the enclosing type at `-`. */
+      Alcotest.test_case(
+        "a copied operator has the same effect on an unfinished type as its text",
+        `Quick,
+        () =>
+        List.iter(
+          [(":", ""), ("1 : ", ""), ("let x : ", " = 1 in x")],
+          ~f=((before, after)) => {
+            let i = String.length(before);
+            let z =
+              enter(Typed, Zipper.init(), before ++ "(-> rec)" ++ after)
+              |> move_to(i + 3)
+              |> enter(Typed, _, "rec");
+            let text = print(Zipper.unselect_and_zip(z));
+            let (_, pasted) =
+              List.last_exn(steps_from(z, text, Copied(i + 1, i + 3, i)));
+            Alcotest.(check(string))(
+              "pasted",
+              before ++ "->(->rec rec)" ++ after,
+              print(Zipper.unselect_and_zip(pasted)),
+            );
+          },
+        )
+      ),
+      Alcotest.test_case(
+        "a copy with different leading spaces cannot replace the pasted text",
+        `Quick,
+        () => {
+          let cache = Parser.segment_cache^;
+          Exn.protect(
+            ~finally=() => Parser.segment_cache := cache,
+            ~f=
+              () => {
+                let before = enter(Typed, Zipper.init(), "x");
+                Parser.set_segment_cache(
+                  Parser.to_segment("y", ~root=Exp),
+                  "y",
+                );
+                let pasted = perform(before, Paste(" y"));
+                Alcotest.(check(string))(
+                  "space at the boundary",
+                  "x y",
+                  print(Zipper.unselect_and_zip(pasted)),
+                );
+              },
+          );
+        },
+      ),
       Alcotest.test_case(
         "parentheses added around a prefix operand keep its sort",
         `Quick,
