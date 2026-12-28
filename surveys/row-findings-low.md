@@ -1,5 +1,7 @@
 # Printing and reading findings
 
+Of 34 findings, 31 are repaired, two still hold on dev and one coverage measurement is superseded. I found no surviving regression introduced by these PRs.
+
 I checked the fetched PR heads by reading the rules and assertions. Test references describe coverage by inspection. I did not run suites, plant faults or measure timings. Each section names its head and immediate base. The dev reference is `1914ec3d7c`.
 
 ## Holds, older
@@ -9,7 +11,7 @@ I checked the fetched PR heads by reading the rules and assertions. Test referen
 | 2896/F7 | Structural PreserveExact loses the interior comment in `type T = + A #hi# (Int) in 1` on A6.3 `25ebc2ab93`, A6.2 `80cc566527` and dev. All three emit the variant as `A(Int)`. | MakeTerm.parse_sum_term retains only inner_before and outer_after. ConstructorMap.variant_ann has one pair of runs. Track a separate shared representation change to carry the interior run through parsing, traversals, serialization and printing. |
 | 2900/F6 | On A6.7 `d52fe7b353`, A6.6 `79a8ad224f` and dev, editable printing retains the numeric spellings in `-1.0e3` and `-1_000`. Menhir rejects both, including their unsigned forms. | Token.re accepts exponents and integer underscores. Lexer.mll uses digits for ints and digits with a dot for floats. Align the two numeric rules separately from minus spacing and test signed and unsigned pairs. This is a lexer change with cross-parser tests. |
 
-## Superseded measurement
+## No longer asked for this patch
 
 | Finding | Why the old figure no longer applies |
 |---|---|
@@ -23,7 +25,7 @@ I checked the fetched PR heads by reading the rules and assertions. Test referen
 |---|---|---|
 | 2884/F35 | Both label converters in Conversion.re recurse on any singleton tuple entry, including constructors and base types. | Test_Menhir.singleton_entry compares bare and wrapped fields in Dot and ProdProjection. |
 | 2884/F36 | Conversion.param_slot recurses through TupleType before deciding whether `_` is deferred. | The same property compares a sole argument and the second argument after Int. |
-| 2884/F40 | PersistentZipper.fast_load checks Segment.keeps_holes after remolding. Losing the operator hole forces MarkerParse fallback. | Test_ParserAgreement’s ambiguous tile table includes `^o^ ⧖ (x)`, unit and chain cases. It checks agreement or fallback, not diagnostic counts. |
+| 2884/F40 | PersistentZipper.fast_load checks Segment.keeps_holes after remolding. Losing the operator hole forces MarkerParse fallback. | Test_ParserAgreement’s ambiguous tile table includes `^o^ ⧖ (x)`, unit and chain cases. It checks agreement or fallback. It does not count diagnostics. |
 | 2884/F41 | Both tilde productions use typ_no_hole, which admits sums. | Test_Menhir’s “A tilde takes a sum in expressions and patterns” checks `A~A + B` and `A~ + A` in both positions. |
 | 2884/F45 | Test_ParserAgreement.outcome checks loads_the_program and loads_the_text independently of weaving on every successful fast load. Neither has an exception. | The ambiguous tile table includes `¿(x)`. Agreement before loading cannot excuse a changed program. |
 | 2884/F46 | outcome separates Loads, NotLanded and GivesUp. Only successful loads count toward the minimum. | The agree table requires Loads and the random texts law sets a minimum of 7,000 fast loads in 20,000 full cases. The found table permits fallback. |
@@ -82,3 +84,17 @@ The two list findings depend on line boundaries. Here `\n` denotes a newline. Or
 | Finding | What changed | Evidence |
 |---|---|---|
 | 2900/F7 | PrettySegment uses joins_dot both when spacing a projection and when tightening applications (`f86c732f1b`). | Test_PrettyPrint’s “A projection dot stays separate from the digits” checks term equality and two stable passes from `- 1 .x` to `-1 .x`. |
+
+### #2901 · A6.8 `4167bbc65c` on A6.7 `d52fe7b353`
+
+| Finding | What changed | Evidence |
+|---|---|---|
+| 2901/F14 | AST.gen_exp_full uses only the general generator below fuel 2 and admits the deeper sum alternative from fuel 4 (`59d9cc927a`). | Test_Grammar.check_exp_fuel checks operand depth for 500 draws each at fuel 0 through 3, size 0, seed 42. |
+| 2901/F15 | TypToSegment.ids_sufficient inspects each Sum variant directly. It rejects an empty ID list and a payload with only one ID (`52174ef15b`). | Test_TypToSegment.qcheck_prepared_ids_are_sufficient calls the strengthened predicate. |
+
+### #2902 · A6b `0473d77b7e` on A6.8 `4167bbc65c`
+
+| Finding | What changed | Evidence |
+|---|---|---|
+| 2902/F18 | Conversion.unmarked combines indications across stripped error wrappers. ModItemExp passes the result to the replacement hole or invalid item (`94ce4913e3`). | Test_Menhir.check_mark compares the marked ID to the module item's own ID for `{ {{{?}}} }`, `{ {{{^w^}}} }` and nested wrappers. |
+| 2902/F19 | deferral_annotation uses the same combined indication and in_ap passes it to Deferral(InAp) (`94ce4913e3`). | The same test checks the deferred argument’s own ID for plain and labeled underscores inside DivideByZero wrappers. |
