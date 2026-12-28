@@ -863,11 +863,11 @@ let tests = (
         has_static_error(info_map);
       },
     ),
-    /* The annotation is left out when the program runs, so nothing stops a value
-       that is not of its type. Repaired by the new modules. */
-    Test_Evaluator_Prelude.known_fault(
-      "a member's annotation beside a value of unknown type", () =>
-      String.equal(
+    Alcotest.test_case(
+      "a member's annotation beside a value of unknown type", `Quick, () =>
+      Alcotest.check(
+        Alcotest.string,
+        "member cast stays at run time",
         {|"s":Int + 1|},
         Types.text(
           Test_Evaluator_Prelude.parse_and_evaluate(
