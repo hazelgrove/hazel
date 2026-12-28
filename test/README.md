@@ -59,6 +59,14 @@ The specialized generators keep inputs or relationships that these laws need.
     make test-perf
     ```
 
+The quick and full runs also include `dune build @test/test-long-programs`.
+It runs the page and evaluator in separate Node processes with 984 KiB and
+500 KiB stacks. These match the frame counts measured in Chromium 158 for
+[#3563](https://github.com/hazelgrove/hazel/pull/3563). The usual test runner
+uses 8192 KiB, which can hide a stack overflow in a demo. The page checks,
+prints, lays out and edits a chain of 3,000 definitions and sends the
+elaborated program and its static information to the worker for evaluation.
+
 ### 2. Using the run_tests Script
 
 The `run_tests` script builds with dune and then invokes the test runner,
