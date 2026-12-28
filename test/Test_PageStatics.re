@@ -15,6 +15,12 @@ let current = (revision, answer) =>
   | _ => QCheck.Test.fail_report("missing or wrong revision")
   };
 
+/* F2 keeps exactly one name more than highlighting, the one indicated. */
+let same_names = (ids, peers) =>
+  !List.contains_dup(peers, ~compare=Id.compare)
+  && List.for_all(peers, ~f=Id.Set.mem(ids))
+  && List.length(Id.Set.to_list(ids)) == List.length(peers) + 1;
+
 /* Compare answers with the checker and check the group of names from
    every member. Include ids that are neither binders nor uses. */
 let agreement = (~root, z) => {
@@ -79,8 +85,8 @@ let agreement = (~root, z) => {
         ~f=site => {
           let ids = current(s.revision, Q.occurrences(source, site));
           require(
-            "rename includes the binder and every highlight",
-            Id.Set.mem(ids, site) && List.for_all(peers, ~f=Id.Set.mem(ids)),
+            "rename includes the binder and exactly one more name than highlighting",
+            Id.Set.mem(ids, site) && same_names(ids, peers),
           );
         },
       )
