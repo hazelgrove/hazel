@@ -86,7 +86,13 @@ let start = (~name, ~case_name, ~count, ~parts, ~aims, i) => {
   };
 };
 
-let report_file = Stdlib.Sys.getenv_opt("HAZEL_LAW_REPORT");
+/* Empty counts as unset, as for HAZEL_JUNIT_PATH and HAZEL_TEST_SHARD. */
+let report_file =
+  switch (Stdlib.Sys.getenv_opt("HAZEL_LAW_REPORT")) {
+  | None
+  | Some("") => None
+  | Some(path) => Some(path)
+  };
 
 let check = ({ count, parts, ran, tried, failed, aims, rerun, _ }) =>
   if (ran == parts && !failed) {

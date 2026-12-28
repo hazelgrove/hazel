@@ -731,6 +731,12 @@ test('an empty HAZEL_JUNIT_PATH means the default', runner, () => {
   assert.ok(parse(xml).counts.tests > 0);
 });
 
+test('an empty HAZEL_LAW_REPORT counts as unset', runner, () => {
+  const { stdout } = expectStatus(
+    0, ['test', '^Laws$', '1-3'], { STANDIN_LAW: '0', HAZEL_LAW_REPORT: '' });
+  assert.match(stdout, /^Law: a law: /m);
+});
+
 test('a case\'s time is written beside the report, one line per case', runner, () => {
   const { times } = expectStatus(0, ['test', '^Passes$']);
   assert.match(times, /^Passes\tquick\t\d+\.\d{4}\nPasses\tslow\t\d+\.\d{4}\n$/);
