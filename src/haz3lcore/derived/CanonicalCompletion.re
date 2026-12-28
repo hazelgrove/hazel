@@ -2328,12 +2328,13 @@ let rec complete_segment =
                subseg,
                chosen,
              );
-           /* a member ending here gets its `;`, only where this pass
-              placed material (materialize_one leaves other members as
-              typed) */
+           /* Supply the member separator with the last delimiter.
+              An inner closer can still be in the right side of a
+              missing `in` or `=`. Sealing it now would put the same
+              separator inside the member and again after it. */
            let (subseg, semis) =
-             switch (chosen, List.nth_exn(ends, pi)) {
-             | ([_, ..._], (Some(next), Some(member))) =>
+             switch (chosen, incomplete, List.nth_exn(ends, pi)) {
+             | ([_], [_], (Some(next), Some(member))) =>
                switch (seal(~sort, ~member, ~next, subseg)) {
                | Some(sealed) => (
                    sealed,
