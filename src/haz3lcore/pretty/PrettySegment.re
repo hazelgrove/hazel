@@ -1595,6 +1595,34 @@ let spaced = (prev: Piece.t, next: Piece.t): bool =>
     && is_paren_or_bracket(next)
   );
 
+/* Prettify leaves a projector's syntax as written. The drawer prints
+   the invocation, so join its lines without respacing the code inside. */
+let rec join_projected_lines = (p: Piece.t): Piece.t => {
+  incr(layout_visits);
+  switch (p) {
+  | Tile(t) =>
+    let rec join = (acc, pieces) =>
+      switch (pieces) {
+      | [] => List.rev(acc)
+      | [w, ...rest] when Piece.is_linebreak(w) =>
+        let space = Piece.secondary(Secondary.mk_space(Piece.id(w)));
+        join(
+          [space, ...List.drop_while(acc, ~f=Piece.is_whitespace)],
+          List.drop_while(rest, ~f=Piece.is_whitespace),
+        );
+      | [item, ...rest] => join([join_projected_lines(item), ...acc], rest)
+      };
+    Tile(Tile.map_children(join([]), t));
+  | Projector(pr) =>
+    Projector({
+      ...pr,
+      syntax: join_projected_lines(pr.syntax),
+    })
+  | Grout(_)
+  | Secondary(_) => p
+  };
+};
+
 /* The segment as prettify gives it where nothing has to break, and with a
    space for each break it always makes. One walk, as nothing has to be fitted:
    a doc would look through the rest of a segment at each `let`, which is
@@ -1637,12 +1665,10 @@ and tile_on_one_line = (p: Piece.t): Piece.t => {
       ...t,
       children: List.map(t.children, ~f=child),
     });
-  /* Printer expands a projector back into its invocation, including the
-     syntax it wraps. Its line breaks must be flattened too. */
   | Projector(pr) =>
     Projector({
       ...pr,
-      syntax: tile_on_one_line(pr.syntax),
+      syntax: join_projected_lines(pr.syntax),
     })
   | Tile({ children: [], _ })
   | Grout(_)

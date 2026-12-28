@@ -203,7 +203,9 @@ let projector_faults = (z: Zipper.t, results) => {
   let (left, right) = z.relatives.siblings;
   switch (Util.ListUtil.split_last_opt(left)) {
   | Some((pre, Projector({ id, syntax, _ }))) =>
-    let opened =
+    /* Only an empty selection can open the fold. An inner caret on
+       selected text addresses a selected token, outside the suffix. */
+    let opened = () =>
       sides_of_caret({
         ...z,
         relatives: {
@@ -222,7 +224,7 @@ let projector_faults = (z: Zipper.t, results) => {
         switch (opens_previous(z, key), remains) {
         | (true, true) => Some(after(key, "left the projector closed"))
         | (true, false) =>
-          Option.map(deletion_fault(opened, next), ~f=after(key))
+          Option.map(deletion_fault(opened(), next), ~f=after(key))
         | (false, true) => None
         | (false, false) =>
           Some(after(key, "took the projector before the caret"))
@@ -621,6 +623,48 @@ let select_over_hint = () => {
   Alcotest.(check(string))("replace b", "as", text(edited));
 };
 
+/* Selecting part of a token to the right of a fold never opens the fold. */
+let partial_after_fold = () => {
+  let folded =
+    Test_Editing.perform(
+      CorpusUtil.typed_zipper("a"),
+      [Insert("#"), Project(SetIndicated(Specific(Fold)))],
+    );
+  Alcotest.(check(string))("before", "^^fold(a)##", text(folded));
+  let marked =
+    Test_Editing.perform(folded, [Select(Resize(Local(Right, ByChar)))]);
+  Alcotest.(check(option(int)))(
+    "between the #s",
+    Some(0),
+    inner_caret(marked),
+  );
+  Alcotest.(check(string))(
+    "selected",
+    "#",
+    Zipper.trim_selected_text(marked, source_text(marked.selection.content)),
+  );
+  Alcotest.(check(list(string)))("keep the fold", [], faults(marked));
+};
+
+/* With the caret inside the first and last word, Shift+Home stays put
+   and Shift+End takes the whole word. #3693 owns changing both anchors. */
+let line_endpoints = () =>
+  List.iter(
+    [
+      ("a¦b", "§ab¦"),
+      ("x+\na¦b\n+x", "x+\n§ab¦\n+x"),
+      ("x\n#te¦xt#", "x\n§#text#¦"),
+    ],
+    ~f=((start, right)) => {
+      let z = Test_Editing.parse_with_caret(start);
+      let extend = d =>
+        Test_Editing.perform(z, [Select(Resize(Line(d)))])
+        |> Test_Editing.printer;
+      Alcotest.(check(string))("Shift+Home " ++ start, start, extend(Left));
+      Alcotest.(check(string))("Shift+End " ++ start, right, extend(Right));
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -653,6 +697,20 @@ let tests = (
   ]
   @ law
   @ select_all_law
+  @ [
+    Alcotest.test_case(
+      "Shift+Home and Shift+End inside a word (#3693)",
+      `Quick,
+      line_endpoints,
+    ),
+  ]
+  @ [
+    Alcotest.test_case(
+      "partial selection after a fold",
+      `Quick,
+      partial_after_fold,
+    ),
+  ]
   @ [
     Alcotest.test_case("select with a completion", `Quick, select_over_hint),
   ]
