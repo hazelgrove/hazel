@@ -469,6 +469,14 @@ let unused = (_, after: CachedStatics.t) => {
   );
 };
 
+/* A definition's program record is built by statics. It stays the
+   same object even if the info around it needs a new context. */
+let analysis = (id, m) =>
+  Option.value_exn(Statics.Map.lookup_exp(id, m)).program;
+
+let reused = (before: CachedStatics.t, after: CachedStatics.t, id) =>
+  phys_equal(analysis(id, before.info_map), analysis(id, after.info_map));
+
 let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
   let second = (e: Exp.t) =>
     switch (e.term) {
@@ -481,15 +489,13 @@ let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
     true,
     phys_equal(second(before.elaborated), second(after.elaborated)),
   );
+  check(
+    bool,
+    "unchanged analysis",
+    true,
+    reused(before, after, Exp.rep_id(second(before.term))),
+  );
 };
-
-/* A definition's program record is built by statics. It stays the
-   same object even if the info around it needs a new context. */
-let analysis = (id, m) =>
-  Option.value_exn(Statics.Map.lookup_exp(id, m)).program;
-
-let reused = (before: CachedStatics.t, after: CachedStatics.t, id) =>
-  phys_equal(analysis(id, before.info_map), analysis(id, after.info_map));
 
 /* Both versions must check all 4,000 bindings and the final use. */
 let many_bindings = (previous, seg) => {
@@ -662,12 +668,32 @@ let renamed = (before: CachedStatics.t, after: CachedStatics.t) => {
   check(list(string), "new name only", expected, names(hole(after)));
 };
 
-/* A token replacement keeps the id, unlike delete followed by paste.
-   Here we know exactly which definition can be kept. Exercise its
-   identity in both directions, including under an unrelated rename.
-   Each is a case of its own, so that a quick run has them all: what is
-   changed, the program, the token and its replacement, and whether the
-   second definition is kept. */
+/* Every edit predicts the fate of a particular expression. Name
+   it by token and occurrence (counting from one in the original
+   program), or take the second definition, which may be a hole. */
+type witness =
+  | KeepsSecond
+  | Keeps(string, int)
+  | Rechecks(string, int);
+
+let expect_analysis = (seg, witness) =>
+  switch (witness) {
+  | KeepsSecond => shared
+  | Keeps(token, n)
+  | Rechecks(token, n) =>
+    let matches = Test_Editing.find_tiles_by_label([token], seg);
+    let id = List.nth_exn(matches, n - 1).id;
+    (
+      (before, after) =>
+        check(
+          bool,
+          "analysis kept at " ++ token,
+          witness == Keeps(token, n),
+          reused(before, after, id),
+        )
+    );
+  };
+
 let replacements = [
   /* The trial expectation for x is unknown on both walks. It fits
      the first signature only. Reusing the trial loses that decision. */
@@ -676,112 +702,121 @@ let replacements = [
     "module M : { type T = Bool; let x : T } = { type T = Float; let x = true } in M.x",
     "Bool",
     "Int",
-    false,
+    Rechecks("true", 1),
   ),
-  ("a use appears", "let a = 1 in let b = 2 in b", "2", "a", false),
+  ("a use appears", "let a = 1 in let b = 2 in b", "2", "a", Keeps("1", 1)),
   (
     "a constructor becomes bound",
     "type T = + A in let x = B in x",
     "A",
     "B",
-    false,
+    Rechecks("B", 1),
   ),
   (
     "an alias behind a resolved module path",
     "type T = Int in module M = { type U = T } in let a : M.U = 1 in let b = a in b + 1",
     "Int",
     "Bool",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a type from a shadowed module",
     "module M = { type T = Int } in let a : M.T = 1 in module M = { type T = Bool } in let b = a in b + 1",
     "Int",
     "Float",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a constructor behind a module",
     "type T = + A in module A = {} in let f = fun A -> 1 in f",
     "A",
     "B",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a value of the same type",
     "let a = 1 in let f = fun n -> n + a in f(2)",
     "1",
     "2",
-    true,
+    KeepsSecond,
   ),
-  ("a name that is not used", "let a = 1 in let f = ? in f", "a", "v", true),
+  (
+    "a name that is not used",
+    "let a = 1 in let f = ? in f",
+    "a",
+    "v",
+    KeepsSecond,
+  ),
   (
     "a type behind two aliases",
     "type T = Int in type U = T in let a : U = 1 in type U = Bool in let b = a in b + 1",
     "Int",
     "Float",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a member of a nested module",
     "module M = { module N = { let x = 1; let y = x }; let p = N.y } in let b = M.p in b + 1",
     "1",
     "true",
-    false,
+    Rechecks("x", 2),
   ),
   (
     "a named signature",
     "type S = { let x : Int; let y : Int } in module O = { module M : S = { let x = 1; let y = 2 } } in O.M.x",
     "Int",
     "Bool",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a changed expectation under parentheses",
     "let m = ({let a = 1; let b = a} : {let b : Int}) in m.b",
     "Int",
     "Bool",
-    false,
+    Keeps("1", 1),
   ),
   (
     "a constructor's name",
     "type S = Aa + Bb in let h : S = Aa in case h | Aa => 1 | Bb => 2 end",
     "Bb",
     "Cc",
-    false,
+    Rechecks("Aa", 2),
   ),
   (
     "the mode of operators",
     "use Float in let x = 1.0 + 2.0 in let y = x in y",
     "Float",
     "Int",
-    false,
+    Rechecks("1.0", 1),
   ),
   (
     "a type member",
     "module M = { type T = Int; let x = 1 } in type U = M.T in let y : U = M.x in y",
     "Int",
     "Bool",
-    false,
+    Keeps("1", 1),
   ),
   (
     "a type that only the signature around names",
     "type T = Int in module M : { let x : T } = { let x = 1 } in M.x",
     "Int",
     "Bool",
-    false,
+    Rechecks("1", 1),
   ),
   (
     "a constructor that only a pattern names",
     "type T = + A(Int) in let f = fun A(n) -> n in f",
     "Int",
     "Bool",
-    false,
+    Rechecks("n", 2),
   ),
 ];
 
-let replacement = ((_, program, needle, repl, keeps_second), ()) => {
+/* The same id survives the edit, restoration and replay. Each
+   transition must preserve the whole answer and reuse as predicted. */
+let replacement = ((_, program, needle, repl, witness), ()) => {
   let seg = CorpusUtil.seg_of(program);
+  let expect = expect_analysis(seg, witness);
   let (new_seg, changed) =
     CorpusUtil.edit_token(~at=`First, ~keep_id=true, ~needle, ~repl, seg);
   if (!changed) {
@@ -794,9 +829,7 @@ let replacement = ((_, program, needle, repl, keeps_second), ()) => {
     ~init=first,
     ~f=(before, z) => {
       let after = step(~root=Exp, before, z);
-      if (keeps_second) {
-        shared(before, after);
-      };
+      expect(before, after);
       after;
     },
   )
