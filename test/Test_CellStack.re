@@ -151,6 +151,29 @@ let column = () =>
     check_point("the column again in the next editor", (0, 12), m, y);
   });
 
+/* Insert after in. The new cell begins halfway along the line.
+   Up and Down keep the column shown in the editor. */
+let shared_line = () =>
+  with_slide("let x = 1 in\n12345", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let first = step(step(m, act(Open(x))), act(In(x, point(0, 12))));
+    let plus = press(step, first, "+");
+    let (before, p, _) = site(plus);
+    check(string, "plus at the cut", "let x = 1 in?+\n12345", before);
+    check(int, "program column", 14, p.col);
+    let down = press(step, plus, "ArrowDown");
+    let (_, p, goal) = site(down);
+    check(
+      pair(int, int),
+      "column in the new editor",
+      (1, 2),
+      (p.row, p.col),
+    );
+    check(option(int), "vertical target", Some(2), goal);
+    let (_, p, _) = site(press(step, down, "ArrowUp"));
+    check(pair(int, int), "first line", (0, 14), (p.row, p.col));
+  });
+
 let menu = () =>
   with_slide("let x = 1 in\nx", (step, m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -572,6 +595,49 @@ let reversal =
       true;
     },
   );
+/* Within a pane the vertical target is a displayed column. When
+   either line begins part way through a program line, place that
+   target in the program to get its absolute position. */
+let shared_column = (m, key) =>
+  switch (key, List.hd(stack(m).ids)) {
+  | (2 | 3, Some(id)) =>
+    let local =
+      List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal).editor;
+    let z = local.state.zipper;
+    let measured = local.syntax.measured;
+    let point = Zipper.Caret.point(measured, _);
+    let from = point(z);
+    let row = from.row + (key == 2 ? (-1) : 1);
+    let last = key == 2 ? List.hd_exn : List.last_exn;
+    let outside = row < 0 || row >= measured.total_rows;
+    if (outside
+        && !Id.equal(fst(last(stack(m).panes)), id)
+        || !Selection.is_empty(z.selection)) {
+      None;
+    } else {
+      let col = Option.value(local.state.col_target, ~default=from.col);
+      let goal = Util.Point.mk(~row, ~col);
+      let dest = Option.value_exn(Move.to_point(~measured, ~goal, z));
+      let w = editor(m).editor;
+      let p =
+        Program.divide(~root=Exp, ~prefer=id, Program.whole(w.state.zipper));
+      let absolute =
+        Zipper.Caret.point(
+          w.syntax.measured,
+          Option.value_exn(Program.place_editor(id, dest, p)),
+        );
+      let (_, start, _) = site(m);
+      start.col > from.col || absolute.col > point(dest).col
+        ? Some((
+            absolute,
+            Poly.equal(point(dest), from)
+              ? local.state.col_target : Some(col),
+          ))
+        : None;
+    };
+  | _ => None
+  };
+
 /* A key at a cut can change the owner of the caret. Only navigation
    can choose a different destination, since a closed editor is skipped. */
 let key_law = {
@@ -580,8 +646,9 @@ let key_law = {
   let crossed = QuickAndSlow.aim("edits across cuts");
   let navigation = QuickAndSlow.aim("handoffs with different destinations");
   let rejected = QuickAndSlow.aim("paired refusals");
+  let local = QuickAndSlow.aim("vertical moves on shared lines");
   QuickAndSlow.law(
-    ~aims=[compared, typed, crossed, navigation, rejected],
+    ~aims=[compared, typed, crossed, navigation, rejected, local],
     ~quick=1,
     ~count=80,
     "keys in the current copy edit the same site, even across a cut",
@@ -598,8 +665,12 @@ let key_law = {
         n mod 2 == 0
           ? "let f = fun x ->\n  x + 100000\n  + 2 in\nlet y = f(1) + 22222 in\ny"
           : corpus[n / 2 mod Array.length(corpus)];
-      let (col, keys) =
-        n mod 4 == 0 ? (3, [3, 8, 3, ...keys]) : (col, keys);
+      let (src, col, keys) =
+        switch (n mod 8) {
+        | 0 => (src, 3, [3, 8, 3, ...keys])
+        | 4 => ("let x = 1 in\n12345", 12, [14, 3, 2, ...keys])
+        | _ => (src, col, keys)
+        };
       with_slide(
         ~typed=true,
         src,
@@ -658,6 +729,17 @@ let key_law = {
               let id = List.hd(stack(m).ids);
               let key = Option.value(id, ~default=Id.invalid);
               let before = owner(w, key);
+              let goal = shared_column(m, k);
+              let position = m => {
+                let (_, p, goal) = site(m);
+                Printf.sprintf(
+                  "(%d,%d) goal %d",
+                  p.row,
+                  p.col,
+                  Option.value(goal, ~default=-1),
+                );
+              };
+              let start = position(m);
               let prior = U.text_of(w);
               let (w, right) = apply(w, () => whole(w));
               let (m, left) =
@@ -702,12 +784,24 @@ let key_law = {
                   );
                 },
               );
-              if (edge && k < 6) {
+              switch (goal) {
+              | Some(expected) =>
+                let (_, p, col) = site(m);
+                check(
+                  Option.is_none(left) && Poly.equal(expected, (p, col)),
+                  "missed the displayed column at "
+                  ++ position(m)
+                  ++ " from "
+                  ++ start,
+                );
+                QuickAndSlow.reach(local);
+                walk(m, step(m, act(Join)), ks);
+              | None when edge && k < 6 =>
                 /* A handoff visits the next open pane. Resume the whole
                    editor at that destination for the very next key. */
                 QuickAndSlow.reach(navigation);
                 walk(m, step(m, act(Join)), ks);
-              } else {
+              | None =>
                 check(
                   Option.equal(Action.Failure.equal, left, right),
                   "different refusal",
@@ -717,7 +811,12 @@ let key_law = {
                 };
                 check(
                   Poly.equal(site(m), site(w)),
-                  "different caret or goal",
+                  "caret "
+                  ++ position(m)
+                  ++ " instead of "
+                  ++ position(w)
+                  ++ " from "
+                  ++ start,
                 );
                 walk(m, w, ks);
               };
@@ -2494,6 +2593,7 @@ let tests = (
   ]
   @ closer
   @ [
+    test_case("a cell starts halfway along the line", `Quick, shared_line),
     test_case("duplicate reveals the continuation", `Quick, () =>
       visible_after_row(true)
     ),
