@@ -12,7 +12,7 @@ After each edit Hazel should show the same program, positions, values, steps and
 
 Require independent checks in sequence. Check the actual edit against the requested range. Read and draw the resulting pieces whole and compare every lookup and displayed node. Check the drawer contents and their target lines against the evaluation and source. Check the first painted frame against the previous one. Count work on the same transitions as size doubles and require the same answers with a small stack. Equality at the end of one stage says nothing about whether it got the right input.
 
-I read the descriptions and tests on 198fbce968. I ran the groups below at QCheck seed 42 with temporary counters, then removed them. Counts are the full law alone, excluding its quick prefix. All listed full draws ran with zero QCheck discards. A rejected action, an empty comparison and an ignored field are counted separately. The given 14,242-test result is the coordinator's. I did not run that suite. This first reading precedes the planted mistakes.
+I read the descriptions and tests on 198fbce968. I ran the groups below at QCheck seed 42 with temporary counters, then removed them. Counts are the full law alone, excluding its quick prefix. All listed full draws ran with zero QCheck discards. A rejected action, an empty comparison and an ignored field are counted separately. The given 14,242-test result is the coordinator's. I did not run that suite. I pushed the first reading before planting any mistakes.
 
 ## #3559. Measure and draw the changed definition
 
@@ -85,3 +85,22 @@ I found the live drawer tests in IncrementalLaw, with TailProbe, ProbeSteps, Pro
 **Exceptions.** Drawn.inspect uses `.below-wrapper:not(.program-value)` in all 99 views. The value consumes no interline gap, so this is justified for gap height only. All 99 lacked the value class. Its own position needs a separate check. A missing drawer and missing reservation can agree. Check existence and the expected source end before reading heights. The proof group checks six examples including one module member. A theorem invoked twice is expected to have one drawer. This is too wide when the goals differ. Show which invocation owns the proof and test different bindings. Two proofs on a line stack into one combined drawer. The maximum is across drawers.
 
 ProbeSteps compares modulo ascriptions after substituting the closure environment on all 107 samples. Justified for the displayed value. It would miss an incorrect displayed type or an error on a site never sampled. Test the displayed type and require the expected call sites separately. The generator starts with closed terminating programs. No timeouts, outstanding runs, deletions or undo in this law. The eight ResultLine examples address status separately. They cannot show dimming, clipping or an old reply arriving at a newly selected page.
+
+## Removing a repair or planting a mistake
+
+I chose ten before testing, built the switches together after pushing the counts and ran each alone. The table names the first failure at 42. I used the requested `-e` and suite or case filters. Here `-e` prints errors, so some groups continued past the first failure. I added `--bail` for subsequent filtered runs. Where a switch removes the substance of a repair I count that as its removal. These are targeted reversals, not five merge reverts.
+
+|PR|What I switched off or changed|What noticed|
+|---|---|---|
+|#3559|Reuse a measured chunk across a drawer height change|IncrementalLaw 20, editor rows, even with the edits shrunk away.|
+|#3559|Reuse the drawing across a font change|IncrementalLaw 31, presentation HTML.|
+|#3560|Compensate after scrolling|AfterLayout 0, order in one pass.|
+|#3560|Queue a second request for an already queued client|AfterLayout 0, duplicate event.|
+|#3563|Restore recursive concatenation along ordinary paste pieces|Small stack 1, fast parse gave up.|
+|#3563|Omit module item callbacks in iter_ids|Exp 5, order against map_term.|
+|#3565|Use the old move-to-start then extend|Editing.Selections 2. Selecting back to the start of `fun x -> x` then Select All gave empty text.|
+|#3565|Strip top-level grout from the selection|Editing.Selections 7, Nonconvex_segment on a later operation. The final comparison can still accept lost holes.|
+|#3567|Drop the short-page exception to compensation|RefractorShift 2. Scrolled 25 pixels instead of zero. Keeping the first line visible is justified.|
+|#3567|Let a resize overwrite the current step height regardless of sample identity|Survived 61 filtered cases at each of 42, 1 and 7, then the quick haz3ltest run at 42 (12,596 ran, seven skipped by the suite). A late measurement after closing finds no step drawer to corrupt. Switch calls first.|
+
+The ten-switch limit leaves repairs untested in isolation, including the broader parsing and settling changes in #3559, individual geometry clients in #3560, the equality and spacing loops in #3563, result reuse, selection extension and token joining in #3565, and the status, proof and stepping implementations in #3567. I did not use failures already reported for other seeds as evidence against a switch.
