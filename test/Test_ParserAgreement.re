@@ -619,6 +619,9 @@ let agree = [
       "x.()",
       "x.[]",
       "x.{}",
+      "{x.\nlet a=x in x}",
+      "{().\ntype t=A in x}",
+      "{let x=x.\nmodule M=x in x}",
     ],
   ),
   (

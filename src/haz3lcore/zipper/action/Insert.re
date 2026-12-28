@@ -152,12 +152,19 @@ let retype_member_head = (~tok: Token.t, z: t, ~root): t => {
     | None => false
     };
   };
-  /* the member above goes on with an expression, as after its `=` */
+  /* The member above goes on with an expression, as after its `=`.
+     The label of an expression's dot can itself be a broken expression:
+     `x.\nlet a = 1 in a`. A dot in a type expects a type's label. */
   let wants_exp = (p: Piece.t) =>
     switch (p) {
     | Tile(t) =>
       let (_, r) = Tile.nibs(t);
-      Sort.equal(r.sort, Exp) && !Nib.Shape.equal(r.shape, Convex);
+      !Nib.Shape.equal(r.shape, Convex)
+      && (
+        Sort.equal(r.sort, Exp)
+        || Sort.equal(r.sort, Label)
+        && Sort.equal(t.sort, Exp)
+      );
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
