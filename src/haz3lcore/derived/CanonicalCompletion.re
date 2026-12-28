@@ -3208,18 +3208,21 @@ let ends_open = (seg: Segment.t): bool =>
   | None => false
   };
 
-/* a member that is a let chain is cut after each `in`, unless one of its parts
-   has an unfinished form of its own. Without the parts before, that one would be
-   read as starting a member, at its own line's level; and where its missing
-   delimiter goes depends on the parts after, as a gap counts only if it is the
-   member's one gap */
+/* An unfinished member is read from the beginning of its let chain.
+   Earlier parts decide where its delimiter goes and which binder owns
+   the separator at a missing operand. Only complete chains can split. */
 let joined = (items: list(Segment.t)): list(Segment.t) =>
   List.group(items, ~break=(part, _) => !ends_open(part))
-  |> List.concat_map(~f=parts =>
-       List.exists(parts, ~f=part =>
-         !List.is_empty(Segment.incomplete_tiles(part))
-       )
-         ? [List.concat(parts)] : parts
+  |> List.concat_map(
+       ~f=
+         fun
+         | [_, _, ..._] as parts => {
+             let chain = List.concat(parts);
+             !List.is_empty(Segment.incomplete_tiles(chain))
+             || !List.is_empty(open_slots(chain))
+               ? [chain] : parts;
+           }
+         | parts => parts,
      );
 
 /* does [seg] start with the grout that parts it from what is before? */

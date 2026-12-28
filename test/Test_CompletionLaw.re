@@ -1625,6 +1625,31 @@ let opener_line = () => {
   );
 };
 
+/* When a member's last operand is missing, the separator belongs
+   to the entire chain, starting at the first binder. */
+let chain_separator = () =>
+  List.iter(
+    [
+      "let=in+\nlet=",
+      "let=in +\nlet=",
+      "let=in let=in +\nlet a=1",
+      "type=in +\nmodule A={}",
+    ],
+    ~f=src => {
+      let source = typed(~root=Mod, src);
+      let whole = Test_CompletionItems.whole_preview(~sort=Mod, source);
+      let ids = ps =>
+        List.map(EditingPrelude.find_tiles(Tile.is_semi, ps), ~f=t => t.id);
+      check(
+        int,
+        "one missing separator",
+        1,
+        List.length(ids(whole.completed_seg)),
+      );
+      check(list(string), src, [], completion(~root=Mod, source));
+    },
+  );
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1669,5 +1694,6 @@ let tests = (
       `Quick,
       opener_line,
     ),
+    test_case("separator belongs to the chain", `Quick, chain_separator),
   ],
 );
