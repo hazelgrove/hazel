@@ -393,7 +393,7 @@ let exp_typ_of_syn =
   Option.is_none(ty)
     ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn;
 
-let typ_if_unsaid =
+let declaration_if_unsaid =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): option(Typ.t) =>
   switch (
     lookup_ctr_for_ana(ctx, name, ana),
@@ -403,6 +403,29 @@ let typ_if_unsaid =
       when List.for_all(args, ~f=Typ.is_unknown) =>
     Some(typ)
   | (Some(_) | None, _) => None
+  };
+
+/* A module name can also be written like a constructor. Use the class
+   resolved by statics before looking up a declaration for display. */
+let typ_if_unsaid = (info: Info.t) =>
+  switch (info) {
+  | InfoExp({
+      cls: Exp(Constructor),
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      ana,
+      _,
+    })
+  | InfoPat({
+      cls: Pat(Constructor),
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      ana,
+      _,
+    }) =>
+    declaration_if_unsaid(ctx, name, ana)
+  /* Only a constructor expression or pattern can be used at unsaid type arguments. */
+  | _ => None
   };
 
 let exp_typ =
