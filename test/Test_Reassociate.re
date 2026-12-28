@@ -866,11 +866,8 @@ let wrap_reassociate_tests = [
   ),
 ];
 
-/* Regression tests for three cross-scope reassociation failures that were a
-   regression from the 2026-03-22 "ordered requests" rewrite: all three left a
-   delimiter form incomplete OUTSIDE the caret-local cone, so the request-driven
-   path generated no request and reassociation was a no-op. Fixed by the
-   guarded spine-flattening fallback in Reassociate.go. */
+/* Edits after which a delimiter's partner is in another form's child, so that
+   what is around the caret cannot put the two together. */
 
 let complete_count = (label, z: Zipper.t): int =>
   Test_Editing.find_tiles_by_label(label, Zipper.zip(z))

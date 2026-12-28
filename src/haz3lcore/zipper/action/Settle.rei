@@ -6,9 +6,9 @@
  * keys settles each of them (type_text), as the next reads the code before it. */
 
 /* `z`, that an edit made of the settled `was`, settled. New holes go to the `d`
- * side of the caret. Free if no code changed. `reassociate` is what else the
- * edit wants once it is settled (Reassociate). `settled` are new pieces whose
- * children are settled already. */
+ * side of the caret. Free if no code changed. `settled` are new pieces whose
+ * children are settled already. If the text is finished now, the code is what
+ * typing it makes (Reassociate). */
 let go:
   (
     ~was: Zipper.t,
@@ -17,11 +17,13 @@ let go:
     /* A delimiter put down whole must stay a token of its own. */
     ~merge_tokens: bool=?,
     ~deleted: bool=?,
-    ~reassociate: Zipper.t => Zipper.t=?,
     Zipper.t,
     ~root: Sort.t
   ) =>
   Zipper.t;
+/* The same for a part of an edit, as a key of a text that is typed: the text is read
+ * when the edit is done. */
+let step: (~was: Zipper.t, Zipper.t, ~root: Sort.t) => Zipper.t;
 /* What a key that was typed and settled sets off: a projector or a probe that is
  * now written out. That reads the terms in the code it takes, so it comes when
  * they are settled, and is settled itself. */

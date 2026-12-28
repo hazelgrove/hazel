@@ -114,15 +114,7 @@ let toggle_single = (z: t, ~root): option(t) => {
     switch (classify(z.selection.content)) {
     | Code =>
       Insert.try_wrap_selection("#", z, ~root)
-      |> Option.map(
-           ~f=
-             Settle.go(
-               ~was=z,
-               ~d=Left,
-               ~reassociate=Reassociate.go(~root),
-               ~root,
-             ),
-         )
+      |> Option.map(~f=Settle.go(~was=z, ~d=Left, ~root))
     | Comment => uncomment(z, ~root)
     | Empty
     | Mixed => Some(Move.unselect_at_focus(z))

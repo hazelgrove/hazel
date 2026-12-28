@@ -192,7 +192,7 @@ let to_zipper =
     };
   go(
     Option.value_map(was, ~default=zipper_init, ~f=was =>
-      Settle.go(~was, zipper_init, ~root)
+      Settle.step(~was, zipper_init, ~root)
     ),
     Token.to_list(str),
   );
