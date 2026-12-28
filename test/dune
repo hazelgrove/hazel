@@ -64,11 +64,17 @@
 
 (alias
  (name default)
- (deps haz3ltest.bc.js perf_budgets.bc.js runner_standin.bc.js long_programs.bc.js idb_stub.js))
+ (deps
+  haz3ltest.bc.js
+  perf_budgets.bc.js
+  runner_standin.bc.js
+  long_programs.bc.js
+  idb_stub.js))
 
 ; Chromium 158 gave its page and its worker as many frames as V8 with
 ; 984 KiB (Node's default) and 500 KiB respectively, measured in #3563.
 ; run_node.sh gives other tests 8192 KiB, hiding stack overflows here.
+
 (rule
  (alias test-long-programs)
  (deps
@@ -77,12 +83,25 @@
   (env_var HAZEL_TEST_RERUN))
  (action
   (pipe-stdout
-   (run node --stack-size=984 --require ./%{dep:idb_stub.js} %{dep:long_programs.bc.js} page)
-   (run node --stack-size=500 --require ./%{dep:idb_stub.js} %{dep:long_programs.bc.js} worker))))
+   (run
+    node
+    --stack-size=984
+    --require
+    ./%{dep:idb_stub.js}
+    %{dep:long_programs.bc.js}
+    page)
+   (run
+    node
+    --stack-size=500
+    --require
+    ./%{dep:idb_stub.js}
+    %{dep:long_programs.bc.js}
+    worker))))
 
 (alias
  (name runtest)
- (deps (alias test-long-programs)))
+ (deps
+  (alias test-long-programs)))
 
 (rule
  (alias runtest)
