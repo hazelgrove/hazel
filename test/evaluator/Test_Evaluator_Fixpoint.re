@@ -227,6 +227,18 @@ let runs = (name, expected, program) =>
     parse_and_evaluate_test(expected, program)
   );
 
+/* An entry with a repeated label has the place and the expected type that it has
+   without the label, so a type or a tuple there that does not fit stops the fix
+   just as it does without. */
+let runs_as_without = (name, ~without, program) =>
+  test_case("A fix gives the same without " ++ name, `Quick, () =>
+    evaluation_test(
+      program,
+      parse_and_evaluate(without),
+      elaborate(parse_exp(program)),
+    )
+  );
+
 let runs_in_pair = (name, binder) =>
   runs(
     name,
@@ -289,6 +301,43 @@ let runs_where_open =
        )
      );
 
+/* The `?` hides which entry of the value the one without a label is. A let
+   that is not recursive waits there too. */
+let waits_where_the_label_is_hidden =
+  List.map(
+    [
+      (
+        "a let that is not recursive",
+        {|let ((g, a=(f : Int -> Int)) : ?) : (a=?, ?) =
+            (a=fun n -> n, fun s -> s)
+          in g("x")|},
+      ),
+      (
+        "a recursive let",
+        {|let ((g, a=(f : Int -> Int)) : ?) : (a=?, ?) =
+            (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
+          in g("x")|},
+      ),
+      (
+        "a fix",
+        {|let r : (a=?, ?) = fix ((g, a=(f : Int -> Int)) : ?) ->
+          (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
+        in let (_, h) = r in h("x")|},
+      ),
+    ],
+    ~f=((name, code)) =>
+    test_case(
+      "A partly labeled tuple in the opposite order behind a ? waits: " ++ name,
+      `Quick,
+      ()
+      /* What is left has the pattern that waits in it. */
+      =>
+        if (!String.equal(Test_Statics_Binders.see(code).result, "waits")) {
+          fail(code);
+        }
+      )
+  );
+
 let tests = (
   "Evaluator.Fixpoints",
   runs_where_open
@@ -304,28 +353,17 @@ let tests = (
       )
     ),
     runs(
+      "names in another order than the whole",
+      "1",
+      "case (fix ((y=f, x=g) : (x=?, y=?)) : ? -> (y=1, x=true)) | (p, q) => p end",
+    ),
+    runs(
       "the opposite order behind a ? from the expected type",
       {|""|},
       {|let r : (a=?, b=?) = fix ((b=g, a=(f : Int -> Int)) : ?) ->
           (a=fun n -> if n == 0 then 0 else f(n - 1),
            b=fun s -> if s == "" then "" else g(""))
         in r.b("x")|},
-    ),
-    runs(
-      "a partly labeled tuple in the opposite order behind a ?",
-      {|""|},
-      {|let r : (a=?, ?) = fix ((g, a=(f : Int -> Int)) : ?) ->
-          (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
-        in let (_, h) = r in h("x")|},
-    ),
-    test_case(
-      "A recursive let unpacks a partly labeled tuple behind a ?", `Quick, () =>
-      parse_and_evaluate_test(
-        {|""|},
-        {|let ((g, a=(f : Int -> Int)) : ?) : (a=?, ?) =
-            (a=fun n -> f(n), fun s -> if s == "" then "" else g(""))
-          in g("x")|},
-      )
     ),
     runs_in_pair("an unexpected label", "(a=x, y)"),
     runs_in_pair("a repeated unexpected label", "(a=x, a=y)"),
@@ -334,9 +372,11 @@ let tests = (
     runs_in_pair("too many entries", "(x, y, z)"),
     runs_in_labeled_pair("another label", "(a=x, c=y)"),
     runs_in_labeled_pair("a repeated label", "(a=x, a=y)"),
-    runs_in_labeled_pair(
-      "a type on a repeated label's entry",
-      "(a=x, a=y : String)",
+    runs_as_without(
+      "a repeated label on an entry with a type",
+      ~without=
+        "let p : (a=Int, b=Int) = fix (x, y : String) -> (a=1, b=2) in p",
+      "let p : (a=Int, b=Int) = fix (a=x, a=y : String) -> (a=1, b=2) in p",
     ),
     runs_in_labeled_pair("an extra label", "(a=x, b=y, c=z)"),
     runs_in_labeled_pair("a malformed label beside another", "(1=x, b=y)"),
@@ -371,9 +411,9 @@ let tests = (
       "(1, (a=2, b=3))",
       "let p : (?, (a=Int, b=Int)) = fix (c=x, (a=y, b=z), w) -> (1, (a=2, b=3)) in p",
     ),
-    runs(
-      "a tuple in the entry of a repeated label",
-      "(a=1, b=2)",
+    runs_as_without(
+      "a repeated label on an entry with a tuple",
+      ~without="let p : (a=?, b=Int) = fix ((x, y), z) -> (a=1, b=2) in p",
       "let p : (a=?, b=Int) = fix (a=(x, y), a=z) -> (a=1, b=2) in p",
     ),
     runs(
@@ -552,6 +592,8 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
       )
     ),
-    ...stops_at_the_cast @ whole_has_the_outer_type,
+    ...stops_at_the_cast
+       @ whole_has_the_outer_type
+       @ waits_where_the_label_is_hidden,
   ],
 );
