@@ -318,7 +318,11 @@ let view_linked_typ =
     Attr.on_pointerdown_js_of_ocaml(evt =>
       switch (Pointer.Event.button(evt)) {
       | Right => Effect.Ignore
-      | _ => Effect.Stop_propagation
+      | Left
+      | MiddleWheel
+      | Back
+      | Forward
+      | Unknown(_) => Effect.Stop_propagation
       }
     ),
     Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
