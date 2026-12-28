@@ -24,7 +24,6 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
   switch (Test_Editing.perform_one(~settings, a, z)) {
   | Ok(z) => z
   | Error(_) => z
-  | exception _ => z
   };
 
 let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
