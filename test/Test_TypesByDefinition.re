@@ -77,28 +77,9 @@ let probes_agree = (~probe_ids, whole, st: CachedStatics.t) => {
   );
 };
 
-/* Freshening a copied type can substitute a temporary variable for a
-   written one (Typ.under_binder). Two different source ids never agree. */
-let same_bound_use = ((x, ids), (y, other)) => {
-  let replaced =
-      (name: Sexplib.Sexp.t, tags: Sexplib.Sexp.t, original: Sexplib.Sexp.t) =>
-    switch (name, tags, original) {
-    | (
-        List([Atom("Renamed"), a, _]),
-        List([id]),
-        List([Atom("Written"), b]),
-      ) =>
-      a == b && id == Id.sexp_of_t(Id.invalid)
-    | _ => false
-    };
-  ids == other || replaced(x, ids, y) || replaced(y, other, x);
-};
-
-/* Check every field, including contexts, rather than projecting marks to
-   their names. Elaboration can mint new ids on each run. Pair these by
-   first occurrence, keeping source ids and the temporary id except
-   on freshened bound uses. Only serialize when plain equality does
-   not settle the question. */
+/* Check all fields. A normal form can choose a different bound name
+   when an alias is first expanded in a different scope. Only that
+   name may change, never the tag on a binder or any of its uses. */
 let compare_walk = (~probe_ids, current: CachedStatics.t) => {
   let (whole, elab) = Statics.mk(~probe_ids, settings, ctx, current.term);
   probes_agree(~probe_ids, whole, current);
@@ -111,7 +92,6 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
      belongs to an implicit binder. Never rename a reference to it. */
   let fixed = id => Id.Set.mem(source^, id) || Id.Map.mem(whole, id);
   let normalize = () => {
-    let uses = ref([]);
     let names = ref(Id.Map.empty);
     let rec go = (bound, s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
       switch (s) {
@@ -162,28 +142,24 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
         ) =>
         switch (List.findi(bound, ~f=(_, name) => name == x)) {
         | Some((i, _)) =>
-          uses := [(x, go(bound, ids)), ...uses^];
           List([
             Atom("bound"),
             Atom(Int.to_string(i)),
+            go(bound, ids),
             go(bound, List(tags)),
-          ]);
+          ])
         | None => List(List.map(xs, ~f=go(bound)))
         }
       | List(xs) => List(List.map(xs, ~f=go(bound)))
       };
-    value => {
-      uses := [];
-      let result = go([], value);
-      (result, uses^);
-    };
+    go([]);
   };
   let left = normalize();
   let right = normalize();
   let same = (what, sexp, a, b) =>
     if (Poly.compare(a, b) != 0) {
-      let (x, xs) = left(sexp(a));
-      let (y, ys) = right(sexp(b));
+      let x = left(sexp(a));
+      let y = right(sexp(b));
       let rec why = (x: Sexplib.Sexp.t, y: Sexplib.Sexp.t) =>
         switch (x, y) {
         | (List(xs), List(ys)) when List.length(xs) == List.length(ys) =>
@@ -196,9 +172,6 @@ let compare_walk = (~probe_ids, current: CachedStatics.t) => {
         };
       if (x != y) {
         failwith(what ++ " differs: " ++ why(x, y));
-      };
-      if (!List.equal(same_bound_use, xs, ys)) {
-        failwith(what ++ " differs in bound type variable ids");
       };
     };
   same("elaboration", Exp.sexp_of_t, elab, current.elaborated);
@@ -575,14 +548,8 @@ let reordered = (program, ()) => {
 };
 
 /* Checking h first changes which fresh name the normal form of T gets. */
-let quantified = () => {
-  let items =
-    items(
-      ~root=Exp,
-      CorpusUtil.seg_of(
-        "type T(a) = Either(a, _)(T(a)) in let h : a -> T = fun y -> 1 in let x : T(Int) = ? in x",
-      ),
-    );
+let quantified = (program, ()) => {
+  let items = items(~root=Exp, CorpusUtil.seg_of(program));
   let without =
     switch (items) {
     | [a, _, ...rest] => [a, ...rest]
@@ -593,6 +560,47 @@ let quantified = () => {
     step(~root=Exp, previous, Zipper.unzip(List.concat(items)))
   )
   |> ignore;
+};
+
+/* Substituting a free a for b must rename the binder of a, keeping
+   each occurrence's id. Only b is replaced by the argument's id. */
+let capture = () => {
+  module F = IdTagged.FreshGrammar;
+  let arg = F.Typ.var("a");
+  let b = F.Typ.var("b");
+  List.iter(
+    [F.Typ.poly, F.Typ.rec_, F.Typ.typ_abs],
+    ~f=bind => {
+      let binder = F.TPat.var("a");
+      let use = F.Typ.var("a");
+      let ty = bind(binder, F.Typ.arrow(use, b));
+      let actual = Typ.subst(arg, F.TPat.var("b"), ty);
+      let ids = (p, x, y) => [
+        TPat.rep_id(p),
+        Typ.rep_id(x),
+        Typ.rep_id(y),
+      ];
+      let found =
+        switch (actual.term) {
+        | Poly(p, { term: Arrow(x, y), _ })
+        | TypAbs(p, { term: Arrow(x, y), _ })
+        | Rec(p, { term: Arrow(x, y), _ }) => ids(p, x, y)
+        | _ => fail("expected the same binder over an arrow")
+        };
+      check(
+        bool,
+        "binder, renamed use and substituted argument keep their ids",
+        true,
+        List.equal(Id.equal, ids(binder, use, arg), found),
+      );
+      check(
+        list(string),
+        "argument stays free",
+        ["a"],
+        List.map(Typ.free_vars(actual), ~f=TyVar.written),
+      );
+    },
+  );
 };
 
 let statement = () => {
@@ -830,7 +838,9 @@ let tests = (
     test_case(
       "type function beside implicit quantification",
       `Quick,
-      quantified,
+      quantified(
+        "type T(a) = Either(a, _)(T(a)) in let h : a -> T = fun y -> 1 in let x : T(Int) = ? in x",
+      ),
     ),
     test_case("walks retained after type changes", `Slow, retained),
     test_case("4000 lets", `Slow, () => long(false)),
@@ -845,6 +855,21 @@ let tests = (
         kept_declaration,
       ),
     ),
+    test_case(
+      "freshening a recursive type keeps the source id of a",
+      `Quick,
+      quantified(
+        "type T(a) = T(a) in let h : a -> T = ? in let x : T = ? in x",
+      ),
+    ),
+    test_case(
+      "freshening in a sum keeps the ids of both uses",
+      `Quick,
+      quantified(
+        "type T(a) = + A(a) + B(T(a)) in let h : a -> T = ? in let x : T = ? in x",
+      ),
+    ),
+    test_case("renaming never erases occurrence ids", `Quick, capture),
   ]
   @ List.map(replacements, ~f=((name, _, _, _, _) as r) =>
       test_case(

@@ -890,12 +890,15 @@ let further_in = (~by: int): (t => t) =>
     |> rewrap;
   });
 
-let rec subst = (s: t, x: TPat.t, ty: t): t => {
+/* Renaming changes the name at each occurrence, keeping the source
+   annotations there. Substitution of a type argument brings its own. */
+let rec substitute = (~rename, s: t, x: TPat.t, ty: t): t => {
   /* Found once for all the binders of `ty`: `s` can be large, and `ty` can
      bind many names, as an expanded recursive type does. */
   let free_in_s = lazy(mentioned_vars(s));
   let avoid_capture =
-    avoid_capture(~x, ~free_in_s, ~subst, ~free_vars=body =>
+    avoid_capture(
+      ~x, ~free_in_s, ~subst=substitute(~rename=true), ~free_vars=body =>
       mentioned_vars(body)
     );
   /* `x` shadows the binder if it appears anywhere in the binder's
@@ -916,13 +919,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
         | [] => within(ty)
         | [_, ..._]
             when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
-        | [_, ..._] =>
-          let ty = map_names(~f=go, ty);
-          switch (term_of(ty)) {
-          | Var(y) when TyVar.equal(str, y) =>
-            also_called(IdTagged.called(ty), s)
-          | _ => within(ty)
-          };
+        | [_, ..._] => within(map_names(~f=go, ty))
         }
       )
     and within = (ty: t): t => {
@@ -965,7 +962,9 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
         let (tp2', ty') = avoid_capture(tp2, ty);
         Rec(tp2', go(ty')) |> rewrap;
       | List(ty) => List(go(ty)) |> rewrap
-      | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
+      | Var(y) when TyVar.equal(str, y) =>
+        rename ? rewrap(s.term) : also_called(IdTagged.called(ty), s)
+      | Var(_) => ty
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
@@ -974,7 +973,9 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       /* The items bind nothing by name, but a member can be referred to in
          [s], by where it is, which is further out from in here. */
       | Sig(items) =>
-        let go = has_member_ref(s) ? subst(further_in(~by=1, s), x) : go;
+        let go =
+          has_member_ref(s)
+            ? substitute(~rename, further_in(~by=1, s), x) : go;
         Sig(Closed(ClosedSig.map(Sig.map_typ(go), Sig.closed(items))))
         |> rewrap;
       | DrvQuoteTy(_) => ty
@@ -985,14 +986,19 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
   };
 };
 
+let subst = substitute(~rename=false);
+let rename_bound = (name, tp, body) =>
+  substitute(~rename=true, Var(name) |> temp, tp, body);
+
 /* Substitute `args` for the corresponding `binders` of a multi-binder
    form (`TPat.binders_of`) in one step. The lists must have equal length;
    callers check the arity first. */
-let subst_many = (args: list(t), binders: list(TPat.t), body: t): t => {
+let substitute_many =
+    (~rename, args: list(t), binders: list(TPat.t), body: t): t => {
   let names = List.filter_map(~f=TPat.tyvar_of_utpat, binders);
   let subst_all = (binders, body) =>
     List.fold2_exn(args, binders, ~init=body, ~f=(body, arg, binder) =>
-      subst(arg, binder, body)
+      substitute(~rename, arg, binder, body)
     );
   /* Simultaneous: when an argument mentions one of the binders' names
      (`(typfun a, b -> …)@<b, Int>`), rename the binders apart first so that
@@ -1025,7 +1031,7 @@ let subst_many = (args: list(t), binders: list(TPat.t), body: t): t => {
     let body =
       List.fold2_exn(binders, renamed, ~init=body, ~f=(body, b, b') =>
         switch (TPat.tyvar_of_utpat(b')) {
-        | Some(x') => subst(Var(x') |> temp, b, body)
+        | Some(x') => rename_bound(x', b, body)
         | None => body
         }
       );
@@ -1034,6 +1040,8 @@ let subst_many = (args: list(t), binders: list(TPat.t), body: t): t => {
     subst_all(binders, body);
   };
 };
+
+let subst_many = substitute_many(~rename=false);
 
 /* The member [path] leads to from the type [ty] of a module or of a type:
    `ty.I.T`. */
@@ -1607,7 +1615,7 @@ let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
                   || List.mem(avoid, x, ~equal=TyVar.equal),
               name,
             );
-          (TPat.rename(fresh, tp), subst(Var(fresh) |> temp, tp, body));
+          (TPat.rename(fresh, tp), rename_bound(fresh, tp, body));
         | Some(_)
         | None => (tp, body)
         };
@@ -1637,7 +1645,6 @@ let shared_binder =
   let (free1, free2) = (free(tp1, body1), free(tp2, body2));
   let free_in = (x, free) =>
     List.mem(Lazy.force(free), x, ~equal=TyVar.equal);
-  let rename = (x, tp, body) => subst(Var(x) |> temp, tp, body);
   /* [tp], of name [x], renamed apart from both forms and from ctx; it keeps
      its id, so the shared binder is still one written in the program. */
   let fresh_binder = (x, tp) => {
@@ -1650,8 +1657,8 @@ let shared_binder =
       );
     (
       TPat.rename(fresh_name, tp),
-      rename(fresh_name, tp1, body1),
-      rename(fresh_name, tp2, body2),
+      rename_bound(fresh_name, tp1, body1),
+      rename_bound(fresh_name, tp2, body2),
     );
   };
   switch (TPat.tyvar_of_utpat(tp1), TPat.tyvar_of_utpat(tp2)) {
@@ -1663,13 +1670,13 @@ let shared_binder =
     ) /* no renaming needed */
   | (_, Some(x2)) when !free_in(x2, free1) && !shadows(ctx, tp2, body2) => (
       tp2,
-      rename(x2, tp1, body1),
+      rename_bound(x2, tp1, body1),
       body2,
     )
   | (Some(x1), _) when !free_in(x1, free2) && !shadows(ctx, tp1, body1) => (
       tp1,
       body1,
-      rename(x1, tp2, body2),
+      rename_bound(x1, tp2, body2),
     )
   | (Some(x), _) => fresh_binder(x, tp1)
   | (None, Some(x)) => fresh_binder(x, tp2)
@@ -1764,8 +1771,8 @@ let shared_binders =
       );
     Some((
       TPat.fresh(Tuple(binders)),
-      subst_many(args, bs1, body1),
-      subst_many(args, bs2, body2),
+      substitute_many(~rename=true, args, bs1, body1),
+      substitute_many(~rename=true, args, bs2, body2),
     ));
   };
 };
@@ -4341,10 +4348,7 @@ and definition =
             x => is_bound(ctx, x) || List.mem(free, x, ~equal=TyVar.equal),
           name,
         );
-      (
-        TPat.rename(fresh, binder),
-        subst(Var(fresh) |> temp, binder, body),
-      );
+      (TPat.rename(fresh, binder), rename_bound(fresh, binder, body));
     | ([], _)
     | (_, None) => (binder, body)
     };
