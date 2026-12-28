@@ -358,6 +358,11 @@ module Case = {
   let times = (n, f, z) =>
     List.fold(List.init(n, ~f=Fn.id), ~init=z, ~f=(z, _) => f(z));
 
+  /* Delete a piece, then settle it as the editor does before the next
+     key reads the syntax. Even deleting the last operand can need a hole. */
+  let delete = (d, z) =>
+    Settle.go(~root=Exp, ~was=z, try_(Zipper.delete(d), z));
+
   let edit = (z, n): Zipper.t => {
     let k = n / 6;
     switch (n mod 6) {
@@ -365,7 +370,7 @@ module Case = {
     | 1 => try_(Move.by_char(k mod 2 == 0 ? Left : Right), z)
     | 2 => try_(Move.by_token(k mod 2 == 0 ? Left : Right), z)
     | 3
-    | 4 => try_(Zipper.delete(k mod 2 == 0 ? Left : Right), z)
+    | 4 => delete(k mod 2 == 0 ? Left : Right, z)
     | _ => Test_RoundtripFuzz.apply(z, Test_RoundtripFuzz.action_of(k))
     };
   };
@@ -685,6 +690,21 @@ let tests = (
   "MapPieceIdentity",
   law
   @ [
+    test_case(
+      "the walk after deleting the only token and typing again",
+      `Quick,
+      () => {
+        let z = Option.value_exn(Parser.to_zipper(~root=Exp, "x"));
+        let z = Test_RoundtripFuzz.apply(Case.delete(Left, z), Insert("y"));
+        check(string, "replacement", "y¦", Test_Editing.printer(z));
+        check(
+          option(string),
+          "walk",
+          None,
+          wrong_in(z, List.hd_exn(Zipper.zip(z))),
+        );
+      },
+    ),
     test_case(
       "one tile changed: only the piece holding it changes",
       `Quick,
