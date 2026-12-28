@@ -11,6 +11,11 @@ let check_and_draw =
     Alcotest.fail(why)
   );
   let segment = Zipper.unselect_and_zip(z);
+  require("syntax root", Sort.equal(root, syntax.root));
+  require(
+    "selection ids",
+    same(Selection.selection_ids(z.selection), syntax.selection_ids),
+  );
   require("segment", same(segment, syntax.segment));
   require(
     "missing shards",
@@ -30,9 +35,8 @@ let check_and_draw =
       projector_list: syntax.projector_list,
     },
   );
-  /* Check the semantic parse too, using the *same* completion to retain
-     its newly allocated grout IDs. The choice of where to complete is
-     tested independently by Test_CompletionLaw. */
+  /* Compare the preview to a whole completion before using its exact
+     hole IDs in the independent parse of the semantic input. */
   let source = MakeTerm.semantic_source(z);
   /* Only the matching zipper may use the fast path. An unparsed hint
      belongs to display alone. In all cases check completion below. */
@@ -50,7 +54,18 @@ let check_and_draw =
     let (semantic, snapshot) =
       MakeTerm.from_zip_for_sem_with_completion(z, ~root);
     require("semantic source", same(source, snapshot.source));
-    let (_, masks) = MakeTerm.semantic_segment(~root, source);
+    require(
+      "semantic root",
+      Sort.equal(snapshot.root, Segment.root_sort(root)),
+    );
+    let preview = CanonicalCompletion.for_editor(~root, source);
+    require("preview", same(snapshot.completed, preview.completed_seg));
+    let differences =
+      Test_CompletionLaw.agrees_with_whole(~root, source, preview);
+    if (!List.is_empty(differences)) {
+      Alcotest.fail(String.concat(~sep="\n", differences));
+    };
+    let masks = CanonicalCompletion.masks_of_records(preview.shard_records);
     records_agree(
       "completed",
       whole(~root, ~masks, snapshot.completed),
