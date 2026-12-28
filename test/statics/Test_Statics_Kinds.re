@@ -1911,6 +1911,80 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "Recursive module paths report one mark per cycle and keep guarded entries",
+      [
+        (
+          "type R = { module Self : R; type T = Self.T; let x : T } in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { module Self : R; type A = Self.B; type B = Self.A; let x : A } in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { module Self : R; type T = Self.Self.T; let x : T } in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { module A : { module B : R }; type T = A.B.T; let x : T } in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { type T = R.T; let x : T } in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = { module Self : R; type T = Int; let x : Self.T } in fun (r : R) -> r.x + 1",
+          [],
+        ),
+        (
+          "type R = { module Self : R; type T = + Z + S(Self.T); let x : T } in 1",
+          [],
+        ),
+        (
+          "type R = { module Self : R; type T = (x = Self.T); let x : T } in 1",
+          [],
+        ),
+        (
+          "type R = { module Self : R; type T = Int; let x : Self.Self.T } in fun (r : R) -> (r.x : Bool)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+      ],
+    ),
+    check_type_errors(
+      "A recursive signature exposes submodules in the middle of a path",
+      [
+        (
+          "type R = { module M : {type T = Int}; let r : R } in let y : R.M.T = true in y",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R = { module M : {type T = Int}; type M = {type T = Bool}; let r : R } in let y : R.M.T = true in y",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R(a) = { module M : {type T = a}; let r : R(a) } in let y : R(Int).M.T = true in y",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R(a) = { module M : {type T = a}; let r : R(a) } in fun (x : R(Int)) -> (true : x.M.T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R = { module Self : R; type T = Int; type Self = Bool } in let y : R.Self.T = true in y",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R = { module M : {type T = Int}; type M = Bool; let r : R } in let y : R.M = true in y",
+          [],
+        ),
+        (
+          "type R(a) = { module Self : R(a); type T = Self.T; let x : T } in 1",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
