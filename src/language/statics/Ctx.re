@@ -181,25 +181,37 @@ let add_name = (entry: entry, names: names): names => {
    Outside the ctx, because a ctx is part of the key by which Statics.mk
    remembers its answers, under polymorphic compare: what depends on the lookups
    made so far must not be in it. */
-let names_of_list: PhysMemo.t(list(entry), names) = PhysMemo.create();
-let rec names_of = (entries: list(entry)): names =>
-  switch (entries) {
-  | [] => no_names
-  | [entry, ...rest] =>
-    PhysMemo.find_or_add(
-      names_of_list,
-      entries,
-      ~compute=() => {
-        let names = add_name(entry, names_of(rest));
+let names_of_list: ObjectTable.t(list(entry), names) = ObjectTable.create();
+let names_of = entries => {
+  /* The first lookup can be at the very end of a module. Stop at the
+     nearest indexed suffix and remember each extension on the way back. */
+  let rec collect = (entries, pending) =>
+    switch (entries) {
+    | [] => (no_names, pending)
+    | [entry, ...rest] =>
+      switch (ObjectTable.find(names_of_list, entries)) {
+      | Some(names) => (names, pending)
+      | None => collect(rest, [(entries, entry), ...pending])
+      }
+    };
+  let (init, pending) = collect(entries, []);
+  List.fold(
+    pending,
+    ~init,
+    ~f=(names, (entries, entry)) => {
+      let names = add_name(entry, names);
+      let names =
         is_in_types(entry)
           ? {
             ...names,
             type_scope: entries,
           }
           : names;
-      },
-    )
-  };
+      ObjectTable.set(names_of_list, entries, names);
+      names;
+    },
+  );
+};
 let names = (ctx: t): names => names_of(ctx.entries);
 
 /* A ctx is written as its entries, without the size. */
