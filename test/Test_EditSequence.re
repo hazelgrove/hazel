@@ -511,4 +511,23 @@ let law = {
      });
 };
 
-let tests = ("Edit Sequence", law);
+/* When an unfinished case stands in the wrong sort, the scrutinee
+   can reach statics without a single rule delimiter. */
+let no_rules =
+  Alcotest.test_case(
+    "statics for a stranded case with no rules",
+    `Quick,
+    () => {
+      let replay = keys =>
+        run(~observe=(_, _, _, _) => (), ~attempt=_ => (), keys);
+      List.iter(
+        [":{case", ":{case x", ":{case x end", "type case;T="],
+        ~f=text => {
+          replay([Edit(Paste(text))]);
+          replay(type_keys(text));
+        },
+      );
+    },
+  );
+
+let tests = ("Edit Sequence", [no_rules, ...law]);
