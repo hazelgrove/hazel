@@ -1446,10 +1446,86 @@ let restart_after_checked_in_list = () => {
     );
   });
 };
+/* In an overtaken multi-cell batch, finishing cell 1's check must not
+   advance checked_through past request 1 so that cell 2's Checking(1) is
+   ignored and the 5 s Ack timeout kills the worker while cell 2 checks. */
+let overtaken_batch_second_cell_check = () => {
+  module Client = Web.WorkerClient;
+  Loop.with_timers(advance => {
+    let original = ref(None);
+    let step = ref(0);
+    let ask_next = ref(None);
+    let before = (msg: WorkerServer.ServerMessage.t) =>
+      switch (msg) {
+      | Checking(_) when step^ == 0 =>
+        incr(step);
+        /* Request 2 arrives while Request 1 is checking cell "a". */
+        Option.iter(ask_next^, ~f=f => f());
+      | Checked({ key: "b", _ }) =>
+        /* Cell "b" of Request 1 is still checking: 10 s is within the 60 s
+           check budget, so the 5 s Ack timeout for Request 2 must not fire. */
+        advance(10000.);
+        check(
+          bool,
+          "worker survived second cell's check in overtaken batch",
+          true,
+          phys_equal(Option.value_exn(original^), Client.get_worker()),
+        );
+      | Ack(_)
+      | Checking(_)
+      | Checked(_)
+      | Stream(_)
+      | Result(_)
+      | NeedFull(_)
+      | Coverage(_) => ()
+      };
+    Loop.with_client(
+      ~before,
+      (~receive) => {
+        original := Some(Client.get_worker());
+        let results = ref([]);
+        ask_next :=
+          Some(
+            () =>
+              Client.request(
+                ~request_id=Client.new_request_id(),
+                [("a", program("3"))],
+                ~on_ack=_ => (),
+                ~on_stream=(_, _) => (),
+                ~on_timeout=_ => fail("timeout"),
+                ~on_result=
+                  (~value_answer as _, r) =>
+                    results := List.map(r, ~f=fst) @ results^,
+              ),
+          );
+        Client.request(
+          ~request_id=Client.new_request_id(),
+          [("a", program("1")), ("b", program("2"))],
+          ~on_ack=_ => (),
+          ~on_stream=(_, _) => (),
+          ~on_timeout=_ => fail("timeout"),
+          ~on_result=(~value_answer as _, _) => (),
+        );
+        /* Slice 1 checks "a" and starts eval; slice 2 finishes "a" and
+           checks "b" before Request 2 reaches the worker. */
+        Loop.run_slice();
+        Loop.run_slice();
+        receive();
+        ignore(Loop.drain());
+        receive();
+      },
+    );
+  });
+};
 let tests = (
   "WorkerProgram",
   edit_law
   @ [
+    test_case(
+      "overtaken multi-cell batch waits for second cell's check",
+      `Quick,
+      overtaken_batch_second_cell_check,
+    ),
     test_case(
       "worker restart after Checked in a list keeps the diff base in sync",
       `Quick,

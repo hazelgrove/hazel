@@ -69,14 +69,19 @@ let eval_started = ref(0.);
    must neither forget nor extend a check already in progress. */
 let check_timeout_id = ref(None);
 let checking = ref(None);
-/* There is one preparation per key, even in a multi-editor batch.
-   A repeated Checked must not resume the clock a second time. */
-let unchecked = ref([]);
+/* There is one preparation per key, even in an overtaken multi-editor batch.
+   Keep each request's remaining keys until all of them finish or a later
+   Ack/Result proves the worker moved past it, so a repeated Checked cannot
+   resume the clock twice and a second cell's Checking is not dropped. */
+let unchecked: ref(list((int, list(string)))) = ref([]);
 /* An earlier request may start checking before the worker has heard
    about a new key. Only a message from the worker proves it is past
    that request. A fresh worker can retry the same number. */
 let checked_through = ref(0);
-let past = id => checked_through := Int.max(checked_through^, id);
+let past = id => {
+  checked_through := Int.max(checked_through^, id);
+  unchecked := List.filter(unchecked^, ~f=((r, _)) => r > checked_through^);
+};
 
 let clear_timer = timer_ref => {
   switch (timer_ref^) {
@@ -176,7 +181,11 @@ let copies = ref(Request.empty);
  * Encodes once: the Evaluation panel needs the posted byte length, and records
  * the send here so its latency clock starts as close to the post as it can. */
 let post_evaluate = (worker, request: Request.t) => {
-  unchecked := List.map(request.batch, ~f=fst);
+  unchecked :=
+    [
+      (request.request_id, List.map(request.batch, ~f=fst)),
+      ...List.Assoc.remove(unchecked^, request.request_id, ~equal=Int.equal),
+    ];
   let (next, posted) = Request.post(copies^, request);
   let message = ClientMessage.Evaluate(posted);
   WorkerMetrics.record_request(request.request_id, message);
@@ -273,15 +282,12 @@ let rec setup_worker_message_handler = worker => {
           Option.exists(latest_request^, ~f=l =>
             l.request.request_id == request_id
           );
-        if (!current || List.mem(unchecked^, key, ~equal=String.equal)) {
-          if (current) {
-            unchecked :=
-              List.filter(unchecked^, ~f=k => !String.equal(key, k));
-          };
-          past(
-            current && !List.is_empty(unchecked^)
-              ? request_id - 1 : request_id,
-          );
+        switch (List.Assoc.find(unchecked^, request_id, ~equal=Int.equal)) {
+        | Some(keys) when List.mem(keys, key, ~equal=String.equal) =>
+          let rest = List.filter(keys, ~f=k => !String.equal(key, k));
+          unchecked :=
+            List.Assoc.add(unchecked^, request_id, rest, ~equal=Int.equal);
+          past(List.is_empty(rest) ? request_id : request_id - 1);
           if (Option.exists(checking^, ~f=id => id <= request_id)) {
             stop_check();
             Option.iter(
@@ -294,6 +300,8 @@ let rec setup_worker_message_handler = worker => {
               },
             );
           };
+        | Some(_)
+        | None => ()
         };
         with_latest(
           request_id,
@@ -385,6 +393,7 @@ and get_worker = () =>
 and retire_worker = (): unit => {
   stop_check();
   checked_through := 0;
+  unchecked := [];
   copies := Request.empty;
   EvalMetrics.incr_restarts();
   switch (worker_ref.contents) {
