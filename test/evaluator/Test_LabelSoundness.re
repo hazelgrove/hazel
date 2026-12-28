@@ -9,8 +9,9 @@
    - Coverage: an arm marked Redundant never gives the result.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
-   - Filling: if a program with a label hole gives a finished value, every
-     valid fill of the hole gives the same value, up to the filled label.
+   - Filling: with the labels in fixpoint binders held fixed, if a program
+     with a label hole gives a finished value, every valid fill gives the
+     same value, up to the filled label.
    - Precision: if a program gives a finished value, it has no errors with some
      of its types made unknown either, and gives the same value or shows why
      not.
@@ -65,9 +66,11 @@
      So two that are written alike are taken to have the same one, as a type has
      where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
      The other entries are judged as they are beside a known label.
-   - Filling also exposes two known faults below. A label put in a fixpoint
-     pattern can leave a cast stuck, and a label given to a constructor's
-     payload by its type can leave equality stuck against a bare payload.
+   - Filling: a fixpoint's pattern and its annotation supply the expected
+     type for its body. Filling a label there can add or reorder fields, or
+     leave a cast stuck. The examples below also show how a label given to
+     a constructor's payload by its type can leave equality stuck against a
+     bare payload.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
@@ -645,8 +648,8 @@ let known_filling_fault = (src, filled: Exp.t) =>
   | BinOp(Poly(Equals), _, _) =>
     String.is_substring(src, ~substring="type O(t)")
     && String.is_substring(src, ~substring="y == ")
-  /* Other uses of x can stop too when the fixpoint's cast fails. */
-  | _ => String.is_substring(src, ~substring="fix (") && shows_why(filled)
+  /* Only the equality on constructor payloads can be excused here. */
+  | _ => false
   };
 
 let filling_fault = (name, src) =>
@@ -883,7 +886,7 @@ type open_program = {
   tuple: string,
   as_typed: string,
 };
-let open_program = (entries): Gen.t(open_program) => {
+let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
   let* es = entries;
   let* named = named_by_type(es);
   let* as_typed = weighted([(3, es), (2, named)]);
@@ -919,6 +922,13 @@ let open_program = (entries): Gen.t(open_program) => {
       as_type ? Printf.sprintf("(%s : %s)", other, ty2) : other_literal;
     String.equal(taken, "true") ? ("w", other) : (other, "w");
   };
+  let fix = p =>
+    Printf.sprintf(
+      "let x : %s = fix %s -> $ in %s",
+      ty,
+      fix_binder(p),
+      body,
+    );
   let* program =
     pick([
       Printf.sprintf(
@@ -939,14 +949,8 @@ let open_program = (entries): Gen.t(open_program) => {
       ),
       Printf.sprintf("let x : %s = $ in %s", ty, body),
       Printf.sprintf("let x = $ in %s", body),
-      Printf.sprintf("let x : %s = fix %s -> $ in %s", ty, p1, body),
-      Printf.sprintf(
-        "let x : %s = fix (%s : %s) -> $ in %s",
-        ty,
-        p1,
-        ty2,
-        body,
-      ),
+      fix(p1),
+      fix(Printf.sprintf("(%s : %s)", p1, ty2)),
       Printf.sprintf("let f = fun (x : %s) -> %s in f($)", ty, body),
       Printf.sprintf(
         "let f = typfun A -> fun (x : %s) -> %s in f@<%s>($)",
@@ -968,8 +972,8 @@ let open_program = (entries): Gen.t(open_program) => {
 };
 
 /* A program, and the same one with its tuple as its unknown types have it */
-let raw_program: Gen.t((string, string)) = {
-  let* { program, tuple, as_typed } = open_program(entries);
+let put_tuple = gen => {
+  let* { program, tuple, as_typed } = gen;
   let* ascribed = pick([true, false]);
   let with_tuple = tuple =>
     String.substr_replace_all(
@@ -979,6 +983,7 @@ let raw_program: Gen.t((string, string)) = {
     );
   Gen.return((with_tuple(tuple), with_tuple(as_typed)));
 };
+let raw_program = put_tuple(open_program(entries));
 let program = Gen.map(((raw, _)) => with_unknowns(raw), raw_program);
 
 /* An unknown type that names the entries of a tuple without labels, or has those
@@ -2902,8 +2907,14 @@ let program_with_hole: Gen.t(string) = {
     List.length(
       String.substr_index_all(src, ~may_overlap=false, ~pattern="?="),
     );
+  /* Keep the binder fixed only for filling. For example, filling the
+     binder of `fix (?=x) -> (_=true)` with `a` wraps the body in another
+     tuple. Still draw holes in the body and in uses of the fixpoint. */
+  let fix_binder = String.substr_replace_all(~pattern="?=", ~with_="_=");
+  let draw = put_tuple(open_program(~fix_binder, entries));
   let rec go = tries => {
-    let* src = program;
+    let* (raw, _) = draw;
+    let src = with_unknowns(raw);
     tries == 0 || holes(src) >= 1 && holes(src) <= 2
       ? Gen.return(src) : go(tries - 1);
   };
