@@ -380,7 +380,7 @@ let label_claim = TupleEntry.type_claim;
 
 let closed_if = TupleEntry.close_type_if;
 let is_closed = TupleEntry.type_is_closed;
-let map_entry = TupleEntry.map_type;
+let map_entries = TupleEntry.map_types;
 
 let may_line_up = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): bool =>
   TupleEntry.may_line_up(label_claim(e1), label_claim(e2));
@@ -641,7 +641,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | Arrow(ty1, ty2) => Arrow(go(ty1), go(ty2)) |> rewrap
       | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
       | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
-      | Prod(tys) => Prod(List.map(~f=map_entry(go), tys)) |> rewrap
+      | Prod(tys) => Prod(map_entries(go, tys)) |> rewrap
       | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
       | Poly(tp2, ty) when binder_shadows_x(tp2) => Poly(tp2, ty) |> rewrap
       | Poly(tp2, ty) =>
@@ -2869,18 +2869,13 @@ let rec apply_written_abs = (ty: t): t =>
             beta(fn, arg)
             |> Option.value(~default=TypParamAp(fn, arg) |> rewrap);
           }
-        /* An entry that takes no label shows none taken once reduced (map_entry,
-           but with each part done once). */
+        /* An entry that takes no label shows none taken once reduced
+           (map_entries, but with each part done once). */
         | Prod(entries) =>
           let done_ = continue(ty);
           switch (tuple_type(done_)) {
           | Entries(reduced) =>
-            Prod(
-              List.map2_exn(entries, reduced, ~f=entry =>
-                closed_if(is_closed(entry))
-              ),
-            )
-            |> rewrap
+            Prod(TupleEntry.close_types_as(entries, reduced)) |> rewrap
           /* Its parts are mapped, and it is what it was. */
           | MayBeTuple
           | NoTuple => done_
@@ -3159,40 +3154,6 @@ let product_extension =
         |> temp,
       );
 
-let remove_duplicate_labels =
-    (
-      ~duplicate_labels: list(LabeledTuple.label),
-      tys: list(TupleEntry.t(t)),
-    )
-    : list(TupleEntry.t(t)) => {
-  let duplicate_labels = String.Set.of_list(duplicate_labels);
-  let (_, rev_deduplicated) =
-    List.fold(
-      tys,
-      ~init=(String.Set.empty, []),
-      ~f=((seen_duplicates, rev_deduplicated_types), ty) => {
-        let tup_label = match_tup_label(ty);
-        switch (tup_label) {
-        | Some((l, _))
-            when Set.mem(duplicate_labels, l) && Set.mem(seen_duplicates, l) => (
-            seen_duplicates,
-            rev_deduplicated_types,
-          )
-        | Some((l, _)) when Set.mem(duplicate_labels, l) => (
-            Set.add(seen_duplicates, l),
-            [
-              labeled_entry(l, Unknown(Internal) |> temp),
-              ...rev_deduplicated_types,
-            ],
-          )
-        | Some(_) => (seen_duplicates, [ty, ...rev_deduplicated_types])
-        | None => (seen_duplicates, [ty, ...rev_deduplicated_types])
-        };
-      },
-    );
-  List.rev(rev_deduplicated);
-};
-
 [@deriving show({ with_path: false })]
 type alias_def =
   | Plain
@@ -3260,9 +3221,7 @@ and desugar_within = (visits, ctx, ty) => {
       desugar_sig_in(visits, ctx, t2),
     )
     |> rewrap
-  | Prod(ts) =>
-    Prod(List.map(~f=TupleEntry.map_type(desugar_sig_in(visits, ctx)), ts))
-    |> rewrap
+  | Prod(ts) => Prod(map_entries(desugar_sig_in(visits, ctx), ts)) |> rewrap
   | List(t) => List(desugar_sig_in(visits, ctx, t)) |> rewrap
   | TypAbs(tp, t) => TypAbs(tp, desugar_sig_in(visits, ctx, t)) |> rewrap
   | Sum(sm) =>
@@ -3637,13 +3596,8 @@ let rec weak_head_normalize =
     Option.value(projected, ~default=Unknown(Internal) |> rewrap);
   | Prod(ts) =>
     let (_, rewrap) = unwrap(ty);
-    let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
-    if (List.is_empty(duplicate_labels)) {
-      ty;
-    } else {
-      let cleaned_ts = remove_duplicate_labels(~duplicate_labels, ts);
-      Prod(cleaned_ts) |> rewrap;
-    };
+    let kept = TupleEntry.without_repeated_labels(ts);
+    phys_equal(kept, ts) ? ty : Prod(kept) |> rewrap;
   | ProdExtension(left, right) =>
     let (_, rewrap) = unwrap(ty);
     let (t1, t2) = (operand(left), operand(right));
@@ -4016,12 +3970,10 @@ and normalize_term =
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | TypTuple(ts) => TypTuple(List.map(~f=normalize(ctx), ts)) |> rewrap
   | Prod(ts) =>
-    let ts = List.map(~f=map_entry(normalize(ctx)), ts);
-    let duplicate_labels = LabeledTuple.get_duplicate_labels(get_label, ts);
-    let ts =
-      List.is_empty(duplicate_labels)
-        ? ts : remove_duplicate_labels(~duplicate_labels, ts);
-    Prod(ts) |> rewrap;
+    Prod(
+      map_entries(normalize(ctx), TupleEntry.without_repeated_labels(ts)),
+    )
+    |> rewrap
   /* One that an application blocks comes back as it is. */
   | ProdProjection(tuple, label) =>
     let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
@@ -4591,8 +4543,7 @@ type usage = {
    that differ are never taken for the same. So the rule above holds one way
    only there, and such a type can equal a third that both of the two equal,
    without their being equal. An entry that another takes the place of is not
-   used, as far as the tuples are written out: a label written twice, and `x` of
-   `(x=a) ... (x=Int)`. */
+   used, as far as the tuples are written out: `x` of `(x=a) ... (x=Int)`. */
 let usage = (ctx: Ctx.t, fn: t): usage => {
   let none = {
     vars: [],
@@ -4604,10 +4555,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
   /* The entries of a tuple type written out, as they are once it is reduced. */
   let rec written_entries = (tuple: t): option(list(TupleEntry.t(t))) =>
     switch (term_of(strip_wrappers(tuple))) {
-    | Prod(tys) =>
-      let duplicate_labels =
-        LabeledTuple.get_duplicate_labels(get_label, tys);
-      Some(remove_duplicate_labels(~duplicate_labels, tys));
+    | Prod(tys) => Some(TupleEntry.without_repeated_labels(tys))
     | ProdExtension(t1, t2) =>
       let* tys1 = written_entries(t1);
       let* tys2 = written_entries(t2);
@@ -6107,13 +6055,11 @@ and meet_terms =
       whole(Arrow(ty_in, ty_out) |> temp);
     | (Arrow(_), _) => None
     | (Prod(entries1), Prod(entries2)) =>
-      let dedup = entries =>
-        remove_duplicate_labels(
-          ~duplicate_labels=
-            LabeledTuple.get_duplicate_labels(get_label, entries),
-          entries,
+      let (entries1, entries2) =
+        TupleEntry.(
+          without_repeated_labels(entries1),
+          without_repeated_labels(entries2),
         );
-      let (entries1, entries2) = (dedup(entries1), dedup(entries2));
       let claims = List.map(~f=label_claim);
       /* Entries meet in place: products are not reordered by label here. A
          label not known yet meets any, or with `labels_known` only itself. */

@@ -50,9 +50,18 @@ module Expansion: {
   };
   let typed: (place, Token.t) => (Sort.t, FormLabel.t, Util.Direction.t);
   let is_leading: Token.t => bool;
+  /* Whether `t`, a later delimiter that a form waits for, goes to that form.
+     One that can also start a form or stand alone, as the `test` of
+     `hint … test … end` or the `->` of several forms, goes only to the form that
+     waits for it next (`is_next`): behind others it is its own. Typing asks it,
+     and so does who reads a finished text (Reassociate). */
+  let is_taken: (~is_next: bool, Token.t) => bool;
 };
 let compound_defs: FormLabel.t => list((family, Mold.t));
 let base_candidates: FormLabel.t => list((t, Mold.t));
+/* Put the answer for a token into a table, which is emptied when it has grown
+   large, and give it. */
+let remember: (Core.Hashtbl.t(Token.t, 'a), Token.t, 'a) => 'a;
 /* Entries in the atomic and base candidate tables, respectively. */
 let remembered_tokens: unit => (int, int);
 let base_molds: FormLabel.t => list(Mold.t);
